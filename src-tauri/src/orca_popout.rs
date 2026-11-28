@@ -504,11 +504,12 @@ fn build_window(app: &AppHandle, label: &str, title: &str) -> tauri::Result<()> 
         .inner_size(960.0, 640.0)
         .min_inner_size(360.0, 240.0);
     // The header of the page is the title bar (A-23): the traffic lights sit on it, as on the main window.
+    // `#popout-head` is 40px tall; `tao` sets `title_bar_frame_height = button_height (14pt) + y`, so `y = 26.0` centers the buttons vertically in the 40px header.
     #[cfg(target_os = "macos")]
     let builder = builder
         .title_bar_style(tauri::TitleBarStyle::Overlay)
         .hidden_title(true)
-        .traffic_light_position(tauri::LogicalPosition::new(12.0, 14.0));
+        .traffic_light_position(tauri::LogicalPosition::new(12.0, 26.0));
     // The E2E build shows no window (`e2e.md`).
     #[cfg(feature = "e2e")]
     let builder = builder.visible(false);
