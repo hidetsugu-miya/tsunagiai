@@ -4075,18 +4075,24 @@ describe("todo: tabs of task details (T-10)", () => {
       for (let i = 0; i < n; i++) document.getElementById(target)!.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }));
     }, name, times, id);
 
-  it("shows an empty side with no tab: the row of tabs at the height of the header, no buttons and no text", async () => {
+  it("hides the side and divider with no tab, and shows them when a task is opened with the row of tabs at the height of the header", async () => {
     await openTodo();
-    await expect($("#todo-side")).toBeDisplayed();
+    await expect($("#todo-side")).not.toBeDisplayed();
+    await expect($("#todo-split")).not.toBeDisplayed();
+    await expect($("#todo")).toHaveElementClass("side-off");
+    expect(Math.abs((await rect("#todo-body")).right - (await rect("#todo")).right)).toBeLessThanOrEqual(1);
     await expect($("#todo-tabs")).toHaveAttribute("role", "tablist");
     expect(await count(tabs)).toBe(0);
     await expect($("#todo-detail")).not.toBeDisplayed();
     await expect($("#todo-more")).not.toBeDisplayed();
     await expect($("#todo-orca-open")).not.toBeDisplayed();
-    await expect($("#todo-pane")).toHaveText("");
-    expect((await rect("#todo-tools")).height).toBe((await rect("#todo-body > header")).height);
     expect(await count("#todo-tool-claude, #todo-claude")).toBe(0);
     await expect($("#todo-back")).not.toBeDisplayed();
+    await rowOf("Write report").click();
+    await expect($("#todo-side")).toBeDisplayed();
+    await expect($("#todo-split")).toBeDisplayed();
+    await expect($("#todo")).not.toHaveElementClass("side-off");
+    expect((await rect("#todo-tools")).height).toBe((await rect("#todo-body > header")).height);
   });
 
   it("keeps the description being edited of each task by its ID: selecting another tab does not drop it, and closing the tab does", async () => {
@@ -4191,10 +4197,12 @@ describe("todo: tabs of task details (T-10)", () => {
     await closeOf("Book flights").click();
     await closeOf("Write report").click();
     expect(await count(tabs)).toBe(0);
+    await expect($("#todo-side")).not.toBeDisplayed();
+    await expect($("#todo-split")).not.toBeDisplayed();
+    await expect($("#todo")).toHaveElementClass("side-off");
     await expect($("#todo-detail")).not.toBeDisplayed();
     await expect($("#todo-more")).not.toBeDisplayed();
     await expect($("#todo-orca-open")).not.toBeDisplayed();
-    await expect($("#todo-pane")).toHaveText("");
     expect(await count(ROWS)).toBe(2);
   });
 
@@ -4297,6 +4305,7 @@ describe("todo: tabs of task details (T-10)", () => {
   it("starts at half the screen with the divider between 35% and 65%, and moves it with the arrow keys", async () => {
     await inWindow(1600, async () => {
       await openTodo();
+      await rowOf("Write report").click();
       const split = $("#todo-split");
       await expect(split).toBeDisplayed();
       await expect(split).toHaveAttribute("aria-label", "詳細の幅");
@@ -4318,6 +4327,7 @@ describe("todo: tabs of task details (T-10)", () => {
   it("moves the divider by dragging it, within the range", async () => {
     await inWindow(1600, async () => {
       await openTodo();
+      await rowOf("Write report").click();
       const bar = $("#todo-split");
       const todo = await rect("#todo");
       await browser.action("pointer").move({ origin: bar }).down().move({ origin: "viewport", x: Math.round(todo.left + todo.width * 0.4), y: 400 }).up().perform();
@@ -4342,6 +4352,8 @@ describe("todo: tabs of task details (T-10)", () => {
       });
     await inWindow(800, async () => {
       await openTodo();
+      await rowOf("Write report").click();
+      expect(await nameOfDetail()).toBe("Write report");
       expect(await places()).toMatchObject({ below: true, under: true, splitHeight: 7, tools: true });
       const split = $("#todo-split");
       await expect(split).toHaveAttribute("aria-orientation", "horizontal");
@@ -4353,10 +4365,6 @@ describe("todo: tabs of task details (T-10)", () => {
       await expect(split).toHaveAttribute("aria-valuenow", "65");
       await key("ArrowDown", 30);
       await expect(split).toHaveAttribute("aria-valuenow", "35");
-      // A task opened there is drawn under the tasks, in the same side.
-      await rowOf("Write report").click();
-      expect(await nameOfDetail()).toBe("Write report");
-      expect(await places()).toMatchObject({ below: true, under: true });
     });
     await inWindow(1600, async () => {
       await browser.waitUntil(async () => (await places()).beside, { timeoutMsg: "the side did not go back to the right" });
