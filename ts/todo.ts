@@ -99,10 +99,11 @@ function toggleList() {
 }
 
 function layoutPanes() {
-  $("todo-side").hidden = !sideUsable;
-  $("todo-split").hidden = !sideUsable;
+  const show = sideUsable && todoState.tabs.length > 0;
+  $("todo-side").hidden = !show;
+  $("todo-split").hidden = !show;
   // Under the tasks the column of the tasks has the whole height while the side is hidden (the CSS).
-  $("todo").classList.toggle("side-off", !sideUsable);
+  $("todo").classList.toggle("side-off", !show);
 }
 
 // Follows the selected tab: another task, or none, changes what the pane under the detail shows, and the card takes the task as it is now.
@@ -210,8 +211,9 @@ function drawTabs() {
   $("todo-tabs").querySelector<HTMLElement>('[aria-selected="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
 }
 
-// The side (T-10): the strip of tabs, the detail of the selected one and, under it, the pane that hands that task to Orca (A-9). With no tab the pane is empty.
+// The side (T-10): shown while at least one tab is open; holds the strip of tabs, the detail of the selected one and, under it, the pane that hands that task to Orca (A-9).
 function renderSide() {
+  layoutPanes();
   const id = todoState.selected;
   drawTabs();
   $("todo-more").hidden = id === null;
