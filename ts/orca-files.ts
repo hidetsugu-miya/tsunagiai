@@ -1,5 +1,5 @@
 // The file pane of the Orca screen (A-18): the files of the worktree of the selected tab (with no tab, the main worktree of the selected project), as a tree on the right of the work pane. Rust reads a folder (`orca_files_list`: its entries sorted) and, after it, which of them git ignores (`orca_files_ignored`) and which differ from HEAD (`orca_files_changes`, A-39); this module draws the folder at once, marks the ignored and the changed entries when the answers come, and takes the presses.
-// A folder is read the first time it is opened and drawn from what was read after that, and the root and then the open folders are read again, side by side (at most `reads()` at a time), when the window gets the focus back and, while the pane is shown, by the clock of the Orca screen (`refreshFiles`, called by orca.ts), after the app's own create, delete and move, and after a switch of the branch, the app's own or one the list of Orca shows (`syncFiles`). A read by the clock or for a branch that changed outside the app says nothing when it fails (what is shown stays). Where the Orca screen streams (A-12), the disk is watched (`orca-watch.ts`, Orca's `files.watch`) and the folders that hold a path that changed or lie above it (read ones, not in an ignored folder) are read again at once (`rereadTree`), and the clock does not read the tree while its worktree is watched, unless a folder of `node_modules` or `.git` is open (Orca does not watch them), but it still asks the marks of the folders that were read (`rereadChanges`), because a commit is no change that Orca tells; elsewhere nothing watches the disk. A press on a row selects it (with ⌘ it adds the row to the selection or takes it off, with Shift it selects the rows from the one pressed before), and the selected rows are drawn in the accent color. A file opens in the editor on a double press, and the right button on a row opens the menu that copies its path (and, on a file, downloads it; on a folder, first makes a new file or folder in it, as the right button on the empty part of the tree does in the root; on a row that differs from HEAD, after a line, stages it, unstages it and puts it back, which asks first, A-44; last, after a line, 「移動・名前の変更」, which turns the row into a field with its path from the worktree, and the delete, which asks first and deletes for good, A-18; on several selected rows the menu is the delete alone, as the Delete key is, A-18). A row is also moved by dragging it onto a folder's row or onto the empty part of the tree (the root of the worktree). The pane is shown or hidden by the button in its top row while it is shown, and by the button at the right end of the tab strip of the corner pane while it is hidden.
+// A folder is read the first time it is opened and drawn from what was read after that, and the root and then the open folders are read again, side by side (at most `reads()` at a time), when the window gets the focus back and, while the pane is shown, by the clock of the Orca screen (`refreshFiles`, called by orca.ts), after the app's own create, delete and move, and after a switch of the branch, the app's own or one the list of Orca shows (`syncFiles`). A read by the clock or for a branch that changed outside the app says nothing when it fails (what is shown stays). Where the Orca screen streams (A-12), the disk is watched (`orca-watch.ts`, Orca's `files.watch`) and the folders that hold a path that changed or lie above it (read ones, not in an ignored folder) are read again at once (`rereadTree`), and the clock does not read the tree while its worktree is watched, unless a folder of `node_modules` or `.git` is open (Orca does not watch them), but it still asks the marks of the folders that were read (`rereadChanges`), because a commit is no change that Orca tells; elsewhere nothing watches the disk. A press on a row selects it (with ⌘ it adds the row to the selection or takes it off, with Shift it selects the rows from the one pressed before), and the selected rows are drawn in the accent color. A file opens in the editor on a double press, and the right button on a row opens the menu that copies its path (and, on a file, downloads it; on a folder, first makes a new file or folder in it, as the right button on the empty part of the tree does in the root; on a row that differs from HEAD, after a line, stages it, unstages it and puts it back, which asks first, A-44; last, after a line, 「移動・名前の変更」, which turns the row into a field with its path from the worktree, and the delete, which asks first and deletes for good, A-18; on several selected rows the menu is the delete alone, as the Delete key is, A-18). A row is also moved by dragging it onto a folder's row or onto the empty part of the tree (the root of the worktree). The pane is opened on a part by pressing one of the six mode buttons at the right end of the tab strip of the corner pane while it is hidden, and hidden by pressing the active mode button again in its top row while it is shown.
 // A file or folder dragged in from outside is put in the folder under the pointer (A-47, `putDropped`): the tree is a drop zone of `orca-attach.ts`, marks the folder with `data-drop` as a dragged row does, asks about each name that is taken, and shows the progress above the tree.
 // The tree belongs to one worktree of one target: another tab's worktree gives a new tree (nothing is kept of the old one, and an answer that comes late for the old one is dropped).
 // The top row also has the three buttons that choose what the pane shows under the heading, the files, the history of the worktree (A-27, orca-history.ts) or the language server of the worktree (A-34, orca-lsp.ts), a fourth for the connections of the database screen (A-43, orca-database.ts) a fifth for the tickets of Jira (J-2, orca-jira.ts) and a sixth for the tasks of Todoist (A-49, orca-todo.ts), which belong to no worktree and hide the heading; the choice is kept in memory only, and the heading serves the files, the history and the language server, and so do the reads at the return of the focus and by the clock (`refreshFiles`), which the language server and the connections have none of, and the tickets have none by the clock (the focus tries again a first read that failed) and the tasks are read by the clock of the Todo screen.
@@ -104,6 +104,8 @@ let worktreesRead: (here: FilesContext, worktrees: OrcaGitWorktree[]) => void = 
 let branchMoved: () => void = () => {};
 // Told that the part of the pane changed, so the watch of the disk follows what is shown (A-18).
 let modeChanged: () => void = () => {};
+// Told that the active mode icon in the top row was pressed again, so the pane closes (A-18).
+let closeFiles: (from: FilesMode) => void = () => {};
 // A change of the disk came while the tree was being read (A-18): it is read once more when that ends.
 let treeAgain = false;
 // The branch the app itself just switched the worktree to: the tree and the history were read for it then, so the list that shows it starts no second read.
@@ -157,6 +159,15 @@ function chooseMode(next: FilesMode) {
   mode = next;
   syncModes();
   modeChanged();
+}
+
+// Pressing a mode icon in the top row of the open pane closes the pane when it is already active, or switches to that part (A-18).
+function pressMode(next: FilesMode) {
+  if (mode === next) {
+    closeFiles(next);
+    return;
+  }
+  chooseMode(next);
 }
 
 // The pane opens on the part `next` (the icons of the strip, A-18): the part is chosen first, so that the pane starts only the reads of that part. The pane that is shown already is left shown.
@@ -1248,7 +1259,7 @@ export function syncFiles(next: FilesContext | null, open: Set<string>) {
   branchMoved();
 }
 
-export function initOrcaFiles(on: { open: (relative: string) => void; jira: (key: string, boardId: number) => void; newJira: (boardId: number, sprintId: number | null) => void; diff: (relative: string) => void; commitDiff: (relative: string, commit: DiffCommit) => void; toggle: () => void; switched: (here: FilesContext, branch: string) => void; picked: (here: FilesContext, worktree: OrcaGitWorktree) => void; read: (here: FilesContext, worktrees: OrcaGitWorktree[]) => void; moved: () => void; watching: () => void; deleted: (here: FilesContext, deleted: OrcaDeleteEntry[]) => void; moving: (here: FilesContext, relative: string) => Promise<(to: string | null) => void> }) {
+export function initOrcaFiles(on: { open: (relative: string) => void; jira: (key: string, boardId: number) => void; newJira: (boardId: number, sprintId: number | null) => void; diff: (relative: string) => void; commitDiff: (relative: string, commit: DiffCommit) => void; close: (from: FilesMode) => void; switched: (here: FilesContext, branch: string) => void; picked: (here: FilesContext, worktree: OrcaGitWorktree) => void; read: (here: FilesContext, worktrees: OrcaGitWorktree[]) => void; moved: () => void; watching: () => void; deleted: (here: FilesContext, deleted: OrcaDeleteEntry[]) => void; moving: (here: FilesContext, relative: string) => Promise<(to: string | null) => void> }) {
   openFile = on.open;
   openDiff = on.diff;
   branchSwitched = on.switched;
@@ -1256,6 +1267,7 @@ export function initOrcaFiles(on: { open: (relative: string) => void; jira: (key
   worktreesRead = on.read;
   branchMoved = on.moved;
   modeChanged = on.watching;
+  closeFiles = on.close;
   gone = on.deleted;
   hold = on.moving;
   initHistory({ open: on.commitDiff });
@@ -1270,20 +1282,18 @@ export function initOrcaFiles(on: { open: (relative: string) => void; jira: (key
     leave: () => showDrop(null),
     drop: (target, read) => void putDropped(dropDirAt(target), read),
   });
-  $("orca-files-toggle").innerHTML = FOLDER_SVG;
-  $("orca-files-toggle").onclick = on.toggle;
-  $("orca-files-mode-files").innerHTML = FILE_SVG;
-  $("orca-files-mode-files").onclick = () => chooseMode("files");
+  $("orca-files-mode-files").innerHTML = FOLDER_SVG;
+  $("orca-files-mode-files").onclick = () => pressMode("files");
   $("orca-files-mode-history").innerHTML = BRANCH_SVG;
-  $("orca-files-mode-history").onclick = () => chooseMode("history");
+  $("orca-files-mode-history").onclick = () => pressMode("history");
   $("orca-files-mode-server").innerHTML = SERVER_SVG;
-  $("orca-files-mode-server").onclick = () => chooseMode("server");
+  $("orca-files-mode-server").onclick = () => pressMode("server");
   $("orca-files-mode-database").innerHTML = DATABASE_SVG;
-  $("orca-files-mode-database").onclick = () => chooseMode("database");
+  $("orca-files-mode-database").onclick = () => pressMode("database");
   $("orca-files-mode-jira").innerHTML = TICKET_SVG;
-  $("orca-files-mode-jira").onclick = () => chooseMode("jira");
+  $("orca-files-mode-jira").onclick = () => pressMode("jira");
   $("orca-files-mode-todo").innerHTML = TODO_SVG;
-  $("orca-files-mode-todo").onclick = () => chooseMode("todo");
+  $("orca-files-mode-todo").onclick = () => pressMode("todo");
   // The Todo part and its icon (here and in the tab strip, by `menu-todo-off` of the style) are there while Todo is on in the menu (A-49, A-50).
   whileOn(
     "todo",

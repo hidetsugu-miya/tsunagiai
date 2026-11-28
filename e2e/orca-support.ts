@@ -83,9 +83,8 @@ export async function pickItem(label: string) {
   );
 }
 
-// The button of the file pane that is on the screen (one at a time: the corner pane's while the pane is hidden, the pane's own while it is shown).
-// The pane's own has no `hidden` of its own (the pane around it has), so it is found by the pane.
-export const filesToggle = () => $(".orca-tabbar .orca-files-toggle:not([hidden]), #orca-files:not([hidden]) .orca-files-toggle");
+// The button that opens or closes the file pane: the "ファイル" mode icon in the corner pane's strip while hidden, or the active mode icon in the pane's top row while shown.
+export const filesToggle = () => $('.orca-tabbar .orca-tab-modes:not([hidden]) .orca-tab-mode[data-mode="files"], #orca-files:not([hidden]) .orca-files-mode[aria-pressed="true"]');
 
 export const project = (name: string) => $(`//*[@id="orca-list"]//button[contains(@class,"orca-project")][.//span[@class="orca-project-name"][. = "${name}"]]`);
 
