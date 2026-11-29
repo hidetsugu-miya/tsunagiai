@@ -478,9 +478,9 @@ describe("footer: the resources (A-48)", () => {
   };
 
   it("shows the CPU and the memory of each machine, this Mac and a saved environment, as numbers at the left of the footer, before the bell, with a dash where there is none", async () => {
-    await start({ machine_resources: [machine("この Mac"), saved("PC 1", { memoryPercent: null })], ...quiet });
+    await start({ machine_resources: [machine("my-mac"), saved("PC 1", { memoryPercent: null })], ...quiet });
     await waitForText("#footer-stats", "PC 1");
-    expect(await names()).toEqual(["この Mac", "PC 1"]);
+    expect(await names()).toEqual(["my-mac", "PC 1"]);
     expect(await stats()).toEqual(["CPU 38%", "メモリ 10%", "CPU 9%", "メモリ —"]);
     const place = await browser.execute(() => {
       const s = document.getElementById("footer-stats")!.getBoundingClientRect();
@@ -493,7 +493,7 @@ describe("footer: the resources (A-48)", () => {
   });
 
   it("stands one separator between two machines, and draws no mark or number of an AI", async () => {
-    await start({ machine_resources: [machine("この Mac"), saved("PC 1")], ...quiet });
+    await start({ machine_resources: [machine("my-mac"), saved("PC 1")], ...quiet });
     await waitForText("#footer-stats", "PC 1");
     const shape = await browser.execute(() => {
       const kids = [...document.getElementById("footer-stats")!.children];
@@ -513,7 +513,7 @@ describe("footer: the resources (A-48)", () => {
   });
 
   it("draws a dash for a machine that gave nothing, and draws 80% and over in orange", async () => {
-    await start({ machine_resources: [machine("この Mac", { cpuPercent: 80, memoryPercent: 79 }), saved("PC 1", silent)], ...quiet });
+    await start({ machine_resources: [machine("my-mac", { cpuPercent: 80, memoryPercent: 79 }), saved("PC 1", silent)], ...quiet });
     await waitForText("#footer-stats", "PC 1");
     expect(await stats()).toEqual(["CPU 80%", "メモリ 79%", "CPU —", "メモリ —"]);
     const colors = await browser.execute(() => [...document.querySelectorAll("#footer-stats .stat-num")].map((n) => getComputedStyle(n).color));
@@ -537,7 +537,7 @@ describe("footer: the resources (A-48)", () => {
   });
 
   it("opens the pane from the right, with the heading リソース, the same place and width as the pane of the unread, and the CPU and the memory of each machine under it", async () => {
-    await start({ machine_resources: [machine("この Mac"), saved("PC 1", { cpuPercent: 85 })], ...quiet });
+    await start({ machine_resources: [machine("my-mac"), saved("PC 1", { cpuPercent: 85 })], ...quiet });
     await waitForText("#footer-stats", "PC 1");
     await expect($("#resource-pane")).not.toBeDisplayed();
     await open();
@@ -550,7 +550,7 @@ describe("footer: the resources (A-48)", () => {
     });
     expect(place).toEqual({ width: 380, right: 0, above: 0 });
     expect(await pane()).toEqual([
-      ["この Mac", "CPU 38% 4.52 / 12 コア", "メモリ 10% 6.4 / 64 GB"],
+      ["my-mac", "CPU 38% 4.52 / 12 コア", "メモリ 10% 6.4 / 64 GB"],
       ["PC 1", "CPU 85% 1.56 / 18 コア", "メモリ 11% 6.4 / 64 GB"],
     ]);
     const hot = await browser.execute(() => [...document.querySelectorAll("#resource-pane-list .stat-num")].filter((n) => n.classList.contains("hot")).map((n) => n.textContent));
@@ -559,10 +559,10 @@ describe("footer: the resources (A-48)", () => {
   });
 
   it("draws a machine that gave nothing in the pane as dashes with no small text", async () => {
-    await start({ machine_resources: [machine("この Mac", silent)], ...quiet });
+    await start({ machine_resources: [machine("my-mac", silent)], ...quiet });
     await waitForText("#footer-stats", "CPU —");
     await open();
-    expect(await pane()).toEqual([["この Mac", "CPU —", "メモリ —"]]);
+    expect(await pane()).toEqual([["my-mac", "CPU —", "メモリ —"]]);
   });
 
   it("closes the pane with the close button, with the button of the footer and with a press outside it", async () => {
@@ -598,7 +598,7 @@ describe("footer: the resources (A-48)", () => {
   it("reads the load when the pane is opened, reads again by the period only", async () => {
     await start(quiet);
     await waitForText("#footer-stats", "CPU 38%");
-    const resources = await mock("machine_resources", [machine("この Mac", { cpuPercent: 51 })]);
+    const resources = await mock("machine_resources", [machine("my-mac", { cpuPercent: 51 })]);
     await browser.pause(300);
     expect(await callsOf(resources)).toEqual([]);
     await open();
@@ -615,7 +615,7 @@ describe("footer: the resources (A-48)", () => {
     // The reading that is not back is not followed by another.
     await browser.pause(900);
     expect(await callsOf(resources)).toHaveLength(1);
-    await release(resources, [machine("この Mac", { cpuPercent: 44 })]);
+    await release(resources, [machine("my-mac", { cpuPercent: 44 })]);
     await waitForText("#footer-stats", "CPU 44%");
     await waitForCalls(resources, 2);
   });
@@ -624,7 +624,7 @@ describe("footer: the resources (A-48)", () => {
     await start(timers({ machineResources: 300 }));
     await waitForText("#footer-stats", "CPU 38%");
     await browser.execute(() => Object.defineProperty(document, "hidden", { get: () => true, configurable: true }));
-    const resources = await mock("machine_resources", [machine("この Mac")]);
+    const resources = await mock("machine_resources", [machine("my-mac")]);
     await browser.pause(1000);
     expect(await callsOf(resources)).toEqual([]);
     await browser.execute(() => Object.defineProperty(document, "hidden", { get: () => false, configurable: true }));
@@ -632,14 +632,14 @@ describe("footer: the resources (A-48)", () => {
   });
 
   it("draws the machines of the last reading only: a saved environment that left the list goes from the footer and from the open pane", async () => {
-    await start({ machine_resources: [machine("この Mac"), saved("PC 1")], ...timers({ machineResources: 300 }) });
+    await start({ machine_resources: [machine("my-mac"), saved("PC 1")], ...timers({ machineResources: 300 }) });
     await waitForText("#footer-stats", "PC 1");
     await open();
-    expect((await pane()).map((s) => s[0])).toEqual(["この Mac", "PC 1"]);
-    await mock("machine_resources", [machine("この Mac")]);
+    expect((await pane()).map((s) => s[0])).toEqual(["my-mac", "PC 1"]);
+    await mock("machine_resources", [machine("my-mac")]);
     await browser.waitUntil(async () => (await names()).length === 1);
-    expect(await names()).toEqual(["この Mac"]);
-    expect((await pane()).map((s) => s[0])).toEqual(["この Mac"]);
+    expect(await names()).toEqual(["my-mac"]);
+    expect((await pane()).map((s) => s[0])).toEqual(["my-mac"]);
   });
 });
 
