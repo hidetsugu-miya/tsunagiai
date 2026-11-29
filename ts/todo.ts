@@ -104,7 +104,7 @@ function layoutPanes() {
   const show = sideUsable && todoState.tabs.length > 0;
   $("todo-side").hidden = !show;
   $("todo-split").hidden = !show;
-  // Under the tasks the column of the tasks has the whole height while the side is hidden (the CSS).
+  // While the side is hidden the column of the tasks takes the full width (or the full height under `below`, the CSS).
   $("todo").classList.toggle("side-off", !show);
 }
 

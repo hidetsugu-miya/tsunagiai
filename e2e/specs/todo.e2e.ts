@@ -1597,9 +1597,9 @@ describe("todo detail", () => {
       const [main, side] = [await place("#todo-detail .detail-main"), await place("#todo-detail .detail-side")];
       expect(side.top).toBeLessThan(main.bottom);
     });
-    // A window of 800px with the project list open leaves the detail less than 556px (320 + 16 + 220).
+    // A window of 800px with the project list open puts the side under the tasks (T-10) and leaves the detail less than 556px (320 + 16 + 220).
     await inWindow(800, async () => {
-      await browser.waitUntil(async () => (await place("#todo-detail")).width < 556, { timeoutMsg: "the detail did not narrow with the window" });
+      await browser.waitUntil(async () => ((await $("#todo").getAttribute("class")) ?? "").includes("below") && (await place("#todo-detail")).width < 556, { timeoutMsg: "the detail did not narrow with the window" });
       const [detail, main, side] = [await place("#todo-detail"), await place("#todo-detail .detail-main"), await place("#todo-detail .detail-side")];
       expect(detail.width).toBeLessThan(556);
       expect(main.width).toBeGreaterThanOrEqual(320);
