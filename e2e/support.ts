@@ -1086,6 +1086,7 @@ export const popoutTab = (tab: string, handle: string, title: string, extra: Par
   status: "done",
   label: "起動中",
   environment: null,
+  files: { path: "/work/example-app", label: "example-app ・ feat/a", branch: "feat/a" },
   content: { kind: "terminal", handle, path: "/work/example-app", stream: false, ended: false },
   ...extra,
 });

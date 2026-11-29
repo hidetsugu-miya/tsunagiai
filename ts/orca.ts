@@ -13,6 +13,7 @@
 // A read in the background swaps the rows in place: the selection and the scroll position stay, and `show()` is never called by it.
 import type { DatabaseProfileView } from "./bindings/DatabaseProfileView";
 import type { OrcaAgent } from "./bindings/OrcaAgent";
+import type { OrcaDeleteEntry } from "./bindings/OrcaDeleteEntry";
 import type { OrcaLocal } from "./bindings/OrcaLocal";
 import type { OrcaOverview } from "./bindings/OrcaOverview";
 import type { OrcaProject } from "./bindings/OrcaProject";
@@ -24,6 +25,7 @@ import type { OrcaTerminal } from "./bindings/OrcaTerminal";
 import type { OrcaWorktree } from "./bindings/OrcaWorktree";
 import type { PaneNode } from "./bindings/PaneNode";
 import type { PaneOp } from "./bindings/PaneOp";
+import type { PopoutFiles } from "./bindings/PopoutFiles";
 import type { PopoutTab } from "./bindings/PopoutTab";
 import { $, composing, isMac, partMatcher, tag } from "./dom.js";
 import { periodMs } from "./e2e-timers.js";
@@ -39,11 +41,11 @@ import { confirmCloseDraft } from "./hint.js";
 import { currentScreen, setScreen } from "./nav.js";
 import { closeDefinition, type DefinitionOpen, type DefinitionQuery, definitionsOf, hasDefinitionIn, initDefinition, openDefinition, showDefinitions } from "./orca-definition.js";
 import { openAddProject } from "./orca-add.js";
-import { closeTodoTab, initOrcaTodo, openTodoTab as openTaskTab, showTodoTabs, todoTabsOf, todoTitleOf } from "./orca-todo.js";
+import { closeTodoTab, initOrcaTodo, openTodoTab as openTaskTab, showTodoTabs, syncOrcaTodo, todoTabsOf, todoTitleOf } from "./orca-todo.js";
 import { todoState } from "./todo-data.js";
 import { closeJiraTab, hasJiraDraft, initJiraTab, jiraTabsOf, jiraTitleOf, openJiraTab, openNewJiraTab, showJiraTabs } from "./orca-jira-tab.js";
 import { closeConnectionTabs, closeDatabaseTab, conditionOf, databaseTabsOf, initDatabaseTabs, openQuery, openTable, showDatabaseTabs } from "./orca-database-tabs.js";
-import { initOrcaDatabase, lostConnection, syncOrcaDatabasePlace } from "./orca-database.js";
+import { initOrcaDatabase, lostConnection, syncOrcaDatabase, syncOrcaDatabasePlace } from "./orca-database.js";
 import { closeDiff, type DiffCommit, diffsOf, hasDiffIn, openDiff as openDiffTab, refreshDiffs, showDiffs } from "./orca-diff.js";
 import { closeFile, dirtyIds, discardFiles, filesOf, goTo, hasFileIn, holdFiles, initOrcaEditor, nameOf, openedIn, openFile as openFileHere, refreshEditors, resolveServers, saveFile, showEditors } from "./orca-editor.js";
 import { ensureServer, initLsp, mayAsk, pauseLsp, syncServers } from "./orca-lsp.js";
@@ -61,7 +63,7 @@ import { type Fields, registerDraftTarget } from "./screen-bridge.js";
 import { initSplit } from "./split.js";
 import { hideStay, showStay } from "./toast.js";
 import { logError, setNotice, showFailure } from "./error-card.js";
-import { drawNotices as drawJiraNotices } from "./orca-jira.js";
+import { drawNotices as drawJiraNotices, initOrcaJira, refreshOrcaJira, syncOrcaJira } from "./orca-jira.js";
 import { copyText, setNavCount, show } from "./view.js";
 
 export const THIS_MACHINE = "このマシン";
@@ -1995,10 +1997,21 @@ function openTabMenu(anchor: Element, tab: string, pane: string) {
 
 // ---- the windows of the tabs (A-46) ----
 
+// The worktree context for the right pane of a popout window (A-46): null when the tab has no worktree.
+function popoutFilesOf(target: string | null, path: string, fallbackLabel: string): PopoutFiles | null {
+  if (path === "") return null;
+  const listed = mix.worktrees.find((w) => w.path === path && placeOf(w) === target);
+  const git = listed !== undefined ? undefined : gitWorktrees.get(gitKey(target, path));
+  const label = listed !== undefined ? worktreeLabel(listed) : git !== undefined ? git.label : fallbackLabel;
+  const branch = listed !== undefined ? (listed.gitBranch !== "" && label === worktreeLabel(listed) ? listed.gitBranch : null) : git !== undefined && git.gitBranch !== "" && label === git.label ? git.gitBranch : null;
+  return { path, label, branch };
+}
+
 // What the window of the tab `t` of the project `project` shows, null for a tab that has no window to show (a Claude session and a terminal that have a terminal do, a file: the scratchpad's too, and one outside the worktree that has its server, and a diff, a definition and a database tab, which the window reads again from their conditions).
 function popoutTab(t: Tab, project: string): PopoutTab | null {
   const place = projectPlace(project);
-  const doc = { tab: t.id, project, title: t.title, status: "done" as const, label: "", environment: t.environment };
+  const files = popoutFilesOf(t.environment, t.path, t.where);
+  const doc = { tab: t.id, project, title: t.title, status: "done" as const, label: "", environment: t.environment, files };
   if (t.kind === "diff") {
     const d = diffsOf(place, project).find((x) => x.id === t.id);
     return d === undefined ? null : { ...doc, content: { kind: "diff", path: d.path, relative: d.relative, commit: d.commit } };
@@ -2012,7 +2025,7 @@ function popoutTab(t: Tab, project: string): PopoutTab | null {
   // A task's tab is the Todo screen's kind of window (T-11): its id, its project `todo` and its place are fixed, and it shows the task as Todoist has it.
   if (t.kind === "todo") {
     const k = todoTabsOf(place, project).find((x) => x.id === t.id);
-    return k === undefined ? null : { tab: `todo:${k.taskId}`, project: "todo", title: t.title, status: "done", label: "", environment: null, content: { kind: "todo", id: k.taskId } };
+    return k === undefined ? null : { tab: `todo:${k.taskId}`, project: "todo", title: t.title, status: "done", label: "", environment: null, files: null, content: { kind: "todo", id: k.taskId } };
   }
   if (t.kind === "database") {
     const d = databaseTabsOf(place, project).find((x) => x.id === t.id);
@@ -2021,17 +2034,21 @@ function popoutTab(t: Tab, project: string): PopoutTab | null {
   if (t.kind === "file") {
     const f = filesOf(projectPlace(project), project).find((x) => x.id === t.id);
     if (f === undefined || (f.outside && f.server === null)) return null;
-    return { tab: t.id, project, title: t.title, status: "done", label: "", environment: t.environment, content: { kind: "file", path: f.path, relative: f.relative, server: f.outside ? f.server : null } };
+    return { tab: t.id, project, title: t.title, status: "done", label: "", environment: t.environment, files, content: { kind: "file", path: f.path, relative: f.relative, server: f.outside ? f.server : null } };
   }
   if ((t.kind !== "claude" && t.kind !== "plain") || t.handle === null) return null;
   const terminal = { handle: t.handle, path: t.path, stream: streamsEnvironment(t.environment), ended: isEnded(t) };
-  return { tab: t.id, project, title: t.title, status: t.status, label: t.label, environment: t.environment, content: t.kind === "claude" ? { kind: "claude", ...terminal } : { kind: "terminal", ...terminal } };
+  return { tab: t.id, project, title: t.title, status: t.status, label: t.label, environment: t.environment, files, content: t.kind === "claude" ? { kind: "claude", ...terminal } : { kind: "terminal", ...terminal } };
 }
 
 // The tab of a window as the list has it now: its terminal is the one that stays when its id changes (a plain terminal where Claude starts). null when the list no longer has it; undefined when the list of its place cannot say.
 function lookPopout(entry: PopoutTab): PopoutTab | null | undefined {
   // A file is no row of the list: its window holds it until it is closed.
-  if (entry.content.kind === "file") return entry;
+  if (entry.content.kind === "file") {
+    if (entry.files === null) return entry;
+    const files = popoutFilesOf(entry.environment, entry.files.path, entry.files.label);
+    return files !== null && files.label === entry.files.label && files.branch === entry.files.branch ? entry : { ...entry, files };
+  }
   const documents = entry.content.kind === "diff" || entry.content.kind === "definition" || entry.content.kind === "database";
   // A diff, a definition and a database tab are kept by this screen (not read from the list): the window follows the tab, which a new question of the definition tab changes.
   if (!documents && !listRead(projectPlace(entry.project))) return undefined;
@@ -2077,6 +2094,58 @@ function openPopoutPlace(place: DefinitionOpen) {
   if (focusPopout(id)) return;
   draw();
   goTo(id, line, character);
+}
+
+// The right pane of a popout window asked to open a file (A-46, A-18): it opens in the work pane of the main window.
+function openPopoutFile(entry: PopoutTab, path: string, relative: string) {
+  if (view === null) return;
+  const id = openEditorFile(entry.environment, entry.project, path, relative);
+  if (focusPopout(id)) return;
+  if (projectKey === entry.project) {
+    started = null;
+    chooseTab(id);
+  }
+  draw();
+}
+
+// The right pane of a popout window asked to open a working-tree diff or a commit diff (A-46, A-24, A-27): it opens in the work pane of the main window.
+function openPopoutDiff(entry: PopoutTab, path: string, relative: string, commit: DiffCommit | null) {
+  if (view === null) return;
+  const id = openDiffTab(entry.environment, entry.project, path, relative, commit);
+  if (focusPopout(id)) return;
+  if (projectKey === entry.project) {
+    started = null;
+    chooseTab(id);
+  }
+  draw();
+}
+
+function popoutBranchSwitched(entry: PopoutTab, path: string, branch: string) {
+  const git = gitWorktrees.get(gitKey(entry.environment, path));
+  if (git !== undefined) git.gitBranch = branch;
+  rereadTabs();
+  void refreshOrca(true);
+}
+
+function popoutWorktreePicked(entry: PopoutTab, path: string, name: string, gitBranch: string) {
+  const listed = mix.worktrees.find((w) => w.path === path && placeOf(w) === entry.environment);
+  if (listed === undefined) {
+    const projectName = mix.projects.find((p) => p.key === entry.project)?.name ?? "";
+    const label = worktreeLabel({ repo: projectName, branch: name });
+    gitWorktrees.set(gitKey(entry.environment, path), { project: entry.project, target: entry.environment, path, label, gitBranch });
+  }
+}
+
+function popoutFilesDeleted(entry: PopoutTab, path: string, deleted: OrcaDeleteEntry[]) {
+  let closed = false;
+  for (const { relative, folder } of deleted) closed = discardFiles(entry.environment, entry.project, path, relative, folder) || closed;
+  if (closed) draw();
+}
+
+function popoutFileMoved(entry: PopoutTab, path: string, from: string, to: string) {
+  void holdFiles(entry.environment, entry.project, path, from).then((release) => {
+    if (release(to)) draw();
+  });
 }
 
 // A file whose window was put back, or could not be made, is opened again in its pane with the id it had, so the layout gives it its place.
@@ -2367,7 +2436,21 @@ export function initOrca() {
     if (todoState.taskById.has(id)) openTodoTask(id);
   });
   initOrcaTodo({ open: openTodoTask, changed: draw });
-  initPopout({ changed: draw, close: closeWindowTab, reopen: reopenFile, definition: askPopoutDefinition, place: openPopoutPlace, lost: (id, error) => void lostConnection(id, error), failed: (e) => showFailure("orca", e) });
+  initPopout({
+    changed: draw,
+    close: closeWindowTab,
+    reopen: reopenFile,
+    definition: askPopoutDefinition,
+    place: openPopoutPlace,
+    lost: (id, error) => void lostConnection(id, error),
+    openFile: openPopoutFile,
+    openDiff: openPopoutDiff,
+    branchSwitched: popoutBranchSwitched,
+    worktreePicked: popoutWorktreePicked,
+    filesDeleted: popoutFilesDeleted,
+    fileMoved: popoutFileMoved,
+    failed: (e) => showFailure("orca", e),
+  });
   initSplit($("orca"), $("orca-split"), { side: "left", min: 0.15, max: 0.5, initial: 0.19, property: "--list-w" });
   initSplit($("orca"), $("orca-files-split"), { side: "right", min: 0.15, max: 0.4, initial: 0.22, property: "--files-w" });
   initOrcaEditor({ changed: draw, error: (e) => showFailure("orca", e), definition: askDefinition, serve: (target, project, path, server) => void ensureServer({ target, project, path }, server), mayAsk });
@@ -2384,7 +2467,8 @@ export function initOrca() {
       draw();
     },
   });
-  initOrcaFiles({ open: (relative) => openFile(relative), jira: openJiraIssue, newJira: openNewJiraTicket, diff: (relative) => openDiff(relative), commitDiff: openDiff, close: closeFilesAndDraw,
+  initOrcaJira({ open: openJiraIssue, create: openNewJiraTicket });
+  initOrcaFiles({ open: (relative) => openFile(relative), diff: (relative) => openDiff(relative), commitDiff: openDiff, close: closeFilesAndDraw, syncDatabase: syncOrcaDatabase, syncJira: syncOrcaJira, refreshJira: refreshOrcaJira, syncTodo: syncOrcaTodo,
     // A-25: after the app's own switch the tabs shown are read again with the tree, and the list (a streamed one is read again by Rust, which the switch told).
     // A git worktree that Orca's list lacks is on the branch the switch made, which the list cannot say.
     switched: (here, branch) => {

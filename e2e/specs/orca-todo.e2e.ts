@@ -42,7 +42,7 @@ describe("orca: the Todo part of the file pane and the tab of a task (A-49)", ()
       onceId(),
     );
   const nameOfDetail = () => browser.execute(() => (document.querySelector(".orca-todo-detail .name") as HTMLTextAreaElement | null)?.value ?? null);
-  const windowOf = (id: string, title: string) => popoutTab(`todo:${id}`, "", title, { project: "todo", label: "", content: { kind: "todo", id } });
+  const windowOf = (id: string, title: string) => popoutTab(`todo:${id}`, "", title, { project: "todo", label: "", files: null, content: { kind: "todo", id } });
 
   it("has the Todo button after the Jira one, with the icon, and shows the part under the row with no heading (A-49)", async () => {
     await openFiles();

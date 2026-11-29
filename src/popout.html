@@ -7,18 +7,62 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body id="popout">
-  <header id="popout-head" data-tauri-drag-region="deep">
-    <div id="popout-title"><span id="popout-icon"></span><span id="popout-name"></span></div>
-    <button id="popout-pin" class="icon-btn" type="button" aria-label="最前面に固定" aria-pressed="false">
-      <svg data-svg="pushpin"></svg>
-    </button>
-    <button id="popout-restore" class="icon-btn" type="button" aria-label="戻す">
-      <svg data-svg="popout-restore"></svg>
-    </button>
-  </header>
-  <div id="popout-term"></div>
-  <div id="popout-file" class="orca-edit-host" hidden></div>
-  <div id="popout-todo" hidden><section id="todo-detail"></section></div>
+  <div id="popout-main">
+    <header id="popout-head" data-tauri-drag-region="deep">
+      <div id="popout-title"><span id="popout-icon"></span><span id="popout-name"></span></div>
+      <div id="popout-modes" hidden></div>
+      <span id="popout-sep" hidden></span>
+      <button id="popout-pin" class="icon-btn" type="button" aria-label="最前面に固定" aria-pressed="false">
+        <svg data-svg="pushpin"></svg>
+      </button>
+      <button id="popout-restore" class="icon-btn" type="button" aria-label="戻す">
+        <svg data-svg="popout-restore"></svg>
+      </button>
+    </header>
+    <div id="popout-term"></div>
+    <div id="popout-file" class="orca-edit-host" hidden></div>
+    <div id="popout-todo" hidden><section id="todo-detail"></section></div>
+  </div>
+  <div id="orca-files-split" class="split-bar" role="separator" aria-orientation="vertical" aria-label="ファイル欄の幅" aria-valuemin="15" aria-valuemax="40" aria-valuenow="22" tabindex="0" hidden><span></span></div>
+  <aside id="orca-files" aria-label="ファイル" hidden>
+    <div id="orca-files-bar" data-tauri-drag-region>
+      <button id="orca-files-mode-files" class="icon-btn orca-files-mode" type="button" aria-label="ファイル" aria-pressed="true"></button>
+      <button id="orca-files-mode-history" class="icon-btn orca-files-mode" type="button" aria-label="履歴" aria-pressed="false"></button>
+      <button id="orca-files-mode-server" class="icon-btn orca-files-mode" type="button" aria-label="言語サーバー" aria-pressed="false"></button>
+      <button id="orca-files-mode-database" class="icon-btn orca-files-mode" type="button" aria-label="データベース" aria-pressed="false"></button>
+      <button id="orca-files-mode-jira" class="icon-btn orca-files-mode" type="button" aria-label="Jira" aria-pressed="false"></button>
+      <button id="orca-files-mode-todo" class="icon-btn orca-files-mode" type="button" aria-label="Todo" aria-pressed="false"></button>
+    </div>
+    <header id="orca-files-head">
+      <h2 id="orca-files-title"></h2>
+    </header>
+    <div id="orca-drop" role="status" hidden>
+      <div class="orca-drop-text"><span id="orca-drop-label"></span><span id="orca-drop-count"></span></div>
+      <div class="orca-drop-bar"><i id="orca-drop-fill"></i></div>
+    </div>
+    <div id="orca-files-tree"></div>
+    <div id="orca-history" hidden>
+      <div id="orca-history-list"></div>
+      <div id="orca-history-files"></div>
+    </div>
+    <div id="orca-database" hidden></div>
+    <div id="orca-jira" hidden></div>
+    <div id="orca-todo" hidden></div>
+    <div id="orca-server" hidden>
+      <section id="orca-lsp" aria-label="言語サーバー" hidden>
+        <div id="orca-lsp-head">
+          <span id="orca-lsp-title">言語サーバー</span>
+          <button id="orca-lsp-ask" class="icon-btn" type="button" aria-label="Claude に設定を頼む"></button>
+          <button id="orca-lsp-reload" class="icon-btn" type="button" aria-label="再読み込み"></button>
+        </div>
+        <div id="orca-lsp-ssh-row" class="orca-lsp-row" hidden>
+          <label for="orca-lsp-ssh">ssh の接続先</label>
+          <select id="orca-lsp-ssh"></select>
+        </div>
+        <div id="orca-lsp-cards"></div>
+      </section>
+    </div>
+  </aside>
   <div id="orca-stash" hidden></div>
   <div id="error-cards"></div>
   <script src="vendor/marked.umd.js"></script>

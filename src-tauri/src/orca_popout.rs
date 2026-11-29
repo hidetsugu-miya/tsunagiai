@@ -22,7 +22,7 @@ use tauri::{
 #[cfg(test)]
 use ts_rs::TS;
 
-use crate::orca::OrcaStatus;
+use crate::{orca::OrcaStatus, orca_files::OrcaDeleteEntry};
 
 /// The label of a window made here is this and a number: `tab-1`, `tab-2`. The capabilities name them `tab-*`.
 const PREFIX: &str = "tab-";
@@ -116,7 +116,18 @@ pub enum PopoutContent {
     Todo(PopoutTodo),
 }
 
-/// A tab of the screen that is in a window: its id and project (which `orca_panes` keeps its place under), the name and the status its header shows, where it is (`environment`: null for this machine) and what it shows.
+/// The worktree that the right pane of a window (A-46, A-18) shows: its path, the heading (`{repo} ・ {branch}`), and its git branch (null when the branch is no button of A-25).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(test, derive(TS))]
+#[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
+#[serde(rename_all = "camelCase")]
+pub struct PopoutFiles {
+    pub path: String,
+    pub label: String,
+    pub branch: Option<String>,
+}
+
+/// A tab of the screen that is in a window: its id and project (which `orca_panes` keeps its place under), the name and the status its header shows, where it is (`environment`: null for this machine), the worktree of its right pane (`files`: none for a task of Todoist or a tab with no worktree) and what it shows.
 /// The texts are from the list of Orca, so the page draws them as text.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
@@ -129,6 +140,7 @@ pub struct PopoutTab {
     pub status: OrcaStatus,
     pub label: String,
     pub environment: Option<String>,
+    pub files: Option<PopoutFiles>,
     pub content: PopoutContent,
 }
 
@@ -150,7 +162,8 @@ pub struct PopoutDefinition {
 }
 
 /// What the owner did in a window, which the screen carries out: the tab is closed (the red button), it goes back to its pane, its editor asked for the definition of a name, which the screen shows in its own pane,
-/// the definition tab of the window asked to open a place (`query` is the tab's question), or the database tab of the window found its connection lost.
+/// the definition tab of the window asked to open a place (`query` is the tab's question), the database tab of the window found its connection lost,
+/// or the right pane of the window asked to open a file or a diff (working tree or commit) in the main window's work pane, or told of a branch switch, a picked worktree, deleted entries or a moved entry.
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -178,6 +191,40 @@ pub enum PopoutAction {
         tab: String,
         connection: String,
         error: String,
+    },
+    OpenFile {
+        tab: String,
+        path: String,
+        relative: String,
+    },
+    OpenDiff {
+        tab: String,
+        path: String,
+        relative: String,
+        commit: Option<PopoutCommit>,
+    },
+    BranchSwitched {
+        tab: String,
+        path: String,
+        branch: String,
+    },
+    WorktreePicked {
+        tab: String,
+        path: String,
+        name: String,
+        #[serde(rename = "gitBranch")]
+        git_branch: String,
+    },
+    FilesDeleted {
+        tab: String,
+        path: String,
+        deleted: Vec<OrcaDeleteEntry>,
+    },
+    FileMoved {
+        tab: String,
+        path: String,
+        from: String,
+        to: String,
     },
 }
 
@@ -252,6 +299,15 @@ const TODO_PROJECT: &str = "todo";
 /// The most that the id of a task holds.
 const MAX_TASK_ID: usize = 64;
 
+fn check_commit(c: &PopoutCommit) -> Result<(), String> {
+    check_text("コミット", &c.id)?;
+    check_text("コミット", &c.short_id)?;
+    for text in [&c.parent_id, &c.old_relative].into_iter().flatten() {
+        check_text("コミット", text)?;
+    }
+    Ok(())
+}
+
 /// Checks what the screen gave: every text is one line of a size that Orca's list can hold, and a tab that has a terminal names it.
 fn check(tab: &PopoutTab) -> Result<(), String> {
     check_text("タブ", &tab.tab)?;
@@ -265,6 +321,15 @@ fn check(tab: &PopoutTab) -> Result<(), String> {
     }
     if let Some(environment) = &tab.environment {
         check_text("接続先", environment)?;
+    }
+    if let Some(files) = &tab.files {
+        check_text("パス", &files.path)?;
+        if files.label.len() > MAX_TEXT || files.label.chars().any(char::is_control) {
+            return Err("worktree の名前が正しくありません".into());
+        }
+        if let Some(branch) = &files.branch {
+            check_text("ブランチ", branch)?;
+        }
     }
     match &tab.content {
         PopoutContent::Claude(t) | PopoutContent::Terminal(t) => {
@@ -284,11 +349,7 @@ fn check(tab: &PopoutTab) -> Result<(), String> {
             check_text("パス", &d.path)?;
             check_text("ファイル", &d.relative)?;
             if let Some(c) = &d.commit {
-                check_text("コミット", &c.id)?;
-                check_text("コミット", &c.short_id)?;
-                for text in [&c.parent_id, &c.old_relative].into_iter().flatten() {
-                    check_text("コミット", text)?;
-                }
+                check_commit(c)?;
             }
         }
         PopoutContent::Definition(q) => {
@@ -305,7 +366,7 @@ fn check(tab: &PopoutTab) -> Result<(), String> {
             }
         }
         PopoutContent::Todo(t) => {
-            // The tab is the task's own (`todo:{id}`), of the Todo screen: no Orca project and no place of its own.
+            // The tab is the task's own (`todo:{id}`), of the Todo screen: no Orca project, no place and no right pane of its own.
             if t.id.is_empty()
                 || t.id.len() > MAX_TASK_ID
                 || !t.id.bytes().all(|b| b.is_ascii_alphanumeric())
@@ -315,6 +376,7 @@ fn check(tab: &PopoutTab) -> Result<(), String> {
             if tab.tab != format!("todo:{}", t.id)
                 || tab.project != TODO_PROJECT
                 || tab.environment.is_some()
+                || tab.files.is_some()
             {
                 return Err("タスクのタブが正しくありません".into());
             }
@@ -463,6 +525,132 @@ impl Table {
             }),
             _ => Err("このウィンドウの接続ではありません".into()),
         }
+    }
+
+    /// The slot of a window that has a right pane of its own (any development-screen tab with a worktree; a Todo tab has none).
+    fn files_slot(&self, label: &str) -> Result<&Slot, String> {
+        let slot = self
+            .slots
+            .get(label)
+            .ok_or("このウィンドウにタブがありません")?;
+        if matches!(slot.tab.content, PopoutContent::Todo(_)) || slot.tab.files.is_none() {
+            return Err("このウィンドウにはファイル欄がありません".into());
+        }
+        Ok(slot)
+    }
+
+    fn open_file_of(
+        &self,
+        label: &str,
+        path: String,
+        relative: String,
+    ) -> Result<PopoutAction, String> {
+        let slot = self.files_slot(label)?;
+        check_text("パス", &path)?;
+        check_text("ファイル", &relative)?;
+        Ok(PopoutAction::OpenFile {
+            tab: slot.tab.tab.clone(),
+            path,
+            relative,
+        })
+    }
+
+    fn open_diff_of(
+        &self,
+        label: &str,
+        path: String,
+        relative: String,
+        commit: Option<PopoutCommit>,
+    ) -> Result<PopoutAction, String> {
+        let slot = self.files_slot(label)?;
+        check_text("パス", &path)?;
+        check_text("ファイル", &relative)?;
+        if let Some(c) = &commit {
+            check_commit(c)?;
+        }
+        Ok(PopoutAction::OpenDiff {
+            tab: slot.tab.tab.clone(),
+            path,
+            relative,
+            commit,
+        })
+    }
+
+    fn branch_switched_of(
+        &self,
+        label: &str,
+        path: String,
+        branch: String,
+    ) -> Result<PopoutAction, String> {
+        let slot = self.files_slot(label)?;
+        check_text("パス", &path)?;
+        check_text("ブランチ", &branch)?;
+        Ok(PopoutAction::BranchSwitched {
+            tab: slot.tab.tab.clone(),
+            path,
+            branch,
+        })
+    }
+
+    fn worktree_picked_of(
+        &self,
+        label: &str,
+        path: String,
+        name: String,
+        git_branch: String,
+    ) -> Result<PopoutAction, String> {
+        let slot = self.files_slot(label)?;
+        check_text("パス", &path)?;
+        check_text("名前", &name)?;
+        if git_branch.len() > MAX_TEXT || git_branch.chars().any(char::is_control) {
+            return Err("ブランチが正しくありません".into());
+        }
+        Ok(PopoutAction::WorktreePicked {
+            tab: slot.tab.tab.clone(),
+            path,
+            name,
+            git_branch,
+        })
+    }
+
+    fn files_deleted_of(
+        &self,
+        label: &str,
+        path: String,
+        deleted: Vec<OrcaDeleteEntry>,
+    ) -> Result<PopoutAction, String> {
+        let slot = self.files_slot(label)?;
+        check_text("パス", &path)?;
+        if deleted.is_empty() || deleted.len() > 1000 {
+            return Err("削除されたファイルが正しくありません".into());
+        }
+        for entry in &deleted {
+            check_text("ファイル", &entry.relative)?;
+        }
+        Ok(PopoutAction::FilesDeleted {
+            tab: slot.tab.tab.clone(),
+            path,
+            deleted,
+        })
+    }
+
+    fn file_moved_of(
+        &self,
+        label: &str,
+        path: String,
+        from: String,
+        to: String,
+    ) -> Result<PopoutAction, String> {
+        let slot = self.files_slot(label)?;
+        check_text("パス", &path)?;
+        check_text("移動元", &from)?;
+        check_text("移動先", &to)?;
+        Ok(PopoutAction::FileMoved {
+            tab: slot.tab.tab.clone(),
+            path,
+            from,
+            to,
+        })
     }
 
     /// What the owner did in the window `label`, as the screen is told; none for a window that holds no tab.
@@ -704,6 +892,107 @@ pub fn orca_popout_lost(
     tell_screen(&state, action)
 }
 
+/// The right pane of a window asks to open a file (A-46, A-18): the screen opens it as a tab of its work pane.
+#[tauri::command]
+pub fn orca_popout_open_file(
+    window: WebviewWindow,
+    state: State<'_, Popouts>,
+    path: String,
+    relative: String,
+) -> Result<(), String> {
+    if !is_popout(window.label()) {
+        return Err("このウィンドウは開けません".into());
+    }
+    let action = state.table().open_file_of(window.label(), path, relative);
+    tell_screen(&state, action)
+}
+
+/// The right pane of a window asks to open a working-tree diff or a commit diff (A-46, A-24, A-27): the screen opens it as a tab of its work pane.
+#[tauri::command]
+pub fn orca_popout_open_diff(
+    window: WebviewWindow,
+    state: State<'_, Popouts>,
+    path: String,
+    relative: String,
+    commit: Option<PopoutCommit>,
+) -> Result<(), String> {
+    if !is_popout(window.label()) {
+        return Err("このウィンドウは開けません".into());
+    }
+    let action = state
+        .table()
+        .open_diff_of(window.label(), path, relative, commit);
+    tell_screen(&state, action)
+}
+
+/// The right pane of a window switched the branch of a worktree (A-46, A-25): the screen rereads its tabs and list.
+#[tauri::command]
+pub fn orca_popout_branch_switched(
+    window: WebviewWindow,
+    state: State<'_, Popouts>,
+    path: String,
+    branch: String,
+) -> Result<(), String> {
+    if !is_popout(window.label()) {
+        return Err("このウィンドウは知らせられません".into());
+    }
+    let action = state
+        .table()
+        .branch_switched_of(window.label(), path, branch);
+    tell_screen(&state, action)
+}
+
+/// The right pane of a window picked a worktree in the branch list (A-46, A-25): the screen remembers an unlisted git worktree.
+#[tauri::command]
+pub fn orca_popout_worktree_picked(
+    window: WebviewWindow,
+    state: State<'_, Popouts>,
+    path: String,
+    name: String,
+    git_branch: String,
+) -> Result<(), String> {
+    if !is_popout(window.label()) {
+        return Err("このウィンドウは知らせられません".into());
+    }
+    let action = state
+        .table()
+        .worktree_picked_of(window.label(), path, name, git_branch);
+    tell_screen(&state, action)
+}
+
+/// The right pane of a window deleted files or folders (A-46, A-18): the screen closes editor tabs that held them.
+#[tauri::command]
+pub fn orca_popout_files_deleted(
+    window: WebviewWindow,
+    state: State<'_, Popouts>,
+    path: String,
+    deleted: Vec<OrcaDeleteEntry>,
+) -> Result<(), String> {
+    if !is_popout(window.label()) {
+        return Err("このウィンドウは知らせられません".into());
+    }
+    let action = state
+        .table()
+        .files_deleted_of(window.label(), path, deleted);
+    tell_screen(&state, action)
+}
+
+/// The right pane of a window moved or renamed a file or folder (A-46, A-18): the screen updates open editor tabs to the new path.
+#[tauri::command]
+pub fn orca_popout_file_moved(
+    window: WebviewWindow,
+    state: State<'_, Popouts>,
+    path: String,
+    from: String,
+    to: String,
+) -> Result<(), String> {
+    if !is_popout(window.label()) {
+        return Err("このウィンドウは知らせられません".into());
+    }
+    let action = state.table().file_moved_of(window.label(), path, from, to);
+    tell_screen(&state, action)
+}
+
 /// The page of a window whose editor holds a file asks for the definition of a name (A-34): the screen shows it as a tab of its own pane, in the project of the file. The question must be about the window's own file.
 #[tauri::command]
 pub fn orca_popout_definition(
@@ -811,6 +1100,14 @@ mod tests {
         }
     }
 
+    fn files() -> PopoutFiles {
+        PopoutFiles {
+            path: "/work/a".into(),
+            label: "a ・ main".into(),
+            branch: Some("main".into()),
+        }
+    }
+
     fn tab(id: &str, handle: &str) -> PopoutTab {
         PopoutTab {
             tab: id.into(),
@@ -819,6 +1116,7 @@ mod tests {
             status: OrcaStatus::Working,
             label: "作業中".into(),
             environment: None,
+            files: Some(files()),
             content: PopoutContent::Terminal(terminal(handle)),
         }
     }
@@ -967,6 +1265,7 @@ mod tests {
             status: OrcaStatus::Done,
             label: String::new(),
             environment: Some("Studio".into()),
+            files: Some(files()),
             content: PopoutContent::File(PopoutFile {
                 path: "/work/a".into(),
                 relative: "src/main.rs".into(),
@@ -1047,7 +1346,7 @@ mod tests {
 
     #[test]
     fn a_file_tab_and_what_the_pages_tell_each_other_travel_as_written() {
-        let text = r#"{"tab":"file:3","project":"proj_a","title":"main.rs","status":"done","label":"","environment":"Studio","content":{"kind":"file","path":"/work/a","relative":"src/main.rs","server":null}}"#;
+        let text = r#"{"tab":"file:3","project":"proj_a","title":"main.rs","status":"done","label":"","environment":"Studio","files":{"path":"/work/a","label":"a ・ main","branch":"main"},"content":{"kind":"file","path":"/work/a","relative":"src/main.rs","server":null}}"#;
         let read: PopoutTab = serde_json::from_str(text).unwrap();
         assert_eq!(read, file_tab(None));
         assert_eq!(serde_json::to_string(&read).unwrap(), text);
@@ -1075,7 +1374,7 @@ mod tests {
 
     #[test]
     fn a_tab_travels_as_the_screen_writes_it() {
-        let text = r#"{"tab":"claude:p1","project":"proj_a","title":"t","status":"working","label":"作業中","environment":null,"content":{"kind":"claude","handle":"h1","path":"/w","stream":false,"ended":false}}"#;
+        let text = r#"{"tab":"claude:p1","project":"proj_a","title":"t","status":"working","label":"作業中","environment":null,"files":null,"content":{"kind":"claude","handle":"h1","path":"/w","stream":false,"ended":false}}"#;
         let read: PopoutTab = serde_json::from_str(text).unwrap();
         assert_eq!(
             read.content,
@@ -1097,6 +1396,7 @@ mod tests {
             status: OrcaStatus::Done,
             label: String::new(),
             environment: None,
+            files: Some(files()),
             content: PopoutContent::Diff(PopoutDiff {
                 path: "/work/a".into(),
                 relative: "src/main.rs".into(),
@@ -1122,6 +1422,7 @@ mod tests {
             status: OrcaStatus::Done,
             label: String::new(),
             environment: Some("Studio".into()),
+            files: Some(files()),
             content: PopoutContent::Definition(question()),
         }
     }
@@ -1134,6 +1435,7 @@ mod tests {
             status: OrcaStatus::Done,
             label: String::new(),
             environment: None,
+            files: Some(files()),
             content: PopoutContent::Database(PopoutDatabase {
                 connection: "p1".into(),
                 name: "shop".into(),
@@ -1154,6 +1456,7 @@ mod tests {
             status: OrcaStatus::Done,
             label: String::new(),
             environment: None,
+            files: None,
             content: PopoutContent::Todo(PopoutTodo { id: id.into() }),
         }
     }
@@ -1189,7 +1492,7 @@ mod tests {
 
     #[test]
     fn a_task_tab_travels_as_the_screen_writes_it_and_has_one_window() {
-        let text = r#"{"tab":"todo:k2","project":"todo","title":"レポートを書く","status":"done","label":"","environment":null,"content":{"kind":"todo","id":"k2"}}"#;
+        let text = r#"{"tab":"todo:k2","project":"todo","title":"レポートを書く","status":"done","label":"","environment":null,"files":null,"content":{"kind":"todo","id":"k2"}}"#;
         let read: PopoutTab = serde_json::from_str(text).unwrap();
         assert_eq!(read, todo_tab("k2"));
         assert_eq!(serde_json::to_string(&read).unwrap(), text);
@@ -1275,11 +1578,11 @@ mod tests {
 
     #[test]
     fn the_new_kinds_travel_as_the_screen_writes_them() {
-        let text = r#"{"tab":"diff:2","project":"proj_a","title":"main.rs","status":"done","label":"","environment":null,"content":{"kind":"diff","path":"/work/a","relative":"src/main.rs","commit":{"id":"abc123","shortId":"abc","parentId":"def456","oldRelative":null}}}"#;
+        let text = r#"{"tab":"diff:2","project":"proj_a","title":"main.rs","status":"done","label":"","environment":null,"files":{"path":"/work/a","label":"a ・ main","branch":"main"},"content":{"kind":"diff","path":"/work/a","relative":"src/main.rs","commit":{"id":"abc123","shortId":"abc","parentId":"def456","oldRelative":null}}}"#;
         let read: PopoutTab = serde_json::from_str(text).unwrap();
         assert_eq!(read, diff_tab(Some(commit())));
         assert_eq!(serde_json::to_string(&read).unwrap(), text);
-        let text = r#"{"tab":"database:3","project":"proj_a","title":"orders · shop","status":"done","label":"","environment":null,"content":{"kind":"database","connection":"p1","name":"shop","database":"shop","table":"orders","tab":"records","page":2,"sql":"select 1\nfrom t"}}"#;
+        let text = r#"{"tab":"database:3","project":"proj_a","title":"orders · shop","status":"done","label":"","environment":null,"files":{"path":"/work/a","label":"a ・ main","branch":"main"},"content":{"kind":"database","connection":"p1","name":"shop","database":"shop","table":"orders","tab":"records","page":2,"sql":"select 1\nfrom t"}}"#;
         let read: PopoutTab = serde_json::from_str(text).unwrap();
         assert_eq!(read, database(Some("orders"), "records"));
         assert_eq!(serde_json::to_string(&read).unwrap(), text);
@@ -1347,5 +1650,171 @@ mod tests {
             panic!("not a Lost");
         };
         assert_eq!(error.chars().count(), MAX_TEXT);
+    }
+
+    #[test]
+    fn files_context_is_checked_and_refused_on_todo_tabs() {
+        let mut with_no_branch = tab("orca:t1", "t1");
+        with_no_branch.files = Some(PopoutFiles {
+            path: "/work/a".into(),
+            label: String::new(),
+            branch: None,
+        });
+        assert!(check(&with_no_branch).is_ok());
+
+        for bad in [
+            PopoutFiles {
+                path: String::new(),
+                label: "a".into(),
+                branch: None,
+            },
+            PopoutFiles {
+                path: "/work/a".into(),
+                label: "a\nb".into(),
+                branch: None,
+            },
+            PopoutFiles {
+                path: "/work/a".into(),
+                label: "a".into(),
+                branch: Some(String::new()),
+            },
+            PopoutFiles {
+                path: "/work/a".into(),
+                label: "a".into(),
+                branch: Some("main\n".into()),
+            },
+        ] {
+            let t = PopoutTab {
+                files: Some(bad),
+                ..tab("orca:t1", "t1")
+            };
+            assert!(check(&t).is_err(), "{t:?}");
+        }
+
+        // A Todo tab has no right pane.
+        let mut todo_with_files = todo_tab("k2");
+        todo_with_files.files = Some(files());
+        assert!(check(&todo_with_files).is_err());
+    }
+
+    #[test]
+    fn right_pane_actions_validate_inputs_and_refuse_todo_or_missing_files() {
+        let mut table = Table::default();
+        table.open(tab("orca:t1", "t1")).unwrap();
+        table.open(todo_tab("k2")).unwrap();
+        let mut no_files = tab("orca:t2", "t2");
+        no_files.files = None;
+        table.open(no_files).unwrap();
+
+        let open_file = table
+            .open_file_of("tab-1", "/work/a".into(), "src/main.rs".into())
+            .unwrap();
+        assert_eq!(
+            serde_json::to_value(&open_file).unwrap(),
+            serde_json::json!({ "kind": "openFile", "tab": "orca:t1", "path": "/work/a", "relative": "src/main.rs" })
+        );
+        assert!(table
+            .open_file_of("tab-1", "".into(), "a.rs".into())
+            .is_err());
+        assert!(table
+            .open_file_of("tab-1", "/work/a".into(), "a\nb".into())
+            .is_err());
+        assert!(table
+            .open_file_of("tab-2", "/work/a".into(), "a.rs".into())
+            .is_err());
+        assert!(table
+            .open_file_of("tab-3", "/work/a".into(), "a.rs".into())
+            .is_err());
+        assert!(table
+            .open_file_of("tab-9", "/work/a".into(), "a.rs".into())
+            .is_err());
+
+        let open_diff = table
+            .open_diff_of(
+                "tab-1",
+                "/work/a".into(),
+                "src/main.rs".into(),
+                Some(commit()),
+            )
+            .unwrap();
+        assert_eq!(
+            serde_json::to_value(&open_diff).unwrap()["kind"],
+            "openDiff"
+        );
+        assert!(table
+            .open_diff_of(
+                "tab-1",
+                "/work/a".into(),
+                "src/main.rs".into(),
+                Some(PopoutCommit {
+                    id: String::new(),
+                    ..commit()
+                })
+            )
+            .is_err());
+
+        let switched = table
+            .branch_switched_of("tab-1", "/work/a".into(), "feat".into())
+            .unwrap();
+        assert_eq!(
+            serde_json::to_value(&switched).unwrap(),
+            serde_json::json!({ "kind": "branchSwitched", "tab": "orca:t1", "path": "/work/a", "branch": "feat" })
+        );
+        assert!(table
+            .branch_switched_of("tab-1", "/work/a".into(), "".into())
+            .is_err());
+
+        let picked = table
+            .worktree_picked_of("tab-1", "/work/b".into(), "b".into(), "".into())
+            .unwrap();
+        assert_eq!(
+            serde_json::to_value(&picked).unwrap(),
+            serde_json::json!({ "kind": "worktreePicked", "tab": "orca:t1", "path": "/work/b", "name": "b", "gitBranch": "" })
+        );
+        assert!(table
+            .worktree_picked_of("tab-1", "/work/b".into(), "".into(), "main".into())
+            .is_err());
+        assert!(table
+            .worktree_picked_of("tab-1", "/work/b".into(), "b".into(), "a\nb".into())
+            .is_err());
+
+        let deleted = table
+            .files_deleted_of(
+                "tab-1",
+                "/work/a".into(),
+                vec![OrcaDeleteEntry {
+                    relative: "src/old.rs".into(),
+                    folder: false,
+                }],
+            )
+            .unwrap();
+        assert_eq!(
+            serde_json::to_value(&deleted).unwrap()["kind"],
+            "filesDeleted"
+        );
+        assert!(table
+            .files_deleted_of("tab-1", "/work/a".into(), vec![])
+            .is_err());
+        assert!(table
+            .files_deleted_of(
+                "tab-1",
+                "/work/a".into(),
+                vec![OrcaDeleteEntry {
+                    relative: "".into(),
+                    folder: false,
+                }]
+            )
+            .is_err());
+
+        let moved = table
+            .file_moved_of("tab-1", "/work/a".into(), "a.rs".into(), "b.rs".into())
+            .unwrap();
+        assert_eq!(
+            serde_json::to_value(&moved).unwrap(),
+            serde_json::json!({ "kind": "fileMoved", "tab": "orca:t1", "path": "/work/a", "from": "a.rs", "to": "b.rs" })
+        );
+        assert!(table
+            .file_moved_of("tab-1", "/work/a".into(), "a.rs".into(), "".into())
+            .is_err());
     }
 }

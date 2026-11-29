@@ -4234,6 +4234,43 @@ describe("orca: a tab in a window of its own (A-46)", () => {
     expect(await tabTitles()).toEqual(["Write the docs", "bash"]);
   });
 
+  it("opens a file and a diff in the main work pane when a popout window's right pane asks for them, and reacts to delete, move and branch switch", async () => {
+    await open({ orca_popout_main: [shell] });
+    await awayIs([zsh]);
+    await mock("orca_file_read", { content: "fn main() {}\n", crlf: false, signature: "s1", language: "rust" });
+    await sendPopout({ kind: "openFile", tab: zsh, path: "/work/example-app", relative: "src/main.rs" });
+    await browser.waitUntil(async () => (await tabTitles()).includes("main.rs"), { timeoutMsg: "file tab never opened" });
+
+    // Move updates the open editor tab title.
+    await sendPopout({ kind: "fileMoved", tab: zsh, path: "/work/example-app", from: "src/main.rs", to: "src/app.rs" });
+    await browser.waitUntil(async () => (await tabTitles()).includes("app.rs"), { timeoutMsg: "moved file tab never updated" });
+    expect(await tabTitles()).not.toContain("main.rs");
+
+    // Delete closes the open editor tab.
+    await sendPopout({ kind: "filesDeleted", tab: zsh, path: "/work/example-app", deleted: [{ relative: "src/app.rs", folder: false }] });
+    await browser.waitUntil(async () => !(await tabTitles()).includes("app.rs"), { timeoutMsg: "deleted file tab never closed" });
+
+    // Open diff (working tree and commit).
+    await mock("orca_file_diff", { rows: [], missing: false, binary: false });
+    await sendPopout({ kind: "openDiff", tab: zsh, path: "/work/example-app", relative: "src/lib.rs", commit: null });
+    await browser.waitUntil(async () => (await tabTitles()).includes("lib.rs"), { timeoutMsg: "diff tab never opened" });
+
+    await mock("orca_commit_file_diff", { rows: [], missing: false, binary: false });
+    await sendPopout({
+      kind: "openDiff",
+      tab: zsh,
+      path: "/work/example-app",
+      relative: "src/lib.rs",
+      commit: { id: "abc123", shortId: "abc", parentId: "def456", oldRelative: null },
+    });
+    await browser.waitUntil(async () => (await tabTitles()).includes("lib.rs abc"), { timeoutMsg: "commit diff tab never opened" });
+
+    // Branch switched triggers a refresh of the Orca list.
+    const reread = await mock("orca_overview", overview());
+    await sendPopout({ kind: "branchSwitched", tab: zsh, path: "/work/example-app", branch: "feat/x" });
+    await waitForCalls(reread);
+  });
+
   // A file (A-18) and the scratchpad (A-29): the editor of a tab is held by the page that shows it, so the tab is saved and closed here before the window opens it again.
   describe("a file", () => {
     const memo = { relative: ".orca/scratchpad/memo.md", existed: false };
@@ -5727,7 +5764,7 @@ describe("orca: Claude Code opens an HTML preview (A-45)", () => {
   const layout = (root: PaneNode, focus: string): PaneLayout => ({ root, focus });
   const callsWith = async (kind: string) => (await callsOf("orca_panes")).filter((c) => (c as { op: { kind: string } | null }).op?.kind === kind);
   // The tab as `orca_popout_open` takes it: the file in a window of its own (A-46).
-  const inWindow = (path = request.path, relative = request.relative) => popoutTab(tab, "", "page.html", { label: "", content: { kind: "file", path, relative, server: null } });
+  const inWindow = (path = request.path, relative = request.relative, branch = "feat/a") => popoutTab(tab, "", "page.html", { label: "", files: { path, label: `example-app ・ ${branch}`, branch }, content: { kind: "file", path, relative, server: null } });
   // The tabs the latest call of `orca_panes` says are in a window.
   const awayIs = (want: string[]) => browser.waitUntil(async () => JSON.stringify(((await callsOf("orca_panes")).at(-1) as { away: string[] }).away) === JSON.stringify(want), { timeoutMsg: `the tabs in a window never became ${want.join()}` });
   const inPane = () => browser.waitUntil(async () => (await tabTitles()).includes("page.html"), { timeoutMsg: "the tab never stayed in its pane" });
@@ -5819,7 +5856,7 @@ describe("orca: Claude Code opens an HTML preview (A-45)", () => {
     expect(await callsOf(overview)).toHaveLength(1);
     expect(await callsOf("orca_file_read")).toEqual([]);
     await release(overview, orcaOverview(sample(), [...worktrees(), made]));
-    expect(await waitForCalls("orca_popout_open")).toEqual([{ tab: inWindow("/work/example-app-b", "page.html") }]);
+    expect(await waitForCalls("orca_popout_open")).toEqual([{ tab: inWindow("/work/example-app-b", "page.html", "feat/b") }]);
   });
 
   it("opens nothing when the check of Rust refuses, and the answer holds its reason", async () => {

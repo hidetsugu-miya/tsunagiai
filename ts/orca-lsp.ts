@@ -793,9 +793,11 @@ export function initLsp(on: { changed: (place: LspPlace) => void; started: (laun
     void detect(generation);
   };
   $("orca-lsp-ssh").onchange = () => queue(() => saveNow({ sshHost: textOf($("orca-lsp-ssh") as HTMLSelectElement) }));
-  window.__TAURI__.event.listen<LspStatusEvent>("lsp-status", ({ payload }) => {
-    const key = keyOf(payload.environment ?? null, payload.worktree, payload.server);
-    statuses.set(key, payload.status);
-    if (pane?.target === (payload.environment ?? null) && pane?.path === payload.worktree) drawState();
-  });
+  window.__TAURI__.event
+    .listen<LspStatusEvent>("lsp-status", ({ payload }) => {
+      const key = keyOf(payload.environment ?? null, payload.worktree, payload.server);
+      statuses.set(key, payload.status);
+      if (pane?.target === (payload.environment ?? null) && pane?.path === payload.worktree) drawState();
+    })
+    .catch(() => {});
 }

@@ -8,14 +8,16 @@
 // What the editor of a file window opens next (the definition of a name, A-34) comes from the window by the same channel, and the screen shows it in its own pane.
 // The tab of a task of the Todo screen (T-11) is held here the same way, by its id `todo:{id}`, with a second owner: the Todo screen (`TodoPopoutHost`). The Orca screen never sees it (`syncPopouts` leaves it out), and the Todo screen sees only its own.
 // A task's tab of the Orca work pane (A-49) can be put in the same window; the window then goes back to where it came from (`home`): the button at the right end opens the tab in the work pane again, in the Todo screen's own windows the strip of the Todo screen.
+import type { OrcaDeleteEntry } from "./bindings/OrcaDeleteEntry";
 import type { PopoutAction } from "./bindings/PopoutAction";
 import type { PopoutTab } from "./bindings/PopoutTab";
 import { invoke } from "./ipc.js";
 import type { DefinitionOpen, DefinitionQuery } from "./orca-definition.js";
+import type { DiffCommit } from "./orca-diff.js";
 import { reserveId } from "./orca-editor.js";
 
 // What the screen does for the windows: draws itself again, closes a tab as its pane's × does (and says whether it was closed), opens a file again in its pane (the window of a file was put back), shows the definition that the editor of a window asked for,
-// opens a place that the definition tab of a window asked for, drops a connection that the database tab of a window found lost, and shows a failure.
+// opens a place that the definition tab of a window asked for, drops a connection that the database tab of a window found lost, handles actions from the window's right pane (open file / diff, branch switch, worktree pick, file delete / move), and shows a failure.
 export interface PopoutHost {
   changed: () => void;
   close: (project: string, tab: string) => Promise<boolean>;
@@ -23,6 +25,12 @@ export interface PopoutHost {
   definition: (query: DefinitionQuery) => void;
   place: (place: DefinitionOpen) => void;
   lost: (connection: string, error: string) => void;
+  openFile: (entry: PopoutTab, path: string, relative: string) => void;
+  openDiff: (entry: PopoutTab, path: string, relative: string, commit: DiffCommit | null) => void;
+  branchSwitched: (entry: PopoutTab, path: string, branch: string) => void;
+  worktreePicked: (entry: PopoutTab, path: string, name: string, gitBranch: string) => void;
+  filesDeleted: (entry: PopoutTab, path: string, deleted: OrcaDeleteEntry[]) => void;
+  fileMoved: (entry: PopoutTab, path: string, from: string, to: string) => void;
   failed: (e: unknown) => void;
 }
 
@@ -34,7 +42,21 @@ export interface TodoPopoutHost {
 }
 
 const windows = new Map<string, PopoutTab>();
-let host: PopoutHost = { changed: () => {}, close: async () => false, reopen: () => {}, definition: () => {}, place: () => {}, lost: () => {}, failed: () => {} };
+let host: PopoutHost = {
+  changed: () => {},
+  close: async () => false,
+  reopen: () => {},
+  definition: () => {},
+  place: () => {},
+  lost: () => {},
+  openFile: () => {},
+  openDiff: () => {},
+  branchSwitched: () => {},
+  worktreePicked: () => {},
+  filesDeleted: () => {},
+  fileMoved: () => {},
+  failed: () => {},
+};
 
 // Whether the tab `tab` is in a window.
 export const isAway = (tab: string) => windows.has(tab);
@@ -111,6 +133,30 @@ async function act(action: PopoutAction) {
   }
   if (action.kind === "lost") {
     if (entry !== undefined) host.lost(action.connection, action.error);
+    return;
+  }
+  if (action.kind === "openFile") {
+    if (entry !== undefined) host.openFile(entry, action.path, action.relative);
+    return;
+  }
+  if (action.kind === "openDiff") {
+    if (entry !== undefined) host.openDiff(entry, action.path, action.relative, action.commit);
+    return;
+  }
+  if (action.kind === "branchSwitched") {
+    if (entry !== undefined) host.branchSwitched(entry, action.path, action.branch);
+    return;
+  }
+  if (action.kind === "worktreePicked") {
+    if (entry !== undefined) host.worktreePicked(entry, action.path, action.name, action.gitBranch);
+    return;
+  }
+  if (action.kind === "filesDeleted") {
+    if (entry !== undefined) host.filesDeleted(entry, action.path, action.deleted);
+    return;
+  }
+  if (action.kind === "fileMoved") {
+    if (entry !== undefined) host.fileMoved(entry, action.path, action.from, action.to);
     return;
   }
   if (entry !== undefined && action.kind === "close" && entry.content.kind !== "file" && !(await host.close(entry.project, entry.tab))) return;

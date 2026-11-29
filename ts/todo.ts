@@ -229,7 +229,7 @@ function renderSide() {
 }
 
 // The tab of the task `id` as a window of its own (T-11): the window shows the task as Todoist has it now, with the name of the tab as its title.
-const popoutOf = (id: string, title: string): PopoutTab => ({ tab: windowOf(id), project: "todo", title, status: "done", label: "", environment: null, content: { kind: "todo", id } });
+const popoutOf = (id: string, title: string): PopoutTab => ({ tab: windowOf(id), project: "todo", title, status: "done", label: "", environment: null, files: null, content: { kind: "todo", id } });
 
 // Puts the tab of the task `id` in a window: it leaves the strip at once (its neighbour is selected, and what was typed in its description is dropped), and comes back when the window could not be made.
 async function popOutTask(id: string) {

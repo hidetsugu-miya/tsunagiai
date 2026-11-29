@@ -2076,15 +2076,20 @@ button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cur
 #orca-peek-head .icon-btn { flex: none; width: 28px; height: 28px; }
 #orca-peek-head .icon-btn svg { width: 16px; height: 16px; }
 #orca-peek-term { position: relative; flex: 1; min-height: 0; background: var(--term-bg); }
-/* A-46: the page of the window of a tab (popout.html): its header is the title bar (the traffic lights sit at its left, as on the main window, A-23), and the terminal fills the rest. */
-body#popout { flex-direction: column; overflow: hidden; }
+/* A-46: the page of the window of a tab (popout.html): its header is the title bar (the traffic lights sit at its left, as on the main window, A-23), and the terminal fills the rest. With the right pane open, `#popout-main` and `#orca-files` sit side by side. */
+body#popout { flex-direction: row; overflow: hidden; }
+#popout-main { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; }
 #popout-head { flex: none; display: flex; align-items: center; gap: 2px; box-sizing: border-box; height: 40px; padding: 0 8px 0 84px; border-bottom: 1px solid var(--line); background: var(--bar); }
 #popout-title { flex: 1 1 0; min-width: 0; display: flex; align-items: center; justify-content: center; gap: 8px; font-size: calc(13px * var(--fs)); font-weight: 600; }
 #popout-icon { flex: none; display: inline-flex; }
 #popout-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#popout-modes { flex: none; display: flex; align-items: center; gap: 2px; }
+#popout-modes .orca-tab-mode { margin-left: 0; }
+#popout-sep { flex: none; width: 1px; height: 16px; margin: 0 4px; background: var(--line); }
 #popout-head .icon-btn { flex: none; width: 28px; height: 28px; color: var(--ink-soft); }
 #popout-head .icon-btn svg { width: 16px; height: 16px; }
 #popout-head .icon-btn[aria-pressed="true"] { background: var(--soft); color: var(--accent); }
+body#popout #orca-files-bar { min-height: 40px; }
 #popout-term { position: relative; flex: 1; min-height: 0; background: var(--term-bg); }
 #popout-file { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--surface); }
 /* T-11: the window of a task holds the detail of the Todo screen (#todo-detail, whose rules apply), scrolled as #todo-pane is. */

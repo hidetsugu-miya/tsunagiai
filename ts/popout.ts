@@ -10,8 +10,11 @@ import type { PopoutPage } from "./bindings/PopoutPage";
 import type { PopoutTab } from "./bindings/PopoutTab";
 import { $, tag } from "./dom.js";
 import { periodMs } from "./e2e-timers.js";
-import { CLOSE_SVG, fillIcons } from "./icons.js";
+import { initHint } from "./hint.js";
+import { BRANCH_SVG, CLOSE_SVG, DATABASE_SVG, fillIcons, FOLDER_SVG, SERVER_SVG, TICKET_SVG, TODO_SVG } from "./icons.js";
 import { invoke } from "./ipc.js";
+import { initMenu } from "./menu.js";
+import { initSplit } from "./split.js";
 import { initToast, toast } from "./toast.js";
 import { initTooltip } from "./tooltip.js";
 import { setCopy, setCsvReport } from "./database-work.js";
@@ -20,14 +23,26 @@ import { initFileDrops } from "./orca-attach.js";
 import { closeDatabaseTab, initDatabaseTabs, restoreDatabaseTab, showDatabaseTabs } from "./orca-database-tabs.js";
 import { closeDefinition, initDefinition, openDefinition, showDefinitions } from "./orca-definition.js";
 import { closeDiff, openDiff, refreshDiffs, showDiffs } from "./orca-diff.js";
+import { type FilesContext, type FilesMode, filesShown, initOrcaFiles, openFilesAs, refreshFiles, syncFiles, toggleFiles } from "./orca-files.js";
+import { initLsp } from "./orca-lsp.js";
 import { databaseIcon, definitionIcon, diffIcon, fileIcon, lockIcon, statusIcon, todoIcon } from "./orca-status.js";
 import { showTodo } from "./todo-window.js";
 import { applyTerminalFont, applyTerminalSettings, applyTerminalTheme, hideTerminals, initOrcaTerminal, showTerminals } from "./orca-terminal.js";
 
 const OWNER = "orca-popout";
+const MODES: readonly [FilesMode, string, string][] = [
+  ["files", "ファイル", FOLDER_SVG],
+  ["history", "履歴", BRANCH_SVG],
+  ["server", "言語サーバー", SERVER_SVG],
+  ["database", "データベース", DATABASE_SVG],
+  ["jira", "Jira", TICKET_SVG],
+  ["todo", "Todo", TODO_SVG],
+];
 
 // The tab the window shows now, as the screen last said it.
 let current: PopoutTab | null = null;
+// A worktree picked in the branch list of the right pane (A-25), kept for this window until another project or target is shown.
+let pickedWorktree: FilesContext | null = null;
 
 // A failure is written to the log and shown as a card (A-28), as `error-card.ts` does for the screens (which is not loaded here).
 function fail(e: unknown) {
@@ -120,6 +135,63 @@ function iconOf(tab: PopoutTab) {
   return statusIcon(tab.status, tab.label);
 }
 
+const hasRightPane = (tab: PopoutTab | null) => tab !== null && tab.content.kind !== "todo";
+
+function filesContextOf(tab: PopoutTab | null): FilesContext | null {
+  if (!hasRightPane(tab)) return null;
+  if (pickedWorktree !== null && pickedWorktree.project === tab!.project && pickedWorktree.target === tab!.environment) return pickedWorktree;
+  pickedWorktree = null;
+  if (tab!.files === null) return null;
+  return { target: tab!.environment, path: tab!.files.path, label: tab!.files.label, project: tab!.project, branch: tab!.files.branch };
+}
+
+function drawModeButtons() {
+  const box = $("popout-modes");
+  const sep = $("popout-sep");
+  if (!hasRightPane(current)) {
+    box.replaceChildren();
+    box.hidden = true;
+    sep.hidden = true;
+    if (filesShown()) toggleFiles();
+    return;
+  }
+  if (box.childElementCount === 0) {
+    for (const [mode, label, svg] of MODES) {
+      const button = tag("button", "icon-btn orca-tab-mode");
+      button.type = "button";
+      button.dataset.mode = mode;
+      button.setAttribute("aria-label", label);
+      button.setAttribute("aria-pressed", "false");
+      button.innerHTML = svg;
+      button.onclick = () => openRightPane(mode);
+      box.append(button);
+    }
+  }
+  const open = filesShown();
+  box.hidden = open;
+  sep.hidden = open;
+}
+
+function syncRightPane() {
+  drawModeButtons();
+  const ctx = filesContextOf(current);
+  const open = current?.content.kind === "file" && current.content.server === null && ctx !== null && current.content.path === ctx.path ? new Set([current.content.relative]) : new Set<string>();
+  syncFiles(ctx, open);
+}
+
+function openRightPane(next: FilesMode) {
+  openFilesAs(next);
+  drawModeButtons();
+  document.getElementById(`orca-files-mode-${next}`)?.focus({ preventScroll: true });
+}
+
+function closeRightPane(from: FilesMode) {
+  if (!filesShown()) return;
+  toggleFiles();
+  drawModeButtons();
+  document.querySelector<HTMLElement>(`#popout-modes .orca-tab-mode[data-mode="${from}"]`)?.focus({ preventScroll: true });
+}
+
 // Draws the header, and the tab under it.
 function draw(tab: PopoutTab) {
   current = tab;
@@ -127,6 +199,7 @@ function draw(tab: PopoutTab) {
   $("popout-name").textContent = tab.title;
   document.title = tab.title;
   (shows[tab.content.kind] as (tab: PopoutTab) => void)(tab);
+  syncRightPane();
 }
 
 // The font, the colors and Ghostty's settings that the Orca screen gives its terminals (A-13, A-14, A-20), read again each time the page is made.
@@ -173,7 +246,10 @@ async function init() {
   fillIcons();
   initToast();
   initTooltip();
+  initMenu();
+  initHint();
   initFileDrops();
+  initSplit(document.body, $("orca-files-split"), { side: "right", min: 0.15, max: 0.4, initial: 0.22, property: "--files-w" });
   initOrcaTerminal(fail, () => {});
   initOrcaEditor({
     changed: () => {
@@ -183,6 +259,51 @@ async function init() {
     definition: ({ tab: _tab, ...query }) => void invoke("orca_popout_definition", { query }).catch(fail),
     serve: () => {},
     mayAsk: () => true,
+  });
+  initLsp({ changed: () => {}, started: () => {} });
+  initOrcaFiles({
+    open: (relative) => {
+      const ctx = filesContextOf(current);
+      if (ctx !== null) void invoke("orca_popout_open_file", { path: ctx.path, relative }).catch(fail);
+    },
+    diff: (relative) => {
+      const ctx = filesContextOf(current);
+      if (ctx !== null) void invoke("orca_popout_open_diff", { path: ctx.path, relative, commit: null }).catch(fail);
+    },
+    commitDiff: (relative, commit) => {
+      const ctx = filesContextOf(current);
+      if (ctx !== null) void invoke("orca_popout_open_diff", { path: ctx.path, relative, commit }).catch(fail);
+    },
+    close: closeRightPane,
+    switched: (here, branch) => {
+      if (pickedWorktree !== null && pickedWorktree.path === here.path && pickedWorktree.target === here.target) {
+        const end = here.branch === null ? "" : ` ・ ${here.branch}`;
+        const repo = end !== "" && here.label.endsWith(end) ? here.label.slice(0, here.label.length - end.length) : here.label.split(" ・ ")[0];
+        pickedWorktree = { ...pickedWorktree, label: `${repo} ・ ${branch}`, branch };
+        syncRightPane();
+      }
+      void invoke("orca_popout_branch_switched", { path: here.path, branch }).catch(fail);
+    },
+    picked: (here, worktree) => {
+      const end = here.branch === null ? "" : ` ・ ${here.branch}`;
+      const repo = end !== "" && here.label.endsWith(end) ? here.label.slice(0, here.label.length - end.length) : here.label.split(" ・ ")[0];
+      const label = worktree.name ? `${repo} ・ ${worktree.name}` : repo;
+      pickedWorktree = { target: here.target, path: worktree.path, label, project: here.project, branch: worktree.gitBranch || null };
+      syncRightPane();
+      void invoke("orca_popout_worktree_picked", { path: worktree.path, name: worktree.name, gitBranch: worktree.gitBranch }).catch(fail);
+    },
+    read: () => {},
+    moved: () => {
+      if (current?.content.kind === "file") refreshEditors();
+      if (current?.content.kind === "diff") refreshDiffs();
+    },
+    watching: () => {},
+    deleted: (here, deleted) => {
+      if (deleted.length > 0) void invoke("orca_popout_files_deleted", { path: here.path, deleted }).catch(fail);
+    },
+    moving: async (here, from) => (to) => {
+      if (to !== null) void invoke("orca_popout_file_moved", { path: here.path, from, to }).catch(fail);
+    },
   });
   // What a definition tab opens, and a connection that a database tab found lost, are the screen's to show (A-46): the window tells it.
   initDefinition({ open: (place) => void invoke("orca_popout_place", { path: place.path, outside: place.outside, line: place.line, character: place.character }).catch(fail) });
@@ -195,14 +316,16 @@ async function init() {
       fail(e);
     }
   });
-  // The files and the diffs are read again by the clock while the window is seen, and once when it is seen again (the main screen does the same, A-18).
+  // The files, the diffs and the right pane are read again by the clock while the window is seen, and once when it is seen again (the main screen does the same, A-18).
   const reread = () => {
     if (document.hidden) return;
     refreshEditors();
     refreshDiffs();
+    refreshFiles(true);
   };
   window.setInterval(reread, periodMs("orcaClock", 10_000));
   document.addEventListener("visibilitychange", reread);
+  window.addEventListener("focus", () => refreshFiles());
   const pin = $<HTMLButtonElement>("popout-pin");
   pin.onclick = () => {
     const pinned = pin.getAttribute("aria-pressed") !== "true";

@@ -121,6 +121,7 @@ import type { OrcaStarted } from "./bindings/OrcaStarted";
 import type { OrcaViewport } from "./bindings/OrcaViewport";
 import type { PaneLayout } from "./bindings/PaneLayout";
 import type { PaneOp } from "./bindings/PaneOp";
+import type { PopoutCommit } from "./bindings/PopoutCommit";
 import type { PopoutDefinition } from "./bindings/PopoutDefinition";
 import type { PopoutTab } from "./bindings/PopoutTab";
 import type { PickedDue } from "./bindings/PickedDue";
@@ -549,6 +550,12 @@ export interface Commands {
   orca_popout_definition: { args: { query: PopoutDefinition }; result: null };
   orca_popout_place: { args: { path: string; outside: boolean; line: number; character: number }; result: null };
   orca_popout_lost: { args: { connection: string; error: string }; result: null };
+  orca_popout_open_file: { args: { path: string; relative: string }; result: null };
+  orca_popout_open_diff: { args: { path: string; relative: string; commit: PopoutCommit | null }; result: null };
+  orca_popout_branch_switched: { args: { path: string; branch: string }; result: null };
+  orca_popout_worktree_picked: { args: { path: string; name: string; gitBranch: string }; result: null };
+  orca_popout_files_deleted: { args: { path: string; deleted: OrcaDeleteEntry[] }; result: null };
+  orca_popout_file_moved: { args: { path: string; from: string; to: string }; result: null };
   // A-18: the entries of the folder `dir` (relative to the worktree; "" is its own folder) of the worktree at `path` of the target `environment`: the folders first, each with whether git ignores it. Not tried again: a failure carries its message.
   orca_files_list: { args: { path: string; dir: string; ignored: boolean; environment: string | null }; result: OrcaDir };
   orca_files_ignored: { args: { path: string; paths: string[]; environment: string | null }; result: string[] };

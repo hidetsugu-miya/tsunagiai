@@ -4380,7 +4380,7 @@ describe("todo: a task's tab in a window of its own (T-11)", () => {
   const tabTitles = () => textsOf("#todo-tabs .orca-tab-title");
   const selectedTitle = () => browser.execute(() => document.querySelector('#todo-tabs [aria-selected="true"] .orca-tab-title')?.textContent ?? null);
   // What the screen gives for the task `id`.
-  const windowOf = (id: string, title: string) => ({ tab: `todo:${id}`, project: "todo", title, status: "done", label: "", environment: null, content: { kind: "todo", id } });
+  const windowOf = (id: string, title: string) => ({ tab: `todo:${id}`, project: "todo", title, status: "done", label: "", environment: null, files: null, content: { kind: "todo", id } });
   const rightClick = (id: string) =>
     browser.execute(
       (tab, once) => {
