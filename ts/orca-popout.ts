@@ -31,6 +31,12 @@ export interface PopoutHost {
   worktreePicked: (entry: PopoutTab, path: string, name: string, gitBranch: string) => void;
   filesDeleted: (entry: PopoutTab, path: string, deleted: OrcaDeleteEntry[]) => void;
   fileMoved: (entry: PopoutTab, path: string, from: string, to: string) => void;
+  openDatabaseTable: (entry: PopoutTab, connection: string, name: string, database: string, table: string) => void;
+  openDatabaseQuery: (entry: PopoutTab, connection: string, name: string, database: string) => void;
+  databaseGone: (connection: string) => void;
+  openJira: (entry: PopoutTab, key: string, boardId: number) => void;
+  openJiraNew: (entry: PopoutTab, boardId: number, sprintId: number | null) => void;
+  openTodo: (entry: PopoutTab, id: string) => void;
   failed: (e: unknown) => void;
 }
 
@@ -55,6 +61,12 @@ let host: PopoutHost = {
   worktreePicked: () => {},
   filesDeleted: () => {},
   fileMoved: () => {},
+  openDatabaseTable: () => {},
+  openDatabaseQuery: () => {},
+  databaseGone: () => {},
+  openJira: () => {},
+  openJiraNew: () => {},
+  openTodo: () => {},
   failed: () => {},
 };
 
@@ -157,6 +169,30 @@ async function act(action: PopoutAction) {
   }
   if (action.kind === "fileMoved") {
     if (entry !== undefined) host.fileMoved(entry, action.path, action.from, action.to);
+    return;
+  }
+  if (action.kind === "openDatabaseTable") {
+    if (entry !== undefined) host.openDatabaseTable(entry, action.connection, action.name, action.database, action.table);
+    return;
+  }
+  if (action.kind === "openDatabaseQuery") {
+    if (entry !== undefined) host.openDatabaseQuery(entry, action.connection, action.name, action.database);
+    return;
+  }
+  if (action.kind === "databaseGone") {
+    if (entry !== undefined) host.databaseGone(action.connection);
+    return;
+  }
+  if (action.kind === "openJira") {
+    if (entry !== undefined) host.openJira(entry, action.key, action.boardId);
+    return;
+  }
+  if (action.kind === "openJiraNew") {
+    if (entry !== undefined) host.openJiraNew(entry, action.boardId, action.sprintId);
+    return;
+  }
+  if (action.kind === "openTodo") {
+    if (entry !== undefined) host.openTodo(entry, action.id);
     return;
   }
   if (entry !== undefined && action.kind === "close" && entry.content.kind !== "file" && !(await host.close(entry.project, entry.tab))) return;

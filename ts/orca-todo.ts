@@ -5,11 +5,9 @@
 import type { TaskItem } from "./bindings/TaskItem";
 import { $, span, tag } from "./dom.js";
 import { screenOn, whileOn } from "./menu-state.js";
-import { currentScreen } from "./nav.js";
 import { dueLabel, inboxOf, projectName, todoState, useOrcaTodo, viewTasks } from "./todo-data.js";
 import { dropComments, fitCommentInput } from "./todo-comments.js";
 import { renderDetail } from "./todo-detail.js";
-import { loadTodo } from "./todo.js";
 
 // A tab of a task. `stamp` is the draw of the data that its detail shows.
 export interface TodoTab {
@@ -27,6 +25,8 @@ export interface TodoTab {
 // What the screen gives: a task of the rows (or of a detail) was pressed, and the tabs changed (one closed, or a name changed).
 let openTask: (id: string) => void = () => {};
 let changed: () => void = () => {};
+let active: () => boolean = () => true;
+let load: (withDone: boolean) => void = () => {};
 
 const tabs = new Map<string, TodoTab>();
 let lastId = 0;
@@ -123,8 +123,14 @@ export function syncOrcaTodo(shown: boolean) {
   const came = shown && !on;
   on = shown;
   drawList();
-  if (came && currentScreen() === "orca") void loadTodo(false, todoState.todo === null || todoState.kept);
+  if (came && active()) load(todoState.todo === null || todoState.kept);
 }
+
+// Redraws the Todo list from `todoState` (used by popout windows after loading cached/fresh tasks).
+export const drawOrcaTodoList = () => drawList();
+
+// Whether the Todo part of the right pane is currently shown.
+export const orcaTodoShown = () => on;
 
 // Opens the task in a tab of the project (made when there is none) and gives the tab.
 export function openTodoTab(target: string | null, project: string, taskId: string) {
@@ -172,11 +178,18 @@ export function showTodoTabs(placements: { id: string; host: HTMLElement }[]) {
   fitCommentInput();
 }
 
-export function initOrcaTodo(screen: { open: (id: string) => void; changed: () => void }) {
+export function initOrcaTodo(screen: {
+  open: (id: string) => void;
+  changed: () => void;
+  active?: () => boolean;
+  load?: (withDone: boolean) => void;
+}) {
   openTask = screen.open;
   changed = screen.changed;
+  active = screen.active ?? (() => true);
+  load = screen.load ?? (() => {});
   // Todo off in the menu (A-50): the part reads nothing, and the tabs of tasks are closed (they show the data of the Todo screen, which is no longer read).
-  useOrcaTodo({ wanted: () => screenOn("todo") && currentScreen() === "orca" && (on || tabs.size > 0), draw: drawFollow });
+  useOrcaTodo({ wanted: () => screenOn("todo") && active() && (on || tabs.size > 0), draw: drawFollow });
   whileOn(
     "todo",
     () => {},

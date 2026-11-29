@@ -8,6 +8,7 @@
 // A file (A-18, A-29) is opened here with the editor of the Orca screen (`ts/orca-editor.ts`), read from the disk again: nothing of the editor it left (the undo history, the scroll, the caret) comes with it. Its disk is read by the clock (the watch of the disk belongs to the Orca screen), its language server is the one that screen started, and what its editor opens next (a definition, A-34) is shown by the Orca screen in its own pane (`orca_popout_definition`).
 import type { PopoutPage } from "./bindings/PopoutPage";
 import type { PopoutTab } from "./bindings/PopoutTab";
+import type { Todo } from "./bindings/Todo";
 import { $, tag } from "./dom.js";
 import { periodMs } from "./e2e-timers.js";
 import { initHint } from "./hint.js";
@@ -20,12 +21,16 @@ import { initTooltip } from "./tooltip.js";
 import { setCopy, setCsvReport } from "./database-work.js";
 import { closeFile, initOrcaEditor, openFile, refreshEditors, saveFile, setAutosaveMs, showEditors } from "./orca-editor.js";
 import { initFileDrops } from "./orca-attach.js";
+import { initOrcaDatabase, syncOrcaDatabase, syncOrcaDatabasePlace } from "./orca-database.js";
 import { closeDatabaseTab, initDatabaseTabs, restoreDatabaseTab, showDatabaseTabs } from "./orca-database-tabs.js";
 import { closeDefinition, initDefinition, openDefinition, showDefinitions } from "./orca-definition.js";
 import { closeDiff, openDiff, refreshDiffs, showDiffs } from "./orca-diff.js";
 import { type FilesContext, type FilesMode, filesShown, initOrcaFiles, openFilesAs, refreshFiles, syncFiles, toggleFiles } from "./orca-files.js";
+import { initOrcaJira, refreshOrcaJira, syncOrcaJira } from "./orca-jira.js";
 import { initLsp } from "./orca-lsp.js";
 import { databaseIcon, definitionIcon, diffIcon, fileIcon, lockIcon, statusIcon, todoIcon } from "./orca-status.js";
+import { drawOrcaTodoList, initOrcaTodo, orcaTodoShown, syncOrcaTodo } from "./orca-todo.js";
+import { todoState } from "./todo-data.js";
 import { showTodo } from "./todo-window.js";
 import { applyTerminalFont, applyTerminalSettings, applyTerminalTheme, hideTerminals, initOrcaTerminal, showTerminals } from "./orca-terminal.js";
 
@@ -172,11 +177,45 @@ function drawModeButtons() {
   sep.hidden = open;
 }
 
+// The newest Todo list load in this window's right pane: an older answer is dropped.
+let popoutTodoSeq = 0;
+
+function applyPopoutTodo(data: Todo) {
+  todoState.todo = data;
+  todoState.kept = false;
+  todoState.projectById = new Map(data.projects.map((p) => [p.id, p]));
+  todoState.taskById = new Map(data.tasks.map((t) => [t.id, t]));
+  drawOrcaTodoList();
+}
+
+// Loads Todoist tasks for the right pane's Todo mode (A-49): reads the cache first for fast display (and quietly on the clock), then fetches live tasks when opening the mode.
+async function loadPopoutTodo(cachedOnly: boolean) {
+  const seq = ++popoutTodoSeq;
+  if (cachedOnly || todoState.todo === null) {
+    try {
+      const cached = await invoke("todoist_cached");
+      if (seq !== popoutTodoSeq) return;
+      if (cached !== null) applyPopoutTodo(cached);
+    } catch {
+      // Cache read failure is silent; live load follows when not cachedOnly.
+    }
+    if (cachedOnly) return;
+  }
+  try {
+    const data = await invoke("todoist_load", { withDone: false });
+    if (seq !== popoutTodoSeq) return;
+    if (data !== null) applyPopoutTodo(data);
+  } catch (e) {
+    if (seq === popoutTodoSeq) fail(e);
+  }
+}
+
 function syncRightPane() {
   drawModeButtons();
   const ctx = filesContextOf(current);
   const open = current?.content.kind === "file" && current.content.server === null && ctx !== null && current.content.path === ctx.path ? new Set([current.content.relative]) : new Set<string>();
   syncFiles(ctx, open);
+  syncOrcaDatabasePlace(hasRightPane(current) ? { environment: current!.environment, project: current!.project } : null);
 }
 
 function openRightPane(next: FilesMode) {
@@ -261,6 +300,20 @@ async function init() {
     mayAsk: () => true,
   });
   initLsp({ changed: () => {}, started: () => {} });
+  initOrcaDatabase({
+    table: (profile, database, table) => void invoke("orca_popout_open_database_table", { connection: profile.id, name: profile.name, database, table }).catch(fail),
+    query: (profile, database) => void invoke("orca_popout_open_database_query", { connection: profile.id, name: profile.name, database }).catch(fail),
+    gone: (connection) => void invoke("orca_popout_database_gone", { connection }).catch(fail),
+  });
+  initOrcaJira({
+    open: (key, boardId) => void invoke("orca_popout_open_jira", { key, boardId }).catch(fail),
+    create: (boardId, sprintId) => void invoke("orca_popout_open_jira_new", { boardId, sprintId }).catch(fail),
+  });
+  initOrcaTodo({
+    open: (id) => void invoke("orca_popout_open_todo", { id }).catch(fail),
+    changed: () => {},
+    load: () => void loadPopoutTodo(false),
+  });
   initOrcaFiles({
     open: (relative) => {
       const ctx = filesContextOf(current);
@@ -275,6 +328,10 @@ async function init() {
       if (ctx !== null) void invoke("orca_popout_open_diff", { path: ctx.path, relative, commit }).catch(fail);
     },
     close: closeRightPane,
+    syncDatabase: syncOrcaDatabase,
+    syncJira: (visible, place) => syncOrcaJira(visible, place ?? (hasRightPane(current) ? { environment: current!.environment, project: current!.project } : null)),
+    refreshJira: refreshOrcaJira,
+    syncTodo: syncOrcaTodo,
     switched: (here, branch) => {
       if (pickedWorktree !== null && pickedWorktree.path === here.path && pickedWorktree.target === here.target) {
         const end = here.branch === null ? "" : ` ・ ${here.branch}`;
@@ -322,6 +379,7 @@ async function init() {
     refreshEditors();
     refreshDiffs();
     refreshFiles(true);
+    if (hasRightPane(current) && orcaTodoShown()) void loadPopoutTodo(true);
   };
   window.setInterval(reread, periodMs("orcaClock", 10_000));
   document.addEventListener("visibilitychange", reread);

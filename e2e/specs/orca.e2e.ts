@@ -4,7 +4,7 @@ import type { OrcaSaved } from "../../ts/bindings/OrcaSaved";
 import type { OrcaStarted } from "../../ts/bindings/OrcaStarted";
 import type { PaneLayout } from "../../ts/bindings/PaneLayout";
 import type { PaneNode } from "../../ts/bindings/PaneNode";
-import { askScreen, boot, callsOf, claudeReady, chooseAppearance, chooseOption, chooseTheme, copiedTexts, count, fire, formationEntry, formationList, fontSettings, ghosttyImport, holds, huge, image, inbox, isoDate, listedChild, logged, mock, note, onceId, orcaRow, orcaTerminal, orcaWorktree, PNG, popoutTab, rejects, release, sendClaudeCode, sendPopout, sendStream, sendTerm, setClock, slackLoad, setDark, stubClipboard, terminalThemes, textsOf, timers, todoData, waitForCalls, waitForCard, waitForCount, WARN_CARDS, CARD, CARDS } from "../support";
+import { askScreen, boot, callsOf, claudeReady, chooseAppearance, chooseOption, chooseTheme, copiedTexts, count, databaseRecords, fire, formationEntry, formationList, fontSettings, ghosttyImport, holds, huge, image, inbox, isoDate, jiraDetail, jiraProject, listedChild, logged, mock, note, onceId, orcaRow, orcaTerminal, orcaWorktree, PNG, popoutTab, rejects, release, sendClaudeCode, sendPopout, sendStream, sendTerm, setClock, slackLoad, setDark, stubClipboard, terminalThemes, textsOf, timers, todoData, waitForCalls, waitForCard, waitForCount, WARN_CARDS, CARD, CARDS } from "../support";
 import { beside, claudeTab, CONTENT, filesToggle, onThisMachine, openOrca, orcaOverview, pickItem, project, sample, selectedTab, showAgain, streamList, studio, tabOf, tabTitles, typeIn, waitForText, worktrees } from "../orca-support";
 
 // example-app with a second worktree, so that the plus asks which one (A-16); example-api keeps its one.
@@ -4269,6 +4269,43 @@ describe("orca: a tab in a window of its own (A-46)", () => {
     const reread = await mock("orca_overview", overview());
     await sendPopout({ kind: "branchSwitched", tab: zsh, path: "/work/example-app", branch: "feat/x" });
     await waitForCalls(reread);
+  });
+
+  it("opens database, Jira and Todo tabs in the main work pane when a popout window's right pane asks for them, and focuses an existing Todo popout", async () => {
+    const existingTodo = popoutTab("todo:k2", "", "Plan trip", { project: "todo", label: "", files: null, content: { kind: "todo", id: "k2" } });
+    await open({
+      orca_popout_main: [shell, existingTodo],
+      database_records: databaseRecords(["id"], []),
+      jira_issue: jiraDetail("APP-101", { summary: "Search pagination" }),
+      jira_sprints: [],
+      jira_create_meta: [jiraProject("10000", "APP", "App")],
+      todoist_load: todoData(),
+    });
+    await awayIs([zsh]);
+
+    // Open database table and SQL query, then close on databaseGone.
+    await sendPopout({ kind: "openDatabaseTable", tab: zsh, connection: "p1", name: "Local MySQL", database: "shop", table: "orders" });
+    await browser.waitUntil(async () => (await tabTitles()).includes("orders · Local MySQL"), { timeoutMsg: "db table tab never opened" });
+    await sendPopout({ kind: "openDatabaseQuery", tab: zsh, connection: "p1", name: "Local MySQL", database: "shop" });
+    await browser.waitUntil(async () => (await tabTitles()).includes("SQL · shop · Local MySQL"), { timeoutMsg: "db query tab never opened" });
+    await sendPopout({ kind: "databaseGone", tab: zsh, connection: "p1" });
+    await browser.waitUntil(async () => !(await tabTitles()).includes("orders · Local MySQL") && !(await tabTitles()).includes("SQL · shop · Local MySQL"), { timeoutMsg: "db tabs never closed" });
+
+    // Open Jira ticket and new Jira ticket.
+    await sendPopout({ kind: "openJira", tab: zsh, key: "APP-101", boardId: 7 });
+    await browser.waitUntil(async () => (await tabTitles()).includes("APP-101"), { timeoutMsg: "jira tab never opened" });
+    await sendPopout({ kind: "openJiraNew", tab: zsh, boardId: 7, sprintId: 42 });
+    await browser.waitUntil(async () => (await tabTitles()).includes("新しいチケット"), { timeoutMsg: "new jira tab never opened" });
+
+    // Open Todo task -> opens tab in main work pane.
+    await sendPopout({ kind: "openTodo", tab: zsh, id: "k1" });
+    await browser.waitUntil(async () => (await tabTitles()).includes("Write report"), { timeoutMsg: "todo tab never opened" });
+
+    // Open Todo task that already has a popout window -> focuses that window instead of opening a tab.
+    const focused = await mock("orca_popout_focus", null);
+    await sendPopout({ kind: "openTodo", tab: zsh, id: "k2" });
+    expect(await waitForCalls(focused)).toEqual([{ tab: "todo:k2" }]);
+    expect(await tabTitles()).not.toContain("Plan trip");
   });
 
   // A file (A-18) and the scratchpad (A-29): the editor of a tab is held by the page that shows it, so the tab is saved and closed here before the window opens it again.

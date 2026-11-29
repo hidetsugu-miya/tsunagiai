@@ -43,6 +43,7 @@ import { closeDefinition, type DefinitionOpen, type DefinitionQuery, definitions
 import { openAddProject } from "./orca-add.js";
 import { closeTodoTab, initOrcaTodo, openTodoTab as openTaskTab, showTodoTabs, syncOrcaTodo, todoTabsOf, todoTitleOf } from "./orca-todo.js";
 import { todoState } from "./todo-data.js";
+import { loadTodo } from "./todo.js";
 import { closeJiraTab, hasJiraDraft, initJiraTab, jiraTabsOf, jiraTitleOf, openJiraTab, openNewJiraTab, showJiraTabs } from "./orca-jira-tab.js";
 import { closeConnectionTabs, closeDatabaseTab, conditionOf, databaseTabsOf, initDatabaseTabs, openQuery, openTable, showDatabaseTabs } from "./orca-database-tabs.js";
 import { initOrcaDatabase, lostConnection, syncOrcaDatabase, syncOrcaDatabasePlace } from "./orca-database.js";
@@ -2148,6 +2149,63 @@ function popoutFileMoved(entry: PopoutTab, path: string, from: string, to: strin
   });
 }
 
+function openPopoutDatabaseTable(entry: PopoutTab, connection: string, name: string, database: string, table: string) {
+  if (view === null) return;
+  const id = openTable(entry.environment, entry.project, { id: connection, name }, database, table).tab.id;
+  if (focusPopout(id)) return;
+  if (projectKey === entry.project) {
+    started = null;
+    chooseTab(id);
+  }
+  draw();
+}
+
+function openPopoutDatabaseQuery(entry: PopoutTab, connection: string, name: string, database: string) {
+  if (view === null) return;
+  const id = openQuery(entry.environment, entry.project, { id: connection, name }, database).id;
+  if (projectKey === entry.project) {
+    started = null;
+    chooseTab(id);
+  }
+  draw();
+}
+
+function popoutDatabaseGone(connection: string) {
+  if (closeConnectionTabs(connection)) draw();
+}
+
+function openPopoutJira(entry: PopoutTab, key: string, boardId: number) {
+  if (view === null) return;
+  const id = openJiraTab(entry.environment, entry.project, key, boardId).tab.id;
+  if (projectKey === entry.project) {
+    started = null;
+    chooseTab(id);
+  }
+  draw();
+}
+
+function openPopoutJiraNew(entry: PopoutTab, boardId: number, sprintId: number | null) {
+  if (view === null) return;
+  const id = openNewJiraTab(entry.environment, entry.project, boardId, sprintId).id;
+  if (projectKey === entry.project) {
+    started = null;
+    chooseTab(id);
+  }
+  draw();
+}
+
+function openPopoutTodo(entry: PopoutTab, taskId: string) {
+  if (focusPopout(`todo:${taskId}`)) return;
+  if (view === null) return;
+  const id = openTaskTab(entry.environment, entry.project, taskId).id;
+  if (projectKey === entry.project) {
+    started = null;
+    chooseTab(id);
+  }
+  if (!todoState.taskById.has(taskId)) void loadTodo(false, todoState.todo === null || todoState.kept);
+  draw();
+}
+
 // A file whose window was put back, or could not be made, is opened again in its pane with the id it had, so the layout gives it its place.
 function reopenFile(entry: PopoutTab) {
   if (entry.content.kind === "file") openEditorFile(entry.environment, entry.project, entry.content.path, entry.content.relative, entry.content.server, entry.tab);
@@ -2435,7 +2493,12 @@ export function initOrca() {
   initWorkTodoPopout((id) => {
     if (todoState.taskById.has(id)) openTodoTask(id);
   });
-  initOrcaTodo({ open: openTodoTask, changed: draw });
+  initOrcaTodo({
+    open: openTodoTask,
+    changed: draw,
+    active: () => currentScreen() === "orca",
+    load: (withDone) => void loadTodo(false, withDone),
+  });
   initPopout({
     changed: draw,
     close: closeWindowTab,
@@ -2449,6 +2512,12 @@ export function initOrca() {
     worktreePicked: popoutWorktreePicked,
     filesDeleted: popoutFilesDeleted,
     fileMoved: popoutFileMoved,
+    openDatabaseTable: openPopoutDatabaseTable,
+    openDatabaseQuery: openPopoutDatabaseQuery,
+    databaseGone: popoutDatabaseGone,
+    openJira: openPopoutJira,
+    openJiraNew: openPopoutJiraNew,
+    openTodo: openPopoutTodo,
     failed: (e) => showFailure("orca", e),
   });
   initSplit($("orca"), $("orca-split"), { side: "left", min: 0.15, max: 0.5, initial: 0.19, property: "--list-w" });
@@ -2467,7 +2536,12 @@ export function initOrca() {
       draw();
     },
   });
-  initOrcaJira({ open: openJiraIssue, create: openNewJiraTicket });
+  initOrcaJira({
+    open: openJiraIssue,
+    create: openNewJiraTicket,
+    active: () => currentScreen() === "orca",
+    projectName: listedProjectName,
+  });
   initOrcaFiles({ open: (relative) => openFile(relative), diff: (relative) => openDiff(relative), commitDiff: openDiff, close: closeFilesAndDraw, syncDatabase: syncOrcaDatabase, syncJira: syncOrcaJira, refreshJira: refreshOrcaJira, syncTodo: syncOrcaTodo,
     // A-25: after the app's own switch the tabs shown are read again with the tree, and the list (a streamed one is read again by Rust, which the switch told).
     // A git worktree that Orca's list lacks is on the branch the switch made, which the list cannot say.

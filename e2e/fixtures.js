@@ -203,6 +203,12 @@ const answers = {
   orca_popout_worktree_picked: null,
   orca_popout_files_deleted: null,
   orca_popout_file_moved: null,
+  orca_popout_open_database_table: null,
+  orca_popout_open_database_query: null,
+  orca_popout_database_gone: null,
+  orca_popout_open_jira: null,
+  orca_popout_open_jira_new: null,
+  orca_popout_open_todo: null,
   orca_stream_viewport: null,
   orca_stream_input: null,
   // A-36: a Claude Code pane's process; a spec that checks the calls reads them with `callsOf`.

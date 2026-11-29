@@ -6,7 +6,7 @@ import type { OrcaFileText } from "../../ts/bindings/OrcaFileText";
 import type { OrcaSaved } from "../../ts/bindings/OrcaSaved";
 import type { PopoutTab } from "../../ts/bindings/PopoutTab";
 import { charBoxes, CONTENT, typeIn, waitForText } from "../orca-support";
-import { boot, callsOf, copiedTexts, count, databaseCell, databaseColumn, databaseRecords, databaseSqlResult, databaseStructure, fire, image, mock, note, onceId, PNG, popoutTab, rejects, sendPopoutClose, sendPopoutTab, sendTerm, stubClipboard, textsOf, timers, todoData, waitForCalls, waitForCount, CARD } from "../support";
+import { boot, callsOf, copiedTexts, count, databaseCell, databaseColumn, databaseRecords, databaseSqlResult, databaseStructure, fire, image, jiraBoard, jiraIssue, jiraIssues, jiraSprint, mock, note, onceId, PNG, popoutTab, rejects, sendPopoutClose, sendPopoutTab, sendTerm, stubClipboard, textsOf, timers, todoData, waitForCalls, waitForCount, CARD } from "../support";
 
 type Bridge = { __TAURI_INTERNALS__: { invoke: (command: string, args: object) => Promise<unknown> }; __TAURI__: { core: { Channel: new () => object } } };
 
@@ -770,6 +770,91 @@ describe("orca: the window of a tab (A-46)", () => {
       await expect($("#orca-server")).toBeDisplayed();
       await waitForCount('.orca-lsp-card[data-name="rust"]', 1);
       await expect($('.orca-lsp-card[data-name="rust"] .orca-lsp-state')).toHaveText("動作中");
+    });
+
+    it("loads database connections and favorites, and opens table/SQL or notifies disconnect in main (A-43, A-52)", async () => {
+      const profile = { id: "p1", name: "Local MySQL", kind: "mysql", host: "127.0.0.1", port: 3306, user: "root", database: "shop", ssl: false, script: null };
+      await openWindow(shell, {
+        orca_terminal_read: ["$"],
+        database_profiles: [profile],
+        database_connections: [],
+        database_favorites: [{ connection: "p1", database: "shop", table: "orders" }],
+        database_connect: ["shop"],
+        database_tables: [{ name: "orders" }, { name: "users" }],
+        database_disconnect: null,
+      });
+
+      await $('#popout-modes .orca-tab-mode[data-mode="database"]').click();
+      await expect($("#orca-database")).toBeDisplayed();
+      await expect($("#orca-files-head")).not.toBeDisplayed();
+      await waitForCount('#orca-database .database-fav[data-key="fav/p1/d/shop/t/orders"]', 1);
+
+      // Clicking a favorite connects first and asks the main window to open the table.
+      const openTable = await mock("orca_popout_open_database_table", null);
+      await $('#orca-database .database-fav[data-key="fav/p1/d/shop/t/orders"]').click();
+      expect(await waitForCalls(openTable)).toEqual([{ connection: "p1", name: "Local MySQL", database: "shop", table: "orders" }]);
+
+      // Expand database and open a table from the tree.
+      await $('#orca-database .database-btn[data-key="p1/d/shop"]').click();
+      await waitForCount('#orca-database .database-btn[data-key="p1/d/shop/t/users"]', 1);
+      await $('#orca-database .database-btn[data-key="p1/d/shop/t/users"]').click();
+      expect((await waitForCalls(openTable, 2))[1]).toEqual({ connection: "p1", name: "Local MySQL", database: "shop", table: "users" });
+
+      // Right-click database -> 新規クエリ opens SQL tab in main.
+      const openQuery = await mock("orca_popout_open_database_query", null);
+      await browser.execute((once) => window.__e2e_once__(once) && document.querySelector('#orca-database .database-btn[data-key="p1/d/shop"]')!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 })), onceId());
+      await $(".menu").$("button=新規クエリ").click();
+      expect(await waitForCalls(openQuery)).toEqual([{ connection: "p1", name: "Local MySQL", database: "shop" }]);
+
+      // Right-click connection -> 切断 notifies main.
+      const gone = await mock("orca_popout_database_gone", null);
+      await browser.execute((once) => window.__e2e_once__(once) && document.querySelector('#orca-database .database-btn[data-key="p1"]')!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 })), onceId());
+      await $(".menu").$("button=切断").click();
+      expect(await waitForCalls(gone)).toEqual([{ connection: "p1" }]);
+    });
+
+    it("loads Jira tickets and opens a ticket or new-ticket tab in main (J-2)", async () => {
+      await openWindow(shell, {
+        orca_terminal_read: ["$"],
+        jira_settings: { site: "https://example.atlassian.net", email: "me@example.com", hasToken: true, boardId: null },
+        jira_myself: { accountId: null, displayName: "", emailAddress: null },
+        jira_boards: [jiraBoard(7, "App board")],
+        jira_sprints: [jiraSprint(42, "Sprint 42")],
+        jira_issues_of: { 42: jiraIssues([jiraIssue("APP-101", "Search pagination", "In Progress", "indeterminate")]) },
+        jira_backlog: jiraIssues([]),
+      });
+
+      await $('#popout-modes .orca-tab-mode[data-mode="jira"]').click();
+      await expect($("#orca-jira")).toBeDisplayed();
+      await expect($("#orca-files-head")).not.toBeDisplayed();
+      await waitForCount('#orca-jira-list .orca-jira-issue[data-key="APP-101"]', 1);
+
+      const openJira = await mock("orca_popout_open_jira", null);
+      await $('#orca-jira-list .orca-jira-issue[data-key="APP-101"]').click();
+      expect(await waitForCalls(openJira)).toEqual([{ key: "APP-101", boardId: 7 }]);
+
+      const openJiraNew = await mock("orca_popout_open_jira_new", null);
+      await $("#orca-jira-new").click();
+      expect(await waitForCalls(openJiraNew)).toEqual([{ boardId: 7, sprintId: 42 }]);
+    });
+
+    it("loads Todo tasks via todoist_cached / todoist_load and opens a task in main (A-49)", async () => {
+      await openWindow(shell, {
+        orca_terminal_read: ["$"],
+        todoist_cached: todoData(),
+        todoist_load: todoData(),
+      });
+
+      await $('#popout-modes .orca-tab-mode[data-mode="todo"]').click();
+      await expect($("#orca-todo")).toBeDisplayed();
+      await expect($("#orca-files-head")).not.toBeDisplayed();
+      await waitForCount('#orca-todo-list .orca-todo-row[data-id="k1"]', 1);
+      expect(await waitForCalls("todoist_cached")).toHaveLength(1);
+      expect(await waitForCalls("todoist_load")).toEqual([{ withDone: false }]);
+
+      const openTodo = await mock("orca_popout_open_todo", null);
+      await $('#orca-todo-list .orca-todo-row[data-id="k1"]').click();
+      expect(await waitForCalls(openTodo)).toEqual([{ id: "k1" }]);
     });
   });
 
