@@ -4495,7 +4495,7 @@ describe("orca: files and editor (A-18)", () => {
   const shopRecords = databaseRecords(["id", "name"], [[databaseCell("1", "number"), databaseCell("Alice")]], { summary: "1–1 行目", tsv: "id\tname\n1\tAlice" });
   const dbTabs = () => textsOf('.orca-tab[data-database="true"] .orca-tab-title');
   const dbTabId = () => browser.execute(() => [...document.querySelectorAll<HTMLElement>('.orca-tab[data-database="true"]')].map((t) => t.dataset.tab));
-  const dbCells = () => browser.execute(() => [...document.querySelectorAll(".orca-database-tab .database-grid tbody tr")].map((tr) => [...tr.children].map((td) => td.textContent)));
+  const dbCells = () => browser.execute(() => [...document.querySelectorAll(".orca-database-tab .database-grid tbody tr")].map((tr) => [...tr.querySelectorAll("td.database-cell")].map((td) => td.textContent)));
   // The tree of the part open on the connection p1, its database shop and its two tables.
   async function openShop(extra: Record<string, unknown> = {}) {
     await openDatabasePart({ database_connect: ["shop"], database_tables: [databaseTable("orders"), databaseTable("users")], database_records: shopRecords, ...extra });
@@ -4667,7 +4667,7 @@ describe("orca: files and editor (A-18)", () => {
     expect(await count("#orca-database [placeholder]")).toBe(0);
     // The records of this tab are read only: none of the buttons that write (D-10), and no field in a cell.
     expect(await count('.orca-database-tab [data-key="remove"], .orca-database-tab [data-key="apply"], .orca-database-tab [data-key="revert"]')).toBe(0);
-    await $(".orca-database-tab .database-grid tbody tr:first-child td:nth-child(2)").doubleClick();
+    await $(".orca-database-tab .database-grid tbody tr:first-child td:nth-child(3)").doubleClick();
     expect(await count(".orca-database-tab .database-cell input")).toBe(0);
   });
 

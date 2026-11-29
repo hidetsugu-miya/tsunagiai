@@ -2694,10 +2694,26 @@ a.st-att-title, .st-att > .st-img, .st-att > .st-acc-img { align-self: flex-star
 .database-page-input { box-sizing: border-box; width: 64px; height: 28px; padding: 0 10px; border: 1px solid var(--chip-line); border-radius: 14px; background: var(--surface); color: inherit; font: inherit; text-align: center; font-variant-numeric: tabular-nums; }
 .database-page-input:focus { outline: 2px solid var(--accent); border-color: transparent; }
 .database-pages { min-width: 4.5em; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.database-grid { border-collapse: collapse; border: 1px solid var(--chip-line); }
-.database-grid th, .database-grid td { padding: 6px 12px; text-align: left; white-space: nowrap; border: 1px solid var(--chip-line); }
+.database-grid { border-collapse: collapse; border: 1px solid var(--chip-line); font-family: var(--editor-family, ui-monospace, Menlo, monospace); font-size: var(--editor-size, 12.5px); line-height: 1.5; }
+.database-grid th, .database-grid td { padding: 4px 10px; text-align: left; white-space: nowrap; border: 1px solid var(--chip-line); }
 .database-grid.resizing { user-select: none; cursor: col-resize; }
-.database-grid th { position: sticky; overflow: hidden; text-overflow: ellipsis; top: 0; background: var(--bar); box-shadow: inset 0 1px 0 var(--chip-line), inset 0 -1px 0 var(--chip-line); color: inherit; font-size: calc(12px * var(--fs)); font-weight: 600; }
+.database-grid th { position: sticky; overflow: hidden; text-overflow: ellipsis; top: 0; z-index: 1; background: var(--bar); box-shadow: inset 0 1px 0 var(--chip-line), inset 0 -1px 0 var(--chip-line); color: inherit; font-weight: 600; }
+.database-grid .rn { position: sticky; left: 0; z-index: 1; min-width: 34px; box-sizing: border-box; padding: 4px 8px; text-align: right; color: var(--muted); background: var(--bar); font-variant-numeric: tabular-nums; user-select: none; -webkit-user-select: none; box-shadow: inset 1px 0 0 var(--chip-line), inset -1px 0 0 var(--chip-line); }
+.database-grid th.rn { z-index: 2; box-shadow: inset 1px 0 0 var(--chip-line), inset -1px 0 0 var(--chip-line), inset 0 1px 0 var(--chip-line), inset 0 -1px 0 var(--chip-line); }
+/* D-6, A-43: the compact Database Output container under the SQL editor. */
+.database-output { flex: 1; min-height: 0; display: flex; flex-direction: column; border: 1px solid var(--chip-line); border-radius: 8px; overflow: hidden; background: var(--surface); }
+.database-output-head { flex: none; height: 32px; padding: 0 10px; display: flex; align-items: center; gap: 8px; background: var(--bar); border-bottom: 1px solid var(--line); font-size: calc(12px * var(--fs)); }
+.database-output-title { flex: none; font-weight: 600; color: inherit; }
+.database-output-head .database-result-tabs { margin-bottom: 0; border-bottom: 0; align-items: center; gap: 4px; min-width: 0; }
+.database-output-head .database-result-tabs .database-tab { height: 22px; padding: 0 8px; border: 1px solid transparent; border-radius: 6px; font-family: var(--editor-family, ui-monospace, Menlo, monospace); font-size: calc(11.5px * var(--fs)); line-height: 1; }
+.database-output-head .database-result-tabs .database-tab[aria-selected="true"] { background: var(--surface); border-color: var(--chip-line); color: inherit; }
+.database-output-meta { flex: none; margin-left: auto; color: var(--muted); font-family: var(--editor-family, ui-monospace, Menlo, monospace); font-size: calc(11.5px * var(--fs)); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.database-output-tools { flex: none; height: 30px; padding: 0 8px; display: flex; align-items: center; gap: 4px; background: var(--surface); border-bottom: 1px solid var(--line); }
+.database-output-tools .icon-btn { flex: none; width: 24px; height: 24px; color: var(--ink-soft); }
+.database-output-tools .icon-btn svg { width: 14px; height: 14px; }
+.database-output-tools .icon-btn:disabled { opacity: .4; cursor: default; }
+.database-output-foot { flex: none; height: 28px; padding: 0 10px; display: flex; align-items: center; justify-content: space-between; gap: 12px; background: var(--bar); border-top: 1px solid var(--line); font-size: calc(11.5px * var(--fs)); color: var(--muted); }
+.database-output-target { flex: none; font-family: var(--editor-family, ui-monospace, Menlo, monospace); white-space: nowrap; }
 /* D-6, D-9, A-43: the single-line SQL toolbar above the CodeMirror 6 SQL editor, and the line between the editor and the result. */
 .database-sql-toolbar { flex: none; display: flex; align-items: center; gap: 6px; padding: 6px 10px; border: 1px solid var(--chip-line); border-bottom: 1px solid var(--line); border-radius: 8px 8px 0 0; background: var(--bar); }
 .database-sql-btn { flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 26px; padding: 0 9px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--ink-soft); font: inherit; font-size: calc(12px * var(--fs)); cursor: pointer; white-space: nowrap; }

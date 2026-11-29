@@ -579,28 +579,44 @@ function resultTabsNode(run: DatabaseSqlRun, active: number, pick: (index: numbe
   return tabs.length > 1 ? bar : null;
 }
 
-// The result of a run as a grid, and under it the copy and the CSV button, and the rows and the time as Rust worded them: those of the selected tab when the run had more than one statement. A failed statement shows its words in place of the grid.
-function sqlResultNodes(sql: SqlState, sizes: string, actions: TabActions) {
-  const { data } = sql;
-  const shown = data !== null && sql.tab < data.results.length ? data.results[sql.tab] : null;
-  const nodes: Node[] = [];
-  const bar = data === null ? null : resultTabsNode(data, sql.tab, actions.sqlTab);
-  if (bar) nodes.push(bar);
-  const scroll = tag("div", "database-records-scroll");
-  if (shown !== null && shown.columns.length > 0) scroll.append(gridOf(shown, () => gridNode(shown.columns, shown.rows, sizes)));
-  const footer = tag("div", "database-pager");
-  const summary = tag("span", "database-range", sql.loading ? "実行中…" : (shown?.summary ?? ""));
-  summary.setAttribute("role", "status");
-  footer.append(copyButton(shown, sql.loading), csvButton(sql, shown, actions), summary);
-  nodes.push(scroll, footer);
-  return nodes;
+// The execution time (or running status) shown at the right end of the Output header.
+function sqlMeta(sql: SqlState, shown: DatabaseSqlRun["results"][number] | null) {
+  if (sql.loading) return "実行中…";
+  if (!shown) return "";
+  const at = shown.summary.lastIndexOf(" / ");
+  return at >= 0 ? shown.summary.slice(at + 3) : "";
 }
 
-// The SQL of a database on the Orca screen (A-43): the toolbar (実行, 整形) and the CodeMirror 6 field above, the result as a grid under them, and under the grid the copy, the CSV button, and the rows and the time as Rust worded them.
-function sqlNode(boxHost: HTMLElement, sql: SqlState, actions: TabActions, sizes: string) {
+// The compact Database Output pane under the SQL editor (D-6, A-43): the Output header (title, result tabs when the run had more than one statement, execution time at the right), the action bar (rerun, copy, CSV), the scrollable grid, and the footer (rows/summary at the left, connection/database meta at the right).
+function sqlResultNode(sql: SqlState, sizes: string, actions: TabActions, target?: string) {
+  const { data } = sql;
+  const shown = data !== null && sql.tab < data.results.length ? data.results[sql.tab] : null;
+  const output = tag("div", "database-output");
+  const head = tag("div", "database-output-head");
+  head.append(tag("span", "database-output-title", "Output"));
+  const bar = data === null ? null : resultTabsNode(data, sql.tab, actions.sqlTab);
+  if (bar) head.append(bar);
+  head.append(tag("span", "database-output-meta", sqlMeta(sql, shown)));
+  const tools = tag("div", "database-output-tools");
+  const sep = tag("span", "database-sep-v");
+  sep.setAttribute("aria-hidden", "true");
+  tools.append(iconButton("rerun", "再実行", RELOAD_SVG, sql.loading, actions.runSql), sep, copyButton(shown, sql.loading), csvButton(sql, shown, actions));
+  const scroll = tag("div", "database-records-scroll");
+  if (shown !== null && shown.columns.length > 0) scroll.append(gridOf(shown, () => gridNode(shown.columns, shown.rows, sizes)));
+  const foot = tag("div", "database-output-foot");
+  const summary = tag("span", "database-range", sql.loading ? "実行中…" : (shown?.summary ?? ""));
+  summary.setAttribute("role", "status");
+  foot.append(summary);
+  if (target) foot.append(tag("span", "database-output-target", target));
+  output.append(head, tools, scroll, foot);
+  return output;
+}
+
+// The SQL of a database on the Orca screen (A-43): the toolbar (実行, 整形) and the CodeMirror 6 field above, and the compact Output pane under them.
+function sqlNode(boxHost: HTMLElement, sql: SqlState, actions: TabActions, sizes: string, database?: string) {
   const box = tag("div", "database-records database-sql");
   const entry = sqlEntryForBox(boxHost, sql, actions);
-  box.append(sqlToolbar(entry, sql, actions), sqlField(entry, sql, actions), ...sqlResultNodes(sql, sizes, actions));
+  box.append(sqlToolbar(entry, sql, actions), sqlField(entry, sql, actions), sqlResultNode(sql, sizes, actions, database ? `MySQL · ${database}` : undefined));
   return box;
 }
 
@@ -681,7 +697,7 @@ function queryNode(query: QueryState, actions: WorkActions) {
   const bar = sqlToolbar(entry, query.sql, actions, targets);
   const input = sqlField(entry, query.sql, actions);
   input.style.height = query.height === null ? "" : `${query.height}px`;
-  box.append(bar, input, splitNode(input, actions.queryHeight), ...sqlResultNodes(query.sql, ["query", query.key, "sql"].join("\0"), actions));
+  box.append(bar, input, splitNode(input, actions.queryHeight), sqlResultNode(query.sql, ["query", query.key, "sql"].join("\0"), actions, query.database ? `MySQL · ${query.database}` : undefined));
   return box;
 }
 
@@ -724,7 +740,7 @@ function tableNodes(
     state.tab === "structure" && state.structure !== null
       ? structureNode(state.structure, sizes("structure"))
       : state.tab === "sql" && sql !== null
-        ? sqlNode(boxHost, sql, actions, [state.connection, state.database, "sql"].join("\0"))
+        ? sqlNode(boxHost, sql, actions, [state.connection, state.database, "sql"].join("\0"), state.database)
         : recordsNode(state.records, actions, sizes("records")),
   ];
 }
@@ -795,7 +811,7 @@ export function drawTableTab(box: HTMLElement, state: TabState, actions: TabActi
   const focused = active !== null && box.contains(active) ? active.dataset?.key : undefined;
   const inSql = active !== null && box.contains(active) && active.closest('[data-key="sql-input"]') !== null;
   box.classList.add("database-fill");
-  const nodes: Node[] = state.table !== null ? [] : [tag("h3", "database-work-title", state.database), sqlNode(box, state.sql, actions, [state.connection, state.database, "sql"].join("\0"))];
+  const nodes: Node[] = state.table !== null ? [] : [tag("h3", "database-work-title", state.database), sqlNode(box, state.sql, actions, [state.connection, state.database, "sql"].join("\0"), state.database)];
   if (state.table !== null) nodes.push(...(state.records === null ? [tag("h3", "database-work-title", `${state.database}.${state.table}`)] : tableNodes(box, { ...state, table: state.table, records: state.records }, actions)));
   box.replaceChildren(...nodes);
   if (inSql) {

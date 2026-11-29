@@ -159,6 +159,7 @@ function addedRowNode(held: Held, index: number) {
   const tr = tag("tr", "added");
   tr.dataset.row = String(place);
   tr.onclick = (e) => held.edit.select(place, e.metaKey || e.ctrlKey);
+  tr.append(tag("td", "rn", String(place + 1)));
   held.columnCells.forEach((cells, i) => {
     const td = tag("td", "database-cell");
     const head = cells[0];
@@ -191,21 +192,25 @@ export function syncEdit(table: HTMLElement, edit: GridEdit) {
     const tr = body.rows[r];
     paintRow(tr, r, edit);
     row.forEach((cell, i) => {
-      paintCell(tr.cells[i], cell, r, i, edit);
+      paintCell(tr.cells[i + 1], cell, r, i, edit);
     });
   });
   // The rows that were added are the rows after the rows of the page: the last ones go when fewer are added, and a new one is made when more are.
   const n = held.rows.length;
   while (body.rows.length - n > edit.added) {
     const gone = body.rows[body.rows.length - 1];
-    for (const [i, td] of [...gone.cells].entries()) held.columnCells[i].splice(held.columnCells[i].indexOf(td), 1);
+    for (let i = 0; i < held.columnCells.length; i++) {
+      const td = gone.cells[i + 1];
+      const at = held.columnCells[i].indexOf(td);
+      if (at !== -1) held.columnCells[i].splice(at, 1);
+    }
     gone.remove();
   }
   while (body.rows.length - n < edit.added) body.append(addedRowNode(held, body.rows.length - n));
   for (let k = 0; k < edit.added; k++) {
     const tr = body.rows[n + k];
     paintRow(tr, n + k, edit);
-    for (let i = 0; i < tr.cells.length; i++) paintAddedCell(tr.cells[i], edit.addedValue(k, i));
+    for (let i = 0; i < held.columnCells.length; i++) paintAddedCell(tr.cells[i + 1], edit.addedValue(k, i));
   }
 }
 
@@ -215,6 +220,7 @@ export function gridNode(columns: string[], rows: DatabaseCell[][], widthKey: st
   const held = edit ? { rows, edit, columnCells } : null;
   if (held) editing.set(table, held);
   const head = tag("tr");
+  head.append(tag("th", "rn"));
   const kept = widths.get(widthKey);
   columns.forEach((name, i) => {
     const th = tag("th", "", name);
@@ -238,6 +244,7 @@ export function gridNode(columns: string[], rows: DatabaseCell[][], widthKey: st
       paintRow(tr, r, held.edit);
       tr.onclick = (e) => held.edit.select(r, e.metaKey || e.ctrlKey);
     }
+    tr.append(tag("td", "rn", String(r + 1)));
     row.forEach((cell, i) => {
       const td = tag("td", "database-cell", cell.text);
       td.dataset.kind = cell.kind;

@@ -863,14 +863,14 @@ describe("database: tree", () => {
     browser.execute(() => [...document.querySelectorAll("#database-work tbody tr")].map((tr) => [...tr.children].map((td) => td.textContent)));
   const tables = [databaseTable("orders"), databaseTable("users", { rows: "30", size: "16.0 KB", engine: "MyISAM" }), databaseTable("v_orders", { rows: "", size: "", engine: "" })];
   const lost = "MySQL との接続が切れました。もう一度開いてください: broken pipe";
-  // The widths of the cells of the column `column` (from 1) of the grid in the work pane, the header first.
+  // The widths of the cells of the data column `column` (from 1, skipping the leading `.rn` row-number column) of the grid in the work pane, the header first.
   const columnWidths = (column: number) =>
-    browser.execute((n) => [...document.querySelectorAll(`#database-work .database-grid tr > :nth-child(${n})`)].map((c) => Math.round(c.getBoundingClientRect().width)), column);
-  // The grip of the header of the column `column` (from 1), pressed and moved by `dx` pixels.
+    browser.execute((n) => [...document.querySelectorAll(`#database-work .database-grid tr > :nth-child(${n + 1})`)].map((c) => Math.round(c.getBoundingClientRect().width)), column);
+  // The grip of the header of the data column `column` (from 1, skipping `.rn`), pressed and moved by `dx` pixels.
   const dragGrip = (column: number, dx: number) =>
     browser
       .action("pointer")
-      .move({ origin: $(`#database-work .database-grid thead th:nth-child(${column}) .database-grip`) })
+      .move({ origin: $(`#database-work .database-grid thead th:nth-child(${column + 1}) .database-grip`) })
       .down()
       .move({ origin: "pointer", x: dx, y: 0 })
       .up()
@@ -891,8 +891,8 @@ describe("database: tree", () => {
         return [`${s.borderTopWidth} ${s.borderTopColor}`, `${s.borderRightWidth} ${s.borderRightColor}`, `${s.borderBottomWidth} ${s.borderBottomColor}`, `${s.borderLeftWidth} ${s.borderLeftColor}`];
       };
       const table = document.querySelector("#database-work .database-grid")!;
-      const head = document.querySelector("#database-work .database-grid thead th")!;
-      const body = document.querySelector("#database-work .database-grid tbody tr:last-child td")!;
+      const head = document.querySelector("#database-work .database-grid thead th:not(.rn)")!;
+      const body = document.querySelector("#database-work .database-grid tbody tr:last-child td.database-cell")!;
       return {
         line: paint("--chip-line"),
         bar: paint("--bar"),
@@ -1215,7 +1215,7 @@ describe("database: tree", () => {
     // `estimate` is the one of the page that is shown (none before a first page): Rust reads it with the page 0 only.
     const read = (page: number, estimate: number | null = null) => ({ id: "p1", database: "shop", table: "users", page, estimate });
     const grid = () =>
-      browser.execute(() => [...document.querySelectorAll("#database-work .database-grid tbody tr")].map((tr) => [...tr.children].map((td) => td.textContent)));
+      browser.execute(() => [...document.querySelectorAll("#database-work .database-grid tbody tr")].map((tr) => [...tr.querySelectorAll("td.database-cell")].map((td) => td.textContent)));
     const button = (key: string) => $(`#database-work [data-key="${key}"]`);
     const pageInput = () => $("#database-work .database-pager input");
     // Types `text` in the page field and presses Enter.
@@ -1285,13 +1285,16 @@ describe("database: tree", () => {
 
     it("draws the columns and the values as Rust gave them: NULL, binary and a long text", async () => {
       await openTable();
-      expect(await textsOf("#database-work .database-grid thead th")).toEqual(columns);
+      expect(await textsOf("#database-work .database-grid thead th:not(.rn)")).toEqual(columns);
+      expect(await textsOf("#database-work .database-grid thead th.rn")).toEqual([""]);
+      expect(await count("#database-work .database-grid thead th.rn .database-grip")).toBe(0);
+      expect(await textsOf("#database-work .database-grid tbody td.rn")).toEqual(["1", "2"]);
       expect(await grid()).toEqual([
         ["1", "Alice", long, "バイナリ 16 B", "NULL", "12.50"],
         ["2", "Bob", "注文メモ", "NULL", "2024-01-02 03:04:05", "0.00"],
       ]);
       const kinds = await browser.execute(() =>
-        [...document.querySelectorAll("#database-work .database-grid tbody tr")].map((tr) => [...tr.children].map((td) => (td as HTMLElement).dataset.kind)),
+        [...document.querySelectorAll("#database-work .database-grid tbody tr")].map((tr) => [...tr.querySelectorAll("td.database-cell")].map((td) => (td as HTMLElement).dataset.kind)),
       );
       expect(kinds).toEqual([
         ["number", "text", "text", "binary", "null", "number"],
@@ -1301,12 +1304,12 @@ describe("database: tree", () => {
 
     it("cuts a long text in the cell by its width, with the text as its title, and puts a number at the right", async () => {
       await openTable();
-      const note = $("#database-work .database-grid tbody tr:first-child td:nth-child(3)");
+      const note = $("#database-work .database-grid tbody tr:first-child td:nth-child(4)");
       await expect(note).toHaveAttribute("title", long);
       expect((await note.getSize("width")) as number).toBeLessThan(400);
       const style = await browser.execute(() => ({
-        overflow: getComputedStyle(document.querySelector("#database-work .database-grid tbody tr td:nth-child(3)")!).textOverflow,
-        align: getComputedStyle(document.querySelector("#database-work .database-grid tbody tr td:nth-child(6)")!).textAlign,
+        overflow: getComputedStyle(document.querySelector("#database-work .database-grid tbody tr td:nth-child(4)")!).textOverflow,
+        align: getComputedStyle(document.querySelector("#database-work .database-grid tbody tr td:nth-child(7)")!).textAlign,
       }));
       expect(style).toEqual({ overflow: "ellipsis", align: "right" });
     });
@@ -1330,7 +1333,7 @@ describe("database: tree", () => {
       await dragGrip(3, -wider[0]);
       for (const w of await columnWidths(3)) near(w, 48);
       // The text is still cut in the narrow cell, with its title.
-      await expect($("#database-work .database-grid tbody tr:first-child td:nth-child(3)")).toHaveAttribute("title", long);
+      await expect($("#database-work .database-grid tbody tr:first-child td:nth-child(4)")).toHaveAttribute("title", long);
     });
 
     it("keeps the widths of the table on the next page, on the other tabs and when the table is pressed again, and draws another table with its own widths", async () => {
@@ -1623,7 +1626,7 @@ describe("database: tree", () => {
       expect(await textsOf("#database-work button")).toEqual(["レコード", "構造", "", "", "", "", "", "", "", "", "", ""]);
       expect(await count("#database-work input")).toBe(1);
       expect(await count("#database-work textarea, #database-work [contenteditable]")).toBe(0);
-      await $("#database-work .database-grid tbody tr:first-child td:nth-child(2)").doubleClick();
+      await $("#database-work .database-grid tbody tr:first-child td:nth-child(3)").doubleClick();
       expect(await count("#database-work input")).toBe(1);
       expect(await count("#database-work textarea, #database-work [contenteditable]")).toBe(0);
     });
@@ -1653,17 +1656,17 @@ describe("database: tree", () => {
         },
       );
       const fresh = databaseRecords(["id", "name"], [[num("10"), databaseCell("Alicia")]], { key: ["id"], summary: "1–1 行目" });
-      const cell = (r: number, c: number) => $(`#database-work .database-grid tbody tr:nth-child(${r}) td:nth-child(${c})`);
+      const cell = (r: number, c: number) => $(`#database-work .database-grid tbody tr:nth-child(${r}) td:nth-child(${c + 1})`);
       const field = () => $("#database-work .database-cell input");
       const changes = () => $("#database-work .database-changes");
       const popup = () => $('.pop[role="alertdialog"]');
-      const colorOf = (r: number, c: number) => browser.execute((rr, cc) => getComputedStyle(document.querySelector(`#database-work .database-grid tbody tr:nth-child(${rr}) td:nth-child(${cc})`)!).color, r, c);
+      const colorOf = (r: number, c: number) => browser.execute((rr, cc) => getComputedStyle(document.querySelector(`#database-work .database-grid tbody tr:nth-child(${rr}) td:nth-child(${cc + 1})`)!).color, r, c);
       // The page's own double press on a cell, as the other specs press twice: the driver's double click reaches no cell of WKWebView with a dblclick (the cells of the first spec below stay the same elements and no field opens), so a press is the driver's and the second is the page's.
       const doublePress = (r: number, c: number) =>
         browser.execute(
           (rr, cc, once) => {
             if (!window.__e2e_once__(once)) return;
-            document.querySelector(`#database-work .database-grid tbody tr:nth-child(${rr}) td:nth-child(${cc})`)!.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true }));
+            document.querySelector(`#database-work .database-grid tbody tr:nth-child(${rr}) td:nth-child(${cc + 1})`)!.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true }));
           },
           r,
           c,
@@ -1912,7 +1915,7 @@ describe("database: tree", () => {
       // #865: ＋ adds a row at the end of the page; its cells start as 自動 and ✓ inserts only the columns that were filled.
       const rowsOf = () => count("#database-work .database-grid tbody tr");
       const addedOf = () => count("#database-work .database-grid tbody tr.added");
-      const backgroundOf = (r: number, c: number) => browser.execute((rr, cc) => getComputedStyle(document.querySelector(`#database-work .database-grid tbody tr:nth-child(${rr}) td:nth-child(${cc})`)!).backgroundColor, r, c);
+      const backgroundOf = (r: number, c: number) => browser.execute((rr, cc) => getComputedStyle(document.querySelector(`#database-work .database-grid tbody tr:nth-child(${rr}) td:nth-child(${cc + 1})`)!).backgroundColor, r, c);
       const kindOf = (r: number, c: number) => cell(r, c).getAttribute("data-kind");
 
       it("adds an empty row at the end with ＋, every cell 自動 in the insert color, counted as a change, and sends nothing", async () => {
@@ -1923,7 +1926,8 @@ describe("database: tree", () => {
         expect(await rowsOf()).toBe(4);
         expect(await addedOf()).toBe(1);
         await expect($("#database-work tbody tr:nth-child(4)")).toHaveElementClass("added");
-        expect(await textsOf("#database-work .database-grid tbody tr:nth-child(4) td")).toEqual(["自動", "自動", "自動", "自動"]);
+        expect(await textsOf("#database-work .database-grid tbody tr:nth-child(4) td.rn")).toEqual(["4"]);
+        expect(await textsOf("#database-work .database-grid tbody tr:nth-child(4) td.database-cell")).toEqual(["自動", "自動", "自動", "自動"]);
         expect(await kindOf(4, 1)).toBe("null");
         expect(await backgroundOf(4, 2)).not.toBe(await backgroundOf(3, 2));
         await expect(changes()).toHaveText("変更 1 件");
@@ -1941,7 +1945,7 @@ describe("database: tree", () => {
         expect(await addedOf()).toBe(1);
         await expect(changes()).toHaveText("変更 1 件");
         await expect(button("remove")).toBeDisabled();
-        await $("#database-work .database-grid tbody tr.added td:nth-child(1)").click();
+        await $("#database-work .database-grid tbody tr.added td:nth-child(2)").click();
         await expect($("#database-work tbody tr.added")).toHaveElementClass("selected");
         await expect(button("remove")).toBeEnabled();
         await button("remove").click();
@@ -2044,10 +2048,10 @@ describe("database: tree", () => {
         await openEdits();
         // The width of a column is set on its header and its cells, as a drag of its grip does.
         await browser.execute(() => {
-          for (const cellNode of document.querySelectorAll<HTMLElement>("#database-work .database-grid tr > :nth-child(2)")) cellNode.style.width = cellNode.style.minWidth = cellNode.style.maxWidth = "200px";
+          for (const cellNode of document.querySelectorAll<HTMLElement>("#database-work .database-grid tr > :nth-child(3)")) cellNode.style.width = cellNode.style.minWidth = cellNode.style.maxWidth = "200px";
         });
         await button("add").click();
-        const widths = await browser.execute(() => [...document.querySelectorAll<HTMLElement>("#database-work .database-grid tbody tr > :nth-child(2)")].map((td) => td.style.width));
+        const widths = await browser.execute(() => [...document.querySelectorAll<HTMLElement>("#database-work .database-grid tbody tr > :nth-child(3)")].map((td) => td.style.width));
         expect(widths).toEqual(["200px", "200px", "200px", "200px"]);
       });
 
@@ -2310,7 +2314,7 @@ describe("database: tree", () => {
     const closeOf = (name: string) => $(`${strip} [data-key="close-p1/d/shop/t/${name}"]`);
     const stripTabs = () => textsOf(`${strip} [role="tab"]`);
     const selectedTabs = () => browser.execute((s) => [...document.querySelectorAll(`${s} [role="tab"][aria-selected="true"]`)].map((e) => e.textContent), strip);
-    const cells = () => browser.execute(() => [...document.querySelectorAll("#database-work .database-grid tbody tr")].map((tr) => [...tr.children].map((td) => td.textContent)));
+    const cells = () => browser.execute(() => [...document.querySelectorAll("#database-work .database-grid tbody tr")].map((tr) => [...tr.querySelectorAll("td.database-cell")].map((td) => td.textContent)));
 
     // The connection p1 open on its database shop, pressed, with its table list drawn.
     async function openShop() {
@@ -2507,9 +2511,9 @@ describe("database: tree", () => {
     const asked = { id: "p1", database: "shop", table: "users" };
     const tab = (id: string) => $(`#database-work [data-tab="${id}"]`);
     const grid = () =>
-      browser.execute(() => [...document.querySelectorAll("#database-work .database-grid:not(.database-structure) tbody tr")].map((tr) => [...tr.children].map((td) => td.textContent)));
+      browser.execute(() => [...document.querySelectorAll("#database-work .database-grid:not(.database-structure) tbody tr")].map((tr) => [...tr.querySelectorAll("td.database-cell")].map((td) => td.textContent)));
     const cells = () =>
-      browser.execute(() => [...document.querySelectorAll("#database-work .database-structure tbody tr")].map((tr) => [...tr.children].map((td) => td.textContent)));
+      browser.execute(() => [...document.querySelectorAll("#database-work .database-structure tbody tr")].map((tr) => [...tr.querySelectorAll("td.database-cell")].map((td) => td.textContent)));
 
     // The app with the table users of the database shop pressed and its first page drawn.
     async function openTable() {
@@ -2558,7 +2562,8 @@ describe("database: tree", () => {
       await mock("database_structure", structure);
       await tab("structure").click();
       await expect($("#database-work .database-range")).toHaveText("4 列 / InnoDB / utf8mb4");
-      expect(await textsOf("#database-work .database-structure thead th")).toEqual(["名前", "型", "NULL", "キー", "既定値", "注釈"]);
+      expect(await textsOf("#database-work .database-structure thead th:not(.rn)")).toEqual(["名前", "型", "NULL", "キー", "既定値", "注釈"]);
+      expect(await textsOf("#database-work .database-structure tbody td.rn")).toEqual(["1", "2", "3", "4"]);
       expect(await cells()).toEqual([
         ["id", "bigint unsigned", "NO", "PRI", "", "注文の ID"],
         ["user_id", "int", "NO", "MUL", "", comment],
@@ -2573,7 +2578,7 @@ describe("database: tree", () => {
       await openTable();
       await mock("database_structure", structure);
       await tab("structure").click();
-      const cell = $("#database-work .database-structure tbody tr:nth-child(2) td:nth-child(6)");
+      const cell = $("#database-work .database-structure tbody tr:nth-child(2) td:nth-child(7)");
       await expect(cell).toHaveAttribute("title", comment);
       expect((await cell.getSize("width")) as number).toBeLessThan(400);
     });
@@ -2740,7 +2745,7 @@ describe("database: tree", () => {
     const format = () => $('#database-work [data-key="format"]');
     const range = () => $("#database-work .database-range");
     const split = () => $('#database-work [data-key="query-split"]');
-    const grid = () => browser.execute(() => [...document.querySelectorAll("#database-work .database-grid tbody tr")].map((tr) => [...tr.children].map((td) => td.textContent)));
+    const grid = () => browser.execute(() => [...document.querySelectorAll("#database-work .database-grid tbody tr")].map((tr) => [...tr.querySelectorAll("td.database-cell")].map((td) => td.textContent)));
     const options = (key: string) => browser.execute((k) => [...document.querySelectorAll(`#database-work [data-key="${k}"] option`)].map((o) => o.textContent), key);
     const chosen = (key: string) => browser.execute((k) => (document.querySelector(`#database-work [data-key="${k}"]`) as HTMLSelectElement).value, key);
     const choose = (key: string, value: string) =>
@@ -2900,10 +2905,45 @@ describe("database: tree", () => {
         ["1", "Alice", "NULL"],
         ["2", "Bob", "2024-01-02 03:04:05"],
       ]);
-      expect(await textsOf("#database-work .database-grid th")).toEqual(["id", "name", "deleted_at"]);
-      const kinds = await browser.execute(() => [...document.querySelectorAll("#database-work .database-grid tbody tr:first-child td")].map((td) => (td as HTMLElement).dataset.kind));
+      expect(await textsOf("#database-work .database-grid th:not(.rn)")).toEqual(["id", "name", "deleted_at"]);
+      expect(await textsOf("#database-work .database-grid tbody td.rn")).toEqual(["1", "2"]);
+      const kinds = await browser.execute(() => [...document.querySelectorAll("#database-work .database-grid tbody tr:first-child td.database-cell")].map((td) => (td as HTMLElement).dataset.kind));
       expect(kinds).toEqual(["number", "text", "null"]);
       expect(await count("#database-work .database-note")).toBe(0);
+    });
+
+    it("draws the compact Output pane with header, action bar, row-numbered monospace grid and footer (#1649)", async () => {
+      await openQuery();
+      await expect($("#database-work .database-output-title")).toHaveText("Output");
+      await expect($("#database-work .database-output-meta")).toHaveText("");
+      await expect($("#database-work .database-output-target")).toHaveText("MySQL · shop");
+      const toolsOrder = await browser.execute(() => [...document.querySelectorAll("#database-work .database-output-tools > *")].map((n) => (n as HTMLElement).dataset.key ?? n.className));
+      expect(toolsOrder).toEqual(["rerun", "database-sep-v", "copy", "csv"]);
+      await expect($('#database-work [data-key="rerun"]')).toHaveAttribute("aria-label", "再実行");
+      await expect($('#database-work [data-key="rerun"]')).toBeEnabled();
+      const command = await mock("database_sql", result);
+      await runText();
+      await waitForCalls(command);
+      await expect(range()).toHaveText("2 行 / 12 ms");
+      await expect($("#database-work .database-output-meta")).toHaveText("12 ms");
+      expect(await textsOf("#database-work .database-grid thead th.rn")).toEqual([""]);
+      expect(await count("#database-work .database-grid thead th.rn .database-grip")).toBe(0);
+      expect(await textsOf("#database-work .database-grid tbody td.rn")).toEqual(["1", "2"]);
+      const fonts = await browser.execute(() => {
+        const scroller = getComputedStyle(document.querySelector("#database-work .database-sql-text .cm-scroller")!);
+        const table = getComputedStyle(document.querySelector("#database-work .database-grid")!);
+        return { editorFamily: scroller.fontFamily, editorSize: scroller.fontSize, gridFamily: table.fontFamily, gridSize: table.fontSize };
+      });
+      expect(fonts.gridFamily).toBe(fonts.editorFamily);
+      expect(fonts.gridSize).toBe(fonts.editorSize);
+      const rerun = await mock("database_sql", holds);
+      await $('#database-work [data-key="rerun"]').click();
+      await waitForCalls(rerun);
+      await expect($('#database-work [data-key="rerun"]')).toBeDisabled();
+      await expect($("#database-work .database-output-meta")).toHaveText("実行中…");
+      await release("database_sql", result);
+      await expect($('#database-work [data-key="rerun"]')).toBeEnabled();
+      await expect($("#database-work .database-output-meta")).toHaveText("12 ms");
     });
 
     it("shows 実行中… with 実行 off and the old result kept while it runs, and draws the new result after", async () => {
@@ -2948,8 +2988,10 @@ describe("database: tree", () => {
       await mock("database_sql", databaseSqlResult(["id", "name", "deleted_at"], [[databaseCell("1", "number"), databaseCell("Alice"), databaseNull]], "2 行 / 12 ms", copied));
       await runText();
       await expect(range()).toHaveText("2 行 / 12 ms");
-      const order = await browser.execute(() => [...document.querySelectorAll("#database-work .database-pager > *")].map((n) => (n as HTMLElement).dataset.key ?? n.className));
-      expect(order).toEqual(["copy", "csv", "database-range"]);
+      const toolsOrder = await browser.execute(() => [...document.querySelectorAll("#database-work .database-output-tools > *")].map((n) => (n as HTMLElement).dataset.key ?? n.className));
+      expect(toolsOrder).toEqual(["rerun", "database-sep-v", "copy", "csv"]);
+      const footOrder = await browser.execute(() => [...document.querySelectorAll("#database-work .database-output-foot > *")].map((n) => (n as HTMLElement).dataset.key ?? n.className));
+      expect(footOrder).toEqual(["database-range", "database-output-target"]);
       await expect(copy).toBeEnabled();
       await copy.click();
       await browser.waitUntil(async () => (await copiedTexts()).length === 1, { timeoutMsg: "the clipboard was never written" });
@@ -3157,7 +3199,7 @@ describe("database: tree", () => {
         expect(await resultTabs()).toEqual(["1: 1 行を変更", "2: 2 行", "3: 1 行"]);
         expect(await resultSelected()).toEqual(["3: 1 行"]);
         expect(await grid()).toEqual([["2"]]);
-        expect(await textsOf("#database-work .database-grid th")).toEqual(["n"]);
+        expect(await textsOf("#database-work .database-grid th:not(.rn)")).toEqual(["n"]);
         expect(await count("#database-work .database-note")).toBe(0);
       });
 
@@ -3279,9 +3321,9 @@ describe("database: tree", () => {
       await waitForCard("SQL を入力してください");
     });
 
-    it("has no other control on a query than the toolbar (実行, 整形 and the two selects), the copy and the CSV, the line, and the CodeMirror 6 SQL editor", async () => {
+    it("has no other control on a query than the toolbar (実行, 整形 and the two selects), the output tools (rerun, copy and CSV), the line, and the CodeMirror 6 SQL editor", async () => {
       await openQuery();
-      expect(await textsOf("#database-work button")).toEqual(["実行", "整形", "", ""]);
+      expect(await textsOf("#database-work button")).toEqual(["実行", "整形", "", "", ""]);
       expect(await count("#database-work select")).toBe(2);
       expect(await count("#database-work input, #database-work textarea")).toBe(0);
       expect(await count("#database-work .database-sql-text .cm-content[contenteditable='true']")).toBe(1);

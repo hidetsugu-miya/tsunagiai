@@ -419,7 +419,7 @@ describe("orca: the window of a tab (A-46)", () => {
     const content = { kind: "database" as const, connection: "p1", name: "Example direct", database: "shop", table: "orders" as string | null, tab: "records", page: 2, sql: "select 1" };
     const orders = popoutTab("database:2", "", "orders · Example direct", { label: "", content });
     const records = databaseRecords(["id", "name"], [[databaseCell("1", "number"), databaseCell("Alice")]], { summary: "1–1 行目", tsv: "id\tname\n1\tAlice" });
-    const cells = () => browser.execute(() => [...document.querySelectorAll(".orca-database-tab .database-grid tbody tr")].map((tr) => [...tr.children].map((td) => td.textContent)));
+    const cells = () => browser.execute(() => [...document.querySelectorAll(".orca-database-tab .database-grid tbody tr")].map((tr) => [...tr.querySelectorAll("td.database-cell")].map((td) => td.textContent)));
 
     it("reads the page of the table that the tab had, and draws it with the tabs of the table", async () => {
       await openWindow(orders, { database_records: records });
