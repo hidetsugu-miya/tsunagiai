@@ -2427,26 +2427,45 @@ mod tests {
         port: u16,
         secret: [u8; 32],
         server_secret: [u8; 32],
+        /// The socket that took `port`, kept until `serve` hands it to the server, so that no other test or process takes the port in between.
+        listener: Mutex<Option<std::net::TcpListener>>,
     }
 
     impl Pcs {
+        /// A PC whose server `serve` starts at once: the port stays bound from here to there.
         fn new(name: &str) -> Self {
-            let port = {
-                let probe = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-                probe.local_addr().unwrap().port()
-            };
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let mut pcs = Self::vacant(name);
+            pcs.port = listener.local_addr().unwrap().port();
+            pcs.listener = Mutex::new(Some(listener));
+            pcs
+        }
+
+        /// A PC whose port is not bound until its server is started later (or never): a connection to it is refused until then, and `serve_at` binds the port again, waiting while another socket holds it.
+        fn vacant(name: &str) -> Self {
+            let probe = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
             Self {
                 config: temp_dir(name),
-                port,
+                port: probe.local_addr().unwrap().port(),
                 secret: [1; 32],
                 server_secret: [2; 32],
+                listener: Mutex::new(None),
             }
         }
 
         /// Starts a server on the port, the way the program of the PC does, serving `version`.
         fn serve(&self, version: &str) -> tokio::task::JoinHandle<()> {
-            serve_at(
-                self.port,
+            let Some(listener) = self.listener.lock().unwrap().take() else {
+                return serve_at(
+                    self.port,
+                    self.config.clone(),
+                    self.server_secret,
+                    public_of(&self.secret),
+                    version,
+                );
+            };
+            serve_on(
+                listener,
                 self.config.clone(),
                 self.server_secret,
                 public_of(&self.secret),
@@ -2500,7 +2519,29 @@ mod tests {
         client_public: [u8; 32],
         version: &str,
     ) -> tokio::task::JoinHandle<()> {
-        let listener = std::net::TcpListener::bind(("127.0.0.1", port)).unwrap();
+        serve_on(bind_at(port), config, secret, client_public, version)
+    }
+
+    /// Binds `port` on the loopback. The port can be held for a moment by a socket of the app's own tries while no server is on it (未確認: a connection of the ephemeral range to itself): bind again until it is free.
+    fn bind_at(port: u16) -> std::net::TcpListener {
+        let until = Instant::now() + Duration::from_secs(5);
+        loop {
+            match std::net::TcpListener::bind(("127.0.0.1", port)) {
+                Ok(listener) => return listener,
+                Err(e) if Instant::now() > until => panic!("port {port}: {e}"),
+                Err(_) => std::thread::sleep(Duration::from_millis(20)),
+            }
+        }
+    }
+
+    /// A server on a socket that is already bound, so that a connection made at once is taken.
+    fn serve_on(
+        listener: std::net::TcpListener,
+        config: PathBuf,
+        secret: [u8; 32],
+        client_public: [u8; 32],
+        version: &str,
+    ) -> tokio::task::JoinHandle<()> {
         listener.set_nonblocking(true).unwrap();
         let setup = Setup {
             config,
@@ -2571,7 +2612,7 @@ mod tests {
 
     #[tokio::test]
     async fn when_nobody_answers_the_server_is_started_once_and_the_connection_is_tried_again() {
-        let pcs = Pcs::new("connect-start");
+        let pcs = Pcs::vacant("connect-start");
         pcs.pin(&pcs.server_secret, "1.2.3");
         let calls = Arc::new(Mutex::new(Vec::new()));
         let tasks = Arc::new(Mutex::new(Vec::new()));
@@ -2609,7 +2650,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_start_that_fails_or_does_not_help_is_one_start_and_a_reason() {
-        let pcs = Pcs::new("connect-start-fails");
+        let pcs = Pcs::vacant("connect-start-fails");
         pcs.pin(&pcs.server_secret, "1.2.3");
         let calls = Arc::new(Mutex::new(Vec::new()));
         let reason = pcs
@@ -2726,7 +2767,7 @@ mod tests {
     #[tokio::test]
     async fn a_read_that_does_not_wait_starts_the_server_in_the_background_and_answers_what_is_going_on(
     ) {
-        let pcs = Pcs::new("connect-no-wait-start");
+        let pcs = Pcs::vacant("connect-no-wait-start");
         pcs.pin(&pcs.server_secret, "1.2.3");
         let calls = Arc::new(Mutex::new(Vec::new()));
         let (act, release) = held(&calls);
@@ -2857,15 +2898,7 @@ mod tests {
         secret: [u8; 32],
         client_public: [u8; 32],
     ) -> (tokio::task::JoinHandle<()>, Arc<Hub>) {
-        // The port can be held for a moment by a socket of the app's own tries while no server is on it (未確認: a connection of the ephemeral range to itself): bind again until it is free.
-        let until = Instant::now() + Duration::from_secs(5);
-        let listener = loop {
-            match std::net::TcpListener::bind(("127.0.0.1", port)) {
-                Ok(listener) => break listener,
-                Err(e) if Instant::now() > until => panic!("port {port}: {e}"),
-                Err(_) => std::thread::sleep(Duration::from_millis(20)),
-            }
-        };
+        let listener = bind_at(port);
         listener.set_nonblocking(true).unwrap();
         let setup = Setup {
             config: std::env::temp_dir(),
