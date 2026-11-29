@@ -1155,6 +1155,7 @@ button.formation-tab-main:focus-visible { outline: 2px solid var(--accent); outl
 .formation-tab[data-state="working"] .formation-tab-mark { color: var(--agent-working); }
 .formation-tab[data-state="waiting"] .formation-tab-mark { color: var(--agent-question); }
 .formation-tab[data-state="done"] .formation-tab-mark { color: var(--agent-done); }
+.formation-tab[data-state="standby"] .formation-tab-mark { color: var(--agent-muted); }
 .formation-tab-close, .formation-card-close { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--muted); font: inherit; line-height: 1; cursor: pointer; }
 .formation-tab-close { margin-right: 8px; }
 .formation-tab-close:hover, .formation-card-close:hover { background: var(--hover); color: inherit; }
@@ -1412,11 +1413,12 @@ button.formation-card { cursor: pointer; }
 .formation-card-time { flex: none; color: var(--muted); font-family: ui-monospace, Menlo, monospace; font-size: calc(11px * var(--fs)); }
 .formation-card-state { flex: none; display: inline-flex; align-items: center; gap: 4px; font-size: calc(11px * var(--fs)); font-weight: 700; white-space: nowrap; }
 .formation-card[data-state="waiting"] .formation-card-state { color: var(--agent-question); }
-.formation-card[data-state="planned"] .formation-card-state { color: var(--muted); font-weight: 600; }
+.formation-card[data-state="planned"] .formation-card-state, .formation-card[data-state="standby"] .formation-card-state { color: var(--muted); font-weight: 600; }
 .formation-dot { flex: none; box-sizing: border-box; width: 8px; height: 8px; border-radius: 50%; background: var(--agent-idle); }
 .formation-card[data-state="working"] .formation-dot { width: 9px; height: 9px; background: transparent; border: 2px solid var(--agent-working); border-top-color: transparent; animation: spin 1s linear infinite; }
 .formation-card[data-state="waiting"] .formation-dot { background: var(--agent-question); }
 .formation-card[data-state="done"] .formation-dot { background: var(--agent-done); }
+.formation-card[data-state="standby"] .formation-dot { background: transparent; border: 1.5px solid var(--agent-muted); }
 .formation-card[data-state="planned"] .formation-dot { background: transparent; border: 1.5px solid var(--muted); }
 .formation-card-msg { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: calc(11.5px * var(--fs)); }
 .formation-card[data-state="waiting"] .formation-card-msg { color: inherit; }
@@ -1473,6 +1475,7 @@ button.formation-orb { cursor: pointer; }
 .formation-orb[data-state="working"] .formation-orb-dot { border-color: color-mix(in srgb, var(--agent-working) 55%, var(--line)); }
 .formation-orb[data-state="waiting"] .formation-orb-dot { border-color: var(--agent-question); background: color-mix(in srgb, var(--agent-question) 10%, var(--surface)); }
 .formation-orb[data-state="done"] .formation-orb-dot { border-color: color-mix(in srgb, var(--agent-done) 45%, var(--line)); }
+.formation-orb[data-state="standby"] .formation-orb-dot { border-color: var(--agent-muted); color: var(--muted); }
 .formation-orb[data-state="planned"] .formation-orb-dot { border-style: dashed; border-color: var(--chip-line); background: transparent; color: var(--muted); }
 .formation-orb[data-state="planned"] .formation-orb-name { color: var(--muted); }
 .formation-orb[data-agent="codex"] .formation-orb-dot { background: var(--codex-bg); color: var(--codex-fg); }

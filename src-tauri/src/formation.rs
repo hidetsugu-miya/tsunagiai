@@ -21,6 +21,7 @@ use crate::{
     accounts,
     auth::config_dir,
     formation_ask::{self, Verdict},
+    formation_message,
     formation_page::{self, PageRecord, PendingPage},
     formation_remote,
     formation_server::{Client, RemoteChildren},
@@ -3927,7 +3928,13 @@ fn agent_of<'a>(ps: &'a Value, pane_key: &str) -> Option<&'a Value> {
 
 /// One child of the record as the screen draws it. A Claude Code child is joined by its `paneKey` to the agents of `read` (`orca worktree ps` of its environment, its `result`); a launched one that `ps` does not list any more is done, with no handle. A Codex child is joined by its handle to `read` as `orca terminal list` of its environment gives it (`children_read_args`): Orca's `ps` has no row for it (measured, 2026-11-18), so its terminal is working while it is listed and done, with no handle, when it is not (A-41); it has no waiting state.
 /// A planned child is planned. `read` is `None` when the Orca of its environment could not be read: the child is then working, with its handle and nothing else known, because a child is not taken for finished unless Orca says so.
-fn child_row(child: &Child, environment: &str, read: Option<&Value>) -> FormationChild {
+/// When `reported_at` is `Some` (the child's latest message with the leader starts with `DONE`, #1638) and Orca still reports `Working`, the child is marked `Done` while keeping its `handle` (the standby state) and `at_ms` is set to the `DONE` timestamp; `Waiting` stays `Waiting`.
+fn child_row(
+    child: &Child,
+    environment: &str,
+    read: Option<&Value>,
+    reported_at: Option<u64>,
+) -> FormationChild {
     let mut row = FormationChild {
         name: child.name.clone(),
         repo: child.repo.clone(),
@@ -3974,6 +3981,12 @@ fn child_row(child: &Child, environment: &str, read: Option<&Value>) -> Formatio
             "stateStartedAt"
         },
     );
+    if row.state == FormationState::Working {
+        if let Some(at_ms) = reported_at {
+            row.state = FormationState::Done;
+            row.at_ms = i64::try_from(at_ms).unwrap_or(0);
+        }
+    }
     row.reply = if program_working_after_wait(agent) {
         orca::text_of(&agent["programStatus"], "message").and_then(orca::first_text_line)
     } else {
@@ -4011,6 +4024,7 @@ fn children_view_with(
     children: &[Child],
     read: &Read<'_>,
     listed: Option<&[Environment]>,
+    reported: &HashMap<String, u64>,
 ) -> Result<Vec<FormationChild>, String> {
     let launched_in = |local: bool| {
         children
@@ -4097,7 +4111,7 @@ fn children_view_with(
         .zip(&named)
         .map(|(child, name)| {
             let Some(name) = name else {
-                return child_row(child, &child.environment, None);
+                return child_row(child, &child.environment, None, None);
             };
             launched += 1;
             let listing = name.as_ref().map_err(Clone::clone).and_then(|name| {
@@ -4117,12 +4131,17 @@ fn children_view_with(
             match listing {
                 Ok((environment, ps)) => {
                     read_ok += 1;
-                    child_row(child, environment, Some(ps))
+                    child_row(
+                        child,
+                        environment,
+                        Some(ps),
+                        reported.get(&child.name).copied(),
+                    )
                 }
                 Err(e) => {
                     first_failure.get_or_insert(e);
                     let environment = name.as_deref().unwrap_or(&child.environment);
-                    child_row(child, environment, None)
+                    child_row(child, environment, None, None)
                 }
             }
         })
@@ -4241,7 +4260,10 @@ fn children_view(
         &|args| screen_read(args, SAVED_PS_TIMEOUT),
         &pull,
     )?;
-    let mut rows = children_view_with(&children, &screen_read, None)?;
+    let messages =
+        formation_message::messages_for_screen(config, formation, open).unwrap_or_default();
+    let reported = formation_message::reported(&messages, formation);
+    let mut rows = children_view_with(&children, &screen_read, None, &reported)?;
     // A formation of this Mac has its pages here, one of a saved environment on its PC (read above with its record), and one whose orchestrator never started there has none.
     let pages = match pc_pages.into_inner() {
         Some(pages) => pages,
@@ -4491,17 +4513,28 @@ fn list_core(
         })
         .collect();
     let all: Vec<Child> = records.iter().flatten().cloned().collect();
+    let mut reported: HashMap<String, u64> = HashMap::new();
+    for (name, meta) in &metas {
+        if formation_environment(&meta.projects) == LOCAL {
+            let messages = formation_message::read(config, name);
+            reported.extend(formation_message::reported(&messages, name));
+        }
+    }
     // The list that a record read above took is used again; one that could not be read is read once more, as the screen's read does.
-    let (rows, read_error) =
-        match children_view_with(&all, read, listed.get().and_then(|l| l.as_deref())) {
-            Ok(rows) => (rows, record_error),
-            Err(e) => (
-                all.iter()
-                    .map(|child| child_row(child, &child.environment, None))
-                    .collect(),
-                Some(e),
-            ),
-        };
+    let (rows, read_error) = match children_view_with(
+        &all,
+        read,
+        listed.get().and_then(|l| l.as_deref()),
+        &reported,
+    ) {
+        Ok(rows) => (rows, record_error),
+        Err(e) => (
+            all.iter()
+                .map(|child| child_row(child, &child.environment, None, None))
+                .collect(),
+            Some(e),
+        ),
+    };
     let mut rows = rows.as_slice();
     let mut formations = Vec::new();
     for ((name, meta), children) in metas.into_iter().zip(&records) {
@@ -6582,7 +6615,7 @@ mod tests {
         write_children(&config, F, &[launched_codex.clone()]).unwrap();
         assert_eq!(read_children(&config, F), [launched_codex.clone()]);
         assert_eq!(
-            child_row(&launched_codex, LOCAL, None).agent,
+            child_row(&launched_codex, LOCAL, None, None).agent,
             FormationAgent::Codex
         );
         // A record from before the field was kept has no agent.
@@ -7573,11 +7606,11 @@ mod tests {
         let rows: Vec<bool> = record
             .children
             .iter()
-            .map(|c| child_row(c, LOCAL, None).created)
+            .map(|c| child_row(c, LOCAL, None, None).created)
             .collect();
         assert_eq!(rows, [true, false]);
         // A planned child is drawn as before.
-        assert!(child_row(&planned("p", "x"), LOCAL, None).created);
+        assert!(child_row(&planned("p", "x"), LOCAL, None, None).created);
     }
 
     /// A stand-in Orca for the orchestration: it records the calls, and answers as `orca orchestration` does (the `result` of its JSON).
@@ -7924,7 +7957,7 @@ mod tests {
         assert_eq!(names(&record), ["p", "a"]);
         // With no terminal, Orca's list has no agent of the child: the card is drawn as done, with no handle.
         let after = json!({"worktrees": [{"path": path, "isMainWorktree": false, "agents": []}]});
-        let row = child_row(&record[1], LOCAL, Some(&after));
+        let row = child_row(&record[1], LOCAL, Some(&after), None);
         assert_eq!(row.state, FormationState::Done);
         assert_eq!(row.handle, None);
         std::fs::remove_dir_all(&config).unwrap();
@@ -8170,7 +8203,7 @@ mod tests {
     fn rows_of(children: &[Child], ps: &Value) -> Vec<FormationChild> {
         children
             .iter()
-            .map(|child| child_row(child, &child.environment, Some(ps)))
+            .map(|child| child_row(child, &child.environment, Some(ps), None))
             .collect()
     }
 
@@ -8221,7 +8254,7 @@ mod tests {
             assert_eq!(rows[0].handle, None, "{list}");
         }
         // A list that could not be read leaves it working, as for a Claude Code child.
-        let row = child_row(&codex, LOCAL, None);
+        let row = child_row(&codex, LOCAL, None, None);
         assert_eq!(row.state, FormationState::Working);
         assert_eq!(row.handle.as_deref(), Some("term_c"));
     }
@@ -8284,7 +8317,7 @@ mod tests {
             let mut newer = agent("tab:a", state, Some("working"));
             newer["programStatus"]["observedAt"] = json!(6_000);
             newer["programStatus"]["message"] = json!("テストを回しています\n2 行目");
-            let row = child_row(&child, LOCAL, Some(&ps_of(vec![newer])));
+            let row = child_row(&child, LOCAL, Some(&ps_of(vec![newer])), None);
             assert_eq!(row.state, FormationState::Working, "{state} newer");
             assert_eq!(
                 row.reply.as_deref(),
@@ -8295,7 +8328,7 @@ mod tests {
             // Without `programStatus.message`, stale `lastAssistantMessage` is not shown.
             let mut no_msg = agent("tab:a", state, Some("working"));
             no_msg["programStatus"]["observedAt"] = json!(6_000);
-            let row = child_row(&child, LOCAL, Some(&ps_of(vec![no_msg])));
+            let row = child_row(&child, LOCAL, Some(&ps_of(vec![no_msg])), None);
             assert_eq!(row.state, FormationState::Working, "{state} newer no msg");
             assert_eq!(row.reply, None, "{state} newer no msg reply");
 
@@ -8317,7 +8350,7 @@ mod tests {
                         stale.as_object_mut().unwrap().remove("stateStartedAt");
                     }
                 }
-                let row = child_row(&child, LOCAL, Some(&ps_of(vec![stale])));
+                let row = child_row(&child, LOCAL, Some(&ps_of(vec![stale])), None);
                 assert_eq!(row.state, FormationState::Waiting, "{state} {label}");
                 assert_eq!(
                     row.reply.as_deref(),
@@ -8326,6 +8359,26 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_reported_working_child_is_done_with_its_handle_and_waiting_stays_waiting() {
+        let mut child = launched("a", "r1");
+        child.launch.as_mut().unwrap().pane_key = "tab:a".into();
+        // Reported + working -> Done with handle kept, at_ms = DONE timestamp, tool_name = None.
+        let working = agent("tab:a", "working", Some("working"));
+        let row = child_row(&child, LOCAL, Some(&ps_of(vec![working])), Some(12_345));
+        assert_eq!(row.state, FormationState::Done);
+        assert_eq!(row.handle.as_deref(), Some("term_a"));
+        assert_eq!(row.at_ms, 12_345);
+        assert_eq!(row.tool_name, None);
+        // Reported + waiting -> stays Waiting (a reported child asking for permission still needs the owner).
+        let waiting = agent("tab:a", "waiting", None);
+        let row = child_row(&child, LOCAL, Some(&ps_of(vec![waiting])), Some(12_345));
+        assert_eq!(row.state, FormationState::Waiting);
+        assert_eq!(row.handle.as_deref(), Some("term_a"));
+        assert_eq!(row.at_ms, 5_000);
+        assert_eq!(row.tool_name.as_deref(), Some("Bash"));
     }
 
     #[test]
@@ -9623,7 +9676,12 @@ mod tests {
         }
 
         fn view(&self, children: &[Child]) -> Result<Vec<FormationChild>, String> {
-            children_view_with(children, &|args, limit| self.read(args, limit), None)
+            children_view_with(
+                children,
+                &|args, limit| self.read(args, limit),
+                None,
+                &HashMap::new(),
+            )
         }
 
         fn reads_of_ps(&self) -> Vec<String> {
@@ -13866,6 +13924,7 @@ mod tests {
                 }
             },
             None,
+            &HashMap::new(),
         )
         .unwrap();
         assert_eq!(rows.len(), 2);
@@ -14328,7 +14387,13 @@ mod tests {
                 pc.read(args)
             }
         };
-        children_view_with(std::slice::from_ref(&child), &read, Some(&listed)).unwrap();
+        children_view_with(
+            std::slice::from_ref(&child),
+            &read,
+            Some(&listed),
+            &HashMap::new(),
+        )
+        .unwrap();
         assert!(!pc
             .cli
             .lock()
@@ -14336,7 +14401,7 @@ mod tests {
             .iter()
             .any(|c| c == "environment list"));
         // With none given it reads the list itself.
-        children_view_with(std::slice::from_ref(&child), &read, None).unwrap();
+        children_view_with(std::slice::from_ref(&child), &read, None, &HashMap::new()).unwrap();
         assert_eq!(
             pc.cli
                 .lock()

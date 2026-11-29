@@ -95,6 +95,22 @@ pub fn instructed(messages: &[FormationMessage], formation: &str) -> Vec<String>
         .collect()
 }
 
+/// The children of `formation` whose latest message with the leader is the child's and starts with `DONE` (#1638): each child's name and the timestamp (`at_ms`) of that `DONE` message. A message between two children is not counted, and a later message from the leader (or a non-`DONE` message such as `PAGE` from the child) clears it. `messages` is oldest first, as `read` gives it.
+pub fn reported(messages: &[FormationMessage], formation: &str) -> HashMap<String, u64> {
+    let mut last: HashMap<&str, Option<u64>> = HashMap::new();
+    for message in messages {
+        if message.from == formation && message.to != formation {
+            last.insert(message.to.as_str(), None);
+        } else if message.to == formation && message.from != formation {
+            let done_at = message.line.starts_with("DONE").then_some(message.at_ms);
+            last.insert(message.from.as_str(), done_at);
+        }
+    }
+    last.into_iter()
+        .filter_map(|(child, at_ms)| Some((child.to_owned(), at_ms?)))
+        .collect()
+}
+
 /// The record's path, or the reason it cannot be used: a link or anything but a file in its place is refused, because the leader can write in its folder, and a link there would lead the append to a file elsewhere.
 fn record_path(config: &Path, formation: &str) -> Result<PathBuf, String> {
     formation::check_name(formation)?;
@@ -329,7 +345,7 @@ pub fn read_synced(config: &Path, formation: &str) -> Vec<FormationMessage> {
 }
 
 /// The messages of `formation` for the screen: read here for a formation of this Mac, and from the server of its PC for a formation of a saved environment, where its Run is. A formation whose orchestrator was never started on its PC has none.
-fn messages_for_screen(
+pub(crate) fn messages_for_screen(
     config: &Path,
     formation: &str,
     open: &impl AsyncFn(&str) -> Result<Client, String>,
@@ -554,6 +570,35 @@ mod tests {
         assert_eq!(instructed(&record, "api-work"), Vec::<String>::new());
         let mixed = [record, vec![message("api-work", "a", 5, "go")]].concat();
         assert_eq!(instructed(&mixed, "api-work"), names(&["a"]));
+    }
+
+    #[test]
+    fn a_child_whose_latest_message_starts_with_done_is_reported() {
+        let record = vec![
+            // DONE with no later message -> reported.
+            message("api-work", "a", 1, "GO"),
+            message("a", "api-work", 10, "DONE a: finished"),
+            // DONE followed by a leader message -> not reported.
+            message("b", "api-work", 20, "DONE b: first"),
+            message("api-work", "b", 25, "FOLLOWUP"),
+            // PAGE (not starting with DONE) -> not reported.
+            message("c", "api-work", 30, "PAGE c: need decision"),
+            // PAGE then DONE -> reported with DONE's timestamp.
+            message("d", "api-work", 40, "PAGE d: question"),
+            message("d", "api-work", 50, "DONE"),
+            // DONE then PAGE -> not reported.
+            message("e", "api-work", 60, "DONE e: done"),
+            message("e", "api-work", 65, "PAGE e: wait"),
+            // Messages between children or another formation are ignored.
+            message("a", "b", 70, "chatter"),
+            message("other", "a", 80, "unrelated"),
+            message("f", "other", 90, "DONE f"),
+        ];
+        assert_eq!(
+            reported(&record, "api-work"),
+            HashMap::from([("a".to_owned(), 10), ("d".to_owned(), 50)])
+        );
+        assert!(reported(&[], "api-work").is_empty());
     }
 
     // ---- the messages of Orca's orchestration (#1237) ----

@@ -17,7 +17,7 @@ import type { PaneOp } from "./bindings/PaneOp";
 import { $, span, tag } from "./dom.js";
 import { periodMs } from "./e2e-timers.js";
 import { setNotice, showFailure } from "./error-card.js";
-import { currentFormation, leaderWaiting, readList, STATE_LABELS } from "./formation-list.js";
+import { currentFormation, leaderWaiting, readList, STANDBY_LABEL, STATE_LABELS } from "./formation-list.js";
 import { drawPage } from "./formation-page.js";
 import { drawFormationTree, type FormationTreeModel, initFormationPaneTree } from "./formation-pane-tree.js";
 import { pad2 } from "./format.js";
@@ -572,10 +572,15 @@ function focusSelector(el: HTMLElement | null): string | undefined {
 }
 
 const MARKS: Record<FormationState, string> = { working: "◐", waiting: "●", done: "✓", planned: "○" };
+const STANDBY_MARK = "○";
+// A done child that still has its terminal is waiting for the next instruction: drawn as 停止 and kept visible below active children without pressing 「完了 N」 (#1629, #1638).
+const isStandby = (c: FormationChild) => c.state === "done" && c.handle !== null;
+const viewState = (c: FormationChild) => (isStandby(c) ? "standby" : c.state);
 
 // What a card says of a child, in its two rows: the name (with the agent of a Codex one and the time) and the state (with the last words). The tip of an orb of the compact view says the same.
 function cardRows(c: FormationChild, now: number) {
   const planned = c.state === "planned";
+  const standby = isStandby(c);
   const row = span("formation-card-row", "");
   const name = span("formation-card-name", c.name);
   row.append(name);
@@ -583,7 +588,7 @@ function cardRows(c: FormationChild, now: number) {
   const time = planned ? "" : elapsed(c.atMs, now, c.state === "done");
   if (time !== "") row.append(tag("time", "formation-card-time", time));
   const line = span("formation-card-row", "");
-  const label = span("formation-card-state", STATE_LABELS[c.state]);
+  const label = span("formation-card-state", standby ? STANDBY_LABEL : STATE_LABELS[c.state]);
   label.prepend(tag("i", "formation-dot"));
   line.append(label);
   if (!planned && c.reply) line.append(span("formation-card-msg", c.reply));
@@ -626,11 +631,12 @@ function talkRow(c: FormationChild, talk: Talk): HTMLElement {
 
 function card(c: FormationChild, now: number): HTMLLIElement {
   const li = tag("li");
-  li.dataset.state = c.state;
+  const state = viewState(c);
+  li.dataset.state = state;
   li.dataset.name = c.name;
   const planned = c.state === "planned";
   const node = planned ? tag("div", "formation-card") : tag("button", "formation-card");
-  node.dataset.state = c.state;
+  node.dataset.state = state;
   const { row, line, name } = cardRows(c, now);
   node.append(row, line);
   if (c.agent === "codex") {
@@ -701,7 +707,7 @@ function orb(c: FormationChild): HTMLLIElement {
   const li = tag("li");
   const planned = c.state === "planned";
   const node = planned ? tag("div", "formation-orb") : tag("button", "formation-orb");
-  node.dataset.state = c.state;
+  node.dataset.state = viewState(c);
   node.dataset.orb = c.name;
   if (isInstructed(c)) node.dataset.instructed = "true";
   const codex = c.agent === "codex";
@@ -764,7 +770,7 @@ function hideTip() {
 
 function showChildTip(c: FormationChild, anchor: Element) {
   const shown = tag("div", "formation-card");
-  shown.dataset.state = c.state;
+  shown.dataset.state = viewState(c);
   const { row, line } = cardRows(c, Date.now());
   shown.append(row, line);
   showTip(shown, anchor);
@@ -832,10 +838,11 @@ function leaderTab(isSelected: boolean): HTMLSpanElement {
 // The tab of a child: the mark of its state and its name, the tag 「codex」 for a Codex child, and a × that hides the tab.
 function tab(c: FormationChild, isSelected: boolean): HTMLSpanElement {
   const wrap = tag("span", "formation-tab");
+  const standby = isStandby(c);
   wrap.dataset.tab = childTabId(c.name);
-  wrap.dataset.state = c.state;
+  wrap.dataset.state = viewState(c);
   wrap.dataset.name = c.name;
-  const mark = span("formation-tab-mark", MARKS[c.state]);
+  const mark = span("formation-tab-mark", standby ? STANDBY_MARK : MARKS[c.state]);
   mark.setAttribute("aria-hidden", "true");
   const main = tag("button", "formation-tab-main");
   main.type = "button";
@@ -890,7 +897,7 @@ function tabKey(id: string, isSelected: boolean): unknown {
   const childName = childOfTab(id);
   if (childName !== null) {
     const c = children.find((x) => x.name === childName);
-    return [id, isSelected, c?.state ?? null, c?.agent ?? null, closing.has(closingKey(currentFormation() ?? "", childName))];
+    return [id, isSelected, c ? viewState(c) : null, c?.agent ?? null, closing.has(closingKey(currentFormation() ?? "", childName))];
   }
   const pageName = pageOfTab(id);
   if (pageName !== null) {
@@ -927,19 +934,19 @@ function drawPanes() {
 
 const showDone = () => doneShown.has(currentFormation() ?? "");
 
-// The order of the cards, the orbs and the tabs, the one place that decides it: 作業中 first, then 承認待ち, then 予定, then the done ones that are shown; the order of the read stays inside each.
-const flowRank = (c: FormationChild) => (c.state === "working" ? 0 : c.state === "waiting" ? 1 : c.state === "planned" ? 2 : 3);
+// The order of the cards, the orbs and the tabs, the one place that decides it: 作業中 first, then 承認待ち, then 予定, then 停止 (standby: done with handle), then the stopped done ones that are shown; the order of the read stays inside each.
+const flowRank = (c: FormationChild) => (c.state === "working" ? 0 : c.state === "waiting" ? 1 : c.state === "planned" ? 2 : isStandby(c) ? 3 : 4);
 function flowOrder(list: FormationChild[]): FormationChild[] {
   return list.map((c, i) => ({ c, i })).sort((a, b) => flowRank(a.c) - flowRank(b.c) || a.i - b.i).map(({ c }) => c);
 }
 
-// Whether the card of `c` is drawn: a done child's only while the chip 「完了 N」 is pressed.
-const isShown = (c: FormationChild) => c.state !== "done" || showDone();
+// Whether the card of `c` is drawn: active, planned and standby children are always shown; a stopped done child's (no handle) only while the chip 「完了 N」 is pressed.
+const isShown = (c: FormationChild) => c.state !== "done" || isStandby(c) || showDone();
 
-// The chip 「完了 N」 in the heading: none while no child is done; pressed, the cards of the done children are shown.
+// The chip 「完了 N」 in the heading: counts the stopped done children (hidden until pressed); none while there are none; pressed, their cards are shown.
 function drawDoneChip() {
   const chip = $("formation-flow-done");
-  const done = children.filter((c) => c.state === "done").length;
+  const done = children.filter((c) => c.state === "done" && !isStandby(c)).length;
   chip.hidden = done === 0;
   // The compact view has the room of a short chip: the mark and the number, with the words as its name.
   chip.textContent = compact ? `✓${done}` : `完了 ${done}`;
@@ -977,7 +984,7 @@ function draw(focus = false) {
   $("formation-flow-pages").hidden = compact || waiting.length === 0;
   $("formation-flow-compact").hidden = !compact;
   drawDoneChip();
-  const key = JSON.stringify([compact, active, [...closing], showDone(), children.map((c) => [c.name, c.state, c.state === "planned" ? "" : elapsed(c.atMs, now, c.state === "done"), c.reply, c.pendingPage?.title ?? null, ...talkKey(c, now)]), instructed]);
+  const key = JSON.stringify([compact, active, [...closing], showDone(), children.map((c) => [c.name, viewState(c), c.state === "planned" ? "" : elapsed(c.atMs, now, c.state === "done"), c.reply, c.pendingPage?.title ?? null, ...talkKey(c, now)]), instructed]);
   if (key === treeKey) return;
   treeKey = key;
   // The cards are drawn again in place: the scroll and the focus stay where they were.
