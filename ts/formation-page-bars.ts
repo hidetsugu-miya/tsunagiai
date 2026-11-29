@@ -4,7 +4,7 @@ import { tag } from "./dom.js";
 // Opens every closed `details` around the element `id` of a page, and shows it: what a link to a section, and the address of the page with `#{id}`, do.
 export function reveal(id: string) {
   const target = id === "" ? null : document.getElementById(id);
-  if (target === null || target.closest("#formation-page .fp-shell") === null) return;
+  if (target === null || target.closest(".formation-page .fp-shell") === null) return;
   for (let node: Element | null = target; node !== null; node = node.parentElement) {
     if (node instanceof HTMLDetailsElement) node.open = true;
   }

@@ -722,6 +722,30 @@ fn check_text(what: &str, text: &str) -> Result<(), String> {
     Ok(())
 }
 
+fn check_op(op: Option<&PaneOp>) -> Result<(), String> {
+    match op {
+        Some(PaneOp::Focus { pane }) => check_text("ペイン", pane),
+        Some(PaneOp::Select { tab } | PaneOp::PlaceRight { tab }) => check_text("タブ", tab),
+        Some(PaneOp::Move { tab, pane, .. }) => {
+            check_text("タブ", tab)?;
+            check_text("ペイン", pane)
+        }
+        Some(PaneOp::Resize {
+            before,
+            after,
+            share,
+        }) => {
+            check_text("ペイン", before)?;
+            check_text("ペイン", after)?;
+            if !(0.0..=1.0).contains(share) {
+                return Err("比率が正しくありません".into());
+            }
+            Ok(())
+        }
+        None => Ok(()),
+    }
+}
+
 fn check(
     environment: Option<&str>,
     project: &str,
@@ -751,27 +775,35 @@ fn check(
             check_text("タブ", tab)?;
             check_text("ハンドル", handle)
         })?;
-    match op {
-        Some(PaneOp::Focus { pane }) => check_text("ペイン", pane),
-        Some(PaneOp::Select { tab } | PaneOp::PlaceRight { tab }) => check_text("タブ", tab),
-        Some(PaneOp::Move { tab, pane, .. }) => {
-            check_text("タブ", tab)?;
-            check_text("ペイン", pane)
-        }
-        Some(PaneOp::Resize {
-            before,
-            after,
-            share,
-        }) => {
-            check_text("ペイン", before)?;
-            check_text("ペイン", after)?;
-            if !(0.0..=1.0).contains(share) {
-                return Err("比率が正しくありません".into());
-            }
-            Ok(())
-        }
-        None => Ok(()),
+    check_op(op)
+}
+
+/// Mends an in-memory layout against `tabs` and applies `op` (used by the formation middle pane, A-37).
+pub fn update_layout(
+    layout: PaneLayout,
+    tabs: &[String],
+    op: Option<&PaneOp>,
+) -> Result<PaneLayout, String> {
+    if tabs.len() > MAX_TABS {
+        return Err("タブが多すぎます".into());
     }
+    tabs.iter().try_for_each(|t| check_text("タブ", t))?;
+    check_op(op)?;
+    let mended = reconcile(layout, tabs);
+    Ok(match op {
+        Some(op) => apply(mended, op),
+        None => mended,
+    })
+}
+
+/// Computes the next pane layout of the formation middle pane (A-37) from the current in-memory layout, the open tab ids and the user's operation.
+#[tauri::command]
+pub fn formation_panes(
+    layout: PaneLayout,
+    tabs: Vec<String>,
+    op: Option<PaneOp>,
+) -> Result<PaneLayout, String> {
+    update_layout(layout, &tabs, op.as_ref())
 }
 
 /// The layout of the work pane of a project (A-17): the one saved, mended against the tabs the screen shows now (`tabs`), after `op` when there is one. It is saved when it changed.
@@ -2177,5 +2209,72 @@ mod tests {
         );
         assert_eq!(load(&dir).entries[0].layout, got);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn formation_layout_reconciles_splits_resizes_and_validates() {
+        let start = update_layout(PaneLayout::default(), &ids(&["leader"]), None).unwrap();
+        assert_eq!(start, layout(pane("p1", &["leader"], "leader"), "p1"));
+
+        // Opening a child tab adds it to the focused pane and selects it.
+        let with_child = update_layout(
+            start,
+            &ids(&["leader", "child:req"]),
+            Some(&PaneOp::Select {
+                tab: "child:req".into(),
+            }),
+        )
+        .unwrap();
+        assert_eq!(
+            with_child,
+            layout(pane("p1", &["leader", "child:req"], "child:req"), "p1")
+        );
+
+        // Splitting to the right moves the tab into a new pane beside p1.
+        let split_right = update_layout(
+            with_child,
+            &ids(&["leader", "child:req"]),
+            Some(&PaneOp::Move {
+                tab: "child:req".into(),
+                pane: "p1".into(),
+                edge: Edge::Right,
+            }),
+        )
+        .unwrap();
+        assert_eq!(
+            split_right,
+            layout(
+                split(
+                    Direction::Row,
+                    vec![
+                        pane("p1", &["leader"], "leader"),
+                        pane("p2", &["child:req"], "child:req"),
+                    ],
+                ),
+                "p2",
+            )
+        );
+
+        // Resizing adjusts the split shares.
+        let resized = update_layout(
+            split_right,
+            &ids(&["leader", "child:req"]),
+            Some(&resize("p1", "p2", 0.3)),
+        )
+        .unwrap();
+        assert!(close(&sizes_of(&resized), &[0.3, 0.7]));
+
+        // Closing the child tab collapses the split back to p1.
+        let collapsed = update_layout(resized, &ids(&["leader"]), None).unwrap();
+        assert_eq!(collapsed, layout(pane("p1", &["leader"], "leader"), "p1"));
+
+        // Invalid arguments are rejected.
+        assert!(update_layout(PaneLayout::default(), &ids(&[""]), None).is_err());
+        assert!(update_layout(
+            PaneLayout::default(),
+            &ids(&["leader"]),
+            Some(&resize("p1", "p2", 1.5)),
+        )
+        .is_err());
     }
 }

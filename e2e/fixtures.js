@@ -380,6 +380,13 @@ const computed = {
     const selected = tabs.includes(selectedIn[key]) ? selectedIn[key] : first;
     return { root: first === null ? null : { kind: "pane", id: "p1", tabs, selected }, focus: first === null ? null : "p1" };
   },
+  formation_panes: ({ layout, tabs, op }) => {
+    const first = tabs[0] ?? null;
+    if (first === null) return { root: null, focus: null };
+    const prev = layout?.root?.kind === "pane" ? layout.root.selected : null;
+    const selected = op?.kind === "select" && tabs.includes(op.tab) ? op.tab : tabs.includes(prev) ? prev : first;
+    return { root: { kind: "pane", id: "p1", tabs, selected }, focus: "p1" };
+  },
 };
 const answerOf = (cmd, args) => computed[cmd](args);
 

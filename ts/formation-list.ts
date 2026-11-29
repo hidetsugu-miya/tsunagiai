@@ -324,11 +324,16 @@ function item(f: FormationEntry): HTMLDivElement {
   return wrap;
 }
 
+// Whether the selected formation's leader is waiting for the owner.
+export const leaderWaiting = () => formations.find((f) => f.name === current)?.waiting ?? false;
+
 // The mark of the leader's tab in the middle pane: the same state as the row of the shown formation.
 function drawLeaderMark() {
-  const waiting = formations.find((f) => f.name === current)?.waiting ?? false;
-  $("formation-tab-leader").dataset.state = waiting ? "waiting" : "";
-  $("formation-tab-leader-mark").hidden = !waiting;
+  const waiting = leaderWaiting();
+  const tab = document.getElementById("formation-tab-leader");
+  const mark = document.getElementById("formation-tab-leader-mark");
+  if (tab) tab.dataset.state = waiting ? "waiting" : "";
+  if (mark) mark.hidden = !waiting;
 }
 
 // The selector of the control of the list that has the focus, to give it the focus again after a redraw: a formation's row, a child's row or an arrow.

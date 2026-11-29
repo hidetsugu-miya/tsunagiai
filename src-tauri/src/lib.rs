@@ -488,6 +488,7 @@ pub fn run() {
             orca_stream::orca_stream_viewport,
             orca_stream::orca_stream_input,
             orca_panes::orca_panes,
+            orca_panes::formation_panes,
             orca_popout::orca_popout_open,
             orca_popout::orca_popout_focus,
             orca_popout::orca_popout_end,
