@@ -3838,4 +3838,41 @@ describe("settings: plugins (the Plugins tab, A-51)", () => {
     expect(await callsOf("orca_attach_file")).toEqual([]);
     expect(await callsOf(input)).toEqual([]);
   });
+
+  // A-51 (#1661): round-trip between Settings > Plugins and the development screen shares the workspace, PTY, and unsaved editor.
+  it("keeps the PTY running and unsaved editor text across round-trips between Settings > Plugins and the development screen", async () => {
+    await openReadme("# Readme\n");
+    await typeIn("x", ".plugin-edit-body");
+    await waitForCount("#plugin-tabs .plugin-tab-dirty", 1);
+    expect((await callsOf("claude_code_start")).length).toBe(1);
+
+    // Move to the development screen and mount the workspace in #orca-plugin.
+    await $("#nav-orca").click();
+    await expect($("#orca")).toBeDisplayed();
+    await $('#orca-feed .orca-plugin-project[data-plugin="alpha"]').click();
+    await expect($("#orca-plugin")).toBeDisplayed();
+    await expect($("#orca-plugin #plugin-workspace")).toExist();
+    await expect($("#plugin-tabs .plugin-tab-dirty")).toExist();
+    await waitForShown("# Readme\nx");
+
+    // Switching to the Claude Code tab in #orca-plugin reuses the existing PTY without restarting it.
+    await $("#plugin-tabs .plugin-tab:nth-child(1) .plugin-tab-btn").click();
+    await expect($(term)).toBeDisplayed();
+    expect((await callsOf("claude_code_start")).length).toBe(1);
+
+    // Switch back to the file tab, type more, then return to Settings > Plugins.
+    await $("#plugin-tabs .plugin-tab:nth-child(2) .plugin-tab-btn").click();
+    await typeIn("y", ".plugin-edit-body");
+    await $("#nav-settings").click();
+    await openTab("plugins");
+    await expect($("#settings-panel-plugins #plugin-workspace")).toExist();
+    await expect($("#plugin-list-toggle")).not.toBeDisplayed();
+    await expect($("#plugin-tabs .plugin-tab-dirty")).toExist();
+    await waitForShown("# Readme\nxy");
+
+    // Switching back to the Claude Code tab in Settings > Plugins still does not restart the PTY.
+    await $("#plugin-tabs .plugin-tab:nth-child(1) .plugin-tab-btn").click();
+    await expect($(term)).toBeDisplayed();
+    expect((await callsOf("claude_code_start")).length).toBe(1);
+  });
 });
