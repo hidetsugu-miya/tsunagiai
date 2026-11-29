@@ -2477,19 +2477,27 @@ describe("settings: iCloud (M-13)", () => {
     await expect($("#icloud-accounts .item-meta")).toHaveText("資格情報の読み取りに失敗");
   });
 
-  it("adds an account: sends the address and password, empties both fields, keeps the button off meanwhile, and draws the row as connected", async () => {
+  it("adds an account: sends the address and password, empties both fields, disables the form with a spinner meanwhile, and draws the row as connected", async () => {
     await openIcloud([]);
     const add = await mock("icloud_add_account", holds);
     await addForm("hanako@icloud.com", "abcd-efgh-ijkl-mnop");
     expect(await waitForCalls(add)).toEqual([{ address: "hanako@icloud.com", password: "abcd-efgh-ijkl-mnop" }]);
     // The password leaves the field when it is read, before iCloud has answered.
     await expect($("#icloud-password")).toHaveValue("");
+    await expect($("#icloud-address")).toBeDisabled();
+    await expect($("#icloud-password")).toBeDisabled();
     await expect($("#icloud-add-button")).toBeDisabled();
+    await expect($("#icloud-add-button .spin")).toExist();
+    await expect($("#icloud-add-button")).toHaveText("追加中");
     await release(add, [first]);
     await waitForText("#icloud-accounts .item-name", first.address);
     await expect($("#icloud-accounts .status")).toHaveText("接続中");
     await expect($("#icloud-address")).toHaveValue("");
+    await expect($("#icloud-address")).toBeEnabled();
+    await expect($("#icloud-password")).toBeEnabled();
     await expect($("#icloud-add-button")).toBeEnabled();
+    await expect($("#icloud-add-button .spin")).not.toExist();
+    await expect($("#icloud-add-button")).toHaveText("追加");
     // The login just accepted needs no second login to draw the state.
     expect(await callsOf("icloud_check")).toEqual([]);
   });
@@ -2526,7 +2534,11 @@ describe("settings: iCloud (M-13)", () => {
     expect(await textsOf("#icloud-accounts .item-name")).toEqual([first.address]);
     await expect($("#icloud-address")).toHaveValue("taro@me.com");
     await expect($("#icloud-password")).toHaveValue("");
+    await expect($("#icloud-address")).toBeEnabled();
+    await expect($("#icloud-password")).toBeEnabled();
     await expect($("#icloud-add-button")).toBeEnabled();
+    await expect($("#icloud-add-button .spin")).not.toExist();
+    await expect($("#icloud-add-button")).toHaveText("追加");
   });
 
   it("enters the password of an account again from 入れ直す: the address is put in the form, the password field has the focus, and the add makes the row connected", async () => {
