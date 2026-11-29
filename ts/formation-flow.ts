@@ -21,7 +21,7 @@ import { confirmChildDelete, confirmChildForce } from "./hint.js";
 import { DELETE_SVG } from "./icons.js";
 import { invoke } from "./ipc.js";
 import { openMenu } from "./menu.js";
-import { elapsed, shownMs, streamsEnvironment } from "./orca.js";
+import { drawBadge, elapsed, shownMs, streamsEnvironment } from "./orca.js";
 import { hideTerminals, isShowing, type Placement, releaseTerminal, showTerminals } from "./orca-terminal.js";
 
 const READ_MS = 3000;
@@ -301,6 +301,13 @@ function syncPages() {
   if (pageChild !== null && mark !== null && formation !== null && !pages.has(pageChild)) void loadPage(formation, pageChild, mark.atMs);
   $("formation-page").hidden = pageChild === null;
   for (const [name, state] of pages) if (state.el) state.el.hidden = name !== pageChild;
+}
+
+// The child whose terminal is shown under the strip now, with the PC it runs in (null: this Mac): the selected tab is a child's while a formation is shown. The Orca list finds the child's row by them, so that a notice of its stop goes while it is shown (A-6).
+export function shownChild(): { handle: string; environment: string | null } | null {
+  if (watching !== "flow" || pageChild !== null) return null;
+  const child = terms.find((c) => c.name === selected);
+  return child ? { handle: child.handle!, environment: child.environment === LOCAL ? null : child.environment } : null;
 }
 
 // Whether the selected tab is the leader's.
@@ -772,6 +779,8 @@ function draw() {
   // The selection first: a read may close a tab and so move it, and the tabs and the cards mark it.
   if (watching === "flow") syncSelection();
   syncPages();
+  // The tab that is shown may be a child's: the count of the sidebar button follows it.
+  drawBadge();
   drawTabs();
   $("formation-flow-root").setAttribute("aria-pressed", String(selected === null && pageChild === null));
   $("formation-flow-leader").setAttribute("aria-pressed", String(selected === null && pageChild === null));

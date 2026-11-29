@@ -22,7 +22,7 @@ projectKey: string,
  */
 isMain: boolean, 
 /**
- * The icon of its row in the project list (A-8): the highest rank among the worktree's own status (`worktree_status`) and its agents' (top-level, with a live pty), as a project takes it (`projects_of`).
+ * The icon of its row in the project list (A-8): the highest rank among the worktree's own status (`worktree_status`) and its agents' (with a live pty and no `parentPaneKey`: a launched child's state is in no icon), as a project takes it (`projects_of`); a worktree that holds only a launched child's terminal is idle.
  */
 status: OrcaStatus, 
 /**

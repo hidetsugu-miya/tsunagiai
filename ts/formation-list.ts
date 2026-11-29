@@ -300,7 +300,9 @@ function item(f: FormationEntry): HTMLDivElement {
   // A done child that a page waits for is drawn as waiting for it, and is not counted as done (as the flow does).
   const done = f.children.filter((c) => c.state === "done" && !c.awaitingPage);
   wrap.append(row(f, done.length));
-  const shown = f.children.filter((c) => c.state !== "done" || c.terminal || c.awaitingPage);
+  // The children that work, wait for an approval or are planned come first, and the standby ones (they reported and stay for a consultation) go under them, each group in the order of the record.
+  const alive = f.children.filter((c) => c.state !== "done" || c.terminal || c.awaitingPage);
+  const shown = [...alive.filter((c) => !isStandby(c) || c.awaitingPage), ...alive.filter((c) => isStandby(c) && !c.awaitingPage)];
   if (shown.length === 0) return wrap;
   const open = !folded.has(f.name);
   const arrow = tag("button", "icon-btn orca-arrow");

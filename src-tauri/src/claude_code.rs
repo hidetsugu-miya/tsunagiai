@@ -1894,6 +1894,10 @@ mod tests {
         assert!(!FORMATION_CLAUDE_MD.contains("codex のレビューの子"));
         assert!(!FORMATION_CLAUDE_MD.contains("閉じてかまいません"));
         assert!(!FORMATION_CLAUDE_MD.contains("まだ対応していません"));
+        // A child that reported is not stopped; the leader stops the children together as the clean-up, after the owner approved (A-37).
+        assert!(FORMATION_CLAUDE_MD.contains("子が報告を終えても、止めません"));
+        assert!(FORMATION_CLAUDE_MD.contains("オーナーが承認したら、片付けとして"));
+        assert!(!FORMATION_CLAUDE_MD.contains("役割が終わった子に使います"));
     }
 
     #[test]

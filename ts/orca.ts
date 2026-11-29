@@ -27,6 +27,7 @@ import type { PaneOp } from "./bindings/PaneOp";
 import type { PopoutTab } from "./bindings/PopoutTab";
 import { $, composing, isMac, partMatcher, tag } from "./dom.js";
 import { periodMs } from "./e2e-timers.js";
+import { shownChild } from "./formation-flow.js";
 import { currentFormation, deselectFormation, isChildFolder, isChildSession, isChildWorktree, readForChoice } from "./formation-list.js";
 import { AGENT_SVG, CHEVRON_SVG, CLAUDE_SVG, CLOSE_SVG, COLUMNS_SVG, COPY_PATH_SVG, FORMATION_SVG, POPOUT_SVG, ROWS_SVG, SCRATCHPAD_SVG, TERMINAL_SVG, withClass } from "./icons.js";
 import { invoke } from "./ipc.js";
@@ -189,14 +190,17 @@ export function elapsed(ms: number, now: number, done: boolean) {
 // An agent that stopped: finished, failed or interrupted (Orca says an interrupted one as `done` with `interrupted` true).
 const isStopped = (r: OrcaRow) => r.group === "done" || r.status === "failed" || r.status === "interrupted";
 
-// The panes of the sessions that are shown now: the session that is the selected tab while the screen is shown and the window is not hidden (the side pane of A-9 does not count), and every session whose tab is in a window of its own (A-46).
+// The panes of the sessions that are shown now: the session that is the selected tab while the screen is shown and the window is not hidden (the side pane of A-9 does not count), every session whose tab is in a window of its own (A-46), and the launched child whose terminal is shown in the middle pane of the formation (A-37: a child's pane is no tab of a work pane).
 const viewedPanes = () => {
   const tab = selectedTab();
   const here = tab === null || tab === undefined || !shown() || document.hidden ? null : tab;
+  const child = document.hidden ? null : shownChild();
   // The tab of another AI's row is its handle's (`rowTabId`): the pane is the one of the row that has that tab.
   return mix.rows.flatMap((r) => {
     const id = rowTabId(r);
-    return r.paneKey !== null && id !== null && (id === here || isAway(id)) ? [r.paneKey] : [];
+    const viewed = id !== null && (id === here || isAway(id));
+    const childs = child !== null && r.handle === child.handle && placeOf(r) === child.environment;
+    return r.paneKey !== null && (viewed || childs) ? [r.paneKey] : [];
   });
 };
 
@@ -379,7 +383,7 @@ const selectedTab = () => focusedTab(currentLayout());
 
 // ---- drawing ----
 
-function drawBadge() {
+export function drawBadge() {
   for (const viewed of viewedPanes()) notified.delete(viewed);
   const waiting = waitingCount + notified.size;
   setNavCount("nav-orca", waiting, "開発", "確認待ち");
