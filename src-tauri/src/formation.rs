@@ -3885,13 +3885,29 @@ pub struct FormationChild {
     pub pending_page: Option<PendingPage>,
 }
 
+/// Whether `programStatus` shows the child kept working after Orca recorded a waiting state: `state` is `waiting`, `blocked` or `permission`, `programStatus.state` is `working`, and `programStatus.observedAt` is newer than `stateStartedAt` (both present).
+/// When Claude Code declines a permission prompt on its own and keeps working, Orca's hook state stays `waiting` with the old `stateStartedAt`, while `programStatus` moves to `working` with a newer `observedAt` (#1637).
+fn program_working_after_wait(agent: &Value) -> bool {
+    if !matches!(
+        agent["state"].as_str().unwrap_or_default(),
+        "waiting" | "blocked" | "permission"
+    ) || agent["programStatus"]["state"].as_str() != Some("working")
+    {
+        return false;
+    }
+    let observed = orca::ms_of(&agent["programStatus"], "observedAt");
+    let started = orca::ms_of(agent, "stateStartedAt");
+    observed > 0 && started > 0 && observed > started
+}
+
 /// The state of an agent that `orca worktree ps` lists.
-/// `done`, and `failed` and `stopped`, which end a turn too, are done; `waiting`, `blocked` and `permission` need the owner; a `programStatus.state` of `blocked` does too, and so does `working` with a `programStatus.state` of `idle` (the child was interrupted: its screen waits for input, but Orca keeps `working`, 2026-11-16).
+/// `done`, and `failed` and `stopped`, which end a turn too, are done; `waiting`, `blocked` and `permission` need the owner, unless `programStatus.state` is `working` with an `observedAt` newer than `stateStartedAt` (`program_working_after_wait`); a `programStatus.state` of `blocked` does too, and so does `working` with a `programStatus.state` of `idle` (the child was interrupted: its screen waits for input, but Orca keeps `working`, 2026-11-16).
 /// Any other state, also one not known yet, is working: a child is not taken for finished unless Orca says so.
 fn state_of(agent: &Value) -> FormationState {
     let program = agent["programStatus"]["state"].as_str().unwrap_or_default();
     match agent["state"].as_str().unwrap_or_default() {
         "done" | "failed" | "stopped" => FormationState::Done,
+        _ if program_working_after_wait(agent) => FormationState::Working,
         "waiting" | "blocked" | "permission" => FormationState::Waiting,
         _ if program == "blocked" => FormationState::Waiting,
         "working" if program == "idle" => FormationState::Waiting,
@@ -3958,7 +3974,11 @@ fn child_row(child: &Child, environment: &str, read: Option<&Value>) -> Formatio
             "stateStartedAt"
         },
     );
-    row.reply = orca::text_of(agent, "lastAssistantMessage").and_then(orca::first_text_line);
+    row.reply = if program_working_after_wait(agent) {
+        orca::text_of(&agent["programStatus"], "message").and_then(orca::first_text_line)
+    } else {
+        orca::text_of(agent, "lastAssistantMessage").and_then(orca::first_text_line)
+    };
     if row.state != FormationState::Done {
         row.tool_name = orca::text_of(agent, "toolName").map(str::to_owned);
     }
@@ -8253,6 +8273,59 @@ mod tests {
         assert_eq!(state_of(&json!({})), Working);
         // A done child stays done whatever its program says.
         assert_eq!(state_of(&agent("p", "done", Some("blocked"))), Done);
+    }
+
+    #[test]
+    fn a_waiting_child_whose_program_status_is_newer_and_working_is_working_with_its_message() {
+        let mut child = launched("a", "r1");
+        child.launch.as_mut().unwrap().pane_key = "tab:a".into();
+        for state in ["waiting", "permission", "blocked"] {
+            // `observedAt` newer than `stateStartedAt` (5_000): working, reply from `programStatus.message`.
+            let mut newer = agent("tab:a", state, Some("working"));
+            newer["programStatus"]["observedAt"] = json!(6_000);
+            newer["programStatus"]["message"] = json!("テストを回しています\n2 行目");
+            let row = child_row(&child, LOCAL, Some(&ps_of(vec![newer])));
+            assert_eq!(row.state, FormationState::Working, "{state} newer");
+            assert_eq!(
+                row.reply.as_deref(),
+                Some("テストを回しています"),
+                "{state} newer reply"
+            );
+
+            // Without `programStatus.message`, stale `lastAssistantMessage` is not shown.
+            let mut no_msg = agent("tab:a", state, Some("working"));
+            no_msg["programStatus"]["observedAt"] = json!(6_000);
+            let row = child_row(&child, LOCAL, Some(&ps_of(vec![no_msg])));
+            assert_eq!(row.state, FormationState::Working, "{state} newer no msg");
+            assert_eq!(row.reply, None, "{state} newer no msg reply");
+
+            // `observedAt` at or before `stateStartedAt`, or missing either timestamp: stays waiting.
+            for (label, observed, started) in [
+                ("equal", Some(5_000), Some(5_000)),
+                ("older", Some(4_000), Some(5_000)),
+                ("no observedAt", None, Some(5_000)),
+                ("no stateStartedAt", Some(6_000), None),
+            ] {
+                let mut stale = agent("tab:a", state, Some("working"));
+                stale["programStatus"]["message"] = json!("新しいメッセージ");
+                if let Some(ms) = observed {
+                    stale["programStatus"]["observedAt"] = json!(ms);
+                }
+                match started {
+                    Some(ms) => stale["stateStartedAt"] = json!(ms),
+                    None => {
+                        stale.as_object_mut().unwrap().remove("stateStartedAt");
+                    }
+                }
+                let row = child_row(&child, LOCAL, Some(&ps_of(vec![stale])));
+                assert_eq!(row.state, FormationState::Waiting, "{state} {label}");
+                assert_eq!(
+                    row.reply.as_deref(),
+                    Some("終わりました"),
+                    "{state} {label} reply"
+                );
+            }
+        }
     }
 
     #[test]
