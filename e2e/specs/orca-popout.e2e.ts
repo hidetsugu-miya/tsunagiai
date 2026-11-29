@@ -249,6 +249,19 @@ describe("orca: the window of a tab (A-46)", () => {
       expect(await waitForCalls(write)).toEqual([{ path: "/work/example-app", relative, content: "a note\nx", crlf: false, signature: "sig-1", environment: null }]);
     });
 
+    it("keeps unsaved typing and writes to the new path without re-reading when the tab moves to a new relative path", async () => {
+      await openFileWindow(memo, { editor_settings: { autosaveMs: 400, autosaveMin: 100, autosaveMax: 3000, autosaveStep: 100 } });
+      const write = await mock("orca_file_write", saved("sig-2"));
+      await typeX();
+      await sendPopoutTab({ ...memo, title: "done.md", content: { kind: "file", path: "/work/example-app", relative: "notes/done.md", server: null } });
+      await expect($("#popout-name")).toHaveText("done.md");
+      await expect($(".orca-edit-path")).toHaveText("notes/done.md");
+      expect(await waitForCalls(write)).toEqual([{ path: "/work/example-app", relative: "notes/done.md", content: "a note\nx", crlf: false, signature: "sig-1", environment: null }]);
+      expect(await callsOf("orca_file_read")).toHaveLength(1);
+      await waitForText("a note\nx");
+      expect(await count(CARD)).toBe(0);
+    });
+
     it("saves the typing and closes the file before it asks to put the tab back", async () => {
       await openFileWindow();
       const write = await mock("orca_file_write", saved("sig-2"));

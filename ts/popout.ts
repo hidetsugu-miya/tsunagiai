@@ -20,7 +20,7 @@ import { initSplit } from "./split.js";
 import { initToast, toast } from "./toast.js";
 import { initTooltip } from "./tooltip.js";
 import { setCopy, setCsvReport } from "./database-work.js";
-import { closeFile, discardFiles, holdFiles, initOrcaEditor, openFile, refreshEditors, saveFile, setAutosaveMs, showEditors } from "./orca-editor.js";
+import { closeFile, discardFiles, holdFiles, initOrcaEditor, openFile, refreshEditors, renameFile, saveFile, setAutosaveMs, showEditors } from "./orca-editor.js";
 import { initFileDrops } from "./orca-attach.js";
 import { initOrcaDatabase, syncOrcaDatabase, syncOrcaDatabasePlace } from "./orca-database.js";
 import { closeDatabaseTab, initDatabaseTabs, restoreDatabaseTab, showDatabaseTabs } from "./orca-database-tabs.js";
@@ -120,7 +120,8 @@ function showBody(shown: "term" | "file" | "todo") {
 function showFile(tab: PopoutTab & { content: { kind: "file" } }) {
   const { path, relative, server } = tab.content;
   showBody("file");
-  showEditors([{ id: openFile(tab.environment, tab.project, path, relative, server, tab.tab), host: $("popout-file") }]);
+  const id = renameFile(tab.tab, relative) ? tab.tab : openFile(tab.environment, tab.project, path, relative, server, tab.tab);
+  showEditors([{ id, host: $("popout-file") }]);
 }
 
 function showTerminal(tab: PopoutTab & { content: { kind: "claude" | "terminal" } }) {
