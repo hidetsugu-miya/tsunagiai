@@ -4,7 +4,7 @@ import type { OrcaSaved } from "../../ts/bindings/OrcaSaved";
 import type { OrcaStarted } from "../../ts/bindings/OrcaStarted";
 import type { PaneLayout } from "../../ts/bindings/PaneLayout";
 import type { PaneNode } from "../../ts/bindings/PaneNode";
-import { askScreen, boot, callsOf, claudeReady, chooseAppearance, chooseOption, chooseTheme, copiedTexts, count, fire, formationEntry, formationList, fontSettings, ghosttyImport, holds, huge, image, inbox, isoDate, listedChild, logged, mock, note, onceId, orcaRow, orcaTerminal, orcaWorktree, PNG, popoutTab, rejects, release, sendPopout, sendStream, sendTerm, setClock, slackLoad, setDark, stubClipboard, terminalThemes, textsOf, timers, todoData, waitForCalls, waitForCard, waitForCount, WARN_CARDS, CARD, CARDS } from "../support";
+import { askScreen, boot, callsOf, claudeReady, chooseAppearance, chooseOption, chooseTheme, copiedTexts, count, fire, formationEntry, formationList, fontSettings, ghosttyImport, holds, huge, image, inbox, isoDate, listedChild, logged, mock, note, onceId, orcaRow, orcaTerminal, orcaWorktree, PNG, popoutTab, rejects, release, sendClaudeCode, sendPopout, sendStream, sendTerm, setClock, slackLoad, setDark, stubClipboard, terminalThemes, textsOf, timers, todoData, waitForCalls, waitForCard, waitForCount, WARN_CARDS, CARD, CARDS } from "../support";
 import { beside, claudeTab, CONTENT, filesToggle, onThisMachine, openOrca, orcaOverview, pickItem, project, sample, selectedTab, showAgain, streamList, studio, tabOf, tabTitles, typeIn, waitForText, worktrees } from "../orca-support";
 
 // example-app with a second worktree, so that the plus asks which one (A-16); example-api keeps its one.
@@ -5906,5 +5906,134 @@ describe("orca: the state of a formation's child", () => {
     await expect($("#nav-orca")).toHaveAttribute("aria-label", "開発（確認待ち 1 件）");
     await expect($("#orca-bell-count")).toHaveText("1");
     expect(await marked()).toBe(false);
+  });
+});
+
+// A-6, A-8, A-19, A-51 (#1660): running plugin agent tabs from Settings > Plugins appear in the Orca project list, active (bell ON) list, search, and sidebar working indicator.
+describe("orca: running plugin tabs (A-8, A-51)", () => {
+  const plugin = (folder: string, name = folder) => ({ folder, name, path: `/Users/me/.local/share/tsunagiai/plugins/${folder}`, skills: [] });
+  const startPlugin = async (overview = orcaOverview([orcaRow("example-app", "feat/a", "Write the docs", { minutes: 2 })], [orcaWorktree("example-app", "feat/a")]), list = [plugin("my-review-plugin"), plugin("other-plugin")]) => {
+    await boot({
+      inbox: inbox(),
+      orca_overview: overview,
+      plugins_list: list,
+      plugin_agents_available: { claude: true, agy: true },
+    });
+    await $("#nav-settings").click();
+    await $("#settings-tab-plugins").click();
+    await waitForCount("#plugin-list .plugin-row", list.length);
+    await $("#plugin-list .plugin-item:nth-child(1) .plugin-row").click();
+    await waitForCalls("claude_code_start");
+  };
+  const addAgyTab = async () => {
+    await $("#plugin-tab-add").click();
+    await $('.menu[role="menu"]').waitForDisplayed();
+    await $(".menu").$("button=Antigravity を起動").click();
+    await waitForCalls("claude_code_start", 2);
+  };
+
+  it("shows running plugin with Plugin chip and agent tabs in the project list and counts them in the sidebar", async () => {
+    await startPlugin();
+    await addAgyTab();
+    // 1 working Orca session + 2 running plugin tabs = 3 working.
+    await expect($("#nav-orca")).toHaveAttribute("aria-label", "開発（作業中 3 件）");
+    expect(await marked()).toBe(true);
+
+    await $("#nav-orca").click();
+    await expect($("#orca")).toBeDisplayed();
+    const proj = $('#orca-feed .orca-plugin-project[data-plugin="my-review-plugin"]');
+    await expect(proj).toBeDisplayed();
+    await expect(proj.$(".orca-project-name")).toHaveText("my-review-plugin");
+    await expect(proj.$(".orca-plugin-chip")).toHaveText("Plugin");
+
+    expect(await textsOf('#orca-feed .orca-plugin-tab[data-plugin="my-review-plugin"] .orca-worktree-branch')).toEqual(["Claude Code", "Antigravity"]);
+    expect(
+      await browser.execute(() => [...document.querySelectorAll('#orca-feed .orca-plugin-tab[data-plugin="my-review-plugin"] .orca-ic')].map((el) => el.getAttribute("data-status"))),
+    ).toEqual(["working", "working"]);
+    expect(
+      await browser.execute(() => [...document.querySelectorAll('#orca-feed .orca-plugin-tab[data-plugin="my-review-plugin"] .orca-worktree-agent')].map((el) => el.getAttribute("aria-label"))),
+    ).toEqual(["Claude", "Antigravity"]);
+  });
+
+  it("shows running plugin tabs in the bell ON active list and navigates to Settings > Plugins on click", async () => {
+    await startPlugin();
+    await addAgyTab();
+    await $("#nav-orca").click();
+    await expect($("#orca")).toBeDisplayed();
+
+    // Click the first tab row in the project list -> Settings > Plugins with that tab active.
+    await $('#orca-feed .orca-plugin-tab[data-plugin-tab="plugin:my-review-plugin/1"]').click();
+    await expect($("#settings-panel-plugins")).toBeDisplayed();
+    await expect($("#plugin-tabs .plugin-tab:nth-child(1) .plugin-tab-btn")).toHaveAttribute("aria-selected", "true");
+
+    // Back to Orca, press the bell -> active list shows both plugin tabs.
+    await $("#nav-orca").click();
+    await $("#orca-bell").click();
+    await expect($("#orca-bell")).toHaveAttribute("aria-pressed", "true");
+    const agyCard = $('#orca-feed .orca-plugin-active[data-plugin-tab="plugin:my-review-plugin/2"]');
+    await expect(agyCard).toBeDisplayed();
+    await expect(agyCard.$(".orca-active-title")).toHaveText("Antigravity");
+    await expect(agyCard.$(".orca-active-time")).toHaveText("作業中");
+    await expect(agyCard.$(".orca-plugin-chip")).toHaveText("Plugin");
+    await expect(agyCard.$(".orca-active-project")).toHaveText("my-review-plugin");
+    await expect(agyCard.$(".orca-ic")).toHaveAttribute("data-status", "working");
+
+    // Click the Antigravity card -> Settings > Plugins with Antigravity tab active.
+    await agyCard.click();
+    await expect($("#settings-panel-plugins")).toBeDisplayed();
+    await expect($("#plugin-tabs .plugin-tab:nth-child(2) .plugin-tab-btn")).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("filters running plugins in search with bold highlights and opens Settings > Plugins on Enter", async () => {
+    await startPlugin();
+    await $("#nav-orca").click();
+    await $("#orca-search-open").click();
+    await $("#orca-search-input").setValue("review");
+    expect(await count("#orca-feed .orca-project")).toBe(1);
+    const proj = $('#orca-feed .orca-plugin-project[data-plugin="my-review-plugin"]');
+    await expect(proj).toHaveAttribute("data-cursor", "true");
+    await expect(proj.$(".orca-project-name b")).toHaveText("review");
+    await browser.keys("Enter");
+    await expect($("#settings-panel-plugins")).toBeDisplayed();
+    await expect($("#plugin-list .plugin-item:nth-child(1) .plugin-row")).toHaveAttribute("aria-current", "true");
+  });
+
+  it("shows running plugins even when orca is missing", async () => {
+    await startPlugin(orcaOverview([], [], { state: "missing" }));
+    await expect($("#nav-orca")).toHaveAttribute("aria-label", "開発（作業中 1 件）");
+    await $("#nav-orca").click();
+    await expect($('#orca-feed .orca-plugin-project[data-plugin="my-review-plugin"]')).toBeDisplayed();
+    expect(await count("#orca-feed .feed-empty")).toBe(0);
+  });
+
+  it("removes plugin tabs when closed, when ended cleanly, or when the plugin is deleted", async () => {
+    await startPlugin(orcaOverview([], []));
+    await addAgyTab();
+    await expect($("#nav-orca")).toHaveAttribute("aria-label", "開発（作業中 2 件）");
+
+    // Closing tab 2 drops the count to 1.
+    await mock("claude_code_close", null);
+    await $("#plugin-tabs .plugin-tab:nth-child(2) .plugin-tab-close").click();
+    await expect($("#nav-orca")).toHaveAttribute("aria-label", "開発（作業中 1 件）");
+
+    // Clean exit while on the Orca screen removes it immediately from the list and sidebar.
+    await $("#nav-orca").click();
+    await expect($('#orca-feed .orca-plugin-project[data-plugin="my-review-plugin"]')).toBeDisplayed();
+    await sendClaudeCode({ kind: "ended", message: "Claude Code が終わりました", clean: true }, 0);
+    await browser.waitUntil(async () => (await count("#orca-feed .orca-plugin-project")) === 0, { timeoutMsg: "ended plugin tab stayed in list" });
+    await expect($("#nav-orca")).toHaveAttribute("aria-label", "開発");
+    expect(await marked()).toBe(false);
+
+    // Deleting a plugin removes its running tab when the Plugins tab reloads.
+    await $("#nav-settings").click();
+    await $("#settings-tab-plugins").click();
+    await $("#plugin-list .plugin-item:nth-child(1) .plugin-row").click();
+    await waitForCalls("claude_code_start", 3);
+    await expect($("#nav-orca")).toHaveAttribute("aria-label", "開発（作業中 1 件）");
+    await mock("plugins_list", [plugin("other-plugin")]);
+    await $("#settings-tab-google").click();
+    await $("#settings-tab-plugins").click();
+    await browser.waitUntil(async () => !(await marked()), { timeoutMsg: "deleted plugin stayed in working indicator" });
+    await expect($("#nav-orca")).toHaveAttribute("aria-label", "開発");
   });
 });
