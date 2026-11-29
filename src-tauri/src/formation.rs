@@ -2844,7 +2844,7 @@ fn has_agent_at(ps: &Value, path: &str, pane_key: &str) -> bool {
         .any(|agent| agent["paneKey"].as_str() == Some(pane_key))
 }
 
-/// Whether Orca's list says the terminal the record names is the child's: for a Claude Code child an agent of its pane under its path in `ps` (`orca worktree ps` of its environment, `None` when it could not be read), for a Codex child, which `ps` has no row for (measured, 2026-11-18), its handle in `orca terminal list` of its environment, listed under the child's path (`is_childs_terminal_listed`; `child_row` reads it the same way). A list that cannot be read does not say so.
+/// Whether Orca's list says the terminal the record names is the child's: for a Claude Code child an agent of its pane under its path in `ps` (`orca worktree ps` of its environment, `None` when it could not be read), or — when `ps` has no row for it (e.g. after Orca restarted) — its handle in `orca terminal list` of its environment, listed under the child's path (`is_childs_terminal_listed`; `child_row` reads it the same way); for a Codex child, which `ps` has no row for (measured, 2026-11-18), `orca terminal list` alone. A list that cannot be read does not say so.
 fn terminal_is_childs(
     agent: FormationAgent,
     launch: &Launch,
@@ -2852,12 +2852,15 @@ fn terminal_is_childs(
     ps: Option<&Value>,
     read: &dyn Fn(&[String]) -> Result<Value, String>,
 ) -> bool {
+    let listed = || {
+        read(&all_terminals_args(environment))
+            .is_ok_and(|list| is_childs_terminal_listed(&list, &launch.handle, &launch.path))
+    };
     match agent {
         FormationAgent::Claude => {
-            ps.is_some_and(|ps| has_agent_at(ps, &launch.path, &launch.pane_key))
+            ps.is_some_and(|ps| has_agent_at(ps, &launch.path, &launch.pane_key)) || listed()
         }
-        FormationAgent::Codex => read(&all_terminals_args(environment))
-            .is_ok_and(|list| is_childs_terminal_listed(&list, &launch.handle, &launch.path)),
+        FormationAgent::Codex => listed(),
     }
 }
 
@@ -3867,14 +3870,14 @@ pub struct FormationChild {
     /// The branch of its worktree; empty for a planned child.
     pub branch: String,
     pub state: FormationState,
-    /// When the state began for a working or waiting child, when it last changed for a done one (epoch milliseconds, as `OrcaRow`; 0 when unknown: a planned child, or one that left `orca worktree ps`).
+    /// When the state began for a working or waiting child, when it last changed for a done one (epoch milliseconds, as `OrcaRow`; 0 when unknown: a planned child, or one with no row in `orca worktree ps`).
     #[cfg_attr(test, ts(type = "number"))]
     pub at_ms: i64,
     /// The first line of its last answer (`orca::first_text_line`); `None` when it has none or the line is data, the output of a process or a message of the harness.
     pub reply: Option<String>,
     /// The tool it uses now; `None` for a done child, because Orca keeps the last tool name after the turn ended.
     pub tool_name: Option<String>,
-    /// The terminal that runs it, to open its tab; `None` when the child is planned or has left `orca worktree ps`, or for a Codex child `orca terminal list` (no tab is drawn).
+    /// The terminal that runs it, to open its tab; `None` when the child is planned or its terminal is no longer in `orca terminal list` (no tab is drawn).
     pub handle: Option<String>,
     /// The Orca the child runs in: `local` (this Mac) or the name of a saved environment, as the record holds it (a launched child's is the name `orca environment list` gives, also when the record has its id). The screen reads and types into the terminal in that Orca.
     pub environment: String,
@@ -3916,7 +3919,7 @@ fn state_of(agent: &Value) -> FormationState {
     }
 }
 
-/// The agent of the pane `pane_key` in `ps` (`orca worktree ps`, its `result`) whose terminal is alive; `None` once the terminal is closed. Its `parentPaneKey` is not read: Orca 1.4.280 gives a child that a Dispatch made the leader's pane as its parent (measured, 2026-11-29), and `ps` has one row for each pane, a subagent being in the `subagents` of its parent's row, so a row of the child's own pane is the child's.
+/// The agent of the pane `pane_key` in `ps` (`orca worktree ps`, its `result`) whose terminal is alive; `None` when Orca has no row for it (its terminal is closed, or Orca restarted and has not received a hook yet). Its `parentPaneKey` is not read: Orca 1.4.280 gives a child that a Dispatch made the leader's pane as its parent (measured, 2026-11-29), and `ps` has one row for each pane, a subagent being in the `subagents` of its parent's row, so a row of the child's own pane is the child's.
 fn agent_of<'a>(ps: &'a Value, pane_key: &str) -> Option<&'a Value> {
     ps["worktrees"]
         .as_array()
@@ -3926,9 +3929,14 @@ fn agent_of<'a>(ps: &'a Value, pane_key: &str) -> Option<&'a Value> {
         .find(|agent| agent["paneKey"].as_str() == Some(pane_key) && agent["hasLivePty"] == true)
 }
 
-/// One child of the record as the screen draws it. A Claude Code child is joined by its `paneKey` to the agents of `read` (`orca worktree ps` of its environment, its `result`); a launched one that `ps` does not list any more is done, with no handle. A Codex child is joined by its handle to `read` as `orca terminal list` of its environment gives it (`children_read_args`): Orca's `ps` has no row for it (measured, 2026-11-18), so its terminal is working while it is listed and done, with no handle, when it is not (A-41); it has no waiting state.
-/// A planned child is planned. `read` is `None` when the Orca of its environment could not be read: the child is then working, with its handle and nothing else known, because a child is not taken for finished unless Orca says so.
-fn child_row(child: &Child, environment: &str, read: Option<&Value>) -> FormationChild {
+/// One child of the record as the screen draws it. A Claude Code child is joined by its `paneKey` to the agents of `ps` (`orca worktree ps` of its environment, its `result`); when `ps` has no row for it (e.g. after Orca restarted, #1654), `terminals` (`orca terminal list`) is checked: it stays working with its handle while its terminal is listed under its path (or when `terminals` could not be read), and is done with no handle only when its terminal is gone from `terminals`. A Codex child is joined by its handle to `terminals` (`children_read_args`): Orca's `ps` has no row for it (measured, 2026-11-18), so its terminal is working while it is listed and done, with no handle, when it is not (A-41); it has no waiting state.
+/// A planned child is planned. `ps` (for Claude) or `terminals` (for Codex) is `None` when the Orca of its environment could not be read: the child is then working, with its handle and nothing else known, because a child is not taken for finished unless Orca says so.
+fn child_row(
+    child: &Child,
+    environment: &str,
+    ps: Option<&Value>,
+    terminals: Option<&Value>,
+) -> FormationChild {
     let mut row = FormationChild {
         name: child.name.clone(),
         repo: child.repo.clone(),
@@ -3948,12 +3956,12 @@ fn child_row(child: &Child, environment: &str, read: Option<&Value>) -> Formatio
     };
     row.branch = launch.branch.clone();
     row.handle = Some(launch.handle.clone());
-    let Some(read) = read else {
-        row.state = FormationState::Working;
-        return row;
-    };
     if child.agent == FormationAgent::Codex {
-        if is_childs_terminal_listed(read, &launch.handle, &launch.path) {
+        let Some(terminals) = terminals else {
+            row.state = FormationState::Working;
+            return row;
+        };
+        if is_childs_terminal_listed(terminals, &launch.handle, &launch.path) {
             row.state = FormationState::Working;
         } else {
             row.state = FormationState::Done;
@@ -3961,9 +3969,19 @@ fn child_row(child: &Child, environment: &str, read: Option<&Value>) -> Formatio
         }
         return row;
     }
-    let Some(agent) = agent_of(read, &launch.pane_key) else {
-        row.state = FormationState::Done;
-        row.handle = None;
+    let Some(ps) = ps else {
+        row.state = FormationState::Working;
+        return row;
+    };
+    let Some(agent) = agent_of(ps, &launch.pane_key) else {
+        if terminals
+            .is_none_or(|list| is_childs_terminal_listed(list, &launch.handle, &launch.path))
+        {
+            row.state = FormationState::Working;
+        } else {
+            row.state = FormationState::Done;
+            row.handle = None;
+        }
         return row;
     };
     row.state = state_of(agent);
@@ -4012,15 +4030,22 @@ fn joined(run: std::thread::ScopedJoinHandle<'_, Result<Value, String>>) -> Resu
         .unwrap_or_else(|_| Err("Orca の読み取りが止まりました".into()))
 }
 
-/// What the state of a child is read from in `environment`: `orca worktree ps` for a Claude Code child, and `orca terminal list` for a Codex child, which `ps` has no row for (A-41, `child_row`).
-fn children_read_args(agent: FormationAgent, environment: &str) -> Vec<String> {
-    match agent {
-        FormationAgent::Claude => orca::ps_args(Some(environment)),
-        FormationAgent::Codex => all_terminals_args(environment),
+/// Which Orca list `children_view_with` reads for an environment: `orca worktree ps` (for Claude Code children) and `orca terminal list` (for every launched child: Codex children read their state from it, and Claude Code children check whether their terminal is still listed when `ps` has no row, #1654).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ChildRead {
+    Ps,
+    Terminals,
+}
+
+/// What the state of a child is read from in `environment`: `orca worktree ps` or `orca terminal list`.
+fn children_read_args(kind: ChildRead, environment: &str) -> Vec<String> {
+    match kind {
+        ChildRead::Ps => orca::ps_args(Some(environment)),
+        ChildRead::Terminals => all_terminals_args(environment),
     }
 }
 
-/// The list of `formation_children`. Each environment that a launched child is in is asked once for what its children's states are read from (`children_read_args`: `orca worktree ps` when it has a Claude Code child, `orca terminal list` when it has a Codex child, side by side), and only its own children are joined to the answer; a record of planned children alone, or of none, needs no Orca, and a record of this Mac's children alone does not read `orca environment list`.
+/// The list of `formation_children`. Each environment that a launched child is in is asked once for what its children's states are read from (`children_read_args`: `orca worktree ps` when it has a Claude Code child, and `orca terminal list` whenever it has any launched child, side by side), and only its own children are joined to the answer; a record of planned children alone, or of none, needs no Orca, and a record of this Mac's children alone does not read `orca environment list`.
 /// The environment of a launched child is the record's value checked against `orca environment list` (`resolve_environment`), as a launch checks it: the record is a file the orchestrator can write, so a value that is not `local` and not exactly one saved environment never reaches the CLI. That list is read at the same time as this Mac's reads, and each saved environment's read waits `SAVED_PS_TIMEOUT` at most. A caller that has read it already passes it as `listed`, and it is not read again.
 /// An environment that cannot be read (also one whose value is refused) leaves its children working with their terminals, and the others are drawn from what was read. When no launched child could be read, the read fails with the first reason, so that the screen keeps its last list and says why.
 fn children_view_with(
@@ -4033,23 +4058,26 @@ fn children_view_with(
             .iter()
             .any(|child| child.launch.is_some() && (child.environment == LOCAL) == local)
     };
-    let local_agents: Vec<FormationAgent> = [FormationAgent::Claude, FormationAgent::Codex]
-        .into_iter()
-        .filter(|agent| {
-            children.iter().any(|child| {
-                child.launch.is_some() && child.environment == LOCAL && child.agent == *agent
-            })
-        })
-        .collect();
+    let mut local_reads: Vec<ChildRead> = Vec::new();
+    if children.iter().any(|child| {
+        child.launch.is_some()
+            && child.environment == LOCAL
+            && child.agent == FormationAgent::Claude
+    }) {
+        local_reads.push(ChildRead::Ps);
+    }
+    if launched_in(true) {
+        local_reads.push(ChildRead::Terminals);
+    }
     let (named, reads) = std::thread::scope(|scope| {
         let start =
             |args: Vec<String>, timeout: Duration| scope.spawn(move || read(&args, timeout));
-        let local: Vec<_> = local_agents
+        let local: Vec<_> = local_reads
             .iter()
-            .map(|agent| {
+            .map(|kind| {
                 (
-                    *agent,
-                    start(children_read_args(*agent, LOCAL), orca::READ_TIMEOUT),
+                    *kind,
+                    start(children_read_args(*kind, LOCAL), orca::READ_TIMEOUT),
                 )
             })
             .collect();
@@ -4078,33 +4106,51 @@ fn children_view_with(
                 })
             })
             .collect();
-        let mut wanted: Vec<(&str, FormationAgent)> = Vec::new();
+        let mut wanted: Vec<(&str, ChildRead)> = Vec::new();
         for (child, name) in children.iter().zip(&named) {
             if let Some(Ok(name)) = name {
-                let key = (name.as_str(), child.agent);
-                if name.as_str() != LOCAL && !wanted.contains(&key) {
-                    wanted.push(key);
+                if name.as_str() == LOCAL {
+                    continue;
+                }
+                if child.agent == FormationAgent::Claude {
+                    let ps_key = (name.as_str(), ChildRead::Ps);
+                    if !wanted.contains(&ps_key) {
+                        wanted.push(ps_key);
+                    }
+                }
+                let term_key = (name.as_str(), ChildRead::Terminals);
+                if !wanted.contains(&term_key) {
+                    wanted.push(term_key);
                 }
             }
         }
         let others: Vec<_> = wanted
             .iter()
-            .map(|(name, agent)| {
+            .map(|(name, kind)| {
                 (
-                    ((*name).to_owned(), *agent),
-                    start(children_read_args(*agent, name), SAVED_PS_TIMEOUT),
+                    ((*name).to_owned(), *kind),
+                    start(children_read_args(*kind, name), SAVED_PS_TIMEOUT),
                 )
             })
             .collect();
-        let mut reads: Vec<((String, FormationAgent), Result<Value, String>)> = Vec::new();
+        let mut reads: Vec<((String, ChildRead), Result<Value, String>)> = Vec::new();
         reads.extend(
             local
                 .into_iter()
-                .map(|(agent, run)| ((LOCAL.to_owned(), agent), joined(run))),
+                .map(|(kind, run)| ((LOCAL.to_owned(), kind), joined(run))),
         );
         reads.extend(others.into_iter().map(|(key, run)| (key, joined(run))));
         (named, reads)
     });
+    let lookup = |env_name: &str, kind: ChildRead| -> Result<&Value, String> {
+        reads
+            .iter()
+            .find(|((read_name, read_kind), _)| read_name == env_name && *read_kind == kind)
+            .map_or_else(
+                || Err("Orca を読めませんでした".to_owned()),
+                |(_, result)| result.as_ref().map_err(Clone::clone),
+            )
+    };
     let mut first_failure: Option<String> = None;
     let mut launched = 0;
     let mut read_ok = 0;
@@ -4113,32 +4159,40 @@ fn children_view_with(
         .zip(&named)
         .map(|(child, name)| {
             let Some(name) = name else {
-                return child_row(child, &child.environment, None);
+                return child_row(child, &child.environment, None, None);
             };
             launched += 1;
-            let listing = name.as_ref().map_err(Clone::clone).and_then(|name| {
-                reads
-                    .iter()
-                    .find(|((read_name, agent), _)| read_name == name && *agent == child.agent)
-                    .map_or_else(
-                        || Err("Orca を読めませんでした".to_owned()),
-                        |(_, result)| {
-                            result
-                                .as_ref()
-                                .map(|ps| (name.as_str(), ps))
-                                .map_err(Clone::clone)
-                        },
-                    )
-            });
-            match listing {
-                Ok((environment, ps)) => {
-                    read_ok += 1;
-                    child_row(child, environment, Some(ps))
-                }
+            let env_name = match name {
+                Ok(env_name) => env_name.as_str(),
                 Err(e) => {
-                    first_failure.get_or_insert(e);
-                    let environment = name.as_deref().unwrap_or(&child.environment);
-                    child_row(child, environment, None)
+                    first_failure.get_or_insert_with(|| e.clone());
+                    return child_row(child, &child.environment, None, None);
+                }
+            };
+            let terminals = lookup(env_name, ChildRead::Terminals);
+            match child.agent {
+                FormationAgent::Codex => match terminals {
+                    Ok(list) => {
+                        read_ok += 1;
+                        child_row(child, env_name, None, Some(list))
+                    }
+                    Err(e) => {
+                        first_failure.get_or_insert(e);
+                        child_row(child, env_name, None, None)
+                    }
+                },
+                FormationAgent::Claude => {
+                    let terminals_opt = terminals.ok();
+                    match lookup(env_name, ChildRead::Ps) {
+                        Ok(ps) => {
+                            read_ok += 1;
+                            child_row(child, env_name, Some(ps), terminals_opt)
+                        }
+                        Err(e) => {
+                            first_failure.get_or_insert(e);
+                            child_row(child, env_name, None, terminals_opt)
+                        }
+                    }
                 }
             }
         })
@@ -4519,7 +4573,7 @@ fn list_core(
             Ok(rows) => (rows, record_error, true),
             Err(e) => (
                 all.iter()
-                    .map(|child| child_row(child, &child.environment, None))
+                    .map(|child| child_row(child, &child.environment, None, None))
                     .collect(),
                 Some(e),
                 false,
@@ -6613,7 +6667,7 @@ mod tests {
         write_children(&config, F, &[launched_codex.clone()]).unwrap();
         assert_eq!(read_children(&config, F), [launched_codex.clone()]);
         assert_eq!(
-            child_row(&launched_codex, LOCAL, None).agent,
+            child_row(&launched_codex, LOCAL, None, None).agent,
             FormationAgent::Codex
         );
         // A record from before the field was kept has no agent.
@@ -7604,11 +7658,11 @@ mod tests {
         let rows: Vec<bool> = record
             .children
             .iter()
-            .map(|c| child_row(c, LOCAL, None).created)
+            .map(|c| child_row(c, LOCAL, None, None).created)
             .collect();
         assert_eq!(rows, [true, false]);
         // A planned child is drawn as before.
-        assert!(child_row(&planned("p", "x"), LOCAL, None).created);
+        assert!(child_row(&planned("p", "x"), LOCAL, None, None).created);
     }
 
     /// A stand-in Orca for the orchestration: it records the calls, and answers as `orca orchestration` does (the `result` of its JSON).
@@ -7953,9 +8007,10 @@ mod tests {
         assert!(there.is_dir());
         let record = read_children(&config, F);
         assert_eq!(names(&record), ["p", "a"]);
-        // With no terminal, Orca's list has no agent of the child: the card is drawn as done, with no handle.
+        // With no terminal, Orca's list has neither an agent nor a terminal of the child: the card is drawn as done, with no handle.
         let after = json!({"worktrees": [{"path": path, "isMainWorktree": false, "agents": []}]});
-        let row = child_row(&record[1], LOCAL, Some(&after));
+        let empty_terminals = json!({"terminals": []});
+        let row = child_row(&record[1], LOCAL, Some(&after), Some(&empty_terminals));
         assert_eq!(row.state, FormationState::Done);
         assert_eq!(row.handle, None);
         std::fs::remove_dir_all(&config).unwrap();
@@ -8197,11 +8252,18 @@ mod tests {
         json!({"worktrees": [{"path": "/w/a", "agents": agents}]})
     }
 
-    /// The rows of children that are all in the environment their record says, whose `ps` was read.
+    /// The rows of children that are all in the environment their record says, whose `ps` was read (with an empty terminal list for Claude children, so one missing from `ps` is done unless its terminal is given).
     fn rows_of(children: &[Child], ps: &Value) -> Vec<FormationChild> {
+        let empty = json!({"terminals": []});
         children
             .iter()
-            .map(|child| child_row(child, &child.environment, Some(ps)))
+            .map(|child| {
+                if child.agent == FormationAgent::Codex {
+                    child_row(child, &child.environment, None, Some(ps))
+                } else {
+                    child_row(child, &child.environment, Some(ps), Some(&empty))
+                }
+            })
             .collect()
     }
 
@@ -8252,7 +8314,7 @@ mod tests {
             assert_eq!(rows[0].handle, None, "{list}");
         }
         // A list that could not be read leaves it working, as for a Claude Code child.
-        let row = child_row(&codex, LOCAL, None);
+        let row = child_row(&codex, LOCAL, None, None);
         assert_eq!(row.state, FormationState::Working);
         assert_eq!(row.handle.as_deref(), Some("term_c"));
     }
@@ -8315,7 +8377,7 @@ mod tests {
             let mut newer = agent("tab:a", state, Some("working"));
             newer["programStatus"]["observedAt"] = json!(6_000);
             newer["programStatus"]["message"] = json!("テストを回しています\n2 行目");
-            let row = child_row(&child, LOCAL, Some(&ps_of(vec![newer])));
+            let row = child_row(&child, LOCAL, Some(&ps_of(vec![newer])), None);
             assert_eq!(row.state, FormationState::Working, "{state} newer");
             assert_eq!(
                 row.reply.as_deref(),
@@ -8326,7 +8388,7 @@ mod tests {
             // Without `programStatus.message`, stale `lastAssistantMessage` is not shown.
             let mut no_msg = agent("tab:a", state, Some("working"));
             no_msg["programStatus"]["observedAt"] = json!(6_000);
-            let row = child_row(&child, LOCAL, Some(&ps_of(vec![no_msg])));
+            let row = child_row(&child, LOCAL, Some(&ps_of(vec![no_msg])), None);
             assert_eq!(row.state, FormationState::Working, "{state} newer no msg");
             assert_eq!(row.reply, None, "{state} newer no msg reply");
 
@@ -8348,7 +8410,7 @@ mod tests {
                         stale.as_object_mut().unwrap().remove("stateStartedAt");
                     }
                 }
-                let row = child_row(&child, LOCAL, Some(&ps_of(vec![stale])));
+                let row = child_row(&child, LOCAL, Some(&ps_of(vec![stale])), None);
                 assert_eq!(row.state, FormationState::Waiting, "{state} {label}");
                 assert_eq!(
                     row.reply.as_deref(),
@@ -8366,7 +8428,7 @@ mod tests {
         let reported = HashMap::from([("a".to_owned(), 12_345)]);
         // Reported + working -> Done with handle kept, at_ms = DONE timestamp, tool_name = None.
         let working = agent("tab:a", "working", Some("working"));
-        let mut rows = vec![child_row(&child, LOCAL, Some(&ps_of(vec![working])))];
+        let mut rows = vec![child_row(&child, LOCAL, Some(&ps_of(vec![working])), None)];
         apply_reported(&mut rows, &reported);
         assert_eq!(rows[0].state, FormationState::Done);
         assert_eq!(rows[0].handle.as_deref(), Some("term_a"));
@@ -8374,12 +8436,155 @@ mod tests {
         assert_eq!(rows[0].tool_name, None);
         // Reported + waiting -> stays Waiting (a reported child asking for permission still needs the owner).
         let waiting = agent("tab:a", "waiting", None);
-        let mut rows = vec![child_row(&child, LOCAL, Some(&ps_of(vec![waiting])))];
+        let mut rows = vec![child_row(&child, LOCAL, Some(&ps_of(vec![waiting])), None)];
         apply_reported(&mut rows, &reported);
         assert_eq!(rows[0].state, FormationState::Waiting);
         assert_eq!(rows[0].handle.as_deref(), Some("term_a"));
         assert_eq!(rows[0].at_ms, 5_000);
         assert_eq!(rows[0].tool_name.as_deref(), Some("Bash"));
+    }
+
+    #[test]
+    fn a_claude_child_missing_from_ps_stays_working_while_its_terminal_is_listed_or_unreadable() {
+        let child = launched("a", "r1");
+        let empty_ps = ps_of(vec![]);
+        let mut dead_pty = agent("tab-a:leaf", "working", Some("working"));
+        dead_pty["hasLivePty"] = json!(false);
+        let dead_ps = ps_of(vec![dead_pty]);
+        let listed_term = json!({"terminals": [{"handle": "term_a", "worktreePath": "/work/a", "orphaned": false}]});
+
+        // Missing from ps or hasLivePty: false, but terminal is listed under its path -> Working + handle kept.
+        for ps in [&empty_ps, &dead_ps] {
+            let row = child_row(&child, LOCAL, Some(ps), Some(&listed_term));
+            assert_eq!(row.state, FormationState::Working);
+            assert_eq!(row.handle.as_deref(), Some("term_a"));
+            assert_eq!(row.at_ms, 0);
+            assert_eq!(row.reply, None);
+            assert_eq!(row.tool_name, None);
+        }
+
+        // Reported DONE + missing from ps + terminal listed -> standby (Done + handle kept).
+        let reported = HashMap::from([("a".to_owned(), 12_345)]);
+        let mut rows = vec![child_row(
+            &child,
+            LOCAL,
+            Some(&empty_ps),
+            Some(&listed_term),
+        )];
+        apply_reported(&mut rows, &reported);
+        assert_eq!(rows[0].state, FormationState::Done);
+        assert_eq!(rows[0].handle.as_deref(), Some("term_a"));
+        assert_eq!(rows[0].at_ms, 12_345);
+
+        // Terminal list unreadable (None) -> stays Working + handle kept.
+        let row = child_row(&child, LOCAL, Some(&empty_ps), None);
+        assert_eq!(row.state, FormationState::Working);
+        assert_eq!(row.handle.as_deref(), Some("term_a"));
+
+        // Missing from ps AND missing from terminal list (or orphaned / another path) -> Done + handle: None.
+        for terminals in [
+            json!({"terminals": []}),
+            json!({"terminals": [{"handle": "term_other", "worktreePath": "/work/a", "orphaned": false}]}),
+            json!({"terminals": [{"handle": "term_a", "worktreePath": "/work/a", "orphaned": true}]}),
+            json!({"terminals": [{"handle": "term_a", "worktreePath": "/work/other", "orphaned": false}]}),
+        ] {
+            let row = child_row(&child, LOCAL, Some(&empty_ps), Some(&terminals));
+            assert_eq!(row.state, FormationState::Done, "{terminals}");
+            assert_eq!(row.handle, None, "{terminals}");
+        }
+    }
+
+    #[test]
+    fn children_view_reads_terminals_for_claude_children_to_survive_orca_restart() {
+        let child = launched("a", "r1");
+        let empty_ps = Ok(ps_of(vec![]));
+        let listed = Ok(
+            json!({"terminals": [{"handle": "term_a", "worktreePath": "/work/a", "orphaned": false}]}),
+        );
+        let empty_terms = Ok(json!({"terminals": []}));
+        let failed_terms: Result<Value, String> = Err("orca が答えません".into());
+
+        // ps has no row, terminal list has the child's terminal -> Working + handle kept.
+        let rows = children_view_with(
+            std::slice::from_ref(&child),
+            &|args, _| {
+                if args[..2] == ["terminal", "list"] {
+                    listed.clone()
+                } else {
+                    empty_ps.clone()
+                }
+            },
+            None,
+        )
+        .unwrap();
+        assert_eq!(rows[0].state, FormationState::Working);
+        assert_eq!(rows[0].handle.as_deref(), Some("term_a"));
+
+        // ps has no row, terminal list failed -> stays Working + handle kept.
+        let rows = children_view_with(
+            std::slice::from_ref(&child),
+            &|args, _| {
+                if args[..2] == ["terminal", "list"] {
+                    failed_terms.clone()
+                } else {
+                    empty_ps.clone()
+                }
+            },
+            None,
+        )
+        .unwrap();
+        assert_eq!(rows[0].state, FormationState::Working);
+        assert_eq!(rows[0].handle.as_deref(), Some("term_a"));
+
+        // ps has no row, terminal list is empty -> Done + handle: None.
+        let rows = children_view_with(
+            std::slice::from_ref(&child),
+            &|args, _| {
+                if args[..2] == ["terminal", "list"] {
+                    empty_terms.clone()
+                } else {
+                    empty_ps.clone()
+                }
+            },
+            None,
+        )
+        .unwrap();
+        assert_eq!(rows[0].state, FormationState::Done);
+        assert_eq!(rows[0].handle, None);
+    }
+
+    #[test]
+    fn terminal_is_childs_falls_back_to_terminal_list_for_claude_when_ps_has_no_row() {
+        let child = launched("a", "r1");
+        let launch = child.launch.as_ref().unwrap();
+        let empty_ps = ps_of(vec![]);
+        let listed = json!({"terminals": [{"handle": "term_a", "worktreePath": "/work/a", "orphaned": false}]});
+        let wrong_path = json!({"terminals": [{"handle": "term_a", "worktreePath": "/work/other", "orphaned": false}]});
+
+        assert!(terminal_is_childs(
+            FormationAgent::Claude,
+            launch,
+            LOCAL,
+            Some(&empty_ps),
+            &|args| {
+                assert_eq!(args, all_terminals_args(LOCAL));
+                Ok(listed.clone())
+            },
+        ));
+        assert!(!terminal_is_childs(
+            FormationAgent::Claude,
+            launch,
+            LOCAL,
+            Some(&empty_ps),
+            &|_| Ok(wrong_path.clone()),
+        ));
+        assert!(!terminal_is_childs(
+            FormationAgent::Claude,
+            launch,
+            LOCAL,
+            Some(&empty_ps),
+            &|_| Err("orca が答えません".into()),
+        ));
     }
 
     #[test]
@@ -8869,6 +9074,9 @@ mod tests {
                 return Ok(
                     json!({"environments": [{"id": "env-1", "name": "mac-studio"}, {"id": "env-2", "name": "lab"}]}),
                 );
+            }
+            if args == all_terminals_args("mac-studio") {
+                return Ok(json!({"terminals": []}));
             }
             assert_eq!(args, orca::ps_args(Some("mac-studio")), "{args:?}");
             self.ps.clone()
@@ -9526,7 +9734,10 @@ mod tests {
         // Nothing is closed or removed: no terminal of the list is the child's, and git is not asked.
         assert!(closed.writes.is_empty());
         assert!(closed.asked.is_empty());
-        assert_eq!(closed.reads, ["environment list", "worktree ps"]);
+        assert_eq!(
+            closed.reads,
+            ["environment list", "worktree ps", "terminal list"]
+        );
         assert_eq!(names(&read_children(&config, F)), ["p"]);
         std::fs::remove_dir_all(&config).unwrap();
     }
@@ -9702,6 +9913,9 @@ mod tests {
             if args.last().unwrap() == "--environment=local" {
                 self.local_started.store(true, SeqCst);
             }
+            if args[..2] == ["terminal", "list"] {
+                return Ok(json!({"terminals": []}));
+            }
             assert_eq!(args[..3], ["worktree", "ps", "--limit"], "{args:?}");
             let wanted = args.last().unwrap().as_str();
             self.ps
@@ -9804,7 +10018,10 @@ mod tests {
             limits,
             [
                 ("--environment=lab".to_owned(), SAVED_PS_TIMEOUT),
+                ("--environment=lab".to_owned(), SAVED_PS_TIMEOUT),
                 ("--environment=local".to_owned(), orca::READ_TIMEOUT),
+                ("--environment=local".to_owned(), orca::READ_TIMEOUT),
+                ("--environment=mac-studio".to_owned(), SAVED_PS_TIMEOUT),
                 ("--environment=mac-studio".to_owned(), SAVED_PS_TIMEOUT),
                 ("list".to_owned(), orca::READ_TIMEOUT),
             ]

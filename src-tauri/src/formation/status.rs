@@ -150,14 +150,14 @@ fn tail_view(result: &Value, boundary: &str) -> Value {
     })
 }
 
-/// What the answer says why a child has no agent row: a Codex child never has one in `orca worktree ps` (measured, 2026-11-18), and a Claude Code child has none before its first hook came and after it ended.
+/// What the answer says why a child has no agent row: a Codex child never has one in `orca worktree ps` (measured, 2026-11-18), and a Claude Code child has none before its first hook came, while Orca's state is temporarily missing (e.g. after an Orca restart, #1654), or after it ended.
 fn no_agent_note(child: &Child) -> &'static str {
     match child.agent {
         FormationAgent::Codex => {
             "Codex の子は worktree ps に行がありません。状態は terminal の末尾から読んでください"
         }
         FormationAgent::Claude => {
-            "worktree ps に、この子の agent の行がありません。Claude Code の最初の hook がまだ届いていないか、終わっています。terminal の末尾から読んでください"
+            "worktree ps に、この子の agent の行がありません。最初の hook がまだ届いていないか、Orca の状態が一時的に外れています（端末が残っていれば動いている可能性があります）。状態は terminal の末尾から読んでください"
         }
     }
 }
@@ -538,10 +538,12 @@ mod tests {
             let done = status_with(&config, F, "a", &|args| reads.read(args), B).unwrap();
             assert_eq!(done["agentKind"], agent);
             assert_eq!(done["agent"], Value::Null);
-            assert!(
-                done["agentNote"].as_str().unwrap().contains(said),
-                "{agent}"
-            );
+            let note = done["agentNote"].as_str().unwrap();
+            assert!(note.contains(said), "{agent}: {note}");
+            assert!(!note.contains("終わっています"), "{agent}: {note}");
+            if agent == "claude" {
+                assert!(note.contains("一時的に外れて"), "{note}");
+            }
             assert_eq!(done["listTruncated"], true);
             assert!(done["terminal"]["text"].as_str().unwrap().contains("\n$\n"));
         }
