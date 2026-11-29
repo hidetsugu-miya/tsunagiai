@@ -4469,6 +4469,25 @@ describe("orca: a tab in a window of its own (A-46)", () => {
       expect(await callsOf(ended)).toEqual([]);
       expect(await away()).toEqual([FILE]);
     });
+
+    it("updates a popped-out file's path and title when moved, pushes orca_popout_update, and restores at the new path", async () => {
+      await openMemo();
+      await popOut(FILE);
+      await awayIs([FILE]);
+      const updated = await mock("orca_popout_update", null);
+      await sendPopout({ kind: "fileMoved", tab: FILE, path: "/work/example-app", from: memo.relative, to: ".orca/scratchpad/done.md" });
+      expect(await waitForCalls(updated)).toEqual([
+        {
+          was: FILE,
+          tab: { ...inWindow, title: "done.md", content: { kind: "file", path: "/work/example-app", relative: ".orca/scratchpad/done.md", server: null } },
+        },
+      ]);
+      const read = await mock("orca_file_read", fileText("moved note\n"));
+      await sendPopout({ kind: "restore", tab: FILE });
+      await awayIs([]);
+      await browser.waitUntil(async () => (await tabTitles()).includes("done.md"), { timeoutMsg: "restored tab did not use the moved name" });
+      expect(await waitForCalls(read)).toEqual([{ path: "/work/example-app", relative: ".orca/scratchpad/done.md", environment: null }]);
+    });
   });
 });
 

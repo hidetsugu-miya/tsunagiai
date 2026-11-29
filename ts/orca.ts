@@ -55,7 +55,7 @@ import { syncFileWatches, unwatched, watchReady } from "./orca-watch.js";
 import { type PaneModel, drawTree, editorHostOf, initPaneTree, type TreeModel } from "./orca-pane-tree.js";
 import { applyLocal, findTab, focusedTab, layoutOf, needsSync, type PaneTabs, panesOf, syncPanes } from "./orca-panes.js";
 import { closePeek, drawPeek, initPeek, openPeek, peeking } from "./orca-peek.js";
-import { awayFile, awayFileIn, awayIn, focusPopout, initPopout, initWorkTodoPopout, isAway, popOut, syncPopouts } from "./orca-popout.js";
+import { awayFile, awayFileIn, awayIn, focusPopout, initPopout, initWorkTodoPopout, isAway, movePopoutFiles, popOut, syncPopouts } from "./orca-popout.js";
 import { databaseIcon, definitionIcon, diffIcon, fileIcon, lockIcon, STATUS_LABELS, statusIcon, ticketIcon, todoIcon } from "./orca-status.js";
 import { openScratchpad } from "./orca-scratchpad.js";
 import { hideTerminals, initOrcaTerminal, type Placement, pruneTerminals, showTerminals, type TermSource } from "./orca-terminal.js";
@@ -2579,6 +2579,7 @@ export function initOrca() {
     moving: async (here, relative) => {
       const release = await holdFiles(here.target, here.project, here.path, relative);
       return (to) => {
+        if (to !== null) movePopoutFiles(here.target, here.project, here.path, relative, to);
         if (release(to)) draw();
       };
     },

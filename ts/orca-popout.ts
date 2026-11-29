@@ -168,7 +168,10 @@ async function act(action: PopoutAction) {
     return;
   }
   if (action.kind === "fileMoved") {
-    if (entry !== undefined) host.fileMoved(entry, action.path, action.from, action.to);
+    if (entry !== undefined) {
+      movePopoutFiles(entry.environment, entry.project, action.path, action.from, action.to);
+      host.fileMoved(entry, action.path, action.from, action.to);
+    }
     return;
   }
   if (action.kind === "openDatabaseTable") {
@@ -218,6 +221,19 @@ export const syncTodoPopouts = (look: (entry: PopoutTab) => PopoutTab | null | u
 
 // Whether a task has a window now (T-11): the Todo screen then keeps reading the tasks while it is hidden or another screen is shown, for the windows.
 export const hasTodoPopouts = () => [...windows.values()].some((entry) => entry.content.kind === "todo");
+
+// Updates any open file popout windows whose path is `from` or under folder `from` after a move to `to`, keeping `windows` and Rust's `slot.tab` in sync so later `orca_popout_update`, `restore` and `awayFile` use the new path.
+export function movePopoutFiles(environment: string | null, project: string, path: string, from: string, to: string) {
+  for (const [id, w] of windows) {
+    if (w.environment !== environment || w.project !== project || w.content.kind !== "file" || w.content.server !== null || w.content.path !== path) continue;
+    if (w.content.relative !== from && !w.content.relative.startsWith(`${from}/`)) continue;
+    const relative = to + w.content.relative.slice(from.length);
+    const title = relative.split("/").pop() || relative;
+    const next: PopoutTab = { ...w, title, content: { ...w.content, relative } };
+    windows.set(id, next);
+    invoke("orca_popout_update", { was: id, tab: next }).catch(host.failed);
+  }
+}
 
 // Tells each window (a task window for T-11, or an Orca tab window whose right pane may show Todo for A-49) that the screen has read the tasks, by giving it its tab again: the page reads what the read kept (`todoist_cached`) and asks Todoist nothing, so the calls to Todoist stay one a period whatever the number of windows.
 export function noticeTodoPopouts() {
