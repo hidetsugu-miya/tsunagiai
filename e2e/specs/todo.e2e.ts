@@ -1597,9 +1597,9 @@ describe("todo detail", () => {
       const [main, side] = [await place("#todo-detail .detail-main"), await place("#todo-detail .detail-side")];
       expect(side.top).toBeLessThan(main.bottom);
     });
-    // A window of 800px with the project list open leaves the detail less than 556px (320 + 16 + 220).
+    // A window of 800px with the project list open puts the side under the tasks (T-10) and leaves the detail less than 556px (320 + 16 + 220).
     await inWindow(800, async () => {
-      await browser.waitUntil(async () => (await place("#todo-detail")).width < 556, { timeoutMsg: "the detail did not narrow with the window" });
+      await browser.waitUntil(async () => ((await $("#todo").getAttribute("class")) ?? "").includes("below") && (await place("#todo-detail")).width < 556, { timeoutMsg: "the detail did not narrow with the window" });
       const [detail, main, side] = [await place("#todo-detail"), await place("#todo-detail .detail-main"), await place("#todo-detail .detail-side")];
       expect(detail.width).toBeLessThan(556);
       expect(main.width).toBeGreaterThanOrEqual(320);
@@ -4302,7 +4302,7 @@ describe("todo: tabs of task details (T-10)", () => {
     expect(await count("#todo-detail .name")).toBe(1);
   });
 
-  it("starts at half the screen with the divider between 35% and 65%, and moves it with the arrow keys", async () => {
+  it("starts at 1:1 in #todo-work with the divider between 35% and 50%, and moves it with the arrow keys", async () => {
     await inWindow(1600, async () => {
       await openTodo();
       await rowOf("Write report").click();
@@ -4311,15 +4311,22 @@ describe("todo: tabs of task details (T-10)", () => {
       await expect(split).toHaveAttribute("aria-label", "詳細の幅");
       await expect(split).toHaveAttribute("aria-orientation", "vertical");
       await expect(split).toHaveAttribute("aria-valuemin", "35");
-      await expect(split).toHaveAttribute("aria-valuemax", "65");
+      await expect(split).toHaveAttribute("aria-valuemax", "50");
       await expect(split).toHaveAttribute("aria-valuenow", "50");
-      const share = async () => (await rect("#todo-side")).width / (await rect("#todo")).width;
+      const share = async () => (await rect("#todo-side")).width / (await rect("#todo-work")).width;
+      const widths = async () => Promise.all(["#todo-body", "#todo-side"].map(rect));
+      const [body0, side0] = await widths();
+      expect(Math.abs(side0.width - body0.width)).toBeLessThanOrEqual(1);
       expect(await share()).toBeCloseTo(0.5, 2);
-      await key("ArrowLeft", 20);
-      await expect(split).toHaveAttribute("aria-valuenow", "65");
-      expect(await share()).toBeCloseTo(0.65, 2);
-      await key("ArrowRight", 30);
+      await key("ArrowLeft", 10);
+      await expect(split).toHaveAttribute("aria-valuenow", "50");
+      const [bodyMax, sideMax] = await widths();
+      expect(sideMax.width).toBeLessThanOrEqual(bodyMax.width + 1);
+      expect(await share()).toBeCloseTo(0.5, 2);
+      await key("ArrowRight", 20);
       await expect(split).toHaveAttribute("aria-valuenow", "35");
+      const [bodyMin, sideMin] = await widths();
+      expect(sideMin.width).toBeLessThan(bodyMin.width);
       expect(await share()).toBeCloseTo(0.35, 2);
     });
   });
@@ -4329,10 +4336,14 @@ describe("todo: tabs of task details (T-10)", () => {
       await openTodo();
       await rowOf("Write report").click();
       const bar = $("#todo-split");
-      const todo = await rect("#todo");
-      await browser.action("pointer").move({ origin: bar }).down().move({ origin: "viewport", x: Math.round(todo.left + todo.width * 0.4), y: 400 }).up().perform();
-      await expect(bar).toHaveAttribute("aria-valuenow", "60");
-      await browser.action("pointer").move({ origin: bar }).down().move({ origin: "viewport", x: Math.round(todo.left + todo.width * 0.9), y: 400 }).up().perform();
+      const work = await rect("#todo-work");
+      await browser.action("pointer").move({ origin: bar }).down().move({ origin: "viewport", x: Math.round(work.left + work.width * 0.3), y: 400 }).up().perform();
+      await expect(bar).toHaveAttribute("aria-valuenow", "50");
+      const [bodyMax, sideMax] = await Promise.all(["#todo-body", "#todo-side"].map(rect));
+      expect(sideMax.width).toBeLessThanOrEqual(bodyMax.width + 1);
+      await browser.action("pointer").move({ origin: bar }).down().move({ origin: "viewport", x: Math.round(work.left + work.width * 0.6), y: 400 }).up().perform();
+      await expect(bar).toHaveAttribute("aria-valuenow", "40");
+      await browser.action("pointer").move({ origin: bar }).down().move({ origin: "viewport", x: Math.round(work.left + work.width * 0.9), y: 400 }).up().perform();
       await expect(bar).toHaveAttribute("aria-valuenow", "35");
     });
   });
@@ -4361,16 +4372,23 @@ describe("todo: tabs of task details (T-10)", () => {
       await expect(split).toHaveAttribute("aria-valuemin", "35");
       await expect(split).toHaveAttribute("aria-valuemax", "65");
       await expect(split).toHaveAttribute("aria-valuenow", "50");
+      const heightShare = async () => {
+        const [body, side] = await Promise.all([rect("#todo-body"), rect("#todo-side")]);
+        return side.height / (body.height + side.height);
+      };
       await key("ArrowUp", 20);
       await expect(split).toHaveAttribute("aria-valuenow", "65");
+      expect(await heightShare()).toBeCloseTo(0.65, 2);
       await key("ArrowDown", 30);
       await expect(split).toHaveAttribute("aria-valuenow", "35");
+      expect(await heightShare()).toBeCloseTo(0.35, 2);
     });
     await inWindow(1600, async () => {
       await browser.waitUntil(async () => (await places()).beside, { timeoutMsg: "the side did not go back to the right" });
       expect(await places()).toMatchObject({ below: false, beside: true });
       await expect($("#todo-split")).toHaveAttribute("aria-label", "詳細の幅");
       await expect($("#todo-split")).toHaveAttribute("aria-orientation", "vertical");
+      await expect($("#todo-split")).toHaveAttribute("aria-valuemax", "50");
     });
   });
 });

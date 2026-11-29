@@ -33,7 +33,7 @@ import { databaseIcon, definitionIcon, diffIcon, fileIcon, lockIcon, statusIcon,
 import { drawOrcaTodoList, initOrcaTodo, orcaTodoShown, syncOrcaTodo } from "./orca-todo.js";
 import { todoState } from "./todo-data.js";
 import { showTodo } from "./todo-window.js";
-import { applyTerminalFont, applyTerminalSettings, applyTerminalTheme, hideTerminals, initOrcaTerminal, showTerminals } from "./orca-terminal.js";
+import { applyTerminalFont, applyTerminalSettings, applyTerminalTheme, hideTerminals, initOrcaTerminal, showTerminals, type TermSource } from "./orca-terminal.js";
 
 const OWNER = "orca-popout";
 const MODES: readonly [FilesMode, string, string][] = [
@@ -129,6 +129,21 @@ function showTerminal(tab: PopoutTab & { content: { kind: "claude" | "terminal" 
   const { handle, path, stream, ended } = tab.content;
   const source = { kind: stream ? ("stream" as const) : ("mirror" as const), handle, path, environment: tab.environment, ended };
   showTerminals([{ id: handle, source, host: $("popout-term") }], handle, OWNER);
+}
+
+// A `file:` link ⌘+clicked in a terminal (A-8, A-46, #1692): Rust gives its path inside the worktree of the terminal (and refuses one outside it, which opens on this machine via `orca_link_open`), then an HTML file (`.html` or `.htm`) opens in the default browser (A-31), and any other file opens in the main window's work pane (`orca_popout_open_file`).
+async function openTerminalLink(source: TermSource, uri: string) {
+  const { path, environment } = source;
+  let relative: string;
+  try {
+    relative = await invoke("orca_link_relative", { uri, path });
+  } catch (e) {
+    if (environment !== null) throw e;
+    await invoke("orca_link_open", { uri });
+    return;
+  }
+  if (/\.html?$/i.test(relative)) await invoke("orca_file_open_in_browser", { path, relative, environment });
+  else await invoke("orca_popout_open_file", { path, relative });
 }
 
 // The icon of the header: the one the tab has in its pane.
@@ -292,7 +307,7 @@ async function init() {
   initHint();
   initFileDrops();
   initSplit(document.body, $("orca-files-split"), { side: "right", min: 0.15, max: 0.4, initial: 0.22, property: "--files-w" });
-  initOrcaTerminal(fail, () => {});
+  initOrcaTerminal(fail, (source, uri) => void openTerminalLink(source, uri).catch(fail));
   initOrcaEditor({
     changed: () => {
       if (current?.content.kind === "file") showFile(current as PopoutTab & { content: { kind: "file" } });

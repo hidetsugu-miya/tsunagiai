@@ -199,6 +199,116 @@ describe("orca: the window of a tab (A-46)", () => {
     expect((await waitForCalls("orca_stream_terminal"))[0]).toMatchObject({ environment: "Studio", handle: "term_a" });
   });
 
+  // A-46 / #1692: ⌘+clicking an OSC 8 `file:` link in a popout terminal window.
+  describe("file: links in a terminal", () => {
+    const WORKTREE = "/work/example-app";
+    const osc8 = (uri: string, word: string) => `\x1b]8;;${uri}\x1b\\${word}\x1b]8;;\x1b\\`;
+    const shownBox = "#popout-term .orca-term-box:not([hidden])";
+    const aim = (needle: string) =>
+      browser.execute(
+        (selector, text) => {
+          const walker = document.createTreeWalker(document.querySelector(`${selector} .xterm-rows`)!, NodeFilter.SHOW_TEXT);
+          for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+            const at = node.textContent!.indexOf(text);
+            if (at < 0) continue;
+            const range = document.createRange();
+            range.setStart(node, at);
+            range.setEnd(node, at + text.length);
+            const box = range.getBoundingClientRect();
+            return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+          }
+          throw new Error(`no "${text}" on the screen`);
+        },
+        shownBox,
+        needle,
+      );
+    const mouse = (type: "mousemove" | "mousedown" | "mouseup", at: { x: number; y: number }, init: MouseEventInit) =>
+      browser.execute(
+        (selector, t, point, extra) => {
+          document.querySelector(`${selector} .xterm-screen`)!.dispatchEvent(new MouseEvent(t, { clientX: point.x, clientY: point.y, button: 0, bubbles: true, cancelable: true, ...extra }));
+        },
+        shownBox,
+        type,
+        at,
+        init,
+      );
+    async function clickOn(needle: string, init: MouseEventInit = {}) {
+      const at = await aim(needle);
+      await mouse("mousemove", at, init);
+      await browser.pause(100);
+      await mouse("mousedown", at, init);
+      await mouse("mouseup", at, init);
+    }
+
+    it("opens an HTML file inside the worktree in the browser when its file: link is ⌘+clicked, without calling orca_open_url", async () => {
+      const uri = `file://${WORKTREE}/tmp/page.html`;
+      await openWindow(shell, { orca_terminal_read: ["$ open", osc8(uri, "pagelink")] });
+      await browser.waitUntil(async () => (await screenText()).includes("pagelink"), { timeoutMsg: "the screen never showed" });
+      const relative = await mock("orca_link_relative", "tmp/page.html");
+      const browserOpen = await mock("orca_file_open_in_browser", null);
+      const popoutOpen = await mock("orca_popout_open_file", null);
+      const openUrl = await mock("orca_open_url", null);
+      await clickOn("pagelink", { metaKey: true });
+      expect(await waitForCalls(browserOpen)).toEqual([{ path: WORKTREE, relative: "tmp/page.html", environment: null }]);
+      expect(await callsOf(relative)).toEqual([{ uri, path: WORKTREE }]);
+      expect(await callsOf(popoutOpen)).toEqual([]);
+      expect(await callsOf(openUrl)).toEqual([]);
+    });
+
+    it("opens a non-HTML file inside the worktree in the main window's work pane via orca_popout_open_file", async () => {
+      const uri = `file://${WORKTREE}/src/main.rs`;
+      await openWindow(shell, { orca_terminal_read: ["$ open", osc8(uri, "mainlink")] });
+      await browser.waitUntil(async () => (await screenText()).includes("mainlink"), { timeoutMsg: "the screen never showed" });
+      await mock("orca_link_relative", "src/main.rs");
+      const popoutOpen = await mock("orca_popout_open_file", null);
+      const browserOpen = await mock("orca_file_open_in_browser", null);
+      const openUrl = await mock("orca_open_url", null);
+      await clickOn("mainlink", { metaKey: true });
+      expect(await waitForCalls(popoutOpen)).toEqual([{ path: WORKTREE, relative: "src/main.rs" }]);
+      expect(await callsOf(browserOpen)).toEqual([]);
+      expect(await callsOf(openUrl)).toEqual([]);
+    });
+
+    it("opens a file: link outside the worktree on this machine via orca_link_open", async () => {
+      const uri = "file:///Users/me/notes/proposal.html";
+      await openWindow(shell, { orca_terminal_read: ["$ open", osc8(uri, "outlink")] });
+      await browser.waitUntil(async () => (await screenText()).includes("outlink"), { timeoutMsg: "the screen never showed" });
+      const relative = await mock("orca_link_relative", rejects("開けるのはワークツリーの中のファイルだけです"));
+      const linkOpen = await mock("orca_link_open", null);
+      const browserOpen = await mock("orca_file_open_in_browser", null);
+      const popoutOpen = await mock("orca_popout_open_file", null);
+      const openUrl = await mock("orca_open_url", null);
+      await clickOn("outlink", { metaKey: true });
+      expect(await waitForCalls(linkOpen)).toEqual([{ uri }]);
+      expect(await callsOf(relative)).toEqual([{ uri, path: WORKTREE }]);
+      expect(await callsOf(browserOpen)).toEqual([]);
+      expect(await callsOf(popoutOpen)).toEqual([]);
+      expect(await callsOf(openUrl)).toEqual([]);
+    });
+
+    it("shows the refusal card and does not call orca_link_open for a file: link outside the worktree in a saved environment", async () => {
+      const uri = "file:///etc/hosts";
+      const streamed = popoutTab("orca:term_a", "term_a", "zsh", { environment: "Studio", content: { kind: "terminal", handle: "term_a", path: WORKTREE, stream: true, ended: false } });
+      await openWindow(streamed);
+      await waitForCalls("orca_stream_terminal");
+      await browser.pause(300);
+      await sendTerm({ kind: "snapshot", data: `$ cat\r\n${osc8(uri, "hosts")}`, cols: 80, rows: 24 });
+      await browser.waitUntil(async () => (await screenText()).includes("hosts"), { timeoutMsg: "the screen never showed" });
+      const relative = await mock("orca_link_relative", rejects("開けるのはワークツリーの中のファイルだけです"));
+      const linkOpen = await mock("orca_link_open", null);
+      const browserOpen = await mock("orca_file_open_in_browser", null);
+      const popoutOpen = await mock("orca_popout_open_file", null);
+      const openUrl = await mock("orca_open_url", null);
+      await clickOn("hosts", { metaKey: true });
+      expect(await waitForCalls(relative)).toEqual([{ uri, path: WORKTREE }]);
+      await expect($(CARD)).toHaveText("開けるのはワークツリーの中のファイルだけです");
+      expect(await callsOf(linkOpen)).toEqual([]);
+      expect(await callsOf(browserOpen)).toEqual([]);
+      expect(await callsOf(popoutOpen)).toEqual([]);
+      expect(await callsOf(openUrl)).toEqual([]);
+    });
+  });
+
   // A file (A-18, A-29): the editor of the Orca screen, opened here from the disk. The window of a file holds its text and its save.
   describe("a file", () => {
     const FILE = "file:7";

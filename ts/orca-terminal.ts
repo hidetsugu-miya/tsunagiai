@@ -147,8 +147,8 @@ const shown = new Set<string>();
 // The owner of each terminal shown: the Orca screen, or a pane of A-9.
 const owners = new Map<string, string>();
 const ORCA_SCREEN = "orca";
-// The owners that show a terminal on the development screen (A-8): the Orca screen, the modal of A-40 (`ts/orca-peek.ts`) and the panes of the formations (A-37, `ts/formation.ts` and `ts/formation-flow.ts`). A `file:` link opens a file there only, as the editor of that screen is where it goes.
-const DEVELOPMENT_OWNERS = new Set([ORCA_SCREEN, "orca-peek", "formation-screen", "formation-session"]);
+// The owners that show a terminal on the development screen (A-8) or in a popout window of one (A-46): the Orca screen, the modal of A-40 (`ts/orca-peek.ts`), the panes of the formations (A-37, `ts/formation.ts` and `ts/formation-flow.ts`), and the popout window (`ts/popout.ts`). A `file:` link opens a file there only, as the editor of that screen is where it goes.
+const DEVELOPMENT_OWNERS = new Set([ORCA_SCREEN, "orca-peek", "formation-screen", "formation-session", "orca-popout"]);
 let focusedId: string | null = null;
 // The host elements that are watched for their size.
 const watched = new Set<HTMLElement>();
