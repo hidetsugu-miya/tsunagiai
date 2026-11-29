@@ -447,7 +447,7 @@ export interface Commands {
   orca_browse_dir: { args: { environment: string; path: string }; result: BrowsedDir };
   // A-48: the CPU (the load of a minute per core, in percent) and the memory of this Mac (`environment` null) and of each saved environment, from Orca's `diagnostics.memory`. A machine that fails has its `error` and no figure; the others are still returned. Only reads.
   machine_resources: { args: undefined; result: MachineResources[] };
-  // A-48 (#1652, #1653): Claude weekly usage read from `~/.local/share/tsunagiai/ai-usage.json` (`claude` is null when missing, corrupt or expired).
+  // A-48 (#1652, #1653, #1655): Claude and Antigravity weekly usage read from ~/.local/share/tsunagiai/ai-usage.json (each entry is null when missing, corrupt or expired).
   ai_usage: { args: undefined; result: AiUsage };
   // A-48 (#1652, #1653): whether the launchd periodic fetcher for AI usage is installed and enabled.
   ai_usage_launchd_status: { args: undefined; result: boolean };

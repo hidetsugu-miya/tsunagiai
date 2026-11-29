@@ -1,8 +1,9 @@
-//! A-48 (#1652): reads Claude Code weekly usage from `~/.local/share/tsunagiai/ai-usage.json`
-//! and manages the macOS `launchd` agent (`jp.mysis.tsunagiai.ai-usage`) that refreshes it every
-//! 30 minutes (`StartInterval = 1800`) only while the `claude` CLI process is running.
-//! The app itself never executes `claude -p /usage`; it only reads the JSON file and manages
-//! the user's LaunchAgent plist and collection script.
+//! A-48 (#1652, #1655): reads Claude Code and Antigravity weekly usage from
+//! `~/.local/share/tsunagiai/ai-usage.json` and manages the macOS `launchd` agent
+//! (`jp.mysis.tsunagiai.ai-usage`) that refreshes it every 30 minutes (`StartInterval = 1800`)
+//! only while the `claude` or `agy` CLI process is running.
+//! The app itself never executes `claude -p /usage` or `agy -p /usage`; it only reads the JSON
+//! file and manages the user's LaunchAgent plist and collection script.
 
 use std::path::{Path, PathBuf};
 
@@ -23,19 +24,19 @@ const PLIST_FILE: &str = "jp.mysis.tsunagiai.ai-usage.plist";
 #[cfg(any(target_os = "macos", test))]
 const START_INTERVAL_SECS: u32 = 1800;
 
-/// Weekly usage of Claude Code read from `~/.local/share/tsunagiai/ai-usage.json`.
+/// Weekly usage of one AI provider read from `~/.local/share/tsunagiai/ai-usage.json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
 #[serde(rename_all = "camelCase")]
-pub struct ClaudeUsage {
+pub struct AiUsageEntry {
     pub used_percent: u32,
     #[cfg_attr(test, ts(type = "number"))]
     pub resets_at: i64,
 }
 
 /// Snapshot of AI weekly usage read from `~/.local/share/tsunagiai/ai-usage.json`.
-/// Missing or corrupt files return `AiUsage { updated_at: 0, claude: None }`.
+/// Missing or corrupt files return `AiUsage { updated_at: 0, claude: None, antigravity: None }`.
 /// An expired entry (`resets_at <= now`) is returned as `None`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[cfg_attr(test, derive(TS))]
@@ -44,7 +45,8 @@ pub struct ClaudeUsage {
 pub struct AiUsage {
     #[cfg_attr(test, ts(type = "number"))]
     pub updated_at: i64,
-    pub claude: Option<ClaudeUsage>,
+    pub claude: Option<AiUsageEntry>,
+    pub antigravity: Option<AiUsageEntry>,
 }
 
 fn home_dir() -> Result<PathBuf, String> {
@@ -83,7 +85,7 @@ fn plist_path_in(home: &Path) -> PathBuf {
     launch_agents_dir_in(home).join(PLIST_FILE)
 }
 
-fn parse_claude_usage(value: &Value, now_secs: i64) -> Option<ClaudeUsage> {
+fn parse_usage_entry(value: &Value, now_secs: i64) -> Option<AiUsageEntry> {
     let obj = value.as_object()?;
     let used_percent = obj
         .get("usedPercent")?
@@ -93,7 +95,7 @@ fn parse_claude_usage(value: &Value, now_secs: i64) -> Option<ClaudeUsage> {
     if resets_at <= now_secs {
         return None;
     }
-    Some(ClaudeUsage {
+    Some(AiUsageEntry {
         used_percent,
         resets_at,
     })
@@ -106,8 +108,15 @@ fn parse_ai_usage(text: &str, now_secs: i64) -> AiUsage {
     let updated_at = map.get("updatedAt").and_then(Value::as_i64).unwrap_or(0);
     let claude = map
         .get("claude")
-        .and_then(|v| parse_claude_usage(v, now_secs));
-    AiUsage { updated_at, claude }
+        .and_then(|v| parse_usage_entry(v, now_secs));
+    let antigravity = map
+        .get("antigravity")
+        .and_then(|v| parse_usage_entry(v, now_secs));
+    AiUsage {
+        updated_at,
+        claude,
+        antigravity,
+    }
 }
 
 fn read_ai_usage_in(home: &Path, now_secs: i64) -> AiUsage {
@@ -206,13 +215,12 @@ fn fetch_script_content() -> &'static str {
     r#"#!/bin/sh
 set -eu
 export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+TARGET="$HOME/.local/share/tsunagiai/ai-usage.json"
 
-pgrep -x claude >/dev/null 2>&1 || exit 0
-
-out="$(claude -p "/usage" --output-format json --no-session-persistence 2>/dev/null)" || exit 0
-[ -n "$out" ] || exit 0
-
-printf '%s' "$out" | python3 -c '
+if pgrep -x claude >/dev/null 2>&1; then
+  out="$(claude -p "/usage" --output-format json --no-session-persistence 2>/dev/null || true)"
+  if [ -n "$out" ]; then
+    printf '%s' "$out" | python3 -c '
 import datetime, json, os, re, sys, time
 try:
     from zoneinfo import ZoneInfo
@@ -344,13 +352,132 @@ with open(tmp, "w", encoding="utf-8") as f:
     f.flush()
     os.fsync(f.fileno())
 os.replace(tmp, target)
-' "$HOME/.local/share/tsunagiai/ai-usage.json"
+' "$TARGET" || true
+  fi
+fi
+
+if pgrep -x agy >/dev/null 2>&1; then
+  out="$(agy -p "/usage" --output-format json 2>/dev/null || true)"
+  if [ -n "$out" ]; then
+    printf '%s' "$out" | python3 -c '
+import datetime, json, math, os, re, sys, time
+
+def parse_iso(reset_str):
+    s = reset_str.strip()
+    if not s:
+        return None
+    if s.endswith(("Z", "z")):
+        s = s[:-1] + "+00:00"
+    m_frac = re.search(r"\.(\d+)", s)
+    if m_frac:
+        frac = m_frac.group(1)[:6].ljust(6, "0")
+        s = s[:m_frac.start()] + "." + frac + s[m_frac.end():]
+    try:
+        dt = datetime.datetime.fromisoformat(s)
+    except Exception:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=datetime.timezone.utc)
+    return int(dt.timestamp())
+
+raw = sys.stdin.read()
+try:
+    payload = json.loads(raw)
+except Exception:
+    sys.exit(0)
+if not isinstance(payload, dict):
+    sys.exit(0)
+cmd = payload.get("command")
+if not isinstance(cmd, dict):
+    sys.exit(0)
+cmd_data = cmd.get("data")
+if not isinstance(cmd_data, dict):
+    sys.exit(0)
+groups = cmd_data.get("groups")
+if not isinstance(groups, list):
+    sys.exit(0)
+
+weekly = None
+for g in groups:
+    if isinstance(g, dict) and g.get("id") == "gemini-weekly":
+        weekly = g
+        break
+if weekly is None:
+    sys.exit(0)
+
+rem = weekly.get("remaining_fraction")
+if not isinstance(rem, (int, float)) or isinstance(rem, bool) or not math.isfinite(rem):
+    sys.exit(0)
+if rem < 0.0 or rem > 1.0:
+    sys.exit(0)
+
+reset_time = weekly.get("reset_time")
+if not isinstance(reset_time, str):
+    sys.exit(0)
+resets_at = parse_iso(reset_time)
+if resets_at is None:
+    sys.exit(0)
+
+used_percent = max(0, min(100, int(round((1.0 - float(rem)) * 100.0))))
+
+target = sys.argv[1]
+data = {}
+if os.path.isfile(target):
+    try:
+        with open(target, "r", encoding="utf-8") as f:
+            loaded = json.load(f)
+        if isinstance(loaded, dict):
+            data = loaded
+    except Exception:
+        data = {}
+
+data["updatedAt"] = int(time.time())
+data["antigravity"] = {"usedPercent": used_percent, "resetsAt": resets_at}
+
+parent = os.path.dirname(target)
+os.makedirs(parent, exist_ok=True)
+tmp = f"{target}.tmp.{os.getpid()}"
+with open(tmp, "w", encoding="utf-8") as f:
+    json.dump(data, f)
+    f.flush()
+    os.fsync(f.fileno())
+os.replace(tmp, target)
+' "$TARGET" || true
+  fi
+fi
 "#
 }
 
 #[cfg(any(target_os = "macos", test))]
 fn launchd_status_in(home: &Path) -> bool {
     plist_path_in(home).is_file()
+}
+
+/// Updates `fetch-ai-usage.sh` when the LaunchAgent plist is installed and the on-disk script
+/// differs from the bundled version (or is missing). Returns `Ok(true)` when updated,
+/// `Ok(false)` when no write was needed.
+#[cfg(any(all(target_os = "macos", not(feature = "e2e")), test))]
+fn sync_fetch_script_in(home: &Path) -> Result<bool, String> {
+    if !plist_path_in(home).is_file() {
+        return Ok(false);
+    }
+    let expected = fetch_script_content();
+    let script_path = script_path_in(home);
+    if matches!(std::fs::read_to_string(&script_path), Ok(ref current) if current == expected) {
+        return Ok(false);
+    }
+    write_atomic_file(&data_dir_in(home), SCRIPT_FILE, expected, Some(0o700))?;
+    Ok(true)
+}
+
+/// A-48 (#1655): on macOS, updates an outdated `~/.local/share/tsunagiai/fetch-ai-usage.sh`
+/// at app startup when the LaunchAgent plist is already installed.
+#[cfg(all(target_os = "macos", not(feature = "e2e")))]
+pub(crate) fn sync_fetch_script_if_installed() {
+    let result = home_dir().and_then(|home| sync_fetch_script_in(&home).map(|_| ()));
+    if let Err(e) = result {
+        crate::gmail::log_failure("ai_usage_script_sync", "-", e);
+    }
 }
 
 #[cfg(any(target_os = "macos", test))]
@@ -391,7 +518,8 @@ fn launchctl_bootstrap(uid: u32, plist_path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// A-48 (#1652): reads Claude Code weekly usage from `~/.local/share/tsunagiai/ai-usage.json`.
+/// A-48 (#1652, #1655): reads Claude Code and Antigravity weekly usage from
+/// `~/.local/share/tsunagiai/ai-usage.json`.
 #[tauri::command]
 pub fn ai_usage() -> Result<AiUsage, String> {
     let home = home_dir()?;
@@ -483,15 +611,20 @@ mod tests {
         let json = r#"{
             "updatedAt": 1795933000,
             "claude": {"usedPercent": 20, "resetsAt": 1796349600},
-            "antigravity": {"usedPercent": 45, "resetsAt": 1796349600}
+            "antigravity": {"usedPercent": 45, "resetsAt": 1796349600},
+            "other": {"usedPercent": 99, "resetsAt": 1796349600}
         }"#;
         let got = parse_ai_usage(json, 1_795_933_100);
         assert_eq!(
             got,
             AiUsage {
                 updated_at: 1_795_933_000,
-                claude: Some(ClaudeUsage {
+                claude: Some(AiUsageEntry {
                     used_percent: 20,
+                    resets_at: 1_796_349_600,
+                }),
+                antigravity: Some(AiUsageEntry {
+                    used_percent: 45,
                     resets_at: 1_796_349_600,
                 }),
             }
@@ -499,23 +632,40 @@ mod tests {
     }
 
     #[test]
-    fn expired_claude_usage_becomes_none() {
-        let json =
-            r#"{"updatedAt": 1795933000, "claude": {"usedPercent": 80, "resetsAt": 1796349600}}"#;
-        // Exact boundary (resetsAt == now) is expired.
+    fn expired_usage_entries_become_none() {
+        let json = r#"{
+            "updatedAt": 1795933000,
+            "claude": {"usedPercent": 80, "resetsAt": 1796349600},
+            "antigravity": {"usedPercent": 35, "resetsAt": 1796349700}
+        }"#;
+        // Exact boundary for claude (resetsAt == now) expires claude, keeps antigravity.
         assert_eq!(
             parse_ai_usage(json, 1_796_349_600),
             AiUsage {
                 updated_at: 1_795_933_000,
                 claude: None,
+                antigravity: Some(AiUsageEntry {
+                    used_percent: 35,
+                    resets_at: 1_796_349_700,
+                }),
             }
         );
-        // Past reset is expired.
+        // Exact boundary for antigravity (resetsAt == now) expires both.
         assert_eq!(
-            parse_ai_usage(json, 1_796_349_601),
+            parse_ai_usage(json, 1_796_349_700),
             AiUsage {
                 updated_at: 1_795_933_000,
                 claude: None,
+                antigravity: None,
+            }
+        );
+        // Past reset expires both.
+        assert_eq!(
+            parse_ai_usage(json, 1_796_349_701),
+            AiUsage {
+                updated_at: 1_795_933_000,
+                claude: None,
+                antigravity: None,
             }
         );
     }
@@ -535,7 +685,7 @@ mod tests {
 
         std::fs::write(
             usage_path_in(&home),
-            r#"{"updatedAt": 1795933000, "claude": {"usedPercent": -5, "resetsAt": 1796349600}}"#,
+            r#"{"updatedAt": 1795933000, "claude": {"usedPercent": -5, "resetsAt": 1796349600}, "antigravity": {"usedPercent": "bad", "resetsAt": 1796349600}}"#,
         )
         .unwrap();
         assert_eq!(
@@ -543,6 +693,7 @@ mod tests {
             AiUsage {
                 updated_at: 1_795_933_000,
                 claude: None,
+                antigravity: None,
             }
         );
         let _ = std::fs::remove_dir_all(&home);
@@ -596,19 +747,85 @@ mod tests {
     }
 
     #[test]
+    fn sync_fetch_script_updates_only_when_installed_and_outdated() {
+        let home = temp_home("sync-script");
+        let data_dir = data_dir_in(&home);
+        let agents_dir = launch_agents_dir_in(&home);
+        let script_path = script_path_in(&home);
+
+        // 1. Without plist, does nothing and does not create the script.
+        assert!(!sync_fetch_script_in(&home).unwrap());
+        assert!(!script_path.exists());
+
+        // 2. With plist and missing script, creates the latest script with mode 0o700.
+        let plist = render_plist(&script_path).unwrap();
+        write_atomic_file(&agents_dir, PLIST_FILE, &plist, None).unwrap();
+        assert!(sync_fetch_script_in(&home).unwrap());
+        assert_eq!(
+            std::fs::read_to_string(&script_path).unwrap(),
+            fetch_script_content()
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&script_path)
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(mode, 0o700);
+        }
+
+        // 3. With plist and outdated script, updates to the latest script with mode 0o700.
+        write_atomic_file(&data_dir, SCRIPT_FILE, "#!/bin/sh\necho old\n", Some(0o644)).unwrap();
+        assert!(sync_fetch_script_in(&home).unwrap());
+        assert_eq!(
+            std::fs::read_to_string(&script_path).unwrap(),
+            fetch_script_content()
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&script_path)
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(mode, 0o700);
+        }
+
+        // 4. With plist and up-to-date script, does not rewrite the file.
+        #[cfg(unix)]
+        let ino_before = {
+            use std::os::unix::fs::MetadataExt;
+            std::fs::metadata(&script_path).unwrap().ino()
+        };
+        assert!(!sync_fetch_script_in(&home).unwrap());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            assert_eq!(std::fs::metadata(&script_path).unwrap().ino(), ino_before);
+        }
+
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
     fn fetch_script_contains_required_guards() {
         let script = fetch_script_content();
         assert!(script
             .contains(r#"export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH""#));
-        assert!(script.contains("pgrep -x claude >/dev/null 2>&1 || exit 0"));
+        assert!(script.contains("pgrep -x claude >/dev/null 2>&1"));
         assert!(
             script.contains(r#"claude -p "/usage" --output-format json --no-session-persistence"#)
         );
+        assert!(script.contains("pgrep -x agy >/dev/null 2>&1"));
+        assert!(script.contains(r#"agy -p "/usage" --output-format json"#));
     }
 
     #[cfg(unix)]
     #[test]
-    fn fetch_script_parses_claude_usage_and_preserves_other_keys() {
+    fn fetch_script_parses_claude_and_antigravity_and_preserves_other_keys() {
         use std::os::unix::fs::PermissionsExt;
         use std::process::Command;
 
@@ -635,11 +852,13 @@ mod tests {
             std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o700)).unwrap();
         };
 
-        // 1. When pgrep fails (claude not running), existing file is untouched.
-        write_exe("pgrep", "#!/bin/sh\nexit 1\n");
-        write_exe("claude", "#!/bin/sh\nexit 1\n");
         let script_path = script_path_in(&home);
         write_atomic_file(&data_dir, SCRIPT_FILE, fetch_script_content(), Some(0o700)).unwrap();
+
+        // 1. When neither claude nor agy is running, existing file is untouched.
+        write_exe("pgrep", "#!/bin/sh\nexit 1\n");
+        write_exe("claude", "#!/bin/sh\nexit 1\n");
+        write_exe("agy", "#!/bin/sh\nexit 1\n");
 
         let status = Command::new("/bin/sh")
             .arg(&script_path)
@@ -650,8 +869,8 @@ mod tests {
         let raw_before = std::fs::read_to_string(usage_path_in(&home)).unwrap();
         assert!(!raw_before.contains("claude"));
 
-        // 2. When pgrep succeeds, claude output is parsed and merged atomically.
-        write_exe("pgrep", "#!/bin/sh\nexit 0\n");
+        // 2. When only claude is running, claude is updated and antigravity is preserved.
+        write_exe("pgrep", "#!/bin/sh\n[ \"$2\" = \"claude\" ]\n");
         write_exe(
             "claude",
             "#!/bin/sh\nprintf '%s' '{\"result\":\"Current session: 5% used · resets 3pm (Asia/Tokyo)\\nCurrent week (all models): 20% used · resets Dec 4, 2026, 11am (Asia/Tokyo)\"}'\n",
@@ -664,13 +883,58 @@ mod tests {
             .unwrap();
         assert!(status.success());
 
-        let raw_after = std::fs::read_to_string(usage_path_in(&home)).unwrap();
-        let v: Value = serde_json::from_str(&raw_after).unwrap();
+        let raw_after_claude = std::fs::read_to_string(usage_path_in(&home)).unwrap();
+        let v: Value = serde_json::from_str(&raw_after_claude).unwrap();
         assert_eq!(v["antigravity"]["usedPercent"], 42);
         assert_eq!(v["claude"]["usedPercent"], 20);
         // 2026-12-04 11:00:00 +09:00 == 2026-12-04 02:00:00 UTC == 1796349600
         assert_eq!(v["claude"]["resetsAt"], 1_796_349_600);
         assert!(v["updatedAt"].as_i64().unwrap_or(0) > 100);
+
+        // 3. When only agy is running, antigravity is updated and claude is preserved.
+        write_exe("pgrep", "#!/bin/sh\n[ \"$2\" = \"agy\" ]\n");
+        write_exe(
+            "agy",
+            r#"#!/bin/sh
+printf '%s' '{"num_turns":0,"command":{"data":{"groups":[{"id":"gemini-daily","remaining_fraction":0.9,"reset_time":"2026-12-01T00:00:00Z"},{"id":"gemini-weekly","remaining_fraction":0.35,"reset_time":"2026-12-05T03:30:00Z"}]}}}'
+"#,
+        );
+
+        let status = Command::new("/bin/sh")
+            .arg(&script_path)
+            .env("HOME", &home)
+            .status()
+            .unwrap();
+        assert!(status.success());
+
+        let raw_after_agy = std::fs::read_to_string(usage_path_in(&home)).unwrap();
+        let v: Value = serde_json::from_str(&raw_after_agy).unwrap();
+        assert_eq!(v["claude"]["usedPercent"], 20);
+        assert_eq!(v["claude"]["resetsAt"], 1_796_349_600);
+        assert_eq!(v["antigravity"]["usedPercent"], 65);
+        // 2026-12-05 03:30:00 UTC == 1796441400
+        assert_eq!(v["antigravity"]["resetsAt"], 1_796_441_400);
+
+        // 4. Out-of-range remaining_fraction from agy does not overwrite existing entries.
+        write_exe(
+            "agy",
+            r#"#!/bin/sh
+printf '%s' '{"command":{"data":{"groups":[{"id":"gemini-weekly","remaining_fraction":1.5,"reset_time":"2026-12-06T00:00:00Z"}]}}}'
+"#,
+        );
+
+        let status = Command::new("/bin/sh")
+            .arg(&script_path)
+            .env("HOME", &home)
+            .status()
+            .unwrap();
+        assert!(status.success());
+
+        let raw_after_invalid = std::fs::read_to_string(usage_path_in(&home)).unwrap();
+        let v: Value = serde_json::from_str(&raw_after_invalid).unwrap();
+        assert_eq!(v["claude"]["usedPercent"], 20);
+        assert_eq!(v["antigravity"]["usedPercent"], 65);
+        assert_eq!(v["antigravity"]["resetsAt"], 1_796_441_400);
 
         let _ = std::fs::remove_dir_all(&home);
     }

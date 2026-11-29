@@ -121,13 +121,17 @@ export function showIcloudTab() {
 export function initIcloudTab() {
   $("icloud-add").onsubmit = async (e) => {
     e.preventDefault();
+    const button = $<HTMLButtonElement>("icloud-add-button");
+    if (button.disabled) return;
     const address = $<HTMLInputElement>("icloud-address");
     const password = $<HTMLInputElement>("icloud-password");
-    const button = $<HTMLButtonElement>("icloud-add-button");
     const [typed, secret] = [address.value, password.value];
     // The password is never shown: the field is emptied as soon as it is read.
     password.value = "";
+    address.disabled = true;
+    password.disabled = true;
     button.disabled = true;
+    button.replaceChildren(tag("span", "spin"), "追加中");
     try {
       const list = await invoke("icloud_add_account", { address: typed, password: secret });
       readSeq++;
@@ -142,7 +146,10 @@ export function initIcloudTab() {
     } catch (err) {
       showFailure("icloud-settings", err);
     } finally {
+      address.disabled = false;
+      password.disabled = false;
       button.disabled = false;
+      button.textContent = "追加";
     }
   };
   $("icloud-help").onclick = (e) =>

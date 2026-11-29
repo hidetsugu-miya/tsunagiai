@@ -306,6 +306,9 @@ pub fn run() {
             // The connection of pushes to the server of each saved environment's PC (A-37, #983); E2E has no Orca to list them.
             #[cfg(not(feature = "e2e"))]
             formation_remote::start_pushes(app.handle().clone());
+            // A-48 (#1655): update an outdated LaunchAgent fetch script at startup; E2E never touches the real $HOME.
+            #[cfg(all(target_os = "macos", not(feature = "e2e")))]
+            ai_usage::sync_fetch_script_if_installed();
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

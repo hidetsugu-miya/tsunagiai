@@ -212,13 +212,15 @@ fn any_of(criteria: &[String]) -> String {
     }
 }
 
-/// The search for the mails that are one of `ids` or name one of them. A header search matches a part of the value, so what it finds is checked again by `threads`.
+/// The search for the mails that are one of `ids` or name one of them.
+/// iCloud's IMAP matches `HEADER` on Message-ID, References and In-Reply-To only with the angle brackets (`<...>`), so each ID is wrapped in them before quoting; what it finds is checked again by `threads`.
 fn search_for(ids: &[String]) -> String {
     let criteria: Vec<String> = ids
         .iter()
         .filter(|id| valid_key(id))
         .flat_map(|id| {
-            ["Message-ID", "References", "In-Reply-To"].map(|h| format!("HEADER {h} {}", quote(id)))
+            let value = quote(&format!("<{id}>"));
+            ["Message-ID", "References", "In-Reply-To"].map(|h| format!("HEADER {h} {value}"))
         })
         .collect();
     any_of(&criteria)
@@ -509,7 +511,7 @@ mod tests {
                         reply += &format!("{tag} OK Fetch completed\r\n");
                     }
                     "UID" => {
-                        // UID SEARCH: a mail matches when one of the quoted strings is in its header.
+                        // UID SEARCH: iCloud only matches a Message-ID / References / In-Reply-To value when wrapped in `<...>` (checked on imap.mail.me.com:993).
                         let b = &boxes[open.unwrap()];
                         let needles = quoted(args);
                         let hits: Vec<String> = b
@@ -517,7 +519,11 @@ mod tests {
                             .iter()
                             .filter(|m| {
                                 let head = &m.raw[..m.raw.find("\r\n\r\n").unwrap()];
-                                needles.iter().any(|n| head.contains(n.as_str()))
+                                needles.iter().any(|n| {
+                                    n.starts_with('<')
+                                        && n.ends_with('>')
+                                        && head.contains(n.as_str())
+                                })
                             })
                             .map(|m| m.uid.to_string())
                             .collect();
@@ -888,7 +894,7 @@ mod tests {
         let query = search_for(&["a@x".to_owned()]);
         assert_eq!(
             query,
-            r#"OR HEADER Message-ID "a@x" OR HEADER References "a@x" HEADER In-Reply-To "a@x""#
+            r#"OR HEADER Message-ID "<a@x>" OR HEADER References "<a@x>" HEADER In-Reply-To "<a@x>""#
         );
         let two = search_for(&["a@x".to_owned(), "b@x".to_owned()]);
         assert_eq!(two.matches("OR ").count(), 5, "{two}");
