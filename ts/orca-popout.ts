@@ -219,10 +219,10 @@ export const syncTodoPopouts = (look: (entry: PopoutTab) => PopoutTab | null | u
 // Whether a task has a window now (T-11): the Todo screen then keeps reading the tasks while it is hidden or another screen is shown, for the windows.
 export const hasTodoPopouts = () => [...windows.values()].some((entry) => entry.content.kind === "todo");
 
-// Tells each window of a task that the screen has read the tasks (T-11), by giving it its tab again: the page reads what the read kept (`todoist_cached`) and asks Todoist nothing, so the calls to Todoist stay one a period whatever the number of windows.
+// Tells each window (a task window for T-11, or an Orca tab window whose right pane may show Todo for A-49) that the screen has read the tasks, by giving it its tab again: the page reads what the read kept (`todoist_cached`) and asks Todoist nothing, so the calls to Todoist stay one a period whatever the number of windows.
 export function noticeTodoPopouts() {
   for (const [id, entry] of windows) {
-    if (entry.content.kind === "todo") invoke("orca_popout_update", { was: id, tab: entry }).catch(todoHost.failed);
+    invoke("orca_popout_update", { was: id, tab: entry }).catch(entry.content.kind === "todo" ? todoHost.failed : host.failed);
   }
 }
 

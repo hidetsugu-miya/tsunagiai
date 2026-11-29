@@ -838,7 +838,7 @@ describe("orca: the window of a tab (A-46)", () => {
       expect(await waitForCalls(openJiraNew)).toEqual([{ boardId: 7, sprintId: 42 }]);
     });
 
-    it("loads Todo tasks via todoist_cached / todoist_load and opens a task in main (A-49)", async () => {
+    it("loads Todo tasks via todoist_cached / todoist_load, refreshes cache on tab update, and opens a task in main (A-49)", async () => {
       await openWindow(shell, {
         orca_terminal_read: ["$"],
         todoist_cached: todoData(),
@@ -852,9 +852,39 @@ describe("orca: the window of a tab (A-46)", () => {
       expect(await waitForCalls("todoist_cached")).toHaveLength(1);
       expect(await waitForCalls("todoist_load")).toEqual([{ withDone: false }]);
 
+      // Main window's Todoist sync notifies via orca_popout_update -> refreshes cache without calling todoist_load again.
+      await sendPopoutTab(shell);
+      expect(await waitForCalls("todoist_cached", 2)).toHaveLength(2);
+      expect(await callsOf("todoist_load")).toHaveLength(1);
+
       const openTodo = await mock("orca_popout_open_todo", null);
       await $('#orca-todo-list .orca-todo-row[data-id="k1"]').click();
       expect(await waitForCalls(openTodo)).toEqual([{ id: "k1" }]);
+    });
+
+    it("hides the Todo mode button when Todo is off in side_menu_settings (A-50)", async () => {
+      await openWindow(shell, {
+        orca_terminal_read: ["$"],
+        orca_files_list: rootDir,
+        orca_files_ignored: [],
+        orca_files_changes: [],
+        side_menu_settings: {
+          items: [
+            { screen: "mail", enabled: true },
+            { screen: "calendar", enabled: true },
+            { screen: "todo", enabled: false },
+            { screen: "slack", enabled: true },
+            { screen: "orca", enabled: true },
+            { screen: "database", enabled: true },
+          ],
+        },
+      });
+
+      await expect($('#popout-modes .orca-tab-mode[data-mode="todo"]')).not.toBeDisplayed();
+      await $('#popout-modes .orca-tab-mode[data-mode="files"]').click();
+      await expect($("#orca-files-mode-todo")).not.toBeDisplayed();
+      expect(await callsOf("todoist_cached")).toEqual([]);
+      expect(await callsOf("todoist_load")).toEqual([]);
     });
   });
 

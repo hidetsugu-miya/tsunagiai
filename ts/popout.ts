@@ -15,11 +15,12 @@ import { initHint } from "./hint.js";
 import { BRANCH_SVG, CLOSE_SVG, DATABASE_SVG, fillIcons, FOLDER_SVG, SERVER_SVG, TICKET_SVG, TODO_SVG } from "./icons.js";
 import { invoke } from "./ipc.js";
 import { initMenu } from "./menu.js";
+import { applyMenu, everyScreenOn, screenOn } from "./menu-state.js";
 import { initSplit } from "./split.js";
 import { initToast, toast } from "./toast.js";
 import { initTooltip } from "./tooltip.js";
 import { setCopy, setCsvReport } from "./database-work.js";
-import { closeFile, initOrcaEditor, openFile, refreshEditors, saveFile, setAutosaveMs, showEditors } from "./orca-editor.js";
+import { closeFile, discardFiles, holdFiles, initOrcaEditor, openFile, refreshEditors, saveFile, setAutosaveMs, showEditors } from "./orca-editor.js";
 import { initFileDrops } from "./orca-attach.js";
 import { initOrcaDatabase, syncOrcaDatabase, syncOrcaDatabasePlace } from "./orca-database.js";
 import { closeDatabaseTab, initDatabaseTabs, restoreDatabaseTab, showDatabaseTabs } from "./orca-database-tabs.js";
@@ -188,8 +189,9 @@ function applyPopoutTodo(data: Todo) {
   drawOrcaTodoList();
 }
 
-// Loads Todoist tasks for the right pane's Todo mode (A-49): reads the cache first for fast display (and quietly on the clock), then fetches live tasks when opening the mode.
+// Loads Todoist tasks for the right pane's Todo mode (A-49): reads the cache first for fast display (and quietly on updates or visibility return), then fetches live tasks when opening the mode.
 async function loadPopoutTodo(cachedOnly: boolean) {
+  if (!screenOn("todo")) return;
   const seq = ++popoutTodoSeq;
   if (cachedOnly || todoState.todo === null) {
     try {
@@ -356,10 +358,25 @@ async function init() {
     },
     watching: () => {},
     deleted: (here, deleted) => {
+      let closed = false;
+      for (const { relative, folder } of deleted) closed = discardFiles(here.target, here.project, here.path, relative, folder) || closed;
       if (deleted.length > 0) void invoke("orca_popout_files_deleted", { path: here.path, deleted }).catch(fail);
+      if (closed) void invoke("orca_popout_close").catch(fail);
     },
-    moving: async (here, from) => (to) => {
-      if (to !== null) void invoke("orca_popout_file_moved", { path: here.path, from, to }).catch(fail);
+    moving: async (here, from) => {
+      const release = await holdFiles(here.target, here.project, here.path, from);
+      return (to) => {
+        const changed = release(to);
+        if (changed && to !== null && current?.content.kind === "file" && current.content.server === null && current.content.path === here.path && (current.content.relative === from || current.content.relative.startsWith(`${from}/`))) {
+          const relative = to + current.content.relative.slice(from.length);
+          const title = relative.split("/").pop() || relative;
+          current = { ...current, title, content: { ...current.content, relative } };
+          $("popout-name").textContent = title;
+          document.title = title;
+          syncRightPane();
+        }
+        if (to !== null) void invoke("orca_popout_file_moved", { path: here.path, from, to }).catch(fail);
+      };
     },
   });
   // What a definition tab opens, and a connection that a database tab found lost, are the screen's to show (A-46): the window tells it.
@@ -379,10 +396,12 @@ async function init() {
     refreshEditors();
     refreshDiffs();
     refreshFiles(true);
-    if (hasRightPane(current) && orcaTodoShown()) void loadPopoutTodo(true);
   };
   window.setInterval(reread, periodMs("orcaClock", 10_000));
-  document.addEventListener("visibilitychange", reread);
+  document.addEventListener("visibilitychange", () => {
+    reread();
+    if (!document.hidden && hasRightPane(current) && orcaTodoShown()) void loadPopoutTodo(true);
+  });
   window.addEventListener("focus", () => refreshFiles());
   const pin = $<HTMLButtonElement>("popout-pin");
   pin.onclick = () => {
@@ -395,7 +414,18 @@ async function init() {
   };
   $("popout-restore").onclick = () => void restore();
   const channel = new window.__TAURI__.core.Channel<PopoutPage>();
-  channel.onmessage = (page) => (page.kind === "tab" ? draw(page.tab) : void closeWindow());
+  channel.onmessage = (page) => {
+    if (page.kind !== "tab") {
+      void closeWindow();
+      return;
+    }
+    draw(page.tab);
+    if (hasRightPane(current) && orcaTodoShown()) void loadPopoutTodo(true);
+  };
+  await invoke("side_menu_settings").then(
+    (settings) => applyMenu(settings.items),
+    () => applyMenu(everyScreenOn()),
+  );
   try {
     await drawLook();
   } catch (e) {
