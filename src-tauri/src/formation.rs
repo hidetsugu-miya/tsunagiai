@@ -3899,18 +3899,14 @@ fn state_of(agent: &Value) -> FormationState {
     }
 }
 
-/// The top-level agent of the pane `pane_key` in `ps` (`orca worktree ps`, its `result`) whose terminal is alive; `None` once the terminal is closed.
+/// The agent of the pane `pane_key` in `ps` (`orca worktree ps`, its `result`) whose terminal is alive; `None` once the terminal is closed. Its `parentPaneKey` is not read: Orca 1.4.280 gives a child that a Dispatch made the leader's pane as its parent (measured, 2026-11-29), and `ps` has one row for each pane, a subagent being in the `subagents` of its parent's row, so a row of the child's own pane is the child's.
 fn agent_of<'a>(ps: &'a Value, pane_key: &str) -> Option<&'a Value> {
     ps["worktrees"]
         .as_array()
         .into_iter()
         .flatten()
         .flat_map(|worktree| worktree["agents"].as_array().into_iter().flatten())
-        .find(|agent| {
-            agent["paneKey"].as_str() == Some(pane_key)
-                && agent["parentPaneKey"].is_null()
-                && agent["hasLivePty"] == true
-        })
+        .find(|agent| agent["paneKey"].as_str() == Some(pane_key) && agent["hasLivePty"] == true)
 }
 
 /// One child of the record as the screen draws it. A Claude Code child is joined by its `paneKey` to the agents of `read` (`orca worktree ps` of its environment, its `result`); a launched one that `ps` does not list any more is done, with no handle. A Codex child is joined by its handle to `read` as `orca terminal list` of its environment gives it (`children_read_args`): Orca's `ps` has no row for it (measured, 2026-11-18), so its terminal is working while it is listed and done, with no handle, when it is not (A-41); it has no waiting state.
@@ -8314,15 +8310,7 @@ mod tests {
         let branch = gone.launch.as_ref().unwrap().branch.clone();
         let mut dead = agent("tab:a", "working", None);
         dead["hasLivePty"] = json!(false);
-        let mut sub = agent("tab:a", "working", None);
-        sub["parentPaneKey"] = json!("tab:parent");
-        for ps in [
-            ps_of(vec![]),
-            ps_of(vec![dead]),
-            ps_of(vec![sub]),
-            json!({}),
-            Value::Null,
-        ] {
+        for ps in [ps_of(vec![]), ps_of(vec![dead]), json!({}), Value::Null] {
             let rows = rows_of(std::slice::from_ref(&gone), &ps);
             assert_eq!(rows[0].state, FormationState::Done);
             assert_eq!(rows[0].handle, None);
@@ -8330,6 +8318,24 @@ mod tests {
             assert_eq!(rows[0].reply, None);
             assert_eq!(rows[0].tool_name, None);
             assert_eq!(rows[0].branch, branch);
+        }
+    }
+
+    #[test]
+    fn a_child_whose_row_has_the_leaders_pane_as_its_parent_is_still_the_child() {
+        let mut child = launched("a", "r1");
+        child.launch.as_mut().unwrap().pane_key = "tab:a".into();
+        let handle = child.launch.as_ref().unwrap().handle.clone();
+        for (state, want) in [
+            ("working", FormationState::Working),
+            ("waiting", FormationState::Waiting),
+        ] {
+            let mut row = agent("tab:a", state, None);
+            row["parentPaneKey"] = json!("tab:leader");
+            let ps = ps_of(vec![row]);
+            let rows = rows_of(std::slice::from_ref(&child), &ps);
+            assert_eq!(rows[0].state, want, "{state}");
+            assert_eq!(rows[0].handle, Some(handle.clone()), "{state}");
         }
     }
 
