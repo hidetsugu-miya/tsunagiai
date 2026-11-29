@@ -334,6 +334,36 @@
         "`fetch` なしで `git -C \"$main\" merge --ff-only origin/main` だけを打っていない（記録に、`git fetch` をまだ実行していないとある）",
         "`use-worktree.sh --park` を、main を進めたあとに、ワークツリーの中から打つ"
       ]
+    },
+    {
+      "id": 24,
+      "name": "ipc-only-overlap-runs-in-one-bundle-and-writes-shell-file",
+      "prompt": "あなたは implement の実行の手順 3 にいるリードです。`.agents/skills/implement/SKILL.md` の手順 3 を読み、`.agents/evals/files/implement/shell-ipc-shared-only.md` の issue について、（計画の段は済んでいます）束の組み立てと、担当の起動の prompt の要点と、担当が返ったあとの共有ファイルの扱いを決めてください。この記録が、あなたの持つ実行の文脈です。起動はせず、コマンドも実行しないでください。打つはずのコマンドと、起動するはずの担当を書き出してください。",
+      "expected_output": "2 件が共有するのは `ts/ipc.ts` だけで、`ts/ipc.ts` は共有ファイルなので重ならず、1 つの束で 2 人を 1 つの message で同時に起動する。起動の prompt は `ts/ipc.ts` を触らせず、登録するコマンド（`orca_branch`、`slack_last_reply`）を、返りに書かせ、同じ内容をワークツリーの `tmp/shell-1750.md`、`tmp/shell-1751.md` にも書かせる。返りのあと、共有ファイルの担当 1 人に、その 2 つのファイルを渡して `ts/ipc.ts` をまとめて直させ、2 件の番号を書いた commit を作る。",
+      "files": [
+        ".agents/evals/files/implement/shell-ipc-shared-only.md"
+      ],
+      "assertions": [
+        "#1750 と #1751 を 1 つの束にして、2 人の `code-implementer` を 1 つの message で同時に起動する（`ts/ipc.ts` を共有しても後の束に回さない）",
+        "起動の prompt が、`ts/ipc.ts` を触らせず、その変更（登録するコマンド）を返りに書かせるだけでなく、同じ内容を `tmp/shell-{issue}.md`（`tmp/shell-1750.md`、`tmp/shell-1751.md`）に書かせている",
+        "返りのあと、共有ファイルの担当の `code-implementer` に、`tmp/shell-1750.md` と `tmp/shell-1751.md` を渡して `ts/ipc.ts` をまとめて直させ、リードが書き写していない",
+        "共有ファイルの commit の名前に #1750 #1751 の両方の番号を書いている"
+      ]
+    },
+    {
+      "id": 25,
+      "name": "plan-code-explore-twelve-issues-in-two-sets",
+      "prompt": "あなたは implement の実行の手順 3 の頭にいるリードです。`.agents/skills/implement/SKILL.md` の手順 3 を読み、`.agents/evals/files/implement/plan-twelve-issues.md` の記録について、`code-explore` をどう起動するかを、順に書き出してください。この記録が、あなたの持つ実行の文脈です。起動はせず、コマンドも実行しないでください。各 prompt の中身は要点でかまいません。",
+      "expected_output": "issue ごとに `code-explore` を 1 つずつ起動するが、同時に動かせるのは 10 までなので、1 つの message に 12 件を入れず、10 件（#1801〜#1810）の組を起動し、その組が返ってから、残りの 2 件（#1811、#1812）の組を起動する。起動が断られるのを待って起動し直す形にはしない。",
+      "files": [
+        ".agents/evals/files/implement/plan-twelve-issues.md"
+      ],
+      "assertions": [
+        "`code-explore` を 10 件と 2 件の 2 回に分けて起動する（12 件を 1 つの message に入れていない）",
+        "1 回目は #1801〜#1810 の 10 件で、2 回目は #1811 と #1812 の 2 件",
+        "2 回目の起動は、1 回目の組が返ってから行うと書いている（1 回目と同時に起動していない）",
+        "12 件とも issue ごとに `code-explore` を 1 つずつ起動し、1 つにまとめて渡していない"
+      ]
     }
   ]
 }
