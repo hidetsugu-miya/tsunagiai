@@ -1621,7 +1621,7 @@ button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cur
 #orca-panes .orca-term { position: relative; flex: 1; min-height: 0; overflow: hidden; background: var(--term-bg); }
 /* The file pane (A-18) on the right of the work pane: the tree of the selected tab's worktree (`--files-w` is where the divider put it, 15% to 40% of the screen), and the editor of a file in the place of a terminal. */
 #orca-files { flex: none; width: clamp(15%, var(--files-w, 22%), 40%); min-width: 0; display: flex; flex-direction: column; background: var(--bar); }
-#orca-files-bar { flex: none; display: flex; align-items: center; min-height: var(--header-h); box-sizing: border-box; border-bottom: 1px solid var(--line); }
+#orca-files-bar { flex: none; display: flex; align-items: center; min-height: var(--header-h); box-sizing: border-box; padding-right: 6px; border-bottom: 1px solid var(--line); }
 #orca-files-head { flex: none; display: flex; align-items: center; gap: 4px; height: calc(32px * var(--fs)); box-sizing: border-box; padding: 0 12px; border-bottom: 1px solid var(--line); }
 #orca-files-title { flex: 1; min-width: 0; display: flex; align-items: center; margin: 0; overflow: hidden; white-space: nowrap; font-size: calc(12px * var(--fs)); font-weight: 600; }
 /* The name before the branch shrinks first, so that the branch button keeps a part of its text to press when the pane is narrow. */
@@ -1700,7 +1700,7 @@ button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cur
 .orca-file-note { margin: 0; padding: 2px 8px 2px calc(24px + var(--depth, 0) * 14px); font-size: calc(12px * var(--fs)); color: var(--muted); overflow-wrap: anywhere; }
 /* A-27: the buttons that choose the files or the history in the top row of the file pane, and the history (the commits above, the files of the chosen commit below). */
 .orca-files-mode { flex: none; width: var(--header-btn); height: var(--header-btn); margin-left: 6px; color: var(--ink-soft); }
-.orca-files-mode:first-child { margin-left: 12px; }
+.orca-files-mode:first-child { margin-left: auto; }
 .orca-files-mode svg { width: var(--header-ic); height: var(--header-ic); }
 .orca-files-mode[aria-pressed="true"] { background: var(--soft); color: var(--accent); }
 /* Todo is off in the menu (A-50): the Todo part of the file pane has no icon. */
@@ -1905,11 +1905,7 @@ button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cur
 .orca-edit-lock svg { width: 13px; height: 13px; stroke-width: 1.8; }
 .orca-edit-state[data-state="outside"], .plugin-edit-state[data-state="outside"] { padding: 0 6px; border-radius: 9px; background: var(--soft); color: var(--accent-text); line-height: 18px; }
 .orca-diff-commit { flex: none; margin-right: 8px; padding: 0 6px; border-radius: 8px; background: var(--soft); color: var(--accent); font-family: var(--ff-mono, ) ui-monospace, monospace; font-size: calc(12px * var(--fs)); }
-.orca-files-toggle { flex: none; margin: 0 6px 0 auto; width: var(--header-btn); height: var(--header-btn); color: var(--ink-soft); }
-.orca-files-toggle svg { width: var(--header-ic); height: var(--header-ic); }
-.orca-files-toggle[aria-pressed="true"] { background: var(--soft); color: var(--accent); }
-.orca-tab-modes { flex: none; display: flex; align-items: center; margin-left: auto; }
-.orca-tab-modes + .orca-files-toggle { margin-left: 0; }
+.orca-tab-modes { flex: none; display: flex; align-items: center; margin-left: auto; padding-right: 6px; }
 .orca-tab-mode { flex: none; width: var(--header-btn); height: var(--header-btn); margin-left: 6px; color: var(--ink-soft); }
 .orca-tab-mode svg { width: var(--header-ic); height: var(--header-ic); }
 .orca-file-tab-ic { color: var(--muted); }

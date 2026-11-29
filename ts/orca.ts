@@ -2071,16 +2071,14 @@ function openFilesAndDraw(next: FilesMode) {
   document.getElementById(`orca-files-mode-${next}`)?.focus({ preventScroll: true });
 }
 
-// The button of the file pane (A-18) is in the top row of the pane while it is shown, and at the right end of the tab strip of the corner pane while it is hidden.
-// The pressed button is hidden by the draw, so the focus goes on to the button that is shown now.
-function toggleFilesAndDraw() {
-  const focused = document.activeElement?.classList.contains("orca-files-toggle") ?? false;
+// Pressing the active mode icon in the top row of the file pane closes it (A-18).
+// The pressed icon is hidden by the draw, so the focus goes on to the icon of the same part in the corner pane's tab strip.
+function closeFilesAndDraw(from: FilesMode) {
+  if (!filesShown()) return;
   toggleFiles();
   draw();
-  if (focused) {
-    const shown = [...document.querySelectorAll<HTMLElement>(".orca-files-toggle")].find((b) => b.offsetParent !== null);
-    shown?.focus({ preventScroll: true });
-  }
+  const shown = [...document.querySelectorAll<HTMLElement>(`.orca-tab-mode[data-mode="${from}"]`)].find((b) => b.offsetParent !== null);
+  shown?.focus({ preventScroll: true });
 }
 
 // The button that opens the list again while a formation is shown (A-23, A-37): the tab strip of the work pane, which has it otherwise, is hidden then, so the head of the leader's pane has the same button, only while the list is closed.
@@ -2227,7 +2225,7 @@ export function initOrca() {
       draw();
     },
   });
-  initOrcaFiles({ open: (relative) => openFile(relative), jira: openJiraIssue, newJira: openNewJiraTicket, diff: (relative) => openDiff(relative), commitDiff: openDiff, toggle: toggleFilesAndDraw,
+  initOrcaFiles({ open: (relative) => openFile(relative), jira: openJiraIssue, newJira: openNewJiraTicket, diff: (relative) => openDiff(relative), commitDiff: openDiff, close: closeFilesAndDraw,
     // A-25: after the app's own switch the tabs shown are read again with the tree, and the list (a streamed one is read again by Rust, which the switch told).
     // A git worktree that Orca's list lacks is on the branch the switch made, which the list cannot say.
     switched: (here, branch) => {
@@ -2317,7 +2315,6 @@ export function initOrca() {
       focusPane(pane);
       void openStartMenu(anchor);
     },
-    files: toggleFilesAndDraw,
     mode: openFilesAndDraw,
     list: toggleList,
     focus: focusPane,

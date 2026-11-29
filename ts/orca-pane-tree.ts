@@ -1,5 +1,5 @@
 // The panes of the work pane of the Orca screen (A-17), drawn in `#orca-panes` from a tree: a pane (its tab strip, its plus, a line that says why it shows no terminal, and the host elements of its terminal and of its editor), or a split of panes side by side or one above the other.
-// The button of the file pane (A-18) is at the right end of the strip of the pane in the top right corner of the work pane.
+// The mode buttons of the file pane (A-18) sit at the right end of the strip of the pane in the top right corner of the work pane while the file pane is hidden.
 // While the list of projects is closed (A-23), the button that opens it is at the left end of the strip of the pane at the left edge.
 // Between two nodes of a split is a divider (`.orca-divider`), and each node is as large as its share of the split.
 // This module only draws and takes the user's operations: a tab dragged by the pointer (an edge of a pane splits it, its tab strip or its middle joins its tabs), a divider dragged by the pointer (the two nodes beside it follow the pointer, and the release names the ratio), and the pane that was pressed. What an operation does to the layout is decided in Rust (`orca_panes`).
@@ -7,7 +7,7 @@
 import type { Direction } from "./bindings/Direction";
 import type { Edge } from "./bindings/Edge";
 import { tag } from "./dom.js";
-import { BRANCH_SVG, DATABASE_SVG, FILE_SVG, FOLDER_SVG, PLUS_SVG, SERVER_SVG, TICKET_SVG, TODO_SVG } from "./icons.js";
+import { BRANCH_SVG, DATABASE_SVG, FOLDER_SVG, PLUS_SVG, SERVER_SVG, TICKET_SVG, TODO_SVG } from "./icons.js";
 import { drawListToggle, listToggle } from "./list-toggle.js";
 import type { FilesMode } from "./orca-files.js";
 import { MIN_SHARE } from "./orca-panes.js";
@@ -18,7 +18,7 @@ const DRAG_PX = 5;
 // The shares of a split are drawn as `flex-grow`, times this (so that rounding never leaves them under 1, which would leave room unused).
 const GROW = 100;
 
-// A pane to draw: its strip's tabs (made only when `key` changed since the last drawing), whether it has the focus, the line under the strip (null: none), whether its terminal shows, whether its editor shows, whether its plus is off, whether the file pane is shown (the button of the pane in the corner is pressed), and whether the list of projects is open (the button of the pane at the left edge shows while it is not).
+// A pane to draw: its strip's tabs (made only when `key` changed since the last drawing), whether it has the focus, the line under the strip (null: none), whether its terminal shows, whether its editor shows, whether its plus is off, whether the file pane is shown (its mode buttons sit in the corner pane's strip while hidden), and whether the list of projects is open (the button of the pane at the left edge shows while it is not).
 export interface PaneModel {
   id: string;
   key: string;
@@ -38,8 +38,6 @@ export type TreeModel = { kind: "pane"; pane: PaneModel } | { kind: "split"; dir
 export interface TreeHandlers {
   // The plus of the pane was pressed (the pane takes the focus first).
   plus: (anchor: Element, pane: string) => void;
-  // The button of the file pane was pressed.
-  files: () => void;
   // The icon of a part of the file pane was pressed in the strip while the pane is hidden: the pane opens on that part.
   mode: (mode: FilesMode) => void;
   // The button that opens the list of projects was pressed.
@@ -59,7 +57,6 @@ interface PaneEl {
   tabbar: HTMLElement;
   strip: HTMLElement;
   plus: HTMLButtonElement;
-  files: HTMLButtonElement;
   modes: HTMLElement;
   list: HTMLButtonElement;
   empty: HTMLElement;
@@ -83,7 +80,7 @@ const shapeOf = (tree: TreeModel): unknown => (tree.kind === "pane" ? tree.pane.
 
 // The parts of the file pane, in the order of its top row (A-18).
 const MODES: [FilesMode, string, string][] = [
-  ["files", "ファイル", FILE_SVG],
+  ["files", "ファイル", FOLDER_SVG],
   ["history", "履歴", BRANCH_SVG],
   ["server", "言語サーバー", SERVER_SVG],
   ["database", "データベース", DATABASE_SVG],
@@ -105,12 +102,7 @@ function newPane(id: string): PaneEl {
   plus.setAttribute("aria-haspopup", "menu");
   plus.innerHTML = PLUS_SVG;
   plus.onclick = () => handlers.plus(plus, id);
-  const files = tag("button", "icon-btn orca-files-toggle");
-  files.type = "button";
-  files.setAttribute("aria-label", "ファイル欄");
-  files.innerHTML = FOLDER_SVG;
-  files.onclick = () => handlers.files();
-  // The same icons as the top row of the file pane, left of its button: they show while the button does, and none is pressed.
+  // The same icons as the top row of the file pane, at the right end of the corner pane's strip while the file pane is hidden; none is pressed.
   const modes = tag("div", "orca-tab-modes");
   for (const [mode, label, svg] of MODES) {
     const button = tag("button", "icon-btn orca-tab-mode");
@@ -123,7 +115,7 @@ function newPane(id: string): PaneEl {
     modes.append(button);
   }
   const list = listToggle("プロジェクト一覧", () => handlers.list());
-  tabbar.append(list, strip, plus, modes, files);
+  tabbar.append(list, strip, plus, modes);
   const empty = tag("p", "orca-empty feed-empty");
   empty.hidden = true;
   const host = tag("div", "orca-term");
@@ -142,7 +134,7 @@ function newPane(id: string): PaneEl {
     e.preventDefault();
     handlers.menu(tab, tab.dataset.tab!, id);
   });
-  return { el, tabbar, strip, plus, files, modes, list, empty, host, editor, key: null, tabCount: 0 };
+  return { el, tabbar, strip, plus, modes, list, empty, host, editor, key: null, tabCount: 0 };
 }
 
 // Updates a pane's own parts from its model.
@@ -161,10 +153,8 @@ function drawPane(p: PaneEl, m: PaneModel, corner: boolean, edge: boolean) {
   p.host.hidden = !m.terminal;
   p.editor.hidden = !m.editor;
   p.plus.disabled = m.plusDisabled;
-  // While the file pane is shown, its own top row has the button (A-18), so the corner pane has none.
-  p.files.hidden = !corner || m.filesShown;
-  p.modes.hidden = p.files.hidden;
-  p.files.setAttribute("aria-pressed", String(m.filesShown));
+  // While the file pane is shown, its own top row has the mode icons (A-18), so the corner pane has none.
+  p.modes.hidden = !corner || m.filesShown;
   p.list.hidden = !edge || m.listOpen;
   drawListToggle(p.list, m.listOpen);
 }
