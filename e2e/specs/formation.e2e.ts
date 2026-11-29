@@ -74,14 +74,16 @@ describe("development screen: orchestration", () => {
     expect(await browser.execute(() => ["formation-list", "formation-split"].map((id) => document.getElementById(id)))).toEqual([null, null]);
   });
 
-  it("has the button that makes a formation in the header of the list, beside the one that adds a project", async () => {
+  it("has the button that makes a formation in the formations heading row and the add button in the projects heading row", async () => {
     await $("#nav-orca").click();
-    const place = await browser.execute(() => {
-      const buttons = [...document.querySelectorAll("#orca-header button")].map((b) => b.id);
-      return { buttons, inHeader: document.getElementById("formation-new")!.closest("#orca-header") !== null };
-    });
-    expect(place.inHeader).toBe(true);
-    expect(place.buttons).toEqual(expect.arrayContaining(["formation-new", "orca-add"]));
+    const place = await browser.execute(() => ({
+      formationButtons: [...document.querySelectorAll("#orca-formations-head button")].map((b) => b.id),
+      projectButtons: [...document.querySelectorAll("#orca-projects-head button")].map((b) => b.id),
+      headerButtons: [...document.querySelectorAll("#orca-header button")].map((b) => b.id),
+    }));
+    expect(place.formationButtons).toEqual(["formation-new"]);
+    expect(place.projectButtons).toEqual(["orca-bell", "orca-search-open", "orca-add"]);
+    expect(place.headerButtons).toEqual(["orca-list-toggle"]);
     await expect($("#formation-new")).toHaveAttribute("aria-label", "フォーメーションを作る");
   });
 
@@ -1369,17 +1371,22 @@ async function openList(extra: Record<string, unknown> = {}, select: string | nu
 }
 
 describe("orchestration mode: the list of the formations", () => {
-  it("heads the formations with フォーメーション in the list of the Orca screen, and the button that makes one is in its header", async () => {
+  it("heads the formations with フォーメーション in the list of the Orca screen, and the button that makes one is at the right end of its heading row", async () => {
     await openList();
-    await expect($("#orca-formations h2")).toHaveText("フォーメーション");
+    await expect($("#orca-formations-head h2")).toHaveText("フォーメーション");
     await expect($("#formation-new")).toHaveAttribute("aria-label", "フォーメーションを作る");
     expect(await textsOf("#formation-new")).toEqual([""]);
     expect(await count("#formation-new svg")).toBe(1);
     const place = await browser.execute(() => {
-      const [head, button, add] = ["orca-header", "formation-new", "orca-add"].map((id) => document.getElementById(id)!.getBoundingClientRect());
-      return { right: head.right - add.right < 16, inside: button.top >= head.top && button.bottom <= head.bottom, beside: button.right <= add.left };
+      const [head, button, add] = ["orca-formations-head", "formation-new", "orca-add"].map((id) => document.getElementById(id)!.getBoundingClientRect());
+      return {
+        right: head.right - button.right < 16,
+        inside: button.top >= head.top && button.bottom <= head.bottom,
+        aligned: Math.abs(button.right - add.right) <= 1,
+        size: [Math.round(button.width), Math.round(button.height)],
+      };
     });
-    expect(place).toEqual({ right: true, inside: true, beside: true });
+    expect(place).toEqual({ right: true, inside: true, aligned: true, size: [24, 24] });
   });
 
   it("draws a row for each formation, in the order given, with a gray ring and the name alone", async () => {

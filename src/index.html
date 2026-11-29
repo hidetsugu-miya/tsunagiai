@@ -757,14 +757,12 @@
     </section>
     <section id="orca" class="split-main" hidden>
       <aside id="orca-list" aria-label="一覧">
-        <header id="orca-header" data-tauri-drag-region>
-          <button id="formation-new" class="icon-btn" type="button" aria-label="フォーメーションを作る"></button>
-          <button id="orca-add" class="icon-btn" type="button" aria-label="プロジェクトを追加" aria-haspopup="dialog">
-            <svg data-svg="folder-plus"></svg>
-          </button>
-        </header>
+        <header id="orca-header" data-tauri-drag-region></header>
         <div id="orca-formations">
-          <h2 class="orca-list-head"><svg data-svg="formation"></svg>フォーメーション</h2>
+          <div id="orca-formations-head">
+            <h2 class="orca-list-head"><svg data-svg="formation"></svg>フォーメーション</h2>
+            <button id="formation-new" class="icon-btn" type="button" aria-label="フォーメーションを作る"></button>
+          </div>
           <div id="formation-list-feed"></div>
         </div>
         <div id="orca-projects">
@@ -776,6 +774,9 @@
             </button>
             <button id="orca-search-open" class="icon-btn" type="button" aria-label="検索">
               <svg data-svg="search"></svg>
+            </button>
+            <button id="orca-add" class="icon-btn" type="button" aria-label="プロジェクトを追加" aria-haspopup="dialog">
+              <svg data-svg="folder-plus"></svg>
             </button>
           </div>
           <div id="orca-search" role="search" hidden>
