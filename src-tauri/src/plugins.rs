@@ -483,6 +483,27 @@ fn write_unique(dir: &Path, name: &str, bytes: &[u8]) -> Result<PathBuf, String>
     Err("同じ名前のファイルが多すぎます".into())
 }
 
+/// Creates one directory level (mode `0o700` on Unix, allowing `AlreadyExists`) and immediately verifies via `symlink_metadata` that it is a real directory, not a symlink.
+fn ensure_real_dir(dir: &Path) -> Result<(), String> {
+    let mut builder = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    match builder.create(dir) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(e) => return Err(format!("添付ファイルの保存先を作れません: {e}")),
+    }
+    let meta = std::fs::symlink_metadata(dir)
+        .map_err(|e| format!("添付ファイルの保存先を確認できません: {e}"))?;
+    if meta.file_type().is_symlink() || !meta.is_dir() {
+        return Err("添付ファイルの保存先がフォルダではありません".to_owned());
+    }
+    Ok(())
+}
+
 /// A-51 (#1644): validates `folder` against `plugins_root`, prepares `name` and `data` (base64, up to 20 MiB, non-empty, magic-byte image detection and extension completion via `orca_attach::prepare`), writes the bytes atomically into `{config_dir}/plugin-drops/{folder}/` outside the plugin folder, and returns `AttachedFile { text, bracketed }`.
 fn attach_file(
     plugins_root: &Path,
@@ -493,17 +514,12 @@ fn attach_file(
 ) -> Result<AttachedFile, String> {
     plugin_dir(plugins_root, folder)?;
     let (placed, image, bytes) = crate::orca_attach::prepare(name, data)?;
-    let drops_root = config_dir.join(DROPS_DIR);
-    let dest_dir = drops_root.join(folder);
-    std::fs::create_dir_all(&dest_dir)
+    std::fs::create_dir_all(config_dir)
         .map_err(|e| format!("添付ファイルの保存先を作れません: {e}"))?;
-    for dir in [&drops_root, &dest_dir] {
-        let meta = std::fs::symlink_metadata(dir)
-            .map_err(|e| format!("添付ファイルの保存先を確認できません: {e}"))?;
-        if meta.file_type().is_symlink() || !meta.is_dir() {
-            return Err("添付ファイルの保存先がフォルダではありません".to_owned());
-        }
-    }
+    let drops_root = config_dir.join(DROPS_DIR);
+    ensure_real_dir(&drops_root)?;
+    let dest_dir = drops_root.join(folder);
+    ensure_real_dir(&dest_dir)?;
     let path = write_unique(&dest_dir, &placed, &bytes)?;
     let path_str = match path.to_str() {
         Some(s) => s,
@@ -1370,6 +1386,15 @@ mod tests {
         assert!(config_dir
             .join("plugin-drops/alpha/link copy.txt")
             .is_file());
+
+        // A symlink in place of `plugin-drops` itself is refused before creating `{folder}` inside its target.
+        let config_dir_link = base.join("config-link");
+        let outside_root = base.join("outside-root");
+        std::fs::create_dir_all(&config_dir_link).unwrap();
+        std::fs::create_dir_all(&outside_root).unwrap();
+        std::os::unix::fs::symlink(&outside_root, config_dir_link.join("plugin-drops")).unwrap();
+        assert!(attach_file(&plugins_root, &config_dir_link, "alpha", "x.txt", &data).is_err());
+        assert!(!outside_root.join("alpha").exists());
 
         std::fs::remove_dir_all(base).unwrap();
     }
