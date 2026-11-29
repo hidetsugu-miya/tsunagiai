@@ -17,7 +17,7 @@ use crate::{
 
 /// How long one machine has to answer `diagnostics.memory` (it answered in 0.4 seconds on this Mac).
 const RESOURCES_TIMEOUT: Duration = Duration::from_secs(5);
-/// The name of this Mac in a row (it is no saved environment, so its `environment` is none).
+/// Fallback name for this Mac when the system hostname cannot be read or is empty.
 const THIS_MAC: &str = "この Mac";
 const RESOURCES_NOT_READ: &str = "Orca のマシンの負荷を読めません";
 
@@ -48,11 +48,57 @@ struct Target {
     name: String,
 }
 
+/// Formats a raw hostname for display: trims whitespace, strips a trailing `.local`
+/// (ASCII case-insensitive), and falls back to `THIS_MAC` when empty.
+fn format_hostname(raw: &str) -> String {
+    let trimmed = raw.trim();
+    let suffix_len = ".local".len();
+    let stripped = if trimmed.len() >= suffix_len
+        && trimmed.as_bytes()[trimmed.len() - suffix_len..].eq_ignore_ascii_case(b".local")
+    {
+        trimmed[..trimmed.len() - suffix_len].trim_end()
+    } else {
+        trimmed
+    };
+    if stripped.is_empty() {
+        THIS_MAC.to_owned()
+    } else {
+        stripped.to_owned()
+    }
+}
+
+#[cfg(unix)]
+fn hostname_from_bytes(buf: &[u8]) -> String {
+    let len = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+    match std::str::from_utf8(&buf[..len]) {
+        Ok(name) => format_hostname(name),
+        Err(_) => THIS_MAC.to_owned(),
+    }
+}
+
+/// The display name of this Mac: the system hostname without a trailing `.local`,
+/// falling back to `THIS_MAC` on failure, invalid UTF-8, or an empty name.
+#[cfg(unix)]
+fn local_machine_name() -> String {
+    let mut buf = [0u8; 256];
+    // SAFETY: `buf` is a valid writable buffer of `buf.len()` bytes; `gethostname` writes at most `len` bytes.
+    let rc = unsafe { libc::gethostname(buf.as_mut_ptr().cast::<libc::c_char>(), buf.len()) };
+    if rc != 0 {
+        return THIS_MAC.to_owned();
+    }
+    hostname_from_bytes(&buf)
+}
+
+#[cfg(not(unix))]
+fn local_machine_name() -> String {
+    THIS_MAC.to_owned()
+}
+
 /// This Mac first, then the saved environments in the order of `orca-environments.json`.
-fn targets(saved: Vec<String>) -> Vec<Target> {
+fn targets(local_name: String, saved: Vec<String>) -> Vec<Target> {
     std::iter::once(Target {
         environment: None,
-        name: THIS_MAC.to_owned(),
+        name: local_name,
     })
     .chain(saved.into_iter().map(|name| Target {
         environment: Some(name.clone()),
@@ -68,7 +114,7 @@ async fn targets_now() -> Vec<Target> {
         .ok()
         .and_then(Result::ok)
         .unwrap_or_default();
-    targets(saved)
+    targets(local_machine_name(), saved)
 }
 
 /// A rounded percent: none for a value that is not a number or is below 0.
@@ -308,16 +354,49 @@ mod tests {
     }
 
     #[test]
+    fn format_hostname_strips_trailing_local_and_falls_back_when_empty() {
+        assert_eq!(format_hostname("my-mac"), "my-mac");
+        assert_eq!(format_hostname("my-mac.local"), "my-mac");
+        assert_eq!(format_hostname("my-mac.LOCAL"), "my-mac");
+        assert_eq!(format_hostname("  my-mac.Local  "), "my-mac");
+        assert_eq!(format_hostname("my.host.local"), "my.host");
+        assert_eq!(format_hostname("foo.local.bar"), "foo.local.bar");
+        assert_eq!(format_hostname(""), THIS_MAC);
+        assert_eq!(format_hostname("   "), THIS_MAC);
+        assert_eq!(format_hostname(".local"), THIS_MAC);
+        assert_eq!(format_hostname(" .LOCAL "), THIS_MAC);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn hostname_from_bytes_stops_at_nul_and_falls_back_on_invalid_utf8() {
+        assert_eq!(hostname_from_bytes(b"my-mac.local\0ignored"), "my-mac");
+        assert_eq!(hostname_from_bytes(b"my-mac"), "my-mac");
+        assert_eq!(hostname_from_bytes(&[0xff, 0xfe, 0]), THIS_MAC);
+        assert_eq!(hostname_from_bytes(b"\0"), THIS_MAC);
+    }
+
+    #[test]
+    fn local_machine_name_returns_non_empty_name() {
+        let name = local_machine_name();
+        assert!(!name.trim().is_empty());
+        assert!(!name.to_ascii_lowercase().ends_with(".local"));
+    }
+
+    #[test]
     fn this_mac_comes_first_and_has_no_environment() {
         assert_eq!(
-            targets(vec!["studio".into(), "lab".into()]),
+            targets("my-mac".into(), vec!["studio".into(), "lab".into()]),
             [
-                target(None, THIS_MAC),
+                target(None, "my-mac"),
                 target(Some("studio"), "studio"),
                 target(Some("lab"), "lab"),
             ]
         );
-        assert_eq!(targets(Vec::new()), [target(None, THIS_MAC)]);
+        assert_eq!(
+            targets("my-mac".into(), Vec::new()),
+            [target(None, "my-mac")]
+        );
     }
 
     #[test]

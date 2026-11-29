@@ -12,7 +12,7 @@ export type FormationChild = { name: string, repo: string,
  */
 branch: string, state: FormationState, 
 /**
- * When the state began for a working or waiting child, when it last changed for a done one (epoch milliseconds, as `OrcaRow`; 0 when unknown: a planned child, or one that left `orca worktree ps`).
+ * When the state began for a working or waiting child, when it last changed for a done one (epoch milliseconds, as `OrcaRow`; 0 when unknown: a planned child, or one with no row in `orca worktree ps`).
  */
 atMs: number, 
 /**
@@ -24,7 +24,7 @@ reply: string | null,
  */
 toolName: string | null, 
 /**
- * The terminal that runs it, to open its tab; `None` when the child is planned or has left `orca worktree ps`, or for a Codex child `orca terminal list` (no tab is drawn).
+ * The terminal that runs it, to open its tab; `None` when the child is planned or its terminal is no longer in `orca terminal list` (no tab is drawn).
  */
 handle: string | null, 
 /**

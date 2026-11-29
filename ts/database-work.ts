@@ -9,9 +9,10 @@ import type { DatabaseTable } from "./bindings/DatabaseTable";
 import { canEditCell, cellKey, changesOf, type EditState, isAdded, markable, originalText } from "./database-edit.js";
 import { type GridEdit, gridNode, syncEdit } from "./database-grid.js";
 import { $, onEnter, tag } from "./dom.js";
-import { setNotice } from "./error-card.js";
+import { setNotice, showFailure } from "./error-card.js";
 import { invoke } from "./ipc.js";
-import { CHECK_SVG, CHEVRON_LEFT_SVG, CHEVRON_SVG, CLOSE_SVG, COPY_SVG, DOWNLOAD_SVG, MINUS_SVG, PAGE_FIRST_SVG, PAGE_LAST_SVG, PLUS_SVG, RELOAD_SVG } from "./icons.js";
+import { CHECK_SVG, CHEVRON_LEFT_SVG, CHEVRON_SVG, CLOSE_SVG, COPY_SVG, DOWNLOAD_SVG, FORMAT_SVG, MINUS_SVG, PAGE_FIRST_SVG, PAGE_LAST_SVG, PLAY_SVG, PLUS_SVG, RELOAD_SVG } from "./icons.js";
+import { codeMirrorReady, loadCodeMirror } from "./vendor-load.js";
 
 // The page of records that was asked for last. `data` stays while the next page is read, and is none after an error. `edit` is what the page has gathered to write (D-10); a screen that cannot write gives none, and its records tab has no control to write.
 export interface RecordsState {
@@ -201,8 +202,15 @@ const noticeKeyOf = (box: HTMLElement) => {
 };
 const showBodyError = (box: HTMLElement, text: string | null) => setNotice(noticeKeyOf(box), text === null ? null : { text });
 
-// Takes the card of a box off when its tab is closed (A-43).
-export const dropBodyError = (box: HTMLElement) => showBodyError(box, null);
+// Takes the card of a box off and destroys its SQL editor when its tab is closed (A-43).
+export const dropBodyError = (box: HTMLElement) => {
+  showBodyError(box, null);
+  const entry = boxEditors.get(box);
+  if (entry) {
+    destroySqlEntry(entry);
+    boxEditors.delete(box);
+  }
+};
 
 // What the SQL of a tab says when it failed: the error of the call, or the statement that failed in a run of several.
 const sqlError = (sql: SqlState) => sql.error ?? (sql.data !== null && sql.tab >= sql.data.results.length ? sql.data.error : null);
@@ -267,15 +275,6 @@ function openTabsNode(state: WorkState, actions: WorkActions) {
     ...state.tabs.map((t) => item(t.key, t.label, t.title, t.key === state.active, () => actions.openTab(t.key), () => actions.closeOpenTab(t.key))),
     add,
   ];
-}
-
-function pagerButton(key: string, label: string, disabled: boolean, onclick: () => void) {
-  const button = tag("button", "text-btn", label);
-  button.type = "button";
-  button.dataset.key = key;
-  button.disabled = disabled;
-  button.onclick = onclick;
-  return button;
 }
 
 function iconButton(key: string, label: string, svg: string, disabled: boolean, onclick: () => void) {
@@ -428,22 +427,145 @@ function structureNode(structure: StructureState, sizes: string) {
   return box;
 }
 
-// The field of a SQL text (D-6): what is typed is only kept, and nothing is drawn.
-function sqlField(sql: SqlState, actions: TabActions) {
-  const input = tag("textarea", "database-sql-text");
-  input.value = sql.text;
-  input.rows = 8;
-  input.spellcheck = false;
-  input.dataset.key = "sql-input";
-  input.setAttribute("aria-label", "SQL");
-  input.oninput = () => actions.sqlText(input.value);
-  return input;
+// One CodeMirror 6 SQL editor instance (D-6, A-43), kept across redraws so the Undo/Redo history and the caret stay.
+interface SqlEditorEntry {
+  host: HTMLElement;
+  cm: CodeMirrorEditor | null;
+  text: string;
+  onText: (text: string) => void;
+  pendingFocus: boolean;
+  destroyed: boolean;
+  loading: boolean;
 }
 
-// The row with 実行, under the field, at the right.
-function runBar(sql: SqlState, actions: TabActions) {
-  const bar = tag("div", "database-sql-bar");
-  bar.append(pagerButton("run", "実行", sql.loading, actions.runSql));
+const queryEditors = new Map<string, SqlEditorEntry>();
+const boxEditors = new Map<HTMLElement, SqlEditorEntry>();
+const editorsByHost = new WeakMap<HTMLElement, SqlEditorEntry>();
+
+function makeSqlEntry(text: string, onText: (text: string) => void): SqlEditorEntry {
+  const host = tag("div", "database-sql-text");
+  host.dataset.key = "sql-input";
+  const entry: SqlEditorEntry = { host, cm: null, text, onText, pendingFocus: false, destroyed: false, loading: false };
+  editorsByHost.set(host, entry);
+  return entry;
+}
+
+function destroySqlEntry(entry: SqlEditorEntry) {
+  entry.destroyed = true;
+  entry.cm?.destroy();
+  entry.cm = null;
+}
+
+function mountSqlEditor(entry: SqlEditorEntry) {
+  if (entry.destroyed || entry.cm !== null) return;
+  entry.cm = TsunagiaiCodeMirror.create(entry.host, {
+    text: entry.text,
+    language: "mysql",
+    readOnly: false,
+    label: "SQL",
+    onChange: () => {
+      if (!entry.cm) return;
+      const next = entry.cm.text();
+      entry.text = next;
+      entry.onText(next);
+    },
+  });
+  if (entry.pendingFocus) {
+    entry.pendingFocus = false;
+    if (entry.host.isConnected) entry.cm.focus();
+  }
+}
+
+function sqlEntryForQuery(key: string, sql: SqlState, actions: TabActions) {
+  let entry = queryEditors.get(key);
+  if (!entry) {
+    entry = makeSqlEntry(sql.text, actions.sqlText);
+    queryEditors.set(key, entry);
+  }
+  return entry;
+}
+
+function sqlEntryForBox(box: HTMLElement, sql: SqlState, actions: TabActions) {
+  let entry = boxEditors.get(box);
+  if (!entry) {
+    entry = makeSqlEntry(sql.text, actions.sqlText);
+    boxEditors.set(box, entry);
+  }
+  return entry;
+}
+
+// The field of a SQL text (D-6): CodeMirror 6 (MySQL), kept in `entry` across redraws; what is typed is only kept, and nothing is drawn.
+function sqlField(entry: SqlEditorEntry, sql: SqlState, actions: TabActions) {
+  entry.onText = actions.sqlText;
+  if (entry.cm !== null) {
+    if (entry.cm.text() !== sql.text) {
+      entry.text = sql.text;
+      entry.cm.replace(sql.text);
+    }
+  } else {
+    entry.text = sql.text;
+    if (codeMirrorReady()) {
+      mountSqlEditor(entry);
+    } else if (!entry.loading) {
+      entry.loading = true;
+      void loadCodeMirror().then(
+        () => {
+          entry.loading = false;
+          if (!entry.destroyed && entry.cm === null && entry.host.isConnected) mountSqlEditor(entry);
+        },
+        (e) => {
+          entry.loading = false;
+          showFailure("database", e);
+        },
+      );
+    }
+  }
+  return entry.host;
+}
+
+// Formats the SQL in the editor with `sql-formatter` (MySQL dialect), pushing an undoable edit; a parse error is shown on a card and leaves the text as it was.
+async function formatSqlField(entry: SqlEditorEntry) {
+  try {
+    if (!codeMirrorReady()) await loadCodeMirror();
+    const current = entry.cm ? entry.cm.text() : entry.text;
+    const formatted = TsunagiaiCodeMirror.formatSql(current);
+    if (entry.cm) entry.cm.edit(formatted);
+    else {
+      entry.text = formatted;
+      entry.onText(formatted);
+    }
+  } catch (e) {
+    const first = (e instanceof Error ? e.message : String(e)).split("\n")[0];
+    showFailure("database", first ? `SQL を整形できません: ${first}` : "SQL を整形できません");
+  }
+}
+
+function toolbarButton(key: string, label: string, svg: string, cls: string, disabled: boolean, onclick: () => void) {
+  const button = tag("button", `database-sql-btn ${cls}`.trim());
+  button.type = "button";
+  button.dataset.key = key;
+  button.disabled = disabled;
+  button.innerHTML = svg;
+  button.append(tag("span", "", label));
+  button.onclick = onclick;
+  return button;
+}
+
+// The single-line toolbar above the SQL editor (D-6, A-43): 実行 and 整形 at the left, and, for a query tab, the connection and database selects at the right.
+function sqlToolbar(entry: SqlEditorEntry, sql: SqlState, actions: TabActions, targets?: HTMLElement[]) {
+  const bar = tag("div", "database-sql-toolbar");
+  const sep = tag("span", "database-sep-v");
+  sep.setAttribute("aria-hidden", "true");
+  bar.append(
+    toolbarButton("run", "実行", PLAY_SVG, "database-sql-run", sql.loading, actions.runSql),
+    sep,
+    toolbarButton("format", "整形", FORMAT_SVG, "", sql.loading, () => void formatSqlField(entry)),
+  );
+  if (targets && targets.length > 0) {
+    const right = tag("div", "database-sql-targets");
+    right.append(...targets);
+    bar.append(right);
+  }
   return bar;
 }
 
@@ -457,27 +579,44 @@ function resultTabsNode(run: DatabaseSqlRun, active: number, pick: (index: numbe
   return tabs.length > 1 ? bar : null;
 }
 
-// The result of a run as a grid, and under it the copy and the CSV button, and the rows and the time as Rust worded them: those of the selected tab when the run had more than one statement. A failed statement shows its words in place of the grid.
-function sqlResultNodes(sql: SqlState, sizes: string, actions: TabActions) {
-  const { data } = sql;
-  const shown = data !== null && sql.tab < data.results.length ? data.results[sql.tab] : null;
-  const nodes: Node[] = [];
-  const bar = data === null ? null : resultTabsNode(data, sql.tab, actions.sqlTab);
-  if (bar) nodes.push(bar);
-  const scroll = tag("div", "database-records-scroll");
-  if (shown !== null && shown.columns.length > 0) scroll.append(gridOf(shown, () => gridNode(shown.columns, shown.rows, sizes)));
-  const footer = tag("div", "database-pager");
-  const summary = tag("span", "database-range", sql.loading ? "実行中…" : (shown?.summary ?? ""));
-  summary.setAttribute("role", "status");
-  footer.append(copyButton(shown, sql.loading), csvButton(sql, shown, actions), summary);
-  nodes.push(scroll, footer);
-  return nodes;
+// The execution time (or running status) shown at the right end of the Output header.
+function sqlMeta(sql: SqlState, shown: DatabaseSqlRun["results"][number] | null) {
+  if (sql.loading) return "実行中…";
+  if (!shown) return "";
+  const at = shown.summary.lastIndexOf(" / ");
+  return at >= 0 ? shown.summary.slice(at + 3) : "";
 }
 
-// The SQL of a database on the Orca screen (A-43): the text field and the run button above, the result as a grid under them, and under the grid the copy, and the rows and the time as Rust worded them.
-function sqlNode(sql: SqlState, actions: TabActions, sizes: string) {
+// The compact Database Output pane under the SQL editor (D-6, A-43): the Output header (title, result tabs when the run had more than one statement, execution time at the right), the action bar (rerun, copy, CSV), the scrollable grid, and the footer (rows/summary at the left, connection/database meta at the right).
+function sqlResultNode(sql: SqlState, sizes: string, actions: TabActions, target?: string) {
+  const { data } = sql;
+  const shown = data !== null && sql.tab < data.results.length ? data.results[sql.tab] : null;
+  const output = tag("div", "database-output");
+  const head = tag("div", "database-output-head");
+  head.append(tag("span", "database-output-title", "Output"));
+  const bar = data === null ? null : resultTabsNode(data, sql.tab, actions.sqlTab);
+  if (bar) head.append(bar);
+  head.append(tag("span", "database-output-meta", sqlMeta(sql, shown)));
+  const tools = tag("div", "database-output-tools");
+  const sep = tag("span", "database-sep-v");
+  sep.setAttribute("aria-hidden", "true");
+  tools.append(iconButton("rerun", "再実行", RELOAD_SVG, sql.loading, actions.runSql), sep, copyButton(shown, sql.loading), csvButton(sql, shown, actions));
+  const scroll = tag("div", "database-records-scroll");
+  if (shown !== null && shown.columns.length > 0) scroll.append(gridOf(shown, () => gridNode(shown.columns, shown.rows, sizes)));
+  const foot = tag("div", "database-output-foot");
+  const summary = tag("span", "database-range", sql.loading ? "実行中…" : (shown?.summary ?? ""));
+  summary.setAttribute("role", "status");
+  foot.append(summary);
+  if (target) foot.append(tag("span", "database-output-target", target));
+  output.append(head, tools, scroll, foot);
+  return output;
+}
+
+// The SQL of a database on the Orca screen (A-43): the toolbar (実行, 整形) and the CodeMirror 6 field above, and the compact Output pane under them.
+function sqlNode(boxHost: HTMLElement, sql: SqlState, actions: TabActions, sizes: string, database?: string) {
   const box = tag("div", "database-records database-sql");
-  box.append(sqlField(sql, actions), runBar(sql, actions), ...sqlResultNodes(sql, sizes, actions));
+  const entry = sqlEntryForBox(boxHost, sql, actions);
+  box.append(sqlToolbar(entry, sql, actions), sqlField(entry, sql, actions), sqlResultNode(sql, sizes, actions, database ? `MySQL · ${database}` : undefined));
   return box;
 }
 
@@ -485,14 +624,14 @@ const SPLIT_MIN = 96;
 const SPLIT_STEP = 24;
 
 // The line between the field and the result of a query tab (D-9): dragged with pointer events on the document, or moved with the arrow keys, it changes the height of the field. The writes of a drag are gathered into one per animation frame, and the height is kept when the drag ends.
-function splitNode(input: HTMLTextAreaElement, remember: (px: number) => void) {
+function splitNode(input: HTMLElement, remember: (px: number) => void) {
   const split = tag("div", "database-query-split");
   split.tabIndex = 0;
   split.dataset.key = "query-split";
   split.setAttribute("role", "separator");
   split.setAttribute("aria-orientation", "horizontal");
   split.setAttribute("aria-label", "入力の高さ");
-  // The field keeps room for the run bar, the line and a few rows of the result.
+  // The field keeps room for the toolbar, the line and a few rows of the result.
   const clamp = (px: number) => Math.round(Math.min(Math.max(SPLIT_MIN, px), Math.max(SPLIT_MIN, (input.parentElement?.getBoundingClientRect().height ?? 0) - 200)));
   split.onpointerdown = (down) => {
     if (down.button !== 0) return;
@@ -547,17 +686,18 @@ function pick(key: string, label: string, options: { value: string; text: string
   return select;
 }
 
-// A query tab (D-9): the selects of the connection and the database above, then the field, 実行, the line that changes the height of the field and the result.
+// A query tab (D-9): the single-line toolbar above (実行, 整形 at the left; connection and database selects at the right), then the CodeMirror 6 field, the line that changes the height of the field, and the result.
 function queryNode(query: QueryState, actions: WorkActions) {
   const box = tag("div", "database-records database-sql database-query");
-  const bar = tag("div", "database-query-bar");
-  bar.append(
+  const entry = sqlEntryForQuery(query.key, query.sql, actions);
+  const targets = [
     pick("query-connection", "接続", query.connections.map((c) => ({ value: c.id, text: c.name })), query.connection, actions.queryConnection),
     pick("query-database", "データベース", query.databases.map((name) => ({ value: name, text: name })), query.database, actions.queryDatabase),
-  );
-  const input = sqlField(query.sql, actions);
-  if (query.height !== null) input.style.height = `${query.height}px`;
-  box.append(bar, input, runBar(query.sql, actions), splitNode(input, actions.queryHeight), ...sqlResultNodes(query.sql, ["query", query.key, "sql"].join("\0"), actions));
+  ];
+  const bar = sqlToolbar(entry, query.sql, actions, targets);
+  const input = sqlField(entry, query.sql, actions);
+  input.style.height = query.height === null ? "" : `${query.height}px`;
+  box.append(bar, input, splitNode(input, actions.queryHeight), sqlResultNode(query.sql, ["query", query.key, "sql"].join("\0"), actions, query.database ? `MySQL · ${query.database}` : undefined));
   return box;
 }
 
@@ -587,7 +727,11 @@ const versionOf = (data: object) => {
 const keyOf = (state: unknown) => JSON.stringify(state, (name, value) => (name === "data" && value !== null && typeof value === "object" ? versionOf(value) : value));
 
 // The title, the tabs and the body of a table: the records tab (D-4), the structure tab (D-5) and, when the screen gives a `sql`, the SQL tab (D-6; the database screen has none, its SQL is in the query tabs, D-9).
-function tableNodes(state: { connection: string; database: string; table: string; tab: string; records: RecordsState; structure: StructureState | null; sql: SqlState | null }, actions: TabActions): Node[] {
+function tableNodes(
+  boxHost: HTMLElement,
+  state: { connection: string; database: string; table: string; tab: string; records: RecordsState; structure: StructureState | null; sql: SqlState | null },
+  actions: TabActions,
+): Node[] {
   const sizes = (tab: string) => [state.connection, state.database, state.table, tab].join("\0");
   const { sql } = state;
   return [
@@ -596,7 +740,7 @@ function tableNodes(state: { connection: string; database: string; table: string
     state.tab === "structure" && state.structure !== null
       ? structureNode(state.structure, sizes("structure"))
       : state.tab === "sql" && sql !== null
-        ? sqlNode(sql, actions, [state.connection, state.database, "sql"].join("\0"))
+        ? sqlNode(boxHost, sql, actions, [state.connection, state.database, "sql"].join("\0"), state.database)
         : recordsNode(state.records, actions, sizes("records")),
   ];
 }
@@ -605,12 +749,20 @@ export function drawDatabaseWork(state: WorkState | null, actions: WorkActions) 
   const key = keyOf(state);
   if (key === drawn) return;
   drawn = key;
+  const openKeys = new Set(state?.tabs.map((t) => t.key) ?? []);
+  for (const [k, entry] of queryEditors) {
+    if (!openKeys.has(k)) {
+      destroySqlEntry(entry);
+      queryEditors.delete(k);
+    }
+  }
   const box = $("database-work");
   showBodyError(box, state === null ? null : bodyError(state.body));
   const strip = $("database-work-tabs");
   const active = document.activeElement as HTMLElement | null;
   const focused = active?.dataset?.key;
   const inStrip = active !== null && strip.contains(active);
+  const inSql = active !== null && box.contains(active) && active.closest('[data-key="sql-input"]') !== null;
   // The field of a cell that is open (D-10): the grid is put back into the new box with it, and it takes the focus back.
   const openField = active instanceof HTMLInputElement && active.classList.contains("database-cell-input") ? active : null;
   strip.hidden = state === null;
@@ -619,14 +771,13 @@ export function drawDatabaseWork(state: WorkState | null, actions: WorkActions) 
   // A body that fills the pane (the tabs of a table, or a query) scrolls inside it, with its footer kept.
   box.classList.toggle("database-fill", body.kind === "table" || body.kind === "query");
   if (state === null) return box.replaceChildren();
-  // The text field is made again with the pane: the caret stays where it was.
-  const caret = active instanceof HTMLTextAreaElement ? ([active.selectionStart, active.selectionEnd] as const) : null;
+  void loadCodeMirror().catch(() => {});
   const scroller = box.querySelector<HTMLElement>(".database-records-scroll");
   const grid = body.kind === "table" ? [body.connection, body.database, body.table, body.tab, body.records.page].join("\0") : body.kind === "query" ? `query\0${body.query.key}\0${body.query.sql.tab}` : "";
   const scrolled = scroller !== null && grid === drawnGrid ? ([scroller.scrollTop, scroller.scrollLeft] as const) : null;
   drawnGrid = grid;
   const nodes: Node[] = [];
-  if (body.kind === "table") nodes.push(...tableNodes({ ...body, sql: null }, actions));
+  if (body.kind === "table") nodes.push(...tableNodes(box, { ...body, sql: null }, actions));
   else if (body.kind === "query") nodes.push(queryNode(body.query, actions));
   else if (body.kind === "objects") {
     nodes.push(tag("h3", "database-work-title", body.database));
@@ -637,10 +788,12 @@ export function drawDatabaseWork(state: WorkState | null, actions: WorkActions) 
   const kept = box.querySelector<HTMLElement>(".database-records-scroll");
   if (scrolled !== null && kept !== null) [kept.scrollTop, kept.scrollLeft] = scrolled;
   if (openField?.isConnected) openField.focus({ preventScroll: true });
-  if (focused) {
+  if (inSql) {
+    const host = box.querySelector<HTMLElement>('[data-key="sql-input"]');
+    if (host) editorsByHost.get(host)?.cm?.focus();
+  } else if (focused) {
     const again = (inStrip ? strip : box).querySelector<HTMLElement>(`[data-key="${CSS.escape(focused)}"]`);
     again?.focus({ preventScroll: true });
-    if (caret !== null && again instanceof HTMLTextAreaElement) again.setSelectionRange(caret[0], caret[1]);
   }
 }
 
@@ -652,24 +805,30 @@ export function drawTableTab(box: HTMLElement, state: TabState, actions: TabActi
   const key = keyOf(state);
   if (key === tabDrawn.get(box)) return;
   tabDrawn.set(box, key);
+  void loadCodeMirror().catch(() => {});
   showBodyError(box, state.table !== null ? (state.records === null ? null : tableError({ ...state, records: state.records })) : sqlError(state.sql));
   const active = document.activeElement as HTMLElement | null;
   const focused = active !== null && box.contains(active) ? active.dataset?.key : undefined;
-  const caret = active instanceof HTMLTextAreaElement ? ([active.selectionStart, active.selectionEnd] as const) : null;
+  const inSql = active !== null && box.contains(active) && active.closest('[data-key="sql-input"]') !== null;
   box.classList.add("database-fill");
-  const nodes: Node[] = state.table !== null ? [] : [tag("h3", "database-work-title", state.database), sqlNode(state.sql, actions, [state.connection, state.database, "sql"].join("\0"))];
-  if (state.table !== null) nodes.push(...(state.records === null ? [tag("h3", "database-work-title", `${state.database}.${state.table}`)] : tableNodes({ ...state, table: state.table, records: state.records }, actions)));
+  const nodes: Node[] = state.table !== null ? [] : [tag("h3", "database-work-title", state.database), sqlNode(box, state.sql, actions, [state.connection, state.database, "sql"].join("\0"), state.database)];
+  if (state.table !== null) nodes.push(...(state.records === null ? [tag("h3", "database-work-title", `${state.database}.${state.table}`)] : tableNodes(box, { ...state, table: state.table, records: state.records }, actions)));
   box.replaceChildren(...nodes);
-  if (focused) {
+  if (inSql) {
+    const host = box.querySelector<HTMLElement>('[data-key="sql-input"]');
+    if (host) editorsByHost.get(host)?.cm?.focus();
+  } else if (focused) {
     const again = box.querySelector<HTMLElement>(`[data-key="${CSS.escape(focused)}"]`);
     again?.focus({ preventScroll: true });
-    if (caret !== null && again instanceof HTMLTextAreaElement) again.setSelectionRange(caret[0], caret[1]);
   }
 }
 
-// Puts the focus and the caret in the field of the SQL tab (a new query), in `box` (the work pane of the database screen when none is given).
+// Puts the focus in the SQL editor (a new query), in `box` (the work pane of the database screen when none is given).
 export function focusSqlField(box: HTMLElement = $("database-work")) {
-  const field = box.querySelector<HTMLTextAreaElement>('[data-key="sql-input"]');
-  field?.focus({ preventScroll: true });
-  field?.setSelectionRange(0, 0);
+  const host = box.querySelector<HTMLElement>('[data-key="sql-input"]');
+  if (!host) return;
+  const entry = editorsByHost.get(host);
+  if (!entry) return;
+  if (entry.cm) entry.cm.focus();
+  else entry.pendingFocus = true;
 }

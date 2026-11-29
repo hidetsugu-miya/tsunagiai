@@ -4495,7 +4495,7 @@ describe("orca: files and editor (A-18)", () => {
   const shopRecords = databaseRecords(["id", "name"], [[databaseCell("1", "number"), databaseCell("Alice")]], { summary: "1–1 行目", tsv: "id\tname\n1\tAlice" });
   const dbTabs = () => textsOf('.orca-tab[data-database="true"] .orca-tab-title');
   const dbTabId = () => browser.execute(() => [...document.querySelectorAll<HTMLElement>('.orca-tab[data-database="true"]')].map((t) => t.dataset.tab));
-  const dbCells = () => browser.execute(() => [...document.querySelectorAll(".orca-database-tab .database-grid tbody tr")].map((tr) => [...tr.children].map((td) => td.textContent)));
+  const dbCells = () => browser.execute(() => [...document.querySelectorAll(".orca-database-tab .database-grid tbody tr")].map((tr) => [...tr.querySelectorAll("td.database-cell")].map((td) => td.textContent)));
   // The tree of the part open on the connection p1, its database shop and its two tables.
   async function openShop(extra: Record<string, unknown> = {}) {
     await openDatabasePart({ database_connect: ["shop"], database_tables: [databaseTable("orders"), databaseTable("users")], database_records: shopRecords, ...extra });
@@ -4504,17 +4504,24 @@ describe("orca: files and editor (A-18)", () => {
     await dbRow("p1/d/shop").click();
     await waitForCount("#orca-database [data-key^='p1/d/shop/t/']", 2);
   }
-  const typeSql = (add: string) =>
-    browser.execute(
+  const waitForDbSql = () => waitForCount(".orca-database-tab [data-key='sql-input'] .cm-content", 1);
+  const dbSqlText = () =>
+    browser.execute(() => {
+      const dom = document.querySelector(".orca-database-tab [data-key='sql-input'] .cm-editor");
+      return window.__e2e_editors__.find((editor) => editor.dom === dom)?.text() ?? "";
+    });
+  const typeSql = async (add: string) => {
+    await waitForDbSql();
+    await browser.execute(
       (t, once) => {
         if (!window.__e2e_once__(once)) return;
-        const area = document.querySelector<HTMLTextAreaElement>(".orca-database-tab [data-key='sql-input']")!;
-        area.value = t;
-        area.dispatchEvent(new Event("input", { bubbles: true }));
+        const dom = document.querySelector(".orca-database-tab [data-key='sql-input'] .cm-editor");
+        window.__e2e_editors__.find((editor) => editor.dom === dom)?.edit(t);
       },
       add,
       onceId(),
     );
+  };
 
   // A-52: the favorite tables of the selected project, above the tree of the database part.
   const orders = { connection: "p1", database: "shop", table: "orders" };
@@ -4660,7 +4667,7 @@ describe("orca: files and editor (A-18)", () => {
     expect(await count("#orca-database [placeholder]")).toBe(0);
     // The records of this tab are read only: none of the buttons that write (D-10), and no field in a cell.
     expect(await count('.orca-database-tab [data-key="remove"], .orca-database-tab [data-key="apply"], .orca-database-tab [data-key="revert"]')).toBe(0);
-    await $(".orca-database-tab .database-grid tbody tr:first-child td:nth-child(2)").doubleClick();
+    await $(".orca-database-tab .database-grid tbody tr:first-child td:nth-child(3)").doubleClick();
     expect(await count(".orca-database-tab .database-cell input")).toBe(0);
   });
 
@@ -4771,11 +4778,11 @@ describe("orca: files and editor (A-18)", () => {
     await dbRightPress("p1/d/shop");
     expect(await textsOf('.menu button[role="menuitem"]')).toEqual(["新規クエリ", "データベースを閉じる"]);
     await $('.menu button[role="menuitem"]:first-child').click();
-    await waitForCount(".orca-database-tab [data-key='sql-input']", 1);
+    await waitForDbSql();
     expect(await dbTabs()).toEqual(["SQL · shop · Example direct"]);
     await expect($(".orca-database-tab .database-work-title")).toHaveText("shop");
     expect(await count(".orca-database-tab .database-tab")).toBe(0);
-    expect(await browser.execute(() => (document.activeElement as HTMLElement | null)?.dataset.key)).toBe("sql-input");
+    await browser.waitUntil(() => browser.execute(() => document.activeElement === document.querySelector(".orca-database-tab [data-key='sql-input'] .cm-content")), { timeoutMsg: "the SQL editor was never focused" });
     expect(await callsOf("database_sql")).toEqual([]);
     expect(await callsOf("database_records")).toEqual([]);
     await typeSql("select 1");
@@ -4787,7 +4794,8 @@ describe("orca: files and editor (A-18)", () => {
     await $('.menu button[role="menuitem"]:first-child').click();
     await browser.waitUntil(async () => (await dbTabs()).length === 2, { timeoutMsg: "the second tab never opened" });
     expect(await count(".orca-database-tab .database-grid")).toBe(0);
-    expect(await browser.execute(() => document.querySelector<HTMLTextAreaElement>(".orca-database-tab [data-key='sql-input']")!.value)).toBe("");
+    await waitForDbSql();
+    expect(await dbSqlText()).toBe("");
   });
 
   it("splits a database tab from the work pane like any tab (A-43, A-17)", async () => {

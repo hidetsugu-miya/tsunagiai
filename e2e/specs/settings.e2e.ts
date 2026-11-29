@@ -619,15 +619,46 @@ describe("settings: Claude", () => {
     });
   }
 
-  it("keeps the 3 cards of the tab in one tab panel: connection, model and effort, prompt", async () => {
+  it("keeps the 4 cards of the tab in one tab panel: connection, model and effort, prompt, AI usage", async () => {
     await openSettings([], claudeReady, "claude");
     await expect($("#settings-panel-claude")).toHaveAttribute("role", "tabpanel");
-    expect(await textsOf("#settings-panel-claude > .card .card-head h2")).toEqual(["Claude", "モデルと effort", "プロンプト"]);
+    expect(await textsOf("#settings-panel-claude > .card .card-head h2")).toEqual(["Claude", "モデルと effort", "プロンプト", "AI 使用量"]);
     await expect($("#settings-panel-claude > .card:nth-child(1) #claude-items")).toExist();
     await expect($("#settings-panel-claude > .card:nth-child(2) #claude-models")).toExist();
     await expect($("#settings-panel-claude > .card:nth-child(3) #claude-prompt")).toExist();
+    await expect($("#settings-panel-claude > .card:nth-child(4) #claude-ai-usage")).toExist();
     await expect($("#claude-recheck")).toBeDisplayed();
     await expect($("#claude-help")).toBeDisplayed();
+  });
+
+  it("loads the AI usage launchd switch on tab show, toggles it with ai_usage_launchd_set and refreshes ai_usage, and reverts on failure", async () => {
+    await boot({ inbox: inbox(), slack_load: slackLoad, slack_check: checked([]), claude_status: claudeReady, ai_usage_launchd_status: true });
+    await $("#nav-settings").click();
+    expect(await callsOf("ai_usage_launchd_status")).toEqual([]);
+    await openTab("claude");
+    await waitForCalls("ai_usage_launchd_status");
+    const sw = $("#claude-ai-usage-switch");
+    await expect(sw).toHaveAttribute("role", "switch");
+    await expect(sw).toHaveAttribute("aria-checked", "true");
+    await expect(sw).toBeEnabled();
+
+    const set = await mock("ai_usage_launchd_set", holds);
+    const usage = await mock("ai_usage", { updatedAt: 0, claude: null });
+    await sw.click();
+    expect(await waitForCalls(set)).toEqual([{ enabled: false }]);
+    await expect(sw).toBeDisabled();
+    await expect(sw).toHaveAttribute("aria-checked", "false");
+    await release(set, false);
+    await expect(sw).toBeEnabled();
+    await expect(sw).toHaveAttribute("aria-checked", "false");
+    await waitForCalls(usage);
+
+    const failSet = await mock("ai_usage_launchd_set", rejects("launchctl に失敗しました"));
+    await sw.click();
+    expect(await waitForCalls(failSet)).toEqual([{ enabled: true }]);
+    await expect(sw).toBeEnabled();
+    await expect(sw).toHaveAttribute("aria-checked", "false");
+    await expect($(CARD)).toHaveText(expect.stringContaining("launchctl に失敗しました"));
   });
 
   it("lists the subscription and the API key as 2 radio rows, the method in use checked, and no key form while no row asks for it", async () => {

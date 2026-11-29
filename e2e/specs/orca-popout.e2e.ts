@@ -419,7 +419,7 @@ describe("orca: the window of a tab (A-46)", () => {
     const content = { kind: "database" as const, connection: "p1", name: "Example direct", database: "shop", table: "orders" as string | null, tab: "records", page: 2, sql: "select 1" };
     const orders = popoutTab("database:2", "", "orders · Example direct", { label: "", content });
     const records = databaseRecords(["id", "name"], [[databaseCell("1", "number"), databaseCell("Alice")]], { summary: "1–1 行目", tsv: "id\tname\n1\tAlice" });
-    const cells = () => browser.execute(() => [...document.querySelectorAll(".orca-database-tab .database-grid tbody tr")].map((tr) => [...tr.children].map((td) => td.textContent)));
+    const cells = () => browser.execute(() => [...document.querySelectorAll(".orca-database-tab .database-grid tbody tr")].map((tr) => [...tr.querySelectorAll("td.database-cell")].map((td) => td.textContent)));
 
     it("reads the page of the table that the tab had, and draws it with the tabs of the table", async () => {
       await openWindow(orders, { database_records: records });
@@ -439,7 +439,13 @@ describe("orca: the window of a tab (A-46)", () => {
 
     it("opens the SQL of a database with its text, reads nothing, and runs it on the connection and database of the tab", async () => {
       await openWindow({ ...orders, title: "SQL · shop · Example direct", content: { ...content, table: null, tab: "sql", page: 0 } }, { database_sql: databaseSqlResult(["n"], [[databaseCell("1", "number")]]) });
-      await expect($(".orca-database-tab [data-key='sql-input']")).toHaveValue("select 1");
+      await waitForCount(".orca-database-tab [data-key='sql-input'] .cm-content", 1);
+      expect(
+        await browser.execute(() => {
+          const dom = document.querySelector(".orca-database-tab [data-key='sql-input'] .cm-editor");
+          return window.__e2e_editors__.find((editor) => editor.dom === dom)?.text() ?? "";
+        }),
+      ).toBe("select 1");
       expect(await callsOf("database_records")).toEqual([]);
       await $('.orca-database-tab [data-key="run"]').click();
       expect(await waitForCalls("database_sql")).toEqual([{ id: "p1", database: "shop", sql: "select 1" }]);

@@ -54,7 +54,7 @@ describe("development screen: orchestration", () => {
     await $("#nav-orca").click();
     await expect($("#orca")).toBeDisplayed();
     expect(await browser.execute(() => ["footer-modes", "footer-mode-orca", "footer-mode-formation"].map((id) => document.getElementById(id)))).toEqual([null, null, null]);
-    expect(await browser.execute(() => [...document.querySelectorAll("#footer button")].map((b) => b.id))).toEqual(["footer-stats", "footer-bell"]);
+    expect(await browser.execute(() => [...document.querySelectorAll("#footer button")].map((b) => b.id))).toEqual(["footer-stats", "footer-ai", "footer-bell"]);
     await expect($("#footer-bell")).toBeDisplayed();
   });
 
@@ -4668,6 +4668,22 @@ describe("orchestration mode: the done children of the flow pane", () => {
     await $(FLOW_DONE).click();
     expect(await cardNames()).toEqual(["web-update", "later", "standby-one", "old-one"]);
     expect(await cardStates()).toEqual(["作業中", "予定", "停止", "完了"]);
+  });
+
+  // #1654: after Orca restarts, a working child whose ps row is temporarily gone still has its terminal listed, so Rust answers working with its handle and no time/reply/tool; the card stays working and is not counted in 完了 N.
+  it("keeps a working child whose ps row is temporarily missing as 作業中 and does not count it in 完了 N", async () => {
+    const running = () => [formationChild("web-update", "working", { minutes: 5, reply: "テストを実行しています。", toolName: "Bash" }), formationChild("old-one", "done", { minutes: 40, handle: null })];
+    await openFlow(running(), {}, true);
+    await browser.waitUntil(async () => (await cardNames()).join() === "web-update");
+    expect(await cardStates()).toEqual(["作業中"]);
+    expect(await chip()).toEqual(["完了 1", "false"]);
+    await mock("formation_children", [formationChild("web-update", "working", { atMs: 0, reply: null, toolName: null }), formationChild("old-one", "done", { minutes: 40, handle: null })]);
+    await browser.waitUntil(async () => (await textsOf("#formation-flow-list .formation-card-msg")).length === 0);
+    expect(await cardNames()).toEqual(["web-update"]);
+    expect(await cardStates()).toEqual(["作業中"]);
+    expect(await chip()).toEqual(["完了 1", "false"]);
+    expect(await browser.execute(() => document.querySelector<HTMLElement>('#formation-flow-list [data-child="web-update"]')!.dataset.state)).toBe("working");
+    expect(await textsOf("#formation-flow-list .formation-card-time")).toEqual([]);
   });
 
   it("draws the card of the page of a done child with no press on the chip, counts the child as done, and opens its tab only when pressed", async () => {

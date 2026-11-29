@@ -17,6 +17,6 @@ await build({
   target: "safari15",
   legalComments: "none",
   banner: {
-    js: `/* CodeMirror 6: @codemirror/view ${version("@codemirror/view")}, @codemirror/state ${version("@codemirror/state")}, @codemirror/language ${version("@codemirror/language")}, @codemirror/commands ${version("@codemirror/commands")}, @codemirror/legacy-modes ${version("@codemirror/legacy-modes")} the language packages @codemirror/lang-* and the other @codemirror/* packages they use (MIT, https://github.com/codemirror/dev), with the parsers of Lezer (@lezer/*, MIT) and style-mod, crelt and w3c-keyname (MIT), bundled with esbuild ${version("esbuild")} (MIT) by scripts/build-codemirror.mjs. */`,
+    js: `/* CodeMirror 6: @codemirror/view ${version("@codemirror/view")}, @codemirror/state ${version("@codemirror/state")}, @codemirror/language ${version("@codemirror/language")}, @codemirror/commands ${version("@codemirror/commands")}, @codemirror/legacy-modes ${version("@codemirror/legacy-modes")} the language packages @codemirror/lang-* and the other @codemirror/* packages they use (MIT, https://github.com/codemirror/dev), with the parsers of Lezer (@lezer/*, MIT), style-mod, crelt and w3c-keyname (MIT), and sql-formatter ${version("sql-formatter")} (MIT), bundled with esbuild ${version("esbuild")} (MIT) by scripts/build-codemirror.mjs. */`,
   },
 });

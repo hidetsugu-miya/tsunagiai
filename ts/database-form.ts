@@ -1,16 +1,16 @@
-// The edit pane that registers or edits a connection (D-1): while it is open it takes the place of the work pane (`#database-pane`), with the side menu and the terminal pane as they were.
-// Its header has the title and the icon of the terminal pane of the right (D-7); the bottom row has 接続をテスト at the left end and キャンセル and 保存 at the right end; between them are the fields: the host and the port of the database, and the script that opens the way to them (it may be empty).
-// Saving runs `save`; a refusal (the reason Rust gives, in Japanese) is a card (A-28) and the pane stays with what was typed. キャンセル and Escape close it.
-// "接続をテスト" runs `test` with the fields as typed (not as saved) and shows the version it answers under the fields, or the error (with the last lines of the script's standard error) as a card.
-// The icon at the right end of the header opens and closes the same pane at the right as the icon of the work pane's header (`ts/database-terminal.ts`), whose first tab is Claude Code (A-36; the built-in tools stay on, because the screen runs `aws`), where Claude Code may save this connection through tsunagiai-mcp (D-8).
-// Closing the edit pane (キャンセル, 保存, Escape, another edit pane, leaving the screen) leaves that pane and its process as they are. While the edit pane of a saved connection is open, the screen's own read of the list at an interval tells it each list that differs from the one drawn (`syncDatabaseForm`), and a field that was not changed by hand takes the value that was saved elsewhere, while a field that was changed by hand stays. The edit pane reads nothing itself, so it has no timer to stop; a connection that is gone from the list leaves its fields as they are.
+// The modal dialog that registers or edits a connection (D-1): while it is open it sits centered over a `.scrim` overlay inside `#database`, leaving `#database-pane` visible behind it and the terminal pane at the right usable.
+// Its header has the title on the left and the terminal pane icon (D-7) and close button on the right; the body is a two-column form (right-aligned labels on the left, inputs on the right: name, host + port side by side, username, password with saved badge, and pre-connect script); the footer has 接続をテスト and its status at the left end and キャンセル and 保存 at the right end.
+// Saving runs `save`; a refusal (the reason Rust gives, in Japanese) is a card (A-28) and the modal stays with what was typed. キャンセル, the close button, a press on the scrim, and Escape (except during IME composition) close it.
+// "接続をテスト" runs `test` with the fields as typed (not as saved) and shows the version it answers beside the button in the footer, or the error (with the last lines of the script's standard error) as a card.
+// The terminal icon in the header opens and closes the same pane at the right as the icon of the work pane's header (`ts/database-terminal.ts`), whose first tab is Claude Code (A-36; the built-in tools stay on, because the screen runs `aws`), where Claude Code may save this connection through tsunagiai-mcp (D-8).
+// Closing the modal (キャンセル, 保存, close button, scrim press, Escape, another edit modal, leaving the screen) leaves that pane and its process as they are. While the modal of a saved connection is open, the screen's own read of the list at an interval tells it each list that differs from the one drawn (`syncDatabaseForm`), and a field that was not changed by hand takes the value that was saved elsewhere, while a field that was changed by hand stays. The modal reads nothing itself, so it has no timer to stop; a connection that is gone from the list leaves its fields as they are.
 import type { DatabaseProfile } from "./bindings/DatabaseProfile";
 import type { DatabaseProfileView } from "./bindings/DatabaseProfileView";
-import { $, composing, tag } from "./dom.js";
 import { isDatabaseTerminalOpen, toggleDatabaseTerminal } from "./database-terminal.js";
+import { $, composing, tag } from "./dom.js";
 import { showFailure } from "./error-card.js";
 import { closeHint } from "./hint.js";
-import { TERMINAL_SVG } from "./icons.js";
+import { CLOSE_SVG, TERMINAL_SVG } from "./icons.js";
 import { closeMenu } from "./menu.js";
 
 let opened: { opener: HTMLElement | null; sync: ((profiles: DatabaseProfileView[]) => void) | null } | null = null;
@@ -19,14 +19,17 @@ export function closeDatabaseForm() {
   if (!opened) return;
   const { opener } = opened;
   opened = null;
-  $("database-edit").replaceChildren();
-  $("database-edit").hidden = true;
-  $("database-pane").hidden = false;
+  const edit = $("database-edit");
+  edit.replaceChildren();
+  edit.classList.remove("scrim", "database-edit-scrim");
+  edit.onpointerdown = null;
+  edit.hidden = true;
   if (opener?.isConnected) opener.focus();
 }
 
-function input(name: string, value: string, type = "text") {
+function input(id: string, name: string, value: string, type = "text") {
   const node = tag("input");
+  node.id = id;
   node.type = type;
   node.name = name;
   node.value = value;
@@ -36,21 +39,22 @@ function input(name: string, value: string, type = "text") {
 }
 
 // The script that opens the way to the database (D-1): several lines of code, so a text area.
-function area(name: string, value: string) {
+function area(id: string, name: string, value: string) {
   const node = tag("textarea", "database-script-text");
+  node.id = id;
   node.name = name;
   node.value = value;
-  node.rows = 12;
+  node.rows = 6;
   node.spellcheck = false;
   return node;
 }
 
-// A field: its name above, and `status` (a label with a dot) at the right of the name.
-function field(label: string, control: HTMLInputElement | HTMLTextAreaElement, status?: Node) {
-  const row = tag("label", "database-field");
-  const head = tag("span", "database-label", label);
-  if (status) head.append(status);
-  row.append(head, control);
+// A two-column row: right-aligned label on the left, control on the right.
+function fieldRow(labelText: string, forId: string, control: Node, top = false) {
+  const row = tag("div", top ? "database-field database-field-top" : "database-field");
+  const label = tag("label", "database-label", labelText);
+  label.htmlFor = forId;
+  row.append(label, control);
   return row;
 }
 
@@ -60,12 +64,12 @@ const portOf = (text: string) => {
   return Number.isNaN(n) ? 0 : n;
 };
 
-// The list the screen has just read, for the edit pane of a saved connection that is open: its fields that were not changed by hand take what was saved.
+// The list the screen has just read, for the edit modal of a saved connection that is open: its fields that were not changed by hand take what was saved.
 export function syncDatabaseForm(profiles: DatabaseProfileView[]) {
   opened?.sync?.(profiles);
 }
 
-// `initial` is the connection to edit, or null for a new one. `save` answers true when it is saved, false when nothing was saved and the pane stays (the owner has not agreed to a confirmation that it opened yet), and throws what the user is told when it cannot save. `test` answers the version of the server, and throws what the user is told when it cannot log in.
+// `initial` is the connection to edit, or null for a new one. `save` answers true when it is saved, false when nothing was saved and the modal stays (the owner has not agreed to a confirmation that it opened yet), and throws what the user is told when it cannot save. `test` answers the version of the server, and throws what the user is told when it cannot log in.
 export function openDatabaseForm(
   initial: DatabaseProfileView | null,
   save: (profile: DatabaseProfile, password: string) => Promise<boolean>,
@@ -75,12 +79,12 @@ export function openDatabaseForm(
   closeHint();
   closeMenu();
   const title = initial ? "接続を編集" : "接続を追加";
-  const name = input("name", initial?.name ?? "");
-  const username = input("username", initial?.username ?? "");
-  const password = input("password", "", "password");
-  const script = area("script", initial?.script ?? "");
-  const dbHost = input("dbHost", initial?.dbHost ?? "");
-  const dbPort = input("dbPort", String(initial?.dbPort || 3306), "number");
+  const name = input("database-field-name", "name", initial?.name ?? "");
+  const dbHost = input("database-field-host", "dbHost", initial?.dbHost ?? "");
+  const dbPort = input("database-field-port", "dbPort", String(initial?.dbPort || 3306), "number");
+  const username = input("database-field-username", "username", initial?.username ?? "");
+  const password = input("database-field-password", "password", "", "password");
+  const script = area("database-field-script", "script", initial?.script ?? "");
 
   const saved = initial?.passwordSaved ? tag("span", "status ok", "保存済み") : undefined;
 
@@ -99,8 +103,8 @@ export function openDatabaseForm(
     dbPort: portOf(dbPort.value),
   });
 
-  // The answer of "接続をテスト": the version as a status.
-  const result = tag("p", "database-test status ok");
+  // The answer of "接続をテスト": the version as a status beside the test button in the footer.
+  const result = tag("span", "database-test status ok");
   result.id = "database-test-result";
   result.setAttribute("role", "status");
   result.hidden = true;
@@ -117,7 +121,7 @@ export function openDatabaseForm(
     } catch (x) {
       showFailure("database", x);
     }
-    // The pane may have been closed while the test was on its way.
+    // The modal may have been closed while the test was on its way.
     if (!form.isConnected) return;
     if (version !== null) {
       result.textContent = `MySQL ${version}`;
@@ -137,19 +141,42 @@ export function openDatabaseForm(
   terminal.innerHTML = TERMINAL_SVG;
   terminal.onclick = toggleDatabaseTerminal;
 
+  const close = tag("button", "icon-btn database-edit-close");
+  close.type = "button";
+  close.setAttribute("aria-label", "閉じる");
+  close.innerHTML = CLOSE_SVG;
+  close.onclick = closeDatabaseForm;
+
   const head = tag("header", "database-edit-head");
-  head.dataset.tauriDragRegion = "deep";
-  head.append(tag("h1", "", title), terminal);
+  head.append(tag("h1", "", title), terminal, close);
   const actions = tag("div", "database-edit-actions");
   actions.append(cancel, submit);
   const foot = tag("div", "database-edit-foot");
-  foot.append(probe, actions);
+  foot.append(probe, result, actions);
+
+  const portLabel = tag("label", "database-label database-port-label", "ポート");
+  portLabel.htmlFor = "database-field-port";
+  const hostPort = tag("div", "database-host-port");
+  hostPort.append(dbHost, portLabel, dbPort);
+
+  const pwWrap = tag("div", "database-password-wrap");
+  pwWrap.append(password);
+  if (saved) pwWrap.append(saved);
+
   const body = tag("div", "database-edit-body");
-  body.append(field("接続名", name), field("ユーザー名", username), field("パスワード", password, saved), field("DB のホスト", dbHost), field("ポート", dbPort), field("事前スクリプト", script), result);
+  body.append(
+    fieldRow("接続名", "database-field-name", name),
+    fieldRow("ホスト", "database-field-host", hostPort),
+    fieldRow("ユーザー名", "database-field-username", username),
+    fieldRow("パスワード", "database-field-password", pwWrap),
+    fieldRow("事前スクリプト", "database-field-script", script, true),
+  );
 
   const form = tag("form", "database-form");
   form.id = "database-form";
   form.noValidate = true;
+  form.setAttribute("role", "dialog");
+  form.setAttribute("aria-modal", "true");
   form.setAttribute("aria-label", title);
   form.append(head, body, foot);
   form.onsubmit = async (e) => {
@@ -158,7 +185,7 @@ export function openDatabaseForm(
     try {
       const saved = await save(typed(), password.value);
       if (!saved) submit.disabled = false;
-      // Another edit may have taken the pane while the save was on its way.
+      // Another edit may have taken the modal while the save was on its way.
       else if (form.isConnected) closeDatabaseForm();
     } catch (x) {
       showFailure("database", x);
@@ -171,16 +198,22 @@ export function openDatabaseForm(
 
   const mine: NonNullable<typeof opened> = { opener: document.activeElement as HTMLElement | null, sync: null };
   opened = mine;
-  $("database-edit").append(form);
-  $("database-edit").hidden = false;
-  $("database-pane").hidden = true;
+  const edit = $("database-edit");
+  edit.classList.add("scrim", "database-edit-scrim");
+  edit.onpointerdown = (e) => {
+    if (e.target !== edit) return;
+    e.preventDefault();
+    closeDatabaseForm();
+  };
+  edit.append(form);
+  edit.hidden = false;
   name.focus();
 
   if (initial === null) return;
   const { id } = initial;
   mine.sync = (profiles) => {
     const next = profiles.find((p) => p.id === id);
-    // The connection is gone from the list: the pane stays with what it holds.
+    // The connection is gone from the list: the modal stays with what it holds.
     if (!next) return;
     const take = (key: string, control: HTMLInputElement | HTMLTextAreaElement, value: string) => {
       if (!byHand.has(key) && control.value !== value) control.value = value;

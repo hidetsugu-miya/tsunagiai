@@ -1,3 +1,4 @@
+import type { AiUsage } from "../../ts/bindings/AiUsage";
 import type { MachineResources } from "../../ts/bindings/MachineResources";
 import type { EventNotice } from "../../ts/bindings/EventNotice";
 import type { Week } from "../../ts/bindings/Week";
@@ -462,7 +463,7 @@ describe("footer: the resources (A-48)", () => {
   const start = (fixtures: Record<string, unknown> = {}) =>
     boot({ inbox: inbox(), slack_load: slackLoad, slack_timeline: timeline(heap(3), { refreshSecs: 1 }), claude_status: claudeReady, calendar_week: weekOfToday(), ...fixtures });
   // The reading never comes by itself in a spec that does not shorten it: only the start and the opening of the pane read.
-  const quiet = timers({ machineResources: 600_000 });
+  const quiet = timers({ machineResources: 600_000, aiUsage: 600_000 });
   const stats = () => textsOf("#footer-stats .stat");
   const names = () => textsOf("#footer-stats .stat-name");
   // The pane as it is drawn: a line for each machine's heading and row (the texts of its parts).
@@ -478,9 +479,9 @@ describe("footer: the resources (A-48)", () => {
   };
 
   it("shows the CPU and the memory of each machine, this Mac and a saved environment, as numbers at the left of the footer, before the bell, with a dash where there is none", async () => {
-    await start({ machine_resources: [machine("この Mac"), saved("PC 1", { memoryPercent: null })], ...quiet });
+    await start({ machine_resources: [machine("my-mac"), saved("PC 1", { memoryPercent: null })], ...quiet });
     await waitForText("#footer-stats", "PC 1");
-    expect(await names()).toEqual(["この Mac", "PC 1"]);
+    expect(await names()).toEqual(["my-mac", "PC 1"]);
     expect(await stats()).toEqual(["CPU 38%", "メモリ 10%", "CPU 9%", "メモリ —"]);
     const place = await browser.execute(() => {
       const s = document.getElementById("footer-stats")!.getBoundingClientRect();
@@ -493,7 +494,7 @@ describe("footer: the resources (A-48)", () => {
   });
 
   it("stands one separator between two machines, and draws no mark or number of an AI", async () => {
-    await start({ machine_resources: [machine("この Mac"), saved("PC 1")], ...quiet });
+    await start({ machine_resources: [machine("my-mac"), saved("PC 1")], ...quiet });
     await waitForText("#footer-stats", "PC 1");
     const shape = await browser.execute(() => {
       const kids = [...document.getElementById("footer-stats")!.children];
@@ -513,7 +514,7 @@ describe("footer: the resources (A-48)", () => {
   });
 
   it("draws a dash for a machine that gave nothing, and draws 80% and over in orange", async () => {
-    await start({ machine_resources: [machine("この Mac", { cpuPercent: 80, memoryPercent: 79 }), saved("PC 1", silent)], ...quiet });
+    await start({ machine_resources: [machine("my-mac", { cpuPercent: 80, memoryPercent: 79 }), saved("PC 1", silent)], ...quiet });
     await waitForText("#footer-stats", "PC 1");
     expect(await stats()).toEqual(["CPU 80%", "メモリ 79%", "CPU —", "メモリ —"]);
     const colors = await browser.execute(() => [...document.querySelectorAll("#footer-stats .stat-num")].map((n) => getComputedStyle(n).color));
@@ -537,7 +538,7 @@ describe("footer: the resources (A-48)", () => {
   });
 
   it("opens the pane from the right, with the heading リソース, the same place and width as the pane of the unread, and the CPU and the memory of each machine under it", async () => {
-    await start({ machine_resources: [machine("この Mac"), saved("PC 1", { cpuPercent: 85 })], ...quiet });
+    await start({ machine_resources: [machine("my-mac"), saved("PC 1", { cpuPercent: 85 })], ...quiet });
     await waitForText("#footer-stats", "PC 1");
     await expect($("#resource-pane")).not.toBeDisplayed();
     await open();
@@ -550,7 +551,8 @@ describe("footer: the resources (A-48)", () => {
     });
     expect(place).toEqual({ width: 380, right: 0, above: 0 });
     expect(await pane()).toEqual([
-      ["この Mac", "CPU 38% 4.52 / 12 コア", "メモリ 10% 6.4 / 64 GB"],
+      ["AI 使用量（週次）", "Claude —"],
+      ["my-mac", "CPU 38% 4.52 / 12 コア", "メモリ 10% 6.4 / 64 GB"],
       ["PC 1", "CPU 85% 1.56 / 18 コア", "メモリ 11% 6.4 / 64 GB"],
     ]);
     const hot = await browser.execute(() => [...document.querySelectorAll("#resource-pane-list .stat-num")].filter((n) => n.classList.contains("hot")).map((n) => n.textContent));
@@ -559,10 +561,13 @@ describe("footer: the resources (A-48)", () => {
   });
 
   it("draws a machine that gave nothing in the pane as dashes with no small text", async () => {
-    await start({ machine_resources: [machine("この Mac", silent)], ...quiet });
+    await start({ machine_resources: [machine("my-mac", silent)], ...quiet });
     await waitForText("#footer-stats", "CPU —");
     await open();
-    expect(await pane()).toEqual([["この Mac", "CPU —", "メモリ —"]]);
+    expect(await pane()).toEqual([
+      ["AI 使用量（週次）", "Claude —"],
+      ["my-mac", "CPU —", "メモリ —"],
+    ]);
   });
 
   it("closes the pane with the close button, with the button of the footer and with a press outside it", async () => {
@@ -598,7 +603,7 @@ describe("footer: the resources (A-48)", () => {
   it("reads the load when the pane is opened, reads again by the period only", async () => {
     await start(quiet);
     await waitForText("#footer-stats", "CPU 38%");
-    const resources = await mock("machine_resources", [machine("この Mac", { cpuPercent: 51 })]);
+    const resources = await mock("machine_resources", [machine("my-mac", { cpuPercent: 51 })]);
     await browser.pause(300);
     expect(await callsOf(resources)).toEqual([]);
     await open();
@@ -615,7 +620,7 @@ describe("footer: the resources (A-48)", () => {
     // The reading that is not back is not followed by another.
     await browser.pause(900);
     expect(await callsOf(resources)).toHaveLength(1);
-    await release(resources, [machine("この Mac", { cpuPercent: 44 })]);
+    await release(resources, [machine("my-mac", { cpuPercent: 44 })]);
     await waitForText("#footer-stats", "CPU 44%");
     await waitForCalls(resources, 2);
   });
@@ -624,7 +629,7 @@ describe("footer: the resources (A-48)", () => {
     await start(timers({ machineResources: 300 }));
     await waitForText("#footer-stats", "CPU 38%");
     await browser.execute(() => Object.defineProperty(document, "hidden", { get: () => true, configurable: true }));
-    const resources = await mock("machine_resources", [machine("この Mac")]);
+    const resources = await mock("machine_resources", [machine("my-mac")]);
     await browser.pause(1000);
     expect(await callsOf(resources)).toEqual([]);
     await browser.execute(() => Object.defineProperty(document, "hidden", { get: () => false, configurable: true }));
@@ -632,14 +637,114 @@ describe("footer: the resources (A-48)", () => {
   });
 
   it("draws the machines of the last reading only: a saved environment that left the list goes from the footer and from the open pane", async () => {
-    await start({ machine_resources: [machine("この Mac"), saved("PC 1")], ...timers({ machineResources: 300 }) });
+    await start({ machine_resources: [machine("my-mac"), saved("PC 1")], ...timers({ machineResources: 300, aiUsage: 600_000 }) });
     await waitForText("#footer-stats", "PC 1");
     await open();
-    expect((await pane()).map((s) => s[0])).toEqual(["この Mac", "PC 1"]);
-    await mock("machine_resources", [machine("この Mac")]);
+    expect((await pane()).map((s) => s[0])).toEqual(["AI 使用量（週次）", "my-mac", "PC 1"]);
+    await mock("machine_resources", [machine("my-mac")]);
     await browser.waitUntil(async () => (await names()).length === 1);
-    expect(await names()).toEqual(["この Mac"]);
-    expect((await pane()).map((s) => s[0])).toEqual(["この Mac"]);
+    expect(await names()).toEqual(["my-mac"]);
+    expect((await pane()).map((s) => s[0])).toEqual(["AI 使用量（週次）", "my-mac"]);
+  });
+
+  describe("Claude weekly usage in the footer and resource pane (A-48, #1653)", () => {
+    const futureReset = () => Math.floor(Date.now() / 1000) + 3 * 24 * 3600;
+    const pastReset = () => Math.floor(Date.now() / 1000) - 60;
+    const formatLocal = (unixSecs: number) => {
+      const d = new Date(unixSecs * 1000);
+      const p = (n: number) => String(n).padStart(2, "0");
+      return `${p(d.getMonth() + 1)}/${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+    };
+    const usage = (usedPercent: number, resetsAt = futureReset()): AiUsage => ({ updatedAt: Math.floor(Date.now() / 1000), claude: { usedPercent, resetsAt } });
+
+    it("shows Claude weekly usage and reset time in #footer-ai to the left of the bell, and highlights 80% and over in orange", async () => {
+      const resetsAt = futureReset();
+      const expectedReset = formatLocal(resetsAt);
+      await start({ ai_usage: usage(19, resetsAt), ...quiet });
+      await waitForText("#footer-ai", "19%");
+      await expect($("#footer-ai .dot-ai.dot-claude")).toBeDisplayed();
+      expect(await textsOf("#footer-ai .stat")).toEqual(["Claude 19%"]);
+      expect(await textsOf("#footer-ai .stat-limit")).toEqual([expectedReset]);
+      const place = await browser.execute(() => {
+        const s = document.getElementById("footer-stats")!.getBoundingClientRect();
+        const a = document.getElementById("footer-ai")!.getBoundingClientRect();
+        const b = document.getElementById("footer-bell")!.getBoundingClientRect();
+        return { afterStats: s.right <= a.left, beforeBell: a.right <= b.left, gapToBell: Math.round(b.left - a.right) };
+      });
+      expect(place.afterStats).toBe(true);
+      expect(place.beforeBell).toBe(true);
+      expect(place.gapToBell).toBeLessThan(24);
+      const normalColor = await browser.execute(() => getComputedStyle(document.querySelector("#footer-ai .stat-num")!).color);
+      expect(normalColor).not.toBe("rgb(154, 91, 0)");
+
+      await start({ ai_usage: usage(80, resetsAt), ...quiet });
+      await waitForText("#footer-ai", "80%");
+      const warnColor = await browser.execute(() => getComputedStyle(document.querySelector("#footer-ai .stat-num")!).color);
+      expect(warnColor).toBe("rgb(154, 91, 0)");
+    });
+
+    it("shows dashes in #footer-ai and no sub-line in the pane when usage is missing or expired", async () => {
+      await start({ ai_usage: { updatedAt: 0, claude: null }, ...quiet });
+      await waitForText("#footer-ai", "Claude");
+      expect(await textsOf("#footer-ai .stat")).toEqual(["Claude —"]);
+      expect(await textsOf("#footer-ai .stat-limit")).toEqual(["—"]);
+      await $("#footer-ai").click();
+      await expect($("#resource-pane")).toBeDisplayed();
+      expect((await pane())[0]).toEqual(["AI 使用量（週次）", "Claude —"]);
+
+      await start({ ai_usage: usage(42, pastReset()), ...quiet });
+      await waitForText("#footer-ai", "Claude");
+      expect(await textsOf("#footer-ai .stat")).toEqual(["Claude —"]);
+      expect(await textsOf("#footer-ai .stat-limit")).toEqual(["—"]);
+    });
+
+    it("opens and closes #resource-pane from both #footer-ai and #footer-stats with aria-expanded synced, and shows AI usage first in the pane", async () => {
+      const resetsAt = futureReset();
+      const expectedReset = formatLocal(resetsAt);
+      await start({ ai_usage: usage(82, resetsAt), ...quiet });
+      await waitForText("#footer-ai", "82%");
+      await $("#footer-ai").click();
+      await expect($("#resource-pane")).toBeDisplayed();
+      await expect($("#footer-ai")).toHaveAttribute("aria-expanded", "true");
+      await expect($("#footer-stats")).toHaveAttribute("aria-expanded", "true");
+      expect((await pane())[0]).toEqual(["AI 使用量（週次）", `Claude 82% リセット ${expectedReset}（残り 18%）`]);
+      const hot = await browser.execute(() => [...document.querySelectorAll("#resource-pane-list .res-ai .stat-num.hot")].map((n) => n.textContent));
+      expect(hot).toEqual(["82%"]);
+
+      await $("#footer-stats").click();
+      await expect($("#resource-pane")).not.toBeDisplayed();
+      await expect($("#footer-ai")).toHaveAttribute("aria-expanded", "false");
+      await expect($("#footer-stats")).toHaveAttribute("aria-expanded", "false");
+
+      await $("#footer-stats").click();
+      await expect($("#resource-pane")).toBeDisplayed();
+      await $("#footer-ai").click();
+      await expect($("#resource-pane")).not.toBeDisplayed();
+      await expect($("#footer-ai")).toHaveAttribute("aria-expanded", "false");
+      await expect($("#footer-stats")).toHaveAttribute("aria-expanded", "false");
+    });
+
+    it("polls ai_usage every period one at a time, and reads nothing while the window is hidden", async () => {
+      const resetsAt = futureReset();
+      await start({ ai_usage: usage(19, resetsAt), ...timers({ machineResources: 600_000, aiUsage: 300 }) });
+      await waitForText("#footer-ai", "19%");
+      const polled = await mock("ai_usage", holds);
+      await waitForCalls(polled);
+      await browser.pause(900);
+      expect(await callsOf(polled)).toHaveLength(1);
+      await release(polled, usage(25, resetsAt));
+      await waitForText("#footer-ai", "25%");
+      await waitForCalls(polled, 2);
+      await release(polled, usage(26, resetsAt));
+      await waitForText("#footer-ai", "26%");
+
+      await browser.execute(() => Object.defineProperty(document, "hidden", { get: () => true, configurable: true }));
+      const hiddenMock = await mock("ai_usage", usage(30, resetsAt));
+      await browser.pause(1000);
+      expect(await callsOf(hiddenMock)).toEqual([]);
+      await browser.execute(() => Object.defineProperty(document, "hidden", { get: () => false, configurable: true }));
+      await waitForCalls(hiddenMock);
+    });
   });
 });
 
