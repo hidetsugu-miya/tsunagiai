@@ -5199,6 +5199,80 @@ describe("orchestration mode: the talk of the leader and the children in the flo
     expect(await styleOf(CARD_OF("review-codex"), "borderTopColor")).not.toBe("rgb(37, 84, 180)");
   });
 
+  it("flows dashes down the trunk from the leader to a talking child, overlays the working trunk, reverses on reply, uses Codex blue, and stops under reduced motion", async () => {
+    const trunkOf = (name: string) =>
+      browser.execute((sel) => {
+        const s = getComputedStyle(document.querySelector(sel)!, "::after");
+        return { content: s.content, bg: s.backgroundImage, bottom: s.bottom, height: s.height, anim: s.animationName, dir: s.animationDirection };
+      }, LI(name));
+
+    const three = () => [formationChild("api-work", "working"), formationChild("front-talk", "waiting"), formationChild("web-wait", "waiting")];
+    await openFlow(three(), { formation_messages: [formationMessage("formation", "front-talk", 5)] });
+    await browser.waitUntil(async () => (await talking()) === 1);
+    expect(await cardNames()).toEqual(["api-work", "front-talk", "web-wait"]);
+
+    const accent = await resolved("--accent");
+    const isReduced = await reduced();
+    const expectedAnim = isReduced ? "none" : "formation-talk-trunk";
+
+    const [before, target, after] = [await trunkOf("api-work"), await trunkOf("front-talk"), await trunkOf("web-wait")];
+    // Talking child: vertical dashed gradient in --accent from top to its branch.
+    expect(target.content).not.toBe("none");
+    expect(target.bg).toContain("linear-gradient");
+    expect(target.bg).toContain(accent);
+    expect(target.height).toBe("24px");
+    expect(target.anim).toBe(expectedAnim);
+    expect(target.dir).toBe("normal");
+    // Preceding working child: full-height dashed gradient in --accent down through the gap.
+    expect(before.content).not.toBe("none");
+    expect(before.bg).toContain("linear-gradient");
+    expect(before.bg).toContain(accent);
+    expect(before.bottom).toBe("-8px");
+    expect(before.anim).toBe(expectedAnim);
+    expect(before.dir).toBe("normal");
+    // Following child: no trunk ::after.
+    expect(after.content).toBe("none");
+
+    // When the child answers (`data-talk="in"`), the dashes flow upward along both segments.
+    await mock("formation_messages", [formationMessage("front-talk", "formation", 2)]);
+    await browser.waitUntil(async () => (await $(LI("front-talk")).getAttribute("data-talk")) === "in");
+    expect((await trunkOf("api-work")).dir).toBe("reverse");
+    expect((await trunkOf("front-talk")).dir).toBe("reverse");
+
+    // Codex child: both the preceding segment and the talking child's segment use --codex-hot.
+    const codexThree = () => [formationChild("api-work", "working"), formationChild("review-codex", "waiting", { agent: "codex" }), formationChild("web-wait", "waiting")];
+    await openFlow(codexThree(), { formation_messages: [formationMessage("formation", "review-codex", 5)] });
+    await browser.waitUntil(async () => (await talking()) === 1);
+    const codexHot = await resolved("--codex-hot");
+    const [codexBefore, codexTarget, codexAfter] = [await trunkOf("api-work"), await trunkOf("review-codex"), await trunkOf("web-wait")];
+    expect(codexBefore.bg).toContain(codexHot);
+    expect(codexBefore.bottom).toBe("-8px");
+    expect(codexTarget.bg).toContain(codexHot);
+    expect(codexAfter.content).toBe("none");
+
+    // The stylesheet pauses both trunk segments under prefers-reduced-motion: reduce.
+    const reducedRule = await browser.execute(() => {
+      for (const sheet of document.styleSheets) {
+        for (const rule of sheet.cssRules) {
+          if (rule instanceof CSSMediaRule && rule.conditionText.includes("prefers-reduced-motion")) {
+            for (const inner of rule.cssRules) {
+              if (
+                inner instanceof CSSStyleRule &&
+                inner.style.animationName === "none" &&
+                /#formation-flow-list li\[data-talk\]::after/.test(inner.selectorText) &&
+                /#formation-flow-list li:has\(\s*~\s*li\[data-talk\]\)::after/.test(inner.selectorText)
+              ) {
+                return true;
+              }
+            }
+          }
+        }
+      }
+      return false;
+    });
+    expect(reducedRule).toBe(true);
+  });
+
   it("reads the messages with the formation's name on the clock of the children in the standard view only, and keeps the children when it fails", async () => {
     await openFlow(kids(), { formation_messages: [formationMessage("formation", "req-login", 5)] });
     const calls = await waitForCalls("formation_messages", 2);
