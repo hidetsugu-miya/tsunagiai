@@ -551,7 +551,7 @@ describe("footer: the resources (A-48)", () => {
     });
     expect(place).toEqual({ width: 380, right: 0, above: 0 });
     expect(await pane()).toEqual([
-      ["AI 使用量（週次）", "Claude —"],
+      ["AI 使用量（週次）", "Claude —", "Antigravity —"],
       ["my-mac", "CPU 38% 4.52 / 12 コア", "メモリ 10% 6.4 / 64 GB"],
       ["PC 1", "CPU 85% 1.56 / 18 コア", "メモリ 11% 6.4 / 64 GB"],
     ]);
@@ -565,7 +565,7 @@ describe("footer: the resources (A-48)", () => {
     await waitForText("#footer-stats", "CPU —");
     await open();
     expect(await pane()).toEqual([
-      ["AI 使用量（週次）", "Claude —"],
+      ["AI 使用量（週次）", "Claude —", "Antigravity —"],
       ["my-mac", "CPU —", "メモリ —"],
     ]);
   });
@@ -647,24 +647,32 @@ describe("footer: the resources (A-48)", () => {
     expect((await pane()).map((s) => s[0])).toEqual(["AI 使用量（週次）", "my-mac"]);
   });
 
-  describe("Claude weekly usage in the footer and resource pane (A-48, #1653)", () => {
-    const futureReset = () => Math.floor(Date.now() / 1000) + 3 * 24 * 3600;
+  describe("Claude and Antigravity weekly usage in the footer and resource pane (A-48, #1653, #1655)", () => {
+    const futureReset = (days = 3) => Math.floor(Date.now() / 1000) + days * 24 * 3600;
     const pastReset = () => Math.floor(Date.now() / 1000) - 60;
     const formatLocal = (unixSecs: number) => {
       const d = new Date(unixSecs * 1000);
       const p = (n: number) => String(n).padStart(2, "0");
       return `${p(d.getMonth() + 1)}/${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
     };
-    const usage = (usedPercent: number, resetsAt = futureReset()): AiUsage => ({ updatedAt: Math.floor(Date.now() / 1000), claude: { usedPercent, resetsAt } });
+    const usage = (claude: AiUsage["claude"], antigravity: AiUsage["antigravity"] = null): AiUsage => ({
+      updatedAt: Math.floor(Date.now() / 1000),
+      claude,
+      antigravity,
+    });
 
-    it("shows Claude weekly usage and reset time in #footer-ai to the left of the bell, and highlights 80% and over in orange", async () => {
-      const resetsAt = futureReset();
-      const expectedReset = formatLocal(resetsAt);
-      await start({ ai_usage: usage(19, resetsAt), ...quiet });
+    it("shows Claude and Antigravity weekly usage and reset times in #footer-ai to the left of the bell, and highlights 80% and over in orange", async () => {
+      const claudeReset = futureReset(3);
+      const agReset = futureReset(5);
+      const expectedClaudeReset = formatLocal(claudeReset);
+      const expectedAgReset = formatLocal(agReset);
+      await start({ ai_usage: usage({ usedPercent: 19, resetsAt: claudeReset }, { usedPercent: 45, resetsAt: agReset }), ...quiet });
       await waitForText("#footer-ai", "19%");
       await expect($("#footer-ai .dot-ai.dot-claude")).toBeDisplayed();
-      expect(await textsOf("#footer-ai .stat")).toEqual(["Claude 19%"]);
-      expect(await textsOf("#footer-ai .stat-limit")).toEqual([expectedReset]);
+      await expect($("#footer-ai .dot-ai.dot-ag")).toBeDisplayed();
+      await expect($("#footer-ai .stat-sep")).toBeDisplayed();
+      expect(await textsOf("#footer-ai .stat")).toEqual(["Claude 19%", "AG 45%"]);
+      expect(await textsOf("#footer-ai .stat-limit")).toEqual([expectedClaudeReset, expectedAgReset]);
       const place = await browser.execute(() => {
         const s = document.getElementById("footer-stats")!.getBoundingClientRect();
         const a = document.getElementById("footer-ai")!.getBoundingClientRect();
@@ -674,42 +682,60 @@ describe("footer: the resources (A-48)", () => {
       expect(place.afterStats).toBe(true);
       expect(place.beforeBell).toBe(true);
       expect(place.gapToBell).toBeLessThan(24);
-      const normalColor = await browser.execute(() => getComputedStyle(document.querySelector("#footer-ai .stat-num")!).color);
-      expect(normalColor).not.toBe("rgb(154, 91, 0)");
+      const normalColors = await browser.execute(() => [...document.querySelectorAll("#footer-ai .stat-num")].map((n) => getComputedStyle(n).color));
+      expect(normalColors.every((c) => c !== "rgb(154, 91, 0)")).toBe(true);
 
-      await start({ ai_usage: usage(80, resetsAt), ...quiet });
+      await start({ ai_usage: usage({ usedPercent: 80, resetsAt: claudeReset }, { usedPercent: 85, resetsAt: agReset }), ...quiet });
       await waitForText("#footer-ai", "80%");
-      const warnColor = await browser.execute(() => getComputedStyle(document.querySelector("#footer-ai .stat-num")!).color);
-      expect(warnColor).toBe("rgb(154, 91, 0)");
+      const warnColors = await browser.execute(() => [...document.querySelectorAll("#footer-ai .stat-num")].map((n) => getComputedStyle(n).color));
+      expect(warnColors).toEqual(["rgb(154, 91, 0)", "rgb(154, 91, 0)"]);
     });
 
     it("shows dashes in #footer-ai and no sub-line in the pane when usage is missing or expired", async () => {
-      await start({ ai_usage: { updatedAt: 0, claude: null }, ...quiet });
+      await start({ ai_usage: { updatedAt: 0, claude: null, antigravity: null }, ...quiet });
       await waitForText("#footer-ai", "Claude");
-      expect(await textsOf("#footer-ai .stat")).toEqual(["Claude —"]);
-      expect(await textsOf("#footer-ai .stat-limit")).toEqual(["—"]);
+      expect(await textsOf("#footer-ai .stat")).toEqual(["Claude —", "AG —"]);
+      expect(await textsOf("#footer-ai .stat-limit")).toEqual(["—", "—"]);
       await $("#footer-ai").click();
       await expect($("#resource-pane")).toBeDisplayed();
-      expect((await pane())[0]).toEqual(["AI 使用量（週次）", "Claude —"]);
+      expect((await pane())[0]).toEqual(["AI 使用量（週次）", "Claude —", "Antigravity —"]);
 
-      await start({ ai_usage: usage(42, pastReset()), ...quiet });
-      await waitForText("#footer-ai", "Claude");
-      expect(await textsOf("#footer-ai .stat")).toEqual(["Claude —"]);
-      expect(await textsOf("#footer-ai .stat-limit")).toEqual(["—"]);
+      const agReset = futureReset(4);
+      const expectedAgReset = formatLocal(agReset);
+      await start({ ai_usage: usage({ usedPercent: 42, resetsAt: pastReset() }, { usedPercent: 30, resetsAt: agReset }), ...quiet });
+      await waitForText("#footer-ai", "30%");
+      expect(await textsOf("#footer-ai .stat")).toEqual(["Claude —", "AG 30%"]);
+      expect(await textsOf("#footer-ai .stat-limit")).toEqual(["—", expectedAgReset]);
+
+      const claudeReset = futureReset(2);
+      const expectedClaudeReset = formatLocal(claudeReset);
+      await start({ ai_usage: usage({ usedPercent: 25, resetsAt: claudeReset }, { usedPercent: 90, resetsAt: pastReset() }), ...quiet });
+      await waitForText("#footer-ai", "25%");
+      expect(await textsOf("#footer-ai .stat")).toEqual(["Claude 25%", "AG —"]);
+      expect(await textsOf("#footer-ai .stat-limit")).toEqual([expectedClaudeReset, "—"]);
+      await $("#footer-ai").click();
+      await expect($("#resource-pane")).toBeDisplayed();
+      expect((await pane())[0]).toEqual(["AI 使用量（週次）", `Claude 25% リセット ${expectedClaudeReset}（残り 75%）`, "Antigravity —"]);
     });
 
     it("opens and closes #resource-pane from both #footer-ai and #footer-stats with aria-expanded synced, and shows AI usage first in the pane", async () => {
-      const resetsAt = futureReset();
-      const expectedReset = formatLocal(resetsAt);
-      await start({ ai_usage: usage(82, resetsAt), ...quiet });
+      const claudeReset = futureReset(3);
+      const agReset = futureReset(5);
+      const expectedClaudeReset = formatLocal(claudeReset);
+      const expectedAgReset = formatLocal(agReset);
+      await start({ ai_usage: usage({ usedPercent: 82, resetsAt: claudeReset }, { usedPercent: 88, resetsAt: agReset }), ...quiet });
       await waitForText("#footer-ai", "82%");
       await $("#footer-ai").click();
       await expect($("#resource-pane")).toBeDisplayed();
       await expect($("#footer-ai")).toHaveAttribute("aria-expanded", "true");
       await expect($("#footer-stats")).toHaveAttribute("aria-expanded", "true");
-      expect((await pane())[0]).toEqual(["AI 使用量（週次）", `Claude 82% リセット ${expectedReset}（残り 18%）`]);
+      expect((await pane())[0]).toEqual([
+        "AI 使用量（週次）",
+        `Claude 82% リセット ${expectedClaudeReset}（残り 18%）`,
+        `Antigravity 88% リセット ${expectedAgReset}（残り 12%）`,
+      ]);
       const hot = await browser.execute(() => [...document.querySelectorAll("#resource-pane-list .res-ai .stat-num.hot")].map((n) => n.textContent));
-      expect(hot).toEqual(["82%"]);
+      expect(hot).toEqual(["82%", "88%"]);
 
       await $("#footer-stats").click();
       await expect($("#resource-pane")).not.toBeDisplayed();
@@ -726,20 +752,20 @@ describe("footer: the resources (A-48)", () => {
 
     it("polls ai_usage every period one at a time, and reads nothing while the window is hidden", async () => {
       const resetsAt = futureReset();
-      await start({ ai_usage: usage(19, resetsAt), ...timers({ machineResources: 600_000, aiUsage: 300 }) });
+      await start({ ai_usage: usage({ usedPercent: 19, resetsAt }), ...timers({ machineResources: 600_000, aiUsage: 300 }) });
       await waitForText("#footer-ai", "19%");
       const polled = await mock("ai_usage", holds);
       await waitForCalls(polled);
       await browser.pause(900);
       expect(await callsOf(polled)).toHaveLength(1);
-      await release(polled, usage(25, resetsAt));
+      await release(polled, usage({ usedPercent: 25, resetsAt }));
       await waitForText("#footer-ai", "25%");
       await waitForCalls(polled, 2);
-      await release(polled, usage(26, resetsAt));
+      await release(polled, usage({ usedPercent: 26, resetsAt }));
       await waitForText("#footer-ai", "26%");
 
       await browser.execute(() => Object.defineProperty(document, "hidden", { get: () => true, configurable: true }));
-      const hiddenMock = await mock("ai_usage", usage(30, resetsAt));
+      const hiddenMock = await mock("ai_usage", usage({ usedPercent: 30, resetsAt }));
       await browser.pause(1000);
       expect(await callsOf(hiddenMock)).toEqual([]);
       await browser.execute(() => Object.defineProperty(document, "hidden", { get: () => false, configurable: true }));

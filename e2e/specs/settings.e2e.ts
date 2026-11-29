@@ -643,7 +643,7 @@ describe("settings: Claude", () => {
     await expect(sw).toBeEnabled();
 
     const set = await mock("ai_usage_launchd_set", holds);
-    const usage = await mock("ai_usage", { updatedAt: 0, claude: null });
+    const usage = await mock("ai_usage", { updatedAt: 0, claude: null, antigravity: null });
     await sw.click();
     expect(await waitForCalls(set)).toEqual([{ enabled: false }]);
     await expect(sw).toBeDisabled();

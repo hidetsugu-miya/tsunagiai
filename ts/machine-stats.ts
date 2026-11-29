@@ -1,7 +1,7 @@
-// The load of the machines and the AI weekly usage in the footer (A-48): at the left (`#footer-stats`), CPU and memory of this Mac and each saved environment; before the bell (`#footer-ai`), Claude's weekly usage and reset time; pressed, either opens the pane "リソース" from the right with all of them.
+// The load of the machines and the AI weekly usage in the footer (A-48): at the left (`#footer-stats`), CPU and memory of this Mac and each saved environment; before the bell (`#footer-ai`), Claude's and Antigravity's weekly usage and reset times; pressed, either opens the pane "リソース" from the right with all of them.
 // Rust reads Orca (`machine_resources` every 5 seconds) and `~/.local/share/tsunagiai/ai-usage.json` (`ai_usage` every 60 seconds); this module only reads those commands and draws, as text. A read does not start while the window is hidden or while the one before it is not back, and the machines drawn are always the last answer, so a saved environment that left the list is not drawn or read again.
 import type { AiUsage } from "./bindings/AiUsage";
-import type { ClaudeUsage } from "./bindings/ClaudeUsage";
+import type { AiUsageEntry } from "./bindings/AiUsageEntry";
 import type { MachineResources } from "./bindings/MachineResources";
 import { $, el, span, tag } from "./dom.js";
 import { periodMs } from "./e2e-timers.js";
@@ -30,10 +30,9 @@ function formatReset(unixSecs: number): string {
   return `${pad2(d.getMonth() + 1)}/${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
 }
 
-// Active (unexpired) Claude usage, or null when missing or expired.
-function activeClaude(): ClaudeUsage | null {
-  const c = aiUsage?.claude ?? null;
-  return c !== null && c.resetsAt * 1000 > Date.now() ? c : null;
+// Active (unexpired) AI usage entry, or null when missing or expired.
+function activeEntry(entry: AiUsageEntry | null | undefined): AiUsageEntry | null {
+  return entry != null && entry.resetsAt * 1000 > Date.now() ? entry : null;
 }
 
 const num = (value: number | null) => {
@@ -67,6 +66,12 @@ function drawFooter() {
   button.replaceChildren(...resources.flatMap((m, i): Node[] => (i === 0 ? [machineChip(m)] : [tag("i", "stat-sep"), machineChip(m)])));
 }
 
+function aiGroup(dotClass: string, label: string, entry: AiUsageEntry | null) {
+  const group = span("stat-group", "");
+  group.append(tag("i", `dot-ai ${dotClass}`), stat(label, entry ? entry.usedPercent : null), span("stat-limit", entry ? formatReset(entry.resetsAt) : NONE));
+  return group;
+}
+
 function drawAiFooter() {
   const button = $("footer-ai");
   if (aiUsage === null) {
@@ -74,11 +79,10 @@ function drawAiFooter() {
     button.replaceChildren();
     return;
   }
-  const c = activeClaude();
-  const group = span("stat-group", "");
-  group.append(tag("i", "dot-ai dot-claude"), stat("Claude", c ? c.usedPercent : null), span("stat-limit", c ? formatReset(c.resetsAt) : NONE));
+  const claude = activeEntry(aiUsage.claude);
+  const ag = activeEntry(aiUsage.antigravity);
   button.hidden = false;
-  button.replaceChildren(group);
+  button.replaceChildren(aiGroup("dot-claude", "Claude", claude), tag("i", "stat-sep"), aiGroup("dot-ag", "AG", ag));
 }
 
 // A line of the pane: the key, the number, and under them the small text (the load and the cores, the bytes, the reset) when there is one.
@@ -91,12 +95,14 @@ function row(label: string, value: number | null, sub = "") {
 
 const gb = (bytes: number) => Number((bytes / 1024 ** 3).toFixed(1));
 
+function aiRow(label: string, entry: AiUsageEntry | null) {
+  const sub = entry ? `リセット ${formatReset(entry.resetsAt)}（残り ${Math.max(0, 100 - entry.usedPercent)}%）` : "";
+  return row(label, entry ? entry.usedPercent : null, sub);
+}
+
 function aiSection() {
   const section = tag("section", "res-machine res-ai");
-  section.append(tag("h3", "", "AI 使用量（週次）"));
-  const c = activeClaude();
-  const sub = c ? `リセット ${formatReset(c.resetsAt)}（残り ${Math.max(0, 100 - c.usedPercent)}%）` : "";
-  section.append(row("Claude", c ? c.usedPercent : null, sub));
+  section.append(tag("h3", "", "AI 使用量（週次）"), aiRow("Claude", activeEntry(aiUsage?.claude)), aiRow("Antigravity", activeEntry(aiUsage?.antigravity)));
   return section;
 }
 

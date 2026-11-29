@@ -77,6 +77,7 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .stat-group { display: inline-flex; align-items: center; gap: 6px; }
 .dot-ai { display: inline-block; flex: none; width: 7px; height: 7px; border-radius: 50%; }
 .dot-claude { background: var(--claude); }
+.dot-ag { background: var(--google); }
 .stat-limit { color: var(--muted); font-size: calc(11px * var(--fs)); }
 .stat-num { font-weight: bold; }
 .stat-num.hot { color: var(--warn); }
