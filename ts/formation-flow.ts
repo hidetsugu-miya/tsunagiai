@@ -156,8 +156,8 @@ async function read() {
     if (watching === "flow") void read();
     return;
   }
-  draw(picked !== null);
   if (picked !== null) syncPaneLayout({ kind: "select", tab: childTabId(picked) }, true);
+  else draw();
 }
 
 // Opens the tab of the child that the list asked for when `children` has it with a terminal, and forgets the request either way: a read that does not list it, or lists it with no terminal (a done child whose terminal is gone), leaves the selection as it is. Returns the child's name if picked.
@@ -293,15 +293,15 @@ function syncPaneLayout(op: PaneOp | null, focus: boolean) {
     lastAskedTabs = JSON.stringify(tabs);
     try {
       const answer = await invoke("formation_panes", { layout, tabs, op });
-      if (myEpoch !== paneEpoch || mine !== paneIssued) return;
+      if (myEpoch !== paneEpoch) return;
       layout = answer;
-      draw(focus);
+      if (mine === paneIssued) draw(focus);
     } catch (e) {
-      if (myEpoch !== paneEpoch || mine !== paneIssued) return;
+      if (myEpoch !== paneEpoch) return;
       const first = tabs[0] ?? LEADER_TAB;
       layout = { root: { kind: "pane", id: "p1", tabs, selected: first }, focus: "p1" };
       showFailure("formation-flow", e);
-      draw(focus);
+      if (mine === paneIssued) draw(focus);
     }
   });
 }
