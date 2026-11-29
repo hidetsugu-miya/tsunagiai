@@ -16,6 +16,7 @@ import { initToast, toast } from "./toast.js";
 import { initTooltip } from "./tooltip.js";
 import { setCopy, setCsvReport } from "./database-work.js";
 import { closeFile, initOrcaEditor, openFile, refreshEditors, saveFile, setAutosaveMs, showEditors } from "./orca-editor.js";
+import { initFileDrops } from "./orca-attach.js";
 import { closeDatabaseTab, initDatabaseTabs, restoreDatabaseTab, showDatabaseTabs } from "./orca-database-tabs.js";
 import { closeDefinition, initDefinition, openDefinition, showDefinitions } from "./orca-definition.js";
 import { closeDiff, openDiff, refreshDiffs, showDiffs } from "./orca-diff.js";
@@ -172,6 +173,7 @@ async function init() {
   fillIcons();
   initToast();
   initTooltip();
+  initFileDrops();
   initOrcaTerminal(fail, () => {});
   initOrcaEditor({
     changed: () => {

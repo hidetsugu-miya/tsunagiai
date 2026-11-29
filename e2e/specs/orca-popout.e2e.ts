@@ -6,7 +6,7 @@ import type { OrcaFileText } from "../../ts/bindings/OrcaFileText";
 import type { OrcaSaved } from "../../ts/bindings/OrcaSaved";
 import type { PopoutTab } from "../../ts/bindings/PopoutTab";
 import { charBoxes, CONTENT, typeIn, waitForText } from "../orca-support";
-import { boot, callsOf, copiedTexts, count, databaseCell, databaseColumn, databaseRecords, databaseSqlResult, databaseStructure, mock, onceId, popoutTab, rejects, sendPopoutClose, sendPopoutTab, sendTerm, stubClipboard, textsOf, timers, todoData, waitForCalls, waitForCount, CARD } from "../support";
+import { boot, callsOf, copiedTexts, count, databaseCell, databaseColumn, databaseRecords, databaseSqlResult, databaseStructure, fire, image, mock, note, onceId, PNG, popoutTab, rejects, sendPopoutClose, sendPopoutTab, sendTerm, stubClipboard, textsOf, timers, todoData, waitForCalls, waitForCount, CARD } from "../support";
 
 type Bridge = { __TAURI_INTERNALS__: { invoke: (command: string, args: object) => Promise<unknown> }; __TAURI__: { core: { Channel: new () => object } } };
 
@@ -112,6 +112,63 @@ describe("orca: the window of a tab (A-46)", () => {
     await $("#popout-restore").click();
     expect(await waitForCalls("orca_popout_restore")).toEqual([null]);
     expect(await waitForCalls("orca_stream_terminal_close")).toEqual([{ environment: "Studio", handle: "term_a", generation: shown.generation }]);
+  });
+
+  it("takes a file dropped on the terminal of this machine, marks it while over, and types the path to its handle", async () => {
+    await openWindow(shell, { orca_terminal_read: ["$"] });
+    await waitForCalls("orca_terminal_read");
+    const attach = await mock("orca_attach_file", { text: "/work/example-app/.orca/drops/shot.png ", bracketed: true });
+    const input = await mock("orca_terminal_input", null);
+    expect(await fire("dragover", "#popout-term", [image()])).toBe(true);
+    await expect($("#popout-term")).toHaveElementClass("dropping");
+    expect(await fire("drop", "#popout-term", [image()])).toBe(true);
+    await expect($("#popout-term")).not.toHaveElementClass("dropping");
+    expect(await waitForCalls(attach)).toEqual([{ path: "/work/example-app", name: "shot.png", data: PNG, environment: null }]);
+    expect(await waitForCalls(input)).toEqual([{ handle: "term_a", text: "/work/example-app/.orca/drops/shot.png " }]);
+  });
+
+  it("takes a file dropped on a streamed terminal of a saved environment and sends the path to its stream", async () => {
+    const streamed = popoutTab("orca:term_a", "term_a", "zsh", { environment: "Studio", content: { kind: "terminal", handle: "term_a", path: "/work/example-app", stream: true, ended: false } });
+    await openWindow(streamed);
+    await waitForCalls("orca_stream_terminal");
+    const attach = await mock("orca_attach_file", { text: "'/work/example-app/.orca/drops/notes.txt' ", bracketed: false });
+    const input = await mock("orca_stream_input", null);
+    expect(await fire("dragover", "#popout-term", [note])).toBe(true);
+    await expect($("#popout-term")).toHaveElementClass("dropping");
+    expect(await fire("drop", "#popout-term", [note])).toBe(true);
+    await expect($("#popout-term")).not.toHaveElementClass("dropping");
+    expect(await waitForCalls(attach)).toEqual([{ path: "/work/example-app", name: "notes.txt", data: btoa("hello"), environment: "Studio" }]);
+    expect(await waitForCalls(input)).toEqual([expect.objectContaining({ environment: "Studio", handle: "term_a", text: "'/work/example-app/.orca/drops/notes.txt' " })]);
+  });
+
+  it("cancels a file dropped outside the terminal so the window does not navigate to it, and leaves a drag with no file alone", async () => {
+    await openWindow(shell, { orca_terminal_read: ["$"] });
+    await waitForCalls("orca_terminal_read");
+    const attach = await mock("orca_attach_file", { text: "/work/example-app/.orca/drops/shot.png ", bracketed: true });
+    const before = await browser.execute(() => location.href);
+    expect(await fire("dragover", "#popout-head", [image()])).toBe(true);
+    await expect($("#popout-term")).not.toHaveElementClass("dropping");
+    expect(await fire("drop", "#popout-head", [image()])).toBe(true);
+    expect(await fire("dragover", "document", [image()])).toBe(true);
+    expect(await fire("drop", "document", [image()])).toBe(true);
+    expect(await fire("dragover", "#popout-head", [])).toBe(false);
+    expect(await fire("drop", "document", [])).toBe(false);
+    expect(await browser.execute(() => location.href)).toBe(before);
+    expect(await callsOf(attach)).toEqual([]);
+  });
+
+  it("cancels a file dropped on a non-terminal tab so the window does not navigate to it", async () => {
+    const memo = popoutTab("file:7", "", "memo.md", { label: "", content: { kind: "file", path: "/work/example-app", relative: "notes/memo.md", server: null } });
+    await openWindow(memo, { orca_file_read: { content: "a note\n", crlf: false, signature: "sig-1", language: "plaintext" } satisfies OrcaFileText });
+    await waitForText("a note\n");
+    const attach = await mock("orca_attach_file", { text: "/work/example-app/.orca/drops/shot.png ", bracketed: true });
+    const before = await browser.execute(() => location.href);
+    expect(await fire("dragover", "#popout-file", [image()])).toBe(true);
+    expect(await fire("drop", "#popout-file", [image()])).toBe(true);
+    expect(await fire("drop", "#popout-head", [image()])).toBe(true);
+    expect(await fire("drop", "#popout-file", [])).toBe(false);
+    expect(await browser.execute(() => location.href)).toBe(before);
+    expect(await callsOf(attach)).toEqual([]);
   });
 
   it("pins the window and lets it go: the button says which, and the command is asked for each press", async () => {
