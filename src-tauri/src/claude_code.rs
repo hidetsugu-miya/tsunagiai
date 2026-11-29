@@ -2029,13 +2029,15 @@ mod tests {
             "取り消せない操作",
             "あなたは、環境 `local` の PC で動いています",
             "子は、`local` にも、保存した環境（別の PC）にも起動できます",
-            "orca orchestration send --run {runId} --on {環境} --to {handle}",
-            "`orca orchestration reply`",
+            "別の PC の Claude Code の子も、この PC の子と同じ Dispatch です",
             // The owner sees at once that a child started (#1617).
             "`formation_launch` が `ok: true` を返したら、すぐオーナーに一行で伝えます",
         ] {
             assert!(FORMATION_CLAUDE_MD.contains(needle), "{needle}");
         }
+        assert!(!FORMATION_CLAUDE_MD.contains("Dispatch ではありません"));
+        assert!(!FORMATION_CLAUDE_MD.contains("HELLO"));
+        assert!(!FORMATION_CLAUDE_MD.contains("orca orchestration reply"));
         // A finished child stays until the owner closes it (#912).
         assert!(FORMATION_CLAUDE_MD.contains("明示して頼んだときだけ"));
         assert!(!FORMATION_CLAUDE_MD.contains("codex のレビューの子"));

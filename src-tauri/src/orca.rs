@@ -1674,15 +1674,23 @@ pub(crate) enum RunError {
     Failed(String),
 }
 
-/// Runs `orca` with `args` and returns its stdout. A run past `timeout` is killed. The exit code is not looked at (`parse_output`); stderr is dropped.
-fn run(args: &[String], timeout: Duration) -> Result<String, RunError> {
+/// Runs `orca` with `args` and returns its stdout. When `stdin` is `Some`, those bytes are written to its standard input and the pipe is closed. A run past `timeout` is killed. The exit code is not looked at (`parse_output`); stderr is dropped.
+fn run_with_stdin(
+    args: &[String],
+    stdin: Option<&[u8]>,
+    timeout: Duration,
+) -> Result<String, RunError> {
     for path in locations() {
         let mut command = Command::new(&path);
         // Not the app's own folder: the CLI infers a worktree from the current directory.
         command
             .args(args)
             .current_dir(std::env::temp_dir())
-            .stdin(Stdio::null())
+            .stdin(if stdin.is_some() {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
         let mut child = match command.spawn() {
@@ -1690,6 +1698,12 @@ fn run(args: &[String], timeout: Duration) -> Result<String, RunError> {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
             Err(e) => return Err(RunError::Failed(format!("orca を起動できません: {e}"))),
         };
+        if let (Some(mut pipe), Some(bytes)) = (child.stdin.take(), stdin.map(<[u8]>::to_vec)) {
+            std::thread::spawn(move || {
+                use std::io::Write;
+                let _ = pipe.write_all(&bytes);
+            });
+        }
         let mut stdout = child.stdout.take().unwrap();
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || {
@@ -1708,6 +1722,11 @@ fn run(args: &[String], timeout: Duration) -> Result<String, RunError> {
         };
     }
     Err(RunError::Missing)
+}
+
+/// Runs `orca` with `args` and returns its stdout. A run past `timeout` is killed. The exit code is not looked at (`parse_output`); stderr is dropped.
+fn run(args: &[String], timeout: Duration) -> Result<String, RunError> {
+    run_with_stdin(args, None, timeout)
 }
 
 /// Runs the CLI and gives the `result` of its JSON.
@@ -1986,6 +2005,18 @@ fn not_installed() -> String {
 /// Runs a write of the CLI once and gives its `result`. It is never run again: after a lost reply a second run would post twice (the CLI forbids a fresh retry of a launch).
 pub(crate) fn write(args: &[String]) -> Result<Value, String> {
     let result = call(args, WRITE_TIMEOUT).map_err(message_of)?;
+    check_accepted(&result)?;
+    Ok(result)
+}
+
+/// Runs a write of the CLI once, feeding `stdin` to its standard input, and gives its `result`.
+pub(crate) fn write_with_stdin(
+    args: &[String],
+    stdin: &[u8],
+    timeout: Duration,
+) -> Result<Value, String> {
+    let out = run_with_stdin(args, Some(stdin), timeout).map_err(message_of)?;
+    let result = parse_output(&out)?;
     check_accepted(&result)?;
     Ok(result)
 }
