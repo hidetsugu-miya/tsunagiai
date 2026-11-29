@@ -340,6 +340,12 @@ function showVisibleTerminals(focus: boolean) {
     held.add(placement.id);
     if (focus && pane.id === layout.focus) focusHandle = placement.id;
   }
+  const leader = leaderPaneHost();
+  const leaderHost = leader?.host ?? null;
+  const leaderChanged = leaderHost !== shownLeaderHost;
+  shownLeaderHost = leaderHost;
+  // When the leader's tab is hidden (covered by a child or a decision page), park or hide it before mounting a child terminal into the same pane host so the two never share the host and the child keeps focus.
+  if (leaderHost === null && leaderChanged) onTab(true);
   const key = placements.map((p) => `${p.id}@${p.source.kind}`).join(",");
   if (placements.length === 0) {
     if (shownChildKey !== "") {
@@ -350,11 +356,7 @@ function showVisibleTerminals(focus: boolean) {
     shownChildKey = key;
     showTerminals(placements, focusHandle, OWNER);
   }
-  const leader = leaderPaneHost();
-  const leaderHost = leader?.host ?? null;
-  const leaderChanged = leaderHost !== shownLeaderHost;
-  shownLeaderHost = leaderHost;
-  if (leaderChanged || (focus && leader?.focused)) onTab(focus || leaderChanged);
+  if (leaderHost !== null && (leaderChanged || (focus && leader?.focused))) onTab(focus || leaderChanged);
 }
 
 const hasPage = (name: string) => children.some((c) => c.name === name && c.pendingPage !== null);

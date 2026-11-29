@@ -2486,6 +2486,57 @@ describe("orchestration mode: the orchestrator of a formation of a saved environ
     expect(await callsOf("orca_terminal_read")).toEqual([]);
   });
 
+  it("keeps the leader's stream open when a decision page opens and is answered (#1636)", async () => {
+    const overview = orcaOverview([], [], { target: "Studio", environments: ["Studio"] });
+    const children = [formationChild("req-login", "working", { environment: "Studio", pendingPage: { title: "要件の未決事項", atMs: Date.now() - 60_000 } })];
+    const page = decisionPage({ pageKind: "approval", subject: "design", what: "変更です", qualityLoop: null });
+    await openList({ formation_list: remote("Studio"), formation_leaders: { "studio-work": terminal("Studio") }, formation_children: children, formation_page_read: page, orca_overview: overview, formation_consents: [formationConsent("Studio")] }, null);
+    await waitForCalls("orca_stream_open");
+    await sendStream(streamList([], []));
+    await row("studio-work").click();
+    await waitForCalls("orca_stream_terminal", 1);
+    await sendTerm({ kind: "snapshot", data: "$ claude\r\n> leader ready", cols: 80, rows: 24 });
+    await browser.waitUntil(async () => (await orchestratorText()).includes("leader ready"), { timeoutMsg: "the leader terminal never showed" });
+    const pageCard = $('#formation-flow-pages [data-page-card="req-login"]');
+    await pageCard.waitForDisplayed();
+    await pageCard.click();
+    await expect($(".formation-page")).toBeDisplayed();
+    await $('.formation-page .fp-verdict input[value="approve"]').click();
+    await $(".formation-page .fp-send-btn").click();
+    await waitForCalls("formation_page_answer", 1);
+    await expect($("#formation-tab-leader-main")).toHaveAttribute("aria-selected", "true");
+    await browser.waitUntil(async () => (await orchestratorText()).includes("leader ready"), { timeoutMsg: "the leader terminal never returned" });
+    const leaderStreams = (await callsOf("orca_stream_terminal")).filter((c) => (c as { handle: string }).handle === "term_orch");
+    const leaderCloses = (await callsOf("orca_stream_terminal_close")).filter((c) => (c as { handle: string }).handle === "term_orch");
+    expect(leaderStreams).toHaveLength(1);
+    expect(leaderCloses).toEqual([]);
+  });
+
+  it("keeps the leader's stream open when switching to a child tab and back, keeps the child terminal visible, and closes the leader's stream when leaving the formation (#1636)", async () => {
+    const overview = orcaOverview([], [], { target: "Studio", environments: ["Studio"] });
+    const children = [formationChild("api-update", "working")];
+    await openList({ formation_list: remote("Studio"), formation_leaders: { "studio-work": terminal("Studio") }, formation_children: children, orca_terminal_read: ["$ claude", "> child ready"], orca_overview: overview, formation_consents: [formationConsent("Studio")] }, null);
+    await waitForCalls("orca_stream_open");
+    await sendStream(streamList([], []));
+    await row("studio-work").click();
+    await waitForCalls("orca_stream_terminal", 1);
+    await sendTerm({ kind: "snapshot", data: "$ claude\r\n> leader ready", cols: 80, rows: 24 });
+    await browser.waitUntil(async () => (await orchestratorText()).includes("leader ready"), { timeoutMsg: "the leader terminal never showed" });
+    await browser.waitUntil(async () => (await cardNames()).includes("api-update"));
+    await card("api-update").click();
+    await expect($('.formation-tabs [data-child="api-update"]')).toHaveAttribute("aria-selected", "true");
+    await expect($(".formation-term")).toBeDisplayed();
+    await browser.waitUntil(async () => (await screenText()).includes("child ready"), { timeoutMsg: "the child terminal never showed" });
+    expect((await callsOf("orca_stream_terminal_close")).filter((c) => (c as { handle: string }).handle === "term_orch")).toEqual([]);
+    await $("#formation-tab-leader-main").click();
+    await expect($("#formation-tab-leader-main")).toHaveAttribute("aria-selected", "true");
+    await browser.waitUntil(async () => (await orchestratorText()).includes("leader ready"), { timeoutMsg: "the leader terminal never returned" });
+    expect((await callsOf("orca_stream_terminal")).filter((c) => (c as { handle: string }).handle === "term_orch")).toHaveLength(1);
+    expect((await callsOf("orca_stream_terminal_close")).filter((c) => (c as { handle: string }).handle === "term_orch")).toEqual([]);
+    await row("formation").click();
+    await browser.waitUntil(async () => (await callsOf("orca_stream_terminal_close")).some((c) => (c as { handle: string }).handle === "term_orch"), { timeoutMsg: "the leader stream was not closed when switching formations" });
+  });
+
   // #943: Claude Code ends, the terminal ends with it (the sentence replaces the login shell) and leaves the list of its Orca. The screen reads no more, keeps the last screen, and asks Rust for the leader again when the formation is shown next.
   it("stops reading a mirrored terminal that its Orca no longer lists, and asks for the leader again when the formation is pressed next", async () => {
     await openList({ formation_list: remote(), formation_leaders: { "studio-work": terminal() }, ...SHOWN }, "studio-work");
