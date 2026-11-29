@@ -115,16 +115,21 @@ describe("database", () => {
 });
 
 describe("database: register", () => {
-  it("takes the place of the work pane from the plus, with the fields of a connection (the host, the port 3306 and the script all shown) and no tab", async () => {
+  it("opens as a centered modal over a scrim from the plus without hiding the work pane, with the fields of a connection (the host, the port 3306 and the script all shown) and no tab", async () => {
     await openDatabase([]);
     await pressAdd();
     await expect($("#database-edit")).toBeDisplayed();
+    await expect($("#database-edit")).toHaveElementClass("scrim");
     await expect($("#database-form")).toBeDisplayed();
-    await expect($("#database-pane")).not.toBeDisplayed();
+    await expect($("#database-pane")).toBeDisplayed();
     await expect($("#database-side")).toBeDisplayed();
+    await expect($("#database-form")).toHaveAttribute("role", "dialog");
+    await expect($("#database-form")).toHaveAttribute("aria-modal", "true");
     await expect($("#database-form")).toHaveAttribute("aria-label", "接続を追加");
     await expect($("#database-form h1")).toHaveText("接続を追加");
-    expect(await textsOf("#database-form .database-edit-head button")).toEqual([""]);
+    expect(await textsOf("#database-form .database-edit-head button")).toEqual(["", ""]);
+    await expect($("#database-form .database-edit-close")).toHaveAttribute("aria-label", "閉じる");
+    await expect($("#database-form .database-edit-close svg")).toExist();
     expect(await textsOf("#database-form .database-edit-foot button")).toEqual(["接続をテスト", "キャンセル", "保存"]);
     const row = await browser.execute(() => {
       const rect = (s: string) => document.querySelector(s)!.getBoundingClientRect();
@@ -134,15 +139,16 @@ describe("database: register", () => {
       const probe = rect(".database-edit-foot > button");
       const actions = rect(".database-edit-actions");
       const buttons = [...document.querySelectorAll(".database-edit-foot button")].map((b) => b.getBoundingClientRect().top);
-      return { under: foot.top >= body.bottom, bottom: Math.round(form.bottom - foot.bottom), probeLeft: Math.round(probe.left - foot.left), actionsRight: Math.round(foot.right - actions.right), sameRow: Math.max(...buttons) - Math.min(...buttons) < 2, apart: actions.left > probe.right };
+      return { width: Math.round(form.width), under: foot.top >= body.bottom, bottom: Math.round(form.bottom - foot.bottom), probeLeft: Math.round(probe.left - foot.left), actionsRight: Math.round(foot.right - actions.right), sameRow: Math.max(...buttons) - Math.min(...buttons) < 2, apart: actions.left > probe.right };
     });
+    expect(row.width).toBeLessThanOrEqual(560);
     expect(row.under).toBe(true);
-    expect(row.bottom).toBe(0);
+    expect(row.bottom).toBeLessThanOrEqual(2);
     expect(row.sameRow).toBe(true);
     expect(row.apart).toBe(true);
     expect(row.probeLeft).toBeLessThanOrEqual(32);
     expect(row.actionsRight).toBeLessThanOrEqual(32);
-    expect(await count(".scrim")).toBe(0);
+    expect(await count(".scrim")).toBe(1);
     expect(await count("#database-form .database-tab")).toBe(0);
     expect(await count('#database-form [role="tablist"]')).toBe(0);
     await expect(field("dbHost")).toBeDisplayed();
@@ -157,10 +163,23 @@ describe("database: register", () => {
     expect(await browser.execute(() => document.getElementById("content")!.inert)).toBe(false);
   });
 
-  it("lists the fields in order, the host and the port before the optional script, and keeps what was typed in each", async () => {
+  it("lists the fields in two columns with the host and port side by side before the optional script, and keeps what was typed in each", async () => {
     await openDatabase([]);
     await $("#database-add").click();
-    expect(await textsOf("#database-form label.database-field .database-label")).toEqual(["接続名", "ユーザー名", "パスワード", "DB のホスト", "ポート", "事前スクリプト"]);
+    expect(await textsOf("#database-form .database-label")).toEqual(["接続名", "ホスト", "ポート", "ユーザー名", "パスワード", "事前スクリプト"]);
+    const layout = await browser.execute(() => {
+      const rect = (s: string) => document.querySelector(s)!.getBoundingClientRect();
+      const nameLabel = rect('label[for="database-field-name"]');
+      const nameInput = rect("#database-field-name");
+      const host = rect("#database-field-host");
+      const port = rect("#database-field-port");
+      return {
+        twoCol: nameLabel.right <= nameInput.left && Math.abs(nameLabel.top - nameInput.top) < 12,
+        hostPortRow: host.right < port.left && Math.abs(host.top - port.top) < 2,
+      };
+    });
+    expect(layout.twoCol).toBe(true);
+    expect(layout.hostPortRow).toBe(true);
     await field("dbHost").setValue("127.0.0.1");
     await field("dbPort").setValue("3307");
     await field("script").setValue("exec forward-port $TSUNAGIAI_PORT");
@@ -248,7 +267,7 @@ describe("database: register", () => {
     expect(await names()).toEqual(["Example direct", "Example new"]);
   });
 
-  it("closes on キャンセル and on Escape, calls nothing, and gives the work pane back", async () => {
+  it("closes on キャンセル, Escape, the close button and a press on the scrim, and calls nothing", async () => {
     await openDatabase([direct]);
     const save = await mock("database_profile_save", databaseProfile("p3", "x"));
     await $("#database-add").click();
@@ -256,12 +275,24 @@ describe("database: register", () => {
     await $("#database-form").$("button=キャンセル").click();
     await expect($("#database-form")).not.toExist();
     await expect($("#database-edit")).not.toBeDisplayed();
+    expect(await count(".scrim")).toBe(0);
     await expect($("#database-pane")).toBeDisplayed();
     await pressAdd();
     await expect(field("name")).toHaveValue("");
     await browser.keys("Escape");
     await expect($("#database-form")).not.toExist();
     await expect($("#database-pane")).toBeDisplayed();
+    await pressAdd();
+    await $("#database-form .database-edit-close").click();
+    await expect($("#database-form")).not.toExist();
+    expect(await count(".scrim")).toBe(0);
+    await pressAdd();
+    await browser.execute((once) => {
+      if (!window.__e2e_once__(once)) return;
+      document.getElementById("database-edit")!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true }));
+    }, onceId());
+    await expect($("#database-form")).not.toExist();
+    expect(await count(".scrim")).toBe(0);
     expect(await callsOf(save)).toEqual([]);
   });
 
@@ -278,12 +309,14 @@ describe("database: register", () => {
 });
 
 describe("database: edit", () => {
-  it("opens the edit pane from the menu of a row with the fields filled, the host, the port and the script of a connection with a script, and a saved password shown as a status, not the password", async () => {
+  it("opens the edit modal from the menu of a row with the fields filled, the host, the port and the script of a connection with a script, and a saved password shown as a status, not the password", async () => {
     await openDatabase();
     await pickFromMenu("p2", 1);
+    await expect($("#database-form")).toHaveAttribute("role", "dialog");
+    await expect($("#database-form")).toHaveAttribute("aria-modal", "true");
     await expect($("#database-form")).toHaveAttribute("aria-label", "接続を編集");
     await expect($("#database-form h1")).toHaveText("接続を編集");
-    await expect($("#database-pane")).not.toBeDisplayed();
+    await expect($("#database-pane")).toBeDisplayed();
     await expect(field("name")).toHaveValue("Example tunnel");
     await expect(field("username")).toHaveValue("reader");
     await expect(field("password")).toHaveValue("");
@@ -376,9 +409,11 @@ describe("database: edit pane, the Claude tab and reload", () => {
     const atEnd = await browser.execute(() => {
       const head = document.querySelector(".database-edit-head")!.getBoundingClientRect();
       const button = document.getElementById("database-edit-terminal")!.getBoundingClientRect();
-      return { inside: button.top >= head.top && button.bottom <= head.bottom, gap: Math.round(head.right - button.right) };
+      const close = document.querySelector(".database-edit-close")!.getBoundingClientRect();
+      return { inside: button.top >= head.top && button.bottom <= head.bottom, beforeClose: button.right <= close.left, gap: Math.round(head.right - close.right) };
     });
     expect(atEnd.inside).toBe(true);
+    expect(atEnd.beforeClose).toBe(true);
     expect(atEnd.gap).toBeLessThanOrEqual(32);
   });
 
@@ -717,8 +752,20 @@ describe("database: test the connection", () => {
     await expect(result()).toHaveElementClass("status");
     await expect(result()).toHaveElementClass("ok");
     await expect(result()).toHaveAttribute("role", "status");
+    const inFoot = await browser.execute(() => {
+      const foot = document.querySelector(".database-edit-foot")!.getBoundingClientRect();
+      const probeRect = document.querySelector(".database-edit-foot > button")!.getBoundingClientRect();
+      const resRect = document.getElementById("database-test-result")!.getBoundingClientRect();
+      const actionsRect = document.querySelector(".database-edit-actions")!.getBoundingClientRect();
+      return {
+        inside: resRect.top >= foot.top && resRect.bottom <= foot.bottom,
+        afterProbe: resRect.left >= probeRect.right,
+        beforeActions: resRect.right <= actionsRect.left,
+      };
+    });
+    expect(inFoot).toEqual({ inside: true, afterProbe: true, beforeActions: true });
     await expect($("#database-form")).toBeDisplayed();
-    await expect($("#database-pane")).not.toBeDisplayed();
+    await expect($("#database-pane")).toBeDisplayed();
     await expect(probe()).toBeEnabled();
     expect(await count(CARDS)).toBe(0);
     expect(await callsOf(save)).toEqual([]);
