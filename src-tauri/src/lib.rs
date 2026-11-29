@@ -1,4 +1,5 @@
 pub mod accounts;
+pub mod ai_usage;
 pub mod app_log;
 pub mod auth;
 pub mod calendar;
@@ -475,6 +476,9 @@ pub fn run() {
             orca_attach::orca_drop_file,
             orca_browse::orca_browse_dir,
             machine_stats::machine_resources,
+            ai_usage::ai_usage,
+            ai_usage::ai_usage_launchd_status,
+            ai_usage::ai_usage_launchd_set,
             orca_pairing::orca_pairing_status,
             orca_pairing::orca_pairing_save,
             orca_pairing::orca_pairing_revoke,

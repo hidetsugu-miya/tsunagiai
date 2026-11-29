@@ -2581,7 +2581,7 @@ a.st-att-title, .st-att > .st-img, .st-att > .st-acc-img { align-self: flex-star
 #st-undo { height: 26px; padding: 0 12px; font-size: calc(12px * var(--fs)); }
 
 /* D-1, D-3: the database screen is the column of connections (like #slack-side, with its divider), which open into databases and tables, and the work pane, which holds the tables of the database that was pressed last. The edit pane that registers or edits a connection takes the place of the work pane. */
-#database { flex: 1; min-height: 0; display: flex; }
+#database { position: relative; flex: 1; min-height: 0; display: flex; }
 #database-side { flex: none; width: clamp(15%, var(--side-w, 20%), 40%); min-width: 0; display: flex; flex-direction: column; background: var(--bar); }
 #database-side-split { flex: none; }
 #database-side-head { flex: none; display: flex; align-items: center; gap: 4px; min-height: var(--header-h); box-sizing: border-box; padding: 0 6px 0 18px; border-bottom: 1px solid var(--line); }
@@ -2718,25 +2718,34 @@ a.st-att-title, .st-att > .st-img, .st-att > .st-acc-img { align-self: flex-star
 .database-grid tr.deleted td { color: var(--danger); text-decoration: line-through; }
 .database-cell-input { box-sizing: border-box; width: 100%; min-width: 8em; margin: -3px 0; padding: 2px 6px; border: 1px solid var(--chip-line); border-radius: 8px; background: var(--surface); color: inherit; font: inherit; }
 .database-cell-input:focus { outline: 2px solid var(--accent); border-color: transparent; }
-/* D-1: the edit pane of a connection takes the place of the work pane: its header has the title and the buttons, and under it are the fields. */
-#database-edit { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
-#database-form { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.database-edit-head { flex: none; display: flex; align-items: center; gap: 12px; box-sizing: border-box; min-height: var(--header-h); padding: 0 24px 0 32px; background: var(--bar); border-bottom: 1px solid var(--line); }
-.database-edit-head h1 { min-width: 0; }
-.database-edit-foot { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; box-sizing: border-box; padding: 12px 24px; background: var(--bar); border-top: 1px solid var(--line); }
-.database-edit-actions { display: flex; gap: 8px; }
+/* D-1: the connection properties modal centered over a .scrim inside #database (leaving #database-pane visible behind it, #database-terminal usable at the right, and .pop / #error-cards above it). */
+#database-edit.database-edit-scrim { position: absolute; inset: 0; z-index: 9; align-items: center; justify-content: center; padding: 24px; box-sizing: border-box; }
+#database:has(> #database-terminal:not([hidden])) #database-edit.database-edit-scrim { right: calc(clamp(25%, var(--terminal-w, 35%), 50%) + 7px); }
+#database-form { width: 100%; max-width: 560px; max-height: 100%; display: flex; flex-direction: column; overflow: hidden; box-sizing: border-box; border: 1px solid var(--chip-line); border-radius: 12px; background: var(--surface); box-shadow: 0 16px 40px rgba(0, 0, 0, .22); }
+.database-edit-head { flex: none; display: flex; align-items: center; gap: 6px; box-sizing: border-box; min-height: 44px; padding: 0 12px 0 16px; background: var(--bar); border-bottom: 1px solid var(--line); }
+.database-edit-head h1 { margin: 0; min-width: 0; font-size: calc(14px * var(--fs)); font-weight: 600; }
+#database-edit-terminal { flex: none; margin-left: auto; width: var(--header-btn); height: var(--header-btn); }
+.database-edit-close { flex: none; width: var(--header-btn); height: var(--header-btn); }
+#database-edit-terminal svg, .database-edit-close svg { width: var(--header-ic); height: var(--header-ic); }
+#database-edit-terminal:hover:not(:disabled), .database-edit-close:hover:not(:disabled) { background: var(--hover); }
+#database-edit-terminal[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); }
+.database-edit-body { flex: 1; min-height: 0; overflow-y: auto; box-sizing: border-box; padding: 16px 20px; font-size: calc(13px * var(--fs)); display: flex; flex-direction: column; gap: 10px; }
+.database-field { display: grid; grid-template-columns: 104px minmax(0, 1fr); align-items: center; gap: 10px; }
+.database-field-top { align-items: start; }
+.database-field-top > .database-label { padding-top: 6px; }
+.database-label { font-size: calc(12px * var(--fs)); font-weight: 600; color: var(--muted); text-align: right; }
+.database-host-port { display: grid; grid-template-columns: minmax(0, 1fr) auto 90px; align-items: center; gap: 8px; }
+.database-port-label { text-align: left; }
+.database-password-wrap { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.database-password-wrap input { flex: 1; }
+.database-password-wrap .status { flex: none; white-space: nowrap; }
+.database-edit-body input { box-sizing: border-box; width: 100%; height: 30px; min-width: 0; padding: 0 10px; border: 1px solid var(--chip-line); border-radius: 8px; font: inherit; background: var(--surface); color: inherit; }
+.database-edit-body input:focus { outline: 2px solid var(--accent); border-color: transparent; }
+.database-script-text { box-sizing: border-box; width: 100%; min-height: 120px; resize: vertical; padding: 8px 10px; border: 1px solid var(--chip-line); border-radius: 8px; background: var(--surface); color: inherit; font-family: var(--editor-family, ui-monospace, Menlo, monospace); font-size: calc(12.5px * var(--fs)); line-height: 1.5; }
+.database-script-text:focus { outline: 2px solid var(--accent); border-color: transparent; }
+.database-edit-foot { flex: none; display: flex; align-items: center; gap: 10px; box-sizing: border-box; padding: 12px 16px; background: var(--bar); border-top: 1px solid var(--line); }
+.database-edit-foot > button { flex: none; }
+.database-test.status { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.database-edit-actions { flex: none; margin-left: auto; display: flex; gap: 8px; }
 .database-edit-foot .text-btn:disabled { opacity: .4; cursor: default; }
 .database-edit-foot .text-btn:disabled:hover { background: var(--surface); }
-#database-edit-terminal { flex: none; margin-left: auto; width: var(--header-btn); height: var(--header-btn); }
-#database-edit-terminal svg { width: var(--header-ic); height: var(--header-ic); }
-#database-edit-terminal:hover:not(:disabled) { background: var(--hover); }
-#database-edit-terminal[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); }
-.database-edit-body { flex: 1; min-height: 0; overflow-y: auto; box-sizing: border-box; width: 100%; max-width: 560px; padding: 16px 24px; font-size: calc(13px * var(--fs)); display: flex; flex-direction: column; gap: 12px; }
-.database-field { display: flex; flex-direction: column; gap: 4px; }
-.database-label { display: flex; align-items: center; gap: 8px; font-size: calc(12px * var(--fs)); font-weight: bold; color: var(--muted); }
-.database-edit-body input { height: 32px; min-width: 0; padding: 0 14px; border: 1px solid var(--chip-line); border-radius: 16px; font: inherit; background: var(--surface); }
-.database-edit-body input:focus { outline: 2px solid var(--accent); border-color: transparent; }
-.database-script-text { box-sizing: border-box; width: 100%; min-height: 200px; resize: vertical; padding: 8px 12px; border: 1px solid var(--chip-line); border-radius: 12px; background: var(--surface); color: inherit; font-family: var(--ff-mono, ) ui-monospace, Menlo, monospace; font-size: calc(13px * var(--fs)); line-height: 1.5; }
-.database-script-text:focus { outline: 2px solid var(--accent); border-color: transparent; }
-.database-edit-body .database-test { margin: 0; }
-.database-test.status { align-self: flex-start; }

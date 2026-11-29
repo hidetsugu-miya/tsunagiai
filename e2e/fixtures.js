@@ -171,7 +171,11 @@ const answers = {
   // A-18: the files and the editor are answered by the spec that opens them; the settings are read at the start.
   editor_settings: { autosaveMs: 1000, autosaveMin: 100, autosaveMax: 3000, autosaveStep: 100 },
   // A-48: the footer reads the load of this Mac; a spec that checks the numbers answers with its own values.
-  machine_resources: [{ environment: null, name: "この Mac", cpuPercent: 38, loadAverage: 4.52, cores: 12, memoryPercent: 10, usedBytes: 6871947674, totalBytes: 68719476736, error: null }],
+  machine_resources: [{ environment: null, name: "my-mac", cpuPercent: 38, loadAverage: 4.52, cores: 12, memoryPercent: 10, usedBytes: 6871947674, totalBytes: 68719476736, error: null }],
+  // A-48 (#1652): no AI usage recorded yet and launchd agent off; specs that show Claude usage or toggle launchd mock these.
+  ai_usage: { updatedAt: 0, claude: null },
+  ai_usage_launchd_status: false,
+  ai_usage_launchd_set: (args) => Boolean(args?.enabled),
   // A-12: this machine's Orca is not paired; a spec that streams its list answers `orca_pairing_status` with a pairing, and one that saves or revokes one mocks `orca_pairing_save` or `orca_pairing_revoke`.
   orca_pairing_status: { paired: false },
   orca_pairing_save: { paired: true },
