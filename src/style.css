@@ -1386,7 +1386,14 @@ button.formation-tab-main:focus-visible { outline: 2px solid var(--accent); outl
 #formation-flow-list li[data-state="working"]::before { height: 2.5px; background: var(--agent-working); }
 #formation-flow-list li[data-state="working"]::after { content: ""; position: absolute; top: -8px; left: -16px; width: 2.5px; height: 24px; background: var(--agent-working); pointer-events: none; }
 #formation-flow-list li[data-state="working"]:first-child::after { top: -10px; height: 26px; }
-#formation-flow-list li[data-state="working"]:has(+ li[data-state="working"])::after { height: auto; bottom: -8px; }
+#formation-flow-list li[data-state="working"]:not([data-talk]):has(+ li[data-state="working"])::after { height: auto; bottom: -8px; }
+/* The trunk from the leader down to a talking child (#1639): vertical dashes in `--hot` flowing along the path, overlaying the working trunk. */
+#formation-flow-list li[data-talk]::after, #formation-flow-list li:has(~ li[data-talk])::after { content: ""; position: absolute; top: -8px; left: -16px; width: 2.5px; height: 24px; background-image: linear-gradient(180deg, var(--hot) 50%, transparent 50%); background-size: 2.5px 6px; animation: formation-talk-trunk 0.6s linear infinite; pointer-events: none; z-index: 1; }
+#formation-flow-list li[data-talk]:first-child::after { top: -10px; height: 26px; }
+#formation-flow-list li:has(~ li[data-talk])::after { height: auto; bottom: -8px; }
+#formation-flow-list li:first-child:has(~ li[data-talk])::after { top: -10px; height: auto; bottom: -8px; }
+#formation-flow-list li[data-talk="in"]::after, #formation-flow-list li:has(~ li[data-talk="in"])::after { animation-direction: reverse; }
+@keyframes formation-talk-trunk { to { background-position-y: 6px; } }
 #formation-flow-list li:has(.formation-card-close) .formation-card { padding-right: 30px; }
 .formation-card-close { position: absolute; top: 6px; right: 7px; }
 .formation-card { display: grid; gap: 2px; width: 100%; min-width: 0; box-sizing: border-box; padding: 6px 9px; border: 1.5px solid var(--line); border-radius: 12px; background: var(--surface); color: inherit; font: inherit; text-align: left; }
@@ -1417,9 +1424,9 @@ button.formation-card { cursor: pointer; }
 /* A child of Codex (#1085): the pale blue ground and text of the compact view's orb (`--codex-bg`, `--codex-fg`), also while it waits (the frame still says the state). */
 .formation-card[data-agent="codex"] { background: var(--codex-bg); color: var(--codex-fg); }
 .formation-card[data-agent="codex"] .formation-card-agent { background: var(--codex-fg); color: var(--on-accent); }
-/* A child that talks with the leader now (#1085): the frame is in the color of its agent (`--hot`: Claude's accent, Codex's blue) and pulses; the branch from the trunk is an arrow of dashes that flow, with a dot that runs along it, toward the child when the leader sends (`out`) and toward the trunk when the child answers (`in`). A thin gray branch stays for the others. */
-.formation-card[data-talk], #formation-flow-list li[data-talk] { --hot: var(--accent); }
-.formation-card[data-talk][data-agent="codex"], #formation-flow-list li[data-talk][data-agent="codex"] { --hot: var(--codex-hot); }
+/* A child that talks with the leader now (#1085, #1639): the frame is in the color of its agent (`--hot`: Claude's accent, Codex's blue) and pulses; the trunk down to it and the branch from the trunk are dashes that flow, with a dot along the branch, toward the child when the leader sends (`out`) and toward the leader when the child answers (`in`). A thin gray branch stays for the others. */
+#formation-flow-list:has(li[data-talk]), .formation-card[data-talk], #formation-flow-list li[data-talk] { --hot: var(--accent); }
+#formation-flow-list:has(li[data-talk][data-agent="codex"]), .formation-card[data-talk][data-agent="codex"], #formation-flow-list li[data-talk][data-agent="codex"] { --hot: var(--codex-hot); }
 .formation-card[data-talk] { border-color: var(--hot); animation: formation-card-pulse 1.4s ease-in-out infinite; }
 @keyframes formation-card-pulse { 0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--hot) 45%, transparent); } 50% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--hot) 0%, transparent); } }
 #formation-flow-list li[data-talk]::before { background: transparent; }
@@ -1441,7 +1448,7 @@ li[data-talk="in"] .formation-talk, li[data-talk="in"] .formation-talk::before {
 /* After the talk stopped: the last line and its time stay on the card, quiet. */
 .formation-card-talk.formation-card-last { color: var(--muted); font-weight: 400; justify-content: space-between; }
 .formation-card-last-line { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-@media (prefers-reduced-motion: reduce) { .formation-card[data-talk], .formation-talk, .formation-talk::before, .formation-talk-dots i { animation: none; } .formation-talk::before { display: none; } .formation-talk-dots i { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .formation-card[data-talk], .formation-talk, .formation-talk::before, .formation-talk-dots i, #formation-flow-list li[data-talk]::after, #formation-flow-list li:has(~ li[data-talk])::after { animation: none; } .formation-talk::before { display: none; } .formation-talk-dots i { opacity: 1; } }
 /* The compact view of the flow pane (A-37): the leader as one orb, one arrow under it that carries dashes down to the children, and each child as one orb with its name under it. The frame of an orb has the color of the state of the card. */
 #formation-flow[data-compact="true"] { width: 78px; }
 #formation-flow[data-compact="true"] #formation-flow-head { flex-wrap: wrap; justify-content: center; align-content: center; gap: 4px; padding: 6px 4px; }

@@ -669,6 +669,8 @@ export interface Commands {
   plugin_file_read: { args: { folder: string; path: string; known?: string }; result: OrcaFileText };
   // A-51: saves `content` over the file only when the disk still holds the text whose `signature` is given; the state says whether it was written (`saved`, with the new signature) or why not (`changed`, `missing`, `not-utf8`).
   plugin_file_write: { args: { folder: string; path: string; content: string; crlf: boolean; signature: string }; result: OrcaSaved };
+  // A-51 (#1644): saves a file dropped or pasted on a plugin terminal (`data` is base64, up to 20 MiB) into `app_config_dir/plugin-drops/{folder}/` (outside the plugin folder) and answers `AttachedFile { text, bracketed }`, identical to A-10.
+  plugin_attach_file: { args: { folder: string; name: string; data: string }; result: AttachedFile };
   // A-28: adds a line to the app's log (`app-log.jsonl` in the config folder): the weight, the place and a few words of what happened, never a token, a mail, a message, what a terminal printed or what was typed. The text is cut to 500 characters and a word shaped like a token is masked. An empty text is an error in Japanese. Answers null.
   log_write: { args: { level: LogLevel; source: string; message: string }; result: null };
   // A-28: the lines of the log of the last 30 days, the newest first.
