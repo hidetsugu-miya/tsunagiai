@@ -6,8 +6,8 @@ use std::{
     collections::HashMap,
     io::{Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
-    sync::Mutex,
-    time::{Duration, Instant},
+    sync::{Mutex, OnceLock},
+    time::{Duration, Instant, SystemTime},
 };
 
 use serde::{Deserialize, Serialize};
@@ -137,7 +137,12 @@ pub fn append(config: &Path, formation: &str, message: &FormationMessage) -> Res
         .append(true)
         .open(&path)
         .and_then(|mut file| file.write_all(line.as_bytes()))
-        .map_err(|e| format!("{} に書けません: {e}", path.display()))
+        .map_err(|e| format!("{} に書けません: {e}", path.display()))?;
+    screen_cache()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(&(config.to_path_buf(), formation.to_owned()));
+    Ok(())
 }
 
 /// The last `READ_RECORDS` messages of the record of `formation`, oldest first. A missing or unusable record reads as none, and a line that is not a message is passed over.
@@ -325,8 +330,8 @@ pub fn sync_orchestration(
     Ok(appended)
 }
 
-/// The record of `formation` after the messages of its Run were taken in (`sync_orchestration` with this PC's Orca), at most once in `SYNC_EVERY` for each formation: the screen reads every few seconds, and each sync runs a process of Orca. A failed read of the Run leaves the record as it is: what was taken in is shown.
-pub fn read_synced(config: &Path, formation: &str) -> Vec<FormationMessage> {
+/// Runs `sync_orchestration` for `formation` if `SYNC_EVERY` has elapsed since its last sync.
+fn sync_if_due(config: &Path, formation: &str) {
     let key = format!("{}\0{formation}", config.display());
     let due = sync_due(
         &mut SYNCED.lock().unwrap_or_else(|e| e.into_inner()),
@@ -341,10 +346,87 @@ pub fn read_synced(config: &Path, formation: &str) -> Vec<FormationMessage> {
             formation::now_ms(),
         );
     }
+}
+
+/// The record of `formation` after the messages of its Run were taken in (`sync_orchestration` with this PC's Orca), at most once in `SYNC_EVERY` for each formation: the screen reads every few seconds, and each sync runs a process of Orca. A failed read of the Run leaves the record as it is: what was taken in is shown.
+pub fn read_synced(config: &Path, formation: &str) -> Vec<FormationMessage> {
+    sync_if_due(config, formation);
     read(config, formation)
 }
 
-/// The messages of `formation` for the screen: read here for a formation of this Mac, and from the server of its PC for a formation of a saved environment, where its Run is. A formation whose orchestrator was never started on its PC has none.
+/// How long `messages_for_screen` reuses a remote PC's messages before asking its server again, so `formation_children`, `formation_messages` and `formation_instructed` in the same 3-second poll tick share one RPC (#1638).
+const SCREEN_CACHE_TTL: Duration = Duration::from_secs(2);
+/// Entries older than this are pruned from `screen_cache` on write so removed formations do not accumulate.
+const SCREEN_CACHE_PRUNE: Duration = Duration::from_secs(60);
+
+#[derive(Clone, PartialEq, Eq)]
+enum CacheStamp {
+    Local(Option<(Option<SystemTime>, u64)>),
+    Remote(Instant),
+}
+
+struct CachedMessages {
+    stamp: CacheStamp,
+    cached_at: Instant,
+    messages: Vec<FormationMessage>,
+}
+
+fn screen_cache() -> &'static Mutex<HashMap<(PathBuf, String), CachedMessages>> {
+    static CACHE: OnceLock<Mutex<HashMap<(PathBuf, String), CachedMessages>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn local_stamp(config: &Path, formation: &str) -> Option<(Option<SystemTime>, u64)> {
+    let path = formation::dir(config, formation).join(FILE);
+    let meta = std::fs::symlink_metadata(&path).ok()?;
+    if !meta.is_file() {
+        return None;
+    }
+    Some((meta.modified().ok(), meta.len()))
+}
+
+fn store_cache(
+    config: &Path,
+    formation: &str,
+    stamp: CacheStamp,
+    now: Instant,
+    messages: &[FormationMessage],
+) {
+    let mut cache = screen_cache().lock().unwrap_or_else(|e| e.into_inner());
+    cache.retain(|_, entry| now.saturating_duration_since(entry.cached_at) < SCREEN_CACHE_PRUNE);
+    cache.insert(
+        (config.to_path_buf(), formation.to_owned()),
+        CachedMessages {
+            stamp,
+            cached_at: now,
+            messages: messages.to_vec(),
+        },
+    );
+}
+
+fn cached_remote_messages(
+    config: &Path,
+    formation: &str,
+    now: Instant,
+    fetch: impl FnOnce() -> Result<Vec<FormationMessage>, String>,
+) -> Result<Vec<FormationMessage>, String> {
+    let key = (config.to_path_buf(), formation.to_owned());
+    {
+        let cache = screen_cache().lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(entry) = cache.get(&key) {
+            if let CacheStamp::Remote(at) = entry.stamp {
+                if now.saturating_duration_since(at) < SCREEN_CACHE_TTL {
+                    return Ok(entry.messages.clone());
+                }
+            }
+        }
+    }
+    let messages = fetch()?;
+    store_cache(config, formation, CacheStamp::Remote(now), now, &messages);
+    Ok(messages)
+}
+
+/// The messages of `formation` for the screen: read here for a formation of this Mac (cached by file `(mtime, len)`), and from the server of its PC for a formation of a saved environment (cached for `SCREEN_CACHE_TTL`), where its Run is. A formation whose orchestrator was never started on its PC has none.
 pub(crate) fn messages_for_screen(
     config: &Path,
     formation: &str,
@@ -353,17 +435,32 @@ pub(crate) fn messages_for_screen(
     formation::check_name(formation)?;
     let (environment, started) = formation::formation_home(config, formation);
     if environment == LOCAL {
-        return Ok(read_synced(config, formation));
+        sync_if_due(config, formation);
+        let stamp = CacheStamp::Local(local_stamp(config, formation));
+        let key = (config.to_path_buf(), formation.to_owned());
+        {
+            let cache = screen_cache().lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(entry) = cache.get(&key) {
+                if entry.stamp == stamp {
+                    return Ok(entry.messages.clone());
+                }
+            }
+        }
+        let messages = read(config, formation);
+        store_cache(config, formation, stamp, Instant::now(), &messages);
+        return Ok(messages);
     }
     if !started {
         return Ok(Vec::new());
     }
-    formation::on_pc(
-        &environment,
-        open,
-        formation::SAVED_PS_TIMEOUT,
-        async |client| client.messages_read(formation).await,
-    )
+    cached_remote_messages(config, formation, Instant::now(), || {
+        formation::on_pc(
+            &environment,
+            open,
+            formation::SAVED_PS_TIMEOUT,
+            async |client| client.messages_read(formation).await,
+        )
+    })
 }
 
 /// The messages that the leader of the formation `name` and its children sent each other, oldest first (A-37, #1084).
@@ -824,5 +921,55 @@ mod tests {
         assert_eq!(synced.len(), 2);
         assert!(sync_due(&mut synced, "c", start + Duration::from_secs(60)));
         assert_eq!(synced.len(), 1);
+    }
+
+    #[test]
+    fn screen_cache_reuses_remote_within_ttl_and_invalidates_local_on_append() {
+        let config = temp_dir("screen-cache");
+        let open = async |_: &str| -> Result<Client, String> { Err("no connection".into()) };
+        append(&config, "api-work", &message("api-work", "req", 1, "a")).unwrap();
+        assert_eq!(
+            messages_for_screen(&config, "api-work", &open).unwrap(),
+            [message("api-work", "req", 1, "a")]
+        );
+        // Appending invalidates the local cache immediately.
+        append(&config, "api-work", &message("req", "api-work", 2, "DONE")).unwrap();
+        assert_eq!(
+            messages_for_screen(&config, "api-work", &open).unwrap(),
+            [
+                message("api-work", "req", 1, "a"),
+                message("req", "api-work", 2, "DONE"),
+            ]
+        );
+
+        // Remote cache reuses fetched messages within SCREEN_CACHE_TTL and refetches after.
+        let start = Instant::now();
+        let mut fetches = 0usize;
+        let first = cached_remote_messages(&config, "remote-work", start, || {
+            fetches += 1;
+            Ok(vec![message("remote-work", "api", 10, "go")])
+        })
+        .unwrap();
+        let second = cached_remote_messages(
+            &config,
+            "remote-work",
+            start + Duration::from_secs(1),
+            || {
+                fetches += 1;
+                Ok(vec![message("remote-work", "api", 20, "new")])
+            },
+        )
+        .unwrap();
+        assert_eq!(fetches, 1);
+        assert_eq!(second, first);
+        let third =
+            cached_remote_messages(&config, "remote-work", start + SCREEN_CACHE_TTL, || {
+                fetches += 1;
+                Ok(vec![message("remote-work", "api", 20, "new")])
+            })
+            .unwrap();
+        assert_eq!(fetches, 2);
+        assert_eq!(third, [message("remote-work", "api", 20, "new")]);
+        std::fs::remove_dir_all(&config).unwrap();
     }
 }
