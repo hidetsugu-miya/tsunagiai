@@ -16,7 +16,7 @@ const ground = (selector: string) => browser.execute((s) => getComputedStyle(doc
 const starts = async (name = "formation") => (await callsOf("formation_orchestrator")).filter((c) => (c as { name: string }).name === name).length;
 const waitForStarts = (n: number, name = "formation") => browser.waitUntil(async () => (await starts(name)) === n, { timeoutMsg: `formation_orchestrator was not called ${n} times for ${name}` });
 // The text of the leader's terminal that is shown.
-const leaderText = () => $("#formation-term .orca-term-box:not([hidden]) .xterm-rows").getText();
+const leaderText = () => $(".formation-term .orca-term-box:not([hidden]) .xterm-rows").getText();
 // What Orca answers for a terminal that left its list (`NOT_LISTED` of ts/orca-terminal.ts).
 const GONE_TERMINAL = "宛先のターミナルは終了したか、見つかりません。一覧を読み直してください";
 
@@ -143,7 +143,7 @@ describe("development screen: orchestration", () => {
     await expect(button).toHaveAttribute("aria-label", "プロジェクト一覧");
     await expect(button).toHaveAttribute("aria-expanded", "false");
     // It is the first thing in the head, before the tabs.
-    expect(await browser.execute(() => document.getElementById("formation-head")!.firstElementChild!.id)).toBe("formation-list-toggle");
+    expect(await browser.execute(() => document.querySelector(".formation-head")!.firstElementChild!.id)).toBe("formation-list-toggle");
     await button.click();
     await expect($("#orca-list")).toBeDisplayed();
     await expect($("#formation-list-toggle")).not.toBeDisplayed();
@@ -177,9 +177,9 @@ describe("development screen: orchestration", () => {
     await openFormation();
     await waitForStarts(1);
     await $(PROJECT).click();
-    await expect($("#formation-term")).not.toBeDisplayed();
+    await expect($(".formation-term")).not.toBeDisplayed();
     await $(ROW("formation")).click();
-    await expect($("#formation-term")).toBeDisplayed();
+    await expect($(".formation-term")).toBeDisplayed();
     await $("#nav-mail").click();
     await $("#nav-orca").click();
     // The selection was kept while the screen was left.
@@ -365,9 +365,9 @@ describe("orchestration mode: the flow pane", () => {
     expect(await cardNames()).toEqual(["batch-update", "e2e-check", "web-update", "summary", "api-update"]);
     expect(await browser.execute(() => document.querySelectorAll("#formation-flow-list button.formation-card").length)).toBe(4);
     // No tab opens by itself; the card of the launched child opens its tab, and the planned one has no card to press.
-    expect(await count("#formation-tabs-mates .formation-tab")).toBe(0);
+    expect(await count(".formation-tabs .formation-tab:not(#formation-tab-leader)")).toBe(0);
     await card("e2e-check").click();
-    expect(await textsOf("#formation-tabs-mates .formation-tab-name")).toEqual(["e2e-check"]);
+    expect(await textsOf(".formation-tabs .formation-tab:not(#formation-tab-leader) .formation-tab-name")).toEqual(["e2e-check"]);
     expect(await browser.execute(() => document.querySelector('#formation-flow-list [data-name="summary"] .formation-card')!.tagName)).toBe("DIV");
   });
 
@@ -608,7 +608,7 @@ describe("orchestration mode: the panes beside the list", () => {
 // A-37: the view of the flow, and the session of the selected child under it.
 const selectedCard = () => browser.execute(() => [...document.querySelectorAll<HTMLElement>('#formation-flow-list [aria-pressed="true"]')].map((e) => e.dataset.child ?? null));
 const card = (name: string) => $(`#formation-flow-list [data-child="${name}"]`);
-const screenText = () => $("#formation-teammate-term .orca-term-box:not([hidden]) .xterm-rows").getText();
+const screenText = () => $(".formation-term .orca-term-box:not([hidden]) .xterm-rows").getText();
 // The reads of the children's terminals: the leader's terminal of this Mac (`term_leader_{name}` of `e2e/fixtures.js`) is mirrored too while the leader's tab is shown (#1579).
 const childReads = async () => (await callsOf("orca_terminal_read")).filter((c) => !(c as { handle: string }).handle.startsWith("term_leader_"));
 const readHandles = async () => [...new Set((await childReads()).map((c) => (c as { handle: string }).handle))];
@@ -622,7 +622,7 @@ async function openFirst(children: unknown) {
   const target = waiting ?? list.find((c) => c.state === "working");
   if (!target) return;
   await $(`#formation-flow-list [data-child="${target.name}"]`).click();
-  await expect($(`#formation-tabs-mates [data-child="${target.name}"]`)).toHaveAttribute("aria-selected", "true");
+  await expect($(`.formation-tabs [data-child="${target.name}"]`)).toHaveAttribute("aria-selected", "true");
 }
 
 async function openSession(children: unknown, extra: Record<string, unknown> = {}) {
@@ -634,7 +634,7 @@ async function openSession(children: unknown, extra: Record<string, unknown> = {
 // Presses the card of each child named, in this order, so that their tabs are open (the last pressed is the selected one).
 async function openTabs(names: string[]) {
   for (const name of names) await $(`#formation-flow-list [data-child="${name}"]`).click();
-  await browser.waitUntil(async () => (await textsOf("#formation-tabs-mates .formation-tab-name")).length === names.length);
+  await browser.waitUntil(async () => (await textsOf(".formation-tabs .formation-tab:not(#formation-tab-leader) .formation-tab-name")).length === names.length);
 }
 
 describe("orchestration mode: the view of the flow", () => {
@@ -677,19 +677,19 @@ describe("orchestration mode: the view of the flow", () => {
     await openFlow(mixed());
     await browser.waitUntil(async () => (await cardNames()).length === 5);
     await browser.pause(WAIT * 2);
-    expect(await textsOf("#formation-tabs .formation-tab-name")).toEqual(["リーダー"]);
+    expect(await textsOf(".formation-tabs .formation-tab-name")).toEqual(["リーダー"]);
     await openTabs(["api-update", "web-update", "batch-update"]);
-    expect(await textsOf("#formation-tabs .formation-tab-name")).toEqual(["リーダー", "batch-update", "web-update", "api-update"]);
-    expect(await count("#formation-tabs .formation-tab-effort")).toBe(0);
-    expect(await count('#formation-tabs-mates .formation-tab[data-state="planned"]')).toBe(0);
-    expect(await textsOf("#formation-tabs-mates .formation-tab-mark")).toEqual(["◐", "●", "✓"]);
-    expect(await browser.execute(() => document.getElementById("formation-tabs")!.getAttribute("role"))).toBe("tablist");
-    const marks = (state: string) => `#formation-tabs-mates .formation-tab[data-state="${state}"] .formation-tab-mark`;
+    expect(await textsOf(".formation-tabs .formation-tab-name")).toEqual(["リーダー", "batch-update", "web-update", "api-update"]);
+    expect(await count(".formation-tabs .formation-tab-effort")).toBe(0);
+    expect(await count('.formation-tabs .formation-tab:not(#formation-tab-leader)[data-state="planned"]')).toBe(0);
+    expect(await textsOf(".formation-tabs .formation-tab:not(#formation-tab-leader) .formation-tab-mark")).toEqual(["◐", "●", "✓"]);
+    expect(await browser.execute(() => document.querySelector(".formation-tabs")!.getAttribute("role"))).toBe("tablist");
+    const marks = (state: string) => `.formation-tabs .formation-tab:not(#formation-tab-leader)[data-state="${state}"] .formation-tab-mark`;
     expect(await styleOf(marks("done"), "color")).toBe(await resolved("--agent-done"));
     expect(await styleOf(marks("waiting"), "color")).toBe(await resolved("--agent-question"));
     expect(await styleOf(marks("working"), "color")).toBe(await resolved("--agent-working"));
     // The tabs are in the header, and the header is above the terminal.
-    const [head, tabs, term] = [await rectOf("#formation-head"), await rectOf("#formation-tabs"), await rectOf("#formation-teammate-term")];
+    const [head, tabs, term] = [await rectOf(".formation-head"), await rectOf(".formation-tabs"), await rectOf(".formation-term")];
     expect(tabs.top).toBeGreaterThanOrEqual(head.top);
     expect(tabs.bottom).toBeLessThanOrEqual(head.bottom + 1);
     expect(head.bottom).toBeLessThanOrEqual(term.top + 1);
@@ -698,8 +698,8 @@ describe("orchestration mode: the view of the flow", () => {
   it("marks a Codex child by its agent in its tab and on its card, and a Claude Code child has no tag", async () => {
     await openSession([formationChild("api-update", "working"), formationChild("review-codex", "working", { agent: "codex" })]);
     await card("review-codex").click();
-    await expect($('#formation-tabs-mates [data-child="review-codex"]')).toHaveAttribute("aria-selected", "true");
-    expect(await textsOf("#formation-tabs-mates .formation-tab-effort")).toEqual(["codex"]);
+    await expect($('.formation-tabs [data-child="review-codex"]')).toHaveAttribute("aria-selected", "true");
+    expect(await textsOf(".formation-tabs .formation-tab-effort")).toEqual(["codex"]);
     expect(await textsOf("#formation-flow-list .formation-card-agent")).toEqual(["codex"]);
     expect(await textsOf("#formation-flow-list .formation-card-name")).toEqual(["api-update", "review-codex"]);
   });
@@ -709,46 +709,44 @@ describe("orchestration mode: the view of the flow", () => {
     await browser.waitUntil(async () => (await cardNames()).length === 3);
     await card("b-update").click();
     await card("c-update").click();
-    expect(await textsOf("#formation-tabs-mates .formation-tab-name")).toEqual(["b-update"]);
-    expect(await count('#formation-tabs-mates .formation-tab[data-state="planned"]')).toBe(0);
+    expect(await textsOf(".formation-tabs .formation-tab:not(#formation-tab-leader) .formation-tab-name")).toEqual(["b-update"]);
+    expect(await count('.formation-tabs .formation-tab:not(#formation-tab-leader)[data-state="planned"]')).toBe(0);
     // The × of a card closes (deletes) the child, and the cards of the done children have it, whether or not their terminal is still listed.
     expect(await count("#formation-flow-list .formation-card-close")).toBe(2);
     // The × of a tab only hides it.
-    expect(await count("#formation-tabs-mates .formation-tab .formation-card-close")).toBe(0);
+    expect(await count(".formation-tabs .formation-tab:not(#formation-tab-leader) .formation-card-close")).toBe(0);
   });
 
   it("hides a tab with its ×, and leaves the child, its worktree and its card, and shows the leader's tab when it was the selected one", async () => {
     await openSession(mixed());
     await card("batch-update").click();
-    expect(await textsOf("#formation-tabs-mates .formation-tab-name")).toEqual(["batch-update", "web-update"]);
-    expect(await textsOf("#formation-tabs-mates .formation-tab-close")).toEqual(["×", "×"]);
-    expect(await browser.execute(() => [...document.querySelectorAll("#formation-tabs-mates .formation-tab-close")].map((b) => b.getAttribute("aria-label")))).toEqual(["batch-update のタブを閉じる", "web-update のタブを閉じる"]);
+    expect(await textsOf(".formation-tabs .formation-tab:not(#formation-tab-leader) .formation-tab-name")).toEqual(["batch-update", "web-update"]);
+    expect(await textsOf(".formation-tabs .formation-tab-close")).toEqual(["×", "×"]);
+    expect(await browser.execute(() => [...document.querySelectorAll(".formation-tabs .formation-tab-close")].map((b) => b.getAttribute("aria-label")))).toEqual(["batch-update のタブを閉じる", "web-update のタブを閉じる"]);
     // The selected tab is hidden: the leader's tab is shown, and the child is not touched.
-    await $('#formation-tabs-mates [data-hide="batch-update"]').click();
-    expect(await textsOf("#formation-tabs-mates .formation-tab-name")).toEqual(["web-update"]);
+    await $('.formation-tabs [data-hide="batch-update"]').click();
+    expect(await textsOf(".formation-tabs .formation-tab:not(#formation-tab-leader) .formation-tab-name")).toEqual(["web-update"]);
     await expect($("#formation-tab-leader-main")).toHaveAttribute("aria-selected", "true");
-    await expect($("#formation-term")).toBeDisplayed();
-    await expect($("#formation-teammate-term")).not.toBeDisplayed();
+    await expect($(".formation-term")).toBeDisplayed();
     expect(await cardNames()).toEqual(["batch-update", "web-update", "e2e-check", "summary", "api-update"]);
     expect(await selectedCard()).toEqual([]);
     // A tab that is not the selected one is hidden and the selection stays.
     await card("batch-update").click();
-    await $('#formation-tabs-mates [data-hide="web-update"]').click();
-    expect(await textsOf("#formation-tabs-mates .formation-tab-name")).toEqual(["batch-update"]);
-    await expect($('#formation-tabs-mates [data-child="batch-update"]')).toHaveAttribute("aria-selected", "true");
+    await $('.formation-tabs [data-hide="web-update"]').click();
+    expect(await textsOf(".formation-tabs .formation-tab:not(#formation-tab-leader) .formation-tab-name")).toEqual(["batch-update"]);
+    await expect($('.formation-tabs [data-child="batch-update"]')).toHaveAttribute("aria-selected", "true");
     // The card opens the tab again.
     await card("web-update").click();
-    expect(await textsOf("#formation-tabs-mates .formation-tab-name")).toEqual(["batch-update", "web-update"]);
+    expect(await textsOf(".formation-tabs .formation-tab:not(#formation-tab-leader) .formation-tab-name")).toEqual(["batch-update", "web-update"]);
     expect(await callsOf("formation_close_child")).toEqual([]);
   });
 
   it("shows the terminal of the selected child under the tabs, in place of the leader's", async () => {
     await openSession(mixed());
-    await expect($("#formation-teammate-term")).toBeDisplayed();
-    await expect($("#formation-term")).not.toBeDisplayed();
-    await expect($('#formation-tabs-mates [data-child="web-update"]')).toHaveAttribute("aria-selected", "true");
+    await expect($(".formation-term")).toBeDisplayed();
+    await expect($('.formation-tabs [data-child="web-update"]')).toHaveAttribute("aria-selected", "true");
     await expect($("#formation-tab-leader-main")).toHaveAttribute("aria-selected", "false");
-    const [head, term, flow, orchestrator] = [await rectOf("#formation-head"), await rectOf("#formation-teammate-term"), await rectOf("#formation-flow"), await rectOf("#formation-orchestrator")];
+    const [head, term, flow, orchestrator] = [await rectOf(".formation-head"), await rectOf(".formation-term"), await rectOf("#formation-flow"), await rectOf("#formation-orchestrator")];
     expect(head.bottom).toBeLessThanOrEqual(term.top + 1);
     expect(Math.abs(term.bottom - orchestrator.bottom)).toBeLessThan(1);
     expect(Math.abs(term.right - flow.left)).toBeLessThan(1);
@@ -759,19 +757,17 @@ describe("orchestration mode: the view of the flow", () => {
 
   it("selects the leader's tab with its tab and with its card, and shows its terminal", async () => {
     await openSession(mixed());
-    await expect($("#formation-teammate-term")).toBeDisplayed();
+    await expect($(".formation-term")).toBeDisplayed();
     await $("#formation-tab-leader-main").click();
-    await expect($("#formation-term")).toBeDisplayed();
-    await expect($("#formation-teammate-term")).not.toBeDisplayed();
+    await expect($(".formation-term")).toBeDisplayed();
     await expect($("#formation-tab-leader-main")).toHaveAttribute("aria-selected", "true");
     expect(await pressed("#formation-flow-root")).toBe("true");
     // The card of a child brings its tab and its terminal back (the tab of the child is open), and the leader's card does the leader's.
     await card("batch-update").click();
-    await expect($("#formation-teammate-term")).toBeDisplayed();
-    await expect($("#formation-term")).not.toBeDisplayed();
-    await expect($('#formation-tabs-mates [data-child="batch-update"]')).toHaveAttribute("aria-selected", "true");
+    await expect($(".formation-term")).toBeDisplayed();
+    await expect($('.formation-tabs [data-child="batch-update"]')).toHaveAttribute("aria-selected", "true");
     await $("#formation-flow-root").click();
-    await expect($("#formation-term")).toBeDisplayed();
+    await expect($(".formation-term")).toBeDisplayed();
     await expect($("#formation-tab-leader-main")).toHaveAttribute("aria-selected", "true");
   });
 
@@ -779,8 +775,8 @@ describe("orchestration mode: the view of the flow", () => {
     await openSession(mixed());
     await card("batch-update").click();
     await $("#formation-tab-leader-main").click();
-    await $('#formation-tabs-mates [data-child="batch-update"]').click();
-    await expect($('#formation-tabs-mates [data-child="batch-update"]')).toHaveAttribute("aria-selected", "true");
+    await $('.formation-tabs [data-child="batch-update"]').click();
+    await expect($('.formation-tabs [data-child="batch-update"]')).toHaveAttribute("aria-selected", "true");
     expect(await selectedCard()).toEqual(["batch-update"]);
     await mock("orca_terminal_read", ["$ npm test", "実行中"]);
     await browser.waitUntil(async () => (await screenText()).includes("実行中"));
@@ -795,10 +791,9 @@ describe("orchestration mode: the session of a child", () => {
     // A child waits, and the middle pane stays on the leader's tab, where the owner types: nothing is selected, no tab of a child is drawn, and no terminal is read.
     await browser.pause(WAIT * 2);
     expect(await selectedCard()).toEqual([]);
-    expect(await count("#formation-tabs-mates .formation-tab")).toBe(0);
+    expect(await count(".formation-tabs .formation-tab:not(#formation-tab-leader)")).toBe(0);
     await expect($("#formation-tab-leader-main")).toHaveAttribute("aria-selected", "true");
-    await expect($("#formation-term")).toBeDisplayed();
-    await expect($("#formation-teammate-term")).not.toBeDisplayed();
+    await expect($(".formation-term")).toBeDisplayed();
     expect(await childReads()).toEqual([]);
     // The heading has no button that follows a child.
     expect(await count("#formation-follow")).toBe(0);
@@ -809,10 +804,10 @@ describe("orchestration mode: the session of a child", () => {
     await showDoneCards();
     await browser.waitUntil(async () => (await cardNames()).length === 5);
     await card("web-update").click();
-    await expect($('#formation-tabs-mates [data-child="web-update"]')).toHaveAttribute("aria-selected", "true");
+    await expect($('.formation-tabs [data-child="web-update"]')).toHaveAttribute("aria-selected", "true");
     await row("won-2485").click();
     await browser.pause(READ * 2);
-    expect(await count("#formation-tabs-mates .formation-tab")).toBe(0);
+    expect(await count(".formation-tabs .formation-tab:not(#formation-tab-leader)")).toBe(0);
     expect(await selectedCard()).toEqual([]);
     await expect($("#formation-tab-leader-main")).toHaveAttribute("aria-selected", "true");
   });
@@ -820,7 +815,7 @@ describe("orchestration mode: the session of a child", () => {
   it("keeps the selection where it is while the states change, and opens a tab only for a press", async () => {
     await openSession([formationChild("a-update", "working"), formationChild("b-update", "waiting", { minutes: 1 }), formationChild("c-update", "waiting", { minutes: 9 })]);
     expect(await selectedCard()).toEqual(["c-update"]);
-    expect(await textsOf("#formation-tabs-mates .formation-tab-name")).toEqual(["c-update"]);
+    expect(await textsOf(".formation-tabs .formation-tab:not(#formation-tab-leader) .formation-tab-name")).toEqual(["c-update"]);
     await mock("formation_children", [formationChild("a-update", "working"), formationChild("b-update", "working", { minutes: 1 }), formationChild("c-update", "working")]);
     await browser.waitUntil(async () => (await card("b-update").getAttribute("data-state")) === "working");
     expect(await selectedCard()).toEqual(["c-update"]);
@@ -829,7 +824,7 @@ describe("orchestration mode: the session of a child", () => {
     await browser.waitUntil(async () => (await card("a-update").getAttribute("data-state")) === "waiting");
     await browser.pause(WAIT);
     expect(await selectedCard()).toEqual(["c-update"]);
-    expect(await textsOf("#formation-tabs-mates .formation-tab-name")).toEqual(["c-update"]);
+    expect(await textsOf(".formation-tabs .formation-tab:not(#formation-tab-leader) .formation-tab-name")).toEqual(["c-update"]);
   });
 
 
@@ -837,22 +832,21 @@ describe("orchestration mode: the session of a child", () => {
     await openSession([formationChild("p-update", "planned"), formationChild("a-update", "done"), formationChild("b-update", "done")]);
     expect(await selectedCard()).toEqual([]);
     await expect($("#formation-tab-leader-main")).toHaveAttribute("aria-selected", "true");
-    await expect($("#formation-term")).toBeDisplayed();
-    await expect($("#formation-teammate-term")).not.toBeDisplayed();
+    await expect($(".formation-term")).toBeDisplayed();
   });
 
   it("selects a card that is pressed and opens its tab, and keeps the selection when another child waits", async () => {
     await openSession(mixed());
     await card("api-update").click();
     expect(await selectedCard()).toEqual(["api-update"]);
-    await expect($('#formation-tabs-mates [data-child="api-update"]')).toHaveAttribute("aria-selected", "true");
+    await expect($('.formation-tabs [data-child="api-update"]')).toHaveAttribute("aria-selected", "true");
     await expect(card("api-update")).toHaveAttribute("aria-pressed", "true");
     // Another child waits now: the selection stays.
     await mock("formation_children", [formationChild("api-update", "done"), formationChild("web-update", "working"), formationChild("batch-update", "waiting", { minutes: 3 })]);
     await browser.waitUntil(async () => (await card("batch-update").getAttribute("data-state")) === "waiting");
     await browser.pause(WAIT);
     expect(await selectedCard()).toEqual(["api-update"]);
-    expect(await textsOf("#formation-tabs-mates .formation-tab-name")).toEqual(["web-update", "api-update"]);
+    expect(await textsOf(".formation-tabs .formation-tab:not(#formation-tab-leader) .formation-tab-name")).toEqual(["web-update", "api-update"]);
   });
 
 
@@ -864,7 +858,7 @@ describe("orchestration mode: the session of a child", () => {
     await browser.waitUntil(async () => (await cardNames()).includes("closed-one"));
     await card("closed-one").click();
     expect(await selectedCard()).toEqual(["batch-update"]);
-    expect(await textsOf("#formation-tabs-mates .formation-tab-name")).toEqual(["batch-update", "web-update"]);
+    expect(await textsOf(".formation-tabs .formation-tab:not(#formation-tab-leader) .formation-tab-name")).toEqual(["batch-update", "web-update"]);
   });
 
   it("keeps the focus on the card it was on when the cards are drawn again", async () => {
@@ -887,7 +881,7 @@ describe("orchestration mode: the session of a child", () => {
     await mock("orca_terminal_read", ["$ npm test", "実行中"]);
     await browser.waitUntil(async () => (await screenText()).includes("実行中"));
     expect(await readHandles()).toEqual(["term_batch-update"]);
-    expect(await browser.execute(() => document.querySelectorAll("#formation-teammate-term .orca-term-box:not([hidden])").length)).toBe(1);
+    expect(await browser.execute(() => document.querySelectorAll(".formation-term .orca-term-box:not([hidden])").length)).toBe(1);
   });
 
   it("sends the keys typed in the terminal to its child through orca_terminal_input", async () => {
@@ -896,7 +890,7 @@ describe("orchestration mode: the session of a child", () => {
     // The press is made in the page: the driver takes the focus to the button after its click, which a real press does before.
     await browser.execute(() => document.querySelector<HTMLElement>('#formation-flow-list [data-child="batch-update"]')!.click());
     // The press gives the terminal of the session the keyboard.
-    expect(await browser.execute(() => document.getElementById("formation-teammate-term")!.contains(document.activeElement))).toBe(true);
+    expect(await browser.execute(() => document.querySelector(".formation-term")!.contains(document.activeElement))).toBe(true);
     await browser.keys(["c", "d"]);
     await browser.waitUntil(async () => (await callsOf(input)).map((c) => (c as { text: string }).text).join("") === "cd", { timeoutMsg: "the keys were not sent" });
     expect((await callsOf(input)).every((c) => (c as { handle: string }).handle === "term_batch-update")).toBe(true);
@@ -934,13 +928,13 @@ describe("orchestration mode: the session of a child", () => {
     await sendStream(streamList([], []));
     const [call] = await streamed();
     expect(call.handle).toBe("term_lab-update");
-    const host = await rectOf("#formation-teammate-term");
+    const host = await rectOf(".formation-term");
     expect(call.viewport.cols).toBeGreaterThan(10);
     expect(call.viewport.cols).toBeLessThan(Math.ceil(host.right - host.left));
     await sendTerm({ kind: "snapshot", data: "\x1b[31m$ claude\x1b[0m\r\n> 確認します", cols: 80, rows: 24 });
     await browser.waitUntil(async () => (await screenText()).includes("確認します"), { timeoutMsg: "the streamed screen never showed" });
     // The color of the stream is drawn (red is the color 1 of the palette).
-    expect(await browser.execute(() => document.querySelectorAll("#formation-teammate-term .xterm-fg-1").length)).toBeGreaterThan(0);
+    expect(await browser.execute(() => document.querySelectorAll(".formation-term .xterm-fg-1").length)).toBeGreaterThan(0);
     expect(await childReads()).toEqual([]);
   });
 
@@ -1019,15 +1013,16 @@ describe("orchestration mode: the session of a child", () => {
 
   it("keeps the keyboard in the leader's terminal when children start to work, and the press of a card gives it to the terminal of the child", async () => {
     await openSession([formationChild("a-update", "planned")]);
-    await $("#formation-term .orca-term-box:not([hidden]) .xterm-screen").click();
+    await $(".formation-term .orca-term-box:not([hidden]) .xterm-screen").click();
     await mock("formation_children", [formationChild("a-update", "working"), formationChild("b-update", "working")]);
     await browser.waitUntil(async () => (await card("b-update").isExisting()) && (await card("a-update").getAttribute("data-state")) === "working");
     await browser.pause(WAIT);
-    await expect($("#formation-teammate-term")).not.toBeDisplayed();
+    await expect($("#formation-tab-leader-main")).toHaveAttribute("aria-selected", "true");
     expect(await selectedCard()).toEqual([]);
-    expect(await browser.execute(() => document.getElementById("formation-teammate-term")!.contains(document.activeElement))).toBe(false);
+    expect(await browser.execute(() => document.querySelector(".formation-term")!.contains(document.activeElement))).toBe(true);
     await browser.execute(() => document.querySelector<HTMLElement>('#formation-flow-list [data-child="b-update"]')!.click());
-    expect(await browser.execute(() => document.getElementById("formation-teammate-term")!.contains(document.activeElement))).toBe(true);
+    await expect($('.formation-tabs [data-child="b-update"]')).toHaveAttribute("aria-selected", "true");
+    expect(await browser.execute(() => document.querySelector(".formation-term")!.contains(document.activeElement))).toBe(true);
   });
 
   it("stops reading the terminal of a child that is gone from the list, opens no other tab by itself, and reads the next one when its card is pressed", async () => {
@@ -1038,15 +1033,15 @@ describe("orchestration mode: the session of a child", () => {
     await mock("orca_terminal_read", ["$ next"]);
     await browser.pause(MIRROR * 3);
     expect(await childReads()).toEqual([]);
-    await expect($("#formation-term")).toBeDisplayed();
+    await expect($(".formation-term")).toBeDisplayed();
     await card("batch-update").click();
     await browser.waitUntil(async () => (await readHandles()).join() === "term_batch-update");
     await browser.pause(MIRROR * 3);
     expect(await readHandles()).toEqual(["term_batch-update"]);
     // No child: no read at all.
     await mock("formation_children", []);
-    await expect($("#formation-teammate-term")).not.toBeDisplayed();
-    await expect($("#formation-term")).toBeDisplayed();
+    await expect($("#formation-tab-leader-main")).toHaveAttribute("aria-selected", "true");
+    await expect($(".formation-term")).toBeDisplayed();
     await mock("orca_terminal_read", ["$ none"]);
     await browser.pause(MIRROR * 3);
     expect(await childReads()).toEqual([]);
@@ -1164,7 +1159,7 @@ describe("orchestration mode: close a child from its card", () => {
     await browser.waitUntil(async () => (await cardNames()).join() === "batch-update,e2e-check,summary,api-update");
     await expect(confirm()).not.toExist();
     // The tab of the closed child is gone and the leader's tab is shown; the terminal of the closed one is read no more, and another child's is read when its card is pressed.
-    expect(await count('#formation-tabs-mates [data-child="web-update"]')).toBe(0);
+    expect(await count('.formation-tabs [data-child="web-update"]')).toBe(0);
     await expect($("#formation-tab-leader-main")).toHaveAttribute("aria-selected", "true");
     await mock("orca_terminal_read", ["$ next"]);
     await card("batch-update").click();
@@ -1203,7 +1198,7 @@ describe("orchestration mode: close a child from its card", () => {
   it("closes a done child with the × of its card, after the same confirmation, and takes its card and its tab away", async () => {
     await openSession(mixed());
     await card("api-update").click();
-    expect(await textsOf("#formation-tabs-mates .formation-tab-name")).toEqual(["web-update", "api-update"]);
+    expect(await textsOf(".formation-tabs .formation-tab:not(#formation-tab-leader) .formation-tab-name")).toEqual(["web-update", "api-update"]);
     const close = await mock("formation_close_child", gone);
     await mock("formation_children", without("api-update"));
     await $('#formation-flow-list [data-close="api-update"]').click();
@@ -1213,19 +1208,19 @@ describe("orchestration mode: close a child from its card", () => {
     await yes().click();
     expect(await waitForCalls(close)).toEqual([{ formation: "formation", name: "api-update", force: false, path: null }]);
     await browser.waitUntil(async () => (await cardNames()).join() === "batch-update,web-update,e2e-check,summary");
-    expect(await textsOf("#formation-tabs-mates .formation-tab-name")).toEqual(["web-update"]);
+    expect(await textsOf(".formation-tabs .formation-tab:not(#formation-tab-leader) .formation-tab-name")).toEqual(["web-update"]);
   });
 
   it("gives a tab only the × that hides it, and a card of a child that is not done has no × that deletes", async () => {
     await openSession(mixed());
     await card("api-update").click();
-    expect(await count("#formation-tabs-mates [data-close]")).toBe(0);
-    expect(await count("#formation-tabs-mates [data-hide]")).toBe(2);
+    expect(await count(".formation-tabs [data-close]")).toBe(0);
+    expect(await count(".formation-tabs [data-hide]")).toBe(2);
     expect(await count('#formation-flow-list [data-close="web-update"]')).toBe(0);
     expect(await count('#formation-flow-list [data-close="api-update"]')).toBe(1);
     // Hiding the tab of the done child calls nothing and leaves its card.
     const close = await mock("formation_close_child", gone);
-    await $('#formation-tabs-mates [data-hide="api-update"]').click();
+    await $('.formation-tabs [data-hide="api-update"]').click();
     expect(await callsOf(close)).toEqual([]);
     expect(await count('#formation-flow-list [data-close="api-update"]')).toBe(1);
     expect(await cardNames()).toHaveLength(5);
@@ -1240,7 +1235,7 @@ describe("orchestration mode: close a child from its card", () => {
     await waitForCalls(close);
     await expect($('.pop[role="alertdialog"] h3')).toHaveText("api-update を削除できませんでした");
     await expect(yes()).toHaveText("強制削除");
-    expect(await count('#formation-tabs-mates [data-child="api-update"]')).toBe(1);
+    expect(await count('.formation-tabs [data-child="api-update"]')).toBe(1);
     expect(await cardNames()).toHaveLength(5);
   });
 
@@ -2442,7 +2437,7 @@ describe("orchestration: the read of the list while no formation is selected", (
 describe("orchestration mode: the orchestrator of a formation of a saved environment", () => {
   const remote = (environment = "mac-studio") => formationList([formationEntry("formation"), formationEntry("studio-work", { minutes: 5, environment, projects: [{ environment, repo: "api" }] })]);
   const terminal = (environment = "mac-studio") => ({ environment, handle: "term_orch" });
-  const orchestratorText = () => $("#formation-term .orca-term-box:not([hidden]) .xterm-rows").getText();
+  const orchestratorText = () => $(".formation-term .orca-term-box:not([hidden]) .xterm-rows").getText();
   const SHOWN = { ...timers({ formationFlow: READ, orcaMirror: MIRROR }), orca_terminal_read: ["$ claude", "> リーダーです"], formation_consents: [formationConsent("mac-studio")] };
 
   it("asks for the terminal of the formation and mirrors it in that environment, with no pseudo terminal", async () => {
@@ -2625,13 +2620,13 @@ describe("orchestration mode: the orchestrator of a formation of a saved environ
 // A-41: the decision page of a child, in a tab of the middle pane.
 const MARK_AT = Date.now() - 3 * 60_000;
 const asking = (extra: Record<string, unknown> = {}) => formationChild("req-login", "working", { pendingPage: { title: "要件の未決事項", atMs: MARK_AT }, ...extra });
-const PAGE_TAB = '#formation-tabs-mates [data-page="req-login"]';
+const PAGE_TAB = '.formation-tabs [data-page="req-login"]';
 const OPEN = '#formation-flow-pages [data-page-card="req-login"]';
 const pageCall = () => callsOf("formation_page_read");
 // Whether a fold of the page is open.
 const folded = (selector: string) => browser.execute((s) => document.querySelector<HTMLDetailsElement>(s)!.open, selector);
 // The drawer on the right of the page (#1158): what a fold shows is in the panel in view, and the folds of one owner are its tabs.
-const DRAWER = "#formation-page .fp-drawer";
+const DRAWER = ".formation-page .fp-drawer";
 const PANEL = `${DRAWER} .fp-dr-panel:not([hidden])`;
 const tab = (label: string) => $(DRAWER).$(`button=${label}`);
 const tabs = () => textsOf(`${DRAWER} .fp-dr-tab`);
@@ -2640,7 +2635,7 @@ const drawerTitle = () => rawTextsOf(`${DRAWER} .fp-dr-title`);
 // Opens every row of 「参考」 (a row that opens in place), so that a button in it can be pressed.
 const openReferences = () =>
   browser.execute(() => {
-    for (const row of document.querySelectorAll<HTMLDetailsElement>("#formation-page .fp-ref")) row.open = true;
+    for (const row of document.querySelectorAll<HTMLDetailsElement>(".formation-page .fp-ref")) row.open = true;
   });
 
 // Opens the page of `req-login`: the formation is shown with that child waiting on it, and the card of its page (「開く」) is pressed.
@@ -2648,7 +2643,7 @@ async function openPage(page = decisionPage(), children: unknown[] = [asking()])
   await openFlow(children, { formation_page_read: page });
   await browser.waitUntil(async () => (await cardNames()).length === children.length);
   await $(OPEN).click();
-  await expect($("#formation-page")).toBeDisplayed();
+  await expect($(".formation-page")).toBeDisplayed();
 }
 
 const QUESTION = decisionCard("Q1", {
@@ -2684,9 +2679,9 @@ describe("orchestration mode: the decision page of a child", () => {
     expect(pages.bottom).toBeLessThanOrEqual(root.top);
     expect(root.bottom).toBeLessThanOrEqual(list.top + 1);
     // No tab opens by itself, neither the child's nor the page's, and the page is read only when it is shown.
-    expect(await textsOf("#formation-tabs .formation-tab-name")).toEqual(["リーダー"]);
+    expect(await textsOf(".formation-tabs .formation-tab-name")).toEqual(["リーダー"]);
     await browser.pause(WAIT);
-    expect(await textsOf("#formation-tabs .formation-tab-name")).toEqual(["リーダー"]);
+    expect(await textsOf(".formation-tabs .formation-tab-name")).toEqual(["リーダー"]);
     expect(await pageCall()).toEqual([]);
   });
 
@@ -2703,24 +2698,23 @@ describe("orchestration mode: the decision page of a child", () => {
   it("shows the page in place of the terminal when its card is pressed, and reads it once for the formation and the child", async () => {
     await openPage(decisionPage({ contextLabel: "要件定義 · 未決事項 1 件", title: "要件の未決事項", questions: [QUESTION] }));
     expect(await waitForCalls("formation_page_read", 1)).toEqual([{ name: "formation", child: "req-login" }]);
-    await expect($("#formation-term")).not.toBeDisplayed();
-    await expect($("#formation-teammate-term")).not.toBeDisplayed();
+    await expect($(".formation-term")).not.toBeDisplayed();
     await expect($(PAGE_TAB)).toHaveAttribute("aria-selected", "true");
     await expect($("#formation-tab-leader-main")).toHaveAttribute("aria-selected", "false");
     await expect($(OPEN)).toHaveAttribute("aria-pressed", "true");
-    await expect($("#formation-page .fp-title")).toHaveText("要件の未決事項");
-    await expect($("#formation-page .fp-from")).toHaveText("req-login から");
-    await expect($("#formation-page .fp-context")).toHaveText("要件定義 · 未決事項 1 件");
-    await expect($('#formation-page [data-card="Q1"] .fp-card-title')).toHaveText("ログインに何回失敗したら止めるか");
+    await expect($(".formation-page .fp-title")).toHaveText("要件の未決事項");
+    await expect($(".formation-page .fp-from")).toHaveText("req-login から");
+    await expect($(".formation-page .fp-context")).toHaveText("要件定義 · 未決事項 1 件");
+    await expect($('.formation-page [data-card="Q1"] .fp-card-title')).toHaveText("ログインに何回失敗したら止めるか");
     // A poll that changes nothing reads the page no more.
     await browser.pause(READ * 3);
     expect(await pageCall()).toHaveLength(1);
     // The leader's tab shows the terminal again, and the page is kept for the next time.
     await $("#formation-tab-leader-main").click();
-    await expect($("#formation-term")).toBeDisplayed();
-    await expect($("#formation-page")).not.toBeDisplayed();
+    await expect($(".formation-term")).toBeDisplayed();
+    await expect($(".formation-page")).not.toBeDisplayed();
     await $(PAGE_TAB).click();
-    await expect($("#formation-page .fp-title")).toBeDisplayed();
+    await expect($(".formation-page .fp-title")).toBeDisplayed();
     expect(await pageCall()).toHaveLength(1);
   });
 
@@ -2730,26 +2724,26 @@ describe("orchestration mode: the decision page of a child", () => {
     expect(await count(PAGE_TAB)).toBe(0);
     await $(OPEN).click();
     await expect($(PAGE_TAB)).toHaveAttribute("aria-selected", "true");
-    expect(await textsOf("#formation-tabs-mates .formation-tab-name")).toEqual(["判断: 要件の未決事項"]);
-    await expect($("#formation-page .fp-title")).toBeDisplayed();
-    await expect($("#formation-term")).not.toBeDisplayed();
+    expect(await textsOf(".formation-tabs .formation-tab:not(#formation-tab-leader) .formation-tab-name")).toEqual(["判断: 要件の未決事項"]);
+    await expect($(".formation-page .fp-title")).toBeDisplayed();
+    await expect($(".formation-term")).not.toBeDisplayed();
     // The × hides the tab and the page, and shows the leader's terminal; the card of the page stays and shows it again.
-    expect(await textsOf("#formation-tabs-mates .formation-tab-close")).toEqual(["×"]);
-    await $('#formation-tabs-mates [data-hide-page="req-login"]').click();
+    expect(await textsOf(".formation-tabs .formation-tab-close")).toEqual(["×"]);
+    await $('.formation-tabs [data-hide-page="req-login"]').click();
     expect(await count(PAGE_TAB)).toBe(0);
-    await expect($("#formation-page")).not.toBeDisplayed();
-    await expect($("#formation-term")).toBeDisplayed();
+    await expect($(".formation-page")).not.toBeDisplayed();
+    await expect($(".formation-term")).toBeDisplayed();
     await expect($("#formation-tab-leader-main")).toHaveAttribute("aria-selected", "true");
     await expect($(OPEN)).toHaveAttribute("aria-pressed", "false");
     await $(OPEN).click();
     await expect($(PAGE_TAB)).toHaveAttribute("aria-selected", "true");
-    await expect($("#formation-page .fp-title")).toBeDisplayed();
+    await expect($(".formation-page .fp-title")).toBeDisplayed();
     expect(await pageCall()).toHaveLength(1);
   });
 
   it("draws a question with its options as radios, the recommended one marked with its reason, and free text for その他 only", async () => {
     await openPage(decisionPage({ questions: [QUESTION] }));
-    const card = '#formation-page [data-card="Q1"]';
+    const card = '.formation-page [data-card="Q1"]';
     expect(await textsOf(`${card} .fp-choice-label`)).toEqual(["A5 回で 15 分止める推奨", "B10 回で 15 分止める", "調べてから決めて", "その他"]);
     expect(await count(`${card} input[type="radio"]`)).toBe(4);
     expect(await browser.execute((s) => [...document.querySelectorAll(`${s} .fp-choice`)].map((e) => (e as HTMLElement).dataset.recommended ?? ""), card)).toEqual(["true", "", "", ""]);
@@ -2769,7 +2763,7 @@ describe("orchestration mode: the decision page of a child", () => {
     await expect(cancel).toBeDisabled();
     await expect($(`${card} .fp-text`)).not.toBeDisplayed();
     // The page's one button that sends is in the bottom bar, after 「次の未回答へ」 and 「TOP へ戻る」.
-    expect(await textsOf("#formation-page .fp-bar-bottom button")).toEqual(["次の未回答へ", "TOP へ戻る", "リーダーに送る"]);
+    expect(await textsOf(".formation-page .fp-bar-bottom button")).toEqual(["次の未回答へ", "TOP へ戻る", "リーダーに送る"]);
   });
 
   it("gives the other kinds of card the fixed choices of their kind, and a field for a note", async () => {
@@ -2783,15 +2777,15 @@ describe("orchestration mode: the decision page of a child", () => {
       qualityLoop: { rounds: 2, fixCycles: 1, mustFixResolved: 3 },
     });
     await openPage(approval);
-    const labels = (n: string) => textsOf(`#formation-page [data-card="${n}"] .fp-choice-label`);
+    const labels = (n: string) => textsOf(`.formation-page [data-card="${n}"] .fp-choice-label`);
     expect(await labels("NR-1")).toEqual(["A案 A推奨", "その他"]);
     expect(await labels("MF-1")).toEqual(["指摘のとおり修正する推奨", "今回は対応しない"]);
     expect(await labels("SP-1")).toEqual(["承認推奨", "却下", "保留"]);
-    expect(await textsOf('#formation-page [data-card="SP-1"] .fp-note > span')).toEqual(["理由（却下・保留のとき）"]);
-    expect(await textsOf('#formation-page [data-card="MF-1"] .fp-note > span')).toEqual(["補足（任意）"]);
-    expect(await textsOf("#formation-page .fp-sec")).toEqual(["何が変わるか", "判断が必要 1 件", "未解消の必ず直す指摘 1 件", "構造改善の提案 1 件", "参考", "あなたの判定"]);
-    await $("#formation-page .fp-quality > summary").click();
-    expect(await textsOf("#formation-page .fp-reference .fp-quality .fp-p")).toEqual(["実施回数: 2 回", "MustFix 修正: 1 回", "解消した必ず直す指摘: 3 件"]);
+    expect(await textsOf('.formation-page [data-card="SP-1"] .fp-note > span')).toEqual(["理由（却下・保留のとき）"]);
+    expect(await textsOf('.formation-page [data-card="MF-1"] .fp-note > span')).toEqual(["補足（任意）"]);
+    expect(await textsOf(".formation-page .fp-sec")).toEqual(["何が変わるか", "判断が必要 1 件", "未解消の必ず直す指摘 1 件", "構造改善の提案 1 件", "参考", "あなたの判定"]);
+    await $(".formation-page .fp-quality > summary").click();
+    expect(await textsOf(".formation-page .fp-reference .fp-quality .fp-p")).toEqual(["実施回数: 2 回", "MustFix 修正: 1 回", "解消した必ず直す指摘: 3 件"]);
   });
 
   it("draws the blocks, the facts and the evidence of a card behind 詳しく見る", async () => {
@@ -2872,9 +2866,9 @@ describe("orchestration mode: the decision page of a child", () => {
     });
     await openPage(decisionPage({ questions: [card] }));
     // What 詳しく見る folds is not in the text of the card: it is in the drawer, which opens with the button, as the tabs 詳細 and 根拠 (and the tab of the fold inside 詳細).
-    expect(await count("#formation-page .fp-scroll .fp-facts, #formation-page .fp-scroll .fp-evidence, #formation-page .fp-scroll .fp-callout")).toBe(0);
+    expect(await count(".formation-page .fp-scroll .fp-facts, .formation-page .fp-scroll .fp-evidence, .formation-page .fp-scroll .fp-callout")).toBe(0);
     await expect($(DRAWER)).not.toBeDisplayed();
-    await $('#formation-page [data-card="Q1"] > .fp-fold-btn').click();
+    await $('.formation-page [data-card="Q1"] > .fp-fold-btn').click();
     await expect($(DRAWER)).toBeDisplayed();
     expect(await drawerTitle()).toEqual(["Q1 質問 Q1 — 詳細"]);
     expect(await tabs()).toEqual(["詳細", "詳しい理由", "根拠"]);
@@ -2958,7 +2952,7 @@ describe("orchestration mode: the decision page of a child", () => {
     });
     await openPage(decisionPage({ questions: [card] }));
     // A card with nothing for 詳細 opens 根拠 alone, with no tab to choose.
-    await $('#formation-page [data-card="Q1"] > .fp-fold-btn').click();
+    await $('.formation-page [data-card="Q1"] > .fp-fold-btn').click();
     expect(await drawerTitle()).toEqual(["Q1 質問 Q1 — 根拠"]);
     await expect($(`${DRAWER} .fp-dr-tabs`)).not.toBeDisplayed();
     const more = PANEL;
@@ -2993,8 +2987,8 @@ describe("orchestration mode: the decision page of a child", () => {
     });
     await browser.waitUntil(async () => (await cardNames()).length === 1);
     await $(OPEN).click();
-    await expect($("#formation-page .fp-title")).toHaveText(hostile);
-    expect(await count("#formation-page img, #formation-page b, #formation-tabs img, #formation-flow-list img, #formation-flow-pages img, #formation-flow-pages b")).toBe(0);
+    await expect($(".formation-page .fp-title")).toHaveText(hostile);
+    expect(await count(".formation-page img, .formation-page b, .formation-tabs img, #formation-flow-list img, #formation-flow-pages img, #formation-flow-pages b")).toBe(0);
     expect(await textsOf(PAGE_TAB)).toEqual([`●判断: ${hostile}`]);
     expect(await textsOf(`${OPEN} .formation-card-title`)).toEqual([`判断: ${hostile}`]);
   });
@@ -3002,12 +2996,12 @@ describe("orchestration mode: the decision page of a child", () => {
   it("draws a diagram with Pele as an SVG, and shows the source as text when it cannot", async () => {
     const good = "flowchart TD\n  A[開始] --> B[終了]";
     await openPage(decisionPage({ questions: [decisionCard("Q1", { options: [decisionOption("A", "案", null)], blocks: [{ type: "diagram", mermaid: good, caption: "流れ" }] })], changes: [] }));
-    const box = '#formation-page [data-card="Q1"] .fp-diagram-box';
+    const box = '.formation-page [data-card="Q1"] .fp-diagram-box';
     await browser.waitUntil(async () => (await $(box).getAttribute("data-drawn")) === "true", { timeoutMsg: "Pele never drew the diagram" });
     expect(await count(`${box} svg`)).toBe(1);
     expect(await $(`${box} svg`).getAttribute("aria-label")).toBe("流れ");
     expect(await browser.execute((s) => document.querySelector(s)!.textContent, `${box} svg`)).toContain("開始");
-    expect(await textsOf('#formation-page [data-card="Q1"] figcaption')).toEqual(["流れ"]);
+    expect(await textsOf('.formation-page [data-card="Q1"] figcaption')).toEqual(["流れ"]);
     // The app's icon rule (`svg { width: 20px }`) does not shrink the diagram, and the first diagram of a card that asks is stretched to the width of the card (#1089, #1154).
     const size = await browser.execute((s) => {
       const svg = document.querySelector(s) as SVGSVGElement;
@@ -3025,7 +3019,7 @@ describe("orchestration mode: the decision page of a child", () => {
     expect(size.stroke).toBe("none");
     expect(await browser.execute(() => document.querySelectorAll('script[src$="pele.global.js"]').length)).toBe(1);
     // The diagram is in the card, not behind 詳しく見る.
-    expect(await count('#formation-page [data-card="Q1"] .fp-fold-btn')).toBe(0);
+    expect(await count('.formation-page [data-card="Q1"] .fp-fold-btn')).toBe(0);
   });
 
   it("draws a diagram behind 詳しく見る only when that fold is first opened", async () => {
@@ -3044,14 +3038,14 @@ describe("orchestration mode: the decision page of a child", () => {
         changes: [],
       }),
     );
-    const boxes = '#formation-page [data-card="Q1"] .fp-diagram-box';
+    const boxes = '.formation-page [data-card="Q1"] .fp-diagram-box';
     const inside = `${DRAWER} .fp-diagram-box`;
     await browser.waitUntil(async () => $(`${boxes}[data-drawn="true"]`).isExisting(), { timeoutMsg: "the diagram of the card was not drawn" });
     // The diagram in the closed fold waits: it is not drawn and has no SVG.
     expect(await $(inside).getAttribute("data-pending")).toBe("true");
     expect(await $(inside).getAttribute("data-drawn")).toBe(null);
     expect(await count(`${inside} svg`)).toBe(0);
-    await $('#formation-page [data-card="Q1"] > .fp-fold-btn').click();
+    await $('.formation-page [data-card="Q1"] > .fp-fold-btn').click();
     await browser.waitUntil(async () => (await $(inside).getAttribute("data-drawn")) === "true", { timeoutMsg: "the diagram was not drawn when the fold opened" });
     expect(await count(`${inside} svg`)).toBe(1);
     expect(await $(inside).getAttribute("data-pending")).toBe(null);
@@ -3060,7 +3054,7 @@ describe("orchestration mode: the decision page of a child", () => {
   it("shows the Mermaid source as text when Pele cannot draw the diagram", async () => {
     const bad = "flowchart TD\n  A[開始 --> ((";
     await openPage(decisionPage({ questions: [decisionCard("Q1", { blocks: [{ type: "paragraph", text: "x" }, { type: "diagram", mermaid: bad, caption: null }] })] }));
-    const box = '#formation-page [data-card="Q1"] .fp-diagram-box';
+    const box = '.formation-page [data-card="Q1"] .fp-diagram-box';
     await browser.waitUntil(async () => (await $(box).getAttribute("data-failed")) === "true", { timeoutMsg: "the diagram did not fail" });
     expect(await count(`${box} svg`)).toBe(0);
     expect(await textsOf(`${box} .fp-diagram-source`)).toEqual([bad]);
@@ -3095,7 +3089,7 @@ describe("orchestration mode: the decision page of a child", () => {
     recommendationReason: "予約を失わないから",
     choiceDetails: { investigate: "調べるあいだ予約は今のままです" },
   });
-  const CARD_Q = '#formation-page [data-card="Q1"]';
+  const CARD_Q = '.formation-page [data-card="Q1"]';
 
   it("opens a card that asks with 聞きたいこと, shows the scene and no summary, and draws the image of the screen in the card at 400px with 拡大する", async () => {
     await openPage(decisionPage({ questions: [ASKING] }));
@@ -3202,7 +3196,7 @@ describe("orchestration mode: the decision page of a child", () => {
     await openPage(decisionPage({ pageKind: "approval", subject: "design", what: "変更です", needsUserDecision: [card, { ...card, number: "ND-2", occurrence: { ...card.occurrence!, conditions: ["一つめ", "二つめ"], likelihood: "rare" } }] }));
     // 詳細 holds the occurrence, and the table of the conditions is the tab 根拠 beside it.
     const more = PANEL;
-    await $('#formation-page [data-card="ND-1"] > .fp-fold-btn').click();
+    await $('.formation-page [data-card="ND-1"] > .fp-fold-btn').click();
     expect(await tabs()).toEqual(["詳細", "根拠"]);
     expect(await textsOf(`${more} .fp-h`)).toEqual(["発生条件", "発生頻度", "影響", "検知"]);
     expect(await textsOf(`${more} .fp-meter-cells`)).toEqual(["■■□"]);
@@ -3214,7 +3208,7 @@ describe("orchestration mode: the decision page of a child", () => {
     expect(await textsOf(`${more} .fp-table td`)).toEqual(["KO-01 失敗を増やさない", "満たす", "満たさない"]);
     // Several conditions are a numbered list under the heading that says they must all hold.
     const second = PANEL;
-    await $('#formation-page [data-card="ND-2"] > .fp-fold-btn').click();
+    await $('.formation-page [data-card="ND-2"] > .fp-fold-btn').click();
     expect(await drawerTitle()).toEqual(["ND-2 待たせるか？ — 詳細"]);
     expect(await textsOf(`${second} .fp-h`)).toEqual(["発生条件（すべて重なったときだけ起きる）", "発生頻度", "影響", "検知"]);
     expect(await textsOf(`${second} ol.fp-list li`)).toEqual(["一つめ", "二つめ"]);
@@ -3272,15 +3266,15 @@ describe("orchestration mode: the decision page of a child", () => {
     await openFlow([asking(), formationChild("api-update", "working")], { ...timers({ formationFlow: READ, orcaMirror: MIRROR }), orca_terminal_read: ["$ claude", "> 確認します"], formation_page_read: decisionPage() });
     await browser.waitUntil(async () => (await cardNames()).length === 2);
     await card("api-update").click();
-    await expect($("#formation-teammate-term")).toBeDisplayed();
+    await expect($(".formation-term")).toBeDisplayed();
     await $(OPEN).click();
-    await expect($("#formation-page")).toBeDisplayed();
-    await expect($("#formation-teammate-term")).not.toBeDisplayed();
+    await expect($(".formation-page")).toBeDisplayed();
+    await expect($(".formation-term")).not.toBeDisplayed();
     await mock("formation_children", [formationChild("req-login", "working"), formationChild("api-update", "working")]);
     await browser.waitUntil(async () => !(await $(PAGE_TAB).isExisting()), { timeoutMsg: "the tab never closed" });
-    await expect($("#formation-page")).not.toBeDisplayed();
-    expect(await count("#formation-page > *")).toBe(0);
-    await expect($("#formation-teammate-term")).toBeDisplayed();
+    await expect($(".formation-page")).not.toBeDisplayed();
+    expect(await count(".formation-page > *")).toBe(0);
+    await expect($(".formation-term")).toBeDisplayed();
     expect(await count("#formation-flow-pages .formation-card")).toBe(0);
     await expect($("#formation-flow-pages")).not.toBeDisplayed();
     expect(await textsOf('#formation-flow-list [data-name="req-login"] .formation-card-state')).toEqual(["作業中"]);
@@ -3288,13 +3282,13 @@ describe("orchestration mode: the decision page of a child", () => {
 
   it("reads the page again when the time of the mark changes, and not before", async () => {
     await openPage(decisionPage({ title: "最初のページ" }));
-    await expect($("#formation-page .fp-title")).toHaveText("最初のページ");
+    await expect($(".formation-page .fp-title")).toHaveText("最初のページ");
     await mock("formation_page_read", decisionPage({ title: "置き換えたページ" }));
     await mock("formation_children", [asking({ pendingPage: { title: "置き換えたページ", atMs: MARK_AT + 60_000 } })]);
-    await browser.waitUntil(async () => (await $("#formation-page .fp-title").getText()) === "置き換えたページ", { timeoutMsg: "the page was never read again" });
+    await browser.waitUntil(async () => (await $(".formation-page .fp-title").getText()) === "置き換えたページ", { timeoutMsg: "the page was never read again" });
     expect(await pageCall()).toHaveLength(1);
     await expect($(PAGE_TAB)).toHaveAttribute("aria-selected", "true");
-    expect(await textsOf("#formation-page .fp-title")).toEqual(["置き換えたページ"]);
+    expect(await textsOf(".formation-page .fp-title")).toEqual(["置き換えたページ"]);
   });
 
   it("says why on a card when the page cannot be read, and reads it again when the tab is pressed again", async () => {
@@ -3303,14 +3297,14 @@ describe("orchestration mode: the decision page of a child", () => {
     await $(OPEN).click();
     await waitForCard("$.questions[0].title: 空です");
     await waitForCard("$.what: ありません");
-    expect(await count("#formation-page .fp-title")).toBe(0);
+    expect(await count(".formation-page .fp-title")).toBe(0);
     await mock("formation_page_read", decisionPage({ title: "直したページ" }));
     await $("#formation-tab-leader-main").click();
     await $(PAGE_TAB).click();
-    await expect($("#formation-page .fp-title")).toHaveText("直したページ");
+    await expect($(".formation-page .fp-title")).toHaveText("直したページ");
   });
 
-  const SEND = "#formation-page .fp-send-btn";
+  const SEND = ".formation-page .fp-send-btn";
   const QUESTION_2 = decisionCard("Q2", { title: "いつまでに決めるか", options: [decisionOption("A", "今週", null)], recommendation: "A", recommendationReason: "早い" });
   const answerCalls = () => callsOf("formation_page_answer");
 
@@ -3318,11 +3312,11 @@ describe("orchestration mode: the decision page of a child", () => {
     await openPage(decisionPage({ questions: [QUESTION, QUESTION_2] }));
     await expect($(SEND)).toHaveText("リーダーに送る");
     // An open-questions page has no verdict to choose, and its button is ready.
-    expect(await count("#formation-page .fp-verdict")).toBe(0);
+    expect(await count(".formation-page .fp-verdict")).toBe(0);
     await expect($(SEND)).toBeEnabled();
-    await $('#formation-page [data-card="Q1"] input[value="B"]').click();
-    await $('#formation-page [data-card="Q2"] input[value="other"]').click();
-    await $('#formation-page [data-card="Q2"] .fp-text').setValue("来週の頭");
+    await $('.formation-page [data-card="Q1"] input[value="B"]').click();
+    await $('.formation-page [data-card="Q2"] input[value="other"]').click();
+    await $('.formation-page [data-card="Q2"] .fp-text').setValue("来週の頭");
     await $(SEND).click();
     expect(await waitForCalls("formation_page_answer", 1)).toEqual([
       {
@@ -3349,9 +3343,9 @@ describe("orchestration mode: the decision page of a child", () => {
       qualityLoop: { rounds: 2, fixCycles: 1, mustFixResolved: 3 },
     });
     await openPage(approval);
-    await $('#formation-page [data-card="MF-1"] input[value="skip"]').click();
-    await $('#formation-page [data-card="SP-1"] input[value="reject"]').click();
-    await $('#formation-page [data-card="SP-1"] .fp-text').setValue("重複は減らない");
+    await $('.formation-page [data-card="MF-1"] input[value="skip"]').click();
+    await $('.formation-page [data-card="SP-1"] input[value="reject"]').click();
+    await $('.formation-page [data-card="SP-1"] .fp-text').setValue("重複は減らない");
     await $(`${VERDICT} input[value="approve"]`).click();
     await $(SEND).click();
     expect(await waitForCalls("formation_page_answer", 1)).toEqual([
@@ -3379,17 +3373,17 @@ describe("orchestration mode: the decision page of a child", () => {
   it("keeps the page and the answers, and says why on a card, when the reply could not be sent, and sends again when it is pressed again", async () => {
     await openPage(decisionPage({ questions: [QUESTION, QUESTION_2] }));
     await mock("formation_page_answer", rejects("回答が必要なカードが未回答です: Q2"));
-    await $('#formation-page [data-card="Q1"] input[value="A"]').click();
+    await $('.formation-page [data-card="Q1"] input[value="A"]').click();
     await $(SEND).click();
     await waitForCard("回答が必要なカードが未回答です: Q2");
     // The tab, the page and the choice stay, and the button can be pressed again.
     await expect($(PAGE_TAB)).toBeDisplayed();
-    await expect($("#formation-page .fp-title")).toBeDisplayed();
-    await expect($('#formation-page [data-card="Q1"] input[value="A"]')).toBeSelected();
+    await expect($(".formation-page .fp-title")).toBeDisplayed();
+    await expect($('.formation-page [data-card="Q1"] input[value="A"]')).toBeSelected();
     await expect($(SEND)).toBeEnabled();
     expect(await answerCalls()).toHaveLength(1);
     await mock("formation_page_answer", null);
-    await $('#formation-page [data-card="Q2"] input[value="A"]').click();
+    await $('.formation-page [data-card="Q2"] input[value="A"]').click();
     await $(SEND).click();
     expect(await waitForCalls("formation_page_answer", 1)).toEqual([
       {
@@ -3406,7 +3400,7 @@ describe("orchestration mode: the decision page of a child", () => {
     ]);
   });
 
-  const VERDICT = "#formation-page .fp-verdict";
+  const VERDICT = ".formation-page .fp-verdict";
   const verdictRadio = (key: string) => $(`${VERDICT} input[value="${key}"]`);
   const approvalPage = (extra: Partial<DecisionPage> = {}) =>
     decisionPage({
@@ -3426,7 +3420,7 @@ describe("orchestration mode: the decision page of a child", () => {
     expect(await textsOf(`${VERDICT} .fp-choice-label`)).toEqual(["基本設計を承認する", "基本設計の修正を依頼する"]);
     // The verdict is below the cards, at the end of the page, and the button is in the bottom bar. Nothing is chosen at first.
     expect(await browser.execute((s) => document.querySelector(s)!.nextElementSibling, VERDICT)).toBe(null);
-    expect(await count("#formation-page .fp-bar-bottom .fp-send .fp-send-btn")).toBe(1);
+    expect(await count(".formation-page .fp-bar-bottom .fp-send .fp-send-btn")).toBe(1);
     await expect(verdictRadio("approve")).not.toBeSelected();
     await expect(verdictRadio("revise")).not.toBeSelected();
     await expect($(SEND)).toBeDisabled();
@@ -3443,7 +3437,7 @@ describe("orchestration mode: the decision page of a child", () => {
 
   it("does not let the approval be chosen while a card has its fix chosen, says why, and turns an approval chosen before into the request", async () => {
     await openPage(approvalPage());
-    const fix = $('#formation-page [data-card="MF-1"] input[value="fix"]');
+    const fix = $('.formation-page [data-card="MF-1"] input[value="fix"]');
     const reason = $(`${VERDICT} .fp-verdict-reason`);
     await expect(reason).not.toBeDisplayed();
     await verdictRadio("approve").click();
@@ -3454,12 +3448,12 @@ describe("orchestration mode: the decision page of a child", () => {
     await expect(reason).toBeDisplayed();
     expect(await rawTextsOf(`${VERDICT} .fp-verdict-reason`)).toEqual(["修正を選んだカード（MF-1）があるので、承認は選べません"]);
     // Taking the choice back lets the approval be chosen again, and the request stays chosen.
-    await $('#formation-page [data-card="MF-1"] .fp-cancel').click();
+    await $('.formation-page [data-card="MF-1"] .fp-cancel').click();
     await expect(verdictRadio("approve")).toBeEnabled();
     await expect(verdictRadio("revise")).toBeSelected();
     await expect(reason).not.toBeDisplayed();
     // Another choice of the card is no revision.
-    await $('#formation-page [data-card="MF-1"] input[value="skip"]').click();
+    await $('.formation-page [data-card="MF-1"] input[value="skip"]').click();
     await expect(verdictRadio("approve")).toBeEnabled();
   });
 
@@ -3472,13 +3466,13 @@ describe("orchestration mode: the decision page of a child", () => {
         residualMustFix: [decisionCard("MF-1", { kind: "must-fix", recommendation: "fix", recommendationReason: "落ちる" }), decisionCard("MF-2", { kind: "must-fix", recommendation: "fix", recommendationReason: "遅い" })],
       }),
     );
-    await $('#formation-page [data-card="MF-1"] input[value="fix"]').click();
-    await $('#formation-page [data-card="MF-2"] input[value="fix"]').click();
+    await $('.formation-page [data-card="MF-1"] input[value="fix"]').click();
+    await $('.formation-page [data-card="MF-2"] input[value="fix"]').click();
     await expect(verdictRadio("approve")).toBeDisabled();
     expect(await rawTextsOf(`${VERDICT} .fp-verdict-reason`)).toEqual(["修正を選んだカード（MF-1、MF-2）があるので、承認は選べません"]);
-    await $('#formation-page [data-card="MF-1"] input[value="skip"]').click();
+    await $('.formation-page [data-card="MF-1"] input[value="skip"]').click();
     await expect(verdictRadio("approve")).toBeDisabled();
-    await $('#formation-page [data-card="MF-2"] input[value="skip"]').click();
+    await $('.formation-page [data-card="MF-2"] input[value="skip"]').click();
     await expect(verdictRadio("approve")).toBeEnabled();
   });
 
@@ -3490,7 +3484,7 @@ describe("orchestration mode: the decision page of a child", () => {
     await expect(box).toBeDisplayed();
     await expect(box).toHaveAttribute("aria-label", "修正してほしいこと");
     await box.setValue("画面の名前を直す\n二行目");
-    await $('#formation-page [data-card="MF-1"] input[value="skip"]').click();
+    await $('.formation-page [data-card="MF-1"] input[value="skip"]').click();
     await $(SEND).click();
     expect(await waitForCalls("formation_page_answer", 1)).toEqual([
       {
@@ -3523,12 +3517,12 @@ describe("orchestration mode: the decision page of a child", () => {
     await openPage(approvalPage({ residualMustFix: [] }));
     const line = `${VERDICT} .fp-unanswered`;
     expect(await rawTextsOf(line)).toEqual(["答えていないカードは、この案で送ります: NR-1 A. 案 A、SP-1 承認"]);
-    await $('#formation-page [data-card="NR-1"] input[value="A"]').click();
+    await $('.formation-page [data-card="NR-1"] input[value="A"]').click();
     expect(await rawTextsOf(line)).toEqual(["答えていないカードは、この案で送ります: SP-1 承認"]);
-    await $('#formation-page [data-card="SP-1"] input[value="reject"]').click();
+    await $('.formation-page [data-card="SP-1"] input[value="reject"]').click();
     await expect($(line)).not.toBeDisplayed();
     // Taking an answer back puts the card in the line again.
-    await $('#formation-page [data-card="SP-1"] .fp-cancel').click();
+    await $('.formation-page [data-card="SP-1"] .fp-cancel').click();
     expect(await rawTextsOf(line)).toEqual(["答えていないカードは、この案で送ります: SP-1 承認"]);
   });
 
@@ -3537,8 +3531,8 @@ describe("orchestration mode: the decision page of a child", () => {
     await browser.waitUntil(async () => (await cardNames()).length === 2);
     await card("api-update").click();
     await $(OPEN).click();
-    await expect($("#formation-page")).toBeDisplayed();
-    await $('#formation-page [data-card="Q1"] input[value="A"]').click();
+    await expect($(".formation-page")).toBeDisplayed();
+    await $('.formation-page [data-card="Q1"] input[value="A"]').click();
     await mock("formation_page_answer", holds);
     // The press is made in the page: a second press of the driver would wait for the first.
     await browser.execute((s) => {
@@ -3556,10 +3550,10 @@ describe("orchestration mode: the decision page of a child", () => {
     await mock("formation_children", [formationChild("req-login", "working"), formationChild("api-update", "working")]);
     await release("formation_page_answer", null);
     await browser.waitUntil(async () => !(await $(PAGE_TAB).isExisting()), { timeoutMsg: "the tab never closed" });
-    await expect($("#formation-page")).not.toBeDisplayed();
-    expect(await count("#formation-page > *")).toBe(0);
+    await expect($(".formation-page")).not.toBeDisplayed();
+    expect(await count(".formation-page > *")).toBe(0);
     // The tab that was selected before is shown again, the card of the page is gone, and the card of the child says what the child does.
-    await expect($("#formation-teammate-term")).toBeDisplayed();
+    await expect($(".formation-term")).toBeDisplayed();
     await expect($("#formation-flow-pages")).not.toBeDisplayed();
     expect(await textsOf('#formation-flow-list [data-name="req-login"] .formation-card-state')).toEqual(["作業中"]);
     expect(await answerCalls()).toHaveLength(1);
@@ -3569,17 +3563,17 @@ describe("orchestration mode: the decision page of a child", () => {
     await openList({ formation_list: formationList([formationEntry("formation"), formationEntry("other")]), formation_children: [asking()], formation_page_read: decisionPage() });
     await browser.waitUntil(async () => (await cardNames()).length === 1);
     await $(OPEN).click();
-    await expect($("#formation-page")).toBeDisplayed();
+    await expect($(".formation-page")).toBeDisplayed();
     await mock("formation_children", []);
     await row("other").click();
-    await expect($("#formation-page")).not.toBeDisplayed();
-    expect(await count("#formation-page > *")).toBe(0);
+    await expect($(".formation-page")).not.toBeDisplayed();
+    expect(await count(".formation-page > *")).toBe(0);
     await expect($("#formation-tab-leader-main")).toHaveAttribute("aria-selected", "true");
   });
 
   // The items of the page that the earlier decision pages had (#1156).
   const REQ_CARD = (n: string) => decisionCard(n, { title: `論点 ${n}`, options: [decisionOption("A", "案 A", null), decisionOption("B", "案 B", null)], recommendation: "A", recommendationReason: "単純" });
-  const q = (n: string) => `#formation-page [data-card="${n}"]`;
+  const q = (n: string) => `.formation-page [data-card="${n}"]`;
 
   it("gives a word of terms a tooltip in the body text, and not in a title", async () => {
     await openPage(
@@ -3659,11 +3653,11 @@ describe("orchestration mode: the decision page of a child", () => {
     await expect($(`${q("Q2")} textarea[data-for="hold"]`)).toHaveValue("営業に聞く");
     await expect($(`${q("Q3")} textarea[data-for="other"]`)).toHaveValue("自由な答え");
     await expect($(`${q("Q3")} textarea[data-for="other"]`)).toBeDisplayed();
-    expect(await textsOf("#formation-page .fp-restored")).toEqual(["前の返信文から回答を復元しました。"]);
+    expect(await textsOf(".formation-page .fp-restored")).toEqual(["前の返信文から回答を復元しました。"]);
     // The earlier reply is not shown as text of the page.
-    expect(await count("#formation-page pre")).toBe(0);
+    expect(await count(".formation-page pre")).toBe(0);
     await $(`${q("Q1")} input[value="A"]`).click();
-    expect(await count("#formation-page .fp-restored")).toBe(0);
+    expect(await count(".formation-page .fp-restored")).toBe(0);
     await $(SEND).click();
     expect(await waitForCalls("formation_page_answer", 1)).toEqual([
       {
@@ -3684,14 +3678,14 @@ describe("orchestration mode: the decision page of a child", () => {
   it("restores the free text of a card with fixed choices whether or not it has a choice, and says nothing when nothing is restored", async () => {
     const approval = approvalPage({ previousReply: "（返信）", restored: [{ card: "MF-1", choice: null, note: "見送る理由", provisional: false }] });
     await openPage(approval);
-    await expect($('#formation-page [data-card="MF-1"] textarea[data-for="note"]')).toHaveValue("見送る理由");
-    expect(await count('#formation-page [data-card="MF-1"] input[type="radio"]:checked')).toBe(0);
-    expect(await count("#formation-page .fp-restored")).toBe(1);
+    await expect($('.formation-page [data-card="MF-1"] textarea[data-for="note"]')).toHaveValue("見送る理由");
+    expect(await count('.formation-page [data-card="MF-1"] input[type="radio"]:checked')).toBe(0);
+    expect(await count(".formation-page .fp-restored")).toBe(1);
   });
 
   it("says nothing of a restore when nothing was restored", async () => {
     await openPage(approvalPage());
-    expect(await count("#formation-page .fp-restored")).toBe(0);
+    expect(await count(".formation-page .fp-restored")).toBe(0);
   });
 
   it("lists the design items and the order of implementation of a design approval, and keeps the heading of the group in 承認の対象", async () => {
@@ -3709,28 +3703,28 @@ describe("orchestration mode: the decision page of a child", () => {
         implementationOrder: ["example-api", "example-web"],
       }),
     );
-    expect(await textsOf("#formation-page .fp-sec")).toEqual(["何が変わるか", "設計項目 2 件", "実装順序 2 件", "承認の対象", "判断が必要 1 件", "未解消の必ず直す指摘 1 件", "構造改善の提案 1 件", "参考", "あなたの判定"]);
-    expect(await textsOf("#formation-page .fp-design-item > .fp-ev-path")).toEqual(["DESIGN-01", "DESIGN-02"]);
-    expect(await textsOf("#formation-page .fp-design-item > .fp-p")).toEqual(["最初。概要です（リリース 2）", "二つめ"]);
+    expect(await textsOf(".formation-page .fp-sec")).toEqual(["何が変わるか", "設計項目 2 件", "実装順序 2 件", "承認の対象", "判断が必要 1 件", "未解消の必ず直す指摘 1 件", "構造改善の提案 1 件", "参考", "あなたの判定"]);
+    expect(await textsOf(".formation-page .fp-design-item > .fp-ev-path")).toEqual(["DESIGN-01", "DESIGN-02"]);
+    expect(await textsOf(".formation-page .fp-design-item > .fp-p")).toEqual(["最初。概要です（リリース 2）", "二つめ"]);
     // Only the item whose node was read has 「中身を見る」.
-    expect(await textsOf("#formation-page .fp-design-item > .fp-fold-btn")).toEqual(["中身を見る"]);
-    expect(await textsOf("#formation-page .fp-order li")).toEqual(["example-api", "example-web"]);
+    expect(await textsOf(".formation-page .fp-design-item > .fp-fold-btn")).toEqual(["中身を見る"]);
+    expect(await textsOf(".formation-page .fp-order li")).toEqual(["example-api", "example-web"]);
     // The group of the design items keeps its heading and says where the items are; the other group lists its item.
-    expect(await textsOf("#formation-page .fp-section:not(.fp-design-items) > .fp-h")).toEqual(["設計項目", "共有の設計資料"]);
-    expect(await textsOf("#formation-page .fp-section:not(.fp-design-items) > .fp-muted")).toEqual(["上の「設計項目」に並べています。"]);
-    expect(await textsOf("#formation-page .fp-section .fp-scope-item:not(.fp-design-item) .fp-ev-path")).toEqual(["design.json#/shared/data-model"]);
+    expect(await textsOf(".formation-page .fp-section:not(.fp-design-items) > .fp-h")).toEqual(["設計項目", "共有の設計資料"]);
+    expect(await textsOf(".formation-page .fp-section:not(.fp-design-items) > .fp-muted")).toEqual(["上の「設計項目」に並べています。"]);
+    expect(await textsOf(".formation-page .fp-section .fp-scope-item:not(.fp-design-item) .fp-ev-path")).toEqual(["design.json#/shared/data-model"]);
   });
 
   it("says what the approval covers in a fixed sentence by subject, under 承認の対象 and above the choice of the verdict", async () => {
     await openPage(approvalPage({ subject: "requirement", approvalScope: [{ heading: "要件", design: false, items: [] }] }));
     const sentence = "承認単位は requirement.json の全体です（technical-notes.md は内部調査資料のため承認対象外）。";
-    expect(await textsOf("#formation-page .fp-unit")).toEqual([sentence, sentence]);
+    expect(await textsOf(".formation-page .fp-unit")).toEqual([sentence, sentence]);
     expect(await browser.execute(() => document.querySelector(".fp-verdict .fp-unit")?.nextElementSibling?.tagName)).toBe("FIELDSET");
   });
 
   it("words the sentence of a design approval as the freezing of the design", async () => {
     await openPage(approvalPage({ approvalScope: [{ heading: "設計", design: false, items: [] }] }));
-    const units = await textsOf("#formation-page .fp-unit");
+    const units = await textsOf(".formation-page .fp-unit");
     expect(units).toHaveLength(2);
     expect(units[0]).toContain("「契約」として凍結されます");
     expect(units[0]).toContain("本承認が最後の承認です");
@@ -3750,24 +3744,24 @@ describe("orchestration mode: the decision page of a child", () => {
       }),
     );
     // 「参考」 is a heading with one row for each matter; a row opens in place, closed at first, with its heading as an h3 in the row.
-    expect(await textsOf("#formation-page .fp-reference > .fp-sec")).toEqual(["参考"]);
-    expect(await textsOf("#formation-page .fp-reference .fp-ref > summary > h3")).toEqual(["ビジネス側の確認待ち", "決まったこと", "取り下げた質問", "目標外の事柄", "品質チェックの結果"]);
-    expect(await browser.execute(() => [...document.querySelectorAll<HTMLDetailsElement>("#formation-page .fp-ref")].map((d) => d.open))).toEqual([false, false, false, false, false]);
+    expect(await textsOf(".formation-page .fp-reference > .fp-sec")).toEqual(["参考"]);
+    expect(await textsOf(".formation-page .fp-reference .fp-ref > summary > h3")).toEqual(["ビジネス側の確認待ち", "決まったこと", "取り下げた質問", "目標外の事柄", "品質チェックの結果"]);
+    expect(await browser.execute(() => [...document.querySelectorAll<HTMLDetailsElement>(".formation-page .fp-ref")].map((d) => d.open))).toEqual([false, false, false, false, false]);
     await openReferences();
-    expect(await textsOf("#formation-page .fp-awaiting .fp-settled")).toEqual(["UD-01与信は 1 日で戻す理由: 運用が決めた"]);
-    expect(await textsOf("#formation-page .fp-settled-list .fp-settled")).toEqual(["UD-01与信は 1 日で戻す理由: 運用が決めた仮置き（ビジネス側の確認待ち）", "UD-02宛名は付ける理由: 要望"]);
-    expect(await textsOf("#formation-page .fp-withdrawn .fp-settled")).toEqual(["NR-3目標値取り下げた理由: 回答で決まった"]);
-    expect(await textsOf("#formation-page .fp-noticed .fp-muted")).toEqual(["名指しで依頼したものだけ直します。"]);
-    expect(await textsOf("#formation-page .fp-noticed .fp-p")).toEqual(["文言が揺れています"]);
+    expect(await textsOf(".formation-page .fp-awaiting .fp-settled")).toEqual(["UD-01与信は 1 日で戻す理由: 運用が決めた"]);
+    expect(await textsOf(".formation-page .fp-settled-list .fp-settled")).toEqual(["UD-01与信は 1 日で戻す理由: 運用が決めた仮置き（ビジネス側の確認待ち）", "UD-02宛名は付ける理由: 要望"]);
+    expect(await textsOf(".formation-page .fp-withdrawn .fp-settled")).toEqual(["NR-3目標値取り下げた理由: 回答で決まった"]);
+    expect(await textsOf(".formation-page .fp-noticed .fp-muted")).toEqual(["名指しで依頼したものだけ直します。"]);
+    expect(await textsOf(".formation-page .fp-noticed .fp-p")).toEqual(["文言が揺れています"]);
     // The answer form of a noticed matter: none.
-    expect(await count("#formation-page .fp-noticed input, #formation-page .fp-noticed textarea")).toBe(0);
-    expect(await textsOf("#formation-page .fp-quality .fp-p")).toEqual(["実施回数: 2 回", "解消した必ず直す指摘: 3 件"]);
+    expect(await count(".formation-page .fp-noticed input, .formation-page .fp-noticed textarea")).toBe(0);
+    expect(await textsOf(".formation-page .fp-quality .fp-p")).toEqual(["実施回数: 2 回", "解消した必ず直す指摘: 3 件"]);
   });
 
   it("does not list a provisional decision of a design as waiting for the business side", async () => {
     await openPage(approvalPage({ settledDecisions: [{ id: "UD-01", decision: "決めた", reason: "理由", evidence: [], provisional: true }] }));
-    expect(await count("#formation-page .fp-awaiting")).toBe(0);
-    expect(await count('#formation-page .fp-settled[data-provisional="true"]')).toBe(0);
+    expect(await count(".formation-page .fp-awaiting")).toBe(0);
+    expect(await count('.formation-page .fp-settled[data-provisional="true"]')).toBe(0);
   });
 
   it("draws the evidence of a noticed matter under 根拠を見る", async () => {
@@ -3780,10 +3774,10 @@ describe("orchestration mode: the decision page of a child", () => {
       }),
     );
     await openReferences();
-    expect(await textsOf("#formation-page .fp-noticed .fp-fold-btn")).toEqual(["根拠を見る"]);
+    expect(await textsOf(".formation-page .fp-noticed .fp-fold-btn")).toEqual(["根拠を見る"]);
     // The evidence is not in the text: it is in the drawer, headed by the matter.
-    expect(await count("#formation-page .fp-scroll .fp-ev-note")).toBe(0);
-    await $("#formation-page .fp-noticed .fp-fold-btn").click();
+    expect(await count(".formation-page .fp-scroll .fp-ev-note")).toBe(0);
+    await $(".formation-page .fp-noticed .fp-fold-btn").click();
     expect(await drawerTitle()).toEqual(["OG-1 — 根拠"]);
     expect(await textsOf(`${PANEL} .fp-ev-note`)).toEqual(["元の記録"]);
   });
@@ -3809,7 +3803,7 @@ describe("orchestration mode: the decision page of a child", () => {
     // It stands on the right of the pane, over the page, and at least 420px wide.
     const box = await browser.execute((d) => {
       const drawer = document.querySelector(d)!.getBoundingClientRect();
-      const pane = document.getElementById("formation-page")!.getBoundingClientRect();
+      const pane = document.querySelector(".formation-page")!.getBoundingClientRect();
       return { right: Math.round(drawer.right - pane.right), top: Math.round(drawer.top - pane.top), wide: drawer.width >= 419 };
     }, DRAWER);
     expect(box).toEqual({ right: 0, top: 0, wide: true });
@@ -3829,7 +3823,7 @@ describe("orchestration mode: the decision page of a child", () => {
     // Escape closes it, and nothing else does.
     await $(button).click();
     await expect($(DRAWER)).toBeDisplayed();
-    await $("#formation-page .fp-title").click();
+    await $(".formation-page .fp-title").click();
     await expect($(DRAWER)).toBeDisplayed();
     await browser.keys("Escape");
     await expect($(DRAWER)).not.toBeDisplayed();
@@ -3869,7 +3863,7 @@ describe("orchestration mode: the decision page of a child", () => {
         approvalScope: [{ heading: "要件", design: false, items: [{ root: "deliverables", ref: null, path: "requirement.md", description: "要件の本文", extras: [], text: "# 要件\n二行目\n三行目" }] }],
       }),
     );
-    const name = "#formation-page .fp-scope-item .fp-ev-path";
+    const name = ".formation-page .fp-scope-item .fp-ev-path";
     await expect($(name)).toHaveElementClass("fp-fileref");
     await $(name).click();
     expect(await drawerTitle()).toEqual(["requirement.md"]);
@@ -3881,7 +3875,7 @@ describe("orchestration mode: the decision page of a child", () => {
 
   it("shows the label of the page and a link to each section in the top bar, marks the one being read, and opens the section of a link", async () => {
     await openPage(approvalPage({ settledDecisions: [{ id: "UD-01", decision: "決めた", reason: "理由", evidence: [], provisional: false }] }));
-    const bar = "#formation-page .fp-bar-top";
+    const bar = ".formation-page .fp-bar-top";
     expect(await textsOf(`${bar} .fp-context`)).toEqual(["要件定義 · 未決事項"]);
     expect(await textsOf(`${bar} .fp-nav a`)).toEqual(["何が変わるか", "判断が必要 1 件", "未解消の必ず直す指摘 1 件", "構造改善の提案 1 件", "参考", "あなたの判定"]);
     await browser.waitUntil(async () => (await browser.execute((b) => [...document.querySelectorAll(`${b} .fp-nav a`)].map((a) => a.getAttribute("aria-current") ?? ""), bar)).join() === "location,,,,,", { timeoutMsg: "the first section was not marked" });
@@ -3891,13 +3885,13 @@ describe("orchestration mode: the decision page of a child", () => {
     await browser.execute(() => {
       location.hash = "fp-req-login-ref-settled";
     });
-    await browser.waitUntil(() => folded("#formation-page .fp-settled-list"), { timeoutMsg: "the row of the address did not open" });
-    expect(await folded("#formation-page .fp-quality")).toBe(false);
+    await browser.waitUntil(() => folded(".formation-page .fp-settled-list"), { timeoutMsg: "the row of the address did not open" });
+    expect(await folded(".formation-page .fp-quality")).toBe(false);
   });
 
   it("counts the required and the optional answers in the bottom bar, with the progress and 「次の未回答へ」, and 「TOP へ戻る」 goes to the top", async () => {
     await openPage(approvalPage());
-    const bar = "#formation-page .fp-bar-bottom";
+    const bar = ".formation-page .fp-bar-bottom";
     expect(await textsOf(`${bar} .fp-count`)).toEqual(["必須 0 / 1 件", "任意 0 / 2 件"]);
     const progress = $(`${bar} .fp-progress`);
     await expect(progress).toHaveAttribute("role", "progressbar");
@@ -3909,15 +3903,15 @@ describe("orchestration mode: the decision page of a child", () => {
     const pressNext = () => browser.execute((b) => document.querySelector<HTMLElement>(`${b} .fp-next`)!.click(), bar);
     await pressNext();
     expect(await focused()).toBe("MF-1");
-    await $('#formation-page [data-card="SP-1"] input[value="reject"]').click();
+    await $('.formation-page [data-card="SP-1"] input[value="reject"]').click();
     expect(await textsOf(`${bar} .fp-count`)).toEqual(["必須 0 / 1 件", "任意 1 / 2 件"]);
     await expect(progress).toHaveAttribute("aria-valuenow", "1");
     expect(await browser.execute((b) => document.querySelector<HTMLElement>(`${b} .fp-progress-fill`)!.style.width, bar)).toBe("33%");
-    await $('#formation-page [data-card="MF-1"] input[value="skip"]').click();
+    await $('.formation-page [data-card="MF-1"] input[value="skip"]').click();
     expect(await textsOf(`${bar} .fp-count`)).toEqual(["必須 1 / 1 件", "任意 1 / 2 件"]);
     await pressNext();
     expect(await focused()).toBe("NR-1");
-    await $('#formation-page [data-card="NR-1"] input[value="A"]').click();
+    await $('.formation-page [data-card="NR-1"] input[value="A"]').click();
     // With every card answered it goes to the button that sends, or to the verdict while none is chosen.
     await pressNext();
     await expect($(VERDICT)).toBeDisplayedInViewport();
@@ -3930,7 +3924,7 @@ describe("orchestration mode: the decision page of a child", () => {
 
   it("does not count 「その他」 with no text as an answer", async () => {
     await openPage(decisionPage({ questions: [QUESTION] }));
-    const bar = "#formation-page .fp-bar-bottom";
+    const bar = ".formation-page .fp-bar-bottom";
     await $(`${q("Q1")} input[value="other"]`).click();
     expect(await textsOf(`${bar} .fp-count`)).toEqual(["必須 0 / 1 件"]);
     await $(`${q("Q1")} .fp-text`).setValue("5 回と 10 回の間");
@@ -3941,8 +3935,8 @@ describe("orchestration mode: the decision page of a child", () => {
 
   it("draws no count, progress or 「次の未回答へ」 on a page with no answer form", async () => {
     await openPage(decisionPage({ pageKind: "approval", subject: "design", what: "変更です" }));
-    expect(await count("#formation-page .fp-bar-bottom .fp-count, #formation-page .fp-bar-bottom .fp-progress, #formation-page .fp-bar-bottom .fp-next")).toBe(0);
-    expect(await textsOf("#formation-page .fp-bar-bottom button")).toEqual(["TOP へ戻る", "リーダーに送る"]);
+    expect(await count(".formation-page .fp-bar-bottom .fp-count, .formation-page .fp-bar-bottom .fp-progress, .formation-page .fp-bar-bottom .fp-next")).toBe(0);
+    expect(await textsOf(".formation-page .fp-bar-bottom button")).toEqual(["TOP へ戻る", "リーダーに送る"]);
   });
 
   it("keeps the answers as they are entered and puts them back when the page is drawn again, and forgets them once they are sent", async () => {
@@ -3962,11 +3956,11 @@ describe("orchestration mode: the decision page of a child", () => {
     await keptIs(1);
     // The mark of the page changes: it is drawn anew, and starts from what was kept.
     await mock("formation_children", [asking({ pendingPage: { title: "要件の未決事項", atMs: MARK_AT + 60_000 } })]);
-    await browser.waitUntil(async () => (await count("#formation-page .fp-restored")) === 1, { timeoutMsg: "the answers were not put back" });
-    expect(await textsOf("#formation-page .fp-restored")).toEqual(["前回この画面で入力した回答を復元しました。"]);
+    await browser.waitUntil(async () => (await count(".formation-page .fp-restored")) === 1, { timeoutMsg: "the answers were not put back" });
+    expect(await textsOf(".formation-page .fp-restored")).toEqual(["前回この画面で入力した回答を復元しました。"]);
     await expect($(`${q("Q1")} input[value="B"]`)).toBeSelected();
     await expect($(`${q("Q2")} textarea[data-for="other"]`)).toHaveValue("来週の頭");
-    expect(await textsOf("#formation-page .fp-bar-bottom .fp-count")).toEqual(["必須 2 / 2 件"]);
+    expect(await textsOf(".formation-page .fp-bar-bottom .fp-count")).toEqual(["必須 2 / 2 件"]);
     await $(SEND).click();
     expect(await waitForCalls("formation_page_answer", 1)).toEqual([
       {
@@ -3994,7 +3988,7 @@ describe("orchestration mode: the decision page of a child", () => {
       localStorage.setItem("fp-answers:formation\nother:deadbeef", "{}");
     });
     await $(OPEN).click();
-    await expect($("#formation-page")).toBeDisplayed();
+    await expect($(".formation-page")).toBeDisplayed();
     expect(await browser.execute(() => Object.keys(localStorage).filter((k) => k.startsWith("fp-answers:")))).toEqual(["fp-answers:formation\nother:deadbeef"]);
   });
 
@@ -4002,12 +3996,12 @@ describe("orchestration mode: the decision page of a child", () => {
     await openPage(approvalPage());
     await verdictRadio("revise").click();
     await $(`${VERDICT} .fp-revision`).setValue("名前を直す");
-    await $('#formation-page [data-card="SP-1"] input[value="hold"]').click();
+    await $('.formation-page [data-card="SP-1"] input[value="hold"]').click();
     await mock("formation_children", [asking({ pendingPage: { title: "要件の未決事項", atMs: MARK_AT + 60_000 } })]);
-    await browser.waitUntil(async () => (await count("#formation-page .fp-restored")) === 1, { timeoutMsg: "the answers were not put back" });
+    await browser.waitUntil(async () => (await count(".formation-page .fp-restored")) === 1, { timeoutMsg: "the answers were not put back" });
     await expect(verdictRadio("revise")).toBeSelected();
     await expect($(`${VERDICT} .fp-revision`)).toHaveValue("名前を直す");
-    await expect($('#formation-page [data-card="SP-1"] input[value="hold"]')).toBeSelected();
+    await expect($('.formation-page [data-card="SP-1"] input[value="hold"]')).toBeSelected();
   });
 
   it("works when the browser keeps nothing, and asks before the window is left only while it holds answers that could not be kept", async () => {
@@ -4021,7 +4015,7 @@ describe("orchestration mode: the decision page of a child", () => {
       };
     });
     await $(OPEN).click();
-    await expect($("#formation-page")).toBeDisplayed();
+    await expect($(".formation-page")).toBeDisplayed();
     // The page works all the same.
     const leave = () =>
       browser.execute(() => {
@@ -4075,7 +4069,7 @@ describe("orchestration mode: the decision page of a child", () => {
     const rule = await browser.execute(() => {
       for (const sheet of document.styleSheets) {
         for (const r of sheet.cssRules) {
-          if (r instanceof CSSStyleRule && r.selectorText.includes("#formation-page :is(button") && r.selectorText.includes(":focus-visible")) {
+          if (r instanceof CSSStyleRule && r.selectorText.includes(".formation-page :is(button") && r.selectorText.includes(":focus-visible")) {
             return { selector: r.selectorText, outline: r.style.getPropertyValue("outline") };
           }
         }
@@ -4164,13 +4158,13 @@ describe("orchestration mode: the children under a formation in the list", () =>
     await $(CHILD("add-tests")).click();
     expect(await pressedRows()).toEqual(["won-2485"]);
     await expect($("#formation")).toBeDisplayed();
-    await expect($('#formation-tabs-mates [data-child="add-tests"]')).toHaveAttribute("aria-selected", "true");
+    await expect($('.formation-tabs [data-child="add-tests"]')).toHaveAttribute("aria-selected", "true");
     await expect($("#formation-tab-leader-main")).toHaveAttribute("aria-selected", "false");
-    await expect($("#formation-teammate-term")).toBeDisplayed();
+    await expect($(".formation-term")).toBeDisplayed();
     // Another child of the same formation: no new formation, and its tab is shown at once.
     await $(CHILD("auth-api")).click();
-    await expect($('#formation-tabs-mates [data-child="auth-api"]')).toHaveAttribute("aria-selected", "true");
-    await expect($('#formation-tabs-mates [data-child="add-tests"]')).toHaveAttribute("aria-selected", "false");
+    await expect($('.formation-tabs [data-child="auth-api"]')).toHaveAttribute("aria-selected", "true");
+    await expect($('.formation-tabs [data-child="add-tests"]')).toHaveAttribute("aria-selected", "false");
     expect(await pressedRows()).toEqual(["won-2485"]);
   });
 
@@ -4179,7 +4173,7 @@ describe("orchestration mode: the children under a formation in the list", () =>
     await expect($("#formation-tab-leader-main")).toHaveAttribute("aria-selected", "true");
     await $(CHILD("old-one")).click();
     expect(await pressedRows()).toEqual(["mail-summary"]);
-    await expect($('#formation-tabs-mates [data-child="old-one"]')).toHaveAttribute("aria-selected", "true");
+    await expect($('.formation-tabs [data-child="old-one"]')).toHaveAttribute("aria-selected", "true");
   });
 
   it("selects the formation and leaves the leader's tab for a child that has no terminal", async () => {
@@ -4198,7 +4192,7 @@ describe("orchestration mode: the children under a formation in the list", () =>
     expect(await textsOf(`${LINES} .formation-row-count`)).toEqual(["1"]);
     await $(CHILD("r-child")).click();
     expect(await pressedRows()).toEqual(["remote-work"]);
-    await expect($('#formation-tabs-mates [data-child="r-child"]')).toHaveAttribute("aria-selected", "true");
+    await expect($('.formation-tabs [data-child="r-child"]')).toHaveAttribute("aria-selected", "true");
   });
 });
 
@@ -4250,7 +4244,7 @@ describe("orchestration mode: the done children of a formation in the list", () 
     // Pressing its row opens its tab, for a consultation.
     await $(CHILD("add-tests")).click();
     expect(await pressedRows()).toEqual(["won-2485"]);
-    await expect($('#formation-tabs-mates [data-child="add-tests"]')).toHaveAttribute("aria-selected", "true");
+    await expect($('.formation-tabs [data-child="add-tests"]')).toHaveAttribute("aria-selected", "true");
     // The clean-up: its terminal is stopped. The row is gone, and 完了 N still counts it.
     await mock("formation_list", flow({ state: "done", terminal: false }));
     await browser.waitUntil(async () => (await childRows()).length === 1);
@@ -4483,7 +4477,7 @@ describe("orchestration mode: the children's worktrees in the projects", () => {
     await expect($("#nav-orca")).toHaveAttribute("aria-label", "開発（確認待ち 1 件）");
     // The child's tab is shown: the notice goes.
     await $(CHILD("child-a")).click();
-    await expect($('#formation-tabs-mates [data-child="child-a"]')).toHaveAttribute("aria-selected", "true");
+    await expect($('.formation-tabs [data-child="child-a"]')).toHaveAttribute("aria-selected", "true");
     await expect($("#nav-orca")).toHaveAttribute("aria-label", "開発");
     // It stays gone at the next reads.
     await browser.pause(READ * 3);
@@ -4513,7 +4507,7 @@ describe("orchestration mode: the children's worktrees in the projects", () => {
 // A-37 (#1113): the cards of the done children are left out until the chip 「完了 N」 of the flow pane's heading is pressed.
 describe("orchestration mode: the done children of the flow pane", () => {
   const chip = () => browser.execute((s) => ((e) => (e.hidden ? null : [e.textContent, e.getAttribute("aria-pressed")]))(document.querySelector<HTMLButtonElement>(s)!), FLOW_DONE);
-  const tabNames = () => textsOf("#formation-tabs-mates .formation-tab-name");
+  const tabNames = () => textsOf(".formation-tabs .formation-tab:not(#formation-tab-leader) .formation-tab-name");
   const done = () => [formationChild("api-update", "done", { minutes: 25 }), formationChild("web-update", "working"), formationChild("old-one", "done", { minutes: 40 }), formationChild("later", "planned")];
 
   it("draws no chip while no child is done, and the chip 完了 N right of 流れ, before the button of the view, when some are", async () => {
@@ -4568,19 +4562,19 @@ describe("orchestration mode: the done children of the flow pane", () => {
     await browser.waitUntil(async () => (await cardNames()).length === 2);
     await $(FLOW_DONE).click();
     await $('#formation-flow-list [data-child="old-one"]').click();
-    await expect($('#formation-tabs-mates [data-child="old-one"]')).toHaveAttribute("aria-selected", "true");
+    await expect($('.formation-tabs [data-child="old-one"]')).toHaveAttribute("aria-selected", "true");
     await expect($('#formation-flow-list [data-child="old-one"]')).toHaveAttribute("aria-pressed", "true");
     await browser.waitUntil(async () => (await readHandles()).includes("term_old-one"));
     // A read leaves the selection where it was.
     await mock("formation_children", [...done(), formationChild("new-one", "working")]);
     await browser.waitUntil(async () => (await cardNames()).length === 5);
-    await expect($('#formation-tabs-mates [data-child="old-one"]')).toHaveAttribute("aria-selected", "true");
+    await expect($('.formation-tabs [data-child="old-one"]')).toHaveAttribute("aria-selected", "true");
     // The card is left out, and the tab stays.
     await $(FLOW_DONE).click();
     expect(await count('#formation-flow-list [data-child="old-one"]')).toBe(0);
     expect(await tabNames()).toEqual(["old-one"]);
-    await expect($('#formation-tabs-mates [data-child="old-one"]')).toHaveAttribute("aria-selected", "true");
-    await expect($("#formation-teammate-term")).toBeDisplayed();
+    await expect($('.formation-tabs [data-child="old-one"]')).toHaveAttribute("aria-selected", "true");
+    await expect($(".formation-term")).toBeDisplayed();
     await $(FLOW_DONE).click();
     await expect($('#formation-flow-list [data-child="old-one"]')).toHaveAttribute("aria-pressed", "true");
   });
@@ -4597,7 +4591,7 @@ describe("orchestration mode: the done children of the flow pane", () => {
     expect(await textsOf("#formation-flow-pages .formation-card-title")).toEqual(["判断: 要件の未決事項"]);
     await $(OPEN).click();
     await expect($(PAGE_TAB)).toHaveAttribute("aria-selected", "true");
-    await expect($("#formation-page")).toBeDisplayed();
+    await expect($(".formation-page")).toBeDisplayed();
     expect(await tabNames()).toEqual(["判断: 要件の未決事項"]);
     // Pressed, the chip shows the done children too.
     await $(FLOW_DONE).click();
@@ -4607,7 +4601,7 @@ describe("orchestration mode: the done children of the flow pane", () => {
     await mock("formation_children", [formationChild("req-login", "done", { minutes: 5, pendingPage: null }), formationChild("web-update", "working"), children()[2]]);
     await browser.waitUntil(async () => (await count(PAGE_TAB)) === 0);
     await expect($("#formation-flow-pages")).not.toBeDisplayed();
-    await expect($("#formation-page")).not.toBeDisplayed();
+    await expect($(".formation-page")).not.toBeDisplayed();
     await expect($("#formation-tab-leader-main")).toHaveAttribute("aria-selected", "true");
   });
 
@@ -4615,7 +4609,7 @@ describe("orchestration mode: the done children of the flow pane", () => {
     const entry = formationEntry("formation", { children: [listedChild("old-one", "done")], counts: { planned: 0, waiting: 0, working: 0, done: 1 } });
     await openList({ formation_list: formationList([entry]), formation_children: [formationChild("old-one", "done", { minutes: 40 }), formationChild("web-update", "working")] }, null);
     await $(CHILD("old-one")).click();
-    await expect($('#formation-tabs-mates [data-child="old-one"]')).toHaveAttribute("aria-selected", "true");
+    await expect($('.formation-tabs [data-child="old-one"]')).toHaveAttribute("aria-selected", "true");
     expect(await chip()).toEqual(["完了 1", "false"]);
   });
 
@@ -4767,13 +4761,13 @@ describe("orchestration mode: the compact flow pane", () => {
     await expect($("#formation-flow-leader")).toHaveAttribute("aria-pressed", "true");
     await $(ORB("batch-update")).click();
     await expect($(ORB("batch-update"))).toHaveAttribute("aria-pressed", "true");
-    await expect($('#formation-tabs-mates [data-child="batch-update"]')).toHaveAttribute("aria-selected", "true");
+    await expect($('.formation-tabs [data-child="batch-update"]')).toHaveAttribute("aria-selected", "true");
     await expect($("#formation-flow-leader")).toHaveAttribute("aria-pressed", "false");
     expect(await count('#formation-flow-orbs [aria-pressed="true"]')).toBe(1);
     await $(ORB("web-update")).click();
     await expect($(ORB("web-update"))).toHaveAttribute("aria-pressed", "true");
     await expect($(ORB("batch-update"))).toHaveAttribute("aria-pressed", "false");
-    await expect($('#formation-tabs-mates [data-child="web-update"]')).toHaveAttribute("aria-selected", "true");
+    await expect($('.formation-tabs [data-child="web-update"]')).toHaveAttribute("aria-selected", "true");
     // A planned child has no terminal: its orb is shown and a press selects nothing.
     expect(await browser.execute((s) => document.querySelector(s)!.tagName, ORB("e2e-check"))).toBe("DIV");
     await $("#formation-flow-leader").click();
@@ -4783,7 +4777,7 @@ describe("orchestration mode: the compact flow pane", () => {
     // The same press on the card of the standard view selects the same tab.
     await $(SIZE).click();
     await $('#formation-flow-list [data-child="web-update"]').click();
-    await expect($('#formation-tabs-mates [data-child="web-update"]')).toHaveAttribute("aria-selected", "true");
+    await expect($('.formation-tabs [data-child="web-update"]')).toHaveAttribute("aria-selected", "true");
   });
 
   it("shows the content of the card in a tip beside an orb while the pointer or the focus is on it, and takes it away when they leave", async () => {
@@ -4843,11 +4837,11 @@ describe("orchestration mode: the compact flow pane", () => {
     const [page, leader] = [await rectOf(PAGE_ORB), await rectOf("#formation-flow-leader")];
     expect(page.bottom).toBeLessThanOrEqual(leader.top);
     // No tab is open until the orb is pressed.
-    expect(await count("#formation-tabs-mates .formation-tab")).toBe(0);
+    expect(await count(".formation-tabs .formation-tab:not(#formation-tab-leader)")).toBe(0);
     await $(PAGE_ORB).click();
     await expect($(PAGE_ORB)).toHaveAttribute("aria-pressed", "true");
     await expect($(PAGE_TAB)).toHaveAttribute("aria-selected", "true");
-    await expect($("#formation-page .fp-title")).toBeDisplayed();
+    await expect($(".formation-page .fp-title")).toBeDisplayed();
     // The standard view has the card of the same page in place of the orb.
     await $(SIZE).click();
     await expect($(OPEN)).toHaveAttribute("aria-pressed", "true");
@@ -4871,7 +4865,7 @@ describe("orchestration mode: the compact flow pane", () => {
     expect(await orbNames()).toEqual(["batch-update", "web-update", "e2e-check", "summary", "api-update"]);
     await expect($(ORB("api-update"))).toHaveAttribute("data-state", "done");
     // The chip opens no tab, as in the standard view.
-    expect(await count('#formation-tabs-mates [data-child="api-update"]')).toBe(0);
+    expect(await count('.formation-tabs [data-child="api-update"]')).toBe(0);
     await $(FLOW_DONE).click();
     expect(await orbNames()).not.toContain("api-update");
     // Back in the standard view the chip says 完了 N again.
@@ -5144,5 +5138,106 @@ describe("orchestration mode: the talk of the leader and the children in the flo
     const after = (await callsOf("formation_messages")).length;
     await browser.pause(WAIT * 3);
     expect((await callsOf("formation_messages")).length).toBe(after);
+  });
+});
+
+describe("A-37: splitting formation tabs into panes", () => {
+  const pane = (id: string, tabs: string[], selected = tabs[0]) => ({ kind: "pane" as const, id, tabs, selected });
+  const split = (direction: "row" | "column", children: unknown[], sizes = children.map(() => 1 / children.length)) => ({ kind: "split" as const, direction, children, sizes });
+  const layout = (root: unknown, focus: string) => ({ root, focus });
+
+  const openSplitFlow = async (children = [formationChild("req", "working"), formationChild("api", "working")], fixtures: Record<string, unknown> = {}) => {
+    await boot({
+      inbox: inbox(),
+      orca_overview: ORCA_LIST(),
+      formation_list: formationList([formationEntry("formation")]),
+      formation_children: children,
+      orca_terminal_read: ["$ ready"],
+      ...timers({ formationFlow: 60_000, orcaMirror: 80 }),
+      ...fixtures,
+    });
+    await $("#nav-orca").click();
+    await $(ROW("formation")).click();
+    await browser.waitUntil(async () => (await count("#formation-flow-list .formation-card")) === children.length);
+  };
+
+  it("shows no context menu on a single-tab pane, splits right and bottom from the tab menu, and shows leader and child terminals simultaneously", async () => {
+    await openSplitFlow();
+    // Single tab: right-clicking the leader tab opens no menu.
+    await browser.execute(() => document.querySelector<HTMLElement>("#formation-tab-leader")!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 20, clientY: 20 })));
+    expect(await count(".menu")).toBe(0);
+
+    // Open a child tab so the pane has 2 tabs.
+    await $('#formation-flow-list [data-child="req"]').click();
+    await expect($('.formation-tabs [data-child="req"]')).toHaveAttribute("aria-selected", "true");
+
+    // Right-click the child tab: menu has 「右に分割」 and 「下に分割」.
+    await browser.execute(() => document.querySelector<HTMLElement>('[data-tab="child:req"]')!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 40, clientY: 20 })));
+    await expect($(".menu")).toBeDisplayed();
+    expect(await textsOf(".menu button")).toEqual(["右に分割", "下に分割"]);
+
+    // Pick 「右に分割」 -> sends move { tab: "child:req", pane: "p1", edge: "right" }.
+    const sideBySide = layout(split("row", [pane("p1", ["leader"]), pane("p2", ["child:req"])]), "p2");
+    await mock("formation_panes", sideBySide);
+    await $(".menu button:first-child").click();
+    await browser.waitUntil(async () => (await count(".formation-pane")) === 2);
+    const moves = (await callsOf("formation_panes")).filter((c) => (c as { op?: { kind?: string } | null }).op?.kind === "move");
+    expect(moves.at(-1)).toMatchObject({ op: { kind: "move", tab: "child:req", pane: "p1", edge: "right" } });
+    expect(await $("#formation-panes").getAttribute("data-multi")).toBe("true");
+    expect(await $('.formation-pane[data-pane="p2"]').getAttribute("data-focused")).toBe("true");
+    expect(await $('.formation-pane[data-pane="p1"]').getAttribute("data-focused")).toBe("false");
+    // Both leader's terminal (p1) and child's terminal (p2) are displayed side by side.
+    await expect($('.formation-pane[data-pane="p1"] .formation-term')).toBeDisplayed();
+    await expect($('.formation-pane[data-pane="p2"] .formation-term')).toBeDisplayed();
+    const [r1, r2] = [await rectOf('.formation-pane[data-pane="p1"]'), await rectOf('.formation-pane[data-pane="p2"]')];
+    expect(r1.right).toBeLessThanOrEqual(r2.left + 1);
+
+    // Pressing p1 sends focus { pane: "p1" }.
+    await mock("formation_panes", layout(split("row", [pane("p1", ["leader"]), pane("p2", ["child:req"])]), "p1"));
+    await browser.execute(() => {
+      document.querySelector<HTMLElement>('.formation-pane[data-pane="p1"] .formation-term')!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true, button: 0, pointerId: 5, isPrimary: true }));
+    });
+    await browser.waitUntil(async () => (await $('.formation-pane[data-pane="p1"]').getAttribute("data-focused")) === "true");
+    const focuses = (await callsOf("formation_panes")).filter((c) => (c as { op?: { kind?: string } | null }).op?.kind === "focus");
+    expect(focuses.at(-1)).toMatchObject({ op: { kind: "focus", pane: "p1" } });
+  });
+
+  it("splits by dragging a tab to an edge, resizes via the divider, and displays a decision page beside the leader terminal", async () => {
+    const page = { title: "要件の未決事項", atMs: 1_700_000_000_000 };
+    await openSplitFlow([formationChild("req", "waiting", { pendingPage: page })], {
+      formation_page_read: decisionPage(),
+    });
+    // Open the decision page tab.
+    await $("#formation-flow-pages .formation-card").click();
+    await expect($('.formation-tabs [data-page="req"]')).toHaveAttribute("aria-selected", "true");
+
+    // Drag the page tab to the right edge of p1.
+    const splitPage = layout(split("row", [pane("p1", ["leader"]), pane("p2", ["page:req"])]), "p2");
+    await mock("formation_panes", splitPage);
+    await browser.execute(() => {
+      const tab = document.querySelector<HTMLElement>('[data-tab="page:req"]')!;
+      const body = document.querySelector<HTMLElement>('.formation-pane[data-pane="p1"] .formation-page')!.getBoundingClientRect();
+      const t = tab.getBoundingClientRect();
+      tab.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerId: 1, clientX: t.left + 10, clientY: t.top + 10 }));
+      document.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, pointerId: 1, clientX: body.right - 10, clientY: body.top + body.height / 2 }));
+      document.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerId: 1, clientX: body.right - 10, clientY: body.top + body.height / 2 }));
+    });
+    await browser.waitUntil(async () => (await count(".formation-pane")) === 2);
+    // Leader terminal on the left, decision page on the right simultaneously.
+    await expect($('.formation-pane[data-pane="p1"] .formation-term')).toBeDisplayed();
+    await expect($('.formation-pane[data-pane="p2"] .formation-page .fp-title')).toBeDisplayed();
+
+    // Drag the divider to resize.
+    await mock("formation_panes", layout(split("row", [pane("p1", ["leader"]), pane("p2", ["page:req"])], [0.3, 0.7]), "p2"));
+    await browser.execute(() => {
+      const bar = document.querySelector<HTMLElement>("#formation-panes .orca-divider")!;
+      const r = bar.getBoundingClientRect();
+      bar.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerId: 2, clientX: r.left + 3, clientY: r.top + 20 }));
+      document.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, pointerId: 2, clientX: r.left - 80, clientY: r.top + 20 }));
+      document.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerId: 2, clientX: r.left - 80, clientY: r.top + 20 }));
+    });
+    await browser.waitUntil(async () => (await callsOf("formation_panes")).some((c) => (c as { op?: { kind?: string } | null }).op?.kind === "resize"));
+    const resizes = (await callsOf("formation_panes")).filter((c) => (c as { op?: { kind?: string } | null }).op?.kind === "resize");
+    expect(resizes.at(-1)).toMatchObject({ op: { kind: "resize", before: "p1", after: "p2" } });
   });
 });

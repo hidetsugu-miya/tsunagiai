@@ -27,7 +27,8 @@ import type { PaneOp } from "./bindings/PaneOp";
 import type { PopoutTab } from "./bindings/PopoutTab";
 import { $, composing, isMac, partMatcher, tag } from "./dom.js";
 import { periodMs } from "./e2e-timers.js";
-import { shownChild } from "./formation-flow.js";
+import { shownChildren } from "./formation-flow.js";
+import { setFormationListToggle } from "./formation-pane-tree.js";
 import { currentFormation, deselectFormation, isChildFolder, isChildSession, isChildWorktree, readForChoice } from "./formation-list.js";
 import { AGENT_SVG, CHEVRON_SVG, CLAUDE_SVG, CLOSE_SVG, COLUMNS_SVG, COPY_PATH_SVG, FORMATION_SVG, POPOUT_SVG, ROWS_SVG, SCRATCHPAD_SVG, TERMINAL_SVG, withClass } from "./icons.js";
 import { invoke } from "./ipc.js";
@@ -194,12 +195,12 @@ const isStopped = (r: OrcaRow) => r.group === "done" || r.status === "failed" ||
 const viewedPanes = () => {
   const tab = selectedTab();
   const here = tab === null || tab === undefined || !shown() || document.hidden ? null : tab;
-  const child = document.hidden ? null : shownChild();
+  const shownKids = document.hidden ? [] : shownChildren();
   // The tab of another AI's row is its handle's (`rowTabId`): the pane is the one of the row that has that tab.
   return mix.rows.flatMap((r) => {
     const id = rowTabId(r);
     const viewed = id !== null && (id === here || isAway(id));
-    const childs = child !== null && r.handle === child.handle && placeOf(r) === child.environment;
+    const childs = shownKids.some((child) => r.handle === child.handle && placeOf(r) === child.environment);
     return r.paneKey !== null && (viewed || childs) ? [r.paneKey] : [];
   });
 };
@@ -2085,11 +2086,12 @@ function closeFilesAndDraw(from: FilesMode) {
   shown?.focus({ preventScroll: true });
 }
 
-// The button that opens the list again while a formation is shown (A-23, A-37): the tab strip of the work pane, which has it otherwise, is hidden then, so the head of the leader's pane has the same button, only while the list is closed.
+// The button that opens the list again while a formation is shown (A-23, A-37): the tab strip of the work pane, which has it otherwise, is hidden then, so the head of the left-edge pane of the formation has the same button, only while the list is closed.
+let formationToggle: HTMLButtonElement | null = null;
 function drawFormationToggle() {
-  const button = $("formation-list-toggle");
-  button.hidden = listOpen;
-  drawListToggle(button, listOpen);
+  if (!formationToggle) return;
+  formationToggle.hidden = listOpen;
+  drawListToggle(formationToggle, listOpen);
 }
 
 // Closes the list of projects with its divider, or opens it again (A-23). The divider's ratio is kept, so the list opens at the width it had.
@@ -2309,7 +2311,8 @@ export function initOrca() {
   $("orca-header").prepend(toggle);
   const inFormation = listToggle("プロジェクト一覧", toggleList);
   inFormation.id = "formation-list-toggle";
-  $("formation-head").prepend(inFormation);
+  formationToggle = inFormation;
+  setFormationListToggle(inFormation);
   drawFormationToggle();
   const add = $("orca-add");
   // The places are this Mac and the target when it is a saved environment: those are the lists the screen reads again after the add (A-33).

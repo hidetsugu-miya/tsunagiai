@@ -3,7 +3,7 @@
 import type { FormationOrchestrator } from "./bindings/FormationOrchestrator";
 import { $ } from "./dom.js";
 import { ensureConsent } from "./formation-consent.js";
-import { hideSession, isLeaderTab, onTabChange, showChild, startFlow, startList, stopFlow, switchFormation } from "./formation-flow.js";
+import { hideSession, leaderPaneHost, onTabChange, showChild, startFlow, startList, stopFlow, switchFormation } from "./formation-flow.js";
 import { currentFormation, drawNotices, formationEnvironment, initFormationList } from "./formation-list.js";
 import { setNotice } from "./error-card.js";
 import { invoke } from "./ipc.js";
@@ -31,25 +31,23 @@ let onScreen = false;
 // Shows the terminal of the orchestrator of the formation that is shown, and hides the one of another (its process goes on). The process starts with the first show of a formation, and a show of a running one starts nothing (A-36).
 // Nothing is shown while the screen is left: a selection or a deletion that ends then (it was on its way when the owner left) must not take the hidden pane.
 // While no formation is selected the middle pane is not shown, and no orchestrator is started.
-function showPane() {
+function showPane(focus = true) {
   if (!onScreen) return;
   const name = currentFormation();
   if (name === null) {
     setNotice(NOTICE_TERM, null);
     return hideTerminals(OWNER);
   }
-  const host = $("formation-term");
+  const place = leaderPaneHost();
   const said = failures.get(name) ?? null;
-  // The leader's terminal and its words are shown only while the leader's tab is the selected one; a child's tab shows the child's terminal under the strip (formation-flow.ts), and the leader's process goes on.
-  const leader = isLeaderTab();
-  host.hidden = !leader;
-  setNotice(NOTICE_TERM, said !== null && leader ? { text: said } : null);
-  if (!leader) return hideTerminals(OWNER);
-  showLeader(name, host, said);
+  // The leader's terminal and its words are shown while a pane shows the leader's tab; when no pane shows it, the leader's process goes on in the background.
+  setNotice(NOTICE_TERM, said !== null && place !== null ? { text: said } : null);
+  if (place === null) return hideTerminals(OWNER);
+  showLeader(name, place.host, said, focus && place.focused);
 }
 
 // Shows the terminal of the orchestrator of a formation, and starts it when it has none and no failure is on the screen (a failure is tried again by pressing the formation again).
-function showLeader(name: string, host: HTMLElement, failure: string | null) {
+function showLeader(name: string, host: HTMLElement, failure: string | null, takeFocus: boolean) {
   if (ended.delete(name)) dropLeader(name);
   const got = terminals.get(name);
   if (!got) {
@@ -62,7 +60,7 @@ function showLeader(name: string, host: HTMLElement, failure: string | null) {
   const environment = got.environment === LOCAL ? null : got.environment;
   const kind = streamsEnvironment(environment) ? "stream" : "mirror";
   const placement = { id: got.handle, source: { kind, handle: got.handle, path: "", environment, onGone: () => gone(name, got.handle) } as const, host };
-  if (!isShowing(placement, OWNER)) showTerminals([placement], got.handle, OWNER);
+  if (!isShowing(placement, OWNER) || takeFocus) showTerminals([placement], takeFocus ? got.handle : null, OWNER);
 }
 
 // The screen forgets the terminal of the orchestrator of `name`.
@@ -84,7 +82,7 @@ async function startLeader(name: string) {
   failures.delete(name);
   try {
     // A formation made before the owner's consent for its PC (#893) asks for it first. When the owner declines nothing is started, and nothing is shown: pressing the formation again asks again.
-    if (!(await ensureConsent($("formation-head"), formationEnvironment(name)))) {
+    if (!(await ensureConsent($("formation-orchestrator"), formationEnvironment(name)))) {
       starting.delete(name);
       return;
     }
