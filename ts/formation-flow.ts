@@ -76,7 +76,7 @@ let paneChain: Promise<void> = Promise.resolve();
 let paneIssued = 0;
 let paneEpoch = 0;
 let lastAskedTabs = JSON.stringify([LEADER_TAB]);
-// The tabs that the owner opened, by the child's name: the child's own and its decision page's (in memory only, forgotten when another formation is shown). A tab goes when its child has no terminal any more, or its page's mark is gone.
+// The tabs that the owner opened, by the child's name: the child's own and its decision page's (in memory only, forgotten when another formation is shown). A child's entry stays while the child is in the record (even if a poll drops its handle) and goes only when the child is closed, leaves the record, or is hidden by its ×; a page's goes when its mark is gone.
 const openTabs = new Set<string>();
 const openPages = new Set<string>();
 // The formations whose done children's cards are shown (in memory only, kept apart from the list's, #1113); they are left out until the chip 「完了 N」 of the heading is pressed.
@@ -239,11 +239,11 @@ export function stopFlow() {
 // ---- pane layout ----
 
 function liveTabs(): string[] {
-  const shown = flowOrder(children.filter((c) => openTabs.has(c.name) || openPages.has(c.name)));
+  const shown = flowOrder(children.filter((c) => (openTabs.has(c.name) && c.handle !== null) || (openPages.has(c.name) && c.pendingPage !== null)));
   return [
     LEADER_TAB,
     ...shown.flatMap((c) => [
-      ...(openTabs.has(c.name) ? [childTabId(c.name)] : []),
+      ...(openTabs.has(c.name) && c.handle !== null ? [childTabId(c.name)] : []),
       ...(openPages.has(c.name) && c.pendingPage !== null ? [pageTabId(c.name)] : []),
     ]),
   ];
@@ -440,10 +440,10 @@ export function onTabChange(fn: (focus: boolean) => void) {
   onTab = fn;
 }
 
-// The children of a read: the terminals follow them, and the tabs of the children that are gone from the terminals, and of the pages whose mark is gone, are closed.
+// The children of a read: the terminals follow them, and the tabs of the children that are gone from the record, and of the pages whose mark is gone, are closed; a child that lost its handle in a poll stays in `openTabs` so its tab returns when its handle does.
 function syncSelection() {
   terms = children.filter((c) => c.handle !== null);
-  for (const name of [...openTabs]) if (!terms.some((c) => c.name === name)) openTabs.delete(name);
+  for (const name of [...openTabs]) if (!children.some((c) => c.name === name)) openTabs.delete(name);
   for (const name of [...openPages]) if (!hasPage(name)) openPages.delete(name);
   const handles = new Set(terms.map((c) => c.handle));
   for (const handle of held) {
@@ -497,6 +497,7 @@ async function closeChild(formation: string, name: string, force: boolean, path:
   if (closed) {
     // The child is gone from the tabs and from the cards at once (its terminal is let go), and a read that began before the close, which still lists it, is dropped.
     children = children.filter((c) => c.name !== name);
+    openTabs.delete(name);
     failure = null;
     epoch++;
   }

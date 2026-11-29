@@ -741,6 +741,23 @@ describe("orchestration mode: the view of the flow", () => {
     expect(await callsOf("formation_close_child")).toEqual([]);
   });
 
+  it("brings a child's tab back when its handle returns after a poll dropped it, and keeps the leader's tab selected", async () => {
+    await openFlow([formationChild("child-a", "working"), formationChild("child-b", "working")]);
+    await browser.waitUntil(async () => (await cardNames()).length === 2);
+    await openTabs(["child-b", "child-a"]);
+    await expect($('.formation-tabs [data-child="child-a"]')).toHaveAttribute("aria-selected", "true");
+    // One poll reports child-a without a handle: its tab disappears and the leader's tab is shown.
+    await mock("formation_children", [formationChild("child-a", "done", { handle: null }), formationChild("child-b", "working")]);
+    await browser.waitUntil(async () => !(await $('.formation-tabs [data-child="child-a"]').isExisting()), { timeoutMsg: "child-a tab did not hide when handle became null" });
+    await expect($('.formation-tabs [data-child="child-b"]')).toBeDisplayed();
+    await expect($("#formation-tab-leader-main")).toHaveAttribute("aria-selected", "true");
+    // The next poll restores child-a's handle: its tab returns, and selection stays on the leader's tab.
+    await mock("formation_children", [formationChild("child-a", "working"), formationChild("child-b", "working")]);
+    await browser.waitUntil(async () => $('.formation-tabs [data-child="child-a"]').isExisting(), { timeoutMsg: "child-a tab did not return" });
+    expect((await textsOf(".formation-tabs .formation-tab:not(#formation-tab-leader) .formation-tab-name")).sort()).toEqual(["child-a", "child-b"]);
+    await expect($("#formation-tab-leader-main")).toHaveAttribute("aria-selected", "true");
+  });
+
   it("shows the terminal of the selected child under the tabs, in place of the leader's", async () => {
     await openSession(mixed());
     await expect($(".formation-term")).toBeDisplayed();
@@ -3557,6 +3574,26 @@ describe("orchestration mode: the decision page of a child", () => {
     await expect($("#formation-flow-pages")).not.toBeDisplayed();
     expect(await textsOf('#formation-flow-list [data-name="req-login"] .formation-card-state')).toEqual(["作業中"]);
     expect(await answerCalls()).toHaveLength(1);
+  });
+
+  it("brings both children's tabs back with the leader's tab selected when a poll after answering a decision page drops both handles", async () => {
+    await openFlow([asking(), formationChild("api-update", "working")], { ...timers({ formationFlow: READ, orcaMirror: MIRROR }), orca_terminal_read: ["$ claude", "> 確認します"], formation_page_read: decisionPage({ questions: [QUESTION] }) });
+    await browser.waitUntil(async () => (await cardNames()).length === 2);
+    await openTabs(["req-login", "api-update"]);
+    await $(OPEN).click();
+    await expect($(".formation-page")).toBeDisplayed();
+    await $('.formation-page [data-card="Q1"] input[value="A"]').click();
+    await mock("formation_page_answer", holds);
+    await $(SEND).click();
+    await waitForCalls("formation_page_answer", 1);
+    await mock("formation_children", [formationChild("req-login", "done", { handle: null }), formationChild("api-update", "done", { handle: null })]);
+    await release("formation_page_answer", null);
+    await browser.waitUntil(async () => (await count(".formation-tabs .formation-tab:not(#formation-tab-leader)")) === 0, { timeoutMsg: "tabs did not hide when both handles became null" });
+    await expect($("#formation-tab-leader-main")).toHaveAttribute("aria-selected", "true");
+    await mock("formation_children", [formationChild("req-login", "working"), formationChild("api-update", "working")]);
+    await browser.waitUntil(async () => (await textsOf(".formation-tabs .formation-tab:not(#formation-tab-leader) .formation-tab-name")).length === 2, { timeoutMsg: "both children's tabs did not return" });
+    expect((await textsOf(".formation-tabs .formation-tab:not(#formation-tab-leader) .formation-tab-name")).sort()).toEqual(["api-update", "req-login"]);
+    await expect($("#formation-tab-leader-main")).toHaveAttribute("aria-selected", "true");
   });
 
   it("leaves the page of another formation behind when a formation is selected", async () => {
