@@ -465,13 +465,13 @@ describe("orca", () => {
     expect(box.header).toBe(44);
     expect(box.tabs).toBe(44);
     expect(box.tabsTop).toBe(box.headerTop);
-    expect(box.buttons).toEqual([28, 28, 28]);
-    // No label, no 「新規」 and no reload button: the button of the list (A-23), the one that makes a formation (A-37) and the one that adds a project (A-38) are the only ones.
+    expect(box.buttons).toEqual([28]);
+    // No label, no 「新規」 and no reload button: the button of the list (A-23) is the only one in the header.
     expect(await count("#orca-heading")).toBe(0);
     expect(await count("#orca-new")).toBe(0);
     expect(await count("#orca-refresh")).toBe(0);
     const order = await browser.execute(() => [...document.querySelectorAll("#orca-header button")].map((b) => b.id));
-    expect(order).toEqual(["orca-list-toggle", "formation-new", "orca-add"]);
+    expect(order).toEqual(["orca-list-toggle"]);
     // The plus is in the tab bar, after the strip of tabs (the button that opens the list is before the strip, and hidden while the list is open); it is a menu button, and waits for a project.
     await expect($(".orca-plus")).toHaveAttribute("aria-label", "セッションを始める");
     await expect($(".orca-plus")).toHaveAttribute("aria-haspopup", "menu");
@@ -1656,8 +1656,8 @@ describe("orca: projects", () => {
       await expect($("#orca-bell-count")).toHaveText("1");
       await expect($("#nav-orca .nav-count")).toHaveText("1");
       await expect($("#orca-projects-title")).toHaveText("プロジェクト");
-      // The bell is right of the heading and left of the magnifier.
-      expect(await browser.execute(() => [...document.querySelectorAll("#orca-projects-head > *")].map((e) => e.id || e.className.split(" ")[0]))).toEqual(["orca-list-head", "orca-bell", "orca-search-open"]);
+      // The bell is right of the heading, followed by the magnifier and the button that adds a project.
+      expect(await browser.execute(() => [...document.querySelectorAll("#orca-projects-head > *")].map((e) => e.id || e.className.split(" ")[0]))).toEqual(["orca-list-head", "orca-bell", "orca-search-open", "orca-add"]);
       await expect($("#orca-stopped")).toBeDisplayed();
       expect(await count("#orca-feed .orca-active")).toBe(0);
       await bell().click();
@@ -4445,7 +4445,7 @@ describe("orca: search the list (A-19)", () => {
       return { top: r.top, bottom: r.bottom, right: r.right, left: r.left };
     }, selector);
 
-  it("shows the magnifier at the right end of the heading's row and no field until it is pressed", async () => {
+  it("shows the magnifier in the heading's row and no field until it is pressed", async () => {
     await openOrca(overview());
     await expect($("#orca-search")).not.toBeDisplayed();
     await expect($("#orca-projects-head .orca-list-head")).toHaveText("プロジェクト");
@@ -4453,7 +4453,9 @@ describe("orca: search the list (A-19)", () => {
     await expect($("#orca-search-open")).toHaveAttribute("aria-label", "検索");
     const head = await rectOf("#orca-projects-head");
     const button = await rectOf("#orca-search-open");
-    expect(button.right).toBeGreaterThan(head.right - 12);
+    const add = await rectOf("#orca-add");
+    expect(button.right).toBeLessThanOrEqual(add.left);
+    expect(add.right).toBeGreaterThan(head.right - 12);
     expect(button.top).toBeGreaterThanOrEqual(head.top);
     expect(button.bottom).toBeLessThanOrEqual(head.bottom);
   });
@@ -5359,12 +5361,13 @@ describe("orca: add a project (A-38)", () => {
   // The list the screen reads again after a folder was added: one more project than the sample.
   const withNew = () => orcaOverview(sample(), [...worktrees(), orcaWorktree("example-new", "main")]);
 
-  it("has the button in the header after the button of the list, with a label, and opens the popup under it", async () => {
+  it("has the button at the right end of the projects heading row, with a label, and opens the popup under it", async () => {
     await openOrca();
     await expect(add()).toHaveAttribute("aria-label", "プロジェクトを追加");
     await expect(add()).toHaveAttribute("aria-haspopup", "dialog");
     expect(await count("#orca-add svg")).toBe(1);
-    expect(await count("#orca-header #orca-add")).toBe(1);
+    expect(await count("#orca-projects-head #orca-add")).toBe(1);
+    expect(await count("#orca-header #orca-add")).toBe(0);
     await expect(pop()).not.toExist();
     await press();
     await expect(pop()).toHaveAttribute("aria-label", "プロジェクトを追加");

@@ -42,6 +42,10 @@ const MCP_CALENDAR_FILE: &str = "mcp-calendar.json";
 /// The script and the MCP config of the pane of a Todo's draft, which starts in `auto` too (S-18, #1148).
 const SCRIPT_AUTO_TODO_DRAFT_FILE: &str = "start-auto-todo-draft.sh";
 const MCP_TODO_DRAFT_FILE: &str = "mcp-todo-draft.json";
+/// A-51 (#1643): the script and empty MCP config of a plugin pane in the `auto` permission mode (keeps Claude Code's own tools, disables MCP tools).
+const SCRIPT_PLUGIN_AUTO_FILE: &str = "start-plugin-auto.sh";
+const MCP_NONE_FILE: &str = "mcp-none.json";
+const EMPTY_MCP_CONFIG: &str = r#"{"mcpServers":{}}"#;
 /// The argument that makes `tsunagiai-mcp` offer the tools of the calendar pane only (`CALENDAR_TOOLS`, C-6).
 const CALENDAR_MCP_ARG: &str = "--calendar";
 /// The argument that makes `tsunagiai-mcp` offer the tools of the Todo draft pane only (`TODO_DRAFT_TOOLS`, S-18).
@@ -86,7 +90,7 @@ pub enum ClaudeCodeEvent {
     Ended { message: String, clean: bool },
 }
 
-/// How the pane's Claude Code asks for a tool (#1074): `manual` asks the owner for every tool that writes, `auto` runs the tools with no question, so it has the tools of the calendar only and none of Claude Code's own.
+/// How the pane's Claude Code asks for a tool (#1074): `manual` asks the owner for every tool that writes, `auto` runs the tools with no question (without Claude Code's own tools on non-plugin panes, and with them on a plugin pane, A-51 #1643).
 /// `auto-todo-draft` (#1148) is the pane of a Todo's draft's: the tools of that screen only (it has no tool that posts, so no question is set), and the model Sonnet at the effort high.
 /// The screen names one of the three, and any other text is refused when the argument is read.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq)]
@@ -99,6 +103,36 @@ pub enum ClaudeCodePermissionMode {
     Auto,
     #[serde(rename = "auto-todo-draft")]
     AutoTodoDraft,
+}
+
+/// Which AI CLI the pane runs (A-36, A-51, #1643): `claude` (default) is Claude Code, `agy` is Antigravity (`agy --mode auto`, allowed only on a plugin pane).
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq)]
+#[cfg_attr(test, derive(TS))]
+#[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
+#[serde(rename_all = "lowercase")]
+pub enum ClaudeCodeAgent {
+    #[default]
+    Claude,
+    Agy,
+}
+
+impl ClaudeCodeAgent {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Claude => "Claude Code",
+            Self::Agy => "Antigravity",
+        }
+    }
+}
+
+/// Which AI CLIs are installed on this Mac for the Plugins tab (A-51, #1643).
+#[derive(Serialize, Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(test, derive(TS))]
+#[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
+#[serde(rename_all = "camelCase")]
+pub struct PluginAgents {
+    pub claude: bool,
+    pub agy: bool,
 }
 
 /// A saved skill that the pane's Claude Code is given with `--plugin-dir` (A-32).
@@ -165,13 +199,42 @@ fn auto_script(claude: &Path, mcp_config: &Path, flags: &str) -> String {
     )
 }
 
-/// What a start may ask for: `auto` runs tools with no question, so it is never given Claude Code's own tools (Bash would run unasked).
+/// The launch script of a plugin pane in the `auto` permission mode (A-51, #1643): keeps Claude Code's own tools, runs with `--permission-mode auto`, and uses the empty MCP config (`mcp-none.json`) so MCP tools are disabled (matching Antigravity).
+fn plugin_auto_launch_script(claude: &Path, mcp_config: &Path) -> String {
+    format!(
+        "#!/bin/sh\n\
+         # Written by tsunagiai (A-36) at each start of a Claude Code pane; a change here is lost.\n\
+         PATH=\"$PATH:/usr/local/bin:/opt/homebrew/bin\"\n\
+         exec {claude} --permission-mode auto --setting-sources user --strict-mcp-config --mcp-config {config} \"$@\"\n",
+        claude = sh_quote(&claude.to_string_lossy()),
+        config = sh_quote(&mcp_config.to_string_lossy()),
+    )
+}
+
+/// What a start may ask for: `auto` runs tools with no question, so it is never given Claude Code's own tools on non-plugin panes (Bash would run unasked).
+/// On a plugin pane (`plugin:{folder}/{n}`, A-51 #1643), `Auto` with `builtin_tools: true` is allowed; `AutoTodoDraft` stays refused.
 fn check_permission_mode(
     builtin_tools: bool,
     mode: ClaudeCodePermissionMode,
+    plugin: bool,
 ) -> Result<(), String> {
-    if mode != ClaudeCodePermissionMode::Manual && builtin_tools {
+    let allowed = matches!(
+        (mode, builtin_tools, plugin),
+        (ClaudeCodePermissionMode::Manual, _, _)
+            | (ClaudeCodePermissionMode::Auto, false, _)
+            | (ClaudeCodePermissionMode::Auto, true, true)
+            | (ClaudeCodePermissionMode::AutoTodoDraft, false, _)
+    );
+    if !allowed {
         return Err("auto mode のペインでは、Claude Code 自身のツールは使えません".to_owned());
+    }
+    Ok(())
+}
+
+/// Antigravity (`agy`) may only be launched on a plugin pane (A-51, #1643).
+fn check_agent(agent: ClaudeCodeAgent, plugin: bool) -> Result<(), String> {
+    if agent == ClaudeCodeAgent::Agy && !plugin {
+        return Err("Antigravity はプラグインのペインでのみ起動できます".to_owned());
     }
     Ok(())
 }
@@ -300,10 +363,43 @@ fn claude_path() -> Result<PathBuf, String> {
     .ok_or_else(|| "Claude Code が見つかりません。入れてから、もう一度試してください".to_owned())
 }
 
+/// Where `agy` (Antigravity CLI) is looked for, matching `claude::locations`: `~/.local/bin/agy` first, then `PATH`, `/usr/local/bin` and `/opt/homebrew/bin`.
+fn agy_locations(home: Option<PathBuf>, windows: bool) -> Vec<PathBuf> {
+    let file = if windows { "agy.exe" } else { "agy" };
+    home.map(|h| h.join(".local").join("bin").join(file))
+        .into_iter()
+        .chain([PathBuf::from(file)])
+        .collect()
+}
+
+fn agy_path() -> Result<PathBuf, String> {
+    find_claude(
+        &agy_locations(dirs::home_dir(), cfg!(windows)),
+        &search_dirs(),
+        Path::is_file,
+    )
+    .ok_or_else(|| "Antigravity が見つかりません。入れてから、もう一度試してください".to_owned())
+}
+
+/// Builds the PTY spec for Antigravity (`agy --mode auto`) in a plugin folder: no Claude-only flags, no `claude_auth` env changes.
+fn agy_spec(agy: &Path, plugin_dir: PathBuf, (cols, rows): (u16, u16)) -> Spec {
+    Spec {
+        program: agy.to_string_lossy().into_owned(),
+        args: vec!["--mode".to_owned(), "auto".to_owned()],
+        cwd: plugin_dir,
+        env: Vec::new(),
+        cols,
+        rows,
+        agent: ClaudeCodeAgent::Agy,
+    }
+}
+
 /// Two panes may start together and write the same files: one at a time (the files are replaced whole, with the same text for the same choice).
 static FILES: Mutex<()> = Mutex::new(());
 
-/// Writes `mcp.json` and the launch script in `claude-code/` of `config` and answers the script's path. In the `auto` mode it writes `mcp-calendar.json` (`--calendar`) and `start-auto.sh` instead, and in `auto-todo-draft` `mcp-todo-draft.json` (`--todo-draft`) and `start-auto-todo-draft.sh`, and `builtin_tools` has been refused before (`check_permission_mode`).
+/// Writes `mcp.json` and the launch script in `claude-code/` of `config` and answers the script's path.
+/// In the `auto` mode with `builtin_tools` (plugin panes only, checked by `check_permission_mode`) it writes the empty `mcp-none.json` (`{"mcpServers":{}}`) and `start-plugin-auto.sh`.
+/// In the `auto` mode without `builtin_tools` it writes `mcp-calendar.json` (`--calendar`) and `start-auto.sh`, and in `auto-todo-draft` `mcp-todo-draft.json` (`--todo-draft`) and `start-auto-todo-draft.sh`.
 fn write_files(
     config: &Path,
     claude: &Path,
@@ -313,6 +409,15 @@ fn write_files(
 ) -> Result<PathBuf, String> {
     let dir = claude_code_dir(config);
     let _writing = FILES.lock().unwrap_or_else(|e| e.into_inner());
+    if mode == ClaudeCodePermissionMode::Auto && builtin_tools {
+        crate::accounts::write_atomic(&dir, MCP_NONE_FILE, EMPTY_MCP_CONFIG)?;
+        crate::accounts::write_atomic(
+            &dir,
+            SCRIPT_PLUGIN_AUTO_FILE,
+            &plugin_auto_launch_script(claude, &dir.join(MCP_NONE_FILE)),
+        )?;
+        return Ok(dir.join(SCRIPT_PLUGIN_AUTO_FILE));
+    }
     if mode == ClaudeCodePermissionMode::Auto {
         crate::accounts::write_atomic(
             &dir,
@@ -460,6 +565,7 @@ struct Spec {
     env: Vec<EnvChange>,
     cols: u16,
     rows: u16,
+    agent: ClaudeCodeAgent,
 }
 
 type Sink = Box<dyn FnMut(ClaudeCodeEvent) -> bool + Send>;
@@ -494,26 +600,27 @@ fn take_text(pending: &mut Vec<u8>, bytes: &[u8]) -> String {
 }
 
 /// The end of the process as the pane gets it: the words, and whether it was an exit with the code 0 (a failed read of the status, an exit code and a signal are not).
-fn ended_event(status: std::io::Result<portable_pty::ExitStatus>) -> ClaudeCodeEvent {
+fn ended_event(
+    status: std::io::Result<portable_pty::ExitStatus>,
+    agent: ClaudeCodeAgent,
+) -> ClaudeCodeEvent {
     let clean = matches!(&status, Ok(status) if status.success());
     ClaudeCodeEvent::Ended {
-        message: ended_text(status),
+        message: ended_text(status, agent),
         clean,
     }
 }
 
 /// How the process ended, for the pane.
-fn ended_text(status: std::io::Result<portable_pty::ExitStatus>) -> String {
+fn ended_text(status: std::io::Result<portable_pty::ExitStatus>, agent: ClaudeCodeAgent) -> String {
+    let name = agent.label();
     match status {
-        Ok(status) if status.success() => "Claude Code が終わりました".to_owned(),
+        Ok(status) if status.success() => format!("{name} が終わりました"),
         Ok(status) => match status.signal() {
-            Some(signal) => format!("Claude Code が終わりました（{signal}）"),
-            None => format!(
-                "Claude Code が終わりました（終了コード {}）",
-                status.exit_code()
-            ),
+            Some(signal) => format!("{name} が終わりました（{signal}）"),
+            None => format!("{name} が終わりました（終了コード {}）", status.exit_code()),
         },
-        Err(e) => format!("Claude Code の終わり方を読めません: {e}"),
+        Err(e) => format!("{name} の終わり方を読めません: {e}"),
     }
 }
 
@@ -576,6 +683,7 @@ struct Reader {
     sink: Sink,
     pgid: i32,
     ended: Arc<AtomicBool>,
+    agent: ClaudeCodeAgent,
 }
 
 #[derive(Default)]
@@ -626,7 +734,7 @@ impl Reader {
         let status = self.child.wait();
         self.ended.store(true, Ordering::SeqCst);
         if taken {
-            (self.sink)(ended_event(status));
+            (self.sink)(ended_event(status, self.agent));
         }
         inner.forget(id, seq);
     }
@@ -682,7 +790,7 @@ fn open(
     let child = pair
         .slave
         .spawn_command(command)
-        .map_err(|e| format!("Claude Code を起動できません: {e}"))?;
+        .map_err(|e| format!("{} を起動できません: {e}", spec.agent.label()))?;
     // Only the child holds the slave now, so the end of the child is the end of the output.
     drop(pair.slave);
     let pgid = child
@@ -728,6 +836,7 @@ fn open(
         sink,
         pgid,
         ended,
+        agent: spec.agent,
     };
     Ok((session, reader))
 }
@@ -848,12 +957,24 @@ fn prepare(
     plugin_dir: Option<PathBuf>,
     builtin_tools: bool,
     permission_mode: ClaudeCodePermissionMode,
+    agent: ClaudeCodeAgent,
     skill: Option<ClaudeCodeSkill>,
     prompt: Option<String>,
     (cols, rows): (u16, u16),
 ) -> Result<(Spec, Option<CallPlugin>), String> {
-    check_permission_mode(builtin_tools, permission_mode)?;
-    check_plugin_pane(plugin_dir.is_some(), builtin_tools)?;
+    let is_plugin = plugin_dir.is_some();
+    check_agent(agent, is_plugin)?;
+    if agent == ClaudeCodeAgent::Agy {
+        if skill.is_some() || prompt.is_some() {
+            return Err("Antigravity のペインではスキルや初期指示は使えません".to_owned());
+        }
+        let agy = agy_path()?;
+        let cwd = plugin_dir
+            .ok_or_else(|| "Antigravity はプラグインのペインでのみ起動できます".to_owned())?;
+        return Ok((agy_spec(&agy, cwd, (cols, rows)), None));
+    }
+    check_permission_mode(builtin_tools, permission_mode, is_plugin)?;
+    check_plugin_pane(is_plugin, builtin_tools)?;
     let mcp = checked_mcp_binary(exe)?;
     let claude = claude_path()?;
     let connection = claude_auth::load_connection(config)?;
@@ -873,12 +994,27 @@ fn prepare(
         env: connection.env(),
         cols,
         rows,
+        agent,
     };
     Ok((spec, plugin))
 }
 
-/// Starts Claude Code in a pseudo terminal for the pane `id` (the pane `plugin:{folder}/{n}` runs in the folder `folder` of the owner's plugins with Claude Code's own tools, A-51): its output and its end go through `channel`. `builtin_tools` leaves Claude Code's own tools on (the screens give it only the tools of `tsunagiai-mcp` otherwise), `permission_mode` is `manual`, `auto` (#1074: for the calendar pane, with the calendar tools only) or `auto-todo-draft` (#1148: for the pane of a Todo's draft, with that screen's tools only); every mode but `manual` with `builtin_tools` is refused,
-/// `skill` is a saved skill that it is given, and `prompt` is its first instruction (A-36, #976, #1293: passed as `--append-system-prompt {prompt}`, so it is not shown in the terminal). A failure is the message the pane shows. An `id` that has a process is ended first. The answer is the number of this start, which `claude_code_close` takes with the id.
+/// Checks whether `claude` and `agy` are installed on this Mac (A-51, #1643).
+#[tauri::command]
+pub async fn plugin_agents_available() -> PluginAgents {
+    tokio::task::spawn_blocking(|| PluginAgents {
+        claude: claude_path().is_ok(),
+        agy: agy_path().is_ok(),
+    })
+    .await
+    .unwrap_or(PluginAgents {
+        claude: false,
+        agy: false,
+    })
+}
+
+/// Starts Claude Code (or Antigravity on a plugin pane, A-51 #1643) in a pseudo terminal for the pane `id` (the pane `plugin:{folder}/{n}` runs in the folder `folder` of the owner's plugins with Claude Code's own tools, A-51): its output and its end go through `channel`. `builtin_tools` leaves Claude Code's own tools on (the screens give it only the tools of `tsunagiai-mcp` otherwise), `permission_mode` is `manual`, `auto` (#1074: for the calendar pane, with the calendar tools only; or for a plugin pane with built-in tools, #1643) or `auto-todo-draft` (#1148: for the pane of a Todo's draft, with that screen's tools only); every mode but `manual` with `builtin_tools` is refused outside plugin panes,
+/// `agent` is `claude` (default) or `agy` (plugin panes only), `skill` is a saved skill that it is given, and `prompt` is its first instruction (A-36, #976, #1293: passed as `--append-system-prompt {prompt}`, so it is not shown in the terminal). A failure is the message the pane shows. An `id` that has a process is ended first. The answer is the number of this start, which `claude_code_close` takes with the id.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn claude_code_start(
@@ -888,12 +1024,15 @@ pub async fn claude_code_start(
     viewport: OrcaViewport,
     builtin_tools: bool,
     permission_mode: ClaudeCodePermissionMode,
+    agent: Option<ClaudeCodeAgent>,
     skill: Option<ClaudeCodeSkill>,
     prompt: Option<String>,
     channel: Channel<ClaudeCodeEvent>,
 ) -> Result<u64, String> {
+    let agent = agent.unwrap_or_default();
     check_id(&id)?;
     let plugin_folder = plugin_of(&id)?.map(str::to_owned);
+    check_agent(agent, plugin_folder.is_some())?;
     let size = check_size(viewport)?;
     let prompt = pane_prompt(prompt)?;
     let config = crate::auth::config_dir(&app)?;
@@ -909,6 +1048,7 @@ pub async fn claude_code_start(
             plugin_dir,
             builtin_tools,
             permission_mode,
+            agent,
             skill,
             prompt,
             size,
@@ -1121,12 +1261,16 @@ mod tests {
         use ClaudeCodePermissionMode::{Auto, Manual};
         // manual is as it was, whatever the pane is.
         for builtin_tools in [false, true] {
-            assert_eq!(check_permission_mode(builtin_tools, Manual), Ok(()));
+            assert_eq!(check_permission_mode(builtin_tools, Manual, false), Ok(()));
+            assert_eq!(check_permission_mode(builtin_tools, Manual, true), Ok(()));
         }
-        assert_eq!(check_permission_mode(false, Auto), Ok(()));
-        assert!(check_permission_mode(true, Auto)
+        assert_eq!(check_permission_mode(false, Auto, false), Ok(()));
+        // Non-plugin panes are still strictly refused with builtin_tools + Auto.
+        assert!(check_permission_mode(true, Auto, false)
             .unwrap_err()
             .contains("ツール"));
+        // Plugin panes (`plugin:{folder}/{n}`, A-51 #1643) allow builtin_tools + Auto.
+        assert_eq!(check_permission_mode(true, Auto, true), Ok(()));
     }
 
     #[test]
@@ -1210,8 +1354,11 @@ mod tests {
         ] {
             assert!(read(bad).is_err(), "{bad}");
         }
-        assert_eq!(check_permission_mode(false, AutoTodoDraft), Ok(()));
-        assert!(check_permission_mode(true, AutoTodoDraft)
+        assert_eq!(check_permission_mode(false, AutoTodoDraft, false), Ok(()));
+        assert!(check_permission_mode(true, AutoTodoDraft, false)
+            .unwrap_err()
+            .contains("ツール"));
+        assert!(check_permission_mode(true, AutoTodoDraft, true)
             .unwrap_err()
             .contains("ツール"));
         assert_ne!(Auto, AutoTodoDraft);
@@ -1972,19 +2119,27 @@ mod tests {
     fn how_the_process_ended_is_told_in_japanese() {
         use portable_pty::ExitStatus;
         assert_eq!(
-            ended_text(Ok(ExitStatus::with_exit_code(0))),
+            ended_text(Ok(ExitStatus::with_exit_code(0)), ClaudeCodeAgent::Claude),
             "Claude Code が終わりました"
         );
         assert_eq!(
-            ended_text(Ok(ExitStatus::with_exit_code(3))),
+            ended_text(Ok(ExitStatus::with_exit_code(3)), ClaudeCodeAgent::Claude),
             "Claude Code が終わりました（終了コード 3）"
+        );
+        assert_eq!(
+            ended_text(Ok(ExitStatus::with_exit_code(0)), ClaudeCodeAgent::Agy),
+            "Antigravity が終わりました"
+        );
+        assert_eq!(
+            ended_text(Ok(ExitStatus::with_exit_code(2)), ClaudeCodeAgent::Agy),
+            "Antigravity が終わりました（終了コード 2）"
         );
     }
 
     #[test]
     fn only_an_exit_with_the_code_0_is_a_clean_end() {
         use portable_pty::ExitStatus;
-        let clean = |status| match ended_event(status) {
+        let clean = |status| match ended_event(status, ClaudeCodeAgent::Claude) {
             ClaudeCodeEvent::Ended { clean, .. } => clean,
             other => panic!("{other:?}"),
         };
@@ -1992,6 +2147,99 @@ mod tests {
         assert!(!clean(Ok(ExitStatus::with_exit_code(3))));
         assert!(!clean(Ok(ExitStatus::with_signal("Terminated"))));
         assert!(!clean(Err(std::io::Error::other("no status"))));
+    }
+
+    #[test]
+    fn plugin_auto_script_keeps_built_in_tools_and_uses_empty_mcp_config() {
+        let config = temp_dir("files-plugin-auto");
+        let script = write_files(
+            &config,
+            Path::new("/Users/x/.local/bin/claude"),
+            Path::new("/app/tsunagiai-mcp"),
+            true,
+            ClaudeCodePermissionMode::Auto,
+        )
+        .unwrap();
+        assert_eq!(script, config.join("claude-code/start-plugin-auto.sh"));
+        let text = std::fs::read_to_string(&script).unwrap();
+        assert!(!text.contains("--tools"));
+        assert!(text.contains(" --permission-mode auto "));
+        assert!(text.contains(" --setting-sources user "));
+        assert!(text.contains(&format!(
+            "--strict-mcp-config --mcp-config '{}'",
+            config.join("claude-code/mcp-none.json").display()
+        )));
+        assert!(!text.contains("mcp.json"));
+        let mcp_text = std::fs::read_to_string(config.join("claude-code/mcp-none.json")).unwrap();
+        assert!(!mcp_text.contains("tsunagiai-mcp"));
+        let mcp: serde_json::Value = serde_json::from_str(&mcp_text).unwrap();
+        assert_eq!(mcp, serde_json::json!({"mcpServers": {}}));
+        assert!(!config.join("claude-code/mcp.json").exists());
+        std::fs::remove_dir_all(config).unwrap();
+    }
+
+    #[test]
+    fn agy_agent_is_allowed_only_on_plugin_panes_and_launches_with_mode_auto_only() {
+        let read = |text: &str| serde_json::from_str::<ClaudeCodeAgent>(text);
+        assert_eq!(read("\"claude\"").unwrap(), ClaudeCodeAgent::Claude);
+        assert_eq!(read("\"agy\"").unwrap(), ClaudeCodeAgent::Agy);
+        for bad in ["\"Agy\"", "\"antigravity\"", "\"\"", "null"] {
+            assert!(read(bad).is_err(), "{bad}");
+        }
+        assert_eq!(ClaudeCodeAgent::default(), ClaudeCodeAgent::Claude);
+
+        assert_eq!(check_agent(ClaudeCodeAgent::Claude, false), Ok(()));
+        assert_eq!(check_agent(ClaudeCodeAgent::Claude, true), Ok(()));
+        assert_eq!(check_agent(ClaudeCodeAgent::Agy, true), Ok(()));
+        assert!(check_agent(ClaudeCodeAgent::Agy, false)
+            .unwrap_err()
+            .contains("プラグイン"));
+
+        // `agy_locations` checks `~/.local/bin/agy` first, then PATH / homebrew.
+        let candidates = agy_locations(Some(PathBuf::from("/h")), false);
+        let dirs = [
+            PathBuf::from("/usr/bin"),
+            PathBuf::from("/opt/homebrew/bin"),
+        ];
+        assert_eq!(
+            find_claude(&candidates, &dirs, |p| {
+                p == Path::new("/h/.local/bin/agy") || p == Path::new("/opt/homebrew/bin/agy")
+            }),
+            Some(PathBuf::from("/h/.local/bin/agy"))
+        );
+        assert_eq!(
+            find_claude(&candidates, &dirs, |p| p
+                == Path::new("/opt/homebrew/bin/agy")),
+            Some(PathBuf::from("/opt/homebrew/bin/agy"))
+        );
+        assert_eq!(find_claude(&candidates, &dirs, |_| false), None);
+
+        // `agy_spec` runs `agy --mode auto` in the plugin dir with no Claude-only flags and no `claude_auth` env changes.
+        let spec = agy_spec(
+            Path::new("/h/.local/bin/agy"),
+            PathBuf::from("/h/.local/share/tsunagiai/plugins/sample"),
+            (100, 30),
+        );
+        assert_eq!(spec.program, "/h/.local/bin/agy");
+        assert_eq!(spec.args, ["--mode", "auto"]);
+        assert_eq!(
+            spec.cwd,
+            PathBuf::from("/h/.local/share/tsunagiai/plugins/sample")
+        );
+        assert!(spec.env.is_empty());
+        assert_eq!(spec.agent, ClaudeCodeAgent::Agy);
+        for forbidden in [
+            "--mcp-config",
+            "--strict-mcp-config",
+            "--setting-sources",
+            "--permission-mode",
+            "--tools",
+        ] {
+            assert!(
+                !spec.args.iter().any(|a| a.contains(forbidden)),
+                "{forbidden}"
+            );
+        }
     }
 
     // ---- real pseudo terminals, running short commands (never `claude`) ----
@@ -2006,6 +2254,7 @@ mod tests {
             env: Vec::new(),
             cols: 80,
             rows: 24,
+            agent: ClaudeCodeAgent::Claude,
         }
     }
 

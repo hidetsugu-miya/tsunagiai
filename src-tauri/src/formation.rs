@@ -21,6 +21,7 @@ use crate::{
     accounts,
     auth::config_dir,
     formation_ask::{self, Verdict},
+    formation_message,
     formation_page::{self, PageRecord, PendingPage},
     formation_remote,
     formation_server::{Client, RemoteChildren},
@@ -3885,13 +3886,29 @@ pub struct FormationChild {
     pub pending_page: Option<PendingPage>,
 }
 
+/// Whether `programStatus` shows the child kept working after Orca recorded a waiting state: `state` is `waiting`, `blocked` or `permission`, `programStatus.state` is `working`, and `programStatus.observedAt` is newer than `stateStartedAt` (both present).
+/// When Claude Code declines a permission prompt on its own and keeps working, Orca's hook state stays `waiting` with the old `stateStartedAt`, while `programStatus` moves to `working` with a newer `observedAt` (#1637).
+fn program_working_after_wait(agent: &Value) -> bool {
+    if !matches!(
+        agent["state"].as_str().unwrap_or_default(),
+        "waiting" | "blocked" | "permission"
+    ) || agent["programStatus"]["state"].as_str() != Some("working")
+    {
+        return false;
+    }
+    let observed = orca::ms_of(&agent["programStatus"], "observedAt");
+    let started = orca::ms_of(agent, "stateStartedAt");
+    observed > 0 && started > 0 && observed > started
+}
+
 /// The state of an agent that `orca worktree ps` lists.
-/// `done`, and `failed` and `stopped`, which end a turn too, are done; `waiting`, `blocked` and `permission` need the owner; a `programStatus.state` of `blocked` does too, and so does `working` with a `programStatus.state` of `idle` (the child was interrupted: its screen waits for input, but Orca keeps `working`, 2026-11-16).
+/// `done`, and `failed` and `stopped`, which end a turn too, are done; `waiting`, `blocked` and `permission` need the owner, unless `programStatus.state` is `working` with an `observedAt` newer than `stateStartedAt` (`program_working_after_wait`); a `programStatus.state` of `blocked` does too, and so does `working` with a `programStatus.state` of `idle` (the child was interrupted: its screen waits for input, but Orca keeps `working`, 2026-11-16).
 /// Any other state, also one not known yet, is working: a child is not taken for finished unless Orca says so.
 fn state_of(agent: &Value) -> FormationState {
     let program = agent["programStatus"]["state"].as_str().unwrap_or_default();
     match agent["state"].as_str().unwrap_or_default() {
         "done" | "failed" | "stopped" => FormationState::Done,
+        _ if program_working_after_wait(agent) => FormationState::Working,
         "waiting" | "blocked" | "permission" => FormationState::Waiting,
         _ if program == "blocked" => FormationState::Waiting,
         "working" if program == "idle" => FormationState::Waiting,
@@ -3958,11 +3975,30 @@ fn child_row(child: &Child, environment: &str, read: Option<&Value>) -> Formatio
             "stateStartedAt"
         },
     );
-    row.reply = orca::text_of(agent, "lastAssistantMessage").and_then(orca::first_text_line);
+    row.reply = if program_working_after_wait(agent) {
+        orca::text_of(&agent["programStatus"], "message").and_then(orca::first_text_line)
+    } else {
+        orca::text_of(agent, "lastAssistantMessage").and_then(orca::first_text_line)
+    };
     if row.state != FormationState::Done {
         row.tool_name = orca::text_of(agent, "toolName").map(str::to_owned);
     }
     row
+}
+
+/// Marks `Working` children whose latest message with the leader starts with `DONE` (#1638) as
+/// `Done` while keeping their `handle` (the standby state), setting `at_ms` to the `DONE`
+/// timestamp, and clearing `tool_name`. `Waiting` and other states stay unchanged.
+fn apply_reported(rows: &mut [FormationChild], reported: &HashMap<String, u64>) {
+    for row in rows {
+        if row.state == FormationState::Working {
+            if let Some(&at_ms) = reported.get(&row.name) {
+                row.state = FormationState::Done;
+                row.at_ms = i64::try_from(at_ms).unwrap_or(0);
+                row.tool_name = None;
+            }
+        }
+    }
 }
 
 /// How long the screen waits for `orca worktree ps` of a saved environment: shorter than this Mac's, because the list is drawn every few seconds and one environment that answers slowly must not hold the others back. A saved environment that does not answer in time is one that could not be read.
@@ -4222,6 +4258,12 @@ fn children_view(
         &pull,
     )?;
     let mut rows = children_view_with(&children, &screen_read, None)?;
+    if rows.iter().any(|row| row.state == FormationState::Working) {
+        let messages =
+            formation_message::messages_for_screen(config, formation, open).unwrap_or_default();
+        let reported = formation_message::reported(&messages, formation);
+        apply_reported(&mut rows, &reported);
+    }
     // A formation of this Mac has its pages here, one of a saved environment on its PC (read above with its record), and one whose orchestrator never started there has none.
     let pages = match pc_pages.into_inner() {
         Some(pages) => pages,
@@ -4472,22 +4514,31 @@ fn list_core(
         .collect();
     let all: Vec<Child> = records.iter().flatten().cloned().collect();
     // The list that a record read above took is used again; one that could not be read is read once more, as the screen's read does.
-    let (rows, read_error) =
+    let (mut rows, read_error, ps_ok) =
         match children_view_with(&all, read, listed.get().and_then(|l| l.as_deref())) {
-            Ok(rows) => (rows, record_error),
+            Ok(rows) => (rows, record_error, true),
             Err(e) => (
                 all.iter()
                     .map(|child| child_row(child, &child.environment, None))
                     .collect(),
                 Some(e),
+                false,
             ),
         };
-    let mut rows = rows.as_slice();
+    let mut rows = rows.as_mut_slice();
     let mut formations = Vec::new();
     for ((name, meta), children) in metas.into_iter().zip(&records) {
-        let (own, rest) = rows.split_at(children.len());
+        let (own, rest) = rows.split_at_mut(children.len());
         rows = rest;
         let environment = formation_environment(&meta.projects);
+        if ps_ok
+            && environment == LOCAL
+            && own.iter().any(|row| row.state == FormationState::Working)
+        {
+            let messages = formation_message::read(config, &name);
+            let reported = formation_message::reported(&messages, &name);
+            apply_reported(own, &reported);
+        }
         let waiting = leaders.is_some_and(|leaders| {
             let mark = if environment == LOCAL {
                 formation_ask::read(config, &name)
@@ -8253,6 +8304,119 @@ mod tests {
         assert_eq!(state_of(&json!({})), Working);
         // A done child stays done whatever its program says.
         assert_eq!(state_of(&agent("p", "done", Some("blocked"))), Done);
+    }
+
+    #[test]
+    fn a_waiting_child_whose_program_status_is_newer_and_working_is_working_with_its_message() {
+        let mut child = launched("a", "r1");
+        child.launch.as_mut().unwrap().pane_key = "tab:a".into();
+        for state in ["waiting", "permission", "blocked"] {
+            // `observedAt` newer than `stateStartedAt` (5_000): working, reply from `programStatus.message`.
+            let mut newer = agent("tab:a", state, Some("working"));
+            newer["programStatus"]["observedAt"] = json!(6_000);
+            newer["programStatus"]["message"] = json!("テストを回しています\n2 行目");
+            let row = child_row(&child, LOCAL, Some(&ps_of(vec![newer])));
+            assert_eq!(row.state, FormationState::Working, "{state} newer");
+            assert_eq!(
+                row.reply.as_deref(),
+                Some("テストを回しています"),
+                "{state} newer reply"
+            );
+
+            // Without `programStatus.message`, stale `lastAssistantMessage` is not shown.
+            let mut no_msg = agent("tab:a", state, Some("working"));
+            no_msg["programStatus"]["observedAt"] = json!(6_000);
+            let row = child_row(&child, LOCAL, Some(&ps_of(vec![no_msg])));
+            assert_eq!(row.state, FormationState::Working, "{state} newer no msg");
+            assert_eq!(row.reply, None, "{state} newer no msg reply");
+
+            // `observedAt` at or before `stateStartedAt`, or missing either timestamp: stays waiting.
+            for (label, observed, started) in [
+                ("equal", Some(5_000), Some(5_000)),
+                ("older", Some(4_000), Some(5_000)),
+                ("no observedAt", None, Some(5_000)),
+                ("no stateStartedAt", Some(6_000), None),
+            ] {
+                let mut stale = agent("tab:a", state, Some("working"));
+                stale["programStatus"]["message"] = json!("新しいメッセージ");
+                if let Some(ms) = observed {
+                    stale["programStatus"]["observedAt"] = json!(ms);
+                }
+                match started {
+                    Some(ms) => stale["stateStartedAt"] = json!(ms),
+                    None => {
+                        stale.as_object_mut().unwrap().remove("stateStartedAt");
+                    }
+                }
+                let row = child_row(&child, LOCAL, Some(&ps_of(vec![stale])));
+                assert_eq!(row.state, FormationState::Waiting, "{state} {label}");
+                assert_eq!(
+                    row.reply.as_deref(),
+                    Some("終わりました"),
+                    "{state} {label} reply"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_reported_working_child_is_done_with_its_handle_and_waiting_stays_waiting() {
+        let mut child = launched("a", "r1");
+        child.launch.as_mut().unwrap().pane_key = "tab:a".into();
+        let reported = HashMap::from([("a".to_owned(), 12_345)]);
+        // Reported + working -> Done with handle kept, at_ms = DONE timestamp, tool_name = None.
+        let working = agent("tab:a", "working", Some("working"));
+        let mut rows = vec![child_row(&child, LOCAL, Some(&ps_of(vec![working])))];
+        apply_reported(&mut rows, &reported);
+        assert_eq!(rows[0].state, FormationState::Done);
+        assert_eq!(rows[0].handle.as_deref(), Some("term_a"));
+        assert_eq!(rows[0].at_ms, 12_345);
+        assert_eq!(rows[0].tool_name, None);
+        // Reported + waiting -> stays Waiting (a reported child asking for permission still needs the owner).
+        let waiting = agent("tab:a", "waiting", None);
+        let mut rows = vec![child_row(&child, LOCAL, Some(&ps_of(vec![waiting])))];
+        apply_reported(&mut rows, &reported);
+        assert_eq!(rows[0].state, FormationState::Waiting);
+        assert_eq!(rows[0].handle.as_deref(), Some("term_a"));
+        assert_eq!(rows[0].at_ms, 5_000);
+        assert_eq!(rows[0].tool_name.as_deref(), Some("Bash"));
+    }
+
+    #[test]
+    fn reported_done_is_scoped_per_formation_in_list_core() {
+        let config = temp_dir("reported-scoped");
+        let mut child_a = launched("api", "r1");
+        child_a.launch.as_mut().unwrap().pane_key = "tab:a".into();
+        let mut child_b = launched("api", "r1");
+        child_b.launch.as_mut().unwrap().pane_key = "tab:b".into();
+        write_children(&config, "form-a", &[child_a]).unwrap();
+        write_children(&config, "form-b", &[child_b]).unwrap();
+        formation_message::append(
+            &config,
+            "form-a",
+            &formation_message::FormationMessage {
+                from: "api".into(),
+                to: "form-a".into(),
+                at_ms: 12_345,
+                line: "DONE finished".into(),
+            },
+        )
+        .unwrap();
+        let ps = ps_of(vec![
+            agent("tab:a", "working", Some("working")),
+            agent("tab:b", "working", Some("working")),
+        ]);
+        let list = list_with(&config, &|_, _| Ok(ps.clone()), &|_, _| Vec::new().into()).unwrap();
+        assert_eq!(list.formations.len(), 2);
+        let form_a = list.formations.iter().find(|f| f.name == "form-a").unwrap();
+        let form_b = list.formations.iter().find(|f| f.name == "form-b").unwrap();
+        assert_eq!(form_a.children[0].state, FormationState::Done);
+        assert_eq!(form_a.counts.done, 1);
+        assert_eq!(form_a.counts.working, 0);
+        assert_eq!(form_b.children[0].state, FormationState::Working);
+        assert_eq!(form_b.counts.working, 1);
+        assert_eq!(form_b.counts.done, 0);
+        std::fs::remove_dir_all(&config).unwrap();
     }
 
     #[test]

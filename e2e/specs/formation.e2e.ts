@@ -74,14 +74,16 @@ describe("development screen: orchestration", () => {
     expect(await browser.execute(() => ["formation-list", "formation-split"].map((id) => document.getElementById(id)))).toEqual([null, null]);
   });
 
-  it("has the button that makes a formation in the header of the list, beside the one that adds a project", async () => {
+  it("has the button that makes a formation in the formations heading row and the add button in the projects heading row", async () => {
     await $("#nav-orca").click();
-    const place = await browser.execute(() => {
-      const buttons = [...document.querySelectorAll("#orca-header button")].map((b) => b.id);
-      return { buttons, inHeader: document.getElementById("formation-new")!.closest("#orca-header") !== null };
-    });
-    expect(place.inHeader).toBe(true);
-    expect(place.buttons).toEqual(expect.arrayContaining(["formation-new", "orca-add"]));
+    const place = await browser.execute(() => ({
+      formationButtons: [...document.querySelectorAll("#orca-formations-head button")].map((b) => b.id),
+      projectButtons: [...document.querySelectorAll("#orca-projects-head button")].map((b) => b.id),
+      headerButtons: [...document.querySelectorAll("#orca-header button")].map((b) => b.id),
+    }));
+    expect(place.formationButtons).toEqual(["formation-new"]);
+    expect(place.projectButtons).toEqual(["orca-bell", "orca-search-open", "orca-add"]);
+    expect(place.headerButtons).toEqual(["orca-list-toggle"]);
     await expect($("#formation-new")).toHaveAttribute("aria-label", "フォーメーションを作る");
   });
 
@@ -277,11 +279,11 @@ async function showDoneCards() {
   await expect($(FLOW_DONE)).toHaveAttribute("aria-pressed", "true");
 }
 
-// Opens the formation. The done children's cards are left out until their chip is pressed, so the specs that look at those cards have it pressed here; `doneHidden` leaves the chip as it is drawn.
+// Opens the formation. The stopped done children's cards (handle: null) are left out until their chip is pressed, so the specs that look at those cards have it pressed here; `doneHidden` leaves the chip as it is drawn.
 async function openFlow(children: unknown, extra: Record<string, unknown> = {}, doneHidden = false) {
   await boot({ inbox: inbox(), orca_overview: ORCA_LIST(), formation_children: children, ...timers({ formationFlow: READ }), ...extra });
   await openFormation();
-  if (!doneHidden && Array.isArray(children) && children.some((c) => (c as { state?: string }).state === "done")) await showDoneCards();
+  if (!doneHidden && Array.isArray(children) && children.some((c) => (c as { state?: string; handle?: string | null }).state === "done" && (c as { handle?: string | null }).handle === null)) await showDoneCards();
 }
 
 const mixed = () => [
@@ -307,22 +309,24 @@ describe("orchestration mode: the flow pane", () => {
     expect(await browser.execute(() => document.getElementById("formation-flow")!.textContent!.includes("私"))).toBe(false);
   });
 
-  it("draws the children as cards, working first, then waiting, then planned, and the done one last, with the state, the time and the first line of the last reply", async () => {
+  it("draws the children as cards, working first, then waiting, then planned, and the standby one last, with the state, the time and the first line of the last reply", async () => {
     await openFlow(mixed());
     await browser.waitUntil(async () => (await cardNames()).length === 5);
     expect(await cardNames()).toEqual(["batch-update", "web-update", "e2e-check", "summary", "api-update"]);
-    expect(await cardStates()).toEqual(["作業中", "承認待ち", "予定", "予定", "完了"]);
-    // A done child shows how long ago it ended, the others how long their state has lasted; a planned child has no time.
+    expect(await cardStates()).toEqual(["作業中", "承認待ち", "予定", "予定", "停止"]);
+    // A done or standby child shows how long ago it ended, the others how long their state has lasted; a planned child has no time.
     expect(await textsOf("#formation-flow-list .formation-card-time")).toEqual(["7 分", "1 分", "25 分前"]);
     expect(await textsOf("#formation-flow-list .formation-card-msg")).toEqual(["テストを実行しています。", "依存の衝突を無視して入れてよいか確認します。", "PR #12 を出しました。"]);
-    expect(await browser.execute(() => [...document.querySelectorAll("#formation-flow-list .formation-card")].map((c) => (c as HTMLElement).dataset.state))).toEqual(["working", "waiting", "planned", "planned", "done"]);
+    expect(await browser.execute(() => [...document.querySelectorAll("#formation-flow-list .formation-card")].map((c) => (c as HTMLElement).dataset.state))).toEqual(["working", "waiting", "planned", "planned", "standby"]);
   });
 
   it("colors the state with the colors of Orca", async () => {
-    await openFlow(mixed());
-    await browser.waitUntil(async () => (await cardNames()).length === 5);
+    await openFlow([...mixed(), formationChild("stopped-one", "done", { handle: null })]);
+    await browser.waitUntil(async () => (await cardNames()).length === 6);
     const dot = (state: string) => `#formation-flow-list .formation-card[data-state="${state}"] .formation-dot`;
     expect(await styleOf(dot("done"), "backgroundColor")).toBe(await resolved("--agent-done"));
+    expect(await styleOf(dot("standby"), "backgroundColor")).toBe("rgba(0, 0, 0, 0)");
+    expect(await styleOf(dot("standby"), "borderTopColor")).toBe(await resolved("--agent-muted"));
     expect(await styleOf(dot("waiting"), "backgroundColor")).toBe(await resolved("--agent-question"));
     expect(await styleOf(dot("working"), "borderRightColor")).toBe(await resolved("--agent-working"));
     expect(await styleOf(dot("working"), "animationName")).toBe("spin");
@@ -361,7 +365,7 @@ describe("orchestration mode: the flow pane", () => {
       formationChild("e2e-check", "working", { minutes: 0, reply: "調べ始めました。" }),
       formationChild("summary", "planned"),
     ]);
-    await browser.waitUntil(async () => (await cardStates()).join() === "作業中,作業中,承認待ち,予定,完了");
+    await browser.waitUntil(async () => (await cardStates()).join() === "作業中,作業中,承認待ち,予定,停止");
     expect(await cardNames()).toEqual(["batch-update", "e2e-check", "web-update", "summary", "api-update"]);
     expect(await browser.execute(() => document.querySelectorAll("#formation-flow-list button.formation-card").length)).toBe(4);
     // No tab opens by itself; the card of the launched child opens its tab, and the planned one has no card to press.
@@ -682,10 +686,10 @@ describe("orchestration mode: the view of the flow", () => {
     expect(await textsOf(".formation-tabs .formation-tab-name")).toEqual(["リーダー", "batch-update", "web-update", "api-update"]);
     expect(await count(".formation-tabs .formation-tab-effort")).toBe(0);
     expect(await count('.formation-tabs .formation-tab:not(#formation-tab-leader)[data-state="planned"]')).toBe(0);
-    expect(await textsOf(".formation-tabs .formation-tab:not(#formation-tab-leader) .formation-tab-mark")).toEqual(["◐", "●", "✓"]);
+    expect(await textsOf(".formation-tabs .formation-tab:not(#formation-tab-leader) .formation-tab-mark")).toEqual(["◐", "●", "○"]);
     expect(await browser.execute(() => document.querySelector(".formation-tabs")!.getAttribute("role"))).toBe("tablist");
     const marks = (state: string) => `.formation-tabs .formation-tab:not(#formation-tab-leader)[data-state="${state}"] .formation-tab-mark`;
-    expect(await styleOf(marks("done"), "color")).toBe(await resolved("--agent-done"));
+    expect(await styleOf(marks("standby"), "color")).toBe(await resolved("--agent-muted"));
     expect(await styleOf(marks("waiting"), "color")).toBe(await resolved("--agent-question"));
     expect(await styleOf(marks("working"), "color")).toBe(await resolved("--agent-working"));
     // The tabs are in the header, and the header is above the terminal.
@@ -739,6 +743,23 @@ describe("orchestration mode: the view of the flow", () => {
     await card("web-update").click();
     expect(await textsOf(".formation-tabs .formation-tab:not(#formation-tab-leader) .formation-tab-name")).toEqual(["batch-update", "web-update"]);
     expect(await callsOf("formation_close_child")).toEqual([]);
+  });
+
+  it("brings a child's tab back when its handle returns after a poll dropped it, and keeps the leader's tab selected", async () => {
+    await openFlow([formationChild("child-a", "working"), formationChild("child-b", "working")]);
+    await browser.waitUntil(async () => (await cardNames()).length === 2);
+    await openTabs(["child-b", "child-a"]);
+    await expect($('.formation-tabs [data-child="child-a"]')).toHaveAttribute("aria-selected", "true");
+    // One poll reports child-a without a handle: its tab disappears and the leader's tab is shown.
+    await mock("formation_children", [formationChild("child-a", "done", { handle: null }), formationChild("child-b", "working")]);
+    await browser.waitUntil(async () => !(await $('.formation-tabs [data-child="child-a"]').isExisting()), { timeoutMsg: "child-a tab did not hide when handle became null" });
+    await expect($('.formation-tabs [data-child="child-b"]')).toBeDisplayed();
+    await expect($("#formation-tab-leader-main")).toHaveAttribute("aria-selected", "true");
+    // The next poll restores child-a's handle: its tab returns, and selection stays on the leader's tab.
+    await mock("formation_children", [formationChild("child-a", "working"), formationChild("child-b", "working")]);
+    await browser.waitUntil(async () => $('.formation-tabs [data-child="child-a"]').isExisting(), { timeoutMsg: "child-a tab did not return" });
+    expect((await textsOf(".formation-tabs .formation-tab:not(#formation-tab-leader) .formation-tab-name")).sort()).toEqual(["child-a", "child-b"]);
+    await expect($("#formation-tab-leader-main")).toHaveAttribute("aria-selected", "true");
   });
 
   it("shows the terminal of the selected child under the tabs, in place of the leader's", async () => {
@@ -801,7 +822,6 @@ describe("orchestration mode: the session of a child", () => {
 
   it("forgets the tabs that were opened when another formation is opened", async () => {
     await openList({ formation_children: mixed() });
-    await showDoneCards();
     await browser.waitUntil(async () => (await cardNames()).length === 5);
     await card("web-update").click();
     await expect($('.formation-tabs [data-child="web-update"]')).toHaveAttribute("aria-selected", "true");
@@ -855,6 +875,7 @@ describe("orchestration mode: the session of a child", () => {
     await card("batch-update").click();
     expect(await selectedCard()).toEqual(["batch-update"]);
     await mock("formation_children", [...mixed().slice(0, 2), formationChild("batch-update", "working"), formationChild("closed-one", "done", { handle: null })]);
+    await showDoneCards();
     await browser.waitUntil(async () => (await cardNames()).includes("closed-one"));
     await card("closed-one").click();
     expect(await selectedCard()).toEqual(["batch-update"]);
@@ -1350,17 +1371,22 @@ async function openList(extra: Record<string, unknown> = {}, select: string | nu
 }
 
 describe("orchestration mode: the list of the formations", () => {
-  it("heads the formations with フォーメーション in the list of the Orca screen, and the button that makes one is in its header", async () => {
+  it("heads the formations with フォーメーション in the list of the Orca screen, and the button that makes one is at the right end of its heading row", async () => {
     await openList();
-    await expect($("#orca-formations h2")).toHaveText("フォーメーション");
+    await expect($("#orca-formations-head h2")).toHaveText("フォーメーション");
     await expect($("#formation-new")).toHaveAttribute("aria-label", "フォーメーションを作る");
     expect(await textsOf("#formation-new")).toEqual([""]);
     expect(await count("#formation-new svg")).toBe(1);
     const place = await browser.execute(() => {
-      const [head, button, add] = ["orca-header", "formation-new", "orca-add"].map((id) => document.getElementById(id)!.getBoundingClientRect());
-      return { right: head.right - add.right < 16, inside: button.top >= head.top && button.bottom <= head.bottom, beside: button.right <= add.left };
+      const [head, button, add] = ["orca-formations-head", "formation-new", "orca-add"].map((id) => document.getElementById(id)!.getBoundingClientRect());
+      return {
+        right: head.right - button.right < 16,
+        inside: button.top >= head.top && button.bottom <= head.bottom,
+        aligned: Math.abs(button.right - add.right) <= 1,
+        size: [Math.round(button.width), Math.round(button.height)],
+      };
     });
-    expect(place).toEqual({ right: true, inside: true, beside: true });
+    expect(place).toEqual({ right: true, inside: true, aligned: true, size: [24, 24] });
   });
 
   it("draws a row for each formation, in the order given, with a gray ring and the name alone", async () => {
@@ -1558,7 +1584,6 @@ describe("orchestration mode: the list of the formations", () => {
 
   it("drops the children of the last formation when another is pressed, and an answer of the last one that comes late", async () => {
     await openList({ formation_children: mixed() });
-    await showDoneCards();
     await browser.waitUntil(async () => (await cardNames()).length === 5);
     await mock("formation_children", holds);
     await waitForCalls("formation_children", 1);
@@ -2467,6 +2492,57 @@ describe("orchestration mode: the orchestrator of a formation of a saved environ
     await row("studio-work").click();
     expect(await waitForCalls("orca_stream_terminal")).toMatchObject([{ handle: "term_orch" }]);
     expect(await callsOf("orca_terminal_read")).toEqual([]);
+  });
+
+  it("keeps the leader's stream open when a decision page opens and is answered (#1636)", async () => {
+    const overview = orcaOverview([], [], { target: "Studio", environments: ["Studio"] });
+    const children = [formationChild("req-login", "working", { environment: "Studio", pendingPage: { title: "要件の未決事項", atMs: Date.now() - 60_000 } })];
+    const page = decisionPage({ pageKind: "approval", subject: "design", what: "変更です", qualityLoop: null });
+    await openList({ formation_list: remote("Studio"), formation_leaders: { "studio-work": terminal("Studio") }, formation_children: children, formation_page_read: page, orca_overview: overview, formation_consents: [formationConsent("Studio")] }, null);
+    await waitForCalls("orca_stream_open");
+    await sendStream(streamList([], []));
+    await row("studio-work").click();
+    await waitForCalls("orca_stream_terminal", 1);
+    await sendTerm({ kind: "snapshot", data: "$ claude\r\n> leader ready", cols: 80, rows: 24 });
+    await browser.waitUntil(async () => (await orchestratorText()).includes("leader ready"), { timeoutMsg: "the leader terminal never showed" });
+    const pageCard = $('#formation-flow-pages [data-page-card="req-login"]');
+    await pageCard.waitForDisplayed();
+    await pageCard.click();
+    await expect($(".formation-page")).toBeDisplayed();
+    await $('.formation-page .fp-verdict input[value="approve"]').click();
+    await $(".formation-page .fp-send-btn").click();
+    await waitForCalls("formation_page_answer", 1);
+    await expect($("#formation-tab-leader-main")).toHaveAttribute("aria-selected", "true");
+    await browser.waitUntil(async () => (await orchestratorText()).includes("leader ready"), { timeoutMsg: "the leader terminal never returned" });
+    const leaderStreams = (await callsOf("orca_stream_terminal")).filter((c) => (c as { handle: string }).handle === "term_orch");
+    const leaderCloses = (await callsOf("orca_stream_terminal_close")).filter((c) => (c as { handle: string }).handle === "term_orch");
+    expect(leaderStreams).toHaveLength(1);
+    expect(leaderCloses).toEqual([]);
+  });
+
+  it("keeps the leader's stream open when switching to a child tab and back, keeps the child terminal visible, and closes the leader's stream when leaving the formation (#1636)", async () => {
+    const overview = orcaOverview([], [], { target: "Studio", environments: ["Studio"] });
+    const children = [formationChild("api-update", "working")];
+    await openList({ formation_list: remote("Studio"), formation_leaders: { "studio-work": terminal("Studio") }, formation_children: children, orca_terminal_read: ["$ claude", "> child ready"], orca_overview: overview, formation_consents: [formationConsent("Studio")] }, null);
+    await waitForCalls("orca_stream_open");
+    await sendStream(streamList([], []));
+    await row("studio-work").click();
+    await waitForCalls("orca_stream_terminal", 1);
+    await sendTerm({ kind: "snapshot", data: "$ claude\r\n> leader ready", cols: 80, rows: 24 });
+    await browser.waitUntil(async () => (await orchestratorText()).includes("leader ready"), { timeoutMsg: "the leader terminal never showed" });
+    await browser.waitUntil(async () => (await cardNames()).includes("api-update"));
+    await card("api-update").click();
+    await expect($('.formation-tabs [data-child="api-update"]')).toHaveAttribute("aria-selected", "true");
+    await expect($(".formation-term")).toBeDisplayed();
+    await browser.waitUntil(async () => (await screenText()).includes("child ready"), { timeoutMsg: "the child terminal never showed" });
+    expect((await callsOf("orca_stream_terminal_close")).filter((c) => (c as { handle: string }).handle === "term_orch")).toEqual([]);
+    await $("#formation-tab-leader-main").click();
+    await expect($("#formation-tab-leader-main")).toHaveAttribute("aria-selected", "true");
+    await browser.waitUntil(async () => (await orchestratorText()).includes("leader ready"), { timeoutMsg: "the leader terminal never returned" });
+    expect((await callsOf("orca_stream_terminal")).filter((c) => (c as { handle: string }).handle === "term_orch")).toHaveLength(1);
+    expect((await callsOf("orca_stream_terminal_close")).filter((c) => (c as { handle: string }).handle === "term_orch")).toEqual([]);
+    await row("formation").click();
+    await browser.waitUntil(async () => (await callsOf("orca_stream_terminal_close")).some((c) => (c as { handle: string }).handle === "term_orch"), { timeoutMsg: "the leader stream was not closed when switching formations" });
   });
 
   // #943: Claude Code ends, the terminal ends with it (the sentence replaces the login shell) and leaves the list of its Orca. The screen reads no more, keeps the last screen, and asks Rust for the leader again when the formation is shown next.
@@ -3559,6 +3635,26 @@ describe("orchestration mode: the decision page of a child", () => {
     expect(await answerCalls()).toHaveLength(1);
   });
 
+  it("brings both children's tabs back with the leader's tab selected when a poll after answering a decision page drops both handles", async () => {
+    await openFlow([asking(), formationChild("api-update", "working")], { ...timers({ formationFlow: READ, orcaMirror: MIRROR }), orca_terminal_read: ["$ claude", "> 確認します"], formation_page_read: decisionPage({ questions: [QUESTION] }) });
+    await browser.waitUntil(async () => (await cardNames()).length === 2);
+    await openTabs(["req-login", "api-update"]);
+    await $(OPEN).click();
+    await expect($(".formation-page")).toBeDisplayed();
+    await $('.formation-page [data-card="Q1"] input[value="A"]').click();
+    await mock("formation_page_answer", holds);
+    await $(SEND).click();
+    await waitForCalls("formation_page_answer", 1);
+    await mock("formation_children", [formationChild("req-login", "done", { handle: null }), formationChild("api-update", "done", { handle: null })]);
+    await release("formation_page_answer", null);
+    await browser.waitUntil(async () => (await count(".formation-tabs .formation-tab:not(#formation-tab-leader)")) === 0, { timeoutMsg: "tabs did not hide when both handles became null" });
+    await expect($("#formation-tab-leader-main")).toHaveAttribute("aria-selected", "true");
+    await mock("formation_children", [formationChild("req-login", "working"), formationChild("api-update", "working")]);
+    await browser.waitUntil(async () => (await textsOf(".formation-tabs .formation-tab:not(#formation-tab-leader) .formation-tab-name")).length === 2, { timeoutMsg: "both children's tabs did not return" });
+    expect((await textsOf(".formation-tabs .formation-tab:not(#formation-tab-leader) .formation-tab-name")).sort()).toEqual(["api-update", "req-login"]);
+    await expect($("#formation-tab-leader-main")).toHaveAttribute("aria-selected", "true");
+  });
+
   it("leaves the page of another formation behind when a formation is selected", async () => {
     await openList({ formation_list: formationList([formationEntry("formation"), formationEntry("other")]), formation_children: [asking()], formation_page_read: decisionPage() });
     await browser.waitUntil(async () => (await cardNames()).length === 1);
@@ -4119,7 +4215,7 @@ describe("orchestration mode: the children under a formation in the list", () =>
     expect(await browser.execute(() => [...document.querySelectorAll<HTMLElement>(".formation-child .orca-ic")].map((e) => [e.dataset.status, e.getAttribute("aria-label")]))).toEqual([
       ["working", "作業中"],
       ["question", "承認待ち"],
-      ["idle", "待機"],
+      ["idle", "停止"],
     ]);
     // A child is under its formation's row, below it and indented from its name.
     const [parent, first, second] = [await rectOf(`${ROWS}[data-formation="won-2485"]`), await rectOf(CHILD("auth-api")), await rectOf(CHILD("add-tests"))];
@@ -4208,14 +4304,14 @@ describe("orchestration mode: the done children of a formation in the list", () 
       }),
     ]);
 
-  it("leaves a stopped child out, draws a done child that has its terminal as 待機, and counts every done child in 完了 N", async () => {
+  it("leaves a stopped child out, draws a done child that has its terminal as 停止, and counts every done child in 完了 N", async () => {
     await openList({ formation_list: mixedList() }, null);
     // The standby child goes under the working and the waiting ones, though it comes second in the record (A-37).
     expect(await childRows()).toEqual(["auth-api" + "example-api ・ formation/auth-api", "old-one" + "example-api ・ formation/old-one", "add-tests" + "example-api ・ formation/add-tests"]);
     expect(await browser.execute(() => [...document.querySelectorAll<HTMLElement>(".formation-child")].map((e) => [e.dataset.child, e.dataset.state, e.querySelector<HTMLElement>(".orca-ic")!.dataset.status, e.querySelector(".orca-ic")!.getAttribute("aria-label")]))).toEqual([
       ["auth-api", "working", "working", "作業中"],
       ["old-one", "waiting", "question", "承認待ち"],
-      ["add-tests", "standby", "idle", "待機"],
+      ["add-tests", "standby", "idle", "停止"],
     ]);
     expect(await counts()).toEqual([["won-2485", "完了 3", "SPAN"]]);
     // The number counts every launched child, the stopped ones too.
@@ -4234,11 +4330,11 @@ describe("orchestration mode: the done children of a formation in the list", () 
     await mock("formation_list", flow({ state: "waiting" }));
     await browser.waitUntil(async () => (await states())[0]?.[1] === "waiting");
     expect(await states()).toEqual([["add-tests", "waiting", "承認待ち"], ["auth-api", "working", "作業中"]]);
-    // It reported and stays (the leader does not stop it): 待機, under the working child.
+    // It reported and stays (the leader does not stop it): 停止, under the working child.
     await mock("formation_children", [formationChild("add-tests", "done"), formationChild("auth-api", "working")]);
     await mock("formation_list", flow({ state: "done" }));
     await browser.waitUntil(async () => (await states())[1]?.[1] === "standby");
-    expect(await states()).toEqual([["auth-api", "working", "作業中"], ["add-tests", "standby", "待機"]]);
+    expect(await states()).toEqual([["auth-api", "working", "作業中"], ["add-tests", "standby", "停止"]]);
     expect(await counts()).toEqual([["won-2485", "完了 1", "SPAN"]]);
     expect((await rectOf(CHILD("add-tests"))).top).toBeGreaterThanOrEqual((await rectOf(CHILD("auth-api"))).bottom - 1);
     // Pressing its row opens its tab, for a consultation.
@@ -4252,7 +4348,7 @@ describe("orchestration mode: the done children of a formation in the list", () 
     expect(await counts()).toEqual([["won-2485", "完了 1", "SPAN"]]);
   });
 
-  it("draws the mark of 待機 as a gray ring that a working child's ring and a done child's dot are told from", async () => {
+  it("draws the mark of 停止 as a gray ring that a working child's ring and a done child's dot are told from", async () => {
     await openList({ formation_list: mixedList() }, null);
     const mark = (name: string) => browser.execute((n) => {
       const e = document.querySelector(`.formation-child[data-child="${n}"] .orca-mark`)!;
@@ -4504,11 +4600,11 @@ describe("orchestration mode: the children's worktrees in the projects", () => {
   });
 });
 
-// A-37 (#1113): the cards of the done children are left out until the chip 「完了 N」 of the flow pane's heading is pressed.
+// A-37 (#1113, #1638): the cards of the stopped done children (handle: null) are left out until the chip 「完了 N」 of the flow pane's heading is pressed; a done child with a handle (standby) is shown as 「停止」 without pressing the chip.
 describe("orchestration mode: the done children of the flow pane", () => {
   const chip = () => browser.execute((s) => ((e) => (e.hidden ? null : [e.textContent, e.getAttribute("aria-pressed")]))(document.querySelector<HTMLButtonElement>(s)!), FLOW_DONE);
   const tabNames = () => textsOf(".formation-tabs .formation-tab:not(#formation-tab-leader) .formation-tab-name");
-  const done = () => [formationChild("api-update", "done", { minutes: 25 }), formationChild("web-update", "working"), formationChild("old-one", "done", { minutes: 40 }), formationChild("later", "planned")];
+  const done = () => [formationChild("api-update", "done", { minutes: 25, handle: null }), formationChild("web-update", "working"), formationChild("old-one", "done", { minutes: 40, handle: null }), formationChild("later", "planned")];
 
   it("draws no chip while no child is done, and the chip 完了 N right of 流れ, before the button of the view, when some are", async () => {
     await openFlow([formationChild("web-update", "working"), formationChild("later", "planned")], {}, true);
@@ -4557,31 +4653,26 @@ describe("orchestration mode: the done children of the flow pane", () => {
     expect(await count("#formation-flow-list .formation-card-close")).toBe(0);
   });
 
-  it("keeps the tab of a done child, and its selection, when the chip leaves its card out", async () => {
-    await openFlow(done(), {}, true);
-    await browser.waitUntil(async () => (await cardNames()).length === 2);
+  it("shows a done child with a handle as 停止 without pressing the chip, below active children, and opens its tab when pressed", async () => {
+    const withStandby = () => [formationChild("standby-one", "done", { minutes: 5 }), formationChild("web-update", "working"), formationChild("old-one", "done", { minutes: 40, handle: null }), formationChild("later", "planned")];
+    await openFlow(withStandby(), {}, true);
+    await browser.waitUntil(async () => (await cardNames()).length === 3);
+    expect(await cardNames()).toEqual(["web-update", "later", "standby-one"]);
+    expect(await cardStates()).toEqual(["作業中", "予定", "停止"]);
+    expect(await chip()).toEqual(["完了 1", "false"]);
+    await $('#formation-flow-list [data-child="standby-one"]').click();
+    await expect($('.formation-tabs [data-child="standby-one"]')).toHaveAttribute("aria-selected", "true");
+    await expect($('.formation-tabs [data-name="standby-one"]')).toHaveAttribute("data-state", "standby");
+    await browser.waitUntil(async () => (await readHandles()).includes("term_standby-one"));
+    // Pressing the chip reveals the stopped done child below the standby one.
     await $(FLOW_DONE).click();
-    await $('#formation-flow-list [data-child="old-one"]').click();
-    await expect($('.formation-tabs [data-child="old-one"]')).toHaveAttribute("aria-selected", "true");
-    await expect($('#formation-flow-list [data-child="old-one"]')).toHaveAttribute("aria-pressed", "true");
-    await browser.waitUntil(async () => (await readHandles()).includes("term_old-one"));
-    // A read leaves the selection where it was.
-    await mock("formation_children", [...done(), formationChild("new-one", "working")]);
-    await browser.waitUntil(async () => (await cardNames()).length === 5);
-    await expect($('.formation-tabs [data-child="old-one"]')).toHaveAttribute("aria-selected", "true");
-    // The card is left out, and the tab stays.
-    await $(FLOW_DONE).click();
-    expect(await count('#formation-flow-list [data-child="old-one"]')).toBe(0);
-    expect(await tabNames()).toEqual(["old-one"]);
-    await expect($('.formation-tabs [data-child="old-one"]')).toHaveAttribute("aria-selected", "true");
-    await expect($(".formation-term")).toBeDisplayed();
-    await $(FLOW_DONE).click();
-    await expect($('#formation-flow-list [data-child="old-one"]')).toHaveAttribute("aria-pressed", "true");
+    expect(await cardNames()).toEqual(["web-update", "later", "standby-one", "old-one"]);
+    expect(await cardStates()).toEqual(["作業中", "予定", "停止", "完了"]);
   });
 
   it("draws the card of the page of a done child with no press on the chip, counts the child as done, and opens its tab only when pressed", async () => {
     const page = { title: "要件の未決事項", atMs: MARK_AT };
-    const children = () => [formationChild("req-login", "done", { minutes: 5, pendingPage: page }), formationChild("web-update", "working"), formationChild("old-one", "done", { minutes: 40 })];
+    const children = () => [formationChild("req-login", "done", { minutes: 5, handle: null, pendingPage: page }), formationChild("web-update", "working"), formationChild("old-one", "done", { minutes: 40, handle: null })];
     await openFlow(children(), { formation_page_read: decisionPage() }, true);
     await browser.waitUntil(async () => (await cardNames()).length === 1);
     expect(await cardNames()).toEqual(["web-update"]);
@@ -4598,28 +4689,28 @@ describe("orchestration mode: the done children of the flow pane", () => {
     expect(await cardNames()).toEqual(["web-update", "req-login", "old-one"]);
     expect(await chip()).toEqual(["完了 2", "true"]);
     // The page is answered: its mark is gone, its card and its tab go, and the leader's terminal is shown.
-    await mock("formation_children", [formationChild("req-login", "done", { minutes: 5, pendingPage: null }), formationChild("web-update", "working"), children()[2]]);
+    await mock("formation_children", [formationChild("req-login", "done", { minutes: 5, handle: null, pendingPage: null }), formationChild("web-update", "working"), children()[2]]);
     await browser.waitUntil(async () => (await count(PAGE_TAB)) === 0);
     await expect($("#formation-flow-pages")).not.toBeDisplayed();
     await expect($(".formation-page")).not.toBeDisplayed();
     await expect($("#formation-tab-leader-main")).toHaveAttribute("aria-selected", "true");
   });
 
-  it("opens the tab of a done child's row of the list with no press on the chip", async () => {
+  it("opens the tab of a standby child's row of the list with no chip needed, and shows its card as 停止", async () => {
     const entry = formationEntry("formation", { children: [listedChild("old-one", "done")], counts: { planned: 0, waiting: 0, working: 0, done: 1 } });
     await openList({ formation_list: formationList([entry]), formation_children: [formationChild("old-one", "done", { minutes: 40 }), formationChild("web-update", "working")] }, null);
     await $(CHILD("old-one")).click();
     await expect($('.formation-tabs [data-child="old-one"]')).toHaveAttribute("aria-selected", "true");
-    expect(await chip()).toEqual(["完了 1", "false"]);
+    expect(await chip()).toBeNull();
+    expect(await cardStates()).toEqual(["作業中", "停止"]);
   });
 
-  it("closes a done child from the × of its card, and takes its tab away", async () => {
+  it("closes a done child from the × of its card", async () => {
     await openFlow(done(), {}, true);
     await browser.waitUntil(async () => (await cardNames()).length === 2);
     await $(FLOW_DONE).click();
     await $('#formation-flow-list [data-child="web-update"]').click();
-    await $('#formation-flow-list [data-child="old-one"]').click();
-    expect(await tabNames()).toEqual(["web-update", "old-one"]);
+    expect(await tabNames()).toEqual(["web-update"]);
     const close = await mock("formation_close_child", { closed: true, reason: null, changed: [], untracked: [], unpushed: [], path: "", environment: "", preservedBranch: null });
     await mock("formation_children", done().filter((c) => c.name !== "old-one"));
     await $('#formation-flow-list [data-close="old-one"]').click();
@@ -4708,14 +4799,14 @@ describe("orchestration mode: the compact flow pane", () => {
     const [leader, arrow, first] = [await rectOf("#formation-flow-leader"), await rectOf("#formation-flow-arrow"), await rectOf("#formation-flow-orbs .formation-orb")];
     expect(leader.bottom).toBeLessThanOrEqual(arrow.top);
     expect(arrow.bottom).toBeLessThanOrEqual(first.top);
-    // Each child is one orb of 36px, with its name under it, in the order of the cards (the done one is left out until its chip is pressed).
-    expect(await orbNames()).toEqual(["batch-update", "web-update", "e2e-check", "summary"]);
+    // Each child is one orb of 36px, with its name under it, in the order of the cards (standby children stay visible).
+    expect(await orbNames()).toEqual(["batch-update", "web-update", "e2e-check", "summary", "api-update"]);
     expect(await widthOf("#formation-flow-orbs .formation-orb-dot")).toBe(36);
-    expect(await count("#formation-flow-orbs .formation-orb-dot")).toBe(4);
+    expect(await count("#formation-flow-orbs .formation-orb-dot")).toBe(5);
     const [dot, name] = [await rectOf("#formation-flow-orbs .formation-orb-dot"), await rectOf("#formation-flow-orbs .formation-orb-name")];
     expect(dot.bottom).toBeLessThanOrEqual(name.top);
-    expect(await textsOf("#formation-flow-orbs .formation-orb-dot")).toEqual(["B", "W", "E", "S"]);
-    expect(await browser.execute(() => [...document.querySelectorAll("#formation-flow-orbs .formation-orb")].map((e) => (e as HTMLElement).dataset.state))).toEqual(["working", "waiting", "planned", "planned"]);
+    expect(await textsOf("#formation-flow-orbs .formation-orb-dot")).toEqual(["B", "W", "E", "S", "A"]);
+    expect(await browser.execute(() => [...document.querySelectorAll("#formation-flow-orbs .formation-orb")].map((e) => (e as HTMLElement).dataset.state))).toEqual(["working", "waiting", "planned", "planned", "standby"]);
   });
 
   it("flows the dashes of the arrow", async () => {
@@ -4725,7 +4816,7 @@ describe("orchestration mode: the compact flow pane", () => {
   });
 
   it("frames each orb in the color of the card of its state, and draws a planned one dashed", async () => {
-    await openFlow(mixed(), {}, true);
+    await openFlow([...mixed(), formationChild("stopped-one", "done", { handle: null })], {}, true);
     const cards = {
       working: await styleOf('#formation-flow-list .formation-card[data-state="working"]', "borderTopColor"),
       waiting: await styleOf('#formation-flow-list .formation-card[data-state="waiting"]', "borderTopColor"),
@@ -4738,6 +4829,7 @@ describe("orchestration mode: the compact flow pane", () => {
     expect(await styleOf(dot("waiting"), "borderTopColor")).toBe(cards.waiting);
     expect(await styleOf(dot("waiting"), "borderTopColor")).toBe(await resolved("--agent-question"));
     expect(await styleOf(dot("done"), "borderTopColor")).toBe(done);
+    expect(await styleOf(dot("standby"), "borderTopColor")).toBe(await resolved("--agent-muted"));
     expect(await styleOf(dot("working"), "borderTopStyle")).toBe("solid");
     expect(await styleOf(dot("planned"), "borderTopStyle")).toBe("dashed");
     expect(await browser.execute((s) => getComputedStyle(document.querySelector(s)!).borderTopWidth, dot("working"))).toBe("3px");
@@ -4849,7 +4941,7 @@ describe("orchestration mode: the compact flow pane", () => {
   });
 
   it("keeps the chip 完了 N in the heading, short, inside the 78px, and shows a done child's orb only while it is pressed", async () => {
-    await asCompact(mixed(), {}, true);
+    await asCompact([...mixed().filter((c) => c.state !== "done"), formationChild("api-update", "done", { handle: null })], {}, true);
     await expect($(FLOW_DONE)).toBeDisplayed();
     await expect($(FLOW_DONE)).toHaveText("✓1");
     await expect($(FLOW_DONE)).toHaveAttribute("aria-label", "完了 1");
@@ -4909,7 +5001,7 @@ describe("orchestration mode: the compact flow pane", () => {
   describe("a child that was told something", () => {
     const told = (...names: string[]) => mock("formation_instructed", names);
     const dotOf = (name: string) => `${ORB(name)} .formation-orb-dot`;
-    const kids = () => [formationChild("web-update", "working"), formationChild("batch-update", "working"), formationChild("review-codex", "working", { agent: "codex" }), formationChild("api-update", "done")];
+    const kids = () => [formationChild("web-update", "working"), formationChild("batch-update", "working"), formationChild("review-codex", "working", { agent: "codex" }), formationChild("api-update", "done", { handle: null })];
 
     it("fills the circle of the child in the color of its agent, Claude green and Codex blue, with white text, and leaves the others as they were", async () => {
       await asCompact(kids(), { formation_instructed: ["batch-update", "review-codex", "api-update"] }, true);
@@ -4944,7 +5036,7 @@ describe("orchestration mode: the compact flow pane", () => {
     });
 
     it("puts the others after the told ones in the order of the cards: working, waiting, planned, and the done one once its chip is pressed", async () => {
-      const list = () => [formationChild("plan-one", "planned"), formationChild("wait-one", "waiting"), formationChild("work-one", "working"), formationChild("work-two", "working"), formationChild("done-one", "done")];
+      const list = () => [formationChild("plan-one", "planned"), formationChild("wait-one", "waiting"), formationChild("work-one", "working"), formationChild("work-two", "working"), formationChild("done-one", "done", { handle: null })];
       await asCompact(list(), {}, true);
       expect(await orbNames()).toEqual(["work-one", "work-two", "wait-one", "plan-one"]);
       await $(FLOW_DONE).click();
@@ -5109,6 +5201,80 @@ describe("orchestration mode: the talk of the leader and the children in the flo
     await browser.waitUntil(async () => (await talking()) === 0);
     expect(await ground(CARD_OF("review-codex"))).toBe("rgb(230, 237, 251)");
     expect(await styleOf(CARD_OF("review-codex"), "borderTopColor")).not.toBe("rgb(37, 84, 180)");
+  });
+
+  it("flows dashes down the trunk from the leader to a talking child, overlays the working trunk, reverses on reply, uses Codex blue, and stops under reduced motion", async () => {
+    const trunkOf = (name: string) =>
+      browser.execute((sel) => {
+        const s = getComputedStyle(document.querySelector(sel)!, "::after");
+        return { content: s.content, bg: s.backgroundImage, bottom: s.bottom, height: s.height, anim: s.animationName, dir: s.animationDirection };
+      }, LI(name));
+
+    const three = () => [formationChild("api-work", "working"), formationChild("front-talk", "waiting"), formationChild("web-wait", "waiting")];
+    await openFlow(three(), { formation_messages: [formationMessage("formation", "front-talk", 5)] });
+    await browser.waitUntil(async () => (await talking()) === 1);
+    expect(await cardNames()).toEqual(["api-work", "front-talk", "web-wait"]);
+
+    const accent = await resolved("--accent");
+    const isReduced = await reduced();
+    const expectedAnim = isReduced ? "none" : "formation-talk-trunk";
+
+    const [before, target, after] = [await trunkOf("api-work"), await trunkOf("front-talk"), await trunkOf("web-wait")];
+    // Talking child: vertical dashed gradient in --accent from top to its branch.
+    expect(target.content).not.toBe("none");
+    expect(target.bg).toContain("linear-gradient");
+    expect(target.bg).toContain(accent);
+    expect(target.height).toBe("24px");
+    expect(target.anim).toBe(expectedAnim);
+    expect(target.dir).toBe("normal");
+    // Preceding working child: full-height dashed gradient in --accent down through the gap.
+    expect(before.content).not.toBe("none");
+    expect(before.bg).toContain("linear-gradient");
+    expect(before.bg).toContain(accent);
+    expect(before.bottom).toBe("-8px");
+    expect(before.anim).toBe(expectedAnim);
+    expect(before.dir).toBe("normal");
+    // Following child: no trunk ::after.
+    expect(after.content).toBe("none");
+
+    // When the child answers (`data-talk="in"`), the dashes flow upward along both segments.
+    await mock("formation_messages", [formationMessage("front-talk", "formation", 2)]);
+    await browser.waitUntil(async () => (await $(LI("front-talk")).getAttribute("data-talk")) === "in");
+    expect((await trunkOf("api-work")).dir).toBe("reverse");
+    expect((await trunkOf("front-talk")).dir).toBe("reverse");
+
+    // Codex child: both the preceding segment and the talking child's segment use --codex-hot.
+    const codexThree = () => [formationChild("api-work", "working"), formationChild("review-codex", "waiting", { agent: "codex" }), formationChild("web-wait", "waiting")];
+    await openFlow(codexThree(), { formation_messages: [formationMessage("formation", "review-codex", 5)] });
+    await browser.waitUntil(async () => (await talking()) === 1);
+    const codexHot = await resolved("--codex-hot");
+    const [codexBefore, codexTarget, codexAfter] = [await trunkOf("api-work"), await trunkOf("review-codex"), await trunkOf("web-wait")];
+    expect(codexBefore.bg).toContain(codexHot);
+    expect(codexBefore.bottom).toBe("-8px");
+    expect(codexTarget.bg).toContain(codexHot);
+    expect(codexAfter.content).toBe("none");
+
+    // The stylesheet pauses both trunk segments under prefers-reduced-motion: reduce.
+    const reducedRule = await browser.execute(() => {
+      for (const sheet of document.styleSheets) {
+        for (const rule of sheet.cssRules) {
+          if (rule instanceof CSSMediaRule && rule.conditionText.includes("prefers-reduced-motion")) {
+            for (const inner of rule.cssRules) {
+              if (
+                inner instanceof CSSStyleRule &&
+                inner.style.animationName === "none" &&
+                /#formation-flow-list li\[data-talk\]::after/.test(inner.selectorText) &&
+                /#formation-flow-list li:has\(\s*~\s*li\[data-talk\]\)::after/.test(inner.selectorText)
+              ) {
+                return true;
+              }
+            }
+          }
+        }
+      }
+      return false;
+    });
+    expect(reducedRule).toBe(true);
   });
 
   it("reads the messages with the formation's name on the clock of the children in the standard view only, and keeps the children when it fails", async () => {

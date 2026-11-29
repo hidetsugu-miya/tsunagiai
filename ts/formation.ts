@@ -27,6 +27,44 @@ const NOTICE_TERM = "formation:terminal";
 
 // Whether the development screen is shown (set by `showFormation` and `hideFormation`).
 let onScreen = false;
+// The leader terminal currently shown or parked under `OWNER` (null: none shown).
+let shownLeader: { name: string; handle: string; host: HTMLElement } | null = null;
+// A hidden host inside `#formation-orchestrator` where a streamed leader waits while another tab (a decision page or a child) covers it in the same formation, so its stream stays open and Orca does not resize its PTY twice (#1636).
+let leaderParkingHost: HTMLElement | null = null;
+
+function parkingHost(): HTMLElement {
+  if (!leaderParkingHost) {
+    leaderParkingHost = document.createElement("div");
+    leaderParkingHost.hidden = true;
+    $("formation-orchestrator").append(leaderParkingHost);
+  }
+  return leaderParkingHost;
+}
+
+function leaderPlacement(name: string, got: FormationOrchestrator, host: HTMLElement) {
+  // The terminal is read and typed into in the Orca of the formation's environment.
+  const environment = got.environment === LOCAL ? null : got.environment;
+  const kind = streamsEnvironment(environment) ? "stream" : "mirror";
+  return { id: got.handle, source: { kind, handle: got.handle, path: "", environment, onGone: () => gone(name, got.handle) } as const, host };
+}
+
+function hideLeader() {
+  shownLeader = null;
+  hideTerminals(OWNER);
+}
+
+// Hides the leader's terminal when another tab of the same formation covers it: a streamed leader that is already showing is parked in the hidden host so its stream stays open, while a mirror (or anything not yet showing) stops as usual.
+function parkLeader(name: string) {
+  const got = terminals.get(name);
+  if (!got || ended.has(name) || document.hidden || shownLeader?.name !== name || shownLeader.handle !== got.handle) return hideLeader();
+  const park = parkingHost();
+  const placement = leaderPlacement(name, got, park);
+  if (placement.source.kind !== "stream") return hideLeader();
+  if (isShowing(placement, OWNER)) return;
+  if (!isShowing(leaderPlacement(name, got, shownLeader.host), OWNER)) return hideLeader();
+  showTerminals([placement], null, OWNER);
+  shownLeader = { name, handle: got.handle, host: park };
+}
 
 // Shows the terminal of the orchestrator of the formation that is shown, and hides the one of another (its process goes on). The process starts with the first show of a formation, and a show of a running one starts nothing (A-36).
 // Nothing is shown while the screen is left: a selection or a deletion that ends then (it was on its way when the owner left) must not take the hidden pane.
@@ -36,13 +74,13 @@ function showPane(focus = true) {
   const name = currentFormation();
   if (name === null) {
     setNotice(NOTICE_TERM, null);
-    return hideTerminals(OWNER);
+    return hideLeader();
   }
   const place = leaderPaneHost();
   const said = failures.get(name) ?? null;
-  // The leader's terminal and its words are shown while a pane shows the leader's tab; when no pane shows it, the leader's process goes on in the background.
+  // The leader's terminal and its words are shown while a pane shows the leader's tab; when no pane shows it, the leader's process goes on in the background (and a streamed one stays connected in the hidden host while staying on the same formation).
   setNotice(NOTICE_TERM, said !== null && place !== null ? { text: said } : null);
-  if (place === null) return hideTerminals(OWNER);
+  if (place === null) return parkLeader(name);
   showLeader(name, place.host, said, focus && place.focused);
 }
 
@@ -51,21 +89,22 @@ function showLeader(name: string, host: HTMLElement, failure: string | null, tak
   if (ended.delete(name)) dropLeader(name);
   const got = terminals.get(name);
   if (!got) {
-    hideTerminals(OWNER);
+    hideLeader();
     if (failure === null) void startLeader(name);
     return;
   }
   host.classList.add("claude-code-pane");
-  // The terminal is read and typed into in the Orca of the formation's environment.
-  const environment = got.environment === LOCAL ? null : got.environment;
-  const kind = streamsEnvironment(environment) ? "stream" : "mirror";
-  const placement = { id: got.handle, source: { kind, handle: got.handle, path: "", environment, onGone: () => gone(name, got.handle) } as const, host };
-  if (!isShowing(placement, OWNER) || takeFocus) showTerminals([placement], takeFocus ? got.handle : null, OWNER);
+  const placement = leaderPlacement(name, got, host);
+  if (!isShowing(placement, OWNER) || takeFocus) {
+    showTerminals([placement], takeFocus ? got.handle : null, OWNER);
+    shownLeader = { name, handle: got.handle, host };
+  }
 }
 
 // The screen forgets the terminal of the orchestrator of `name`.
 function dropLeader(name: string) {
   const got = terminals.get(name);
+  if (shownLeader?.name === name) shownLeader = null;
   if (got) releaseTerminal(got.handle, OWNER);
   terminals.delete(name);
 }
@@ -118,6 +157,10 @@ export function showFormation() {
 export function initFormation() {
   // The tab changes between the leader's and a child's: the leader's terminal is hidden or shown.
   onTabChange(showPane);
+  // A hidden window stops every stream (orca-terminal.ts); release a parked leader too so returning to the leader's tab after the window is shown again starts its stream anew.
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden && onScreen && currentFormation() !== null && leaderPaneHost() === null) hideLeader();
+  });
   // Another formation is selected in the list, or none (a project or a session is): the panes of the selection are shown, its flow is read in place of the last one's, and its orchestrator is shown in the middle.
   initFormationList(
     (name) => {
@@ -151,5 +194,5 @@ export function hideFormation() {
 // Only the terminals are hidden.
 function hidePanes() {
   hideSession();
-  hideTerminals(OWNER);
+  hideLeader();
 }

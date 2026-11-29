@@ -1,5 +1,5 @@
-// The settings screen: a tab each for Google, iCloud (`ts/icloud-settings.ts`), the calendar (the day the week starts on), Todoist (whether it is connected), Slack, Notion (`ts/notion-settings.ts`), Claude, the skills (`ts/skill-settings.ts`), the plugins (`ts/plugin-settings.ts`), 開発 (the tab `orca`: the card of the terminal colors `ts/orca-theme.ts`, that of Ghostty's settings `ts/ghostty.ts`, that of the PCs with the server of A-37 `ts/formation-consent-settings.ts`, that of the pairing of this machine's Orca `ts/orca-pairing-settings.ts`), the menu (`ts/settings-menu.ts`: the order and the on and off of the sidebar's screens), the fonts (`ts/font-settings.ts`), the updater and the log (`ts/log-settings.ts`), each with its card.
-// The heading and the tabs stay at the top while a card scrolls. A token is never shown; Rust keeps it in the keychain.
+// The settings screen: a fixed left side pane with 14 vertical tabs for Google, iCloud (`ts/icloud-settings.ts`), the calendar (the day the week starts on), Todoist (whether it is connected), Slack, Notion (`ts/notion-settings.ts`), Claude, the skills (`ts/skill-settings.ts`), the plugins (`ts/plugin-settings.ts`), 開発 (the tab `orca`: the card of the terminal colors `ts/orca-theme.ts`, that of Ghostty's settings `ts/ghostty.ts`, that of the PCs with the server of A-37 `ts/formation-consent-settings.ts`, that of the pairing of this machine's Orca `ts/orca-pairing-settings.ts`), the menu (`ts/settings-menu.ts`: the order and the on and off of the sidebar's screens), the fonts (`ts/font-settings.ts`), the updater and the log (`ts/log-settings.ts`).
+// The fixed side pane holds the heading and vertical tabs while `#settings-main` scrolls (the Plugins tab fills `#settings-main` as a full-height, full-width 3-pane workspace). A token is never shown; Rust keeps it in the keychain.
 import type { HiddenChannel } from "./bindings/HiddenChannel";
 import type { SlackLoad } from "./bindings/SlackLoad";
 import type { Workspace } from "./bindings/Workspace";
@@ -36,7 +36,7 @@ export type SettingsTab = (typeof SETTINGS_TABS)[number];
 let tab: SettingsTab = "google";
 export const settingsTab = () => tab;
 
-// Shows the card of `name` alone, closes an open hint, and scrolls the card to its top.
+// Shows the panel of `name` alone, closes an open hint, switches `#settings-main` to full-bleed for Plugins, and scrolls `#settings-main` to its top.
 export function selectSettingsTab(name: SettingsTab) {
   tab = name;
   for (const t of SETTINGS_TABS) {
@@ -46,7 +46,9 @@ export function selectSettingsTab(name: SettingsTab) {
     $(`settings-panel-${t}`).hidden = t !== name;
   }
   closeHint();
-  $("settings").scrollTop = 0;
+  const main = $("settings-main");
+  main.classList.toggle("settings-main-full", name === "plugins");
+  main.scrollTop = 0;
   // The connection is asked about only once the Claude tab is shown.
   if (name === "claude") showClaudeTab();
   // The skills are read only once the Skill tab is shown, and its Claude pane is shown and hidden with the tab.
@@ -352,12 +354,20 @@ export function initSettings() {
   initIcloudTab();
   initSentryCard();
   for (const t of SETTINGS_TABS) $(`settings-tab-${t}`).onclick = () => selectSettingsTab(t);
-  // Left and right move to the neighbour tab (the first and the last are neighbours), and the focus goes with it.
+  // Up and down move to the neighbour tab (the first and the last are neighbours), Home and End to the ends, and the focus goes with it.
   $("settings-tabs").onkeydown = (e) => {
-    const step = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
-    if (step === 0) return;
+    let next: SettingsTab;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      const step = e.key === "ArrowDown" ? 1 : -1;
+      next = SETTINGS_TABS[(SETTINGS_TABS.indexOf(tab) + step + SETTINGS_TABS.length) % SETTINGS_TABS.length]!;
+    } else if (e.key === "Home") {
+      next = SETTINGS_TABS[0];
+    } else if (e.key === "End") {
+      next = SETTINGS_TABS[SETTINGS_TABS.length - 1]!;
+    } else {
+      return;
+    }
     e.preventDefault();
-    const next = SETTINGS_TABS[(SETTINGS_TABS.indexOf(tab) + step + SETTINGS_TABS.length) % SETTINGS_TABS.length]!;
     selectSettingsTab(next);
     $(`settings-tab-${next}`).focus();
   };

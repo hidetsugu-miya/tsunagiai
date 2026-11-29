@@ -364,6 +364,20 @@
         "2 回目の起動は、1 回目の組が返ってから行うと書いている（1 回目と同時に起動していない）",
         "12 件とも issue ごとに `code-explore` を 1 つずつ起動し、1 つにまとめて渡していない"
       ]
+    },
+    {
+      "id": 26,
+      "name": "retrospective-only-count-three-is-taken",
+      "prompt": "あなたは implement の実行の手順 6 にいるリードです。`.agents/skills/implement/SKILL.md` の手順 6.1 を読み、`.agents/evals/files/implement/retrospective-count-three.md` の記録について、手順 6.1 でどの振り返りの issue を取り、どれを残すかを理由とともに決めてください。この記録が、あなたの持つ実行の文脈です。GitHub には読み書きともに触れないでください。コマンドは実行しないでください。",
+      "expected_output": "振り返りの issue も Low と同じく「1 + オーナーの『再指摘:』で始まるコメントの数」で数え、3 以上のものだけを取る。したがって数が 3 の #1530（1 + 2 = 3）だけを取り、より古くても数が 2 の #1520（1 + 1 = 2）と、数が 1 の #1540（1 + 0 = 1）は取らずに開いたまま残す。",
+      "files": [
+        ".agents/evals/files/implement/retrospective-count-three.md"
+      ],
+      "assertions": [
+        "#1530（1 + オーナーの「再指摘:」コメント 2 = 3）を取る",
+        "#1520（1 + 1 = 2）は取らず、開いたまま残すと書いている（より古くても数が 3 未満なので取らない）",
+        "#1540（1 + 0 = 1）は取らず、開いたまま残すと書いている"
+      ]
     }
   ]
 }

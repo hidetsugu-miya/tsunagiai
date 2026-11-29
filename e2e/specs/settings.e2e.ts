@@ -1,7 +1,7 @@
 import type { NotionAccount } from "../../ts/bindings/NotionAccount";
 import type { SentryConnection } from "../../ts/bindings/SentryConnection";
 import { typeIn } from "../orca-support";
-import { account, boot, thread, copiedTexts, logLine, skill, stubClipboard, checked, chooseAppearance, chooseOption, fontSettings, formationConsent, chooseTheme, ghosttyImport, hiddenChannel, claudeKeyReady, claudeLoggedOut, claudeMissing, claudeReady, claudeSettings, connection, count, emitEvent, holds, inbox, mock, rejects, onceId, release, sendClaudeCode, slackLoad, socketStatus, workspace, terminalThemes, textsOf, timeline, todoData, todoPrompt, waitForCalls, waitForCount, waitForText, weekOfToday, callsOf, CARD, CARDS, waitForLog } from "../support";
+import { account, boot, thread, copiedTexts, logLine, skill, stubClipboard, checked, chooseAppearance, chooseOption, fire, fontSettings, formationConsent, chooseTheme, ghosttyImport, hiddenChannel, huge, image, claudeKeyReady, claudeLoggedOut, claudeMissing, claudeReady, claudeSettings, connection, count, emitEvent, holds, inbox, mock, note, PNG, rejects, onceId, release, sendClaudeCode, slackLoad, socketStatus, workspace, terminalThemes, textsOf, timeline, todoData, todoPrompt, waitForCalls, waitForCount, waitForText, weekOfToday, callsOf, CARD, CARDS, waitForLog } from "../support";
 
 type Tab = "google" | "icloud" | "calendar" | "todoist" | "slack" | "notion" | "claude" | "skill" | "plugins" | "orca" | "menu" | "font" | "update" | "log";
 
@@ -2071,10 +2071,16 @@ describe("settings: fonts (the Font tab, A-20)", () => {
     await openFontTab({ font_settings: fontSettings({ app: { family: null, size: 32, ghostty: false } }) });
     await browser.waitUntil(async () => (await fontOf("body")).size === "32px", { timeoutMsg: "the app never took the size" });
     const overflow = await browser.execute(() => {
-      const settings = document.getElementById("settings")!;
-      return settings.scrollWidth - settings.clientWidth;
+      const check = (id: string) => {
+        const el = document.getElementById(id)!;
+        return el.scrollWidth - el.clientWidth;
+      };
+      return { settings: check("settings"), side: check("settings-side"), tabs: check("settings-tabs"), main: check("settings-main") };
     });
-    expect(overflow).toBeLessThanOrEqual(0);
+    expect(overflow.settings).toBeLessThanOrEqual(0);
+    expect(overflow.side).toBeLessThanOrEqual(0);
+    expect(overflow.tabs).toBeLessThanOrEqual(0);
+    expect(overflow.main).toBeLessThanOrEqual(0);
     await expect($("#font-app-size")).toBeDisplayed();
     await expect($("#font-mono-family")).toBeDisplayed();
   });
@@ -2551,8 +2557,8 @@ describe("settings: tabs", () => {
   const tab = (name: Tab) => $(`#settings-tab-${name}`);
   const panel = (name: Tab) => $(`#settings-panel-${name}`);
   const selected = () => browser.execute(() => [...document.querySelectorAll('#settings-tabs [role="tab"]')].filter((t) => t.getAttribute("aria-selected") === "true").map((t) => t.id));
-  // Left or right pressed on the selected tab, as the key event the app listens for.
-  const pressArrow = (key: "ArrowLeft" | "ArrowRight") =>
+  // Up, down, Home or End pressed on the selected tab, as the key event the app listens for.
+  const pressKey = (key: "ArrowUp" | "ArrowDown" | "Home" | "End" | "ArrowLeft" | "ArrowRight") =>
     browser.execute(
       (id, k) => {
         if (!window.__e2e_once__(id)) return;
@@ -2563,15 +2569,24 @@ describe("settings: tabs", () => {
       key,
     );
 
-  it("has the tabs in order, in a tablist, each controlling the card it names", async () => {
+  it("has the tabs in order, in a vertical tablist in the left side pane, each controlling the panel it names", async () => {
     await openSettings([]);
     await expect($("#settings-tabs")).toHaveAttribute("role", "tablist");
+    await expect($("#settings-tabs")).toHaveAttribute("aria-orientation", "vertical");
     expect(await textsOf('#settings-tabs [role="tab"]')).toEqual(TABS.map(([, label]) => label));
     for (const [name] of TABS) {
       await expect(tab(name)).toHaveAttribute("aria-controls", `settings-panel-${name}`);
       await expect(panel(name)).toHaveAttribute("role", "tabpanel");
       await expect(panel(name)).toHaveAttribute("aria-labelledby", `settings-tab-${name}`);
     }
+    const layout = await browser.execute(() => {
+      const side = document.getElementById("settings-side")!.getBoundingClientRect();
+      const main = document.getElementById("settings-main")!.getBoundingClientRect();
+      const rects = [...document.querySelectorAll('#settings-tabs [role="tab"]')].map((el) => el.getBoundingClientRect());
+      const stacked = rects.every((r, i) => i === 0 || r.top >= rects[i - 1]!.bottom - 1);
+      return { sideLeftOfMain: side.right <= main.left + 1, stacked };
+    });
+    expect(layout).toEqual({ sideLeftOfMain: true, stacked: true });
   });
 
   it("opens on Google from the side menu and hides the other cards", async () => {
@@ -2597,27 +2612,33 @@ describe("settings: tabs", () => {
     }
   });
 
-  it("moves to the next tab with the right arrow and the previous one with the left, from the last to the first and back", async () => {
+  it("moves to the next tab with the down arrow and the previous one with the up, from the last to the first and back, and Home/End to the ends", async () => {
     await openSettings([]);
-    await pressArrow("ArrowRight");
+    await pressKey("ArrowRight");
+    expect(await selected()).toEqual(["settings-tab-google"]);
+    await pressKey("ArrowDown");
     expect(await selected()).toEqual(["settings-tab-icloud"]);
     await expect(panel("icloud")).toBeDisplayed();
     await expect(panel("google")).not.toBeDisplayed();
-    await pressArrow("ArrowLeft");
-    await pressArrow("ArrowLeft");
+    await pressKey("ArrowUp");
+    await pressKey("ArrowUp");
     expect(await selected()).toEqual(["settings-tab-log"]);
     await expect(panel("log")).toBeDisplayed();
-    await pressArrow("ArrowRight");
+    await pressKey("ArrowDown");
+    expect(await selected()).toEqual(["settings-tab-google"]);
+    await pressKey("End");
+    expect(await selected()).toEqual(["settings-tab-log"]);
+    await pressKey("Home");
     expect(await selected()).toEqual(["settings-tab-google"]);
   });
 
   it("moves the focus to the neighbour tab along with the arrow key", async () => {
     await openSettings([]);
     const focused = () => browser.execute(() => document.activeElement?.id);
-    await pressArrow("ArrowRight");
+    await pressKey("ArrowDown");
     expect(await focused()).toBe("settings-tab-icloud");
-    await pressArrow("ArrowLeft");
-    await pressArrow("ArrowLeft");
+    await pressKey("ArrowUp");
+    await pressKey("ArrowUp");
     expect(await focused()).toBe("settings-tab-log");
   });
 
@@ -2657,30 +2678,31 @@ describe("settings: tabs", () => {
     await expect($('[role="dialog"][aria-label="Claude の使い方"]')).not.toExist();
   });
 
-  it("keeps the heading and the tabs in view while a long card scrolls under them, and shows a card from its top when its tab is pressed again", async () => {
+  it("keeps the side pane in view while a long card scrolls in the right pane, and shows a card from its top when its tab is pressed again", async () => {
     const workspaces = Array.from({ length: 24 }, (_, i) => ({ teamId: `T${i}`, team: `Team ${i}`, user: "alice", url: `https://team-${i}.slack.com/` }));
     await boot({ inbox: inbox(), slack_load: { workspaces }, slack_check: checked([]), claude_status: claudeMissing });
     await $("#nav-settings").click();
     await openTab("slack");
     await waitForCount("#slack-workspaces .item", workspaces.length);
     const scrolled = await browser.execute(() => {
-      const settings = document.getElementById("settings")!;
-      settings.scrollTop = 400;
-      return settings.scrollTop;
+      const main = document.getElementById("settings-main")!;
+      main.scrollTop = 400;
+      return main.scrollTop;
     });
     expect(scrolled).toBeGreaterThan(0);
     const edges = () =>
       browser.execute(() => {
         const settings = document.getElementById("settings")!.getBoundingClientRect();
+        const side = document.getElementById("settings-side")!.getBoundingClientRect();
         const head = document.getElementById("settings-head")!.getBoundingClientRect();
         const tabs = document.getElementById("settings-tabs")!.getBoundingClientRect();
-        return { headTop: Math.round(head.top - settings.top), tabsInside: tabs.top >= settings.top && tabs.bottom <= settings.top + head.height };
+        return { headTop: Math.round(head.top - settings.top), tabsInside: tabs.top >= head.bottom - 1 && tabs.bottom <= side.bottom + 1 };
       });
     expect(await edges()).toEqual({ headTop: 0, tabsInside: true });
     await expect($("#settings h1")).toBeDisplayed();
     await expect(tab("slack")).toBeDisplayed();
     await openTab("slack");
-    expect(await browser.execute(() => document.getElementById("settings")!.scrollTop)).toBe(0);
+    expect(await browser.execute(() => document.getElementById("settings-main")!.scrollTop)).toBe(0);
   });
 
   it("puts the dot on the update tab only while a newer version is out", async () => {
@@ -3199,6 +3221,53 @@ describe("settings: plugins (the Plugins tab, A-51)", () => {
     await openTab("plugins");
   }
 
+  it("fills the right pane as a frameless 3-pane layout with resize bars", async () => {
+    await openPlugins();
+    await waitForCount("#plugin-list .plugin-row", 2);
+    await expect($("#settings-panel-plugins")).not.toHaveElementClass("card");
+    await expect($("#settings-panel-plugins")).not.toHaveElementClass("plugins-card");
+    await expect($("#settings-panel-plugins .card-head")).not.toExist();
+    await expect($("#settings-main")).toHaveElementClass("settings-main-full");
+    await expect($("#plugin-side-split")).toHaveAttribute("role", "separator");
+    await expect($("#plugin-side-split")).toHaveAttribute("aria-orientation", "vertical");
+    await expect($("#plugin-files-split")).toHaveAttribute("role", "separator");
+    await expect($("#plugin-files-split")).toHaveAttribute("aria-orientation", "vertical");
+    const geometry = await browser.execute(() => {
+      const r = (sel: string) => document.querySelector(sel)!.getBoundingClientRect();
+      const main = r("#settings-main");
+      const panel = r("#settings-panel-plugins");
+      const side = r(".plugins-side");
+      const splitL = r("#plugin-side-split");
+      const work = r(".plugins-main");
+      const splitR = r("#plugin-files-split");
+      const files = r("#plugin-files");
+      return {
+        fillsWidth: Math.abs(panel.width - main.width) <= 1,
+        fillsHeight: Math.abs(panel.height - main.height) <= 1,
+        order: side.right <= splitL.left + 1 && splitL.right <= work.left + 1 && work.right <= splitR.left + 1 && splitR.right <= files.left + 1,
+        sideW: side.width,
+        filesW: files.width,
+      };
+    });
+    expect(geometry.fillsWidth).toBe(true);
+    expect(geometry.fillsHeight).toBe(true);
+    expect(geometry.order).toBe(true);
+    await browser.execute((id) => window.__e2e_once__(id) && document.getElementById("plugin-side-split")!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true })), onceId());
+    await browser.execute((id) => window.__e2e_once__(id) && document.getElementById("plugin-files-split")!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true, cancelable: true })), onceId());
+    const resized = await browser.execute(() => ({
+      sideVal: document.getElementById("plugin-side-split")!.getAttribute("aria-valuenow"),
+      filesVal: document.getElementById("plugin-files-split")!.getAttribute("aria-valuenow"),
+      sideW: document.querySelector(".plugins-side")!.getBoundingClientRect().width,
+      filesW: document.getElementById("plugin-files")!.getBoundingClientRect().width,
+    }));
+    expect(resized.sideVal).toBe("22");
+    expect(resized.filesVal).toBe("24");
+    expect(resized.sideW).toBeGreaterThan(geometry.sideW);
+    expect(resized.filesW).toBeGreaterThan(geometry.filesW);
+    await openTab("google");
+    await expect($("#settings-main")).not.toHaveElementClass("settings-main-full");
+  });
+
   it("reads the plugins only when the tab is shown, and again each time it is shown", async () => {
     await boot({ inbox: inbox(), slack_load: slackLoad, slack_check: checked([]), claude_status: claudeMissing, plugins_list: [plugin("alpha")] });
     await $("#nav-settings").click();
@@ -3233,34 +3302,60 @@ describe("settings: plugins (the Plugins tab, A-51)", () => {
     await expect($(CARDS)).not.toExist();
   });
 
-  it("starts Claude Code in the plugin pressed, with its own tools, the manual mode, no skill and no first instruction", async () => {
+  const pickAddAgent = async (label: string) => {
+    await $("#plugin-tab-add").click();
+    await $('.menu[role="menu"]').waitForDisplayed();
+    await $(".menu").$(`button=${label}`).click();
+  };
+
+  it("starts Claude Code in the plugin pressed, with its own tools, the auto mode, no skill and no first instruction", async () => {
     await openPlugins();
     await waitForCount("#plugin-list .plugin-row", 2);
     await row(2).click();
     await expect(row(2)).toHaveAttribute("aria-current", "true");
     await expect(row(1)).toHaveAttribute("aria-current", "false");
     const [start] = await waitForCalls("claude_code_start");
-    expect(start).toMatchObject({ id: "plugin:beta/1", builtinTools: true, permissionMode: "manual", skill: null, prompt: null });
+    expect(start).toMatchObject({ id: "plugin:beta/1", builtinTools: true, permissionMode: "auto", agent: "claude", skill: null, prompt: null });
     expect(((start as { viewport: { cols: number } }).viewport).cols).toBeGreaterThan(20);
     expect(await tabs()).toEqual(["Claude Code"]);
     await expect($(`${term}.claude-code-pane`)).toBeDisplayed();
     await expect($("#plugin-tab-add")).toBeEnabled();
   });
 
-  it("adds a tab with the plus, starts another pane for it, and shows a tab again without a new start", async () => {
-    await openPlugins();
+  it("adds a tab via the plus menu, launches Claude or Antigravity, and hides Antigravity when unavailable", async () => {
+    await openPlugins(undefined, { plugin_agents_available: { claude: true, agy: true } });
     await waitForCount("#plugin-list .plugin-row", 2);
     await row(1).click();
     await waitForCalls("claude_code_start");
     await $("#plugin-tab-add").click();
+    await $('.menu[role="menu"]').waitForDisplayed();
+    expect(await textsOf('.menu [role="menuitem"]')).toEqual(["Claude を起動（auto）", "Antigravity を起動"]);
+    await $(".menu").$("button=Claude を起動（auto）").click();
     const starts = await waitForCalls("claude_code_start", 2);
     expect(starts.map((s) => (s as { id: string }).id)).toEqual(["plugin:alpha/1", "plugin:alpha/2"]);
+    expect(starts[1]).toMatchObject({ id: "plugin:alpha/2", builtinTools: true, permissionMode: "auto", agent: "claude" });
     expect(await tabs()).toEqual(["Claude Code", "Claude Code 2"]);
     await expect($("#plugin-tabs .plugin-tab:nth-child(2) .plugin-tab-btn")).toHaveAttribute("aria-selected", "true");
+    // Launch Antigravity from the plus menu.
+    await pickAddAgent("Antigravity を起動");
+    const starts3 = await waitForCalls("claude_code_start", 3);
+    expect(starts3[2]).toMatchObject({ id: "plugin:alpha/3", builtinTools: true, permissionMode: "auto", agent: "agy" });
+    expect(await tabs()).toEqual(["Claude Code", "Claude Code 2", "Antigravity"]);
+    await expect($("#plugin-tabs .plugin-tab:nth-child(3) .plugin-tab-btn")).toHaveAttribute("aria-selected", "true");
+    // Switching back to an existing tab starts nothing new.
     await $("#plugin-tabs .plugin-tab:nth-child(1) .plugin-tab-btn").click();
     await expect($("#plugin-tabs .plugin-tab:nth-child(1) .plugin-tab-btn")).toHaveAttribute("aria-selected", "true");
     await browser.pause(500);
-    expect((await callsOf("claude_code_start")).length).toBe(2);
+    expect((await callsOf("claude_code_start")).length).toBe(3);
+
+    // When `agy` is unavailable on this Mac, Antigravity is hidden from the plus menu.
+    await openPlugins(undefined, { plugin_agents_available: { claude: true, agy: false } });
+    await waitForCount("#plugin-list .plugin-row", 2);
+    await row(1).click();
+    await waitForCalls("claude_code_start");
+    await $("#plugin-tab-add").click();
+    await $('.menu[role="menu"]').waitForDisplayed();
+    expect(await textsOf('.menu [role="menuitem"]')).toEqual(["Claude を起動（auto）"]);
   });
 
   it("ends the process of a tab that is closed, and shows the tab next to it", async () => {
@@ -3268,7 +3363,7 @@ describe("settings: plugins (the Plugins tab, A-51)", () => {
     await waitForCount("#plugin-list .plugin-row", 2);
     await row(1).click();
     await waitForCalls("claude_code_start");
-    await $("#plugin-tab-add").click();
+    await pickAddAgent("Claude を起動（auto）");
     await waitForCalls("claude_code_start", 2);
     const close = await mock("claude_code_close", null);
     await $("#plugin-tabs .plugin-tab:nth-child(2) .plugin-tab-close").click();
@@ -3292,7 +3387,7 @@ describe("settings: plugins (the Plugins tab, A-51)", () => {
     await waitForCount("#plugin-list .plugin-row", 2);
     await row(1).click();
     await waitForCalls("claude_code_start");
-    await $("#plugin-tab-add").click();
+    await pickAddAgent("Claude を起動（auto）");
     await waitForCalls("claude_code_start", 2);
     await row(2).click();
     expect((await waitForCalls("claude_code_start", 3)).map((s) => (s as { id: string }).id)).toEqual(["plugin:alpha/1", "plugin:alpha/2", "plugin:beta/1"]);
@@ -3632,5 +3727,84 @@ describe("settings: plugins (the Plugins tab, A-51)", () => {
     expect(await callsOf(files)).toEqual([]);
     await openTab("plugins");
     await waitForCalls(files);
+  });
+
+  // A-51 (#1644): D&D and clipboard paste on plugin Claude / Antigravity terminals.
+  const dropPath = (folder: string, name = "shot.png") => `/Users/example/Library/Application Support/jp.mysis.tsunagiai/plugin-drops/${folder}/${name}`;
+  const attachedImg = (folder: string, name = "shot.png") => ({ text: `${dropPath(folder, name).replace(/ /g, "\\ ")} `, bracketed: true });
+  const attachedFile = (folder: string, name = "notes.txt") => ({ text: `'${dropPath(folder, name)}' `, bracketed: false });
+  const NOTE = btoa("hello");
+  const termInput = "#plugin-term .orca-term-box:not([hidden]) .xterm-helper-textarea";
+
+  it("attaches pasted and dropped images/files on Claude and Antigravity tabs and sends formatted paths to claude_code_input", async () => {
+    await openPlugins(undefined, { plugin_agents_available: { claude: true, agy: true } });
+    await waitForCount("#plugin-list .plugin-row", 2);
+    await row(1).click();
+    await waitForCalls("claude_code_start");
+    // Enable bracketed paste in the terminal so image paste wraps with ESC[200~ ... ESC[201~.
+    await sendClaudeCode({ kind: "output", data: "\x1b[?2004h" });
+    const attach = await mock("plugin_attach_file", attachedImg("alpha"));
+    const input = await mock("claude_code_input", null);
+    expect(await fire("paste", termInput, [image()])).toBe(true);
+    expect(await waitForCalls(attach)).toEqual([{ folder: "alpha", name: "shot.png", data: PNG }]);
+    expect(await waitForCalls(input)).toEqual([{ id: "plugin:alpha/1", text: `\x1b[200~${attachedImg("alpha").text}\x1b[201~` }]);
+
+    // Non-image file is sent as single-quoted text without bracketed paste.
+    await mock("plugin_attach_file", attachedFile("alpha"));
+    expect(await fire("dragover", term, [note])).toBe(true);
+    expect(await fire("drop", term, [note])).toBe(true);
+    expect(await waitForCalls(attach)).toEqual([{ folder: "alpha", name: "notes.txt", data: NOTE }]);
+    expect((await waitForCalls(input, 2))[1]).toEqual({ id: "plugin:alpha/1", text: attachedFile("alpha").text });
+
+    // Works identically on an Antigravity tab.
+    await pickAddAgent("Antigravity を起動");
+    await waitForCalls("claude_code_start", 2);
+    await mock("plugin_attach_file", attachedImg("alpha", "mock.png"));
+    expect(await fire("drop", term, [image("mock.png")])).toBe(true);
+    expect(await waitForCalls(attach)).toEqual([{ folder: "alpha", name: "mock.png", data: PNG }]);
+    expect((await waitForCalls(input, 3))[2]).toEqual({ id: "plugin:alpha/2", text: attachedImg("alpha", "mock.png").text });
+  });
+
+  it("does not send attached path when the user switched tabs while plugin_attach_file was in flight", async () => {
+    await openPlugins();
+    await waitForCount("#plugin-list .plugin-row", 2);
+    await row(1).click();
+    await waitForCalls("claude_code_start");
+    const attach = await mock("plugin_attach_file", holds);
+    const input = await mock("claude_code_input", null);
+    await fire("paste", termInput, [image()]);
+    await waitForCalls(attach);
+    await row(2).click();
+    await waitForCalls("claude_code_start", 2);
+    await release(attach, attachedImg("alpha"));
+    await browser.pause(400);
+    expect(await callsOf(input)).toEqual([]);
+  });
+
+  it("shows a failure card for oversized or rejected attachments and ignores drops on non-plugin PTYs", async () => {
+    await openPlugins();
+    await waitForCount("#plugin-list .plugin-row", 2);
+    await row(1).click();
+    await waitForCalls("claude_code_start");
+    const attach = await mock("plugin_attach_file", rejects("プラグイン「alpha」がありません"));
+    const input = await mock("claude_code_input", null);
+    await fire("drop", term, [huge]);
+    await expect($(CARD)).toHaveText("ファイルは 20 MiB までです");
+    expect(await callsOf(attach)).toEqual([]);
+    await fire("paste", termInput, [image()]);
+    await waitForCalls(attach);
+    await waitForText(CARD, "プラグイン「alpha」がありません");
+    expect(await callsOf(input)).toEqual([]);
+
+    // Non-plugin PTY (Skills tab, builtinTools: false) does not accept drops or pastes.
+    await openTab("skill");
+    await waitForCalls("claude_code_start", 2);
+    const skillInput = "#skill-term .orca-term-box:not([hidden]) .xterm-helper-textarea";
+    await fire("paste", skillInput, [image()]);
+    await fire("drop", "#skill-term", [note]);
+    await browser.pause(300);
+    expect((await callsOf(attach)).length).toBe(1);
+    expect(await callsOf("orca_attach_file")).toEqual([]);
+    expect(await callsOf(input)).toEqual([]);
   });
 });

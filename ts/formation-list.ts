@@ -269,8 +269,8 @@ function row(f: FormationEntry, done: number): HTMLDivElement {
   return line;
 }
 
-// A done child that still has its terminal is waiting for the next instruction: the list draws it as 待機, with a gray ring in place of the state icon of a done one.
-const STANDBY_LABEL = "待機";
+// A done child that still has its terminal is waiting for the next instruction: the list draws it as 停止, with a gray ring in place of the state icon of a done one (#1629, #1638).
+export const STANDBY_LABEL = "停止";
 const isStandby = (c: FormationListChild) => c.state === "done" && c.terminal;
 
 // A child of a formation: its state, its name and, under it, the project and the branch of its worktree. Pressing it selects the formation and shows the child's tab.
