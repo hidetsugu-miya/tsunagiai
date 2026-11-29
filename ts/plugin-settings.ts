@@ -1,29 +1,35 @@
 // The Plugins tab of the settings screen (A-51): at the left the plugins of the owner (`~/.local/share/tsunagiai/plugins/` of this PC) with their skills as `plugin:skill`, and a plus that makes a new plugin;
-// in the middle the tabs of the selected plugin, each a pane of Claude Code (A-36, `ts/claude-code.ts`) that runs in the plugin's folder with Claude Code's own tools and the `manual` permission mode, and a plus that adds a tab, and a file tab for each file opened from the tree (its path and a ✕; the editor is `ts/plugin-files.ts`, A-51, #1537); at the right (`plugin-files`) the file tree of the plugin's folder.
+// in the middle the tabs of the selected plugin, each a pane of Claude Code or Antigravity (A-36, A-51 #1643, `ts/claude-code.ts`) that runs in the plugin's folder in auto mode (Claude Code with its own tools, or `agy --mode auto`), and a plus that opens a menu to add a tab, and a file tab for each file opened from the tree (its path and a ✕; the editor is `ts/plugin-files.ts`, A-51, #1537); at the right (`plugin-files`) the file tree of the plugin's folder.
 // Rust reads the folder and makes a plugin (`plugins_list`, `plugin_create`, `src-tauri/src/plugins.rs`) and starts the pane in the plugin's folder: the pane's id is `plugin:{folder}/{n}`, and Rust takes the folder out of it and checks it (`claude_code_start`); no path comes from here.
 // The tabs belong to the plugin: another plugin shows its own tabs, and the processes of the others go on. The first pane of a plugin starts when the plugin is selected and the tab is in view.
 // The terminal is hidden while the tab or the settings are left (the processes go on), and a plugin that left the folder takes its panes with it.
+import type { ClaudeCodeAgent } from "./bindings/ClaudeCodeAgent";
 import type { Plugin } from "./bindings/Plugin";
+import type { PluginAgents } from "./bindings/PluginAgents";
 import { closeClaudeCode, hideClaudeCode, isClaudeCodeShowing, showClaudeCode } from "./claude-code.js";
 import { $, onEnter, tag } from "./dom.js";
 import { logError, showFailure } from "./error-card.js";
-import { CLOSE_SVG } from "./icons.js";
+import { AGENT_SVG, CLAUDE_SVG, CLOSE_SVG, withClass } from "./icons.js";
 import { invoke } from "./ipc.js";
+import { closeMenu, type MenuItem, openMenu } from "./menu.js";
 import { closeEditor, dropPlugin, initPluginFiles, isDirty, openEditor, rereadFiles, showEditor, showTree, watchFiles } from "./plugin-files.js";
 import { initSplit } from "./split.js";
 
-// A tab of Claude Code, or (`file`: the path from the plugin's folder) the editor of a file.
+// A tab of Claude Code / Antigravity, or (`file`: the path from the plugin's folder) the editor of a file.
 interface PaneTab {
   id: string;
   title: string;
+  agent?: ClaudeCodeAgent;
   file?: string;
 }
 
-// The tabs a plugin has open, the one shown, and how many it has opened (the number in the id of the next pane).
+// The tabs a plugin has open, the one shown, and how many it has opened (overall and per agent, for tab numbering).
 interface Open {
   tabs: PaneTab[];
   active: string;
   count: number;
+  claudeCount: number;
+  agyCount: number;
 }
 
 // The owner of the terminals in ts/orca-terminal.ts.
@@ -37,15 +43,46 @@ const open = new Map<string, Open>();
 let listSeq = 0;
 // A plugin is being made: another one waits.
 let busy = false;
+// Availability of CLIs on this Mac, refreshed each time the Plugins tab is shown.
+let agentsCache: PluginAgents | null = null;
+let agentsRead: Promise<PluginAgents> | null = null;
 
 const paneId = (folder: string, n: number) => `plugin:${folder}/${n}`;
 
-// Opens a new tab of Claude Code in the plugin `folder` and makes it the one shown. Nothing starts until `syncPane` shows it.
-function openTab(folder: string) {
-  const o = open.get(folder) ?? { tabs: [], active: "", count: 0 };
+function readAgents(): Promise<PluginAgents> {
+  const p = invoke("plugin_agents_available").then(
+    (a) => {
+      if (agentsRead === p) agentsCache = a;
+      return a;
+    },
+    (e) => {
+      logError("plugin-settings", e);
+      return { claude: true, agy: false };
+    },
+  );
+  agentsRead = p;
+  return p;
+}
+
+function loadAgents(): Promise<PluginAgents> {
+  if (agentsCache !== null) return Promise.resolve(agentsCache);
+  return agentsRead ?? readAgents();
+}
+
+// Opens a new tab of `agent` (Claude Code or Antigravity) in the plugin `folder` and makes it the one shown. Nothing starts until `syncPane` shows it.
+function openTab(folder: string, agent: ClaudeCodeAgent = "claude") {
+  const o = open.get(folder) ?? { tabs: [], active: "", count: 0, claudeCount: 0, agyCount: 0 };
   const n = ++o.count;
   const id = paneId(folder, n);
-  o.tabs.push({ id, title: n === 1 ? "Claude Code" : `Claude Code ${n}` });
+  let title: string;
+  if (agent === "agy") {
+    const k = ++o.agyCount;
+    title = k === 1 ? "Antigravity" : `Antigravity ${k}`;
+  } else {
+    const k = ++o.claudeCount;
+    title = k === 1 ? "Claude Code" : `Claude Code ${k}`;
+  }
+  o.tabs.push({ id, title, agent });
   o.active = id;
   open.set(folder, o);
 }
@@ -86,7 +123,8 @@ function syncPane() {
   const host = $("plugin-term");
   const folder = selected;
   const o = folder === null ? undefined : open.get(folder);
-  const file = o?.tabs.find((t) => t.id === o.active)?.file;
+  const tab = o?.tabs.find((t) => t.id === o.active);
+  const file = tab?.file;
   // The terminal gives its place to the editor of a file tab.
   host.hidden = file !== undefined;
   const inView = folder !== null && !document.hidden && $("plugin-files").getClientRects().length > 0;
@@ -94,7 +132,8 @@ function syncPane() {
   showEditor(inView ? folder : null, file ?? null);
   if (folder === null || !o?.active || file !== undefined || !inView || host.getClientRects().length === 0) return hideClaudeCode(OWNER);
   const id = o.active;
-  if (!isClaudeCodeShowing(host, id, OWNER)) showClaudeCode(host, { id, builtinTools: true, onEnd: () => void closeTab(folder, id) }, OWNER);
+  const agent = tab?.agent ?? "claude";
+  if (!isClaudeCodeShowing(host, id, OWNER)) showClaudeCode(host, { id, builtinTools: true, permissionMode: "auto", agent, onEnd: () => void closeTab(folder, id) }, OWNER);
 }
 
 // The tabs of the plugin selected, marked as the tabs of the Orca work pane are, and the plus that adds one.
@@ -182,16 +221,37 @@ async function loadPlugins() {
   syncPane();
 }
 
-// The tab was shown: the plugins are read, and the pane of the plugin selected is shown.
+// The tab was shown: the plugins and available agents are read, and the pane of the plugin selected is shown.
 export function showPluginsTab() {
+  agentsCache = null;
+  void readAgents();
   void loadPlugins();
   syncPane();
 }
 
 // The tab or the settings are left.
 export function hidePluginClaude() {
+  closeMenu();
   hideClaudeCode(OWNER);
   watchFiles(false);
+}
+
+// Opens the `+` popup menu (matching Orca's A-16 menu) to launch Claude (auto) or Antigravity (when installed).
+async function openAddMenu(anchor: Element) {
+  if (selected === null) return;
+  const folder = selected;
+  const agents = await loadAgents();
+  if (selected !== folder) return;
+  const add = (agent: ClaudeCodeAgent) => {
+    openTab(folder, agent);
+    if (folder === selected) drawTabs();
+    syncPane();
+  };
+  const rows: MenuItem[] = [
+    { label: "Claude を起動（auto）", color: "var(--accent)", icon: withClass(CLAUDE_SVG, "orca-start-claude"), current: false, pick: () => add("claude") },
+    ...(agents.agy ? [{ label: "Antigravity を起動", color: "var(--accent)", icon: AGENT_SVG, current: false, pick: () => add("agy") }] : []),
+  ];
+  openMenu(anchor, rows);
 }
 
 async function createPlugin() {
@@ -232,12 +292,7 @@ export function initPluginSettings() {
     }
     base?.call(input, e);
   };
-  $("plugin-tab-add").onclick = () => {
-    if (selected === null) return;
-    openTab(selected);
-    drawTabs();
-    syncPane();
-  };
+  $("plugin-tab-add").onclick = () => void openAddMenu($("plugin-tab-add"));
   initPluginFiles({
     open: openFile,
     changed: () => drawTabs(),

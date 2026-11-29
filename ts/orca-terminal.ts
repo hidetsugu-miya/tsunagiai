@@ -18,6 +18,7 @@
 // Its keys and its size go to Rust (`claude_code_input`, `claude_code_resize`), after the start has answered; the process ends when the pane forgets the terminal (`releaseTerminal`), not when the pane is hidden.
 // The colors are those of the theme chosen in the settings (A-14), the light or the dark one by the system's appearance, or the one the settings fix (A-15); the colors of Ghostty's settings are used only while there is no theme.
 import type { Appearance } from "./bindings/Appearance";
+import type { ClaudeCodeAgent } from "./bindings/ClaudeCodeAgent";
 import type { ClaudeCodeEvent } from "./bindings/ClaudeCodeEvent";
 import type { OrcaFitMode } from "./bindings/OrcaFitMode";
 import type { OrcaTermEvent } from "./bindings/OrcaTermEvent";
@@ -76,7 +77,7 @@ export interface TermSource {
   handle: string;
   path: string;
   environment: string | null;
-  pty?: { builtinTools: boolean; permissionMode: ClaudeCodePermissionMode; skill: { name: string; screen: SkillScreen } | null; prompt: string | null; onEnd?: () => void };
+  pty?: { builtinTools: boolean; permissionMode: ClaudeCodePermissionMode; agent?: ClaudeCodeAgent; skill: { name: string; screen: SkillScreen } | null; prompt: string | null; onEnd?: () => void };
   onGone?: () => void;
   ended?: boolean;
 }
@@ -659,7 +660,7 @@ function startPty(instance: Instance) {
   instance.fit.fit();
   const viewport = { cols: instance.term.cols, rows: instance.term.rows };
   const { handle, pty } = instance.source;
-  instance.ready = invoke("claude_code_start", { id: handle, viewport, builtinTools: pty?.builtinTools ?? false, permissionMode: pty?.permissionMode ?? "manual", skill: pty?.skill ?? null, prompt: pty?.prompt ?? null, channel }).then(
+  instance.ready = invoke("claude_code_start", { id: handle, viewport, builtinTools: pty?.builtinTools ?? false, permissionMode: pty?.permissionMode ?? "manual", agent: pty?.agent ?? "claude", skill: pty?.skill ?? null, prompt: pty?.prompt ?? null, channel }).then(
     (launch) => launch,
     (e) => {
       if (instance.channel === channel) drawPty(instance, { kind: "ended", message: String(e), clean: false });

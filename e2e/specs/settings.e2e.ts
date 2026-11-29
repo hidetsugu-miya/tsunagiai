@@ -3302,34 +3302,60 @@ describe("settings: plugins (the Plugins tab, A-51)", () => {
     await expect($(CARDS)).not.toExist();
   });
 
-  it("starts Claude Code in the plugin pressed, with its own tools, the manual mode, no skill and no first instruction", async () => {
+  const pickAddAgent = async (label: string) => {
+    await $("#plugin-tab-add").click();
+    await $('.menu[role="menu"]').waitForDisplayed();
+    await $(".menu").$(`button=${label}`).click();
+  };
+
+  it("starts Claude Code in the plugin pressed, with its own tools, the auto mode, no skill and no first instruction", async () => {
     await openPlugins();
     await waitForCount("#plugin-list .plugin-row", 2);
     await row(2).click();
     await expect(row(2)).toHaveAttribute("aria-current", "true");
     await expect(row(1)).toHaveAttribute("aria-current", "false");
     const [start] = await waitForCalls("claude_code_start");
-    expect(start).toMatchObject({ id: "plugin:beta/1", builtinTools: true, permissionMode: "manual", skill: null, prompt: null });
+    expect(start).toMatchObject({ id: "plugin:beta/1", builtinTools: true, permissionMode: "auto", agent: "claude", skill: null, prompt: null });
     expect(((start as { viewport: { cols: number } }).viewport).cols).toBeGreaterThan(20);
     expect(await tabs()).toEqual(["Claude Code"]);
     await expect($(`${term}.claude-code-pane`)).toBeDisplayed();
     await expect($("#plugin-tab-add")).toBeEnabled();
   });
 
-  it("adds a tab with the plus, starts another pane for it, and shows a tab again without a new start", async () => {
-    await openPlugins();
+  it("adds a tab via the plus menu, launches Claude or Antigravity, and hides Antigravity when unavailable", async () => {
+    await openPlugins(undefined, { plugin_agents_available: { claude: true, agy: true } });
     await waitForCount("#plugin-list .plugin-row", 2);
     await row(1).click();
     await waitForCalls("claude_code_start");
     await $("#plugin-tab-add").click();
+    await $('.menu[role="menu"]').waitForDisplayed();
+    expect(await textsOf('.menu [role="menuitem"]')).toEqual(["Claude を起動（auto）", "Antigravity を起動"]);
+    await $(".menu").$("button=Claude を起動（auto）").click();
     const starts = await waitForCalls("claude_code_start", 2);
     expect(starts.map((s) => (s as { id: string }).id)).toEqual(["plugin:alpha/1", "plugin:alpha/2"]);
+    expect(starts[1]).toMatchObject({ id: "plugin:alpha/2", builtinTools: true, permissionMode: "auto", agent: "claude" });
     expect(await tabs()).toEqual(["Claude Code", "Claude Code 2"]);
     await expect($("#plugin-tabs .plugin-tab:nth-child(2) .plugin-tab-btn")).toHaveAttribute("aria-selected", "true");
+    // Launch Antigravity from the plus menu.
+    await pickAddAgent("Antigravity を起動");
+    const starts3 = await waitForCalls("claude_code_start", 3);
+    expect(starts3[2]).toMatchObject({ id: "plugin:alpha/3", builtinTools: true, permissionMode: "auto", agent: "agy" });
+    expect(await tabs()).toEqual(["Claude Code", "Claude Code 2", "Antigravity"]);
+    await expect($("#plugin-tabs .plugin-tab:nth-child(3) .plugin-tab-btn")).toHaveAttribute("aria-selected", "true");
+    // Switching back to an existing tab starts nothing new.
     await $("#plugin-tabs .plugin-tab:nth-child(1) .plugin-tab-btn").click();
     await expect($("#plugin-tabs .plugin-tab:nth-child(1) .plugin-tab-btn")).toHaveAttribute("aria-selected", "true");
     await browser.pause(500);
-    expect((await callsOf("claude_code_start")).length).toBe(2);
+    expect((await callsOf("claude_code_start")).length).toBe(3);
+
+    // When `agy` is unavailable on this Mac, Antigravity is hidden from the plus menu.
+    await openPlugins(undefined, { plugin_agents_available: { claude: true, agy: false } });
+    await waitForCount("#plugin-list .plugin-row", 2);
+    await row(1).click();
+    await waitForCalls("claude_code_start");
+    await $("#plugin-tab-add").click();
+    await $('.menu[role="menu"]').waitForDisplayed();
+    expect(await textsOf('.menu [role="menuitem"]')).toEqual(["Claude を起動（auto）"]);
   });
 
   it("ends the process of a tab that is closed, and shows the tab next to it", async () => {
@@ -3337,7 +3363,7 @@ describe("settings: plugins (the Plugins tab, A-51)", () => {
     await waitForCount("#plugin-list .plugin-row", 2);
     await row(1).click();
     await waitForCalls("claude_code_start");
-    await $("#plugin-tab-add").click();
+    await pickAddAgent("Claude を起動（auto）");
     await waitForCalls("claude_code_start", 2);
     const close = await mock("claude_code_close", null);
     await $("#plugin-tabs .plugin-tab:nth-child(2) .plugin-tab-close").click();
@@ -3361,7 +3387,7 @@ describe("settings: plugins (the Plugins tab, A-51)", () => {
     await waitForCount("#plugin-list .plugin-row", 2);
     await row(1).click();
     await waitForCalls("claude_code_start");
-    await $("#plugin-tab-add").click();
+    await pickAddAgent("Claude を起動（auto）");
     await waitForCalls("claude_code_start", 2);
     await row(2).click();
     expect((await waitForCalls("claude_code_start", 3)).map((s) => (s as { id: string }).id)).toEqual(["plugin:alpha/1", "plugin:alpha/2", "plugin:beta/1"]);
