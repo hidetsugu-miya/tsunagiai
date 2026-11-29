@@ -999,6 +999,10 @@ select[data-effort="max"] { --eff: var(--effort-max); --eff-bg: var(--effort-max
 .card-add input:focus { outline: 2px solid var(--accent); border-color: transparent; }
 #icloud-add { flex-wrap: wrap; }
 #icloud-add input { flex: 1 1 180px; }
+#icloud-add input:disabled { opacity: .6; cursor: default; }
+#icloud-add-button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+#icloud-add-button:disabled { opacity: .75; cursor: default; }
+#icloud-add-button:disabled:hover { filter: none; }
 .status { display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 10px; border-radius: 11px; font-size: calc(12px * var(--fs)); white-space: nowrap; }
 .status::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 .status.ok { background: var(--soft); color: var(--accent); }
