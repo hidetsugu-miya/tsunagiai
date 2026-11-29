@@ -2,7 +2,7 @@
 """Lists the open issues of tsunagiai in the basic order, and tells a run what it may start and what waits for the release (.agents/rules/issues.md, "Order the issues"; .agents/skills/implement/SKILL.md; .agents/skills/release/SKILL.md for the release).
 
 Usage:
-  plan-release.py snapshot
+  plan-release.py rank [--mine <issue numbers>]
   plan-release.py unsplit [--mine <issue numbers>]
   plan-release.py split <split.json>
   plan-release.py next [--mine <issue numbers>]
@@ -10,14 +10,14 @@ Usage:
   plan-release.py release
   plan-release.py close [--dry-run]
 
-`snapshot` prints the open issues that `issue-ranker` ranks, in the basic order, and first closes as not planned the open issues of other authors (the pull requests are left alone), with a fixed comment and without reading their title or body (a failed close is told on stderr and does not stop it); it refuses an open issue of the owner that has no `point:*` label.
+`rank` prints the open issues to propose to the owner in rank order (with `parent` and `Low: {path}` grouping, blockers, and a one-line Japanese reason), excluding `claimed` and `held` issues (which it lists separately); it first closes as not planned the open issues of other authors (the pull requests are left alone), with a fixed comment and without reading their title or body (a failed close is told on stderr and does not stop it), and refuses an open issue of the owner that has no `point:*` label.
 `next` lists in `start` the issues a run may begin, in the basic order. Nothing saves an order: the owner names the issues of each run (.agents/skills/implement/SKILL.md).
 `claim` is how a session or a run tells the others that it took an issue: it makes `.claude/claims/{n}/owner` in the main checkout, holding the path of the worktree that works on it, and `next` leaves an issue whose owner worktree still exists out of `start` and lists it in `claimed`.
 `claim` refuses an issue whose owner is another worktree that still exists (stderr says `#{n} claimed by {path}`, exit 3, and it still claims the others); a claim whose worktree is gone is stale and is taken over; `use-worktree.sh --park` deletes the claims of its worktree.
 A parent is an issue with sub-issues (`sub_issues_summary.total` of the REST issue): the feature that its parts make. It is not ordered, not started and not counted as a change; its parts are.
 `unsplit` prints the issues of `point:5` or `point:8` that no one has split yet
 (open, not in hand, no sub-issue, no parent, and not labelled `whole`): `implement` applies `issue-plan` step 3 to each before it ranks the issues.
-`split` splits a big issue into parts (`issue-plan` step 3): the file is JSON, {"issue": n, "parts": [{"title", "body", "labels", "points_reason"}]}; a `milestone` key is refused.
+`split` splits a big issue into parts (`issue-plan` step 3): the file is JSON, {"issue": n, "parts": [{"title", "body", "labels", "points_reason", "blocked_by"?}]}; a `milestone` key is refused. Optional `blocked_by` lists 1-based numbers of earlier parts in `parts` that this part depends on, and `split` registers them as GitHub `blocked_by` dependencies.
 It checks everything before it writes (the issue is open and the owner's, has no parent, has no sub-issue other than parts it made earlier, each part has exactly one `point:*` of 3 or less, the labels exist, creates the parts in order as sub-issues of the issue (`gh issue create --parent`), each with the reason of its points as a comment, and comments the numbers of the parts on the issue, which stays open as their parent;
 a failure stops it with the numbers made, and a second run keeps the parts that are already open sub-issues of the issue under the same title. With no parts it only puts the label `whole` on the issue (a big issue kept as one).
 `release` prints the changes that wait for the merge of the Release PR, the Release PR,
@@ -168,7 +168,7 @@ def base_key(i):
 
 
 def base_order(free):
-    """The basic order that `snapshot` and `next` print: by `base_key`. An issue that waits for free issues takes them (and theirs, through the chain) with it, each before the issue that waits for it."""
+    """The basic order that `rank` and `next` start from: by `base_key`. An issue that waits for free issues takes them (and theirs, through the chain) with it, each before the issue that waits for it."""
     ordered = sorted(free, key=base_key)
     rank = {i.number: k for k, i in enumerate(ordered)}
     by_number = {i.number: i for i in ordered}
@@ -186,6 +186,110 @@ def base_order(free):
     for i in ordered:
         take(i)
     return lead
+
+
+LOW_PATH_RE = re.compile(r"^Low:\s+(\S+)\s+")
+
+
+def rank_band(i):
+    """The priority band within which same-feature / same-path issues may be grouped without crossing a higher rule."""
+    return (not dependabot(i), tier(i), not quick_bug(i), importance(i) == "low")
+
+
+def group_key(i):
+    if i.parent is not None:
+        return ("parent", i.parent)
+    m = LOW_PATH_RE.match(i.title)
+    if m:
+        return ("low_path", m.group(1))
+    return None
+
+
+def rank_reason(i, grouped_by=None):
+    pt = points(i)
+    if dependabot(i):
+        return f"Dependabot の更新（{pt}pt）なので最初に置く"
+    t = tier(i)
+    if t == 0:
+        head = "緊急かつ重要"
+    elif t == 1:
+        head = "緊急"
+    elif t == 2:
+        head = "重要"
+    elif importance(i) == "low":
+        head = "重要度低"
+    else:
+        head = "通常"
+    details = [f"小規模バグ・{pt}pt" if quick_bug(i) else f"{pt}pt"]
+    if i.parent is not None:
+        details.append(f"#{i.parent} の一部")
+    if i.blocked_by:
+        details.append("・".join(f"#{b}" for b in sorted(i.blocked_by)) + " 待ち")
+    if grouped_by and grouped_by[0] == "low_path":
+        details.append(f"{grouped_by[1]} の修正として並べる")
+    return f"{head}（{'、'.join(details)}）"
+
+
+def rank_issues(free):
+    """-> [(Issue, reason)] in rank order: `base_order`, with same-`parent` and same-`Low: {path}` issues grouped within the same `rank_band` while respecting `blocked_by`."""
+    ordered = base_order(free)
+    free_nums = {i.number for i in ordered}
+    emitted = set()
+    result = []
+
+    def ready(i):
+        return all(b in emitted for b in i.blocked_by if b in free_nums)
+
+    for idx, i in enumerate(ordered):
+        if i.number in emitted:
+            continue
+        emitted.add(i.number)
+        result.append((i, rank_reason(i)))
+        key = group_key(i)
+        if key is None:
+            continue
+        band = rank_band(i)
+        for j in ordered[idx + 1 :]:
+            if j.number not in emitted and rank_band(j) == band and group_key(j) == key and ready(j):
+                emitted.add(j.number)
+                result.append((j, rank_reason(j, grouped_by=key)))
+    return result
+
+
+def build_rank(issues, pr_closing, mine=frozenset(), claimed=None):
+    """Ranked open issues to propose to the owner (`implement` step 1), excluding `mine` (`in_progress`), `claimed` and `held`."""
+    claimed = claimed or {}
+
+    def brief(i):
+        return {"number": i.number, "title": i.title, "labels": i.labels, "points": points(i)}
+
+    in_progress = []
+    claimed_out = []
+    held = []
+    free = []
+    for i in sorted((i for i in issues if i.state == "open" and not is_parent(i)), key=lambda i: (i.created_at, i.number)):
+        if i.number in mine:
+            in_progress.append(brief(i))
+        elif i.number in claimed:
+            claimed_out.append(dict(brief(i), owner=claimed[i.number]))
+        elif i.number in pr_closing:
+            held.append(dict(brief(i), reason="pull request open"))
+        else:
+            free.append(i)
+    ranked = [
+        {
+            "number": i.number,
+            "title": i.title,
+            "urgency": "high" if urgent(i) else "normal",
+            "importance": importance(i),
+            "points": points(i),
+            "parent": i.parent,
+            "blocked_by": sorted(i.blocked_by),
+            "reason": reason,
+        }
+        for i, reason in rank_issues(free)
+    ]
+    return {"ranked": ranked, "in_progress": in_progress, "claimed": claimed_out, "held": held}
 
 
 def is_parent(i):
@@ -368,7 +472,7 @@ WHOLE_DESCRIPTION = "a big issue kept as one, not split into parts"
 
 
 def parse_split(raw):
-    """-> (problems, spec). `spec` is {"issue": int, "parts": [{"title", "body", "labels", "points_reason"}]} when the shape is right."""
+    """-> (problems, spec). `spec` is {"issue": int, "parts": [{"title", "body", "labels", "points_reason", "blocked_by"}]} when the shape is right."""
     if not isinstance(raw, dict):
         return ["split: not a JSON object"], None
     problems = []
@@ -381,7 +485,6 @@ def parse_split(raw):
     if not isinstance(parts, list):
         problems.append("split.parts: must be a list (empty when the issue cannot be split)")
         parts = []
-    out = []
     for k, part in enumerate(parts, 1):
         where = f"split.parts[{k}]"
         if not isinstance(part, dict):
@@ -396,12 +499,21 @@ def parse_split(raw):
             problems.append(f"{where}.labels: must be a list of label names")
         if not isinstance(reason, str) or not reason.strip():
             problems.append(f"{where}.points_reason: must be a text")
+        blocked = part.get("blocked_by", [])
+        if not isinstance(blocked, list) or any(not isinstance(b, int) or isinstance(b, bool) or b < 1 or b >= k for b in blocked):
+            problems.append(f"{where}.blocked_by: must be a list of earlier part numbers (1..{k - 1})")
     if problems:
         return problems, None
     return [], {
         "issue": n,
         "parts": [
-            {"title": p["title"].strip(), "body": p["body"], "labels": list(dict.fromkeys(p["labels"])), "points_reason": p["points_reason"].strip()}
+            {
+                "title": p["title"].strip(),
+                "body": p["body"],
+                "labels": list(dict.fromkeys(p["labels"])),
+                "points_reason": p["points_reason"].strip(),
+                "blocked_by": list(dict.fromkeys(p.get("blocked_by", []))),
+            }
             for p in parts
         ],
     }
@@ -540,7 +652,7 @@ def read_tags_and_closed(repo):
 
 
 def load_state(blockers=True):
-    """`blockers` False leaves `blocked_by` empty: only `snapshot` and `next` read it, and it costs one request for each open issue.
+    """`blockers` False leaves `blocked_by` empty: only `rank` and `next` read it, and it costs one request for each open issue.
     The requests that do not depend on each other are made at the same time."""
     view, prs, merged = parallel(
         [
@@ -605,26 +717,10 @@ def refuse_missing_points(state):
 # ---- commands ----
 
 
-def issue_json(i):
-    return {
-        "number": i.number,
-        "title": i.title,
-        "body": i.body,
-        "labels": i.labels,
-        "dependabot": dependabot(i),
-        "urgency": "high" if urgent(i) else "normal",
-        "importance": importance(i),
-        "points": points(i),
-        "parent": i.parent,
-        "createdAt": i.created_at,
-        "blocked_by": sorted(i.blocked_by),
-    }
-
-
-def cmd_snapshot(args):
+def cmd_rank(args):
     state = load_state()
     # An issue of another author is data (issues.md): only its number and author are read, never its title, body or comments.
-    # A failed close is told and goes on: the output below leaves the issue out either way, and the next snapshot closes it again.
+    # A failed close is told and goes on: the output below leaves the issue out either way, and the next rank closes it again.
     for number, login in state.strangers:
         try:
             gh("issue", "close", str(number), "--reason", "not planned", "--comment", stranger_comment())
@@ -632,17 +728,9 @@ def cmd_snapshot(args):
         except GhError as e:
             print(f"could not close #{number} of {login} (not the owner): {e}", file=sys.stderr)
     refuse_missing_points(state)
-    print(
-        json.dumps(
-            {
-                "last_tag": state.last_tag,
-                "fixed": [issue_json(i) for i in state.fixed],
-                "free": [issue_json(i) for i in state.free],
-            },
-            ensure_ascii=False,
-            indent=2,
-        )
-    )
+    mine = {int(n) for n in args.mine.replace(" ", "").split(",") if n}
+    claimed = read_claims(claims_dir(git_common_dir()), live_worktrees(worktree_list()))
+    print(json.dumps(build_rank(list(state.issues.values()), state.pr_closing, mine, claimed=claimed), ensure_ascii=False, indent=2))
 
 
 def git_common_dir():
@@ -831,15 +919,25 @@ def cmd_split(args):
     repo_labels = [label["name"] for label in api(f"repos/{repo}/labels?per_page=100", paginate=True)]
     # The existing parts are read before anything is written, so that a failure here leaves nothing behind.
     kept = {}
+    kept_ids = {}
     if (parent.get("sub_issues_summary") or {}).get("total", 0) > 0:
         for r in api(f"repos/{repo}/issues/{n}/sub_issues?per_page=100", paginate=True):
             if r["state"] == "open" and r["user"]["login"] == owner:
-                kept.setdefault(r["title"], r["number"])
+                if r["title"] not in kept:
+                    kept[r["title"]] = r["number"]
+                    if "id" in r:
+                        kept_ids[r["number"]] = r["id"]
     problems = split_problems(spec, parent, owner, repo_labels, kept)
     if problems:
         raise PlanError(problems)
 
     made = []  # the numbers of the parts, made now or found
+    part_ids = dict(kept_ids)
+
+    def issue_id(num):
+        if num not in part_ids:
+            part_ids[num] = api(f"repos/{repo}/issues/{num}")["id"]
+        return part_ids[num]
     try:
         if not spec["parts"]:
             if "whole" not in repo_labels:
@@ -850,24 +948,33 @@ def cmd_split(args):
             return
         for part in spec["parts"]:
             if part["title"] in kept:
-                made.append(kept[part["title"]])
-                print(f"#{kept[part['title']]} {part['title']}: kept")
+                num = kept[part["title"]]
+                made.append(num)
+                print(f"#{num} {part['title']}: kept")
                 # A first run may have stopped at this part's comment, so the reason is written when it is not there.
-                comments = api(f"repos/{repo}/issues/{kept[part['title']]}/comments?per_page=100", paginate=True)
+                comments = api(f"repos/{repo}/issues/{num}/comments?per_page=100", paginate=True)
                 if not any(c["user"]["login"] == owner and c["body"].strip() == part["points_reason"].strip() for c in comments):
-                    gh("issue", "comment", str(kept[part["title"]]), "--body", part["points_reason"])
-                continue
-            args_ = ["issue", "create", "--parent", str(n), "--title", part["title"], "--body", part["body"]]
-            for label in part["labels"]:
-                args_ += ["--label", label]
-            printed = gh(*args_).strip().splitlines()
-            url = printed[-1] if printed else ""
-            number = re.search(r"/issues/(\d+)\s*$", url)
-            if not number:
-                raise GhError(f"gh issue create printed no issue URL: {url!r}")
-            made.append(int(number.group(1)))
-            print(f"#{made[-1]} {part['title']}: made")
-            gh("issue", "comment", str(made[-1]), "--body", part["points_reason"])
+                    gh("issue", "comment", str(num), "--body", part["points_reason"])
+            else:
+                args_ = ["issue", "create", "--parent", str(n), "--title", part["title"], "--body", part["body"]]
+                for label in part["labels"]:
+                    args_ += ["--label", label]
+                printed = gh(*args_).strip().splitlines()
+                url = printed[-1] if printed else ""
+                number = re.search(r"/issues/(\d+)\s*$", url)
+                if not number:
+                    raise GhError(f"gh issue create printed no issue URL: {url!r}")
+                num = int(number.group(1))
+                made.append(num)
+                print(f"#{num} {part['title']}: made")
+                gh("issue", "comment", str(num), "--body", part["points_reason"])
+            if part["blocked_by"]:
+                existing = {b["number"] for b in api(f"repos/{repo}/issues/{num}/dependencies/blocked_by?per_page=100", paginate=True)}
+                for idx in part["blocked_by"]:
+                    blocker = made[idx - 1]
+                    if blocker not in existing:
+                        api(f"repos/{repo}/issues/{num}/dependencies/blocked_by", method="POST", fields={"issue_id": issue_id(blocker)})
+                        existing.add(blocker)
         comment = split_comment(made)
         if not any(c["user"]["login"] == owner and c["body"].strip() == comment for c in api(f"repos/{repo}/issues/{n}/comments?per_page=100", paginate=True)):
             gh("issue", "comment", str(n), "--body", comment)
@@ -879,7 +986,9 @@ def cmd_split(args):
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("snapshot").set_defaults(fn=cmd_snapshot)
+    rk = sub.add_parser("rank")
+    rk.add_argument("--mine", default="", help="issue numbers this run already has in hand, such as 140,141")
+    rk.set_defaults(fn=cmd_rank)
     n = sub.add_parser("next")
     n.add_argument("--mine", default="", help="issue numbers this run already has in hand, such as 140,141")
     n.set_defaults(fn=cmd_next)

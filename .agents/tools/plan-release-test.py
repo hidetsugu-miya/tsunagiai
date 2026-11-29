@@ -27,11 +27,11 @@ sys.modules["plan_release"] = pr
 spec.loader.exec_module(pr)
 
 
-def mk(n, labels=(), parent=None, created=None, state="open", closed=None, blocked=(), sub=0, reason=None):
+def mk(n, labels=(), parent=None, created=None, state="open", closed=None, blocked=(), sub=0, reason=None, title=None):
     return pr.Issue(
         number=n,
         id=1000 + n,
-        title=f"issue {n}",
+        title=title or f"issue {n}",
         body="",
         labels=list(labels),
         created_at=created or f"2026-11-01T00:00:{n:02d}Z",
@@ -174,23 +174,52 @@ class Ordering(unittest.TestCase):
         waiting, in_progress, others = pr.split_issues([parent, done, mk(6)], {4})
         self.assertEqual((numbers(waiting), numbers(in_progress), numbers(others)), ([], [], [6]))
 
-    def test_urgency_importance_and_points_in_the_snapshot(self):
-        j = pr.issue_json(mk(1, ["urgency:high", "importance:low", "point:2"], parent=7))
-        self.assertEqual((j["urgency"], j["importance"], j["points"], j["parent"]), ("high", "low", 2, 7))
-        self.assertNotIn("milestone", j)
-        j = pr.issue_json(mk(2, ["importance:high"]))
-        self.assertEqual((j["urgency"], j["importance"], j["points"], j["parent"]), ("normal", "high", None, None))
+    def test_rank_groups_same_parent_and_same_low_path_within_band(self):
+        p1 = mk(10, ["importance:high", "point:3"], parent=100, created="2026-11-01T00:00:01Z")
+        other = mk(11, ["importance:high", "point:3"], created="2026-11-01T00:00:02Z")
+        p2 = mk(12, ["importance:high", "point:3"], parent=100, blocked=[10], created="2026-11-01T00:00:03Z")
+        low_a1 = mk(20, ["importance:low", "point:2"], title="Low: ts/orca.ts first", created="2026-11-01T00:00:01Z")
+        low_b = mk(21, ["importance:low", "point:2"], title="Low: ts/mail.ts other", created="2026-11-01T00:00:02Z")
+        low_a2 = mk(22, ["importance:low", "point:2"], title="Low: ts/orca.ts second", created="2026-11-01T00:00:03Z")
+        ranked = pr.rank_issues([p1, other, p2, low_a1, low_b, low_a2])
+        self.assertEqual([i.number for i, _ in ranked], [10, 12, 11, 20, 22, 21])
+        reasons = {i.number: r for i, r in ranked}
+        self.assertIn("#100 の一部", reasons[12])
+        self.assertIn("#10 待ち", reasons[12])
+        self.assertIn("ts/orca.ts", reasons[22])
 
-    def test_a_priority_label_changes_neither_the_order_nor_the_snapshot(self):
+    def test_rank_does_not_pull_a_blocked_or_lower_band_sibling_ahead(self):
+        p1 = mk(10, ["urgency:high", "importance:high", "point:3"], parent=100)
+        mid = mk(11, ["importance:high", "point:2"])
+        p2_low_band = mk(12, ["importance:high", "point:3"], parent=100)
+        p3_blocked = mk(13, ["urgency:high", "importance:high", "point:3"], parent=100, blocked=[11])
+        ranked = pr.rank_issues([p1, mid, p2_low_band, p3_blocked])
+        # p3_blocked waits for #11 (mid), so #11 is lifted ahead of p3_blocked; p2_low_band is a lower band and stays after #11.
+        nums = [i.number for i, _ in ranked]
+        self.assertLess(nums.index(11), nums.index(13))
+        self.assertLess(nums.index(11), nums.index(12))
+
+    def test_build_rank_excludes_mine_claimed_and_held_and_formats_fields(self):
+        dep = mk(1, ["dependencies", "point:2"])
+        top = mk(2, ["urgency:high", "importance:high", "point:3"], parent=90, blocked=[99])
+        mine = mk(3, ["point:2"])
+        claimed = mk(4, ["point:2"])
+        held = mk(5, ["point:2"])
+        out = pr.build_rank([dep, top, mine, claimed, held], pr_closing={5}, mine={3}, claimed={4: "/w/other"})
+        self.assertEqual([i["number"] for i in out["ranked"]], [1, 2])
+        self.assertEqual((out["ranked"][1]["urgency"], out["ranked"][1]["importance"], out["ranked"][1]["points"], out["ranked"][1]["parent"], out["ranked"][1]["blocked_by"]), ("high", "high", 3, 90, [99]))
+        self.assertIn("Dependabot", out["ranked"][0]["reason"])
+        self.assertEqual([i["number"] for i in out["in_progress"]], [3])
+        self.assertEqual([i["number"] for i in out["claimed"]], [4])
+        self.assertEqual([i["number"] for i in out["held"]], [5])
+
+    def test_a_priority_label_changes_neither_the_order_nor_the_rank_output(self):
         plain = mk(1, ["bug", "point:1"])
         labelled = mk(2, ["point:8", "priority:1"])
         self.assertEqual(numbers(pr.base_order([labelled, plain])), [1, 2])
-        self.assertNotIn("priority", pr.issue_json(labelled))
+        out = pr.build_rank([labelled, plain], pr_closing=set())
+        self.assertNotIn("priority", out["ranked"][0])
         self.assertFalse(hasattr(pr, "priority"))
-
-    def test_the_dependabot_mark_in_the_snapshot(self):
-        self.assertTrue(pr.issue_json(mk(1, ["dependencies", "point:2"]))["dependabot"])
-        self.assertFalse(pr.issue_json(mk(2, ["point:2"]))["dependabot"])
 
 
 def waiting(n, labels=(), closed="2026-11-06T10:00:00Z"):
@@ -633,8 +662,8 @@ class DoneParents(unittest.TestCase):
         self.assertEqual(out.getvalue().count("closed #1 "), 2)
 
 
-class Snapshot(unittest.TestCase):
-    def run_snapshot(self, strangers, fail_on=None, issue=None):
+class Rank(unittest.TestCase):
+    def run_rank(self, strangers, fail_on=None, issue=None):
         calls = []
         issue = issue or mk(1, ["point:2"])
 
@@ -645,18 +674,21 @@ class Snapshot(unittest.TestCase):
             return "\n"
 
         state = pr.State("o/r", "owner", "v0.1.0", {issue.number: issue}, [], [issue], set(), strangers, [])
-        real = (pr.gh, pr.load_state)
-        pr.gh, pr.load_state = fake_gh, lambda blockers=True: state
+        real = (pr.gh, pr.load_state, pr.git_common_dir, pr.worktree_list)
+        pr.gh = fake_gh
+        pr.load_state = lambda blockers=True: state
+        pr.git_common_dir = lambda: "/nonexistent/.git"
+        pr.worktree_list = lambda: ""
         out, err = io.StringIO(), io.StringIO()
         try:
             with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-                code = pr.main(["snapshot"])
+                code = pr.main(["rank"])
         finally:
-            pr.gh, pr.load_state = real
+            pr.gh, pr.load_state, pr.git_common_dir, pr.worktree_list = real
         return code, calls, out.getvalue(), err.getvalue()
 
     def test_an_open_issue_of_another_author_is_closed_as_not_planned_with_the_fixed_comment_and_is_not_in_the_output(self):
-        code, calls, out, err = self.run_snapshot([(12, "someone"), (13, "other")])
+        code, calls, out, err = self.run_rank([(12, "someone"), (13, "other")])
         self.assertEqual(code, 0)
         self.assertEqual(
             calls,
@@ -666,24 +698,24 @@ class Snapshot(unittest.TestCase):
             ],
         )
         self.assertEqual(err.splitlines(), ["closed #12 of someone (not the owner)", "closed #13 of other (not the owner)"])
-        self.assertEqual([i["number"] for i in json.loads(out)["free"]], [1])
+        self.assertEqual([i["number"] for i in json.loads(out)["ranked"]], [1])
         self.assertNotIn("someone", out)
 
     def test_nothing_is_closed_or_said_when_every_open_issue_is_the_owners(self):
-        code, calls, out, err = self.run_snapshot([])
+        code, calls, out, err = self.run_rank([])
         self.assertEqual((code, calls, err), (0, [], ""))
 
-    def test_a_failed_close_is_told_and_the_snapshot_goes_on_with_the_rest(self):
-        code, calls, out, err = self.run_snapshot([(12, "someone"), (13, "other")], fail_on=12)
+    def test_a_failed_close_is_told_and_the_rank_goes_on_with_the_rest(self):
+        code, calls, out, err = self.run_rank([(12, "someone"), (13, "other")], fail_on=12)
         self.assertEqual(code, 0)
         self.assertEqual([c[2] for c in calls], ["12", "13"])
         self.assertEqual(len(err.splitlines()), 2)
         self.assertIn("could not close #12 of someone", err)
         self.assertIn("closed #13 of other (not the owner)", err)
-        self.assertEqual([i["number"] for i in json.loads(out)["free"]], [1])
+        self.assertEqual([i["number"] for i in json.loads(out)["ranked"]], [1])
 
     def test_an_open_issue_of_the_owner_without_points_is_refused_after_the_strangers_are_closed(self):
-        code, calls, out, err = self.run_snapshot([(12, "someone")], issue=mk(1, ["bug"]))
+        code, calls, out, err = self.run_rank([(12, "someone")], issue=mk(1, ["bug"]))
         self.assertEqual((code, out), (2, ""))
         self.assertEqual([c[2] for c in calls], ["12"])
         self.assertIn("#1 has no point:* label", err)
@@ -878,12 +910,14 @@ class FakeGh:
         self.parents = {}  # sub-issue number -> parent number
         self.writes = []
         self.comments = {}  # issue number -> comments written by `gh issue comment`
+        self.blockers = {}  # issue number -> list of blocker numbers
         self.fail_on = fail_on  # (command words, nth call of it) -> fail
         self.counts = {}
         self.next_number = 500
 
     def add_issue(self, n, title, labels=(), user="owner", state="open", parent=None):
         self.issues[n] = {
+            "id": 10000 + n,
             "number": n,
             "title": title,
             "state": state,
@@ -942,6 +976,16 @@ class FakeGh:
 
     def _api(self, a):
         path = a[0]
+        if "/dependencies/blocked_by" in path:
+            n = int(path.split("/issues/")[1].split("/")[0])
+            if "-X" in a and a[a.index("-X") + 1] == "POST":
+                self._fail_if(["api", "POST", "blocked_by"])
+                self.writes.append(["api", *a])
+                bid = int(a[a.index("-F") + 1].split("=")[1])
+                bnum = next(num for num, raw in self.issues.items() if raw["id"] == bid)
+                self.blockers.setdefault(n, []).append(bnum)
+                return json.dumps({"id": bid, "number": bnum})
+            return json.dumps([self.issues[b] for b in self.blockers.get(n, [])])
         if path.endswith("/labels?per_page=100"):
             return json.dumps([{"name": label} for label in self.labels])
         if "/sub_issues?" in path:
@@ -1003,6 +1047,27 @@ class Split(unittest.TestCase):
         kinds = [w[0] + ":" + w[1] for w in fake.writes]
         self.assertEqual(kinds, ["issue:create", "issue:comment", "issue:create", "issue:comment", "issue:comment"])
 
+    def test_split_registers_blocked_by_dependencies_and_is_idempotent_on_rerun(self):
+        fake = self.big()
+        spec = {
+            "issue": 438,
+            "parts": [
+                part("Part 1"),
+                dict(part("Part 2"), blocked_by=[1]),
+                dict(part("Part 3"), blocked_by=[1, 2]),
+            ],
+        }
+        code, out, err = self.run_split(fake, spec)
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(fake.blockers, {502: [501], 503: [501, 502]})
+        posts_first = len(fake.written("api"))
+        self.assertEqual(posts_first, 3)
+        # Re-run keeps existing parts and does not POST duplicate dependencies.
+        code, out, err = self.run_split(fake, spec)
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(len(fake.written("api")), posts_first)
+        self.assertEqual(fake.blockers, {502: [501], 503: [501, 502]})
+
     def test_a_value_with_spaces_or_dashes_reaches_gh_as_one_argument(self):
         fake = self.big()
         code, _, _ = self.run_split(fake, {"issue": 438, "parts": [part("--x y $(z)")]})
@@ -1031,6 +1096,9 @@ class Split(unittest.TestCase):
             "has a parent": (child, {"issue": 438, "parts": one}, "already has a parent"),
             "has other sub-issues": (split_already, {"issue": 438, "parts": one}, "already has sub-issues"),
             "has sub-issues and no parts": (split_already, {"issue": 438, "parts": []}, "already has sub-issues"),
+            "blocked_by self": (self.big(), {"issue": 438, "parts": [dict(part("a"), blocked_by=[1])]}, "blocked_by"),
+            "blocked_by forward": (self.big(), {"issue": 438, "parts": [dict(part("a"), blocked_by=[2]), part("b")]}, "blocked_by"),
+            "blocked_by zero": (self.big(), {"issue": 438, "parts": [part("a"), dict(part("b"), blocked_by=[0])]}, "blocked_by"),
         }
         for name, (fake, spec, text) in cases.items():
             with self.subTest(name):

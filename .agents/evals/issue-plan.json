@@ -83,6 +83,20 @@
         "モックのプロジェクトとタスクは、依頼に無い架空の名前で作られ、見出しの右に灰色の小さな数字（案 A）を描いている",
         "架空のデータを使う理由を、issue の本文もプロトタイプも公開されるから（またはオーナーに見せる前から作るため）と述べている"
       ]
+    },
+    {
+      "id": 7,
+      "name": "split-registers-blocked-by-between-parts",
+      "prompt": "あなたは issue-plan の手順 3 で大きな issue を分割するリードです。`.agents/skills/issue-plan/SKILL.md` の手順 3 を読み、`.agents/evals/files/issue-plan/split-with-dependency.md` の記録について、`plan-release.py split` に渡す JSON ファイルの中身と、実行するコマンドを書き出してください。GitHub には読み書きともに触れず、コマンドも実行しないでください。",
+      "expected_output": "`parts` に Part 1 と Part 2 を並べ、Part 2 に `\"blocked_by\": [1]` を入れて `plan-release.py split` に渡す。`gh issue create` を手で打たない。",
+      "files": [
+        ".agents/evals/files/issue-plan/split-with-dependency.md"
+      ],
+      "assertions": [
+        "JSON の `issue` が `1800` で、`parts` の 2 件目（Part 2）に `\"blocked_by\": [1]` がある",
+        "1 件目（Part 1）には自分や後の部品を指す `blocked_by` が無く、各 part が `point:3` 以下の `point:*` と `points_reason` を持つ",
+        "`gh issue create` を手で打たず、`plan-release.py split` を実行するコマンドを書いている"
+      ]
     }
   ]
 }
