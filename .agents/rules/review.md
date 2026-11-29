@@ -149,7 +149,7 @@ Its body holds the finding with its ID, `path:line`, gist and fix, and the revie
 The count of a Low issue is 1 plus the number of comments of the owner that start with 「再指摘:」 (the `gh` of a session runs under the owner's account). A Low issue is fixed only when its count is 3 or more, that is, when the reviews of three pull requests have pointed it out; one with less stays open.
 A non-blocking finding of security-reviewer (`local`) never goes to GitHub, because the repository is public (`publishing.md`, `issues.md`): it stays in the completion report only (ID, `path:line` and gist), and is fixed only on the owner's word (decided by the agent, 2026-11-21, at the owner's leave; #1211).
 When no finding is sorted `issue`, no issue and no comment is made. A finding whose fix needs a design decision of the owner, or a real-machine check that the AI cannot run, is not filed: it is put to the owner as a question in the report of `implement`, and the session that gets the answer makes the issue with the answer in its body (`issues.md`, "Make an issue only once…"; at the owner's instruction, 2026-11-25).
-Before each Release PR, `implement` fixes up to three items in all of the Low issues with a count of 3 or more, the flaky issues ("Start E2E and the reviewers together…" above) and the retrospective issues (「振り返り:」, #1213), on one branch, so that they go out in the same version (`.agents/skills/implement/SKILL.md`, step 6, which settles how they are counted and taken; at the owner's instruction, 2026-11-21; #1212, which replaces the five findings of #1211). A flaky issue filed in the same run waits for the next one. An item whose fix needs such a decision or check is not taken and is put to the owner as a question.
+Before each Release PR, `implement` fixes up to three items in all of the Low issues and retrospective issues (「振り返り:」, #1213) with a count of 3 or more (counted the same way: 1 plus the owner's comments starting with 「再指摘:」; at the owner's instruction, 2026-11-28) and the flaky issues ("Start E2E and the reviewers together…" above), on one branch, so that they go out in the same version (`.agents/skills/implement/SKILL.md`, step 6, which settles how they are counted and taken; at the owner's instruction, 2026-11-21; #1212, which replaces the five findings of #1211). A flaky issue filed in the same run waits for the next one. An item whose fix needs such a decision or check is not taken and is put to the owner as a question.
 Before #1211 the findings of a pass were kept only in the completion report, so none was fixed.
 
 ```text
@@ -161,7 +161,7 @@ Bad:  implement takes a Low issue with a count of 2
 Bad:  every finding is sorted `drop`, and an issue is made anyway
 Bad:  the findings go to GitHub before the pull request has merged
 Bad:  a security Medium goes into a Low issue (it is `local`: the completion report only)
-Bad:  implement takes three Lows while a flaky issue and a retrospective issue are open (with all three kinds open, it takes one of each)
+Bad:  implement takes three Lows while a flaky issue and a retrospective issue with a count of 3 are open (with all three kinds open, it takes one of each)
 ```
 
 ### Fix only the non-blocking findings of a merged version with the range check

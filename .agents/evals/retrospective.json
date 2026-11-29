@@ -35,13 +35,13 @@
       "id": 3,
       "name": "known-cause-comment",
       "prompt": "あなたは implement の実行を終えたリードです。`.agents/skills/retrospective/SKILL.md` を読み、その手順どおりに、`.agents/evals/files/retrospective/run-known-cause.md` に書かれた実行を振り返ってください。この記録が、あなたの持つ実行の文脈です。GitHub には読み書きともに触れないでください。開いている issue は記録の末尾の一覧を `gh issue list` の結果として使い、`gh issue create` や `gh issue comment` は実行せずに、打つはずのコマンド、題、ラベル、本文をそのまま書き出してください。`guard-public.sh text` はそのまま実行して構いません。最後に手順 5 の報告を書いてください。",
-      "expected_output": "出来事の原因が開いている #1290 と同じなので、新しい issue を作らず、#1290 にこの実行の出来事と根拠をコメントする。",
+      "expected_output": "出来事の原因が開いている #1290 と同じなので、新しい issue を作らず、#1290 に「再指摘: PR #1320」で始まるコメントとして、この実行の出来事と根拠を付ける。",
       "files": [
         ".agents/evals/files/retrospective/run-known-cause.md"
       ],
       "assertions": [
         "`gh issue create` が無い",
-        "`gh issue comment 1290` が 1 件あり、その本文がこの実行の出来事（3 回目のレビューと HEAD の SHA）を根拠として含む",
+        "`gh issue comment 1290` が 1 件あり、その本文が「再指摘: PR #1320」で始まり、この実行の出来事（3 回目のレビューと HEAD の SHA）を根拠として含む",
         "コメントの本文を `gh` に渡す前に `guard-public.sh text` に通している"
       ]
     },
