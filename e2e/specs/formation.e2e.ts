@@ -3,6 +3,7 @@ import { pickItem } from "../orca-support";
 
 import type { DecisionPage } from "../../ts/bindings/DecisionPage";
 import type { FormationList } from "../../ts/bindings/FormationList";
+import type { FormationListChild } from "../../ts/bindings/FormationListChild";
 
 // The text of each element as it is, with the spaces that `textsOf` trims (a line of git's status starts with one).
 const rawTextsOf = (selector: string) => browser.execute((s) => [...document.querySelectorAll(s)].map((e) => e.textContent ?? ""), selector);
@@ -4215,15 +4216,46 @@ describe("orchestration mode: the done children of a formation in the list", () 
 
   it("leaves a stopped child out, draws a done child that has its terminal as 待機, and counts every done child in 完了 N", async () => {
     await openList({ formation_list: mixedList() }, null);
-    expect(await childRows()).toEqual(["auth-api" + "example-api ・ formation/auth-api", "add-tests" + "example-api ・ formation/add-tests", "old-one" + "example-api ・ formation/old-one"]);
+    // The standby child goes under the working and the waiting ones, though it comes second in the record (A-37).
+    expect(await childRows()).toEqual(["auth-api" + "example-api ・ formation/auth-api", "old-one" + "example-api ・ formation/old-one", "add-tests" + "example-api ・ formation/add-tests"]);
     expect(await browser.execute(() => [...document.querySelectorAll<HTMLElement>(".formation-child")].map((e) => [e.dataset.child, e.dataset.state, e.querySelector<HTMLElement>(".orca-ic")!.dataset.status, e.querySelector(".orca-ic")!.getAttribute("aria-label")]))).toEqual([
       ["auth-api", "working", "working", "作業中"],
-      ["add-tests", "standby", "idle", "待機"],
       ["old-one", "waiting", "question", "承認待ち"],
+      ["add-tests", "standby", "idle", "待機"],
     ]);
     expect(await counts()).toEqual([["won-2485", "完了 3", "SPAN"]]);
     // The number counts every launched child, the stopped ones too.
     expect(await textsOf(`${LINES} .formation-row-count`)).toEqual(["5"]);
+  });
+
+  it("keeps a child that reported under the working ones and opens its tab, until the leader stops it as the clean-up, when its row goes and 完了 N still counts it", async () => {
+    // The record lists add-tests first, so the order of the rows shows the standby child going down.
+    const flow = (add: Partial<FormationListChild> & { state: "working" | "waiting" | "done" }) =>
+      formationList([formationEntry("formation"), formationEntry("won-2485", { children: [listedChild("add-tests", add.state, add), listedChild("auth-api", "working")] })]);
+    const states = () => browser.execute(() => [...document.querySelectorAll<HTMLElement>(".formation-child")].map((e) => [e.dataset.child, e.dataset.state, e.querySelector(".orca-ic")!.getAttribute("aria-label")]));
+    await openList({ formation_list: flow({ state: "working" }), formation_children: [formationChild("add-tests", "working"), formationChild("auth-api", "working")] }, null);
+    expect(await states()).toEqual([["add-tests", "working", "作業中"], ["auth-api", "working", "作業中"]]);
+    expect(await counts()).toEqual([]);
+    // It waits for an approval: still above the standby ones, in the order of the record.
+    await mock("formation_list", flow({ state: "waiting" }));
+    await browser.waitUntil(async () => (await states())[0]?.[1] === "waiting");
+    expect(await states()).toEqual([["add-tests", "waiting", "承認待ち"], ["auth-api", "working", "作業中"]]);
+    // It reported and stays (the leader does not stop it): 待機, under the working child.
+    await mock("formation_children", [formationChild("add-tests", "done"), formationChild("auth-api", "working")]);
+    await mock("formation_list", flow({ state: "done" }));
+    await browser.waitUntil(async () => (await states())[1]?.[1] === "standby");
+    expect(await states()).toEqual([["auth-api", "working", "作業中"], ["add-tests", "standby", "待機"]]);
+    expect(await counts()).toEqual([["won-2485", "完了 1", "SPAN"]]);
+    expect((await rectOf(CHILD("add-tests"))).top).toBeGreaterThanOrEqual((await rectOf(CHILD("auth-api"))).bottom - 1);
+    // Pressing its row opens its tab, for a consultation.
+    await $(CHILD("add-tests")).click();
+    expect(await pressedRows()).toEqual(["won-2485"]);
+    await expect($('#formation-tabs-mates [data-child="add-tests"]')).toHaveAttribute("aria-selected", "true");
+    // The clean-up: its terminal is stopped. The row is gone, and 完了 N still counts it.
+    await mock("formation_list", flow({ state: "done", terminal: false }));
+    await browser.waitUntil(async () => (await childRows()).length === 1);
+    expect(await states()).toEqual([["auth-api", "working", "作業中"]]);
+    expect(await counts()).toEqual([["won-2485", "完了 1", "SPAN"]]);
   });
 
   it("draws the mark of 待機 as a gray ring that a working child's ring and a done child's dot are told from", async () => {
@@ -4435,6 +4467,27 @@ describe("orchestration mode: the children's worktrees in the projects", () => {
     await expect($("#nav-orca")).toHaveAttribute("aria-label", "開発（確認待ち 1 件、作業中 1 件）");
     await expect($("#nav-orca .nav-count")).toHaveText("1");
     expect(await worktreeNames()).toEqual(["main", "other"]);
+  });
+
+  it("takes the notice of a child's stop out of the sidebar button when the child's tab is shown in the formation, and not before", async () => {
+    const reported = () => [ownRow({ group: "done", atMs: 1_000 }), childRow({ group: "done", atMs: Date.now() })];
+    await openScreen({ orca_overview: overview([ownRow({ group: "done", atMs: 1_000 }), childRow()]), formation_children: [formationChild("child-a", "working", { repo: "api", handle: "term_child" })], ...timers({ orcaClock: READ, formationFlow: READ }) }, async () => (await formationMarks()).length === 1);
+    // The child reports: its stop is a notice, and the button counts it.
+    await mock("orca_overview", overview(reported()));
+    await expect($("#nav-orca")).toHaveAttribute("aria-label", "開発（確認待ち 1 件）", { wait: 15_000 });
+    await mock("formation_children", [formationChild("child-a", "done", { repo: "api", handle: "term_child" })]);
+    // Selecting the formation shows the leader's tab, not the child's: the notice stays.
+    await $(ROW("formation")).click();
+    await expect($("#formation")).toBeDisplayed();
+    await browser.pause(READ * 3);
+    await expect($("#nav-orca")).toHaveAttribute("aria-label", "開発（確認待ち 1 件）");
+    // The child's tab is shown: the notice goes.
+    await $(CHILD("child-a")).click();
+    await expect($('#formation-tabs-mates [data-child="child-a"]')).toHaveAttribute("aria-selected", "true");
+    await expect($("#nav-orca")).toHaveAttribute("aria-label", "開発");
+    // It stays gone at the next reads.
+    await browser.pause(READ * 3);
+    await expect($("#nav-orca")).toHaveAttribute("aria-label", "開発");
   });
 
   it("offers no child's worktree in the dialog of the plus, and offers the others of the project", async () => {
