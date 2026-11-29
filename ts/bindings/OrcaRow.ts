@@ -4,7 +4,7 @@ import type { OrcaStatus } from "./OrcaStatus";
 import type { OrcaSubagent } from "./OrcaSubagent";
 
 /**
- * One top-level agent of a live terminal.
+ * One agent of a live terminal (a launched child of a formation too, whose terminal has a `parentPaneKey`).
  */
 export type OrcaRow = { 
 /**

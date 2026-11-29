@@ -96,7 +96,7 @@ pub struct OrcaSubagent {
     pub task: Option<String>,
 }
 
-/// One top-level agent of a live terminal.
+/// One agent of a live terminal (a launched child of a formation too, whose terminal has a `parentPaneKey`).
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -204,7 +204,7 @@ pub struct OrcaTerminal {
 pub struct OrcaProject {
     pub key: String,
     pub name: String,
-    /// The highest rank among its agents, its worktrees' status and its plain terminals.
+    /// The highest rank among its worktrees' status (`worktree_rank`: the agents with a live pty and no `parentPaneKey`, a launched child's state left out) and its plain terminals.
     pub status: OrcaStatus,
     /// Claude rows plus plain terminals.
     pub sessions: u32,
@@ -232,7 +232,7 @@ pub struct OrcaWorktree {
     pub project_key: String,
     /// Whether it is the repository's own folder (`isMainWorktree` of Orca), which the file pane shows for a project with no tab (A-18).
     pub is_main: bool,
-    /// The icon of its row in the project list (A-8): the highest rank among the worktree's own status (`worktree_status`) and its agents' (top-level, with a live pty), as a project takes it (`projects_of`).
+    /// The icon of its row in the project list (A-8): the highest rank among the worktree's own status (`worktree_status`) and its agents' (with a live pty and no `parentPaneKey`: a launched child's state is in no icon), as a project takes it (`projects_of`); a worktree that holds only a launched child's terminal is idle.
     pub status: OrcaStatus,
     /// Whether Orca archived it (`isArchived`): the project list draws no row for it (A-8), and a launch can still name it.
     pub archived: bool,
@@ -657,15 +657,25 @@ fn worktree_status(worktree: &Value) -> OrcaStatus {
     status_of(word, OrcaStatus::Idle)
 }
 
-/// The icon of a worktree's row in the project list (A-8): the highest rank among the worktree's own status and its agents' (top-level, with a live pty).
+/// The icon of a worktree's row in the project list (A-8): the highest rank among the worktree's own status and its agents' (with a live pty, and not a launched child's: Orca gives the terminal of a Dispatch the leader's pane as its `parentPaneKey`, and a formation's child is one, so its state is in no icon, A-8; `rows_of` keeps its row for the count of the sidebar button).
+/// Orca's own status of a worktree follows the agent in it, so a worktree whose live agents all have a `parentPaneKey` (one that holds only a Dispatch's terminal) is ranked as idle, whatever its own status says.
 fn worktree_rank(worktree: &Value) -> OrcaStatus {
-    let mut status = worktree_status(worktree);
-    for agent in worktree["agents"].as_array().into_iter().flatten() {
-        if agent["parentPaneKey"].is_null() && agent["hasLivePty"] == true {
-            status = status.min(agent_status(agent));
-        }
+    let live = || {
+        worktree["agents"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|agent| agent["hasLivePty"] == true)
+    };
+    let mut top_level = live()
+        .filter(|agent| agent["parentPaneKey"].is_null())
+        .peekable();
+    if top_level.peek().is_none() && live().next().is_some() {
+        return OrcaStatus::Idle;
     }
-    status
+    top_level.fold(worktree_status(worktree), |status, agent| {
+        status.min(agent_status(agent))
+    })
 }
 
 const LOCAL_HOST: &str = "local";
@@ -723,7 +733,7 @@ fn running_shell(agent: &Value) -> Option<String> {
     Some(command.map(plain_line).unwrap_or_default())
 }
 
-/// The rows of `orca worktree ps` (`ps`, its `result`) with the terminals of `orca terminal list` (`terminals`, its `result`): the top-level agents of a live terminal, whatever AI each is (`OrcaRow::agent`), newest first. The worktrees of an SSH host have no row (A-6 counts none of their sessions).
+/// The rows of `orca worktree ps` (`ps`, its `result`) with the terminals of `orca terminal list` (`terminals`, its `result`): the agents of a live terminal (a launched child's included), whatever AI each is (`OrcaRow::agent`), newest first. The worktrees of an SSH host have no row (A-6 counts none of their sessions).
 /// A field that is absent or of another type is left out, not an error.
 pub fn rows_of(ps: &Value, terminals: &Value) -> Vec<OrcaRow> {
     // The pane of an agent is "{tabId}:{leafId}" of its terminal. A terminal that lost its tab is orphaned and still runs:
@@ -766,7 +776,7 @@ pub fn rows_of(ps: &Value, terminals: &Value) -> Vec<OrcaRow> {
         .filter(|w| host_of(w) == LOCAL_HOST)
     {
         for agent in worktree["agents"].as_array().into_iter().flatten() {
-            if !agent["parentPaneKey"].is_null() || agent["hasLivePty"] != true {
+            if agent["hasLivePty"] != true {
                 continue;
             }
             let group = group_of(agent["state"].as_str().unwrap_or_default());
@@ -929,7 +939,7 @@ pub fn plain_terminals_of(ps: &Value, terminals: &Value, rows: &[OrcaRow]) -> Ve
 }
 
 /// The project list from `ps` (its `result`), the rows and the plain terminals: the repositories (the working ones first, then the rest, each newest activity first). The worktrees of an SSH host make no project.
-/// A project has the highest rank among its agents (top-level, with a live pty), its worktrees' status and its plain terminals that have not ended (a green dot), and as sessions its rows and all its plain terminals.
+/// A project has the highest rank among its worktrees' status (`worktree_rank`: the agents with a live pty and no `parentPaneKey`) and its plain terminals that have not ended (a green dot), and as sessions its rows and all its plain terminals.
 pub fn projects_of(ps: &Value, rows: &[OrcaRow], plain: &[OrcaTerminal]) -> Vec<OrcaProject> {
     let mut projects: Vec<OrcaProject> = Vec::new();
     for (worktree, key) in live_worktrees(ps) {
@@ -1232,7 +1242,7 @@ fn check_project_path(path: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// The handle must belong to a row of the list read just now (a top-level agent of a live terminal), or the terminal is gone.
+/// The handle must belong to a row of the list read just now (an agent of a live terminal), or the terminal is gone.
 fn check_session(rows: &[OrcaRow], handle: &str) -> Result<(), String> {
     if rows.iter().any(|r| r.handle.as_deref() == Some(handle)) {
         Ok(())
@@ -3176,17 +3186,22 @@ mod tests {
     }
 
     #[test]
-    fn only_top_level_agents_of_a_live_terminal_are_kept() {
-        let mut sub = agent("tabA:leaf1", "working");
-        sub["parentPaneKey"] = json!("tabA:leaf0");
+    fn only_agents_of_a_live_terminal_are_kept_and_a_dispatched_one_is_a_row() {
+        // A formation's child (a Dispatch's terminal, whose parent is the leader's pane) has a row of its own.
+        let mut child = agent("tabA:leaf1", "waiting");
+        child["parentPaneKey"] = json!("tabA:leaf0");
         let mut dead = agent("tabB:leaf2", "working");
         dead["hasLivePty"] = json!(false);
         let mut unknown = agent("tabB:leaf2", "working");
         unknown.as_object_mut().unwrap().remove("hasLivePty");
         let kept = agent("tabB:leaf2", "working");
-        let rows = rows_of(&ps(&[sub, dead, unknown, kept]), &terminals());
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].handle.as_deref(), Some("term_2"));
+        let rows = rows_of(&ps(&[child, dead, unknown, kept]), &terminals());
+        let handles: Vec<_> = rows.iter().map(|r| r.handle.as_deref()).collect();
+        assert_eq!(handles.len(), 2);
+        assert!(handles.contains(&Some("term_1")) && handles.contains(&Some("term_2")));
+        assert!(rows
+            .iter()
+            .any(|r| r.group == OrcaGroup::Waiting && r.pane_key.as_deref() == Some("tabA:leaf1")));
     }
 
     #[test]
@@ -4104,14 +4119,16 @@ mod tests {
                 None
             ]
         );
-        // A sub-agent of another agent and an agent with no live pty are no row, whatever the kind.
-        let mut sub = agent("tabA:leaf1", "working");
-        sub["agentType"] = json!("codex");
-        sub["parentPaneKey"] = json!("tabA:leaf0");
+        // An agent with no live pty is no row, whatever the kind; a dispatched one is a row.
+        let mut child = agent("tabA:leaf1", "working");
+        child["agentType"] = json!("codex");
+        child["parentPaneKey"] = json!("tabA:leaf0");
         let mut dead = agent("tabB:leaf2", "working");
         dead["agentType"] = json!("antigravity");
         dead["hasLivePty"] = json!(false);
-        assert!(rows_of(&ps(&[sub, dead]), &terminals()).is_empty());
+        let rows = rows_of(&ps(&[child, dead]), &terminals());
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].agent.as_deref(), Some("codex"));
     }
 
     #[test]
@@ -6289,7 +6306,7 @@ mod tests {
             .iter()
             .map(|w| (w.status, w.archived))
             .collect();
-        // A sub-agent and an agent with no live pty count for nothing; an archived worktree is kept for a launch and says so.
+        // A dispatched child (its `parentPaneKey` is the leader's pane) and an agent with no live pty count for nothing; an archived worktree is kept for a launch and says so.
         assert_eq!(
             listed,
             [
@@ -6504,10 +6521,10 @@ mod tests {
                 (0, 1),
             ),
             (
-                "the agent is a sub-agent",
+                "the agent is a dispatched child with its own pane",
                 Some(live("t:l", true, json!("p:q"))),
                 json!("claude"),
-                (0, 1),
+                (1, 0),
             ),
             ("a shell, no agent", None, Value::Null, (0, 1)),
             ("another agent, no Claude row", None, json!("codex"), (0, 1)),
@@ -6567,6 +6584,69 @@ mod tests {
         // alpha: a waiting agent (question) outranks a working worktree and an idle one; beta is idle.
         assert_eq!(projects[0].status, OrcaStatus::Question);
         assert_eq!(projects[1].status, OrcaStatus::Idle);
+    }
+
+    #[test]
+    fn a_worktree_that_holds_only_a_launched_childs_terminal_is_idle_whatever_orca_says_of_it() {
+        // Measured shape: Orca's own status of the child's worktree follows the child's agent.
+        let child = |state: &str| json!({"paneKey": "t2:l2", "parentPaneKey": "t0:l0", "hasLivePty": true, "state": state, "agentType": "claude"});
+        let owner = json!({"paneKey": "t1:l1", "parentPaneKey": null, "hasLivePty": true, "state": "done", "agentType": "claude"});
+        let dead = json!({"paneKey": "t3:l3", "parentPaneKey": null, "hasLivePty": false, "state": "waiting", "agentType": "claude"});
+        let worktree = |path: &str, own: &str, agents: Vec<Value>| {
+            json!({"path": path, "repo": "alpha", "repoId": "ra", "displayName": path, "hostId": "local",
+                   "isArchived": false, "sidebarStatus": own, "lastActivityAt": 1_000, "agents": agents})
+        };
+        for (own, state) in [("waiting", "waiting"), ("working", "working")] {
+            let doc = json!({"worktrees": [
+                worktree("/w/child", own, vec![child(state)]),
+                worktree("/w/main", "inactive", vec![owner.clone()]),
+            ]});
+            let ranks: Vec<_> = worktrees_of(&doc).iter().map(|w| w.status).collect();
+            assert_eq!(ranks, [OrcaStatus::Idle, OrcaStatus::Done], "{own}");
+            let rows = rows_of(&doc, &Value::Null);
+            let projects = projects_of(&doc, &rows, &[]);
+            assert_eq!(
+                (projects[0].sessions, projects[0].status),
+                (2, OrcaStatus::Done),
+                "{own}"
+            );
+        }
+        // A worktree that also holds a top-level agent, or has no live agent at all, keeps its own status.
+        let both = worktree("/w/x", "working", vec![child("waiting"), owner.clone()]);
+        assert_eq!(worktree_rank(&both), OrcaStatus::Working);
+        let none = worktree("/w/y", "working", vec![dead]);
+        assert_eq!(worktree_rank(&none), OrcaStatus::Working);
+        assert_eq!(
+            worktree_rank(&worktree("/w/z", "waiting", vec![])),
+            OrcaStatus::Question
+        );
+    }
+
+    #[test]
+    fn a_launched_childs_row_counts_as_a_session_but_its_state_is_in_no_icon() {
+        let doc = json!({"worktrees": [{
+            "path": "/work/a", "repo": "alpha", "repoId": "ra", "displayName": "main", "hostId": "local",
+            "isArchived": false, "sidebarStatus": "inactive", "lastActivityAt": 1_000,
+            "agents": [
+                {"paneKey": "t1:l1", "parentPaneKey": null, "hasLivePty": true, "state": "done", "agentType": "claude"},
+                {"paneKey": "t2:l2", "parentPaneKey": "t0:l0", "hasLivePty": true, "state": "waiting", "agentType": "claude"},
+            ],
+        }]});
+        let rows = rows_of(&doc, &Value::Null);
+        // Both are rows, so the sidebar button counts the child that waits.
+        assert_eq!(
+            rows.iter()
+                .filter(|r| r.group == OrcaGroup::Waiting)
+                .count(),
+            1
+        );
+        // The worktree's icon and the project's are the owner's own session's (done), not the child's question.
+        assert_eq!(worktrees_of(&doc)[0].status, OrcaStatus::Done);
+        let projects = projects_of(&doc, &rows, &[]);
+        assert_eq!(
+            (projects[0].sessions, projects[0].status),
+            (2, OrcaStatus::Done)
+        );
     }
 
     #[test]

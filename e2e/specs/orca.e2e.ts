@@ -4,7 +4,7 @@ import type { OrcaSaved } from "../../ts/bindings/OrcaSaved";
 import type { OrcaStarted } from "../../ts/bindings/OrcaStarted";
 import type { PaneLayout } from "../../ts/bindings/PaneLayout";
 import type { PaneNode } from "../../ts/bindings/PaneNode";
-import { askScreen, boot, callsOf, claudeReady, chooseAppearance, chooseOption, chooseTheme, copiedTexts, count, fire, fontSettings, ghosttyImport, holds, huge, image, inbox, isoDate, logged, mock, note, onceId, orcaRow, orcaTerminal, orcaWorktree, PNG, popoutTab, rejects, release, sendPopout, sendStream, sendTerm, setClock, slackLoad, setDark, stubClipboard, terminalThemes, textsOf, timers, todoData, waitForCalls, waitForCard, waitForCount, WARN_CARDS, CARD, CARDS } from "../support";
+import { askScreen, boot, callsOf, claudeReady, chooseAppearance, chooseOption, chooseTheme, copiedTexts, count, fire, formationEntry, formationList, fontSettings, ghosttyImport, holds, huge, image, inbox, isoDate, listedChild, logged, mock, note, onceId, orcaRow, orcaTerminal, orcaWorktree, PNG, popoutTab, rejects, release, sendPopout, sendStream, sendTerm, setClock, slackLoad, setDark, stubClipboard, terminalThemes, textsOf, timers, todoData, waitForCalls, waitForCard, waitForCount, WARN_CARDS, CARD, CARDS } from "../support";
 import { beside, claudeTab, CONTENT, filesToggle, onThisMachine, openOrca, orcaOverview, pickItem, project, sample, selectedTab, showAgain, streamList, studio, tabOf, tabTitles, typeIn, waitForText, worktrees } from "../orca-support";
 
 // example-app with a second worktree, so that the plus asks which one (A-16); example-api keeps its one.
@@ -5854,5 +5854,54 @@ describe("orca: Claude Code opens an HTML preview (A-45)", () => {
   it("refuses a write of a field that the screen does not have", async () => {
     await ready();
     expect(await askScreen("write", "preview-open", { path: "/work/example-app", relative: "page.html", other: "x" })).toMatchObject({ ok: false });
+  });
+});
+
+// A-6, A-8 (#1628): a launched child of a formation (Orca gives its terminal a `parentPaneKey`, so Rust keeps its row) counts in the sidebar button, in its notices and in the bell, and it is in no icon of the project list.
+describe("orca: the state of a formation's child", () => {
+  const CHILD_PATH = "/work/child-a";
+  const OWN_PATH = "/work/example-app";
+  const own = () => orcaRow("example-app", "main", "Own session", { group: "done", atMs: STOPPED_AT, path: OWN_PATH, handle: "term_own", paneKey: "tab_own:leaf_1" });
+  const child = (extra: Partial<Row> = {}) => orcaRow("example-app", "child-a", "Child session", { path: CHILD_PATH, handle: "term_child", paneKey: "tab_child:leaf_1", ...extra });
+  // The list as Rust gives it: the child's row is there, and the icons of the worktrees and of the project are the owner's own (done), whatever the child says.
+  const overview = (rows: Row[]) => {
+    const read = orcaOverview(rows, [orcaWorktree("example-app", "main", { status: "done" }), orcaWorktree("example-app", "child-a", { path: CHILD_PATH })]);
+    return { ...read, projects: read.projects.map((p) => ({ ...p, status: "done" as const })) };
+  };
+  const formation = () =>
+    formationList([formationEntry("formation", { children: [listedChild("child-a", "working", { repo: "example-app", branch: "child-a", path: CHILD_PATH, handle: "term_child", paneKey: "tab_child:leaf_1" })], counts: { planned: 0, waiting: 0, working: 1, done: 0 } })]);
+  const openScreen = async (rows: Row[]) => {
+    await openOrca(overview(rows), { formation_list: formation() });
+    // The mark of the formation on the project's row is the sign that the list of the formations was read.
+    await browser.waitUntil(async () => (await count("#orca-feed .orca-project-formation")) === 1, { timeoutMsg: "the list of the formations was never read" });
+  };
+
+  it("counts a child that waits in the sidebar button and the bell, and leaves the icons of the project and its worktree as they are", async () => {
+    await openScreen([own(), child({ group: "waiting" })]);
+    await expect($("#nav-orca .nav-count")).toHaveText("1");
+    await expect($("#nav-orca")).toHaveAttribute("aria-label", "開発（確認待ち 1 件）");
+    await expect($("#orca-bell-count")).toHaveText("1");
+    await expect($("#orca-bell")).toHaveAttribute("aria-label", "作業中（確認待ち 1 件）");
+    // The child has no row under its project, and no icon of the list says a question: the worktree's is the owner's session's.
+    expect(await count(`#orca-feed .orca-worktree[data-worktree="${CHILD_PATH}"]`)).toBe(0);
+    expect(await browser.execute((path) => document.querySelector(`#orca-feed .orca-worktree[data-worktree="${path}"] .orca-ic`)!.getAttribute("data-status"), OWN_PATH)).toBe("done");
+    expect(await count('#orca-feed .orca-ic[data-status="question"]')).toBe(0);
+    // The work of the bell holds the owner's session alone, as before.
+    await $("#orca-bell").click();
+    await expect($("#orca-bell")).toHaveAttribute("aria-pressed", "true");
+    expect(await count("#orca-feed .orca-active")).toBe(1);
+  });
+
+  it("marks the button while a child works, and counts the child's stop as a notice", async () => {
+    await openScreen([own(), child()]);
+    await expect($("#nav-orca")).toHaveAttribute("aria-label", "開発（作業中 1 件）");
+    expect(await marked()).toBe(true);
+    expect(await count('#orca-feed .orca-ic[data-status="working"]')).toBe(0);
+    const overviewCall = await mock("orca_overview", overview([own(), child({ group: "done", atMs: Date.now() })]));
+    await showAgain();
+    await waitForCalls(overviewCall);
+    await expect($("#nav-orca")).toHaveAttribute("aria-label", "開発（確認待ち 1 件）");
+    await expect($("#orca-bell-count")).toHaveText("1");
+    expect(await marked()).toBe(false);
   });
 });

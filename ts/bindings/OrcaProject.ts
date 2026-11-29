@@ -6,7 +6,7 @@ import type { OrcaStatus } from "./OrcaStatus";
  */
 export type OrcaProject = { key: string, name: string, 
 /**
- * The highest rank among its agents, its worktrees' status and its plain terminals.
+ * The highest rank among its worktrees' status (`worktree_rank`: the agents with a live pty and no `parentPaneKey`, a launched child's state left out) and its plain terminals.
  */
 status: OrcaStatus, 
 /**
