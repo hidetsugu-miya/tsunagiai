@@ -42,8 +42,10 @@ const MCP_CALENDAR_FILE: &str = "mcp-calendar.json";
 /// The script and the MCP config of the pane of a Todo's draft, which starts in `auto` too (S-18, #1148).
 const SCRIPT_AUTO_TODO_DRAFT_FILE: &str = "start-auto-todo-draft.sh";
 const MCP_TODO_DRAFT_FILE: &str = "mcp-todo-draft.json";
-/// A-51 (#1643): the script of a plugin pane in the `auto` permission mode (keeps Claude Code's own tools).
+/// A-51 (#1643): the script and empty MCP config of a plugin pane in the `auto` permission mode (keeps Claude Code's own tools, disables MCP tools).
 const SCRIPT_PLUGIN_AUTO_FILE: &str = "start-plugin-auto.sh";
+const MCP_NONE_FILE: &str = "mcp-none.json";
+const EMPTY_MCP_CONFIG: &str = r#"{"mcpServers":{}}"#;
 /// The argument that makes `tsunagiai-mcp` offer the tools of the calendar pane only (`CALENDAR_TOOLS`, C-6).
 const CALENDAR_MCP_ARG: &str = "--calendar";
 /// The argument that makes `tsunagiai-mcp` offer the tools of the Todo draft pane only (`TODO_DRAFT_TOOLS`, S-18).
@@ -197,7 +199,7 @@ fn auto_script(claude: &Path, mcp_config: &Path, flags: &str) -> String {
     )
 }
 
-/// The launch script of a plugin pane in the `auto` permission mode (A-51, #1643): keeps Claude Code's own tools, runs with `--permission-mode auto`, and uses the standard `mcp.json`.
+/// The launch script of a plugin pane in the `auto` permission mode (A-51, #1643): keeps Claude Code's own tools, runs with `--permission-mode auto`, and uses the empty MCP config (`mcp-none.json`) so MCP tools are disabled (matching Antigravity).
 fn plugin_auto_launch_script(claude: &Path, mcp_config: &Path) -> String {
     format!(
         "#!/bin/sh\n\
@@ -216,13 +218,13 @@ fn check_permission_mode(
     mode: ClaudeCodePermissionMode,
     plugin: bool,
 ) -> Result<(), String> {
-    let allowed = match (mode, builtin_tools, plugin) {
-        (ClaudeCodePermissionMode::Manual, _, _) => true,
-        (ClaudeCodePermissionMode::Auto, false, _) => true,
-        (ClaudeCodePermissionMode::Auto, true, true) => true,
-        (ClaudeCodePermissionMode::AutoTodoDraft, false, _) => true,
-        _ => false,
-    };
+    let allowed = matches!(
+        (mode, builtin_tools, plugin),
+        (ClaudeCodePermissionMode::Manual, _, _)
+            | (ClaudeCodePermissionMode::Auto, false, _)
+            | (ClaudeCodePermissionMode::Auto, true, true)
+            | (ClaudeCodePermissionMode::AutoTodoDraft, false, _)
+    );
     if !allowed {
         return Err("auto mode のペインでは、Claude Code 自身のツールは使えません".to_owned());
     }
@@ -396,7 +398,7 @@ fn agy_spec(agy: &Path, plugin_dir: PathBuf, (cols, rows): (u16, u16)) -> Spec {
 static FILES: Mutex<()> = Mutex::new(());
 
 /// Writes `mcp.json` and the launch script in `claude-code/` of `config` and answers the script's path.
-/// In the `auto` mode with `builtin_tools` (plugin panes only, checked by `check_permission_mode`) it writes `mcp.json` and `start-plugin-auto.sh`.
+/// In the `auto` mode with `builtin_tools` (plugin panes only, checked by `check_permission_mode`) it writes the empty `mcp-none.json` (`{"mcpServers":{}}`) and `start-plugin-auto.sh`.
 /// In the `auto` mode without `builtin_tools` it writes `mcp-calendar.json` (`--calendar`) and `start-auto.sh`, and in `auto-todo-draft` `mcp-todo-draft.json` (`--todo-draft`) and `start-auto-todo-draft.sh`.
 fn write_files(
     config: &Path,
@@ -408,11 +410,11 @@ fn write_files(
     let dir = claude_code_dir(config);
     let _writing = FILES.lock().unwrap_or_else(|e| e.into_inner());
     if mode == ClaudeCodePermissionMode::Auto && builtin_tools {
-        crate::accounts::write_atomic(&dir, MCP_FILE, &mcp_config(mcp, &[]))?;
+        crate::accounts::write_atomic(&dir, MCP_NONE_FILE, EMPTY_MCP_CONFIG)?;
         crate::accounts::write_atomic(
             &dir,
             SCRIPT_PLUGIN_AUTO_FILE,
-            &plugin_auto_launch_script(claude, &dir.join(MCP_FILE)),
+            &plugin_auto_launch_script(claude, &dir.join(MCP_NONE_FILE)),
         )?;
         return Ok(dir.join(SCRIPT_PLUGIN_AUTO_FILE));
     }
@@ -2148,7 +2150,7 @@ mod tests {
     }
 
     #[test]
-    fn plugin_auto_script_keeps_built_in_tools_and_uses_standard_mcp_config() {
+    fn plugin_auto_script_keeps_built_in_tools_and_uses_empty_mcp_config() {
         let config = temp_dir("files-plugin-auto");
         let script = write_files(
             &config,
@@ -2165,19 +2167,14 @@ mod tests {
         assert!(text.contains(" --setting-sources user "));
         assert!(text.contains(&format!(
             "--strict-mcp-config --mcp-config '{}'",
-            config.join("claude-code/mcp.json").display()
+            config.join("claude-code/mcp-none.json").display()
         )));
-        let mcp: serde_json::Value = serde_json::from_str(
-            &std::fs::read_to_string(config.join("claude-code/mcp.json")).unwrap(),
-        )
-        .unwrap();
-        assert_eq!(
-            mcp,
-            serde_json::json!({"mcpServers": {"tsunagiai": {
-                "command": "/app/tsunagiai-mcp",
-                "args": []
-            }}})
-        );
+        assert!(!text.contains("mcp.json"));
+        let mcp_text = std::fs::read_to_string(config.join("claude-code/mcp-none.json")).unwrap();
+        assert!(!mcp_text.contains("tsunagiai-mcp"));
+        let mcp: serde_json::Value = serde_json::from_str(&mcp_text).unwrap();
+        assert_eq!(mcp, serde_json::json!({"mcpServers": {}}));
+        assert!(!config.join("claude-code/mcp.json").exists());
         std::fs::remove_dir_all(config).unwrap();
     }
 

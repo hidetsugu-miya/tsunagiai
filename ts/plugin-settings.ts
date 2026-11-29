@@ -255,7 +255,7 @@ async function openAddMenu(anchor: Element) {
   if (selected === null) return;
   const folder = selected;
   const agents = await loadAgents();
-  if (selected !== folder) return;
+  if (selected !== folder || anchor.getClientRects().length === 0) return;
   const add = (agent: ClaudeCodeAgent) => {
     openTab(folder, agent);
     if (folder === selected) drawTabs();
