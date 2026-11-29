@@ -327,7 +327,7 @@ describe("calendar: month calendar", () => {
     expect(await count("#cal-month .cal-mini-row.current")).toBe(1);
     expect(await browser.execute(() => getComputedStyle(document.querySelector("#cal-month .cal-mini-day.today")!).backgroundColor)).toBe("rgb(30, 123, 82)");
     // Days of the months before and after are lighter.
-    expect(await browser.execute(() => Number(getComputedStyle(document.querySelector("#cal-month .cal-mini-day.other") ?? document.body).opacity))).toBeLessThan(1);
+    expect(await browser.execute(() => Number(getComputedStyle(document.querySelector("#cal-month .cal-mini-day.other:not(.today)") ?? document.body).opacity))).toBeLessThan(1);
     // It is left of the calendars' list.
     expect(await browser.execute(() => document.getElementById("cal-month")!.getBoundingClientRect().bottom <= document.getElementById("cal-side-feed")!.getBoundingClientRect().top)).toBe(true);
   });

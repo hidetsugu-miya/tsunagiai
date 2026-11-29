@@ -19,14 +19,10 @@ import { whileOn } from "./menu-state.js";
 import { closeBranchDialog, openBranchDialog } from "./orca-branch.js";
 import type { DiffCommit } from "./orca-diff.js";
 import { checkHistory, initHistory, refreshHistory, reloadHistory, syncHistory } from "./orca-history.js";
-import { syncOrcaDatabase } from "./orca-database.js";
-import { initOrcaJira, refreshOrcaJira, syncOrcaJira } from "./orca-jira.js";
-import { syncOrcaTodo } from "./orca-todo.js";
 import { syncLsp } from "./orca-lsp.js";
 import { type Dropped, fileBase64, listenForDrops } from "./orca-attach.js";
 import { toast } from "./toast.js";
 import { showFailure } from "./error-card.js";
-import { copyText } from "./view.js";
 
 // The worktree shown (the selected tab's, else the selected project's main one), with the name its heading shows ("{repo} ・ {branch}"). `branch` is the git branch of the worktree, which the heading makes a button (A-25), null where it stays text (a worktree the list does not hold, or one on no branch); `project` is the key of the project of the worktree.
 export interface FilesContext {
@@ -114,6 +110,12 @@ let switchedTo: string | null = null;
 let gone: (here: FilesContext, deleted: OrcaDeleteEntry[]) => void = () => {};
 // Told that `relative` is about to be moved: the editor holds the saves of the files it takes along, and the function it answers is called when the move is over, with the new place or with null when it failed.
 let hold: (here: FilesContext, relative: string) => Promise<(to: string | null) => void> = async () => () => {};
+// Optional hooks for the three non-worktree modes (database, Jira, Todo), supplied by the host screen so `popout.html` does not pull in the main-window screen modules.
+let syncDatabase: (visible: boolean) => void = () => {};
+let syncJira: (visible: boolean, place: { environment: string | null; project: string } | null) => void = () => {};
+let refreshJira: () => void = () => {};
+let syncTodo: (visible: boolean) => void = () => {};
+
 // The heading as it is drawn (the label and the branch), so that the branch button stays while the list under it is open.
 let drawnTitle = "";
 // The files open in the worktree, which the last drawing colored.
@@ -143,9 +145,9 @@ function syncModes() {
   for (const [name, button] of [["files", "orca-files-mode-files"], ["history", "orca-files-mode-history"], ["server", "orca-files-mode-server"], ["database", "orca-files-mode-database"], ["jira", "orca-files-mode-jira"], ["todo", "orca-files-mode-todo"]] as const) $(button).setAttribute("aria-pressed", String(part === name));
   syncHistory(context === null ? null : { target: context.target, path: context.path }, shown && part === "history");
   syncLsp(context === null ? null : { target: context.target, project: context.project, path: context.path }, shown && part === "server");
-  syncOrcaDatabase(shown && part === "database");
-  syncOrcaJira(shown && part === "jira", context === null ? null : { environment: context.target, project: context.project });
-  syncOrcaTodo(shown && part === "todo");
+  syncDatabase(shown && part === "database");
+  syncJira(shown && part === "jira", context === null ? null : { environment: context.target, project: context.project });
+  syncTodo(shown && part === "todo");
   drawDrop();
   if (shown && part === "files" && context !== null && !listings.has("")) void readDir("");
 }
@@ -362,7 +364,7 @@ async function reload(quiet = false, clock = false, only?: string[]) {
 export function refreshFiles(clock = false) {
   if (!shown || context === null) return;
   if (shownPart() === "jira") {
-    if (!clock) refreshOrcaJira();
+    if (!clock) refreshJira();
     return;
   }
   // The tasks are read by the clock of the Todo screen (A-49), which reads them for the part while it is shown.
@@ -1040,11 +1042,21 @@ function gitItems(here: FilesContext, anchor: Element, relative: string, folder:
   ];
 }
 
+async function copyPath(text: string, done: string) {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch (e) {
+    showFailure("clipboard", e);
+    return;
+  }
+  toast(done);
+}
+
 // The menu of a row (the right button): on a folder the new file and folder and then, after a line, the copies; on a file the path of the entry on the machine of the worktree, its path from the worktree, the download (not on a file of this machine, A-22), the difference from HEAD (A-24) and, when its name ends with `.html` or `.htm` (whatever the case; Rust refuses any other name), 「ブラウザで開く」 (A-31); on both, when the row differs from HEAD (A-39), after a line, 「ステージ」, 「ステージ解除」 and 「変更を元に戻す」 in red (A-44); and on both, last and after a line, 「移動・名前の変更」 and the delete in red. The menu sets and removes aria-expanded on its anchor, so the anchor is the row's name, not the row, whose own aria-expanded is the state of its folder.
 function openRowMenu(anchor: Element, relative: string, isDirectory: boolean) {
   const here = context;
   if (here === null) return;
-  const copy = (label: string, text: string, done: string) => menuItem(label, COPY_PATH_SVG, () => void copyText(text, done));
+  const copy = (label: string, text: string, done: string) => menuItem(label, COPY_PATH_SVG, () => void copyPath(text, done));
   const del = { ...menuItem(selected.size > 1 ? `${selected.size} 件を削除` : "削除", DELETE_SVG, () => askDelete(anchor)), danger: true };
   // Several rows are selected: the menu is the delete of them, since the other items are of one row.
   if (selected.size > 1) return openMenu(anchor, [del]);
@@ -1259,7 +1271,7 @@ export function syncFiles(next: FilesContext | null, open: Set<string>) {
   branchMoved();
 }
 
-export function initOrcaFiles(on: { open: (relative: string) => void; jira: (key: string, boardId: number) => void; newJira: (boardId: number, sprintId: number | null) => void; diff: (relative: string) => void; commitDiff: (relative: string, commit: DiffCommit) => void; close: (from: FilesMode) => void; switched: (here: FilesContext, branch: string) => void; picked: (here: FilesContext, worktree: OrcaGitWorktree) => void; read: (here: FilesContext, worktrees: OrcaGitWorktree[]) => void; moved: () => void; watching: () => void; deleted: (here: FilesContext, deleted: OrcaDeleteEntry[]) => void; moving: (here: FilesContext, relative: string) => Promise<(to: string | null) => void> }) {
+export function initOrcaFiles(on: { open: (relative: string) => void; diff: (relative: string) => void; commitDiff: (relative: string, commit: DiffCommit) => void; close: (from: FilesMode) => void; switched: (here: FilesContext, branch: string) => void; picked: (here: FilesContext, worktree: OrcaGitWorktree) => void; read: (here: FilesContext, worktrees: OrcaGitWorktree[]) => void; moved: () => void; watching: () => void; deleted: (here: FilesContext, deleted: OrcaDeleteEntry[]) => void; moving: (here: FilesContext, relative: string) => Promise<(to: string | null) => void>; syncDatabase?: (visible: boolean) => void; syncJira?: (visible: boolean, place: { environment: string | null; project: string } | null) => void; refreshJira?: () => void; syncTodo?: (visible: boolean) => void }) {
   openFile = on.open;
   openDiff = on.diff;
   branchSwitched = on.switched;
@@ -1270,6 +1282,10 @@ export function initOrcaFiles(on: { open: (relative: string) => void; jira: (key
   closeFiles = on.close;
   gone = on.deleted;
   hold = on.moving;
+  syncDatabase = on.syncDatabase ?? (() => {});
+  syncJira = on.syncJira ?? (() => {});
+  refreshJira = on.refreshJira ?? (() => {});
+  syncTodo = on.syncTodo ?? (() => {});
   initHistory({ open: on.commitDiff });
   $("orca-files-tree").oncontextmenu = openRootMenu;
   $("orca-files-tree").onkeydown = deleteKey;
@@ -1303,5 +1319,4 @@ export function initOrcaFiles(on: { open: (relative: string) => void; jira: (key
       if (mode === "todo") chooseMode("files");
     },
   );
-  initOrcaJira({ open: on.jira, create: on.newJira });
 }

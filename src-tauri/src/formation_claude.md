@@ -48,10 +48,7 @@
 - あなたは、環境 `local` の PC で動いています。
 - 子は、`local` にも、保存した環境（別の PC）にも起動できます。環境は `formation_environments` で分かります。
 - 別の PC の子は、その PC の Orca が起動します。リポジトリは、その環境のものを渡します。
-- 別の PC の子は Dispatch ではありません。`formation_launch` の答えの `dispatchId` は `null` で、`runId` と `handle` があります。
-- 別の PC の子へは、`orca orchestration send --run {runId} --on {環境} --to {handle} --subject ...` で送ります。
-- 別の PC の子は、あなたのメッセージに `orca orchestration reply` で答える形でだけ報告します。起動の直後に、`HELLO` が届いています。
-- 子の返事は、`orca orchestration check --run {runId} --wait` で読みます。この PC の子と同じです。
+- 別の PC の Claude Code の子も、この PC の子と同じ Dispatch です。`formation_launch` の答えに `runId` と `dispatchId` があり、指示の送信（`orca orchestration send --run {runId} --to dispatch:{dispatchId}`）も返事の受け取り（`orca orchestration check --run {runId} --wait`）も、この PC の子と同じです。
 
 ## チームメイトを起動する
 

@@ -6,7 +6,7 @@ import type { OrcaFileText } from "../../ts/bindings/OrcaFileText";
 import type { OrcaSaved } from "../../ts/bindings/OrcaSaved";
 import type { PopoutTab } from "../../ts/bindings/PopoutTab";
 import { charBoxes, CONTENT, typeIn, waitForText } from "../orca-support";
-import { boot, callsOf, copiedTexts, count, databaseCell, databaseColumn, databaseRecords, databaseSqlResult, databaseStructure, mock, onceId, popoutTab, rejects, sendPopoutClose, sendPopoutTab, sendTerm, stubClipboard, textsOf, timers, todoData, waitForCalls, waitForCount, CARD } from "../support";
+import { boot, callsOf, copiedTexts, count, databaseCell, databaseColumn, databaseRecords, databaseSqlResult, databaseStructure, fire, image, jiraBoard, jiraIssue, jiraIssues, jiraSprint, mock, note, onceId, PNG, popoutTab, rejects, sendPopoutClose, sendPopoutTab, sendTerm, stubClipboard, textsOf, timers, todoData, waitForCalls, waitForCount, CARD } from "../support";
 
 type Bridge = { __TAURI_INTERNALS__: { invoke: (command: string, args: object) => Promise<unknown> }; __TAURI__: { core: { Channel: new () => object } } };
 
@@ -66,15 +66,15 @@ describe("orca: the window of a tab (A-46)", () => {
     await expect($("#popout-pin")).toHaveAttribute("aria-label", "最前面に固定");
     await expect($("#popout-pin")).toHaveAttribute("aria-pressed", "false");
     await expect($("#popout-restore")).toHaveAttribute("aria-label", "戻す");
-    // The pin comes before the button at the right end.
-    expect(await textsOf("#popout-head button")).toEqual(["", ""]);
-    expect(await browser.execute(() => [...document.querySelectorAll("#popout-head button")].map((b) => b.id))).toEqual(["popout-pin", "popout-restore"]);
+    // The 6 mode icons come before the pin and the restore button when the right pane is closed.
+    expect(await browser.execute(() => [...document.querySelectorAll("#popout-modes button")].map((b) => (b as HTMLElement).dataset.mode))).toEqual(["files", "history", "server", "database", "jira", "todo"]);
+    expect(await browser.execute(() => [...document.querySelectorAll("#popout-head > button")].map((b) => b.id))).toEqual(["popout-pin", "popout-restore"]);
     expect(await count(".orca-tabs")).toBe(0);
   });
 
   it("shows the label of the pin and of the button that puts the tab back as the tooltip of the app, and no native title", async () => {
     await openWindow(shell);
-    expect(await browser.execute(() => [...document.querySelectorAll("#popout-head button")].map((b) => b.hasAttribute("title")))).toEqual([false, false]);
+    expect(await browser.execute(() => [...document.querySelectorAll("#popout-head button")].every((b) => !b.hasAttribute("title")))).toBe(true);
     for (const [id, label] of [["popout-pin", "最前面に固定"], ["popout-restore", "戻す"]]) {
       // The window has no pointer to put over the button, so the mouseover that the tooltip listens for is dispatched, once.
       await browser.execute((once, target) => window.__e2e_once__(once) && document.getElementById(target)!.dispatchEvent(new MouseEvent("mouseover", { bubbles: true })), onceId(), id);
@@ -112,6 +112,63 @@ describe("orca: the window of a tab (A-46)", () => {
     await $("#popout-restore").click();
     expect(await waitForCalls("orca_popout_restore")).toEqual([null]);
     expect(await waitForCalls("orca_stream_terminal_close")).toEqual([{ environment: "Studio", handle: "term_a", generation: shown.generation }]);
+  });
+
+  it("takes a file dropped on the terminal of this machine, marks it while over, and types the path to its handle", async () => {
+    await openWindow(shell, { orca_terminal_read: ["$"] });
+    await waitForCalls("orca_terminal_read");
+    const attach = await mock("orca_attach_file", { text: "/work/example-app/.orca/drops/shot.png ", bracketed: true });
+    const input = await mock("orca_terminal_input", null);
+    expect(await fire("dragover", "#popout-term", [image()])).toBe(true);
+    await expect($("#popout-term")).toHaveElementClass("dropping");
+    expect(await fire("drop", "#popout-term", [image()])).toBe(true);
+    await expect($("#popout-term")).not.toHaveElementClass("dropping");
+    expect(await waitForCalls(attach)).toEqual([{ path: "/work/example-app", name: "shot.png", data: PNG, environment: null }]);
+    expect(await waitForCalls(input)).toEqual([{ handle: "term_a", text: "/work/example-app/.orca/drops/shot.png " }]);
+  });
+
+  it("takes a file dropped on a streamed terminal of a saved environment and sends the path to its stream", async () => {
+    const streamed = popoutTab("orca:term_a", "term_a", "zsh", { environment: "Studio", content: { kind: "terminal", handle: "term_a", path: "/work/example-app", stream: true, ended: false } });
+    await openWindow(streamed);
+    await waitForCalls("orca_stream_terminal");
+    const attach = await mock("orca_attach_file", { text: "'/work/example-app/.orca/drops/notes.txt' ", bracketed: false });
+    const input = await mock("orca_stream_input", null);
+    expect(await fire("dragover", "#popout-term", [note])).toBe(true);
+    await expect($("#popout-term")).toHaveElementClass("dropping");
+    expect(await fire("drop", "#popout-term", [note])).toBe(true);
+    await expect($("#popout-term")).not.toHaveElementClass("dropping");
+    expect(await waitForCalls(attach)).toEqual([{ path: "/work/example-app", name: "notes.txt", data: btoa("hello"), environment: "Studio" }]);
+    expect(await waitForCalls(input)).toEqual([expect.objectContaining({ environment: "Studio", handle: "term_a", text: "'/work/example-app/.orca/drops/notes.txt' " })]);
+  });
+
+  it("cancels a file dropped outside the terminal so the window does not navigate to it, and leaves a drag with no file alone", async () => {
+    await openWindow(shell, { orca_terminal_read: ["$"] });
+    await waitForCalls("orca_terminal_read");
+    const attach = await mock("orca_attach_file", { text: "/work/example-app/.orca/drops/shot.png ", bracketed: true });
+    const before = await browser.execute(() => location.href);
+    expect(await fire("dragover", "#popout-head", [image()])).toBe(true);
+    await expect($("#popout-term")).not.toHaveElementClass("dropping");
+    expect(await fire("drop", "#popout-head", [image()])).toBe(true);
+    expect(await fire("dragover", "document", [image()])).toBe(true);
+    expect(await fire("drop", "document", [image()])).toBe(true);
+    expect(await fire("dragover", "#popout-head", [])).toBe(false);
+    expect(await fire("drop", "document", [])).toBe(false);
+    expect(await browser.execute(() => location.href)).toBe(before);
+    expect(await callsOf(attach)).toEqual([]);
+  });
+
+  it("cancels a file dropped on a non-terminal tab so the window does not navigate to it", async () => {
+    const memo = popoutTab("file:7", "", "memo.md", { label: "", content: { kind: "file", path: "/work/example-app", relative: "notes/memo.md", server: null } });
+    await openWindow(memo, { orca_file_read: { content: "a note\n", crlf: false, signature: "sig-1", language: "plaintext" } satisfies OrcaFileText });
+    await waitForText("a note\n");
+    const attach = await mock("orca_attach_file", { text: "/work/example-app/.orca/drops/shot.png ", bracketed: true });
+    const before = await browser.execute(() => location.href);
+    expect(await fire("dragover", "#popout-file", [image()])).toBe(true);
+    expect(await fire("drop", "#popout-file", [image()])).toBe(true);
+    expect(await fire("drop", "#popout-head", [image()])).toBe(true);
+    expect(await fire("drop", "#popout-file", [])).toBe(false);
+    expect(await browser.execute(() => location.href)).toBe(before);
+    expect(await callsOf(attach)).toEqual([]);
   });
 
   it("pins the window and lets it go: the button says which, and the command is asked for each press", async () => {
@@ -190,6 +247,19 @@ describe("orca: the window of a tab (A-46)", () => {
       const write = await mock("orca_file_write", saved("sig-2"));
       await typeX();
       expect(await waitForCalls(write)).toEqual([{ path: "/work/example-app", relative, content: "a note\nx", crlf: false, signature: "sig-1", environment: null }]);
+    });
+
+    it("keeps unsaved typing and writes to the new path without re-reading when the tab moves to a new relative path", async () => {
+      await openFileWindow(memo, { editor_settings: { autosaveMs: 400, autosaveMin: 100, autosaveMax: 3000, autosaveStep: 100 } });
+      const write = await mock("orca_file_write", saved("sig-2"));
+      await typeX();
+      await sendPopoutTab({ ...memo, title: "done.md", content: { kind: "file", path: "/work/example-app", relative: "notes/done.md", server: null } });
+      await expect($("#popout-name")).toHaveText("done.md");
+      await expect($(".orca-edit-path")).toHaveText("notes/done.md");
+      expect(await waitForCalls(write)).toEqual([{ path: "/work/example-app", relative: "notes/done.md", content: "a note\nx", crlf: false, signature: "sig-1", environment: null }]);
+      expect(await callsOf("orca_file_read")).toHaveLength(1);
+      await waitForText("a note\nx");
+      expect(await count(CARD)).toBe(0);
     });
 
     it("saves the typing and closes the file before it asks to put the tab back", async () => {
@@ -478,7 +548,7 @@ describe("orca: the window of a tab (A-46)", () => {
 
   // A task of the Todo screen (T-11): the page draws the detail of the task of the Todo screen from `todoist_load`, and writes through the commands of the screen.
   describe("a task", () => {
-    const work = popoutTab("todo:k1", "", "Write report", { project: "todo", label: "", content: { kind: "todo", id: "k1" } });
+    const work = popoutTab("todo:k1", "", "Write report", { project: "todo", label: "", files: null, content: { kind: "todo", id: "k1" } });
     const nameOfDetail = () => browser.execute(() => (document.querySelector("#todo-detail .name") as HTMLTextAreaElement | null)?.value ?? null);
     const later = (...names: string[]) => browser.waitUntil(async () => names.includes((await nameOfDetail()) ?? ""), { timeoutMsg: `the detail never showed ${names.join()}` });
 
@@ -568,6 +638,266 @@ describe("orca: the window of a tab (A-46)", () => {
       await browser.switchToWindow("main");
       expect(await real("orca_popout_open", { tab: { ...work, tab: "todo:a-b", content: { kind: "todo", id: "a-b" } } })).toEqual({ refused: "タスクが正しくありません" });
       expect(await real("orca_popout_open", { tab: { ...work, project: "proj_example-app" } })).toEqual({ refused: "タスクのタブが正しくありません" });
+      expect(await real("orca_popout_open", { tab: { ...work, files: { path: "/work/example-app", label: "example-app ・ main", branch: "main" } } })).toEqual({ refused: "タスクのタブが正しくありません" });
+    });
+  });
+
+  // A-46 (#1678): right pane foundation and the 3 worktree modes (files, history, language server).
+  describe("right pane", () => {
+    const rootDir = {
+      entries: [
+        { name: "src", path: "src", isDirectory: true, ignored: false, icon: null },
+        { name: "README.md", path: "README.md", isDirectory: false, ignored: false, icon: "markdown" },
+      ],
+      total: 2,
+    };
+
+    it("toggles the 6 icons between the header and the right pane (plan 1), lists files, opens file/diff in main, deletes and takes file drops", async () => {
+      await openWindow(shell, {
+        orca_terminal_read: ["$"],
+        orca_files_list: rootDir,
+        orca_files_ignored: [],
+        orca_files_changes: [],
+      });
+      await expect($("#popout-modes")).toBeDisplayed();
+      await expect($("#orca-files")).not.toBeDisplayed();
+
+      // Open files mode from header icon -> header modes hide, right pane & split bar appear.
+      await $('#popout-modes .orca-tab-mode[data-mode="files"]').click();
+      await expect($("#orca-files")).toBeDisplayed();
+      await expect($("#orca-files-split")).toBeDisplayed();
+      await expect($("#popout-modes")).not.toBeDisplayed();
+      await expect($("#popout-sep")).not.toBeDisplayed();
+      await expect($("#orca-files-title")).toHaveText("example-app ・ feat/a");
+      await waitForCount('#orca-files-tree .orca-file[data-path="README.md"]', 1);
+
+      // Double-click opens file in the main window.
+      const openFile = await mock("orca_popout_open_file", null);
+      await browser.execute((once) => window.__e2e_once__(once) && document.querySelector('#orca-files-tree .orca-file[data-path="README.md"]')!.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true })), onceId());
+      expect(await waitForCalls(openFile)).toEqual([{ path: "/work/example-app", relative: "README.md" }]);
+
+      // Right-click -> 差分を表示 opens working-tree diff in the main window.
+      const openDiff = await mock("orca_popout_open_diff", null);
+      await browser.execute((once) => window.__e2e_once__(once) && document.querySelector('#orca-files-tree .orca-file[data-path="README.md"]')!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 })), onceId());
+      await $(".menu").$("button=差分を表示").click();
+      expect(await waitForCalls(openDiff)).toEqual([{ path: "/work/example-app", relative: "README.md", commit: null }]);
+
+      // Drop from outside on the file tree (A-47).
+      const taken = await mock("orca_drop_taken", []);
+      const dropped = await mock("orca_drop_file", "notes.txt");
+      expect(await fire("dragover", "#orca-files-tree", [note])).toBe(true);
+      expect(await fire("drop", "#orca-files-tree", [note])).toBe(true);
+      expect(await waitForCalls(taken)).toEqual([{ path: "/work/example-app", dir: "", names: ["notes.txt"], environment: null }]);
+      expect(await waitForCalls(dropped)).toEqual([{ path: "/work/example-app", dir: "", name: "notes.txt", data: btoa("hello"), onTaken: "copy", environment: null }]);
+
+      // Delete notifies the main window.
+      await mock("orca_files_delete", { deleted: [{ relative: "README.md", folder: false }], error: null });
+      const deleted = await mock("orca_popout_files_deleted", null);
+      await browser.execute((once) => window.__e2e_once__(once) && document.querySelector('#orca-files-tree .orca-file[data-path="README.md"]')!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 })), onceId());
+      await $(".menu").$("button=削除").click();
+      await $(".pop").$("button=削除").click();
+      expect(await waitForCalls(deleted)).toEqual([{ path: "/work/example-app", deleted: [{ relative: "README.md", folder: false }] }]);
+
+      // Clicking the active mode icon in the right pane closes it and restores header icons.
+      await $("#orca-files-mode-files").click();
+      await expect($("#orca-files")).not.toBeDisplayed();
+      await expect($("#orca-files-split")).not.toBeDisplayed();
+      await expect($("#popout-modes")).toBeDisplayed();
+      await expect($("#popout-sep")).toBeDisplayed();
+    });
+
+    it("switches branch and picks worktree from the heading, notifying the main window", async () => {
+      await openWindow(shell, {
+        orca_terminal_read: ["$"],
+        orca_files_list: rootDir,
+        orca_files_ignored: [],
+        orca_files_changes: [],
+        orca_local_branches: [
+          { name: "feat/a", current: true, inUse: false },
+          { name: "feat/x", current: false, inUse: false },
+        ],
+        orca_remote_branches: [],
+        orca_git_worktrees: [
+          { path: "/work/example-app", name: "feat/a", gitBranch: "feat/a" },
+          { path: "/work/example-app-b", name: "feat/b", gitBranch: "feat/b" },
+        ],
+        orca_switch_branch: { branch: "feat/x", warning: null },
+      });
+      await $('#popout-modes .orca-tab-mode[data-mode="files"]').click();
+      await expect($(".orca-branch-btn")).toBeDisplayed();
+
+      const switched = await mock("orca_popout_branch_switched", null);
+      await $(".orca-branch-btn").click();
+      await $('.orca-dest-pop .orca-branch-row[data-kind="local"][data-name="feat/x"]').click();
+      expect(await waitForCalls(switched)).toEqual([{ path: "/work/example-app", branch: "feat/x" }]);
+
+      const picked = await mock("orca_popout_worktree_picked", null);
+      await $(".orca-branch-btn").click();
+      await $('.orca-dest-pop .orca-branch-row[data-kind="worktree"][data-name="feat/b"]').click();
+      expect(await waitForCalls(picked)).toEqual([{ path: "/work/example-app-b", name: "feat/b", gitBranch: "feat/b" }]);
+      await expect($("#orca-files-title")).toHaveText("example-app ・ feat/b");
+    });
+
+    it("loads history and opens a commit diff in the main window, and loads language server cards", async () => {
+      await openWindow(shell, {
+        orca_terminal_read: ["$"],
+        orca_git_history: {
+          commits: [{ id: "abc123456", shortId: "abc1234", subject: "Initial", author: "Me", timeMs: Date.now() }],
+          hasMore: false,
+          historyToken: "tok1",
+        },
+        orca_commit_files: {
+          parentId: "def987654",
+          files: [{ path: "src/main.rs", oldPath: null, status: "modified", added: 3, removed: 1 }],
+        },
+        lsp_settings: {
+          environment: null,
+          project: "proj_example-app",
+          sshHost: null,
+          servers: [{ language: "rust", name: "rust-analyzer", autoStart: true, command: null, mount: null, service: null }],
+        },
+        lsp_language_looks: [{ language: "rust", title: "Rust", icon: "rust" }],
+        lsp_status: { state: "running", reason: null, message: null },
+        lsp_detect: [],
+        lsp_launches: [{ method: "host", service: null, command: "rust-analyzer", mount: null, candidates: [] }],
+      });
+
+      // History mode (A-27)
+      await $('#popout-modes .orca-tab-mode[data-mode="history"]').click();
+      await expect($("#orca-history")).toBeDisplayed();
+      await waitForCount("#orca-history-list .orca-commit", 1);
+      await $("#orca-history-list .orca-commit").click();
+      await waitForCount('#orca-history-files .orca-hfile[data-path="src/main.rs"]', 1);
+      const openDiff = await mock("orca_popout_open_diff", null);
+      await browser.execute((once) => window.__e2e_once__(once) && document.querySelector('#orca-history-files .orca-hfile[data-path="src/main.rs"]')!.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true })), onceId());
+      expect(await waitForCalls(openDiff)).toEqual([
+        {
+          path: "/work/example-app",
+          relative: "src/main.rs",
+          commit: { id: "abc123456", shortId: "abc1234", parentId: "def987654", oldRelative: null },
+        },
+      ]);
+
+      // Language server mode (A-34)
+      await $("#orca-files-mode-server").click();
+      await expect($("#orca-server")).toBeDisplayed();
+      await waitForCount('.orca-lsp-card[data-name="rust"]', 1);
+      await expect($('.orca-lsp-card[data-name="rust"] .orca-lsp-state')).toHaveText("動作中");
+    });
+
+    it("loads database connections and favorites, and opens table/SQL or notifies disconnect in main (A-43, A-52)", async () => {
+      const profile = { id: "p1", name: "Local MySQL", kind: "mysql", host: "127.0.0.1", port: 3306, user: "root", database: "shop", ssl: false, script: null };
+      await openWindow(shell, {
+        orca_terminal_read: ["$"],
+        database_profiles: [profile],
+        database_connections: [],
+        database_favorites: [{ connection: "p1", database: "shop", table: "orders" }],
+        database_connect: ["shop"],
+        database_tables: [{ name: "orders" }, { name: "users" }],
+        database_disconnect: null,
+      });
+
+      await $('#popout-modes .orca-tab-mode[data-mode="database"]').click();
+      await expect($("#orca-database")).toBeDisplayed();
+      await expect($("#orca-files-head")).not.toBeDisplayed();
+      await waitForCount('#orca-database .database-fav[data-key="fav/p1/d/shop/t/orders"]', 1);
+
+      // Clicking a favorite connects first and asks the main window to open the table.
+      const openTable = await mock("orca_popout_open_database_table", null);
+      await $('#orca-database .database-fav[data-key="fav/p1/d/shop/t/orders"]').click();
+      expect(await waitForCalls(openTable)).toEqual([{ connection: "p1", name: "Local MySQL", database: "shop", table: "orders" }]);
+
+      // Expand database and open a table from the tree.
+      await $('#orca-database .database-btn[data-key="p1/d/shop"]').click();
+      await waitForCount('#orca-database .database-btn[data-key="p1/d/shop/t/users"]', 1);
+      await $('#orca-database .database-btn[data-key="p1/d/shop/t/users"]').click();
+      expect((await waitForCalls(openTable, 2))[1]).toEqual({ connection: "p1", name: "Local MySQL", database: "shop", table: "users" });
+
+      // Right-click database -> 新規クエリ opens SQL tab in main.
+      const openQuery = await mock("orca_popout_open_database_query", null);
+      await browser.execute((once) => window.__e2e_once__(once) && document.querySelector('#orca-database .database-btn[data-key="p1/d/shop"]')!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 })), onceId());
+      await $(".menu").$("button=新規クエリ").click();
+      expect(await waitForCalls(openQuery)).toEqual([{ connection: "p1", name: "Local MySQL", database: "shop" }]);
+
+      // Right-click connection -> 切断 notifies main.
+      const gone = await mock("orca_popout_database_gone", null);
+      await browser.execute((once) => window.__e2e_once__(once) && document.querySelector('#orca-database .database-btn[data-key="p1"]')!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 })), onceId());
+      await $(".menu").$("button=切断").click();
+      expect(await waitForCalls(gone)).toEqual([{ connection: "p1" }]);
+    });
+
+    it("loads Jira tickets and opens a ticket or new-ticket tab in main (J-2)", async () => {
+      await openWindow(shell, {
+        orca_terminal_read: ["$"],
+        jira_settings: { site: "https://example.atlassian.net", email: "me@example.com", hasToken: true, boardId: null },
+        jira_myself: { accountId: null, displayName: "", emailAddress: null },
+        jira_boards: [jiraBoard(7, "App board")],
+        jira_sprints: [jiraSprint(42, "Sprint 42")],
+        jira_issues_of: { 42: jiraIssues([jiraIssue("APP-101", "Search pagination", "In Progress", "indeterminate")]) },
+        jira_backlog: jiraIssues([]),
+      });
+
+      await $('#popout-modes .orca-tab-mode[data-mode="jira"]').click();
+      await expect($("#orca-jira")).toBeDisplayed();
+      await expect($("#orca-files-head")).not.toBeDisplayed();
+      await waitForCount('#orca-jira-list .orca-jira-issue[data-key="APP-101"]', 1);
+
+      const openJira = await mock("orca_popout_open_jira", null);
+      await $('#orca-jira-list .orca-jira-issue[data-key="APP-101"]').click();
+      expect(await waitForCalls(openJira)).toEqual([{ key: "APP-101", boardId: 7 }]);
+
+      const openJiraNew = await mock("orca_popout_open_jira_new", null);
+      await $("#orca-jira-new").click();
+      expect(await waitForCalls(openJiraNew)).toEqual([{ boardId: 7, sprintId: 42 }]);
+    });
+
+    it("loads Todo tasks via todoist_cached / todoist_load, refreshes cache on tab update, and opens a task in main (A-49)", async () => {
+      await openWindow(shell, {
+        orca_terminal_read: ["$"],
+        todoist_cached: todoData(),
+        todoist_load: todoData(),
+      });
+
+      await $('#popout-modes .orca-tab-mode[data-mode="todo"]').click();
+      await expect($("#orca-todo")).toBeDisplayed();
+      await expect($("#orca-files-head")).not.toBeDisplayed();
+      await waitForCount('#orca-todo-list .orca-todo-row[data-id="k1"]', 1);
+      expect(await waitForCalls("todoist_cached")).toHaveLength(1);
+      expect(await waitForCalls("todoist_load")).toEqual([{ withDone: false }]);
+
+      // Main window's Todoist sync notifies via orca_popout_update -> refreshes cache without calling todoist_load again.
+      await sendPopoutTab(shell);
+      expect(await waitForCalls("todoist_cached", 2)).toHaveLength(2);
+      expect(await callsOf("todoist_load")).toHaveLength(1);
+
+      const openTodo = await mock("orca_popout_open_todo", null);
+      await $('#orca-todo-list .orca-todo-row[data-id="k1"]').click();
+      expect(await waitForCalls(openTodo)).toEqual([{ id: "k1" }]);
+    });
+
+    it("hides the Todo mode button when Todo is off in side_menu_settings (A-50)", async () => {
+      await openWindow(shell, {
+        orca_terminal_read: ["$"],
+        orca_files_list: rootDir,
+        orca_files_ignored: [],
+        orca_files_changes: [],
+        side_menu_settings: {
+          items: [
+            { screen: "mail", enabled: true },
+            { screen: "calendar", enabled: true },
+            { screen: "todo", enabled: false },
+            { screen: "slack", enabled: true },
+            { screen: "orca", enabled: true },
+            { screen: "database", enabled: true },
+          ],
+        },
+      });
+
+      await expect($('#popout-modes .orca-tab-mode[data-mode="todo"]')).not.toBeDisplayed();
+      await $('#popout-modes .orca-tab-mode[data-mode="files"]').click();
+      await expect($("#orca-files-mode-todo")).not.toBeDisplayed();
+      expect(await callsOf("todoist_cached")).toEqual([]);
+      expect(await callsOf("todoist_load")).toEqual([]);
     });
   });
 

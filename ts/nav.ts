@@ -90,7 +90,7 @@ export function setScreen(name: Screen, tab?: SettingsTab) {
   hidePromptClaude();
   // The same for the Claude pane of the settings' Skill tab, which another screen leaves through here (the tab shows it again).
   hideSkillClaude();
-  // The same for the Claude Code panes of the settings' Plugins tab (A-51).
+  // The same for the Claude Code panes of the settings' Plugins tab and the development screen's plugin workspace (A-51).
   hidePluginClaude();
   if (name !== "orca") {
     hideFormation();
@@ -113,7 +113,7 @@ export function setScreen(name: Screen, tab?: SettingsTab) {
   } else if (name === "slack") {
     showSlackList();
   } else if (name === "orca") {
-    // The development screen: the list, and the work pane of Orca or the panes of the formation, whichever the list has selected (A-37).
+    // The development screen: the list, and the work pane of Orca, the plugin workspace, or the panes of the formation, whichever the list has selected (A-37, A-51).
     showOrca();
     showFormation();
   } else if (name === "database") {

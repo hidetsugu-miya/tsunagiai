@@ -986,6 +986,7 @@ select[data-effort="max"] { --eff: var(--effort-max); --eff-bg: var(--effort-max
 .plugin-row[aria-current="true"] { background: var(--soft); color: var(--accent-text); }
 .plugin-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .plugin-skill { padding: 0 10px 0 22px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#plugin-workspace { flex: 1; min-width: 0; min-height: 0; display: flex; }
 .plugins-main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--surface); }
 #plugin-term { flex: 1; min-height: 0; overflow: hidden; }
 #plugin-files { box-sizing: border-box; flex: none; display: flex; flex-direction: column; width: clamp(15%, var(--plugin-files-w, 22%), 40%); min-width: 0; min-height: 0; background: var(--surface); }
@@ -1093,8 +1094,8 @@ button.status:hover { filter: brightness(.95); }
 .header-sub { min-width: 0; font-size: calc(12px * var(--fs)); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .back-text { display: inline-flex; align-items: center; gap: 4px; padding: 0 12px 0 6px; border-color: transparent; background: transparent; }
 
-/* The orchestration of the development screen (A-37): the tabs of the leader and the children with their terminal under them, and the right pane of cards, at the right of the list of the Orca screen. `#orca-session` and `#formation` take no box of their own: their panes are the children of `#orca`, and one of the two is hidden. */
-#orca-session, #formation { display: contents; }
+/* The orchestration of the development screen (A-37) and plugin workspace (A-51): `#orca-session`, `#orca-plugin` and `#formation` take no box of their own: their panes are the children of `#orca`, and only one of the three is shown at a time. */
+#orca-session, #orca-plugin, #formation { display: contents; }
 /* The formations at the top of the list (A-37): the heading, and a row with the name and the number of its children, in the shape of a project's row (the arrow at its left is the project's, `.orca-arrow`); the selected row has the ground of the selected project. */
 .orca-list-head { flex: none; display: flex; align-items: center; gap: 6px; margin: 0; padding: 10px 18px 4px; color: var(--muted); font-size: calc(11px * var(--fs)); font-weight: 700; letter-spacing: .04em; }
 #orca-formations { flex: none; display: flex; flex-direction: column; max-height: 40vh; min-height: 0; }
@@ -1510,7 +1511,7 @@ button.formation-orb:focus-visible .formation-orb-dot { outline: 2px solid var(-
 .list-toggle { flex: none; width: var(--header-btn); height: var(--header-btn); color: var(--ink-soft); }
 .list-toggle svg { width: var(--header-ic); height: var(--header-ic); }
 #orca-header .list-toggle { margin-right: auto; }
-.orca-tabbar .list-toggle { margin-left: 6px; }
+.orca-tabbar .list-toggle, .plugin-tabbar .list-toggle { margin-left: 6px; }
 .formation-head .list-toggle { align-self: center; }
 /* A-23, Todo: first in the list of projects, level with the buttons of the header beside it; while the list is closed, first in that header. */
 #projects .list-toggle { display: flex; margin: calc((var(--header-h) - var(--header-btn)) / 2) 0 8px; }
@@ -1612,6 +1613,9 @@ button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cur
 .orca-project-formation svg { flex: none; width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 /* A-33: the name of the saved environment a project of the list is in (not a session), at the right end of its row. */
 .orca-env { flex: none; margin-left: auto; max-width: 9em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; box-sizing: border-box; padding: 0 7px; border: 1px solid var(--chip-line); border-radius: 9px; background: var(--surface); color: var(--muted); font-size: calc(11px * var(--fs)); font-weight: 400; line-height: 16px; }
+/* A-8, A-51: the Plugin chip on a running plugin row in the project list and on its cards in the active list. */
+.orca-plugin-chip { flex: none; margin-left: auto; padding: 0 5px; border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--chip-line)); border-radius: 4px; background: var(--soft); color: var(--accent-text); font-size: calc(10px * var(--fs)); font-weight: 600; line-height: 16px; }
+.orca-active-foot .orca-plugin-chip { margin-left: 0; }
 #orca-work { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 /* A-12, A-16, A-17: the work pane is a tree of splits and panes. The bar of a pane (the height of every header) has the tab strip, as wide as its tabs and scrolling when they overflow, with the plus right after it; the terminal of the selected tab is under it. The pane that has the focus shows an accent line, 3px wide, down its left edge from the top of its bar to its bottom while there are several panes. A tab has the status icon, the title and the close button; the selected one joins the terminal. */
 #orca-panes { position: relative; flex: 1; min-width: 0; min-height: 0; display: flex; }
@@ -2072,15 +2076,20 @@ button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cur
 #orca-peek-head .icon-btn { flex: none; width: 28px; height: 28px; }
 #orca-peek-head .icon-btn svg { width: 16px; height: 16px; }
 #orca-peek-term { position: relative; flex: 1; min-height: 0; background: var(--term-bg); }
-/* A-46: the page of the window of a tab (popout.html): its header is the title bar (the traffic lights sit at its left, as on the main window, A-23), and the terminal fills the rest. */
-body#popout { flex-direction: column; overflow: hidden; }
+/* A-46: the page of the window of a tab (popout.html): its header is the title bar (the traffic lights sit at its left, as on the main window, A-23), and the terminal fills the rest. With the right pane open, `#popout-main` and `#orca-files` sit side by side. */
+body#popout { flex-direction: row; overflow: hidden; }
+#popout-main { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; }
 #popout-head { flex: none; display: flex; align-items: center; gap: 2px; box-sizing: border-box; height: 40px; padding: 0 8px 0 84px; border-bottom: 1px solid var(--line); background: var(--bar); }
 #popout-title { flex: 1 1 0; min-width: 0; display: flex; align-items: center; justify-content: center; gap: 8px; font-size: calc(13px * var(--fs)); font-weight: 600; }
 #popout-icon { flex: none; display: inline-flex; }
 #popout-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#popout-modes { flex: none; display: flex; align-items: center; gap: 2px; }
+#popout-modes .orca-tab-mode { margin-left: 0; }
+#popout-sep { flex: none; width: 1px; height: 16px; margin: 0 4px; background: var(--line); }
 #popout-head .icon-btn { flex: none; width: 28px; height: 28px; color: var(--ink-soft); }
 #popout-head .icon-btn svg { width: 16px; height: 16px; }
 #popout-head .icon-btn[aria-pressed="true"] { background: var(--soft); color: var(--accent); }
+body#popout #orca-files-bar { min-height: 40px; }
 #popout-term { position: relative; flex: 1; min-height: 0; background: var(--term-bg); }
 #popout-file { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--surface); }
 /* T-11: the window of a task holds the detail of the Todo screen (#todo-detail, whose rules apply), scrolled as #todo-pane is. */

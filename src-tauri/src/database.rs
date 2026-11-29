@@ -440,8 +440,17 @@ fn same_login(saved: &DatabaseProfile, typed: &DatabaseProfile) -> bool {
     Login::of(saved) == Login::of(typed)
 }
 
-/// The password a test of `profile` (already checked) logs in with: the one typed, else the one saved for its id, but only when the profile still logs in as the saved one does (`same_login`),
-/// so that the saved password is never sent to another place than the one it was saved for. A new connection has no saved password, and an empty password is a login with none.
+/// Whether `typed` logs in as the same user, script and host as `saved` (ignoring `db_port`).
+/// Used by `test_password` so that a port-only change in the app's connection test keeps using the saved password (#1662).
+fn same_test_login(saved: &DatabaseProfile, typed: &DatabaseProfile) -> bool {
+    saved.username == typed.username
+        && saved.script == typed.script
+        && saved.db_host == typed.db_host
+}
+
+/// The password a test of `profile` (already checked) logs in with: the one typed, else the one saved for its id,
+/// but only when the profile still has the saved one's user, script and host (`same_test_login`; a port-only change keeps the saved password, #1662),
+/// so that the saved password is never sent to another host, script or user than the one it was saved for. A new connection has no saved password, and an empty password is a login with none.
 fn test_password(
     passwords: &impl PasswordStore,
     saved: &[DatabaseProfile],
@@ -457,7 +466,7 @@ fn test_password(
     else {
         return Ok(String::new());
     };
-    if !same_login(stored, profile) {
+    if !same_test_login(stored, profile) {
         return Err("接続先やユーザーを変えたときは、パスワードを入力してください".to_owned());
     }
     Ok(passwords.get(&profile.id)?.unwrap_or_default())
@@ -1509,7 +1518,7 @@ mod tests {
                 test_password(&passwords, &saved, profile, typed)
             };
             assert_eq!(of(&stored, None), Ok("saved".to_owned()));
-            // Each of the fields that say where and as whom the login goes refuses the saved password.
+            // Each of the fields that say where and as whom the login goes (other than the port) refuses the saved password.
             let other_script = if stored.script.is_empty() {
                 "exec other-forward".to_owned()
             } else {
@@ -1532,10 +1541,6 @@ mod tests {
                     db_host: "evil.example.com".to_owned(),
                     ..stored.clone()
                 },
-                DatabaseProfile {
-                    db_port: 3307,
-                    ..stored.clone()
-                },
             ];
             for profile in &changed {
                 let told = of(profile, None).unwrap_err();
@@ -1546,12 +1551,19 @@ mod tests {
                 // A password typed goes where it was typed for.
                 assert_eq!(of(profile, Some("typed")), Ok("typed".to_owned()));
             }
-            // The name is not where the login goes.
+            // The name and a port-only change still reuse the saved password (#1662).
             let renamed = DatabaseProfile {
                 name: "renamed".to_owned(),
-                ..stored
+                ..stored.clone()
             };
             assert_eq!(of(&renamed, None), Ok("saved".to_owned()));
+            let re_ported = DatabaseProfile {
+                db_port: 3307,
+                ..stored
+            };
+            assert_eq!(of(&re_ported, None), Ok("saved".to_owned()));
+            assert_eq!(of(&re_ported, Some("")), Ok("saved".to_owned()));
+            assert_eq!(of(&re_ported, Some("typed")), Ok("typed".to_owned()));
         }
     }
 

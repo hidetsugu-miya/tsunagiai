@@ -481,7 +481,7 @@ fn issue_of(raw: RawIssue) -> JiraIssue {
 }
 
 /// A ticket key as the tab asks for it: a project key (a capital letter, then capitals, digits and underscores), a hyphen and a number. It goes into a path, so nothing else is let through.
-fn key_of(input: &str) -> Result<&str, String> {
+pub(crate) fn key_of(input: &str) -> Result<&str, String> {
     let bad = || "チケットのキーの形が正しくありません".to_owned();
     let (project, number) = input.split_once('-').ok_or_else(bad)?;
     let mut letters = project.chars();

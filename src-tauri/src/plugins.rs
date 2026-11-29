@@ -128,8 +128,13 @@ pub fn edit_deny_rule(dir: &Path) -> Result<String, String> {
 
 /// The `permissions` of the settings of a leader or of a Claude Code child (A-41): the Figma rules (`figma_permissions`) and the rule that denies editing the plugins' folder `dir` (`edit_deny_rule`).
 pub fn agent_permissions(dir: &Path) -> Result<Value, String> {
-    let mut permissions = figma_permissions(dir);
-    let rule = edit_deny_rule(dir)?;
+    agent_permissions_for(dir, dir)
+}
+
+/// Like `agent_permissions`, reading the Figma plugin rules from `plugins_dir` (on this PC) while denying edits to `deny_dir` (which may be the synced plugins folder on a saved environment's PC).
+pub fn agent_permissions_for(plugins_dir: &Path, deny_dir: &Path) -> Result<Value, String> {
+    let mut permissions = figma_permissions(plugins_dir);
+    let rule = edit_deny_rule(deny_dir)?;
     if let Some(deny) = permissions["deny"].as_array_mut() {
         deny.push(Value::String(rule));
     }

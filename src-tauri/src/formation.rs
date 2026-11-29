@@ -79,7 +79,6 @@ const STEP_SETTINGS: &str = "子の設定の書き出し";
 const STEP_IDLE: &str = "子のエージェントの立ち上がり待ち";
 const STEP_SEND: &str = "最初の指示の送信";
 const STEP_DISPATCH: &str = "子の Dispatch の作成";
-const STEP_HELLO: &str = "最初のメッセージの送信";
 const STEP_GIT: &str = "git での確認";
 const STEP_REMOVE: &str = "worktree の削除";
 const STEP_STOP: &str = "ターミナルを閉じる";
@@ -1193,8 +1192,32 @@ fn write_child_settings(
 /// The command of a Codex child's terminal (A-41): its sandbox lets it write in the worktree, and it never stops to ask (no `-n`: its title is the name that Orca gives the terminal, and no plugin: it reads the prompt alone).
 const CODEX_COMMAND: &str = "codex --sandbox workspace-write --ask-for-approval never";
 
+/// The effort a Claude Code child runs at (#911).
+const CLAUDE_CHILD_EFFORT: &str = "medium";
+
 /// What a Claude Code child runs at: the auto mode (it never stops to ask) at the effort `medium` (#911).
 const CLAUDE_CHILD_MODE: &str = "--permission-mode auto --effort medium";
+
+/// The `.claude/settings.local.json` written into a remote Claude Code child's worktree before `worker-start --on` (#1586): the Figma permissions, the rule denying edits to that PC's synced plugins folder, and `effortLevel` (`--effort` on `worker-start` requires `--model`).
+fn remote_child_settings(permissions: &Value) -> String {
+    serde_json::to_string_pretty(&json!({
+        "permissions": permissions,
+        "effortLevel": CLAUDE_CHILD_EFFORT,
+    }))
+    .unwrap_or_default()
+}
+
+/// Derives the remote PC's plugins folder (`{home}/.local/share/tsunagiai/plugins`) from its validated worktree base (`{home}/.local/share/tsunagiai/worktrees`).
+fn remote_plugins_dir(worktree_base: &str) -> Result<PathBuf, String> {
+    let suffix = format!("/{}", LOCAL_WORKTREE_FOLDERS.join("/"));
+    let home = worktree_base
+        .strip_suffix(&suffix)
+        .filter(|h| h.starts_with('/'))
+        .ok_or_else(|| {
+            format!("worktree の場所「{worktree_base}」からプラグインのフォルダを決められません")
+        })?;
+    Ok(Path::new(home).join(".local/share/tsunagiai/plugins"))
+}
 
 /// The command of the child's terminal: for Claude Code, Claude Code in auto mode at the effort `medium` (#911) under its name (`claude -n`), with the folder of the owner's plugins (`--plugin-dir`, A-41, in single quotes: the path may hold a space) and its settings (`--settings {settings}`, the Figma permissions, #1162). The name was checked, so the rest of the command line holds nothing a shell would read.
 fn child_command(agent: FormationAgent, name: &str, plugin_dir: &Path, settings: &Path) -> String {
@@ -1225,21 +1248,6 @@ fn terminal_create_args(
     )
 }
 
-/// The terminal of a Claude Code child of another PC: titled with its name, and running `remote_child_command`.
-fn remote_terminal_create_args(
-    path: &str,
-    formation: &str,
-    name: &str,
-    environment: &str,
-) -> Vec<String> {
-    terminal_command_args(
-        path,
-        name,
-        &remote_child_command(formation, name),
-        environment,
-    )
-}
-
 fn terminal_command_args(path: &str, name: &str, command: &str, environment: &str) -> Vec<String> {
     let mut args = orca::args_of(&["terminal", "create", "--worktree"]);
     args.extend([
@@ -1251,58 +1259,6 @@ fn terminal_command_args(path: &str, name: &str, command: &str, environment: &st
         "--json".into(),
     ]);
     on(args, environment)
-}
-
-/// What the command of a remote child's terminal prints when the program of that PC wrote no settings and gave no plugins' folder (an older program does not know `--child-plugin`, and ends with no output).
-const CHILD_FILES_MISSING: &str = "子のプラグインを書き出せませんでした";
-
-/// The command of the terminal of a Claude Code child on another PC (#1239). The owner's plugins and the child's `--settings` are files of that PC (the plugins were sent there before the launch, `formation_remote::send_plugins_from_here`), so the `remote/tsunagiai-mcp` that the app put there (`formation_remote::program_path`) writes the settings (`--child-plugin {formation} {name}`, `write_child_files`: it prints the plugins' folder on the first line and the settings file on the second) and `claude` is started with them, under the same name and mode as a child of this PC (`child_command`). The sentence begins with `exec`, so the `sh` takes the place of the login shell, as the orchestrator's does (`orchestrator_command`): a failure ends the terminal at once (no program, or no files), and the idle wait that follows says so, so that the prompt is never typed into a shell. `</dev/null`: a program of an older version that serves in place of printing would wait for the terminal's input. The script has no single quote and no backslash, and the formation and the child are its arguments, in single quotes (both passed `check_name`).
-fn remote_child_command(formation: &str, name: &str) -> String {
-    let program = crate::formation_remote::program_path();
-    let script = format!(
-        "m=\"{program}\"; [ -x \"$m\" ] || {{ echo \"{MCP_NOT_PLACED}\" >&2; exit 1; }}; o=$(\"$m\" {CHILD_PLUGIN_FLAG} \"$1\" \"$2\" 2>/dev/null </dev/null); d=$(echo \"$o\" | sed -n 1p); s=$(echo \"$o\" | sed -n 2p); [ -n \"$d\" ] && [ -n \"$s\" ] || {{ echo \"{CHILD_FILES_MISSING}\" >&2; exit 1; }}; exec claude -n \"$2\" {CLAUDE_CHILD_MODE} --plugin-dir \"$d\" --settings \"$s\""
-    );
-    format!(
-        "exec sh -c {} sh {} {}",
-        crate::claude_code::sh_quote(&script),
-        crate::claude_code::sh_quote(formation),
-        crate::claude_code::sh_quote(name)
-    )
-}
-
-/// The argument of `tsunagiai-mcp` that writes a child's settings on its PC and prints them with the folder of the plugins there (`write_child_files`), and serves nothing.
-pub const CHILD_PLUGIN_FLAG: &str = "--child-plugin";
-
-/// The folder of the config folder that holds the `--settings` files of the children of other PCs' leaders. It is not under `formations/`: a folder there is a formation (`formation_names`), and this PC has no record of these children.
-const CHILD_SETTINGS_FOLDER: &str = "child-settings";
-
-/// Makes the folder of the owner's plugins of this PC when it is missing (it holds what the app sent, `formation_remote::send_plugins`, #1535) and writes the `--settings` file of the child `name` of `formation` in `config` of this PC, for a leader on another PC (`remote_child_command`), with the Figma permissions of each plugin there that has the server. It answers their paths: the plugins' folder and the settings file. It writes no plugin of its own.
-pub fn write_child_files(
-    config: &Path,
-    formation: &str,
-    name: &str,
-) -> Result<(PathBuf, PathBuf), String> {
-    write_child_files_in(config, formation, name, crate::plugins::prepared_dir()?)
-}
-
-/// `write_child_files` with the plugins' folder `plugins`, which is made when it is missing.
-fn write_child_files_in(
-    config: &Path,
-    formation: &str,
-    name: &str,
-    plugins: PathBuf,
-) -> Result<(PathBuf, PathBuf), String> {
-    check_name(formation)?;
-    check_name(name)?;
-    let plugins = crate::plugins::ensure_dir(plugins)?;
-    let folder = config.join(CHILD_SETTINGS_FOLDER);
-    let file = format!("{formation}-{name}.json");
-    accounts::write_atomic(
-        &folder,
-        &file,
-        &child_settings(&crate::plugins::agent_permissions(&plugins)?),
-    )?;
-    Ok((plugins, folder.join(file)))
 }
 
 fn terminal_wait_args(handle: &str, environment: &str) -> Vec<String> {
@@ -1428,11 +1384,51 @@ fn dispatch_args(
     )
 }
 
+/// Starts a supervised Claude Code child on a saved environment (`environment`) as a Dispatch of the leader's Run (`run_id`) in the existing worktree at `path` (#1586). The spec (prompt) is fed on stdin (`--spec-file=-`), and `--keep-open` keeps the terminal open after the worker settles. Runs in `LOCAL` (the leader's Orca) with `--on={environment}`.
+fn worker_start_args(
+    run_id: &str,
+    environment: &str,
+    path: &str,
+    name: &str,
+    from: Option<&str>,
+) -> Vec<String> {
+    on(
+        from_leader(
+            vec![
+                "orchestration".into(),
+                "worker-start".into(),
+                format!("--on={environment}"),
+                format!("--worktree=path:{path}"),
+                "--agent=claude".into(),
+                "--keep-open".into(),
+                format!("--run={run_id}"),
+                format!("--task-title={name}"),
+                "--spec-file=-".into(),
+                "--json".into(),
+            ],
+            from,
+        ),
+        LOCAL,
+    )
+}
+
 fn worker_stop_args(dispatch_id: &str, environment: &str) -> Vec<String> {
     on(
         vec![
             "orchestration".into(),
             "worker-stop".into(),
+            format!("--dispatch={dispatch_id}"),
+            "--json".into(),
+        ],
+        environment,
+    )
+}
+
+fn worker_release_args(dispatch_id: &str, environment: &str) -> Vec<String> {
+    on(
+        vec![
+            "orchestration".into(),
+            "worker-release".into(),
             format!("--dispatch={dispatch_id}"),
             "--json".into(),
         ],
@@ -1488,32 +1484,36 @@ fn first_instruction(preamble: &str, prompt: &str) -> String {
     }
 }
 
-/// The subject of the first message that the leader sends to a Claude Code child of another PC.
-const HELLO_SUBJECT: &str = "HELLO";
-const HELLO_BODY: &str = "This is your leader. Answer this message, or the newest one that the leader sent you, with orca orchestration reply whenever you report.";
-
-/// The first message to the child `handle` of another PC (`environment`), from the leader's own Orca: `--on` has this Orca carry it to that PC's terminal, and the child's answers come back to the leader's own `check` (Orca 1.4.269). Every value is joined to its flag, so that a text that looks like an option stays one argument.
-fn hello_args(run_id: &str, handle: &str, environment: &str) -> Vec<String> {
-    vec![
-        "orchestration".into(),
-        "send".into(),
-        format!("--run={run_id}"),
-        format!("--on={environment}"),
-        format!("--to={handle}"),
-        format!("--subject={HELLO_SUBJECT}"),
-        format!("--body={HELLO_BODY}"),
-        "--json".into(),
-    ]
+/// The Dispatch id, terminal handle and optional `paneKey` of `orca orchestration worker-start --json` (#1586).
+/// Orca's concise view returns `dispatchId` and `terminal` as a handle string (with no `paneKey`); an object `terminal: {handle, paneKey}` is also accepted.
+fn worker_started_of(result: &Value) -> Result<(String, String, Option<String>), String> {
+    let dispatch_id = orca_id_of(result, "dispatchId", "dispatch")?;
+    let handle = orca::text_of(result, "terminal")
+        .or_else(|| orca::text_of(&result["terminal"], "handle"))
+        .filter(|h| orca::check_handle(h).is_ok())
+        .ok_or_else(|| "Orca が子のターミナルの handle を答えませんでした".to_owned())?
+        .to_owned();
+    let pane_key = orca::created_pane_key_of(result);
+    Ok((dispatch_id, handle, pane_key))
 }
 
-/// What stands in front of the first instruction of a Claude Code child of another PC, in the place of the preamble of a Dispatch (which that PC's Orca cannot make for a Run of the leader's Orca): the child is no Dispatch, so it has no recipient to send to, and it reports by answering the leader's messages. The text is fixed words.
-fn remote_preamble(formation: &str, name: &str) -> String {
-    format!(
-        "You are the child \"{name}\" of the formation \"{formation}\", and your leader runs on another PC. You are not a Dispatch of its Run: do not send with `orca orchestration send`.\n\
-- The leader's messages reach you through Orca's orchestration. Read them with `orca orchestration check --wait --timeout-ms 540000 --json`: each has an `id`, a subject and a body. Right after you start, the leader sends you `HELLO`.\n\
-- Report to the leader only by answering its newest message: `orca orchestration reply --id {{id of that message}} --body-file - <<'EOF'`, then the report, then `EOF`. Write the tag line of your report (`PAGE ...`, `QUESTION ...`, `DONE ...`) as the first line of the body: a reply has no subject.\n\
-- Never use `--environment` or `--on` with these commands, and never write the leader's address yourself."
-    )
+/// Finds the `paneKey` (`paneKey` or `{tabId}:{leafId}`) of `handle` in `orca terminal list` (`result["terminals"]`).
+fn pane_key_of_terminal(list: &Value, handle: &str) -> Option<String> {
+    let terminal = list["terminals"]
+        .as_array()?
+        .iter()
+        .find(|t| orca::text_of(t, "handle") == Some(handle))?;
+    let key = orca::text_of(terminal, "paneKey")
+        .map(str::to_owned)
+        .or_else(|| {
+            Some(format!(
+                "{}:{}",
+                orca::text_of(terminal, "tabId")?,
+                orca::text_of(terminal, "leafId")?
+            ))
+        })?;
+    orca::check_pane_key(&key).ok()?;
+    Some(key)
 }
 
 /// The Run of `formation`: the one `formation.json` holds, else a new one (`run-create`), kept there. The Run is bound to the sender's terminal, the leader's: `from` names it (`leader_terminal`), and without it Orca looks for `ORCA_TERMINAL_HANDLE`, which the leader's terminal gives the `tsunagiai-mcp` of its Claude Code, then guesses from the working folder (Orca 1.4.280, `terminal-identity.js`). Children launched side by side share one Run: the lock of the file `RUN_LOCK` is held while it is read and made.
@@ -1595,16 +1595,44 @@ fn dispatch_id_of(config: &Path, formation: &str, name: &str) -> Option<String> 
         .cloned()
 }
 
-/// Fences the Dispatch of the child `name` before its terminal is closed (`worker-stop`: it closes no unsupervised terminal, which stays the close's own work). `None` when the child has no Dispatch; else whether Orca did it. A failure stops nothing: the terminal is closed all the same.
+/// The outcome of fencing a child's Dispatch (`stop_dispatch`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct DispatchStop {
+    /// Whether `worker-stop` succeeded (`dispatchStopped` in the answer).
+    stopped: bool,
+    /// Whether Orca already closed the supervised agent terminal (`processAction == "closed_agent_terminal"` from `worker-stop` or `worker-release`), so `terminal close` is skipped.
+    terminal_closed: bool,
+}
+
+/// Fences the Dispatch of the child `name` in the leader's Orca (`LOCAL`) before its terminal is closed (#1586).
+/// For a supervised Dispatch (`worker-start --on`), `worker-stop` closes the terminal (`processAction: "closed_agent_terminal"`) when running, or returns `processAction: "none"` when already settled with `--keep-open`, in which case `worker-release` closes it.
+/// `None` when the child has no Dispatch; else whether `worker-stop` succeeded and whether Orca closed the terminal. A failure stops nothing: the caller falls back to `terminal close`.
 fn stop_dispatch(
     config: &Path,
     formation: &str,
     name: &str,
-    environment: &str,
     write: &dyn Fn(&[String]) -> Result<Value, String>,
-) -> Option<bool> {
+) -> Option<DispatchStop> {
     let id = dispatch_id_of(config, formation, name)?;
-    Some(write(&worker_stop_args(&id, environment)).is_ok())
+    let Ok(stopped) = write(&worker_stop_args(&id, LOCAL)) else {
+        return Some(DispatchStop {
+            stopped: false,
+            terminal_closed: false,
+        });
+    };
+    let terminal_closed = match orca::text_of(&stopped, "processAction") {
+        Some("closed_agent_terminal") => true,
+        Some("none") => write(&worker_release_args(&id, LOCAL))
+            .ok()
+            .is_some_and(|rel| {
+                orca::text_of(&rel, "processAction") == Some("closed_agent_terminal")
+            }),
+        _ => false,
+    };
+    Some(DispatchStop {
+        stopped: true,
+        terminal_closed,
+    })
 }
 
 /// After a close: when the child had a Dispatch (`fenced` is `Some`), says in `done` whether it was fenced (`dispatchStopped`) and takes it out of `formation.json`.
@@ -1612,11 +1640,11 @@ fn finish_dispatch(
     config: &Path,
     formation: &str,
     name: &str,
-    fenced: Option<bool>,
+    fenced: Option<DispatchStop>,
     done: &mut Value,
 ) {
-    if let Some(stopped) = fenced {
-        done["dispatchStopped"] = json!(stopped);
+    if let Some(d) = fenced {
+        done["dispatchStopped"] = json!(d.stopped);
         forget_dispatch(config, formation, name);
     }
 }
@@ -2209,12 +2237,24 @@ pub fn launch(
     let agent = agent_for(agent, &record, name);
     let environment = chosen_environment(&mut None, environment)?;
     let environment = environment.as_str();
-    // A Claude Code child of another PC gets its settings from that PC's own `tsunagiai-mcp`, which its terminal's command runs (`remote_child_command`), and the owner's plugins that this PC sends it before anything is made.
+    // A Claude Code child of another PC is started as a Dispatch with `orca orchestration worker-start --on {environment}` (#1586):
+    // before anything is made, sync the owner's plugins to that PC and prepare the `.claude/settings.local.json` text (Figma permissions + deny rule for that PC's plugins folder + `effortLevel: "medium"`).
     let remote_claude = agent == FormationAgent::Claude && environment != LOCAL;
-    if remote_claude {
+    let (remote_worktree_base, remote_settings) = if remote_claude {
         crate::formation_remote::send_plugins_from_here(config, environment)
             .map_err(|e| Refusal::failed(STEP_PLUGIN, e))?;
-    }
+        let local_plugins =
+            crate::plugins::prepared_dir().map_err(|e| Refusal::failed(STEP_PLUGIN, e))?;
+        let base = worktree_base(config, environment)
+            .map_err(|e| Refusal::failed(STEP_WORKTREE_BASE, e))?;
+        let remote_plugins =
+            remote_plugins_dir(&base).map_err(|e| Refusal::failed(STEP_SETTINGS, e))?;
+        let permissions = crate::plugins::agent_permissions_for(&local_plugins, &remote_plugins)
+            .map_err(|e| Refusal::failed(STEP_SETTINGS, e))?;
+        (Some(base), Some(remote_child_settings(&permissions)))
+    } else {
+        (None, None)
+    };
     // The folder of the owner's plugins is made when it is missing, and the settings are written, before anything is made, so that a failure leaves no worktree. A Codex child has none: it reads the prompt alone.
     let (plugin_dir, settings) = match agent {
         FormationAgent::Claude if !remote_claude => {
@@ -2238,8 +2278,11 @@ pub fn launch(
         }
         Target::NewWorktree { branch, base } => {
             check_worktree_name(config, formation, environment, &repo.name, name)?;
-            let worktree_base = worktree_base(config, environment)
-                .map_err(|e| Refusal::failed(STEP_WORKTREE_BASE, e))?;
+            let worktree_base = match remote_worktree_base {
+                Some(base) => base,
+                None => worktree_base(config, environment)
+                    .map_err(|e| Refusal::failed(STEP_WORKTREE_BASE, e))?,
+            };
             prepare_repo(repo, &worktree_base, environment, &|args| orca::write(args))?;
             let (made, branch_made) = make_worktree(
                 environment,
@@ -2270,11 +2313,82 @@ pub fn launch(
             refusal.with("folder", path.as_str())
         }
     };
-    let terminal = if remote_claude {
-        remote_terminal_create_args(&path, formation, name, environment)
-    } else {
-        terminal_create_args(&path, agent, name, &plugin_dir, &settings, environment)
-    };
+    let from = leader_terminal(std::env::var("ORCA_TERMINAL_HANDLE").ok());
+    let from = from.as_deref();
+    if let Some(remote_settings) = remote_settings {
+        // Write `.claude/settings.local.json` into the remote worktree before `worker-start --on` starts Claude Code.
+        let host_id =
+            orca::worktree_host(&path, Some(environment)).map_err(|e| kept(STEP_SETTINGS, e))?;
+        tokio::runtime::Handle::current()
+            .block_on(crate::orca_attach::write_file(
+                &path,
+                &host_id,
+                Some(environment),
+                ".claude",
+                "settings.local.json",
+                remote_settings.as_bytes(),
+            ))
+            .map_err(|e| kept(STEP_SETTINGS, e))?;
+        let run_id = ensure_run(config, formation, LOCAL, from, &|args| orca::write(args))
+            .map_err(|e| kept(STEP_DISPATCH, e))?;
+        let started = orca::write_with_stdin(
+            &worker_start_args(&run_id, environment, &path, name, from),
+            prompt.as_bytes(),
+            IDLE_WAIT_RUN,
+        )
+        .map_err(|e| kept(STEP_DISPATCH, e))?;
+        let (dispatch_id, handle, pane_key) =
+            worker_started_of(&started).map_err(|e| kept(STEP_DISPATCH, e))?;
+        let pane_key = pane_key
+            .or_else(|| {
+                orca_read(&terminal_list_args(&path, environment))
+                    .ok()
+                    .and_then(|list| pane_key_of_terminal(&list, &handle))
+            })
+            .unwrap_or_default();
+        let child = Child {
+            name: name.to_owned(),
+            repo: repo.name.clone(),
+            environment: environment.to_owned(),
+            agent,
+            launch: Some(Launch {
+                path: path.clone(),
+                branch: branch.clone(),
+                handle: handle.clone(),
+                pane_key: pane_key.clone(),
+                launched_at: now_ms(),
+                created,
+                branch_made,
+            }),
+        };
+        update(config, formation, |old| with_launched(old, child)).map_err(|e| {
+            kept(STEP_RECORD, e)
+                .with("handle", handle.as_str())
+                .saying("ターミナルは動いたままで、記録にありません")
+        })?;
+        update_meta(config, formation, |meta| {
+            meta.dispatches.insert(name.to_owned(), dispatch_id.clone());
+        })
+        .map_err(|e| {
+            kept(STEP_RECORD, e)
+                .saying("子は記録に入っているので、formation_close で片付けられます")
+        })?;
+        return Ok(json!({
+            "name": name,
+            "environment": environment,
+            "agent": agent,
+            "repo": repo.name,
+            "path": path,
+            "branch": branch,
+            "handle": handle,
+            "paneKey": pane_key,
+            "created": created,
+            "closedShells": closed,
+            "runId": run_id,
+            "dispatchId": dispatch_id,
+        }));
+    }
+    let terminal = terminal_create_args(&path, agent, name, &plugin_dir, &settings, environment);
     let made = orca::write(&terminal).map_err(|e| kept(STEP_TERMINAL, e))?;
     let (handle, pane_key) = created_terminal_of(&made).map_err(|e| kept(STEP_TERMINAL, e))?;
     let child = Child {
@@ -2301,11 +2415,8 @@ pub fn launch(
     let recorded = |step: &'static str, e: String| {
         kept(step, e).saying("子は記録に入っているので、formation_close で片付けられます")
     }; // A Claude Code child is a Dispatch of the formation's Run (#1237): the preamble of the Dispatch goes in front of the first instruction. A Codex child reports by files and is no Dispatch, so that no preamble tells it to talk with orchestration.
-       // A Claude Code child of another PC is no Dispatch (a Dispatch is made in the Orca that holds the Run, and the child's terminal is in another's): the Run is the leader's own, in this PC's Orca, and the leader sends to the child's terminal with `--on {environment}` (#1236, #1239). Its own preamble stands where the Dispatch's would be.
     let talks = talks_by_messages(agent);
-    let from = leader_terminal(std::env::var("ORCA_TERMINAL_HANDLE").ok());
-    let from = from.as_deref();
-    let dispatched = if talks && !remote_claude {
+    let dispatched = if talks {
         Some(
             dispatch_child(
                 config,
@@ -2321,21 +2432,13 @@ pub fn launch(
     } else {
         None
     };
-    let run_id = match &dispatched {
-        Some(dispatched) => Some(dispatched.run_id.clone()),
-        None if talks => Some(
-            ensure_run(config, formation, LOCAL, from, &|args| orca::write(args))
-                .map_err(|e| recorded(STEP_DISPATCH, e))?,
-        ),
-        None => None,
-    };
+    let run_id = dispatched.as_ref().map(|d| d.run_id.clone());
     let prompt = match &dispatched {
         Some(dispatched) if !dispatched.preamble.is_empty() => {
             let preamble =
                 check_prompt(&dispatched.preamble).map_err(|e| recorded(STEP_DISPATCH, e))?;
             first_instruction(&preamble, &prompt)
         }
-        None if remote_claude => first_instruction(&remote_preamble(formation, name), &prompt),
         _ => prompt,
     };
     let idle = orca::call(&terminal_wait_args(&handle, environment), IDLE_WAIT_RUN)
@@ -2349,11 +2452,6 @@ pub fn launch(
     orca::write(&terminal_send_args(&handle, &prompt, environment))
         .and_then(|result| check_submitted(&result, agent))
         .map_err(|e| recorded(STEP_SEND, e))?;
-    // The child of another PC is told the leader's first message at once: it answers the leader's messages, and has none to answer before this one.
-    if let (true, Some(run_id)) = (remote_claude, &run_id) {
-        orca::write(&hello_args(run_id, &handle, environment))
-            .map_err(|e| recorded(STEP_HELLO, e))?;
-    }
     Ok(json!({
         "name": name,
         "environment": environment,
@@ -3001,12 +3099,14 @@ fn stop_with(
             "「{name}」のターミナルが、Orca の一覧でその子のものと確かめられないので、何も閉じていません。すでに閉じてあるか、Orca の一覧を読めませんでした"
         )));
     }
-    let dispatch = stop_dispatch(config, formation, name, &environment, write);
-    write(&terminal_close_args(&launch.handle, &environment))
-        .map_err(|e| Refusal::failed(STEP_STOP, e).saying("何も閉じていません"))?;
+    let dispatch = stop_dispatch(config, formation, name, write);
+    if !dispatch.is_some_and(|d| d.terminal_closed) {
+        write(&terminal_close_args(&launch.handle, &environment))
+            .map_err(|e| Refusal::failed(STEP_STOP, e).saying("何も閉じていません"))?;
+    }
     let mut done = json!({ "name": name, "path": launch.path, "terminalClosed": true });
-    if let Some(stopped) = dispatch {
-        done["dispatchStopped"] = json!(stopped);
+    if let Some(d) = dispatch {
+        done["dispatchStopped"] = json!(d.stopped);
     }
     Ok(done)
 }
@@ -3259,15 +3359,21 @@ fn close_with(
             terminal,
         } => {
             let fenced = terminal
-                .then(|| stop_dispatch(config, formation, name, &environment, write))
+                .then(|| stop_dispatch(config, formation, name, write))
                 .flatten();
-            let terminal = terminal.then(|| write(&terminal_close_args(&handle, &environment)));
+            let terminal_closed = if fenced.is_some_and(|d| d.terminal_closed) {
+                true
+            } else {
+                terminal
+                    .then(|| write(&terminal_close_args(&handle, &environment)))
+                    .is_some_and(|t| t.is_ok())
+            };
             dropped().map_err(|e| Refusal::from(e).saying("記録から外せませんでした"))?;
             let mut done = json!({
                 "name": name,
                 "path": path,
                 "worktreeGone": true,
-                "terminalClosed": terminal.is_some_and(|t| t.is_ok()),
+                "terminalClosed": terminal_closed,
             });
             finish_dispatch(config, formation, name, fenced, &mut done);
             Ok(done)
@@ -3279,14 +3385,20 @@ fn close_with(
         } => {
             // The owner may have closed the tab already: the entry is dropped all the same.
             let fenced = terminal
-                .then(|| stop_dispatch(config, formation, name, &environment, write))
+                .then(|| stop_dispatch(config, formation, name, write))
                 .flatten();
-            let terminal = terminal.then(|| write(&terminal_close_args(&handle, &environment)));
+            let terminal_closed = if fenced.is_some_and(|d| d.terminal_closed) {
+                true
+            } else {
+                terminal
+                    .then(|| write(&terminal_close_args(&handle, &environment)))
+                    .is_some_and(|t| t.is_ok())
+            };
             dropped().map_err(|e| Refusal::from(e).saying("記録から外せませんでした"))?;
             let mut done = json!({
                 "name": name,
                 "folderKept": true,
-                "terminalClosed": terminal.is_some_and(|t| t.is_ok()),
+                "terminalClosed": terminal_closed,
             });
             finish_dispatch(config, formation, name, fenced, &mut done);
             Ok(done)
@@ -3307,8 +3419,12 @@ fn close_with(
                 .with("child", holder));
             }
             // The owner may have closed the tab already: the worktree is removed all the same.
-            let fenced = stop_dispatch(config, formation, name, &environment, write);
-            let terminal = write(&terminal_close_args(&handle, &environment));
+            let fenced = stop_dispatch(config, formation, name, write);
+            let terminal_closed = if fenced.is_some_and(|d| d.terminal_closed) {
+                true
+            } else {
+                write(&terminal_close_args(&handle, &environment)).is_ok()
+            };
             let removed = write(&worktree_rm_args(
                 &path,
                 &environment,
@@ -3322,7 +3438,7 @@ fn close_with(
             let mut done = json!({
                 "name": name,
                 "path": path,
-                "terminalClosed": terminal.is_ok(),
+                "terminalClosed": terminal_closed,
             });
             finish_dispatch(config, formation, name, fenced, &mut done);
             if let Some(branch) = preserved_branch(&removed) {
@@ -14187,144 +14303,197 @@ mod tests {
     }
 
     #[test]
-    fn the_terminal_of_a_child_of_another_pc_asks_its_program_for_the_plugin_and_settings() {
-        let command = remote_child_command("alpha", "api-fix");
-        // The program that the app put on that PC writes the files and prints their paths; claude takes the place of the shell.
-        assert!(command.starts_with("exec sh -c '"), "{command}");
-        assert!(command.ends_with("' sh 'alpha' 'api-fix'"), "{command}");
-        assert!(command.contains(&crate::formation_remote::program_path()));
-        assert!(command.contains("--child-plugin \"$1\" \"$2\""));
-        assert!(command.contains(
-            "exec claude -n \"$2\" --permission-mode auto --effort medium --plugin-dir \"$d\" --settings \"$s\""
-        ));
-        // A failure ends the terminal, so that the first instruction is never typed into a shell.
-        assert!(command.contains(&format!("echo \"{MCP_NOT_PLACED}\" >&2; exit 1")));
-        assert!(command.contains(&format!("echo \"{CHILD_FILES_MISSING}\" >&2; exit 1")));
-        assert!(!command.contains("exec \"${SHELL"));
-        // Nothing a login shell would read differently: no backslash, and the script is one quoted word.
-        assert!(!command.contains('\\'), "{command}");
-        // The mode is the one of a child of this PC.
-        let here = child_command(
-            FormationAgent::Claude,
-            "api-fix",
-            Path::new("/p"),
-            Path::new("/s"),
-        );
-        assert!(here.contains(CLAUDE_CHILD_MODE));
-    }
-
-    #[test]
-    fn the_terminal_of_a_child_of_another_pc_is_made_in_that_pcs_orca() {
-        let args = remote_terminal_create_args("/w/a", "alpha", "a", "mac-studio");
+    fn remote_plugins_dir_derives_plugins_folder_from_worktree_base() {
         assert_eq!(
-            args[..4],
-            ["terminal", "create", "--worktree", "path:/w/a"].map(str::to_owned)
+            remote_plugins_dir("/Users/pc/.local/share/tsunagiai/worktrees").unwrap(),
+            PathBuf::from("/Users/pc/.local/share/tsunagiai/plugins")
         );
-        assert!(args.contains(&"--environment=mac-studio".to_owned()));
-        let at = args.iter().position(|a| a == "--command").unwrap();
-        assert_eq!(args[at + 1], remote_child_command("alpha", "a"));
-        // The terminal of a child of this PC is as it was.
-        let here = terminal_create_args(
-            "/w/a",
-            FormationAgent::Codex,
-            "a",
-            Path::new(""),
-            Path::new(""),
-            LOCAL,
-        );
-        assert!(here.contains(&CODEX_COMMAND.to_owned()));
-        assert!(here.contains(&"--environment=local".to_owned()));
-    }
-
-    #[test]
-    fn the_first_message_to_a_child_of_another_pc_is_carried_by_the_leaders_own_orca() {
-        let args = hello_args("run_1", "term_a", "mac-studio");
-        assert_eq!(args[..2], ["orchestration", "send"].map(str::to_owned));
-        for expected in [
-            "--run=run_1",
-            "--on=mac-studio",
-            "--to=term_a",
-            "--subject=HELLO",
+        for bad in [
+            "/.local/share/tsunagiai/worktrees",
+            "relative/.local/share/tsunagiai/worktrees",
+            "/Users/pc/other",
+            "",
         ] {
-            assert!(args.contains(&expected.to_owned()), "{expected}");
+            assert!(remote_plugins_dir(bad).is_err(), "{bad}");
         }
-        // `--environment` would run the command in that PC's Orca, which delivers no mail (the help of `orchestration send`).
-        assert!(!args.iter().any(|a| a.starts_with("--environment")));
-        assert!(!args.iter().any(|a| a == "--inject"));
     }
 
     #[test]
-    fn a_child_of_another_pc_is_told_to_report_by_answering_the_leader() {
-        let preamble = remote_preamble("alpha", "api-fix");
-        assert!(preamble.contains("child \"api-fix\" of the formation \"alpha\""));
-        assert!(preamble.contains("orca orchestration check --wait"));
-        assert!(preamble.contains("orca orchestration reply --id"));
-        assert!(preamble.contains("HELLO"));
-        // It has no Dispatch to send from, and nothing in the text is left unfilled.
-        assert!(preamble.contains("not a Dispatch"));
-        assert!(!preamble.contains("{{") && !preamble.contains("{name}"));
-        assert_eq!(
-            first_instruction(&preamble, "do it"),
-            format!("{preamble}\n\ndo it")
-        );
-    }
-
-    #[test]
-    fn the_program_of_a_pc_gives_the_owners_plugins_and_writes_the_settings_of_a_child_there() {
-        let config = temp_dir("child-files");
-        let plugins = config.join("home/plugins");
-        // The plugins' folder is made when it is missing, and no plugin of the app's own is written in it.
-        let (folder, settings) =
-            write_child_files_in(&config, "alpha", "api-fix", plugins.clone()).unwrap();
-        assert_eq!(folder, plugins);
-        assert!(std::fs::read_dir(&plugins).unwrap().next().is_none());
-        let figma = |settings: &Path| -> Value {
-            serde_json::from_str::<Value>(&std::fs::read_to_string(settings).unwrap()).unwrap()
-                ["permissions"]
-                .clone()
-        };
-        // No plugin has the Figma server: the one deny rule is the one that stops the child from editing the plugins' folder.
-        assert_eq!(
-            figma(&settings),
-            json!({"allow": [], "deny": [format!("Edit(/{}/**)", plugins.display())]})
-        );
-        // The settings follow the plugins that the PC holds now: one with the Figma server gets its rules.
-        std::fs::create_dir_all(plugins.join("client-a/.claude-plugin")).unwrap();
+    fn remote_child_settings_has_figma_permissions_remote_deny_and_medium_effort() {
+        let config = temp_dir("remote-settings");
+        let local_plugins = config.join("local-plugins");
+        std::fs::create_dir_all(local_plugins.join("client-a/.claude-plugin")).unwrap();
         std::fs::write(
-            plugins.join("client-a/.claude-plugin/plugin.json"),
+            local_plugins.join("client-a/.claude-plugin/plugin.json"),
             r#"{"name": "client-a"}"#,
         )
         .unwrap();
         std::fs::write(
-            plugins.join("client-a/.mcp.json"),
+            local_plugins.join("client-a/.mcp.json"),
             r#"{"mcpServers": {"figma": {}}}"#,
         )
         .unwrap();
-        let (_, again) =
-            write_child_files_in(&config, "alpha", "api-fix", plugins.clone()).unwrap();
-        assert_eq!(again, settings);
-        assert_eq!(
-            figma(&settings),
-            crate::plugins::agent_permissions(&plugins).unwrap()
-        );
-        assert!(figma(&settings)["allow"][0]
+        let remote_plugins = Path::new("/Users/pc/.local/share/tsunagiai/plugins");
+        let permissions =
+            crate::plugins::agent_permissions_for(&local_plugins, remote_plugins).unwrap();
+        let parsed: Value = serde_json::from_str(&remote_child_settings(&permissions)).unwrap();
+        assert_eq!(parsed["effortLevel"], "medium");
+        assert!(parsed["permissions"]["allow"][0]
             .as_str()
             .unwrap()
             .starts_with("mcp__plugin_client-a_figma__"));
-        // The settings are not in the folder of a formation: a folder there would be listed as one.
-        assert_eq!(settings, config.join("child-settings/alpha-api-fix.json"));
-        assert!(formation_names(&config, None).is_empty());
-        // A name that is no name of a formation or child never becomes a path.
-        for bad in ["../x", "A", "", "a/b"] {
-            assert!(
-                write_child_files_in(&config, bad, "a", plugins.clone()).is_err(),
-                "{bad}"
-            );
-            assert!(
-                write_child_files_in(&config, "alpha", bad, plugins.clone()).is_err(),
-                "{bad}"
-            );
+        assert!(parsed["permissions"]["deny"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("Edit(//Users/pc/.local/share/tsunagiai/plugins/**)")));
+        std::fs::remove_dir_all(&config).unwrap();
+    }
+
+    #[test]
+    fn worker_start_args_starts_a_remote_claude_dispatch_on_the_leaders_orca() {
+        let args = worker_start_args("run_1", "mac-studio", "/srv/w/a", "api-fix", Some("term_0"));
+        assert_eq!(
+            args,
+            [
+                "orchestration",
+                "worker-start",
+                "--on=mac-studio",
+                "--worktree=path:/srv/w/a",
+                "--agent=claude",
+                "--keep-open",
+                "--run=run_1",
+                "--task-title=api-fix",
+                "--spec-file=-",
+                "--from=term_0",
+                "--json",
+                "--environment=local",
+            ]
+        );
+        let no_from = worker_start_args("run_1", "mac-studio", "/srv/w/a", "api-fix", None);
+        assert!(!no_from.iter().any(|a| a.starts_with("--from=")));
+    }
+
+    #[test]
+    fn worker_started_of_reads_dispatch_handle_and_optional_pane_key() {
+        // Orca's concise view: `terminal` is a handle string, no `paneKey`.
+        let concise = json!({"dispatchId": "ctx_1", "terminal": "term_a", "state": "ready"});
+        assert_eq!(
+            worker_started_of(&concise).unwrap(),
+            ("ctx_1".into(), "term_a".into(), None)
+        );
+        // Object form with `handle` and `paneKey`.
+        let full = json!({
+            "dispatch": {"id": "ctx_2"},
+            "terminal": {"handle": "term_b", "paneKey": "tab1:leaf2"}
+        });
+        assert_eq!(
+            worker_started_of(&full).unwrap(),
+            ("ctx_2".into(), "term_b".into(), Some("tab1:leaf2".into()))
+        );
+        for bad in [
+            json!({"terminal": "term_a"}),
+            json!({"dispatchId": "ctx_1"}),
+            json!({"dispatchId": "--bad", "terminal": "term_a"}),
+            json!({"dispatchId": "ctx_1", "terminal": "not a handle"}),
+        ] {
+            assert!(worker_started_of(&bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn pane_key_of_terminal_resolves_pane_key_or_tab_and_leaf_ids() {
+        let list = json!({
+            "terminals": [
+                {"handle": "term_a", "tabId": "t1", "leafId": "l2"},
+                {"handle": "term_b", "paneKey": "t3:l4"}
+            ]
+        });
+        assert_eq!(
+            pane_key_of_terminal(&list, "term_a").as_deref(),
+            Some("t1:l2")
+        );
+        assert_eq!(
+            pane_key_of_terminal(&list, "term_b").as_deref(),
+            Some("t3:l4")
+        );
+        assert_eq!(pane_key_of_terminal(&list, "term_missing"), None);
+    }
+
+    #[test]
+    fn a_remote_dispatch_stopped_by_worker_stop_skips_terminal_close() {
+        let config = temp_dir("stop-remote-dispatch");
+        recorded_saved(&config, "mac-studio");
+        update_meta(&config, F, |m| {
+            m.dispatches.insert("a".into(), "ctx_remote".into());
+        })
+        .unwrap();
+        let saved = Saved::new(Ok(ps_with(remote_child())));
+        let orca = Calls::new();
+        let done = stop_with(&config, F, "a", &|args| saved.read(args), &|args| {
+            orca.run(args)?;
+            Ok(json!({"processAction": "closed_agent_terminal"}))
+        })
+        .unwrap();
+        assert_eq!(done["dispatchStopped"], true);
+        assert_eq!(done["terminalClosed"], true);
+        // `worker-stop` runs on `LOCAL` (the leader's Orca), and `terminal close` is not called.
+        assert_eq!(orca.names(), ["orchestration worker-stop"]);
+        assert_eq!(orca.0.borrow()[0], worker_stop_args("ctx_remote", LOCAL));
+        std::fs::remove_dir_all(&config).unwrap();
+    }
+
+    #[test]
+    fn a_settled_remote_dispatch_uses_worker_release_when_worker_stop_returns_none() {
+        let config = temp_dir("stop-remote-release");
+        recorded_saved(&config, "mac-studio");
+        update_meta(&config, F, |m| {
+            m.dispatches.insert("a".into(), "ctx_settled".into());
+        })
+        .unwrap();
+        let saved = Saved::new(Ok(ps_with(remote_child())));
+        // Case 1: worker-release closes the terminal -> no `terminal close`.
+        let orca = Calls::new();
+        let done = stop_with(&config, F, "a", &|args| saved.read(args), &|args| {
+            orca.run(args)?;
+            if args[1] == "worker-stop" {
+                Ok(json!({"processAction": "none"}))
+            } else {
+                Ok(json!({"processAction": "closed_agent_terminal"}))
+            }
+        })
+        .unwrap();
+        assert_eq!(done["dispatchStopped"], true);
+        assert_eq!(done["terminalClosed"], true);
+        assert_eq!(
+            orca.names(),
+            ["orchestration worker-stop", "orchestration worker-release"]
+        );
+        assert_eq!(orca.0.borrow()[0], worker_stop_args("ctx_settled", LOCAL));
+        assert_eq!(
+            orca.0.borrow()[1],
+            worker_release_args("ctx_settled", LOCAL)
+        );
+        // Case 2: worker-release returns `none` (e.g. unsupervised or already released) -> falls back to `terminal close` on child's environment.
+        let orca = Calls::new();
+        let done = stop_with(&config, F, "a", &|args| saved.read(args), &|args| {
+            orca.run(args)?;
+            Ok(json!({"processAction": "none"}))
+        })
+        .unwrap();
+        assert_eq!(done["dispatchStopped"], true);
+        assert_eq!(done["terminalClosed"], true);
+        assert_eq!(
+            orca.names(),
+            [
+                "orchestration worker-stop",
+                "orchestration worker-release",
+                "terminal close"
+            ]
+        );
+        assert_eq!(
+            orca.0.borrow()[2],
+            terminal_close_args("term_a", "mac-studio")
+        );
         std::fs::remove_dir_all(&config).unwrap();
     }
 

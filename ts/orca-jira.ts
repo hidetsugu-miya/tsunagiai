@@ -14,8 +14,8 @@ import { $, span, tag } from "./dom.js";
 import { logError, type Notice, setNotice, showFailure } from "./error-card.js";
 import { PLUS_SVG, RELOAD_SVG, SETTINGS_SVG } from "./icons.js";
 import { invoke } from "./ipc.js";
-import { currentScreen } from "./nav.js";
-import { listedProjectName, THIS_MACHINE } from "./orca.js";
+
+const THIS_MACHINE = "このマシン";
 
 // What the part shows: nothing yet, the first read, no connection, a read of the connection or of the boards that failed, or the board with its sections.
 type Stage = "idle" | "loading" | "none" | "failed" | "ready";
@@ -32,6 +32,9 @@ interface Section {
 let openIssue: (key: string, boardId: number) => void = () => {};
 // 「＋」 was pressed (#874): the screen opens the tab of a new ticket, with the board the list shows and the sprint it has chosen (none for the backlog).
 let newIssue: (boardId: number, sprintId: number | null) => void = () => {};
+// Whether this host window/screen is active (for drawing notices), and how to resolve a project's display name for copy rows.
+let active: () => boolean = () => true;
+let projectName: (environment: string | null, project: string) => string | null | undefined = () => null;
 
 // Whose connection the part reads: the environment (null for this machine) and the key of the project, as the commands take them.
 export interface JiraPlace {
@@ -176,7 +179,7 @@ let noticed = new Set<string>();
 // Also called when another screen is shown (`watchFiles` of orca.ts), which takes the cards off: the part keeps `on` while its screen is left.
 export function drawNotices() {
   const want = new Map<string, Notice>();
-  if (on && currentScreen() === "orca") {
+  if (on && active()) {
     if (stage === "failed") want.set(NOTICE_READ, { text: failure, actions: [{ label: "再読み込み", run: () => void read() }] });
     if (stage === "ready" && sprintNote !== null) want.set(NOTICE_SPRINTS, { text: sprintNote });
     if (stage === "ready") {
@@ -261,7 +264,7 @@ function drawCopies() {
 
 function copyRow(from: JiraConnection) {
   const row = tag("div", "orca-jira-copy-row");
-  const name = tag("div", "orca-jira-copy-name", listedProjectName(from.environment, from.project) ?? from.project);
+  const name = tag("div", "orca-jira-copy-name", projectName(from.environment, from.project) ?? from.project);
   name.append(span("orca-jira-copy-chip", from.environment ?? THIS_MACHINE));
   const text = tag("div", "orca-jira-copy-text");
   text.append(name, tag("div", "orca-jira-copy-meta", [from.site.replace(/^https:\/\//, ""), from.email].filter((s) => s !== "").join(" ・ ")));
@@ -587,9 +590,16 @@ export function refreshOrcaJira() {
   if (stage === "failed") void read();
 }
 
-export function initOrcaJira(on: { open: (key: string, boardId: number) => void; create: (boardId: number, sprintId: number | null) => void }) {
+export function initOrcaJira(on: {
+  open: (key: string, boardId: number) => void;
+  create: (boardId: number, sprintId: number | null) => void;
+  active?: () => boolean;
+  projectName?: (environment: string | null, project: string) => string | null | undefined;
+}) {
   openIssue = on.open;
   newIssue = on.create;
+  active = on.active ?? (() => true);
+  projectName = on.projectName ?? (() => null);
   $("orca-jira-new").innerHTML = PLUS_SVG;
   $("orca-jira-new").onclick = () => boardId !== null && newIssue(boardId, sprints.some((s) => String(s.id) === sprintPick) ? Number(sprintPick) : null);
   $("orca-jira-reload").innerHTML = RELOAD_SVG;

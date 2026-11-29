@@ -4,7 +4,7 @@ import type { OrcaSaved } from "../../ts/bindings/OrcaSaved";
 import type { OrcaStarted } from "../../ts/bindings/OrcaStarted";
 import type { PaneLayout } from "../../ts/bindings/PaneLayout";
 import type { PaneNode } from "../../ts/bindings/PaneNode";
-import { askScreen, boot, callsOf, claudeReady, chooseAppearance, chooseOption, chooseTheme, copiedTexts, count, fire, formationEntry, formationList, fontSettings, ghosttyImport, holds, huge, image, inbox, isoDate, listedChild, logged, mock, note, onceId, orcaRow, orcaTerminal, orcaWorktree, PNG, popoutTab, rejects, release, sendPopout, sendStream, sendTerm, setClock, slackLoad, setDark, stubClipboard, terminalThemes, textsOf, timers, todoData, waitForCalls, waitForCard, waitForCount, WARN_CARDS, CARD, CARDS } from "../support";
+import { askScreen, boot, callsOf, claudeReady, chooseAppearance, chooseOption, chooseTheme, copiedTexts, count, databaseRecords, fire, formationEntry, formationList, fontSettings, ghosttyImport, holds, huge, image, inbox, isoDate, jiraDetail, jiraProject, listedChild, logged, mock, note, onceId, orcaRow, orcaTerminal, orcaWorktree, PNG, popoutTab, rejects, release, sendClaudeCode, sendPopout, sendStream, sendTerm, setClock, slackLoad, setDark, stubClipboard, terminalThemes, textsOf, timers, todoData, waitForCalls, waitForCard, waitForCount, WARN_CARDS, CARD, CARDS } from "../support";
 import { beside, claudeTab, CONTENT, filesToggle, onThisMachine, openOrca, orcaOverview, pickItem, project, sample, selectedTab, showAgain, streamList, studio, tabOf, tabTitles, typeIn, waitForText, worktrees } from "../orca-support";
 
 // example-app with a second worktree, so that the plus asks which one (A-16); example-api keeps its one.
@@ -4234,6 +4234,80 @@ describe("orca: a tab in a window of its own (A-46)", () => {
     expect(await tabTitles()).toEqual(["Write the docs", "bash"]);
   });
 
+  it("opens a file and a diff in the main work pane when a popout window's right pane asks for them, and reacts to delete, move and branch switch", async () => {
+    await open({ orca_popout_main: [shell] });
+    await awayIs([zsh]);
+    await mock("orca_file_read", { content: "fn main() {}\n", crlf: false, signature: "s1", language: "rust" });
+    await sendPopout({ kind: "openFile", tab: zsh, path: "/work/example-app", relative: "src/main.rs" });
+    await browser.waitUntil(async () => (await tabTitles()).includes("main.rs"), { timeoutMsg: "file tab never opened" });
+
+    // Move updates the open editor tab title.
+    await sendPopout({ kind: "fileMoved", tab: zsh, path: "/work/example-app", from: "src/main.rs", to: "src/app.rs" });
+    await browser.waitUntil(async () => (await tabTitles()).includes("app.rs"), { timeoutMsg: "moved file tab never updated" });
+    expect(await tabTitles()).not.toContain("main.rs");
+
+    // Delete closes the open editor tab.
+    await sendPopout({ kind: "filesDeleted", tab: zsh, path: "/work/example-app", deleted: [{ relative: "src/app.rs", folder: false }] });
+    await browser.waitUntil(async () => !(await tabTitles()).includes("app.rs"), { timeoutMsg: "deleted file tab never closed" });
+
+    // Open diff (working tree and commit).
+    await mock("orca_file_diff", { rows: [], missing: false, binary: false });
+    await sendPopout({ kind: "openDiff", tab: zsh, path: "/work/example-app", relative: "src/lib.rs", commit: null });
+    await browser.waitUntil(async () => (await tabTitles()).includes("lib.rs"), { timeoutMsg: "diff tab never opened" });
+
+    await mock("orca_commit_file_diff", { rows: [], missing: false, binary: false });
+    await sendPopout({
+      kind: "openDiff",
+      tab: zsh,
+      path: "/work/example-app",
+      relative: "src/lib.rs",
+      commit: { id: "abc123", shortId: "abc", parentId: "def456", oldRelative: null },
+    });
+    await browser.waitUntil(async () => (await tabTitles()).includes("lib.rs abc"), { timeoutMsg: "commit diff tab never opened" });
+
+    // Branch switched triggers a refresh of the Orca list.
+    const reread = await mock("orca_overview", overview());
+    await sendPopout({ kind: "branchSwitched", tab: zsh, path: "/work/example-app", branch: "feat/x" });
+    await waitForCalls(reread);
+  });
+
+  it("opens database, Jira and Todo tabs in the main work pane when a popout window's right pane asks for them, and focuses an existing Todo popout", async () => {
+    const existingTodo = popoutTab("todo:k2", "", "Plan trip", { project: "todo", label: "", files: null, content: { kind: "todo", id: "k2" } });
+    await open({
+      orca_popout_main: [shell, existingTodo],
+      database_records: databaseRecords(["id"], []),
+      jira_issue: jiraDetail("APP-101", { summary: "Search pagination" }),
+      jira_sprints: [],
+      jira_create_meta: [jiraProject("10000", "APP", "App")],
+      todoist_load: todoData(),
+    });
+    await awayIs([zsh]);
+
+    // Open database table and SQL query, then close on databaseGone.
+    await sendPopout({ kind: "openDatabaseTable", tab: zsh, connection: "p1", name: "Local MySQL", database: "shop", table: "orders" });
+    await browser.waitUntil(async () => (await tabTitles()).includes("orders · Local MySQL"), { timeoutMsg: "db table tab never opened" });
+    await sendPopout({ kind: "openDatabaseQuery", tab: zsh, connection: "p1", name: "Local MySQL", database: "shop" });
+    await browser.waitUntil(async () => (await tabTitles()).includes("SQL · shop · Local MySQL"), { timeoutMsg: "db query tab never opened" });
+    await sendPopout({ kind: "databaseGone", tab: zsh, connection: "p1" });
+    await browser.waitUntil(async () => !(await tabTitles()).includes("orders · Local MySQL") && !(await tabTitles()).includes("SQL · shop · Local MySQL"), { timeoutMsg: "db tabs never closed" });
+
+    // Open Jira ticket and new Jira ticket.
+    await sendPopout({ kind: "openJira", tab: zsh, key: "APP-101", boardId: 7 });
+    await browser.waitUntil(async () => (await tabTitles()).includes("APP-101"), { timeoutMsg: "jira tab never opened" });
+    await sendPopout({ kind: "openJiraNew", tab: zsh, boardId: 7, sprintId: 42 });
+    await browser.waitUntil(async () => (await tabTitles()).includes("新しいチケット"), { timeoutMsg: "new jira tab never opened" });
+
+    // Open Todo task -> opens tab in main work pane.
+    await sendPopout({ kind: "openTodo", tab: zsh, id: "k1" });
+    await browser.waitUntil(async () => (await tabTitles()).includes("Write report"), { timeoutMsg: "todo tab never opened" });
+
+    // Open Todo task that already has a popout window -> focuses that window instead of opening a tab.
+    const focused = await mock("orca_popout_focus", null);
+    await sendPopout({ kind: "openTodo", tab: zsh, id: "k2" });
+    expect(await waitForCalls(focused)).toEqual([{ tab: "todo:k2" }]);
+    expect(await tabTitles()).not.toContain("Plan trip");
+  });
+
   // A file (A-18) and the scratchpad (A-29): the editor of a tab is held by the page that shows it, so the tab is saved and closed here before the window opens it again.
   describe("a file", () => {
     const memo = { relative: ".orca/scratchpad/memo.md", existed: false };
@@ -4394,6 +4468,25 @@ describe("orca: a tab in a window of its own (A-46)", () => {
       expect(await callsOf(updated)).toEqual([]);
       expect(await callsOf(ended)).toEqual([]);
       expect(await away()).toEqual([FILE]);
+    });
+
+    it("updates a popped-out file's path and title when moved, pushes orca_popout_update, and restores at the new path", async () => {
+      await openMemo();
+      await popOut(FILE);
+      await awayIs([FILE]);
+      const updated = await mock("orca_popout_update", null);
+      await sendPopout({ kind: "fileMoved", tab: FILE, path: "/work/example-app", from: memo.relative, to: ".orca/scratchpad/done.md" });
+      expect(await waitForCalls(updated)).toEqual([
+        {
+          was: FILE,
+          tab: { ...inWindow, title: "done.md", content: { kind: "file", path: "/work/example-app", relative: ".orca/scratchpad/done.md", server: null } },
+        },
+      ]);
+      const read = await mock("orca_file_read", fileText("moved note\n"));
+      await sendPopout({ kind: "restore", tab: FILE });
+      await awayIs([]);
+      await browser.waitUntil(async () => (await tabTitles()).includes("done.md"), { timeoutMsg: "restored tab did not use the moved name" });
+      expect(await waitForCalls(read)).toEqual([{ path: "/work/example-app", relative: ".orca/scratchpad/done.md", environment: null }]);
     });
   });
 });
@@ -5727,7 +5820,7 @@ describe("orca: Claude Code opens an HTML preview (A-45)", () => {
   const layout = (root: PaneNode, focus: string): PaneLayout => ({ root, focus });
   const callsWith = async (kind: string) => (await callsOf("orca_panes")).filter((c) => (c as { op: { kind: string } | null }).op?.kind === kind);
   // The tab as `orca_popout_open` takes it: the file in a window of its own (A-46).
-  const inWindow = (path = request.path, relative = request.relative) => popoutTab(tab, "", "page.html", { label: "", content: { kind: "file", path, relative, server: null } });
+  const inWindow = (path = request.path, relative = request.relative, branch = "feat/a") => popoutTab(tab, "", "page.html", { label: "", files: { path, label: `example-app ・ ${branch}`, branch }, content: { kind: "file", path, relative, server: null } });
   // The tabs the latest call of `orca_panes` says are in a window.
   const awayIs = (want: string[]) => browser.waitUntil(async () => JSON.stringify(((await callsOf("orca_panes")).at(-1) as { away: string[] }).away) === JSON.stringify(want), { timeoutMsg: `the tabs in a window never became ${want.join()}` });
   const inPane = () => browser.waitUntil(async () => (await tabTitles()).includes("page.html"), { timeoutMsg: "the tab never stayed in its pane" });
@@ -5819,7 +5912,7 @@ describe("orca: Claude Code opens an HTML preview (A-45)", () => {
     expect(await callsOf(overview)).toHaveLength(1);
     expect(await callsOf("orca_file_read")).toEqual([]);
     await release(overview, orcaOverview(sample(), [...worktrees(), made]));
-    expect(await waitForCalls("orca_popout_open")).toEqual([{ tab: inWindow("/work/example-app-b", "page.html") }]);
+    expect(await waitForCalls("orca_popout_open")).toEqual([{ tab: inWindow("/work/example-app-b", "page.html", "feat/b") }]);
   });
 
   it("opens nothing when the check of Rust refuses, and the answer holds its reason", async () => {
@@ -5906,5 +5999,244 @@ describe("orca: the state of a formation's child", () => {
     await expect($("#nav-orca")).toHaveAttribute("aria-label", "開発（確認待ち 1 件）");
     await expect($("#orca-bell-count")).toHaveText("1");
     expect(await marked()).toBe(false);
+  });
+});
+
+// A-6, A-8, A-19, A-51 (#1660, #1661): running plugin agent tabs from Settings > Plugins appear in the Orca project list, active (bell ON) list, search, sidebar working indicator, and mount their shared workspace in #orca-plugin.
+describe("orca: running plugin tabs (A-8, A-51)", () => {
+  const plugin = (folder: string, name = folder) => ({ folder, name, path: `/Users/me/.local/share/tsunagiai/plugins/${folder}`, skills: [] });
+  const startPlugin = async (
+    overview = orcaOverview([orcaRow("example-app", "feat/a", "Write the docs", { minutes: 2 })], [orcaWorktree("example-app", "feat/a")]),
+    list = [plugin("my-review-plugin"), plugin("other-plugin")],
+    extra: Record<string, unknown> = {},
+  ) => {
+    await boot({
+      inbox: inbox(),
+      orca_overview: overview,
+      plugins_list: list,
+      plugin_agents_available: { claude: true, agy: true },
+      ...extra,
+    });
+    await $("#nav-settings").click();
+    await $("#settings-tab-plugins").click();
+    await waitForCount("#plugin-list .plugin-row", list.length);
+    await $("#plugin-list .plugin-item:nth-child(1) .plugin-row").click();
+    await waitForCalls("claude_code_start");
+  };
+  const addAgyTab = async () => {
+    await $("#plugin-tab-add").click();
+    await $('.menu[role="menu"]').waitForDisplayed();
+    await $(".menu").$("button=Antigravity を起動").click();
+    await waitForCalls("claude_code_start", 2);
+  };
+
+  it("shows running plugin with Plugin chip and agent tabs in the project list and counts them in the sidebar", async () => {
+    await startPlugin();
+    await addAgyTab();
+    // 1 working Orca session + 2 running plugin tabs = 3 working.
+    await expect($("#nav-orca")).toHaveAttribute("aria-label", "開発（作業中 3 件）");
+    expect(await marked()).toBe(true);
+
+    await $("#nav-orca").click();
+    await expect($("#orca")).toBeDisplayed();
+    const proj = $('#orca-feed .orca-plugin-project[data-plugin="my-review-plugin"]');
+    await expect(proj).toBeDisplayed();
+    await expect(proj.$(".orca-project-name")).toHaveText("my-review-plugin");
+    await expect(proj.$(".orca-plugin-chip")).toHaveText("Plugin");
+
+    expect(await textsOf('#orca-feed .orca-plugin-tab[data-plugin="my-review-plugin"] .orca-worktree-branch')).toEqual(["Claude Code", "Antigravity"]);
+    expect(
+      await browser.execute(() => [...document.querySelectorAll('#orca-feed .orca-plugin-tab[data-plugin="my-review-plugin"] .orca-ic')].map((el) => el.getAttribute("data-status"))),
+    ).toEqual(["working", "working"]);
+    expect(
+      await browser.execute(() => [...document.querySelectorAll('#orca-feed .orca-plugin-tab[data-plugin="my-review-plugin"] .orca-worktree-agent')].map((el) => el.getAttribute("aria-label"))),
+    ).toEqual(["Claude", "Antigravity"]);
+  });
+
+  it("mounts the plugin workspace in #orca-plugin on click, supports tab switching, + menu, and bell ON cards", async () => {
+    await startPlugin();
+    await addAgyTab();
+    await $("#nav-orca").click();
+    await expect($("#orca")).toBeDisplayed();
+
+    // Click the first tab row in the project list -> mounts workspace in #orca-plugin without leaving #orca or restarting PTY.
+    await $('#orca-feed .orca-plugin-tab[data-plugin-tab="plugin:my-review-plugin/1"]').click();
+    await expect($("#orca")).toBeDisplayed();
+    await expect($("#orca-plugin")).toBeDisplayed();
+    await expect($("#orca-plugin #plugin-workspace")).toExist();
+    await expect($("#orca-session")).not.toBeDisplayed();
+    await expect($("#formation")).not.toBeDisplayed();
+    await expect($("#settings-panel-plugins")).not.toBeDisplayed();
+    await expect($("#plugin-tabs .plugin-tab:nth-child(1) .plugin-tab-btn")).toHaveAttribute("aria-selected", "true");
+    await expect($('#orca-feed .orca-plugin-project[data-plugin="my-review-plugin"]')).toHaveAttribute("aria-pressed", "true");
+    await expect($('#orca-feed .orca-plugin-tab[data-plugin-tab="plugin:my-review-plugin/1"]')).toHaveAttribute("aria-pressed", "true");
+    expect((await callsOf("claude_code_start")).length).toBe(2);
+
+    // Switching tabs in #plugin-tabs updates the left list pressed state.
+    await $("#plugin-tabs .plugin-tab:nth-child(2) .plugin-tab-btn").click();
+    await expect($("#plugin-tabs .plugin-tab:nth-child(2) .plugin-tab-btn")).toHaveAttribute("aria-selected", "true");
+    await expect($('#orca-feed .orca-plugin-tab[data-plugin-tab="plugin:my-review-plugin/2"]')).toHaveAttribute("aria-pressed", "true");
+    await expect($('#orca-feed .orca-plugin-tab[data-plugin-tab="plugin:my-review-plugin/1"]')).toHaveAttribute("aria-pressed", "false");
+
+    // Adding a tab from the + menu in #orca-plugin launches a new PTY and updates the list.
+    await $("#plugin-tab-add").click();
+    await $('.menu[role="menu"]').waitForDisplayed();
+    await $(".menu").$("button=Claude を起動（auto）").click();
+    await waitForCalls("claude_code_start", 3);
+    expect(await textsOf("#plugin-tabs .plugin-tab-title")).toEqual(["Claude Code", "Antigravity", "Claude Code 2"]);
+    expect(await textsOf('#orca-feed .orca-plugin-tab[data-plugin="my-review-plugin"] .orca-worktree-branch')).toEqual(["Claude Code", "Antigravity", "Claude Code 2"]);
+
+    // Press the bell -> active list shows plugin cards; clicking Antigravity card switches tab in #orca-plugin.
+    await $("#orca-bell").click();
+    await expect($("#orca-bell")).toHaveAttribute("aria-pressed", "true");
+    const agyCard = $('#orca-feed .orca-plugin-active[data-plugin-tab="plugin:my-review-plugin/2"]');
+    await expect(agyCard).toBeDisplayed();
+    await expect(agyCard.$(".orca-active-title")).toHaveText("Antigravity");
+    await expect(agyCard.$(".orca-active-time")).toHaveText("作業中");
+    await expect(agyCard.$(".orca-plugin-chip")).toHaveText("Plugin");
+    await expect(agyCard.$(".orca-active-project")).toHaveText("my-review-plugin");
+    await expect(agyCard.$(".orca-ic")).toHaveAttribute("data-status", "working");
+
+    await agyCard.click();
+    await expect($("#orca-plugin")).toBeDisplayed();
+    await expect($("#plugin-tabs .plugin-tab:nth-child(2) .plugin-tab-btn")).toHaveAttribute("aria-selected", "true");
+    await expect(agyCard).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("filters running plugins in search with bold highlights and mounts #orca-plugin on Enter", async () => {
+    await startPlugin();
+    await $("#nav-orca").click();
+    await $("#orca-search-open").click();
+    await $("#orca-search-input").setValue("review");
+    expect(await count("#orca-feed .orca-project")).toBe(1);
+    const proj = $('#orca-feed .orca-plugin-project[data-plugin="my-review-plugin"]');
+    await expect(proj).toHaveAttribute("data-cursor", "true");
+    await expect(proj.$(".orca-project-name b")).toHaveText("review");
+    await browser.keys("Enter");
+    await expect($("#orca")).toBeDisplayed();
+    await expect($("#orca-plugin")).toBeDisplayed();
+    await expect($("#orca-plugin #plugin-workspace")).toExist();
+    await expect($("#orca-session")).not.toBeDisplayed();
+  });
+
+  it("edits plugin files in #orca-plugin, toggles the list, switches exclusively with projects and formations, and restores on screen return", async () => {
+    await startPlugin(
+      orcaOverview([orcaRow("example-app", "feat/a", "Write the docs", { minutes: 2 })], [orcaWorktree("example-app", "feat/a")]),
+      [plugin("my-review-plugin")],
+      {
+        plugin_files: [{ name: "README.md", folder: false }],
+        plugin_file_read: { content: "# Plugin\n", language: "markdown", signature: "sig-1", crlf: false },
+        formation_list: formationList([formationEntry("team-a")]),
+        formation_orchestrator: { handle: "term_lead", environment: "local" },
+      },
+    );
+    await $("#nav-orca").click();
+    await expect($("#orca")).toBeDisplayed();
+
+    // Select plugin -> #orca-plugin shown, file tree populated, file opens and edits.
+    await $('#orca-feed .orca-plugin-project[data-plugin="my-review-plugin"]').click();
+    await expect($("#orca-plugin")).toBeDisplayed();
+    await waitForCount("#plugin-tree .plugin-file", 1);
+    await browser.execute(() => {
+      document.querySelector('#plugin-tree .plugin-file[data-path="README.md"]')!.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true }));
+    });
+    await waitForCount("#plugin-tabs .plugin-tab", 2);
+    await browser.waitUntil(async () => $(".plugin-edit-body .cm-content").isExisting(), { timeoutMsg: "editor did not load" });
+    await typeIn("x", ".plugin-edit-body");
+    await waitForCount("#plugin-tabs .plugin-tab-dirty", 1);
+
+    // Collapsing the project list shows #plugin-list-toggle in .plugin-tabbar to restore it.
+    await $("#orca-list-toggle").click();
+    await expect($("#orca-list")).not.toBeDisplayed();
+    await expect($("#plugin-list-toggle")).toBeDisplayed();
+    await $("#plugin-list-toggle").click();
+    await expect($("#orca-list")).toBeDisplayed();
+    await expect($("#plugin-list-toggle")).not.toBeDisplayed();
+
+    // Selecting an Orca project hides #orca-plugin and shows #orca-session.
+    await $('#orca-feed .orca-project[data-key="proj_example-app"]').click();
+    await expect($("#orca-session")).toBeDisplayed();
+    await expect($("#orca-plugin")).not.toBeDisplayed();
+    await expect($("#formation")).not.toBeDisplayed();
+
+    // Selecting the plugin again restores #orca-plugin with unsaved editor state intact.
+    await $('#orca-feed .orca-plugin-project[data-plugin="my-review-plugin"]').click();
+    await expect($("#orca-plugin")).toBeDisplayed();
+    await expect($("#orca-session")).not.toBeDisplayed();
+    await expect($("#plugin-tabs .plugin-tab-dirty")).toExist();
+
+    // Selecting a formation hides #orca-plugin and shows #formation.
+    await waitForCount("#formation-list-feed .formation-row", 1);
+    await $("#formation-list-feed .formation-row").click();
+    await expect($("#formation")).toBeDisplayed();
+    await expect($("#orca-plugin")).not.toBeDisplayed();
+    await expect($("#orca-session")).not.toBeDisplayed();
+
+    // Selecting the plugin again hides #formation and shows #orca-plugin.
+    await $('#orca-feed .orca-plugin-project[data-plugin="my-review-plugin"]').click();
+    await expect($("#orca-plugin")).toBeDisplayed();
+    await expect($("#formation")).not.toBeDisplayed();
+    await expect($("#orca-session")).not.toBeDisplayed();
+
+    // Leaving to Mail and returning to Orca keeps #orca-plugin mounted with unsaved typing.
+    await $("#nav-mail").click();
+    await expect($("#orca")).not.toBeDisplayed();
+    await $("#nav-orca").click();
+    await expect($("#orca-plugin")).toBeDisplayed();
+    await expect($("#orca-plugin #plugin-workspace")).toExist();
+    await expect($("#orca-session")).not.toBeDisplayed();
+    await expect($("#plugin-tabs .plugin-tab-dirty")).toExist();
+  });
+
+  it("shows running plugins even when orca is missing", async () => {
+    await startPlugin(orcaOverview([], [], { state: "missing" }));
+    await expect($("#nav-orca")).toHaveAttribute("aria-label", "開発（作業中 1 件）");
+    await $("#nav-orca").click();
+    await expect($('#orca-feed .orca-plugin-project[data-plugin="my-review-plugin"]')).toBeDisplayed();
+    expect(await count("#orca-feed .feed-empty")).toBe(0);
+  });
+
+  it("removes plugin tabs when closed, when ended cleanly, or when deleted, and returns to #orca-session when the last tab ends", async () => {
+    await startPlugin(orcaOverview([], []));
+    await addAgyTab();
+    await expect($("#nav-orca")).toHaveAttribute("aria-label", "開発（作業中 2 件）");
+
+    // Mount in #orca-plugin on the development screen.
+    await $("#nav-orca").click();
+    await $('#orca-feed .orca-plugin-project[data-plugin="my-review-plugin"]').click();
+    await expect($("#orca-plugin")).toBeDisplayed();
+    await expect($("#orca-session")).not.toBeDisplayed();
+
+    // Closing tab 2 drops the count to 1 and keeps #orca-plugin open on tab 1.
+    await mock("claude_code_close", null);
+    await $("#plugin-tabs .plugin-tab:nth-child(2) .plugin-tab-close").click();
+    await expect($("#nav-orca")).toHaveAttribute("aria-label", "開発（作業中 1 件）");
+    await expect($("#orca-plugin")).toBeDisplayed();
+
+    // Clean exit of the last tab removes the plugin and returns to #orca-session.
+    await sendClaudeCode({ kind: "ended", message: "Claude Code が終わりました", clean: true }, 0);
+    await browser.waitUntil(async () => (await count("#orca-feed .orca-plugin-project")) === 0, { timeoutMsg: "ended plugin tab stayed in list" });
+    await expect($("#orca-plugin")).not.toBeDisplayed();
+    await expect($("#orca-session")).toBeDisplayed();
+    await expect($("#nav-orca")).toHaveAttribute("aria-label", "開発");
+    expect(await marked()).toBe(false);
+
+    // Deleting a plugin while selected in Orca clears selection so returning to Orca shows #orca-session.
+    await $("#nav-settings").click();
+    await $("#settings-tab-plugins").click();
+    await $("#plugin-list .plugin-item:nth-child(1) .plugin-row").click();
+    await waitForCalls("claude_code_start", 3);
+    await $("#nav-orca").click();
+    await $('#orca-feed .orca-plugin-project[data-plugin="my-review-plugin"]').click();
+    await expect($("#orca-plugin")).toBeDisplayed();
+
+    await mock("plugins_list", [plugin("other-plugin")]);
+    await $("#nav-settings").click();
+    await $("#settings-tab-plugins").click();
+    await browser.waitUntil(async () => !(await marked()), { timeoutMsg: "deleted plugin stayed in working indicator" });
+    await expect($("#nav-orca")).toHaveAttribute("aria-label", "開発");
+    await $("#nav-orca").click();
+    await expect($("#orca-plugin")).not.toBeDisplayed();
+    await expect($("#orca-session")).toBeDisplayed();
   });
 });

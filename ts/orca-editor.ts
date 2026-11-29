@@ -864,6 +864,17 @@ export async function holdFiles(target: string | null, project: string, path: st
   };
 }
 
+// Updates the relative path of an already-open file tab in place (e.g., when a popout file window receives the new path after a move), keeping its unsaved text, timer and editor state intact. False when no such file is open.
+export function renameFile(id: string, relative: string): boolean {
+  const f = files.get(id);
+  if (!f) return false;
+  if (f.relative === relative) return true;
+  f.relative = relative;
+  f.where.textContent = relative;
+  f.cm?.label(relative);
+  return true;
+}
+
 // Reads again, without a word, the files that the panes show now (the clock of the Orca screen, and a branch that changed), except those that `skip` names (the worktree and the path of the file from it): their disk is watched (A-18).
 export function refreshEditors(skip: (target: string | null, path: string, relative: string) => boolean = () => false) {
   for (const f of files.values()) if (f.el.isConnected && !skip(f.target, f.path, f.relative)) void reread(f);

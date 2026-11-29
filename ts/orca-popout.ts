@@ -8,14 +8,16 @@
 // What the editor of a file window opens next (the definition of a name, A-34) comes from the window by the same channel, and the screen shows it in its own pane.
 // The tab of a task of the Todo screen (T-11) is held here the same way, by its id `todo:{id}`, with a second owner: the Todo screen (`TodoPopoutHost`). The Orca screen never sees it (`syncPopouts` leaves it out), and the Todo screen sees only its own.
 // A task's tab of the Orca work pane (A-49) can be put in the same window; the window then goes back to where it came from (`home`): the button at the right end opens the tab in the work pane again, in the Todo screen's own windows the strip of the Todo screen.
+import type { OrcaDeleteEntry } from "./bindings/OrcaDeleteEntry";
 import type { PopoutAction } from "./bindings/PopoutAction";
 import type { PopoutTab } from "./bindings/PopoutTab";
 import { invoke } from "./ipc.js";
 import type { DefinitionOpen, DefinitionQuery } from "./orca-definition.js";
+import type { DiffCommit } from "./orca-diff.js";
 import { reserveId } from "./orca-editor.js";
 
 // What the screen does for the windows: draws itself again, closes a tab as its pane's × does (and says whether it was closed), opens a file again in its pane (the window of a file was put back), shows the definition that the editor of a window asked for,
-// opens a place that the definition tab of a window asked for, drops a connection that the database tab of a window found lost, and shows a failure.
+// opens a place that the definition tab of a window asked for, drops a connection that the database tab of a window found lost, handles actions from the window's right pane (open file / diff, branch switch, worktree pick, file delete / move), and shows a failure.
 export interface PopoutHost {
   changed: () => void;
   close: (project: string, tab: string) => Promise<boolean>;
@@ -23,6 +25,18 @@ export interface PopoutHost {
   definition: (query: DefinitionQuery) => void;
   place: (place: DefinitionOpen) => void;
   lost: (connection: string, error: string) => void;
+  openFile: (entry: PopoutTab, path: string, relative: string) => void;
+  openDiff: (entry: PopoutTab, path: string, relative: string, commit: DiffCommit | null) => void;
+  branchSwitched: (entry: PopoutTab, path: string, branch: string) => void;
+  worktreePicked: (entry: PopoutTab, path: string, name: string, gitBranch: string) => void;
+  filesDeleted: (entry: PopoutTab, path: string, deleted: OrcaDeleteEntry[]) => void;
+  fileMoved: (entry: PopoutTab, path: string, from: string, to: string) => void;
+  openDatabaseTable: (entry: PopoutTab, connection: string, name: string, database: string, table: string) => void;
+  openDatabaseQuery: (entry: PopoutTab, connection: string, name: string, database: string) => void;
+  databaseGone: (connection: string) => void;
+  openJira: (entry: PopoutTab, key: string, boardId: number) => void;
+  openJiraNew: (entry: PopoutTab, boardId: number, sprintId: number | null) => void;
+  openTodo: (entry: PopoutTab, id: string) => void;
   failed: (e: unknown) => void;
 }
 
@@ -34,7 +48,27 @@ export interface TodoPopoutHost {
 }
 
 const windows = new Map<string, PopoutTab>();
-let host: PopoutHost = { changed: () => {}, close: async () => false, reopen: () => {}, definition: () => {}, place: () => {}, lost: () => {}, failed: () => {} };
+let host: PopoutHost = {
+  changed: () => {},
+  close: async () => false,
+  reopen: () => {},
+  definition: () => {},
+  place: () => {},
+  lost: () => {},
+  openFile: () => {},
+  openDiff: () => {},
+  branchSwitched: () => {},
+  worktreePicked: () => {},
+  filesDeleted: () => {},
+  fileMoved: () => {},
+  openDatabaseTable: () => {},
+  openDatabaseQuery: () => {},
+  databaseGone: () => {},
+  openJira: () => {},
+  openJiraNew: () => {},
+  openTodo: () => {},
+  failed: () => {},
+};
 
 // Whether the tab `tab` is in a window.
 export const isAway = (tab: string) => windows.has(tab);
@@ -113,6 +147,57 @@ async function act(action: PopoutAction) {
     if (entry !== undefined) host.lost(action.connection, action.error);
     return;
   }
+  if (action.kind === "openFile") {
+    if (entry !== undefined) host.openFile(entry, action.path, action.relative);
+    return;
+  }
+  if (action.kind === "openDiff") {
+    if (entry !== undefined) host.openDiff(entry, action.path, action.relative, action.commit);
+    return;
+  }
+  if (action.kind === "branchSwitched") {
+    if (entry !== undefined) host.branchSwitched(entry, action.path, action.branch);
+    return;
+  }
+  if (action.kind === "worktreePicked") {
+    if (entry !== undefined) host.worktreePicked(entry, action.path, action.name, action.gitBranch);
+    return;
+  }
+  if (action.kind === "filesDeleted") {
+    if (entry !== undefined) host.filesDeleted(entry, action.path, action.deleted);
+    return;
+  }
+  if (action.kind === "fileMoved") {
+    if (entry !== undefined) {
+      movePopoutFiles(entry.environment, entry.project, action.path, action.from, action.to);
+      host.fileMoved(entry, action.path, action.from, action.to);
+    }
+    return;
+  }
+  if (action.kind === "openDatabaseTable") {
+    if (entry !== undefined) host.openDatabaseTable(entry, action.connection, action.name, action.database, action.table);
+    return;
+  }
+  if (action.kind === "openDatabaseQuery") {
+    if (entry !== undefined) host.openDatabaseQuery(entry, action.connection, action.name, action.database);
+    return;
+  }
+  if (action.kind === "databaseGone") {
+    if (entry !== undefined) host.databaseGone(action.connection);
+    return;
+  }
+  if (action.kind === "openJira") {
+    if (entry !== undefined) host.openJira(entry, action.key, action.boardId);
+    return;
+  }
+  if (action.kind === "openJiraNew") {
+    if (entry !== undefined) host.openJiraNew(entry, action.boardId, action.sprintId);
+    return;
+  }
+  if (action.kind === "openTodo") {
+    if (entry !== undefined) host.openTodo(entry, action.id);
+    return;
+  }
   if (entry !== undefined && action.kind === "close" && entry.content.kind !== "file" && !(await host.close(entry.project, entry.tab))) return;
   // A tab that the close removed from the screen has ended its window already (the draw that followed it).
   if (windows.delete(action.tab) || entry === undefined) await invoke("orca_popout_end", { tab: action.tab }).catch(host.failed);
@@ -137,10 +222,23 @@ export const syncTodoPopouts = (look: (entry: PopoutTab) => PopoutTab | null | u
 // Whether a task has a window now (T-11): the Todo screen then keeps reading the tasks while it is hidden or another screen is shown, for the windows.
 export const hasTodoPopouts = () => [...windows.values()].some((entry) => entry.content.kind === "todo");
 
-// Tells each window of a task that the screen has read the tasks (T-11), by giving it its tab again: the page reads what the read kept (`todoist_cached`) and asks Todoist nothing, so the calls to Todoist stay one a period whatever the number of windows.
+// Updates any open file popout windows whose path is `from` or under folder `from` after a move to `to`, keeping `windows` and Rust's `slot.tab` in sync so later `orca_popout_update`, `restore` and `awayFile` use the new path.
+export function movePopoutFiles(environment: string | null, project: string, path: string, from: string, to: string) {
+  for (const [id, w] of windows) {
+    if (w.environment !== environment || w.project !== project || w.content.kind !== "file" || w.content.server !== null || w.content.path !== path) continue;
+    if (w.content.relative !== from && !w.content.relative.startsWith(`${from}/`)) continue;
+    const relative = to + w.content.relative.slice(from.length);
+    const title = relative.split("/").pop() || relative;
+    const next: PopoutTab = { ...w, title, content: { ...w.content, relative } };
+    windows.set(id, next);
+    invoke("orca_popout_update", { was: id, tab: next }).catch(host.failed);
+  }
+}
+
+// Tells each window (a task window for T-11, or an Orca tab window whose right pane may show Todo for A-49) that the screen has read the tasks, by giving it its tab again: the page reads what the read kept (`todoist_cached`) and asks Todoist nothing, so the calls to Todoist stay one a period whatever the number of windows.
 export function noticeTodoPopouts() {
   for (const [id, entry] of windows) {
-    if (entry.content.kind === "todo") invoke("orca_popout_update", { was: id, tab: entry }).catch(todoHost.failed);
+    invoke("orca_popout_update", { was: id, tab: entry }).catch(entry.content.kind === "todo" ? todoHost.failed : host.failed);
   }
 }
 

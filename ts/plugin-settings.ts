@@ -21,6 +21,20 @@ interface PaneTab {
   title: string;
   agent?: ClaudeCodeAgent;
   file?: string;
+  startedAt?: number;
+}
+
+export interface RunningPluginTab {
+  id: string;
+  label: string;
+  agent: ClaudeCodeAgent;
+  startedAt: number;
+}
+
+export interface RunningPlugin {
+  folder: string;
+  name: string;
+  tabs: RunningPluginTab[];
 }
 
 // The tabs a plugin has open, the one shown, and how many it has opened (overall and per agent, for tab numbering).
@@ -46,6 +60,44 @@ let busy = false;
 // Availability of CLIs on this Mac, refreshed each time the Plugins tab is shown.
 let agentsCache: PluginAgents | null = null;
 let agentsRead: Promise<PluginAgents> | null = null;
+// Listeners notified when running agent tabs or active tab selection change.
+const tabListeners = new Set<() => void>();
+// List toggle button prepended to `.plugin-tabbar` while mounted in `#orca-plugin` (A-23).
+let listToggleEl: HTMLButtonElement | null = null;
+
+export function setPluginListToggle(button: HTMLButtonElement) {
+  listToggleEl = button;
+  document.querySelector(".plugin-tabbar")?.prepend(button);
+}
+
+export function onPluginTabsChange(fn: () => void): () => void {
+  tabListeners.add(fn);
+  return () => tabListeners.delete(fn);
+}
+
+export function activePluginTab(folder: string): string | null {
+  return open.get(folder)?.active ?? null;
+}
+
+function notifyTabsChange() {
+  for (const fn of tabListeners) fn();
+}
+
+// Running agent tabs (`file === undefined`) grouped by plugin, for the development screen (A-8, A-51).
+export function runningPluginTabs(): RunningPlugin[] {
+  const result: RunningPlugin[] = [];
+  for (const [folder, o] of open) {
+    const tabs: RunningPluginTab[] = [];
+    for (const t of o.tabs) {
+      if (t.file !== undefined) continue;
+      tabs.push({ id: t.id, label: t.title, agent: t.agent ?? "claude", startedAt: t.startedAt ?? 0 });
+    }
+    if (tabs.length === 0) continue;
+    const name = plugins.find((p) => p.folder === folder)?.name ?? folder;
+    result.push({ folder, name, tabs });
+  }
+  return result;
+}
 
 const paneId = (folder: string, n: number) => `plugin:${folder}/${n}`;
 
@@ -82,9 +134,10 @@ function openTab(folder: string, agent: ClaudeCodeAgent = "claude") {
     const k = ++o.claudeCount;
     title = k === 1 ? "Claude Code" : `Claude Code ${k}`;
   }
-  o.tabs.push({ id, title, agent });
+  o.tabs.push({ id, title, agent, startedAt: Date.now() });
   o.active = id;
   open.set(folder, o);
+  notifyTabsChange();
 }
 
 // Opens the file `relative` of the plugin `folder` in a tab of its own, or shows its tab when it is open.
@@ -97,6 +150,7 @@ function openFile(folder: string, relative: string) {
   openEditor(folder, relative);
   if (folder === selected) drawTabs();
   syncPane();
+  notifyTabsChange();
 }
 
 // Ends the pane `id` of the plugin `folder` (for a file, closes its editor, which saves the typing first and stays when that fails) and takes its tab away; the tab next to it is shown in its place.
@@ -116,6 +170,7 @@ async function closeTab(folder: string, id: string) {
   if (o.active === id) o.active = (o.tabs[at] ?? o.tabs[at - 1])?.id ?? "";
   if (folder === selected) drawTabs();
   syncPane();
+  notifyTabsChange();
 }
 
 // Shows the editor of the file tab that is shown, or the terminal of the Claude Code tab that is shown, while the tab of the settings is in view, and hides them (the processes go on) while it is not: another tab or screen is shown, or the window is hidden. The first show of a pane starts Claude Code. The clock that reads the files again runs only while the tab is in view and a plugin is selected.
@@ -169,6 +224,7 @@ function drawTabs() {
         o.active = t.id;
         drawTabs();
         syncPane();
+        notifyTabsChange();
         // A tab shown again may hold what Claude Code of another tab wrote meanwhile.
         rereadFiles();
       };
@@ -211,6 +267,31 @@ function selectPlugin(folder: string) {
   syncPane();
 }
 
+// Mounts `#plugin-workspace` into `host`, selects `folder` (and `tabId` when given and open), and shows its active pane.
+export function mountPluginWorkspace(host: HTMLElement, folder: string, tabId?: string) {
+  const workspace = $("plugin-workspace");
+  if (workspace.parentElement !== host) host.append(workspace);
+  selected = folder;
+  const o = open.get(folder);
+  if (tabId !== undefined && o?.tabs.some((t) => t.id === tabId)) o.active = tabId;
+  else if (!o?.tabs.length) openTab(folder);
+  drawList();
+  drawTabs();
+  showTree(plugins.find((p) => p.folder === folder) ?? null);
+  syncPane();
+}
+
+// Unmounts `#plugin-workspace` from an external host (such as `#orca-plugin`) back into `#settings-panel-plugins`, hiding its panes without stopping running processes or dropping unsaved editors.
+export function unmountPluginWorkspace() {
+  const workspace = $("plugin-workspace");
+  const panel = $("settings-panel-plugins");
+  if (workspace.parentElement !== panel) {
+    hidePluginClaude();
+    panel.append(workspace);
+  }
+  if (listToggleEl) listToggleEl.hidden = true;
+}
+
 async function loadPlugins() {
   const seq = ++listSeq;
   let list: Plugin[];
@@ -222,31 +303,39 @@ async function loadPlugins() {
   if (seq !== listSeq) return;
   plugins = list;
   // A plugin that left the folder takes its panes (and their processes) with it.
+  let dropped = false;
   for (const [folder, o] of [...open]) {
     if (list.some((p) => p.folder === folder)) continue;
     for (const t of o.tabs) if (t.file === undefined) closeClaudeCode(t.id, OWNER);
     open.delete(folder);
     dropPlugin(folder);
     if (selected === folder) selected = null;
+    dropped = true;
   }
   drawList();
   drawTabs();
   showTree(plugins.find((p) => p.folder === selected) ?? null);
   syncPane();
+  if (dropped || open.size > 0) notifyTabsChange();
 }
 
-// The tab was shown: the plugins and available agents are read, and the pane of the plugin selected is shown.
+// The tab was shown: `#plugin-workspace` is returned to `#settings-panel-plugins`, the plugins and available agents are read, and the pane of the plugin selected is shown.
 export function showPluginsTab() {
+  const panel = $("settings-panel-plugins");
+  const workspace = $("plugin-workspace");
+  if (workspace.parentElement !== panel) panel.append(workspace);
+  if (listToggleEl) listToggleEl.hidden = true;
   agentsCache = null;
   void readAgents();
   void loadPlugins();
   syncPane();
 }
 
-// The tab or the settings are left.
+// The tab or the screen is left.
 export function hidePluginClaude() {
   closeMenu();
   hideClaudeCode(OWNER);
+  showEditor(null, null);
   watchFiles(false);
 }
 
@@ -289,7 +378,7 @@ async function createPlugin() {
 
 export function initPluginSettings() {
   initSplit($("settings-panel-plugins"), $("plugin-side-split"), { side: "left", min: 0.15, max: 0.4, initial: 0.2, property: "--plugin-list-w" });
-  initSplit($("settings-panel-plugins"), $("plugin-files-split"), { side: "right", min: 0.15, max: 0.4, initial: 0.22, property: "--plugin-files-w" });
+  initSplit($("plugin-workspace"), $("plugin-files-split"), { side: "right", min: 0.15, max: 0.4, initial: 0.22, property: "--plugin-files-w" });
   $("plugin-new").onclick = () => {
     const row = $("plugin-new-row");
     row.hidden = !row.hidden;
@@ -319,6 +408,7 @@ export function initPluginSettings() {
       if (o.active === gone.id) o.active = (o.tabs[at] ?? o.tabs[at - 1])?.id ?? "";
       if (folder === selected) drawTabs();
       syncPane();
+      notifyTabsChange();
     },
   });
   document.addEventListener("visibilitychange", syncPane);
