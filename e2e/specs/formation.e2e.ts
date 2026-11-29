@@ -54,7 +54,7 @@ describe("development screen: orchestration", () => {
     await $("#nav-orca").click();
     await expect($("#orca")).toBeDisplayed();
     expect(await browser.execute(() => ["footer-modes", "footer-mode-orca", "footer-mode-formation"].map((id) => document.getElementById(id)))).toEqual([null, null, null]);
-    expect(await browser.execute(() => [...document.querySelectorAll("#footer button")].map((b) => b.id))).toEqual(["footer-stats", "footer-bell"]);
+    expect(await browser.execute(() => [...document.querySelectorAll("#footer button")].map((b) => b.id))).toEqual(["footer-stats", "footer-ai", "footer-bell"]);
     await expect($("#footer-bell")).toBeDisplayed();
   });
 

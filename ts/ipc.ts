@@ -1,5 +1,6 @@
 // The commands of src-tauri (`invoke_handler`): each one's arguments and answer. The data types are ts-rs's (bindings/).
 // A command with no arguments is called as `invoke("inbox")`. An answer of `null` is what a Rust `()` or `None` becomes.
+import type { AiUsage } from "./bindings/AiUsage";
 import type { AppInfo } from "./bindings/AppInfo";
 import type { AttachedFile } from "./bindings/AttachedFile";
 import type { BrowsedDir } from "./bindings/BrowsedDir";
@@ -445,6 +446,12 @@ export interface Commands {
   orca_browse_dir: { args: { environment: string; path: string }; result: BrowsedDir };
   // A-48: the CPU (the load of a minute per core, in percent) and the memory of this Mac (`environment` null) and of each saved environment, from Orca's `diagnostics.memory`. A machine that fails has its `error` and no figure; the others are still returned. Only reads.
   machine_resources: { args: undefined; result: MachineResources[] };
+  // A-48 (#1652, #1653): Claude weekly usage read from `~/.local/share/tsunagiai/ai-usage.json` (`claude` is null when missing, corrupt or expired).
+  ai_usage: { args: undefined; result: AiUsage };
+  // A-48 (#1652, #1653): whether the launchd periodic fetcher for AI usage is installed and enabled.
+  ai_usage_launchd_status: { args: undefined; result: boolean };
+  // A-48 (#1652, #1653): enables or disables the launchd periodic fetcher for AI usage; answers the resulting enabled state.
+  ai_usage_launchd_set: { args: { enabled: boolean }; result: boolean };
   // A-10: puts the file `data` (base64, any kind, up to 20 MiB) in `.orca/drops/` of the worktree at `path` of the target `environment`, under its own `name` (a taken name gets `copy`, `copy 2`, ...), and answers `AttachedFile { text, bracketed }`: the text to type for it (the absolute path, one blank after it) and whether the terminal gets it as a bracketed paste (an image) or as typed text. Not tried again: a failure carries its message.
   orca_attach_file: { args: { path: string; name: string; data: string; environment: string | null }; result: AttachedFile };
   orca_drop_taken: { args: { path: string; dir: string; names: string[]; environment: string | null }; result: string[] };

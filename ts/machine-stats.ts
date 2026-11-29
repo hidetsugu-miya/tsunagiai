@@ -1,5 +1,7 @@
-// The load of the machines in the footer (A-48): for this Mac and for each saved environment, its CPU and its memory, and, pressed, the pane "リソース" from the right with the whole of them.
-// Rust reads Orca (`machine_resources` every 5 seconds); this module only reads that command and draws, as text. A read does not start while the window is hidden or while the one before it is not back, and the machines drawn are always the last answer, so a saved environment that left the list is not drawn or read again.
+// The load of the machines and the AI weekly usage in the footer (A-48): at the left (`#footer-stats`), CPU and memory of this Mac and each saved environment; before the bell (`#footer-ai`), Claude's weekly usage and reset time; pressed, either opens the pane "リソース" from the right with all of them.
+// Rust reads Orca (`machine_resources` every 5 seconds) and `~/.local/share/tsunagiai/ai-usage.json` (`ai_usage` every 60 seconds); this module only reads those commands and draws, as text. A read does not start while the window is hidden or while the one before it is not back, and the machines drawn are always the last answer, so a saved environment that left the list is not drawn or read again.
+import type { AiUsage } from "./bindings/AiUsage";
+import type { ClaudeUsage } from "./bindings/ClaudeUsage";
 import type { MachineResources } from "./bindings/MachineResources";
 import { $, el, span, tag } from "./dom.js";
 import { periodMs } from "./e2e-timers.js";
@@ -7,6 +9,7 @@ import { closeOtherPanes, registerPane } from "./footer.js";
 import { invoke } from "./ipc.js";
 
 const RESOURCES_MS = 5_000;
+const AI_USAGE_MS = 60_000;
 // A number at or over this is drawn in orange.
 const HOT = 80;
 const NONE = "—";
@@ -14,8 +17,24 @@ const NONE = "—";
 // The last answers; null until the first one is back.
 let resources: MachineResources[] | null = null;
 let readingResources = false;
+let aiUsage: AiUsage | null = null;
+let readingAi = false;
 
 const isOpen = () => !$("resource-pane").hidden;
+
+const pad2 = (n: number) => String(n).padStart(2, "0");
+
+// Local `MM/DD HH:MM` from Unix seconds.
+function formatReset(unixSecs: number): string {
+  const d = new Date(unixSecs * 1000);
+  return `${pad2(d.getMonth() + 1)}/${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+}
+
+// Active (unexpired) Claude usage, or null when missing or expired.
+function activeClaude(): ClaudeUsage | null {
+  const c = aiUsage?.claude ?? null;
+  return c !== null && c.resetsAt * 1000 > Date.now() ? c : null;
+}
 
 const num = (value: number | null) => {
   const node = tag("b", "stat-num", value === null ? NONE : `${value}%`);
@@ -48,6 +67,20 @@ function drawFooter() {
   button.replaceChildren(...resources.flatMap((m, i): Node[] => (i === 0 ? [machineChip(m)] : [tag("i", "stat-sep"), machineChip(m)])));
 }
 
+function drawAiFooter() {
+  const button = $("footer-ai");
+  if (aiUsage === null) {
+    button.hidden = true;
+    button.replaceChildren();
+    return;
+  }
+  const c = activeClaude();
+  const group = span("stat-group", "");
+  group.append(tag("i", "dot-ai dot-claude"), stat("Claude", c ? c.usedPercent : null), span("stat-limit", c ? formatReset(c.resetsAt) : NONE));
+  button.hidden = false;
+  button.replaceChildren(group);
+}
+
 // A line of the pane: the key, the number, and under them the small text (the load and the cores, the bytes, the reset) when there is one.
 function row(label: string, value: number | null, sub = "") {
   const node = el("res-row");
@@ -57,6 +90,15 @@ function row(label: string, value: number | null, sub = "") {
 }
 
 const gb = (bytes: number) => Number((bytes / 1024 ** 3).toFixed(1));
+
+function aiSection() {
+  const section = tag("section", "res-machine res-ai");
+  section.append(tag("h3", "", "AI 使用量（週次）"));
+  const c = activeClaude();
+  const sub = c ? `リセット ${formatReset(c.resetsAt)}（残り ${Math.max(0, 100 - c.usedPercent)}%）` : "";
+  section.append(row("Claude", c ? c.usedPercent : null, sub));
+  return section;
+}
 
 function machineSection(m: MachineResources) {
   const section = tag("section", "res-machine");
@@ -70,11 +112,12 @@ function machineSection(m: MachineResources) {
 
 function drawPane() {
   if (!isOpen()) return;
-  $("resource-pane-list").replaceChildren(...(resources ?? []).map(machineSection));
+  $("resource-pane-list").replaceChildren(aiSection(), ...(resources ?? []).map(machineSection));
 }
 
 const draw = () => {
   drawFooter();
+  drawAiFooter();
   drawPane();
 };
 
@@ -92,29 +135,53 @@ async function readResources() {
   }
 }
 
+// Reads the AI weekly usage snapshot; a failure leaves what was drawn.
+export async function refreshAiUsage() {
+  if (document.hidden || readingAi) return;
+  readingAi = true;
+  try {
+    aiUsage = await invoke("ai_usage");
+    draw();
+  } catch {
+    // Nothing to draw again.
+  } finally {
+    readingAi = false;
+  }
+}
+
+function setExpanded(open: boolean) {
+  const value = String(open);
+  $("footer-stats").setAttribute("aria-expanded", value);
+  $("footer-ai").setAttribute("aria-expanded", value);
+}
+
 function close() {
   $("resource-pane").hidden = true;
-  $("footer-stats").setAttribute("aria-expanded", "false");
+  setExpanded(false);
 }
 
 function toggle() {
   if (isOpen()) return close();
   closeOtherPanes("resources");
   $("resource-pane").hidden = false;
-  $("footer-stats").setAttribute("aria-expanded", "true");
+  setExpanded(true);
   drawPane();
   readResources();
+  refreshAiUsage();
 }
 
 export function initMachineStats() {
   registerPane("resources", close);
   $("footer-stats").onclick = toggle;
+  $("footer-ai").onclick = toggle;
   $("resource-pane-close").onclick = close;
-  // A press outside the pane (the footer's own button excepted, which toggles it) closes it.
+  // A press outside the pane (the footer's own buttons excepted, which toggle it) closes it.
   document.addEventListener("mousedown", (e) => {
     const target = e.target as Element;
-    if (isOpen() && !$("resource-pane").contains(target) && !$("footer-stats").contains(target)) close();
+    if (isOpen() && !$("resource-pane").contains(target) && !$("footer-stats").contains(target) && !$("footer-ai").contains(target)) close();
   });
   readResources();
+  refreshAiUsage();
   setInterval(readResources, periodMs("machineResources", RESOURCES_MS));
+  setInterval(refreshAiUsage, periodMs("aiUsage", AI_USAGE_MS));
 }
