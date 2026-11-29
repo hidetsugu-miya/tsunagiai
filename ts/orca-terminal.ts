@@ -18,6 +18,7 @@
 // Its keys and its size go to Rust (`claude_code_input`, `claude_code_resize`), after the start has answered; the process ends when the pane forgets the terminal (`releaseTerminal`), not when the pane is hidden.
 // The colors are those of the theme chosen in the settings (A-14), the light or the dark one by the system's appearance, or the one the settings fix (A-15); the colors of Ghostty's settings are used only while there is no theme.
 import type { Appearance } from "./bindings/Appearance";
+import type { AttachedFile } from "./bindings/AttachedFile";
 import type { ClaudeCodeAgent } from "./bindings/ClaudeCodeAgent";
 import type { ClaudeCodeEvent } from "./bindings/ClaudeCodeEvent";
 import type { OrcaFitMode } from "./bindings/OrcaFitMode";
@@ -68,8 +69,8 @@ const URL_REGEX = /(https?|HTTPS?):[/]{2}[^\s"'!*(){}|\\^<>`\u3000-\u303f\uff00-
 const FILE_LINK = /^file:/i;
 
 // Where a terminal comes from: the stream of a saved environment or of this machine's paired Orca, a mirror (of this machine, or of a saved environment that is not streamed), or a pseudo terminal that tsunagiai opened itself for Claude Code (`pty`, A-36: `handle` is the id of the pane).
-// `path` is the worktree the terminal runs in and `environment` where the terminal's row is (null: this machine), where a file dropped on it is put (A-10); a pty has neither ("" and null) and takes no file.
-// `pty` is what a pty is started with: whether Claude Code keeps its own tools, how it asks for a tool ("manual" asks for every tool that writes, "auto" is the calendar pane's, #1074), the saved skill it is given and its first instruction (`prompt`, null for none); `onEnd` is called when its process ends by itself with the exit code 0 (not when it could not start, and not when it ended with an exit code or a signal: the message stays drawn).
+// `path` is the worktree the terminal runs in and `environment` where the terminal's row is (null: this machine), where a file dropped on it is put (A-10); a pty has neither ("" and null) and takes files only when `pty.builtinTools` is true and `pty.attach` is provided (A-51).
+// `pty` is what a pty is started with: whether Claude Code keeps its own tools, how it asks for a tool ("manual" asks for every tool that writes, "auto" is the calendar pane's, #1074), the saved skill it is given and its first instruction (`prompt`, null for none); `onEnd` is called when its process ends by itself with the exit code 0 (not when it could not start, and not when it ended with an exit code or a signal: the message stays drawn); `attach` saves a dropped or pasted file and returns `AttachedFile`, and `onError` reports attach failures.
 // `onGone` is called when a stream or a mirror finds that the terminal left the list of its Orca (the terminal ended): the stream's end, a read that says the terminal is not listed (which also stops the mirror's reads), or a send that Orca refuses as not writable. The last screen stays drawn.
 // `ended` is what the list says of a stream or a mirror (A-8): true makes the terminal end, with one line, its reads and its stream stopped and its keys dropped; false after true makes it start again; absent says nothing (a pty has its own).
 export interface TermSource {
@@ -77,7 +78,16 @@ export interface TermSource {
   handle: string;
   path: string;
   environment: string | null;
-  pty?: { builtinTools: boolean; permissionMode: ClaudeCodePermissionMode; agent?: ClaudeCodeAgent; skill: { name: string; screen: SkillScreen } | null; prompt: string | null; onEnd?: () => void };
+  pty?: {
+    builtinTools: boolean;
+    permissionMode: ClaudeCodePermissionMode;
+    agent?: ClaudeCodeAgent;
+    skill: { name: string; screen: SkillScreen } | null;
+    prompt: string | null;
+    onEnd?: () => void;
+    attach?: (name: string, data: string) => Promise<AttachedFile>;
+    onError?: (e: unknown) => void;
+  };
   onGone?: () => void;
   ended?: boolean;
 }
@@ -507,17 +517,25 @@ function runsOf(files: { text: string; bracketed: boolean }[]) {
   return runs;
 }
 
-// Puts the files pasted or dropped on the terminal shown in its worktree and types their paths in it, as Orca's own terminal does. A file that cannot be read is refused with the message.
+// Puts the files pasted or dropped on the terminal shown (in its worktree for Orca, or via `pty.attach` for a plugin pane, A-10 / A-51) and types their paths in it. A file that cannot be read is refused with the message.
 async function attach(host: HTMLElement, files: File[]) {
   const instance = shownInstances().find((i) => i.host === host);
-  if (!instance || instance.source.kind === "pty") return;
+  if (!instance) return;
+  const ptyAttach = instance.source.kind === "pty" && instance.source.pty?.builtinTools ? instance.source.pty.attach : undefined;
+  if (instance.source.kind === "pty" && !ptyAttach) return;
+  const report = instance.source.kind === "pty" ? (instance.source.pty?.onError ?? onError) : onError;
   const read = await readFiles(files);
-  if (read.message !== null) onError(read.message);
+  if (read.message !== null) report(read.message);
   if (!read.files.length) return;
   try {
-    const attached = await uploadAttachments(read.files, instance.source.path, instance.source.environment);
+    const attached: AttachedFile[] = [];
+    if (ptyAttach) {
+      for (const a of read.files) attached.push(await ptyAttach(a.name, a.url.slice(a.url.indexOf(",") + 1)));
+    } else {
+      attached.push(...(await uploadAttachments(read.files, instance.source.path, instance.source.environment)));
+    }
     // The paths go only to the terminal the files were put on. An image path is a paste (a program that asked for the bracketed paste gets it as one); any other file is typed as it is, by the same route as the keys.
-    if (instance.host === host) {
+    if (instance.host === host && !instance.ended) {
       for (const run of runsOf(attached)) {
         if (run.bracketed) instance.term.paste(run.text);
         else {
@@ -527,7 +545,7 @@ async function attach(host: HTMLElement, files: File[]) {
       }
     }
   } catch (e) {
-    onError(e);
+    report(e);
   }
 }
 
@@ -756,7 +774,7 @@ export function showTerminals(placements: Placement[], focusId: string | null, o
       moved = true;
     }
     instance.el.hidden = false;
-    if (!listening.has(host)) {
+    if ((source.kind !== "pty" || (source.pty?.builtinTools && source.pty.attach !== undefined)) && !listening.has(host)) {
       listening.add(host);
       listenForFiles(host, (files) => attach(host, files));
     }

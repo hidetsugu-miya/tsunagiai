@@ -133,7 +133,21 @@ function syncPane() {
   if (folder === null || !o?.active || file !== undefined || !inView || host.getClientRects().length === 0) return hideClaudeCode(OWNER);
   const id = o.active;
   const agent = tab?.agent ?? "claude";
-  if (!isClaudeCodeShowing(host, id, OWNER)) showClaudeCode(host, { id, builtinTools: true, permissionMode: "auto", agent, onEnd: () => void closeTab(folder, id) }, OWNER);
+  if (!isClaudeCodeShowing(host, id, OWNER)) {
+    showClaudeCode(
+      host,
+      {
+        id,
+        builtinTools: true,
+        permissionMode: "auto",
+        agent,
+        onEnd: () => void closeTab(folder, id),
+        attach: (name, data) => invoke("plugin_attach_file", { folder, name, data }),
+        onError: (e) => showFailure("plugin-settings", e),
+      },
+      OWNER,
+    );
+  }
 }
 
 // The tabs of the plugin selected, marked as the tabs of the Orca work pane are, and the plus that adds one.

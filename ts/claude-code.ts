@@ -3,6 +3,7 @@
 // A screen that holds a pane gives it a host element and an `owner` (the name of the pane), shows it with `showClaudeCode` while it is in view, hides it with `hideClaudeCode` (the process goes on, and what it prints is drawn into the hidden terminal),
 // and ends it with `closeClaudeCode` when the pane is closed or the screen no longer needs it (the process and what it started are ended). A message of a failed start or of the end of the process is drawn in the terminal.
 // `onEnd` is told when the process ends by itself with the exit code 0 (not when its start failed or it ended with an exit code or a signal, which stay drawn in the terminal), so a screen can drop the pane.
+import type { AttachedFile } from "./bindings/AttachedFile";
 import type { ClaudeCodeAgent } from "./bindings/ClaudeCodeAgent";
 import type { ClaudeCodePermissionMode } from "./bindings/ClaudeCodePermissionMode";
 import type { SkillScreen } from "./bindings/SkillScreen";
@@ -23,13 +24,26 @@ export interface ClaudeCodeOptions {
   prompt?: string | null;
   // Called when the process ends by itself with the exit code 0.
   onEnd?: () => void;
+  // Saves a dropped or pasted file and returns what to type into the terminal (A-51, #1644; only honored when `builtinTools` is true).
+  attach?: (name: string, data: string) => Promise<AttachedFile>;
+  // Reports a failure during file attachment (defaults to `orca-terminal`'s error handler).
+  onError?: (e: unknown) => void;
 }
 
 // Shows the terminal of the pane in `host` and gives it the keyboard when it is new. The first show starts the process, with the size of `host`; a later one only draws it again.
 export function showClaudeCode(host: HTMLElement, options: ClaudeCodeOptions, owner: string) {
   host.classList.add("claude-code-pane");
   const id = options.id;
-  const pty = { builtinTools: options.builtinTools ?? false, permissionMode: options.permissionMode ?? "manual", agent: options.agent ?? "claude", skill: options.skill ?? null, prompt: options.prompt ?? null, onEnd: options.onEnd };
+  const pty = {
+    builtinTools: options.builtinTools ?? false,
+    permissionMode: options.permissionMode ?? "manual",
+    agent: options.agent ?? "claude",
+    skill: options.skill ?? null,
+    prompt: options.prompt ?? null,
+    onEnd: options.onEnd,
+    attach: options.attach,
+    onError: options.onError,
+  };
   showTerminals([{ id, source: { kind: "pty", handle: id, path: "", environment: null, pty }, host }], id, owner);
 }
 

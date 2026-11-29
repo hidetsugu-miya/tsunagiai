@@ -26,7 +26,7 @@ const DROPS: &str = ".orca/drops";
 /// The bytes of a file name (`NAME_MAX`), the name of a copy included.
 const NAME_MAX: usize = 255;
 /// How many names `{name} copy`, `{name} copy 2`, ... are tried (Orca stops at 9999).
-const COPIES: usize = 9999;
+pub(crate) const COPIES: usize = 9999;
 /// The characters a shell reads as more than a name: Orca's own paste of an image path (`shared/image-path-paste.js`) escapes the same ones.
 const SHELL_SPECIAL: &str = " \"'`$;&|<>(){}[]*?!#\\";
 const NAME_TOO_LONG: &str = "ファイル名が長すぎます（255 バイトまで）";
@@ -146,7 +146,7 @@ fn placed_name(name: &str, image_ext: Option<&str>) -> Result<String, String> {
 
 /// The `n`th choice of a name that is taken (Orca's rule, 1.4.253): `n` 0 is the name, 1 is `{stem} copy{ext}` and from 2 `{stem} copy {n}{ext}`.
 /// The stem is cut, on a character, so that the name stays within 255 bytes; an extension too long to leave a stem is refused.
-fn numbered(name: &str, n: usize) -> Result<String, String> {
+pub(crate) fn numbered(name: &str, n: usize) -> Result<String, String> {
     if n == 0 {
         return Ok(name.to_owned());
     }
@@ -186,7 +186,7 @@ fn quote_posix(path: &str) -> String {
 
 /// What the screen types for the file at `path`: an image is a backslash-escaped path and a bracketed paste, any other file a quoted path typed as it is, each followed by one blank.
 /// A path with a control or bidirectional formatting character is refused, for a control character would end the line or the command and the other would make the terminal show another path.
-fn typed_text(path: &str, image: bool) -> Result<AttachedFile, String> {
+pub(crate) fn typed_text(path: &str, image: bool) -> Result<AttachedFile, String> {
     if path.chars().any(is_refused_char) {
         return Err("ファイルの保存先に使えない文字が含まれています".into());
     }
@@ -453,7 +453,7 @@ fn random_hex() -> Result<String, String> {
 }
 
 /// The file of `data` (base64) checked: the name it is put under, whether it is an image (by its magic bytes, whatever the name), and the bytes.
-fn prepare(name: &str, data: &str) -> Result<(String, bool, Vec<u8>), String> {
+pub(crate) fn prepare(name: &str, data: &str) -> Result<(String, bool, Vec<u8>), String> {
     let bytes = decode(data)?;
     let ext = image_ext(&bytes);
     Ok((placed_name(name, ext)?, ext.is_some(), bytes))

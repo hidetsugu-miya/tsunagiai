@@ -1,7 +1,7 @@
 import type { NotionAccount } from "../../ts/bindings/NotionAccount";
 import type { SentryConnection } from "../../ts/bindings/SentryConnection";
 import { typeIn } from "../orca-support";
-import { account, boot, thread, copiedTexts, logLine, skill, stubClipboard, checked, chooseAppearance, chooseOption, fontSettings, formationConsent, chooseTheme, ghosttyImport, hiddenChannel, claudeKeyReady, claudeLoggedOut, claudeMissing, claudeReady, claudeSettings, connection, count, emitEvent, holds, inbox, mock, rejects, onceId, release, sendClaudeCode, slackLoad, socketStatus, workspace, terminalThemes, textsOf, timeline, todoData, todoPrompt, waitForCalls, waitForCount, waitForText, weekOfToday, callsOf, CARD, CARDS, waitForLog } from "../support";
+import { account, boot, thread, copiedTexts, logLine, skill, stubClipboard, checked, chooseAppearance, chooseOption, fire, fontSettings, formationConsent, chooseTheme, ghosttyImport, hiddenChannel, huge, image, claudeKeyReady, claudeLoggedOut, claudeMissing, claudeReady, claudeSettings, connection, count, emitEvent, holds, inbox, mock, note, PNG, rejects, onceId, release, sendClaudeCode, slackLoad, socketStatus, workspace, terminalThemes, textsOf, timeline, todoData, todoPrompt, waitForCalls, waitForCount, waitForText, weekOfToday, callsOf, CARD, CARDS, waitForLog } from "../support";
 
 type Tab = "google" | "icloud" | "calendar" | "todoist" | "slack" | "notion" | "claude" | "skill" | "plugins" | "orca" | "menu" | "font" | "update" | "log";
 
@@ -3727,5 +3727,84 @@ describe("settings: plugins (the Plugins tab, A-51)", () => {
     expect(await callsOf(files)).toEqual([]);
     await openTab("plugins");
     await waitForCalls(files);
+  });
+
+  // A-51 (#1644): D&D and clipboard paste on plugin Claude / Antigravity terminals.
+  const dropPath = (folder: string, name = "shot.png") => `/Users/example/Library/Application Support/jp.mysis.tsunagiai/plugin-drops/${folder}/${name}`;
+  const attachedImg = (folder: string, name = "shot.png") => ({ text: `${dropPath(folder, name).replace(/ /g, "\\ ")} `, bracketed: true });
+  const attachedFile = (folder: string, name = "notes.txt") => ({ text: `'${dropPath(folder, name)}' `, bracketed: false });
+  const NOTE = btoa("hello");
+  const termInput = "#plugin-term .orca-term-box:not([hidden]) .xterm-helper-textarea";
+
+  it("attaches pasted and dropped images/files on Claude and Antigravity tabs and sends formatted paths to claude_code_input", async () => {
+    await openPlugins(undefined, { plugin_agents_available: { claude: true, agy: true } });
+    await waitForCount("#plugin-list .plugin-row", 2);
+    await row(1).click();
+    await waitForCalls("claude_code_start");
+    // Enable bracketed paste in the terminal so image paste wraps with ESC[200~ ... ESC[201~.
+    await sendClaudeCode({ kind: "output", data: "\x1b[?2004h" });
+    const attach = await mock("plugin_attach_file", attachedImg("alpha"));
+    const input = await mock("claude_code_input", null);
+    expect(await fire("paste", termInput, [image()])).toBe(true);
+    expect(await waitForCalls(attach)).toEqual([{ folder: "alpha", name: "shot.png", data: PNG }]);
+    expect(await waitForCalls(input)).toEqual([{ id: "plugin:alpha/1", text: `\x1b[200~${attachedImg("alpha").text}\x1b[201~` }]);
+
+    // Non-image file is sent as single-quoted text without bracketed paste.
+    await mock("plugin_attach_file", attachedFile("alpha"));
+    expect(await fire("dragover", term, [note])).toBe(true);
+    expect(await fire("drop", term, [note])).toBe(true);
+    expect(await waitForCalls(attach)).toEqual([{ folder: "alpha", name: "notes.txt", data: NOTE }]);
+    expect((await waitForCalls(input, 2))[1]).toEqual({ id: "plugin:alpha/1", text: attachedFile("alpha").text });
+
+    // Works identically on an Antigravity tab.
+    await pickAddAgent("Antigravity を起動");
+    await waitForCalls("claude_code_start", 2);
+    await mock("plugin_attach_file", attachedImg("alpha", "mock.png"));
+    expect(await fire("drop", term, [image("mock.png")])).toBe(true);
+    expect(await waitForCalls(attach)).toEqual([{ folder: "alpha", name: "mock.png", data: PNG }]);
+    expect((await waitForCalls(input, 3))[2]).toEqual({ id: "plugin:alpha/2", text: attachedImg("alpha", "mock.png").text });
+  });
+
+  it("does not send attached path when the user switched tabs while plugin_attach_file was in flight", async () => {
+    await openPlugins();
+    await waitForCount("#plugin-list .plugin-row", 2);
+    await row(1).click();
+    await waitForCalls("claude_code_start");
+    const attach = await mock("plugin_attach_file", holds);
+    const input = await mock("claude_code_input", null);
+    await fire("paste", termInput, [image()]);
+    await waitForCalls(attach);
+    await row(2).click();
+    await waitForCalls("claude_code_start", 2);
+    await release(attach, attachedImg("alpha"));
+    await browser.pause(400);
+    expect(await callsOf(input)).toEqual([]);
+  });
+
+  it("shows a failure card for oversized or rejected attachments and ignores drops on non-plugin PTYs", async () => {
+    await openPlugins();
+    await waitForCount("#plugin-list .plugin-row", 2);
+    await row(1).click();
+    await waitForCalls("claude_code_start");
+    const attach = await mock("plugin_attach_file", rejects("プラグイン「alpha」がありません"));
+    const input = await mock("claude_code_input", null);
+    await fire("drop", term, [huge]);
+    await expect($(CARD)).toHaveText("ファイルは 20 MiB までです");
+    expect(await callsOf(attach)).toEqual([]);
+    await fire("paste", termInput, [image()]);
+    await waitForCalls(attach);
+    await waitForText(CARD, "プラグイン「alpha」がありません");
+    expect(await callsOf(input)).toEqual([]);
+
+    // Non-plugin PTY (Skills tab, builtinTools: false) does not accept drops or pastes.
+    await openTab("skill");
+    await waitForCalls("claude_code_start", 2);
+    const skillInput = "#skill-term .orca-term-box:not([hidden]) .xterm-helper-textarea";
+    await fire("paste", skillInput, [image()]);
+    await fire("drop", "#skill-term", [note]);
+    await browser.pause(300);
+    expect((await callsOf(attach)).length).toBe(1);
+    expect(await callsOf("orca_attach_file")).toEqual([]);
+    expect(await callsOf(input)).toEqual([]);
   });
 });

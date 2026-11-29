@@ -11,12 +11,16 @@ use sha2::{Digest, Sha256};
 #[cfg(test)]
 use ts_rs::TS;
 
+use crate::orca_attach::AttachedFile;
 use crate::orca_files::{
     check_written, disk_text, editor_text, OrcaFileText, OrcaSaveState, OrcaSaved, NOT_UTF8,
 };
 
 /// The folder of the plugins in the home folder, as names of folders.
 const FOLDERS: [&str; 4] = [".local", "share", "tsunagiai", "plugins"];
+
+/// A-51 (#1644): folder inside `app_config_dir` where files attached to plugin panes are stored, outside the plugin folder so they never enter the file tree or remote sync.
+const DROPS_DIR: &str = "plugin-drops";
 
 /// A-51: the longest name of a new plugin.
 const NAME_MAX: usize = 64;
@@ -446,6 +450,86 @@ pub async fn plugin_file_write(
 ) -> Result<OrcaSaved, String> {
     tokio::task::spawn_blocking(move || {
         write_file(&plugin_root(&folder)?, &path, &content, crlf, &signature)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Writes `bytes` to a new file in `dir` under the first free name of `orca_attach::numbered` (`name`, `{stem} copy{ext}`, ...), using `create_new` (mode 0600 on Unix) so nothing is overwritten and symlinks are never followed.
+fn write_unique(dir: &Path, name: &str, bytes: &[u8]) -> Result<PathBuf, String> {
+    use std::io::Write;
+    for n in 0..=crate::orca_attach::COPIES {
+        let candidate = crate::orca_attach::numbered(name, n)?;
+        let path = dir.join(&candidate);
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        match opts.open(&path) {
+            Ok(mut file) => {
+                if let Err(e) = file.write_all(bytes) {
+                    let _ = std::fs::remove_file(&path);
+                    return Err(format!("ファイルを保存できません: {e}"));
+                }
+                return Ok(path);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(format!("ファイルを保存できません: {e}")),
+        }
+    }
+    Err("同じ名前のファイルが多すぎます".into())
+}
+
+/// A-51 (#1644): validates `folder` against `plugins_root`, prepares `name` and `data` (base64, up to 20 MiB, non-empty, magic-byte image detection and extension completion via `orca_attach::prepare`), writes the bytes atomically into `{config_dir}/plugin-drops/{folder}/` outside the plugin folder, and returns `AttachedFile { text, bracketed }`.
+fn attach_file(
+    plugins_root: &Path,
+    config_dir: &Path,
+    folder: &str,
+    name: &str,
+    data: &str,
+) -> Result<AttachedFile, String> {
+    plugin_dir(plugins_root, folder)?;
+    let (placed, image, bytes) = crate::orca_attach::prepare(name, data)?;
+    let drops_root = config_dir.join(DROPS_DIR);
+    let dest_dir = drops_root.join(folder);
+    std::fs::create_dir_all(&dest_dir)
+        .map_err(|e| format!("添付ファイルの保存先を作れません: {e}"))?;
+    for dir in [&drops_root, &dest_dir] {
+        let meta = std::fs::symlink_metadata(dir)
+            .map_err(|e| format!("添付ファイルの保存先を確認できません: {e}"))?;
+        if meta.file_type().is_symlink() || !meta.is_dir() {
+            return Err("添付ファイルの保存先がフォルダではありません".to_owned());
+        }
+    }
+    let path = write_unique(&dest_dir, &placed, &bytes)?;
+    let path_str = match path.to_str() {
+        Some(s) => s,
+        None => {
+            let _ = std::fs::remove_file(&path);
+            return Err("ファイルの保存先を文字にできません".to_owned());
+        }
+    };
+    let attached = crate::orca_attach::typed_text(path_str, image);
+    if attached.is_err() {
+        let _ = std::fs::remove_file(&path);
+    }
+    attached
+}
+
+/// A-51 (#1644): saves a file dropped or pasted on a plugin's terminal (`data` is base64, up to 20 MiB) into `app_config_dir/plugin-drops/{folder}/` (outside the plugin folder) and answers `AttachedFile { text, bracketed }`, identical to A-10.
+#[tauri::command]
+pub async fn plugin_attach_file(
+    app: tauri::AppHandle,
+    folder: String,
+    name: String,
+    data: String,
+) -> Result<AttachedFile, String> {
+    let config = crate::auth::config_dir(&app)?;
+    tokio::task::spawn_blocking(move || {
+        attach_file(&plugins_dir()?, &config, &folder, &name, &data)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1140,5 +1224,153 @@ mod tests {
             .mode();
         assert_eq!(mode & 0o777, 0o755);
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn attach_saves_images_and_files_outside_the_plugin_folder_with_dedup_and_formatting() {
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        let base = temp_dir("attach");
+        let plugins_root = base.join("plugins");
+        let config_dir = base.join("Application Support");
+        std::fs::create_dir_all(&plugins_root).unwrap();
+        std::fs::create_dir_all(&config_dir).unwrap();
+        plugin(&plugins_root, "alpha", None);
+
+        let png = [b"\x89PNG\r\n\x1a\n".as_slice(), b"pixels"].concat();
+        let png_b64 = STANDARD.encode(&png);
+        // Image without extension gets `.png`, saved under `{config_dir}/plugin-drops/alpha/`, escaped path with bracketed paste.
+        let first = attach_file(&plugins_root, &config_dir, "alpha", "image", &png_b64).unwrap();
+        let expected_path = config_dir.join("plugin-drops/alpha/image.png");
+        assert!(expected_path.is_file());
+        assert_eq!(std::fs::read(&expected_path).unwrap(), png);
+        assert!(first.bracketed);
+        assert_eq!(
+            first.text,
+            format!("{} ", expected_path.to_str().unwrap().replace(' ', "\\ "))
+        );
+        // Nothing was written inside the plugin folder itself.
+        assert!(!plugins_root.join("alpha/.orca").exists());
+        assert_eq!(
+            names(&list_dir(&plugins_root.join("alpha"), "").unwrap()),
+            [(".claude-plugin", true)]
+        );
+
+        // Dedup: second and third uploads with the same name become `copy` and `copy 2`.
+        let second = attach_file(&plugins_root, &config_dir, "alpha", "image", &png_b64).unwrap();
+        let third = attach_file(&plugins_root, &config_dir, "alpha", "image", &png_b64).unwrap();
+        assert!(config_dir
+            .join("plugin-drops/alpha/image copy.png")
+            .is_file());
+        assert!(config_dir
+            .join("plugin-drops/alpha/image copy 2.png")
+            .is_file());
+        assert!(second.text.contains("image\\ copy.png "));
+        assert!(third.text.contains("image\\ copy\\ 2.png "));
+
+        // Non-image (even with `.png` extension) is single-quoted with `bracketed: false`.
+        let txt_b64 = STANDARD.encode(b"hello world");
+        let note = attach_file(&plugins_root, &config_dir, "alpha", "notes.txt", &txt_b64).unwrap();
+        let note_path = config_dir.join("plugin-drops/alpha/notes.txt");
+        assert_eq!(std::fs::read(&note_path).unwrap(), b"hello world");
+        assert!(!note.bracketed);
+        assert_eq!(note.text, format!("'{}' ", note_path.to_str().unwrap()));
+
+        let fake_png =
+            attach_file(&plugins_root, &config_dir, "alpha", "fake.png", &txt_b64).unwrap();
+        assert!(!fake_png.bracketed);
+
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn attach_refuses_invalid_folder_name_empty_and_oversized_files() {
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        let base = temp_dir("attach-refused");
+        let plugins_root = base.join("plugins");
+        let config_dir = base.join("config");
+        std::fs::create_dir_all(&plugins_root).unwrap();
+        std::fs::create_dir_all(&config_dir).unwrap();
+        plugin(&plugins_root, "alpha", None);
+        std::fs::create_dir_all(plugins_root.join(".hidden")).unwrap();
+        std::fs::write(plugins_root.join("not-a-dir"), "x").unwrap();
+
+        let data = STANDARD.encode(b"abc");
+        for bad_folder in [
+            "",
+            ".",
+            "..",
+            ".hidden",
+            "missing",
+            "not-a-dir",
+            "../alpha",
+            "alpha/sub",
+            "a\\b",
+            "a\0b",
+        ] {
+            let err =
+                attach_file(&plugins_root, &config_dir, bad_folder, "a.txt", &data).unwrap_err();
+            assert!(err.contains("がありません"), "{bad_folder:?}: {err}");
+        }
+        for bad_name in ["", ".", "..", "../a.txt", "a/b.txt", "a\\b.txt", "a\0b.txt"] {
+            assert!(
+                attach_file(&plugins_root, &config_dir, "alpha", bad_name, &data).is_err(),
+                "{bad_name:?}"
+            );
+        }
+        // Empty file rejected.
+        assert!(attach_file(&plugins_root, &config_dir, "alpha", "empty.txt", "").is_err());
+        // Over 20 MiB rejected.
+        let over = STANDARD.encode(vec![0u8; 20 * 1024 * 1024 + 1]);
+        assert!(
+            attach_file(&plugins_root, &config_dir, "alpha", "big.bin", &over)
+                .unwrap_err()
+                .contains("20 MiB")
+        );
+        // No drops directory was created on any refused call.
+        assert!(!config_dir.join("plugin-drops").exists());
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn attach_uses_mode_0600_and_refuses_symlinks_in_drops_dir() {
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        use std::os::unix::fs::PermissionsExt;
+        let base = temp_dir("attach-unix");
+        let plugins_root = base.join("plugins");
+        let config_dir = base.join("config");
+        let outside = base.join("outside");
+        std::fs::create_dir_all(&plugins_root).unwrap();
+        std::fs::create_dir_all(&config_dir).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        plugin(&plugins_root, "alpha", None);
+        plugin(&plugins_root, "beta", None);
+
+        let data = STANDARD.encode(b"secret");
+        attach_file(&plugins_root, &config_dir, "alpha", "doc.txt", &data).unwrap();
+        let mode = std::fs::metadata(config_dir.join("plugin-drops/alpha/doc.txt"))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600);
+
+        // A symlink in place of `plugin-drops/{folder}` is refused and writes nothing outside.
+        std::os::unix::fs::symlink(&outside, config_dir.join("plugin-drops/beta")).unwrap();
+        assert!(attach_file(&plugins_root, &config_dir, "beta", "x.txt", &data).is_err());
+        assert!(!outside.join("x.txt").exists());
+
+        // A symlink at the target file path is never followed (`create_new` skips it to `copy`).
+        let target = outside.join("victim.txt");
+        std::fs::write(&target, "original").unwrap();
+        std::os::unix::fs::symlink(&target, config_dir.join("plugin-drops/alpha/link.txt"))
+            .unwrap();
+        let res = attach_file(&plugins_root, &config_dir, "alpha", "link.txt", &data).unwrap();
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "original");
+        assert!(res.text.contains("link copy.txt"));
+        assert!(config_dir
+            .join("plugin-drops/alpha/link copy.txt")
+            .is_file());
+
+        std::fs::remove_dir_all(base).unwrap();
     }
 }
