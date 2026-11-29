@@ -1,10 +1,13 @@
-// The entry of the bundle src/vendor/codemirror.js (scripts/build-codemirror.mjs): the editor of the Orca screen (A-18), as CodeMirror 6 with what the app uses of it.
-// The page gets one function, `TsunagiaiCodeMirror.create`; everything else (the languages, the folding, the keys, the band of the cursor's line) is decided here.
+// The entry of the bundle src/vendor/codemirror.js (scripts/build-codemirror.mjs): the editor of the Orca screen (A-18) and the SQL editor of the database screen (D-6, A-43), as CodeMirror 6 with what the app uses of it.
+// The page gets `TsunagiaiCodeMirror.create` and `TsunagiaiCodeMirror.formatSql`; everything else (the languages, the folding, the keys, the band of the cursor's line) is decided here.
+import { createDialect } from "../node_modules/sql-formatter/dist/esm/dialect.js";
+import Formatter from "../node_modules/sql-formatter/dist/esm/formatter/Formatter.js";
+import { mysql } from "../node_modules/sql-formatter/dist/esm/languages/mysql/mysql.formatter.js";
 import { Annotation, Compartment, EditorState, Transaction } from "@codemirror/state";
 import { Decoration, EditorView, ViewPlugin, keymap, lineNumbers } from "@codemirror/view";
 import { LanguageSupport, StreamLanguage, codeFolding, foldGutter, foldKeymap, foldService, syntaxHighlighting } from "@codemirror/language";
 import { classHighlighter } from "@lezer/highlight";
-import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
+import { defaultKeymap, history, historyKeymap, indentWithTab, isolateHistory } from "@codemirror/commands";
 import { cpp } from "@codemirror/lang-cpp";
 import { css } from "@codemirror/lang-css";
 import { go } from "@codemirror/lang-go";
@@ -235,8 +238,8 @@ export function create(host, { text, language, readOnly, label, marker, onChange
     text: () => view.state.doc.toString(),
     // The text read again from outside: no `onChange`, no step of the history.
     replace: (next) => put(next, [outside.of(true), Transaction.addToHistory.of(false)]),
-    // The text of the owner's own edit made elsewhere (the rich view): it is an edit like a key, so `onChange` is called and it can be undone.
-    edit: (next) => put(next, []),
+    // The text of the owner's own edit made elsewhere (the rich view, SQL format): it is an edit like a key, isolated in history so `onChange` is called and it can be undone in one step.
+    edit: (next) => put(next, [isolateHistory.of("full")]),
     // The offset of the character under the point (x, y of the window), null where there is none (past the end of a line, or below the last).
     offsetAt(x, y) {
       const caret = view.posAtCoords({ x, y });
@@ -269,4 +272,25 @@ export function create(host, { text, language, readOnly, label, marker, onChange
     scrollDOM: view.scrollDOM,
     destroy: () => view.destroy(),
   };
+}
+
+const mysqlDialect = createDialect(mysql);
+const sqlFormatOptions = {
+  tabWidth: 2,
+  useTabs: false,
+  keywordCase: "preserve",
+  identifierCase: "preserve",
+  dataTypeCase: "preserve",
+  functionCase: "preserve",
+  indentStyle: "standard",
+  logicalOperatorNewline: "before",
+  expressionWidth: 50,
+  linesBetweenQueries: 1,
+  denseOperators: false,
+  newlineBeforeSemicolon: false,
+};
+
+// Formats a MySQL text for the SQL editor (D-6, A-43). Throws on a parse error.
+export function formatSql(text) {
+  return new Formatter(mysqlDialect, sqlFormatOptions).format(text);
 }

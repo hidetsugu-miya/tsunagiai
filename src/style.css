@@ -1990,19 +1990,19 @@ button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cur
 .orca-edit-rich table { border-collapse: collapse; margin: .7em 0; }
 .orca-edit-rich th, .orca-edit-rich td { padding: 4px 10px; border: 1px solid var(--line); }
 .orca-edit-rich th { background: var(--soft); }
-/* A-21: the editor is CodeMirror 6 (src/vendor/codemirror.js, A-18): its own box (`.cm-editor`), numbers (`.cm-gutters`), lines (`.cm-line`) and band of the caret's line (`.cm-activeLine`). It takes the font of the editor (A-20) in the text and in the numbers, and the colors of the page. */
+/* A-21, D-6: the editor is CodeMirror 6 (src/vendor/codemirror.js, A-18, D-6): its own box (`.cm-editor`), numbers (`.cm-gutters`), lines (`.cm-line`) and band of the caret's line (`.cm-activeLine`). It takes the font of the editor (A-20) in the text and in the numbers, and the colors of the page. */
 .orca-edit-body, .plugin-edit-body { position: relative; flex: 1; min-height: 0; display: flex; background: var(--surface); }
-.orca-edit-body .cm-editor, .plugin-edit-body .cm-editor { flex: 1; min-width: 0; min-height: 0; background: var(--surface); color: CanvasText; }
-.orca-edit-body .cm-editor.cm-focused, .plugin-edit-body .cm-editor.cm-focused { outline: none; }
-.orca-edit-body .cm-scroller, .plugin-edit-body .cm-scroller { font-family: var(--editor-family, ui-monospace, Menlo, monospace); font-size: var(--editor-size, 12.5px); line-height: 1.6; }
-.orca-edit-body .cm-content, .plugin-edit-body .cm-content { padding: 8px 0; tab-size: 2; caret-color: CanvasText; }
-.orca-edit-body .cm-line, .plugin-edit-body .cm-line { padding: 0 12px; }
-.orca-edit-body .cm-content ::selection, .plugin-edit-body .cm-content ::selection { background: var(--hl-select); }
+.orca-edit-body .cm-editor, .plugin-edit-body .cm-editor, .database-sql-text .cm-editor { flex: 1; min-width: 0; min-height: 0; background: var(--surface); color: CanvasText; }
+.orca-edit-body .cm-editor.cm-focused, .plugin-edit-body .cm-editor.cm-focused, .database-sql-text .cm-editor.cm-focused { outline: none; }
+.orca-edit-body .cm-scroller, .plugin-edit-body .cm-scroller, .database-sql-text .cm-scroller { font-family: var(--editor-family, ui-monospace, Menlo, monospace); font-size: var(--editor-size, 12.5px); line-height: 1.6; }
+.orca-edit-body .cm-content, .plugin-edit-body .cm-content, .database-sql-text .cm-content { padding: 8px 0; tab-size: 2; caret-color: CanvasText; }
+.orca-edit-body .cm-line, .plugin-edit-body .cm-line, .database-sql-text .cm-line { padding: 0 12px; }
+.orca-edit-body .cm-content ::selection, .plugin-edit-body .cm-content ::selection, .database-sql-text .cm-content ::selection { background: var(--hl-select); }
 /* The numbers: not selected, in the muted color, as wide as the digits of the last number (CodeMirror measures them). */
-.orca-edit-body .cm-editor .cm-gutters, .plugin-edit-body .cm-editor .cm-gutters { border-right: 1px solid var(--line); background: var(--surface); color: var(--muted); user-select: none; -webkit-user-select: none; }
-.orca-edit-body .cm-lineNumbers .cm-gutterElement, .plugin-edit-body .cm-lineNumbers .cm-gutterElement { padding: 0 8px 0 12px; min-width: 0; }
+.orca-edit-body .cm-editor .cm-gutters, .plugin-edit-body .cm-editor .cm-gutters, .database-sql-text .cm-editor .cm-gutters { border-right: 1px solid var(--line); background: var(--surface); color: var(--muted); user-select: none; -webkit-user-select: none; }
+.orca-edit-body .cm-lineNumbers .cm-gutterElement, .plugin-edit-body .cm-lineNumbers .cm-gutterElement, .database-sql-text .cm-lineNumbers .cm-gutterElement { padding: 0 8px 0 12px; min-width: 0; }
 /* The band of the line of the caret (A-18): the editor marks the line only while it has the focus and nothing is selected. */
-.orca-edit-body .cm-editor .cm-activeLine, .plugin-edit-body .cm-editor .cm-activeLine { background: var(--cursor-band); }
+.orca-edit-body .cm-editor .cm-activeLine, .plugin-edit-body .cm-editor .cm-activeLine, .database-sql-text .cm-editor .cm-activeLine { background: var(--cursor-band); }
 /* The arrows of folding (A-18), right of the numbers: a line that is open shows its arrow (down) only while the pointer is over the numbers, a folded line (right) always. The range that is folded is a small `…` that opens it. */
 .orca-edit-body .cm-foldGutter .cm-gutterElement, .plugin-edit-body .cm-foldGutter .cm-gutterElement { padding: 0 4px 0 0; cursor: pointer; }
 .orca-edit-body .orca-fold, .plugin-edit-body .plugin-fold { height: 100%; width: 14px; display: flex; align-items: center; justify-content: center; color: var(--muted); }
@@ -2015,19 +2015,19 @@ button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cur
 .orca-edit-body .cm-editor .cm-foldPlaceholder:hover, .plugin-edit-body .cm-editor .cm-foldPlaceholder:hover { color: var(--ink-soft); }
 /* A-34: the underline of a name that has a definition while the Command key is down, over the editor; the script sets its place and width. */
 .orca-edit-link { position: absolute; z-index: 1; left: 0; top: 0; height: 1px; pointer-events: none; background: var(--accent); }
-/* The colors (A-21): the classes `tok-*` of the editor's highlighter on the variables of `:root`, as the colors of a diff (A-24) are. */
-.orca-edit-body .tok-comment, .plugin-edit-body .tok-comment { color: var(--hl-comment); font-style: italic; }
-.orca-edit-body .tok-keyword, .orca-edit-body .tok-labelName, .plugin-edit-body .tok-keyword, .plugin-edit-body .tok-labelName { color: var(--hl-keyword); }
-.orca-edit-body .tok-string, .orca-edit-body .tok-string2, .plugin-edit-body .tok-string, .plugin-edit-body .tok-string2 { color: var(--hl-string); }
-.orca-edit-body .tok-number, .orca-edit-body .tok-atom, .orca-edit-body .tok-bool, .orca-edit-body .tok-literal, .orca-edit-body .tok-url, .orca-edit-body .tok-link, .plugin-edit-body .tok-number, .plugin-edit-body .tok-atom, .plugin-edit-body .tok-bool, .plugin-edit-body .tok-literal, .plugin-edit-body .tok-url, .plugin-edit-body .tok-link { color: var(--hl-number); }
-.orca-edit-body .tok-definition, .orca-edit-body .tok-heading, .plugin-edit-body .tok-definition, .plugin-edit-body .tok-heading { color: var(--hl-title); }
-.orca-edit-body .tok-typeName, .orca-edit-body .tok-className, .orca-edit-body .tok-namespace, .plugin-edit-body .tok-typeName, .plugin-edit-body .tok-className, .plugin-edit-body .tok-namespace { color: var(--hl-type); }
-.orca-edit-body .tok-propertyName, .orca-edit-body .tok-variableName2, .plugin-edit-body .tok-propertyName, .plugin-edit-body .tok-variableName2 { color: var(--hl-attr); }
-.orca-edit-body .tok-meta, .orca-edit-body .tok-macroName, .plugin-edit-body .tok-meta, .plugin-edit-body .tok-macroName { color: var(--hl-meta); }
-.orca-edit-body .tok-inserted, .plugin-edit-body .tok-inserted { color: var(--ins); background: var(--soft); }
-.orca-edit-body .tok-deleted, .plugin-edit-body .tok-deleted { color: var(--del); background: var(--del-bg); }
-.orca-edit-body .tok-emphasis, .plugin-edit-body .tok-emphasis { font-style: italic; }
-.orca-edit-body .tok-heading, .orca-edit-body .tok-strong, .plugin-edit-body .tok-heading, .plugin-edit-body .tok-strong { font-weight: 700; }
+/* The colors (A-21, D-6): the classes `tok-*` of the editor's highlighter on the variables of `:root`, as the colors of a diff (A-24) are. */
+.orca-edit-body .tok-comment, .plugin-edit-body .tok-comment, .database-sql-text .tok-comment { color: var(--hl-comment); font-style: italic; }
+.orca-edit-body .tok-keyword, .orca-edit-body .tok-labelName, .plugin-edit-body .tok-keyword, .plugin-edit-body .tok-labelName, .database-sql-text .tok-keyword, .database-sql-text .tok-labelName { color: var(--hl-keyword); }
+.orca-edit-body .tok-string, .orca-edit-body .tok-string2, .plugin-edit-body .tok-string, .plugin-edit-body .tok-string2, .database-sql-text .tok-string, .database-sql-text .tok-string2 { color: var(--hl-string); }
+.orca-edit-body .tok-number, .orca-edit-body .tok-atom, .orca-edit-body .tok-bool, .orca-edit-body .tok-literal, .orca-edit-body .tok-url, .orca-edit-body .tok-link, .plugin-edit-body .tok-number, .plugin-edit-body .tok-atom, .plugin-edit-body .tok-bool, .plugin-edit-body .tok-literal, .plugin-edit-body .tok-url, .plugin-edit-body .tok-link, .database-sql-text .tok-number, .database-sql-text .tok-atom, .database-sql-text .tok-bool, .database-sql-text .tok-literal, .database-sql-text .tok-url, .database-sql-text .tok-link { color: var(--hl-number); }
+.orca-edit-body .tok-definition, .orca-edit-body .tok-heading, .plugin-edit-body .tok-definition, .plugin-edit-body .tok-heading, .database-sql-text .tok-definition, .database-sql-text .tok-heading { color: var(--hl-title); }
+.orca-edit-body .tok-typeName, .orca-edit-body .tok-className, .orca-edit-body .tok-namespace, .plugin-edit-body .tok-typeName, .plugin-edit-body .tok-className, .plugin-edit-body .tok-namespace, .database-sql-text .tok-typeName, .database-sql-text .tok-className, .database-sql-text .tok-namespace { color: var(--hl-type); }
+.orca-edit-body .tok-propertyName, .orca-edit-body .tok-variableName2, .plugin-edit-body .tok-propertyName, .plugin-edit-body .tok-variableName2, .database-sql-text .tok-propertyName, .database-sql-text .tok-variableName2 { color: var(--hl-attr); }
+.orca-edit-body .tok-meta, .orca-edit-body .tok-macroName, .plugin-edit-body .tok-meta, .plugin-edit-body .tok-macroName, .database-sql-text .tok-meta, .database-sql-text .tok-macroName { color: var(--hl-meta); }
+.orca-edit-body .tok-inserted, .plugin-edit-body .tok-inserted, .database-sql-text .tok-inserted { color: var(--ins); background: var(--soft); }
+.orca-edit-body .tok-deleted, .plugin-edit-body .tok-deleted, .database-sql-text .tok-deleted { color: var(--del); background: var(--del-bg); }
+.orca-edit-body .tok-emphasis, .plugin-edit-body .tok-emphasis, .database-sql-text .tok-emphasis { font-style: italic; }
+.orca-edit-body .tok-heading, .orca-edit-body .tok-strong, .plugin-edit-body .tok-heading, .plugin-edit-body .tok-strong, .database-sql-text .tok-heading, .database-sql-text .tok-strong { font-weight: 700; }
 .orca-diff { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .orca-diff-head { gap: 4px; }
 .orca-diff-head .orca-edit-path { margin-right: 8px; }
@@ -2698,20 +2698,29 @@ a.st-att-title, .st-att > .st-img, .st-att > .st-acc-img { align-self: flex-star
 .database-grid th, .database-grid td { padding: 6px 12px; text-align: left; white-space: nowrap; border: 1px solid var(--chip-line); }
 .database-grid.resizing { user-select: none; cursor: col-resize; }
 .database-grid th { position: sticky; overflow: hidden; text-overflow: ellipsis; top: 0; background: var(--bar); box-shadow: inset 0 1px 0 var(--chip-line), inset 0 -1px 0 var(--chip-line); color: inherit; font-size: calc(12px * var(--fs)); font-weight: 600; }
-.database-sql-text { flex: none; box-sizing: border-box; width: 100%; min-height: 96px; resize: vertical; padding: 8px 12px; border: 1px solid var(--chip-line); border-radius: 12px; background: var(--surface); color: inherit; font-family: var(--ff-mono, ) ui-monospace, Menlo, monospace; font-size: calc(13px * var(--fs)); line-height: 1.5; }
-.database-sql-text:focus { outline: 2px solid var(--accent); border-color: transparent; }
-/* D-9: a query tab: the selects of the connection and the database above the field, and between the field and the result a line that is dragged to change the height of the field (D-6). */
-.database-query-bar { flex: none; display: flex; gap: 8px; margin-bottom: 12px; }
-.database-query-select { min-width: 0; max-width: 50%; height: 32px; padding: 0 10px; border: 1px solid var(--chip-line); border-radius: 16px; background: var(--surface); font: inherit; color: inherit; }
+/* D-6, D-9, A-43: the single-line SQL toolbar above the CodeMirror 6 SQL editor, and the line between the editor and the result. */
+.database-sql-toolbar { flex: none; display: flex; align-items: center; gap: 6px; padding: 6px 10px; border: 1px solid var(--chip-line); border-bottom: 1px solid var(--line); border-radius: 8px 8px 0 0; background: var(--bar); }
+.database-sql-btn { flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 26px; padding: 0 9px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--ink-soft); font: inherit; font-size: calc(12px * var(--fs)); cursor: pointer; white-space: nowrap; }
+.database-sql-btn svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.database-sql-btn:hover:not(:disabled) { background: var(--hover); color: inherit; }
+.database-sql-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.database-sql-btn:disabled { opacity: .4; cursor: default; }
+.database-sql-run { color: var(--accent); font-weight: 600; background: var(--soft); }
+.database-sql-run svg { fill: currentColor; stroke: none; }
+.database-sql-run:hover:not(:disabled) { background: color-mix(in srgb, var(--soft), var(--accent) 14%); color: var(--accent); }
+.database-sep-v { flex: none; width: 1px; height: 16px; margin: 0 2px; background: var(--chip-line); }
+.database-sql-targets { margin-left: auto; display: flex; align-items: center; gap: 6px; min-width: 0; }
+.database-query-select { min-width: 0; max-width: 180px; height: 26px; padding: 0 8px; border: 1px solid var(--chip-line); border-radius: 6px; background: var(--surface); font-family: var(--editor-family, ui-monospace, Menlo, monospace); font-size: calc(11.5px * var(--fs)); color: inherit; }
 .database-query-select:focus { outline: 2px solid var(--accent); border-color: transparent; }
+.database-sql-text { flex: none; box-sizing: border-box; width: 100%; height: 180px; min-height: 96px; display: flex; overflow: hidden; resize: vertical; border: 1px solid var(--chip-line); border-top: 0; border-radius: 0 0 8px 8px; background: var(--surface); }
+.database-sql-text:focus-within { box-shadow: inset 0 0 0 1px var(--accent); border-color: var(--accent); }
+.database-sql-text .cm-editor { height: 100%; }
+.database-sql:not(.database-query) .database-sql-text { margin-bottom: 12px; }
 .database-query .database-sql-text { resize: none; }
-.database-query-split { flex: none; position: relative; height: 9px; margin-bottom: 4px; cursor: row-resize; user-select: none; -webkit-user-select: none; }
+.database-query-split { flex: none; position: relative; height: 9px; margin: 4px 0; cursor: row-resize; user-select: none; -webkit-user-select: none; }
 .database-query-split::before { content: ""; position: absolute; left: 0; right: 0; top: 4px; height: 1px; background: var(--line); }
 .database-query-split:hover::before, .database-query-split:focus-visible::before { top: 3px; height: 3px; border-radius: 2px; background: var(--accent); }
 .database-query-split:focus-visible { outline: none; }
-.database-sql-bar { flex: none; display: flex; justify-content: flex-end; padding: 8px 0 12px; }
-.database-sql-bar .text-btn:disabled { opacity: .4; cursor: default; }
-.database-sql-bar .text-btn:disabled:hover { background: var(--surface); }
 .database-grip { position: absolute; top: 0; right: 0; bottom: 0; width: 8px; cursor: col-resize; }
 .database-cell { max-width: 320px; overflow: hidden; text-overflow: ellipsis; }
 .database-cell[data-kind="number"] { text-align: right; font-variant-numeric: tabular-nums; }

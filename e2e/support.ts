@@ -93,7 +93,7 @@ declare global {
     __e2e_once__(id: string): boolean;
     __e2e_set_dark__(dark: boolean): void;
     // The editors that the page made with `TsunagiaiCodeMirror.create` (e2e/fixtures.js).
-    __e2e_editors__: { dom: HTMLElement; text(): string }[];
+    __e2e_editors__: { dom: HTMLElement; text(): string; edit(text: string): void; focus(): void }[];
   }
 }
 

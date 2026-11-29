@@ -64,6 +64,7 @@ declare const TsunagiaiCodeMirror: {
     host: HTMLElement,
     options: { text: string; language: string; readOnly: boolean; label: string; marker?: (open: boolean) => HTMLElement; onChange: () => void },
   ): CodeMirrorEditor;
+  formatSql(text: string): string;
 };
 // Pele (src/vendor/pele.global.js, A-41 and A-26; the rich view reads it through the bundle of Milkdown, scripts/milkdown-entry.js): only `render`, which gives the SVG of one diagram and its size, and throws a `PeleError` when the text cannot be drawn. It makes no HTML label and no script, and the options here cut the links and the images.
 declare const pele: {

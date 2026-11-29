@@ -439,7 +439,13 @@ describe("orca: the window of a tab (A-46)", () => {
 
     it("opens the SQL of a database with its text, reads nothing, and runs it on the connection and database of the tab", async () => {
       await openWindow({ ...orders, title: "SQL · shop · Example direct", content: { ...content, table: null, tab: "sql", page: 0 } }, { database_sql: databaseSqlResult(["n"], [[databaseCell("1", "number")]]) });
-      await expect($(".orca-database-tab [data-key='sql-input']")).toHaveValue("select 1");
+      await waitForCount(".orca-database-tab [data-key='sql-input'] .cm-content", 1);
+      expect(
+        await browser.execute(() => {
+          const dom = document.querySelector(".orca-database-tab [data-key='sql-input'] .cm-editor");
+          return window.__e2e_editors__.find((editor) => editor.dom === dom)?.text() ?? "";
+        }),
+      ).toBe("select 1");
       expect(await callsOf("database_records")).toEqual([]);
       await $('.orca-database-tab [data-key="run"]').click();
       expect(await waitForCalls("database_sql")).toEqual([{ id: "p1", database: "shop", sql: "select 1" }]);
