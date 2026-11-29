@@ -53,11 +53,13 @@ let sideUsable = false;
 let listOpen = true;
 let tokenForm = false;
 
-// Where the side sits (T-10): on the right of the tasks, or, when their column would be under 460px with the side at its least (35% of the screen), under them, with the divider lying down.
+// Where the side sits (T-10): on the right of the tasks, or, when their column would be under 460px with the side at its least (35% of `#todo-work`), under them, with the divider lying down.
 // It follows the screen's width and the project list only, never the side's own width, so that the two places cannot flip each other.
 const TASKS_MIN = 460;
 const SIDE_LEAST = 0.35;
-const SIDE_MOST = 0.65;
+const SIDE_MOST = 0.5;
+const LYING_LEAST = 0.35;
+const LYING_MOST = 0.65;
 // The divider's width (`.split-bar`), which the right side leaves out of the tasks' column.
 const DIVIDER = 7;
 let below = false;
@@ -76,7 +78,7 @@ function layoutSide() {
   // The screen is not shown: its size is not known, and it is read again when it is.
   if (width === 0) return;
   const projects = $("projects").hidden ? 0 : $("projects").getBoundingClientRect().width;
-  setBelow(width * (1 - SIDE_LEAST) - projects - DIVIDER < TASKS_MIN);
+  setBelow((width - projects - DIVIDER) * (1 - SIDE_LEAST) < TASKS_MIN);
 }
 
 // Shows the list, or (closed) the button in the header that opens it again. The list's own button is in the list, so it goes with it.
@@ -528,8 +530,8 @@ export function initTodo() {
   initTodoSearch();
   // A task that Claude Code adds through the tools of tsunagiai-mcp (A-36): the list is read again as after any change of a task.
   onScreenChanged("todo", () => scheduleTodoReload(false));
-  // 50% of the screen at first; the divider keeps it between 35% and 65% of the screen (the CSS holds the same range). Under the tasks it is the height, 35% to 65%, kept apart from the width.
-  split = initSplit($("todo"), $("todo-split"), { min: SIDE_LEAST, max: SIDE_MOST, initial: 0.5, lying: { min: SIDE_LEAST, max: SIDE_MOST, initial: 0.5 } });
+  // 50% of `#todo-work` at first (1:1 with the tasks' column); the divider keeps it between 35% and 50% (the CSS holds the same range). Under the tasks it is the height, 35% to 65%, kept apart from the width.
+  split = initSplit($("todo-work"), $("todo-split"), { min: SIDE_LEAST, max: SIDE_MOST, initial: 0.5, plain: true, lying: { min: LYING_LEAST, max: LYING_MOST, initial: 0.5 } });
   split.lie(below);
   new ResizeObserver(layoutSide).observe($("todo"));
   // The document's pointerdown closes an open menu before the click, so whether this press found it open is read before that.

@@ -1,5 +1,5 @@
 // The divider between a screen's parts: the Slack thread (on the right, a third to a half of `main`), 
-// the list of the Orca screen (on the left, 15% to 50%), and the right side of the Todo screen (on the right, 35% to 65%). It sets that pane's width as a ratio of `main`, so a resized window keeps it.
+// the list of the Orca screen (on the left, 15% to 50%), and the right side of the Todo screen (on the right, 35% to 50%). It sets that pane's width as a ratio of `main`, so a resized window keeps it.
 // Each divider keeps its own ratio in memory. The CSS (`.split-chat`, `#orca-list`, `#todo-side`) holds the range too.
 // A divider can also lie down (`lying`, `lie()`): the pane then sits under the rest (`side: "right"`) or over it (`side: "left"`), and the divider sets its height as a ratio of `main`, with a ratio, a range and a property of its own,
 // so the Todo screen puts its side under the tasks in a narrow window (T-10), and the Slack screen does the same with the pane of the thread (S-7).
@@ -21,8 +21,10 @@ export interface SplitOptions {
   max?: number;
   // The ratio at the start; the minimum when left out.
   initial?: number;
-  // The CSS property that carries the pane's width as a percentage.
+  // The CSS property that carries the pane's width as a percentage (or as a plain ratio when `plain` is true).
   property?: string;
+  // When true, the standing property carries the plain ratio (not a percentage), so the CSS can use it as a flex-grow (as `lying` does).
+  plain?: boolean;
   // The divider lying down: the pane's height as a ratio of `main`. Left out: the range 0.3 to 0.45, the minimum as the start and the property `--chat-h`. The property carries the plain ratio (not a percentage), which the CSS uses as a flex-grow, so no height has to be known.
   lying?: { min?: number; max?: number; initial?: number; property?: string };
 }
@@ -33,8 +35,8 @@ export interface SplitHandle {
 }
 
 // `main` is the element that holds the pane, the divider and the rest, `split` the divider.
-export function initSplit(main: HTMLElement, split: HTMLElement, { side = "right", min = 1 / 3, max = 1 / 2, initial = min, property = "--chat-w", lying }: SplitOptions = {}): SplitHandle {
-  const standing: Axis = { min, max, ratio: initial, property, format: (r) => `${r * 100}%` };
+export function initSplit(main: HTMLElement, split: HTMLElement, { side = "right", min = 1 / 3, max = 1 / 2, initial = min, property = "--chat-w", plain = false, lying }: SplitOptions = {}): SplitHandle {
+  const standing: Axis = { min, max, ratio: initial, property, format: plain ? String : (r) => `${r * 100}%` };
   const lyingMin = lying?.min ?? 0.3;
   const flat: Axis | null = lying ? { min: lyingMin, max: lying.max ?? 0.45, ratio: lying.initial ?? lyingMin, property: lying.property ?? "--chat-h", format: String } : null;
   let axis = standing;
