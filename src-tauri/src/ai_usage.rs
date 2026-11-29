@@ -453,6 +453,33 @@ fn launchd_status_in(home: &Path) -> bool {
     plist_path_in(home).is_file()
 }
 
+/// Updates `fetch-ai-usage.sh` when the LaunchAgent plist is installed and the on-disk script
+/// differs from the bundled version (or is missing). Returns `Ok(true)` when updated,
+/// `Ok(false)` when no write was needed.
+#[cfg(any(all(target_os = "macos", not(feature = "e2e")), test))]
+fn sync_fetch_script_in(home: &Path) -> Result<bool, String> {
+    if !plist_path_in(home).is_file() {
+        return Ok(false);
+    }
+    let expected = fetch_script_content();
+    let script_path = script_path_in(home);
+    if matches!(std::fs::read_to_string(&script_path), Ok(ref current) if current == expected) {
+        return Ok(false);
+    }
+    write_atomic_file(&data_dir_in(home), SCRIPT_FILE, expected, Some(0o700))?;
+    Ok(true)
+}
+
+/// A-48 (#1655): on macOS, updates an outdated `~/.local/share/tsunagiai/fetch-ai-usage.sh`
+/// at app startup when the LaunchAgent plist is already installed.
+#[cfg(all(target_os = "macos", not(feature = "e2e")))]
+pub(crate) fn sync_fetch_script_if_installed() {
+    let result = home_dir().and_then(|home| sync_fetch_script_in(&home).map(|_| ()));
+    if let Err(e) = result {
+        crate::gmail::log_failure("ai_usage_script_sync", "-", e);
+    }
+}
+
 #[cfg(any(target_os = "macos", test))]
 fn remove_if_exists(path: &Path) -> Result<(), String> {
     match std::fs::remove_file(path) {
@@ -716,6 +743,70 @@ mod tests {
         // Removing again ignores NotFound.
         remove_if_exists(&plist_path).unwrap();
         assert!(!launchd_status_in(&home));
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn sync_fetch_script_updates_only_when_installed_and_outdated() {
+        let home = temp_home("sync-script");
+        let data_dir = data_dir_in(&home);
+        let agents_dir = launch_agents_dir_in(&home);
+        let script_path = script_path_in(&home);
+
+        // 1. Without plist, does nothing and does not create the script.
+        assert!(!sync_fetch_script_in(&home).unwrap());
+        assert!(!script_path.exists());
+
+        // 2. With plist and missing script, creates the latest script with mode 0o700.
+        let plist = render_plist(&script_path).unwrap();
+        write_atomic_file(&agents_dir, PLIST_FILE, &plist, None).unwrap();
+        assert!(sync_fetch_script_in(&home).unwrap());
+        assert_eq!(
+            std::fs::read_to_string(&script_path).unwrap(),
+            fetch_script_content()
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&script_path)
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(mode, 0o700);
+        }
+
+        // 3. With plist and outdated script, updates to the latest script with mode 0o700.
+        write_atomic_file(&data_dir, SCRIPT_FILE, "#!/bin/sh\necho old\n", Some(0o644)).unwrap();
+        assert!(sync_fetch_script_in(&home).unwrap());
+        assert_eq!(
+            std::fs::read_to_string(&script_path).unwrap(),
+            fetch_script_content()
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&script_path)
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(mode, 0o700);
+        }
+
+        // 4. With plist and up-to-date script, does not rewrite the file.
+        #[cfg(unix)]
+        let ino_before = {
+            use std::os::unix::fs::MetadataExt;
+            std::fs::metadata(&script_path).unwrap().ino()
+        };
+        assert!(!sync_fetch_script_in(&home).unwrap());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            assert_eq!(std::fs::metadata(&script_path).unwrap().ino(), ino_before);
+        }
+
         let _ = std::fs::remove_dir_all(&home);
     }
 
