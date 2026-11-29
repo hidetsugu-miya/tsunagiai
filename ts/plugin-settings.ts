@@ -10,6 +10,7 @@ import { logError, showFailure } from "./error-card.js";
 import { CLOSE_SVG } from "./icons.js";
 import { invoke } from "./ipc.js";
 import { closeEditor, dropPlugin, initPluginFiles, isDirty, openEditor, rereadFiles, showEditor, showTree, watchFiles } from "./plugin-files.js";
+import { initSplit } from "./split.js";
 
 // A tab of Claude Code, or (`file`: the path from the plugin's folder) the editor of a file.
 interface PaneTab {
@@ -213,6 +214,8 @@ async function createPlugin() {
 }
 
 export function initPluginSettings() {
+  initSplit($("settings-panel-plugins"), $("plugin-side-split"), { side: "left", min: 0.15, max: 0.4, initial: 0.2, property: "--plugin-list-w" });
+  initSplit($("settings-panel-plugins"), $("plugin-files-split"), { side: "right", min: 0.15, max: 0.4, initial: 0.22, property: "--plugin-files-w" });
   $("plugin-new").onclick = () => {
     const row = $("plugin-new-row");
     row.hidden = !row.hidden;

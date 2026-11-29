@@ -2071,10 +2071,16 @@ describe("settings: fonts (the Font tab, A-20)", () => {
     await openFontTab({ font_settings: fontSettings({ app: { family: null, size: 32, ghostty: false } }) });
     await browser.waitUntil(async () => (await fontOf("body")).size === "32px", { timeoutMsg: "the app never took the size" });
     const overflow = await browser.execute(() => {
-      const settings = document.getElementById("settings")!;
-      return settings.scrollWidth - settings.clientWidth;
+      const check = (id: string) => {
+        const el = document.getElementById(id)!;
+        return el.scrollWidth - el.clientWidth;
+      };
+      return { settings: check("settings"), side: check("settings-side"), tabs: check("settings-tabs"), main: check("settings-main") };
     });
-    expect(overflow).toBeLessThanOrEqual(0);
+    expect(overflow.settings).toBeLessThanOrEqual(0);
+    expect(overflow.side).toBeLessThanOrEqual(0);
+    expect(overflow.tabs).toBeLessThanOrEqual(0);
+    expect(overflow.main).toBeLessThanOrEqual(0);
     await expect($("#font-app-size")).toBeDisplayed();
     await expect($("#font-mono-family")).toBeDisplayed();
   });
@@ -2551,8 +2557,8 @@ describe("settings: tabs", () => {
   const tab = (name: Tab) => $(`#settings-tab-${name}`);
   const panel = (name: Tab) => $(`#settings-panel-${name}`);
   const selected = () => browser.execute(() => [...document.querySelectorAll('#settings-tabs [role="tab"]')].filter((t) => t.getAttribute("aria-selected") === "true").map((t) => t.id));
-  // Left or right pressed on the selected tab, as the key event the app listens for.
-  const pressArrow = (key: "ArrowLeft" | "ArrowRight") =>
+  // Up, down, Home or End pressed on the selected tab, as the key event the app listens for.
+  const pressKey = (key: "ArrowUp" | "ArrowDown" | "Home" | "End" | "ArrowLeft" | "ArrowRight") =>
     browser.execute(
       (id, k) => {
         if (!window.__e2e_once__(id)) return;
@@ -2563,15 +2569,24 @@ describe("settings: tabs", () => {
       key,
     );
 
-  it("has the tabs in order, in a tablist, each controlling the card it names", async () => {
+  it("has the tabs in order, in a vertical tablist in the left side pane, each controlling the panel it names", async () => {
     await openSettings([]);
     await expect($("#settings-tabs")).toHaveAttribute("role", "tablist");
+    await expect($("#settings-tabs")).toHaveAttribute("aria-orientation", "vertical");
     expect(await textsOf('#settings-tabs [role="tab"]')).toEqual(TABS.map(([, label]) => label));
     for (const [name] of TABS) {
       await expect(tab(name)).toHaveAttribute("aria-controls", `settings-panel-${name}`);
       await expect(panel(name)).toHaveAttribute("role", "tabpanel");
       await expect(panel(name)).toHaveAttribute("aria-labelledby", `settings-tab-${name}`);
     }
+    const layout = await browser.execute(() => {
+      const side = document.getElementById("settings-side")!.getBoundingClientRect();
+      const main = document.getElementById("settings-main")!.getBoundingClientRect();
+      const rects = [...document.querySelectorAll('#settings-tabs [role="tab"]')].map((el) => el.getBoundingClientRect());
+      const stacked = rects.every((r, i) => i === 0 || r.top >= rects[i - 1]!.bottom - 1);
+      return { sideLeftOfMain: side.right <= main.left + 1, stacked };
+    });
+    expect(layout).toEqual({ sideLeftOfMain: true, stacked: true });
   });
 
   it("opens on Google from the side menu and hides the other cards", async () => {
@@ -2597,27 +2612,33 @@ describe("settings: tabs", () => {
     }
   });
 
-  it("moves to the next tab with the right arrow and the previous one with the left, from the last to the first and back", async () => {
+  it("moves to the next tab with the down arrow and the previous one with the up, from the last to the first and back, and Home/End to the ends", async () => {
     await openSettings([]);
-    await pressArrow("ArrowRight");
+    await pressKey("ArrowRight");
+    expect(await selected()).toEqual(["settings-tab-google"]);
+    await pressKey("ArrowDown");
     expect(await selected()).toEqual(["settings-tab-icloud"]);
     await expect(panel("icloud")).toBeDisplayed();
     await expect(panel("google")).not.toBeDisplayed();
-    await pressArrow("ArrowLeft");
-    await pressArrow("ArrowLeft");
+    await pressKey("ArrowUp");
+    await pressKey("ArrowUp");
     expect(await selected()).toEqual(["settings-tab-log"]);
     await expect(panel("log")).toBeDisplayed();
-    await pressArrow("ArrowRight");
+    await pressKey("ArrowDown");
+    expect(await selected()).toEqual(["settings-tab-google"]);
+    await pressKey("End");
+    expect(await selected()).toEqual(["settings-tab-log"]);
+    await pressKey("Home");
     expect(await selected()).toEqual(["settings-tab-google"]);
   });
 
   it("moves the focus to the neighbour tab along with the arrow key", async () => {
     await openSettings([]);
     const focused = () => browser.execute(() => document.activeElement?.id);
-    await pressArrow("ArrowRight");
+    await pressKey("ArrowDown");
     expect(await focused()).toBe("settings-tab-icloud");
-    await pressArrow("ArrowLeft");
-    await pressArrow("ArrowLeft");
+    await pressKey("ArrowUp");
+    await pressKey("ArrowUp");
     expect(await focused()).toBe("settings-tab-log");
   });
 
@@ -2657,30 +2678,31 @@ describe("settings: tabs", () => {
     await expect($('[role="dialog"][aria-label="Claude の使い方"]')).not.toExist();
   });
 
-  it("keeps the heading and the tabs in view while a long card scrolls under them, and shows a card from its top when its tab is pressed again", async () => {
+  it("keeps the side pane in view while a long card scrolls in the right pane, and shows a card from its top when its tab is pressed again", async () => {
     const workspaces = Array.from({ length: 24 }, (_, i) => ({ teamId: `T${i}`, team: `Team ${i}`, user: "alice", url: `https://team-${i}.slack.com/` }));
     await boot({ inbox: inbox(), slack_load: { workspaces }, slack_check: checked([]), claude_status: claudeMissing });
     await $("#nav-settings").click();
     await openTab("slack");
     await waitForCount("#slack-workspaces .item", workspaces.length);
     const scrolled = await browser.execute(() => {
-      const settings = document.getElementById("settings")!;
-      settings.scrollTop = 400;
-      return settings.scrollTop;
+      const main = document.getElementById("settings-main")!;
+      main.scrollTop = 400;
+      return main.scrollTop;
     });
     expect(scrolled).toBeGreaterThan(0);
     const edges = () =>
       browser.execute(() => {
         const settings = document.getElementById("settings")!.getBoundingClientRect();
+        const side = document.getElementById("settings-side")!.getBoundingClientRect();
         const head = document.getElementById("settings-head")!.getBoundingClientRect();
         const tabs = document.getElementById("settings-tabs")!.getBoundingClientRect();
-        return { headTop: Math.round(head.top - settings.top), tabsInside: tabs.top >= settings.top && tabs.bottom <= settings.top + head.height };
+        return { headTop: Math.round(head.top - settings.top), tabsInside: tabs.top >= head.bottom - 1 && tabs.bottom <= side.bottom + 1 };
       });
     expect(await edges()).toEqual({ headTop: 0, tabsInside: true });
     await expect($("#settings h1")).toBeDisplayed();
     await expect(tab("slack")).toBeDisplayed();
     await openTab("slack");
-    expect(await browser.execute(() => document.getElementById("settings")!.scrollTop)).toBe(0);
+    expect(await browser.execute(() => document.getElementById("settings-main")!.scrollTop)).toBe(0);
   });
 
   it("puts the dot on the update tab only while a newer version is out", async () => {
@@ -3198,6 +3220,53 @@ describe("settings: plugins (the Plugins tab, A-51)", () => {
     await $("#nav-settings").click();
     await openTab("plugins");
   }
+
+  it("fills the right pane as a frameless 3-pane layout with resize bars", async () => {
+    await openPlugins();
+    await waitForCount("#plugin-list .plugin-row", 2);
+    await expect($("#settings-panel-plugins")).not.toHaveElementClass("card");
+    await expect($("#settings-panel-plugins")).not.toHaveElementClass("plugins-card");
+    await expect($("#settings-panel-plugins .card-head")).not.toExist();
+    await expect($("#settings-main")).toHaveElementClass("settings-main-full");
+    await expect($("#plugin-side-split")).toHaveAttribute("role", "separator");
+    await expect($("#plugin-side-split")).toHaveAttribute("aria-orientation", "vertical");
+    await expect($("#plugin-files-split")).toHaveAttribute("role", "separator");
+    await expect($("#plugin-files-split")).toHaveAttribute("aria-orientation", "vertical");
+    const geometry = await browser.execute(() => {
+      const r = (sel: string) => document.querySelector(sel)!.getBoundingClientRect();
+      const main = r("#settings-main");
+      const panel = r("#settings-panel-plugins");
+      const side = r(".plugins-side");
+      const splitL = r("#plugin-side-split");
+      const work = r(".plugins-main");
+      const splitR = r("#plugin-files-split");
+      const files = r("#plugin-files");
+      return {
+        fillsWidth: Math.abs(panel.width - main.width) <= 1,
+        fillsHeight: Math.abs(panel.height - main.height) <= 1,
+        order: side.right <= splitL.left + 1 && splitL.right <= work.left + 1 && work.right <= splitR.left + 1 && splitR.right <= files.left + 1,
+        sideW: side.width,
+        filesW: files.width,
+      };
+    });
+    expect(geometry.fillsWidth).toBe(true);
+    expect(geometry.fillsHeight).toBe(true);
+    expect(geometry.order).toBe(true);
+    await browser.execute((id) => window.__e2e_once__(id) && document.getElementById("plugin-side-split")!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true })), onceId());
+    await browser.execute((id) => window.__e2e_once__(id) && document.getElementById("plugin-files-split")!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true, cancelable: true })), onceId());
+    const resized = await browser.execute(() => ({
+      sideVal: document.getElementById("plugin-side-split")!.getAttribute("aria-valuenow"),
+      filesVal: document.getElementById("plugin-files-split")!.getAttribute("aria-valuenow"),
+      sideW: document.querySelector(".plugins-side")!.getBoundingClientRect().width,
+      filesW: document.getElementById("plugin-files")!.getBoundingClientRect().width,
+    }));
+    expect(resized.sideVal).toBe("22");
+    expect(resized.filesVal).toBe("24");
+    expect(resized.sideW).toBeGreaterThan(geometry.sideW);
+    expect(resized.filesW).toBeGreaterThan(geometry.filesW);
+    await openTab("google");
+    await expect($("#settings-main")).not.toHaveElementClass("settings-main-full");
+  });
 
   it("reads the plugins only when the tab is shown, and again each time it is shown", async () => {
     await boot({ inbox: inbox(), slack_load: slackLoad, slack_check: checked([]), claude_status: claudeMissing, plugins_list: [plugin("alpha")] });
