@@ -503,15 +503,17 @@
           <div id="plugin-list"></div>
         </aside>
         <div id="plugin-side-split" class="split-bar" role="separator" aria-orientation="vertical" aria-label="プラグイン一覧の幅" aria-valuemin="15" aria-valuemax="40" aria-valuenow="20" tabindex="0"><span></span></div>
-        <div class="plugins-main">
-          <div class="plugin-tabbar" data-tauri-drag-region>
-            <div id="plugin-tabs" class="plugin-tabs" role="tablist" aria-label="Claude Code"></div>
-            <button id="plugin-tab-add" type="button" class="icon-btn plugin-plus" aria-label="エージェントのタブを足す"><svg data-svg="plus"></svg></button>
+        <div id="plugin-workspace" class="split-main">
+          <div class="plugins-main">
+            <div class="plugin-tabbar" data-tauri-drag-region>
+              <div id="plugin-tabs" class="plugin-tabs" role="tablist" aria-label="Claude Code"></div>
+              <button id="plugin-tab-add" type="button" class="icon-btn plugin-plus" aria-label="エージェントのタブを足す"><svg data-svg="plus"></svg></button>
+            </div>
+            <div id="plugin-term"></div>
           </div>
-          <div id="plugin-term"></div>
+          <div id="plugin-files-split" class="split-bar" role="separator" aria-orientation="vertical" aria-label="ファイル欄の幅" aria-valuemin="15" aria-valuemax="40" aria-valuenow="22" tabindex="0"><span></span></div>
+          <aside id="plugin-files" aria-label="ファイル"></aside>
         </div>
-        <div id="plugin-files-split" class="split-bar" role="separator" aria-orientation="vertical" aria-label="ファイル欄の幅" aria-valuemin="15" aria-valuemax="40" aria-valuenow="22" tabindex="0"><span></span></div>
-        <aside id="plugin-files" aria-label="ファイル"></aside>
       </section>
       <div id="settings-panel-orca" role="tabpanel" aria-labelledby="settings-tab-orca" hidden>
       <section class="card">
@@ -880,6 +882,7 @@
         </div>
       </aside>
       </div>
+      <div id="orca-plugin" hidden></div>
       <div id="formation" hidden>
       <section id="formation-orchestrator" aria-label="端末">
         <div id="formation-panes"></div>
