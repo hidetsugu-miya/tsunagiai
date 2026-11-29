@@ -603,7 +603,11 @@ export const checked = (missingScopes: string[] | null, missingOptional: string[
 
 // A Slack timestamp `minutes` minutes ago ("1700000000.000100"); `n` tells apart messages of the same minute.
 // "Ago" counts from the second this module was loaded, read once: the same arguments give the same timestamp at every call, so a message made twice in a spec is one message (the timestamp is part of its key).
-const slackNow = Math.floor(Date.now() / 1000);
+const slackNow = (() => {
+  const now = new Date();
+  const minToday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 1, 0, 0).getTime();
+  return Math.floor(Math.max(now.getTime(), minToday) / 1000);
+})();
 // A saved connection of the database screen (D-1) that goes straight to its host.
 export const databaseProfile = (id: string, name: string, extra: Partial<DatabaseProfileView> = {}): DatabaseProfileView => ({
   id,
