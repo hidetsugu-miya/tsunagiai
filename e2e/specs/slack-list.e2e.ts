@@ -1853,7 +1853,13 @@ describe("slack list: the side menu (S-19)", () => {
 });
 
 // The history of a channel (S-20). Oldest first, as `slack_channel_history` answers: "old" is three days old, "first" has two replies, "second" is a reply also sent to the channel.
-const [oldTs, firstTs, secondTs] = [slackTs(3 * 24 * 60), slackTs(20), slackTs(10)];
+const todayTs = (minutes: number, minOffsetSec: number) => {
+  const now = new Date();
+  const start = Math.floor(new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() / 1000);
+  const sec = Math.max(start + minOffsetSec, Math.floor(now.getTime() / 1000) - minutes * 60);
+  return `${sec}.000100`;
+};
+const [oldTs, firstTs, secondTs] = [slackTs(3 * 24 * 60), todayTs(20, 1), todayTs(10, 2)];
 const historySample = () => [
   timelineMessage(oldTs, "Bob Example", "dev", "old"),
   timelineMessage(firstTs, "Alice Example", "dev", "first", { replyCount: 2 }),
