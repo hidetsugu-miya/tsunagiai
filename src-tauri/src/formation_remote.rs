@@ -940,7 +940,19 @@ pub async fn connect_pinned_within(
     environment: &str,
     deadline: Duration,
 ) -> Result<Client, String> {
-    let pin = pin_of(config, environment)?;
+    let config_owned = config.to_path_buf();
+    let env_for_pin = environment.to_owned();
+    let pin = orca::blocking(move || pin_of(&config_owned, &env_for_pin)).await??;
+    connect_with_pin_within(&pin, environment, deadline).await
+}
+
+/// Connects to the server of `environment` using an already-loaded `pin` within `deadline`,
+/// without re-reading `formation-remote.json` or starting/placing the server.
+pub async fn connect_with_pin_within(
+    pin: &Pin,
+    environment: &str,
+    deadline: Duration,
+) -> Result<Client, String> {
     let key = canonical_32(&pin.key).ok_or("固定したサーバーの鍵が壊れています")?;
     let env_owned = environment.to_owned();
     let host = orca::blocking(move || bind_host(&env_owned)).await??;

@@ -8,8 +8,11 @@
 //! file and manages the user's LaunchAgent plist.
 
 use std::ffi::{OsStr, OsString};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::mpsc;
+use std::time::Instant;
 
 use chrono::{
     DateTime, Datelike, Duration, FixedOffset, Local, NaiveDate, NaiveDateTime, NaiveTime,
@@ -25,6 +28,12 @@ use ts_rs::TS;
 const REMOTE_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 /// Timeout for installing or removing the launchd agent on a remote PC over RPC.
 const REMOTE_WRITE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+/// Timeout for a single `claude` or `agy` CLI usage query.
+const CLI_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+/// Maximum stdout bytes captured from a single CLI usage query (1 MiB).
+const CLI_STDOUT_LIMIT: usize = 1024 * 1024;
+/// How long to wait for the stdout reader thread after the CLI process exits.
+const CLI_OUTPUT_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// CLI flag passed to `tsunagiai-mcp` by the LaunchAgent to refresh `ai-usage.json`.
 pub const FETCH_ARG: &str = "--fetch-ai-usage";
@@ -812,16 +821,52 @@ fn process_running(name: &str, path_env: &OsStr) -> bool {
         .is_ok_and(|s| s.success())
 }
 
-fn run_cli_stdout(program: &str, args: &[&str], path_env: &OsStr) -> Option<String> {
-    let output = Command::new(program)
+fn run_cli_stdout_with(
+    program: &str,
+    args: &[&str],
+    path_env: &OsStr,
+    limit: usize,
+    timeout: std::time::Duration,
+) -> Option<String> {
+    let mut child = Command::new(program)
         .args(args)
         .env("PATH", path_env)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
         .stderr(Stdio::null())
-        .output()
+        .spawn()
         .ok()?;
-    let stdout = String::from_utf8_lossy(&output.stdout);
+    let output = child.stdout.take()?;
+    let (out_tx, out_rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut kept = Vec::new();
+        let mut limited = output.take(limit as u64);
+        let _ = limited.read_to_end(&mut kept);
+        let _ = out_tx.send(kept);
+        let _ = std::io::copy(&mut limited.into_inner(), &mut std::io::sink());
+    });
+    let deadline = Instant::now() + timeout;
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    }
+    let bytes = out_rx.recv_timeout(CLI_OUTPUT_WAIT).ok()?;
+    let stdout = String::from_utf8_lossy(&bytes);
     let trimmed = stdout.trim();
     (!trimmed.is_empty()).then(|| trimmed.to_owned())
+}
+
+fn run_cli_stdout(program: &str, args: &[&str], path_env: &OsStr) -> Option<String> {
+    run_cli_stdout_with(program, args, path_env, CLI_STDOUT_LIMIT, CLI_TIMEOUT)
 }
 
 fn merge_and_write_usage_in(
@@ -857,33 +902,39 @@ fn merge_and_write_usage_in(
 }
 
 fn run_fetch_in(home: &Path, path_env: &OsStr, now_utc: DateTime<Utc>) -> Result<(), String> {
-    let claude = if process_running("claude", path_env) {
-        run_cli_stdout(
-            "claude",
-            &[
-                "-p",
-                "/usage",
-                "--output-format",
-                "json",
-                "--no-session-persistence",
-            ],
-            path_env,
-        )
-        .and_then(|out| parse_claude_usage(&out, now_utc))
-    } else {
-        None
-    };
-
-    let antigravity = if process_running("agy", path_env) {
-        run_cli_stdout(
-            "agy",
-            &["-p", "/usage", "--output-format", "json"],
-            path_env,
-        )
-        .and_then(|out| parse_antigravity_usage(&out))
-    } else {
-        None
-    };
+    let run_claude = process_running("claude", path_env);
+    let run_agy = process_running("agy", path_env);
+    let (claude, antigravity) = std::thread::scope(|s| {
+        let claude_handle = run_claude.then(|| {
+            s.spawn(|| {
+                run_cli_stdout(
+                    "claude",
+                    &[
+                        "-p",
+                        "/usage",
+                        "--output-format",
+                        "json",
+                        "--no-session-persistence",
+                    ],
+                    path_env,
+                )
+                .and_then(|out| parse_claude_usage(&out, now_utc))
+            })
+        });
+        let agy_handle = run_agy.then(|| {
+            s.spawn(|| {
+                run_cli_stdout(
+                    "agy",
+                    &["-p", "/usage", "--output-format", "json"],
+                    path_env,
+                )
+                .and_then(|out| parse_antigravity_usage(&out))
+            })
+        });
+        let claude = claude_handle.and_then(|h| h.join().ok().flatten());
+        let antigravity = agy_handle.and_then(|h| h.join().ok().flatten());
+        (claude, antigravity)
+    });
 
     merge_and_write_usage_in(home, now_utc.timestamp(), claude, antigravity)
 }
@@ -1099,7 +1150,10 @@ pub fn set_launchd(enabled: bool) -> Result<bool, String> {
             let plist = render_plist(&program_path)?;
             write_atomic_file(&agents_dir, PLIST_FILE, &plist, None)?;
             launchctl_bootout(uid);
-            launchctl_bootstrap(uid, &plist_path)?;
+            if let Err(e) = launchctl_bootstrap(uid, &plist_path) {
+                let _ = remove_if_exists(&plist_path);
+                return Err(e);
+            }
             remove_if_exists(&legacy_script_path_in(&home))?;
             Ok(true)
         } else {
@@ -1116,9 +1170,9 @@ pub fn set_launchd(enabled: bool) -> Result<bool, String> {
     }
 }
 
-fn pinned_environments_in(config: &Path) -> Vec<String> {
+fn pinned_environments_in(config: &Path) -> Vec<(String, crate::formation_remote::Pin)> {
     crate::formation_remote::pins(config)
-        .map(|pins| pins.into_keys().collect())
+        .map(|pins| pins.into_iter().collect())
         .unwrap_or_default()
 }
 
@@ -1127,39 +1181,45 @@ fn pinned_environments_in(config: &Path) -> Vec<String> {
 /// Unreachable remote PCs return an empty `AiUsage::default()`.
 #[tauri::command]
 pub async fn ai_usage_all(app: tauri::AppHandle) -> Vec<MachineAiUsage> {
-    let local_name = crate::machine_stats::local_machine_name();
-    let local_usage = read_ai_usage().unwrap_or_default();
+    let config = crate::auth::config_dir(&app).ok();
+    let (local_name, local_usage, envs) = tokio::task::spawn_blocking(move || {
+        let local_name = crate::machine_stats::local_machine_name();
+        let local_usage = read_ai_usage().unwrap_or_default();
+        let envs = config
+            .as_deref()
+            .map(pinned_environments_in)
+            .unwrap_or_default();
+        (local_name, local_usage, envs)
+    })
+    .await
+    .unwrap_or_else(|_| {
+        (
+            crate::machine_stats::local_machine_name(),
+            AiUsage::default(),
+            Vec::new(),
+        )
+    });
     let local = MachineAiUsage {
         environment: None,
         name: local_name,
         usage: local_usage,
     };
 
-    let Ok(config) = crate::auth::config_dir(&app) else {
-        return vec![local];
-    };
-    let envs = pinned_environments_in(&config);
-    let remotes = join_all(envs.into_iter().map(|env| {
-        let config = config.clone();
-        async move {
-            let usage = tokio::time::timeout(REMOTE_READ_TIMEOUT, async {
-                let mut client = crate::formation_remote::connect_pinned_within(
-                    &config,
-                    &env,
-                    REMOTE_READ_TIMEOUT,
-                )
-                .await?;
-                client.ai_usage_read().await
-            })
-            .await
-            .ok()
-            .and_then(Result::ok)
-            .unwrap_or_default();
-            MachineAiUsage {
-                environment: Some(env.clone()),
-                name: env,
-                usage,
-            }
+    let remotes = join_all(envs.into_iter().map(|(env, pin)| async move {
+        let usage = tokio::time::timeout(REMOTE_READ_TIMEOUT, async {
+            let mut client =
+                crate::formation_remote::connect_with_pin_within(&pin, &env, REMOTE_READ_TIMEOUT)
+                    .await?;
+            client.ai_usage_read().await
+        })
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .unwrap_or_default();
+        MachineAiUsage {
+            environment: Some(env.clone()),
+            name: env,
+            usage,
         }
     }))
     .await;
@@ -1175,8 +1235,25 @@ pub async fn ai_usage_all(app: tauri::AppHandle) -> Vec<MachineAiUsage> {
 /// Unreachable remote PCs return `enabled: false` with `error: Some(...)`.
 #[tauri::command]
 pub async fn ai_usage_launchd_list(app: tauri::AppHandle) -> Vec<AiUsageLaunchdTarget> {
-    let local_name = crate::machine_stats::local_machine_name();
-    let local = match launchd_status() {
+    let config = crate::auth::config_dir(&app).ok();
+    let (local_name, local_status, envs) = tokio::task::spawn_blocking(move || {
+        let local_name = crate::machine_stats::local_machine_name();
+        let local_status = launchd_status();
+        let envs = config
+            .as_deref()
+            .map(pinned_environments_in)
+            .unwrap_or_default();
+        (local_name, local_status, envs)
+    })
+    .await
+    .unwrap_or_else(|e| {
+        (
+            crate::machine_stats::local_machine_name(),
+            Err(e.to_string()),
+            Vec::new(),
+        )
+    });
+    let local = match local_status {
         Ok(enabled) => AiUsageLaunchdTarget {
             environment: None,
             name: local_name,
@@ -1191,43 +1268,33 @@ pub async fn ai_usage_launchd_list(app: tauri::AppHandle) -> Vec<AiUsageLaunchdT
         },
     };
 
-    let Ok(config) = crate::auth::config_dir(&app) else {
-        return vec![local];
-    };
-    let envs = pinned_environments_in(&config);
-    let remotes = join_all(envs.into_iter().map(|env| {
-        let config = config.clone();
-        async move {
-            let result = tokio::time::timeout(REMOTE_READ_TIMEOUT, async {
-                let mut client = crate::formation_remote::connect_pinned_within(
-                    &config,
-                    &env,
-                    REMOTE_READ_TIMEOUT,
-                )
-                .await?;
-                client.ai_usage_launchd_status().await
-            })
-            .await
-            .unwrap_or_else(|_| {
-                Err(format!(
-                    "{} 秒以内に答えがありません",
-                    REMOTE_READ_TIMEOUT.as_secs()
-                ))
-            });
-            match result {
-                Ok(enabled) => AiUsageLaunchdTarget {
-                    environment: Some(env.clone()),
-                    name: env,
-                    enabled,
-                    error: None,
-                },
-                Err(e) => AiUsageLaunchdTarget {
-                    environment: Some(env.clone()),
-                    name: env,
-                    enabled: false,
-                    error: Some(e),
-                },
-            }
+    let remotes = join_all(envs.into_iter().map(|(env, pin)| async move {
+        let result = tokio::time::timeout(REMOTE_READ_TIMEOUT, async {
+            let mut client =
+                crate::formation_remote::connect_with_pin_within(&pin, &env, REMOTE_READ_TIMEOUT)
+                    .await?;
+            client.ai_usage_launchd_status().await
+        })
+        .await
+        .unwrap_or_else(|_| {
+            Err(format!(
+                "{} 秒以内に答えがありません",
+                REMOTE_READ_TIMEOUT.as_secs()
+            ))
+        });
+        match result {
+            Ok(enabled) => AiUsageLaunchdTarget {
+                environment: Some(env.clone()),
+                name: env,
+                enabled,
+                error: None,
+            },
+            Err(e) => AiUsageLaunchdTarget {
+                environment: Some(env.clone()),
+                name: env,
+                enabled: false,
+                error: Some(e),
+            },
         }
     }))
     .await;
@@ -1716,12 +1783,39 @@ printf '%s' '{"command":{"data":{"groups":[{"id":"gemini-weekly","remaining_frac
         };
         crate::formation_remote::set_pin(&dir, "mac-studio", pin("0.90.0")).unwrap();
         crate::formation_remote::set_pin(&dir, "mac-mini", pin("0.90.0")).unwrap();
-        assert_eq!(pinned_environments_in(&dir), vec!["mac-mini", "mac-studio"]);
+        let names: Vec<String> = pinned_environments_in(&dir)
+            .into_iter()
+            .map(|(env, _)| env)
+            .collect();
+        assert_eq!(names, vec!["mac-mini", "mac-studio"]);
 
         std::fs::write(dir.join("formation-remote.json"), "{corrupt").unwrap();
         assert!(pinned_environments_in(&dir).is_empty());
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn run_cli_stdout_with_enforces_timeout_and_stdout_limit() {
+        let path_env = OsStr::new("/usr/bin:/bin");
+        let timed_out = run_cli_stdout_with(
+            "/bin/sh",
+            &["-c", "sleep 5"],
+            path_env,
+            1024,
+            std::time::Duration::from_millis(100),
+        );
+        assert_eq!(timed_out, None);
+
+        let truncated = run_cli_stdout_with(
+            "/bin/sh",
+            &["-c", "printf 'abcdefghij'"],
+            path_env,
+            4,
+            std::time::Duration::from_secs(5),
+        );
+        assert_eq!(truncated.as_deref(), Some("abcd"));
     }
 
     #[test]

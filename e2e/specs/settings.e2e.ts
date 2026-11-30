@@ -2955,7 +2955,9 @@ describe("settings: skills (the スキル tab, A-32)", () => {
     await expect($("#skill-files-path")).toHaveText("~/.local/share/tsunagiai/skills/alpha");
     expect(await textsOf("#skill-tree .plugin-file-name")).toEqual(["refs", "SKILL.md"]);
     const read = await mock("skill_file_read", fileText("# Alpha\n", "sig-a"));
-    await $('#skill-tree .plugin-file[data-path="SKILL.md"]').doubleClick();
+    await browser.execute(() => {
+      document.querySelector('#skill-tree .plugin-file[data-path="SKILL.md"]')!.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true }));
+    });
     expect(await waitForCalls(read)).toEqual([{ folder: "alpha", path: "SKILL.md" }]);
     await expect($("#skill-editors .plugin-edit-body .cm-content")).toBeDisplayed();
     expect(await tabs()).toEqual(["Claude Code", "SKILL.md"]);
@@ -2974,6 +2976,8 @@ describe("settings: skills (the スキル tab, A-32)", () => {
     await waitForCount("#skill-list .plugin-row", 1);
     await row(1).click();
     await waitForCalls("claude_code_start");
+    // Enable bracketed paste in the terminal so image paste wraps with ESC[200~ ... ESC[201~.
+    await sendClaudeCode({ kind: "output", data: "\x1b[?2004h" });
     const attach = await mock("skill_attach_file", { text: "/tmp/skill-drops/alpha/shot.png ", bracketed: true });
     const input = await mock("claude_code_input", null);
     await browser.execute((sel) => {
@@ -3140,9 +3144,9 @@ describe("settings: plugins (the Plugins tab, A-51)", () => {
       const r = (sel: string) => document.querySelector(sel)!.getBoundingClientRect();
       const main = r("#settings-main");
       const panel = r("#settings-panel-plugins");
-      const side = r(".plugins-side");
+      const side = r("#settings-panel-plugins .plugins-side");
       const splitL = r("#plugin-side-split");
-      const work = r(".plugins-main");
+      const work = r("#settings-panel-plugins .plugins-main");
       const splitR = r("#plugin-files-split");
       const files = r("#plugin-files");
       return {
@@ -3161,7 +3165,7 @@ describe("settings: plugins (the Plugins tab, A-51)", () => {
     const resized = await browser.execute(() => ({
       sideVal: document.getElementById("plugin-side-split")!.getAttribute("aria-valuenow"),
       filesVal: document.getElementById("plugin-files-split")!.getAttribute("aria-valuenow"),
-      sideW: document.querySelector(".plugins-side")!.getBoundingClientRect().width,
+      sideW: document.querySelector("#settings-panel-plugins .plugins-side")!.getBoundingClientRect().width,
       filesW: document.getElementById("plugin-files")!.getBoundingClientRect().width,
     }));
     expect(resized.sideVal).toBe("22");
@@ -3790,7 +3794,7 @@ describe("settings: Antigravity (A-53)", () => {
     await expect($("#antigravity-items .item-meta")).toHaveText("agy が見つかりません");
 
     await $("#antigravity-help").click();
-    const pop = $(".pop");
+    const pop = $('.pop[role="dialog"]');
     await expect(pop).toBeDisplayed();
     await expect(pop).toHaveText(expect.stringContaining("Antigravity の設定方法"));
     await expect(pop).toHaveText(expect.stringContaining("agy"));
