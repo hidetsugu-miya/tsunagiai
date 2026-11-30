@@ -45,7 +45,13 @@ declare const TsunagiaiMilkdown: {
 // CodeMirror 6 (src/vendor/codemirror.js, bundled by scripts/build-codemirror.mjs, A-18). `create` draws `text` in `host` as the editor of a file whose language is `language` (Orca's name for it, as `orca_file_read` gives it; one that has no grammar here is drawn plain).
 // `marker(open)` makes the arrow of a line that can be folded (`open` for a line that is not folded); with none the editor draws no arrow. `onChange` is called after each change by the owner (a key, a paste, an undo) and after `edit`, not after `replace`.
 // `text` is the text now (lines end with \n). `replace` puts a text that comes from outside (the file read again) in place: the cursor, the scroll and the folds stay, `onChange` is not called and the history takes no step. `edit` puts in the text of an edit made elsewhere (the rich view): it is an edit like a key.
+// `setSchema` gives the tables of the database to the editor made with `completion` (SQL, D-6 and A-43): it completes their names, their columns (after `table.` and after the alias of `FROM users u`) and MySQL's keywords; null takes the tables back. Another editor ignores it.
 // `offsetAt` is the offset of the character under the point (x, y of the window), null where there is none; `boxOf` is the box on the page of the text from one offset to another, null when it is not drawn; `goTo` puts the caret at a line (from 0) and a character (UTF-16 units) and shows it in the middle; `label` changes the aria-label; `dom` is the editor's element and `scrollDOM` the one that scrolls.
+// The tables of a database as the completion takes them: `database` is shown beside each table and `dataType` beside each column.
+interface SqlSchema {
+  database: string;
+  tables: { name: string; columns: { name: string; dataType: string }[] }[];
+}
 interface CodeMirrorEditor {
   text(): string;
   replace(text: string): void;
@@ -53,6 +59,7 @@ interface CodeMirrorEditor {
   offsetAt(x: number, y: number): number | null;
   boxOf(from: number, to: number): DOMRect | null;
   goTo(line: number, character: number): void;
+  setSchema(schema: SqlSchema | null): void;
   label(label: string): void;
   focus(): void;
   readonly dom: HTMLElement;
@@ -62,7 +69,7 @@ interface CodeMirrorEditor {
 declare const TsunagiaiCodeMirror: {
   create(
     host: HTMLElement,
-    options: { text: string; language: string; readOnly: boolean; label: string; marker?: (open: boolean) => HTMLElement; onChange: () => void },
+    options: { text: string; language: string; readOnly: boolean; label: string; marker?: (open: boolean) => HTMLElement; completion?: boolean; onChange: () => void },
   ): CodeMirrorEditor;
   formatSql(text: string): string;
 };

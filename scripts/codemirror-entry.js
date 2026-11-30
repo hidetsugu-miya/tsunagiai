@@ -3,7 +3,8 @@
 import { createDialect } from "../node_modules/sql-formatter/dist/esm/dialect.js";
 import Formatter from "../node_modules/sql-formatter/dist/esm/formatter/Formatter.js";
 import { mysql } from "../node_modules/sql-formatter/dist/esm/languages/mysql/mysql.formatter.js";
-import { Annotation, Compartment, EditorState, Transaction } from "@codemirror/state";
+import { Annotation, Compartment, EditorState, Prec, Transaction } from "@codemirror/state";
+import { acceptCompletion, autocompletion } from "@codemirror/autocomplete";
 import { Decoration, EditorView, ViewPlugin, keymap, lineNumbers } from "@codemirror/view";
 import { LanguageSupport, StreamLanguage, codeFolding, foldGutter, foldKeymap, foldService, syntaxHighlighting } from "@codemirror/language";
 import { classHighlighter } from "@lezer/highlight";
@@ -160,6 +161,22 @@ const foldByIndent = foldService.of((state, from) => {
   return last === null ? null : { from: line.to, to: last.to };
 });
 
+// The completion of the SQL editor (D-6, A-43, #1703): MySQL's keywords and types, and, once `setSchema` has given the tables of the database, the tables (with the database beside them), their columns (with the data type beside them) and the aliases of `FROM users u` (`u.`).
+// A name that is not a plain identifier is inserted between backticks, with a backtick inside doubled; a dot in a table name is escaped, because the schema takes a dot as the end of a level.
+const IDENTIFIER = /^[a-z_][a-z_\d]*$/i;
+const quoted = (name) => (IDENTIFIER.test(name) ? {} : { apply: `\`${name.replaceAll("`", "``")}\`` });
+const schemaOf = ({ database, tables }) =>
+  Object.fromEntries(
+    tables.map((table) => [
+      table.name.replaceAll(".", "\\."),
+      {
+        self: { label: table.name, type: "class", detail: database, ...quoted(table.name) },
+        children: table.columns.map((column) => ({ label: column.name, type: "property", detail: column.dataType, ...quoted(column.name) })),
+      },
+    ]),
+  );
+const mysqlSupport = (schema) => sql({ dialect: MySQL, upperCaseKeywords: true, ...(schema === null ? {} : { schema: schemaOf(schema) }) });
+
 const languageOf = (name) => {
   if (Object.hasOwn(LEZER, name)) return LEZER[name]();
   return [Object.hasOwn(INDENT, name) ? INDENT[name]() : [], foldByIndent];
@@ -210,16 +227,19 @@ const labelAttributes = (label) => EditorView.contentAttributes.of({ "aria-label
 
 // Draws `text` in `host` as the editor of a file of the language `language` (Orca's name, "plaintext" for the rest).
 // `marker(open)` makes the arrow of a foldable line (an element, `open` for a line that is not folded); with none, the editor draws no arrow and still folds by its keys (⌥⌘[ and ⌥⌘]). A folded range is drawn as `…` and does not change the text, which `text()` and `onChange` see.
+// With `completion` the editor of the language "mysql" completes as above (`setSchema` gives it the tables; the other editors of SQL, the files of the Orca screen, do not complete); Enter and Tab take the candidate that is shown.
 // `onChange()` is called after each change that the owner makes (a key, a paste, an undo) and after `edit`, never after `replace`.
-export function create(host, { text, language, readOnly, label, marker, onChange }) {
+export function create(host, { text, language, readOnly, label, marker, completion, onChange }) {
   const labelSlot = new Compartment();
+  const sqlSlot = new Compartment();
+  const complete = completion === true && language === "mysql";
   const extensions = [
     lineNumbers(),
     marker ? foldGutter({ markerDOM: marker }) : [],
     codeFolding({ placeholderDOM: foldPlaceholder }),
     history(),
     syntaxHighlighting(classHighlighter),
-    languageOf(language),
+    complete ? [sqlSlot.of(mysqlSupport(null)), autocompletion(), Prec.high(keymap.of([{ key: "Tab", run: acceptCompletion }]))] : languageOf(language),
     cursorLine,
     keymap.of([indentWithTab, ...foldKeymap, ...historyKeymap, ...defaultKeymap]),
     EditorState.tabSize.of(2),
@@ -265,6 +285,10 @@ export function create(host, { text, language, readOnly, label, marker, onChange
       const pos = at.from + Math.min(character, at.length);
       view.dispatch({ selection: { anchor: pos }, effects: EditorView.scrollIntoView(pos, { y: "center" }) });
       view.focus();
+    },
+    // The tables of the database for the completion (`{ database, tables: [{ name, columns: [{ name, dataType }] }] }`), or null for none; an editor that does not complete ignores it.
+    setSchema(schema) {
+      if (complete) view.dispatch({ effects: sqlSlot.reconfigure(mysqlSupport(schema)) });
     },
     label: (next) => view.dispatch({ effects: labelSlot.reconfigure(labelAttributes(next)) }),
     focus: () => view.focus(),

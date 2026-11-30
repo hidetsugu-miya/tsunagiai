@@ -7,10 +7,11 @@ import type { DatabaseScriptOutput } from "./bindings/DatabaseScriptOutput";
 import type { DatabaseSqlRun } from "./bindings/DatabaseSqlRun";
 import type { DatabaseTable } from "./bindings/DatabaseTable";
 import { changesOf, cellKey, emptyEdit, type EditState, markable, originalText } from "./database-edit.js";
+import { dropSchemas } from "./database-schema.js";
 import { drawDatabaseSide, showScriptOutput, type Selected, type SideActions, type SideState } from "./database-side.js";
 import { openDatabaseForm, syncDatabaseForm } from "./database-form.js";
 import { initDatabaseTerminal } from "./database-terminal.js";
-import { csvFailed, drawDatabaseWork, type EditActions, focusSqlField, lastResultTab, setCopy, setCsvReport, writeCsv, type RecordsState, type StructureState, type WorkActions, type WorkBody, type WorkState } from "./database-work.js";
+import { csvFailed, drawDatabaseWork, type EditActions, focusSqlField, hasOutput, lastResultTab, setCopy, setCsvReport, writeCsv, type RecordsState, type StructureState, type WorkActions, type WorkBody, type WorkState } from "./database-work.js";
 import { $ } from "./dom.js";
 import { periodMs } from "./e2e-timers.js";
 import { confirmDelete, confirmDiscardChanges } from "./hint.js";
@@ -69,6 +70,7 @@ interface QueryTab {
   // The text the run was sent with, and whether its CSV is being written (#1438).
   ran: string | null;
   exporting: boolean;
+  outputOpen: boolean;
   height: number | null;
 }
 
@@ -164,7 +166,7 @@ function workBody(): WorkBody {
         databases: c?.databases ?? [active.database],
         database: active.database,
         height: active.height,
-        sql: { text: active.text, loading: active.loading, error: active.error, data: active.data, tab: active.tab, ran: active.ran, exporting: active.exporting },
+        sql: { text: active.text, loading: active.loading, error: active.error, data: active.data, tab: active.tab, ran: active.ran, exporting: active.exporting, outputOpen: active.outputOpen },
       },
     };
   }
@@ -221,7 +223,11 @@ async function read(quiet: boolean): Promise<DatabaseProfileView[] | null> {
     const same = JSON.stringify(list) === JSON.stringify(profiles);
     profiles = list;
     // A connection that is gone from the list has nothing open any more (Rust closed it with the delete).
-    for (const id of [...connections.keys()]) if (!profiles.some((p) => p.id === id)) connections.delete(id);
+    for (const id of [...connections.keys()]) {
+      if (profiles.some((p) => p.id === id)) continue;
+      connections.delete(id);
+      dropSchemas(id);
+    }
     dropTabs((t) => !profiles.some((p) => p.id === t.id));
     if (selected !== null && !profiles.some((p) => p.id === selected?.id)) selected = null;
     if (!quiet || !same) draw();
@@ -245,6 +251,7 @@ async function dropClosed(): Promise<string[]> {
   dropTabs((t) => dropped.includes(t.id));
   for (const id of dropped) {
     connections.delete(id);
+    dropSchemas(id);
     if (selected?.id === id) selected = { id, database: null, table: null };
   }
   if (dropped.length > 0) draw();
@@ -322,6 +329,7 @@ async function openConnection(profile: DatabaseProfileView) {
     }
     if (connections.get(profile.id) !== c) return;
     c.connected = true;
+    dropSchemas(profile.id);
     c.databases = names;
     for (const name of [...c.byName.keys()]) if (!names.includes(name)) c.byName.delete(name);
     dropTabs((t) => t.id === profile.id && !names.includes(t.database));
@@ -413,17 +421,20 @@ async function runQuery(q: QueryTab) {
   if (q.loading) return;
   q.loading = true;
   q.error = null;
+  q.outputOpen = true;
   draw();
   try {
     const sent = q.text;
     q.data = await invoke("database_sql", { id: q.id, database: q.database, sql: sent });
     q.ran = sent;
     q.tab = lastResultTab(q.data);
+    if (!hasOutput(q.data)) q.outputOpen = false;
   } catch (e) {
     q.data = null;
     q.ran = null;
     q.tab = 0;
     q.error = String(e);
+    q.outputOpen = false;
     // A stream that broke closes the connection: its tree closes and says why, and its tabs close.
     if (openTabs.includes(q) && (await dropClosed()).includes(q.id)) {
       connections.set(q.id, { ...emptyConnection(), expanded: true, error: q.error });
@@ -457,7 +468,7 @@ async function exportQuery(q: QueryTab) {
 // Opens a query tab on the connection and database, selects it and puts the caret in its field.
 function openQuery(id: string, database: string) {
   queries += 1;
-  const q: QueryTab = { kind: "query", key: `query-${queries}`, id, database, text: "", loading: false, error: null, data: null, tab: 0, ran: null, exporting: false, height: null };
+  const q: QueryTab = { kind: "query", key: `query-${queries}`, id, database, text: "", loading: false, error: null, data: null, tab: 0, ran: null, exporting: false, outputOpen: false, height: null };
   openTabs.push(q);
   active = q;
   draw();
@@ -658,6 +669,12 @@ const workActions: WorkActions = {
     q.tab = index;
     draw();
   },
+  closeSqlOutput: () => {
+    const q = activeQuery();
+    if (!q) return;
+    q.outputOpen = false;
+    draw();
+  },
   // The table list shows the tables of the selected database: a press on a row is the press on that table's row in the tree.
   openTable: (table) => {
     const profile = profiles.find((p) => p.id === selected?.id);
@@ -721,6 +738,7 @@ const treeActions: SideActions = {
   edit: (profile) => openDatabaseForm(profile, saveAsking, test),
   disconnect: async (profile) => {
     connections.delete(profile.id);
+    dropSchemas(profile.id);
     dropTabs((t) => t.id === profile.id);
     if (selected?.id === profile.id) selected = { id: profile.id, database: null, table: null };
     closing.add(profile.id);

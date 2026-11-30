@@ -2699,6 +2699,8 @@ a.st-att-title, .st-att > .st-img, .st-att > .st-acc-img { align-self: flex-star
 .database-output-head .database-result-tabs { margin-bottom: 0; border-bottom: 0; align-items: center; gap: 4px; min-width: 0; }
 .database-output-head .database-result-tabs .database-tab { height: 22px; padding: 0 8px; border: 1px solid transparent; border-radius: 6px; font-family: var(--editor-family, ui-monospace, Menlo, monospace); font-size: calc(11.5px * var(--fs)); line-height: 1; }
 .database-output-head .database-result-tabs .database-tab[aria-selected="true"] { background: var(--surface); border-color: var(--chip-line); color: inherit; }
+.database-output-head .icon-btn { flex: none; width: 22px; height: 22px; color: var(--ink-soft); }
+.database-output-head .icon-btn svg { width: 14px; height: 14px; }
 .database-output-meta { flex: none; margin-left: auto; color: var(--muted); font-family: var(--editor-family, ui-monospace, Menlo, monospace); font-size: calc(11.5px * var(--fs)); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .database-output-tools { flex: none; height: 30px; padding: 0 8px; display: flex; align-items: center; gap: 4px; background: var(--surface); border-bottom: 1px solid var(--line); }
 .database-output-tools .icon-btn { flex: none; width: 24px; height: 24px; color: var(--ink-soft); }
@@ -2722,9 +2724,25 @@ a.st-att-title, .st-att > .st-img, .st-att > .st-acc-img { align-self: flex-star
 .database-query-select:focus { outline: 2px solid var(--accent); border-color: transparent; }
 .database-sql-text { flex: none; box-sizing: border-box; width: 100%; height: 180px; min-height: 96px; display: flex; overflow: hidden; resize: vertical; border: 1px solid var(--chip-line); border-top: 0; border-radius: 0 0 8px 8px; background: var(--surface); }
 .database-sql-text:focus-within { box-shadow: inset 0 0 0 1px var(--accent); border-color: var(--accent); }
+/* #1702: with no Output pane the field takes the whole pane under the toolbar. */
+.database-sql-text.database-sql-full { flex: 1; height: auto; min-height: 96px; resize: none; }
 .database-sql-text .cm-editor { height: 100%; }
 .database-sql:not(.database-query) .database-sql-text { margin-bottom: 12px; }
 .database-query .database-sql-text { resize: none; }
+/* #1703: the completion of the SQL editor (CodeMirror's `.cm-tooltip-autocomplete`, which sits in the editor): a badge for the kind of each candidate (T table, C column, K keyword, alias), the name, and the database or the data type at the right. */
+.database-sql-text .cm-tooltip.cm-tooltip-autocomplete { min-width: 240px; max-width: 420px; box-sizing: border-box; padding: 4px; border: 1px solid var(--chip-line); border-radius: 12px; background: var(--surface); color: CanvasText; box-shadow: 0 8px 24px rgba(0, 0, 0, .18); overflow: hidden; font-family: var(--editor-family, ui-monospace, Menlo, monospace); font-size: calc(12px * var(--fs)); }
+.database-sql-text .cm-tooltip-autocomplete > ul { max-height: 220px; font-family: inherit; }
+.database-sql-text .cm-tooltip-autocomplete > ul > li { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-radius: 6px; color: CanvasText; }
+.database-sql-text .cm-tooltip-autocomplete > ul > li[aria-selected] { background: var(--soft); color: var(--accent); font-weight: 600; }
+.database-sql-text .cm-tooltip-autocomplete .cm-completionIcon { flex: none; display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; width: 18px; height: 18px; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 4px; background: var(--bar); color: var(--ink-soft); font-size: calc(10px * var(--fs)); font-weight: 700; opacity: 1; }
+.database-sql-text .cm-tooltip-autocomplete > ul > li[aria-selected] .cm-completionIcon { background: var(--surface); border-color: var(--chip-line); color: var(--accent); }
+.database-sql-text .cm-tooltip-autocomplete .cm-completionIcon::after { content: "K"; }
+.database-sql-text .cm-tooltip-autocomplete .cm-completionIcon-class::after { content: "T"; }
+.database-sql-text .cm-tooltip-autocomplete .cm-completionIcon-property::after { content: "C"; }
+.database-sql-text .cm-tooltip-autocomplete .cm-completionIcon-constant::after { content: "A"; }
+.database-sql-text .cm-tooltip-autocomplete .cm-completionLabel { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.database-sql-text .cm-tooltip-autocomplete .cm-completionMatchedText { text-decoration: none; font-weight: 700; }
+.database-sql-text .cm-tooltip-autocomplete .cm-completionDetail { flex: none; margin: 0; color: var(--muted); font-size: calc(11px * var(--fs)); font-style: normal; font-weight: 400; }
 .database-query-split { flex: none; position: relative; height: 9px; margin: 4px 0; cursor: row-resize; user-select: none; -webkit-user-select: none; }
 .database-query-split::before { content: ""; position: absolute; left: 0; right: 0; top: 4px; height: 1px; background: var(--line); }
 .database-query-split:hover::before, .database-query-split:focus-visible::before { top: 3px; height: 3px; border-radius: 2px; background: var(--accent); }

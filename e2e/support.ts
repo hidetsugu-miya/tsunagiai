@@ -16,6 +16,8 @@ import type { DatabaseColumn } from "../ts/bindings/DatabaseColumn";
 import type { DatabaseRecords } from "../ts/bindings/DatabaseRecords";
 import type { DatabaseSqlResult } from "../ts/bindings/DatabaseSqlResult";
 import type { DatabaseSqlRun } from "../ts/bindings/DatabaseSqlRun";
+import type { DatabaseSchema } from "../ts/bindings/DatabaseSchema";
+import type { DatabaseSchemaTable } from "../ts/bindings/DatabaseSchemaTable";
 import type { DatabaseStructure } from "../ts/bindings/DatabaseStructure";
 import type { DatabaseTable } from "../ts/bindings/DatabaseTable";
 import type { DecisionPage } from "../ts/bindings/DecisionPage";
@@ -92,7 +94,7 @@ declare global {
     __e2e_once__(id: string): boolean;
     __e2e_set_dark__(dark: boolean): void;
     // The editors that the page made with `TsunagiaiCodeMirror.create` (e2e/fixtures.js).
-    __e2e_editors__: { dom: HTMLElement; text(): string; edit(text: string): void; focus(): void }[];
+    __e2e_editors__: { dom: HTMLElement; text(): string; edit(text: string): void; goTo(line: number, character: number): void; focus(): void }[];
   }
 }
 
@@ -628,6 +630,10 @@ export const jiraIssueType = (id: string, name: string): JiraIssueType => ({ id,
 export const jiraDetail = (key: string, extra: Partial<JiraIssueDetail> = {}): JiraIssueDetail => ({ key, summary: `Summary of ${key}`, description: "", status: "To Do", statusCategory: "new", assignee: null, priority: null, sprint: null, labels: [], parent: null, comments: [], commentsTruncated: false, ...extra });
 
 export const databaseTable = (name: string, extra: Partial<DatabaseTable> = {}): DatabaseTable => ({ name, engine: "InnoDB", rows: "1,200", size: "1.5 MB", ...extra });
+
+// The tables of a database as `database_schema` answers it (D-6, #1703): each table with its columns as `[name, data type]`.
+export const databaseSchemaTable = (name: string, columns: [string, string][]): DatabaseSchemaTable => ({ name, columns: columns.map(([column, dataType]) => ({ name: column, dataType })) });
+export const databaseSchema = (...tables: DatabaseSchemaTable[]): DatabaseSchema => ({ tables });
 
 // A value as `database_records` answers it (D-4): Rust has made the text and told how to draw it.
 export const databaseCell = (text: string, kind: DatabaseCell["kind"] = "text"): DatabaseCell => ({ kind, text });

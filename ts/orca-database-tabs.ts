@@ -1,6 +1,7 @@
 // The database tabs of the work pane of the Orca screen (A-43): a table of the tree of the database part opens as a tab with the tabs of D-4 to D-6 (records, structure, SQL), and the menu of a database opens the SQL of that database as a tab of its own. Drawing is `drawTableTab` of database-work.ts, which the database screen's work pane shares; this module holds what each tab shows and reads it (`database_records`, `database_structure`, `database_sql`), as the database screen does for its tabs (D-4 to D-6).
 // The tabs are kept in memory only, by target and project, as the tabs of the files are (their ids are `database:{n}`). A tab that is not shown keeps its box and what it read; a read that ends after its tab was closed is dropped. Nothing is read by the clock.
-import { csvFailed, drawTableTab, dropBodyError, focusSqlField, lastResultTab, type RecordsState, type SqlState, type StructureState, type TabActions, writeCsv } from "./database-work.js";
+import { csvFailed, drawTableTab, dropBodyError, focusSqlField, hasOutput, lastResultTab, type RecordsState, type SqlState, type StructureState, type TabActions, writeCsv } from "./database-work.js";
+import { dropSchemas } from "./database-schema.js";
 import { tag } from "./dom.js";
 import { invoke } from "./ipc.js";
 
@@ -93,17 +94,20 @@ async function runSql(t: DatabaseTab) {
   if (mine.loading) return;
   mine.loading = true;
   mine.error = null;
+  mine.outputOpen = true;
   draw(t);
   try {
     const sent = mine.text;
     mine.data = await invoke("database_sql", { id: t.connection, database: t.database, sql: sent });
     mine.ran = sent;
     mine.tab = lastResultTab(mine.data);
+    if (!hasOutput(mine.data)) mine.outputOpen = false;
   } catch (e) {
     mine.data = null;
     mine.ran = null;
     mine.tab = 0;
     mine.error = String(e);
+    mine.outputOpen = false;
     if (tabs.has(t.id)) lost(t.connection, mine.error);
   }
   mine.loading = false;
@@ -142,7 +146,7 @@ function create(target: string | null, project: string, profile: { id: string; n
     title: table === null ? `SQL · ${database} · ${profile.name}` : `${table} · ${profile.name}`,
     records: null,
     structure: null,
-    sql: { text: "", loading: false, error: null, data: null, tab: 0, ran: null, exporting: false },
+    sql: { text: "", loading: false, error: null, data: null, tab: 0, ran: null, exporting: false, outputOpen: false },
     wantFocus: false,
     el,
     actions: {
@@ -168,6 +172,10 @@ function create(target: string | null, project: string, profile: { id: string; n
       sqlTab: (index) => {
         if (t.sql.tab === index) return;
         t.sql.tab = index;
+        draw(t);
+      },
+      closeSqlOutput: () => {
+        t.sql.outputOpen = false;
         draw(t);
       },
     },
@@ -221,6 +229,7 @@ export function closeDatabaseTab(id: string) {
 
 // Closes the tabs of a connection that is closed, deleted or lost (A-43); answers whether there were any.
 export function closeConnectionTabs(connection: string) {
+  dropSchemas(connection);
   const mine = [...tabs.values()].filter((t) => t.connection === connection);
   for (const t of mine) closeDatabaseTab(t.id);
   return mine.length > 0;

@@ -24,6 +24,7 @@ import type { DatabaseRecords } from "./bindings/DatabaseRecords";
 import type { DatabaseCsvSaved } from "./bindings/DatabaseCsvSaved";
 import type { DatabaseSqlRun } from "./bindings/DatabaseSqlRun";
 import type { DatabaseFavorite } from "./bindings/DatabaseFavorite";
+import type { DatabaseSchema } from "./bindings/DatabaseSchema";
 import type { DatabaseStructure } from "./bindings/DatabaseStructure";
 import type { DatabaseTable } from "./bindings/DatabaseTable";
 import type { DecisionPage } from "./bindings/DecisionPage";
@@ -730,6 +731,8 @@ export interface Commands {
   database_tables: { args: { id: string; database: string }; result: DatabaseTable[] };
   // D-5: the columns of a table of the open connection `id` (name, type, NULL, key, default and comment as text), and the summary of the number of columns, the engine and the character set.
   database_structure: { args: { id: string; database: string; table: string }; result: DatabaseStructure };
+  // D-6 (#1703): every table of a database of the open connection `id` with the name and the data type of its columns, for the completion of the SQL editor.
+  database_schema: { args: { id: string; database: string }; result: DatabaseSchema };
   // D-4: a page of the records of a table of the open connection `id` (`page` counts from 0), each value already text; one more row is read to tell whether a next page exists. The estimated rows are read with the page 0 only; `estimate` is the one that the page shown holds (null for none), which a later page answers again.
   database_records: { args: { id: string; database: string; table: string; page: number; estimate: number | null; typed?: string }; result: DatabaseRecords };
   // D-4: writes the `changes` (inserts, updates and deletes the records tab has gathered; an update and a delete name their row by the whole key of the `database_records` answer, and a value of null is NULL) to a table in one transaction. Any failure, and an update or a delete that does not match exactly one row, rolls all back. Answers the rows written of each kind.
