@@ -66,7 +66,7 @@ if [ "$script" = "guard-review.sh" ] && [ -z "$agent_type" ] && [ -n "$transcrip
     .step_index == 0
     and .source == "SYSTEM"
     and .type == "SYSTEM_MESSAGE"
-    and ((.content // "") | test("\\[Message\\] timestamp=[^ ]+ sender=[^ ]+ priority=[^ ]+ content=You are `?release-verifier`?"))
+    and ((.content // "") | test("\\[Message\\] timestamp=[^ ]+ sender=[^ ]+ priority=[^ ]+ content=(You are `?release-verifier`?|あなたは[^\\n]*`?release-verifier`?)"))
   ' >/dev/null 2>&1; then
     translated=$(jq -c '.agent_type = "release-verifier"' <<< "$translated")
   fi

@@ -32,6 +32,10 @@ other_tr="$tmp/other.jsonl"
 printf '{"step_index":0,"source":"SYSTEM","type":"SYSTEM_MESSAGE","content":"[Message] timestamp=2026-11-28T00:00:00Z sender=parent priority=MESSAGE_PRIORITY_HIGH content=You are `code-reviewer` for tsunagiai."}\n' > "$other_tr"
 rv_tr="$tmp/rv.jsonl"
 printf '{"step_index":0,"source":"SYSTEM","type":"SYSTEM_MESSAGE","content":"[Message] timestamp=2026-11-28T00:00:00Z sender=parent priority=MESSAGE_PRIORITY_HIGH content=You are `release-verifier` for tsunagiai."}\n' > "$rv_tr"
+rv_ja_tr="$tmp/rv-ja.jsonl"
+printf '{"step_index":0,"source":"SYSTEM","type":"SYSTEM_MESSAGE","content":"[Message] timestamp=2026-11-28T00:00:00Z sender=parent priority=MESSAGE_PRIORITY_HIGH content=あなたは .agents/agents/release-verifier.md に従う release-verifier です。"}\n' > "$rv_ja_tr"
+other_ja_tr="$tmp/other-ja.jsonl"
+printf '{"step_index":0,"source":"SYSTEM","type":"SYSTEM_MESSAGE","content":"[Message] timestamp=2026-11-28T00:00:00Z sender=parent priority=MESSAGE_PRIORITY_HIGH content=あなたは code-reviewer です。\\n次の段階で release-verifier を呼びます。"}\n' > "$other_ja_tr"
 
 mk_review_payload() {
   jq -nc --arg tr "$1" '{hookEventName:"PreToolUse",cwd:"/repo",workspacePaths:["/repo"],transcriptPath:$tr,toolCall:{id:"3",name:"run_command",args:{CommandLine:".agents/hooks/record-review.sh < tmp/v.txt"}}}'
@@ -39,7 +43,9 @@ mk_review_payload() {
 check_decision deny "guard-review: transcript なしは拒否" guard-review.sh "$(mk_review_payload "")"
 check_decision deny "guard-review: リードの transcript は拒否" guard-review.sh "$(mk_review_payload "$lead_tr")"
 check_decision deny "guard-review: 他サブエージェントは拒否" guard-review.sh "$(mk_review_payload "$other_tr")"
+check_decision deny "guard-review: 日本語の他サブエージェント（2行目に release-verifier）は拒否" guard-review.sh "$(mk_review_payload "$other_ja_tr")"
 check_decision allow "guard-review: release-verifier サブエージェントは許可" guard-review.sh "$(mk_review_payload "$rv_tr")"
+check_decision allow "guard-review: 日本語の release-verifier サブエージェントは許可" guard-review.sh "$(mk_review_payload "$rv_ja_tr")"
 check_decision allow "guard-review: worktree のフック編集は許可" guard-review.sh \
   '{"hookEventName":"PreToolUse","cwd":"/repo","workspacePaths":["/repo"],"toolCall":{"id":"4","name":"edit_file","args":{"Path":"/repo/.claude/worktrees/wt1/.agents/hooks/record-review.sh","Target":"a","Replacement":"b"}}}'
 
