@@ -3406,6 +3406,7 @@ describe("orca: files and editor (A-18)", () => {
     const write = await mock("orca_file_write", holds);
     await mock(url, PREVIEW_URL);
     await type("<p>追記</p>\n");
+    await waitForText("<h1>見出し</h1>\n<p>追記</p>\n");
     await modeButton("プレビュー").click();
     const [call] = (await waitForCalls(write)) as { content: string }[];
     expect(call.content).toBe("<h1>見出し</h1>\n<p>追記</p>\n");
