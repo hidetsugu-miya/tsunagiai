@@ -631,33 +631,59 @@ describe("settings: Claude", () => {
     await expect($("#claude-help")).toBeDisplayed();
   });
 
-  it("loads the AI usage launchd switch on tab show, toggles it with ai_usage_launchd_set and refreshes ai_usage, and reverts on failure", async () => {
-    await boot({ inbox: inbox(), slack_load: slackLoad, slack_check: checked([]), claude_status: claudeReady, ai_usage_launchd_status: true });
+  it("loads the per-PC AI usage launchd switches on tab show, toggles local and remote PCs with ai_usage_launchd_set and refreshes ai_usage_all, and reverts on failure", async () => {
+    await boot({
+      inbox: inbox(),
+      slack_load: slackLoad,
+      slack_check: checked([]),
+      claude_status: claudeReady,
+      ai_usage_launchd_list: [
+        { environment: null, name: "my-mac", enabled: true, error: null },
+        { environment: "PC 1", name: "PC 1", enabled: false, error: null },
+        { environment: "PC 2", name: "PC 2", enabled: false, error: "接続できません" },
+      ],
+    });
     await $("#nav-settings").click();
-    expect(await callsOf("ai_usage_launchd_status")).toEqual([]);
+    expect(await callsOf("ai_usage_launchd_list")).toEqual([]);
     await openTab("claude");
-    await waitForCalls("ai_usage_launchd_status");
-    const sw = $("#claude-ai-usage-switch");
-    await expect(sw).toHaveAttribute("role", "switch");
-    await expect(sw).toHaveAttribute("aria-checked", "true");
-    await expect(sw).toBeEnabled();
+    await waitForCalls("ai_usage_launchd_list");
+    expect(await textsOf("#claude-ai-usage .item-name")).toEqual(["my-mac", "PC 1", "PC 2"]);
+    expect(await textsOf("#claude-ai-usage .item-meta.warn")).toEqual(["接続できません"]);
+
+    const localSw = $('#claude-ai-usage button.switch[data-ai-usage-env="local"]');
+    const remoteSw = $('#claude-ai-usage button.switch[data-ai-usage-env="remote:PC 1"]');
+    const errSw = $('#claude-ai-usage button.switch[data-ai-usage-env="remote:PC 2"]');
+    await expect(localSw).toHaveAttribute("role", "switch");
+    await expect(localSw).toHaveAttribute("aria-checked", "true");
+    await expect(localSw).toBeEnabled();
+    await expect(remoteSw).toHaveAttribute("aria-checked", "false");
+    await expect(remoteSw).toBeEnabled();
+    await expect(errSw).toHaveAttribute("aria-checked", "false");
+    await expect(errSw).toBeDisabled();
 
     const set = await mock("ai_usage_launchd_set", holds);
-    const usage = await mock("ai_usage", { updatedAt: 0, claude: null, antigravity: null });
-    await sw.click();
-    expect(await waitForCalls(set)).toEqual([{ enabled: false }]);
-    await expect(sw).toBeDisabled();
-    await expect(sw).toHaveAttribute("aria-checked", "false");
+    const usage = await mock("ai_usage_all", [{ environment: null, name: "my-mac", usage: { updatedAt: 0, claude: null, antigravity: null } }]);
+    await localSw.click();
+    expect(await waitForCalls(set)).toEqual([{ environment: null, enabled: false }]);
+    await expect(localSw).toBeDisabled();
+    await expect(localSw).toHaveAttribute("aria-checked", "false");
     await release(set, false);
-    await expect(sw).toBeEnabled();
-    await expect(sw).toHaveAttribute("aria-checked", "false");
+    await expect(localSw).toBeEnabled();
+    await expect(localSw).toHaveAttribute("aria-checked", "false");
     await waitForCalls(usage);
 
+    const setRemote = await mock("ai_usage_launchd_set", true);
+    const usage2 = await mock("ai_usage_all", [{ environment: null, name: "my-mac", usage: { updatedAt: 0, claude: null, antigravity: null } }]);
+    await remoteSw.click();
+    expect(await waitForCalls(setRemote)).toEqual([{ environment: "PC 1", enabled: true }]);
+    await expect(remoteSw).toHaveAttribute("aria-checked", "true");
+    await waitForCalls(usage2);
+
     const failSet = await mock("ai_usage_launchd_set", rejects("launchctl に失敗しました"));
-    await sw.click();
-    expect(await waitForCalls(failSet)).toEqual([{ enabled: true }]);
-    await expect(sw).toBeEnabled();
-    await expect(sw).toHaveAttribute("aria-checked", "false");
+    await localSw.click();
+    expect(await waitForCalls(failSet)).toEqual([{ environment: null, enabled: true }]);
+    await expect(localSw).toBeEnabled();
+    await expect(localSw).toHaveAttribute("aria-checked", "false");
     await expect($(CARD)).toHaveText(expect.stringContaining("launchctl に失敗しました"));
   });
 

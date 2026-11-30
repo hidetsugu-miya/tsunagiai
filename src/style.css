@@ -68,13 +68,11 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .footer-btn { position: relative; display: inline-flex; align-items: center; height: 30px; padding: 0 8px; border: 0; border-radius: 8px; background: transparent; color: var(--ink-soft); cursor: pointer; }
 .footer-btn:hover { background: var(--soft); }
 .footer-btn svg { width: 20px; height: 20px; }
-#footer-ai { margin-left: auto; flex: none; gap: 10px; font-size: calc(12px * var(--fs)); font-variant-numeric: tabular-nums; white-space: nowrap; }
-#footer-bell { margin-left: 0; }
-#footer-ai[hidden] + #footer-bell { margin-left: auto; }
-/* A-48: the numbers of the machines at the left of the footer and of the AI before the bell; both open the pane of the resources. */
+#footer-bell { margin-left: auto; }
+/* A-48: the numbers of each machine (CPU, memory, Claude and Antigravity weekly usage) at the left of the footer; pressed, opens the pane of the resources. */
 #footer-stats { min-width: 0; overflow: hidden; gap: 14px; font-size: calc(12px * var(--fs)); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.stat-machine { display: inline-flex; gap: 8px; }
-.stat-group { display: inline-flex; align-items: center; gap: 6px; }
+.stat-machine { display: inline-flex; align-items: center; gap: 8px; }
+.stat-group { display: inline-flex; align-items: center; gap: 5px; }
 .dot-ai { display: inline-block; flex: none; width: 7px; height: 7px; border-radius: 50%; }
 .dot-claude { background: var(--claude); }
 .dot-ag { background: var(--google); }
@@ -91,7 +89,7 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .res-machine { display: flex; flex-direction: column; gap: 8px; padding: 12px 20px; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; }
 .res-machine h3 { margin: 0; font-size: calc(14px * var(--fs)); }
 .res-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px; align-items: baseline; font-size: calc(13px * var(--fs)); }
-.res-key { color: var(--ink-soft); }
+.res-key { display: inline-flex; align-items: center; gap: 6px; color: var(--ink-soft); }
 .res-sub { grid-column: 1 / 3; font-size: calc(11px * var(--fs)); color: var(--muted); }
 .unread-item { display: grid; grid-template-columns: 16px 32px minmax(0, 1fr); column-gap: 10px; align-items: start; padding: 10px 8px; border-radius: 12px; cursor: pointer; }
 .unread-item.bare { grid-template-columns: 16px minmax(0, 1fr); }

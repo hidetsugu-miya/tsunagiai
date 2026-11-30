@@ -933,6 +933,21 @@ async fn connect_pinned(config: &Path, environment: &str) -> Result<Client, Stri
     Client::connect(&host, formation_server::PORT, app_secret()?, key).await
 }
 
+/// Connects to the server of a pinned `environment` within `deadline` without starting or placing
+/// the server (never opens a floating terminal). Suitable for background polling (e.g. A-48 AI usage).
+pub async fn connect_pinned_within(
+    config: &Path,
+    environment: &str,
+    deadline: Duration,
+) -> Result<Client, String> {
+    let pin = pin_of(config, environment)?;
+    let key = canonical_32(&pin.key).ok_or("固定したサーバーの鍵が壊れています")?;
+    let env_owned = environment.to_owned();
+    let host = orca::blocking(move || bind_host(&env_owned)).await??;
+    let secret = orca::blocking(app_secret).await??;
+    Client::connect_within(&host, formation_server::PORT, secret, key, deadline).await
+}
+
 /// How long the ask for the place of a PC's worktrees may take, the connection included.
 const WORKTREE_BASE_WAIT: Duration = Duration::from_secs(30);
 

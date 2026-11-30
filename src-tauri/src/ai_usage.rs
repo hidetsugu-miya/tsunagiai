@@ -15,10 +15,16 @@ use chrono::{
     DateTime, Datelike, Duration, FixedOffset, Local, NaiveDate, NaiveDateTime, NaiveTime,
     TimeZone, Utc,
 };
+use futures_util::future::join_all;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 #[cfg(test)]
 use ts_rs::TS;
+
+/// Timeout for reading AI usage or launchd status from a remote PC over RPC.
+const REMOTE_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+/// Timeout for installing or removing the launchd agent on a remote PC over RPC.
+const REMOTE_WRITE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
 
 /// CLI flag passed to `tsunagiai-mcp` by the LaunchAgent to refresh `ai-usage.json`.
 pub const FETCH_ARG: &str = "--fetch-ai-usage";
@@ -60,6 +66,29 @@ pub struct AiUsage {
     pub updated_at: i64,
     pub claude: Option<AiUsageEntry>,
     pub antigravity: Option<AiUsageEntry>,
+}
+
+/// AI weekly usage for one machine: this Mac (`environment: None`) or a pinned remote PC (`Some(env)`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(TS))]
+#[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
+#[serde(rename_all = "camelCase")]
+pub struct MachineAiUsage {
+    pub environment: Option<String>,
+    pub name: String,
+    pub usage: AiUsage,
+}
+
+/// LaunchAgent periodic fetcher state for one machine (A-48, #1700).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(TS))]
+#[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
+#[serde(rename_all = "camelCase")]
+pub struct AiUsageLaunchdTarget {
+    pub environment: Option<String>,
+    pub name: String,
+    pub enabled: bool,
+    pub error: Option<String>,
 }
 
 /// Whether `--fetch-ai-usage` is among `args` (`tsunagiai-mcp --fetch-ai-usage`, #1697).
@@ -1036,17 +1065,16 @@ fn launchctl_bootstrap(uid: u32, plist_path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// A-48 (#1652, #1655): reads Claude Code and Antigravity weekly usage from
-/// `~/.local/share/tsunagiai/ai-usage.json`.
-#[tauri::command]
-pub fn ai_usage() -> Result<AiUsage, String> {
+/// A-48 (#1652, #1655, #1700): reads Claude Code and Antigravity weekly usage from
+/// `~/.local/share/tsunagiai/ai-usage.json` on this machine.
+pub fn read_ai_usage() -> Result<AiUsage, String> {
     let home = home_dir()?;
     Ok(read_ai_usage_in(&home, Utc::now().timestamp()))
 }
 
-/// A-48 (#1652): returns whether the macOS `launchd` agent for AI usage collection is installed.
-#[tauri::command]
-pub fn ai_usage_launchd_status() -> Result<bool, String> {
+/// A-48 (#1652, #1700): returns whether the macOS `launchd` agent for AI usage collection is
+/// installed on this machine.
+pub fn launchd_status() -> Result<bool, String> {
     #[cfg(target_os = "macos")]
     {
         let home = home_dir()?;
@@ -1058,9 +1086,8 @@ pub fn ai_usage_launchd_status() -> Result<bool, String> {
     }
 }
 
-/// A-48 (#1652, #1697): installs or removes the macOS `launchd` agent.
-#[tauri::command]
-pub fn ai_usage_launchd_set(enabled: bool) -> Result<bool, String> {
+/// A-48 (#1652, #1697, #1700): installs or removes the macOS `launchd` agent on this machine.
+pub fn set_launchd(enabled: bool) -> Result<bool, String> {
     #[cfg(target_os = "macos")]
     {
         let home = home_dir()?;
@@ -1087,6 +1114,157 @@ pub fn ai_usage_launchd_set(enabled: bool) -> Result<bool, String> {
         let _ = enabled;
         Err("定期取得の設定は macOS のみ対応しています".to_owned())
     }
+}
+
+fn pinned_environments_in(config: &Path) -> Vec<String> {
+    crate::formation_remote::pins(config)
+        .map(|pins| pins.into_keys().collect())
+        .unwrap_or_default()
+}
+
+/// A-48 (#1652, #1655, #1700): reads Claude Code and Antigravity weekly usage for this Mac
+/// (`environment: None`) and each pinned remote PC (`formation-remote.json`) concurrently.
+/// Unreachable remote PCs return an empty `AiUsage::default()`.
+#[tauri::command]
+pub async fn ai_usage_all(app: tauri::AppHandle) -> Vec<MachineAiUsage> {
+    let local_name = crate::machine_stats::local_machine_name();
+    let local_usage = read_ai_usage().unwrap_or_default();
+    let local = MachineAiUsage {
+        environment: None,
+        name: local_name,
+        usage: local_usage,
+    };
+
+    let Ok(config) = crate::auth::config_dir(&app) else {
+        return vec![local];
+    };
+    let envs = pinned_environments_in(&config);
+    let remotes = join_all(envs.into_iter().map(|env| {
+        let config = config.clone();
+        async move {
+            let usage = tokio::time::timeout(REMOTE_READ_TIMEOUT, async {
+                let mut client = crate::formation_remote::connect_pinned_within(
+                    &config,
+                    &env,
+                    REMOTE_READ_TIMEOUT,
+                )
+                .await?;
+                client.ai_usage_read().await
+            })
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .unwrap_or_default();
+            MachineAiUsage {
+                environment: Some(env.clone()),
+                name: env,
+                usage,
+            }
+        }
+    }))
+    .await;
+
+    let mut all = Vec::with_capacity(1 + remotes.len());
+    all.push(local);
+    all.extend(remotes);
+    all
+}
+
+/// A-48 (#1652, #1700): reads the `launchd` periodic fetcher status for this Mac
+/// (`environment: None`) and each pinned remote PC (`formation-remote.json`) concurrently.
+/// Unreachable remote PCs return `enabled: false` with `error: Some(...)`.
+#[tauri::command]
+pub async fn ai_usage_launchd_list(app: tauri::AppHandle) -> Vec<AiUsageLaunchdTarget> {
+    let local_name = crate::machine_stats::local_machine_name();
+    let local = match launchd_status() {
+        Ok(enabled) => AiUsageLaunchdTarget {
+            environment: None,
+            name: local_name,
+            enabled,
+            error: None,
+        },
+        Err(e) => AiUsageLaunchdTarget {
+            environment: None,
+            name: local_name,
+            enabled: false,
+            error: Some(e),
+        },
+    };
+
+    let Ok(config) = crate::auth::config_dir(&app) else {
+        return vec![local];
+    };
+    let envs = pinned_environments_in(&config);
+    let remotes = join_all(envs.into_iter().map(|env| {
+        let config = config.clone();
+        async move {
+            let result = tokio::time::timeout(REMOTE_READ_TIMEOUT, async {
+                let mut client = crate::formation_remote::connect_pinned_within(
+                    &config,
+                    &env,
+                    REMOTE_READ_TIMEOUT,
+                )
+                .await?;
+                client.ai_usage_launchd_status().await
+            })
+            .await
+            .unwrap_or_else(|_| {
+                Err(format!(
+                    "{} 秒以内に答えがありません",
+                    REMOTE_READ_TIMEOUT.as_secs()
+                ))
+            });
+            match result {
+                Ok(enabled) => AiUsageLaunchdTarget {
+                    environment: Some(env.clone()),
+                    name: env,
+                    enabled,
+                    error: None,
+                },
+                Err(e) => AiUsageLaunchdTarget {
+                    environment: Some(env.clone()),
+                    name: env,
+                    enabled: false,
+                    error: Some(e),
+                },
+            }
+        }
+    }))
+    .await;
+
+    let mut all = Vec::with_capacity(1 + remotes.len());
+    all.push(local);
+    all.extend(remotes);
+    all
+}
+
+/// A-48 (#1652, #1697, #1700): installs or removes the macOS `launchd` agent on this Mac
+/// (`environment: None`) or a pinned remote PC (`Some(env)`).
+#[tauri::command]
+pub async fn ai_usage_launchd_set(
+    app: tauri::AppHandle,
+    environment: Option<String>,
+    enabled: bool,
+) -> Result<bool, String> {
+    let Some(env) = environment else {
+        return tokio::task::spawn_blocking(move || set_launchd(enabled))
+            .await
+            .map_err(|e| e.to_string())?;
+    };
+    let config = crate::auth::config_dir(&app)?;
+    tokio::time::timeout(REMOTE_WRITE_TIMEOUT, async {
+        let mut client =
+            crate::formation_remote::connect_pinned_within(&config, &env, REMOTE_WRITE_TIMEOUT)
+                .await?;
+        client.ai_usage_launchd_set(enabled).await
+    })
+    .await
+    .unwrap_or_else(|_| {
+        Err(format!(
+            "{} 秒以内に答えがありません",
+            REMOTE_WRITE_TIMEOUT.as_secs()
+        ))
+    })
 }
 
 #[cfg(test)]
@@ -1525,5 +1703,58 @@ printf '%s' '{"command":{"data":{"groups":[{"id":"gemini-weekly","remaining_frac
         assert_eq!(v["antigravity"]["resetsAt"], 1_796_441_400);
 
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn pinned_environments_in_returns_sorted_keys_and_empty_when_missing_or_corrupt() {
+        let dir = temp_home("pinned-envs");
+        assert!(pinned_environments_in(&dir).is_empty());
+
+        let pin = |version: &str| crate::formation_remote::Pin {
+            key: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=".to_owned(),
+            version: version.to_owned(),
+        };
+        crate::formation_remote::set_pin(&dir, "mac-studio", pin("0.90.0")).unwrap();
+        crate::formation_remote::set_pin(&dir, "mac-mini", pin("0.90.0")).unwrap();
+        assert_eq!(pinned_environments_in(&dir), vec!["mac-mini", "mac-studio"]);
+
+        std::fs::write(dir.join("formation-remote.json"), "{corrupt").unwrap();
+        assert!(pinned_environments_in(&dir).is_empty());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn machine_ai_usage_and_launchd_target_serialize_in_camel_case() {
+        let usage = MachineAiUsage {
+            environment: Some("mac-studio".to_owned()),
+            name: "mac-studio".to_owned(),
+            usage: AiUsage {
+                updated_at: 1_795_933_000,
+                claude: Some(AiUsageEntry {
+                    used_percent: 25,
+                    resets_at: 1_796_349_600,
+                }),
+                antigravity: None,
+            },
+        };
+        let v = serde_json::to_value(&usage).unwrap();
+        assert_eq!(v["environment"], "mac-studio");
+        assert_eq!(v["name"], "mac-studio");
+        assert_eq!(v["usage"]["updatedAt"], 1_795_933_000);
+        assert_eq!(v["usage"]["claude"]["usedPercent"], 25);
+        assert_eq!(v["usage"]["antigravity"], Value::Null);
+
+        let target = AiUsageLaunchdTarget {
+            environment: None,
+            name: "my-mac".to_owned(),
+            enabled: true,
+            error: None,
+        };
+        let tv = serde_json::to_value(&target).unwrap();
+        assert_eq!(tv["environment"], Value::Null);
+        assert_eq!(tv["name"], "my-mac");
+        assert_eq!(tv["enabled"], true);
+        assert_eq!(tv["error"], Value::Null);
     }
 }
