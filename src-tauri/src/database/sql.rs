@@ -137,7 +137,7 @@ pub fn csv_statement(sql: &str) -> Result<&str, String> {
 }
 
 /// The index after the quote that closes the one at `open`, or the end of the text. A backslash escapes the next byte, except in a backtick name; a doubled quote is a closing and an opening one, and ends nothing.
-fn skip_quoted(bytes: &[u8], open: usize) -> usize {
+pub(super) fn skip_quoted(bytes: &[u8], open: usize) -> usize {
     let quote = bytes[open];
     let mut i = open + 1;
     while i < bytes.len() {
@@ -151,7 +151,7 @@ fn skip_quoted(bytes: &[u8], open: usize) -> usize {
 }
 
 /// The index of the end of the line that `from` is in, or of the text.
-fn skip_line(bytes: &[u8], from: usize) -> usize {
+pub(super) fn skip_line(bytes: &[u8], from: usize) -> usize {
     bytes[from..]
         .iter()
         .position(|&b| b == b'\n')
@@ -159,7 +159,7 @@ fn skip_line(bytes: &[u8], from: usize) -> usize {
 }
 
 /// The index after the `*/` that closes the comment at `open`, or the end of the text.
-fn skip_block(bytes: &[u8], open: usize) -> usize {
+pub(super) fn skip_block(bytes: &[u8], open: usize) -> usize {
     bytes[open + 2..]
         .windows(2)
         .position(|w| w == b"*/")

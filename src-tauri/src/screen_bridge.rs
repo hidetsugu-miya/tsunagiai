@@ -1,7 +1,7 @@
 //! A-36 (#731): how the tools of `tsunagiai-mcp` read and write the fields a screen of the app holds (the text typed and not yet saved or sent), and how the app is told that something changed.
 //!
 //! The app opens one Unix domain socket, `screen-bridge.sock`, in its config folder (mode 0600, a stale file of an earlier start removed first). A client connects for one call: it sends one line of JSON (a `Request`) and reads one line (a `ScreenAnswer`).
-//! `read` and `write` name a target (a screen's set of fields, registered in `ts/screen-bridge.ts` and listed in `RULES.targets`): the app passes them to the screen as the event `screen-bridge-ask` and waits for the screen to answer through the command `screen_bridge_answer` (the value the screen holds now). `changed` tells the screens that something changed (the event `screen-bridge-changed`), and waits for nobody.
+//! `read` and `write` name a target (a screen's set of fields, registered in `ts/screen-bridge.ts` and listed in `RULES.targets`): the app passes them to the screen as the event `screen-bridge-ask` and waits for the screen to answer through the command `screen_bridge_answer` (the value the screen holds now). `changed` tells the screens that something changed (the event `screen-bridge-changed`), and waits for nobody. `db_query` (D-11, #1729) asks no screen: Rust answers it with `database::query::run`, and its client waits longer (`DB_QUERY_TIMEOUT`).
 //! Every request is checked here (`check`: the name of the target, of each field, and the length of each text) before the screen is asked, and the client checks it too before it connects.
 
 use std::{
@@ -67,6 +67,10 @@ const MAX_TEXT: usize = 10_000;
 const MAX_LINE: usize = 1024 * 1024;
 /// How long a client waits for the whole call (it is longer than `RULES.wait`, so the app's own error comes first;), and how long the app waits for the line of a request.
 const CALL_TIMEOUT: Duration = Duration::from_secs(8);
+/// How long a client waits for `db_query`: the script of a connection that is not open (120 seconds), its login (15) and the statement (30, and 35 at most for the app), with room to spare.
+const DB_QUERY_TIMEOUT: Duration = Duration::from_secs(180);
+/// The field of the answer to `db_query` that holds the JSON of the rows.
+pub const RESULT_FIELD: &str = "result";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 /// The longest path of a socket that `sockaddr_un` holds (104 bytes on macOS, with the NUL).
 #[cfg(unix)]
@@ -84,6 +88,12 @@ pub enum Request {
     Write { target: String, fields: Fields },
     /// Something changed (a name of `RULES.changes`, such as `todo`, `calendar` (an event), `calendar-shown` (the calendars shown) and `skills` (a skill saved)): the screens that registered for it read again.
     Changed { what: String },
+    /// A query for the AI on a saved connection of the database screen (D-11): no screen is asked, Rust answers it (`database::query::run`), and the answer's one field `result` is the JSON of the rows.
+    DbQuery {
+        id: String,
+        database: String,
+        sql: String,
+    },
 }
 
 /// The answer to a `Request`, and the screen's answer to an ask. `fields` is the answer of a read; `error` is Japanese text for the owner or the tool's caller.
@@ -186,6 +196,9 @@ pub fn check(request: &Request, rules: &Rules) -> Result<(), String> {
     match request {
         Request::Read { target } => check_listed("画面", target, rules.targets),
         Request::Changed { what } => check_listed("変更", what, rules.changes),
+        Request::DbQuery { id, database, sql } => {
+            crate::database::query::check_request(id, database, sql)
+        }
         Request::Write { target, fields } => {
             check_listed("画面", target, rules.targets)?;
             // Only the app names the environment of a request to open a preview: it knows it from the connection a push came through (A-45).
@@ -316,6 +329,28 @@ pub async fn handle(
         Request::Write { target, fields } => {
             ask(pending, &emit, rules.wait, ScreenOp::Write, target, fields).await
         }
+        // Rust answers it (`db_answer`), so no screen is asked here.
+        Request::DbQuery { .. } => ScreenAnswer::failed("この要求は画面に取り次げません"),
+    }
+}
+
+/// The answer to `db_query`: the JSON of the rows as the field `result`, or the reason.
+pub fn db_answer(result: Result<String, String>) -> ScreenAnswer {
+    match result {
+        Ok(text) => ScreenAnswer {
+            ok: true,
+            fields: Some([(RESULT_FIELD.to_owned(), text)].into()),
+            error: None,
+        },
+        Err(e) => ScreenAnswer::failed(e),
+    }
+}
+
+/// How long a client waits for the answer to `request`.
+fn call_limit(request: &Request) -> Duration {
+    match request {
+        Request::DbQuery { .. } => DB_QUERY_TIMEOUT,
+        _ => CALL_TIMEOUT,
     }
 }
 
@@ -383,7 +418,7 @@ pub fn socket_path(dir: &Path) -> PathBuf {
 /// Checks the request and sends it to the app. A read answers the fields, a write and a change an empty list. Every failure is a Japanese message: the app is not running, it did not answer in time, the screen is not open, the request was refused.
 pub async fn request_app(dir: &Path, request: &Request) -> Result<Fields, String> {
     check(request, &RULES)?;
-    call(dir, request, CALL_TIMEOUT).await
+    call(dir, request, call_limit(request)).await
 }
 
 #[cfg(unix)]
@@ -510,8 +545,19 @@ pub fn start(app: AppHandle, dir: PathBuf) {
             }
         };
         serve(listener, move |request| {
-            let app = app.clone();
+            let (app, dir) = (app.clone(), dir.clone());
             async move {
+                if let Request::DbQuery { id, database, sql } = &request {
+                    if let Err(e) = check(&request, &RULES) {
+                        return ScreenAnswer::failed(e);
+                    }
+                    let sessions = app.state::<crate::database::session::Sessions>();
+                    let scripts = app.state::<crate::database::script::Scripts>();
+                    return db_answer(
+                        crate::database::query::run(&dir, &sessions, &scripts, id, database, sql)
+                            .await,
+                    );
+                }
                 let pending = app.state::<Pending>();
                 handle(&pending, |event| emit_event(&app, event), &RULES, request).await
             }
@@ -855,6 +901,85 @@ mod tests {
         );
     }
 
+    fn db_query(sql: &str) -> Request {
+        Request::DbQuery {
+            id: "c1".into(),
+            database: "shop".into(),
+            sql: sql.into(),
+        }
+    }
+
+    #[test]
+    fn a_db_query_is_one_json_object_with_the_connection_the_database_and_the_statement() {
+        let request = db_query("SELECT 1");
+        let line = serde_json::to_string(&request).unwrap();
+        assert_eq!(
+            line,
+            r#"{"op":"db_query","id":"c1","database":"shop","sql":"SELECT 1"}"#
+        );
+        assert_eq!(serde_json::from_str::<Request>(&line).unwrap(), request);
+        for bad in [
+            r#"{"op":"db_query","id":"c1","database":"shop"}"#,
+            r#"{"op":"db_query","id":"c1","sql":"SELECT 1"}"#,
+            r#"{"op":"db_query","id":"c1","database":"shop","sql":"SELECT 1","x":1}"#,
+            r#"{"op":"db_query","id":1,"database":"shop","sql":"SELECT 1"}"#,
+        ] {
+            assert!(serde_json::from_str::<Request>(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_db_query_is_checked_by_the_names_and_the_statement_and_needs_no_target() {
+        assert!(check(&db_query("SELECT 1"), &LISTED).is_ok());
+        let refused = check(&db_query("UPDATE t SET a = 1"), &LISTED).unwrap_err();
+        assert!(refused.contains("SELECT"), "{refused}");
+        assert!(check(&db_query("SELECT 1 INTO @a"), &LISTED).is_err());
+        let no_database = Request::DbQuery {
+            id: "c1".into(),
+            database: String::new(),
+            sql: "SELECT 1".into(),
+        };
+        assert!(check(&no_database, &LISTED).is_err());
+    }
+
+    #[test]
+    fn only_a_db_query_waits_longer_than_the_other_calls() {
+        assert_eq!(call_limit(&read("mail-draft")), CALL_TIMEOUT);
+        assert_eq!(
+            call_limit(&write("mail-draft", &[("a", "b")])),
+            CALL_TIMEOUT
+        );
+        assert_eq!(
+            call_limit(&Request::Changed {
+                what: "todo".into()
+            }),
+            CALL_TIMEOUT
+        );
+        let limit = call_limit(&db_query("SELECT 1"));
+        assert_eq!(limit, DB_QUERY_TIMEOUT);
+        // The script (120 seconds), the login (15) and the statement (35 at most) fit.
+        assert!(limit > Duration::from_secs(120 + 15 + 35));
+        assert!(RULES.wait < CALL_TIMEOUT);
+    }
+
+    #[test]
+    fn the_answer_to_a_db_query_is_the_result_field_or_the_reason() {
+        let answer = db_answer(Ok("{\"rows\":[]}".to_owned()));
+        assert!(answer.ok && answer.error.is_none());
+        assert_eq!(answer.into_result().unwrap()[RESULT_FIELD], "{\"rows\":[]}");
+        let failed = db_answer(Err("接続が見つかりません".to_owned()));
+        assert_eq!(failed.into_result().unwrap_err(), "接続が見つかりません");
+    }
+
+    #[tokio::test]
+    async fn a_db_query_asks_no_screen_in_handle() {
+        let pending = Arc::new(Pending::default());
+        let (seen, emit) = screen(&pending, None);
+        let answer = handle(&pending, emit, &LISTED, db_query("SELECT 1")).await;
+        assert!(!answer.ok);
+        assert!(seen.lock().unwrap().is_empty());
+    }
+
     #[test]
     fn an_answer_over_the_limit_is_replaced_by_an_error() {
         let big = ScreenAnswer {
@@ -999,6 +1124,26 @@ mod tests {
             let refused = call(&dir, &read("nowhere"), SECOND).await.unwrap_err();
             assert!(refused.contains("mail-draft"));
             assert_eq!(seen.lock().unwrap().len(), 1);
+        }
+
+        #[tokio::test]
+        async fn a_db_query_goes_over_the_socket_and_its_result_comes_back() {
+            let dir = server("dbquery", |request| match request {
+                Request::DbQuery { sql, .. } if sql.contains("bad") => {
+                    db_answer(Err("読み取り専用です".to_owned()))
+                }
+                Request::DbQuery { id, database, sql } => {
+                    db_answer(Ok(format!("{id}/{database}/{sql}")))
+                }
+                _ => ScreenAnswer::done(),
+            });
+            let fields = call(&dir, &db_query("SELECT 1"), SECOND).await.unwrap();
+            assert_eq!(fields[RESULT_FIELD], "c1/shop/SELECT 1");
+            let failed = call(&dir, &db_query("SELECT bad"), SECOND).await;
+            assert_eq!(failed.unwrap_err(), "読み取り専用です");
+            // A statement that may not run never reaches the socket.
+            let refused = request_app(&dir, &db_query("DROP TABLE t")).await;
+            assert!(refused.unwrap_err().contains("SELECT"));
         }
 
         #[tokio::test]

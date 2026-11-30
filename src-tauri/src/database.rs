@@ -12,6 +12,7 @@ pub mod csv;
 pub mod favorites;
 pub mod masks;
 pub mod mysql;
+pub mod query;
 pub mod records;
 pub mod schema;
 pub mod script;
@@ -629,6 +630,44 @@ async fn open_session(
         .await
 }
 
+/// Opens the saved connection of `id` with its saved password and keeps its session (D-3, and the query for the AI of D-11): `open_session`, then a second look at the file.
+/// A save or a delete that came while it opened found no session to close, so a session opened with a login that is gone is closed here.
+async fn open_saved(
+    dir: &Path,
+    sessions: &session::Sessions,
+    scripts: &script::Scripts,
+    id: &str,
+    on_line: Option<script::OnLine>,
+    opening: &session::Opening,
+) -> Result<(), String> {
+    let (read_dir, wanted) = (dir.to_owned(), id.to_owned());
+    let (profile, password) =
+        tokio::task::spawn_blocking(move || saved_login(&read_dir, &Keychain, &wanted))
+            .await
+            .map_err(|e| e.to_string())??;
+    open_session(
+        sessions,
+        scripts,
+        &profile,
+        &password,
+        on_line,
+        Some(opening),
+    )
+    .await?;
+    let (read_dir, wanted) = (dir.to_owned(), id.to_owned());
+    let now = tokio::task::spawn_blocking(move || {
+        let _saving = SAVING.lock().unwrap_or_else(|e| e.into_inner());
+        saved_login(&read_dir, &Keychain, &wanted)
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    if let Err(why) = login_unchanged(&(profile, password), &now) {
+        sessions.disconnect(scripts, id).await;
+        return Err(why);
+    }
+    Ok(())
+}
+
 /// The saved connections, each with whether its password is saved.
 #[tauri::command]
 pub async fn database_profiles(app: AppHandle) -> Result<Vec<DatabaseProfileView>, String> {
@@ -744,34 +783,8 @@ pub async fn database_connect(
     let opening = sessions.begin(&id);
     if !sessions.has(&scripts, &id).await {
         let dir = config_dir(&app)?;
-        let wanted = id.clone();
-        let (profile, password) =
-            tokio::task::spawn_blocking(move || saved_login(&dir, &Keychain, &wanted))
-                .await
-                .map_err(|e| e.to_string())??;
         let on_line = script_output_to_screen(&app, &id);
-        open_session(
-            &sessions,
-            &scripts,
-            &profile,
-            &password,
-            Some(on_line),
-            Some(&opening),
-        )
-        .await?;
-        // A save or a delete that came while it opened found no session to close: look again, and close what was opened with a login that is gone.
-        let dir = config_dir(&app)?;
-        let wanted = id.clone();
-        let now = tokio::task::spawn_blocking(move || {
-            let _saving = SAVING.lock().unwrap_or_else(|e| e.into_inner());
-            saved_login(&dir, &Keychain, &wanted)
-        })
-        .await
-        .map_err(|e| e.to_string())?;
-        if let Err(why) = login_unchanged(&(profile, password), &now) {
-            sessions.disconnect(&scripts, &id).await;
-            return Err(why);
-        }
+        open_saved(&dir, &sessions, &scripts, &id, Some(on_line), &opening).await?;
     }
     let read = sessions.databases(&scripts, &id).await;
     // A stop that came while the databases were read has closed the session itself, and what this answers is for a screen that dropped the row; a session opened again meanwhile is not touched.
