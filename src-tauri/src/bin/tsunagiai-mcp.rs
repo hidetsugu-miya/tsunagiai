@@ -11,7 +11,7 @@ use rmcp::{
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use tsunagiai_lib::{
-    accounts,
+    accounts, ai_usage,
     auth::Auth,
     calendar::{self, CalendarCache, EditedEvent, NewEvent, Outcome},
     claude_code,
@@ -1709,6 +1709,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 println!("{}", dir.display());
                 std::process::exit(0);
             }
+            Err(e) => {
+                eprintln!("{e}");
+                std::process::exit(1);
+            }
+        }
+    }
+    // A-48 (#1697): fetches Claude Code and Antigravity weekly usage into ai-usage.json and serves no MCP.
+    if ai_usage::requested(std::env::args().skip(1)) {
+        match ai_usage::run_fetch() {
+            Ok(()) => std::process::exit(0),
             Err(e) => {
                 eprintln!("{e}");
                 std::process::exit(1);

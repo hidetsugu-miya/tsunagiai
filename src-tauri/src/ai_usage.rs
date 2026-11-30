@@ -1,22 +1,35 @@
-//! A-48 (#1652, #1655): reads Claude Code and Antigravity weekly usage from
-//! `~/.local/share/tsunagiai/ai-usage.json` and manages the macOS `launchd` agent
-//! (`jp.mysis.tsunagiai.ai-usage`) that refreshes it every 30 minutes (`StartInterval = 1800`)
-//! only while the `claude` or `agy` CLI process is running.
+//! A-48 (#1652, #1655, #1697): reads Claude Code and Antigravity weekly usage from
+//! `~/.local/share/tsunagiai/ai-usage.json`, provides `run_fetch` for
+//! `tsunagiai-mcp --fetch-ai-usage`, and manages the macOS `launchd` agent
+//! (`jp.mysis.tsunagiai.ai-usage`) that runs `tsunagiai-mcp --fetch-ai-usage`
+//! every 30 minutes (`StartInterval = 1800`) only while the `claude` or `agy`
+//! CLI process is running.
 //! The app itself never executes `claude -p /usage` or `agy -p /usage`; it only reads the JSON
-//! file and manages the user's LaunchAgent plist and collection script.
+//! file and manages the user's LaunchAgent plist.
 
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 
+use chrono::{
+    DateTime, Datelike, Duration, FixedOffset, Local, NaiveDate, NaiveDateTime, NaiveTime,
+    TimeZone, Utc,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 #[cfg(test)]
 use ts_rs::TS;
 
+/// CLI flag passed to `tsunagiai-mcp` by the LaunchAgent to refresh `ai-usage.json`.
+pub const FETCH_ARG: &str = "--fetch-ai-usage";
+
 /// Relative path components of the data directory under `$HOME`.
 const DATA_FOLDERS: [&str; 3] = [".local", "share", "tsunagiai"];
 const USAGE_FILE: &str = "ai-usage.json";
 #[cfg(any(target_os = "macos", test))]
-const SCRIPT_FILE: &str = "fetch-ai-usage.sh";
+const LEGACY_SCRIPT_FILE: &str = "fetch-ai-usage.sh";
+#[cfg(any(target_os = "macos", test))]
+const MCP_BINARY: &str = "tsunagiai-mcp";
 #[cfg(any(target_os = "macos", test))]
 const LAUNCHD_LABEL: &str = "jp.mysis.tsunagiai.ai-usage";
 #[cfg(any(target_os = "macos", test))]
@@ -49,6 +62,11 @@ pub struct AiUsage {
     pub antigravity: Option<AiUsageEntry>,
 }
 
+/// Whether `--fetch-ai-usage` is among `args` (`tsunagiai-mcp --fetch-ai-usage`, #1697).
+pub fn requested(args: impl IntoIterator<Item = String>) -> bool {
+    args.into_iter().any(|arg| arg == FETCH_ARG)
+}
+
 fn home_dir() -> Result<PathBuf, String> {
     home_dir_from(std::env::var_os("HOME").as_deref().map(Path::new))
 }
@@ -71,8 +89,8 @@ fn usage_path_in(home: &Path) -> PathBuf {
 }
 
 #[cfg(any(target_os = "macos", test))]
-fn script_path_in(home: &Path) -> PathBuf {
-    data_dir_in(home).join(SCRIPT_FILE)
+fn legacy_script_path_in(home: &Path) -> PathBuf {
+    data_dir_in(home).join(LEGACY_SCRIPT_FILE)
 }
 
 #[cfg(any(target_os = "macos", test))]
@@ -126,7 +144,6 @@ fn read_ai_usage_in(home: &Path, now_secs: i64) -> AiUsage {
     parse_ai_usage(&text, now_secs)
 }
 
-#[cfg(any(target_os = "macos", test))]
 fn write_atomic_file(dir: &Path, file: &str, text: &str, mode: Option<u32>) -> Result<(), String> {
     use std::io::Write;
 
@@ -166,6 +183,693 @@ fn write_atomic_file(dir: &Path, file: &str, text: &str, mode: Option<u32>) -> R
     Ok(())
 }
 
+// ---- Timezone resolution (TZif / FixedOffset / Local) ----
+
+enum ResetTz {
+    Local,
+    Fixed(FixedOffset),
+    Tzif(TzifTable),
+}
+
+struct TzifTable {
+    transitions: Vec<(i64, i32)>,
+    default_offset: i32,
+}
+
+impl TzifTable {
+    fn offset_at_utc(&self, utc_secs: i64) -> i32 {
+        let pos = self.transitions.partition_point(|&(t, _)| t <= utc_secs);
+        if pos == 0 {
+            self.default_offset
+        } else {
+            self.transitions[pos - 1].1
+        }
+    }
+
+    fn parse(bytes: &[u8]) -> Option<Self> {
+        let (version, v1_end, v1_table) = Self::parse_v1(bytes)?;
+        if version >= b'2' {
+            if let Some(v2_table) = Self::parse_v2(&bytes[v1_end..]) {
+                return Some(v2_table);
+            }
+        }
+        Some(v1_table)
+    }
+
+    fn read_header(bytes: &[u8]) -> Option<(u8, [usize; 6])> {
+        if bytes.len() < 44 || &bytes[0..4] != b"TZif" {
+            return None;
+        }
+        let version = bytes[4];
+        let mut counts = [0usize; 6];
+        for (i, slot) in counts.iter_mut().enumerate() {
+            let start = 20 + i * 4;
+            let val = u32::from_be_bytes(bytes[start..start + 4].try_into().ok()?);
+            *slot = usize::try_from(val).ok()?;
+        }
+        Some((version, counts))
+    }
+
+    fn parse_v1(bytes: &[u8]) -> Option<(u8, usize, Self)> {
+        let (version, [isutcnt, isstdcnt, leapcnt, timecnt, typecnt, charcnt]) =
+            Self::read_header(bytes)?;
+        if typecnt == 0 {
+            return None;
+        }
+        let mut off = 44usize;
+        let trans_bytes = timecnt.checked_mul(4)?;
+        let type_bytes = typecnt.checked_mul(6)?;
+        let leap_bytes = leapcnt.checked_mul(8)?;
+        let total_end = off
+            .checked_add(trans_bytes)?
+            .checked_add(timecnt)?
+            .checked_add(type_bytes)?
+            .checked_add(charcnt)?
+            .checked_add(leap_bytes)?
+            .checked_add(isstdcnt)?
+            .checked_add(isutcnt)?;
+        if bytes.len() < total_end {
+            return None;
+        }
+
+        let trans_slice = &bytes[off..off + trans_bytes];
+        off += trans_bytes;
+        let idx_slice = &bytes[off..off + timecnt];
+        off += timecnt;
+        let ttinfo_slice = &bytes[off..off + type_bytes];
+
+        let mut offsets = Vec::with_capacity(typecnt);
+        for chunk in ttinfo_slice.as_chunks::<6>().0 {
+            offsets.push(i32::from_be_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]));
+        }
+        let default_offset = offsets[0];
+        let mut transitions = Vec::with_capacity(timecnt);
+        for (i, &chunk) in trans_slice.as_chunks::<4>().0.iter().enumerate() {
+            let t = i64::from(i32::from_be_bytes(chunk));
+            let idx = usize::from(idx_slice[i]);
+            let utoff = *offsets.get(idx)?;
+            transitions.push((t, utoff));
+        }
+
+        Some((
+            version,
+            total_end,
+            Self {
+                transitions,
+                default_offset,
+            },
+        ))
+    }
+
+    fn parse_v2(bytes: &[u8]) -> Option<Self> {
+        let (_version, [_isutcnt, _isstdcnt, _leapcnt, timecnt, typecnt, _charcnt]) =
+            Self::read_header(bytes)?;
+        if typecnt == 0 {
+            return None;
+        }
+        let mut off = 44usize;
+        let trans_bytes = timecnt.checked_mul(8)?;
+        let type_bytes = typecnt.checked_mul(6)?;
+        let needed = off
+            .checked_add(trans_bytes)?
+            .checked_add(timecnt)?
+            .checked_add(type_bytes)?;
+        if bytes.len() < needed {
+            return None;
+        }
+
+        let trans_slice = &bytes[off..off + trans_bytes];
+        off += trans_bytes;
+        let idx_slice = &bytes[off..off + timecnt];
+        off += timecnt;
+        let ttinfo_slice = &bytes[off..off + type_bytes];
+
+        let mut offsets = Vec::with_capacity(typecnt);
+        for chunk in ttinfo_slice.as_chunks::<6>().0 {
+            offsets.push(i32::from_be_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]));
+        }
+        let default_offset = offsets[0];
+        let mut transitions = Vec::with_capacity(timecnt);
+        for (i, &chunk) in trans_slice.as_chunks::<8>().0.iter().enumerate() {
+            let t = i64::from_be_bytes(chunk);
+            let idx = usize::from(idx_slice[i]);
+            let utoff = *offsets.get(idx)?;
+            transitions.push((t, utoff));
+        }
+
+        Some(Self {
+            transitions,
+            default_offset,
+        })
+    }
+}
+
+fn is_valid_tz_name(name: &str) -> bool {
+    !name.is_empty()
+        && !name.starts_with('/')
+        && !name.contains("..")
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'_' | b'-' | b'+' | b'.'))
+}
+
+fn resolve_tz(name: &str) -> Option<ResetTz> {
+    let trimmed = name.trim();
+    if trimmed.eq_ignore_ascii_case("utc") || trimmed.eq_ignore_ascii_case("gmt") {
+        return FixedOffset::east_opt(0).map(ResetTz::Fixed);
+    }
+    if !is_valid_tz_name(trimmed) {
+        return None;
+    }
+    let path = Path::new("/usr/share/zoneinfo").join(trimmed);
+    let bytes = std::fs::read(&path).ok()?;
+    TzifTable::parse(&bytes).map(ResetTz::Tzif)
+}
+
+impl ResetTz {
+    fn utc_to_naive(&self, utc: DateTime<Utc>) -> Option<NaiveDateTime> {
+        match self {
+            Self::Local => Some(utc.with_timezone(&Local).naive_local()),
+            Self::Fixed(off) => Some(utc.with_timezone(off).naive_local()),
+            Self::Tzif(table) => {
+                let off = FixedOffset::east_opt(table.offset_at_utc(utc.timestamp()))?;
+                Some(utc.with_timezone(&off).naive_local())
+            }
+        }
+    }
+
+    fn naive_to_timestamp(&self, naive: NaiveDateTime) -> Option<i64> {
+        match self {
+            Self::Local => {
+                let dt = Local
+                    .from_local_datetime(&naive)
+                    .earliest()
+                    .or_else(|| Local.from_local_datetime(&naive).latest())?;
+                Some(dt.timestamp())
+            }
+            Self::Fixed(off) => Some(off.from_local_datetime(&naive).single()?.timestamp()),
+            Self::Tzif(table) => {
+                let approx = naive.and_utc().timestamp();
+                let off1 = table.offset_at_utc(approx);
+                let cand1 = approx - i64::from(off1);
+                let off2 = table.offset_at_utc(cand1);
+                Some(if off2 == off1 {
+                    cand1
+                } else {
+                    approx - i64::from(off2)
+                })
+            }
+        }
+    }
+}
+
+// ---- Claude & Antigravity CLI output parsing ----
+
+fn strip_ansi(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == 0x1b && i + 1 < bytes.len() && bytes[i + 1] == b'[' {
+            let mut j = i + 2;
+            while j < bytes.len() && (bytes[j].is_ascii_digit() || bytes[j] == b';') {
+                j += 1;
+            }
+            if j < bytes.len() && bytes[j].is_ascii_alphabetic() {
+                i = j + 1;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8(out).unwrap_or_else(|_| text.to_owned())
+}
+
+fn month_number(word: &str) -> Option<u32> {
+    if word.len() < 3 || !word.bytes().all(|b| b.is_ascii_alphabetic()) {
+        return None;
+    }
+    match word[..3].to_ascii_lowercase().as_str() {
+        "jan" => Some(1),
+        "feb" => Some(2),
+        "mar" => Some(3),
+        "apr" => Some(4),
+        "may" => Some(5),
+        "jun" => Some(6),
+        "jul" => Some(7),
+        "aug" => Some(8),
+        "sep" => Some(9),
+        "oct" => Some(10),
+        "nov" => Some(11),
+        "dec" => Some(12),
+        _ => None,
+    }
+}
+
+fn to_24h(hour: u32, ampm: Option<&str>) -> Option<u32> {
+    match ampm {
+        None => (hour <= 23).then_some(hour),
+        Some(ap) if ap.eq_ignore_ascii_case("am") => {
+            if !(1..=12).contains(&hour) {
+                return None;
+            }
+            Some(if hour == 12 { 0 } else { hour })
+        }
+        Some(ap) if ap.eq_ignore_ascii_case("pm") => {
+            if !(1..=12).contains(&hour) {
+                return None;
+            }
+            Some(if hour == 12 { 12 } else { hour + 12 })
+        }
+        Some(_) => None,
+    }
+}
+
+/// Parses a time expression from 1 or 2 whitespace-separated tokens:
+/// e.g. `["11am"]`, `["11:30pm"]`, `["11", "am"]`, `["11:30", "PM"]`, `["14:00"]`, `["3"]`.
+fn parse_time_tokens(tokens: &[&str]) -> Option<(u32, u32)> {
+    let (time_part, ampm) = match tokens {
+        [single] => {
+            let lower = single.to_ascii_lowercase();
+            if let Some(prefix) = lower.strip_suffix("am") {
+                (&single[..prefix.len()], Some("am"))
+            } else if let Some(prefix) = lower.strip_suffix("pm") {
+                (&single[..prefix.len()], Some("pm"))
+            } else {
+                (*single, None)
+            }
+        }
+        [first, second]
+            if second.eq_ignore_ascii_case("am") || second.eq_ignore_ascii_case("pm") =>
+        {
+            (*first, Some(*second))
+        }
+        _ => return None,
+    };
+
+    let (hour_str, min_str) = match time_part.split_once(':') {
+        Some((h, m)) => {
+            if m.len() != 2 || !m.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            (h, Some(m))
+        }
+        None => (time_part, None),
+    };
+    if hour_str.is_empty() || hour_str.len() > 2 || !hour_str.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let raw_hour: u32 = hour_str.parse().ok()?;
+    let hour = to_24h(raw_hour, ampm)?;
+    let minute: u32 = match min_str {
+        Some(m) => m.parse().ok()?,
+        None => 0,
+    };
+    if minute >= 60 {
+        return None;
+    }
+    Some((hour, minute))
+}
+
+/// Strips a trailing `(<tz>)` from `reset_str`, returning `(remaining, Some(tz_name))`.
+fn split_trailing_tz(reset_str: &str) -> (&str, Option<&str>) {
+    let trimmed = reset_str.trim_end();
+    let Some(without_close) = trimmed.strip_suffix(')') else {
+        return (reset_str, None);
+    };
+    let Some(open_idx) = without_close.rfind('(') else {
+        return (reset_str, None);
+    };
+    let inner = &without_close[open_idx + 1..];
+    if inner.is_empty() || inner.contains('(') || inner.contains(')') {
+        return (reset_str, None);
+    }
+    (without_close[..open_idx].trim(), Some(inner.trim()))
+}
+
+fn parse_reset_str(reset_str: &str, now_utc: DateTime<Utc>) -> Option<i64> {
+    let (body, tz_name) = split_trailing_tz(reset_str);
+    let tz = tz_name.and_then(resolve_tz).unwrap_or(ResetTz::Local);
+
+    let cleaned = body.replace(',', " ");
+    let raw_tokens: Vec<&str> = cleaned.split_whitespace().collect();
+    // Remove standalone "at" tokens (case-insensitive) when between other tokens, matching `\s+at\s+`.
+    let mut tokens: Vec<&str> = Vec::with_capacity(raw_tokens.len());
+    for (idx, &tok) in raw_tokens.iter().enumerate() {
+        if idx > 0 && idx + 1 < raw_tokens.len() && tok.eq_ignore_ascii_case("at") {
+            continue;
+        }
+        tokens.push(tok);
+    }
+    if tokens.is_empty() {
+        return None;
+    }
+
+    let now_tz = tz.utc_to_naive(now_utc)?;
+
+    // Pattern 1: Month Day [Year] [Time]
+    if let Some(month) = month_number(tokens[0]) {
+        if tokens.len() < 2 {
+            return None;
+        }
+        let day_str = tokens[1];
+        if day_str.is_empty() || day_str.len() > 2 || !day_str.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        let day: u32 = day_str.parse().ok()?;
+        let mut rest = &tokens[2..];
+
+        let year: Option<i32> = if let Some(&first) = rest.first() {
+            if first.len() == 4 && first.bytes().all(|b| b.is_ascii_digit()) {
+                rest = &rest[1..];
+                Some(first.parse().ok()?)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+
+        let (hour, minute) = if rest.is_empty() {
+            (0, 0)
+        } else {
+            parse_time_tokens(rest)?
+        };
+        let time = NaiveTime::from_hms_opt(hour, minute, 0)?;
+
+        let naive = if let Some(y) = year {
+            NaiveDate::from_ymd_opt(y, month, day)?.and_time(time)
+        } else {
+            let y = now_tz.year();
+            let date = NaiveDate::from_ymd_opt(y, month, day)
+                .or_else(|| NaiveDate::from_ymd_opt(y + 1, month, day))?;
+            let dt = date.and_time(time);
+            if dt < now_tz - Duration::days(30) {
+                NaiveDate::from_ymd_opt(dt.year() + 1, month, day)?.and_time(time)
+            } else if dt > now_tz + Duration::days(300) {
+                NaiveDate::from_ymd_opt(dt.year() - 1, month, day)?.and_time(time)
+            } else {
+                dt
+            }
+        };
+        return tz.naive_to_timestamp(naive);
+    }
+
+    // Pattern 2: Time only (today, or tomorrow if <= now)
+    if let Some((hour, minute)) = parse_time_tokens(&tokens) {
+        let time = NaiveTime::from_hms_opt(hour, minute, 0)?;
+        let mut date = now_tz.date();
+        let mut dt = date.and_time(time);
+        if dt <= now_tz {
+            date = date.succ_opt()?;
+            dt = date.and_time(time);
+        }
+        return tz.naive_to_timestamp(dt);
+    }
+
+    None
+}
+
+/// Finds `(\d+(?:\.\d+)?)%\s*used` followed by `resets\s+([^\n]+)` in `text`.
+/// When `single_line` is true, both must appear on the same line.
+fn extract_percent_and_reset(text: &str, single_line: bool) -> Option<(u32, String)> {
+    let lower = text.to_ascii_lowercase();
+    let bytes = text.as_bytes();
+    let lower_bytes = lower.as_bytes();
+
+    let mut search_from = 0usize;
+    while let Some(rel_pct) = lower[search_from..].find('%') {
+        let pct_idx = search_from + rel_pct;
+        search_from = pct_idx + 1;
+
+        // Scan backwards from '%' for digits and optional single '.'
+        let mut num_start = pct_idx;
+        let mut saw_dot = false;
+        let mut saw_digit = false;
+        while num_start > 0 {
+            let b = bytes[num_start - 1];
+            if b.is_ascii_digit() {
+                saw_digit = true;
+                num_start -= 1;
+            } else if b == b'.' && !saw_dot && saw_digit {
+                saw_dot = true;
+                num_start -= 1;
+            } else {
+                break;
+            }
+        }
+        if !saw_digit || bytes[num_start] == b'.' {
+            continue;
+        }
+        let num_str = &text[num_start..pct_idx];
+        let Ok(pct_val) = num_str.parse::<f64>() else {
+            continue;
+        };
+        if !pct_val.is_finite() || pct_val < 0.0 {
+            continue;
+        }
+
+        // After '%', skip horizontal/any whitespace and expect "used"
+        let mut after_pct = pct_idx + 1;
+        while after_pct < lower_bytes.len() {
+            let b = lower_bytes[after_pct];
+            if b == b' ' || b == b'\t' || (!single_line && matches!(b, b'\r' | b'\n')) {
+                after_pct += 1;
+            } else {
+                break;
+            }
+        }
+        if !lower[after_pct..].starts_with("used") {
+            continue;
+        }
+        let after_used = after_pct + 4;
+
+        // Search for "resets" followed by whitespace
+        let rest_region = if single_line {
+            let end = lower[after_used..]
+                .find('\n')
+                .map_or(text.len(), |n| after_used + n);
+            &text[after_used..end]
+        } else {
+            &text[after_used..]
+        };
+        let rest_lower = rest_region.to_ascii_lowercase();
+        let mut r_from = 0usize;
+        while let Some(r_rel) = rest_lower[r_from..].find("resets") {
+            let after_resets = r_from + r_rel + "resets".len();
+            let rest_bytes = rest_region.as_bytes();
+            let mut ws_end = after_resets;
+            while ws_end < rest_bytes.len() && rest_bytes[ws_end].is_ascii_whitespace() {
+                if single_line && rest_bytes[ws_end] == b'\n' {
+                    break;
+                }
+                ws_end += 1;
+            }
+            if ws_end > after_resets {
+                let line_end = rest_region[ws_end..]
+                    .find('\n')
+                    .map_or(rest_region.len(), |n| ws_end + n);
+                let reset_raw = rest_region[ws_end..line_end].trim_end_matches('\r');
+                if !reset_raw.is_empty() {
+                    let used_percent = pct_val.round() as u32;
+                    return Some((used_percent, reset_raw.to_owned()));
+                }
+            }
+            r_from = after_resets;
+        }
+    }
+    None
+}
+
+fn parse_claude_usage(raw_json: &str, now_utc: DateTime<Utc>) -> Option<AiUsageEntry> {
+    let payload: Value = serde_json::from_str(raw_json).ok()?;
+    let text = payload.as_object()?.get("result")?.as_str()?;
+    let clean = strip_ansi(text);
+    let lower = clean.to_ascii_lowercase();
+    let needle = "current week (all models)";
+    let idx = lower.find(needle)?;
+
+    // First try single-line match starting at "Current week (all models)"
+    let line_end = clean[idx..].find('\n').map_or(clean.len(), |n| idx + n);
+    let found = extract_percent_and_reset(&clean[idx..line_end], true).or_else(|| {
+        // Fallback: up to 300 characters starting from "Current week (all models)"
+        let snippet: String = clean[idx..].chars().take(300).collect();
+        extract_percent_and_reset(&snippet, false)
+    })?;
+
+    let (used_percent, reset_raw) = found;
+    let reset_part = reset_raw.split('·').next()?.trim();
+    let resets_at = parse_reset_str(reset_part, now_utc)?;
+    Some(AiUsageEntry {
+        used_percent,
+        resets_at,
+    })
+}
+
+fn parse_iso_timestamp(reset_str: &str) -> Option<i64> {
+    let s = reset_str.trim();
+    if s.is_empty() {
+        return None;
+    }
+    if let Ok(dt) = DateTime::parse_from_rfc3339(s) {
+        return Some(dt.timestamp());
+    }
+    // Fallback for naive ISO timestamps (treated as UTC, matching previous Python script).
+    for fmt in [
+        "%Y-%m-%dT%H:%M:%S%.f",
+        "%Y-%m-%d %H:%M:%S%.f",
+        "%Y-%m-%dT%H:%M:%S",
+        "%Y-%m-%d %H:%M:%S",
+    ] {
+        if let Ok(naive) = NaiveDateTime::parse_from_str(s, fmt) {
+            return Some(naive.and_utc().timestamp());
+        }
+    }
+    None
+}
+
+fn parse_antigravity_usage(raw_json: &str) -> Option<AiUsageEntry> {
+    let payload: Value = serde_json::from_str(raw_json).ok()?;
+    let groups = payload
+        .as_object()?
+        .get("command")?
+        .as_object()?
+        .get("data")?
+        .as_object()?
+        .get("groups")?
+        .as_array()?;
+
+    let weekly = groups.iter().find_map(|g| {
+        let obj = g.as_object()?;
+        (obj.get("id").and_then(Value::as_str) == Some("gemini-weekly")).then_some(obj)
+    })?;
+
+    let rem = weekly.get("remaining_fraction")?.as_f64()?;
+    if !rem.is_finite() || !(0.0..=1.0).contains(&rem) {
+        return None;
+    }
+    let reset_time = weekly.get("reset_time")?.as_str()?;
+    let resets_at = parse_iso_timestamp(reset_time)?;
+    let used_percent = ((1.0 - rem) * 100.0).round().clamp(0.0, 100.0) as u32;
+    Some(AiUsageEntry {
+        used_percent,
+        resets_at,
+    })
+}
+
+// ---- Fetch execution and atomic JSON merge ----
+
+fn extended_path(home: &Path, existing: Option<&OsStr>) -> OsString {
+    let mut dirs = vec![
+        home.join(".local").join("bin"),
+        PathBuf::from("/opt/homebrew/bin"),
+        PathBuf::from("/usr/local/bin"),
+    ];
+    if let Some(current) = existing {
+        dirs.extend(std::env::split_paths(current));
+    }
+    std::env::join_paths(dirs)
+        .unwrap_or_else(|_| OsString::from("/opt/homebrew/bin:/usr/local/bin"))
+}
+
+fn process_running(name: &str, path_env: &OsStr) -> bool {
+    Command::new("pgrep")
+        .args(["-x", name])
+        .env("PATH", path_env)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+fn run_cli_stdout(program: &str, args: &[&str], path_env: &OsStr) -> Option<String> {
+    let output = Command::new(program)
+        .args(args)
+        .env("PATH", path_env)
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let trimmed = stdout.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_owned())
+}
+
+fn merge_and_write_usage_in(
+    home: &Path,
+    now_secs: i64,
+    claude: Option<AiUsageEntry>,
+    antigravity: Option<AiUsageEntry>,
+) -> Result<(), String> {
+    if claude.is_none() && antigravity.is_none() {
+        return Ok(());
+    }
+    let mut map = match std::fs::read_to_string(usage_path_in(home)) {
+        Ok(text) => match serde_json::from_str::<Value>(&text) {
+            Ok(Value::Object(m)) => m,
+            _ => serde_json::Map::new(),
+        },
+        Err(_) => serde_json::Map::new(),
+    };
+    map.insert("updatedAt".to_owned(), Value::from(now_secs));
+    if let Some(entry) = claude {
+        let val = serde_json::to_value(entry)
+            .map_err(|e| format!("Claude 使用量の JSON 化に失敗しました: {e}"))?;
+        map.insert("claude".to_owned(), val);
+    }
+    if let Some(entry) = antigravity {
+        let val = serde_json::to_value(entry)
+            .map_err(|e| format!("Antigravity 使用量の JSON 化に失敗しました: {e}"))?;
+        map.insert("antigravity".to_owned(), val);
+    }
+    let serialized = serde_json::to_string(&Value::Object(map))
+        .map_err(|e| format!("AI 使用量の JSON 化に失敗しました: {e}"))?;
+    write_atomic_file(&data_dir_in(home), USAGE_FILE, &serialized, Some(0o600))
+}
+
+fn run_fetch_in(home: &Path, path_env: &OsStr, now_utc: DateTime<Utc>) -> Result<(), String> {
+    let claude = if process_running("claude", path_env) {
+        run_cli_stdout(
+            "claude",
+            &[
+                "-p",
+                "/usage",
+                "--output-format",
+                "json",
+                "--no-session-persistence",
+            ],
+            path_env,
+        )
+        .and_then(|out| parse_claude_usage(&out, now_utc))
+    } else {
+        None
+    };
+
+    let antigravity = if process_running("agy", path_env) {
+        run_cli_stdout(
+            "agy",
+            &["-p", "/usage", "--output-format", "json"],
+            path_env,
+        )
+        .and_then(|out| parse_antigravity_usage(&out))
+    } else {
+        None
+    };
+
+    merge_and_write_usage_in(home, now_utc.timestamp(), claude, antigravity)
+}
+
+/// A-48 (#1697): invoked by `tsunagiai-mcp --fetch-ai-usage` from the LaunchAgent.
+/// Checks `pgrep -x claude` and `pgrep -x agy`, queries running CLIs, and atomically updates
+/// `~/.local/share/tsunagiai/ai-usage.json` (mode `0600`).
+pub fn run_fetch() -> Result<(), String> {
+    let home = home_dir()?;
+    let path_env = extended_path(&home, std::env::var_os("PATH").as_deref());
+    run_fetch_in(&home, &path_env, Utc::now())
+}
+
+// ---- macOS LaunchAgent plist management ----
+
 #[cfg(any(target_os = "macos", test))]
 fn xml_escape(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
@@ -183,11 +887,39 @@ fn xml_escape(text: &str) -> String {
 }
 
 #[cfg(any(target_os = "macos", test))]
-fn render_plist(script_path: &Path) -> Result<String, String> {
-    let script = script_path
+fn resolve_mcp_program_path_from(
+    current_exe: Option<&Path>,
+    home: &Path,
+) -> Result<PathBuf, String> {
+    if let Some(exe) = current_exe {
+        let sibling = exe.with_file_name(MCP_BINARY);
+        if sibling.is_file() {
+            return Ok(sibling);
+        }
+    }
+    let fallback = home.join(".local").join("bin").join(MCP_BINARY);
+    if fallback.is_file() {
+        return Ok(fallback);
+    }
+    Err(format!(
+        "{MCP_BINARY} が見つかりません（{}）。開発ビルドでは cargo build --bin {MCP_BINARY} で作ってください",
+        fallback.display()
+    ))
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn resolve_mcp_program_path(home: &Path) -> Result<PathBuf, String> {
+    let exe = std::env::current_exe().ok();
+    resolve_mcp_program_path_from(exe.as_deref(), home)
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn render_plist(program_path: &Path) -> Result<String, String> {
+    let program = program_path
         .to_str()
-        .ok_or_else(|| "スクリプトのパスが UTF-8 ではありません".to_owned())?;
-    let escaped = xml_escape(script);
+        .ok_or_else(|| "プログラムのパスが UTF-8 ではありません".to_owned())?;
+    let escaped = xml_escape(program);
+    let bundle_id = crate::identity::IDENTIFIER;
     Ok(format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -195,10 +927,14 @@ fn render_plist(script_path: &Path) -> Result<String, String> {
 <dict>
   <key>Label</key>
   <string>{LAUNCHD_LABEL}</string>
+  <key>AssociatedBundleIdentifiers</key>
+  <array>
+    <string>{bundle_id}</string>
+  </array>
   <key>ProgramArguments</key>
   <array>
-    <string>/bin/sh</string>
     <string>{escaped}</string>
+    <string>{FETCH_ARG}</string>
   </array>
   <key>StartInterval</key>
   <integer>{START_INTERVAL_SECS}</integer>
@@ -211,273 +947,8 @@ fn render_plist(script_path: &Path) -> Result<String, String> {
 }
 
 #[cfg(any(target_os = "macos", test))]
-fn fetch_script_content() -> &'static str {
-    r#"#!/bin/sh
-set -eu
-export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
-TARGET="$HOME/.local/share/tsunagiai/ai-usage.json"
-
-if pgrep -x claude >/dev/null 2>&1; then
-  out="$(claude -p "/usage" --output-format json --no-session-persistence 2>/dev/null || true)"
-  if [ -n "$out" ]; then
-    printf '%s' "$out" | python3 -c '
-import datetime, json, os, re, sys, time
-try:
-    from zoneinfo import ZoneInfo
-except Exception:
-    ZoneInfo = None
-
-MONTHS = {
-    "jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6,
-    "jul": 7, "aug": 8, "sep": 9, "oct": 10, "nov": 11, "dec": 12,
-}
-
-def to_24h(hour, ampm):
-    if ampm is None:
-        return hour
-    ap = ampm.lower()
-    if ap == "am":
-        return 0 if hour == 12 else hour
-    return 12 if hour == 12 else hour + 12
-
-def parse_reset(reset_str):
-    tz = datetime.datetime.now().astimezone().tzinfo
-    tz_m = re.search(r"\(([^()]+)\)\s*$", reset_str)
-    if tz_m:
-        tz_name = tz_m.group(1).strip()
-        reset_str = reset_str[:tz_m.start()].strip()
-        if ZoneInfo is not None:
-            try:
-                tz = ZoneInfo(tz_name)
-            except Exception:
-                pass
-    s = re.sub(r"\s+at\s+", " ", reset_str, flags=re.IGNORECASE)
-    s = s.replace(",", " ")
-    s = re.sub(r"\s+", " ", s).strip()
-    now_tz = datetime.datetime.now(tz)
-
-    m = re.match(
-        r"^([A-Za-z]+)\s+(\d{1,2})(?:\s+(\d{4}))?(?:\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)?)?$",
-        s,
-        re.IGNORECASE,
-    )
-    if m:
-        month = MONTHS.get(m.group(1)[:3].lower())
-        if month is None:
-            return None
-        day = int(m.group(2))
-        year = int(m.group(3)) if m.group(3) else None
-        hour = to_24h(int(m.group(4)), m.group(6)) if m.group(4) else 0
-        minute = int(m.group(5)) if m.group(5) else 0
-        if year is not None:
-            dt = datetime.datetime(year, month, day, hour, minute, tzinfo=tz)
-        else:
-            y = now_tz.year
-            try:
-                dt = datetime.datetime(y, month, day, hour, minute, tzinfo=tz)
-            except ValueError:
-                dt = datetime.datetime(y + 1, month, day, hour, minute, tzinfo=tz)
-            if dt < now_tz - datetime.timedelta(days=30):
-                dt = datetime.datetime(dt.year + 1, month, day, hour, minute, tzinfo=tz)
-            elif dt > now_tz + datetime.timedelta(days=300):
-                dt = datetime.datetime(dt.year - 1, month, day, hour, minute, tzinfo=tz)
-        return int(dt.timestamp())
-
-    m_time = re.match(r"^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$", s, re.IGNORECASE)
-    if m_time:
-        hour = to_24h(int(m_time.group(1)), m_time.group(3))
-        minute = int(m_time.group(2)) if m_time.group(2) else 0
-        dt = now_tz.replace(hour=hour, minute=minute, second=0, microsecond=0)
-        if dt <= now_tz:
-            dt = dt + datetime.timedelta(days=1)
-        return int(dt.timestamp())
-
-    return None
-
-raw = sys.stdin.read()
-try:
-    payload = json.loads(raw)
-except Exception:
-    sys.exit(0)
-if not isinstance(payload, dict):
-    sys.exit(0)
-text = payload.get("result")
-if not isinstance(text, str):
-    sys.exit(0)
-text = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", text)
-
-m = re.search(
-    r"Current week \(all models\)[^\n]*?(\d+(?:\.\d+)?)%\s*used[^\n]*?resets\s+([^\n]+)",
-    text,
-    re.IGNORECASE,
-)
-if not m:
-    idx = text.lower().find("current week (all models)")
-    if idx < 0:
-        sys.exit(0)
-    snippet = text[idx:idx + 300]
-    m = re.search(
-        r"(\d+(?:\.\d+)?)%\s*used.*?resets\s+([^\n]+)",
-        snippet,
-        re.DOTALL | re.IGNORECASE,
-    )
-if not m:
-    sys.exit(0)
-
-used_percent = int(round(float(m.group(1))))
-reset_part = m.group(2).split("·")[0].strip()
-resets_at = parse_reset(reset_part)
-if resets_at is None:
-    sys.exit(0)
-
-target = sys.argv[1]
-data = {}
-if os.path.isfile(target):
-    try:
-        with open(target, "r", encoding="utf-8") as f:
-            loaded = json.load(f)
-        if isinstance(loaded, dict):
-            data = loaded
-    except Exception:
-        data = {}
-
-data["updatedAt"] = int(time.time())
-data["claude"] = {"usedPercent": used_percent, "resetsAt": resets_at}
-
-parent = os.path.dirname(target)
-os.makedirs(parent, exist_ok=True)
-tmp = f"{target}.tmp.{os.getpid()}"
-with open(tmp, "w", encoding="utf-8") as f:
-    json.dump(data, f)
-    f.flush()
-    os.fsync(f.fileno())
-os.replace(tmp, target)
-' "$TARGET" || true
-  fi
-fi
-
-if pgrep -x agy >/dev/null 2>&1; then
-  out="$(agy -p "/usage" --output-format json 2>/dev/null || true)"
-  if [ -n "$out" ]; then
-    printf '%s' "$out" | python3 -c '
-import datetime, json, math, os, re, sys, time
-
-def parse_iso(reset_str):
-    s = reset_str.strip()
-    if not s:
-        return None
-    if s.endswith(("Z", "z")):
-        s = s[:-1] + "+00:00"
-    m_frac = re.search(r"\.(\d+)", s)
-    if m_frac:
-        frac = m_frac.group(1)[:6].ljust(6, "0")
-        s = s[:m_frac.start()] + "." + frac + s[m_frac.end():]
-    try:
-        dt = datetime.datetime.fromisoformat(s)
-    except Exception:
-        return None
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=datetime.timezone.utc)
-    return int(dt.timestamp())
-
-raw = sys.stdin.read()
-try:
-    payload = json.loads(raw)
-except Exception:
-    sys.exit(0)
-if not isinstance(payload, dict):
-    sys.exit(0)
-cmd = payload.get("command")
-if not isinstance(cmd, dict):
-    sys.exit(0)
-cmd_data = cmd.get("data")
-if not isinstance(cmd_data, dict):
-    sys.exit(0)
-groups = cmd_data.get("groups")
-if not isinstance(groups, list):
-    sys.exit(0)
-
-weekly = None
-for g in groups:
-    if isinstance(g, dict) and g.get("id") == "gemini-weekly":
-        weekly = g
-        break
-if weekly is None:
-    sys.exit(0)
-
-rem = weekly.get("remaining_fraction")
-if not isinstance(rem, (int, float)) or isinstance(rem, bool) or not math.isfinite(rem):
-    sys.exit(0)
-if rem < 0.0 or rem > 1.0:
-    sys.exit(0)
-
-reset_time = weekly.get("reset_time")
-if not isinstance(reset_time, str):
-    sys.exit(0)
-resets_at = parse_iso(reset_time)
-if resets_at is None:
-    sys.exit(0)
-
-used_percent = max(0, min(100, int(round((1.0 - float(rem)) * 100.0))))
-
-target = sys.argv[1]
-data = {}
-if os.path.isfile(target):
-    try:
-        with open(target, "r", encoding="utf-8") as f:
-            loaded = json.load(f)
-        if isinstance(loaded, dict):
-            data = loaded
-    except Exception:
-        data = {}
-
-data["updatedAt"] = int(time.time())
-data["antigravity"] = {"usedPercent": used_percent, "resetsAt": resets_at}
-
-parent = os.path.dirname(target)
-os.makedirs(parent, exist_ok=True)
-tmp = f"{target}.tmp.{os.getpid()}"
-with open(tmp, "w", encoding="utf-8") as f:
-    json.dump(data, f)
-    f.flush()
-    os.fsync(f.fileno())
-os.replace(tmp, target)
-' "$TARGET" || true
-  fi
-fi
-"#
-}
-
-#[cfg(any(target_os = "macos", test))]
 fn launchd_status_in(home: &Path) -> bool {
     plist_path_in(home).is_file()
-}
-
-/// Updates `fetch-ai-usage.sh` when the LaunchAgent plist is installed and the on-disk script
-/// differs from the bundled version (or is missing). Returns `Ok(true)` when updated,
-/// `Ok(false)` when no write was needed.
-#[cfg(any(all(target_os = "macos", not(feature = "e2e")), test))]
-fn sync_fetch_script_in(home: &Path) -> Result<bool, String> {
-    if !plist_path_in(home).is_file() {
-        return Ok(false);
-    }
-    let expected = fetch_script_content();
-    let script_path = script_path_in(home);
-    if matches!(std::fs::read_to_string(&script_path), Ok(ref current) if current == expected) {
-        return Ok(false);
-    }
-    write_atomic_file(&data_dir_in(home), SCRIPT_FILE, expected, Some(0o700))?;
-    Ok(true)
-}
-
-/// A-48 (#1655): on macOS, updates an outdated `~/.local/share/tsunagiai/fetch-ai-usage.sh`
-/// at app startup when the LaunchAgent plist is already installed.
-#[cfg(all(target_os = "macos", not(feature = "e2e")))]
-pub(crate) fn sync_fetch_script_if_installed() {
-    let result = home_dir().and_then(|home| sync_fetch_script_in(&home).map(|_| ()));
-    if let Err(e) = result {
-        crate::gmail::log_failure("ai_usage_script_sync", "-", e);
-    }
 }
 
 #[cfg(any(target_os = "macos", test))]
@@ -489,10 +960,57 @@ fn remove_if_exists(path: &Path) -> Result<(), String> {
     }
 }
 
+/// Updates the LaunchAgent plist when installed and its content differs from the expected
+/// `tsunagiai-mcp --fetch-ai-usage` plist (e.g. migrating from legacy `/bin/sh` + `fetch-ai-usage.sh`
+/// or when the app path changed), reloads launchd via `reload`, and removes the legacy script if present.
+/// Returns `Ok(true)` when the plist was rewritten and reloaded, `Ok(false)` otherwise.
+#[cfg(any(all(target_os = "macos", not(feature = "e2e")), test))]
+fn sync_plist_in(
+    home: &Path,
+    program_path: &Path,
+    reload: impl FnOnce(&Path) -> Result<(), String>,
+) -> Result<bool, String> {
+    let plist_path = plist_path_in(home);
+    if !plist_path.is_file() {
+        return Ok(false);
+    }
+    let expected = render_plist(program_path)?;
+    if matches!(std::fs::read_to_string(&plist_path), Ok(ref current) if current == &expected) {
+        remove_if_exists(&legacy_script_path_in(home))?;
+        return Ok(false);
+    }
+    write_atomic_file(&launch_agents_dir_in(home), PLIST_FILE, &expected, None)?;
+    reload(&plist_path)?;
+    remove_if_exists(&legacy_script_path_in(home))?;
+    Ok(true)
+}
+
+/// A-48 (#1655, #1697): on macOS, updates an outdated LaunchAgent plist at app startup when
+/// already installed (migrating legacy `/bin/sh` plists to `tsunagiai-mcp --fetch-ai-usage`
+/// with `AssociatedBundleIdentifiers`) and removes legacy `fetch-ai-usage.sh`.
+#[cfg(all(target_os = "macos", not(feature = "e2e")))]
+pub(crate) fn sync_fetch_script_if_installed() {
+    let result = home_dir().and_then(|home| {
+        if !plist_path_in(&home).is_file() {
+            return Ok(());
+        }
+        let program_path = resolve_mcp_program_path(&home)?;
+        let uid = unsafe { libc::geteuid() };
+        sync_plist_in(&home, &program_path, |plist_path| {
+            launchctl_bootout(uid);
+            launchctl_bootstrap(uid, plist_path)
+        })
+        .map(|_| ())
+    });
+    if let Err(e) = result {
+        crate::gmail::log_failure("ai_usage_script_sync", "-", e);
+    }
+}
+
 #[cfg(target_os = "macos")]
 fn launchctl_bootout(uid: u32) {
     let target = format!("gui/{uid}/{LAUNCHD_LABEL}");
-    let _ = std::process::Command::new("/bin/launchctl")
+    let _ = Command::new("/bin/launchctl")
         .args(["bootout", &target])
         .output();
 }
@@ -500,7 +1018,7 @@ fn launchctl_bootout(uid: u32) {
 #[cfg(target_os = "macos")]
 fn launchctl_bootstrap(uid: u32, plist_path: &Path) -> Result<(), String> {
     let domain = format!("gui/{uid}");
-    let output = std::process::Command::new("/bin/launchctl")
+    let output = Command::new("/bin/launchctl")
         .arg("bootstrap")
         .arg(&domain)
         .arg(plist_path)
@@ -523,7 +1041,7 @@ fn launchctl_bootstrap(uid: u32, plist_path: &Path) -> Result<(), String> {
 #[tauri::command]
 pub fn ai_usage() -> Result<AiUsage, String> {
     let home = home_dir()?;
-    Ok(read_ai_usage_in(&home, chrono::Utc::now().timestamp()))
+    Ok(read_ai_usage_in(&home, Utc::now().timestamp()))
 }
 
 /// A-48 (#1652): returns whether the macOS `launchd` agent for AI usage collection is installed.
@@ -540,7 +1058,7 @@ pub fn ai_usage_launchd_status() -> Result<bool, String> {
     }
 }
 
-/// A-48 (#1652): installs or removes the macOS `launchd` agent and its collection script.
+/// A-48 (#1652, #1697): installs or removes the macOS `launchd` agent.
 #[tauri::command]
 pub fn ai_usage_launchd_set(enabled: bool) -> Result<bool, String> {
     #[cfg(target_os = "macos")]
@@ -548,20 +1066,19 @@ pub fn ai_usage_launchd_set(enabled: bool) -> Result<bool, String> {
         let home = home_dir()?;
         let uid = unsafe { libc::geteuid() };
         if enabled {
-            let data_dir = data_dir_in(&home);
+            let program_path = resolve_mcp_program_path(&home)?;
             let agents_dir = launch_agents_dir_in(&home);
-            let script_path = script_path_in(&home);
             let plist_path = plist_path_in(&home);
-            let plist = render_plist(&script_path)?;
-            write_atomic_file(&data_dir, SCRIPT_FILE, fetch_script_content(), Some(0o700))?;
+            let plist = render_plist(&program_path)?;
             write_atomic_file(&agents_dir, PLIST_FILE, &plist, None)?;
             launchctl_bootout(uid);
             launchctl_bootstrap(uid, &plist_path)?;
+            remove_if_exists(&legacy_script_path_in(&home))?;
             Ok(true)
         } else {
             launchctl_bootout(uid);
             remove_if_exists(&plist_path_in(&home))?;
-            remove_if_exists(&script_path_in(&home))?;
+            remove_if_exists(&legacy_script_path_in(&home))?;
             Ok(false)
         }
     }
@@ -587,6 +1104,17 @@ mod tests {
     }
 
     #[test]
+    fn requested_detects_fetch_arg() {
+        assert!(requested(["--fetch-ai-usage".to_owned()]));
+        assert!(requested([
+            "--other".to_owned(),
+            "--fetch-ai-usage".to_owned()
+        ]));
+        assert!(!requested(Vec::<String>::new()));
+        assert!(!requested(["--preview".to_owned()]));
+    }
+
+    #[test]
     fn home_dir_requires_absolute_path() {
         assert!(home_dir_from(None).is_err());
         assert!(home_dir_from(Some(Path::new("relative/home"))).is_err());
@@ -597,7 +1125,7 @@ mod tests {
             PathBuf::from("/Users/example/.local/share/tsunagiai/ai-usage.json")
         );
         assert_eq!(
-            script_path_in(abs),
+            legacy_script_path_in(abs),
             PathBuf::from("/Users/example/.local/share/tsunagiai/fetch-ai-usage.sh")
         );
         assert_eq!(
@@ -638,7 +1166,6 @@ mod tests {
             "claude": {"usedPercent": 80, "resetsAt": 1796349600},
             "antigravity": {"usedPercent": 35, "resetsAt": 1796349700}
         }"#;
-        // Exact boundary for claude (resetsAt == now) expires claude, keeps antigravity.
         assert_eq!(
             parse_ai_usage(json, 1_796_349_600),
             AiUsage {
@@ -650,7 +1177,6 @@ mod tests {
                 }),
             }
         );
-        // Exact boundary for antigravity (resetsAt == now) expires both.
         assert_eq!(
             parse_ai_usage(json, 1_796_349_700),
             AiUsage {
@@ -659,7 +1185,6 @@ mod tests {
                 antigravity: None,
             }
         );
-        // Past reset expires both.
         assert_eq!(
             parse_ai_usage(json, 1_796_349_701),
             AiUsage {
@@ -700,16 +1225,59 @@ mod tests {
     }
 
     #[test]
-    fn renders_plist_with_label_interval_and_escaped_path() {
-        let script = Path::new("/Users/a&b<c>/Library/fetch-ai-usage.sh");
-        let xml = render_plist(script).unwrap();
+    fn renders_plist_with_bundle_id_direct_mcp_and_escaped_path() {
+        let program = Path::new("/Applications/a&b<c>/Contents/MacOS/tsunagiai-mcp");
+        let xml = render_plist(program).unwrap();
         assert!(xml.contains("<key>Label</key>"));
         assert!(xml.contains("<string>jp.mysis.tsunagiai.ai-usage</string>"));
-        assert!(xml.contains("<string>/bin/sh</string>"));
-        assert!(xml.contains("<string>/Users/a&amp;b&lt;c&gt;/Library/fetch-ai-usage.sh</string>"));
+        assert!(xml.contains("<key>AssociatedBundleIdentifiers</key>"));
+        assert!(xml.contains("<string>jp.mysis.tsunagiai</string>"));
+        assert!(!xml.contains("/bin/sh"));
+        assert!(xml.contains(
+            "<string>/Applications/a&amp;b&lt;c&gt;/Contents/MacOS/tsunagiai-mcp</string>"
+        ));
+        assert!(xml.contains("<string>--fetch-ai-usage</string>"));
         assert!(xml.contains("<key>StartInterval</key>"));
         assert!(xml.contains("<integer>1800</integer>"));
         assert!(xml.contains("<key>RunAtLoad</key>"));
+    }
+
+    #[test]
+    fn resolves_mcp_program_path_sibling_first_then_local_bin_fallback() {
+        let home = temp_home("resolve-mcp");
+        let exe_dir = home.join("app/Contents/MacOS");
+        let local_bin = home.join(".local/bin");
+        std::fs::create_dir_all(&exe_dir).unwrap();
+        std::fs::create_dir_all(&local_bin).unwrap();
+
+        let fake_exe = exe_dir.join("tsunagiai");
+        let sibling_mcp = exe_dir.join("tsunagiai-mcp");
+        let fallback_mcp = local_bin.join("tsunagiai-mcp");
+
+        // Neither exists -> error
+        assert!(resolve_mcp_program_path_from(Some(&fake_exe), &home).is_err());
+
+        // Only fallback exists -> fallback
+        std::fs::write(&fallback_mcp, "").unwrap();
+        assert_eq!(
+            resolve_mcp_program_path_from(Some(&fake_exe), &home).unwrap(),
+            fallback_mcp
+        );
+
+        // Sibling also exists -> sibling wins
+        std::fs::write(&sibling_mcp, "").unwrap();
+        assert_eq!(
+            resolve_mcp_program_path_from(Some(&fake_exe), &home).unwrap(),
+            sibling_mcp
+        );
+
+        // No current_exe -> fallback
+        assert_eq!(
+            resolve_mcp_program_path_from(None, &home).unwrap(),
+            fallback_mcp
+        );
+
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]
@@ -717,29 +1285,15 @@ mod tests {
         let home = temp_home("status");
         assert!(!launchd_status_in(&home));
 
-        let data_dir = data_dir_in(&home);
         let agents_dir = launch_agents_dir_in(&home);
-        let script_path = script_path_in(&home);
         let plist_path = plist_path_in(&home);
-
-        write_atomic_file(&data_dir, SCRIPT_FILE, fetch_script_content(), Some(0o700)).unwrap();
-        let plist = render_plist(&script_path).unwrap();
+        let program = Path::new("/Applications/tsunagiai.app/Contents/MacOS/tsunagiai-mcp");
+        let plist = render_plist(program).unwrap();
         write_atomic_file(&agents_dir, PLIST_FILE, &plist, None).unwrap();
 
         assert!(launchd_status_in(&home));
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let mode = std::fs::metadata(&script_path)
-                .unwrap()
-                .permissions()
-                .mode()
-                & 0o777;
-            assert_eq!(mode, 0o700);
-        }
 
         remove_if_exists(&plist_path).unwrap();
-        remove_if_exists(&script_path).unwrap();
         // Removing again ignores NotFound.
         remove_if_exists(&plist_path).unwrap();
         assert!(!launchd_status_in(&home));
@@ -747,102 +1301,157 @@ mod tests {
     }
 
     #[test]
-    fn sync_fetch_script_updates_only_when_installed_and_outdated() {
-        let home = temp_home("sync-script");
+    fn sync_plist_migrates_legacy_plist_reloads_and_cleans_legacy_script() {
+        let home = temp_home("sync-plist");
         let data_dir = data_dir_in(&home);
         let agents_dir = launch_agents_dir_in(&home);
-        let script_path = script_path_in(&home);
+        let plist_path = plist_path_in(&home);
+        let legacy_script = legacy_script_path_in(&home);
+        let program = Path::new("/Applications/tsunagiai.app/Contents/MacOS/tsunagiai-mcp");
 
-        // 1. Without plist, does nothing and does not create the script.
-        assert!(!sync_fetch_script_in(&home).unwrap());
-        assert!(!script_path.exists());
+        // 1. Without plist, does nothing and does not reload.
+        let mut reloads = 0;
+        assert!(!sync_plist_in(&home, program, |_| {
+            reloads += 1;
+            Ok(())
+        })
+        .unwrap());
+        assert_eq!(reloads, 0);
+        assert!(!plist_path.exists());
 
-        // 2. With plist and missing script, creates the latest script with mode 0o700.
-        let plist = render_plist(&script_path).unwrap();
-        write_atomic_file(&agents_dir, PLIST_FILE, &plist, None).unwrap();
-        assert!(sync_fetch_script_in(&home).unwrap());
+        // 2. With legacy /bin/sh plist and legacy script, rewrites plist, reloads, and removes script.
+        write_atomic_file(&data_dir, LEGACY_SCRIPT_FILE, "#!/bin/sh\n", Some(0o700)).unwrap();
+        write_atomic_file(
+            &agents_dir,
+            PLIST_FILE,
+            "<plist><dict><string>/bin/sh</string></dict></plist>",
+            None,
+        )
+        .unwrap();
+        assert!(sync_plist_in(&home, program, |p| {
+            assert_eq!(p, plist_path);
+            reloads += 1;
+            Ok(())
+        })
+        .unwrap());
+        assert_eq!(reloads, 1);
         assert_eq!(
-            std::fs::read_to_string(&script_path).unwrap(),
-            fetch_script_content()
+            std::fs::read_to_string(&plist_path).unwrap(),
+            render_plist(program).unwrap()
         );
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let mode = std::fs::metadata(&script_path)
-                .unwrap()
-                .permissions()
-                .mode()
-                & 0o777;
-            assert_eq!(mode, 0o700);
-        }
+        assert!(!legacy_script.exists());
 
-        // 3. With plist and outdated script, updates to the latest script with mode 0o700.
-        write_atomic_file(&data_dir, SCRIPT_FILE, "#!/bin/sh\necho old\n", Some(0o644)).unwrap();
-        assert!(sync_fetch_script_in(&home).unwrap());
-        assert_eq!(
-            std::fs::read_to_string(&script_path).unwrap(),
-            fetch_script_content()
-        );
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let mode = std::fs::metadata(&script_path)
-                .unwrap()
-                .permissions()
-                .mode()
-                & 0o777;
-            assert_eq!(mode, 0o700);
-        }
-
-        // 4. With plist and up-to-date script, does not rewrite the file.
+        // 3. With up-to-date plist, does not rewrite or reload, but still cleans up stray legacy script.
+        write_atomic_file(&data_dir, LEGACY_SCRIPT_FILE, "#!/bin/sh\n", Some(0o700)).unwrap();
         #[cfg(unix)]
         let ino_before = {
             use std::os::unix::fs::MetadataExt;
-            std::fs::metadata(&script_path).unwrap().ino()
+            std::fs::metadata(&plist_path).unwrap().ino()
         };
-        assert!(!sync_fetch_script_in(&home).unwrap());
+        assert!(!sync_plist_in(&home, program, |_| {
+            reloads += 1;
+            Ok(())
+        })
+        .unwrap());
+        assert_eq!(reloads, 1);
+        assert!(!legacy_script.exists());
         #[cfg(unix)]
         {
             use std::os::unix::fs::MetadataExt;
-            assert_eq!(std::fs::metadata(&script_path).unwrap().ino(), ino_before);
+            assert_eq!(std::fs::metadata(&plist_path).unwrap().ino(), ino_before);
         }
 
         let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]
-    fn fetch_script_contains_required_guards() {
-        let script = fetch_script_content();
-        assert!(script
-            .contains(r#"export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH""#));
-        assert!(script.contains("pgrep -x claude >/dev/null 2>&1"));
-        assert!(
-            script.contains(r#"claude -p "/usage" --output-format json --no-session-persistence"#)
-        );
-        assert!(script.contains("pgrep -x agy >/dev/null 2>&1"));
-        assert!(script.contains(r#"agy -p "/usage" --output-format json"#));
+    fn parses_claude_usage_with_ansi_timezones_and_rollover() {
+        let now = DateTime::parse_from_rfc3339("2026-11-30T00:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+
+        // Standard single-line with ANSI escapes and explicit year + Asia/Tokyo
+        let raw = r#"{"result":"\u001b[1mCurrent session\u001b[0m: 5% used · resets 3pm (Asia/Tokyo)\n\u001b[32mCurrent week (all models)\u001b[0m: 20% used · resets Dec 4, 2026, 11am (Asia/Tokyo)"}"#;
+        let entry = parse_claude_usage(raw, now).unwrap();
+        assert_eq!(entry.used_percent, 20);
+        // 2026-12-04 11:00:00 +09:00 == 2026-12-04 02:00:00 UTC == 1796349600
+        assert_eq!(entry.resets_at, 1_796_349_600);
+
+        // Multi-line fallback with "at", fractional percent, no year, year rollover (Dec -> Jan)
+        let dec_now = DateTime::parse_from_rfc3339("2026-12-28T10:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        let raw_rollover = r#"{"result":"Current week (all models)\n  47.6% used\n  resets Jan 3 at 2:30pm (UTC)"}"#;
+        let entry2 = parse_claude_usage(raw_rollover, dec_now).unwrap();
+        assert_eq!(entry2.used_percent, 48);
+        // 2027-01-03 14:30:00 UTC
+        let expected_ts = DateTime::parse_from_rfc3339("2027-01-03T14:30:00Z")
+            .unwrap()
+            .timestamp();
+        assert_eq!(entry2.resets_at, expected_ts);
+
+        // Time-only format: if earlier than now_tz, rolls to next day
+        let raw_time_only =
+            r#"{"result":"Current week (all models): 10% used · resets 9am (UTC)"}"#;
+        let entry3 = parse_claude_usage(raw_time_only, dec_now).unwrap();
+        assert_eq!(entry3.used_percent, 10);
+        let expected_next_day = DateTime::parse_from_rfc3339("2026-12-29T09:00:00Z")
+            .unwrap()
+            .timestamp();
+        assert_eq!(entry3.resets_at, expected_next_day);
+
+        // Missing "Current week (all models)" -> None
+        assert!(parse_claude_usage(r#"{"result":"Current session: 5% used"}"#, now).is_none());
+        // Invalid JSON -> None
+        assert!(parse_claude_usage("{bad", now).is_none());
+    }
+
+    #[test]
+    fn parses_antigravity_usage_and_rejects_invalid_values() {
+        let valid = r#"{"num_turns":0,"command":{"data":{"groups":[{"id":"gemini-daily","remaining_fraction":0.9,"reset_time":"2026-12-01T00:00:00Z"},{"id":"gemini-weekly","remaining_fraction":0.35,"reset_time":"2026-12-05T03:30:00Z"}]}}}"#;
+        let entry = parse_antigravity_usage(valid).unwrap();
+        assert_eq!(entry.used_percent, 65);
+        assert_eq!(entry.resets_at, 1_796_441_400);
+
+        // Naive ISO timestamp treated as UTC
+        let naive_iso = r#"{"command":{"data":{"groups":[{"id":"gemini-weekly","remaining_fraction":0.0,"reset_time":"2026-12-05T03:30:00.123456"}]}}}"#;
+        let entry_naive = parse_antigravity_usage(naive_iso).unwrap();
+        assert_eq!(entry_naive.used_percent, 100);
+        assert_eq!(entry_naive.resets_at, 1_796_441_400);
+
+        // Out-of-range remaining_fraction -> None
+        let out_of_range = r#"{"command":{"data":{"groups":[{"id":"gemini-weekly","remaining_fraction":1.5,"reset_time":"2026-12-06T00:00:00Z"}]}}}"#;
+        assert!(parse_antigravity_usage(out_of_range).is_none());
+
+        // Negative remaining_fraction -> None
+        let negative = r#"{"command":{"data":{"groups":[{"id":"gemini-weekly","remaining_fraction":-0.1,"reset_time":"2026-12-06T00:00:00Z"}]}}}"#;
+        assert!(parse_antigravity_usage(negative).is_none());
+
+        // Boolean remaining_fraction -> None
+        let bool_rem = r#"{"command":{"data":{"groups":[{"id":"gemini-weekly","remaining_fraction":true,"reset_time":"2026-12-06T00:00:00Z"}]}}}"#;
+        assert!(parse_antigravity_usage(bool_rem).is_none());
     }
 
     #[cfg(unix)]
     #[test]
-    fn fetch_script_parses_claude_and_antigravity_and_preserves_other_keys() {
+    fn run_fetch_in_parses_claude_and_antigravity_and_preserves_other_keys() {
         use std::os::unix::fs::PermissionsExt;
-        use std::process::Command;
 
-        if Command::new("python3").arg("--version").output().is_err() {
-            return;
-        }
-
-        let home = temp_home("script-run");
+        let home = temp_home("run-fetch");
         let bin_dir = home.join(".local/bin");
         let data_dir = data_dir_in(&home);
         std::fs::create_dir_all(&bin_dir).unwrap();
         std::fs::create_dir_all(&data_dir).unwrap();
 
+        let now = DateTime::parse_from_rfc3339("2026-11-30T00:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        let path_env = extended_path(&home, Some(OsStr::new("/usr/bin:/bin")));
+
         // Pre-populate another provider key to verify it is preserved.
         std::fs::write(
             usage_path_in(&home),
-            r#"{"updatedAt": 100, "antigravity": {"usedPercent": 42, "resetsAt": 1999999999}}"#,
+            r#"{"updatedAt": 100, "antigravity": {"usedPercent": 42, "resetsAt": 1999999999}, "custom": 1}"#,
         )
         .unwrap();
 
@@ -852,44 +1461,36 @@ mod tests {
             std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o700)).unwrap();
         };
 
-        let script_path = script_path_in(&home);
-        write_atomic_file(&data_dir, SCRIPT_FILE, fetch_script_content(), Some(0o700)).unwrap();
-
         // 1. When neither claude nor agy is running, existing file is untouched.
         write_exe("pgrep", "#!/bin/sh\nexit 1\n");
         write_exe("claude", "#!/bin/sh\nexit 1\n");
         write_exe("agy", "#!/bin/sh\nexit 1\n");
 
-        let status = Command::new("/bin/sh")
-            .arg(&script_path)
-            .env("HOME", &home)
-            .status()
-            .unwrap();
-        assert!(status.success());
+        run_fetch_in(&home, &path_env, now).unwrap();
         let raw_before = std::fs::read_to_string(usage_path_in(&home)).unwrap();
         assert!(!raw_before.contains("claude"));
 
-        // 2. When only claude is running, claude is updated and antigravity is preserved.
+        // 2. When only claude is running, claude is updated, antigravity & custom preserved, mode 0o600.
         write_exe("pgrep", "#!/bin/sh\n[ \"$2\" = \"claude\" ]\n");
         write_exe(
             "claude",
             "#!/bin/sh\nprintf '%s' '{\"result\":\"Current session: 5% used · resets 3pm (Asia/Tokyo)\\nCurrent week (all models): 20% used · resets Dec 4, 2026, 11am (Asia/Tokyo)\"}'\n",
         );
 
-        let status = Command::new("/bin/sh")
-            .arg(&script_path)
-            .env("HOME", &home)
-            .status()
-            .unwrap();
-        assert!(status.success());
-
+        run_fetch_in(&home, &path_env, now).unwrap();
         let raw_after_claude = std::fs::read_to_string(usage_path_in(&home)).unwrap();
         let v: Value = serde_json::from_str(&raw_after_claude).unwrap();
         assert_eq!(v["antigravity"]["usedPercent"], 42);
+        assert_eq!(v["custom"], 1);
         assert_eq!(v["claude"]["usedPercent"], 20);
-        // 2026-12-04 11:00:00 +09:00 == 2026-12-04 02:00:00 UTC == 1796349600
         assert_eq!(v["claude"]["resetsAt"], 1_796_349_600);
-        assert!(v["updatedAt"].as_i64().unwrap_or(0) > 100);
+        assert_eq!(v["updatedAt"], now.timestamp());
+        let mode = std::fs::metadata(usage_path_in(&home))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o600);
 
         // 3. When only agy is running, antigravity is updated and claude is preserved.
         write_exe("pgrep", "#!/bin/sh\n[ \"$2\" = \"agy\" ]\n");
@@ -900,19 +1501,12 @@ printf '%s' '{"num_turns":0,"command":{"data":{"groups":[{"id":"gemini-daily","r
 "#,
         );
 
-        let status = Command::new("/bin/sh")
-            .arg(&script_path)
-            .env("HOME", &home)
-            .status()
-            .unwrap();
-        assert!(status.success());
-
+        run_fetch_in(&home, &path_env, now).unwrap();
         let raw_after_agy = std::fs::read_to_string(usage_path_in(&home)).unwrap();
         let v: Value = serde_json::from_str(&raw_after_agy).unwrap();
         assert_eq!(v["claude"]["usedPercent"], 20);
         assert_eq!(v["claude"]["resetsAt"], 1_796_349_600);
         assert_eq!(v["antigravity"]["usedPercent"], 65);
-        // 2026-12-05 03:30:00 UTC == 1796441400
         assert_eq!(v["antigravity"]["resetsAt"], 1_796_441_400);
 
         // 4. Out-of-range remaining_fraction from agy does not overwrite existing entries.
@@ -923,13 +1517,7 @@ printf '%s' '{"command":{"data":{"groups":[{"id":"gemini-weekly","remaining_frac
 "#,
         );
 
-        let status = Command::new("/bin/sh")
-            .arg(&script_path)
-            .env("HOME", &home)
-            .status()
-            .unwrap();
-        assert!(status.success());
-
+        run_fetch_in(&home, &path_env, now).unwrap();
         let raw_after_invalid = std::fs::read_to_string(usage_path_in(&home)).unwrap();
         let v: Value = serde_json::from_str(&raw_after_invalid).unwrap();
         assert_eq!(v["claude"]["usedPercent"], 20);
