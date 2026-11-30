@@ -3,6 +3,12 @@
 The newest version comes first.
 The project was named cookup until v0.14.6, and cookapps until v0.80.0.
 
+## v0.109.0
+
+D-11: Claude Code がデータベースの接続に、読み取りだけの問い合わせを出せるようにした（#1728、#1729、#1730）。`db_query` は SELECT などの 1 文だけを、画面とは別の接続の読み取り専用のトランザクションで動かし、答えは 200 行と 1 MiB までにする。接続ごとに、答えで値を伏せる列を `db_masks` と `db_mask_save` で決められ、その列の値は `＊＊＊` になる（データベースの画面と Orca の画面は何も伏せない）。Orca に保存した環境の PC の Claude Code も、`tsunagiai-mcp --db-remote` で、つなぎAIを通してこの Mac の接続に問い合わせられる。
+
+S-18: Todo の案のページから Claude のペインを廃止した（#1602）。案のページは、名前と説明、プロジェクト、日付、ラベルだけを、Todo 画面の幅いっぱいに出す。Slack のメッセージの要約はこれまでどおり。
+
 ## v0.108.1
 
 D-6: データベースの SQL エディタに補完を付けた（#1703）。入力中に、MySQL のキーワードと型、開いているデータベースのテーブル名とカラム名（型を添える）、文の中のテーブルの別名を候補に出し、Ctrl+Space で出して Enter か Tab で入れられる。

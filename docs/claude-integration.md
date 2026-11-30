@@ -55,14 +55,9 @@ Claude Code は、新しいメールの宛先、Cc、Bcc、件名、本文を読
 
 ## Slack の Claude ペインで Claude Code を動かす
 
-Slack のスレッドの詳細の右側、Todo の案のページ、要約プロンプトの画面の右側は、どれも Claude Code のターミナルです。
-どれも、MCP サーバーは `tsunagiai-mcp` だけを渡し、組み込みの道具とスキルは渡しません。書くたびにターミナルで聞かれ、書いた内容は欄に入るだけで、投稿、追加、保存は自分で押します。
+Slack のスレッドの詳細の右側と、要約プロンプトの画面の右側は、どちらも Claude Code のターミナルです。
+どちらも、MCP サーバーは `tsunagiai-mcp` だけを渡し、組み込みの道具とスキルは渡しません。書くたびにターミナルで聞かれ、書いた内容は欄に入るだけで、投稿と保存は自分で押します。
 Slack のスレッドの Claude のタブは、開いただけでは起動せず、「Claude に相談しますか？」の「相談する」を押すと起動します。
-Todo の案のページは違います。
-ページを出しただけでは起動せず、「相談する」を押すと起動します。
-Claude Code は、auto モード、Sonnet、effort high で起動し、欄を書くときは聞きません。
-渡すツールは `screen_read` と `screen_write` の 2 つで、読み書きできるのはそのページの案の名前と説明だけです。
-Todoist に足すのは、ページの追加ボタンだけです。
 くわしくは [Slack](slack.md) にあります。
 
 ## スキルのタブで Claude Code を動かす
@@ -119,6 +114,7 @@ Claude Code は、予定とカレンダーを読み、表示するカレンダ�
 
 - 使えるのは、`claude` が入っているときです。見つからないときと、`tsunagiai-mcp` が見つからないときは、タブにそう出ます。
 - Claude Code は、設定フォルダの `claude-code/` で動きます。MCP サーバーは `tsunagiai-mcp` だけを渡し、ほかの設定ファイルの MCP サーバーは使いません。
+- 保存した接続への読み取りだけの問い合わせ `db_query` と、答えで値を伏せる列を読み書きする `db_masks`、`db_mask_save` も使えます。伏せる列を書くと、Claude Code が確認します（くわしくは [MCP](mcp.md)）。
 - スクリプトを試せるように、Bash などの組み込みの道具も使えます。書き込むツールとコマンドは、使う前に Claude Code が確かめます。「常に許可」を選んでも、その回の Claude Code の中だけです。
 - サインインは、下の「Claude の接続方式」で選んだ方式です。書体、配色、キーは Orca のターミナルと同じです。
 - タブに打ち込んだ内容と、Claude Code が呼んだツールや道具の結果は、Claude Code を通じて Anthropic に送られます。
@@ -169,7 +165,7 @@ worktree を読み、言語サーバーの設定を `tsunagiai-mcp` の `lsp_set
 - Claude Code は、設定フォルダの `formations/{フォーメーションの名前}/` で動き、セッションの名前はフォーメーションの名前です。起動のたびに、リーダーへの指示（`CLAUDE.md`）、MCP の設定、起動のスクリプト、プロジェクト設定（`.claude/settings.json`。オーナーのプラグインのフォルダの編集を断る規則だけが入っています）を書き直し、以前の版が書いた skill `feature-dev`（`.claude/skills/feature-dev/`。ほかの skill には触れません）を消すので、リーダーが足した許可やフックは、次の起動には残りません。
 - フォーメーションを作るときに選んだプロジェクトがあれば、起動のたびに、それを最初の指示として渡します。プロジェクトの名前は、指示ではなく資料として引用の形で渡し、リーダーはあなたの指示を待ちます。
 - 権限のモードは auto、effort は high で、組み込みの道具（Bash など）も使えます。道具やコマンドを使う前に確かめるかどうかは、Claude Code の auto モードが決めます。
-- MCP サーバーは `tsunagiai-mcp` だけです。リーダーにだけ、環境（この Mac と Orca に保存した接続先）ごとのリポジトリを読む `formation_environments`、リポジトリの worktree の一覧を読む `formation_worktrees`、フォルダの中を読む `formation_files`、ファイルの中身を読む `formation_read`、git の状態とブランチを読む `formation_git`、チームメイトを予定に入れる `formation_plan`、チームメイトを起動する `formation_launch`、チームメイトのターミナルだけを止める `formation_stop`、チームメイトを終える `formation_close`、チームメイトの判断ページを調べてアプリに渡す `formation_page`、起動したチームメイトの様子（Orca の待ちの状態と、ターミナルの末尾）を読む `formation_status` を渡します。ほかに渡すのは読み取りのツール（`list_inbox`、`get_thread`、`list_events`、`db_profiles`）だけで、書き込みのツール（`archive`、`set_read`、`trash`、`db_profile_save`、`db_test`）と、言語サーバーのツール（`lsp_settings`、`lsp_server_save`、`lsp_server_delete`、`lsp_repo_ssh_host_set`）は渡しません。
+- MCP サーバーは `tsunagiai-mcp` だけです。リーダーにだけ、環境（この Mac と Orca に保存した接続先）ごとのリポジトリを読む `formation_environments`、リポジトリの worktree の一覧を読む `formation_worktrees`、フォルダの中を読む `formation_files`、ファイルの中身を読む `formation_read`、git の状態とブランチを読む `formation_git`、チームメイトを予定に入れる `formation_plan`、チームメイトを起動する `formation_launch`、チームメイトのターミナルだけを止める `formation_stop`、チームメイトを終える `formation_close`、チームメイトの判断ページを調べてアプリに渡す `formation_page`、起動したチームメイトの様子（Orca の待ちの状態と、ターミナルの末尾）を読む `formation_status` を渡します。ほかに渡すのは読み取りのツール（`list_inbox`、`get_thread`、`list_events`、`db_profiles`）だけで、書き込みのツール（`archive`、`set_read`、`trash`、`db_profile_save`、`db_test`）と、データベースの問い合わせのツール（`db_query`、`db_masks`、`db_mask_save`）と、言語サーバーのツール（`lsp_settings`、`lsp_server_save`、`lsp_server_delete`、`lsp_repo_ssh_host_set`）は渡しません。
 - `formation_launch` には環境、リポジトリ、チームメイトの名前、最初の指示を、`formation_plan` には環境とリポジトリを渡します。環境は、リーダーが動いている PC の `local` か、その PC の Orca に保存した接続先で、`formation_environments` に出るものです。一覧にない環境は、何も作らずに断ります。ブランチ、ブランチの起点（`base`）、フォルダは、渡しても渡さなくてもかまいません。その環境に無いリポジトリは断り、候補を返します。
 - リーダーは、`formation_status` で、起動したチームメイトの様子（Orca の待ちの状態と、ターミナルの末尾）を読めます。読むだけで、チームメイトには何も送りません。ターミナルの末尾は、資料として囲んで渡します。
 - `formation_worktrees`、`formation_files`、`formation_read`、`formation_git` は読むだけです。読めるフォルダは、リポジトリの本体のフォルダ（`folder` を省いたとき）と、`formation_worktrees` に出る worktree だけで、そのほかのフォルダと、フォルダの外を指すパス（絶対パスと `..`）は断ります。ファイルは 384 KiB まで、UTF-8 のテキストだけ読み、答えは 2,000 行までで、続きは行の位置（`offset`）を渡して読みます。`.git` の中と、`.env` で始まる名前のファイルは、一覧に出さず、読むことも断ります。
