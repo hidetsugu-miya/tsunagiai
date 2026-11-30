@@ -51,7 +51,6 @@ pub const RULES: Rules = Rules {
         "calendar-slots",
         "calendar-form",
         "todo-prompt",
-        "todo-draft",
         "slack-thread",
         "mail-draft",
         "preview-open",
@@ -531,7 +530,7 @@ mod tests {
     use super::*;
 
     const LISTED: Rules = Rules {
-        targets: &["todo-draft", "mail-reply"],
+        targets: &["mail-draft", "mail-reply"],
         changes: &["todo"],
         wait: Duration::from_millis(300),
     };
@@ -556,12 +555,12 @@ mod tests {
     fn a_request_is_one_json_object_tagged_by_its_op() {
         let parse = |text: &str| serde_json::from_str::<Request>(text);
         assert_eq!(
-            parse(r#"{"op":"read","target":"todo-draft"}"#).unwrap(),
-            read("todo-draft")
+            parse(r#"{"op":"read","target":"mail-draft"}"#).unwrap(),
+            read("mail-draft")
         );
         assert_eq!(
-            parse(r#"{"op":"write","target":"todo-draft","fields":{"text":"a\nb"}}"#).unwrap(),
-            write("todo-draft", &[("text", "a\nb")])
+            parse(r#"{"op":"write","target":"mail-draft","fields":{"text":"a\nb"}}"#).unwrap(),
+            write("mail-draft", &[("text", "a\nb")])
         );
         assert_eq!(
             parse(r#"{"op":"changed","what":"todo"}"#).unwrap(),
@@ -611,20 +610,19 @@ mod tests {
 
     #[test]
     fn a_target_must_be_in_the_list() {
-        assert!(check(&read("todo-draft"), &LISTED).is_ok());
+        assert!(check(&read("mail-draft"), &LISTED).is_ok());
         assert!(check(&write("mail-reply", &[("body", "x")]), &LISTED).is_ok());
         let error = check(&read("todo"), &LISTED).unwrap_err();
-        assert!(error.contains("todo-draft、mail-reply"), "{error}");
+        assert!(error.contains("mail-draft、mail-reply"), "{error}");
         // The screens the app lists now.
-        assert!(check(&read("todo-draft"), &RULES).is_ok());
-        assert!(check(&write("todo-draft", &[("a", "b")]), &RULES).is_ok());
+        assert!(check(&read("mail-draft"), &RULES).is_ok());
+        assert!(check(&write("mail-draft", &[("a", "b")]), &RULES).is_ok());
         assert_eq!(
             RULES.targets,
             [
                 "calendar-slots",
                 "calendar-form",
                 "todo-prompt",
-                "todo-draft",
                 "slack-thread",
                 "mail-draft",
                 "preview-open"
@@ -667,7 +665,7 @@ mod tests {
         for bad in ["", "Slack", "a b", "../x", "あ", "a.b", long.as_str()] {
             assert!(check(&read(bad), &LISTED).is_err(), "{bad}");
             assert!(
-                check(&write("todo-draft", &[(bad, "x")]), &LISTED).is_err(),
+                check(&write("mail-draft", &[(bad, "x")]), &LISTED).is_err(),
                 "{bad}"
             );
             assert!(
@@ -675,25 +673,25 @@ mod tests {
                 "{bad}"
             );
         }
-        assert!(check(&write("todo-draft", &[("a_b-1", "x")]), &LISTED).is_ok());
-        assert!(check(&write("todo-draft", &[(&"a".repeat(32), "x")]), &LISTED).is_ok());
+        assert!(check(&write("mail-draft", &[("a_b-1", "x")]), &LISTED).is_ok());
+        assert!(check(&write("mail-draft", &[(&"a".repeat(32), "x")]), &LISTED).is_ok());
     }
 
     #[test]
     fn a_write_needs_fields_and_each_text_has_a_length() {
-        assert!(check(&write("todo-draft", &[]), &LISTED).is_err());
+        assert!(check(&write("mail-draft", &[]), &LISTED).is_err());
         let ok = "あ".repeat(MAX_TEXT);
-        assert!(check(&write("todo-draft", &[("text", &ok)]), &LISTED).is_ok());
+        assert!(check(&write("mail-draft", &[("text", &ok)]), &LISTED).is_ok());
         let long = "あ".repeat(MAX_TEXT + 1);
-        let error = check(&write("todo-draft", &[("text", &long)]), &LISTED).unwrap_err();
+        let error = check(&write("mail-draft", &[("text", &long)]), &LISTED).unwrap_err();
         assert!(
             error.contains("10000") && error.contains("10001"),
             "{error}"
         );
         let names: Vec<String> = (0..=MAX_FIELDS).map(|i| format!("f{i}")).collect();
         let many: Vec<(&str, &str)> = names.iter().map(|n| (n.as_str(), "x")).collect();
-        assert!(check(&write("todo-draft", &many[..MAX_FIELDS]), &LISTED).is_ok());
-        assert!(check(&write("todo-draft", &many), &LISTED).is_err());
+        assert!(check(&write("mail-draft", &many[..MAX_FIELDS]), &LISTED).is_ok());
+        assert!(check(&write("mail-draft", &many), &LISTED).is_err());
     }
 
     #[test]
@@ -752,14 +750,14 @@ mod tests {
             error: None,
         };
         let (seen, emit) = screen(&pending, Some(reply.clone()));
-        let answer = handle(&pending, emit, &LISTED, read("todo-draft")).await;
+        let answer = handle(&pending, emit, &LISTED, read("mail-draft")).await;
         assert_eq!(answer, reply);
         assert_eq!(
             seen.lock().unwrap().as_slice(),
             [Event::Ask(ScreenAsk {
                 id: 0,
                 op: ScreenOp::Read,
-                target: "todo-draft".into(),
+                target: "mail-draft".into(),
                 fields: Fields::new(),
             })]
         );
@@ -773,7 +771,7 @@ mod tests {
             &pending,
             emit,
             &LISTED,
-            write("todo-draft", &[("text", "new")]),
+            write("mail-draft", &[("text", "new")]),
         )
         .await;
         assert_eq!(answer, ScreenAnswer::done());
@@ -795,7 +793,7 @@ mod tests {
     async fn the_screens_error_is_the_answer() {
         let pending = Arc::new(Pending::default());
         let (_, emit) = screen(&pending, Some(ScreenAnswer::failed("画面が開いていません")));
-        let answer = handle(&pending, emit, &LISTED, read("todo-draft")).await;
+        let answer = handle(&pending, emit, &LISTED, read("mail-draft")).await;
         assert_eq!(answer, ScreenAnswer::failed("画面が開いていません"));
     }
 
@@ -803,7 +801,7 @@ mod tests {
     async fn a_screen_that_does_not_answer_ends_in_an_error_and_leaves_nothing_waiting() {
         let pending = Arc::new(Pending::default());
         let (_, emit) = screen(&pending, None);
-        let answer = handle(&pending, emit, &LISTED, read("todo-draft")).await;
+        let answer = handle(&pending, emit, &LISTED, read("mail-draft")).await;
         assert!(!answer.ok);
         assert!(answer.error.unwrap().contains("時間内"));
         assert!(!pending.answer(0, ScreenAnswer::done()));
@@ -815,7 +813,7 @@ mod tests {
         let (seen, emit) = screen(&pending, Some(ScreenAnswer::done()));
         for request in [
             read("todo"),
-            write("todo-draft", &[]),
+            write("mail-draft", &[]),
             Request::Changed { what: "x".into() },
         ] {
             assert!(!handle(&pending, emit.clone(), &LISTED, request).await.ok);
@@ -830,7 +828,7 @@ mod tests {
             &pending,
             |_| Err("送れません".to_owned()),
             &LISTED,
-            read("todo-draft"),
+            read("mail-draft"),
         )
         .await;
         assert_eq!(answer, ScreenAnswer::failed("送れません"));
@@ -966,11 +964,11 @@ mod tests {
                 }
                 _ => ScreenAnswer::done(),
             });
-            let read = call(&dir, &read("todo-draft"), SECOND).await.unwrap();
-            assert_eq!(read["target"], "todo-draft");
-            let wrote = call(&dir, &write("todo-draft", &[("text", "ok")]), SECOND).await;
+            let read = call(&dir, &read("mail-draft"), SECOND).await.unwrap();
+            assert_eq!(read["target"], "mail-draft");
+            let wrote = call(&dir, &write("mail-draft", &[("text", "ok")]), SECOND).await;
             assert_eq!(wrote.unwrap(), Fields::new());
-            let failed = call(&dir, &write("todo-draft", &[("text", "bad")]), SECOND).await;
+            let failed = call(&dir, &write("mail-draft", &[("text", "bad")]), SECOND).await;
             assert_eq!(failed.unwrap_err(), "画面が開いていません");
             let changed = Request::Changed {
                 what: "todo".into(),
@@ -996,27 +994,27 @@ mod tests {
                 let (pending, emit) = (Arc::clone(&handler_pending), emit.clone());
                 async move { handle(&pending, emit, &LISTED, request).await }
             }));
-            let fields = call(&dir, &read("todo-draft"), SECOND).await.unwrap();
+            let fields = call(&dir, &read("mail-draft"), SECOND).await.unwrap();
             assert_eq!(fields["text"], "held");
             let refused = call(&dir, &read("nowhere"), SECOND).await.unwrap_err();
-            assert!(refused.contains("todo-draft"));
+            assert!(refused.contains("mail-draft"));
             assert_eq!(seen.lock().unwrap().len(), 1);
         }
 
         #[tokio::test]
         async fn an_app_that_is_not_running_is_a_japanese_error() {
             let dir = folder("none");
-            let error = call(&dir, &read("todo-draft"), SECOND).await.unwrap_err();
+            let error = call(&dir, &read("mail-draft"), SECOND).await.unwrap_err();
             assert_eq!(error, NOT_RUNNING);
             // A socket file that nobody listens on (the app was killed) is the same. It is bound and never put to listen: a listening socket made here could be inherited by a child that another test forks (macOS sets close-on-exec after `socket()`), and the child would accept the call.
             let socket = tokio::net::UnixSocket::new_stream().unwrap();
             socket.bind(socket_path(&dir)).unwrap();
             drop(socket);
-            let error = call(&dir, &read("todo-draft"), SECOND).await.unwrap_err();
+            let error = call(&dir, &read("mail-draft"), SECOND).await.unwrap_err();
             assert_eq!(error, NOT_RUNNING);
             // A request that the list refuses never reaches the socket.
             let error = request_app(&dir, &read("nowhere")).await.unwrap_err();
-            assert!(error.contains("todo-draft"), "{error}");
+            assert!(error.contains("mail-draft"), "{error}");
         }
 
         #[tokio::test]
@@ -1027,7 +1025,7 @@ mod tests {
                 tokio::time::sleep(Duration::from_secs(30)).await;
                 ScreenAnswer::done()
             }));
-            let error = call(&dir, &read("todo-draft"), Duration::from_millis(100))
+            let error = call(&dir, &read("mail-draft"), Duration::from_millis(100))
                 .await
                 .unwrap_err();
             assert!(error.contains("時間内"), "{error}");
