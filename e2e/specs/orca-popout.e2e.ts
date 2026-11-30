@@ -9,20 +9,53 @@ import { charBoxes, CONTENT, typeIn, waitForText } from "../orca-support";
 import { boot, callsOf, copiedTexts, count, databaseCell, databaseColumn, databaseRecords, databaseSqlResult, databaseStructure, fire, image, jiraBoard, jiraIssue, jiraIssues, jiraSprint, mock, note, onceId, PNG, popoutTab, rejects, sendPopoutClose, sendPopoutTab, sendTerm, stubClipboard, textsOf, timers, todoData, waitForCalls, waitForCount, CARD } from "../support";
 
 type Bridge = { __TAURI_INTERNALS__: { invoke: (command: string, args: object) => Promise<unknown> }; __TAURI__: { core: { Channel: new () => object } } };
+type RealSlot = { done: boolean; value?: unknown };
+type RealWindow = Bridge & { __e2e_real__?: Record<string, RealSlot> };
+
+let realCount = 0;
 
 // Calls a command of Rust from the page that is shown, past the fixtures; a refusal is answered as {refused} (an `error` key would be read by the driver as its own failure).
-const real = (command: string, args: object = {}) =>
-  browser.execute(
-    async (c, a) => {
+// Starts `invoke` in a synchronous `execute` and polls with `waitUntil` instead of `execute/async`, which has a 3 s script timeout and can stall when WKWebView creates or destroys a window.
+async function real(command: string, args: object = {}, withChannel = false): Promise<unknown> {
+  const id = `real-${++realCount}`;
+  await browser.execute(
+    (slotId, c, a, chan) => {
+      const w = window as unknown as RealWindow;
+      w.__e2e_real__ ??= {};
+      if (slotId in w.__e2e_real__) return;
+      const slot: RealSlot = { done: false };
+      w.__e2e_real__[slotId] = slot;
+      const finish = (value: unknown) => {
+        slot.value = value;
+        slot.done = true;
+      };
       try {
-        return await (window as unknown as Bridge).__TAURI_INTERNALS__.invoke(c, a);
+        const payload = chan ? { ...a, channel: new w.__TAURI__.core.Channel() } : a;
+        w.__TAURI_INTERNALS__.invoke(c, payload).then(finish, (e) => finish({ refused: String(e) }));
       } catch (e) {
-        return { refused: String(e) };
+        finish({ refused: String(e) });
       }
     },
+    id,
     command,
     args,
+    withChannel,
   );
+  let result: unknown;
+  await browser.waitUntil(
+    async () => {
+      const state = await browser.execute((slotId) => {
+        const slot = (window as unknown as RealWindow).__e2e_real__?.[slotId];
+        return slot?.done ? { value: slot.value } : null;
+      }, id);
+      if (state === null) return false;
+      result = state.value;
+      return true;
+    },
+    { interval: 50, timeoutMsg: `${command} did not answer` },
+  );
+  return result;
+}
 
 const shell = popoutTab("orca:term_a", "term_a", "zsh");
 const opened: string[] = [];
@@ -30,8 +63,9 @@ const opened: string[] = [];
 // The window of `tab`, made by Rust, with the page booted with `fixtures` (the sessionStorage of a window is its own, so each starts with none).
 async function openWindow(tab: PopoutTab, fixtures: Record<string, unknown> = {}) {
   await browser.switchToWindow("main");
-  const label = (await real("orca_popout_open", { tab })) as string;
+  // Record before `orca_popout_open` so `afterEach` still ends the window if the command times out after Rust built it (`orca_popout_end` is a no-op when no window exists).
   opened.push(tab.tab);
+  const label = (await real("orca_popout_open", { tab })) as string;
   await browser.waitUntil(async () => (await browser.getWindowHandles()).includes(label), { timeoutMsg: `the window ${label} never came` });
   await browser.switchToWindow(label);
   await browser.waitUntil(async () => (await browser.getUrl()).endsWith("/popout.html"), { timeoutMsg: `the window showed ${await browser.getUrl()}` });
@@ -1018,14 +1052,7 @@ describe("orca: the window of a tab (A-46)", () => {
 
   it("is made by Rust for the tab it was asked for: the page that attaches gets the tab as it was given, the window can be pinned, and a tab that has its window is not given a second", async () => {
     const label = await openWindow(shell, { orca_terminal_read: ["$"] });
-    const attached = await browser.execute(async () => {
-      const w = window as unknown as Bridge;
-      try {
-        return await w.__TAURI_INTERNALS__.invoke("orca_popout_attach", { channel: new w.__TAURI__.core.Channel() });
-      } catch (e) {
-        return { refused: String(e) };
-      }
-    });
+    const attached = await real("orca_popout_attach", {}, true);
     expect(attached).toEqual(shell);
     expect(await real("orca_popout_pin", { pinned: true })).toBeNull();
     expect(await real("orca_popout_pin", { pinned: false })).toBeNull();
@@ -1035,14 +1062,7 @@ describe("orca: the window of a tab (A-46)", () => {
     expect(await real("orca_popout_focus", { tab: shell.tab })).toEqual(refused);
     expect(await real("orca_popout_update", { was: shell.tab, tab: shell })).toEqual(refused);
     expect(await real("orca_popout_open", { tab: popoutTab("orca:term_b", "term_b", "bash") })).toEqual(refused);
-    const asked = await browser.execute(async () => {
-      const w = window as unknown as Bridge;
-      try {
-        return await w.__TAURI_INTERNALS__.invoke("orca_popout_main", { channel: new w.__TAURI__.core.Channel() });
-      } catch (e) {
-        return { refused: String(e) };
-      }
-    });
+    const asked = await real("orca_popout_main", {}, true);
     expect(asked).toEqual(refused);
     // A tab that has its window is given the same one, not a second.
     await browser.switchToWindow("main");
