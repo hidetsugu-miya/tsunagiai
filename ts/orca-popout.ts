@@ -47,6 +47,13 @@ export interface TodoPopoutHost {
   failed: (e: unknown) => void;
 }
 
+// What the Mail screen does for its windows (M-15): puts the tab of a thread back in its strip, selected, drops what belongs to a closed tab, and shows a failure.
+export interface MailPopoutHost {
+  restore: (account: string, id: string, title: string) => void;
+  closed: (account: string, id: string) => void;
+  failed: (e: unknown) => void;
+}
+
 const windows = new Map<string, PopoutTab>();
 let host: PopoutHost = {
   changed: () => {},
@@ -75,6 +82,7 @@ export const isAway = (tab: string) => windows.has(tab);
 
 // The ids of the tabs of the project `project` that are in a window: a terminal while `live` (the tabs the list holds) has it, a file always (the window holds it).
 let todoHost: TodoPopoutHost = { restore: () => {}, closed: () => {}, failed: () => {} };
+let mailHost: MailPopoutHost = { restore: () => {}, closed: () => {}, failed: () => {} };
 // The windows of tasks that came from the work pane of the Orca screen, by the id of the window, and what puts such a tab back there.
 const workHomes = new Set<string>();
 let workRestore: (id: string) => void = () => {};
@@ -88,34 +96,40 @@ export const awayFile = (target: string | null, project: string, path: string, r
 // Whether a window holds a file of the worktree at `path` of `target`: its language server is still wanted (A-34).
 export const awayFileIn = (target: string | null, path: string) => [...windows.values()].some((w) => w.environment === target && w.content.kind === "file" && w.content.path === path);
 
-// Puts the tab in a window: it leaves its pane at once (the draw stops its terminal here), and comes back when the window could not be made. The tab of a task has left the strip of the Todo screen (or, with `fromWork`, the work pane of the Orca screen) before it is given.
+// Puts the tab in a window: it leaves its pane at once (the draw stops its terminal here), and comes back when the window could not be made. The tab of a task has left the strip of the Todo screen (or, with `fromWork`, the work pane of the Orca screen) before it is given, and the tab of a mail thread has left the strip of the Mail screen.
 export async function popOut(tab: PopoutTab, fromWork = false) {
   if (windows.has(tab.tab)) return;
   windows.set(tab.tab, tab);
   if (fromWork) workHomes.add(tab.tab);
   const task = tab.content.kind === "todo" ? tab.content.id : null;
-  if (task === null) host.changed();
+  const mail = tab.content.kind === "mail" ? tab.content : null;
+  if (task === null && mail === null) host.changed();
   try {
     await invoke("orca_popout_open", { tab });
   } catch (e) {
     if (windows.get(tab.tab) === tab) {
       windows.delete(tab.tab);
-      const home = workHomes.delete(tab.tab) ? workRestore : todoHost.restore;
-      if (task !== null) home(task);
-      else {
+      if (task !== null) {
+        const home = workHomes.delete(tab.tab) ? workRestore : todoHost.restore;
+        home(task);
+      } else if (mail !== null) {
+        mailHost.restore(mail.account, mail.id, tab.title);
+      } else {
         // A file left the editor of this page to be saved and opened in the window: it is opened here again.
         host.reopen(tab);
         host.changed();
       }
     }
-    (task === null ? host : todoHost).failed(e);
+    (mail !== null ? mailHost : task !== null ? todoHost : host).failed(e);
   }
 }
 
 // Brings the window of the tab `tab` to the front; false when it has none.
 export function focusPopout(tab: string) {
-  if (!windows.has(tab)) return false;
-  invoke("orca_popout_focus", { tab }).catch(host.failed);
+  const entry = windows.get(tab);
+  if (!entry) return false;
+  const fail = entry.content.kind === "mail" ? mailHost.failed : entry.content.kind === "todo" ? todoHost.failed : host.failed;
+  invoke("orca_popout_focus", { tab }).catch(fail);
   return true;
 }
 
@@ -132,6 +146,16 @@ async function act(action: PopoutAction) {
     await invoke("orca_popout_end", { tab: action.tab }).catch(todoHost.failed);
     if (action.kind === "restore") home(id);
     else todoHost.closed(id);
+    return;
+  }
+  // The window of a mail thread (M-15): the red button closes its tab, and the button at the right end puts the tab back in the strip of the Mail screen.
+  if (entry?.content.kind === "mail") {
+    if (action.kind !== "close" && action.kind !== "restore") return;
+    const { account, id } = entry.content;
+    windows.delete(action.tab);
+    await invoke("orca_popout_end", { tab: action.tab }).catch(mailHost.failed);
+    if (action.kind === "restore") mailHost.restore(account, id, entry.title);
+    else mailHost.closed(account, id);
     return;
   }
   if (action.kind === "definition") {
@@ -238,12 +262,30 @@ export function movePopoutFiles(environment: string | null, project: string, pat
 // Tells each window (a task window for T-11, or an Orca tab window whose right pane may show Todo for A-49) that the screen has read the tasks, by giving it its tab again: the page reads what the read kept (`todoist_cached`) and asks Todoist nothing, so the calls to Todoist stay one a period whatever the number of windows.
 export function noticeTodoPopouts() {
   for (const [id, entry] of windows) {
+    if (entry.content.kind === "mail") continue;
     invoke("orca_popout_update", { was: id, tab: entry }).catch(entry.content.kind === "todo" ? todoHost.failed : host.failed);
+  }
+}
+
+// Closes the popout window of a mail thread (when trashed or archived on the main screen, M-15).
+export function endMailPopout(account: string, id: string) {
+  const tab = `mail:${account}/${id}`;
+  if (!windows.delete(tab)) return;
+  invoke("orca_popout_end", { tab }).catch(mailHost.failed);
+}
+
+// Closes every mail popout window belonging to `account` (when the account is unlinked or needs login, M-15).
+export function endAccountMailPopouts(account: string) {
+  for (const [tab, entry] of [...windows]) {
+    if (entry.content.kind !== "mail" || entry.content.account !== account) continue;
+    windows.delete(tab);
+    invoke("orca_popout_end", { tab }).catch(mailHost.failed);
   }
 }
 
 function sync(todo: boolean, look: (entry: PopoutTab) => PopoutTab | null | undefined) {
   for (const [id, entry] of [...windows]) {
+    if (entry.content.kind === "mail") continue;
     if ((entry.content.kind === "todo") !== todo) continue;
     const now = look(entry);
     if (now === undefined) continue;
@@ -261,6 +303,10 @@ function sync(todo: boolean, look: (entry: PopoutTab) => PopoutTab | null | unde
 
 export function initTodoPopout(screen: TodoPopoutHost) {
   todoHost = screen;
+}
+
+export function initMailPopout(screen: MailPopoutHost) {
+  mailHost = screen;
 }
 
 // What puts the tab of a task back in the work pane of the Orca screen (A-49), for a window that came from there.

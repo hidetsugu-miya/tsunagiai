@@ -16,7 +16,7 @@ import { pending, rowKey, rows } from "./inbox-rows.js";
 import { setScreen } from "./nav.js";
 import { openUnreadMessage, readableMessage, readUnreadMessage, unreadMessages, watchUnreadMessage } from "./slack-list.js";
 import { decorateAvatar, loadIcons, slackMs, workspaceColor } from "./slack-view.js";
-import { openThread } from "./thread.js";
+import { focusMailPopout, openThread } from "./thread.js";
 import { dueLabel, dueTasks } from "./todo-data.js";
 import { openTodoTask } from "./todo.js";
 
@@ -119,6 +119,7 @@ function mailItem(t: ThreadItem): Item {
         MAIL_SVG,
         "詳細を開く",
         () => {
+          if (focusMailPopout(t.account, t.id)) return;
           const now = rows.get(rowKey(t));
           setScreen("mail");
           openThread(now?.t ?? t, now?.li ?? null);

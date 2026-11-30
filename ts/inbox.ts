@@ -7,7 +7,8 @@ import { $, composing, isMac, tag } from "./dom.js";
 import { markAllRead, place, pending, row, rowKey, rows, updateBadge } from "./inbox-rows.js";
 import { invoke } from "./ipc.js";
 import { currentScreen } from "./nav.js";
-import { opened } from "./thread.js";
+import { endMailPopout } from "./orca-popout.js";
+import { closeMailTab, opened } from "./thread.js";
 import { hideToast, toast } from "./toast.js";
 import { initUnreadPane } from "./unread-pane.js";
 import { logError, setNotice, showFailure } from "./error-card.js";
@@ -34,6 +35,8 @@ export async function removeRow(command: "archive" | "trash", account: string, i
   const t = rows.get(key)?.t;
   const seq = ++removeSeq;
   pending.add(key);
+  closeMailTab(key);
+  endMailPopout(account, id);
   li.remove();
   updateBadge();
   try {
@@ -206,8 +209,8 @@ export async function load() {
     if (failed !== null) scheduleReload(failed);
     drawInboxState();
   }
-  // A load that ends while the calendar is shown (e.g. after a re-login there) must not switch the screen; nor must it close an open thread.
-  if (currentScreen() === "mail" && $("thread").hidden) show("list");
+  // A load that ends while another screen is shown (e.g. after a re-login there) must not switch the screen; show("list") keeps any open mail tabs.
+  if (currentScreen() === "mail") show("list");
 }
 
 const sameRow = (a: ThreadItem, b: ThreadItem) =>

@@ -8,7 +8,7 @@ html, body { height: 100%; }
 /* A-35: the height of the footer, which the pane of the unread also stops at. */
 :root { --footer-h: 36px; }
 body { font-family: var(--ff-base); font-size: calc(14px * var(--fs)); margin: 0; display: flex; }
-#mail-header, #inbox-header, #new-mail-header, #mail-area, #mail-side { --fs: var(--fs-mail, 1); font-family: var(--ff-mail, var(--ff-base)); font-size: calc(14px * var(--fs)); }
+#inbox-header, #new-mail-header, #mail-area, #mail-side, #popout-mail { --fs: var(--fs-mail, 1); font-family: var(--ff-mail, var(--ff-base)); font-size: calc(14px * var(--fs)); }
 #calendar { --fs: var(--fs-calendar, 1); font-family: var(--ff-calendar, var(--ff-base)); font-size: calc(14px * var(--fs)); }
 #projects { --fs: var(--fs-todo-list, 1); font-family: var(--ff-todo-list, var(--ff-base)); font-size: calc(14px * var(--fs)); }
 #todo-body, #todo-side, #todo-handoff, #popout-todo, .orca-todo-tab { --fs: var(--fs-todo-work, 1); font-family: var(--ff-todo-work, var(--ff-base)); font-size: calc(14px * var(--fs)); }
@@ -118,8 +118,8 @@ h1, h2 { flex: 1; font-size: calc(15px * var(--fs)); margin: 0; overflow: hidden
 .icon-btn { width: 36px; height: 36px; border: 0; border-radius: 8px; background: transparent; color: var(--ink-soft); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
 .icon-btn:hover:not(:disabled) { background: var(--soft); }
 .icon-btn:disabled { opacity: .4; cursor: default; }
-#mail-header .icon-btn, #inbox-header .icon-btn, #new-mail-header .icon-btn, #mail-tools .icon-btn, #cal-bar .icon-btn, #todo-body > header .icon-btn, #todo-tools .icon-btn, #slack-header .icon-btn, #sc-head .icon-btn, #st-head .icon-btn, #prompt > header .icon-btn, #orca-header .icon-btn, .formation-head .icon-btn, #database-side-head .icon-btn, #database-header .icon-btn, #database-terminal-head .icon-btn { width: var(--header-btn); height: var(--header-btn); }
-#mail-header .icon-btn svg, #inbox-header .icon-btn svg, #new-mail-header .icon-btn svg, #mail-tools .icon-btn svg, #cal-bar .icon-btn svg, #todo-body > header .icon-btn svg, #todo-tools .icon-btn svg, #slack-header .icon-btn svg, #sc-head .icon-btn svg, #st-head .icon-btn svg, #prompt > header .icon-btn svg, #orca-header .icon-btn svg, .formation-head .icon-btn svg, #database-side-head .icon-btn svg, #database-header .icon-btn svg, #database-terminal-head .icon-btn svg { width: var(--header-ic); height: var(--header-ic); }
+#inbox-header .icon-btn, #new-mail-header .icon-btn, #mail-tools .icon-btn, #cal-bar .icon-btn, #todo-body > header .icon-btn, #todo-tools .icon-btn, #slack-header .icon-btn, #sc-head .icon-btn, #st-head .icon-btn, #prompt > header .icon-btn, #orca-header .icon-btn, .formation-head .icon-btn, #database-side-head .icon-btn, #database-header .icon-btn, #database-terminal-head .icon-btn { width: var(--header-btn); height: var(--header-btn); }
+#inbox-header .icon-btn svg, #new-mail-header .icon-btn svg, #mail-tools .icon-btn svg, #cal-bar .icon-btn svg, #todo-body > header .icon-btn svg, #todo-tools .icon-btn svg, #slack-header .icon-btn svg, #sc-head .icon-btn svg, #st-head .icon-btn svg, #prompt > header .icon-btn svg, #orca-header .icon-btn svg, .formation-head .icon-btn svg, #database-side-head .icon-btn svg, #database-header .icon-btn svg, #database-terminal-head .icon-btn svg { width: var(--header-ic); height: var(--header-ic); }
 /* A-28: the failures at the bottom right (ts/error-card.ts). The newest card is on top, and each stays until its × is pressed. The first child's auto margin puts the stack at the bottom while it fits, and lets it scroll from the newest card when it does not. They stand above the toast (--toast-bottom) and the footer. */
 #error-cards { position: fixed; right: 16px; bottom: calc(var(--toast-bottom, 24px) + 52px); z-index: 16; box-sizing: border-box; width: 340px; max-width: calc(100vw - 32px); max-height: calc(100vh - 160px); display: flex; flex-direction: column; gap: 8px; overflow-y: auto; pointer-events: none; }
 #error-cards > :first-child { margin-top: auto; }
@@ -143,10 +143,10 @@ h1, h2 { flex: 1; font-size: calc(15px * var(--fs)); margin: 0; overflow: hidden
 
 /* Only the main area scrolls; the scrollbar is styled explicitly because macOS WebView hides the overlay one. */
 #main { flex: 1; overflow-y: auto; padding: 8px 24px 32px 32px; }
-#main::-webkit-scrollbar, #cal-scroll::-webkit-scrollbar, #todo-main::-webkit-scrollbar, #todo-pane::-webkit-scrollbar, #settings::-webkit-scrollbar, #slack-feed::-webkit-scrollbar,, #slack-side-feed::-webkit-scrollbar, #orca-feed::-webkit-scrollbar, #orca-stopped-feed::-webkit-scrollbar, #formation-list-feed::-webkit-scrollbar, #formation-flow-body::-webkit-scrollbar, #st-msgs::-webkit-scrollbar { width: 12px; }
-#main::-webkit-scrollbar-track, #cal-scroll::-webkit-scrollbar-track, #todo-main::-webkit-scrollbar-track, #todo-pane::-webkit-scrollbar-track, #settings::-webkit-scrollbar-track, #slack-feed::-webkit-scrollbar-track,, #slack-side-feed::-webkit-scrollbar-track, #orca-feed::-webkit-scrollbar-track, #orca-stopped-feed::-webkit-scrollbar-track, #formation-list-feed::-webkit-scrollbar-track, #formation-flow-body::-webkit-scrollbar-track, #st-msgs::-webkit-scrollbar-track { background: var(--bar); }
-#main::-webkit-scrollbar-thumb, #cal-scroll::-webkit-scrollbar-thumb, #todo-main::-webkit-scrollbar-thumb, #todo-pane::-webkit-scrollbar-thumb, #settings::-webkit-scrollbar-thumb, #slack-feed::-webkit-scrollbar-thumb,, #slack-side-feed::-webkit-scrollbar-thumb, #orca-feed::-webkit-scrollbar-thumb, #orca-stopped-feed::-webkit-scrollbar-thumb, #formation-list-feed::-webkit-scrollbar-thumb, #formation-flow-body::-webkit-scrollbar-thumb, #st-msgs::-webkit-scrollbar-thumb { background: var(--chip-line); border-radius: 6px; border: 3px solid var(--bar); }
-#main::-webkit-scrollbar-thumb:hover, #cal-scroll::-webkit-scrollbar-thumb:hover, #todo-main::-webkit-scrollbar-thumb:hover, #todo-pane::-webkit-scrollbar-thumb:hover, #settings::-webkit-scrollbar-thumb:hover, #slack-feed::-webkit-scrollbar-thumb:hover,, #slack-side-feed::-webkit-scrollbar-thumb:hover, #orca-feed::-webkit-scrollbar-thumb:hover, #orca-stopped-feed::-webkit-scrollbar-thumb:hover, #formation-list-feed::-webkit-scrollbar-thumb:hover, #formation-flow-body::-webkit-scrollbar-thumb:hover, #st-msgs::-webkit-scrollbar-thumb:hover { background: var(--side-fg); }
+#main::-webkit-scrollbar, #mail-pane::-webkit-scrollbar, #cal-scroll::-webkit-scrollbar, #todo-main::-webkit-scrollbar, #todo-pane::-webkit-scrollbar, #settings::-webkit-scrollbar, #slack-feed::-webkit-scrollbar,, #slack-side-feed::-webkit-scrollbar, #orca-feed::-webkit-scrollbar, #orca-stopped-feed::-webkit-scrollbar, #formation-list-feed::-webkit-scrollbar, #formation-flow-body::-webkit-scrollbar, #st-msgs::-webkit-scrollbar { width: 12px; }
+#main::-webkit-scrollbar-track, #mail-pane::-webkit-scrollbar-track, #cal-scroll::-webkit-scrollbar-track, #todo-main::-webkit-scrollbar-track, #todo-pane::-webkit-scrollbar-track, #settings::-webkit-scrollbar-track, #slack-feed::-webkit-scrollbar-track,, #slack-side-feed::-webkit-scrollbar-track, #orca-feed::-webkit-scrollbar-track, #orca-stopped-feed::-webkit-scrollbar-track, #formation-list-feed::-webkit-scrollbar-track, #formation-flow-body::-webkit-scrollbar-track, #st-msgs::-webkit-scrollbar-track { background: var(--bar); }
+#main::-webkit-scrollbar-thumb, #mail-pane::-webkit-scrollbar-thumb, #cal-scroll::-webkit-scrollbar-thumb, #todo-main::-webkit-scrollbar-thumb, #todo-pane::-webkit-scrollbar-thumb, #settings::-webkit-scrollbar-thumb, #slack-feed::-webkit-scrollbar-thumb,, #slack-side-feed::-webkit-scrollbar-thumb, #orca-feed::-webkit-scrollbar-thumb, #orca-stopped-feed::-webkit-scrollbar-thumb, #formation-list-feed::-webkit-scrollbar-thumb, #formation-flow-body::-webkit-scrollbar-thumb, #st-msgs::-webkit-scrollbar-thumb { background: var(--chip-line); border-radius: 6px; border: 3px solid var(--bar); }
+#main::-webkit-scrollbar-thumb:hover, #mail-pane::-webkit-scrollbar-thumb:hover, #cal-scroll::-webkit-scrollbar-thumb:hover, #todo-main::-webkit-scrollbar-thumb:hover, #todo-pane::-webkit-scrollbar-thumb:hover, #settings::-webkit-scrollbar-thumb:hover, #slack-feed::-webkit-scrollbar-thumb:hover,, #slack-side-feed::-webkit-scrollbar-thumb:hover, #orca-feed::-webkit-scrollbar-thumb:hover, #orca-stopped-feed::-webkit-scrollbar-thumb:hover, #formation-list-feed::-webkit-scrollbar-thumb:hover, #formation-flow-body::-webkit-scrollbar-thumb:hover, #st-msgs::-webkit-scrollbar-thumb:hover { background: var(--side-fg); }
 
 #login { display: flex; justify-content: center; padding: 64px; }
 #threads ul { list-style: none; margin: 0; padding: 0; }
@@ -160,7 +160,16 @@ h1, h2 { flex: 1; font-size: calc(15px * var(--fs)); margin: 0; overflow: hidden
 #threads li { display: grid; grid-template-columns: 20px 8px 32px 180px 1fr auto; align-items: center; gap: 16px; padding: 12px 16px; border-radius: 12px; cursor: pointer; }
 #threads li:hover { background: var(--hover); }
 #threads li > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#threads li.unread { font-weight: bold; }
+#threads li.unread, #threads li.tabbed { font-weight: bold; }
+#threads li.selected, #threads li.selected:hover { background: var(--soft); }
+/* M-14: while at least one tab is open in the right pane, each row of the inbox list draws in two lines: sender and date/actions on the first, subject and snippet on the second. */
+#mail-screen:not(.side-off) #threads li { grid-template-columns: 20px 8px 32px minmax(0, 1fr) auto; grid-template-rows: auto auto; gap: 2px 12px; padding: 10px 12px; }
+#mail-screen:not(.side-off) #threads li > .read-box { grid-column: 1; grid-row: 1 / 3; }
+#mail-screen:not(.side-off) #threads li > .unread-dot { grid-column: 2; grid-row: 1 / 3; }
+#mail-screen:not(.side-off) #threads li > .avatar { grid-column: 3; grid-row: 1 / 3; }
+#mail-screen:not(.side-off) #threads li > .from { grid-column: 4; grid-row: 1; }
+#mail-screen:not(.side-off) #threads li > .trail { grid-column: 5; grid-row: 1; }
+#mail-screen:not(.side-off) #threads li > .subject { grid-column: 4 / 6; grid-row: 2; font-size: calc(13px * var(--fs)); }
 .read-box { appearance: none; -webkit-appearance: none; width: 20px; height: 20px; margin: 0; border: 1.5px solid var(--priority-4); border-radius: 50%; background: var(--surface); cursor: pointer; display: grid; place-items: center; }
 .read-box:hover:not(:disabled) { border-color: var(--accent); }
 .read-box:checked { background: var(--accent); border-color: var(--accent); }
@@ -194,24 +203,22 @@ h1, h2 { flex: 1; font-size: calc(15px * var(--fs)); margin: 0; overflow: hidden
 .row-btn.busy:disabled, .icon-btn.busy:disabled { opacity: 1; }
 .date { text-align: right; white-space: nowrap; padding-right: 8px; color: #666; font-size: calc(12px * var(--fs)); }
 
-/* Detail view: the bar at the top is tinted and holds "戻る" only, the operations are a row of icons just above the subject (M-2), and each message lines its body up with the sender's name (avatar 40px + gap 16px). */
-#mail-header { box-sizing: border-box; min-height: var(--header-h); padding: 0 32px; background: var(--bar); border-bottom: 1px solid var(--line); }
-#mail-header .icon-btn { color: #444746; border-radius: 50%; }
-/* The inbox's header and the Slack list's carry the same tint as the thread's bar; they stay above the list while it scrolls (only #main and #slack-feed scroll). */
+/* Detail view (M-2, M-14): shown in the right pane under the tab strip (#mail-tabbar), the operations are a row of icons just above the subject, and each message lines its body up with the sender's name (avatar 40px + gap 16px). */
+/* The inbox's header and the Slack list's carry the tinted bar color; they stay above the list while it scrolls (only #main and #slack-feed scroll). */
 #inbox-header { box-sizing: border-box; min-height: var(--header-h); padding: 0 32px; background: var(--bar); border-bottom: 1px solid var(--line); }
 #slack-header, #sc-head { box-sizing: border-box; min-height: var(--header-h); padding: 0 24px 0 32px; background: var(--bar); border-bottom: 1px solid var(--line); }
 #slack-header .icon-btn { color: #444746; border-radius: 50%; }
 #unread-heading .text-btn:disabled { opacity: .4; cursor: default; }
 #unread-heading .text-btn:disabled:hover { background: var(--surface); }
-/* The operations of the open mail (M-2): a row of icons, 48px high, at the right end of the body (its left padding keeps them right of the subject's column, 56px), which stays at the top of #main while the messages scroll. It reaches the edges of #main's padding and has the color of the body, so that nothing shows through it, and a line under it. The icons are in three groups, set apart by a line drawn by the first button of a group: the summary, then "Slack に投稿", "Todo にする" and "Orca に渡す", then the two that take the row out; so no line is there when the group before it, or the group itself, is hidden. */
+/* The operations of the open mail (M-2): a row of icons, 48px high, at the right end of the body (its left padding keeps them right of the subject's column, 56px), which stays at the top of #mail-pane while the messages scroll. It reaches the edges of #mail-pane's padding and has the color of the body, so that nothing shows through it, and a line under it. The icons are in three groups, set apart by a line drawn by the first button of a group: the summary, then "Todo にする", then the two that take the row out; so no line is there when the group before it, or the group itself, is hidden. */
 #thread-actions { position: sticky; top: 0; z-index: 2; flex: none; box-sizing: border-box; height: 48px; display: flex; align-items: center; justify-content: flex-end; gap: 4px; margin: 0 -24px 0 -32px; padding: 0 24px 0 88px; background: var(--surface); border-bottom: 1px solid var(--line); }
 #thread-actions .icon-btn { width: 34px; height: 34px; color: var(--ink-soft); border-radius: 50%; }
 #thread-actions .icon-btn svg { width: 20px; height: 20px; }
-#thread-actions #trash, #thread-summary:not([hidden]) + #thread-slack { position: relative; margin-left: 10px; }
-#thread-actions #trash::before, #thread-summary:not([hidden]) + #thread-slack::before { content: ""; position: absolute; left: -7px; top: 7px; bottom: 7px; width: 1px; background: var(--chip-line); }
-/* M-10: while a thread is open, #main is a column that holds the thread to the height of the area. The reply field (#mail-reply) is shown by the reply button of the latest message, and it takes half the height of #main (#main is a size container while a thread is open, so that the half is of the area, not of the thread, which grows with the messages; the menus and pops are in the body, which the containment would not move) and sits at its bottom: it stays there, over the end of the messages, while they scroll, and at the end of the scroll the last message is above it. The text fills what the rows and the foot leave of the field, and scrolls inside it. The field reaches the edges of #main's padding, as the row of operations does. */
-#main:has(> #thread:not([hidden])) { display: flex; flex-direction: column; padding-top: 0; padding-bottom: 0; container-type: size; }
-#main > #thread:not([hidden]) { flex: 1 0 auto; display: flex; flex-direction: column; }
+#thread-actions #trash, #thread-summary:not([hidden]) + #thread-todo { position: relative; margin-left: 10px; }
+#thread-actions #trash::before, #thread-summary:not([hidden]) + #thread-todo::before { content: ""; position: absolute; left: -7px; top: 7px; bottom: 7px; width: 1px; background: var(--chip-line); }
+/* M-10, M-14: #mail-pane is a scrolling column and size container that holds #thread to the height of the pane. The reply field (#mail-reply) is shown by the reply button of the latest message, and it takes half the height of #mail-pane and sits at its bottom: it stays there, over the end of the messages, while they scroll, and at the end of the scroll the last message is above it. The text fills what the rows and the foot leave of the field, and scrolls inside it. The field reaches the edges of #mail-pane's padding, as the row of operations does. */
+#mail-pane { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; padding: 0 24px 0 32px; container-type: size; }
+#mail-pane > #thread:not([hidden]) { flex: 1 0 auto; display: flex; flex-direction: column; }
 #mail-reply { position: sticky; bottom: 0; z-index: 2; flex: none; display: flex; flex-direction: column; box-sizing: border-box; height: 50cqh; margin: auto -24px 0 -32px; padding: 10px 14px; background: var(--bar); border-top: 1px solid var(--line); }
 .mail-reply-card { flex: 1; min-height: 0; display: flex; flex-direction: column; border: 1px solid var(--chip-line); border-radius: 12px; background: var(--surface); }
 .mail-reply-row { flex: none; display: flex; align-items: flex-start; gap: 8px; padding: 6px 12px; border-bottom: 1px solid var(--line); }
@@ -2072,6 +2079,9 @@ body#popout #orca-files-bar { min-height: 40px; }
 /* T-11: the window of a task holds the detail of the Todo screen (#todo-detail, whose rules apply), scrolled as #todo-pane is. */
 #popout-todo { flex: 1; min-height: 0; overflow-y: auto; padding: 8px 16px 32px; background: var(--surface); }
 #popout-todo ul { list-style: none; margin: 0; padding: 0; }
+/* M-15: the window of a mail thread holds the detail of the Mail screen (#thread, whose rules apply), scrolled as #mail-pane is. */
+#popout-mail { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; padding: 0 24px 0 32px; container-type: size; background: var(--surface); }
+#popout-mail > #thread:not([hidden]) { flex: 1 0 auto; display: flex; flex-direction: column; }
 /* The host of a Claude Code pane (A-36), as `#orca-panes .orca-term` is the host of an Orca terminal: the box of the terminal fills it. */
 .claude-code-pane { position: relative; flex: 1; min-height: 0; background: var(--term-bg); }
 .orca-drop { position: fixed; z-index: 30; box-sizing: border-box; border: 2px solid var(--accent); border-radius: 8px; background: var(--soft); opacity: .6; pointer-events: none; }
@@ -2151,12 +2161,26 @@ body.orca-dragging .orca-edit-preview iframe, #orca-panes[data-resizing] .orca-e
 .orca-dest-list .empty { margin: 0; padding: 4px 10px; color: #888; font-size: calc(12px * var(--fs)); }
 
 /* A-9: the pane that hands the open Slack thread or Todo to Orca. The Todo has it under the comments of the open task; the Slack thread has it as the Orca tab of its right pane. */
-/* M-11: the mail screen is the column of the headers and the body at the left, and the right side (the Claude Code pane, opened by the ✳ of its first row) at the right, from the top of the window to the bottom, so that the bottom of the band of a new mail is the bottom of the pane. The side is shown while a new mail is. */
+/* M-11, M-14: the mail screen is the column of the inbox/new-mail at the left (#mail-col) and the right side (#mail-side), which holds the tabbed thread detail (M-14, 55% at first, 35% to 65%) or the Claude Code pane while writing a new mail (M-11). In a narrow window where the list column would be under 460px with the side at its least (35%), `ts/thread.ts` gives `#mail-screen` the class `below`: the side goes under the list (35% to 65% of the height, 50% at first). */
 #mail-screen { flex: 1; min-width: 0; min-height: 0; display: flex; }
-#mail-col { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+#mail-col { flex-grow: calc(1 - clamp(0.35, var(--chat-w, 0.55), 0.65)); flex-shrink: 1; flex-basis: 0; min-width: 0; display: flex; flex-direction: column; }
 #mail-area { flex: 1; min-height: 0; display: flex; }
 #main { min-width: 0; }
-#mail-side { display: flex; flex-direction: column; min-width: 400px; }
+#mail-side { flex-grow: clamp(0.35, var(--chat-w, 0.55), 0.65); flex-shrink: 1; flex-basis: 0; display: flex; flex-direction: column; min-width: 0; }
+#mail-screen.below { flex-direction: column; }
+#mail-screen.below #mail-col { flex-grow: calc(1 - clamp(0.35, var(--chat-h, 0.5), 0.65)); min-height: 0; }
+#mail-screen.below #mail-side { flex-grow: clamp(0.35, var(--chat-h, 0.5), 0.65); min-height: 0; }
+#mail-screen.side-off #mail-col, #mail-screen.below.side-off #mail-col { flex-grow: 1; }
+#mail-screen.below #mail-split { width: auto; height: 7px; border-left: 0; border-top: 1px solid var(--line); cursor: row-resize; }
+#mail-screen.below #mail-split span { width: 32px; height: 3px; }
+#mail-screen.below.dragging { cursor: row-resize; }
+/* M-14: the tab bar of the open mail threads in the right pane (matching T-10's #todo-tools / #todo-tabs). */
+#mail-tabbar { flex: none; box-sizing: border-box; min-height: var(--header-h); display: flex; align-items: center; gap: 4px; padding: 0 16px 0 8px; background: var(--soft); border-bottom: 2px solid var(--accent); }
+#mail-tabs { flex: 0 1 auto; min-width: 0; align-self: stretch; display: flex; align-items: flex-end; gap: 2px; overflow-x: auto; overflow-y: hidden; }
+#mail-tabs::-webkit-scrollbar { display: none; }
+#mail-tabbar .orca-tab { height: calc(var(--header-h) - 4px); }
+#mail-tabbar .orca-tab-close { width: 22px; height: 22px; }
+#mail-tabbar .orca-tab-close svg { width: 14px; height: 14px; }
 #mail-tools { flex: none; box-sizing: border-box; min-height: var(--header-h); display: flex; align-items: center; justify-content: flex-end; gap: 4px; padding: 0 16px; background: var(--bar); border-bottom: 1px solid var(--line); }
 #mail-tools .icon-btn { color: #444746; border-radius: 50%; }
 #mail-tools .icon-btn:hover:not(:disabled) { background: var(--hover); }
@@ -2164,30 +2188,11 @@ body.orca-dragging .orca-edit-preview iframe, #orca-panes[data-resizing] .orca-e
 #mail-tools .icon-btn[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); }
 #mail-claude { flex: 1; min-height: 0; }
 #mail-claude .chat-head { box-sizing: border-box; height: 48px; }
-/* M-10: the pane is closed at first and shows the question, as the Todo's does (T-7); open, the terminal fills what is left of the pane's height. */
+/* M-11: the pane is closed at first and shows the question, as the Todo's did (T-7); open, the terminal fills what is left of the pane's height. */
 #mail-claude-term { flex: 1; min-height: 0; }
 #mail-claude-ask { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; }
 #mail-claude-ask p { margin: 0; color: var(--ink-soft); }
 #thread-actions .icon-btn[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); }
-/* S-28: the post pane on the right of an open mail, opened by the # of the row of operations: a header with the channel button and a close button, an empty body, the error line, and a foot with the text field and the send button. */
-#mail-slack { flex: 1; min-height: 0; }
-#mail-slack-head { flex: none; box-sizing: border-box; min-height: var(--header-h); display: flex; align-items: center; gap: 8px; padding: 0 16px; background: var(--bar); border-bottom: 1px solid var(--line); }
-#mail-slack-head .icon-btn { width: var(--header-btn); height: var(--header-btn); color: #444746; border-radius: 50%; }
-#mail-slack-head .icon-btn svg { width: var(--header-ic); height: var(--header-ic); }
-#mail-slack-close { margin-left: auto; }
-#mail-slack-channel { min-width: 0; display: inline-flex; align-items: center; gap: 4px; height: var(--header-btn); padding: 0 10px 0 12px; border: 1px solid var(--chip-line); border-radius: calc(var(--header-btn) / 2); background: var(--surface); color: inherit; font: inherit; cursor: pointer; }
-#mail-slack-channel:hover:not(:disabled), #mail-slack-channel[aria-expanded="true"] { background: var(--soft); }
-#mail-slack-channel:disabled { opacity: .4; cursor: default; }
-#mail-slack-channel .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#mail-slack-channel svg { flex: none; width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-#mail-slack-body { flex: 1; min-height: 0; }
-#mail-slack-foot { flex: none; display: flex; align-items: flex-end; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--line); background: var(--bar); }
-#mail-slack-text { flex: 1; min-width: 0; box-sizing: border-box; min-height: 64px; max-height: 200px; resize: none; padding: 8px 12px; border: 1px solid var(--chip-line); border-radius: 16px; background: var(--surface); color: inherit; font: inherit; }
-#mail-slack-text:focus { outline: 2px solid var(--accent); border-color: transparent; }
-#mail-slack-text:disabled { background: var(--bar); }
-#mail-slack-send:disabled { opacity: .4; cursor: default; }
-.mail-slack-pop { width: 320px; max-height: calc(100vh - 32px); }
-.mail-slack-pop .menu-group { flex: none; padding: 8px 10px 2px; color: var(--muted); font-size: calc(12px * var(--fs)); }
 .ho-pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--bar); }
 /* The mail's side is 40% wide at first, at least 400px; the Todo's right side (T-10) is 50% of `#todo-work` at first (1:1 with `#todo-body`), between 35% and 50%; the Slack tab keeps the width of the Claude pane, at least 400px. */
 #todo-work { flex: 1; min-width: 0; min-height: 0; display: flex; }

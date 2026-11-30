@@ -11,7 +11,7 @@ import { rowButton, rows } from "./inbox-rows.js";
 import { invoke } from "./ipc.js";
 import { type MenuItem, openMenu } from "./menu.js";
 import { setScreen } from "./nav.js";
-import { openThread } from "./thread.js";
+import { focusMailPopout, openThread } from "./thread.js";
 import { updateAddMode } from "./todo-add.js";
 import { openDuePop, openProjectMenu } from "./todo-detail.js";
 import { accountSet, canMoveUnder, dueLabel, editingField, inboxOf, isDueToday, linkedMail, moveTargets, type Place, placesAt, PRIORITY_COLORS, projectName, projectOf, searching, setTodoCount, subRows, TODO_GROUPS, todoState, viewProjectId, viewTasks } from "./todo-data.js";
@@ -583,9 +583,10 @@ export function renderList() {
   $("todo-list").replaceChildren(...(parts.length ? parts : [tag("p", "todo-empty", "タスクはありません")]));
 }
 
-// Opens the thread of a task's mail link in the mail screen.
+// Opens the thread of a task's mail link in the mail screen (or focuses its popout window if open, M-15).
 export async function openMailFromTodo({ account, threadId }: MailRef) {
+  if (focusMailPopout(account, threadId)) return;
   setScreen("mail");
   const row = rows.get(`${account}/${threadId}`);
-  await openThread(row?.t ?? { id: threadId, account }, row?.li ?? null, "todo");
+  await openThread(row?.t ?? { id: threadId, account }, row?.li ?? null);
 }

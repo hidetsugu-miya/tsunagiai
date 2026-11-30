@@ -5,13 +5,13 @@ import { setFooterCount } from "./footer.js";
 import { showFailure } from "./error-card.js";
 import { invoke } from "./ipc.js";
 import { syncMailClaude } from "./mail-claude.js";
-import { mailSlackOpen } from "./mail-slack.js";
 import { screenOn, whileOn } from "./menu-state.js";
+import { syncMailSide } from "./thread.js";
 import { toast } from "./toast.js";
 
 // Whether `claude` can be used: the AI summary button is shown only then, in a thread.
 let claudeReady = false;
-const syncSummaryButton = () => {
+export const syncSummaryButton = () => {
   $("thread-summary").hidden = $("thread").hidden || !claudeReady;
 };
 export function setClaudeReady(ready: boolean) {
@@ -20,9 +20,9 @@ export function setClaudeReady(ready: boolean) {
 }
 
 // "slack-list", "slack-channel" and "slack-thread" are the Slack screen's list, the history of a channel and the detail of a message.
-export type View = "list" | "thread" | "login" | "calendar" | "todo" | "settings" | "prompt" | "slack-list" | "slack-channel" | "slack-thread" | "orca" | "database" | "new-mail";
+export type View = "list" | "login" | "calendar" | "todo" | "settings" | "prompt" | "slack-list" | "slack-channel" | "slack-thread" | "orca" | "database" | "new-mail";
 
-// #main scrolls both the list and the thread, so each view keeps its own position.
+// #main scrolls the inbox list and the new mail compose screen, so the list keeps its own position.
 let listScroll = 0;
 
 export function show(view: View) {
@@ -39,31 +39,17 @@ export function show(view: View) {
   $("slack-thread").hidden = view !== "slack-thread";
   $("orca").hidden = view !== "orca";
   $("database").hidden = view !== "database";
-  // The mail header is the thread's bar with "戻る": the list and the login screen have none.
-  $("mail-header").hidden = view !== "thread";
-  // The inbox has its own header (the unread operation); the login screen has none.
+  // The inbox has its own header; the login screen has none.
   $("inbox-header").hidden = view !== "list";
-  // The screen that writes a new mail (M-11) has a header of its own, and takes the place of the thread in #main.
+  // The screen that writes a new mail (M-11) has a header of its own, and takes the place of the list in #main.
   $("new-mail-header").hidden = view !== "new-mail";
   $("new-mail").hidden = view !== "new-mail";
   $("main").hidden = own;
   $("mail-screen").hidden = own;
-  // The right side is shown with a new mail (M-11, the pane of Claude), and with an open thread while its Slack pane is open (S-28); the pane of Claude and its row belong to the new mail only.
-  const slackPane = view === "thread" && mailSlackOpen();
-  $("mail-side").hidden = view !== "new-mail" && !slackPane;
-  $("mail-split").hidden = $("mail-side").hidden;
-  $("mail-tools").hidden = $("mail-claude").hidden = view !== "new-mail";
-  $("mail-slack").hidden = !slackPane;
   $("login").hidden = view !== "login";
   $("inbox-state").hidden = view !== "list";
   $("threads").hidden = view !== "list";
-  $("thread").hidden = view !== "thread";
-  syncSummaryButton();
-  $("back").hidden = view !== "thread";
-  $("thread-slack").hidden = view !== "thread";
-  $("thread-todo").hidden = view !== "thread";
-  $("trash").hidden = view !== "thread";
-  $("archive").hidden = view !== "thread";
+  syncMailSide(view === "list" ? "list" : view === "new-mail" ? "new-mail" : "other");
   $("main").scrollTop = view === "list" ? listScroll : 0;
   // The terminal of the right side is shown while it is in view, and hidden (its process goes on) when it is not.
   syncMailClaude();

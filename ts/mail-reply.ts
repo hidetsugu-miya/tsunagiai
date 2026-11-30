@@ -1,10 +1,9 @@
 // The reply field at the bottom of the open thread (M-10), shown when the reply button of the latest message is pressed: the kind of reply, who it goes to as chips, Cc and Bcc, the text (the rich editor, Markdown), the files (M-12), and "送信" / "破棄".
 import type { ReplyChoices } from "./bindings/ReplyChoices";
 import { $ } from "./dom.js";
-import { applySync } from "./inbox.js";
 import { invoke } from "./ipc.js";
-import { mailAttachments } from "./mail-attach.js";
-import { recipientRows } from "./mail-recipients.js";
+import { type AttachmentsSnapshot, mailAttachments } from "./mail-attach.js";
+import { type RecipientsSnapshot, recipientRows } from "./mail-recipients.js";
 import { createRichEditor } from "./rich-editor.js";
 import { showFailure } from "./error-card.js";
 
@@ -17,12 +16,25 @@ export interface ReplyTarget {
   subject: string;
 }
 
+// In-memory state of one tab's open reply field (M-14), kept while its tab is open and dropped when the tab closes, sends, or discards.
+interface ReplyDraft {
+  mode: Mode;
+  recipients: RecipientsSnapshot;
+  body: string;
+  attachments: AttachmentsSnapshot;
+}
+
 const NOBODY: ReplyChoices = { one: { to: [], cc: [] }, all: { to: [], cc: [] } };
+
+const drafts = new Map<string, ReplyDraft>();
+const keyOf = (t: { account: string; id: string }) => `${t.account}/${t.id}`;
 
 let target: ReplyTarget | null = null;
 let choices = NOBODY;
 // The thread whose recipients the chips hold (null: the next bind fills them), so that Gmail's answer for the same thread leaves what was typed and edited.
 let filled: string | null = null;
+// Body waiting for Milkdown to finish loading on restore, if a saved draft is restored before `editor.ready()`.
+let pendingBody: string | null = null;
 let sending = false;
 // Whether the editor was told to wait: it is told only when that changes, because each call redraws its toolbar.
 let waiting = false;
@@ -35,6 +47,8 @@ const recipients = recipientRows("mail-reply");
 let attachments: ReturnType<typeof mailAttachments>;
 // Reads the thread again after a reply went out.
 let reload: (target: ReplyTarget) => Promise<void>;
+// Called when send_mail answers null (the account must log in again).
+let onNeedsLogin: (account: string) => void = () => {};
 
 // The text of the reply: the editor takes the place of #mail-reply-body (initReply), and the text is its Markdown.
 const editor = createRichEditor({
@@ -65,6 +79,7 @@ function fill(m: Mode) {
 
 // The field as it is for a new reply: the recipients of "返信", no text, no Cc or Bcc opened.
 function clear() {
+  pendingBody = null;
   mode().value = "one";
   editor.set("");
   attachments.clear();
@@ -84,13 +99,35 @@ export function openReply() {
   );
 }
 
+// Saves the current tab's reply state in memory before switching to another tab (M-14).
+export function saveReplyDraft() {
+  if (!target) return;
+  const key = keyOf(target);
+  if ($("mail-reply").hidden) {
+    drafts.delete(key);
+    return;
+  }
+  drafts.set(key, {
+    mode: mode().value as Mode,
+    recipients: recipients.snapshot(),
+    body: editor.ready() ? editor.markdown() : (pendingBody ?? ""),
+    attachments: attachments.snapshot(),
+  });
+}
+
+// Drops any saved reply state for the given tab key (when the tab closes).
+export function discardReplyDraft(key: string) {
+  drafts.delete(key);
+}
+
 // Empties the field and hides it: "破棄", and a reply that went out.
 function discard() {
+  if (target) drafts.delete(keyOf(target));
   clear();
   $("mail-reply").hidden = true;
 }
 
-// The field is empty and hidden: no thread is open.
+// The field is empty and hidden: switching away or closing the last tab.
 export function resetReply() {
   session++;
   target = null;
@@ -100,14 +137,39 @@ export function resetReply() {
   $("mail-reply").hidden = true;
 }
 
-// Binds the field to `thread`, with the recipients Rust worked out; it stays hidden until the reply button is pressed, and stays shown when it is. Drawn again for the same thread (Gmail answered with a change), it keeps the text and the recipients already there.
+// Binds the field to `thread`, with the recipients Rust worked out; restores any saved draft for this tab (M-14), or stays hidden until the reply button is pressed. Drawn again for the same thread (Gmail answered with a change), it keeps the text and the recipients already there.
 export function bindReply(thread: ReplyTarget, next: ReplyChoices) {
   target = thread;
   choices = next;
-  const key = `${thread.account}/${thread.id}`;
+  const key = keyOf(thread);
   if (filled !== key) {
     filled = key;
-    fill(mode().value as Mode);
+    const saved = drafts.get(key);
+    if (saved) {
+      mode().value = saved.mode;
+      recipients.restore(saved.recipients);
+      attachments.restore(saved.attachments);
+      $("mail-reply").hidden = false;
+      if (editor.ready()) {
+        pendingBody = null;
+        editor.set(saved.body);
+      } else {
+        pendingBody = saved.body;
+        const at = session;
+        editor.ensure().then(
+          () => {
+            if (session !== at) return;
+            editor.set(saved.body);
+            pendingBody = null;
+            syncSend();
+          },
+          (e) => showFailure("mail-reply", `エディターを読み込めませんでした: ${e}`),
+        );
+      }
+    } else {
+      clear();
+      $("mail-reply").hidden = true;
+    }
   }
   syncSend();
 }
@@ -116,6 +178,7 @@ async function send() {
   const sent = target;
   if (sending || !sent || !editor.ready() || editor.blank()) return;
   const started = session;
+  const sentKey = keyOf(sent);
   recipients.commitAll();
   const files = attachments.files();
   sending = true;
@@ -135,10 +198,13 @@ async function send() {
         ...(files.length > 0 ? { attachments: files } : {}),
       },
     });
-    // The thread was left while the mail went out: the field is another thread's now.
-    if (session !== started || target?.id !== sent.id || target.account !== sent.account) return;
+    // The thread was left while the mail went out: drop its saved draft if sent, and leave the current tab's field alone.
+    if (session !== started || target?.id !== sent.id || target.account !== sent.account) {
+      if (done !== null) drafts.delete(sentKey);
+      return;
+    }
     // The text stays when the account must log in again.
-    if (done === null) return applySync(sent.account, { kind: "needsLogin" });
+    if (done === null) return onNeedsLogin(sent.account);
     filled = null;
     discard();
     await reload(sent);
@@ -150,8 +216,9 @@ async function send() {
   }
 }
 
-export function initReply(reloadThread: (target: ReplyTarget) => Promise<void>) {
+export function initReply(reloadThread: (target: ReplyTarget) => Promise<void>, needsLogin: (account: string) => void = () => {}) {
   reload = reloadThread;
+  onNeedsLogin = needsLogin;
   mode().onchange = () => fill(mode().value as Mode);
   recipients.init();
   attachments = mailAttachments($("mail-reply"), $("mail-reply-attach"), $<HTMLButtonElement>("mail-reply-attach-open"), "mail-reply", () => target?.account ?? "");

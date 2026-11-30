@@ -5,6 +5,18 @@ import { $, composing, tag } from "./dom.js";
 export type Kind = "to" | "cc" | "bcc";
 const KINDS: Kind[] = ["to", "cc", "bcc"];
 
+// In-memory snapshot of the recipient rows of one tab (M-14), so switching tabs keeps To, Cc, Bcc chips, row open states and un-committed input text.
+export interface RecipientsSnapshot {
+  to: Recipient[];
+  cc: Recipient[];
+  bcc: Recipient[];
+  openCc: boolean;
+  openBcc: boolean;
+  inputTo: string;
+  inputCc: string;
+  inputBcc: string;
+}
+
 // The addresses of a text: each one ends at a comma, a semicolon or a line break that is not inside double quotes or angle brackets (`"Doe, John" <john@example.com>` is one), and blank ones are left out.
 function addressesOf(text: string) {
   const found: string[] = [];
@@ -92,6 +104,31 @@ export function recipientRows(prefix: string) {
       opened.cc = opened.bcc = false;
       for (const kind of KINDS) input(kind).value = "";
       fill(to, cc);
+    },
+    snapshot(): RecipientsSnapshot {
+      return {
+        to: people.to.map((p) => ({ ...p })),
+        cc: people.cc.map((p) => ({ ...p })),
+        bcc: people.bcc.map((p) => ({ ...p })),
+        openCc: opened.cc,
+        openBcc: opened.bcc,
+        inputTo: input("to").value,
+        inputCc: input("cc").value,
+        inputBcc: input("bcc").value,
+      };
+    },
+    restore(snap: RecipientsSnapshot) {
+      for (const p of [...snap.to, ...snap.cc, ...snap.bcc]) labels.set(p.mailbox, p.label);
+      people.to = snap.to.map((p) => ({ ...p }));
+      people.cc = snap.cc.map((p) => ({ ...p }));
+      people.bcc = snap.bcc.map((p) => ({ ...p }));
+      opened.cc = snap.openCc;
+      opened.bcc = snap.openBcc;
+      input("to").value = snap.inputTo;
+      input("cc").value = snap.inputCc;
+      input("bcc").value = snap.inputBcc;
+      for (const kind of KINDS) drawChips(kind);
+      syncRows();
     },
     commitAll() {
       for (const kind of KINDS) commit(kind);

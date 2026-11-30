@@ -16,23 +16,7 @@ import { loadTodo } from "./todo.js";
 import { setNotice, showFailure } from "./error-card.js";
 
 // Creates a Todoist task in the inbox that points at the thread, and says so. The button shows a spinner in place of its icon meanwhile.
-export async function makeTodo(account: string, id: string, subject: string, button: HTMLButtonElement) {
-  button.disabled = true;
-  const icon = button.innerHTML;
-  button.classList.add("busy");
-  button.replaceChildren(tag("span", "spin"));
-  try {
-    const done = await invoke("todoist_task_from_mail", { account, threadId: id, subject });
-    if (done === null) return showFailure("todo-add", "Todoist のトークンが無いか無効です。Todo 画面でトークンを保存してください");
-    toast(`インボックスに「${subject || "(件名なし)"}」を追加しました`);
-  } catch (e) {
-    showFailure("todo-add", e);
-  } finally {
-    button.disabled = false;
-    button.classList.remove("busy");
-    button.innerHTML = icon;
-  }
-}
+export { makeMailTodo as makeTodo } from "./mail-message.js";
 
 // A Slack message link, `https://{ws}.slack.com/archives/{channel}/p{16 digits}` (a reply's has `?thread_ts=` too); Rust checks it again. Returns its host, or null.
 function slackMessageHost(text: string) {

@@ -6,7 +6,7 @@ import type { OrcaFileText } from "../../ts/bindings/OrcaFileText";
 import type { OrcaSaved } from "../../ts/bindings/OrcaSaved";
 import type { PopoutTab } from "../../ts/bindings/PopoutTab";
 import { charBoxes, CONTENT, typeIn, waitForText } from "../orca-support";
-import { boot, callsOf, copiedTexts, count, databaseCell, databaseColumn, databaseRecords, databaseSqlResult, databaseStructure, fire, image, jiraBoard, jiraIssue, jiraIssues, jiraSprint, mock, note, onceId, PNG, popoutTab, rejects, sendPopoutClose, sendPopoutTab, sendTerm, stubClipboard, textsOf, timers, todoData, waitForCalls, waitForCount, CARD } from "../support";
+import { account, boot, callsOf, claudeReady, copiedTexts, count, databaseCell, databaseColumn, databaseRecords, databaseSqlResult, databaseStructure, fire, image, jiraBoard, jiraIssue, jiraIssues, jiraSprint, mock, note, onceId, PNG, popoutTab, rejects, sendPopoutClose, sendPopoutTab, sendTerm, stubClipboard, textsOf, threadDetail, threadLoaded, timers, todoData, waitForCalls, waitForCount, CARD } from "../support";
 
 type Bridge = { __TAURI_INTERNALS__: { invoke: (command: string, args: object) => Promise<unknown> }; __TAURI__: { core: { Channel: new () => object } } };
 type RealSlot = { done: boolean; value?: unknown };
@@ -1069,5 +1069,97 @@ describe("orca: the window of a tab (A-46)", () => {
     expect(await real("orca_popout_open", { tab: shell })).toBe(label);
     expect(await browser.getWindowHandles()).toEqual(expect.arrayContaining(["main", label]));
     expect((await browser.getWindowHandles()).length).toBe(2);
+  });
+
+  describe("a mail thread (M-15)", () => {
+    const mailTab = (id = "t1", title = "First unread"): PopoutTab => ({
+      tab: `mail:${account}/${id}`,
+      project: "mail",
+      title,
+      status: "done",
+      label: "",
+      environment: null,
+      files: null,
+      content: { kind: "mail", account, id },
+    });
+
+    it("draws the mail icon, subject, thread body, marks unread read, and has no right pane", async () => {
+      await openWindow(mailTab("t1", "First unread"), {
+        thread: threadDetail("First unread", "Hello in popout", true),
+        set_read: true,
+        claude_status: claudeReady,
+      });
+      await expect($("#popout-mail")).toBeDisplayed();
+      await expect($("#popout-term")).not.toBeDisplayed();
+      await expect($("#popout-file")).not.toBeDisplayed();
+      await expect($("#popout-todo")).not.toBeDisplayed();
+      await expect($("#popout-modes")).not.toBeDisplayed();
+      await expect($("#orca-files")).not.toBeDisplayed();
+      await expect($("#popout-name")).toHaveText("First unread");
+      expect(await count("#popout-icon .orca-file-tab-ic svg")).toBe(1);
+      await threadLoaded();
+      await expect($("#thread-subject")).toHaveText("First unread");
+      await expect($("#messages .plain")).toHaveText("Hello in popout");
+      expect(await waitForCalls("set_read")).toEqual([{ account, id: "t1", read: true }]);
+    });
+
+    it("runs AI summary, Todo creation, reply, restore, and closes on trash or archive", async () => {
+      await openWindow(mailTab("t1", "First unread"), {
+        thread: threadDetail("First unread", "Hello in popout", false),
+        claude_status: claudeReady,
+        claude_summarize_mail: { points: ["Point 1", "Point 2"] },
+        todoist_task_from_mail: true,
+        send_mail: true,
+      });
+      await threadLoaded();
+
+      // AI summary
+      await expect($("#thread-summary")).toBeDisplayed();
+      await $("#thread-summary").click();
+      await waitForCount("#mail-summary li", 2);
+      expect(await textsOf("#mail-summary li")).toEqual(["Point 1", "Point 2"]);
+
+      // Todo creation
+      await $("#thread-todo").click();
+      expect(await waitForCalls("todoist_task_from_mail")).toEqual([{ account, threadId: "t1", subject: "First unread" }]);
+
+      // Reply
+      await $("#mail-reply-open").click();
+      await expect($("#mail-reply")).toBeDisplayed();
+      const editor = $("#mail-reply-body .ProseMirror");
+      await editor.waitForDisplayed();
+      await editor.click();
+      await browser.keys(["Reply from popout"]);
+      await browser.waitUntil(async () => !(await $("#mail-reply-send").getAttribute("disabled")));
+      await $("#mail-reply-send").click();
+      const sent = await waitForCalls("send_mail");
+      expect(sent).toHaveLength(1);
+
+      // Restore button
+      const restore = await mock("orca_popout_restore", null);
+      await $("#popout-restore").click();
+      expect(await waitForCalls(restore)).toHaveLength(1);
+
+      // Trash closes the popout window
+      const trashed = await mock("trash", true);
+      const closed = await mock("orca_popout_close", null);
+      await $("#trash").click();
+      expect(await waitForCalls(trashed)).toEqual([{ account, id: "t1" }]);
+      expect(await waitForCalls(closed)).toHaveLength(1);
+
+      // Archive closes the popout window
+      const archived = await mock("archive", true);
+      await $("#archive").click();
+      expect(await waitForCalls(archived)).toEqual([{ account, id: "t1" }]);
+      expect(await waitForCalls(closed, 2)).toHaveLength(2);
+    });
+
+    it("rejects invalid mail popout inputs in Rust", async () => {
+      await browser.switchToWindow("main");
+      expect(await real("orca_popout_open", { tab: { ...mailTab("t1"), content: { kind: "mail", account: "bad", id: "t1" }, tab: "mail:bad/t1" } })).toEqual({ refused: "アカウントが正しくありません" });
+      expect(await real("orca_popout_open", { tab: { ...mailTab("../t1"), content: { kind: "mail", account, id: "../t1" }, tab: `mail:${account}/../t1` } })).toEqual({ refused: "メールが正しくありません" });
+      expect(await real("orca_popout_open", { tab: { ...mailTab("t1"), environment: "env1" } })).toEqual({ refused: "メールのタブが正しくありません" });
+      expect(await real("orca_popout_open", { tab: { ...mailTab("t1"), files: { path: "/work/a", label: "a", branch: null } } })).toEqual({ refused: "メールのタブが正しくありません" });
+    });
   });
 });
