@@ -1,6 +1,6 @@
 import type { OrcaStarted } from "../../ts/bindings/OrcaStarted";
 import { orcaOverview as placedOverview, streamList as placedStream, studio } from "../orca-support";
-import { boot, callsOf, copiedTexts, count, databaseCell, databaseColumn, databaseNull, databaseProfile, databaseRecords, databaseSqlResult, databaseSqlRun, databaseSqlStatement, databaseStructure, databaseTable, emitEvent, holds, inbox, mock, onceId, orcaOverview, orcaTerminal, orcaWorktree, rejects, release, sendClaudeCode, sendStream, sendTerm, stubClipboard, textsOf, timers, waitForCalls, waitForCount, CARD, CARDS, waitForCard, waitForLog } from "../support";
+import { boot, callsOf, copiedTexts, count, databaseCell, databaseColumn, databaseNull, databaseProfile, databaseRecords, databaseSchema, databaseSchemaTable, databaseSqlResult, databaseSqlRun, databaseSqlStatement, databaseStructure, databaseTable, emitEvent, holds, inbox, mock, onceId, orcaOverview, orcaTerminal, orcaWorktree, rejects, release, sendClaudeCode, sendStream, sendTerm, stubClipboard, textsOf, timers, waitForCalls, waitForCount, CARD, CARDS, waitForCard, waitForLog } from "../support";
 
 const direct = databaseProfile("p1", "Example direct");
 // The read of the list at an interval (#866) put so far off that a spec that counts the reads of the list meets none of it.
@@ -3365,6 +3365,173 @@ describe("database: tree", () => {
       await format().click();
       await waitForCard("SQL を整形できません");
       expect(await sqlText()).toBe('SELECT "unclosed');
+    });
+
+    // #1703: the completion of the SQL editor. The tables of the database are read for the field (`database_schema`), and the editor offers them, their columns and MySQL's keywords.
+    describe("completion", () => {
+      const schema = databaseSchema(
+        databaseSchemaTable("users", [
+          ["id", "bigint"],
+          ["email", "varchar"],
+        ]),
+        databaseSchemaTable("orders", [
+          ["id", "bigint"],
+          ["user_id", "bigint"],
+        ]),
+      );
+      const popup = "#database-work .database-sql-text .cm-tooltip-autocomplete";
+      // The query tab on shop, with `database_schema` mocked before the field is made; answers the command's name.
+      async function openQueryWithSchema(answer: unknown) {
+        await openTree();
+        await row("p1/d/shop").click();
+        await waitForCount("#database-work tbody tr", 3);
+        const command = await mock("database_schema", answer);
+        await add().click();
+        await waitForSqlEditor();
+        return command;
+      }
+      // Puts the text in the field with the caret at its end, which gives the field the focus.
+      const typeAtEnd = async (value: string) => {
+        await setSqlText(value);
+        await browser.execute((once) => {
+          if (!window.__e2e_once__(once)) return;
+          const dom = document.querySelector("#database-work .database-sql-text .cm-editor");
+          const editor = window.__e2e_editors__.find((e) => e.dom === dom)!;
+          const lines = editor.text().split("\n");
+          editor.goTo(lines.length - 1, lines[lines.length - 1].length);
+        }, onceId());
+      };
+      // Ctrl+Space in the field.
+      const complete = () =>
+        browser.execute((once) => {
+          if (!window.__e2e_once__(once)) return;
+          const content = document.querySelector<HTMLElement>("#database-work .database-sql-text .cm-content")!;
+          content.focus();
+          content.dispatchEvent(new KeyboardEvent("keydown", { key: " ", code: "Space", keyCode: 32, ctrlKey: true, bubbles: true, cancelable: true }));
+        }, onceId());
+      const candidates = () =>
+        browser.execute(
+          (p) =>
+            [...document.querySelectorAll(`${p} li`)].map((li) => ({
+              label: li.querySelector(".cm-completionLabel")?.textContent ?? "",
+              detail: li.querySelector(".cm-completionDetail")?.textContent ?? "",
+              badge: getComputedStyle(li.querySelector(".cm-completionIcon")!, "::after").content,
+            })),
+          popup,
+        );
+      // Asks again until the candidate is there: the tables come after the field is made.
+      const completeUntil = (label: string) =>
+        browser.waitUntil(
+          async () => {
+            await complete();
+            await browser.pause(150);
+            return (await candidates()).some((c) => c.label === label);
+          },
+          { timeoutMsg: `${label} was never offered` },
+        );
+
+      it("reads the tables of the database of a query tab once, again for another database, and not again for one it has read", async () => {
+        const command = await openQueryWithSchema(schema);
+        expect(await waitForCalls(command)).toEqual([{ id: "p1", database: "shop" }]);
+        await add().click();
+        await waitForSqlEditor();
+        await choose("query-database", "information_schema");
+        expect(await waitForCalls(command, 2)).toEqual([
+          { id: "p1", database: "shop" },
+          { id: "p1", database: "information_schema" },
+        ]);
+        await choose("query-database", "shop");
+        await browser.pause(300);
+        expect(await callsOf(command)).toHaveLength(2);
+      });
+
+      it("offers the tables of the database with its name beside each, in a popup that is drawn and not cut off", async () => {
+        await openQueryWithSchema(schema);
+        await typeAtEnd("SELECT * FROM us");
+        await completeUntil("users");
+        expect((await candidates()).find((c) => c.label === "users")).toEqual({ label: "users", detail: "shop", badge: '"T"' });
+        const drawn = await browser.execute((p) => {
+          const li = document.querySelector(`${p} li`)!;
+          const r = li.getBoundingClientRect();
+          return r.width > 0 && li.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+        }, popup);
+        expect(drawn).toBe(true);
+      });
+
+      it("takes the candidate with Enter or Tab and closes the popup with Escape", async () => {
+        await openQueryWithSchema(schema);
+        await typeAtEnd("SELECT * FROM us");
+        await completeUntil("users");
+        await browser.keys("Enter");
+        await browser.waitUntil(async () => (await sqlText()) === "SELECT * FROM users", { timeoutMsg: "Enter never took the candidate" });
+        await browser.waitUntil(async () => (await count(popup)) === 0, { timeoutMsg: "the popup never closed" });
+        await typeAtEnd("SELECT * FROM ord");
+        await completeUntil("orders");
+        await browser.keys("Tab");
+        await browser.waitUntil(async () => (await sqlText()) === "SELECT * FROM orders", { timeoutMsg: "Tab never took the candidate" });
+        await typeAtEnd("SELECT * FROM us");
+        await completeUntil("users");
+        await browser.keys("Escape");
+        await browser.waitUntil(async () => (await count(popup)) === 0, { timeoutMsg: "Escape never closed the popup" });
+        expect(await sqlText()).toBe("SELECT * FROM us");
+      });
+
+      it("offers the columns of a table after its name or its alias, with the data type beside each", async () => {
+        await openQueryWithSchema(schema);
+        await typeAtEnd("SELECT * FROM users u WHERE u.");
+        await completeUntil("email");
+        const columns = (await candidates()).sort((a, b) => a.label.localeCompare(b.label));
+        expect(columns).toEqual([
+          { label: "email", detail: "varchar", badge: '"C"' },
+          { label: "id", detail: "bigint", badge: '"C"' },
+        ]);
+        await typeAtEnd("SELECT orders.");
+        await completeUntil("user_id");
+        expect((await candidates()).map((c) => c.label).sort()).toEqual(["id", "user_id"]);
+      });
+
+      it("offers MySQL's keywords in capitals with a table that has none", async () => {
+        await openQueryWithSchema(databaseSchema());
+        await typeAtEnd("sel");
+        await completeUntil("SELECT");
+        expect((await candidates()).find((c) => c.label === "SELECT")).toEqual({ label: "SELECT", detail: "", badge: '"K"' });
+      });
+
+      it("shows the popup while the owner types", async () => {
+        await openQueryWithSchema(schema);
+        await waitForCalls("database_schema");
+        await typeAtEnd("SELECT * FROM ");
+        await browser.keys(["u", "s"]);
+        await browser.waitUntil(async () => (await candidates()).some((c) => c.label === "users"), { timeoutMsg: "the popup never came while typing" });
+      });
+
+      it("goes on with the keywords when the tables cannot be read, shows no card, and asks again for the next field", async () => {
+        const command = await openQueryWithSchema(rejects("MySQL との接続が切れました"));
+        expect(await waitForCalls(command)).toHaveLength(1);
+        await typeAtEnd("sel");
+        await completeUntil("SELECT");
+        expect(await count(CARDS)).toBe(0);
+        await add().click();
+        await waitForSqlEditor();
+        expect(await waitForCalls(command, 2)).toHaveLength(2);
+      });
+
+      it("reads the tables again after the connection was disconnected and opened again", async () => {
+        const command = await openQueryWithSchema(schema);
+        await waitForCalls(command);
+        await pickFromMenu("p1", 2);
+        await waitForCount('#database-side-feed [data-key^="p1/d/"]', 0);
+        await row("p1").click();
+        await waitForCount('#database-side-feed [data-key^="p1/d/"]', 2);
+        await row("p1/d/shop").click();
+        await waitForCount("#database-work tbody tr", 3);
+        await add().click();
+        await waitForSqlEditor();
+        expect(await waitForCalls(command, 2)).toEqual([
+          { id: "p1", database: "shop" },
+          { id: "p1", database: "shop" },
+        ]);
+      });
     });
 
     it("keeps the text and the result of each query in its own tab", async () => {

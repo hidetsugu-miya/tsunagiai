@@ -584,6 +584,7 @@ pub fn run() {
             database::database_records,
             database::database_apply,
             database::database_structure,
+            database::database_schema,
             database::database_sql,
             database::database_sql_csv,
             database::database_disconnect,

@@ -4,7 +4,7 @@
 //! The password of a profile is in the OS keychain (service `KEYRING_SERVICE`, user the profile's id), never in the file and never in the answer of a command:
 //! the screen is told only whether one is saved (`DatabaseProfileView::password_saved`).
 //! The id is made here at the first save and never changes, so that renaming a connection leaves its password where it is.
-//! The connections that are open (D-3) are in `session::Sessions`: `database_connect` opens one (the script of the connection when it has one, then the MySQL session) and reads the databases, `database_tables` reads the tables of one, `database_records` reads a page of a table's records (D-4, `records.rs`), `database_apply` writes the changes the records tab has gathered in one transaction (D-4, `write.rs`, #863), `database_structure` reads the columns of a table (D-5, `structure.rs`), `database_sql` runs the text of the SQL tab (D-6, `sql.rs`), `database_sql_csv` writes the rows of one statement of it to a CSV file (D-6, `csv.rs`, #1438), `database_disconnect` closes it and ends its script (`script.rs`: the script that opens the way to the database, #718).
+//! The connections that are open (D-3) are in `session::Sessions`: `database_connect` opens one (the script of the connection when it has one, then the MySQL session) and reads the databases, `database_tables` reads the tables of one, `database_records` reads a page of a table's records (D-4, `records.rs`), `database_apply` writes the changes the records tab has gathered in one transaction (D-4, `write.rs`, #863), `database_structure` reads the columns of a table (D-5, `structure.rs`), `database_schema` reads every table of a database with its columns for the completion of the SQL editor (D-6, `schema.rs`, #1703), `database_sql` runs the text of the SQL tab (D-6, `sql.rs`), `database_sql_csv` writes the rows of one statement of it to a CSV file (D-6, `csv.rs`, #1438), `database_disconnect` closes it and ends its script (`script.rs`: the script that opens the way to the database, #718).
 //! `tsunagiai-mcp` saves a connection (`save_without_password`) and tests a saved one (`test_saved`) through the same functions (D-8).
 //! The checks of an input (`check`, `upsert`, `password_change`) are pure functions; the keychain is behind `PasswordStore` so that the flows can be tried without it.
 
@@ -12,6 +12,7 @@ pub mod csv;
 pub mod favorites;
 pub mod mysql;
 pub mod records;
+pub mod schema;
 pub mod script;
 pub mod session;
 pub mod sql;
@@ -843,6 +844,17 @@ pub async fn database_structure(
     table: String,
 ) -> Result<structure::DatabaseStructure, String> {
     sessions.structure(&scripts, &id, &database, &table).await
+}
+
+/// Every table of `database` with the name and the data type of its columns, on the open connection `id`, for the completion of the SQL editor (D-6, #1703).
+#[tauri::command]
+pub async fn database_schema(
+    sessions: tauri::State<'_, session::Sessions>,
+    scripts: tauri::State<'_, script::Scripts>,
+    id: String,
+    database: String,
+) -> Result<schema::DatabaseSchema, String> {
+    sessions.schema(&scripts, &id, &database).await
 }
 
 /// The statements of the text `sql` run one after another in `database` on the open connection `id` (D-6): for each, at most 1,000 rows, each value already text, and the line with the rows and the time; the run stops at the first that fails, and its words are in the answer.

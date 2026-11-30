@@ -17,7 +17,7 @@ import type { OrcaRemoteBranch } from "../../ts/bindings/OrcaRemoteBranch";
 import type { OrcaSaved } from "../../ts/bindings/OrcaSaved";
 import type { PaneLayout } from "../../ts/bindings/PaneLayout";
 import type { PaneNode } from "../../ts/bindings/PaneNode";
-import { type GivenFile, callsOf, copiedTexts, count, huge, note, databaseCell, databaseColumn, databaseProfile, databaseRecords, databaseSqlResult, databaseSqlRun, databaseSqlStatement, databaseStructure, databaseTable, emitEvent, fontSettings, holds, mock, onceId, orcaRow, orcaTerminal, orcaWorktree, popoutTab, rejects, release, sendFiles, sendPopout, sendStream, stubClipboard, textsOf, timers, waitForCalls, waitForCard, waitForCount, CARDS, CARD } from "../support";
+import { type GivenFile, callsOf, copiedTexts, count, huge, note, databaseCell, databaseColumn, databaseProfile, databaseRecords, databaseSchema, databaseSchemaTable, databaseSqlResult, databaseSqlRun, databaseSqlStatement, databaseStructure, databaseTable, emitEvent, fontSettings, holds, mock, onceId, orcaRow, orcaTerminal, orcaWorktree, popoutTab, rejects, release, sendFiles, sendPopout, sendStream, stubClipboard, textsOf, timers, waitForCalls, waitForCard, waitForCount, CARDS, CARD } from "../support";
 import { blurEditor, caretOffset, charBoxes, claudeTab, CONTENT, editorText, filesToggle, onThisMachine, openOrca, orcaOverview, pickItem, pressEnter, pressFold, pressTab, pressUnfold, project, sample, selectedTab, setCaret, setText, showAgain, streamList, studio, tabOf, tabTitles, typeIn, waitForText, worktrees } from "../orca-support";
 
 // A-18: the file pane and the editor. Rust reads the folders, reads and saves the text, and decides whether a save went through (unit tests); here the screen is checked: what it asks of Rust, and how it draws the answers.
@@ -4829,6 +4829,31 @@ describe("orca: files and editor (A-18)", () => {
     expect(await count(".orca-database-tab .database-grid")).toBe(0);
     await waitForDbSql();
     expect(await dbSqlText()).toBe("");
+  });
+
+  it("reads the tables of the database for the SQL tab and offers them with the database beside each (A-43, D-6, #1703)", async () => {
+    await openShop({ database_schema: databaseSchema(databaseSchemaTable("users", [["id", "bigint"]])) });
+    await dbRightPress("p1/d/shop");
+    await $('.menu button[role="menuitem"]:first-child').click();
+    await waitForDbSql();
+    expect(await waitForCalls("database_schema")).toEqual([{ id: "p1", database: "shop" }]);
+    await typeSql("SELECT * FROM us");
+    const popup = ".orca-database-tab .cm-tooltip-autocomplete";
+    await browser.waitUntil(
+      async () => {
+        await browser.execute((once) => {
+          if (!window.__e2e_once__(once)) return;
+          const dom = document.querySelector(".orca-database-tab [data-key='sql-input'] .cm-editor");
+          window.__e2e_editors__.find((e) => e.dom === dom)!.goTo(0, "SELECT * FROM us".length);
+          const content = document.querySelector<HTMLElement>(".orca-database-tab [data-key='sql-input'] .cm-content")!;
+          content.dispatchEvent(new KeyboardEvent("keydown", { key: " ", code: "Space", keyCode: 32, ctrlKey: true, bubbles: true, cancelable: true }));
+        }, onceId());
+        await browser.pause(150);
+        return (await count(`${popup} li`)) > 0 && (await textsOf(`${popup} .cm-completionLabel`)).includes("users");
+      },
+      { timeoutMsg: "users was never offered" },
+    );
+    expect(await textsOf(`${popup} .cm-completionDetail`)).toContain("shop");
   });
 
   it("splits a database tab from the work pane like any tab (A-43, A-17)", async () => {

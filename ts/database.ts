@@ -7,6 +7,7 @@ import type { DatabaseScriptOutput } from "./bindings/DatabaseScriptOutput";
 import type { DatabaseSqlRun } from "./bindings/DatabaseSqlRun";
 import type { DatabaseTable } from "./bindings/DatabaseTable";
 import { changesOf, cellKey, emptyEdit, type EditState, markable, originalText } from "./database-edit.js";
+import { dropSchemas } from "./database-schema.js";
 import { drawDatabaseSide, showScriptOutput, type Selected, type SideActions, type SideState } from "./database-side.js";
 import { openDatabaseForm, syncDatabaseForm } from "./database-form.js";
 import { initDatabaseTerminal } from "./database-terminal.js";
@@ -222,7 +223,11 @@ async function read(quiet: boolean): Promise<DatabaseProfileView[] | null> {
     const same = JSON.stringify(list) === JSON.stringify(profiles);
     profiles = list;
     // A connection that is gone from the list has nothing open any more (Rust closed it with the delete).
-    for (const id of [...connections.keys()]) if (!profiles.some((p) => p.id === id)) connections.delete(id);
+    for (const id of [...connections.keys()]) {
+      if (profiles.some((p) => p.id === id)) continue;
+      connections.delete(id);
+      dropSchemas(id);
+    }
     dropTabs((t) => !profiles.some((p) => p.id === t.id));
     if (selected !== null && !profiles.some((p) => p.id === selected?.id)) selected = null;
     if (!quiet || !same) draw();
@@ -246,6 +251,7 @@ async function dropClosed(): Promise<string[]> {
   dropTabs((t) => dropped.includes(t.id));
   for (const id of dropped) {
     connections.delete(id);
+    dropSchemas(id);
     if (selected?.id === id) selected = { id, database: null, table: null };
   }
   if (dropped.length > 0) draw();
@@ -323,6 +329,7 @@ async function openConnection(profile: DatabaseProfileView) {
     }
     if (connections.get(profile.id) !== c) return;
     c.connected = true;
+    dropSchemas(profile.id);
     c.databases = names;
     for (const name of [...c.byName.keys()]) if (!names.includes(name)) c.byName.delete(name);
     dropTabs((t) => t.id === profile.id && !names.includes(t.database));
@@ -731,6 +738,7 @@ const treeActions: SideActions = {
   edit: (profile) => openDatabaseForm(profile, saveAsking, test),
   disconnect: async (profile) => {
     connections.delete(profile.id);
+    dropSchemas(profile.id);
     dropTabs((t) => t.id === profile.id);
     if (selected?.id === profile.id) selected = { id: profile.id, database: null, table: null };
     closing.add(profile.id);

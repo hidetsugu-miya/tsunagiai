@@ -8,6 +8,7 @@ import type { DatabaseStructure } from "./bindings/DatabaseStructure";
 import type { DatabaseTable } from "./bindings/DatabaseTable";
 import { canEditCell, cellKey, changesOf, type EditState, isAdded, markable, originalText } from "./database-edit.js";
 import { type GridEdit, gridNode, syncEdit } from "./database-grid.js";
+import { loadSchema } from "./database-schema.js";
 import { $, onEnter, tag } from "./dom.js";
 import { setNotice, showFailure } from "./error-card.js";
 import { invoke } from "./ipc.js";
@@ -442,6 +443,15 @@ interface SqlEditorEntry {
   pendingFocus: boolean;
   destroyed: boolean;
   loading: boolean;
+  // The connection and database whose tables the editor completes (`schemaKey`, empty for none) and the tables once they are read (#1703).
+  schemaKey: string;
+  schema: SqlSchema | null;
+}
+
+// The connection and the database that a SQL field runs on.
+interface SqlTarget {
+  connection: string;
+  database: string;
 }
 
 const queryEditors = new Map<string, SqlEditorEntry>();
@@ -451,7 +461,7 @@ const editorsByHost = new WeakMap<HTMLElement, SqlEditorEntry>();
 function makeSqlEntry(text: string, onText: (text: string) => void): SqlEditorEntry {
   const host = tag("div", "database-sql-text");
   host.dataset.key = "sql-input";
-  const entry: SqlEditorEntry = { host, cm: null, text, onText, pendingFocus: false, destroyed: false, loading: false };
+  const entry: SqlEditorEntry = { host, cm: null, text, onText, pendingFocus: false, destroyed: false, loading: false, schemaKey: "", schema: null };
   editorsByHost.set(host, entry);
   return entry;
 }
@@ -469,6 +479,7 @@ function mountSqlEditor(entry: SqlEditorEntry) {
     language: "mysql",
     readOnly: false,
     label: "SQL",
+    completion: true,
     onChange: () => {
       if (!entry.cm) return;
       const next = entry.cm.text();
@@ -476,6 +487,7 @@ function mountSqlEditor(entry: SqlEditorEntry) {
       entry.onText(next);
     },
   });
+  if (entry.schema !== null) entry.cm.setSchema(entry.schema);
   if (entry.pendingFocus) {
     entry.pendingFocus = false;
     if (entry.host.isConnected) entry.cm.focus();
@@ -500,9 +512,25 @@ function sqlEntryForBox(box: HTMLElement, sql: SqlState, actions: TabActions) {
   return entry;
 }
 
+// Gives the editor the tables of the connection and the database it runs on, for its completion (#1703): read once for each (`loadSchema`), and again when the database or the connection changes. A read that fails leaves the editor with the keywords alone.
+function completeFrom(entry: SqlEditorEntry, at: SqlTarget) {
+  const key = at.database === "" ? "" : `${at.connection}\0${at.database}`;
+  if (entry.schemaKey === key) return;
+  entry.schemaKey = key;
+  entry.schema = null;
+  entry.cm?.setSchema(null);
+  if (key === "") return;
+  void loadSchema(at.connection, at.database).then((read) => {
+    if (read === null || entry.destroyed || entry.schemaKey !== key) return;
+    entry.schema = { database: at.database, tables: read.tables };
+    entry.cm?.setSchema(entry.schema);
+  });
+}
+
 // The field of a SQL text (D-6): CodeMirror 6 (MySQL), kept in `entry` across redraws; what is typed is only kept, and nothing is drawn.
-function sqlField(entry: SqlEditorEntry, sql: SqlState, actions: TabActions) {
+function sqlField(entry: SqlEditorEntry, sql: SqlState, actions: TabActions, at: SqlTarget) {
   entry.onText = actions.sqlText;
+  completeFrom(entry, at);
   // With no Output under it the field takes the whole pane.
   entry.host.classList.toggle("database-sql-full", !sql.outputOpen);
   if (entry.cm !== null) {
@@ -621,11 +649,11 @@ function sqlResultNode(sql: SqlState, sizes: string, actions: TabActions, target
 }
 
 // The SQL of a database on the Orca screen (A-43): the toolbar (実行, 整形) and the CodeMirror 6 field above, and, once it has run, the compact Output pane under them.
-function sqlNode(boxHost: HTMLElement, sql: SqlState, actions: TabActions, sizes: string, database?: string) {
+function sqlNode(boxHost: HTMLElement, sql: SqlState, actions: TabActions, sizes: string, at: SqlTarget) {
   const box = tag("div", "database-records database-sql");
   const entry = sqlEntryForBox(boxHost, sql, actions);
-  box.append(sqlToolbar(entry, sql, actions), sqlField(entry, sql, actions));
-  if (sql.outputOpen) box.append(sqlResultNode(sql, sizes, actions, database ? `MySQL · ${database}` : undefined));
+  box.append(sqlToolbar(entry, sql, actions), sqlField(entry, sql, actions, at));
+  if (sql.outputOpen) box.append(sqlResultNode(sql, sizes, actions, at.database ? `MySQL · ${at.database}` : undefined));
   return box;
 }
 
@@ -704,7 +732,7 @@ function queryNode(query: QueryState, actions: WorkActions) {
     pick("query-database", "データベース", query.databases.map((name) => ({ value: name, text: name })), query.database, actions.queryDatabase),
   ];
   const bar = sqlToolbar(entry, query.sql, actions, targets);
-  const input = sqlField(entry, query.sql, actions);
+  const input = sqlField(entry, query.sql, actions, { connection: query.connection, database: query.database });
   input.style.height = query.height === null || !query.sql.outputOpen ? "" : `${query.height}px`;
   box.append(bar, input);
   if (query.sql.outputOpen) box.append(splitNode(input, actions.queryHeight), sqlResultNode(query.sql, ["query", query.key, "sql"].join("\0"), actions, query.database ? `MySQL · ${query.database}` : undefined));
@@ -750,7 +778,7 @@ function tableNodes(
     state.tab === "structure" && state.structure !== null
       ? structureNode(state.structure, sizes("structure"))
       : state.tab === "sql" && sql !== null
-        ? sqlNode(boxHost, sql, actions, [state.connection, state.database, "sql"].join("\0"), state.database)
+        ? sqlNode(boxHost, sql, actions, [state.connection, state.database, "sql"].join("\0"), state)
         : recordsNode(state.records, actions, sizes("records")),
   ];
 }
@@ -821,7 +849,7 @@ export function drawTableTab(box: HTMLElement, state: TabState, actions: TabActi
   const focused = active !== null && box.contains(active) ? active.dataset?.key : undefined;
   const inSql = active !== null && box.contains(active) && active.closest('[data-key="sql-input"]') !== null;
   box.classList.add("database-fill");
-  const nodes: Node[] = state.table !== null ? [] : [tag("h3", "database-work-title", state.database), sqlNode(box, state.sql, actions, [state.connection, state.database, "sql"].join("\0"), state.database)];
+  const nodes: Node[] = state.table !== null ? [] : [tag("h3", "database-work-title", state.database), sqlNode(box, state.sql, actions, [state.connection, state.database, "sql"].join("\0"), state)];
   if (state.table !== null) nodes.push(...(state.records === null ? [tag("h3", "database-work-title", `${state.database}.${state.table}`)] : tableNodes(box, { ...state, table: state.table, records: state.records }, actions)));
   box.replaceChildren(...nodes);
   if (inSql) {

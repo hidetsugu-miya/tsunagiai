@@ -6,6 +6,7 @@
 import type { DatabaseFavorite } from "./bindings/DatabaseFavorite";
 import type { DatabaseProfileView } from "./bindings/DatabaseProfileView";
 import type { DatabaseScriptOutput } from "./bindings/DatabaseScriptOutput";
+import { dropSchemas } from "./database-schema.js";
 import { drawDatabaseSide, showScriptOutput, type Selected, type SideActions, type SideState } from "./database-side.js";
 import { $ } from "./dom.js";
 import { logError, showFailure } from "./error-card.js";
@@ -195,6 +196,7 @@ async function openConnection(profile: DatabaseProfileView) {
     }
     if (connections.get(profile.id) !== c) return;
     c.connected = true;
+    dropSchemas(profile.id);
     c.databases = names;
     for (const name of [...c.byName.keys()]) if (!names.includes(name)) c.byName.delete(name);
   } catch (e) {

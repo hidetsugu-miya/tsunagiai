@@ -27,6 +27,7 @@ use super::{
     csv::{CsvWriter, Outcome},
     mysql::{self, QueryFailure},
     records::{self, DatabaseRecords},
+    schema::{self, DatabaseSchema},
     script::{Cancel, Scripts, STOPPED},
     sql::{self, DatabaseSqlRun},
     structure::{self, DatabaseStructure},
@@ -565,6 +566,24 @@ impl Sessions {
         };
         self.settle(scripts, id, &session, read).await
     }
+
+    /// Every table of `database` with its columns (#1703), for the completion of the SQL editor.
+    pub async fn schema(
+        &self,
+        scripts: &Scripts,
+        id: &str,
+        database: &str,
+    ) -> Result<DatabaseSchema, String> {
+        let session = self.session(scripts, id).await?;
+        let read = {
+            let mut guard = session.connection.lock().await;
+            let Some(connection) = guard.as_mut() else {
+                return Err(NOT_OPEN.to_owned());
+            };
+            tokio::time::timeout(QUERY_TIMEOUT, schema::read(connection, database)).await
+        };
+        self.settle(scripts, id, &session, read).await
+    }
 }
 
 #[cfg(test)]
@@ -779,6 +798,10 @@ mod tests {
         );
         assert_eq!(
             sessions.structure(&scripts, "a", "shop", "orders").await,
+            Err(NOT_OPEN.to_owned())
+        );
+        assert_eq!(
+            sessions.schema(&scripts, "a", "shop").await,
             Err(NOT_OPEN.to_owned())
         );
         assert_eq!(
