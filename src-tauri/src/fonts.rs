@@ -49,7 +49,6 @@ pub enum FontArea {
 
 /// The font of one place: the family (`None` is the app's own) and the size in pixels.
 /// The place `Mono` has no size of its own: its `size` is the text size and never changes.
-/// `ghostty` is true only for the work space of Orca (the terminals): they then draw with the family and size of Ghostty's import (A-13), and `family` and `size` wait for the choice to be changed.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -57,7 +56,6 @@ pub enum FontArea {
 pub struct FontPick {
     pub family: Option<String>,
     pub size: f64,
-    pub ghostty: bool,
 }
 
 /// The fonts of every place.
@@ -79,28 +77,24 @@ pub struct FontSettings {
     pub mono: FontPick,
 }
 
-fn pick(size: f64, ghostty: bool) -> FontPick {
-    FontPick {
-        family: None,
-        size,
-        ghostty,
-    }
+fn pick(size: f64) -> FontPick {
+    FontPick { family: None, size }
 }
 
 impl Default for FontSettings {
     fn default() -> Self {
         Self {
-            app: pick(SIZE_TEXT, false),
-            mail: pick(SIZE_TEXT, false),
-            calendar: pick(SIZE_TEXT, false),
-            todo_list: pick(SIZE_TEXT, false),
-            todo_work: pick(SIZE_TEXT, false),
-            slack: pick(SIZE_TEXT, false),
-            orca_list: pick(SIZE_TEXT, false),
-            orca_pane: pick(SIZE_TEXT, false),
-            orca_work: pick(SIZE_TERMINAL, true),
-            editor: pick(SIZE_EDITOR, false),
-            mono: pick(SIZE_TEXT, false),
+            app: pick(SIZE_TEXT),
+            mail: pick(SIZE_TEXT),
+            calendar: pick(SIZE_TEXT),
+            todo_list: pick(SIZE_TEXT),
+            todo_work: pick(SIZE_TEXT),
+            slack: pick(SIZE_TEXT),
+            orca_list: pick(SIZE_TEXT),
+            orca_pane: pick(SIZE_TEXT),
+            orca_work: pick(SIZE_TERMINAL),
+            editor: pick(SIZE_EDITOR),
+            mono: pick(SIZE_TEXT),
         }
     }
 }
@@ -138,8 +132,7 @@ fn valid_family(raw: &str) -> Option<String> {
 }
 
 /// The pick a saved value gives: each field that cannot be used becomes the default's.
-/// Only the work space of Orca may follow Ghostty.
-fn pick_from(value: Option<&Value>, default: &FontPick, may_follow_ghostty: bool) -> FontPick {
+fn pick_from(value: Option<&Value>, default: &FontPick) -> FontPick {
     let field = |key: &str| value.and_then(|v| v.get(key));
     FontPick {
         family: field("family")
@@ -148,10 +141,6 @@ fn pick_from(value: Option<&Value>, default: &FontPick, may_follow_ghostty: bool
         size: field("size")
             .and_then(Value::as_f64)
             .map_or(default.size, clamp_size),
-        ghostty: may_follow_ghostty
-            && field("ghostty")
-                .and_then(Value::as_bool)
-                .unwrap_or(default.ghostty),
     }
 }
 
@@ -162,24 +151,22 @@ fn load_settings(dir: &Path) -> FontSettings {
         .and_then(|text| serde_json::from_str::<Value>(&text).ok());
     let saved = saved.as_ref();
     let first = FontSettings::default();
-    let of = |key: &str, default: &FontPick, follow: bool| {
-        pick_from(saved.and_then(|v| v.get(key)), default, follow)
-    };
+    let of = |key: &str, default: &FontPick| pick_from(saved.and_then(|v| v.get(key)), default);
     FontSettings {
-        app: of("app", &first.app, false),
-        mail: of("mail", &first.mail, false),
-        calendar: of("calendar", &first.calendar, false),
-        todo_list: of("todoList", &first.todo_list, false),
-        todo_work: of("todoWork", &first.todo_work, false),
-        slack: of("slack", &first.slack, false),
-        orca_list: of("orcaList", &first.orca_list, false),
-        orca_pane: of("orcaPane", &first.orca_pane, false),
-        orca_work: of("orcaWork", &first.orca_work, true),
-        editor: of("editor", &first.editor, false),
+        app: of("app", &first.app),
+        mail: of("mail", &first.mail),
+        calendar: of("calendar", &first.calendar),
+        todo_list: of("todoList", &first.todo_list),
+        todo_work: of("todoWork", &first.todo_work),
+        slack: of("slack", &first.slack),
+        orca_list: of("orcaList", &first.orca_list),
+        orca_pane: of("orcaPane", &first.orca_pane),
+        orca_work: of("orcaWork", &first.orca_work),
+        editor: of("editor", &first.editor),
         // The mono place has no size: whatever the file holds, it keeps the text size.
         mono: FontPick {
             size: first.mono.size,
-            ..of("mono", &first.mono, false)
+            ..of("mono", &first.mono)
         },
     }
 }
@@ -189,18 +176,14 @@ fn save_settings(dir: &Path, settings: &FontSettings) -> Result<(), String> {
     write_atomic(dir, FILE, &text)
 }
 
-/// The settings with the pick of `area` changed. The family must be one of `installed`, or the one the place holds; the size is brought into its range (the place `Mono` keeps the size it holds, whatever is sent); only the work space of Orca may follow Ghostty.
+/// The settings with the pick of `area` changed. The family must be one of `installed`, or the one the place holds; the size is brought into its range (the place `Mono` keeps the size it holds, whatever is sent).
 fn set_pick(
     settings: &FontSettings,
     area: FontArea,
     family: Option<&str>,
     size: f64,
-    ghostty: bool,
     installed: &[String],
 ) -> Result<FontSettings, String> {
-    if ghostty && area != FontArea::OrcaWork {
-        return Err("Ghostty の設定に従えるのは、Orca の作業スペースだけです".into());
-    }
     if size.is_nan() {
         return Err("大きさが正しくありません".into());
     }
@@ -225,7 +208,6 @@ fn set_pick(
         } else {
             clamp_size(size)
         },
-        ghostty,
     };
     Ok(next)
 }
@@ -286,7 +268,6 @@ pub async fn font_settings_set(
     area: FontArea,
     family: Option<String>,
     size: f64,
-    ghostty: bool,
 ) -> Result<FontSettings, String> {
     let dir = config_dir(&app)?;
     tokio::task::spawn_blocking(move || {
@@ -302,7 +283,6 @@ pub async fn font_settings_set(
             area,
             family.as_deref(),
             size,
-            ghostty,
             &installed,
         )?;
         save_settings(&dir, &settings)?;
@@ -349,7 +329,6 @@ mod tests {
                 FontPick {
                     family: None,
                     size: 14.0,
-                    ghostty: false
                 }
             );
         }
@@ -358,7 +337,6 @@ mod tests {
             FontPick {
                 family: None,
                 size: 13.0,
-                ghostty: true
             }
         );
         assert_eq!(
@@ -366,7 +344,6 @@ mod tests {
             FontPick {
                 family: None,
                 size: 12.5,
-                ghostty: false
             }
         );
     }
@@ -443,12 +420,10 @@ mod tests {
             mail: FontPick {
                 family: Some("Hiragino Sans".into()),
                 size: 16.0,
-                ghostty: false,
             },
             orca_work: FontPick {
                 family: Some("Menlo".into()),
                 size: 15.5,
-                ghostty: false,
             },
             ..FontSettings::default()
         };
@@ -481,11 +456,11 @@ mod tests {
         assert_eq!(got, expected);
         assert_eq!(
             value["orcaWork"],
-            serde_json::json!({"family": null, "size": 13.0, "ghostty": true})
+            serde_json::json!({"family": null, "size": 13.0})
         );
         assert_eq!(
             value["mono"],
-            serde_json::json!({"family": null, "size": 14.0, "ghostty": false})
+            serde_json::json!({"family": null, "size": 14.0})
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -519,7 +494,6 @@ mod tests {
             FontPick {
                 family: Some("Hiragino Sans".into()),
                 size: 18.0,
-                ghostty: false
             }
         );
         // An empty name is no name; a size out of the range is brought into it.
@@ -528,16 +502,14 @@ mod tests {
             FontPick {
                 family: None,
                 size: 32.0,
-                ghostty: false
             }
         );
-        // A name that is not a string and a size that is not a number are the first values; only Orca's work space follows Ghostty.
+        // A name that is not a string and a size that is not a number are the first values; legacy `ghostty` keys are ignored.
         assert_eq!(
             got.todo_list,
             FontPick {
                 family: None,
                 size: 14.0,
-                ghostty: false
             }
         );
         assert_eq!(
@@ -545,7 +517,6 @@ mod tests {
             FontPick {
                 family: None,
                 size: 14.0,
-                ghostty: false
             }
         );
         assert_eq!(
@@ -553,16 +524,13 @@ mod tests {
             FontPick {
                 family: Some("Menlo".into()),
                 size: 8.0,
-                ghostty: false
             }
         );
-        // A work space whose file leaves out `ghostty` keeps following it only when the first values do.
         assert_eq!(
             got.orca_work,
             FontPick {
                 family: Some("Menlo".into()),
                 size: 13.5,
-                ghostty: true
             }
         );
         assert_eq!(got.orca_list, FontSettings::default().orca_list);
@@ -571,18 +539,23 @@ mod tests {
             FontPick {
                 family: None,
                 size: 12.5,
-                ghostty: false
             }
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
-    fn the_work_space_of_orca_can_stop_following_ghostty_in_the_file() {
-        let dir = temp_dir("ghostty");
-        let text = r#"{"orcaWork": {"family": null, "size": 13, "ghostty": false}}"#;
+    fn a_file_with_legacy_ghostty_key_reads_cleanly() {
+        let dir = temp_dir("legacy-ghostty");
+        let text = r#"{"orcaWork": {"family": "Menlo", "size": 15, "ghostty": true}}"#;
         std::fs::write(dir.join("font-settings.json"), text).unwrap();
-        assert!(!load_settings(&dir).orca_work.ghostty);
+        assert_eq!(
+            load_settings(&dir).orca_work,
+            FontPick {
+                family: Some("Menlo".into()),
+                size: 15.0,
+            }
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -608,7 +581,6 @@ mod tests {
                 FontPick {
                     family: None,
                     size: 14.0,
-                    ghostty: false
                 }
             );
         }
@@ -625,13 +597,11 @@ mod tests {
         }"#;
         std::fs::write(dir.join("font-settings.json"), text).unwrap();
         let got = load_settings(&dir);
-        // Only the work space of Orca follows Ghostty.
         assert_eq!(
             got.app,
             FontPick {
                 family: Some("Hiragino Sans".into()),
                 size: 18.0,
-                ghostty: false
             }
         );
         assert_eq!(
@@ -639,7 +609,6 @@ mod tests {
             FontPick {
                 family: Some("Menlo".into()),
                 size: 32.0,
-                ghostty: false
             }
         );
         // The mono place keeps its family, and its size is the text size whatever the file holds.
@@ -648,7 +617,6 @@ mod tests {
             FontPick {
                 family: Some("Menlo".into()),
                 size: 14.0,
-                ghostty: false
             }
         );
         let _ = std::fs::remove_dir_all(&dir);
@@ -659,48 +627,23 @@ mod tests {
         let installed = names(&["Menlo"]);
         let base = FontSettings::default();
         for sent in [20.0, 8.0, 99.0, 12.5] {
-            let got = set_pick(
-                &base,
-                FontArea::Mono,
-                Some("Menlo"),
-                sent,
-                false,
-                &installed,
-            )
-            .unwrap();
+            let got = set_pick(&base, FontArea::Mono, Some("Menlo"), sent, &installed).unwrap();
             assert_eq!(
                 got.mono,
                 FontPick {
                     family: Some("Menlo".into()),
                     size: 14.0,
-                    ghostty: false
                 },
                 "{sent}"
             );
         }
         // The family is checked as in every place, and the other places stay.
-        assert!(set_pick(
-            &base,
-            FontArea::Mono,
-            Some("Comic Neue"),
-            14.0,
-            false,
-            &installed
-        )
-        .is_err());
-        let got = set_pick(
-            &base,
-            FontArea::Mono,
-            Some("Menlo"),
-            20.0,
-            false,
-            &installed,
-        )
-        .unwrap();
+        assert!(set_pick(&base, FontArea::Mono, Some("Comic Neue"), 14.0, &installed).is_err());
+        let got = set_pick(&base, FontArea::Mono, Some("Menlo"), 20.0, &installed).unwrap();
         assert_eq!(got.app, base.app);
         assert_eq!(got.editor, base.editor);
         // Back to the app's own.
-        let got = set_pick(&got, FontArea::Mono, None, 20.0, false, &installed).unwrap();
+        let got = set_pick(&got, FontArea::Mono, None, 20.0, &installed).unwrap();
         assert_eq!(got.mono, base.mono);
     }
 
@@ -708,16 +651,15 @@ mod tests {
     fn the_app_and_the_pane_of_orca_take_a_size_like_the_screens() {
         let installed = names(&["Menlo"]);
         let base = FontSettings::default();
-        let got = set_pick(&base, FontArea::App, Some("Menlo"), 16.2, false, &installed).unwrap();
+        let got = set_pick(&base, FontArea::App, Some("Menlo"), 16.2, &installed).unwrap();
         assert_eq!(
             got.app,
             FontPick {
                 family: Some("Menlo".into()),
                 size: 16.0,
-                ghostty: false
             }
         );
-        let got = set_pick(&base, FontArea::OrcaPane, None, 100.0, false, &installed).unwrap();
+        let got = set_pick(&base, FontArea::OrcaPane, None, 100.0, &installed).unwrap();
         assert_eq!(got.orca_pane.size, 32.0);
         assert_eq!(got.orca_work, base.orca_work);
     }
@@ -726,38 +668,28 @@ mod tests {
     fn a_pick_is_set_with_its_family_checked_against_the_installed_ones() {
         let installed = names(&["Hiragino Sans", "Menlo"]);
         let base = FontSettings::default();
-        let got = set_pick(
-            &base,
-            FontArea::TodoWork,
-            Some(" Menlo "),
-            15.2,
-            false,
-            &installed,
-        )
-        .unwrap();
+        let got = set_pick(&base, FontArea::TodoWork, Some(" Menlo "), 15.2, &installed).unwrap();
         assert_eq!(
             got.todo_work,
             FontPick {
                 family: Some("Menlo".into()),
                 size: 15.0,
-                ghostty: false
             }
         );
         // The other places stay.
         assert_eq!(got.todo_list, base.todo_list);
         assert_eq!(got.mail, base.mail);
         // No family is the app's own, whatever is installed.
-        let got = set_pick(&got, FontArea::TodoWork, None, 14.0, false, &[]).unwrap();
+        let got = set_pick(&got, FontArea::TodoWork, None, 14.0, &[]).unwrap();
         assert_eq!(
             got.todo_work,
             FontPick {
                 family: None,
                 size: 14.0,
-                ghostty: false
             }
         );
         // A size out of the range is brought into it.
-        let got = set_pick(&base, FontArea::Editor, None, 100.0, false, &installed).unwrap();
+        let got = set_pick(&base, FontArea::Editor, None, 100.0, &installed).unwrap();
         assert_eq!(got.editor.size, 32.0);
     }
 
@@ -769,7 +701,6 @@ mod tests {
             FontArea::Mail,
             Some("Comic Neue"),
             14.0,
-            false,
             &installed,
         )
         .unwrap_err();
@@ -781,7 +712,6 @@ mod tests {
             FontArea::Mail,
             Some(""),
             14.0,
-            false,
             &installed
         )
         .is_err());
@@ -790,7 +720,6 @@ mod tests {
             FontArea::Mail,
             Some("Menlo"),
             14.0,
-            false,
             &[]
         )
         .is_err());
@@ -800,7 +729,6 @@ mod tests {
             FontArea::Mail,
             Some("menlo"),
             14.0,
-            false,
             &installed
         )
         .is_err());
@@ -812,13 +740,12 @@ mod tests {
         let mut held = FontSettings::default();
         held.todo_work.family = Some("Gone Sans".into());
         held.orca_work.family = Some("Gone Sans".into());
-        // The size of that place can still change, and the work space of Orca can still follow Ghostty.
+        // The size of that place can still change.
         let got = set_pick(
             &held,
             FontArea::TodoWork,
             Some("Gone Sans"),
             18.0,
-            false,
             &installed,
         )
         .unwrap();
@@ -827,36 +754,30 @@ mod tests {
             FontPick {
                 family: Some("Gone Sans".into()),
                 size: 18.0,
-                ghostty: false
             }
         );
         let got = set_pick(
             &held,
             FontArea::OrcaWork,
             Some("Gone Sans"),
-            13.0,
-            true,
+            15.0,
             &installed,
         )
         .unwrap();
-        assert!(got.orca_work.ghostty);
-        assert_eq!(got.orca_work.family.as_deref(), Some("Gone Sans"));
+        assert_eq!(
+            got.orca_work,
+            FontPick {
+                family: Some("Gone Sans".into()),
+                size: 15.0,
+            }
+        );
         // Only that place: another place, or another name, is still refused.
-        assert!(set_pick(
-            &held,
-            FontArea::Mail,
-            Some("Gone Sans"),
-            14.0,
-            false,
-            &installed
-        )
-        .is_err());
+        assert!(set_pick(&held, FontArea::Mail, Some("Gone Sans"), 14.0, &installed).is_err());
         assert!(set_pick(
             &held,
             FontArea::TodoWork,
             Some("Gone Serif"),
             14.0,
-            false,
             &installed
         )
         .is_err());
@@ -869,59 +790,10 @@ mod tests {
             FontArea::Mail,
             None,
             f64::NAN,
-            false,
             &[],
         )
         .unwrap_err();
         assert!(err.contains("大きさ"), "{err}");
-    }
-
-    #[test]
-    fn only_the_work_space_of_orca_may_follow_ghostty() {
-        let base = FontSettings::default();
-        for area in [
-            FontArea::App,
-            FontArea::Mail,
-            FontArea::Calendar,
-            FontArea::TodoList,
-            FontArea::TodoWork,
-            FontArea::Slack,
-            FontArea::OrcaList,
-            FontArea::OrcaPane,
-            FontArea::Editor,
-            FontArea::Mono,
-        ] {
-            let err = set_pick(&base, area, None, 14.0, true, &[]).unwrap_err();
-            assert!(err.contains("Ghostty"), "{area:?}: {err}");
-        }
-        let got = set_pick(
-            &base,
-            FontArea::OrcaWork,
-            Some("Menlo"),
-            15.0,
-            true,
-            &names(&["Menlo"]),
-        )
-        .unwrap();
-        // Following Ghostty keeps the family and the size, for the day the choice is changed.
-        assert_eq!(
-            got.orca_work,
-            FontPick {
-                family: Some("Menlo".into()),
-                size: 15.0,
-                ghostty: true
-            }
-        );
-        let got = set_pick(
-            &got,
-            FontArea::OrcaWork,
-            Some("Menlo"),
-            15.0,
-            false,
-            &names(&["Menlo"]),
-        )
-        .unwrap();
-        assert!(!got.orca_work.ghostty);
     }
 
     #[test]
@@ -946,7 +818,6 @@ mod tests {
                 area,
                 Some("Menlo"),
                 20.0,
-                false,
                 &installed,
             )
             .unwrap();

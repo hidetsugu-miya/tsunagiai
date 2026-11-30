@@ -144,17 +144,17 @@ const answers = {
   orca_git_worktrees: [],
   // A-20: the fonts of the screens are read at the start (the first values), and this Mac has three families; a spec that presses a select mocks `font_settings_set`.
   font_settings: {
-    app: { family: null, size: 14, ghostty: false },
-    mail: { family: null, size: 14, ghostty: false },
-    calendar: { family: null, size: 14, ghostty: false },
-    todoList: { family: null, size: 14, ghostty: false },
-    todoWork: { family: null, size: 14, ghostty: false },
-    slack: { family: null, size: 14, ghostty: false },
-    orcaList: { family: null, size: 14, ghostty: false },
-    orcaPane: { family: null, size: 14, ghostty: false },
-    orcaWork: { family: null, size: 13, ghostty: true },
-    editor: { family: null, size: 12.5, ghostty: false },
-    mono: { family: null, size: 14, ghostty: false },
+    app: { family: null, size: 14 },
+    mail: { family: null, size: 14 },
+    calendar: { family: null, size: 14 },
+    todoList: { family: null, size: 14 },
+    todoWork: { family: null, size: 14 },
+    slack: { family: null, size: 14 },
+    orcaList: { family: null, size: 14 },
+    orcaPane: { family: null, size: 14 },
+    orcaWork: { family: null, size: 13 },
+    editor: { family: null, size: 12.5 },
+    mono: { family: null, size: 14 },
   },
   font_families: ["Hiragino Sans", "Menlo", "Times New Roman"],
   // #676: the sidebar's first order, all six screens shown; a spec that saves a change mocks `side_menu_settings_set`.
@@ -270,8 +270,6 @@ const answers = {
   jira_myself: { accountId: null, displayName: "", emailAddress: null },
   // J-1 (#1425): no connection of another project to copy; a spec of the copy gives `jira_connections`, and presses 「使う」 with `jira_copy` mocked.
   jira_connections: [],
-  // A-13: no Ghostty settings imported yet; a spec that presses the import button mocks `ghostty_import`.
-  ghostty_saved: null,
   // A-34: the language server of a worktree that was never started, with no way to start it (a spec that checks the pane or the start gives its own).
   lsp_status: { state: "stopped", reason: "notStarted" },
   lsp_start: { state: "indexing" },

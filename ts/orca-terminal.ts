@@ -9,14 +9,14 @@
 // The keys typed go one send at a time, to the handle of the terminal they were typed in, and the keys typed while a send is on its way go together in the next one.
 // Those not sent yet are sent on when the terminal stops showing (another tab, screen or a hidden window), to the terminal they were typed in, and dropped when it goes. Nothing a terminal prints or is typed is kept or logged here.
 // A file pasted or dropped on a terminal shown is put in its worktree and its path is typed in that terminal (A-10).
-// Ghostty's settings (A-13) set the font and the keys that send a text, and the font chosen in the settings (A-20) takes the place of their font; Shift+Enter sends a newline for Claude Code's input.
+// The font chosen in the settings (A-20) sets the font; Shift+Enter sends a newline for Claude Code's input.
 // A URL in the text, or in an OSC 8 link, opens in the default browser with ⌘+click (the left button, no Ctrl or Alt), as in Orca's own terminal; the click on a URL without ⌘ selects as before.
 // A program that asks for the clipboard with OSC 52 (Claude Code does, for what is selected while it tracks the mouse) gets it, as in Orca's own terminal: a write is made only from what the terminal prints live, not from a snapshot or a mirror frame drawn again, and a read ("?") is never answered.
 // The request comes by the stream, outside a user action, and WKWebView may refuse the write: the latest text is then held, and the next copy event (⌘C or Edit > Copy) puts it in the clipboard when xterm.js has no selection.
 // Option+drag selects in xterm.js while a program tracks the mouse (`macOptionClickForcesSelection`, as Orca sets it).
 // A pane of Claude Code (A-36, `ts/claude-code.ts`) is a terminal of the kind "pty": tsunagiai runs the process itself in a pseudo terminal, and its output comes by one channel for as long as the pane holds it, shown or not (a hidden pane keeps drawing into its box in the stash).
 // Its keys and its size go to Rust (`claude_code_input`, `claude_code_resize`), after the start has answered; the process ends when the pane forgets the terminal (`releaseTerminal`), not when the pane is hidden.
-// The colors are those of the theme chosen in the settings (A-14), the light or the dark one by the system's appearance, or the one the settings fix (A-15); the colors of Ghostty's settings are used only while there is no theme.
+// The colors are those of the theme chosen in the settings (A-14), the light or the dark one by the system's appearance, or the one the settings fix (A-15).
 import type { Appearance } from "./bindings/Appearance";
 import type { AttachedFile } from "./bindings/AttachedFile";
 import type { ClaudeCodeAgent } from "./bindings/ClaudeCodeAgent";
@@ -26,8 +26,6 @@ import type { OrcaTermEvent } from "./bindings/OrcaTermEvent";
 import type { ClaudeCodePermissionMode } from "./bindings/ClaudeCodePermissionMode";
 import type { SkillScreen } from "./bindings/SkillScreen";
 import type { TerminalColors } from "./bindings/TerminalColors";
-import type { TerminalSettings } from "./bindings/TerminalSettings";
-import type { TextKeybind } from "./bindings/TextKeybind";
 import { $, composing } from "./dom.js";
 import { periodMs } from "./e2e-timers.js";
 import { invoke } from "./ipc.js";
@@ -55,10 +53,6 @@ const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
 // Orca's own list (1.4.254): it names SF Mono, which most Macs do not have as a font, so both draw with Menlo there. `ui-monospace` is the real SF Mono in WKWebView, whose cells are wider.
 const DEFAULT_FONT = '"SF Mono", Menlo, Monaco, monospace';
 const DEFAULT_FONT_SIZE = 13;
-// Ghostty's `font-thicken`: the weight between regular and bold (a font without it draws regular).
-const THICK_WEIGHT = 500;
-// Shift+Enter makes a newline in the input of Claude Code, which a plain Enter would send. ESC CR is what Orca sends for it when the program has not asked for the Kitty protocol, which xterm.js has none of.
-const SHIFT_ENTER: TextKeybind = { key: "Enter", shift: true, ctrl: false, alt: false, meta: false, text: "\x1b\r" };
 // The names xterm.js gives the first 16 colors of the palette.
 const ANSI = ["black", "red", "green", "yellow", "blue", "magenta", "cyan", "white", "brightBlack", "brightRed", "brightGreen", "brightYellow", "brightBlue", "brightMagenta", "brightCyan", "brightWhite"];
 
@@ -159,10 +153,8 @@ const listening = new WeakSet<HTMLElement>();
 let onError: (e: unknown) => void = () => {};
 // What a ⌘+click on a `file:` link does (A-8): the development screen opens the file of the terminal's worktree (`initOrcaTerminal`).
 let onFileLink: (source: TermSource, uri: string) => void = () => {};
-// Ghostty's settings as imported, null before the first import.
-let settings: TerminalSettings | null = null;
-// The font chosen in the settings for the terminals (A-20): the family (null is the app's own) and the size; null follows Ghostty's settings.
-let chosenFont: { family: string | null; size: number } | null = null;
+// The font chosen in the settings for the terminals (A-20): the family (null is the app's own) and the size.
+let chosenFont: { family: string | null; size: number } = { family: null, size: DEFAULT_FONT_SIZE };
 // The colors of the theme chosen for each appearance, and which of them is drawn (A-14, A-15); null before they are read.
 export type ThemeColors = { light: TerminalColors; dark: TerminalColors; appearance: Appearance };
 let themeColors: ThemeColors | null = null;
@@ -173,13 +165,13 @@ const resizes = new ResizeObserver(() => fitSoon());
 const stash = () => $("orca-stash");
 const shownInstances = () => [...shown].flatMap((id) => instances.get(id) ?? []);
 
-// The colors for the appearance (the system's, unless the settings fix it to light or dark): those of the chosen theme, else those of the imported settings; null when there are none.
+// The colors for the appearance (the system's, unless the settings fix it to light or dark): those of the chosen theme; null when there are none.
 const termColors = (): TerminalColors | null => {
   const dark = themeColors && themeColors.appearance !== "system" ? themeColors.appearance === "dark" : darkScheme.matches;
-  return (dark ? themeColors?.dark : themeColors?.light) ?? (dark ? settings?.dark : settings?.light) ?? null;
+  return (dark ? themeColors?.dark : themeColors?.light) ?? null;
 };
 
-// The theme of xterm.js: the app's own colors, with those of the theme (or of the imported settings) over them.
+// The theme of xterm.js: the app's own colors, with those of the theme over them.
 function xtermTheme(): Record<string, unknown> {
   const style = getComputedStyle(document.documentElement);
   const colors = termColors();
@@ -204,33 +196,9 @@ function xtermTheme(): Record<string, unknown> {
   return theme;
 }
 
-// The font and colors of the terminals. A font chosen in the settings (A-20) is the family and the size, with the app's own after it; without one, Ghostty's families come first, then the app's own.
+// The font and colors of the terminals: the chosen family (if any) before the app's own, and the chosen size.
 function termOptions() {
-  if (chosenFont) return { fontFamily: [...(chosenFont.family ? [JSON.stringify(chosenFont.family)] : []), DEFAULT_FONT].join(", "), fontSize: chosenFont.size, fontWeight: "normal", theme: xtermTheme() };
-  const families = [...(settings?.fontFamilies ?? []).map((name) => JSON.stringify(name)), DEFAULT_FONT];
-  return { fontFamily: families.join(", "), fontSize: settings?.fontSize ?? DEFAULT_FONT_SIZE, fontWeight: settings?.fontThicken ? THICK_WEIGHT : "normal", theme: xtermTheme() };
-}
-
-// The keys that send a text: those of the settings, then Shift+Enter. Made when the settings are applied, not at each key event.
-let keybinds: TextKeybind[] = [SHIFT_ENTER];
-
-// The punctuation keys by `KeyboardEvent.code`; letters and digits are read from the code itself.
-const CODE_CHARS: Record<string, string> = { Minus: "-", Equal: "=", BracketLeft: "[", BracketRight: "]", Backslash: "\\", Semicolon: ";", Quote: "'", Backquote: "`", Comma: ",", Period: ".", Slash: "/", Space: " " };
-
-// The character of the key a `code` names on a US keyboard, which Option does not change.
-function charOfCode(code: string) {
-  const letterOrDigit = /^(?:Key([A-Z])|Digit([0-9]))$/.exec(code);
-  return letterOrDigit ? (letterOrDigit[1] ?? letterOrDigit[2])?.toLowerCase() : CODE_CHARS[code];
-}
-
-// The key of the settings (or Shift+Enter) that a key event is; Ghostty compares the character the key makes, case folded, and the exact set of modifiers.
-// With Option held, macOS makes another character (Option+B is ∫), so a one-character key is also compared with the character of the physical key.
-function keybindOf(event: KeyboardEvent) {
-  const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
-  const physical = event.altKey ? charOfCode(event.code) : undefined;
-  return keybinds.find(
-    (b) => (b.key === key || b.key === physical) && b.shift === event.shiftKey && b.ctrl === event.ctrlKey && b.alt === event.altKey && b.meta === event.metaKey,
-  );
+  return { fontFamily: [...(chosenFont.family ? [JSON.stringify(chosenFont.family)] : []), DEFAULT_FONT].join(", "), fontSize: chosenFont.size, fontWeight: "normal", theme: xtermTheme() };
 }
 
 // Draws the font and colors in every terminal and in the panes around them.
@@ -240,27 +208,18 @@ function drawLook() {
   for (const { host } of shownInstances()) if (host) host.style.background = termColors()?.background ?? "";
 }
 
-// Draws the font chosen in the settings in every terminal (null: Ghostty's family and size, A-13).
-export function applyTerminalFont(next: { family: string | null; size: number } | null) {
+// Draws the font chosen in the settings in every terminal (A-20).
+export function applyTerminalFont(next: { family: string | null; size: number }) {
   chosenFont = next;
   drawLook();
   // The size of a cell changed with the font: the terminals shown fit their panes again.
   fitSoon();
 }
 
-// Draws the theme chosen in the settings (A-14, A-15) in every terminal (null: the colors of Ghostty's settings, else the app's own).
+// Draws the theme chosen in the settings (A-14, A-15) in every terminal (null: the app's own).
 export function applyTerminalTheme(next: ThemeColors | null) {
   themeColors = next;
   drawLook();
-}
-
-// Draws Ghostty's imported settings in every terminal and in the pane around them (null: the app's own font and keys).
-export function applyTerminalSettings(next: TerminalSettings | null) {
-  settings = next;
-  keybinds = [...(next?.keybinds ?? []), SHIFT_ENTER];
-  drawLook();
-  // The size of a cell changed with the font: the terminals shown fit their panes again.
-  fitSoon();
 }
 
 // The text an OSC 52 request (the data after `52;`: the target, `;`, base64 of UTF-8) asks to put in the clipboard.
@@ -384,13 +343,13 @@ function newInstance(source: TermSource, owner: string): Instance {
     instance.pending += data;
     sendKeys(instance);
   });
-  // A key of the settings sends its text in place of the key. All three events of the key are kept from xterm.js, or its keypress would print the character too; the text goes once, at the keydown.
+  // Shift+Enter makes a newline in the input of Claude Code, which a plain Enter would send. ESC CR is what Orca sends for it when the program has not asked for the Kitty protocol, which xterm.js has none of.
+  // All three events of the key are kept from xterm.js, or its keypress would send Enter too; the text goes once, at the keydown.
   term.attachCustomKeyEventHandler((event) => {
-    const bind = composing(event) ? undefined : keybindOf(event);
-    if (!bind) return true;
+    if (composing(event) || event.key !== "Enter" || !event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return true;
     if (event.type === "keydown") {
       event.preventDefault();
-      instance.pending += bind.text;
+      instance.pending += "\x1b\r";
       sendKeys(instance);
     }
     return false;
@@ -868,7 +827,7 @@ export function initOrcaTerminal(report: (e: unknown) => void, openFileLink: (so
   // The system's appearance picks the light or the dark colors (unless the settings fix it, then a change of it draws nothing new).
   darkScheme.addEventListener("change", () => {
     if (themeColors && themeColors.appearance !== "system") return;
-    applyTerminalSettings(settings);
+    drawLook();
   });
   // A hidden window stops the reads and the streams; shown again, the terminals that are shown start again (a stream sends its screen anew).
   document.addEventListener("visibilitychange", () => {

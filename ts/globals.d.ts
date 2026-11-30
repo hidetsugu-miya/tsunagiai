@@ -93,7 +93,7 @@ interface XTerm {
   dispose(): void;
   loadAddon(addon: unknown): void;
   onData(listener: (data: string) => void): { dispose(): void };
-  // The options that are set while the terminal lives (A-13): the font of Ghostty's settings and the colors of the theme (A-14).
+  // The options that are set while the terminal lives: the font (A-20) and the colors of the theme (A-14).
   options: { fontFamily: string; fontSize: number; fontWeight: string | number; theme: Record<string, unknown> };
   // `handler` gets the data of each OSC sequence with the number `ident` (OSC 52 asks for the clipboard); true says it was handled.
   parser: { registerOscHandler(ident: number, handler: (data: string) => boolean): { dispose(): void } };

@@ -22,12 +22,32 @@ use tauri::AppHandle;
 #[cfg(test)]
 use ts_rs::TS;
 
-use crate::{
-    accounts::write_atomic,
-    auth::config_dir,
-    ghostty::{PaletteColor, TerminalColors},
-    orca_link::orca_dir,
-};
+use crate::{accounts::write_atomic, auth::config_dir, orca_link::orca_dir};
+
+/// One color of the palette (0 to 255) as `#rrggbb`.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(test, derive(TS))]
+#[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
+pub struct PaletteColor {
+    pub index: u8,
+    pub color: String,
+}
+
+/// The colors of a terminal, each `#rrggbb`; a color that is `None` stays the app's.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(test, derive(TS))]
+#[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
+#[serde(rename_all = "camelCase")]
+pub struct TerminalColors {
+    pub background: Option<String>,
+    pub foreground: Option<String>,
+    pub cursor: Option<String>,
+    pub cursor_accent: Option<String>,
+    pub selection_background: Option<String>,
+    pub selection_foreground: Option<String>,
+    /// Sorted by index.
+    pub palette: Vec<PaletteColor>,
+}
 
 const SELECTION_FILE: &str = "terminal-theme.json";
 const CATALOG: &str = include_str!("orca_themes.json");

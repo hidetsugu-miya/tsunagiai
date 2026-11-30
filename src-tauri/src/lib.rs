@@ -18,7 +18,6 @@ pub mod formation_page;
 pub mod formation_remote;
 pub mod formation_reply;
 pub mod formation_server;
-pub mod ghostty;
 pub mod gmail;
 pub mod icloud;
 pub mod identity;
@@ -591,8 +590,6 @@ pub fn run() {
             database::favorites::database_favorite_set,
             markdown_patch::markdown_split,
             markdown_patch::markdown_patch,
-            ghostty::ghostty_saved,
-            ghostty::ghostty_import,
             orca_theme::terminal_themes,
             orca_theme::terminal_theme_set,
             orca_titles::orca_titles,

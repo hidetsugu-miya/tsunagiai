@@ -501,7 +501,7 @@ describe("orca: the window of a tab (A-46)", () => {
     });
 
     it("takes the font of the editor from the settings", async () => {
-      await openFileWindow(memo, { font_settings: { app: { family: null, size: 14, ghostty: false }, mail: { family: null, size: 14, ghostty: false }, calendar: { family: null, size: 14, ghostty: false }, todoList: { family: null, size: 14, ghostty: false }, todoWork: { family: null, size: 14, ghostty: false }, slack: { family: null, size: 14, ghostty: false }, orcaList: { family: null, size: 14, ghostty: false }, orcaPane: { family: null, size: 14, ghostty: false }, orcaWork: { family: null, size: 13, ghostty: true }, editor: { family: "Menlo", size: 16, ghostty: false }, mono: { family: null, size: 14, ghostty: false } } });
+      await openFileWindow(memo, { font_settings: { app: { family: null, size: 14 }, mail: { family: null, size: 14 }, calendar: { family: null, size: 14 }, todoList: { family: null, size: 14 }, todoWork: { family: null, size: 14 }, slack: { family: null, size: 14 }, orcaList: { family: null, size: 14 }, orcaPane: { family: null, size: 14 }, orcaWork: { family: null, size: 13 }, editor: { family: "Menlo", size: 16 }, mono: { family: null, size: 14 } } });
       expect(await browser.execute(() => [document.documentElement.style.getPropertyValue("--editor-family"), document.documentElement.style.getPropertyValue("--editor-size")])).toEqual(['"Menlo", ui-monospace, Menlo, monospace', "16px"]);
     });
 

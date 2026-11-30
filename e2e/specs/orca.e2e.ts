@@ -4,7 +4,7 @@ import type { OrcaSaved } from "../../ts/bindings/OrcaSaved";
 import type { OrcaStarted } from "../../ts/bindings/OrcaStarted";
 import type { PaneLayout } from "../../ts/bindings/PaneLayout";
 import type { PaneNode } from "../../ts/bindings/PaneNode";
-import { askScreen, boot, callsOf, claudeReady, chooseAppearance, chooseOption, chooseTheme, copiedTexts, count, databaseRecords, fire, formationEntry, formationList, fontSettings, ghosttyImport, holds, huge, image, inbox, isoDate, jiraDetail, jiraProject, listedChild, logged, mock, note, onceId, orcaRow, orcaTerminal, orcaWorktree, PNG, popoutTab, rejects, release, sendClaudeCode, sendPopout, sendStream, sendTerm, setClock, slackLoad, setDark, stubClipboard, terminalThemes, textsOf, timers, todoData, waitForCalls, waitForCard, waitForCount, WARN_CARDS, CARD, CARDS } from "../support";
+import { askScreen, boot, callsOf, claudeReady, chooseAppearance, chooseOption, chooseTheme, copiedTexts, count, databaseRecords, fire, formationEntry, formationList, fontSettings, holds, huge, image, inbox, isoDate, jiraDetail, jiraProject, listedChild, logged, mock, note, onceId, orcaRow, orcaTerminal, orcaWorktree, PNG, popoutTab, rejects, release, sendClaudeCode, sendPopout, sendStream, sendTerm, setClock, slackLoad, setDark, stubClipboard, terminalThemes, textsOf, timers, todoData, waitForCalls, waitForCard, waitForCount, WARN_CARDS, CARD, CARDS } from "../support";
 import { beside, claudeTab, CONTENT, filesToggle, onThisMachine, openOrca, orcaOverview, pickItem, project, sample, selectedTab, showAgain, streamList, studio, tabOf, tabTitles, typeIn, waitForText, worktrees } from "../orca-support";
 
 // example-app with a second worktree, so that the plus asks which one (A-16); example-api keeps its one.
@@ -2905,23 +2905,7 @@ describe("orca: this machine's stream once it is paired (A-12)", () => {
   });
 });
 
-describe("orca: Ghostty's settings in the terminals (A-13)", () => {
-  const colors = { background: "#112233", foreground: "#ddeeff", cursor: null, cursorAccent: null, selectionBackground: null, selectionForeground: null, palette: [{ index: 1, color: "#ff0000" }] };
-  // Imported settings with a font, colors for both appearances (so the system's does not matter) and two keys.
-  const saved = ghosttyImport({
-    settings: {
-      fontFamilies: ["Example Mono"],
-      fontSize: 15,
-      fontThicken: true,
-      light: colors,
-      dark: colors,
-      keybinds: [
-        { key: "Delete", shift: false, ctrl: false, alt: false, meta: false, text: "\x08" },
-        { key: "Enter", shift: false, ctrl: true, alt: false, meta: false, text: "\n" },
-      ],
-    },
-  });
-
+describe("orca: terminal keys", () => {
   // A keydown on the terminal shown, as the key event xterm.js listens for.
   const press = (init: KeyboardEventInit) =>
     browser.execute(
@@ -2933,89 +2917,28 @@ describe("orca: Ghostty's settings in the terminals (A-13)", () => {
       init,
     );
 
-  it("keeps the app's own font until something is imported", async () => {
-    await openTerminal();
-    const own = await look();
-    expect(own.size).toBe("13px");
-    expect(own.family).not.toContain("Example Mono");
-    expect(own.weight).toBe("400");
-  });
-
-  it("draws the terminal with the font of the import saved before", async () => {
-    await openTerminal({ ghostty_saved: saved });
-    expect(await look()).toMatchObject({ size: "15px", weight: "500" });
-    expect((await look()).family).toContain("Example Mono");
-  });
-
-  it("draws the terminals again with an import made in the settings, with no restart", async () => {
-    await openTerminal();
-    await $("#nav-settings").click();
-    await $("#settings-tab-orca").click();
-    const imported = await mock("ghostty_import", saved);
-    await $("#ghostty-import").click();
-    await waitForCalls(imported);
-    await $("#nav-orca").click();
-    await browser.waitUntil(async () => (await look()).size === "15px", { timeoutMsg: "the terminal never took the font" });
-    expect((await look()).family).toContain("Example Mono");
-  });
-
-  it("sends the text of a key of the import in place of the key", async () => {
-    const input = await openTerminal({ ghostty_saved: saved });
-    await press({ key: "Delete" });
-    expect(await waitForCalls(input)).toEqual([{ handle: "term_example-app", text: "\x08" }]);
-    await press({ key: "Enter", ctrlKey: true });
-    await waitForCalls(input, 2);
-    expect(await callsOf(input)).toEqual([
-      { handle: "term_example-app", text: "\x08" },
-      { handle: "term_example-app", text: "\n" },
-    ]);
-  });
-
-  it("sends a newline for Shift+Enter, with or without an import", async () => {
+  it("sends a newline for Shift+Enter", async () => {
     const input = await openTerminal();
     await press({ key: "Enter", shiftKey: true });
     expect(await waitForCalls(input)).toEqual([{ handle: "term_example-app", text: "\x1b\r" }]);
   });
-
-  it("matches an Alt key by its physical key, since Option makes another character on macOS", async () => {
-    const altB = { key: "b", shift: false, ctrl: false, alt: true, meta: false, text: "\x1bb" };
-    const input = await openTerminal({ ghostty_saved: ghosttyImport({ settings: { ...saved.settings, keybinds: [altB] } }) });
-    // Option+B makes ∫ on a US keyboard; the physical key is KeyB.
-    await press({ key: "∫", code: "KeyB", altKey: true });
-    expect(await waitForCalls(input)).toEqual([{ handle: "term_example-app", text: "\x1bb" }]);
-  });
-
-  it("lets a key of the import for Shift+Enter take the place of the newline", async () => {
-    const shiftEnter = { key: "Enter", shift: true, ctrl: false, alt: false, meta: false, text: "\n" };
-    const input = await openTerminal({ ghostty_saved: ghosttyImport({ settings: { ...saved.settings, keybinds: [shiftEnter] } }) });
-    await press({ key: "Enter", shiftKey: true });
-    expect(await waitForCalls(input)).toEqual([{ handle: "term_example-app", text: "\n" }]);
-  });
 });
 
-// A-20: the fonts chosen in the settings. The terminals take the family and the size of the choice in place of Ghostty's, until the choice follows Ghostty again.
+// A-20: the fonts chosen in the settings.
 describe("orca: the fonts of the screens (A-20)", () => {
-  const imported = ghosttyImport({ settings: { fontFamilies: ["Example Mono"], fontSize: 15, fontThicken: true, light: null, dark: null, keybinds: [] } });
-  const menlo = fontSettings({ orcaWork: { family: "Menlo", size: 18, ghostty: false } });
+  const menlo = fontSettings({ orcaWork: { family: "Menlo", size: 18 } });
 
-  it("draws the terminal with the family and size chosen, with the app's own after them and no thickening", async () => {
-    await openTerminal({ ghostty_saved: imported, font_settings: menlo });
+  it("draws the terminal with the family and size chosen, with the app's own after them", async () => {
+    await openTerminal({ font_settings: menlo });
     await browser.waitUntil(async () => (await look()).size === "18px", { timeoutMsg: "the terminal never took the size" });
     const chosen = await look();
     expect(chosen.family).toContain("Menlo");
-    expect(chosen.family).not.toContain("Example Mono");
     expect(chosen.weight).toBe("400");
   });
 
-  it("keeps Ghostty's font while the choice follows it, whatever family and size the choice holds", async () => {
-    await openTerminal({ ghostty_saved: imported, font_settings: fontSettings({ orcaWork: { family: "Menlo", size: 18, ghostty: true } }) });
-    expect(await look()).toMatchObject({ size: "15px", weight: "500" });
-    expect((await look()).family).toContain("Example Mono");
-  });
-
-  it("draws the terminals again with a font chosen in the settings, with no restart, and with Ghostty's again when it is chosen", async () => {
-    await openTerminal({ ghostty_saved: imported });
-    expect((await look()).size).toBe("15px");
+  it("draws the terminals again with a font chosen in the settings, with no restart, and back to the default when system standard is chosen", async () => {
+    await openTerminal();
+    expect((await look()).size).toBe("13px");
     await $("#nav-settings").click();
     await $("#settings-tab-font").click();
     const set = await mock("font_settings_set", menlo);
@@ -3025,16 +2948,15 @@ describe("orca: the fonts of the screens (A-20)", () => {
     await browser.waitUntil(async () => (await look()).size === "18px", { timeoutMsg: "the terminal never took the font" });
     expect((await look()).family).toContain("Menlo");
     await $("#nav-settings").click();
-    const back = await mock("font_settings_set", fontSettings({ orcaWork: { family: "Menlo", size: 18, ghostty: true } }));
-    await chooseOption("font-orca-work-family", "ghostty");
+    const back = await mock("font_settings_set", fontSettings());
+    await chooseOption("font-orca-work-family", "own");
     await waitForCalls(back);
     await $("#nav-orca").click();
-    await browser.waitUntil(async () => (await look()).size === "15px", { timeoutMsg: "the terminal never took Ghostty's font again" });
-    expect((await look()).family).toContain("Example Mono");
+    await browser.waitUntil(async () => (await look()).size === "13px", { timeoutMsg: "the terminal never went back to the default font" });
   });
 
   it("draws the project list with its own family and size, and the work space of the terminals apart", async () => {
-    await openOrca(orcaOverview(sample(), worktrees()), { font_settings: fontSettings({ orcaList: { family: "Menlo", size: 21, ghostty: false } }) });
+    await openOrca(orcaOverview(sample(), worktrees()), { font_settings: fontSettings({ orcaList: { family: "Menlo", size: 21 } }) });
     const listSize = () => browser.execute(() => getComputedStyle(document.getElementById("orca-list")!).fontSize);
     await browser.waitUntil(async () => (await listSize()) === "21px", { timeoutMsg: "the list never took the size" });
     expect(await browser.execute(() => getComputedStyle(document.getElementById("orca-work")!).fontSize)).toBe("14px");
@@ -3050,7 +2972,7 @@ describe("orca: the fonts of the screens (A-20)", () => {
   const rootVar = (name: string) => browser.execute((n) => document.documentElement.style.getPropertyValue(n), name);
 
   it("draws the chat and the file pane with the family and size chosen for the pane, apart from the project list and the terminals", async () => {
-    await openOrca(orcaOverview(sample(), worktrees()), { font_settings: fontSettings({ orcaPane: { family: "Menlo", size: 21, ghostty: false } }) });
+    await openOrca(orcaOverview(sample(), worktrees()), { font_settings: fontSettings({ orcaPane: { family: "Menlo", size: 21 } }) });
     await browser.waitUntil(async () => (await drawn("orca-work")).size === "21px", { timeoutMsg: "the work pane never took the size" });
     expect((await drawn("orca-work")).family).toContain("Menlo");
     expect(await drawn("orca-files")).toEqual(await drawn("orca-work"));
@@ -3069,7 +2991,7 @@ describe("orca: the fonts of the screens (A-20)", () => {
   });
 
   it("draws the work pane with the family of the whole app when none is chosen for it, and not its size", async () => {
-    await openOrca(orcaOverview(sample(), worktrees()), { font_settings: fontSettings({ app: { family: "Menlo", size: 20, ghostty: false } }) });
+    await openOrca(orcaOverview(sample(), worktrees()), { font_settings: fontSettings({ app: { family: "Menlo", size: 20 } }) });
     await browser.waitUntil(async () => (await drawn("orca-work")).family.includes("Menlo"), { timeoutMsg: "the work pane never took the family of the app" });
     // The size of the whole app does not reach a place.
     expect((await drawn("orca-work")).size).toBe("14px");
@@ -3098,23 +3020,6 @@ describe("orca: the terminal colors (A-14, A-15)", () => {
     await setDark(false);
     await browser.waitUntil(async () => (await look()).pane === light.pane, { timeoutMsg: "the terminal never went back to the light theme" });
     expect(await colorsNow()).toEqual(light);
-  });
-
-  it("prefers the theme to the colors of the Ghostty import, and keeps the import's font", async () => {
-    const colors = { background: "#112233", foreground: "#ddeeff", cursor: null, cursorAccent: null, selectionBackground: null, selectionForeground: null, palette: [] };
-    const imported = ghosttyImport({ settings: { fontFamilies: ["Example Mono"], fontSize: 15, fontThicken: false, light: colors, dark: colors, keybinds: [] } });
-    await openTerminal({ terminal_themes: chosen, ghostty_saved: imported });
-    await setDark(true);
-    await browser.waitUntil(async () => (await look()).pane === dark.pane, { timeoutMsg: "the terminal never took the dark theme" });
-    expect(await colorsNow()).toEqual(dark);
-    expect((await look()).size).toBe("15px");
-  });
-
-  it("draws the colors of the Ghostty import while no theme could be read", async () => {
-    const colors = { background: "#112233", foreground: "#ddeeff", cursor: null, cursorAccent: null, selectionBackground: null, selectionForeground: null, palette: [] };
-    const imported = ghosttyImport({ settings: { fontFamilies: [], fontSize: null, fontThicken: false, light: colors, dark: colors, keybinds: [] } });
-    await openTerminal({ terminal_themes: rejects("テーマを読めません"), ghostty_saved: imported });
-    expect(await colorsNow()).toEqual({ pane: "rgb(17, 34, 51)", color: "rgb(221, 238, 255)" });
   });
 
   it("draws the terminals again with a theme chosen in the settings, with no restart", async () => {

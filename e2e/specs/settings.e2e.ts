@@ -1,7 +1,7 @@
 import type { NotionAccount } from "../../ts/bindings/NotionAccount";
 import type { SentryConnection } from "../../ts/bindings/SentryConnection";
 import { typeIn } from "../orca-support";
-import { account, boot, thread, copiedTexts, logLine, skill, stubClipboard, checked, chooseAppearance, chooseOption, fire, fontSettings, formationConsent, chooseTheme, ghosttyImport, hiddenChannel, huge, image, claudeKeyReady, claudeLoggedOut, claudeMissing, claudeReady, claudeSettings, connection, count, emitEvent, holds, inbox, mock, note, PNG, rejects, onceId, release, sendClaudeCode, slackLoad, socketStatus, workspace, terminalThemes, textsOf, timeline, todoData, todoPrompt, waitForCalls, waitForCount, waitForText, weekOfToday, callsOf, CARD, CARDS, waitForLog } from "../support";
+import { account, boot, thread, copiedTexts, logLine, skill, stubClipboard, checked, chooseAppearance, chooseOption, fire, fontSettings, formationConsent, chooseTheme, hiddenChannel, huge, image, claudeKeyReady, claudeLoggedOut, claudeMissing, claudeReady, claudeSettings, connection, count, emitEvent, holds, inbox, mock, note, PNG, rejects, onceId, release, sendClaudeCode, slackLoad, socketStatus, workspace, terminalThemes, textsOf, timeline, todoData, todoPrompt, waitForCalls, waitForCount, waitForText, weekOfToday, callsOf, CARD, CARDS, waitForLog } from "../support";
 
 type Tab = "google" | "icloud" | "calendar" | "todoist" | "slack" | "notion" | "claude" | "skill" | "plugins" | "orca" | "menu" | "font" | "update" | "log";
 
@@ -1423,70 +1423,6 @@ describe("settings: update", () => {
   });
 });
 
-describe("settings: Ghostty (the Orca tab)", () => {
-  // The app with `fixtures` added, and the settings screen open on the Orca tab.
-  async function openOrcaTab(fixtures: Record<string, unknown> = {}) {
-    await boot({ inbox: inbox(), slack_load: slackLoad, slack_check: checked([]), claude_status: claudeMissing, ...fixtures });
-    await $("#nav-settings").click();
-    await openTab("orca");
-    await expect($("#settings-panel-orca")).toBeDisplayed();
-  }
-
-  const status = () => $("#ghostty-items .status");
-
-  it("says nothing has been imported yet, and asks nothing of Ghostty by itself", async () => {
-    await openOrcaTab();
-    await expect(status()).toHaveText("未取り込み");
-    await expect($("#ghostty-items .item-meta")).toHaveText("まだ取り込んでいません");
-    await expect($("#ghostty-import")).toBeEnabled();
-    expect(await callsOf("ghostty_import")).toEqual([]);
-  });
-
-  it("imports with the button, and lists the files read, the entries taken and the entries left with the reason", async () => {
-    await openOrcaTab();
-    const imported = await mock(
-      "ghostty_import",
-      ghosttyImport({
-        imported: ["font-size = 14", "theme = light:Paper,dark:Dracula", "keybind = delete=text:\\x08"],
-        skipped: [
-          { entry: "window-width = 100", reason: "対応していません" },
-          { entry: "theme = Nope", reason: "テーマ Nope が見つかりません" },
-        ],
-        files: ["~/.config/ghostty/config", "~/Library/Application Support/com.mitchellh.ghostty/config.ghostty"],
-      }),
-    );
-    await $("#ghostty-import").click();
-    expect(await waitForCalls(imported)).toEqual([null]);
-    await expect(status()).toHaveText("取り込み済み");
-    await expect($("#ghostty-items .item-meta")).toHaveText("読んだファイル: ~/.config/ghostty/config、~/Library/Application Support/com.mitchellh.ghostty/config.ghostty");
-    await expect($("#ghostty-imported h3")).toHaveText("取り込んだ項目（3）");
-    expect(await textsOf("#ghostty-imported li code")).toEqual(["font-size = 14", "theme = light:Paper,dark:Dracula", "keybind = delete=text:\\x08"]);
-    await expect($("#ghostty-skipped h3")).toHaveText("取り込めなかった項目（2）");
-    expect(await textsOf("#ghostty-skipped li code")).toEqual(["window-width = 100", "theme = Nope"]);
-    expect(await textsOf("#ghostty-skipped .ghostty-reason")).toEqual(["対応していません", "テーマ Nope が見つかりません"]);
-    await expect($("#ghostty-import")).toBeEnabled();
-  });
-
-  it("shows the import saved before, without reading the config again", async () => {
-    await openOrcaTab({ ghostty_saved: ghosttyImport({ imported: ["font-size = 14"], skipped: [] }) });
-    await expect(status()).toHaveText("取り込み済み");
-    await expect($("#ghostty-imported h3")).toHaveText("取り込んだ項目（1）");
-    await expect($("#ghostty-skipped h3")).toHaveText("取り込めなかった項目（0）");
-    expect(await count("#ghostty-skipped li")).toBe(0);
-    expect(await callsOf("ghostty_import")).toEqual([]);
-  });
-
-  it("shows the message when the config cannot be read, and keeps the import it had", async () => {
-    await openOrcaTab({ ghostty_saved: ghosttyImport({ imported: ["font-size = 14"] }) });
-    await mock("ghostty_import", rejects("Ghostty の設定ファイルが見つかりません。探した場所: ~/.config/ghostty/config.ghostty"));
-    await $("#ghostty-import").click();
-    await expect($(CARD)).toHaveText("Ghostty の設定ファイルが見つかりません。探した場所: ~/.config/ghostty/config.ghostty");
-    await expect(status()).toHaveText("取り込み済み");
-    await expect($("#ghostty-imported h3")).toHaveText("取り込んだ項目（1）");
-    await expect($("#ghostty-import")).toBeEnabled();
-  });
-});
-
 // A-37 (#893): the PCs that the owner agreed to put tsunagiai-mcp on, in the Orca tab.
 describe("settings: the PCs with the server of the orchestration (the Orca tab)", () => {
   async function openOrcaTab(fixtures: Record<string, unknown> = {}) {
@@ -1556,12 +1492,12 @@ describe("settings: the PCs with the server of the orchestration (the Orca tab)"
 });
 
 describe("settings: the 開発 tab (the tab `orca`) has no card of the target (A-6)", () => {
-  it("has the cards of the terminal colors, the editor, Ghostty's settings, the PCs with the server and this machine's Orca, and none of the target", async () => {
+  it("has the cards of the terminal colors, the editor, the PCs with the server and this machine's Orca, and none of the target", async () => {
     await boot({ inbox: inbox(), slack_load: slackLoad, slack_check: checked([]), claude_status: claudeMissing });
     await $("#nav-settings").click();
     await openTab("orca");
     await expect($("#settings-panel-orca")).toBeDisplayed();
-    expect(await textsOf("#settings-panel-orca > .card h2")).toEqual(["ターミナルの配色", "エディタ", "Ghostty の設定", "サーバーを置いた PC", "このマシンの Orca"]);
+    expect(await textsOf("#settings-panel-orca > .card h2")).toEqual(["ターミナルの配色", "エディタ", "サーバーを置いた PC", "このマシンの Orca"]);
     expect(await count("#orca-target-items, #orca-target-help")).toBe(0);
   });
 });
@@ -1676,9 +1612,9 @@ describe("settings: terminal colors (the Orca tab, A-14, A-15)", () => {
       slot,
     );
 
-  it("puts the card of the colors above the card of Ghostty, with a row for the light and one for the dark appearance", async () => {
+  it("puts the card of the colors at the top, with a row for the light and one for the dark appearance", async () => {
     await openOrcaTab({ terminal_themes: terminalThemes() });
-    expect(await textsOf("#settings-panel-orca > .card h2")).toEqual(["ターミナルの配色", "エディタ", "Ghostty の設定", "サーバーを置いた PC", "このマシンの Orca"]);
+    expect(await textsOf("#settings-panel-orca > .card h2")).toEqual(["ターミナルの配色", "エディタ", "サーバーを置いた PC", "このマシンの Orca"]);
     expect(await textsOf("#terminal-theme-items .item-name")).toEqual(["外観", "ライト", "ダーク"]);
     expect(await textsOf("#terminal-theme-items .item-meta")).toEqual(["ターミナルが使うテーマ", "ライトの外観で使うテーマ", "ダークの外観で使うテーマ"]);
   });
@@ -1768,7 +1704,7 @@ describe("settings: terminal colors (the Orca tab, A-14, A-15)", () => {
   });
 });
 
-// A-18: the editor card, between the card of the colors and the card of Ghostty. Rust brings the value into 100 to 3000 ms in steps of 100 (unit tests); here the field shows what Rust answers, and sends what was typed.
+// A-18: the editor card, below the card of the colors. Rust brings the value into 100 to 3000 ms in steps of 100 (unit tests); here the field shows what Rust answers, and sends what was typed.
 describe("settings: editor (the Orca tab, A-18)", () => {
   async function openOrcaTab(fixtures: Record<string, unknown> = {}) {
     await boot({ inbox: inbox(), slack_load: slackLoad, slack_check: checked([]), claude_status: claudeMissing, ...fixtures });
@@ -1790,7 +1726,7 @@ describe("settings: editor (the Orca tab, A-18)", () => {
       text,
     );
 
-  it("has a card above Ghostty's with the time before the automatic save, 1000 ms to start with", async () => {
+  it("has a card below the terminal colors with the time before the automatic save, 1000 ms to start with", async () => {
     await openOrcaTab();
     expect(await textsOf("#editor-items .item-name")).toEqual(["自動保存までの時間"]);
     await expect($("#editor-autosave")).toHaveValue("1000");
@@ -1910,10 +1846,10 @@ describe("settings: fonts (the Font tab, A-20)", () => {
     expect(await callsOf("font_settings_set")).toEqual([]);
   });
 
-  it("offers the families of this Mac after the system's, and Ghostty's only for the work space of Orca", async () => {
+  it("offers the families of this Mac after the system's", async () => {
     await openFontTab();
     expect(await options("font-mail-family")).toEqual(["システム標準", "Hiragino Sans", "Menlo", "Times New Roman"]);
-    expect(await options("font-orca-work-family")).toEqual(["システム標準", "Ghostty の設定に従う", "Hiragino Sans", "Menlo", "Times New Roman"]);
+    expect(await options("font-orca-work-family")).toEqual(["システム標準", "Hiragino Sans", "Menlo", "Times New Roman"]);
     expect(await options("font-editor-family")).toEqual(["システム標準", "Hiragino Sans", "Menlo", "Times New Roman"]);
     for (const id of ["font-app-family", "font-orca-pane-family", "font-mono-family"]) expect(await options(id)).toEqual(["システム標準", "Hiragino Sans", "Menlo", "Times New Roman"]);
   });
@@ -1928,22 +1864,23 @@ describe("settings: fonts (the Font tab, A-20)", () => {
     expect(await selectedText("font-mail-size")).toBe("14 px");
   });
 
-  it("shows the saved choice: the families, the sizes, and the terminals following Ghostty with no size to choose", async () => {
-    await openFontTab({ font_settings: fontSettings({ mail: { family: "Menlo", size: 16, ghostty: false } }) });
+  it("shows the saved choice: the families and the sizes", async () => {
+    await openFontTab({ font_settings: fontSettings({ mail: { family: "Menlo", size: 16 } }) });
     expect(await selectedText("font-mail-family")).toBe("Menlo");
     expect(await selectedText("font-mail-size")).toBe("16 px");
-    expect(await selectedText("font-orca-work-family")).toBe("Ghostty の設定に従う");
-    await expect($("#font-orca-work-size")).toBeDisabled();
+    expect(await selectedText("font-orca-work-family")).toBe("システム標準");
+    expect(await selectedText("font-orca-work-size")).toBe("13 px");
+    await expect($("#font-orca-work-size")).toBeEnabled();
     await expect($("#font-mail-size")).toBeEnabled();
   });
 
   it("keeps a saved family this Mac lacks in the select, and says so", async () => {
-    await openFontTab({ font_settings: fontSettings({ slack: { family: "Gone Sans", size: 14, ghostty: false } }) });
+    await openFontTab({ font_settings: fontSettings({ slack: { family: "Gone Sans", size: 14 } }) });
     expect(await selectedText("font-slack-family")).toBe("Gone Sans（この Mac にありません）");
   });
 
   it("applies the saved choice at the start, before the settings are opened", async () => {
-    await boot({ inbox: inbox(), slack_load: slackLoad, slack_check: checked([]), claude_status: claudeMissing, font_settings: fontSettings({ calendar: { family: "Menlo", size: 21, ghostty: false } }) });
+    await boot({ inbox: inbox(), slack_load: slackLoad, slack_check: checked([]), claude_status: claudeMissing, font_settings: fontSettings({ calendar: { family: "Menlo", size: 21 } }) });
     await browser.waitUntil(async () => (await fontOf("#calendar")).size === "21px", { timeoutMsg: "the calendar never took the size" });
     expect((await fontOf("#calendar")).family).toContain("Menlo");
     expect(await rootVar("--ff-calendar")).toBe('"Menlo", var(--ff-base)');
@@ -1951,25 +1888,25 @@ describe("settings: fonts (the Font tab, A-20)", () => {
   });
 
   it("draws a plain button of the screen with the family and size chosen too", async () => {
-    await boot({ inbox: inbox(), slack_load: slackLoad, slack_check: checked([]), claude_status: claudeMissing, font_settings: fontSettings({ calendar: { family: "Menlo", size: 21, ghostty: false } }) });
+    await boot({ inbox: inbox(), slack_load: slackLoad, slack_check: checked([]), claude_status: claudeMissing, font_settings: fontSettings({ calendar: { family: "Menlo", size: 21 } }) });
     // 11px of its own, times 21 / 14.
     await browser.waitUntil(async () => (await fontOf("#cal-today")).size === "16.5px", { timeoutMsg: "the button never took the size" });
     expect((await fontOf("#cal-today")).family).toContain("Menlo");
   });
 
   it("saves the size of a place whose family this Mac has lost, with the family it holds", async () => {
-    await openFontTab({ font_settings: fontSettings({ slack: { family: "Gone Sans", size: 14, ghostty: false } }) });
-    const set = await mock("font_settings_set", fontSettings({ slack: { family: "Gone Sans", size: 18, ghostty: false } }));
+    await openFontTab({ font_settings: fontSettings({ slack: { family: "Gone Sans", size: 14 } }) });
+    const set = await mock("font_settings_set", fontSettings({ slack: { family: "Gone Sans", size: 18 } }));
     await chooseOption("font-slack-size", "18");
-    expect(await waitForCalls(set)).toEqual([{ area: "slack", family: "Gone Sans", size: 18, ghostty: false }]);
+    expect(await waitForCalls(set)).toEqual([{ area: "slack", family: "Gone Sans", size: 18 }]);
     expect(await selectedText("font-slack-family")).toBe("Gone Sans（この Mac にありません）");
   });
 
   it("sends the family chosen and draws the screen with it at once", async () => {
     await openFontTab();
-    const set = await mock("font_settings_set", fontSettings({ mail: { family: "Hiragino Sans", size: 14, ghostty: false } }));
+    const set = await mock("font_settings_set", fontSettings({ mail: { family: "Hiragino Sans", size: 14 } }));
     await chooseOption("font-mail-family", "family:Hiragino Sans");
-    expect(await waitForCalls(set)).toEqual([{ area: "mail", family: "Hiragino Sans", size: 14, ghostty: false }]);
+    expect(await waitForCalls(set)).toEqual([{ area: "mail", family: "Hiragino Sans", size: 14 }]);
     await browser.waitUntil(async () => (await fontOf("#mail-area")).family.includes("Hiragino Sans"), { timeoutMsg: "the mail never took the family" });
     expect((await fontOf("#inbox-header")).family).toContain("Hiragino Sans");
     // The body of a text mail takes the family chosen for the mail screen in place of Gmail's.
@@ -1984,10 +1921,10 @@ describe("settings: fonts (the Font tab, A-20)", () => {
 
   it("sends the size chosen and draws the screen with it at once, text that sets its own size in the same ratio", async () => {
     await openFontTab();
-    const set = await mock("font_settings_set", fontSettings({ calendar: { family: null, size: 21, ghostty: false } }));
+    const set = await mock("font_settings_set", fontSettings({ calendar: { family: null, size: 21 } }));
     const before = await browser.execute(() => parseFloat(getComputedStyle(document.getElementById("cal-title")!).fontSize));
     await chooseOption("font-calendar-size", "21");
-    expect(await waitForCalls(set)).toEqual([{ area: "calendar", family: null, size: 21, ghostty: false }]);
+    expect(await waitForCalls(set)).toEqual([{ area: "calendar", family: null, size: 21 }]);
     await browser.waitUntil(async () => (await fontOf("#calendar")).size === "21px", { timeoutMsg: "the calendar never took the size" });
     // #cal-title is 20px of its own: 20 * 21 / 14.
     expect(before).toBe(20);
@@ -1997,9 +1934,9 @@ describe("settings: fonts (the Font tab, A-20)", () => {
 
   it("chooses the list and the work space of Todo apart", async () => {
     await openFontTab();
-    const set = await mock("font_settings_set", fontSettings({ todoList: { family: "Menlo", size: 18, ghostty: false } }));
+    const set = await mock("font_settings_set", fontSettings({ todoList: { family: "Menlo", size: 18 } }));
     await chooseOption("font-todo-list-size", "18");
-    expect(await waitForCalls(set)).toEqual([{ area: "todoList", family: null, size: 18, ghostty: false }]);
+    expect(await waitForCalls(set)).toEqual([{ area: "todoList", family: null, size: 18 }]);
     await browser.waitUntil(async () => (await fontOf("#projects")).size === "18px", { timeoutMsg: "the list never took the size" });
     expect((await fontOf("#todo-body")).size).toBe("14px");
     expect(await rootVar("--fs-todo-work")).toBe("");
@@ -2008,9 +1945,9 @@ describe("settings: fonts (the Font tab, A-20)", () => {
   it("gives the screens of Todo, Slack and Orca their own variables", async () => {
     await openFontTab();
     const answers = [
-      ["todoWork", { family: "Menlo", size: 16, ghostty: false }, "#todo-body", "font-todo-work-size", "16"],
-      ["slack", { family: "Menlo", size: 15, ghostty: false }, "#slack-list", "font-slack-size", "15"],
-      ["orcaList", { family: "Menlo", size: 17, ghostty: false }, "#orca-list", "font-orca-list-size", "17"],
+      ["todoWork", { family: "Menlo", size: 16 }, "#todo-body", "font-todo-work-size", "16"],
+      ["slack", { family: "Menlo", size: 15 }, "#slack-list", "font-slack-size", "15"],
+      ["orcaList", { family: "Menlo", size: 17 }, "#orca-list", "font-orca-list-size", "17"],
     ] as const;
     for (const [area, pick, selector, id, size] of answers) {
       const set = await mock("font_settings_set", fontSettings({ [area]: pick }));
@@ -2021,11 +1958,11 @@ describe("settings: fonts (the Font tab, A-20)", () => {
   });
 
   it("goes back to the system's font and size", async () => {
-    await openFontTab({ font_settings: fontSettings({ mail: { family: "Menlo", size: 20, ghostty: false } }) });
+    await openFontTab({ font_settings: fontSettings({ mail: { family: "Menlo", size: 20 } }) });
     await browser.waitUntil(async () => (await fontOf("#mail-area")).size === "20px");
     const set = await mock("font_settings_set", fontSettings());
     await chooseOption("font-mail-family", "own");
-    expect(await waitForCalls(set)).toEqual([{ area: "mail", family: null, size: 20, ghostty: false }]);
+    expect(await waitForCalls(set)).toEqual([{ area: "mail", family: null, size: 20 }]);
     await browser.waitUntil(async () => (await fontOf("#mail-area")).family.includes("Menlo") === false);
     expect(await rootVar("--ff-mail")).toBe("");
     expect(await rootVar("--fs-mail")).toBe("");
@@ -2033,24 +1970,23 @@ describe("settings: fonts (the Font tab, A-20)", () => {
     expect(await plainFamily()).toBe("Arial, Helvetica, sans-serif");
   });
 
-  it("stops following Ghostty when a family is chosen for the terminals, and follows again when Ghostty is chosen", async () => {
+  it("saves the family and size chosen for the terminals", async () => {
     await openFontTab();
-    const set = await mock("font_settings_set", fontSettings({ orcaWork: { family: "Menlo", size: 13, ghostty: false } }));
+    const set = await mock("font_settings_set", fontSettings({ orcaWork: { family: "Menlo", size: 13 } }));
     await chooseOption("font-orca-work-family", "family:Menlo");
-    expect(await waitForCalls(set)).toEqual([{ area: "orcaWork", family: "Menlo", size: 13, ghostty: false }]);
+    expect(await waitForCalls(set)).toEqual([{ area: "orcaWork", family: "Menlo", size: 13 }]);
     await expect($("#font-orca-work-size")).toBeEnabled();
-    const again = await mock("font_settings_set", fontSettings({ orcaWork: { family: "Menlo", size: 13, ghostty: true } }));
-    await chooseOption("font-orca-work-family", "ghostty");
-    expect(await waitForCalls(again)).toEqual([{ area: "orcaWork", family: "Menlo", size: 13, ghostty: true }]);
-    await expect($("#font-orca-work-size")).toBeDisabled();
-    expect(await selectedText("font-orca-work-family")).toBe("Ghostty の設定に従う");
+    const resized = await mock("font_settings_set", fontSettings({ orcaWork: { family: "Menlo", size: 16 } }));
+    await chooseOption("font-orca-work-size", "16");
+    expect(await waitForCalls(resized)).toEqual([{ area: "orcaWork", family: "Menlo", size: 16 }]);
+    expect(await selectedText("font-orca-work-size")).toBe("16 px");
   });
 
   it("gives the editor its variables, apart from the terminals", async () => {
     await openFontTab();
-    const set = await mock("font_settings_set", fontSettings({ editor: { family: "Menlo", size: 16, ghostty: false } }));
+    const set = await mock("font_settings_set", fontSettings({ editor: { family: "Menlo", size: 16 } }));
     await chooseOption("font-editor-size", "16");
-    expect(await waitForCalls(set)).toEqual([{ area: "editor", family: null, size: 16, ghostty: false }]);
+    expect(await waitForCalls(set)).toEqual([{ area: "editor", family: null, size: 16 }]);
     await browser.waitUntil(async () => (await rootVar("--editor-size")) === "16px");
     expect(await rootVar("--editor-family")).toBe('"Menlo", ui-monospace, Menlo, monospace');
   });
@@ -2070,10 +2006,10 @@ describe("settings: fonts (the Font tab, A-20)", () => {
   });
 
   it("sends the family chosen for the whole app, and draws the places at the system's family with it too", async () => {
-    await openFontTab({ font_settings: fontSettings({ mail: { family: "Hiragino Sans", size: 16, ghostty: false } }) });
-    const set = await mock("font_settings_set", fontSettings({ app: { family: "Menlo", size: 14, ghostty: false }, mail: { family: "Hiragino Sans", size: 16, ghostty: false } }));
+    await openFontTab({ font_settings: fontSettings({ mail: { family: "Hiragino Sans", size: 16 } }) });
+    const set = await mock("font_settings_set", fontSettings({ app: { family: "Menlo", size: 14 }, mail: { family: "Hiragino Sans", size: 16 } }));
     await chooseOption("font-app-family", "family:Menlo");
-    expect(await waitForCalls(set)).toEqual([{ area: "app", family: "Menlo", size: 14, ghostty: false }]);
+    expect(await waitForCalls(set)).toEqual([{ area: "app", family: "Menlo", size: 14 }]);
     await browser.waitUntil(async () => (await fontOf("body")).family.includes("Menlo"), { timeoutMsg: "the app never took the family" });
     expect(await rootVar("--ff-app")).toBe('"Menlo", -apple-system, sans-serif');
     // A place at the system's family follows it; a place with a family of its own keeps it.
@@ -2085,10 +2021,10 @@ describe("settings: fonts (the Font tab, A-20)", () => {
   });
 
   it("sends the size chosen for the whole app, and draws only the parts outside the places with it", async () => {
-    await openFontTab({ font_settings: fontSettings({ slack: { family: null, size: 16, ghostty: false } }) });
-    const set = await mock("font_settings_set", fontSettings({ app: { family: null, size: 21, ghostty: false }, slack: { family: null, size: 16, ghostty: false } }));
+    await openFontTab({ font_settings: fontSettings({ slack: { family: null, size: 16 } }) });
+    const set = await mock("font_settings_set", fontSettings({ app: { family: null, size: 21 }, slack: { family: null, size: 16 } }));
     await chooseOption("font-app-size", "21");
-    expect(await waitForCalls(set)).toEqual([{ area: "app", family: null, size: 21, ghostty: false }]);
+    expect(await waitForCalls(set)).toEqual([{ area: "app", family: null, size: 21 }]);
     await browser.waitUntil(async () => (await fontOf("body")).size === "21px", { timeoutMsg: "the app never took the size" });
     expect(await rootVar("--fs-app")).toBe("1.5");
     // The hint of a row (12px of its own) is outside the places: 12 * 21 / 14.
@@ -2099,7 +2035,7 @@ describe("settings: fonts (the Font tab, A-20)", () => {
   });
 
   it("keeps the settings inside the window at the largest size of the whole app", async () => {
-    await openFontTab({ font_settings: fontSettings({ app: { family: null, size: 32, ghostty: false } }) });
+    await openFontTab({ font_settings: fontSettings({ app: { family: null, size: 32 } }) });
     await browser.waitUntil(async () => (await fontOf("body")).size === "32px", { timeoutMsg: "the app never took the size" });
     const overflow = await browser.execute(() => {
       const check = (id: string) => {
@@ -2118,9 +2054,9 @@ describe("settings: fonts (the Font tab, A-20)", () => {
 
   it("sends the family and size chosen for the chat and the files of the work pane of Orca, and draws them at once", async () => {
     await openFontTab();
-    const set = await mock("font_settings_set", fontSettings({ orcaPane: { family: "Menlo", size: 21, ghostty: false } }));
+    const set = await mock("font_settings_set", fontSettings({ orcaPane: { family: "Menlo", size: 21 } }));
     await chooseOption("font-orca-pane-family", "family:Menlo");
-    expect(await waitForCalls(set)).toEqual([{ area: "orcaPane", family: "Menlo", size: 14, ghostty: false }]);
+    expect(await waitForCalls(set)).toEqual([{ area: "orcaPane", family: "Menlo", size: 14 }]);
     await browser.waitUntil(async () => (await fontOf("#orca-work")).size === "21px", { timeoutMsg: "the pane never took the size" });
     expect(await rootVar("--ff-orca-pane")).toBe('"Menlo", var(--ff-base)');
     expect(await rootVar("--fs-orca-pane")).toBe("1.5");
@@ -2137,9 +2073,9 @@ describe("settings: fonts (the Font tab, A-20)", () => {
 
   it("sends the family of the monospace text with no size that counts, and puts it in front of the stacks", async () => {
     await openFontTab();
-    const set = await mock("font_settings_set", fontSettings({ mono: { family: "Menlo", size: 14, ghostty: false } }));
+    const set = await mock("font_settings_set", fontSettings({ mono: { family: "Menlo", size: 14 } }));
     await chooseOption("font-mono-family", "family:Menlo");
-    expect(await waitForCalls(set)).toEqual([{ area: "mono", family: "Menlo", size: 14, ghostty: false }]);
+    expect(await waitForCalls(set)).toEqual([{ area: "mono", family: "Menlo", size: 14 }]);
     await browser.waitUntil(async () => (await rootVar("--ff-mono")) !== "", { timeoutMsg: "the monospace never took the family" });
     expect(await rootVar("--ff-mono")).toBe('"Menlo",');
     // The text of a mail is not a monospace stack: it keeps Gmail's family.
@@ -2154,11 +2090,11 @@ describe("settings: fonts (the Font tab, A-20)", () => {
   });
 
   it("goes back to the monospace stacks as they were when the system's is chosen", async () => {
-    await openFontTab({ font_settings: fontSettings({ mono: { family: "Menlo", size: 14, ghostty: false } }) });
+    await openFontTab({ font_settings: fontSettings({ mono: { family: "Menlo", size: 14 } }) });
     await browser.waitUntil(async () => (await rootVar("--ff-mono")) === '"Menlo",');
     const set = await mock("font_settings_set", fontSettings());
     await chooseOption("font-mono-family", "own");
-    expect(await waitForCalls(set)).toEqual([{ area: "mono", family: null, size: 14, ghostty: false }]);
+    expect(await waitForCalls(set)).toEqual([{ area: "mono", family: null, size: 14 }]);
     await browser.waitUntil(async () => (await rootVar("--ff-mono")) === "", { timeoutMsg: "the monospace never went back" });
     expect(await plainFamily()).toBe("Arial, Helvetica, sans-serif");
     expect(await codeFamily()).toBe("ui-monospace, monospace");
@@ -2170,7 +2106,7 @@ describe("settings: fonts (the Font tab, A-20)", () => {
       slack_load: slackLoad,
       slack_check: checked([]),
       claude_status: claudeMissing,
-      font_settings: fontSettings({ app: { family: "Menlo", size: 18, ghostty: false }, orcaPane: { family: null, size: 16, ghostty: false }, mono: { family: "Hiragino Sans", size: 14, ghostty: false } }),
+      font_settings: fontSettings({ app: { family: "Menlo", size: 18 }, orcaPane: { family: null, size: 16 }, mono: { family: "Hiragino Sans", size: 14 } }),
     });
     await browser.waitUntil(async () => (await fontOf("body")).size === "18px", { timeoutMsg: "the app never took the size" });
     expect((await fontOf("body")).family).toContain("Menlo");
