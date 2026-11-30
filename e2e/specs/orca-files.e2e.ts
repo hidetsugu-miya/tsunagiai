@@ -3340,8 +3340,8 @@ describe("orca: files and editor (A-18)", () => {
       return frame === null ? null : { src: frame.getAttribute("src"), sandbox: frame.getAttribute("sandbox") };
     });
   // Opens page.html (or `name`) with `content`, with `orca_file_preview_url` answering the made-up address, and waits for the frame.
-  async function openPage(content = "<h1>見出し</h1>\n", name = "page.html") {
-    await openFiles({ orca_files_list: withPage() });
+  async function openPage(content = "<h1>見出し</h1>\n", name = "page.html", fixtures: Record<string, unknown> = {}) {
+    await openFiles({ orca_files_list: withPage(), ...fixtures });
     await waitForCount("#orca-files-tree .orca-file", 4);
     const url = await mock("orca_file_preview_url", PREVIEW_URL);
     await mock("orca_file_read", html(content));
@@ -3401,12 +3401,13 @@ describe("orca: files and editor (A-18)", () => {
   });
 
   it("saves the typing that waits before it asks for the address of the preview (A-42)", async () => {
-    const url = await openPage();
+    const url = await openPage("<h1>見出し</h1>\n", "page.html", { editor_settings: { autosaveMs: 60000 } });
     await modeButton("ソース").click();
     const write = await mock("orca_file_write", holds);
     await mock(url, PREVIEW_URL);
     await type("<p>追記</p>\n");
     await waitForText("<h1>見出し</h1>\n<p>追記</p>\n");
+    expect(await callsOf(write)).toEqual([]);
     await modeButton("プレビュー").click();
     const [call] = (await waitForCalls(write)) as { content: string }[];
     expect(call.content).toBe("<h1>見出し</h1>\n<p>追記</p>\n");
