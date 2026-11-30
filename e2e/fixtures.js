@@ -144,17 +144,17 @@ const answers = {
   orca_git_worktrees: [],
   // A-20: the fonts of the screens are read at the start (the first values), and this Mac has three families; a spec that presses a select mocks `font_settings_set`.
   font_settings: {
-    app: { family: null, size: 14, ghostty: false },
-    mail: { family: null, size: 14, ghostty: false },
-    calendar: { family: null, size: 14, ghostty: false },
-    todoList: { family: null, size: 14, ghostty: false },
-    todoWork: { family: null, size: 14, ghostty: false },
-    slack: { family: null, size: 14, ghostty: false },
-    orcaList: { family: null, size: 14, ghostty: false },
-    orcaPane: { family: null, size: 14, ghostty: false },
-    orcaWork: { family: null, size: 13, ghostty: true },
-    editor: { family: null, size: 12.5, ghostty: false },
-    mono: { family: null, size: 14, ghostty: false },
+    app: { family: null, size: 14 },
+    mail: { family: null, size: 14 },
+    calendar: { family: null, size: 14 },
+    todoList: { family: null, size: 14 },
+    todoWork: { family: null, size: 14 },
+    slack: { family: null, size: 14 },
+    orcaList: { family: null, size: 14 },
+    orcaPane: { family: null, size: 14 },
+    orcaWork: { family: null, size: 13 },
+    editor: { family: null, size: 12.5 },
+    mono: { family: null, size: 14 },
   },
   font_families: ["Hiragino Sans", "Menlo", "Times New Roman"],
   // #676: the sidebar's first order, all six screens shown; a spec that saves a change mocks `side_menu_settings_set`.
@@ -172,9 +172,9 @@ const answers = {
   editor_settings: { autosaveMs: 1000, autosaveMin: 100, autosaveMax: 3000, autosaveStep: 100 },
   // A-48: the footer reads the load of this Mac; a spec that checks the numbers answers with its own values.
   machine_resources: [{ environment: null, name: "my-mac", cpuPercent: 38, loadAverage: 4.52, cores: 12, memoryPercent: 10, usedBytes: 6871947674, totalBytes: 68719476736, error: null }],
-  // A-48 (#1652, #1655): no AI usage recorded yet and launchd agent off; specs that show Claude/Antigravity usage or toggle launchd mock these.
-  ai_usage: { updatedAt: 0, claude: null, antigravity: null },
-  ai_usage_launchd_status: false,
+  // A-48 (#1652, #1655, #1700): no AI usage recorded yet and launchd agent off; specs that show per-PC usage or toggle launchd mock these.
+  ai_usage_all: [{ environment: null, name: "my-mac", usage: { updatedAt: 0, claude: null, antigravity: null } }],
+  ai_usage_launchd_list: [{ environment: null, name: "my-mac", enabled: false, error: null }],
   // A-12: this machine's Orca is not paired; a spec that streams its list answers `orca_pairing_status` with a pairing, and one that saves or revokes one mocks `orca_pairing_save` or `orca_pairing_revoke`.
   orca_pairing_status: { paired: false },
   orca_pairing_save: { paired: true },
@@ -217,6 +217,11 @@ const answers = {
   claude_code_resize: null,
   claude_code_close: null,
   plugin_agents_available: { claude: true, agy: true },
+  // A-53 (#1701): Antigravity CLI status for the Antigravity settings tab.
+  antigravity_status: { installed: false, path: null, version: null },
+  // A-32 (#1698): no skill yet; a spec of the Skills tab gives its own.
+  skills_list: [],
+  skill_attach_file: { text: "/Users/example/Library/Application\\ Support/jp.mysis.tsunagiai/skill-drops/alpha/shot.png ", bracketed: true },
   // A-51: no plugin yet; a spec of the Plugins tab gives its own.
   plugins_list: [],
   // A-51 (#1644): default answer for plugin terminal file attachment; specs mock `plugin_attach_file` when asserting calls.
@@ -270,8 +275,6 @@ const answers = {
   jira_myself: { accountId: null, displayName: "", emailAddress: null },
   // J-1 (#1425): no connection of another project to copy; a spec of the copy gives `jira_connections`, and presses 「使う」 with `jira_copy` mocked.
   jira_connections: [],
-  // A-13: no Ghostty settings imported yet; a spec that presses the import button mocks `ghostty_import`.
-  ghostty_saved: null,
   // A-34: the language server of a worktree that was never started, with no way to start it (a spec that checks the pane or the start gives its own).
   lsp_status: { state: "stopped", reason: "notStarted" },
   lsp_start: { state: "indexing" },
@@ -383,6 +386,8 @@ const computed = {
   },
   // A-51: the entries of a folder of a plugin for its file tree, from the fixture `plugin_dirs` ({ "{dir}": the answer of `plugin_files` }, "" is the plugin's own folder); a folder it does not hold is empty. A spec that wants one answer for every folder mocks `plugin_files`; the file's text is `plugin_file_read`, which a spec mocks.
   plugin_files: ({ dir }) => fixtures.plugin_dirs?.[dir] ?? [],
+  // A-32: the entries of a folder of a skill for its file tree, from the fixture `skill_dirs` ({ "{dir}": the answer of `skill_files` }, "" is the skill's own folder); a folder it does not hold is empty. A spec that wants one answer for every folder mocks `skill_files`; the file's text is `skill_file_read`, which a spec mocks.
+  skill_files: ({ dir }) => fixtures.skill_dirs?.[dir] ?? [],
   // A-8: the titles as Rust answers a save of one title alone (the one saved, or none for an empty title); a spec that holds more mocks `orca_title_set`.
   orca_title_set: ({ target, key, title }) => (title.trim() === "" ? {} : { [target]: { [key]: title.trim() } }),
   // A-8: the titles left once the keys are taken out, as Rust answers when it held no other title.

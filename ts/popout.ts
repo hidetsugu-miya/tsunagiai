@@ -33,7 +33,7 @@ import { databaseIcon, definitionIcon, diffIcon, fileIcon, lockIcon, statusIcon,
 import { drawOrcaTodoList, initOrcaTodo, orcaTodoShown, syncOrcaTodo } from "./orca-todo.js";
 import { todoState } from "./todo-data.js";
 import { showTodo } from "./todo-window.js";
-import { applyTerminalFont, applyTerminalSettings, applyTerminalTheme, hideTerminals, initOrcaTerminal, showTerminals, type TermSource } from "./orca-terminal.js";
+import { applyTerminalFont, applyTerminalTheme, hideTerminals, initOrcaTerminal, showTerminals, type TermSource } from "./orca-terminal.js";
 
 const OWNER = "orca-popout";
 const MODES: readonly [FilesMode, string, string][] = [
@@ -259,20 +259,19 @@ function draw(tab: PopoutTab) {
   syncRightPane();
 }
 
-// The font, the colors and Ghostty's settings that the Orca screen gives its terminals (A-13, A-14, A-20), read again each time the page is made.
+// The font and the colors that the Orca screen gives its terminals (A-14, A-20), read again each time the page is made.
 async function drawLook() {
-  const [saved, themes, fonts, editor] = await Promise.all([invoke("ghostty_saved"), invoke("terminal_themes"), invoke("font_settings"), invoke("editor_settings")]);
+  const [themes, fonts, editor] = await Promise.all([invoke("terminal_themes"), invoke("font_settings"), invoke("editor_settings")]);
   // The editor of a file takes the wait of its save and its font (A-18, A-20) as the Orca screen gives them.
   setAutosaveMs(editor.autosaveMs);
   const root = document.documentElement.style;
   if (fonts.editor.family) root.setProperty("--editor-family", `${JSON.stringify(fonts.editor.family)}, ui-monospace, Menlo, monospace`);
   root.setProperty("--editor-size", `${fonts.editor.size}px`);
-  applyTerminalSettings(saved?.settings ?? null);
   const colorsOf = (name: string) => themes.themes.find((t) => t.name === name)?.colors;
   const [light, dark] = [colorsOf(themes.selection.light), colorsOf(themes.selection.dark)];
   applyTerminalTheme(light && dark ? { light, dark, appearance: themes.selection.appearance } : null);
   const pick = fonts.orcaWork;
-  applyTerminalFont(pick.ghostty ? null : { family: pick.family, size: pick.size });
+  applyTerminalFont({ family: pick.family, size: pick.size });
 }
 
 // The red button: a file is closed here as the × of a pane closes it (its typing saved first), and a save that fails keeps the window, with its message.

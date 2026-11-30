@@ -4,7 +4,7 @@
 //! The pieces, from the bottom up.
 //! - The frame: XSalsa20-Poly1305 under a key for each direction, with a nonce that is the direction and a counter, so that a replayed, reordered or reused frame does not open.
 //! - The handshake: each side sends an ephemeral public key, and the keys are derived from the DH of the ephemeral keys and the DH of the two pinned (static) keys together with the transcript, so that one who does not know its static key cannot derive them.
-//! - The API: JSON inside a frame (`version`, `children.read`, `children.drop`, `pages.read`, `messages.read`, `asked.read`, `asked.clear`, `page.read`, `image.read`, `page.answer`, `subscribe`, `stop`).
+//! - The API: JSON inside a frame (`version`, `children.read`, `children.drop`, `pages.read`, `messages.read`, `asked.read`, `asked.clear`, `page.read`, `image.read`, `page.answer`, `ai_usage.read`, `ai_usage.launchd_status`, `ai_usage.launchd_set`, `subscribe`, `stop`).
 //! - The pushes (#983): `subscribe` turns the connection into one that the daemon pushes requests through, so the PC can ask something of the app without a port on the app's PC. `Hub` is the daemon's end (`Hub::push`, fed by `push.sock` of `remote/`, which a `tsunagiai-mcp` of that PC reaches with `push_to_daemon_result`), `Pushes` is the app's end.
 //! - The server (`serve`, the daemon of `--serve`) and the client (`Client`), which the app uses.
 //!
@@ -476,6 +476,11 @@ struct DropParams {
     names: Vec<String>,
 }
 
+#[derive(Deserialize)]
+struct AiUsageLaunchdSetParams {
+    enabled: bool,
+}
+
 /// `plugins.begin` and `plugins.commit`: the id of the send, the hash of the set of the owner's plugins and its files with their sizes.
 #[derive(Deserialize)]
 struct PluginsBeginParams {
@@ -761,6 +766,27 @@ fn dispatch(
             Ok(base) => Reply::ok(json!({"base": base})),
             Err(e) => Reply::error(e),
         },
+        "ai_usage.read" => match crate::ai_usage::read_ai_usage() {
+            Ok(usage) => match serde_json::to_value(&usage) {
+                Ok(val) => Reply::ok(val),
+                Err(e) => Reply::error(&e.to_string()),
+            },
+            Err(e) => Reply::error(&e),
+        },
+        "ai_usage.launchd_status" => match crate::ai_usage::launchd_status() {
+            Ok(enabled) => Reply::ok(json!({"enabled": enabled})),
+            Err(e) => Reply::error(&e),
+        },
+        "ai_usage.launchd_set" => {
+            let Ok(params) = serde_json::from_value::<AiUsageLaunchdSetParams>(request.params)
+            else {
+                return bad_params();
+            };
+            match crate::ai_usage::set_launchd(params.enabled) {
+                Ok(enabled) => Reply::ok(json!({"enabled": enabled})),
+                Err(e) => Reply::error(&e),
+            }
+        }
         "subscribe" => Reply {
             subscribe: true,
             ..Reply::ok(json!({"subscribed": true}))
@@ -1404,6 +1430,31 @@ impl Client {
         result["base"]
             .as_str()
             .map(str::to_owned)
+            .ok_or_else(|| "サーバーの答えの形式が正しくありません".to_owned())
+    }
+
+    /// Reads the PC's `~/.local/share/tsunagiai/ai-usage.json` snapshot (A-48, #1700).
+    pub async fn ai_usage_read(&mut self) -> Result<crate::ai_usage::AiUsage, String> {
+        let result = self.call("ai_usage.read", Value::Null).await?;
+        serde_json::from_value(result)
+            .map_err(|_| "サーバーの答えの形式が正しくありません".to_owned())
+    }
+
+    /// Reads whether the macOS `launchd` periodic AI usage fetcher is installed on that PC (A-48, #1700).
+    pub async fn ai_usage_launchd_status(&mut self) -> Result<bool, String> {
+        let result = self.call("ai_usage.launchd_status", Value::Null).await?;
+        result["enabled"]
+            .as_bool()
+            .ok_or_else(|| "サーバーの答えの形式が正しくありません".to_owned())
+    }
+
+    /// Installs or removes the macOS `launchd` periodic AI usage fetcher on that PC (A-48, #1700).
+    pub async fn ai_usage_launchd_set(&mut self, enabled: bool) -> Result<bool, String> {
+        let result = self
+            .call("ai_usage.launchd_set", json!({"enabled": enabled}))
+            .await?;
+        result["enabled"]
+            .as_bool()
             .ok_or_else(|| "サーバーの答えの形式が正しくありません".to_owned())
     }
 
@@ -3562,6 +3613,63 @@ mod tests {
         );
         app.abort();
         server.abort();
+        std::fs::remove_dir_all(&config).unwrap();
+    }
+
+    #[tokio::test]
+    async fn ai_usage_rpcs_serve_usage_and_launchd_status_and_validate_set_params() {
+        let config = std::env::temp_dir().join(format!("tsg-ai-usage-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&config);
+        std::fs::create_dir_all(&config).unwrap();
+
+        let (client_secret, client_public) = pair(11);
+        let (server_secret, server_public) = pair(12);
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let setup = Setup {
+            config: config.clone(),
+            secret: server_secret,
+            client_public,
+            version: "9.9.9".to_owned(),
+            plugins: Err("プラグインのフォルダがありません".to_owned()),
+            worktrees: Err("worktree の置き場所がありません".to_owned()),
+        };
+        let server = tokio::spawn(serve(listener, setup));
+        let mut client = Client::connect("127.0.0.1", port, client_secret, server_public)
+            .await
+            .unwrap();
+
+        // ai_usage.read and ai_usage.launchd_status succeed over the encrypted channel.
+        let usage = client.ai_usage_read().await.unwrap();
+        let expected_usage = crate::ai_usage::read_ai_usage().unwrap();
+        assert_eq!(usage, expected_usage);
+
+        let status = client.ai_usage_launchd_status().await.unwrap();
+        let expected_status = crate::ai_usage::launchd_status().unwrap();
+        assert_eq!(status, expected_status);
+
+        // ai_usage.launchd_set rejects invalid params without touching launchd.
+        let plugins_err = Err("no plugins".to_owned());
+        let worktrees_err = Err("no worktrees".to_owned());
+        for bad in [
+            json!({"method": "ai_usage.launchd_set"}),
+            json!({"method": "ai_usage.launchd_set", "params": {}}),
+            json!({"method": "ai_usage.launchd_set", "params": {"enabled": "true"}}),
+            json!({"method": "ai_usage.launchd_set", "params": {"enabled": 1}}),
+        ] {
+            let reply = dispatch(
+                &config,
+                &plugins_err,
+                &worktrees_err,
+                "9.9.9",
+                &serde_json::to_vec(&bad).unwrap(),
+            );
+            assert_eq!(reply.body["ok"], false, "{bad}");
+            assert_eq!(reply.body["error"], "引数が正しくありません", "{bad}");
+        }
+
+        client.stop().await.unwrap();
+        server.await.unwrap();
         std::fs::remove_dir_all(&config).unwrap();
     }
 }

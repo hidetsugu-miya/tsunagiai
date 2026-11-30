@@ -130,7 +130,7 @@ describe("orca: files and editor (A-18)", () => {
   const openA = (content = "fn main() {}\n", signature = "sig-1", rows = 4) => openFileWith(text(content, signature), rows);
 
   it("draws the text of the editor with the family and size chosen in the settings (A-20), apart from the terminals", async () => {
-    await openFiles({ font_settings: fontSettings({ editor: { family: "Menlo", size: 18, ghostty: false }, orcaWork: { family: null, size: 13, ghostty: false } }) });
+    await openFiles({ font_settings: fontSettings({ editor: { family: "Menlo", size: 18 }, orcaWork: { family: null, size: 13 } }) });
     await openA();
     const area = () => browser.execute(() => ({ size: getComputedStyle(document.querySelector(".orca-edit-body .cm-line")!).fontSize, family: getComputedStyle(document.querySelector(".orca-edit-body .cm-line")!).fontFamily }));
     await browser.waitUntil(async () => (await area()).size === "18px", { timeoutMsg: "the editor never took the size" });
@@ -138,7 +138,7 @@ describe("orca: files and editor (A-18)", () => {
   });
 
   it("draws the heading of the editor with the family and size chosen for the work pane, and the text with those of the editor (A-20)", async () => {
-    await openFiles({ font_settings: fontSettings({ orcaPane: { family: "Menlo", size: 21, ghostty: false } }) });
+    await openFiles({ font_settings: fontSettings({ orcaPane: { family: "Menlo", size: 21 } }) });
     await openA();
     const head = () => browser.execute(() => ({ size: getComputedStyle(document.querySelector(".orca-edit-head")!).fontSize, family: getComputedStyle(document.querySelector(".orca-edit-head")!).fontFamily }));
     // The heading is 12px of its own: 12 * 21 / 14.
@@ -148,7 +148,7 @@ describe("orca: files and editor (A-18)", () => {
   });
 
   it("keeps the text of the tab bar, the tabs, the file pane's heading and the editor's heading inside their boxes at the largest size of the work pane (A-20)", async () => {
-    await openFiles({ font_settings: fontSettings({ orcaPane: { family: null, size: 32, ghostty: false } }) });
+    await openFiles({ font_settings: fontSettings({ orcaPane: { family: null, size: 32 } }) });
     await openA();
     await browser.waitUntil(async () => (await browser.execute(() => getComputedStyle(document.getElementById("orca-work")!).fontSize)) === "32px", { timeoutMsg: "the work pane never took the size" });
     const outside = await browser.execute(() => {
@@ -776,7 +776,7 @@ describe("orca: files and editor (A-18)", () => {
   });
 
   it("numbers the lines with the family and size chosen for the editor (A-18, A-20)", async () => {
-    await openFiles({ font_settings: fontSettings({ editor: { family: "Menlo", size: 18, ghostty: false }, orcaWork: { family: null, size: 13, ghostty: false } }) });
+    await openFiles({ font_settings: fontSettings({ editor: { family: "Menlo", size: 18 }, orcaWork: { family: null, size: 13 } }) });
     await openA("a\nb\n");
     await browser.waitUntil(async () => (await browser.execute(() => getComputedStyle(document.querySelector(".orca-edit-body .cm-gutters")!).fontSize)) === "18px", { timeoutMsg: "the numbers never took the size" });
     const font = await browser.execute(() => ({ gutter: getComputedStyle(document.querySelector(".orca-edit-body .cm-gutters")!).fontFamily, line: getComputedStyle(document.querySelector(".orca-edit-body .cm-line")!).fontFamily }));

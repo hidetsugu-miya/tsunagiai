@@ -1,6 +1,7 @@
 // Startup: each module registers its own handlers, then the lists are drawn. The order is the order the handlers were registered in
 // when the app was one script, and the first Todo and inbox calls start before the Claude check.
 import { initAccounts, popupOpen } from "./accounts.js";
+import { initAntigravity } from "./antigravity.js";
 import { initCalendar } from "./calendar.js";
 import { initCalendarDetail } from "./calendar-detail.js";
 import { initCalendarNotice } from "./calendar-notice.js";
@@ -12,7 +13,6 @@ import { initOrcaPairingCard } from "./orca-pairing-settings.js";
 import { initFontSettings } from "./font-settings.js";
 import { initFormation } from "./formation.js";
 import { initFormationFlow } from "./formation-flow.js";
-import { initGhostty } from "./ghostty.js";
 import { initHint } from "./hint.js";
 import { fillIcons } from "./icons.js";
 import { initInbox, load, showInboxList } from "./inbox.js";
@@ -60,6 +60,7 @@ initTodo();
 initTodoAdd();
 initPrompt();
 initClaude();
+initAntigravity();
 initHint();
 initSettings();
 initSkillSettings();
@@ -68,7 +69,6 @@ initLogSettings();
 initEditorSettings();
 initFontSettings();
 initMenuSettings();
-initGhostty();
 initConsentCard();
 initOrcaPairingCard();
 initOrcaTheme();

@@ -56,6 +56,8 @@ const FORMATION_CLAUDE_MD: &str = include_str!("formation_claude.md");
 const FORMATION_NAME_MARK: &str = "{name}";
 /// A-51: the pane of a plugin of the Plugins tab is the pane `plugin:{folder}/{n}` (the screen names its pane so): it runs in that plugin's folder of `plugins::plugins_dir`, not in `claude-code/`. `n` tells the panes of one plugin apart.
 const PLUGIN_ID_PREFIX: &str = "plugin:";
+/// A-32 (#1698): the pane of a skill of the Skills tab is the pane `skill:{folder}/{n}`: it runs in that skill's folder of `skills::skills_dir`, identically to a plugin pane.
+const SKILL_ID_PREFIX: &str = "skill:";
 /// A-41: the skill that older versions wrote into `.claude/skills/` of the orchestrator's folder, which `write_formation_files` removes. The leader reads the owner's plugins (`plugins::plugins_dir`) instead.
 const LEADER_SKILL_FOLDER: &str = "feature-dev";
 /// The argument that makes `tsunagiai-mcp` offer the tools of the orchestrator (`formation_*`), which the panes' own `mcp.json` does not pass. The name of the formation follows it.
@@ -133,6 +135,17 @@ impl ClaudeCodeAgent {
 pub struct PluginAgents {
     pub claude: bool,
     pub agy: bool,
+}
+
+/// Whether `agy` (Antigravity CLI) is installed on this Mac, its path and version (A-53, #1701).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(TS))]
+#[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
+#[serde(rename_all = "camelCase")]
+pub struct AntigravityStatus {
+    pub installed: bool,
+    pub path: Option<String>,
+    pub version: Option<String>,
 }
 
 /// A saved skill that the pane's Claude Code is given with `--plugin-dir` (A-32).
@@ -259,19 +272,44 @@ fn formation_claude_md(name: &str) -> String {
     FORMATION_CLAUDE_MD.replace(FORMATION_NAME_MARK, name)
 }
 
-/// The folder name of the plugin whose pane the id `plugin:{folder}/{n}` is (A-51), none for any other pane. An id that starts with `plugin:` and has no folder or no number is refused, so it never runs as a pane of another folder. `folder` is a text of the screen: `plugins::plugin_dir` checks it.
-fn plugin_of(id: &str) -> Result<Option<&str>, String> {
-    let Some(rest) = id.strip_prefix(PLUGIN_ID_PREFIX) else {
-        return Ok(None);
-    };
+/// A workspace pane target parsed from a pane id (`plugin:{folder}/{n}` for A-51 or `skill:{folder}/{n}` for A-32).
+#[derive(Clone, Debug, PartialEq)]
+enum WorkspaceTarget {
+    Plugin(String),
+    Skill(String),
+}
+
+/// Parses `{folder}/{n}` after `prefix`, refusing a missing folder or non-digit `n`.
+fn parse_workspace_rest<'a>(rest: &'a str, err: &str) -> Result<&'a str, String> {
     match rest.rsplit_once('/') {
         Some((folder, n))
             if !folder.is_empty() && !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()) =>
         {
-            Ok(Some(folder))
+            Ok(folder)
         }
-        _ => Err("プラグインのペインの名前が正しくありません".to_owned()),
+        _ => Err(err.to_owned()),
     }
+}
+
+/// The workspace target (plugin or skill folder) named by `id`: `plugin:{folder}/{n}` (A-51) or `skill:{folder}/{n}` (A-32), none for any other pane. An id with either prefix that has no folder or no number is refused, so it never runs as a pane of another folder.
+fn workspace_of(id: &str) -> Result<Option<WorkspaceTarget>, String> {
+    if let Some(rest) = id.strip_prefix(PLUGIN_ID_PREFIX) {
+        return parse_workspace_rest(rest, "プラグインのペインの名前が正しくありません")
+            .map(|folder| Some(WorkspaceTarget::Plugin(folder.to_owned())));
+    }
+    if let Some(rest) = id.strip_prefix(SKILL_ID_PREFIX) {
+        return parse_workspace_rest(rest, "スキルのペインの名前が正しくありません")
+            .map(|folder| Some(WorkspaceTarget::Skill(folder.to_owned())));
+    }
+    Ok(None)
+}
+
+#[cfg(test)]
+fn plugin_of(id: &str) -> Result<Option<&str>, String> {
+    let Some(rest) = id.strip_prefix(PLUGIN_ID_PREFIX) else {
+        return Ok(None);
+    };
+    parse_workspace_rest(rest, "プラグインのペインの名前が正しくありません").map(Some)
 }
 
 /// A pane of a plugin runs Claude Code with its own tools, in the `manual` mode (A-51): without them it would have nothing to work on the plugin's files with. The `auto` modes are refused with the tools already (`check_permission_mode`).
@@ -1013,6 +1051,69 @@ pub async fn plugin_agents_available() -> PluginAgents {
     })
 }
 
+/// How long `agy --version` may take before giving up and reporting no version (A-53, #1701).
+const AGY_VERSION_TIMEOUT: Duration = Duration::from_secs(5);
+/// Most bytes read from `agy --version` stdout.
+const AGY_VERSION_LIMIT: usize = 4096;
+
+/// First trimmed non-empty line of `agy --version` output.
+fn parse_agy_version(out: &str) -> Option<String> {
+    out.lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .map(str::to_owned)
+}
+
+/// Builds `AntigravityStatus` from an optional resolved path and a version reader.
+fn build_antigravity_status(
+    path: Option<PathBuf>,
+    read_version: impl FnOnce(&Path) -> Option<String>,
+) -> AntigravityStatus {
+    match path {
+        Some(p) => {
+            let version = read_version(&p);
+            AntigravityStatus {
+                installed: true,
+                path: Some(p.to_string_lossy().into_owned()),
+                version,
+            }
+        }
+        None => AntigravityStatus {
+            installed: false,
+            path: None,
+            version: None,
+        },
+    }
+}
+
+fn read_agy_version(agy: &Path) -> Option<String> {
+    let program = agy.to_string_lossy();
+    let ran = crate::ssh::run_process(
+        &program,
+        &["--version".to_owned()],
+        Vec::new(),
+        AGY_VERSION_LIMIT,
+        AGY_VERSION_TIMEOUT,
+    )
+    .ok()?;
+    if ran.code != Some(0) {
+        return None;
+    }
+    parse_agy_version(&String::from_utf8_lossy(&ran.stdout))
+}
+
+/// Checks whether `agy` (Antigravity CLI) is installed on this Mac and reads its version (A-53, #1701).
+#[tauri::command]
+pub async fn antigravity_status() -> AntigravityStatus {
+    tokio::task::spawn_blocking(|| build_antigravity_status(agy_path().ok(), read_agy_version))
+        .await
+        .unwrap_or(AntigravityStatus {
+            installed: false,
+            path: None,
+            version: None,
+        })
+}
+
 /// Starts Claude Code (or Antigravity on a plugin pane, A-51 #1643) in a pseudo terminal for the pane `id` (the pane `plugin:{folder}/{n}` runs in the folder `folder` of the owner's plugins with Claude Code's own tools, A-51): its output and its end go through `channel`. `builtin_tools` leaves Claude Code's own tools on (the screens give it only the tools of `tsunagiai-mcp` otherwise), `permission_mode` is `manual`, `auto` (#1074: for the calendar pane, with the calendar tools only; or for a plugin pane with built-in tools, #1643) or `auto-todo-draft` (#1148: for the pane of a Todo's draft, with that screen's tools only); every mode but `manual` with `builtin_tools` is refused outside plugin panes,
 /// `agent` is `claude` (default) or `agy` (plugin panes only), `skill` is a saved skill that it is given, and `prompt` is its first instruction (A-36, #976, #1293: passed as `--append-system-prompt {prompt}`, so it is not shown in the terminal). A failure is the message the pane shows. An `id` that has a process is ended first. The answer is the number of this start, which `claude_code_close` takes with the id.
 #[tauri::command]
@@ -1031,21 +1132,28 @@ pub async fn claude_code_start(
 ) -> Result<u64, String> {
     let agent = agent.unwrap_or_default();
     check_id(&id)?;
-    let plugin_folder = plugin_of(&id)?.map(str::to_owned);
-    check_agent(agent, plugin_folder.is_some())?;
+    let workspace = workspace_of(&id)?;
+    check_agent(agent, workspace.is_some())?;
     let size = check_size(viewport)?;
     let prompt = pane_prompt(prompt)?;
     let config = crate::auth::config_dir(&app)?;
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let sessions = sessions.inner().clone();
     tokio::task::spawn_blocking(move || {
-        let plugin_dir = plugin_folder
-            .map(|folder| crate::plugins::plugin_dir(&crate::plugins::plugins_dir()?, &folder))
+        let workspace_dir = workspace
+            .map(|target| match target {
+                WorkspaceTarget::Plugin(folder) => {
+                    crate::plugins::plugin_dir(&crate::plugins::plugins_dir()?, &folder)
+                }
+                WorkspaceTarget::Skill(folder) => {
+                    crate::skills::skill_dir(&crate::skills::skills_dir()?, &folder)
+                }
+            })
             .transpose()?;
         let (spec, plugin) = prepare(
             &config,
             &exe,
-            plugin_dir,
+            workspace_dir,
             builtin_tools,
             permission_mode,
             agent,
@@ -1551,6 +1659,44 @@ mod tests {
         }
         // A folder that is a path stays a text for `plugins::plugin_dir` to refuse.
         assert_eq!(plugin_of("plugin:../x/1"), Ok(Some("../x")));
+    }
+
+    #[test]
+    fn a_pane_is_the_pane_of_the_skill_or_plugin_its_id_names() {
+        assert_eq!(
+            workspace_of("plugin:client-a/1"),
+            Ok(Some(WorkspaceTarget::Plugin("client-a".to_owned())))
+        );
+        assert_eq!(
+            workspace_of("skill:proofread/1"),
+            Ok(Some(WorkspaceTarget::Skill("proofread".to_owned())))
+        );
+        assert_eq!(
+            workspace_of("skill:my-skill/12"),
+            Ok(Some(WorkspaceTarget::Skill("my-skill".to_owned())))
+        );
+        for id in [
+            "skill-claude",
+            "skills:a/1",
+            "x-skill:a/1",
+            "calendar-claude",
+        ] {
+            assert_eq!(workspace_of(id), Ok(None), "{id}");
+        }
+        for id in [
+            "skill:",
+            "skill:a",
+            "skill:/1",
+            "skill:a/",
+            "skill:a/x",
+            "skill:a/1b",
+        ] {
+            assert!(workspace_of(id).is_err(), "{id}");
+        }
+        assert_eq!(
+            workspace_of("skill:../x/1"),
+            Ok(Some(WorkspaceTarget::Skill("../x".to_owned())))
+        );
     }
 
     #[test]
@@ -2485,5 +2631,57 @@ mod tests {
             "{message}"
         );
         assert_eq!(held(&code), 0);
+    }
+
+    #[test]
+    fn parse_agy_version_returns_first_trimmed_non_empty_line() {
+        assert_eq!(
+            parse_agy_version("agy 1.2.3\n"),
+            Some("agy 1.2.3".to_owned())
+        );
+        assert_eq!(
+            parse_agy_version("\n  \n  1.4.0 (build 42)  \nsecond line\n"),
+            Some("1.4.0 (build 42)".to_owned())
+        );
+        assert_eq!(parse_agy_version(""), None);
+        assert_eq!(parse_agy_version("   \n\t\n"), None);
+    }
+
+    #[test]
+    fn build_antigravity_status_handles_installed_version_failure_and_missing() {
+        let ok = build_antigravity_status(Some(PathBuf::from("/opt/homebrew/bin/agy")), |p| {
+            assert_eq!(p, Path::new("/opt/homebrew/bin/agy"));
+            Some("agy 2.0.0".to_owned())
+        });
+        assert_eq!(
+            ok,
+            AntigravityStatus {
+                installed: true,
+                path: Some("/opt/homebrew/bin/agy".to_owned()),
+                version: Some("agy 2.0.0".to_owned()),
+            }
+        );
+
+        let no_ver = build_antigravity_status(Some(PathBuf::from("/usr/local/bin/agy")), |_| None);
+        assert_eq!(
+            no_ver,
+            AntigravityStatus {
+                installed: true,
+                path: Some("/usr/local/bin/agy".to_owned()),
+                version: None,
+            }
+        );
+
+        let missing = build_antigravity_status(None, |_| {
+            panic!("read_version must not run when agy is missing")
+        });
+        assert_eq!(
+            missing,
+            AntigravityStatus {
+                installed: false,
+                path: None,
+                version: None,
+            }
+        );
     }
 }

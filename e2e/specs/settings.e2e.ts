@@ -1,9 +1,9 @@
 import type { NotionAccount } from "../../ts/bindings/NotionAccount";
 import type { SentryConnection } from "../../ts/bindings/SentryConnection";
 import { typeIn } from "../orca-support";
-import { account, boot, thread, copiedTexts, logLine, skill, stubClipboard, checked, chooseAppearance, chooseOption, fire, fontSettings, formationConsent, chooseTheme, ghosttyImport, hiddenChannel, huge, image, claudeKeyReady, claudeLoggedOut, claudeMissing, claudeReady, claudeSettings, connection, count, emitEvent, holds, inbox, mock, note, PNG, rejects, onceId, release, sendClaudeCode, slackLoad, socketStatus, workspace, terminalThemes, textsOf, timeline, todoData, todoPrompt, waitForCalls, waitForCount, waitForText, weekOfToday, callsOf, CARD, CARDS, waitForLog } from "../support";
+import { account, boot, thread, copiedTexts, logLine, skill, stubClipboard, checked, chooseAppearance, chooseOption, fire, fontSettings, formationConsent, chooseTheme, hiddenChannel, huge, image, claudeKeyReady, claudeLoggedOut, claudeMissing, claudeReady, claudeSettings, connection, count, emitEvent, holds, inbox, mock, note, PNG, rejects, onceId, release, sendClaudeCode, slackLoad, socketStatus, workspace, terminalThemes, textsOf, timeline, todoData, todoPrompt, waitForCalls, waitForCount, waitForText, weekOfToday, callsOf, CARD, CARDS, waitForLog } from "../support";
 
-type Tab = "google" | "icloud" | "calendar" | "todoist" | "slack" | "notion" | "claude" | "skill" | "plugins" | "orca" | "menu" | "font" | "update" | "log";
+type Tab = "google" | "icloud" | "calendar" | "todoist" | "slack" | "notion" | "claude" | "antigravity" | "skill" | "plugins" | "orca" | "menu" | "font" | "update" | "log";
 
 // Presses a tab of the settings screen.
 const openTab = (tab: Tab) => $(`#settings-tab-${tab}`).click();
@@ -16,7 +16,7 @@ async function openSettings(missingScopes: string[], claude: unknown = claudeMis
   if (tab !== "google") await openTab(tab);
 }
 
-const TABS: [Tab, string][] = [["google", "Google"], ["icloud", "iCloud"], ["calendar", "カレンダー"], ["todoist", "Todoist"], ["slack", "Slack"], ["notion", "Notion"], ["claude", "Claude"], ["skill", "スキル"], ["plugins", "Plugins"], ["orca", "開発"], ["menu", "メニュー"], ["font", "フォント"], ["update", "アップデート"], ["log", "ログ"]];
+const TABS: [Tab, string][] = [["google", "Google"], ["icloud", "iCloud"], ["calendar", "カレンダー"], ["todoist", "Todoist"], ["slack", "Slack"], ["notion", "Notion"], ["claude", "Claude"], ["antigravity", "Antigravity"], ["skill", "スキル"], ["plugins", "Plugins"], ["orca", "開発"], ["menu", "メニュー"], ["font", "フォント"], ["update", "アップデート"], ["log", "ログ"]];
 
 const unlinkButton = () => $('button[aria-label="Example Team の接続を解除"]');
 
@@ -631,33 +631,59 @@ describe("settings: Claude", () => {
     await expect($("#claude-help")).toBeDisplayed();
   });
 
-  it("loads the AI usage launchd switch on tab show, toggles it with ai_usage_launchd_set and refreshes ai_usage, and reverts on failure", async () => {
-    await boot({ inbox: inbox(), slack_load: slackLoad, slack_check: checked([]), claude_status: claudeReady, ai_usage_launchd_status: true });
+  it("loads the per-PC AI usage launchd switches on tab show, toggles local and remote PCs with ai_usage_launchd_set and refreshes ai_usage_all, and reverts on failure", async () => {
+    await boot({
+      inbox: inbox(),
+      slack_load: slackLoad,
+      slack_check: checked([]),
+      claude_status: claudeReady,
+      ai_usage_launchd_list: [
+        { environment: null, name: "my-mac", enabled: true, error: null },
+        { environment: "PC 1", name: "PC 1", enabled: false, error: null },
+        { environment: "PC 2", name: "PC 2", enabled: false, error: "接続できません" },
+      ],
+    });
     await $("#nav-settings").click();
-    expect(await callsOf("ai_usage_launchd_status")).toEqual([]);
+    expect(await callsOf("ai_usage_launchd_list")).toEqual([]);
     await openTab("claude");
-    await waitForCalls("ai_usage_launchd_status");
-    const sw = $("#claude-ai-usage-switch");
-    await expect(sw).toHaveAttribute("role", "switch");
-    await expect(sw).toHaveAttribute("aria-checked", "true");
-    await expect(sw).toBeEnabled();
+    await waitForCalls("ai_usage_launchd_list");
+    expect(await textsOf("#claude-ai-usage .item-name")).toEqual(["my-mac", "PC 1", "PC 2"]);
+    expect(await textsOf("#claude-ai-usage .item-meta.warn")).toEqual(["接続できません"]);
+
+    const localSw = $('#claude-ai-usage button.switch[data-ai-usage-env="local"]');
+    const remoteSw = $('#claude-ai-usage button.switch[data-ai-usage-env="remote:PC 1"]');
+    const errSw = $('#claude-ai-usage button.switch[data-ai-usage-env="remote:PC 2"]');
+    await expect(localSw).toHaveAttribute("role", "switch");
+    await expect(localSw).toHaveAttribute("aria-checked", "true");
+    await expect(localSw).toBeEnabled();
+    await expect(remoteSw).toHaveAttribute("aria-checked", "false");
+    await expect(remoteSw).toBeEnabled();
+    await expect(errSw).toHaveAttribute("aria-checked", "false");
+    await expect(errSw).toBeDisabled();
 
     const set = await mock("ai_usage_launchd_set", holds);
-    const usage = await mock("ai_usage", { updatedAt: 0, claude: null, antigravity: null });
-    await sw.click();
-    expect(await waitForCalls(set)).toEqual([{ enabled: false }]);
-    await expect(sw).toBeDisabled();
-    await expect(sw).toHaveAttribute("aria-checked", "false");
+    const usage = await mock("ai_usage_all", [{ environment: null, name: "my-mac", usage: { updatedAt: 0, claude: null, antigravity: null } }]);
+    await localSw.click();
+    expect(await waitForCalls(set)).toEqual([{ environment: null, enabled: false }]);
+    await expect(localSw).toBeDisabled();
+    await expect(localSw).toHaveAttribute("aria-checked", "false");
     await release(set, false);
-    await expect(sw).toBeEnabled();
-    await expect(sw).toHaveAttribute("aria-checked", "false");
+    await expect(localSw).toBeEnabled();
+    await expect(localSw).toHaveAttribute("aria-checked", "false");
     await waitForCalls(usage);
 
+    const setRemote = await mock("ai_usage_launchd_set", true);
+    const usage2 = await mock("ai_usage_all", [{ environment: null, name: "my-mac", usage: { updatedAt: 0, claude: null, antigravity: null } }]);
+    await remoteSw.click();
+    expect(await waitForCalls(setRemote)).toEqual([{ environment: "PC 1", enabled: true }]);
+    await expect(remoteSw).toHaveAttribute("aria-checked", "true");
+    await waitForCalls(usage2);
+
     const failSet = await mock("ai_usage_launchd_set", rejects("launchctl に失敗しました"));
-    await sw.click();
-    expect(await waitForCalls(failSet)).toEqual([{ enabled: true }]);
-    await expect(sw).toBeEnabled();
-    await expect(sw).toHaveAttribute("aria-checked", "false");
+    await localSw.click();
+    expect(await waitForCalls(failSet)).toEqual([{ environment: null, enabled: true }]);
+    await expect(localSw).toBeEnabled();
+    await expect(localSw).toHaveAttribute("aria-checked", "false");
     await expect($(CARD)).toHaveText(expect.stringContaining("launchctl に失敗しました"));
   });
 
@@ -1423,70 +1449,6 @@ describe("settings: update", () => {
   });
 });
 
-describe("settings: Ghostty (the Orca tab)", () => {
-  // The app with `fixtures` added, and the settings screen open on the Orca tab.
-  async function openOrcaTab(fixtures: Record<string, unknown> = {}) {
-    await boot({ inbox: inbox(), slack_load: slackLoad, slack_check: checked([]), claude_status: claudeMissing, ...fixtures });
-    await $("#nav-settings").click();
-    await openTab("orca");
-    await expect($("#settings-panel-orca")).toBeDisplayed();
-  }
-
-  const status = () => $("#ghostty-items .status");
-
-  it("says nothing has been imported yet, and asks nothing of Ghostty by itself", async () => {
-    await openOrcaTab();
-    await expect(status()).toHaveText("未取り込み");
-    await expect($("#ghostty-items .item-meta")).toHaveText("まだ取り込んでいません");
-    await expect($("#ghostty-import")).toBeEnabled();
-    expect(await callsOf("ghostty_import")).toEqual([]);
-  });
-
-  it("imports with the button, and lists the files read, the entries taken and the entries left with the reason", async () => {
-    await openOrcaTab();
-    const imported = await mock(
-      "ghostty_import",
-      ghosttyImport({
-        imported: ["font-size = 14", "theme = light:Paper,dark:Dracula", "keybind = delete=text:\\x08"],
-        skipped: [
-          { entry: "window-width = 100", reason: "対応していません" },
-          { entry: "theme = Nope", reason: "テーマ Nope が見つかりません" },
-        ],
-        files: ["~/.config/ghostty/config", "~/Library/Application Support/com.mitchellh.ghostty/config.ghostty"],
-      }),
-    );
-    await $("#ghostty-import").click();
-    expect(await waitForCalls(imported)).toEqual([null]);
-    await expect(status()).toHaveText("取り込み済み");
-    await expect($("#ghostty-items .item-meta")).toHaveText("読んだファイル: ~/.config/ghostty/config、~/Library/Application Support/com.mitchellh.ghostty/config.ghostty");
-    await expect($("#ghostty-imported h3")).toHaveText("取り込んだ項目（3）");
-    expect(await textsOf("#ghostty-imported li code")).toEqual(["font-size = 14", "theme = light:Paper,dark:Dracula", "keybind = delete=text:\\x08"]);
-    await expect($("#ghostty-skipped h3")).toHaveText("取り込めなかった項目（2）");
-    expect(await textsOf("#ghostty-skipped li code")).toEqual(["window-width = 100", "theme = Nope"]);
-    expect(await textsOf("#ghostty-skipped .ghostty-reason")).toEqual(["対応していません", "テーマ Nope が見つかりません"]);
-    await expect($("#ghostty-import")).toBeEnabled();
-  });
-
-  it("shows the import saved before, without reading the config again", async () => {
-    await openOrcaTab({ ghostty_saved: ghosttyImport({ imported: ["font-size = 14"], skipped: [] }) });
-    await expect(status()).toHaveText("取り込み済み");
-    await expect($("#ghostty-imported h3")).toHaveText("取り込んだ項目（1）");
-    await expect($("#ghostty-skipped h3")).toHaveText("取り込めなかった項目（0）");
-    expect(await count("#ghostty-skipped li")).toBe(0);
-    expect(await callsOf("ghostty_import")).toEqual([]);
-  });
-
-  it("shows the message when the config cannot be read, and keeps the import it had", async () => {
-    await openOrcaTab({ ghostty_saved: ghosttyImport({ imported: ["font-size = 14"] }) });
-    await mock("ghostty_import", rejects("Ghostty の設定ファイルが見つかりません。探した場所: ~/.config/ghostty/config.ghostty"));
-    await $("#ghostty-import").click();
-    await expect($(CARD)).toHaveText("Ghostty の設定ファイルが見つかりません。探した場所: ~/.config/ghostty/config.ghostty");
-    await expect(status()).toHaveText("取り込み済み");
-    await expect($("#ghostty-imported h3")).toHaveText("取り込んだ項目（1）");
-    await expect($("#ghostty-import")).toBeEnabled();
-  });
-});
-
 // A-37 (#893): the PCs that the owner agreed to put tsunagiai-mcp on, in the Orca tab.
 describe("settings: the PCs with the server of the orchestration (the Orca tab)", () => {
   async function openOrcaTab(fixtures: Record<string, unknown> = {}) {
@@ -1556,12 +1518,12 @@ describe("settings: the PCs with the server of the orchestration (the Orca tab)"
 });
 
 describe("settings: the 開発 tab (the tab `orca`) has no card of the target (A-6)", () => {
-  it("has the cards of the terminal colors, the editor, Ghostty's settings, the PCs with the server and this machine's Orca, and none of the target", async () => {
+  it("has the cards of the terminal colors, the editor, the PCs with the server and this machine's Orca, and none of the target", async () => {
     await boot({ inbox: inbox(), slack_load: slackLoad, slack_check: checked([]), claude_status: claudeMissing });
     await $("#nav-settings").click();
     await openTab("orca");
     await expect($("#settings-panel-orca")).toBeDisplayed();
-    expect(await textsOf("#settings-panel-orca > .card h2")).toEqual(["ターミナルの配色", "エディタ", "Ghostty の設定", "サーバーを置いた PC", "このマシンの Orca"]);
+    expect(await textsOf("#settings-panel-orca > .card h2")).toEqual(["ターミナルの配色", "エディタ", "サーバーを置いた PC", "このマシンの Orca"]);
     expect(await count("#orca-target-items, #orca-target-help")).toBe(0);
   });
 });
@@ -1676,9 +1638,9 @@ describe("settings: terminal colors (the Orca tab, A-14, A-15)", () => {
       slot,
     );
 
-  it("puts the card of the colors above the card of Ghostty, with a row for the light and one for the dark appearance", async () => {
+  it("puts the card of the colors at the top, with a row for the light and one for the dark appearance", async () => {
     await openOrcaTab({ terminal_themes: terminalThemes() });
-    expect(await textsOf("#settings-panel-orca > .card h2")).toEqual(["ターミナルの配色", "エディタ", "Ghostty の設定", "サーバーを置いた PC", "このマシンの Orca"]);
+    expect(await textsOf("#settings-panel-orca > .card h2")).toEqual(["ターミナルの配色", "エディタ", "サーバーを置いた PC", "このマシンの Orca"]);
     expect(await textsOf("#terminal-theme-items .item-name")).toEqual(["外観", "ライト", "ダーク"]);
     expect(await textsOf("#terminal-theme-items .item-meta")).toEqual(["ターミナルが使うテーマ", "ライトの外観で使うテーマ", "ダークの外観で使うテーマ"]);
   });
@@ -1768,7 +1730,7 @@ describe("settings: terminal colors (the Orca tab, A-14, A-15)", () => {
   });
 });
 
-// A-18: the editor card, between the card of the colors and the card of Ghostty. Rust brings the value into 100 to 3000 ms in steps of 100 (unit tests); here the field shows what Rust answers, and sends what was typed.
+// A-18: the editor card, below the card of the colors. Rust brings the value into 100 to 3000 ms in steps of 100 (unit tests); here the field shows what Rust answers, and sends what was typed.
 describe("settings: editor (the Orca tab, A-18)", () => {
   async function openOrcaTab(fixtures: Record<string, unknown> = {}) {
     await boot({ inbox: inbox(), slack_load: slackLoad, slack_check: checked([]), claude_status: claudeMissing, ...fixtures });
@@ -1790,7 +1752,7 @@ describe("settings: editor (the Orca tab, A-18)", () => {
       text,
     );
 
-  it("has a card above Ghostty's with the time before the automatic save, 1000 ms to start with", async () => {
+  it("has a card below the terminal colors with the time before the automatic save, 1000 ms to start with", async () => {
     await openOrcaTab();
     expect(await textsOf("#editor-items .item-name")).toEqual(["自動保存までの時間"]);
     await expect($("#editor-autosave")).toHaveValue("1000");
@@ -1910,10 +1872,10 @@ describe("settings: fonts (the Font tab, A-20)", () => {
     expect(await callsOf("font_settings_set")).toEqual([]);
   });
 
-  it("offers the families of this Mac after the system's, and Ghostty's only for the work space of Orca", async () => {
+  it("offers the families of this Mac after the system's", async () => {
     await openFontTab();
     expect(await options("font-mail-family")).toEqual(["システム標準", "Hiragino Sans", "Menlo", "Times New Roman"]);
-    expect(await options("font-orca-work-family")).toEqual(["システム標準", "Ghostty の設定に従う", "Hiragino Sans", "Menlo", "Times New Roman"]);
+    expect(await options("font-orca-work-family")).toEqual(["システム標準", "Hiragino Sans", "Menlo", "Times New Roman"]);
     expect(await options("font-editor-family")).toEqual(["システム標準", "Hiragino Sans", "Menlo", "Times New Roman"]);
     for (const id of ["font-app-family", "font-orca-pane-family", "font-mono-family"]) expect(await options(id)).toEqual(["システム標準", "Hiragino Sans", "Menlo", "Times New Roman"]);
   });
@@ -1928,22 +1890,23 @@ describe("settings: fonts (the Font tab, A-20)", () => {
     expect(await selectedText("font-mail-size")).toBe("14 px");
   });
 
-  it("shows the saved choice: the families, the sizes, and the terminals following Ghostty with no size to choose", async () => {
-    await openFontTab({ font_settings: fontSettings({ mail: { family: "Menlo", size: 16, ghostty: false } }) });
+  it("shows the saved choice: the families and the sizes", async () => {
+    await openFontTab({ font_settings: fontSettings({ mail: { family: "Menlo", size: 16 } }) });
     expect(await selectedText("font-mail-family")).toBe("Menlo");
     expect(await selectedText("font-mail-size")).toBe("16 px");
-    expect(await selectedText("font-orca-work-family")).toBe("Ghostty の設定に従う");
-    await expect($("#font-orca-work-size")).toBeDisabled();
+    expect(await selectedText("font-orca-work-family")).toBe("システム標準");
+    expect(await selectedText("font-orca-work-size")).toBe("13 px");
+    await expect($("#font-orca-work-size")).toBeEnabled();
     await expect($("#font-mail-size")).toBeEnabled();
   });
 
   it("keeps a saved family this Mac lacks in the select, and says so", async () => {
-    await openFontTab({ font_settings: fontSettings({ slack: { family: "Gone Sans", size: 14, ghostty: false } }) });
+    await openFontTab({ font_settings: fontSettings({ slack: { family: "Gone Sans", size: 14 } }) });
     expect(await selectedText("font-slack-family")).toBe("Gone Sans（この Mac にありません）");
   });
 
   it("applies the saved choice at the start, before the settings are opened", async () => {
-    await boot({ inbox: inbox(), slack_load: slackLoad, slack_check: checked([]), claude_status: claudeMissing, font_settings: fontSettings({ calendar: { family: "Menlo", size: 21, ghostty: false } }) });
+    await boot({ inbox: inbox(), slack_load: slackLoad, slack_check: checked([]), claude_status: claudeMissing, font_settings: fontSettings({ calendar: { family: "Menlo", size: 21 } }) });
     await browser.waitUntil(async () => (await fontOf("#calendar")).size === "21px", { timeoutMsg: "the calendar never took the size" });
     expect((await fontOf("#calendar")).family).toContain("Menlo");
     expect(await rootVar("--ff-calendar")).toBe('"Menlo", var(--ff-base)');
@@ -1951,25 +1914,25 @@ describe("settings: fonts (the Font tab, A-20)", () => {
   });
 
   it("draws a plain button of the screen with the family and size chosen too", async () => {
-    await boot({ inbox: inbox(), slack_load: slackLoad, slack_check: checked([]), claude_status: claudeMissing, font_settings: fontSettings({ calendar: { family: "Menlo", size: 21, ghostty: false } }) });
+    await boot({ inbox: inbox(), slack_load: slackLoad, slack_check: checked([]), claude_status: claudeMissing, font_settings: fontSettings({ calendar: { family: "Menlo", size: 21 } }) });
     // 11px of its own, times 21 / 14.
     await browser.waitUntil(async () => (await fontOf("#cal-today")).size === "16.5px", { timeoutMsg: "the button never took the size" });
     expect((await fontOf("#cal-today")).family).toContain("Menlo");
   });
 
   it("saves the size of a place whose family this Mac has lost, with the family it holds", async () => {
-    await openFontTab({ font_settings: fontSettings({ slack: { family: "Gone Sans", size: 14, ghostty: false } }) });
-    const set = await mock("font_settings_set", fontSettings({ slack: { family: "Gone Sans", size: 18, ghostty: false } }));
+    await openFontTab({ font_settings: fontSettings({ slack: { family: "Gone Sans", size: 14 } }) });
+    const set = await mock("font_settings_set", fontSettings({ slack: { family: "Gone Sans", size: 18 } }));
     await chooseOption("font-slack-size", "18");
-    expect(await waitForCalls(set)).toEqual([{ area: "slack", family: "Gone Sans", size: 18, ghostty: false }]);
+    expect(await waitForCalls(set)).toEqual([{ area: "slack", family: "Gone Sans", size: 18 }]);
     expect(await selectedText("font-slack-family")).toBe("Gone Sans（この Mac にありません）");
   });
 
   it("sends the family chosen and draws the screen with it at once", async () => {
     await openFontTab();
-    const set = await mock("font_settings_set", fontSettings({ mail: { family: "Hiragino Sans", size: 14, ghostty: false } }));
+    const set = await mock("font_settings_set", fontSettings({ mail: { family: "Hiragino Sans", size: 14 } }));
     await chooseOption("font-mail-family", "family:Hiragino Sans");
-    expect(await waitForCalls(set)).toEqual([{ area: "mail", family: "Hiragino Sans", size: 14, ghostty: false }]);
+    expect(await waitForCalls(set)).toEqual([{ area: "mail", family: "Hiragino Sans", size: 14 }]);
     await browser.waitUntil(async () => (await fontOf("#mail-area")).family.includes("Hiragino Sans"), { timeoutMsg: "the mail never took the family" });
     expect((await fontOf("#inbox-header")).family).toContain("Hiragino Sans");
     // The body of a text mail takes the family chosen for the mail screen in place of Gmail's.
@@ -1984,10 +1947,10 @@ describe("settings: fonts (the Font tab, A-20)", () => {
 
   it("sends the size chosen and draws the screen with it at once, text that sets its own size in the same ratio", async () => {
     await openFontTab();
-    const set = await mock("font_settings_set", fontSettings({ calendar: { family: null, size: 21, ghostty: false } }));
+    const set = await mock("font_settings_set", fontSettings({ calendar: { family: null, size: 21 } }));
     const before = await browser.execute(() => parseFloat(getComputedStyle(document.getElementById("cal-title")!).fontSize));
     await chooseOption("font-calendar-size", "21");
-    expect(await waitForCalls(set)).toEqual([{ area: "calendar", family: null, size: 21, ghostty: false }]);
+    expect(await waitForCalls(set)).toEqual([{ area: "calendar", family: null, size: 21 }]);
     await browser.waitUntil(async () => (await fontOf("#calendar")).size === "21px", { timeoutMsg: "the calendar never took the size" });
     // #cal-title is 20px of its own: 20 * 21 / 14.
     expect(before).toBe(20);
@@ -1997,9 +1960,9 @@ describe("settings: fonts (the Font tab, A-20)", () => {
 
   it("chooses the list and the work space of Todo apart", async () => {
     await openFontTab();
-    const set = await mock("font_settings_set", fontSettings({ todoList: { family: "Menlo", size: 18, ghostty: false } }));
+    const set = await mock("font_settings_set", fontSettings({ todoList: { family: "Menlo", size: 18 } }));
     await chooseOption("font-todo-list-size", "18");
-    expect(await waitForCalls(set)).toEqual([{ area: "todoList", family: null, size: 18, ghostty: false }]);
+    expect(await waitForCalls(set)).toEqual([{ area: "todoList", family: null, size: 18 }]);
     await browser.waitUntil(async () => (await fontOf("#projects")).size === "18px", { timeoutMsg: "the list never took the size" });
     expect((await fontOf("#todo-body")).size).toBe("14px");
     expect(await rootVar("--fs-todo-work")).toBe("");
@@ -2008,9 +1971,9 @@ describe("settings: fonts (the Font tab, A-20)", () => {
   it("gives the screens of Todo, Slack and Orca their own variables", async () => {
     await openFontTab();
     const answers = [
-      ["todoWork", { family: "Menlo", size: 16, ghostty: false }, "#todo-body", "font-todo-work-size", "16"],
-      ["slack", { family: "Menlo", size: 15, ghostty: false }, "#slack-list", "font-slack-size", "15"],
-      ["orcaList", { family: "Menlo", size: 17, ghostty: false }, "#orca-list", "font-orca-list-size", "17"],
+      ["todoWork", { family: "Menlo", size: 16 }, "#todo-body", "font-todo-work-size", "16"],
+      ["slack", { family: "Menlo", size: 15 }, "#slack-list", "font-slack-size", "15"],
+      ["orcaList", { family: "Menlo", size: 17 }, "#orca-list", "font-orca-list-size", "17"],
     ] as const;
     for (const [area, pick, selector, id, size] of answers) {
       const set = await mock("font_settings_set", fontSettings({ [area]: pick }));
@@ -2021,11 +1984,11 @@ describe("settings: fonts (the Font tab, A-20)", () => {
   });
 
   it("goes back to the system's font and size", async () => {
-    await openFontTab({ font_settings: fontSettings({ mail: { family: "Menlo", size: 20, ghostty: false } }) });
+    await openFontTab({ font_settings: fontSettings({ mail: { family: "Menlo", size: 20 } }) });
     await browser.waitUntil(async () => (await fontOf("#mail-area")).size === "20px");
     const set = await mock("font_settings_set", fontSettings());
     await chooseOption("font-mail-family", "own");
-    expect(await waitForCalls(set)).toEqual([{ area: "mail", family: null, size: 20, ghostty: false }]);
+    expect(await waitForCalls(set)).toEqual([{ area: "mail", family: null, size: 20 }]);
     await browser.waitUntil(async () => (await fontOf("#mail-area")).family.includes("Menlo") === false);
     expect(await rootVar("--ff-mail")).toBe("");
     expect(await rootVar("--fs-mail")).toBe("");
@@ -2033,24 +1996,23 @@ describe("settings: fonts (the Font tab, A-20)", () => {
     expect(await plainFamily()).toBe("Arial, Helvetica, sans-serif");
   });
 
-  it("stops following Ghostty when a family is chosen for the terminals, and follows again when Ghostty is chosen", async () => {
+  it("saves the family and size chosen for the terminals", async () => {
     await openFontTab();
-    const set = await mock("font_settings_set", fontSettings({ orcaWork: { family: "Menlo", size: 13, ghostty: false } }));
+    const set = await mock("font_settings_set", fontSettings({ orcaWork: { family: "Menlo", size: 13 } }));
     await chooseOption("font-orca-work-family", "family:Menlo");
-    expect(await waitForCalls(set)).toEqual([{ area: "orcaWork", family: "Menlo", size: 13, ghostty: false }]);
+    expect(await waitForCalls(set)).toEqual([{ area: "orcaWork", family: "Menlo", size: 13 }]);
     await expect($("#font-orca-work-size")).toBeEnabled();
-    const again = await mock("font_settings_set", fontSettings({ orcaWork: { family: "Menlo", size: 13, ghostty: true } }));
-    await chooseOption("font-orca-work-family", "ghostty");
-    expect(await waitForCalls(again)).toEqual([{ area: "orcaWork", family: "Menlo", size: 13, ghostty: true }]);
-    await expect($("#font-orca-work-size")).toBeDisabled();
-    expect(await selectedText("font-orca-work-family")).toBe("Ghostty の設定に従う");
+    const resized = await mock("font_settings_set", fontSettings({ orcaWork: { family: "Menlo", size: 16 } }));
+    await chooseOption("font-orca-work-size", "16");
+    expect(await waitForCalls(resized)).toEqual([{ area: "orcaWork", family: "Menlo", size: 16 }]);
+    expect(await selectedText("font-orca-work-size")).toBe("16 px");
   });
 
   it("gives the editor its variables, apart from the terminals", async () => {
     await openFontTab();
-    const set = await mock("font_settings_set", fontSettings({ editor: { family: "Menlo", size: 16, ghostty: false } }));
+    const set = await mock("font_settings_set", fontSettings({ editor: { family: "Menlo", size: 16 } }));
     await chooseOption("font-editor-size", "16");
-    expect(await waitForCalls(set)).toEqual([{ area: "editor", family: null, size: 16, ghostty: false }]);
+    expect(await waitForCalls(set)).toEqual([{ area: "editor", family: null, size: 16 }]);
     await browser.waitUntil(async () => (await rootVar("--editor-size")) === "16px");
     expect(await rootVar("--editor-family")).toBe('"Menlo", ui-monospace, Menlo, monospace');
   });
@@ -2070,10 +2032,10 @@ describe("settings: fonts (the Font tab, A-20)", () => {
   });
 
   it("sends the family chosen for the whole app, and draws the places at the system's family with it too", async () => {
-    await openFontTab({ font_settings: fontSettings({ mail: { family: "Hiragino Sans", size: 16, ghostty: false } }) });
-    const set = await mock("font_settings_set", fontSettings({ app: { family: "Menlo", size: 14, ghostty: false }, mail: { family: "Hiragino Sans", size: 16, ghostty: false } }));
+    await openFontTab({ font_settings: fontSettings({ mail: { family: "Hiragino Sans", size: 16 } }) });
+    const set = await mock("font_settings_set", fontSettings({ app: { family: "Menlo", size: 14 }, mail: { family: "Hiragino Sans", size: 16 } }));
     await chooseOption("font-app-family", "family:Menlo");
-    expect(await waitForCalls(set)).toEqual([{ area: "app", family: "Menlo", size: 14, ghostty: false }]);
+    expect(await waitForCalls(set)).toEqual([{ area: "app", family: "Menlo", size: 14 }]);
     await browser.waitUntil(async () => (await fontOf("body")).family.includes("Menlo"), { timeoutMsg: "the app never took the family" });
     expect(await rootVar("--ff-app")).toBe('"Menlo", -apple-system, sans-serif');
     // A place at the system's family follows it; a place with a family of its own keeps it.
@@ -2085,10 +2047,10 @@ describe("settings: fonts (the Font tab, A-20)", () => {
   });
 
   it("sends the size chosen for the whole app, and draws only the parts outside the places with it", async () => {
-    await openFontTab({ font_settings: fontSettings({ slack: { family: null, size: 16, ghostty: false } }) });
-    const set = await mock("font_settings_set", fontSettings({ app: { family: null, size: 21, ghostty: false }, slack: { family: null, size: 16, ghostty: false } }));
+    await openFontTab({ font_settings: fontSettings({ slack: { family: null, size: 16 } }) });
+    const set = await mock("font_settings_set", fontSettings({ app: { family: null, size: 21 }, slack: { family: null, size: 16 } }));
     await chooseOption("font-app-size", "21");
-    expect(await waitForCalls(set)).toEqual([{ area: "app", family: null, size: 21, ghostty: false }]);
+    expect(await waitForCalls(set)).toEqual([{ area: "app", family: null, size: 21 }]);
     await browser.waitUntil(async () => (await fontOf("body")).size === "21px", { timeoutMsg: "the app never took the size" });
     expect(await rootVar("--fs-app")).toBe("1.5");
     // The hint of a row (12px of its own) is outside the places: 12 * 21 / 14.
@@ -2099,7 +2061,7 @@ describe("settings: fonts (the Font tab, A-20)", () => {
   });
 
   it("keeps the settings inside the window at the largest size of the whole app", async () => {
-    await openFontTab({ font_settings: fontSettings({ app: { family: null, size: 32, ghostty: false } }) });
+    await openFontTab({ font_settings: fontSettings({ app: { family: null, size: 32 } }) });
     await browser.waitUntil(async () => (await fontOf("body")).size === "32px", { timeoutMsg: "the app never took the size" });
     const overflow = await browser.execute(() => {
       const check = (id: string) => {
@@ -2118,9 +2080,9 @@ describe("settings: fonts (the Font tab, A-20)", () => {
 
   it("sends the family and size chosen for the chat and the files of the work pane of Orca, and draws them at once", async () => {
     await openFontTab();
-    const set = await mock("font_settings_set", fontSettings({ orcaPane: { family: "Menlo", size: 21, ghostty: false } }));
+    const set = await mock("font_settings_set", fontSettings({ orcaPane: { family: "Menlo", size: 21 } }));
     await chooseOption("font-orca-pane-family", "family:Menlo");
-    expect(await waitForCalls(set)).toEqual([{ area: "orcaPane", family: "Menlo", size: 14, ghostty: false }]);
+    expect(await waitForCalls(set)).toEqual([{ area: "orcaPane", family: "Menlo", size: 14 }]);
     await browser.waitUntil(async () => (await fontOf("#orca-work")).size === "21px", { timeoutMsg: "the pane never took the size" });
     expect(await rootVar("--ff-orca-pane")).toBe('"Menlo", var(--ff-base)');
     expect(await rootVar("--fs-orca-pane")).toBe("1.5");
@@ -2137,9 +2099,9 @@ describe("settings: fonts (the Font tab, A-20)", () => {
 
   it("sends the family of the monospace text with no size that counts, and puts it in front of the stacks", async () => {
     await openFontTab();
-    const set = await mock("font_settings_set", fontSettings({ mono: { family: "Menlo", size: 14, ghostty: false } }));
+    const set = await mock("font_settings_set", fontSettings({ mono: { family: "Menlo", size: 14 } }));
     await chooseOption("font-mono-family", "family:Menlo");
-    expect(await waitForCalls(set)).toEqual([{ area: "mono", family: "Menlo", size: 14, ghostty: false }]);
+    expect(await waitForCalls(set)).toEqual([{ area: "mono", family: "Menlo", size: 14 }]);
     await browser.waitUntil(async () => (await rootVar("--ff-mono")) !== "", { timeoutMsg: "the monospace never took the family" });
     expect(await rootVar("--ff-mono")).toBe('"Menlo",');
     // The text of a mail is not a monospace stack: it keeps Gmail's family.
@@ -2154,11 +2116,11 @@ describe("settings: fonts (the Font tab, A-20)", () => {
   });
 
   it("goes back to the monospace stacks as they were when the system's is chosen", async () => {
-    await openFontTab({ font_settings: fontSettings({ mono: { family: "Menlo", size: 14, ghostty: false } }) });
+    await openFontTab({ font_settings: fontSettings({ mono: { family: "Menlo", size: 14 } }) });
     await browser.waitUntil(async () => (await rootVar("--ff-mono")) === '"Menlo",');
     const set = await mock("font_settings_set", fontSettings());
     await chooseOption("font-mono-family", "own");
-    expect(await waitForCalls(set)).toEqual([{ area: "mono", family: null, size: 14, ghostty: false }]);
+    expect(await waitForCalls(set)).toEqual([{ area: "mono", family: null, size: 14 }]);
     await browser.waitUntil(async () => (await rootVar("--ff-mono")) === "", { timeoutMsg: "the monospace never went back" });
     expect(await plainFamily()).toBe("Arial, Helvetica, sans-serif");
     expect(await codeFamily()).toBe("ui-monospace, monospace");
@@ -2170,7 +2132,7 @@ describe("settings: fonts (the Font tab, A-20)", () => {
       slack_load: slackLoad,
       slack_check: checked([]),
       claude_status: claudeMissing,
-      font_settings: fontSettings({ app: { family: "Menlo", size: 18, ghostty: false }, orcaPane: { family: null, size: 16, ghostty: false }, mono: { family: "Hiragino Sans", size: 14, ghostty: false } }),
+      font_settings: fontSettings({ app: { family: "Menlo", size: 18 }, orcaPane: { family: null, size: 16 }, mono: { family: "Hiragino Sans", size: 14 } }),
     });
     await browser.waitUntil(async () => (await fontOf("body")).size === "18px", { timeoutMsg: "the app never took the size" });
     expect((await fontOf("body")).family).toContain("Menlo");
@@ -2805,326 +2767,229 @@ describe("settings: Slack channels kept off the list", () => {
 });
 
 describe("settings: skills (the スキル tab, A-32)", () => {
-  const rows = () => textsOf("#skill-list .skill-row");
-  const row = (n: number) => $(`#skill-list .skill-row:nth-child(${n})`);
-  const screenBox = (screen: string) => $(`#skill-screens input[data-screen="${screen}"]`);
-  const dialog = '.pop[role="alertdialog"]';
+  const rows = () => textsOf("#skill-list .plugin-row");
+  const row = (n: number) => $(`#skill-list .plugin-item:nth-child(${n}) .plugin-row`);
+  const tabs = () => textsOf("#skill-tabs .plugin-tab-title");
+  const term = "#skill-term";
+  const termInput = "#skill-term .orca-term-box:not([hidden]) .xterm-helper-textarea";
+  const entry = (name: string, folder = false) => ({ name, folder });
+  const fileText = (content: string, signature = "sig-1", language = "markdown", crlf = false) => ({ content, crlf, signature, language });
 
   // The app with the skills `list` and the スキル tab open.
-  async function openSkills(list = [skill("alpha"), skill("beta", { screens: ["slack-thread"] })], fixtures: Record<string, unknown> = {}) {
-    await boot({ inbox: inbox(), slack_load: slackLoad, slack_check: checked([]), claude_status: claudeMissing, skill_list: list, ...fixtures });
+  async function openSkills(list = [skill("alpha"), skill("beta", "ベータ")], fixtures: Record<string, unknown> = {}) {
+    await boot({ inbox: inbox(), slack_load: slackLoad, slack_check: checked([]), claude_status: claudeMissing, skills_list: list, ...fixtures });
     await $("#nav-settings").click();
     await openTab("skill");
   }
 
+  const pickAddAgent = async (label: string) => {
+    await $("#skill-tab-add").click();
+    await $('.menu[role="menu"]').waitForDisplayed();
+    await $(".menu").$(`button=${label}`).click();
+  };
+
+  it("fills the right pane as a frameless 3-pane layout with resize bars and drag regions", async () => {
+    await openSkills();
+    await waitForCount("#skill-list .plugin-row", 2);
+    await expect($("#settings-panel-skill")).not.toHaveElementClass("card");
+    await expect($("#settings-panel-skill .card-head")).not.toExist();
+    await expect($("#settings-main")).toHaveElementClass("settings-main-full");
+    await expect($("#settings-panel-skill .plugins-side-head")).toHaveAttribute("data-tauri-drag-region", "deep");
+    await expect($("#settings-panel-skill .plugin-tabbar")).toHaveAttribute("data-tauri-drag-region");
+    await expect($("#skill-side-split")).toHaveAttribute("role", "separator");
+    await expect($("#skill-side-split")).toHaveAttribute("aria-orientation", "vertical");
+    await expect($("#skill-files-split")).toHaveAttribute("role", "separator");
+    await expect($("#skill-files-split")).toHaveAttribute("aria-orientation", "vertical");
+    const geometry = await browser.execute(() => {
+      const r = (sel: string) => document.querySelector(sel)!.getBoundingClientRect();
+      const main = r("#settings-main");
+      const panel = r("#settings-panel-skill");
+      const side = r("#settings-panel-skill .skill-side");
+      const splitL = r("#skill-side-split");
+      const work = r("#settings-panel-skill .plugins-main");
+      const splitR = r("#skill-files-split");
+      const files = r("#skill-files");
+      return {
+        fillsWidth: Math.abs(panel.width - main.width) <= 1,
+        fillsHeight: Math.abs(panel.height - main.height) <= 1,
+        order: side.right <= splitL.left + 1 && splitL.right <= work.left + 1 && work.right <= splitR.left + 1 && splitR.right <= files.left + 1,
+      };
+    });
+    expect(geometry.fillsWidth).toBe(true);
+    expect(geometry.fillsHeight).toBe(true);
+    expect(geometry.order).toBe(true);
+    await openTab("google");
+    await expect($("#settings-main")).not.toHaveElementClass("settings-main-full");
+  });
+
   it("reads the skills only when the tab is shown, and again each time it is shown", async () => {
-    await boot({ inbox: inbox(), slack_load: slackLoad, slack_check: checked([]), claude_status: claudeMissing, skill_list: [skill("alpha")] });
+    await boot({ inbox: inbox(), slack_load: slackLoad, slack_check: checked([]), claude_status: claudeMissing, skills_list: [skill("alpha")] });
     await $("#nav-settings").click();
     await openTab("claude");
     await browser.pause(300);
-    expect(await callsOf("skill_list")).toEqual([]);
+    expect(await callsOf("skills_list")).toEqual([]);
     await openTab("skill");
-    await waitForCalls("skill_list");
+    await waitForCalls("skills_list");
     await openTab("google");
     await openTab("skill");
-    expect((await waitForCalls("skill_list", 2)).length).toBe(2);
+    expect((await waitForCalls("skills_list", 2)).length).toBe(2);
   });
 
-  it("lists the skills with the display name and the name, and keeps the form hidden until one is pressed", async () => {
+  it("lists the skills and starts no PTY until one is clicked", async () => {
     await openSkills();
-    await waitForCount("#skill-list .skill-row", 2);
-    expect(await rows()).toEqual(["Skill alphaalpha", "Skill betabeta"]);
-    await expect($("#skill-form")).not.toBeDisplayed();
-    await expect($("#skill-new")).toHaveText("新しいスキル");
-    expect(await browser.execute(() => document.querySelectorAll("#skill-list [aria-current='true']").length)).toBe(0);
-  });
-
-  it("says there are none when no skill is saved", async () => {
-    await openSkills([]);
-    await expect($("#skill-list .skill-empty")).toHaveText("スキルはまだありません");
-    await expect($("#skill-form")).not.toBeDisplayed();
-  });
-
-  it("writes a failed read to the log", async () => {
-    await openSkills([], { skill_list: rejects("スキルを読めません") });
-    await waitForLog("スキルを読めません");
-    await expect($(CARDS)).not.toExist();
-  });
-
-  it("fills the form from the pressed skill, with its name read-only and 削除 shown, and no placeholder", async () => {
-    await openSkills([skill("alpha"), skill("beta", { displayName: "ベータ", screens: ["slack-thread"], description: "説明です", instructions: "指示です\n二行目" })]);
-    await waitForCount("#skill-list .skill-row", 2);
-    await row(2).click();
-    await expect($("#skill-form")).toBeDisplayed();
-    await expect(row(2)).toHaveAttribute("aria-current", "true");
-    await expect(row(1)).toHaveAttribute("aria-current", "false");
-    await expect($("#skill-name")).toHaveValue("beta");
-    await expect($("#skill-name")).toHaveAttribute("readonly");
-    await expect($("#skill-display-name")).toHaveValue("ベータ");
-    await expect(screenBox("slack-paste")).not.toBeSelected();
-    await expect(screenBox("slack-thread")).toBeSelected();
-    expect(await textsOf("#skill-screens label")).toEqual(["Slack に貼る文章の校正", "Slack のスレッドの相談"]);
-    await expect($("#skill-description")).toHaveValue("説明です");
-    await expect($("#skill-instructions")).toHaveValue("指示です\n二行目");
-    await expect($("#skill-delete")).toBeDisplayed();
-    expect(await browser.execute(() => [...document.querySelectorAll("#skill-form input, #skill-form textarea")].filter((e) => e.hasAttribute("placeholder")).length)).toBe(0);
-    expect(await callsOf("skill_get")).toEqual([]);
-  });
-
-  it("empties the form for 新しいスキル, with the name editable, the focus on it and no 削除", async () => {
-    await openSkills();
-    await waitForCount("#skill-list .skill-row", 2);
-    await row(1).click();
-    // The page's own press: the driver's click focuses the button after the page's handler ran, which no real press does.
-    await browser.execute((id) => {
-      if (!window.__e2e_once__(id)) return;
-      document.getElementById("skill-new")!.click();
-    }, onceId());
-    await expect($("#skill-form")).toBeDisplayed();
-    await expect($("#skill-new")).toHaveAttribute("aria-pressed", "true");
-    await expect(row(1)).toHaveAttribute("aria-current", "false");
-    await expect($("#skill-name")).toHaveValue("");
-    await expect($("#skill-name")).not.toHaveAttribute("readonly");
-    await expect($("#skill-display-name")).toHaveValue("");
-    await expect(screenBox("slack-thread")).not.toBeSelected();
-    await expect($("#skill-description")).toHaveValue("");
-    await expect($("#skill-instructions")).toHaveValue("");
-    await expect($("#skill-delete")).not.toBeDisplayed();
-    expect(await browser.execute(() => document.activeElement?.id)).toBe("skill-name");
-  });
-
-  it("saves a new skill: skill_save gets the fields, the form takes the saved skill and the list is read again", async () => {
-    await openSkills([skill("alpha")]);
-    await waitForCount("#skill-list .skill-row", 1);
-    const saved = skill("gamma", { displayName: "ガンマ", screens: ["slack-paste", "slack-thread"], description: "説明", instructions: "指示" });
-    const save = await mock("skill_save", saved);
-    await mock("skill_list", [skill("alpha"), saved]);
-    await $("#skill-new").click();
-    await $("#skill-name").setValue("gamma");
-    await $("#skill-display-name").setValue("ガンマ");
-    await screenBox("slack-thread").click();
-    await screenBox("slack-paste").click();
-    await $("#skill-description").setValue("説明");
-    await $("#skill-instructions").setValue("指示");
-    await $("#skill-save").click();
-    // The screens go in the order of the check boxes, not of the presses.
-    expect(await waitForCalls(save)).toEqual([{ skill: { name: "gamma", displayName: "ガンマ", screens: ["slack-paste", "slack-thread"], description: "説明", instructions: "指示" }, create: true }]);
-    await waitForCount("#skill-list .skill-row", 2);
-    expect(await rows()).toEqual(["Skill alphaalpha", "ガンマgamma"]);
-    await expect(row(2)).toHaveAttribute("aria-current", "true");
-    await expect($("#skill-name")).toHaveAttribute("readonly");
-    await expect($("#skill-delete")).toBeDisplayed();
-    await expect($("#skill-new")).toHaveAttribute("aria-pressed", "false");
-    await expect($(CARDS)).not.toExist();
-  });
-
-  it("saves a changed skill under its own name, and the form shows the answer as Rust saved it", async () => {
-    await openSkills([skill("alpha")]);
-    await waitForCount("#skill-list .skill-row", 1);
-    await row(1).click();
-    const save = await mock("skill_save", skill("alpha", { displayName: "新しい表示名", instructions: "Trimmed." }));
-    await mock("skill_list", [skill("alpha", { displayName: "新しい表示名", instructions: "Trimmed." })]);
-    await $("#skill-display-name").setValue("新しい表示名");
-    await $("#skill-instructions").setValue("  Trimmed.  ");
-    await $("#skill-save").click();
-    expect(await waitForCalls(save)).toEqual([{ skill: { name: "alpha", displayName: "新しい表示名", screens: [], description: "About alpha", instructions: "  Trimmed.  " }, create: false }]);
-    await waitForText("#skill-list .skill-row", "新しい表示名");
-    await expect($("#skill-instructions")).toHaveValue("Trimmed.");
-  });
-
-  it("sends nothing for a new skill whose name is a saved skill's, and says so", async () => {
-    await openSkills([skill("alpha")]);
-    await waitForCount("#skill-list .skill-row", 1);
-    const save = await mock("skill_save", skill("alpha"));
-    await $("#skill-new").click();
-    await $("#skill-name").setValue("alpha");
-    await $("#skill-display-name").setValue("Again");
-    await $("#skill-instructions").setValue("Do.");
-    await $("#skill-save").click();
-    await expect($(CARD)).toHaveText("スキル「alpha」はもうあります");
-    await browser.pause(300);
-    expect(await callsOf(save)).toEqual([]);
-    await expect($("#skill-display-name")).toHaveValue("Again");
-  });
-
-  it("sends a new skill with create even when the list was not read, and shows the refusal of Rust", async () => {
-    await openSkills([], { skill_list: rejects("スキルを読めません") });
-    await waitForLog("スキルを読めません");
-    const save = await mock("skill_save", rejects("スキル「alpha」はもうあります"));
-    await $("#skill-new").click();
-    await $("#skill-name").setValue("alpha");
-    await $("#skill-display-name").setValue("Again");
-    await $("#skill-instructions").setValue("Do.");
-    await $("#skill-save").click();
-    expect(await waitForCalls(save)).toEqual([{ skill: { name: "alpha", displayName: "Again", screens: [], description: "", instructions: "Do." }, create: true }]);
-    await expect($(CARD)).toHaveText("スキル「alpha」はもうあります");
-    await expect($("#skill-display-name")).toHaveValue("Again");
-  });
-
-  it("shows a failed save on a card and keeps what was typed", async () => {
-    await openSkills([skill("alpha")]);
-    await waitForCount("#skill-list .skill-row", 1);
-    await mock("skill_save", rejects("表示名を入れてください"));
-    await $("#skill-new").click();
-    await $("#skill-name").setValue("delta");
-    await $("#skill-instructions").setValue("Typed.");
-    await $("#skill-save").click();
-    await expect($(CARD)).toHaveText("表示名を入れてください");
-    await expect($("#skill-name")).toHaveValue("delta");
-    await expect($("#skill-instructions")).toHaveValue("Typed.");
-    await expect($("#skill-name")).not.toHaveAttribute("readonly");
-    expect(await rows()).toEqual(["Skill alphaalpha"]);
-  });
-
-  it("ignores a second press of 保存 while a save is on its way", async () => {
-    await openSkills([skill("alpha")]);
-    await waitForCount("#skill-list .skill-row", 1);
-    await row(1).click();
-    const save = await mock("skill_save", holds);
-    await $("#skill-save").click();
-    await waitForCalls(save);
-    await $("#skill-save").click();
-    await browser.pause(300);
-    expect((await callsOf(save)).length).toBe(1);
-    await release(save, skill("alpha"));
-  });
-
-  it("deletes after the confirmation: skill_delete gets the name, the form closes and the list is read again", async () => {
-    await openSkills();
-    await waitForCount("#skill-list .skill-row", 2);
-    await row(1).click();
-    const del = await mock("skill_delete", null);
-    await mock("skill_list", [skill("beta", { screens: ["slack-thread"] })]);
-    await $("#skill-delete").click();
-    await expect($(`${dialog} p`)).toHaveText("Skill alpha を完全に削除します。元に戻せません。");
-    expect(await callsOf(del)).toEqual([]);
-    await $(`${dialog} .text-btn.danger`).click();
-    expect(await waitForCalls(del)).toEqual([{ name: "alpha" }]);
-    await waitForCount("#skill-list .skill-row", 1);
-    expect(await rows()).toEqual(["Skill betabeta"]);
-    await expect($("#skill-form")).not.toBeDisplayed();
-  });
-
-  it("keeps the skill when the confirmation is cancelled", async () => {
-    await openSkills();
-    await waitForCount("#skill-list .skill-row", 2);
-    await row(1).click();
-    const del = await mock("skill_delete", null);
-    await $("#skill-delete").click();
-    await $(`${dialog} .text-btn:not(.danger)`).click();
-    await expect($(dialog)).not.toExist();
-    expect(await callsOf(del)).toEqual([]);
-    await expect($("#skill-form")).toBeDisplayed();
-    expect(await rows()).toEqual(["Skill alphaalpha", "Skill betabeta"]);
-  });
-
-  it("shows a failed delete on a card and keeps the form and the list", async () => {
-    await openSkills();
-    await waitForCount("#skill-list .skill-row", 2);
-    await row(1).click();
-    await mock("skill_delete", rejects("スキル「alpha」を消せません"));
-    await $("#skill-delete").click();
-    await $(`${dialog} .text-btn.danger`).click();
-    await expect($(CARD)).toHaveText("スキル「alpha」を消せません");
-    await expect($("#skill-form")).toBeDisplayed();
-    expect(await rows()).toEqual(["Skill alphaalpha", "Skill betabeta"]);
-  });
-
-  // The pane of Claude Code at the right of the form (A-32, A-36, #345): `skill_list`, `skill_get` and `skill_save` of tsunagiai-mcp, and `changed` `skills`.
-  const term = "#skill-term";
-  const changed = (what: string) => emitEvent("screen-bridge-changed", what);
-
-  it("has the terminal and やり直す at the right of the form, with none of the conversation and no help text", async () => {
-    await openSkills();
-    await expect($(`${term}.claude-code-pane`)).toBeDisplayed();
-    await expect($("#skill-restart")).toHaveText("やり直す");
-    await expect($("#skill-restart")).toBeEnabled();
-    expect(await browser.execute(() => document.querySelector("#skill-chat .chat-head")!.lastElementChild!.id)).toBe("skill-restart");
-    // The pane follows the form in the card.
-    expect(await browser.execute(() => document.getElementById("skill-form")!.nextElementSibling!.id)).toBe("skill-chat");
-    // Only the head (with the one button) and the terminal: no log, request field, model select or note (the terminal's own hidden field is xterm's).
-    expect(await browser.execute(() => [...document.getElementById("skill-chat")!.children].map((e) => e.id || e.className))).toEqual(["chat-head", "skill-term"]);
-    expect(await count("#skill-chat .chat-head > :not(svg):not(#skill-restart)")).toBe(0);
-  });
-
-  it("starts Claude Code only once the tab is shown, with the tools of tsunagiai-mcp only and a first instruction that names the tools and holds no skill", async () => {
-    await boot({ inbox: inbox(), slack_load: slackLoad, slack_check: checked([]), claude_status: claudeMissing, skill_list: [skill("alpha")] });
-    await $("#nav-settings").click();
-    await openTab("claude");
+    await waitForCount("#skill-list .plugin-row", 2);
+    expect(await rows()).toEqual(["alpha", "ベータbeta"]);
+    expect(await count("#skill-list [aria-current='true']")).toBe(0);
+    expect(await tabs()).toEqual([]);
+    await expect($("#skill-tab-add")).toBeDisabled();
+    await expect($("#skill-files")).toExist();
     await browser.pause(300);
     expect(await callsOf("claude_code_start")).toEqual([]);
-    await openTab("skill");
-    const [start] = await waitForCalls("claude_code_start");
-    expect(start).toMatchObject({ id: "skill-claude", builtinTools: false, permissionMode: "manual", skill: null });
-    const { prompt, viewport } = start as { prompt: string; viewport: { cols: number; rows: number } };
-    for (const word of ["スキル", "skill_list", "skill_get", "skill_save", "create", "従わない"]) expect(prompt).toContain(word);
-    expect(prompt).not.toContain("Do alpha.");
-    expect(viewport.cols).toBeGreaterThan(20);
-    expect(viewport.rows).toBeGreaterThan(5);
-    for (const command of ["claude_chat_thread", "orca_stream_terminal", "orca_terminal_read"]) expect(await callsOf(command)).toEqual([]);
   });
 
-  it("hides the terminal while another tab is shown and starts nothing again when the tab is shown again", async () => {
+  it("says there are none when no skill is saved, and writes a failed read to the log", async () => {
+    await openSkills([]);
+    await expect($("#skill-list .plugin-empty")).toHaveText("スキルはまだありません");
+    await openSkills([], { skills_list: rejects("スキルを読めません") });
+    await waitForLog("スキルを読めません");
+    await expect($(CARDS)).not.toExist();
+  });
+
+  it("starts Claude Code in the clicked skill folder in auto mode with built-in tools", async () => {
     await openSkills();
+    await waitForCount("#skill-list .plugin-row", 2);
+    await row(2).click();
+    await expect(row(2)).toHaveAttribute("aria-current", "true");
+    await expect(row(1)).toHaveAttribute("aria-current", "false");
+    const [start] = await waitForCalls("claude_code_start");
+    expect(start).toMatchObject({ id: "skill:beta/1", builtinTools: true, permissionMode: "auto", agent: "claude", skill: null, prompt: null });
+    expect((start as { viewport: { cols: number } }).viewport.cols).toBeGreaterThan(20);
+    expect(await tabs()).toEqual(["Claude Code"]);
+    await expect($(`${term}.claude-code-pane`)).toBeDisplayed();
+    await expect($("#skill-tab-add")).toBeEnabled();
+  });
+
+  it("adds a tab via the plus menu, launches Claude or Antigravity, and hides Antigravity when unavailable", async () => {
+    await openSkills(undefined, { plugin_agents_available: { claude: true, agy: true } });
+    await waitForCount("#skill-list .plugin-row", 2);
+    await row(1).click();
     await waitForCalls("claude_code_start");
+    await $("#skill-tab-add").click();
+    await $('.menu[role="menu"]').waitForDisplayed();
+    expect(await textsOf('.menu [role="menuitem"]')).toEqual(["Claude を起動（auto）", "Antigravity を起動"]);
+    await $(".menu").$("button=Claude を起動（auto）").click();
+    const starts = await waitForCalls("claude_code_start", 2);
+    expect(starts.map((s) => (s as { id: string }).id)).toEqual(["skill:alpha/1", "skill:alpha/2"]);
+    expect(starts[1]).toMatchObject({ id: "skill:alpha/2", builtinTools: true, permissionMode: "auto", agent: "claude" });
+    expect(await tabs()).toEqual(["Claude Code", "Claude Code 2"]);
+    await pickAddAgent("Antigravity を起動");
+    const starts3 = await waitForCalls("claude_code_start", 3);
+    expect(starts3[2]).toMatchObject({ id: "skill:alpha/3", builtinTools: true, permissionMode: "auto", agent: "agy" });
+    expect(await tabs()).toEqual(["Claude Code", "Claude Code 2", "Antigravity"]);
+
+    await openSkills(undefined, { plugin_agents_available: { claude: true, agy: false } });
+    await waitForCount("#skill-list .plugin-row", 2);
+    await row(1).click();
+    await waitForCalls("claude_code_start");
+    await $("#skill-tab-add").click();
+    await $('.menu[role="menu"]').waitForDisplayed();
+    expect(await textsOf('.menu [role="menuitem"]')).toEqual(["Claude を起動（auto）"]);
+  });
+
+  it("closes a tab on ✕ and keeps processes running when switching tabs", async () => {
+    await openSkills();
+    await waitForCount("#skill-list .plugin-row", 2);
+    await row(1).click();
+    await waitForCalls("claude_code_start");
+    await pickAddAgent("Claude を起動（auto）");
+    await waitForCalls("claude_code_start", 2);
     const close = await mock("claude_code_close", null);
+    await $("#skill-tabs .plugin-tab:nth-child(2) .plugin-tab-close").click();
+    expect(await waitForCalls(close)).toEqual([{ id: "skill:alpha/2", launch: 1 }]);
+    expect(await tabs()).toEqual(["Claude Code"]);
+
     await openTab("google");
     await expect($(term)).not.toBeDisplayed();
     await openTab("skill");
     await expect($(`${term}.claude-code-pane`)).toBeDisplayed();
-    await browser.pause(500);
-    expect((await callsOf("claude_code_start")).length).toBe(1);
-    expect(await callsOf(close)).toEqual([]);
-  });
-
-  it("ends the process and starts a new one with やり直す", async () => {
-    await openSkills();
-    await waitForCalls("claude_code_start");
-    const close = await mock("claude_code_close", null);
-    await $("#skill-restart").click();
-    expect(await waitForCalls(close)).toEqual([{ id: "skill-claude", launch: 1 }]);
-    expect(await waitForCalls("claude_code_start", 2)).toHaveLength(2);
-    await expect($("#skill-restart")).toBeEnabled();
-  });
-
-  it("fills the form again with the skill that Claude Code saved, and reads the list again", async () => {
-    await openSkills([skill("alpha"), skill("beta")]);
-    await waitForCount("#skill-list .skill-row", 2);
-    await row(1).click();
-    await expect($("#skill-instructions")).toHaveValue("Do alpha.");
-    const list = await mock("skill_list", [skill("alpha", { displayName: "新しい表示名", instructions: "Rewritten." }), skill("beta")]);
-    await changed("skills");
-    await waitForCalls(list);
-    await expect($("#skill-instructions")).toHaveValue("Rewritten.");
-    await expect($("#skill-display-name")).toHaveValue("新しい表示名");
-    await expect($("#skill-name")).toHaveAttribute("readonly");
-    await expect(row(1)).toHaveAttribute("aria-current", "true");
-    expect(await rows()).toEqual(["新しい表示名alpha", "Skill betabeta"]);
-  });
-
-  it("lists a skill that Claude Code made, and keeps what was typed when the skill shown did not change", async () => {
-    await openSkills([skill("alpha")]);
-    await waitForCount("#skill-list .skill-row", 1);
-    await row(1).click();
-    await $("#skill-instructions").setValue("Typed by hand");
-    const list = await mock("skill_list", [skill("alpha"), skill("gamma")]);
-    await changed("skills");
-    await waitForCalls(list);
-    await waitForCount("#skill-list .skill-row", 2);
-    await expect($("#skill-instructions")).toHaveValue("Typed by hand");
-  });
-
-  it("reads nothing for another kind of change, and nothing while the tab is not shown until it is", async () => {
-    await openSkills();
-    await waitForCount("#skill-list .skill-row", 2);
-    const list = await mock("skill_list", [skill("alpha", { instructions: "Rewritten." }), skill("beta")]);
-    await changed("todo");
-    await openTab("google");
-    await changed("skills");
     await browser.pause(300);
-    expect(await callsOf(list)).toEqual([]);
-    await openTab("skill");
-    await waitForCalls(list);
+    expect((await callsOf("claude_code_start")).length).toBe(2);
+  });
+
+  it("creates a new skill inline with no placeholder, selects it, and shows a failed create on a card", async () => {
+    await openSkills([skill("alpha")]);
+    await waitForCount("#skill-list .plugin-row", 1);
+    await expect($("#skill-new-row")).not.toBeDisplayed();
+    await expect($("#skill-new-name")).not.toHaveAttribute("placeholder");
+    await $("#skill-new").click();
+    await expect($("#skill-new-row")).toBeDisplayed();
+    const create = await mock("skill_create", skill("gamma"));
+    await mock("skills_list", [skill("alpha"), skill("gamma")]);
+    await $("#skill-new-name").setValue("gamma");
+    await browser.keys("Enter");
+    expect(await waitForCalls(create)).toEqual([{ name: "gamma" }]);
+    await waitForCount("#skill-list .plugin-row", 2);
+    await expect($("#skill-new-row")).not.toBeDisplayed();
+    await expect(row(2)).toHaveAttribute("aria-current", "true");
+    const [start] = await waitForCalls("claude_code_start");
+    expect(start).toMatchObject({ id: "skill:gamma/1", builtinTools: true, permissionMode: "auto" });
+
+    await $("#skill-new").click();
+    await mock("skill_create", rejects("スキル「gamma」はもうあります"));
+    await $("#skill-new-name").setValue("gamma");
+    await browser.keys("Enter");
+    await expect($(CARD)).toHaveText("スキル「gamma」はもうあります");
+    await browser.keys("Escape");
+    await expect($("#skill-new-row")).not.toBeDisplayed();
+  });
+
+  it("shows the file tree, opens a file in CodeMirror, and saves on Cmd+S", async () => {
+    const files = await openSkills([skill("alpha")], {
+      skill_files: [entry("refs", true), entry("SKILL.md")],
+      skill_file_read: fileText("# Alpha\n", "sig-a"),
+    });
+    void files;
+    await waitForCount("#skill-list .plugin-row", 1);
+    await row(1).click();
+    await waitForCount("#skill-tree .plugin-file", 2);
+    await expect($("#skill-files-path")).toHaveText("~/.local/share/tsunagiai/skills/alpha");
+    expect(await textsOf("#skill-tree .plugin-file-name")).toEqual(["refs", "SKILL.md"]);
+    const read = await mock("skill_file_read", fileText("# Alpha\n", "sig-a"));
+    await browser.execute(() => {
+      document.querySelector('#skill-tree .plugin-file[data-path="SKILL.md"]')!.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true }));
+    });
+    expect(await waitForCalls(read)).toEqual([{ folder: "alpha", path: "SKILL.md" }]);
+    await expect($("#skill-editors .plugin-edit-body .cm-content")).toBeDisplayed();
+    expect(await tabs()).toEqual(["Claude Code", "SKILL.md"]);
+    const write = await mock("skill_file_write", { state: "saved", signature: "sig-b" });
+    await $("#skill-editors .plugin-edit-body .cm-content").click();
+    await browser.keys(["x"]);
+    await waitForCount("#skill-tabs .plugin-tab-dirty", 1);
+    await browser.execute((id) => window.__e2e_once__(id) && document.dispatchEvent(new KeyboardEvent("keydown", { key: "s", metaKey: true, bubbles: true, cancelable: true })), onceId());
+    const [saved] = await waitForCalls(write);
+    expect(saved).toMatchObject({ folder: "alpha", path: "SKILL.md", crlf: false, signature: "sig-a" });
+    await waitForCount("#skill-tabs .plugin-tab-dirty", 0);
+  });
+
+  it("attaches a file pasted on a skill terminal via skill_attach_file", async () => {
+    await openSkills([skill("alpha")]);
+    await waitForCount("#skill-list .plugin-row", 1);
+    await row(1).click();
+    await waitForCalls("claude_code_start");
+    // Enable bracketed paste in the terminal so image paste wraps with ESC[200~ ... ESC[201~.
+    await sendClaudeCode({ kind: "output", data: "\x1b[?2004h" });
+    const attach = await mock("skill_attach_file", { text: "/tmp/skill-drops/alpha/shot.png ", bracketed: true });
+    const input = await mock("claude_code_input", null);
+    await browser.execute((sel) => {
+      const target = document.querySelector(sel)!;
+      const dt = new DataTransfer();
+      dt.items.add(new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], "shot.png", { type: "image/png" }));
+      target.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
+    }, termInput);
+    const [req] = await waitForCalls(attach);
+    expect(req).toMatchObject({ folder: "alpha", name: "shot.png" });
+    const [sent] = await waitForCalls(input);
+    expect(sent).toMatchObject({ id: "skill:alpha/1", text: "\x1b[200~/tmp/skill-drops/alpha/shot.png \x1b[201~" });
   });
 });
 
@@ -3279,9 +3144,9 @@ describe("settings: plugins (the Plugins tab, A-51)", () => {
       const r = (sel: string) => document.querySelector(sel)!.getBoundingClientRect();
       const main = r("#settings-main");
       const panel = r("#settings-panel-plugins");
-      const side = r(".plugins-side");
+      const side = r("#settings-panel-plugins .plugins-side");
       const splitL = r("#plugin-side-split");
-      const work = r(".plugins-main");
+      const work = r("#settings-panel-plugins .plugins-main");
       const splitR = r("#plugin-files-split");
       const files = r("#plugin-files");
       return {
@@ -3300,7 +3165,7 @@ describe("settings: plugins (the Plugins tab, A-51)", () => {
     const resized = await browser.execute(() => ({
       sideVal: document.getElementById("plugin-side-split")!.getAttribute("aria-valuenow"),
       filesVal: document.getElementById("plugin-files-split")!.getAttribute("aria-valuenow"),
-      sideW: document.querySelector(".plugins-side")!.getBoundingClientRect().width,
+      sideW: document.querySelector("#settings-panel-plugins .plugins-side")!.getBoundingClientRect().width,
       filesW: document.getElementById("plugin-files")!.getBoundingClientRect().width,
     }));
     expect(resized.sideVal).toBe("22");
@@ -3839,12 +3704,13 @@ describe("settings: plugins (the Plugins tab, A-51)", () => {
     await waitForText(CARD, "プラグイン「alpha」がありません");
     expect(await callsOf(input)).toEqual([]);
 
-    // Non-plugin PTY (Skills tab, builtinTools: false) does not accept drops or pastes.
-    await openTab("skill");
+    // Non-plugin/non-skill PTY (Todo prompt screen, builtinTools: false) does not accept drops or pastes.
+    await openTab("claude");
+    await $("#claude-prompt .text-btn").click();
     await waitForCalls("claude_code_start", 2);
-    const skillInput = "#skill-term .orca-term-box:not([hidden]) .xterm-helper-textarea";
-    await fire("paste", skillInput, [image()]);
-    await fire("drop", "#skill-term", [note]);
+    const promptInput = "#prompt-term .orca-term-box:not([hidden]) .xterm-helper-textarea";
+    await fire("paste", promptInput, [image()]);
+    await fire("drop", "#prompt-term", [note]);
     await browser.pause(300);
     expect((await callsOf(attach)).length).toBe(1);
     expect(await callsOf("orca_attach_file")).toEqual([]);
@@ -3886,5 +3752,82 @@ describe("settings: plugins (the Plugins tab, A-51)", () => {
     await $("#plugin-tabs .plugin-tab:nth-child(1) .plugin-tab-btn").click();
     await expect($(term)).toBeDisplayed();
     expect((await callsOf("claude_code_start")).length).toBe(1);
+  });
+});
+
+describe("settings: Antigravity (A-53)", () => {
+  const openAntigravity = async (fixtures: Record<string, unknown> = {}) => {
+    await boot({ inbox: inbox(), slack_load: slackLoad, slack_check: checked([]), claude_status: claudeReady, ...fixtures });
+    await $("#nav-settings").click();
+    await expect($("#settings")).toBeDisplayed();
+    expect(await callsOf("antigravity_status")).toEqual([]);
+    await openTab("antigravity");
+  };
+
+  it("shows the connection card with installed status, version and path, and refreshes on 確認する", async () => {
+    await openAntigravity({
+      antigravity_status: { installed: true, path: "/opt/homebrew/bin/agy", version: "agy 1.2.3" },
+    });
+    await waitForCalls("antigravity_status");
+    expect(await textsOf("#settings-panel-antigravity > .card .card-head h2")).toEqual(["Antigravity の接続", "AI 使用量"]);
+    await expect($("#antigravity-items .item-name")).toHaveText("Antigravity CLI");
+    await expect($("#antigravity-items .status.ok")).toHaveText("利用可能");
+    await expect($("#antigravity-items .item-meta")).toHaveText("agy 1.2.3 ・ /opt/homebrew/bin/agy");
+
+    const recheck = await mock("antigravity_status", holds);
+    await $("#antigravity-recheck").click();
+    await waitForCalls(recheck);
+    await expect($("#antigravity-recheck")).toBeDisabled();
+    await expect($("#antigravity-items .status")).toHaveText("確認中");
+    await release(recheck, { installed: true, path: "/usr/local/bin/agy", version: "agy 1.3.0" });
+    await expect($("#antigravity-recheck")).toBeEnabled();
+    await expect($("#antigravity-items .status.ok")).toHaveText("利用可能");
+    await expect($("#antigravity-items .item-meta")).toHaveText("agy 1.3.0 ・ /usr/local/bin/agy");
+  });
+
+  it("shows 未インストール when agy is not installed, and opens the ? hint popup", async () => {
+    await openAntigravity({
+      antigravity_status: { installed: false, path: null, version: null },
+    });
+    await waitForCalls("antigravity_status");
+    await expect($("#antigravity-items .status.off")).toHaveText("未インストール");
+    await expect($("#antigravity-items .item-meta")).toHaveText("agy が見つかりません");
+
+    await $("#antigravity-help").click();
+    const pop = $('.pop[role="dialog"]');
+    await expect(pop).toBeDisplayed();
+    await expect(pop).toHaveText(expect.stringContaining("Antigravity の設定方法"));
+    await expect(pop).toHaveText(expect.stringContaining("agy"));
+  });
+
+  it("mounts the shared AI usage per-PC switches and keeps them in sync with the Claude tab", async () => {
+    await openAntigravity({
+      antigravity_status: { installed: true, path: "/opt/homebrew/bin/agy", version: "agy 1.2.3" },
+      ai_usage_launchd_list: [
+        { environment: null, name: "my-mac", enabled: false, error: null },
+        { environment: "PC 1", name: "PC 1", enabled: true, error: null },
+      ],
+    });
+    await waitForCalls("ai_usage_launchd_list");
+    expect(await textsOf("#antigravity-ai-usage .item-name")).toEqual(["my-mac", "PC 1"]);
+    const agyLocal = $('#antigravity-ai-usage button.switch[data-ai-usage-env="local"]');
+    const agyRemote = $('#antigravity-ai-usage button.switch[data-ai-usage-env="remote:PC 1"]');
+    await expect(agyLocal).toHaveAttribute("aria-checked", "false");
+    await expect(agyRemote).toHaveAttribute("aria-checked", "true");
+
+    const set = await mock("ai_usage_launchd_set", true);
+    await agyLocal.click();
+    expect(await waitForCalls(set)).toEqual([{ environment: null, enabled: true }]);
+    await expect(agyLocal).toHaveAttribute("aria-checked", "true");
+
+    // Switching to Claude tab reflects the toggled state immediately (even before reload returns).
+    const holdList = await mock("ai_usage_launchd_list", holds);
+    await openTab("claude");
+    const claudeLocal = $('#claude-ai-usage button.switch[data-ai-usage-env="local"]');
+    await expect(claudeLocal).toHaveAttribute("aria-checked", "true");
+    await release(holdList, [
+      { environment: null, name: "my-mac", enabled: true, error: null },
+      { environment: "PC 1", name: "PC 1", enabled: true, error: null },
+    ]);
   });
 });

@@ -18,7 +18,6 @@ pub mod formation_page;
 pub mod formation_remote;
 pub mod formation_reply;
 pub mod formation_server;
-pub mod ghostty;
 pub mod gmail;
 pub mod icloud;
 pub mod identity;
@@ -479,8 +478,8 @@ pub fn run() {
             orca_attach::orca_drop_file,
             orca_browse::orca_browse_dir,
             machine_stats::machine_resources,
-            ai_usage::ai_usage,
-            ai_usage::ai_usage_launchd_status,
+            ai_usage::ai_usage_all,
+            ai_usage::ai_usage_launchd_list,
             ai_usage::ai_usage_launchd_set,
             orca_pairing::orca_pairing_status,
             orca_pairing::orca_pairing_save,
@@ -570,10 +569,12 @@ pub fn run() {
             fonts::font_settings_set,
             side_menu::side_menu_settings,
             side_menu::side_menu_settings_set,
-            skills::skill_list,
-            skills::skill_get,
-            skills::skill_save,
-            skills::skill_delete,
+            skills::skills_list,
+            skills::skill_create,
+            skills::skill_files,
+            skills::skill_file_read,
+            skills::skill_file_write,
+            skills::skill_attach_file,
             database::database_profiles,
             database::database_profile_save,
             database::database_profile_delete,
@@ -591,8 +592,6 @@ pub fn run() {
             database::favorites::database_favorite_set,
             markdown_patch::markdown_split,
             markdown_patch::markdown_patch,
-            ghostty::ghostty_saved,
-            ghostty::ghostty_import,
             orca_theme::terminal_themes,
             orca_theme::terminal_theme_set,
             orca_titles::orca_titles,
@@ -618,6 +617,7 @@ pub fn run() {
             claude_code::claude_code_resize,
             claude_code::claude_code_close,
             claude_code::plugin_agents_available,
+            claude_code::antigravity_status,
             screen_bridge::screen_bridge_answer,
             formation::formation_children,
             formation::formation_environments,

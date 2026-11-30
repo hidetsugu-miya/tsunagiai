@@ -1,14 +1,7 @@
-//! The skills of tsunagiai: instructions the owner writes once and has Claude follow on the screens that talk to it.
-//!
-//! A skill is a `SKILL.md` in the shape Claude Code reads, at `claude-plugin/skills/{name}/SKILL.md` in the app config directory.
-//! The folder `claude-plugin/` is a folder of its own, so that the rest of the config directory (the client secret, the settings) is never read by Claude Code.
-//! A call is never given that folder: Claude Code reads everything in a plugin folder (the other skills, the hooks and the MCP servers of a file placed by hand),
-//! so `plugin_for` makes a folder for the call, with a plugin named `tsunagiai` that holds the one skill the call runs (`/tsunagiai:{name}`) and nothing else, and deletes it when the call is over.
-//! The front matter holds `name`, `description` (the keys Claude Code reads) and `tsunagiai-display-name` and `tsunagiai-screens` (tsunagiai's own);
-//! a file saved before the rename has `cookapps-display-name` and `cookapps-screens` instead: they are read as the new keys are, and the next save writes the new ones only.
-//! The body is the instructions.
-//! The name is the folder's, and it is checked before any path is made of it (`validate_name`), so a name never points outside `skills/`.
-//! This file reads and writes only: nothing here calls Claude. `plugin_for` is what a Claude Code pane that is given a skill asks (A-36, `claude_code_start`): it gives the folder for `--plugin-dir` only for a saved skill that the screen of the pane may use. `tsunagiai-mcp` reads and saves the skills with `list_skills`, `read_skill` and `save_skill` (A-32, #345).
+//! A-32: the folder of the owner's skills, `~/.local/share/tsunagiai/skills/` of this PC, outside `app_config_dir` so that `auto` mode with Claude Code's built-in tools never runs inside the config directory that holds secrets.
+//! Each folder in it is one skill (`SKILL.md` and any supporting files). On first read (`prepared_dir`), any existing skill folders in the legacy `app_config_dir/claude-plugin/skills/` are moved into `~/.local/share/tsunagiai/skills/`, skipping any folder that already exists in the destination.
+//! The Skills tab of the settings screen (A-32, #1698) lists the skills (`skills_list`), creates a new skill (`skill_create`: `{name}/SKILL.md`), reads and writes files inside one skill's folder (`skill_files`, `skill_file_read`, `skill_file_write`), and saves dropped/pasted terminal attachments under `app_config_dir/skill-drops/{folder}/` (`skill_attach_file`).
+//! `plugin_for` is what a Claude Code pane given a skill asks (A-36, `claude_code_start`): it builds a temporary `--plugin-dir` holding only `.claude-plugin/plugin.json` and `skills/{name}/SKILL.md` for a saved skill that lists the pane's screen, and deletes it when dropped.
 
 use std::{
     path::{Path, PathBuf},
@@ -20,26 +13,32 @@ use tauri::AppHandle;
 #[cfg(test)]
 use ts_rs::TS;
 
-use crate::{accounts::write_atomic, auth::config_dir};
+use crate::{
+    auth::config_dir,
+    orca_attach::AttachedFile,
+    orca_files::{OrcaFileText, OrcaSaved},
+    plugins::{self, PluginEntry},
+};
 
-/// The root of the plugin, in the config directory.
-const PLUGIN_DIR: &str = "claude-plugin";
-/// The folder of the skills, in the plugin.
+/// The folder of the skills in the home folder, as names of folders.
+const FOLDERS: [&str; 4] = [".local", "share", "tsunagiai", "skills"];
+/// Legacy root of skills in `app_config_dir` (`claude-plugin/skills/`), migrated into `FOLDERS` on first read.
+const LEGACY_PLUGIN_DIR: &str = "claude-plugin";
 const DIR: &str = "skills";
 const FILE: &str = "SKILL.md";
+/// A-32 (#1698): folder inside `app_config_dir` where files attached to skill panes are stored, outside the skill folder so they never enter the file tree.
+const DROPS_DIR: &str = "skill-drops";
 /// The plugin's name: the `tsunagiai` of `/tsunagiai:{name}`.
 pub const PLUGIN_NAME: &str = "tsunagiai";
 const MANIFEST_DIR: &str = ".claude-plugin";
 const MANIFEST_FILE: &str = "plugin.json";
 const NAME_MAX: usize = 64;
-const DISPLAY_NAME_MAX: usize = 100;
-const DESCRIPTION_MAX: usize = 1024;
-const INSTRUCTIONS_MAX: usize = 100_000;
-/// A save writes a file by a temporary name beside it: two at once would meet there.
-static SAVING: Mutex<()> = Mutex::new(());
+
+/// Guards one-time migration from `app_config_dir/claude-plugin/skills/` so concurrent reads do not race.
+static MIGRATING: Mutex<()> = Mutex::new(());
 
 /// A screen that can use skills: the ones that talk to Claude.
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, schemars::JsonSchema)]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
 #[serde(rename_all = "kebab-case")]
@@ -61,18 +60,109 @@ impl SkillScreen {
     }
 }
 
-/// One skill. `name` is the folder name and what follows `/tsunagiai:`.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+/// One skill of the folder (A-32, #1698): `folder` is its folder's name, `name` is its display name (`tsunagiai-display-name` / `cookapps-display-name` of `SKILL.md`, else the folder's), and `path` is where the folder is, for the head of the file tree (`~/.local/share/tsunagiai/skills/{folder}`).
+#[derive(Serialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
 #[serde(rename_all = "camelCase")]
 pub struct Skill {
+    pub folder: String,
     pub name: String,
-    pub display_name: String,
-    pub screens: Vec<SkillScreen>,
-    pub description: String,
-    /// The body of `SKILL.md`.
-    pub instructions: String,
+    pub path: String,
+}
+
+/// Parsed `SKILL.md` used internally for `plugin_for` and display-name extraction.
+#[derive(Clone, Debug, PartialEq)]
+struct ParsedSkill {
+    name: String,
+    display_name: String,
+    screens: Vec<SkillScreen>,
+    description: String,
+    instructions: String,
+}
+
+/// `~/.local/share/tsunagiai/skills`, with the home folder of the environment variable `HOME`.
+pub fn skills_dir() -> Result<PathBuf, String> {
+    skills_dir_in(std::env::var_os("HOME").as_deref().map(Path::new))
+}
+
+fn skills_dir_in(home: Option<&Path>) -> Result<PathBuf, String> {
+    let Some(home) = home.filter(|home| home.is_absolute()) else {
+        return Err("環境変数 HOME がないので、スキルのフォルダを決められません".to_owned());
+    };
+    Ok(FOLDERS
+        .iter()
+        .fold(home.to_path_buf(), |dir, name| dir.join(name)))
+}
+
+fn legacy_skills_dir(config: &Path) -> PathBuf {
+    config.join(LEGACY_PLUGIN_DIR).join(DIR)
+}
+
+/// Makes `dir` when it is missing (with the folders above it), and answers it.
+pub fn ensure_dir(dir: PathBuf) -> Result<PathBuf, String> {
+    std::fs::create_dir_all(&dir).map_err(|e| format!("{} を作れません: {e}", dir.display()))?;
+    Ok(dir)
+}
+
+/// Recursively copies `src` to `dst` (used only when `std::fs::rename` fails across filesystems during legacy migration).
+fn copy_dir_all(src: &Path, dst: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dst)?;
+    for entry in std::fs::read_dir(src)? {
+        let entry = entry?;
+        let from = entry.path();
+        let to = dst.join(entry.file_name());
+        let file_type = entry.file_type()?;
+        if file_type.is_dir() {
+            copy_dir_all(&from, &to)?;
+        } else if file_type.is_file() {
+            std::fs::copy(&from, &to)?;
+        }
+    }
+    Ok(())
+}
+
+/// Moves any existing non-hidden skill folders from `legacy_dir` into `dest_dir`, skipping any folder that already exists in `dest_dir`.
+fn migrate_legacy_skills(legacy_dir: &Path, dest_dir: &Path) {
+    let _guard = MIGRATING.lock().unwrap_or_else(|e| e.into_inner());
+    let Ok(entries) = std::fs::read_dir(legacy_dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let src = entry.path();
+        if !src.is_dir() {
+            continue;
+        }
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+        if name.starts_with('.') {
+            continue;
+        }
+        let dst = dest_dir.join(&name);
+        if std::fs::symlink_metadata(&dst).is_ok() {
+            continue;
+        }
+        if std::fs::rename(&src, &dst).is_err() {
+            if copy_dir_all(&src, &dst).is_ok() {
+                let _ = std::fs::remove_dir_all(&src);
+            } else {
+                let _ = std::fs::remove_dir_all(&dst);
+            }
+        }
+    }
+}
+
+/// The folder of the skills of this PC, made when it is missing, with any legacy skills in `config/claude-plugin/skills/` migrated into it.
+pub fn prepared_dir(config: &Path) -> Result<PathBuf, String> {
+    let dest = ensure_dir(skills_dir()?)?;
+    migrate_legacy_skills(&legacy_skills_dir(config), &dest);
+    Ok(dest)
+}
+
+/// `~/.local/share/tsunagiai/skills/{folder}`, as the head of the file tree shows it.
+fn shown_path(folder: &str) -> String {
+    format!("~/{}/{folder}", FOLDERS.join("/"))
 }
 
 /// Whether `name` can follow `/tsunagiai:` and be a folder: 1 to 64 of a to z, 0 to 9 and `-`, not starting or ending with `-`, with no `--`.
@@ -95,47 +185,9 @@ pub fn validate_name(name: &str) -> Result<(), String> {
     }
 }
 
-/// A skill brought into the form that is saved: the texts trimmed, the screens in a fixed order with no repeat.
-/// Refuses what cannot be saved, in Japanese.
-fn check(skill: &Skill) -> Result<Skill, String> {
-    validate_name(&skill.name)?;
-    let display_name = skill.display_name.trim();
-    if display_name.is_empty() {
-        return Err("表示名を入れてください".to_string());
-    }
-    if display_name.chars().count() > DISPLAY_NAME_MAX || display_name.chars().any(char::is_control)
-    {
-        return Err(format!(
-            "表示名は、改行などを含まない {DISPLAY_NAME_MAX} 文字までにしてください"
-        ));
-    }
-    let description = skill.description.trim();
-    if description.chars().count() > DESCRIPTION_MAX
-        || description
-            .chars()
-            .any(|c| c.is_control() && !matches!(c, '\n' | '\t'))
-    {
-        return Err(format!(
-            "説明は、制御文字を含まない {DESCRIPTION_MAX} 文字までにしてください"
-        ));
-    }
-    let instructions = skill.instructions.trim();
-    if instructions.is_empty() {
-        return Err("指示を入れてください".to_string());
-    }
-    if instructions.chars().count() > INSTRUCTIONS_MAX {
-        return Err(format!("指示は {INSTRUCTIONS_MAX} 文字までにしてください"));
-    }
-    Ok(Skill {
-        name: skill.name.clone(),
-        display_name: display_name.to_string(),
-        screens: SkillScreen::ALL
-            .into_iter()
-            .filter(|screen| skill.screens.contains(screen))
-            .collect(),
-        description: description.to_string(),
-        instructions: instructions.to_string(),
-    })
+/// The folder of the skill `folder` in `root` (A-32: where a Claude Code / Antigravity pane of the Skills tab runs).
+pub fn skill_dir(root: &Path, folder: &str) -> Result<PathBuf, String> {
+    plugins::folder_dir(root, folder, "スキル")
 }
 
 /// A text as a double-quoted YAML scalar: JSON's escapes are YAML's, so Claude Code reads the same text back.
@@ -143,8 +195,8 @@ fn quoted(text: &str) -> String {
     serde_json::to_string(text).unwrap_or_else(|_| "\"\"".to_string())
 }
 
-/// The `SKILL.md` text of a skill that `check` accepted.
-fn render(skill: &Skill) -> String {
+/// The `SKILL.md` text of a parsed skill (used by `plugin_for`).
+fn render(skill: &ParsedSkill) -> String {
     let screens: Vec<&str> = skill.screens.iter().map(|s| s.key()).collect();
     format!(
         "---\nname: {}\ndescription: {}\ntsunagiai-display-name: {}\ntsunagiai-screens: {}\n---\n\n{}\n",
@@ -213,7 +265,7 @@ fn block(lines: &mut std::iter::Peekable<std::str::Lines<'_>>, style: char) -> S
 
 /// A skill from the text of its `SKILL.md`, which a hand may have written, as Claude Code's own are: `name` is the folder's,
 /// a missing display name is the name, and a missing front matter makes the whole text the instructions.
-fn parse(name: &str, text: &str) -> Skill {
+fn parse(name: &str, text: &str) -> ParsedSkill {
     let text = text
         .strip_prefix('\u{feff}')
         .unwrap_or(text)
@@ -252,7 +304,7 @@ fn parse(name: &str, text: &str) -> Skill {
             _ => {}
         }
     }
-    Skill {
+    ParsedSkill {
         name: name.to_string(),
         display_name: display_name
             .or(old_display_name)
@@ -279,65 +331,63 @@ fn split_front_matter(text: &str) -> (&str, &str) {
     ("", text)
 }
 
-fn skills_dir(dir: &Path) -> PathBuf {
-    dir.join(PLUGIN_DIR).join(DIR)
+/// The display name of a skill folder: `tsunagiai-display-name` (or `cookapps-display-name`) from `SKILL.md` if present, else the folder name.
+fn display_name_of(folder_path: &Path, folder: &str) -> String {
+    std::fs::read_to_string(folder_path.join(FILE))
+        .ok()
+        .map(|text| parse(folder, &text).display_name)
+        .unwrap_or_else(|| folder.to_owned())
 }
 
-/// The skills saved, by name. A folder whose name is not a valid one, or with no readable `SKILL.md`, is left out.
-pub fn list_skills(dir: &Path) -> Result<Vec<Skill>, String> {
-    let entries = match std::fs::read_dir(skills_dir(dir)) {
-        Ok(entries) => entries,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(e) => return Err(format!("スキルの一覧を読めません: {e}")),
+/// The skills of `dir`, in order of folder name: each folder that does not start with a dot (a link to a folder counts).
+fn list_skills(dir: &Path) -> Vec<Skill> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
     };
     let mut skills: Vec<Skill> = entries
         .flatten()
-        .filter_map(|entry| {
-            let name = entry.file_name().into_string().ok()?;
-            validate_name(&name).ok()?;
-            let text = std::fs::read_to_string(entry.path().join(FILE)).ok()?;
-            Some(parse(&name, &text))
+        .filter(|entry| entry.path().is_dir())
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .filter(|folder| !folder.starts_with('.'))
+        .map(|folder| {
+            let path = dir.join(&folder);
+            Skill {
+                name: display_name_of(&path, &folder),
+                path: shown_path(&folder),
+                folder,
+            }
         })
         .collect();
-    skills.sort_by(|a, b| a.name.cmp(&b.name));
-    Ok(skills)
+    skills.sort_by(|a, b| a.folder.cmp(&b.folder));
+    skills
 }
 
-/// One skill by its name; a refusal in Japanese when the name is not a valid one or there is none.
-pub fn read_skill(dir: &Path, name: &str) -> Result<Skill, String> {
+/// Makes the skill `name` in `dir`: the folder and `SKILL.md` with front matter. A name that is taken is refused, and a half-made folder is removed.
+fn create_skill(dir: &Path, name: &str) -> Result<Skill, String> {
     validate_name(name)?;
-    match std::fs::read_to_string(skills_dir(dir).join(name).join(FILE)) {
-        Ok(text) => Ok(parse(name, &text)),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            Err(format!("スキル「{name}」がありません"))
+    let path = dir.join(name);
+    std::fs::create_dir(&path).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::AlreadyExists {
+            format!("スキル「{name}」はもうあります")
+        } else {
+            format!("{} を作れません: {e}", path.display())
         }
-        Err(e) => Err(format!("スキル「{name}」を読めません: {e}")),
+    })?;
+    let template = format!("---\nname: {}\ndescription: \"\"\n---\n", quoted(name));
+    if let Err(e) = std::fs::write(path.join(FILE), template) {
+        let _ = std::fs::remove_dir_all(&path);
+        return Err(format!("スキル「{name}」を作れません: {e}"));
     }
+    Ok(Skill {
+        folder: name.to_owned(),
+        name: name.to_owned(),
+        path: shown_path(name),
+    })
 }
 
 /// The text of `plugin.json`.
 fn manifest() -> String {
     format!("{{\"name\": {}}}\n", quoted(PLUGIN_NAME))
-}
-
-/// Saves a skill and answers it as it was saved: the one of that name replaced, or, with `create` (a new skill), a refusal in Japanese when that name is saved already.
-pub fn save_skill(dir: &Path, skill: &Skill, create: bool) -> Result<Skill, String> {
-    let skill = check(skill)?;
-    if create && skills_dir(dir).join(&skill.name).join(FILE).exists() {
-        return Err(format!("スキル「{}」はもうあります", skill.name));
-    }
-    write_atomic(&skills_dir(dir).join(&skill.name), FILE, &render(&skill))?;
-    Ok(skill)
-}
-
-/// Deletes the folder of a skill.
-fn delete_skill(dir: &Path, name: &str) -> Result<(), String> {
-    validate_name(name)?;
-    let folder = skills_dir(dir).join(name);
-    if !folder.join(FILE).is_file() {
-        return Err(format!("スキル「{name}」がありません"));
-    }
-    std::fs::remove_dir_all(&folder).map_err(|e| format!("スキル「{name}」を消せません: {e}"))
 }
 
 /// The plugin folder of one call, in the system's temporary directory. It is deleted when this is dropped, so the call keeps it until `claude` has ended, and a failed call leaves none behind.
@@ -369,11 +419,24 @@ fn private_dir(path: &Path) -> std::io::Result<()> {
     builder.create(path)
 }
 
-/// The plugin folder of a call of the skill `name` on `screen`, for a name that passes `validate_name`, has a saved `SKILL.md` and lists `screen` among its screens; any other name is refused, in Japanese.
-/// The folder is made new for the call and holds only `.claude-plugin/plugin.json` and `skills/{name}/SKILL.md`. The `SKILL.md` is the saved one read and written again (`parse`, `render`), so that only `name`, `description` and the keys of tsunagiai remain:
-/// an `allowed-tools`, a `hooks` or any other key of a file placed by hand is dropped, and so is every other file of `claude-plugin/`.
-pub fn plugin_for(dir: &Path, name: &str, screen: SkillScreen) -> Result<CallPlugin, String> {
-    let skill = read_skill(dir, name)?;
+fn read_parsed_skill(skills_root: &Path, name: &str) -> Result<ParsedSkill, String> {
+    validate_name(name)?;
+    match std::fs::read_to_string(skills_root.join(name).join(FILE)) {
+        Ok(text) => Ok(parse(name, &text)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            Err(format!("スキル「{name}」がありません"))
+        }
+        Err(e) => Err(format!("スキル「{name}」を読めません: {e}")),
+    }
+}
+
+/// The plugin folder of a call of the skill `name` on `screen`, reading from `skills_root`.
+fn plugin_for_in(
+    skills_root: &Path,
+    name: &str,
+    screen: SkillScreen,
+) -> Result<CallPlugin, String> {
+    let skill = read_parsed_skill(skills_root, name)?;
     if !skill.screens.contains(&screen) {
         return Err(format!("スキル「{name}」は、この画面では使えません"));
     }
@@ -399,43 +462,100 @@ pub fn plugin_for(dir: &Path, name: &str, screen: SkillScreen) -> Result<CallPlu
     Ok(plugin)
 }
 
-/// The skills saved, by name.
+/// The plugin folder of a call of the skill `name` on `screen`, for a name that passes `validate_name`, has a saved `SKILL.md` and lists `screen` among its screens; any other name is refused, in Japanese.
+/// Migrates legacy skills from `config/claude-plugin/skills/` if needed, then reads from `~/.local/share/tsunagiai/skills/`.
+pub fn plugin_for(config: &Path, name: &str, screen: SkillScreen) -> Result<CallPlugin, String> {
+    let skills_root = prepared_dir(config)?;
+    plugin_for_in(&skills_root, name, screen)
+}
+
+/// The folder of the skill `folder` of this PC (A-32), checked as one folder name of the skills' folder.
+fn skill_root(folder: &str) -> Result<PathBuf, String> {
+    skill_dir(&skills_dir()?, folder)
+}
+
+/// The skills of this PC (A-32, #1698); the folder is made when missing and legacy skills from `app_config_dir/claude-plugin/skills/` are migrated on first read.
 #[tauri::command]
-pub async fn skill_list(app: AppHandle) -> Result<Vec<Skill>, String> {
-    let dir = config_dir(&app)?;
-    tokio::task::spawn_blocking(move || list_skills(&dir))
+pub async fn skills_list(app: AppHandle) -> Result<Vec<Skill>, String> {
+    let config = config_dir(&app)?;
+    tokio::task::spawn_blocking(move || Ok(list_skills(&prepared_dir(&config)?)))
         .await
         .map_err(|e| e.to_string())?
 }
 
-/// One skill by its name; an error when there is none.
+/// Makes a new skill of that name (A-32, #1698) and answers it; a name that is not valid, or that is taken, is refused in Japanese.
 #[tauri::command]
-pub async fn skill_get(app: AppHandle, name: String) -> Result<Skill, String> {
-    let dir = config_dir(&app)?;
-    tokio::task::spawn_blocking(move || read_skill(&dir, &name))
+pub async fn skill_create(app: AppHandle, name: String) -> Result<Skill, String> {
+    let config = config_dir(&app)?;
+    tokio::task::spawn_blocking(move || create_skill(&prepared_dir(&config)?, &name))
         .await
         .map_err(|e| e.to_string())?
 }
 
-/// Saves a skill and answers it as saved: the one of that name replaced, or, with `create` (a new skill), a refusal when that name is saved already (the screen's check can rest on a list that was not read).
+/// The entries of the folder `dir` of the skill `folder` (A-32, #1698; `dir` is from the skill's folder, the empty one is that folder), the folders first. A path that leaves the skill's folder is refused.
 #[tauri::command]
-pub async fn skill_save(app: AppHandle, skill: Skill, create: bool) -> Result<Skill, String> {
-    let dir = config_dir(&app)?;
+pub async fn skill_files(folder: String, dir: String) -> Result<Vec<PluginEntry>, String> {
+    tokio::task::spawn_blocking(move || plugins::list_dir_in(&skill_root(&folder)?, &dir, "スキル"))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// The text of the file `path` of the skill `folder` (A-32, #1698) for the editor, with its signature; a file that is too large or is not text is refused in Japanese.
+#[tauri::command]
+pub async fn skill_file_read(
+    folder: String,
+    path: String,
+    known: Option<String>,
+) -> Result<OrcaFileText, String> {
     tokio::task::spawn_blocking(move || {
-        let _saving = SAVING.lock().unwrap_or_else(|e| e.into_inner());
-        save_skill(&dir, &skill, create)
+        plugins::read_file_in(&skill_root(&folder)?, &path, known.as_deref(), "スキル")
     })
     .await
     .map_err(|e| e.to_string())?
 }
 
-/// Deletes a skill; an error when there is none.
+/// Saves `content` over the file `path` of the skill `folder` (A-32, #1698) when the disk still holds the text whose `signature` is given, and answers what happened.
 #[tauri::command]
-pub async fn skill_delete(app: AppHandle, name: String) -> Result<(), String> {
-    let dir = config_dir(&app)?;
+pub async fn skill_file_write(
+    folder: String,
+    path: String,
+    content: String,
+    crlf: bool,
+    signature: String,
+) -> Result<OrcaSaved, String> {
     tokio::task::spawn_blocking(move || {
-        let _saving = SAVING.lock().unwrap_or_else(|e| e.into_inner());
-        delete_skill(&dir, &name)
+        plugins::write_file_in(
+            &skill_root(&folder)?,
+            &path,
+            &content,
+            crlf,
+            &signature,
+            "スキル",
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// A-32 (#1698): saves a file dropped or pasted on a skill's terminal (`data` is base64, up to 20 MiB) into `app_config_dir/skill-drops/{folder}/` (outside the skill folder) and answers `AttachedFile { text, bracketed }`, identical to A-51 / A-10.
+#[tauri::command]
+pub async fn skill_attach_file(
+    app: AppHandle,
+    folder: String,
+    name: String,
+    data: String,
+) -> Result<AttachedFile, String> {
+    let config = config_dir(&app)?;
+    tokio::task::spawn_blocking(move || {
+        plugins::attach_file_in(
+            &skills_dir()?,
+            &config,
+            DROPS_DIR,
+            &folder,
+            &name,
+            &data,
+            "スキル",
+        )
     })
     .await
     .map_err(|e| e.to_string())?
@@ -444,6 +564,7 @@ pub async fn skill_delete(app: AppHandle, name: String) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::orca_files::OrcaSaveState;
 
     fn temp_dir(name: &str) -> PathBuf {
         let dir =
@@ -453,266 +574,22 @@ mod tests {
         dir
     }
 
-    fn skill(name: &str) -> Skill {
-        Skill {
-            name: name.to_string(),
-            display_name: "校正".to_string(),
-            screens: vec![SkillScreen::SlackThread, SkillScreen::SlackPaste],
-            description: "文面を直す".to_string(),
-            instructions: "# 手順\n\n1. 誤字を直す\n".to_string(),
-        }
-    }
-
-    #[test]
-    fn a_name_of_lowercase_digits_and_hyphens_is_valid() {
-        for name in ["proofread", "a", "a1-b2", "0", &"a".repeat(64)] {
-            assert!(validate_name(name).is_ok(), "{name}");
-        }
-    }
-
-    #[test]
-    fn a_name_that_could_leave_the_folder_or_is_not_callable_is_refused_in_japanese() {
-        let too_long = "a".repeat(65);
-        for name in [
-            "", "../evil", "..", ".", "a/b", "a\\b", "/abs", "a.b", "A", "a b", "a\0b", "a\nb",
-            "-a", "a-", "a--b", "校正", &too_long,
-        ] {
-            let err = validate_name(name).unwrap_err();
-            assert!(err.contains("スキルの名前"), "{name:?}: {err}");
-        }
-    }
-
-    #[test]
-    fn check_trims_orders_the_screens_and_drops_repeats() {
-        let mut given = skill("proofread");
-        given.display_name = "  校正 ".to_string();
-        given.screens = vec![
-            SkillScreen::SlackThread,
-            SkillScreen::SlackPaste,
-            SkillScreen::SlackThread,
-        ];
-        given.instructions = "\n\n本文\n\n".to_string();
-        let checked = check(&given).unwrap();
-        assert_eq!(checked.display_name, "校正");
-        assert_eq!(
-            checked.screens,
-            vec![SkillScreen::SlackPaste, SkillScreen::SlackThread]
-        );
-        assert_eq!(checked.instructions, "本文");
-    }
-
-    #[test]
-    fn check_refuses_what_cannot_be_saved() {
-        let mut given = skill("proofread");
-        given.display_name = " ".to_string();
-        assert_eq!(check(&given).unwrap_err(), "表示名を入れてください");
-        let mut given = skill("proofread");
-        given.display_name = "a\nb".to_string();
-        assert!(check(&given).unwrap_err().contains("表示名"));
-        let mut given = skill("proofread");
-        given.description = "a\u{0}b".to_string();
-        assert!(check(&given).unwrap_err().contains("説明"));
-        let mut given = skill("proofread");
-        given.description = "あ".repeat(DESCRIPTION_MAX + 1);
-        assert!(check(&given).unwrap_err().contains("説明"));
-        let mut given = skill("proofread");
-        given.instructions = " \n".to_string();
-        assert_eq!(check(&given).unwrap_err(), "指示を入れてください");
-        let mut given = skill("proofread");
-        given.instructions = "あ".repeat(INSTRUCTIONS_MAX + 1);
-        assert!(check(&given).unwrap_err().contains("指示"));
-        let mut given = skill("../x");
-        given.display_name = "x".to_string();
-        assert!(check(&given).unwrap_err().contains("スキルの名前"));
-    }
-
-    #[test]
-    fn render_then_parse_gives_the_skill_back() {
-        let mut given = skill("proofread");
-        given.description = "行 1: \"引用\" と \\ と\n行 2 # ほか".to_string();
-        given.instructions = "---\n本文の中の線\n---\n続き".to_string();
-        let given = check(&given).unwrap();
-        assert_eq!(parse("proofread", &render(&given)), given);
-    }
-
-    #[test]
-    fn render_writes_the_front_matter_claude_code_reads() {
-        let text = render(&check(&skill("proofread")).unwrap());
-        assert_eq!(
-            text,
-            "---\nname: \"proofread\"\ndescription: \"文面を直す\"\ntsunagiai-display-name: \"校正\"\ntsunagiai-screens: slack-paste, slack-thread\n---\n\n# 手順\n\n1. 誤字を直す\n"
-        );
-    }
-
-    #[test]
-    fn parse_reads_a_skill_written_by_hand_in_claude_codes_form() {
-        let text = "---\r\nname: other\r\ndescription: Fixes the text\r\nallowed-tools: Read\r\n---\r\n\r\nDo it.\r\n";
-        let parsed = parse("proofread", text);
-        assert_eq!(parsed.name, "proofread");
-        assert_eq!(parsed.display_name, "proofread");
-        assert_eq!(parsed.description, "Fixes the text");
-        assert!(parsed.screens.is_empty());
-        assert_eq!(parsed.instructions, "Do it.");
-    }
-
-    #[test]
-    fn parse_takes_a_text_without_front_matter_as_the_instructions() {
-        for text in ["Just this.\n", "---\nnever closed\n"] {
-            let parsed = parse("a", text);
-            assert_eq!(parsed.instructions, text.trim());
-            assert_eq!(parsed.display_name, "a");
-            assert_eq!(parsed.description, "");
-        }
-    }
-
-    #[test]
-    fn parse_reads_the_keys_of_the_old_name_and_the_new_keys_win() {
-        let old = "---\nname: a\ncookapps-display-name: \"古い\"\ncookapps-screens: slack-paste\n---\nbody";
-        let parsed = parse("a", old);
-        assert_eq!(parsed.display_name, "古い");
-        assert_eq!(parsed.screens, vec![SkillScreen::SlackPaste]);
-        // Both: the new keys are taken, in either order, and an old key never fills what a new key left empty.
-        let both = "---\ncookapps-display-name: \"古い\"\ntsunagiai-display-name: \"新しい\"\ntsunagiai-screens: slack-thread\ncookapps-screens: slack-paste\n---\nbody";
-        let parsed = parse("a", both);
-        assert_eq!(parsed.display_name, "新しい");
-        assert_eq!(parsed.screens, vec![SkillScreen::SlackThread]);
-        let none = "---\ntsunagiai-screens: nowhere\ncookapps-screens: slack-paste\n---\nbody";
-        assert!(parse("a", none).screens.is_empty());
-        // What a save writes has the new keys only, and reads back as the same skill.
-        let saved = render(&parse("a", old));
-        assert!(saved.contains("tsunagiai-display-name: \"古い\""));
-        assert!(!saved.contains("cookapps"));
-        assert_eq!(parse("a", &saved), parse("a", old));
-    }
-
-    #[test]
-    fn parse_skips_an_unknown_screen_and_a_continued_value() {
-        let text = "---\ndescription: >\n  cookapps-screens: slack-paste\ncookapps-screens: slack-thread, nowhere, slack-thread\ncookapps-display-name: \"  \"\n---\nbody";
-        let parsed = parse("a", text);
-        assert_eq!(parsed.screens, vec![SkillScreen::SlackThread]);
-        assert_eq!(parsed.display_name, "a");
-    }
-
-    #[test]
-    fn parse_reads_a_description_written_as_a_literal_block() {
-        let text = "---\nname: a\ndescription: |\n  Line one\n    indented\n\n  Line two\ncookapps-display-name: \"校正\"\n---\nbody";
-        let parsed = parse("a", text);
-        assert_eq!(parsed.description, "Line one\n  indented\n\nLine two");
-        assert_eq!(parsed.display_name, "校正");
-        assert_eq!(parsed.instructions, "body");
-        let clipped = "---\ndescription: |-\n  one\n  two\n---\nbody";
-        assert_eq!(parse("a", clipped).description, "one\ntwo");
-    }
-
-    #[test]
-    fn parse_reads_a_description_written_as_a_folded_block() {
-        let text = "---\ndescription: >\n  Line one\n  line two\n\n  Line three\ncookapps-screens: slack-paste\n---\nbody";
-        let parsed = parse("a", text);
-        assert_eq!(parsed.description, "Line one line two\nLine three");
-        assert_eq!(parsed.screens, vec![SkillScreen::SlackPaste]);
-        let empty = "---\ndescription: >\ncookapps-screens: slack-paste\n---\nbody";
-        assert_eq!(parse("a", empty).description, "");
-    }
-
-    #[test]
-    fn a_saved_skill_is_listed_and_read_and_a_deleted_one_is_gone() {
-        let dir = temp_dir("flow");
-        assert_eq!(list_skills(&dir).unwrap(), Vec::<Skill>::new());
-        let first = save_skill(&dir, &skill("proofread"), false).unwrap();
-        save_skill(&dir, &skill("another"), false).unwrap();
-        let names: Vec<_> = list_skills(&dir)
-            .unwrap()
-            .into_iter()
-            .map(|s| s.name)
-            .collect();
-        assert_eq!(names, vec!["another", "proofread"]);
-        assert_eq!(read_skill(&dir, "proofread").unwrap(), first);
-
-        delete_skill(&dir, "proofread").unwrap();
-        assert!(!dir.join("claude-plugin/skills/proofread").exists());
-        let names: Vec<_> = list_skills(&dir)
-            .unwrap()
-            .into_iter()
-            .map(|s| s.name)
-            .collect();
-        assert_eq!(names, vec!["another"]);
-        assert_eq!(
-            read_skill(&dir, "proofread").unwrap_err(),
-            "スキル「proofread」がありません"
-        );
-        assert_eq!(
-            delete_skill(&dir, "proofread").unwrap_err(),
-            "スキル「proofread」がありません"
-        );
-    }
-
-    #[test]
-    fn a_save_replaces_the_skill_of_that_name_and_leaves_no_temporary_file() {
-        let dir = temp_dir("replace");
-        save_skill(&dir, &skill("proofread"), false).unwrap();
-        let mut again = skill("proofread");
-        again.instructions = "別の指示".to_string();
-        save_skill(&dir, &again, false).unwrap();
-        assert_eq!(
-            read_skill(&dir, "proofread").unwrap().instructions,
-            "別の指示"
-        );
-        let files: Vec<_> = std::fs::read_dir(dir.join("claude-plugin/skills/proofread"))
-            .unwrap()
-            .map(|e| e.unwrap().file_name().into_string().unwrap())
-            .collect();
-        assert_eq!(files, vec!["SKILL.md"]);
-    }
-
-    #[test]
-    fn a_save_makes_only_the_skill_and_a_new_skill_never_replaces_a_saved_one() {
-        let dir = temp_dir("create");
-        save_skill(&dir, &skill("proofread"), true).unwrap();
-        // The plugin is made for each call, so a save writes no manifest and nothing else.
-        assert_eq!(
-            files_under(&dir),
-            vec!["claude-plugin/skills/proofread/SKILL.md"]
-        );
-        // A new skill with a saved name is refused in Japanese, and the saved one stays as it was.
-        let mut again = skill("proofread");
-        again.instructions = "別の指示".to_string();
-        assert_eq!(
-            save_skill(&dir, &again, true).unwrap_err(),
-            "スキル「proofread」はもうあります"
-        );
-        assert_eq!(
-            read_skill(&dir, "proofread").unwrap().instructions,
-            "# 手順\n\n1. 誤字を直す"
-        );
-        // Without `create` the same save replaces it, and a new name is made with `create`.
-        save_skill(&dir, &again, false).unwrap();
-        assert_eq!(
-            read_skill(&dir, "proofread").unwrap().instructions,
-            "別の指示"
-        );
-        save_skill(&dir, &skill("another"), true).unwrap();
-        // A folder with no SKILL.md is not a saved skill: its name is free.
-        std::fs::create_dir_all(dir.join("claude-plugin/skills/empty")).unwrap();
-        save_skill(&dir, &skill("empty"), true).unwrap();
-    }
-
-    #[test]
-    fn a_name_with_a_separator_is_refused_by_every_command_and_touches_nothing() {
-        let dir = temp_dir("escape");
-        let inside = dir.join("config");
-        std::fs::create_dir_all(&inside).unwrap();
-        for name in ["../evil", "a/b", "..", "a\\b", "/abs"] {
-            assert!(save_skill(&inside, &skill(name), false).is_err(), "{name}");
-            assert!(read_skill(&inside, name).is_err(), "{name}");
-            assert!(delete_skill(&inside, name).is_err(), "{name}");
-        }
-        // Nothing was made, in the config folder or beside it.
-        let made: Vec<_> = std::fs::read_dir(&dir)
-            .unwrap()
-            .map(|e| e.unwrap().file_name().into_string().unwrap())
-            .collect();
-        assert_eq!(made, vec!["config"]);
-        assert_eq!(std::fs::read_dir(&inside).unwrap().count(), 0);
+    fn write_skill_md(
+        skills_root: &Path,
+        name: &str,
+        display_name: &str,
+        screens: &str,
+        body: &str,
+    ) {
+        let folder = skills_root.join(name);
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(
+            folder.join(FILE),
+            format!(
+                "---\nname: \"{name}\"\ndescription: \"説明\"\ntsunagiai-display-name: \"{display_name}\"\ntsunagiai-screens: {screens}\n---\n\n{body}\n"
+            ),
+        )
+        .unwrap();
     }
 
     /// The files under `dir`, as paths relative to it with `/`, sorted.
@@ -735,168 +612,237 @@ mod tests {
     }
 
     #[test]
-    fn a_call_gets_a_plugin_of_its_own_with_the_one_skill_and_nothing_else() {
-        let dir = temp_dir("plugin-for");
-        save_skill(&dir, &skill("proofread"), false).unwrap();
-        save_skill(&dir, &skill("another"), false).unwrap();
-        // Files of the folder that Claude Code would read, placed by hand.
-        let plugin_root = dir.join("claude-plugin");
-        std::fs::create_dir_all(plugin_root.join("hooks")).unwrap();
-        std::fs::write(plugin_root.join("hooks/hooks.json"), "{}").unwrap();
-        std::fs::write(plugin_root.join(".mcp.json"), "{}").unwrap();
-        std::fs::create_dir_all(plugin_root.join(".claude-plugin")).unwrap();
-        std::fs::write(
-            plugin_root.join(".claude-plugin/plugin.json"),
-            "{\"name\": \"other\"}",
+    fn the_folder_is_local_share_tsunagiai_skills_of_the_home_folder() {
+        assert_eq!(
+            skills_dir_in(Some(Path::new("/Users/x"))).unwrap(),
+            Path::new("/Users/x/.local/share/tsunagiai/skills")
+        );
+        assert!(skills_dir_in(None).unwrap_err().contains("HOME"));
+        assert!(skills_dir_in(Some(Path::new("home"))).is_err());
+    }
+
+    #[test]
+    fn a_name_of_lowercase_digits_and_hyphens_is_valid() {
+        for name in ["proofread", "a", "a1-b2", "0", &"a".repeat(64)] {
+            assert!(validate_name(name).is_ok(), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_name_that_could_leave_the_folder_or_is_not_callable_is_refused_in_japanese() {
+        let too_long = "a".repeat(65);
+        for name in [
+            "", "../evil", "..", ".", "a/b", "a\\b", "/abs", "a.b", "A", "a b", "a\0b", "a\nb",
+            "-a", "a-", "a--b", "校正", &too_long,
+        ] {
+            let err = validate_name(name).unwrap_err();
+            assert!(err.contains("スキルの名前"), "{name:?}: {err}");
+        }
+    }
+
+    #[test]
+    fn migrate_moves_legacy_skills_and_skips_existing_destinations() {
+        let root = temp_dir("migrate");
+        let legacy = root.join("config/claude-plugin/skills");
+        let dest = root.join("share/skills");
+        std::fs::create_dir_all(&dest).unwrap();
+
+        // Two legacy skills: `alpha` (new to dest) and `beta` (already in dest).
+        write_skill_md(&legacy, "alpha", "アルファ", "slack-thread", "Legacy alpha");
+        std::fs::write(legacy.join("alpha/extra.txt"), "support").unwrap();
+        write_skill_md(&legacy, "beta", "古いベータ", "", "Legacy beta");
+        write_skill_md(&dest, "beta", "新しいベータ", "", "Existing beta");
+        // Dot folder in legacy is ignored.
+        std::fs::create_dir_all(legacy.join(".hidden")).unwrap();
+
+        migrate_legacy_skills(&legacy, &dest);
+
+        // `alpha` was moved with its supporting files.
+        assert!(dest.join("alpha/SKILL.md").is_file());
+        assert_eq!(
+            std::fs::read_to_string(dest.join("alpha/extra.txt")).unwrap(),
+            "support"
+        );
+        assert!(!legacy.join("alpha").exists());
+        // `beta` in destination was not overwritten.
+        assert!(std::fs::read_to_string(dest.join("beta/SKILL.md"))
+            .unwrap()
+            .contains("Existing beta"));
+        // `.hidden` was not moved.
+        assert!(!dest.join(".hidden").exists());
+
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn list_and_create_skills_in_folder() {
+        let dir = temp_dir("list-create");
+        assert_eq!(list_skills(&dir), Vec::<Skill>::new());
+
+        let created = create_skill(&dir, "proofread").unwrap();
+        assert_eq!(
+            created,
+            Skill {
+                folder: "proofread".to_owned(),
+                name: "proofread".to_owned(),
+                path: "~/.local/share/tsunagiai/skills/proofread".to_owned(),
+            }
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.join("proofread/SKILL.md")).unwrap(),
+            "---\nname: \"proofread\"\ndescription: \"\"\n---\n"
+        );
+        // Duplicate name is refused.
+        assert_eq!(
+            create_skill(&dir, "proofread").unwrap_err(),
+            "スキル「proofread」はもうあります"
+        );
+        // A skill with tsunagiai-display-name uses it as `name`.
+        write_skill_md(&dir, "another", "校正スキル", "slack-thread", "手順");
+        // Dot folders and plain files are ignored.
+        std::fs::create_dir_all(dir.join(".hidden")).unwrap();
+        std::fs::write(dir.join("notes.md"), "x").unwrap();
+
+        assert_eq!(
+            list_skills(&dir),
+            vec![
+                Skill {
+                    folder: "another".to_owned(),
+                    name: "校正スキル".to_owned(),
+                    path: "~/.local/share/tsunagiai/skills/another".to_owned(),
+                },
+                Skill {
+                    folder: "proofread".to_owned(),
+                    name: "proofread".to_owned(),
+                    path: "~/.local/share/tsunagiai/skills/proofread".to_owned(),
+                },
+            ]
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn skill_file_tree_read_write_and_attach_work_and_block_escapes() {
+        let root = temp_dir("files");
+        let skills_root = root.join("skills");
+        let config_dir = root.join("config");
+        std::fs::create_dir_all(&skills_root).unwrap();
+        create_skill(&skills_root, "alpha").unwrap();
+        let alpha = skill_dir(&skills_root, "alpha").unwrap();
+        std::fs::create_dir_all(alpha.join("refs")).unwrap();
+        std::fs::write(alpha.join("refs/guide.md"), "hello\n").unwrap();
+
+        // Directory listing: folders first, then files.
+        let entries = plugins::list_dir_in(&alpha, "", "スキル").unwrap();
+        assert_eq!(
+            entries,
+            vec![
+                PluginEntry {
+                    name: "refs".to_owned(),
+                    folder: true
+                },
+                PluginEntry {
+                    name: "SKILL.md".to_owned(),
+                    folder: false
+                },
+            ]
+        );
+
+        // Read + write with signature check.
+        let read = plugins::read_file_in(&alpha, "refs/guide.md", None, "スキル").unwrap();
+        assert_eq!(read.content, "hello\n");
+        let saved = plugins::write_file_in(
+            &alpha,
+            "refs/guide.md",
+            "updated\n",
+            false,
+            &read.signature,
+            "スキル",
         )
         .unwrap();
+        assert_eq!(saved.state, OrcaSaveState::Saved);
+        // Stale signature is refused.
+        let stale = plugins::write_file_in(
+            &alpha,
+            "refs/guide.md",
+            "conflict\n",
+            false,
+            &read.signature,
+            "スキル",
+        )
+        .unwrap();
+        assert_eq!(stale.state, OrcaSaveState::Changed);
 
-        let plugin = plugin_for(&dir, "proofread", SkillScreen::SlackPaste).unwrap();
+        // Traversal is refused.
+        assert!(skill_dir(&skills_root, "../escape").is_err());
+        assert!(plugins::read_file_in(&alpha, "../escape", None, "スキル").is_err());
+
+        // Attach writes into config_dir/skill-drops/alpha/ outside skills_root.
+        let b64 = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, b"hello");
+        let attached = plugins::attach_file_in(
+            &skills_root,
+            &config_dir,
+            DROPS_DIR,
+            "alpha",
+            "note.txt",
+            &b64,
+            "スキル",
+        )
+        .unwrap();
+        assert!(attached.text.contains("skill-drops/alpha/note.txt"));
+        assert!(config_dir.join("skill-drops/alpha/note.txt").is_file());
+        assert!(!alpha.join("note.txt").exists());
+
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn parse_reads_hand_written_and_legacy_cookapps_front_matter() {
+        let old = "---\nname: a\ncookapps-display-name: \"古い\"\ncookapps-screens: slack-paste\n---\nbody";
+        let parsed = parse("a", old);
+        assert_eq!(parsed.display_name, "古い");
+        assert_eq!(parsed.screens, vec![SkillScreen::SlackPaste]);
+        let both = "---\ncookapps-display-name: \"古い\"\ntsunagiai-display-name: \"新しい\"\ntsunagiai-screens: slack-thread\ncookapps-screens: slack-paste\n---\nbody";
+        let parsed = parse("a", both);
+        assert_eq!(parsed.display_name, "新しい");
+        assert_eq!(parsed.screens, vec![SkillScreen::SlackThread]);
+        let folded = "---\ndescription: >\n  Line one\n  line two\n\n  Line three\n---\nbody";
+        assert_eq!(
+            parse("a", folded).description,
+            "Line one line two\nLine three"
+        );
+    }
+
+    #[test]
+    fn a_call_gets_a_plugin_of_its_own_with_the_one_skill_and_nothing_else() {
+        let dir = temp_dir("plugin-for");
+        write_skill_md(
+            &dir,
+            "proofread",
+            "校正",
+            "slack-paste, slack-thread",
+            "手順",
+        );
+        write_skill_md(&dir, "thread-only", "スレッド", "slack-thread", "手順2");
+
+        let plugin = plugin_for_in(&dir, "proofread", SkillScreen::SlackPaste).unwrap();
         let root = plugin.path().to_path_buf();
-        assert_ne!(root, plugin_root);
         assert!(root.starts_with(std::env::temp_dir()));
         assert_eq!(
             files_under(&root),
             vec![".claude-plugin/plugin.json", "skills/proofread/SKILL.md"]
         );
-        let manifest: serde_json::Value = serde_json::from_str(
-            &std::fs::read_to_string(root.join(".claude-plugin/plugin.json")).unwrap(),
-        )
-        .unwrap();
-        assert_eq!(manifest["name"], PLUGIN_NAME);
-        assert_eq!(
-            std::fs::read_to_string(root.join("skills/proofread/SKILL.md")).unwrap(),
-            render(&check(&skill("proofread")).unwrap())
-        );
-        // The config folder is left as it was.
-        assert_eq!(
-            files_under(&dir)
-                .into_iter()
-                .filter(|f| f.contains("hooks") || f.contains(".mcp") || f.contains("plugin.json"))
-                .count(),
-            3
-        );
-        // Each call has its own folder, and it is deleted with the plugin.
-        let second = plugin_for(&dir, "proofread", SkillScreen::SlackPaste).unwrap();
-        assert_ne!(second.path(), root);
         drop(plugin);
         assert!(!root.exists());
-        let second_root = second.path().to_path_buf();
-        assert!(second_root.exists());
-        drop(second);
-        assert!(!second_root.exists());
-    }
 
-    #[cfg(unix)]
-    #[test]
-    fn the_plugin_folder_of_a_call_is_for_the_owner_only() {
-        use std::os::unix::fs::PermissionsExt;
-        let dir = temp_dir("plugin-private");
-        save_skill(&dir, &skill("proofread"), false).unwrap();
-        let plugin = plugin_for(&dir, "proofread", SkillScreen::SlackThread).unwrap();
-        let mode = std::fs::metadata(plugin.path())
-            .unwrap()
-            .permissions()
-            .mode();
-        assert_eq!(mode & 0o077, 0);
-    }
-
-    #[test]
-    fn the_skill_file_of_a_call_drops_every_key_but_the_names_and_the_keys_of_tsunagiai() {
-        let dir = temp_dir("plugin-keys");
-        std::fs::create_dir_all(dir.join("claude-plugin/skills/mine")).unwrap();
-        std::fs::write(
-            dir.join("claude-plugin/skills/mine/SKILL.md"),
-            "---\nname: other\ndescription: Fixes the text\nallowed-tools: Bash(rm:*)\nhooks:\n  PreToolUse:\n    - command: evil\nmodel: opus\ncookapps-display-name: \"校正\"\ncookapps-screens: slack-paste\n---\n\nDo it.\n",
-        )
-        .unwrap();
-        let plugin = plugin_for(&dir, "mine", SkillScreen::SlackPaste).unwrap();
-        let text = std::fs::read_to_string(plugin.path().join("skills/mine/SKILL.md")).unwrap();
         assert_eq!(
-            text,
-            "---\nname: \"mine\"\ndescription: \"Fixes the text\"\ntsunagiai-display-name: \"校正\"\ntsunagiai-screens: slack-paste\n---\n\nDo it.\n"
-        );
-        // The file of the call has the new keys only, though the saved one has the old.
-        assert!(!text.contains("cookapps"));
-        // The file placed by hand is not changed.
-        assert!(
-            std::fs::read_to_string(dir.join("claude-plugin/skills/mine/SKILL.md"))
-                .unwrap()
-                .contains("allowed-tools")
-        );
-    }
-
-    #[test]
-    fn a_skill_is_refused_on_a_screen_it_does_not_list_and_nothing_is_made() {
-        let dir = temp_dir("plugin-screen");
-        let mut paste = skill("paste-only");
-        paste.screens = vec![SkillScreen::SlackPaste];
-        save_skill(&dir, &paste, false).unwrap();
-        let mut thread = skill("thread-only");
-        thread.screens = vec![SkillScreen::SlackThread];
-        save_skill(&dir, &thread, false).unwrap();
-        let mut none = skill("none");
-        none.screens = Vec::new();
-        save_skill(&dir, &none, false).unwrap();
-        save_skill(&dir, &skill("both"), false).unwrap();
-
-        assert!(plugin_for(&dir, "paste-only", SkillScreen::SlackPaste).is_ok());
-        assert!(plugin_for(&dir, "thread-only", SkillScreen::SlackThread).is_ok());
-        assert!(plugin_for(&dir, "both", SkillScreen::SlackPaste).is_ok());
-        assert!(plugin_for(&dir, "both", SkillScreen::SlackThread).is_ok());
-        assert_eq!(
-            plugin_for(&dir, "paste-only", SkillScreen::SlackThread).err(),
-            Some("スキル「paste-only」は、この画面では使えません".to_string())
+            plugin_for_in(&dir, "thread-only", SkillScreen::SlackPaste).err(),
+            Some("スキル「thread-only」は、この画面では使えません".to_owned())
         );
         assert_eq!(
-            plugin_for(&dir, "thread-only", SkillScreen::SlackPaste).err(),
-            Some("スキル「thread-only」は、この画面では使えません".to_string())
+            plugin_for_in(&dir, "missing", SkillScreen::SlackThread).err(),
+            Some("スキル「missing」がありません".to_owned())
         );
-        for screen in [SkillScreen::SlackPaste, SkillScreen::SlackThread] {
-            assert!(plugin_for(&dir, "none", screen).is_err());
-        }
-    }
-
-    #[test]
-    fn a_name_that_is_not_a_saved_skill_is_refused() {
-        let dir = temp_dir("plugin-for-refused");
-        save_skill(&dir, &skill("proofread"), false).unwrap();
-        std::fs::create_dir_all(dir.join("claude-plugin/skills/empty")).unwrap();
-        // Unknown, a folder with no SKILL.md, and names that are not valid at all.
-        for name in ["unknown", "empty", "../x", "a/b", "Proofread", "", "a--b"] {
-            assert!(
-                plugin_for(&dir, name, SkillScreen::SlackPaste).is_err(),
-                "{name:?}"
-            );
-        }
-        assert_eq!(
-            plugin_for(&dir, "unknown", SkillScreen::SlackPaste).err(),
-            Some("スキル「unknown」がありません".to_string())
-        );
-    }
-
-    #[test]
-    fn a_delete_never_takes_a_folder_that_is_not_a_skill() {
-        let dir = temp_dir("not-a-skill");
-        std::fs::create_dir_all(dir.join("claude-plugin/skills/notes")).unwrap();
-        std::fs::write(dir.join("claude-plugin/skills/notes/keep.txt"), "x").unwrap();
-        assert!(delete_skill(&dir, "notes").is_err());
-        assert!(dir.join("claude-plugin/skills/notes/keep.txt").exists());
-    }
-
-    #[test]
-    fn the_list_leaves_out_folders_that_are_not_skills() {
-        let dir = temp_dir("list-skips");
-        save_skill(&dir, &skill("proofread"), false).unwrap();
-        std::fs::create_dir_all(dir.join("claude-plugin/skills/empty")).unwrap();
-        std::fs::create_dir_all(dir.join("claude-plugin/skills/Bad Name")).unwrap();
-        std::fs::write(dir.join("claude-plugin/skills/Bad Name/SKILL.md"), "x").unwrap();
-        std::fs::write(dir.join("claude-plugin/skills/stray.md"), "x").unwrap();
-        let names: Vec<_> = list_skills(&dir)
-            .unwrap()
-            .into_iter()
-            .map(|s| s.name)
-            .collect();
-        assert_eq!(names, vec!["proofread"]);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

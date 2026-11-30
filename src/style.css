@@ -1,4 +1,4 @@
-:root { --accent-text: #14573a; --ink-soft: #444; --surface: #fff; --on-accent: #fff; --dot: #d93025; --danger: #b00020; --accent: #1e7b52; --soft: #e3f4ea; --hover: #f1f9f4; --tab-bg: #e8f0ec; --tab-hover: #eef5f1; --code: #f4f6f5; --code-line: #dfe6e2; --side: #17362a; --side-fg: #a9c9b8; --side-hover: #24493a; --line: #e6eee9; --chip-line: #cfdcd5; --bar: #f3f8f5; --warn-bg: #fff4e5; --warn: #9a5b00; --warn-line: #e07a1f; --claude: #d97757; --agent-working: #edb200; --agent-question: #f05100; --agent-done: #00bb7f; --agent-idle: rgba(115, 115, 115, .4); --agent-failed: #e7000b; --agent-muted: #737373; --term-bg: #101714; --term-fg: #d8e6de; --slack: #4a154b; --todoist: #db4c3f; --google: #1a73e8; --icloud: #3693f3; --event-notice: #1a73e8; --notion: #191919; --sentry: #362d59; --muted: #5a6b62; --accent-dim: #7fb89e; --del-bg: #fdecea; --del: #8c1d18; --ins: #14573a; --effort-low: #5f6368; --effort-low-bg: #f1f1f1; --effort-medium: #1e7b52; --effort-medium-bg: #e3f4ea; --effort-high: #7a5c00; --effort-high-bg: #fff6cc; --effort-xhigh: #a04d00; --effort-xhigh-bg: #ffe8d1; --effort-max: #8c1d18; --effort-max-bg: #fdecea; --hl-comment: #5a6b62; --hl-keyword: #cf222e; --hl-string: #0a3069; --hl-number: #0550ae; --hl-title: #8250df; --hl-type: #953800; --hl-attr: #116329; --hl-meta: #6639ba; --hl-select: rgba(30, 123, 82, .25); --diff-del-bg: #ffebe9; --diff-del-mark: #cf222e; --diff-ins-bg: #dafbe1; --diff-ins-mark: #1a7f37; --diff-blank-bg: #f6f8fa; --priority-1: #d1453b; --priority-2: #eb8909; --priority-3: #246fe0; --priority-4: #b4b9c2; --cursor-band: rgba(90, 107, 98, .1); }
+:root { --accent-text: #14573a; --ink-soft: #444; --surface: #fff; --on-accent: #fff; --dot: #d93025; --danger: #b00020; --accent: #1e7b52; --soft: #e3f4ea; --hover: #f1f9f4; --tab-bg: #e8f0ec; --tab-hover: #eef5f1; --code: #f4f6f5; --code-line: #dfe6e2; --side: #17362a; --side-fg: #a9c9b8; --side-hover: #24493a; --line: #e6eee9; --chip-line: #cfdcd5; --bar: #f3f8f5; --warn-bg: #fff4e5; --warn: #9a5b00; --warn-line: #e07a1f; --claude: #d97757; --antigravity: #4285f4; --agent-working: #edb200; --agent-question: #f05100; --agent-done: #00bb7f; --agent-idle: rgba(115, 115, 115, .4); --agent-failed: #e7000b; --agent-muted: #737373; --term-bg: #101714; --term-fg: #d8e6de; --slack: #4a154b; --todoist: #db4c3f; --google: #1a73e8; --icloud: #3693f3; --event-notice: #1a73e8; --notion: #191919; --sentry: #362d59; --muted: #5a6b62; --accent-dim: #7fb89e; --del-bg: #fdecea; --del: #8c1d18; --ins: #14573a; --effort-low: #5f6368; --effort-low-bg: #f1f1f1; --effort-medium: #1e7b52; --effort-medium-bg: #e3f4ea; --effort-high: #7a5c00; --effort-high-bg: #fff6cc; --effort-xhigh: #a04d00; --effort-xhigh-bg: #ffe8d1; --effort-max: #8c1d18; --effort-max-bg: #fdecea; --hl-comment: #5a6b62; --hl-keyword: #cf222e; --hl-string: #0a3069; --hl-number: #0550ae; --hl-title: #8250df; --hl-type: #953800; --hl-attr: #116329; --hl-meta: #6639ba; --hl-select: rgba(30, 123, 82, .25); --diff-del-bg: #ffebe9; --diff-del-mark: #cf222e; --diff-ins-bg: #dafbe1; --diff-ins-mark: #1a7f37; --diff-blank-bg: #f6f8fa; --priority-1: #d1453b; --priority-2: #eb8909; --priority-3: #246fe0; --priority-4: #b4b9c2; --cursor-band: rgba(90, 107, 98, .1); }
 [hidden] { display: none !important; }
 html, body { height: 100%; }
 /* A-20: the font of a place is chosen in the settings (`ts/font-settings.ts` sets --ff-* and --fs-* on :root). --fs is the size of the text in this place as a multiple of 14px, and every font-size below is its px times it. The place "app" is the root's: it is what a part outside the places below draws with, and --ff-base, which the places fall back to, follows its family. --ff-mono is the family chosen for the monospace text, with a comma after it, so that each monospace stack below starts with it. */
@@ -68,13 +68,11 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .footer-btn { position: relative; display: inline-flex; align-items: center; height: 30px; padding: 0 8px; border: 0; border-radius: 8px; background: transparent; color: var(--ink-soft); cursor: pointer; }
 .footer-btn:hover { background: var(--soft); }
 .footer-btn svg { width: 20px; height: 20px; }
-#footer-ai { margin-left: auto; flex: none; gap: 10px; font-size: calc(12px * var(--fs)); font-variant-numeric: tabular-nums; white-space: nowrap; }
-#footer-bell { margin-left: 0; }
-#footer-ai[hidden] + #footer-bell { margin-left: auto; }
-/* A-48: the numbers of the machines at the left of the footer and of the AI before the bell; both open the pane of the resources. */
+#footer-bell { margin-left: auto; }
+/* A-48: the numbers of each machine (CPU, memory, Claude and Antigravity weekly usage) at the left of the footer; pressed, opens the pane of the resources. */
 #footer-stats { min-width: 0; overflow: hidden; gap: 14px; font-size: calc(12px * var(--fs)); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.stat-machine { display: inline-flex; gap: 8px; }
-.stat-group { display: inline-flex; align-items: center; gap: 6px; }
+.stat-machine { display: inline-flex; align-items: center; gap: 8px; }
+.stat-group { display: inline-flex; align-items: center; gap: 5px; }
 .dot-ai { display: inline-block; flex: none; width: 7px; height: 7px; border-radius: 50%; }
 .dot-claude { background: var(--claude); }
 .dot-ag { background: var(--google); }
@@ -91,7 +89,7 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .res-machine { display: flex; flex-direction: column; gap: 8px; padding: 12px 20px; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; }
 .res-machine h3 { margin: 0; font-size: calc(14px * var(--fs)); }
 .res-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px; align-items: baseline; font-size: calc(13px * var(--fs)); }
-.res-key { color: var(--ink-soft); }
+.res-key { display: inline-flex; align-items: center; gap: 6px; color: var(--ink-soft); }
 .res-sub { grid-column: 1 / 3; font-size: calc(11px * var(--fs)); color: var(--muted); }
 .unread-item { display: grid; grid-template-columns: 16px 32px minmax(0, 1fr); column-gap: 10px; align-items: start; padding: 10px 8px; border-radius: 12px; cursor: pointer; }
 .unread-item.bare { grid-template-columns: 16px minmax(0, 1fr); }
@@ -180,6 +178,7 @@ h1, h2 { flex: 1; font-size: calc(15px * var(--fs)); margin: 0; overflow: hidden
 .avatar { width: 32px; height: 32px; border-radius: 50%; color: var(--on-accent); font-size: calc(12px * var(--fs)); font-weight: bold; display: flex; align-items: center; justify-content: center; flex: none; }
 .avatar svg { width: 18px; height: 18px; stroke-width: 2.2; }
 .avatar.claude { background: var(--claude); }
+.avatar.antigravity { background: var(--antigravity); }
 #threads li > .avatar { position: relative; overflow: visible; }
 .account-dot { position: absolute; right: -3px; bottom: -3px; width: 10px; height: 10px; border-radius: 50%; border: 2px solid #fff; }
 .snippet { color: #666; font-weight: normal; }
@@ -875,6 +874,7 @@ a.c-file:hover { background: var(--hover); }
 .logo.notion { background: var(--notion); font-size: calc(13px * var(--fs)); font-weight: bold; }
 .logo.sentry { background: var(--sentry); font-size: calc(13px * var(--fs)); font-weight: bold; }
 .logo.claude { background: var(--claude); }
+.logo.antigravity { background: var(--antigravity); }
 .logo.update, .logo.calendar, .logo.orca { background: var(--accent); }
 .day-picks { display: flex; gap: 4px; }
 .day-picks .text-btn { width: 40px; padding: 0; }
@@ -882,7 +882,7 @@ a.c-file:hover { background: var(--hover); }
 .item .who { flex: 1; min-width: 0; }
 .item select, .card-add select, .model-grid select { min-height: 32px; padding: 0 10px; border: 1px solid var(--chip-line); border-radius: 16px; background: var(--surface); font: inherit; color: #333; }
 .item select:focus, .card-add select:focus, .model-grid select:focus { outline: 2px solid var(--accent); border-color: transparent; }
-/* The Claude tab holds three cards (the connection, the model and effort of the four purposes, the prompt), and the Orca tab two (the terminal colors, Ghostty's settings), so their panels are no card themselves. */
+/* The Claude tab and the Orca tab hold multiple cards, so their panels are no card themselves. */
 .model-note { padding: 0 20px 4px; }
 .model-grid { display: grid; grid-template-columns: minmax(0, 1fr) 108px 100px; gap: 6px 8px; align-items: center; padding: 4px 12px 14px 20px; }
 .model-grid .who { min-width: 0; }
@@ -919,12 +919,6 @@ select[data-effort="max"] { --eff: var(--effort-max); --eff-bg: var(--effort-max
 .log-level.error { background: var(--surface); color: var(--del); }
 .log-level.warn { background: var(--warn-bg); color: var(--warn); }
 .card-empty { padding: 12px 20px 14px; border-top: 1px solid var(--line); color: #666; font-size: calc(13px * var(--fs)); }
-/* The entries of Ghostty's config (A-13): the ones taken, and the ones left with the reason. */
-.ghostty-report { padding: 10px 20px 12px; border-top: 1px solid var(--line); }
-.ghostty-report h3 { margin: 0 0 6px; font-size: calc(13px * var(--fs)); }
-.ghostty-report ul { margin: 0; padding: 0; list-style: none; font-size: calc(12px * var(--fs)); }
-.ghostty-report li { display: flex; flex-wrap: wrap; gap: 2px 12px; padding: 2px 0; overflow-wrap: anywhere; }
-.ghostty-reason { color: var(--warn); }
 /* The swatch of a terminal theme (A-14): its ground with a sample of its text, and its 16 colors under it. The colors are the theme's, set from the script. */
 .theme-swatch { flex: none; display: flex; flex-direction: column; justify-content: space-between; gap: 4px; width: 88px; height: 44px; padding: 5px 7px; border: 1px solid var(--chip-line); border-radius: 8px; font: 12px/1 ui-monospace, monospace; }
 .theme-dots { display: grid; grid-template-columns: repeat(8, 1fr); gap: 2px; }
@@ -948,53 +942,31 @@ select[data-effort="max"] { --eff: var(--effort-max); --eff-bg: var(--effort-max
 .switch[aria-checked="true"]::after { transform: translateX(16px); }
 .switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .switch:disabled { opacity: .6; cursor: default; }
-/* The Skill tab (A-32): the skills in a column at the left, the form of the one shown at the right. */
-.skill-card { max-width: 1240px; }
-.skill-body { display: flex; align-items: flex-start; border-top: 1px solid var(--line); }
-.skill-side { box-sizing: border-box; flex: none; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; width: 210px; padding: 12px; border-right: 1px solid var(--line); }
-#skill-list { display: flex; flex-direction: column; gap: 2px; width: 100%; }
-.skill-row { display: block; width: 100%; padding: 6px 10px; border: 0; border-radius: 8px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
-.skill-row:hover { background: var(--hover); }
-.skill-row[aria-current="true"] { background: var(--soft); }
-.skill-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.skill-empty { padding: 0 10px; }
-#skill-form { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 12px; padding: 12px 20px 16px; }
-.skill-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; margin: 0; padding: 0; border: 0; color: #666; font-size: calc(12px * var(--fs)); font-weight: bold; }
-.skill-field legend { padding: 0; margin-bottom: 4px; }
-.skill-field :is(input:not([type="checkbox"]), textarea) { box-sizing: border-box; width: 100%; padding: 6px 12px; border: 1px solid var(--chip-line); border-radius: 12px; background: var(--surface); color: #333; font: inherit; font-size: calc(13px * var(--fs)); font-weight: normal; }
-.skill-field input:not([type="checkbox"]) { height: 32px; border-radius: 16px; }
-.skill-field textarea { resize: vertical; line-height: 1.6; }
-.skill-field :is(input:not([type="checkbox"]), textarea):focus { outline: 2px solid var(--accent); border-color: transparent; }
-.skill-field input[readonly] { background: var(--bar); }
-#skill-screens label { display: flex; align-items: center; gap: 6px; color: #333; font-size: calc(13px * var(--fs)); font-weight: normal; }
-#skill-screens input { margin: 0; accent-color: var(--accent); }
-.skill-actions { display: flex; justify-content: flex-end; gap: 8px; }
-/* The pane of Claude at the right of the form (A-32, A-36): the head, and the terminal of Claude Code under it. */
-#skill-chat { width: 380px; flex: none; align-self: stretch; min-height: 560px; border-left: 1px solid var(--line); }
-
-/* The Plugins tab (A-51): full-height, full-width 3-pane workspace with resize bars (`--plugin-list-w`, `--plugin-files-w`), no card frame. */
-#settings-panel-plugins { flex: 1; min-width: 0; min-height: 0; display: flex; }
+/* The Plugins (A-51) and Skills (A-32, #1698) tabs: full-height, full-width 3-pane workspace with resize bars (`--plugin-list-w`/`--skill-list-w`, `--plugin-files-w`/`--skill-files-w`), no card frame. */
+#settings-panel-plugins, #settings-panel-skill { flex: 1; min-width: 0; min-height: 0; display: flex; }
 .plugins-side { box-sizing: border-box; flex: none; display: flex; flex-direction: column; width: clamp(15%, var(--plugin-list-w, 20%), 40%); min-width: 0; min-height: 0; background: var(--surface); }
+.skill-side { width: clamp(15%, var(--skill-list-w, 20%), 40%); }
 .plugins-side-head { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: max(var(--header-h), calc(32px * var(--fs))); box-sizing: border-box; padding: 0 6px 0 12px; border-bottom: 1px solid var(--line); background: var(--bar); font-weight: 700; font-size: calc(13px * var(--fs)); }
 .plugins-side-head .icon-btn { flex: none; width: var(--header-btn); height: var(--header-btn); color: var(--ink-soft); }
 .plugins-side-head .icon-btn svg { width: var(--header-ic); height: var(--header-ic); }
-#plugin-new-row { flex: none; padding: 8px 8px 0; }
-#plugin-new-name { box-sizing: border-box; width: 100%; height: 32px; padding: 0 12px; border: 1px solid var(--chip-line); border-radius: 16px; font: inherit; font-size: calc(13px * var(--fs)); }
-#plugin-new-name:focus { outline: 2px solid var(--accent); border-color: transparent; }
-#plugin-list { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; padding: 8px; box-sizing: border-box; }
+#plugin-new-row, #skill-new-row { flex: none; padding: 8px 8px 0; }
+#plugin-new-name, #skill-new-name { box-sizing: border-box; width: 100%; height: 32px; padding: 0 12px; border: 1px solid var(--chip-line); border-radius: 16px; font: inherit; font-size: calc(13px * var(--fs)); }
+#plugin-new-name:focus, #skill-new-name:focus { outline: 2px solid var(--accent); border-color: transparent; }
+#plugin-list, #skill-list { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; padding: 8px; box-sizing: border-box; }
 .plugin-row { display: block; width: 100%; padding: 6px 10px; border: 0; border-radius: 8px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .plugin-row:hover { background: var(--hover); }
 .plugin-row[aria-current="true"] { background: var(--soft); color: var(--accent-text); }
 .plugin-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .plugin-skill { padding: 0 10px 0 22px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#plugin-workspace { flex: 1; min-width: 0; min-height: 0; display: flex; }
+#plugin-workspace, #skill-workspace { flex: 1; min-width: 0; min-height: 0; display: flex; }
 .plugins-main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--surface); }
-#plugin-term { flex: 1; min-height: 0; overflow: hidden; }
+#plugin-term, #skill-term { flex: 1; min-height: 0; overflow: hidden; }
 #plugin-files { box-sizing: border-box; flex: none; display: flex; flex-direction: column; width: clamp(15%, var(--plugin-files-w, 22%), 40%); min-width: 0; min-height: 0; background: var(--surface); }
+#skill-files { box-sizing: border-box; flex: none; display: flex; flex-direction: column; width: clamp(15%, var(--skill-files-w, 22%), 40%); min-width: 0; min-height: 0; background: var(--surface); }
 .plugin-files-head { flex: none; display: flex; align-items: center; gap: 8px; min-height: max(var(--header-h), calc(32px * var(--fs))); box-sizing: border-box; padding: 0 6px 0 12px; border-bottom: 1px solid var(--line); background: var(--bar); font-size: calc(12px * var(--fs)); }
 .plugin-files-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
-#plugin-tree { flex: 1; min-height: 0; overflow: auto; padding: 4px 4px 8px; }
-#plugin-editors { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--surface); }
+#plugin-tree, #skill-tree { flex: 1; min-height: 0; overflow: auto; padding: 4px 4px 8px; }
+#plugin-editors, #skill-editors { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--surface); }
 .card-add { display: flex; gap: 8px; padding: 12px 12px 14px 20px; border-top: 1px solid var(--line); background: var(--bar); border-radius: 0 0 12px 12px; }
 .card-add input { flex: 1; min-width: 0; height: 32px; padding: 0 14px; border: 1px solid var(--chip-line); border-radius: 16px; font: inherit; background: var(--surface); }
 .card-add input:focus { outline: 2px solid var(--accent); border-color: transparent; }
@@ -1021,7 +993,7 @@ select[data-effort="max"] { --eff: var(--effort-max); --eff-bg: var(--effort-max
 :is(.pop, .pane) .text-btn svg { width: 13px; height: 13px; }
 :is(.pop, .pane) .foot { display: flex; align-items: center; gap: 6px; margin-top: 4px; padding-top: 10px; border-top: 1px solid var(--line); color: #666; font-size: calc(12px * var(--fs)); }
 :is(.pop, .pane) .foot svg { width: 14px; height: 14px; flex: none; }
-:is(.pop, .pane) code, .item-meta code, .ghostty-report code { padding: 1px 5px; border-radius: 4px; background: var(--code); font-family: var(--ff-mono, ) ui-monospace, monospace; font-size: calc(12px * var(--fs)); }
+:is(.pop, .pane) code, .item-meta code { padding: 1px 5px; border-radius: 4px; background: var(--code); font-family: var(--ff-mono, ) ui-monospace, monospace; font-size: calc(12px * var(--fs)); }
 
 .pop p { margin: 0 0 12px; }
 /* The update popup (ts/update.ts): bottom right, the icon and the text above, the buttons at the right below. */

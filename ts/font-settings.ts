@@ -34,9 +34,8 @@ const EDITOR_FALLBACK = "ui-monospace, Menlo, monospace";
 // What the app's own family is (the root's `--ff-base` of `src/style.css`): the family chosen for the whole app goes in front of it.
 const APP_FALLBACK = "-apple-system, sans-serif";
 
-// The values of the family select: the app's own, Ghostty's (the work space of Orca only), or a family (the name after the prefix).
+// The values of the family select: the app's own, or a family (the name after the prefix).
 const OWN = "own";
-const GHOSTTY = "ghostty";
 const FAMILY = "family:";
 
 // The choice and the families on this Mac; null and empty until read.
@@ -48,8 +47,8 @@ let saving = false;
 const kebab = (area: FontArea) => area.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);
 const idOf = (area: FontArea, part: "family" | "size") => `font-${kebab(area)}-${part}`;
 
-// What the terminals were last given: "ghostty", or the family and size. They start with Ghostty's font, so the first choice that follows it gives them nothing.
-let terminalKey = "ghostty";
+// What the terminals were last given: the family and size. They start with the default font (system standard, 13 px), so the first choice that matches it gives them nothing.
+let terminalKey = JSON.stringify([null, 13]);
 
 // Applies the choice: the variables of the places, those of the editor, and the font of the terminals (only when theirs changed, as it draws and fits every terminal).
 function apply(next: FontSettings) {
@@ -64,10 +63,10 @@ function apply(next: FontSettings) {
       // The family and a comma: `src/style.css` puts it in front of each monospace stack. The mono place has no size.
       set("--ff-mono", pick.family && `${JSON.stringify(pick.family)},`);
     } else if (area === "orcaWork") {
-      const key = pick.ghostty ? "ghostty" : JSON.stringify([pick.family, pick.size]);
+      const key = JSON.stringify([pick.family, pick.size]);
       if (key !== terminalKey) {
         terminalKey = key;
-        applyTerminalFont(pick.ghostty ? null : { family: pick.family, size: pick.size });
+        applyTerminalFont({ family: pick.family, size: pick.size });
       }
     } else {
       const name = kebab(area);
@@ -83,11 +82,10 @@ function familySelect(area: FontArea, pick: FontPick) {
   const name = ROWS.find(([a]) => a === area)!;
   select.setAttribute("aria-label", `${name[1]}の${name[2]}の書体`);
   select.append(new Option("システム標準", OWN));
-  if (area === "orcaWork") select.append(new Option("Ghostty の設定に従う", GHOSTTY));
   for (const family of families) select.append(new Option(family, FAMILY + family));
   // A family this Mac no longer has stays in the select, so the choice is not changed by drawing it.
   if (pick.family && !families.includes(pick.family)) select.append(new Option(`${pick.family}（この Mac にありません）`, FAMILY + pick.family));
-  select.value = pick.ghostty ? GHOSTTY : pick.family ? FAMILY + pick.family : OWN;
+  select.value = pick.family ? FAMILY + pick.family : OWN;
   select.disabled = saving;
   select.onchange = () => choose(area, select.value, pick.size);
   return select;
@@ -101,14 +99,13 @@ function sizeSelect(area: FontArea, pick: FontPick) {
   const sizes = SIZES.includes(pick.size) ? SIZES : [...SIZES, pick.size].sort((a, b) => a - b);
   for (const size of sizes) select.append(new Option(`${size} px`, String(size)));
   select.value = String(pick.size);
-  // The terminals follow Ghostty's size while the family does.
-  select.disabled = saving || pick.ghostty;
-  select.onchange = () => choose(area, familyValue(area, pick), Number(select.value));
+  select.disabled = saving;
+  select.onchange = () => choose(area, familyValue(pick), Number(select.value));
   return select;
 }
 
 // The value of the family select that shows `pick`.
-const familyValue = (area: FontArea, pick: FontPick) => (pick.ghostty && area === "orcaWork" ? GHOSTTY : pick.family ? FAMILY + pick.family : OWN);
+const familyValue = (pick: FontPick) => (pick.family ? FAMILY + pick.family : OWN);
 
 function row([area, screen, place]: (typeof ROWS)[number]) {
   const pick = settings![area];
@@ -129,14 +126,13 @@ function render() {
 async function choose(area: FontArea, familyChoice: string, size: number) {
   if (saving || settings === null) return;
   const held = settings[area];
-  const ghostty = familyChoice === GHOSTTY;
-  const family = ghostty ? held.family : familyChoice.startsWith(FAMILY) ? familyChoice.slice(FAMILY.length) : null;
-  const focusId = idOf(area, area !== "mono" && familyChoice === familyValue(area, held) ? "size" : "family");
+  const family = familyChoice.startsWith(FAMILY) ? familyChoice.slice(FAMILY.length) : null;
+  const focusId = idOf(area, area !== "mono" && familyChoice === familyValue(held) ? "size" : "family");
   saving = true;
   // The selects wait; they are drawn again once, when the save has ended.
   for (const select of document.querySelectorAll<HTMLSelectElement>("#font-items select")) select.disabled = true;
   try {
-    settings = await invoke("font_settings_set", { area, family, size, ghostty });
+    settings = await invoke("font_settings_set", { area, family, size });
     apply(settings);
   } catch (e) {
     showFailure("font-settings", e);
@@ -160,7 +156,7 @@ export function initFontSettings() {
           ["メール、カレンダー、Slack は画面全体で 1 組です。Todo と Orca は、左のプロジェクト一覧と右の作業スペースを別々に選びます"],
           ["書体は、この Mac に入っているものから選びます。「システム標準」は、つなぎAIが初めから使う書体です"],
           ["大きさは 8 から 32 ピクセルです。標準は 14 ピクセルで、画面の文字は、選んだ大きさとの比で大きく、または小さくなります"],
-          ["Orca の「作業スペース（ターミナル）」は、ターミナルの書体と大きさです。「Ghostty の設定に従う」を選ぶと、取り込んだ Ghostty の書体と大きさを使います。大きさは選べません"],
+          ["Orca の「作業スペース（ターミナル）」は、ターミナルの書体と大きさです"],
           ["Orca の「作業スペース（チャットとファイル）」は、作業スペースのタブの並び、チャット、ファイル欄、エディタの見出しです。ターミナルとエディタの本文は、次の二つで選びます"],
           ["Orca のエディタは、ファイルを開いたときの文字の書体と大きさで、ターミナルとは別に選びます"],
           ["「等幅の文字」は、コード、プロンプト、差分などの書体だけを選びます。テキスト形式のメールの本文は、「メール」の書体に従います。大きさは、置かれた画面に従います。ターミナルとエディタの本文には効きません"],

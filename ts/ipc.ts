@@ -1,6 +1,7 @@
 // The commands of src-tauri (`invoke_handler`): each one's arguments and answer. The data types are ts-rs's (bindings/).
 // A command with no arguments is called as `invoke("inbox")`. An answer of `null` is what a Rust `()` or `None` becomes.
-import type { AiUsage } from "./bindings/AiUsage";
+import type { AiUsageLaunchdTarget } from "./bindings/AiUsageLaunchdTarget";
+import type { AntigravityStatus } from "./bindings/AntigravityStatus";
 import type { AppInfo } from "./bindings/AppInfo";
 import type { AttachedFile } from "./bindings/AttachedFile";
 import type { BrowsedDir } from "./bindings/BrowsedDir";
@@ -45,7 +46,6 @@ import type { FormationOrchestrator } from "./bindings/FormationOrchestrator";
 import type { FormationList } from "./bindings/FormationList";
 import type { FormationProject } from "./bindings/FormationProject";
 import type { FormationShown } from "./bindings/FormationShown";
-import type { GhosttyImport } from "./bindings/GhosttyImport";
 import type { Inbox } from "./bindings/Inbox";
 import type { KeySaved } from "./bindings/KeySaved";
 import type { LogEntry } from "./bindings/LogEntry";
@@ -58,6 +58,7 @@ import type { LspOutsideFile } from "./bindings/LspOutsideFile";
 import type { LspPlace } from "./bindings/LspPlace";
 import type { LspRepoSettings } from "./bindings/LspRepoSettings";
 import type { LspStatus } from "./bindings/LspStatus";
+import type { MachineAiUsage } from "./bindings/MachineAiUsage";
 import type { MachineResources } from "./bindings/MachineResources";
 import type { MailSummary } from "./bindings/MailSummary";
 import type { OutgoingMail } from "./bindings/OutgoingMail";
@@ -395,6 +396,8 @@ export interface Commands {
   // The user's own icon in each workspace.
   // Whether Claude can be used with the method in use (the subscription logged in, or an API key that is not refused).
   claude_status: { args: undefined; result: Claude };
+  // A-53 (#1701): whether `agy` (Antigravity CLI) is installed on this Mac, its path and version.
+  antigravity_status: { args: undefined; result: AntigravityStatus };
   // The settings card's view: the method in use, the subscription's and the API key's own states, and the usable state (`claude`) of the method in use.
   claude_connection: { args: undefined; result: ClaudeConnection };
   // Checks the key at Anthropic and, only if it works, stores it. With `switch` it also makes the key the method and logs Claude Code out (unless the key was the method already);
@@ -447,12 +450,12 @@ export interface Commands {
   orca_browse_dir: { args: { environment: string; path: string }; result: BrowsedDir };
   // A-48: the CPU (the load of a minute per core, in percent) and the memory of this Mac (`environment` null) and of each saved environment, from Orca's `diagnostics.memory`. A machine that fails has its `error` and no figure; the others are still returned. Only reads.
   machine_resources: { args: undefined; result: MachineResources[] };
-  // A-48 (#1652, #1653, #1655): Claude and Antigravity weekly usage read from ~/.local/share/tsunagiai/ai-usage.json (each entry is null when missing, corrupt or expired).
-  ai_usage: { args: undefined; result: AiUsage };
-  // A-48 (#1652, #1653): whether the launchd periodic fetcher for AI usage is installed and enabled.
-  ai_usage_launchd_status: { args: undefined; result: boolean };
-  // A-48 (#1652, #1653): enables or disables the launchd periodic fetcher for AI usage; answers the resulting enabled state.
-  ai_usage_launchd_set: { args: { enabled: boolean }; result: boolean };
+  // A-48 (#1652, #1655, #1700): Claude and Antigravity weekly usage of this Mac (environment null) and each pinned remote PC (unreachable PCs return empty usage).
+  ai_usage_all: { args: undefined; result: MachineAiUsage[] };
+  // A-48 (#1652, #1700): whether the launchd periodic fetcher for AI usage is installed on this Mac (environment null) and each pinned remote PC.
+  ai_usage_launchd_list: { args: undefined; result: AiUsageLaunchdTarget[] };
+  // A-48 (#1652, #1697, #1700): enables or disables the launchd periodic fetcher for AI usage on this Mac (environment null) or a pinned remote PC; answers the resulting enabled state.
+  ai_usage_launchd_set: { args: { environment: string | null; enabled: boolean }; result: boolean };
   // A-10: puts the file `data` (base64, any kind, up to 20 MiB) in `.orca/drops/` of the worktree at `path` of the target `environment`, under its own `name` (a taken name gets `copy`, `copy 2`, ...), and answers `AttachedFile { text, bracketed }`: the text to type for it (the absolute path, one blank after it) and whether the terminal gets it as a bracketed paste (an image) or as typed text. Not tried again: a failure carries its message.
   orca_attach_file: { args: { path: string; name: string; data: string; environment: string | null }; result: AttachedFile };
   orca_drop_taken: { args: { path: string; dir: string; names: string[]; environment: string | null }; result: string[] };
@@ -665,20 +668,24 @@ export interface Commands {
   font_settings: { args: undefined; result: FontSettings };
   // A-20: the families of the fonts on this Mac, in alphabetical order.
   font_families: { args: undefined; result: string[] };
-  // A-20: saves the font of one place (`family` null is the app's own; `ghostty` only for orcaWork) and answers the settings saved. A family this Mac lacks is an error; a size is brought into 8 to 32 px in steps of 0.5.
-  font_settings_set: { args: { area: FontArea; family: string | null; size: number; ghostty: boolean }; result: FontSettings };
+  // A-20: saves the font of one place (`family` null is the app's own) and answers the settings saved. A family this Mac lacks is an error; a size is brought into 8 to 32 px in steps of 0.5.
+  font_settings_set: { args: { area: FontArea; family: string | null; size: number }; result: FontSettings };
   // #676: the order and the on and off of the six screens of the sidebar, as saved. A file that is missing or broken gives the first order, all shown.
   side_menu_settings: { args: undefined; result: MenuSettings };
   // #676: saves the whole list and answers the settings saved. A list that is not each screen once, or that turns the inbox off, is an error and nothing is written.
   side_menu_settings_set: { args: { items: MenuEntry[] }; result: MenuSettings };
-  // The skills (`claude-plugin/skills/{name}/SKILL.md` in the config folder), by name. A folder that is not a skill is left out.
-  skill_list: { args: undefined; result: Skill[] };
-  // One skill by its name; an error when there is none or the name is not a valid one.
-  skill_get: { args: { name: string }; result: Skill };
-  // Saves a skill (a new one, or the one of that name replaced) and answers it as saved: trimmed, the screens in a fixed order. A name or text that cannot be saved is an error in Japanese.
-  skill_save: { args: { skill: Skill; create: boolean }; result: Skill };
-  // Deletes a skill; an error when there is none or the name is not a valid one. Answers null.
-  skill_delete: { args: { name: string }; result: null };
+  // A-32 (#1698): the skills of this PC (`~/.local/share/tsunagiai/skills/`, migrating legacy `claude-plugin/skills/` on first read), by folder name.
+  skills_list: { args: undefined; result: Skill[] };
+  // A-32 (#1698): makes a skill of that name (1 to 64 of a to z, 0 to 9 and `-`, no leading/trailing `-` or `--`) with `SKILL.md`, and answers it.
+  skill_create: { args: { name: string }; result: Skill };
+  // A-32 (#1698): the entries of the folder `dir` of the skill `folder` ("" is the skill's own folder), folders first.
+  skill_files: { args: { folder: string; dir: string }; result: PluginEntry[] };
+  // A-32 (#1698): the text of the file `path` of the skill `folder` for the editor, with its signature.
+  skill_file_read: { args: { folder: string; path: string; known?: string }; result: OrcaFileText };
+  // A-32 (#1698): saves `content` over the file only when the disk still holds the text whose `signature` is given.
+  skill_file_write: { args: { folder: string; path: string; content: string; crlf: boolean; signature: string }; result: OrcaSaved };
+  // A-32 (#1698): saves a file dropped or pasted on a skill's terminal into `app_config_dir/skill-drops/{folder}/` and answers `{ text, bracketed }`.
+  skill_attach_file: { args: { folder: string; name: string; data: string }; result: AttachedFile };
   // A-51: the plugins of this PC (the folders of `~/.local/share/tsunagiai/plugins/`, made when it is missing) with their skills, by folder name. Each has the folder, the name Claude Code calls it by (`plugin.json`, else the folder) and the names of the skills (the folders of `skills/` with a `SKILL.md`).
   plugins_list: { args: undefined; result: Plugin[] };
   // A-51: makes a plugin of that name (1 to 64 of a to z, 0 to 9 and `-`, starting with a letter or a digit) with `.claude-plugin/plugin.json`, and answers it. A name that is not valid or is taken is an error in Japanese.
@@ -697,10 +704,6 @@ export interface Commands {
   log_read: { args: undefined; result: LogEntry[] };
   // A-3, A-28: opens the folder of the log (the config folder) in the file manager. The page gives no path. Answers null.
   log_open_folder: { args: undefined; result: null };
-  // A-13: the import of Ghostty's settings saved last, null before the first one.
-  ghostty_saved: { args: undefined; result: GhosttyImport | null };
-  // A-13: reads Ghostty's config files, saves what the terminals take from them and answers it with the entries taken and left.
-  ghostty_import: { args: undefined; result: GhosttyImport };
   // A-14: Orca's built-in terminal themes and the theme chosen for each appearance. The first time Orca's settings on this Mac can be read they give the choice.
   terminal_themes: { args: undefined; result: TerminalThemes };
   // A-14: saves the theme chosen for each appearance and answers it; a name that is not a built-in theme is an error.

@@ -10,8 +10,8 @@ import { $, tag } from "./dom.js";
 import { CLAUDE_SVG, KEY_SVG, LINK_SVG } from "./icons.js";
 import { closeClaudePopup } from "./accounts.js";
 import { code, confirmUnlink, hintPopup, toggleHint } from "./hint.js";
+import { loadAiUsageLaunchd, mountAiUsageSettings } from "./ai-usage-settings.js";
 import { invoke } from "./ipc.js";
-import { refreshAiUsage } from "./machine-stats.js";
 import { itemRow } from "./settings.js";
 import { refreshSlackThread } from "./slack-thread.js";
 import { updateAddMode } from "./todo-add.js";
@@ -354,65 +354,16 @@ async function loadConnection() {
   }
 }
 
-// A-48 (#1653): whether the launchd periodic fetcher for AI usage is enabled; null until read.
-let aiUsageEnabled: boolean | null = null;
-let savingAiUsage = false;
-let aiUsageOps = 0;
-
-function syncAiUsageSwitch() {
-  const sw = $<HTMLButtonElement>("claude-ai-usage-switch");
-  sw.setAttribute("aria-checked", String(aiUsageEnabled === true));
-  sw.disabled = savingAiUsage || aiUsageEnabled === null;
-}
-
-async function loadAiUsageLaunchd() {
-  if (savingAiUsage) return;
-  const op = ++aiUsageOps;
-  try {
-    const enabled = await invoke("ai_usage_launchd_status");
-    if (op !== aiUsageOps) return;
-    aiUsageEnabled = enabled;
-  } catch (e) {
-    if (op !== aiUsageOps) return;
-    logError("claude", e);
-  } finally {
-    if (op === aiUsageOps) syncAiUsageSwitch();
-  }
-}
-
-async function toggleAiUsageLaunchd() {
-  if (savingAiUsage || aiUsageEnabled === null) return;
-  const prev = aiUsageEnabled;
-  const next = !prev;
-  savingAiUsage = true;
-  aiUsageOps++;
-  const sw = $<HTMLButtonElement>("claude-ai-usage-switch");
-  sw.setAttribute("aria-checked", String(next));
-  sw.disabled = true;
-  try {
-    aiUsageEnabled = await invoke("ai_usage_launchd_set", { enabled: next });
-    void refreshAiUsage();
-  } catch (e) {
-    aiUsageEnabled = prev;
-    showFailure("claude", e);
-  } finally {
-    savingAiUsage = false;
-    syncAiUsageSwitch();
-    sw.focus();
-  }
-}
-
-// The Claude tab was shown: the connection is asked for the first time (a start without the settings never asks, so it never asks Anthropic about a key), and the launchd switch status is read.
+// The Claude tab was shown: the connection is asked for the first time (a start without the settings never asks, so it never asks Anthropic about a key), and the per-PC launchd switch status is read.
 export function showClaudeTab() {
   if (!connectionAsked) loadConnection();
-  void loadAiUsageLaunchd();
+  void loadAiUsageLaunchd("claude");
 }
 
 export function initClaude() {
   redrawConnection();
   redrawPromptRow();
-  syncAiUsageSwitch();
-  $("claude-ai-usage-switch").onclick = toggleAiUsageLaunchd;
+  mountAiUsageSettings($("claude-ai-usage"), "claude");
   $("claude-recheck").onclick = loadConnection;
   $("claude-key").onsubmit = async (e) => {
     e.preventDefault();

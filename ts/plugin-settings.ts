@@ -67,7 +67,7 @@ let listToggleEl: HTMLButtonElement | null = null;
 
 export function setPluginListToggle(button: HTMLButtonElement) {
   listToggleEl = button;
-  document.querySelector(".plugin-tabbar")?.prepend(button);
+  $("plugin-workspace").querySelector(".plugin-tabbar")?.prepend(button);
 }
 
 export function onPluginTabsChange(fn: () => void): () => void {

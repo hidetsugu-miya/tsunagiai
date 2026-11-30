@@ -29,7 +29,6 @@ import type { FormationList } from "../ts/bindings/FormationList";
 import type { FormationListChild } from "../ts/bindings/FormationListChild";
 import type { FormationMessage } from "../ts/bindings/FormationMessage";
 import type { FormationState } from "../ts/bindings/FormationState";
-import type { GhosttyImport } from "../ts/bindings/GhosttyImport";
 import type { HandoffSummary } from "../ts/bindings/HandoffSummary";
 import type { Inbox } from "../ts/bindings/Inbox";
 import type { Info } from "../ts/bindings/Info";
@@ -586,8 +585,8 @@ export const claudeSettings: ClaudeSettings = {
   orcaHandoff: { model: "sonnet", effort: "medium" },
 };
 
-// A saved skill (A-32) as `skill_list` answers it; `extra` changes the parts.
-export const skill = (name: string, extra: Partial<Skill> = {}): Skill => ({ name, displayName: `Skill ${name}`, screens: [], description: `About ${name}`, instructions: `Do ${name}.`, ...extra });
+// A saved skill (A-32, #1698) as `skills_list` answers it.
+export const skill = (folder: string, name = folder): Skill => ({ folder, name, path: `~/.local/share/tsunagiai/skills/${folder}` });
 
 // A line of the log (A-28) as `log_read` answers it.
 export const logLine = (time: string, level: LogEntry["level"], source: string, message: string): LogEntry => ({ time, level, source, message });
@@ -954,15 +953,6 @@ export const streamList = (rows: OrcaRow[], worktrees: OrcaWorktree[] = [], term
   terminals,
 });
 
-// A-13: what `ghostty_import` and `ghostty_saved` answer: an import of nothing (one config file read), with the given parts.
-export const ghosttyImport = (parts: Partial<GhosttyImport> = {}): GhosttyImport => ({
-  settings: { fontFamilies: [], fontSize: null, fontThicken: false, light: null, dark: null, keybinds: [] },
-  imported: [],
-  skipped: [],
-  files: ["~/.config/ghostty/config"],
-  ...parts,
-});
-
 // A-14: a theme of example colors; its red (the palette color 1) is the given one.
 export const terminalTheme = (name: string, background: string, foreground: string, red: string): TerminalTheme => ({
   name,
@@ -1004,17 +994,17 @@ export const chooseTheme = (slot: "light" | "dark", name: string) =>
 
 // A-20: what `font_settings` and `font_settings_set` answer: the first values, with the given places changed.
 export const fontSettings = (parts: Partial<FontSettings> = {}): FontSettings => ({
-  app: { family: null, size: 14, ghostty: false },
-  mail: { family: null, size: 14, ghostty: false },
-  calendar: { family: null, size: 14, ghostty: false },
-  todoList: { family: null, size: 14, ghostty: false },
-  todoWork: { family: null, size: 14, ghostty: false },
-  slack: { family: null, size: 14, ghostty: false },
-  orcaList: { family: null, size: 14, ghostty: false },
-  orcaPane: { family: null, size: 14, ghostty: false },
-  orcaWork: { family: null, size: 13, ghostty: true },
-  editor: { family: null, size: 12.5, ghostty: false },
-  mono: { family: null, size: 14, ghostty: false },
+  app: { family: null, size: 14 },
+  mail: { family: null, size: 14 },
+  calendar: { family: null, size: 14 },
+  todoList: { family: null, size: 14 },
+  todoWork: { family: null, size: 14 },
+  slack: { family: null, size: 14 },
+  orcaList: { family: null, size: 14 },
+  orcaPane: { family: null, size: 14 },
+  orcaWork: { family: null, size: 13 },
+  editor: { family: null, size: 12.5 },
+  mono: { family: null, size: 14 },
   ...parts,
 });
 
