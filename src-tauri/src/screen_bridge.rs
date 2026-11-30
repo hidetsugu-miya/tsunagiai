@@ -554,8 +554,16 @@ pub fn start(app: AppHandle, dir: PathBuf) {
                     let sessions = app.state::<crate::database::session::Sessions>();
                     let scripts = app.state::<crate::database::script::Scripts>();
                     return db_answer(
-                        crate::database::query::run(&dir, &sessions, &scripts, id, database, sql)
-                            .await,
+                        crate::database::query::run(
+                            &dir,
+                            &sessions,
+                            &scripts,
+                            id,
+                            database,
+                            sql,
+                            crate::database::query::ANSWER_MAX,
+                        )
+                        .await,
                     );
                 }
                 let pending = app.state::<Pending>();

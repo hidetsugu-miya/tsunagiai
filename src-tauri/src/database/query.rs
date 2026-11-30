@@ -8,12 +8,14 @@
 //! The origin tells the truth only for a column read straight from a base table: through a view, a derived table or a CTE it names the table the value came from under another name. So, when the connection has any hidden column, `trusted` keeps the origin of a column only when it is a column of the schemas of the metadata (`information_schema`, `performance_schema`, `mysql`, `sys`: what SHOW and DESC answer), or a column of a base table (`information_schema.TABLES`, asked in the same read only transaction) of a statement that has no WITH and no second SELECT (`is_compound`); every other column is hidden.
 //! A binary value that is valid UTF-8 is given as text (`answer_cell`): MySQL 8 answers the names of SHOW as binary.
 //! The answer is the JSON of `DbAnswer`. The rows and the size are held to `ROWS_MAX` and `ANSWER_MAX` as the rows come (`Builder`), the size counted as it goes on the line of the screen bridge, and a text of a cell is cut as the records tab cuts it (`records::cut_text`).
+//! A PC that is paired asks the same two things by a push (`db.profiles` and `db.query`, `DbPush`, #1730): the app answers a query with `run`, held to `MAX_RESULT`, and no push reads or writes the hidden columns.
 //! The decisions are pure functions; the run itself is tried by the owner against a real MySQL.
 
 use std::{collections::HashSet, path::Path, time::Duration};
 
 use futures_util::TryStreamExt;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
 use sqlx::{
     mysql::{MySqlConnection, MySqlRow},
     AssertSqlSafe, Column, ColumnOrigin, Connection, Executor, Row, SqlSafeStr, Statement,
@@ -21,8 +23,10 @@ use sqlx::{
 };
 use tokio::time::timeout;
 
+use crate::formation_server::{PushRequest, MAX_RESULT};
+
 use super::{
-    check_address,
+    check_address, list,
     masks::{self, MaskedColumn},
     mysql::{self, Endpoint},
     open_saved,
@@ -306,8 +310,9 @@ pub enum Push {
     Full,
 }
 
-/// Makes the answer row by row and keeps it within `ROWS_MAX` and `ANSWER_MAX`.
+/// Makes the answer row by row and keeps it within `ROWS_MAX` and `max` (`ANSWER_MAX` on the line of the screen bridge, `MAX_RESULT` as the value of a push).
 pub struct Builder {
+    max: usize,
     hidden: Vec<bool>,
     /// What a cell with no column is: hidden when the connection has hidden columns.
     active: bool,
@@ -316,8 +321,8 @@ pub struct Builder {
 }
 
 impl Builder {
-    /// `columns` are the name and the source of each column of the result.
-    pub fn new(columns: &[(String, Source)], masks: &[MaskedColumn]) -> Self {
+    /// `columns` are the name and the source of each column of the result; `max` is the most bytes of the answer as a text inside a JSON string.
+    pub fn new(columns: &[(String, Source)], masks: &[MaskedColumn], max: usize) -> Self {
         let hidden: Vec<bool> = columns.iter().map(|(_, s)| is_hidden(s, masks)).collect();
         let names: Vec<String> = columns.iter().map(|(n, _)| n.clone()).collect();
         let masked = names
@@ -336,6 +341,7 @@ impl Builder {
         let used = escaped_len(&answer);
         answer.truncated = None;
         Self {
+            max,
             hidden,
             active: !masks.is_empty(),
             answer,
@@ -362,7 +368,7 @@ impl Builder {
             })
             .collect();
         let size = escaped_len(&row) + 1;
-        if self.used + size + ENVELOPE >= ANSWER_MAX {
+        if self.used + size + ENVELOPE >= self.max {
             self.answer.truncated = Some(SIZE_CUT);
             return Push::Full;
         }
@@ -391,6 +397,7 @@ async fn read_only(
     database: &str,
     statement: &str,
     masks: &[MaskedColumn],
+    max: usize,
 ) -> Result<(DbAnswer, bool), sqlx::Error> {
     sqlx::raw_sql(AssertSqlSafe(preface(database)))
         .execute(&mut *connection)
@@ -414,7 +421,7 @@ async fn read_only(
             .map(|(name, s)| (name, trusted(s, compound, &bases, database)))
             .collect()
     };
-    let mut builder = Builder::new(&columns, masks);
+    let mut builder = Builder::new(&columns, masks, max);
     let mut drained = true;
     {
         let mut rows = prepared.query().fetch(&mut *connection);
@@ -439,11 +446,12 @@ pub async fn execute(
     database: &str,
     statement: &str,
     masks: &[MaskedColumn],
+    max: usize,
 ) -> Result<String, String> {
     let mut connection = mysql::connect(endpoint, username, password).await?;
     let read = timeout(
         sql::CLIENT_LIMIT,
-        read_only(&mut connection, database, statement, masks),
+        read_only(&mut connection, database, statement, masks, max),
     )
     .await;
     match read {
@@ -458,7 +466,7 @@ pub async fn execute(
     }
 }
 
-/// The call `db_query`: checks the request, opens the connection `id` when it is not open and leaves it open, and runs `sql` in `database` as `execute` does, with the hidden columns of the connection.
+/// The call `db_query`: checks the request, opens the connection `id` when it is not open and leaves it open, and runs `sql` in `database` as `execute` does, with the hidden columns of the connection. The answer is held to `max` bytes (`ANSWER_MAX`, or `MAX_RESULT` for a push).
 pub async fn run(
     dir: &Path,
     sessions: &Sessions,
@@ -466,6 +474,7 @@ pub async fn run(
     id: &str,
     database: &str,
     sql: &str,
+    max: usize,
 ) -> Result<String, String> {
     check_request(id, database, sql)?;
     let statement = accept(sql)?;
@@ -502,8 +511,97 @@ pub async fn run(
         database,
         statement,
         &masks,
+        max,
     )
     .await
+}
+
+// ---- the pushes of a PC that is paired (#1730) ----
+
+/// The methods of the pushes that `tsunagiai-mcp --db-remote` sends. The hidden columns have no method: only this Mac's `tsunagiai-mcp` reads and writes them (D-11).
+pub const PROFILES_METHOD: &str = "db.profiles";
+pub const QUERY_METHOD: &str = "db.query";
+const UNREADABLE_REQUEST: &str = "依頼を読めませんでした";
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct QueryParams {
+    id: String,
+    database: String,
+    sql: String,
+}
+
+/// The push that asks for the connections of the database screen.
+pub fn profiles_push() -> PushRequest {
+    PushRequest {
+        method: PROFILES_METHOD.to_owned(),
+        params: json!({}),
+    }
+}
+
+/// The push that asks for the query `sql` in `database` of the saved connection `id`.
+pub fn query_push(id: &str, database: &str, sql: &str) -> PushRequest {
+    PushRequest {
+        method: QUERY_METHOD.to_owned(),
+        params: json!(QueryParams {
+            id: id.to_owned(),
+            database: database.to_owned(),
+            sql: sql.to_owned(),
+        }),
+    }
+}
+
+/// What a push of the two methods asks, as the app reads it.
+#[derive(Debug, PartialEq)]
+pub enum DbPush {
+    Profiles,
+    Query {
+        id: String,
+        database: String,
+        sql: String,
+    },
+}
+
+impl DbPush {
+    /// `None` when `request` is neither method (the app's other handlers decide it), else what it asks, or the reason it cannot be read.
+    pub fn of(request: &PushRequest) -> Option<Result<Self, String>> {
+        match request.method.as_str() {
+            PROFILES_METHOD => Some(Ok(Self::Profiles)),
+            QUERY_METHOD => Some(
+                serde_json::from_value::<QueryParams>(request.params.clone())
+                    .map(|p| Self::Query {
+                        id: p.id,
+                        database: p.database,
+                        sql: p.sql,
+                    })
+                    .map_err(|_| UNREADABLE_REQUEST.to_owned()),
+            ),
+            _ => None,
+        }
+    }
+
+    /// What the app answers: the connections (as `db_profiles` lists them), or the answer of the query as a text (`run`, held to `MAX_RESULT`, which the line of a push counts as the screen bridge counts `ANSWER_MAX`), or the reason, in Japanese.
+    pub async fn answer(
+        self,
+        dir: &Path,
+        sessions: &Sessions,
+        scripts: &Scripts,
+    ) -> Result<Value, String> {
+        match self {
+            Self::Profiles => {
+                let dir = dir.to_owned();
+                let profiles = tokio::task::spawn_blocking(move || list(&dir, &Keychain))
+                    .await
+                    .map_err(|e| e.to_string())??;
+                serde_json::to_value(profiles).map_err(|e| e.to_string())
+            }
+            Self::Query { id, database, sql } => {
+                run(dir, sessions, scripts, &id, &database, &sql, MAX_RESULT)
+                    .await
+                    .map(Value::String)
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -680,7 +778,7 @@ mod tests {
             ("e", table("shop.users", "email")),
             ("COUNT(*)", Source::Other),
         ]);
-        let mut builder = Builder::new(&cols, &[mask("shop", "users", "email")]);
+        let mut builder = Builder::new(&cols, &[mask("shop", "users", "email")], ANSWER_MAX);
         assert_eq!(
             builder.push(vec![text("1"), text("a@example.com"), text("7")]),
             Push::Taken
@@ -710,7 +808,7 @@ mod tests {
             ("n", table("shop.users", "name")),
             ("COUNT(*)", Source::Other),
         ]);
-        let mut builder = Builder::new(&cols, &[]);
+        let mut builder = Builder::new(&cols, &[], ANSWER_MAX);
         builder.push(vec![text("Ann"), text("3")]);
         builder.push(vec![null(), text("4")]);
         let answer = builder.finish();
@@ -729,7 +827,7 @@ mod tests {
     #[test]
     fn a_cell_with_no_column_is_hidden_when_the_connection_hides_a_column() {
         let cols = columns(&[("id", table("shop.users", "id"))]);
-        let mut builder = Builder::new(&cols, &[mask("shop", "users", "email")]);
+        let mut builder = Builder::new(&cols, &[mask("shop", "users", "email")], ANSWER_MAX);
         builder.push(vec![text("1"), text("surprise")]);
         assert_eq!(
             builder.finish().rows,
@@ -740,7 +838,7 @@ mod tests {
     #[test]
     fn the_rows_stop_at_200_and_the_answer_says_so() {
         let cols = columns(&[("id", table("shop.users", "id"))]);
-        let mut builder = Builder::new(&cols, &[]);
+        let mut builder = Builder::new(&cols, &[], ANSWER_MAX);
         for n in 0..ROWS_MAX {
             assert_eq!(builder.push(vec![text(&n.to_string())]), Push::Taken, "{n}");
         }
@@ -759,7 +857,7 @@ mod tests {
             let names: Vec<(String, Source)> = (0..100)
                 .map(|n| (format!("c{n}"), table("shop.t", &format!("c{n}"))))
                 .collect();
-            let mut builder = Builder::new(&names, &[]);
+            let mut builder = Builder::new(&names, &[], ANSWER_MAX);
             let cell = filler.repeat(200);
             let mut taken = 0;
             while builder.push(vec![text(&cell); 100]) == Push::Taken {
@@ -788,7 +886,7 @@ mod tests {
         let names: Vec<(String, Source)> = (0..20_000)
             .map(|n| (format!("{}{n}", "c".repeat(60)), Source::Other))
             .collect();
-        let mut builder = Builder::new(&names, &[]);
+        let mut builder = Builder::new(&names, &[], ANSWER_MAX);
         assert_eq!(builder.push(vec![text("x")]), Push::Full);
         assert!(builder.finish().rows.is_empty());
     }
@@ -944,7 +1042,7 @@ mod tests {
     async fn the_read_only_transaction_is_started_before_the_statement_is_prepared() {
         let (endpoint, server) = serve(Server::Allow).await;
         // The server of the test does not know a prepared statement and ends the connection there.
-        let failed = execute(&endpoint, "reader", "", "shop", "SELECT 1", &[])
+        let failed = execute(&endpoint, "reader", "", "shop", "SELECT 1", &[], ANSWER_MAX)
             .await
             .unwrap_err();
         assert!(!failed.is_empty());
@@ -961,5 +1059,138 @@ mod tests {
             queries.iter().all(|q| !q.contains("SELECT 1")),
             "{queries:?}"
         );
+    }
+
+    fn push(method: &str, params: Value) -> PushRequest {
+        PushRequest {
+            method: method.to_owned(),
+            params,
+        }
+    }
+
+    #[test]
+    fn a_push_is_built_and_read_back_as_the_connection_the_database_and_the_statement() {
+        assert_eq!(DbPush::of(&profiles_push()), Some(Ok(DbPush::Profiles)));
+        let request = query_push("c1", "shop", "SELECT 1");
+        assert_eq!(request.method, "db.query");
+        assert_eq!(
+            request.params,
+            json!({"id": "c1", "database": "shop", "sql": "SELECT 1"})
+        );
+        assert_eq!(
+            DbPush::of(&request),
+            Some(Ok(DbPush::Query {
+                id: "c1".into(),
+                database: "shop".into(),
+                sql: "SELECT 1".into(),
+            }))
+        );
+    }
+
+    #[test]
+    fn a_query_push_that_cannot_be_read_is_refused_in_japanese() {
+        for params in [
+            json!({"id": "c1", "database": "shop"}),
+            json!({"id": "c1", "sql": "SELECT 1"}),
+            json!({"id": 1, "database": "shop", "sql": "SELECT 1"}),
+            json!({"id": "c1", "database": "shop", "sql": "SELECT 1", "environment": "pc"}),
+            json!(null),
+        ] {
+            assert_eq!(
+                DbPush::of(&push("db.query", params.clone())),
+                Some(Err("依頼を読めませんでした".to_owned())),
+                "{params}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_hidden_columns_and_every_other_method_are_not_taken_by_a_push() {
+        for method in [
+            "db.masks",
+            "db.mask_save",
+            "db.masks.save",
+            "db.profile_save",
+            "db_query",
+            "preview.open",
+            "lsp.settings",
+            "lsp.ssh_host_set",
+            "",
+        ] {
+            assert_eq!(
+                DbPush::of(&push(method, json!({"id": "c1", "columns": []}))),
+                None,
+                "{method}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_answer_held_to_the_most_of_a_push_stays_within_it_as_the_value_of_a_push() {
+        // Cells of quotes, which a JSON string escapes twice over, and cells of three bytes.
+        for filler in ["あ", "\""] {
+            let names: Vec<(String, Source)> = (0..100)
+                .map(|n| (format!("c{n}"), table("shop.t", &format!("c{n}"))))
+                .collect();
+            let mut builder = Builder::new(&names, &[], MAX_RESULT);
+            let cell = filler.repeat(200);
+            let mut taken = 0;
+            while builder.push(vec![text(&cell); 100]) == Push::Taken {
+                taken += 1;
+                assert!(taken <= ROWS_MAX);
+            }
+            let answer = builder.finish();
+            assert_eq!(answer.truncated, Some(SIZE_CUT), "{filler}");
+            let value = Value::String(serde_json::to_string(&answer).unwrap());
+            let line = value.to_string().len();
+            assert!(line <= MAX_RESULT, "{filler}: {line}");
+            // And it was cut because the next row would not have fitted, not early.
+            assert!(line + 100_000 > MAX_RESULT || filler == "あ", "{filler}");
+        }
+    }
+
+    #[test]
+    fn a_smaller_most_cuts_the_answer_sooner() {
+        let names = [("c".to_owned(), table("shop.t", "c"))];
+        let rows_within = |max: usize| {
+            let mut builder = Builder::new(&names, &[], max);
+            while builder.push(vec![text(&"x".repeat(200))]) == Push::Taken {}
+            builder.finish().rows.len()
+        };
+        assert!(rows_within(2_000) < rows_within(ANSWER_MAX));
+        assert_eq!(rows_within(ANSWER_MAX), ROWS_MAX);
+    }
+
+    #[tokio::test]
+    async fn a_pushed_query_is_checked_before_a_connection_is_looked_for() {
+        let dir =
+            std::env::temp_dir().join(format!("tsunagiai-test-{}-db-push", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (sessions, scripts) = (Sessions::default(), Scripts::default());
+        let ask = |id: &str, sql: &str| DbPush::Query {
+            id: id.to_owned(),
+            database: "shop".to_owned(),
+            sql: sql.to_owned(),
+        };
+        assert_eq!(
+            ask("c1", "DELETE FROM users")
+                .answer(&dir, &sessions, &scripts)
+                .await,
+            Err(KIND.to_owned())
+        );
+        assert_eq!(
+            ask("c1", "SELECT 1; SELECT 2")
+                .answer(&dir, &sessions, &scripts)
+                .await,
+            Err(ONE_STATEMENT.to_owned())
+        );
+        // A connection that is not saved is refused and nothing is opened.
+        let error = ask("nobody", "SELECT 1")
+            .answer(&dir, &sessions, &scripts)
+            .await
+            .unwrap_err();
+        assert!(error.contains("接続が見つかりません"), "{error}");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
