@@ -204,6 +204,40 @@ impl DbProfileSaveArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+struct DbMasksArgs {
+    /// The `id` of a saved connection (from `db_profiles`).
+    id: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct DbMaskColumnArgs {
+    /// The database that holds the table, as MySQL names it.
+    database: String,
+    /// The table that holds the column.
+    table: String,
+    /// The column whose values are hidden.
+    column: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct DbMaskSaveArgs {
+    /// The `id` of a saved connection (from `db_profiles`).
+    id: String,
+    /// The whole list of the columns to hide on this connection: it replaces the saved one, so a column left out is no longer hidden, and an empty list hides none. At most 500, each name 1 to 256 characters with no control character.
+    columns: Vec<DbMaskColumnArgs>,
+}
+
+impl DbMaskColumnArgs {
+    fn into_column(self) -> database::masks::MaskedColumn {
+        database::masks::MaskedColumn {
+            database: self.database,
+            table: self.table,
+            column: self.column,
+        }
+    }
+}
+
+#[derive(Deserialize, JsonSchema)]
 struct DbTestArgs {
     /// The `id` of a saved connection (from `db_profiles` or `db_profile_save`). Its saved password is used.
     id: String,
@@ -988,6 +1022,39 @@ impl Tsunagiai {
     }
 
     #[tool(
+        description = "Read the columns whose values are hidden from the answers of a query run for the AI on a saved connection (D-11): [{database, table, column}], empty for none. The database screen of the app hides nothing: only the answer to the AI does. A connection that is not saved is an error.",
+        annotations(read_only_hint = true)
+    )]
+    async fn db_masks(&self, Parameters(a): Parameters<DbMasksArgs>) -> Result<String, String> {
+        let dir = self.dir.clone();
+        let columns = tokio::task::spawn_blocking(move || database::masks::read(&dir, &a.id))
+            .await
+            .map_err(|e| e.to_string())??;
+        json(&columns)
+    }
+
+    #[tool(
+        description = "Replace the whole list of the columns whose values are hidden from the answers of a query run for the AI on a saved connection (D-11): a column left out of columns is no longer hidden, and an empty list hides none. Answers the columns as saved, as db_masks does. Hiding does not stop a guess: a query that filters on a hidden column (WHERE) can still tell its values apart; to keep a column from the AI for sure, connect with a MySQL user that cannot read it. A connection that is not saved is an error.",
+        annotations(destructive_hint = true)
+    )]
+    async fn db_mask_save(
+        &self,
+        Parameters(a): Parameters<DbMaskSaveArgs>,
+    ) -> Result<String, String> {
+        let dir = self.dir.clone();
+        let columns: Vec<_> = a
+            .columns
+            .into_iter()
+            .map(DbMaskColumnArgs::into_column)
+            .collect();
+        let saved =
+            tokio::task::spawn_blocking(move || database::masks::save(&dir, &a.id, columns))
+                .await
+                .map_err(|e| e.to_string())??;
+        json(&saved)
+    }
+
+    #[tool(
         description = "Save a connection of the database screen: its host and port, and its script when the way to the database has to be opened first (an empty script is none). A new one without id, or the one of that id replaced. The password is not handled here: it is typed in the app, and a new connection has none. Answers the connection as saved. Try it with db_test. The script is run by db_test and by the app, with the port in TSUNAGIAI_PORT (and in COOKAPPS_PORT, for the scripts saved before the rename), and a change of the user, the script, the host or the port deletes the saved password.",
         annotations(destructive_hint = true)
     )]
@@ -1640,11 +1707,12 @@ mod tests {
         lsp_router, mail_relogin, preview_arg, preview_router, project_args, relogin,
         relogin_icloud, router, screen_read_answer, screen_text_answer, todoist_answer,
         CalendarDeleteEventArgs, CalendarEventArgs, CalendarSetShownArgs, CalendarShowSlotsArgs,
-        CalendarUpdateEventArgs, DbProfileSaveArgs, FormationAgent, FormationFilesArgs,
-        FormationGitArgs, FormationLaunchArgs, FormationPlanArgs, FormationReadArgs,
-        FormationStatusArgs, FormationWorktreesArgs, LspMode, LspServerArgs, LspServerSaveArgs,
-        LspServerSettings, LspSshHostArgs, NewEvent, PreviewOpenArgs, ScreenReadArgs,
-        ScreenWriteArgs, TodoistAddTaskArgs, Tsunagiai, LSP_SSH_HOST_TOOL, LSP_TOOLS,
+        CalendarUpdateEventArgs, DbMaskColumnArgs, DbMaskSaveArgs, DbProfileSaveArgs,
+        FormationAgent, FormationFilesArgs, FormationGitArgs, FormationLaunchArgs,
+        FormationPlanArgs, FormationReadArgs, FormationStatusArgs, FormationWorktreesArgs, LspMode,
+        LspServerArgs, LspServerSaveArgs, LspServerSettings, LspSshHostArgs, NewEvent,
+        PreviewOpenArgs, ScreenReadArgs, ScreenWriteArgs, TodoistAddTaskArgs, Tsunagiai,
+        LSP_SSH_HOST_TOOL, LSP_TOOLS,
     };
 
     #[test]
@@ -1750,6 +1818,69 @@ mod tests {
         assert_eq!(test.destructive_hint, Some(true));
         assert_eq!(test.open_world_hint, Some(true));
         assert_eq!(hints("db_profiles").read_only_hint, Some(true));
+    }
+
+    #[test]
+    fn the_tools_of_the_hidden_columns_read_and_replace_and_only_the_plain_router_offers_them() {
+        let tools = Tsunagiai::tool_router().list_all();
+        let hints = |name: &str| {
+            tools
+                .iter()
+                .find(|t| t.name == name)
+                .and_then(|t| t.annotations.clone())
+                .unwrap_or_else(|| panic!("{name} has no annotations"))
+        };
+        assert_eq!(hints("db_masks").read_only_hint, Some(true));
+        assert_eq!(hints("db_masks").destructive_hint, None);
+        assert_eq!(hints("db_mask_save").destructive_hint, Some(true));
+        assert_eq!(hints("db_mask_save").read_only_hint, None);
+        // The orchestrator, the calendar pane, the preview plugin and both forms of the language server plugin never get them.
+        let offered = [
+            ("--formation", names_of(router(true))),
+            ("--calendar", names_of(calendar_router())),
+            ("--preview", names_of(preview_router())),
+            ("--lsp", names_of(lsp_router(LspMode::Pushed))),
+            ("--lsp-local", names_of(lsp_router(LspMode::Local))),
+        ];
+        for (flag, names) in offered {
+            for name in ["db_masks", "db_mask_save"] {
+                assert!(!names.iter().any(|n| n == name), "{name} with {flag}");
+            }
+        }
+        let plain = names_of(router(false));
+        for name in ["db_masks", "db_mask_save"] {
+            assert!(plain.iter().any(|n| n == name), "{name}");
+        }
+    }
+
+    #[test]
+    fn the_columns_to_hide_are_taken_as_the_database_the_table_and_the_column() {
+        let args: DbMaskSaveArgs = serde_json::from_value(serde_json::json!({
+            "id": "c1",
+            "columns": [{"database": "shop", "table": "users", "column": "email"}]
+        }))
+        .unwrap();
+        assert_eq!(args.id, "c1");
+        let columns: Vec<_> = args
+            .columns
+            .into_iter()
+            .map(DbMaskColumnArgs::into_column)
+            .collect();
+        assert_eq!(
+            columns,
+            vec![tsunagiai_lib::database::masks::MaskedColumn {
+                database: "shop".into(),
+                table: "users".into(),
+                column: "email".into(),
+            }]
+        );
+        // A call that leaves the list or a name out is refused, so a save never empties the list by mistake.
+        for bad in [
+            serde_json::json!({"id": "c1"}),
+            serde_json::json!({"id": "c1", "columns": [{"database": "d", "table": "t"}]}),
+        ] {
+            assert!(serde_json::from_value::<DbMaskSaveArgs>(bad).is_err());
+        }
     }
 
     #[test]
@@ -2514,7 +2645,7 @@ mod tests {
         ];
         let without = tool_names(false);
         let with = tool_names(true);
-        assert_eq!(without.len(), 26);
+        assert_eq!(without.len(), 28);
         for name in formation {
             assert!(!without.iter().any(|n| n == name), "{name}");
             assert!(with.iter().any(|n| n == name), "{name}");
@@ -2555,6 +2686,8 @@ mod tests {
             "list_calendars",
             "db_profile_save",
             "db_test",
+            "db_masks",
+            "db_mask_save",
             "lsp_settings",
             "lsp_server_save",
             "lsp_server_delete",

@@ -5,11 +5,12 @@
 //! the screen is told only whether one is saved (`DatabaseProfileView::password_saved`).
 //! The id is made here at the first save and never changes, so that renaming a connection leaves its password where it is.
 //! The connections that are open (D-3) are in `session::Sessions`: `database_connect` opens one (the script of the connection when it has one, then the MySQL session) and reads the databases, `database_tables` reads the tables of one, `database_records` reads a page of a table's records (D-4, `records.rs`), `database_apply` writes the changes the records tab has gathered in one transaction (D-4, `write.rs`, #863), `database_structure` reads the columns of a table (D-5, `structure.rs`), `database_schema` reads every table of a database with its columns for the completion of the SQL editor (D-6, `schema.rs`, #1703), `database_sql` runs the text of the SQL tab (D-6, `sql.rs`), `database_sql_csv` writes the rows of one statement of it to a CSV file (D-6, `csv.rs`, #1438), `database_disconnect` closes it and ends its script (`script.rs`: the script that opens the way to the database, #718).
-//! `tsunagiai-mcp` saves a connection (`save_without_password`) and tests a saved one (`test_saved`) through the same functions (D-8).
+//! `tsunagiai-mcp` saves a connection (`save_without_password`) and tests a saved one (`test_saved`) through the same functions (D-8), and reads and saves the columns that a query for the AI hides (`masks.rs`, `database-masks.json`, D-11): a delete of the connection takes them away.
 //! The checks of an input (`check`, `upsert`, `password_change`) are pure functions; the keychain is behind `PasswordStore` so that the flows can be tried without it.
 
 pub mod csv;
 pub mod favorites;
+pub mod masks;
 pub mod mysql;
 pub mod records;
 pub mod schema;
@@ -402,16 +403,16 @@ pub fn save_without_password(
     save(dir, passwords, profile, None)
 }
 
-/// Deletes a connection and its password. The password goes first: a failure then leaves the connection, and no password is left that no connection shows.
-/// An id that is not saved is already deleted.
+/// Deletes a connection, its password and its hidden columns (D-11). The password goes first: a failure then leaves the connection, and no password is left that no connection shows.
+/// The hidden columns go last, so that a failure leaves the connection hidden as it was, and a delete again (an id that is not saved is already deleted) takes them away.
 pub fn delete(dir: &Path, passwords: &impl PasswordStore, id: &str) -> Result<(), String> {
     let mut profiles = load(dir)?;
-    let Some(at) = profiles.iter().position(|p| p.id == id) else {
-        return Ok(());
-    };
-    passwords.delete(id)?;
-    profiles.remove(at);
-    store(dir, &profiles)
+    if let Some(at) = profiles.iter().position(|p| p.id == id) {
+        passwords.delete(id)?;
+        profiles.remove(at);
+        store(dir, &profiles)?;
+    }
+    masks::forget(dir, id)
 }
 
 /// Whom a connection logs in as and where: the user, and the place, which is its script, its host and its port, with a script or without one. The name is not part of it.
@@ -1491,6 +1492,38 @@ mod tests {
         assert_eq!(list(&dir, &passwords).unwrap(), vec![b]);
         // The name can be used again.
         assert!(save(&dir, &passwords, direct("a"), None).is_ok());
+    }
+
+    #[test]
+    fn delete_takes_the_hidden_columns_of_the_connection_away_and_keeps_the_others() {
+        let dir = temp_dir("delete-masks");
+        let passwords = Memory::default();
+        let a = save(&dir, &passwords, direct("a"), None)
+            .unwrap()
+            .profile
+            .id;
+        let b = save(&dir, &passwords, direct("b"), None)
+            .unwrap()
+            .profile
+            .id;
+        let column = |c: &str| masks::MaskedColumn {
+            database: "d".to_owned(),
+            table: "t".to_owned(),
+            column: c.to_owned(),
+        };
+        masks::save(&dir, &a, vec![column("x")]).unwrap();
+        masks::save(&dir, &b, vec![column("y")]).unwrap();
+        delete(&dir, &passwords, &a).unwrap();
+        assert_eq!(masks::read(&dir, &b).unwrap(), vec![column("y")]);
+        let text = std::fs::read_to_string(dir.join("database-masks.json")).unwrap();
+        assert!(!text.contains(&a), "{text}");
+        // A connection that is gone and still has columns (a delete that stopped half way) loses them at the next delete.
+        std::fs::write(dir.join("database-masks.json"), text.replace(&b, "stale")).unwrap();
+        delete(&dir, &passwords, "stale").unwrap();
+        assert!(!std::fs::read_to_string(dir.join("database-masks.json"))
+            .unwrap()
+            .contains("stale"));
+        assert!(list(&dir, &passwords).unwrap().len() == 1);
     }
 
     #[test]
