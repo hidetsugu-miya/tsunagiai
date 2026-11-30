@@ -67,8 +67,8 @@ const MAX_TEXT: usize = 10_000;
 const MAX_LINE: usize = 1024 * 1024;
 /// How long a client waits for the whole call (it is longer than `RULES.wait`, so the app's own error comes first;), and how long the app waits for the line of a request.
 const CALL_TIMEOUT: Duration = Duration::from_secs(8);
-/// How long a client waits for `db_query`: the script of a connection that is not open (120 seconds), its login (15) and the statement (30, and 35 at most for the app), with room to spare.
-const DB_QUERY_TIMEOUT: Duration = Duration::from_secs(180);
+/// How long a client waits for `db_query`: the longest run of the app (`database::query::RUN_LIMIT`: the script of a connection that is not open, 120 seconds, its login, 15, the connection of the query, 15, and the statement, 35), with room to spare.
+const DB_QUERY_TIMEOUT: Duration = Duration::from_secs(190);
 /// The field of the answer to `db_query` that holds the JSON of the rows.
 pub const RESULT_FIELD: &str = "result";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
@@ -965,8 +965,8 @@ mod tests {
         );
         let limit = call_limit(&db_query("SELECT 1"));
         assert_eq!(limit, DB_QUERY_TIMEOUT);
-        // The script (120 seconds), the login (15) and the statement (35 at most) fit.
-        assert!(limit > Duration::from_secs(120 + 15 + 35));
+        // The longest run of the app fits.
+        assert!(limit > crate::database::query::RUN_LIMIT);
         assert!(RULES.wait < CALL_TIMEOUT);
     }
 

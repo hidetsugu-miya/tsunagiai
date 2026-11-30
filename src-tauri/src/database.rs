@@ -405,7 +405,7 @@ pub fn save_without_password(
 }
 
 /// Deletes a connection, its password and its hidden columns (D-11). The password goes first: a failure then leaves the connection, and no password is left that no connection shows.
-/// The hidden columns go last, so that a failure leaves the connection hidden as it was, and a delete again (an id that is not saved is already deleted) takes them away.
+/// The hidden columns go last. A failure to take them away (the file cannot be read) is not the result of the delete, which is done: it goes to the app's log (A-28), and a delete again (an id that is not saved is already deleted) tries to take them away once more.
 pub fn delete(dir: &Path, passwords: &impl PasswordStore, id: &str) -> Result<(), String> {
     let mut profiles = load(dir)?;
     if let Some(at) = profiles.iter().position(|p| p.id == id) {
@@ -413,7 +413,15 @@ pub fn delete(dir: &Path, passwords: &impl PasswordStore, id: &str) -> Result<()
         profiles.remove(at);
         store(dir, &profiles)?;
     }
-    masks::forget(dir, id)
+    if let Err(e) = masks::forget(dir, id) {
+        let _ = crate::app_log::write(
+            dir,
+            crate::app_log::LogLevel::Error,
+            "database:delete",
+            &format!("接続を削除しましたが、伏せる列を消せませんでした: {e}"),
+        );
+    }
+    Ok(())
 }
 
 /// Whom a connection logs in as and where: the user, and the place, which is its script, its host and its port, with a script or without one. The name is not part of it.
@@ -1537,6 +1545,32 @@ mod tests {
             .unwrap()
             .contains("stale"));
         assert!(list(&dir, &passwords).unwrap().len() == 1);
+    }
+
+    #[test]
+    fn a_failure_to_take_the_hidden_columns_away_is_logged_and_the_delete_is_done() {
+        let dir = temp_dir("delete-masks-unreadable");
+        let passwords = Memory::default();
+        let a = save(&dir, &passwords, direct("a"), Some("pa".to_owned()))
+            .unwrap()
+            .profile
+            .id;
+        // A file of the hidden columns that cannot be read (and must never be replaced).
+        std::fs::write(dir.join("database-masks.json"), "not json").unwrap();
+        delete(&dir, &passwords, &a).unwrap();
+        assert!(list(&dir, &passwords).unwrap().is_empty());
+        assert_eq!(passwords.get(&a), None);
+        assert_eq!(
+            std::fs::read_to_string(dir.join("database-masks.json")).unwrap(),
+            "not json"
+        );
+        let log = crate::app_log::read(&dir).unwrap();
+        assert_eq!(log.len(), 1, "{log:?}");
+        assert_eq!(log[0].level, crate::app_log::LogLevel::Error);
+        assert!(
+            log[0].message.contains("伏せる列を消せませんでした"),
+            "{log:?}"
+        );
     }
 
     #[test]

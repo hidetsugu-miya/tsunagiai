@@ -4,6 +4,7 @@
 //! Whether the database, the table or the column still exists is not checked: a name that is not there hides nothing, and one that comes back is hidden again.
 //! A save replaces the columns of the connection as a whole (a connection with none has no entry), a connection that is not saved is refused, and a connection that is deleted takes its columns with it (`forget`, called by `database::delete`).
 //! A text that is empty or too long, a control character, and a column over the limit are refused with a message, and nothing is written then. A file that cannot be read is an error and is never replaced, so a save does not wipe it.
+//! The read, the change and the write of a save and of a forget are under one lock of this process and one `flock` on `database-masks.json.lock`, because `tsunagiai-mcp` and the app are two processes that write the file.
 //! The screens of the app hide nothing: only the answer of the query for the AI does (D-11), so only `tsunagiai-mcp` reads and writes this file.
 
 use std::{path::Path, sync::Mutex};
@@ -19,8 +20,38 @@ const VERSION: u32 = 1;
 const MAX_COLUMNS: usize = 500;
 /// The longest database, table or column, in characters.
 const MAX_TEXT: usize = 256;
-/// The file is read and written in turn by the tools and by a delete of a connection, which may overlap.
+/// The file beside `database-masks.json` that carries the lock between processes.
+const LOCK_FILE: &str = "database-masks.json.lock";
+/// The file is read and written in turn by the tools and by a delete of a connection, which may overlap. This is the lock of this process; `FileLock` holds the other processes apart (`tsunagiai-mcp` and the app).
 static LOCK: Mutex<()> = Mutex::new(());
+
+/// An exclusive `flock` on `LOCK_FILE`, for as long as it lives (closing the file frees it, so a process that dies frees it too). `tsunagiai-mcp` (`db_mask_save`) and the app (the delete of a connection) are separate processes that read, change and write the same file, and `LOCK` does not reach between them.
+struct FileLock(#[allow(dead_code)] std::fs::File);
+
+fn lock_file(dir: &Path) -> Result<FileLock, String> {
+    let path = dir.join(LOCK_FILE);
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&path)
+        .map_err(|e| format!("{} を開けません: {e}", path.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::fd::AsRawFd;
+        loop {
+            // SAFETY: `flock` on a file descriptor that `file` owns.
+            if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } == 0 {
+                break;
+            }
+            let e = std::io::Error::last_os_error();
+            if e.kind() != std::io::ErrorKind::Interrupted {
+                return Err(format!("{} をロックできません: {e}", path.display()));
+            }
+        }
+    }
+    Ok(FileLock(file))
+}
 
 /// A column whose values are hidden: `database` and `table` are the names under the connection (D-3) and `column` the column of the table, as MySQL gives them.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -119,12 +150,13 @@ pub fn read(dir: &Path, id: &str) -> Result<Vec<MaskedColumn>, String> {
         .unwrap_or_default())
 }
 
-/// Replaces the columns hidden for the saved connection `id` with `columns` as a whole (a column that repeats one is kept once), and answers them as saved. None takes them all away. The check of the connection and the write are under the lock that a delete of a connection holds, so a connection deleted meanwhile does not get its columns back, and nothing is written when the save is refused or changes nothing.
+/// Replaces the columns hidden for the saved connection `id` with `columns` as a whole (a column that repeats one is kept once), and answers them as saved. None takes them all away. The check of the connection, the read and the write are under the locks that a delete of a connection holds too (of this process and of the other, `FileLock`), so a connection deleted meanwhile does not get its columns back, a save of the other process does not lose this one, and nothing is written when the save is refused or changes nothing.
 pub fn save(dir: &Path, id: &str, columns: Vec<MaskedColumn>) -> Result<Vec<MaskedColumn>, String> {
     let columns = checked(columns)?;
     let _saving = SAVING.lock().unwrap_or_else(|e| e.into_inner());
-    check_connection(dir, id)?;
     let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _other_processes = lock_file(dir)?;
+    check_connection(dir, id)?;
     let mut saved = load(dir)?;
     let at = saved.connections.iter().position(|c| c.connection == id);
     let before = at.map(|at| saved.connections[at].columns.as_slice());
@@ -148,6 +180,7 @@ pub fn save(dir: &Path, id: &str, columns: Vec<MaskedColumn>) -> Result<Vec<Mask
 /// Takes the columns of the connection `id` away, whether or not it is saved; nothing is written when it has none.
 pub(super) fn forget(dir: &Path, id: &str) -> Result<(), String> {
     let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _other_processes = lock_file(dir)?;
     let mut saved = load(dir)?;
     let before = saved.connections.len();
     saved.connections.retain(|c| c.connection != id);
@@ -352,5 +385,34 @@ mod tests {
             assert!(!dir.join(format!("{FILE}.tmp")).exists());
             std::fs::remove_dir_all(&dir).unwrap();
         }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_save_and_a_forget_wait_for_the_lock_that_another_process_holds() {
+        // The lock of another process is the `flock` on its own open file, which blocks this one too (the app and `tsunagiai-mcp` are two processes).
+        let dir = dir_with("flock", &["a", "b"]);
+        let other = lock_file(&dir).unwrap();
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let (saving, forgetting) = (dir.clone(), dir.clone());
+        let (sender_forget, receiver_forget) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            sender
+                .send(save(&saving, "a", vec![col("d", "t", "x")]))
+                .unwrap();
+        });
+        std::thread::spawn(move || {
+            sender_forget.send(forget(&forgetting, "b")).unwrap();
+        });
+        let wait = std::time::Duration::from_millis(300);
+        assert!(receiver.recv_timeout(wait).is_err());
+        assert!(receiver_forget.recv_timeout(wait).is_err());
+        assert!(!dir.join(FILE).exists());
+        drop(other);
+        let long = std::time::Duration::from_secs(10);
+        assert!(receiver.recv_timeout(long).unwrap().is_ok());
+        assert!(receiver_forget.recv_timeout(long).unwrap().is_ok());
+        assert_eq!(read(&dir, "a").unwrap(), vec![col("d", "t", "x")]);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

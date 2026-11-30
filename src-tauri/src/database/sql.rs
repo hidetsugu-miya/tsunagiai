@@ -224,10 +224,9 @@ pub fn numbered(number: usize, total: usize, message: &str) -> String {
     }
 }
 
-/// An error that MySQL answered to the text of the user, in words for the person who typed it: what it is, its number and the server's message.
-/// The refusal of a write (1792, in a transaction the text started READ ONLY, and 1290 of a server that is read only) is told with the same ending.
-pub fn server_message(number: u16, message: &str) -> String {
-    let words = match number {
+/// What an error number of MySQL says in Japanese, with no word of the server's own message. The refusal of a write (1792, in a transaction the text started READ ONLY, and 1290 of a server that is read only) is told with the same ending.
+pub fn server_words(number: u16) -> String {
+    match number {
         1792 => "読み取り専用のトランザクションの中のため、データを書き換える文は実行できません"
             .to_owned(),
         1290 => {
@@ -245,8 +244,35 @@ pub fn server_message(number: u16, message: &str) -> String {
             SERVER_LIMIT.as_secs()
         ),
         _ => "MySQL がエラーを返しました".to_owned(),
+    }
+}
+
+/// An error that MySQL answered to the text of the user, in words for the person who typed it: what it is, its number and the server's message.
+pub fn server_message(number: u16, message: &str) -> String {
+    format!("{} ({number}): {}", server_words(number), shorten(message))
+}
+
+/// What is said in place of the server's message when a value of the database must not leave in it (D-11).
+const MESSAGE_HIDDEN: &str = "値を守るため、サーバーのメッセージは伏せています";
+
+/// The words of an error that MySQL answered, for a query whose answer hides columns: its number and the fixed words of `server_words`, and not the server's message.
+pub fn masked_message(number: u16) -> String {
+    format!("{} ({number}): {MESSAGE_HIDDEN}", server_words(number))
+}
+
+/// `failure` for a query whose answer hides columns (D-11, `database/query.rs`): an error that MySQL answered tells its number and fixed words only (`masked_message`), because a message can carry a value that the statement made the server read (`EXTRACTVALUE`, `UPDATEXML`). The others are worded as `failure` words them.
+pub fn masked_failure(error: &sqlx::Error) -> QueryFailure {
+    let sqlx::Error::Database(db) = error else {
+        return failure(error);
     };
-    format!("{words} ({number}): {}", shorten(message))
+    let message = match db.try_downcast_ref::<MySqlDatabaseError>() {
+        Some(e) => masked_message(e.number()),
+        None => format!("MySQL がエラーを返しました: {MESSAGE_HIDDEN}"),
+    };
+    QueryFailure {
+        message,
+        lost: false,
+    }
 }
 
 /// How far a run got, written by `run` and read by the caller that words a run which returned no result (the app stopped it, or the session was lost).
@@ -905,6 +931,73 @@ mod tests {
                 format!("{words} ({number}): m"),
                 "{number}"
             );
+        }
+    }
+
+    #[test]
+    fn a_hidden_query_tells_the_number_of_an_error_and_never_the_message_of_the_server() {
+        let secret = "XPATH syntax error: '~a@example.com'";
+        for number in [1105u16, 1792, 1064, 3024, 1062] {
+            let words = masked_message(number);
+            assert!(words.contains(&format!("({number})")), "{words}");
+            assert!(words.contains("伏せています"), "{words}");
+            assert!(!words.contains("example.com"), "{words}");
+            // The words in front are the ones `server_message` puts before the message.
+            assert!(
+                server_message(number, secret).starts_with(&server_words(number)),
+                "{number}"
+            );
+        }
+        assert!(masked_message(1105).starts_with("MySQL がエラーを返しました (1105)"));
+        assert!(server_message(1105, secret).contains("example.com"));
+    }
+
+    /// An error of a database that is not MySQL's: its message must not go back either.
+    #[derive(Debug)]
+    struct OtherServer;
+
+    impl std::fmt::Display for OtherServer {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("secret@example.com")
+        }
+    }
+
+    impl std::error::Error for OtherServer {}
+
+    impl sqlx::error::DatabaseError for OtherServer {
+        fn message(&self) -> &str {
+            "secret@example.com"
+        }
+        fn as_error(&self) -> &(dyn std::error::Error + Send + Sync + 'static) {
+            self
+        }
+        fn as_error_mut(&mut self) -> &mut (dyn std::error::Error + Send + Sync + 'static) {
+            self
+        }
+        fn into_error(self: Box<Self>) -> Box<dyn std::error::Error + Send + Sync + 'static> {
+            self
+        }
+        fn kind(&self) -> sqlx::error::ErrorKind {
+            sqlx::error::ErrorKind::Other
+        }
+    }
+
+    #[test]
+    fn a_hidden_query_words_the_other_errors_as_every_query_is_worded() {
+        let other = sqlx::Error::Database(Box::new(OtherServer));
+        assert!(failure(&other).message.contains("example.com"));
+        let hidden = masked_failure(&other);
+        assert!(
+            !hidden.message.contains("example.com"),
+            "{}",
+            hidden.message
+        );
+        assert!(!hidden.lost);
+        for error in [
+            sqlx::Error::Io(std::io::Error::new(std::io::ErrorKind::BrokenPipe, "x")),
+            sqlx::Error::RowNotFound,
+        ] {
+            assert_eq!(masked_failure(&error), failure(&error));
         }
     }
 

@@ -82,13 +82,14 @@ const PUSH_ACK_TIMEOUT: Duration = Duration::from_secs(10);
 const PUSH_ACK_TIMEOUT: Duration = Duration::from_millis(300);
 /// How long `Hub::push` takes in all: the wait for the line, the push and the answer.
 const PUSH_WAIT: Duration = Duration::from_secs(15);
-/// How long the daemon waits for the app's answer to a `db.query` (D-11, #1730): the script of a connection that is not open (120 seconds), its login (15) and the statement (35 at most for the app) fit, with room to spare.
+/// How long the daemon waits for the app's answer to a `db.query` (D-11, #1730): the longest run of the app (`database::query::RUN_LIMIT`: the script of a connection that is not open, 120 seconds, its login, 15, the connection of the query, 15, and the statement, 35) fits, with room to spare.
+const DB_QUERY_ACK: Duration = Duration::from_secs(190);
 #[cfg(not(test))]
-const DB_QUERY_ACK_TIMEOUT: Duration = Duration::from_secs(175);
+const DB_QUERY_ACK_TIMEOUT: Duration = DB_QUERY_ACK;
 #[cfg(test)]
 const DB_QUERY_ACK_TIMEOUT: Duration = Duration::from_secs(2);
 /// How long `Hub::push` takes in all for a `db.query`.
-const DB_QUERY_WAIT: Duration = Duration::from_secs(180);
+const DB_QUERY_WAIT: Duration = Duration::from_secs(195);
 /// The pushes that wait for the connection at once.
 const PUSH_QUEUE: usize = 8;
 /// The most bytes of the value a handler gives back for one push; more is answered as a refusal, so that the answer (and the daemon's reply to the `tsunagiai-mcp`) stays under `MAX_PAYLOAD`.
@@ -932,6 +933,10 @@ where
         tokio::select! {
             delivery = deliveries.recv() => {
                 let delivery = delivery?;
+                // The one who pushed gave up while this waited its turn (`Hub::push` ran out of time and failed): the app is not asked, or the request it was told had failed would be done later.
+                if delivery.done.is_closed() {
+                    continue;
+                }
                 let answer = deliver(socket, channel, &delivery.request).await;
                 let broken = answer.is_err();
                 let _ = delivery.done.send(answer.and_then(|app| app));
@@ -3450,10 +3455,33 @@ mod tests {
         let query = waits(&request("db.query"));
         assert!(query.ack > other.ack && query.whole > other.whole);
         assert!(query.whole > query.ack);
-        // The statement (35 seconds), the login (15) and the script (120) fit.
-        #[cfg(not(test))]
-        assert!(query.ack >= Duration::from_secs(170));
-        assert!(DB_QUERY_WAIT >= Duration::from_secs(180));
+        // The longest run of the app fits in the wait for its answer (the one of production, not the short one of the tests), and that in the wait in all.
+        let run = crate::database::query::RUN_LIMIT;
+        assert!(DB_QUERY_ACK > run);
+        assert!(DB_QUERY_WAIT > DB_QUERY_ACK);
+    }
+
+    #[tokio::test]
+    async fn a_push_whose_sender_gave_up_while_it_waited_is_not_given_to_the_app() {
+        let served = served("net-push-gave-up").await;
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let _app = subscribed(&served, recording(&seen, None)).await;
+        // Let the connection attach, then queue a push whose answer nobody waits for any more (`Hub::push` timed out and dropped it).
+        served.hub.push(request("first")).await.unwrap();
+        let sender = served.hub.app.lock().unwrap().clone().unwrap();
+        let (done, answer) = oneshot::channel();
+        drop(answer);
+        sender
+            .send(Delivery {
+                request: request("gave-up"),
+                done,
+            })
+            .await
+            .unwrap();
+        served.hub.push(request("after")).await.unwrap();
+        assert_eq!(*seen.lock().unwrap(), [request("first"), request("after")]);
+        served.task.abort();
+        std::fs::remove_dir_all(&served.config).unwrap();
     }
 
     #[tokio::test]
