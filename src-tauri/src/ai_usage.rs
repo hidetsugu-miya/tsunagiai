@@ -2,7 +2,7 @@
 //! `~/.local/share/tsunagiai/ai-usage.json`, provides `run_fetch` for
 //! `tsunagiai-mcp --fetch-ai-usage`, and manages the macOS `launchd` agent
 //! (`jp.mysis.tsunagiai.ai-usage`) that runs `tsunagiai-mcp --fetch-ai-usage`
-//! every 30 minutes (`StartInterval = 1800`) only while the `claude` or `agy`
+//! every 10 minutes (`StartInterval = 600`) only while the `claude` or `agy`
 //! CLI process is running.
 //! The app itself never executes `claude -p /usage` or `agy -p /usage`; it only reads the JSON
 //! file and manages the user's LaunchAgent plist.
@@ -50,7 +50,7 @@ const LAUNCHD_LABEL: &str = "jp.mysis.tsunagiai.ai-usage";
 #[cfg(any(target_os = "macos", test))]
 const PLIST_FILE: &str = "jp.mysis.tsunagiai.ai-usage.plist";
 #[cfg(any(target_os = "macos", test))]
-const START_INTERVAL_SECS: u32 = 1800;
+const START_INTERVAL_SECS: u32 = 600;
 
 /// Weekly usage of one AI provider read from `~/.local/share/tsunagiai/ai-usage.json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -779,8 +779,14 @@ fn parse_antigravity_usage(raw_json: &str) -> Option<AiUsageEntry> {
         .as_array()?;
 
     let weekly = groups.iter().find_map(|g| {
-        let obj = g.as_object()?;
-        (obj.get("id").and_then(Value::as_str) == Some("gemini-weekly")).then_some(obj)
+        g.as_object()?
+            .get("buckets")?
+            .as_array()?
+            .iter()
+            .find_map(|b| {
+                let obj = b.as_object()?;
+                (obj.get("id").and_then(Value::as_str) == Some("gemini-weekly")).then_some(obj)
+            })
     })?;
 
     let rem = weekly.get("remaining_fraction")?.as_f64()?;
@@ -1483,7 +1489,7 @@ mod tests {
         ));
         assert!(xml.contains("<string>--fetch-ai-usage</string>"));
         assert!(xml.contains("<key>StartInterval</key>"));
-        assert!(xml.contains("<integer>1800</integer>"));
+        assert!(xml.contains("<integer>600</integer>"));
         assert!(xml.contains("<key>RunAtLoad</key>"));
     }
 
@@ -1653,27 +1659,31 @@ mod tests {
 
     #[test]
     fn parses_antigravity_usage_and_rejects_invalid_values() {
-        let valid = r#"{"num_turns":0,"command":{"data":{"groups":[{"id":"gemini-daily","remaining_fraction":0.9,"reset_time":"2026-12-01T00:00:00Z"},{"id":"gemini-weekly","remaining_fraction":0.35,"reset_time":"2026-12-05T03:30:00Z"}]}}}"#;
+        let valid = r#"{"num_turns":0,"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-daily","remaining_fraction":0.9,"reset_time":"2026-12-01T00:00:00Z"},{"id":"gemini-weekly","remaining_fraction":0.35,"reset_time":"2026-12-05T03:30:00Z"}]}]}}}"#;
         let entry = parse_antigravity_usage(valid).unwrap();
         assert_eq!(entry.used_percent, 65);
         assert_eq!(entry.resets_at, 1_796_441_400);
 
         // Naive ISO timestamp treated as UTC
-        let naive_iso = r#"{"command":{"data":{"groups":[{"id":"gemini-weekly","remaining_fraction":0.0,"reset_time":"2026-12-05T03:30:00.123456"}]}}}"#;
+        let naive_iso = r#"{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-weekly","remaining_fraction":0.0,"reset_time":"2026-12-05T03:30:00.123456"}]}]}}}"#;
         let entry_naive = parse_antigravity_usage(naive_iso).unwrap();
         assert_eq!(entry_naive.used_percent, 100);
         assert_eq!(entry_naive.resets_at, 1_796_441_400);
 
         // Out-of-range remaining_fraction -> None
-        let out_of_range = r#"{"command":{"data":{"groups":[{"id":"gemini-weekly","remaining_fraction":1.5,"reset_time":"2026-12-06T00:00:00Z"}]}}}"#;
+        let out_of_range = r#"{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-weekly","remaining_fraction":1.5,"reset_time":"2026-12-06T00:00:00Z"}]}]}}}"#;
         assert!(parse_antigravity_usage(out_of_range).is_none());
 
+        // Weekly entry directly under groups[] (no buckets) -> None
+        let flat = r#"{"command":{"data":{"groups":[{"id":"gemini-weekly","remaining_fraction":0.35,"reset_time":"2026-12-05T03:30:00Z"}]}}}"#;
+        assert!(parse_antigravity_usage(flat).is_none());
+
         // Negative remaining_fraction -> None
-        let negative = r#"{"command":{"data":{"groups":[{"id":"gemini-weekly","remaining_fraction":-0.1,"reset_time":"2026-12-06T00:00:00Z"}]}}}"#;
+        let negative = r#"{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-weekly","remaining_fraction":-0.1,"reset_time":"2026-12-06T00:00:00Z"}]}]}}}"#;
         assert!(parse_antigravity_usage(negative).is_none());
 
         // Boolean remaining_fraction -> None
-        let bool_rem = r#"{"command":{"data":{"groups":[{"id":"gemini-weekly","remaining_fraction":true,"reset_time":"2026-12-06T00:00:00Z"}]}}}"#;
+        let bool_rem = r#"{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-weekly","remaining_fraction":true,"reset_time":"2026-12-06T00:00:00Z"}]}]}}}"#;
         assert!(parse_antigravity_usage(bool_rem).is_none());
     }
 
@@ -1742,7 +1752,7 @@ mod tests {
         write_exe(
             "agy",
             r#"#!/bin/sh
-printf '%s' '{"num_turns":0,"command":{"data":{"groups":[{"id":"gemini-daily","remaining_fraction":0.9,"reset_time":"2026-12-01T00:00:00Z"},{"id":"gemini-weekly","remaining_fraction":0.35,"reset_time":"2026-12-05T03:30:00Z"}]}}}'
+printf '%s' '{"num_turns":0,"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-daily","remaining_fraction":0.9,"reset_time":"2026-12-01T00:00:00Z"},{"id":"gemini-weekly","remaining_fraction":0.35,"reset_time":"2026-12-05T03:30:00Z"}]}]}}}'
 "#,
         );
 
@@ -1758,7 +1768,7 @@ printf '%s' '{"num_turns":0,"command":{"data":{"groups":[{"id":"gemini-daily","r
         write_exe(
             "agy",
             r#"#!/bin/sh
-printf '%s' '{"command":{"data":{"groups":[{"id":"gemini-weekly","remaining_fraction":1.5,"reset_time":"2026-12-06T00:00:00Z"}]}}}'
+printf '%s' '{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-weekly","remaining_fraction":1.5,"reset_time":"2026-12-06T00:00:00Z"}]}]}}}'
 "#,
         );
 
