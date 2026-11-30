@@ -12,7 +12,7 @@ import { rows, updateBadge } from "./inbox-rows.js";
 import { invoke } from "./ipc.js";
 import { currentScreen, setScreen } from "./nav.js";
 import { itemRow } from "./settings.js";
-import { forgetThread, loading, opened } from "./thread.js";
+import { closeAccountTabs } from "./thread.js";
 import { clearRelogin, setRelogin, showFailure } from "./error-card.js";
 import { show } from "./view.js";
 
@@ -164,8 +164,8 @@ async function removeAccount(account: string, button: HTMLButtonElement) {
   }
   historyIds.delete(account);
   forgetRemoved(account);
-  // An open thread of this account, or one still loading, cannot be acted on any more; the settings are on screen, so only the thread is let go.
-  if ((opened.current ?? loading.current)?.account === account) forgetThread();
+  // Any open tabs of this account cannot be acted on any more; close them without leaving the settings screen.
+  closeAccountTabs(account);
   resetCalendar(true);
   clearRelogin("calendar", account);
   updateBadge();

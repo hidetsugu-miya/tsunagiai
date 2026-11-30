@@ -5,7 +5,7 @@ import { avatarColor, formatDate, initials, unescapeHtml } from "./format.js";
 import { CHECK_SVG, TODO_SVG } from "./icons.js";
 import { load, removeRow } from "./inbox.js";
 import { invoke } from "./ipc.js";
-import { openThread } from "./thread.js";
+import { applyTabClasses, openThread } from "./thread.js";
 import { makeTodo } from "./todo-add.js";
 import { toast } from "./toast.js";
 import { showFailure } from "./error-card.js";
@@ -232,5 +232,6 @@ export function row(t: ThreadItem) {
   trail.append(span("date", formatDate(t.dateMs)), actions);
   li.append(readBox(t, li), span("unread-dot", ""), avatar, span("from", name), subject, trail);
   setReadState(t, li, !t.unread);
+  applyTabClasses(li, rowKey(t));
   return li;
 }

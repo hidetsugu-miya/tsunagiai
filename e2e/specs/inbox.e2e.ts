@@ -128,7 +128,7 @@ describe("inbox", () => {
     expect(await callsOf(make)).toHaveLength(1);
   });
 
-  it("shows a header with the title only on the list, with the unread operation at the right end of the 未読 heading, no reload button while nothing failed, and the thread's toolbar only on a thread", async () => {
+  it("shows a header with the title only on the list, with the unread operation at the right end of the 未読 heading, no reload button while nothing failed, and keeps the list header while a thread tab is open", async () => {
     await expect($("#title")).not.toExist();
     await expect($("#reload")).not.toExist();
     await expect($("#inbox-state button")).not.toExist();
@@ -137,23 +137,21 @@ describe("inbox", () => {
     await expect($("#inbox-header #mail-mark-all")).not.toExist();
     await expect($("#unread-heading #mail-mark-all")).toHaveText("すべて既読にする");
     expect(await browser.execute(() => document.getElementById("unread-heading")!.lastElementChild!.id)).toBe("mail-mark-all");
-    await expect($("#mail-header")).not.toBeDisplayed();
+    await expect($("#mail-header")).not.toExist();
     await mock("thread", threadDetail("Already read", "Old news", false));
     await rowOf("read-threads", "Already read").$(".subject").click();
-    await expect($("#mail-header")).toBeDisplayed();
-    await expect($("#inbox-header")).not.toBeDisplayed();
+    await expect($("#mail-tabbar")).toBeDisplayed();
+    await expect($("#inbox-header")).toBeDisplayed();
     await expect($("#thread-label")).toHaveText("受信トレイ");
-    await $("#back").click();
-    await expect($("#mail-header")).not.toBeDisplayed();
+    await $("#mail-tabs .orca-tab-close").click();
+    await expect($("#mail-tabbar")).not.toBeDisplayed();
     await expect($("#inbox-header")).toBeDisplayed();
   });
 
-  it("fixes the header above the list in the thread toolbar's color: it stays where it is while the list scrolls", async () => {
+  it("fixes the header above the list: it stays where it is while the list scrolls", async () => {
     const many = Array.from({ length: 30 }, (_, i) => thread(`m${i}`, `Thread ${i}`, true));
     await boot({ inbox: inbox(many) });
     await waitForCount("#unread-threads li", 30);
-    const colors = await browser.execute(() => [getComputedStyle(document.getElementById("inbox-header")!).backgroundColor, getComputedStyle(document.getElementById("mail-header")!).backgroundColor]);
-    expect(colors[0]).toBe(colors[1]);
     const top = () => browser.execute(() => document.getElementById("inbox-header")!.getBoundingClientRect().top);
     const before = await top();
     await browser.execute(() => {
@@ -279,13 +277,9 @@ describe("inbox", () => {
     await mock("inbox", { ...inbox(), needsLogin: [account] });
     await syncRound();
     await waitForCalls(sync);
-    // The list is not shown: the load waits for the next round.
-    await browser.pause(300);
-    expect(await callsOf("inbox")).toEqual([]);
-    await syncRound();
+    // The list stays visible beside the open thread tab (M-14), so inbox reloads at once while keeping the open thread.
     expect(await waitForCalls("inbox")).toHaveLength(1);
     await expect($("#thread")).toBeDisplayed();
-    await $("#back").click();
     await waitForCard("再ログインが必要です");
     expect(await count(WARN_CARDS)).toBe(1);
   });
@@ -589,12 +583,13 @@ describe("inbox", () => {
       expect(await count(CARDS)).toBe(0);
     });
 
-    it("stays as a card in an open thread, where the list's own state is not shown", async () => {
+    it("stays as a card while a thread tab is open beside the list", async () => {
       await failWithRows("boom");
       await mock("thread", threadDetail("Already read", "Old news", false));
       await rowOf("read-threads", "Already read").$(".subject").click();
       await expect($("#thread")).toBeDisplayed();
-      await expect($("#inbox-state")).not.toBeDisplayed();
+      await expect($("#threads")).toBeDisplayed();
+      expect(await count("#inbox-state > *")).toBe(0);
       expect(await count(CARDS)).toBe(1);
     });
   });
@@ -707,7 +702,6 @@ describe("inbox", () => {
       await compose();
       await expect($("#threads")).not.toBeDisplayed();
       await expect($("#inbox-header")).not.toBeDisplayed();
-      await expect($("#mail-header")).not.toBeDisplayed();
       await expect($("#new-mail-header")).toBeDisplayed();
       await expect($("#new-mail-header")).toHaveAttribute("data-tauri-drag-region", "deep");
       await expect($("#new-mail-header h1")).toHaveText("新規メッセージ");

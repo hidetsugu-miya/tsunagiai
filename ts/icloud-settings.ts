@@ -9,7 +9,7 @@ import { forgetRemoved, historyIds, load } from "./inbox.js";
 import { rows, updateBadge } from "./inbox-rows.js";
 import { invoke } from "./ipc.js";
 import { itemRow } from "./settings.js";
-import { forgetThread, loading, opened } from "./thread.js";
+import { closeAccountTabs } from "./thread.js";
 import { logError, showFailure } from "./error-card.js";
 
 // The accounts as last read, or null until the first read.
@@ -79,7 +79,7 @@ async function remove(address: string) {
   }
   historyIds.delete(address);
   forgetRemoved(address);
-  if ((opened.current ?? loading.current)?.account === address) forgetThread();
+  closeAccountTabs(address);
   updateBadge();
   await load();
 }

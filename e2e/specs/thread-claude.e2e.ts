@@ -35,14 +35,17 @@ describe("mail: the right side and Claude Code", () => {
     await waitForCount("#unread-threads li", 2);
   });
 
-  it("shows no right side on the list or with a thread, and shows it with a new mail, with the ✳ alone in its first row and the pane of Claude under it", async () => {
+  it("shows no right side on the list with no tab, shows the tab pane (not Claude) with a thread, and shows Claude with a new mail", async () => {
     await expect($("#mail-side")).not.toBeDisplayed();
     await expect($("#mail-split")).not.toBeDisplayed();
     await openThread();
-    for (const id of ["#mail-side", "#mail-split", "#mail-tools", "#mail-claude"]) await expect($(id)).not.toBeDisplayed();
+    await expect($("#mail-side")).toBeDisplayed();
+    await expect($("#mail-split")).toBeDisplayed();
+    await expect($("#mail-tabbar")).toBeDisplayed();
+    for (const id of ["#mail-tools", "#mail-claude"]) await expect($(id)).not.toBeDisplayed();
     // The panes of Claude and of Orca are gone from a thread, and so are their icons.
-    for (const id of ["#mail-handoff", "#mail-tool-orca", "#thread-orca"]) await expect($(id)).not.toExist();
-    await $("#back").click();
+    for (const id of ["#mail-handoff", "#mail-tool-orca", "#thread-orca", "#thread-slack", "#mail-slack"]) await expect($(id)).not.toExist();
+    await $("#mail-tabs .orca-tab-close").click();
     await expect($("#mail-side")).not.toBeDisplayed();
     await compose();
     await expect($("#mail-side")).toBeDisplayed();
@@ -101,7 +104,7 @@ describe("mail: the right side and Claude Code", () => {
 
   it("starts nothing while the pane is closed, whatever is opened, and starts Claude Code with 相談する and with the ✳", async () => {
     await openThread();
-    await $("#back").click();
+    await $("#mail-tabs .orca-tab-close").click();
     await compose();
     await browser.pause(500);
     expect(await starts()).toEqual([]);
@@ -141,12 +144,12 @@ describe("mail: the right side and Claude Code", () => {
     await openClaude();
     await waitForStarts();
     const close = await mock("claude_code_close", null);
-    // A thread opened meanwhile has no pane, and the process goes on.
+    // A thread opened meanwhile has no Claude pane, and the process goes on.
     await $("#new-mail-back").click();
     await expect($(term)).not.toBeDisplayed();
     await openThread();
-    await expect($("#mail-side")).not.toBeDisplayed();
-    await $("#back").click();
+    await expect($("#mail-claude")).not.toBeDisplayed();
+    await $("#mail-tabs .orca-tab-close").click();
     await browser.pause(500);
     expect((await starts()).length).toBe(1);
     expect(await callsOf(close)).toEqual([]);
@@ -184,7 +187,7 @@ describe("mail: the right side and Claude Code", () => {
     expect((await read()).ok).toBe(false);
     expect((await askScreen("write", "mail-draft", { body: "x" })).ok).toBe(false);
     await expect($("#mail-reply")).not.toBeDisplayed();
-    await $("#back").click();
+    await $("#mail-tabs .orca-tab-close").click();
     expect((await read()).ok).toBe(false);
     await expect($("#threads")).toBeDisplayed();
   });

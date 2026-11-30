@@ -213,7 +213,7 @@ describe("mail: attaching files", () => {
       await waitForCount("#messages article", 2);
     });
 
-    it("lets the files go with 破棄, and with leaving the thread", async () => {
+    it("lets the files go with 破棄, and with closing the tab", async () => {
       await openReply();
       await mock("mail_attach_pick", [pdf]);
       await $("#mail-reply-attach-open").click();
@@ -223,7 +223,7 @@ describe("mail: attaching files", () => {
       await expect($(strip)).not.toBeDisplayed();
       await $("#mail-reply-attach-open").click();
       await waitForChips(strip, 1);
-      await $("#back").click();
+      await $("#mail-tabs .orca-tab-close").click();
       await rowOf("unread-threads", "First unread").$(".subject").click();
       await threadLoaded();
       await $("#mail-reply-open").click();

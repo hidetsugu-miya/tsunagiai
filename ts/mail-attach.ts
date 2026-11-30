@@ -12,6 +12,11 @@ interface Held extends OutgoingAttachment {
   size: number;
 }
 
+// In-memory snapshot of the attached files of one tab (M-14).
+export interface AttachmentsSnapshot {
+  files: { name: string; size: number; data: string }[];
+}
+
 // "980 B", "12 KB", "1.5 MB".
 function sizeLabel(bytes: number) {
   if (bytes < 1024) return `${bytes} B`;
@@ -100,6 +105,14 @@ export function mailAttachments(zone: HTMLElement, strip: HTMLElement, open: HTM
     clear() {
       epoch++;
       held = [];
+      draw();
+    },
+    snapshot(): AttachmentsSnapshot {
+      return { files: held.map(({ name, size, data }) => ({ name, size, data })) };
+    },
+    restore(snap: AttachmentsSnapshot) {
+      epoch++;
+      held = snap.files.map((f) => ({ id: ++lastId, name: f.name, size: f.size, data: f.data }));
       draw();
     },
     // While a mail goes out, no file is added or taken off.

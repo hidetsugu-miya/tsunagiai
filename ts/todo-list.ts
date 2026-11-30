@@ -587,5 +587,5 @@ export function renderList() {
 export async function openMailFromTodo({ account, threadId }: MailRef) {
   setScreen("mail");
   const row = rows.get(`${account}/${threadId}`);
-  await openThread(row?.t ?? { id: threadId, account }, row?.li ?? null, "todo");
+  await openThread(row?.t ?? { id: threadId, account }, row?.li ?? null);
 }

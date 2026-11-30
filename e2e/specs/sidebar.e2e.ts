@@ -559,13 +559,12 @@ describe("sidebar: no account icons", () => {
     }
   });
 
-  it("keeps the sidebar beside the Slack post pane of a mail, with no tray", async () => {
+  it("keeps the sidebar beside the mail detail right pane, with no tray", async () => {
     await start();
     await mock("thread", threadDetail("First unread", "Hello", false));
     await rowOf("unread-threads", "First unread").$(".subject").click();
     await threadLoaded();
-    await $("#thread-slack").click();
-    await expect($("#mail-slack")).toBeDisplayed();
+    await expect($("#mail-side")).toBeDisplayed();
     await expect($("#nav-mail")).toBeDisplayed();
     expect(await noTrays()).toEqual([false, false, false]);
   });
