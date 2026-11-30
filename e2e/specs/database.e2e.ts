@@ -2759,6 +2759,14 @@ describe("database: tree", () => {
         value,
       );
     const fieldHeight = () => browser.execute(() => Math.round(document.querySelector("#database-work .database-sql-text")!.getBoundingClientRect().height));
+    // The field reaches the bottom of the pane (within its padding): nothing is drawn under it.
+    const fieldFillsPane = () =>
+      browser.execute(() => {
+        const field = document.querySelector("#database-work .database-sql-text")!.getBoundingClientRect();
+        const box = document.querySelector("#database-work .database-query")!.getBoundingClientRect();
+        return box.bottom - field.bottom < 24;
+      });
+    const closeOutput = () => $('#database-work [data-key="close-output"]');
     const dragSplit = (dy: number) => browser.action("pointer").move({ origin: split() }).down().move({ origin: "pointer", x: 0, y: dy }).up().perform();
 
     // The connection p1 open, its database shop pressed with its table list drawn, and the plus pressed: a query tab on shop is selected.
@@ -2803,7 +2811,8 @@ describe("database: tree", () => {
       expect(await count("#database-work table.database-tables")).toBe(0);
       expect(await count("#database-work [role='tab']")).toBe(0);
       expect(await count("#database-work [placeholder]")).toBe(0);
-      await expect(range()).toHaveText("");
+      expect(await count("#database-work .database-output, #database-work .database-query-split")).toBe(0);
+      expect(await fieldFillsPane()).toBe(true);
       expect(await callsOf("database_sql")).toEqual([]);
       expect(await callsOf("database_tables")).toHaveLength(1);
     });
@@ -2820,7 +2829,12 @@ describe("database: tree", () => {
       await expect($('#database-work [data-key="query-connection"]')).toHaveAttribute("aria-label", "接続");
       await expect($('#database-work [data-key="query-database"]')).toHaveAttribute("aria-label", "データベース");
       const order = await browser.execute(() => [...document.querySelectorAll("#database-work .database-query > *")].map((e) => e.className.split(" ")[0]));
-      expect(order.slice(0, 3)).toEqual(["database-sql-toolbar", "database-sql-text", "database-query-split"]);
+      expect(order).toEqual(["database-sql-toolbar", "database-sql-text"]);
+      await mock("database_sql", result);
+      await runText();
+      await expect(range()).toHaveText("2 行 / 12 ms");
+      const ranOrder = await browser.execute(() => [...document.querySelectorAll("#database-work .database-query > *")].map((e) => e.className.split(" ")[0]));
+      expect(ranOrder).toEqual(["database-sql-toolbar", "database-sql-text", "database-query-split", "database-output"]);
       expect(await textsOf("#database-work .database-sql-toolbar button")).toEqual(["実行", "整形"]);
     });
 
@@ -2914,17 +2928,17 @@ describe("database: tree", () => {
 
     it("draws the compact Output pane with header, action bar, row-numbered monospace grid and footer (#1649)", async () => {
       await openQuery();
+      expect(await count("#database-work .database-output")).toBe(0);
+      const command = await mock("database_sql", result);
+      await runText();
+      await waitForCalls(command);
+      await expect(range()).toHaveText("2 行 / 12 ms");
       await expect($("#database-work .database-output-title")).toHaveText("Output");
-      await expect($("#database-work .database-output-meta")).toHaveText("");
       await expect($("#database-work .database-output-target")).toHaveText("MySQL · shop");
       const toolsOrder = await browser.execute(() => [...document.querySelectorAll("#database-work .database-output-tools > *")].map((n) => (n as HTMLElement).dataset.key ?? n.className));
       expect(toolsOrder).toEqual(["rerun", "database-sep-v", "copy", "csv"]);
       await expect($('#database-work [data-key="rerun"]')).toHaveAttribute("aria-label", "再実行");
       await expect($('#database-work [data-key="rerun"]')).toBeEnabled();
-      const command = await mock("database_sql", result);
-      await runText();
-      await waitForCalls(command);
-      await expect(range()).toHaveText("2 行 / 12 ms");
       await expect($("#database-work .database-output-meta")).toHaveText("12 ms");
       expect(await textsOf("#database-work .database-grid thead th.rn")).toEqual([""]);
       expect(await count("#database-work .database-grid thead th.rn .database-grip")).toBe(0);
@@ -2972,7 +2986,7 @@ describe("database: tree", () => {
       await add().click();
       expect(await selectedTabs()).toEqual(["無題 @shop"]);
       await release("database_sql", result);
-      await expect(range()).toHaveText("");
+      await expect(range()).not.toExist();
       expect(await sqlText()).toBe("");
       await openTab("query-1").click();
       await expect(range()).toHaveText("2 行 / 12 ms");
@@ -2983,7 +2997,7 @@ describe("database: tree", () => {
       await openQuery();
       await stubClipboard();
       const copy = $('#database-work [data-key="copy"]');
-      await expect(copy).toBeDisabled();
+      await expect(copy).not.toExist();
       const copied = "id\tname\tdeleted_at\n1\tAlice\tNULL";
       await mock("database_sql", databaseSqlResult(["id", "name", "deleted_at"], [[databaseCell("1", "number"), databaseCell("Alice"), databaseNull]], "2 行 / 12 ms", copied));
       await runText();
@@ -3009,17 +3023,17 @@ describe("database: tree", () => {
       const csv = () => $('#database-work [data-key="csv"]');
       const saved = { name: "shop.csv", rows: "12,345" };
 
-      it("puts the button after the copy, off before a run, with an icon and the label as its tooltip, and on for a run of one statement that gave columns", async () => {
+      it("puts the button after the copy, not drawn before a run, with an icon and the label as its tooltip, and on for a run of one statement that gave columns", async () => {
         await openQuery();
-        await expect(csv()).toBeDisplayed();
-        await expect(csv()).toHaveAttribute("aria-label", "CSV に書き出す");
-        await expect(csv()).toHaveText("");
-        expect(await count('#database-work [data-key="csv"] svg')).toBe(1);
-        await expect(csv()).toBeDisabled();
+        await expect(csv()).not.toExist();
         const left = (key: string) => browser.execute((k) => document.querySelector(`#database-work [data-key="${k}"]`)!.getBoundingClientRect().left, key);
         await mock("database_sql", result);
         await runText();
         await expect(range()).toHaveText("2 行 / 12 ms");
+        await expect(csv()).toBeDisplayed();
+        await expect(csv()).toHaveAttribute("aria-label", "CSV に書き出す");
+        await expect(csv()).toHaveText("");
+        expect(await count('#database-work [data-key="csv"] svg')).toBe(1);
         await expect(csv()).toBeEnabled();
         expect(await left("copy")).toBeLessThan(await left("csv"));
         expect(await callsOf("database_sql_csv")).toEqual([]);
@@ -3097,7 +3111,7 @@ describe("database: tree", () => {
         await mock("database_connections", ["p1"]);
         await runText("");
         await waitForCalls("database_sql");
-        await expect(csv()).toBeDisabled();
+        await expect(csv()).not.toExist();
         expect(await callsOf("database_sql_csv")).toEqual([]);
       });
 
@@ -3287,7 +3301,7 @@ describe("database: tree", () => {
       await waitForCalls("database_sql");
       await waitForCard(message);
       expect(await count("#database-work .database-grid")).toBe(0);
-      await expect(range()).toHaveText("");
+      await expect(range()).not.toExist();
       expect(await sqlText()).toBe("DELETE FROM users");
       await expect(dot("p1")).toHaveAttribute("data-state", "connected");
       await expect(run()).toBeEnabled();
@@ -3321,12 +3335,16 @@ describe("database: tree", () => {
       await waitForCard("SQL を入力してください");
     });
 
-    it("has no other control on a query than the toolbar (実行, 整形 and the two selects), the output tools (rerun, copy and CSV), the line, and the CodeMirror 6 SQL editor", async () => {
+    it("has no other control on a query than the toolbar (実行, 整形 and the two selects), the output's close button and tools (rerun, copy and CSV), the line, and the CodeMirror 6 SQL editor", async () => {
       await openQuery();
-      expect(await textsOf("#database-work button")).toEqual(["実行", "整形", "", "", ""]);
+      expect(await textsOf("#database-work button")).toEqual(["実行", "整形"]);
       expect(await count("#database-work select")).toBe(2);
       expect(await count("#database-work input, #database-work textarea")).toBe(0);
       expect(await count("#database-work .database-sql-text .cm-content[contenteditable='true']")).toBe(1);
+      await mock("database_sql", result);
+      await runText();
+      await expect(range()).toHaveText("2 行 / 12 ms");
+      expect(await textsOf("#database-work button")).toEqual(["実行", "整形", "", "", "", ""]);
       await expect(split()).toHaveAttribute("role", "separator");
     });
 
@@ -3361,7 +3379,7 @@ describe("database: tree", () => {
       await expect(openTab("query-2")).toHaveAttribute("aria-selected", "true");
       await waitForSqlEditor();
       expect(await sqlText()).toBe("");
-      await expect(range()).toHaveText("");
+      await expect(range()).not.toExist();
       expect(await count("#database-work .database-grid")).toBe(0);
       await setSqlText("SELECT 2");
       await openTab("query-1").click();
@@ -3370,7 +3388,7 @@ describe("database: tree", () => {
       expect(await grid()).toHaveLength(2);
       await openTab("query-2").click();
       expect(await sqlText()).toBe("SELECT 2");
-      await expect(range()).toHaveText("");
+      await expect(range()).not.toExist();
       const second = await mock("database_sql", databaseSqlResult(["n"], [[databaseCell("2", "number")]], "1 行 / 1 ms"));
       await run().click();
       await expect(range()).toHaveText("1 行 / 1 ms");
@@ -3414,7 +3432,7 @@ describe("database: tree", () => {
       await expect(openTab("query-3")).toHaveAttribute("aria-selected", "true");
       await waitForSqlEditor();
       expect(await sqlText()).toBe("");
-      await expect(range()).toHaveText("");
+      await expect(range()).not.toExist();
       expect(await callsOf("database_sql")).toHaveLength(1);
     });
 
@@ -3448,13 +3466,119 @@ describe("database: tree", () => {
       expect(await callsOf("database_sql")).toHaveLength(2);
     });
 
+    describe("the Output pane opens on a run and closes (D-6)", () => {
+      it("draws no Output and no line before a run, and gives the whole pane to the field", async () => {
+        await openQuery();
+        expect(await count("#database-work .database-output, #database-work .database-query-split")).toBe(0);
+        expect(await fieldFillsPane()).toBe(true);
+      });
+
+      it("opens the Output and the line on a run, with the field at its own height", async () => {
+        await openQuery();
+        await mock("database_sql", result);
+        await runText();
+        await expect(range()).toHaveText("2 行 / 12 ms");
+        await expect(split()).toBeDisplayed();
+        expect(await fieldFillsPane()).toBe(false);
+        expect(await fieldHeight()).toBeLessThan(300);
+      });
+
+      it("closes with the button at the right of its header, keeps the result for the next run, and gives the pane back to the field", async () => {
+        await openQuery();
+        await mock("database_sql", result);
+        await runText();
+        await expect(range()).toHaveText("2 行 / 12 ms");
+        await expect(closeOutput()).toHaveAttribute("aria-label", "Output を閉じる");
+        await expect(closeOutput()).toHaveText("");
+        expect(await count('#database-work [data-key="close-output"] svg')).toBe(1);
+        await closeOutput().click();
+        expect(await count("#database-work .database-output, #database-work .database-query-split")).toBe(0);
+        expect(await fieldFillsPane()).toBe(true);
+        expect(await sqlText()).toBe(text);
+        expect(await callsOf("database_sql")).toHaveLength(1);
+        await run().click();
+        await expect(range()).toHaveText("2 行 / 12 ms");
+        expect(await fieldFillsPane()).toBe(false);
+      });
+
+      it("keeps the dragged height of the field across a close and a run", async () => {
+        await openQuery();
+        await mock("database_sql", result);
+        await runText();
+        await expect(range()).toHaveText("2 行 / 12 ms");
+        const before = await fieldHeight();
+        await dragSplit(40);
+        const grown = await fieldHeight();
+        near(grown, before + 40);
+        await closeOutput().click();
+        await run().click();
+        await expect(range()).toHaveText("2 行 / 12 ms");
+        expect(await fieldHeight()).toBe(grown);
+      });
+
+      it("opens and closes the Output of each query tab on its own", async () => {
+        await openQuery();
+        await mock("database_sql", result);
+        await runText();
+        await expect(range()).toHaveText("2 行 / 12 ms");
+        await add().click();
+        await waitForSqlEditor();
+        expect(await count("#database-work .database-output")).toBe(0);
+        await openTab("query-1").click();
+        await expect(range()).toHaveText("2 行 / 12 ms");
+        await closeOutput().click();
+        await openTab("query-2").click();
+        expect(await count("#database-work .database-output")).toBe(0);
+        await openTab("query-1").click();
+        expect(await count("#database-work .database-output")).toBe(0);
+      });
+
+      it("opens no Output for a run that only failed, and shows the error on a card", async () => {
+        await openQuery();
+        await mock("database_sql", databaseSqlRun([], "列が見つかりません (1054): Unknown column 'x' in 'field list'"));
+        await runText("SELECT x FROM users");
+        await waitForCard("列が見つかりません (1054): Unknown column 'x' in 'field list'");
+        expect(await count("#database-work .database-output, #database-work .database-query-split")).toBe(0);
+        expect(await fieldFillsPane()).toBe(true);
+      });
+
+      it("closes an Output that an earlier run opened when the next run only failed, and opens it again for a run that gave results", async () => {
+        await openQuery();
+        await mock("database_sql", result);
+        await runText();
+        await expect(range()).toHaveText("2 行 / 12 ms");
+        await mock("database_sql", rejects("SQL を入力してください"));
+        await mock("database_connections", ["p1"]);
+        await run().click();
+        await waitForCard("SQL を入力してください");
+        expect(await count("#database-work .database-output")).toBe(0);
+        await mock("database_sql", result);
+        await run().click();
+        await expect(range()).toHaveText("2 行 / 12 ms");
+      });
+
+      it("keeps the Output for a run of several statements that failed after some ran", async () => {
+        await openQuery();
+        await mock("database_sql", databaseSqlRun([databaseSqlStatement(["n"], [[databaseCell("1", "number")]])], "2 文目: 列が見つかりません (1054): Unknown column 'x'"));
+        await runText("SELECT 1; SELECT x");
+        await waitForCard("列が見つかりません");
+        expect(await count("#database-work .database-output")).toBe(1);
+      });
+    });
+
     it("keeps the height of the field in each tab", async () => {
       await openQuery();
+      await mock("database_sql", result);
+      await runText();
+      await expect(range()).toHaveText("2 行 / 12 ms");
       const before = await fieldHeight();
       await dragSplit(40);
       near(await fieldHeight(), before + 40);
       const grown = await fieldHeight();
       await add().click();
+      await waitForSqlEditor();
+      await runText();
+      await expect(range()).toHaveText("2 行 / 12 ms");
       expect(await fieldHeight()).toBe(before);
       await openTab("query-1").click();
       expect(await fieldHeight()).toBe(grown);
@@ -3462,6 +3586,9 @@ describe("database: tree", () => {
 
     it("changes the height of the field with the arrow keys on the line", async () => {
       await openQuery();
+      await mock("database_sql", result);
+      await runText();
+      await expect(range()).toHaveText("2 行 / 12 ms");
       const before = await fieldHeight();
       await browser.execute(() => document.querySelector<HTMLElement>('#database-work [data-key="query-split"]')!.focus());
       await browser.keys("ArrowDown");
@@ -3579,7 +3706,7 @@ describe("database: tree", () => {
       await expect(row("p1/d/shop")).toHaveAttribute("aria-pressed", "true");
       await waitForSqlEditor();
       expect(await sqlText()).toBe("");
-      await expect($("#database-work .database-range")).toHaveText("");
+      expect(await count("#database-work .database-output")).toBe(0);
       expect(await count("#database-work .database-grid")).toBe(0);
       await browser.waitUntil(sqlFocused, { timeoutMsg: "the SQL editor was never focused" });
       expect(await callsOf("database_sql")).toEqual([]);

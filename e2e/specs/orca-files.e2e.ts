@@ -4730,7 +4730,7 @@ describe("orca: files and editor (A-18)", () => {
     await waitForCount(".orca-database-tab .database-grid", 1);
     await $('.orca-database-tab [data-tab="sql"]').click();
     const csv = $('.orca-database-tab [data-key="csv"]');
-    await expect(csv).toBeDisabled();
+    await expect(csv).not.toExist();
     await typeSql("select 1");
     await $('.orca-database-tab [data-key="run"]').click();
     await waitForCalls("database_sql");
@@ -4741,6 +4741,37 @@ describe("orca: files and editor (A-18)", () => {
     expect(await waitForCalls("database_sql_csv")).toEqual([{ id: "p1", database: "shop", sql: "select 1" }]);
     await expect($(".toast")).toHaveText(expect.stringContaining("shop.csv に 1 行を書き出しました"));
     expect(await callsOf("database_sql")).toHaveLength(1);
+  });
+
+  it("draws no Output in the SQL tab before a run, opens it on a run, closes it with its button, and opens none for a run that only failed (A-43, D-6)", async () => {
+    await openShop({ database_sql: databaseSqlResult(["n"], [[databaseCell("1", "number")]]) });
+    await dbRow("p1/d/shop/t/orders").click();
+    await waitForCount(".orca-database-tab .database-grid", 1);
+    await $('.orca-database-tab [data-tab="sql"]').click();
+    await waitForDbSql();
+    expect(await count(".orca-database-tab .database-output")).toBe(0);
+    const fills = () =>
+      browser.execute(() => {
+        const field = document.querySelector(".orca-database-tab .database-sql-text")!.getBoundingClientRect();
+        const box = document.querySelector(".orca-database-tab .database-sql")!.getBoundingClientRect();
+        return box.bottom - field.bottom < 24;
+      });
+    expect(await fills()).toBe(true);
+    await typeSql("select 1");
+    await $('.orca-database-tab [data-key="run"]').click();
+    await waitForCalls("database_sql");
+    await expect($(".orca-database-tab .database-range")).toHaveText("1 行 / 3 ms");
+    expect(await fills()).toBe(false);
+    const close = $('.orca-database-tab [data-key="close-output"]');
+    await expect(close).toHaveAttribute("aria-label", "Output を閉じる");
+    await close.click();
+    expect(await count(".orca-database-tab .database-output")).toBe(0);
+    expect(await fills()).toBe(true);
+    expect(await callsOf("database_sql")).toHaveLength(1);
+    await mock("database_sql", databaseSqlRun([], "列が見つかりません (1054): Unknown column 'x' in 'field list'"));
+    await $('.orca-database-tab [data-key="run"]').click();
+    await waitForCard("列が見つかりません (1054): Unknown column 'x' in 'field list'");
+    expect(await count(".orca-database-tab .database-output")).toBe(0);
   });
 
   it("closes the tab with its close button, calls nothing, and drops a read that ends after the tab was closed (A-43)", async () => {

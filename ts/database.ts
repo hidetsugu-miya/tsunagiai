@@ -10,7 +10,7 @@ import { changesOf, cellKey, emptyEdit, type EditState, markable, originalText }
 import { drawDatabaseSide, showScriptOutput, type Selected, type SideActions, type SideState } from "./database-side.js";
 import { openDatabaseForm, syncDatabaseForm } from "./database-form.js";
 import { initDatabaseTerminal } from "./database-terminal.js";
-import { csvFailed, drawDatabaseWork, type EditActions, focusSqlField, lastResultTab, setCopy, setCsvReport, writeCsv, type RecordsState, type StructureState, type WorkActions, type WorkBody, type WorkState } from "./database-work.js";
+import { csvFailed, drawDatabaseWork, type EditActions, focusSqlField, hasOutput, lastResultTab, setCopy, setCsvReport, writeCsv, type RecordsState, type StructureState, type WorkActions, type WorkBody, type WorkState } from "./database-work.js";
 import { $ } from "./dom.js";
 import { periodMs } from "./e2e-timers.js";
 import { confirmDelete, confirmDiscardChanges } from "./hint.js";
@@ -69,6 +69,7 @@ interface QueryTab {
   // The text the run was sent with, and whether its CSV is being written (#1438).
   ran: string | null;
   exporting: boolean;
+  outputOpen: boolean;
   height: number | null;
 }
 
@@ -164,7 +165,7 @@ function workBody(): WorkBody {
         databases: c?.databases ?? [active.database],
         database: active.database,
         height: active.height,
-        sql: { text: active.text, loading: active.loading, error: active.error, data: active.data, tab: active.tab, ran: active.ran, exporting: active.exporting },
+        sql: { text: active.text, loading: active.loading, error: active.error, data: active.data, tab: active.tab, ran: active.ran, exporting: active.exporting, outputOpen: active.outputOpen },
       },
     };
   }
@@ -413,17 +414,20 @@ async function runQuery(q: QueryTab) {
   if (q.loading) return;
   q.loading = true;
   q.error = null;
+  q.outputOpen = true;
   draw();
   try {
     const sent = q.text;
     q.data = await invoke("database_sql", { id: q.id, database: q.database, sql: sent });
     q.ran = sent;
     q.tab = lastResultTab(q.data);
+    if (!hasOutput(q.data)) q.outputOpen = false;
   } catch (e) {
     q.data = null;
     q.ran = null;
     q.tab = 0;
     q.error = String(e);
+    q.outputOpen = false;
     // A stream that broke closes the connection: its tree closes and says why, and its tabs close.
     if (openTabs.includes(q) && (await dropClosed()).includes(q.id)) {
       connections.set(q.id, { ...emptyConnection(), expanded: true, error: q.error });
@@ -457,7 +461,7 @@ async function exportQuery(q: QueryTab) {
 // Opens a query tab on the connection and database, selects it and puts the caret in its field.
 function openQuery(id: string, database: string) {
   queries += 1;
-  const q: QueryTab = { kind: "query", key: `query-${queries}`, id, database, text: "", loading: false, error: null, data: null, tab: 0, ran: null, exporting: false, height: null };
+  const q: QueryTab = { kind: "query", key: `query-${queries}`, id, database, text: "", loading: false, error: null, data: null, tab: 0, ran: null, exporting: false, outputOpen: false, height: null };
   openTabs.push(q);
   active = q;
   draw();
@@ -656,6 +660,12 @@ const workActions: WorkActions = {
     const q = activeQuery();
     if (!q || q.tab === index) return;
     q.tab = index;
+    draw();
+  },
+  closeSqlOutput: () => {
+    const q = activeQuery();
+    if (!q) return;
+    q.outputOpen = false;
     draw();
   },
   // The table list shows the tables of the selected database: a press on a row is the press on that table's row in the tree.
