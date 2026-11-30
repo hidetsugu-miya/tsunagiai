@@ -238,18 +238,23 @@ fn create_plugin(dir: &Path, name: &str) -> Result<Plugin, String> {
     })
 }
 
-/// The folder of the plugin `folder` in `root` (A-51: where a Claude Code pane of the Plugins tab runs). `folder` comes from the screen, so it must be one name of a folder of `root`, not starting with a dot (as the list leaves them out), and no path: nothing with `/`, `\` or a NUL, which could lead out of `root`. A link to a folder is the owner's own and is followed.
-pub fn plugin_dir(root: &Path, folder: &str) -> Result<PathBuf, String> {
+/// The folder `folder` in `root` (A-51, A-32: where a Claude Code pane of the Plugins/Skills tab runs). `folder` comes from the screen, so it must be one name of a folder of `root`, not starting with a dot (as the list leaves them out), and no path: nothing with `/`, `\` or a NUL, which could lead out of `root`. A link to a folder is the owner's own and is followed.
+pub(crate) fn folder_dir(root: &Path, folder: &str, label: &str) -> Result<PathBuf, String> {
     let one_name =
         !folder.is_empty() && !folder.starts_with('.') && !folder.contains(['/', '\\', '\0']);
     let path = root.join(folder);
     if one_name && path.is_dir() {
         return Ok(path);
     }
-    Err(format!("プラグイン「{folder}」がありません"))
+    Err(format!("{label}「{folder}」がありません"))
 }
 
-/// One entry of a folder of a plugin (A-51): its name, and whether it is a folder (a link to a folder is one).
+/// The folder of the plugin `folder` in `root` (A-51: where a Claude Code pane of the Plugins tab runs).
+pub fn plugin_dir(root: &Path, folder: &str) -> Result<PathBuf, String> {
+    folder_dir(root, folder, "プラグイン")
+}
+
+/// One entry of a folder of a plugin or skill (A-51, A-32): its name, and whether it is a folder (a link to a folder is one).
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -258,26 +263,40 @@ pub struct PluginEntry {
     pub folder: bool,
 }
 
-/// The real path of `relative` (from the plugin folder `root`; `allow_empty`: the empty one is `root` itself), kept inside `root`. `relative` comes from the screen, so it is checked as a path of the worktrees is (`check_written`: no empty part, `.`, `..`, `\`, control character such as NUL, and no absolute path, whose first part is empty), and the path that is found after the links are followed must still be under the real path of `root`: a link that leads out is refused, whatever it points at. `None` is a path that is not there (a link that leads nowhere too).
-fn resolve(root: &Path, relative: &str, allow_empty: bool) -> Result<Option<PathBuf>, String> {
+/// The real path of `relative` (from the folder `root`; `allow_empty`: the empty one is `root` itself), kept inside `root`. `relative` comes from the screen, so it is checked as a path of the worktrees is (`check_written`: no empty part, `.`, `..`, `\`, control character such as NUL, and no absolute path, whose first part is empty), and the path that is found after the links are followed must still be under the real path of `root`: a link that leads out is refused, whatever it points at. `None` is a path that is not there (a link that leads nowhere too).
+fn resolve_in(
+    root: &Path,
+    relative: &str,
+    allow_empty: bool,
+    label: &str,
+) -> Result<Option<PathBuf>, String> {
     check_written(relative, allow_empty)?;
     let root = root
         .canonicalize()
-        .map_err(|e| format!("プラグインのフォルダを開けません: {e}"))?;
+        .map_err(|e| format!("{label}のフォルダを開けません: {e}"))?;
     let real = match root.join(relative).canonicalize() {
         Ok(real) => real,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(format!("{relative} を開けません: {e}")),
     };
     if !real.starts_with(&root) {
-        return Err("プラグインのフォルダの外は開けません".to_owned());
+        return Err(format!("{label}のフォルダの外は開けません"));
     }
     Ok(Some(real))
 }
 
-/// The entries of the folder `relative` of the plugin folder `root` (the empty one is the plugin's own folder): the folders first and then the files, each by name (the case of a letter breaks a tie last). `.git` and `.DS_Store` are left out and the other dot names are shown (`.claude-plugin`, `.mcp.json`).
-fn list_dir(root: &Path, relative: &str) -> Result<Vec<PluginEntry>, String> {
-    let dir = resolve(root, relative, true)?.ok_or("フォルダが見つかりません")?;
+#[cfg(test)]
+fn resolve(root: &Path, relative: &str, allow_empty: bool) -> Result<Option<PathBuf>, String> {
+    resolve_in(root, relative, allow_empty, "プラグイン")
+}
+
+/// The entries of the folder `relative` of `root` (the empty one is `root` itself): the folders first and then the files, each by name (the case of a letter breaks a tie last). `.git` and `.DS_Store` are left out and the other dot names are shown (`.claude-plugin`, `.mcp.json`).
+pub(crate) fn list_dir_in(
+    root: &Path,
+    relative: &str,
+    label: &str,
+) -> Result<Vec<PluginEntry>, String> {
+    let dir = resolve_in(root, relative, true, label)?.ok_or("フォルダが見つかりません")?;
     if !dir.is_dir() {
         return Err(format!("{relative} はフォルダではありません"));
     }
@@ -301,6 +320,10 @@ fn list_dir(root: &Path, relative: &str) -> Result<Vec<PluginEntry>, String> {
     Ok(list)
 }
 
+fn list_dir(root: &Path, relative: &str) -> Result<Vec<PluginEntry>, String> {
+    list_dir_in(root, relative, "プラグイン")
+}
+
 /// The signature of a text: SHA-256 of it, in hex. The save compares it with the file on the disk, so a file that another process changed is never overwritten.
 fn signature_of(text: &str) -> String {
     Sha256::digest(text.as_bytes())
@@ -319,8 +342,13 @@ fn too_large() -> String {
 /// The text of the file `relative` for the editor: the whole file as UTF-8 up to `FILE_MAX`, with LF line ends (`crlf` says it has CRLF), its language and its signature. A file that is too large, is not UTF-8 or holds a NUL (a binary file), and one whose line ends are mixed, is refused in Japanese.
 ///
 /// A file whose signature is `known` (the editor's reread of a text it holds already, every few seconds) is answered with no content: the signature alone, an empty `content` and `language`, and `crlf` false, so that the text does not cross to the screen for nothing, which keeps what it has when the signature is the one it holds.
-fn read_file(root: &Path, relative: &str, known: Option<&str>) -> Result<OrcaFileText, String> {
-    let path = resolve(root, relative, false)?.ok_or("ファイルが見つかりません")?;
+pub(crate) fn read_file_in(
+    root: &Path,
+    relative: &str,
+    known: Option<&str>,
+    label: &str,
+) -> Result<OrcaFileText, String> {
+    let path = resolve_in(root, relative, false, label)?.ok_or("ファイルが見つかりません")?;
     let meta = std::fs::metadata(&path).map_err(|e| format!("{relative} を読めません: {e}"))?;
     if !meta.is_file() {
         return Err(format!("{relative} はファイルではありません"));
@@ -345,13 +373,18 @@ fn read_file(root: &Path, relative: &str, known: Option<&str>) -> Result<OrcaFil
     editor_text(&text, relative, signature)
 }
 
+fn read_file(root: &Path, relative: &str, known: Option<&str>) -> Result<OrcaFileText, String> {
+    read_file_in(root, relative, known, "プラグイン")
+}
+
 /// Saves `content` (LF line ends; `crlf` brings the file's own back) over the file `relative` when the disk still holds the text whose signature is `signature`: else nothing is written and the state says why (`changed`: another text, `missing`: no file, `not-utf8`). The text goes to a temporary file beside the file and is renamed over it, so a failed write leaves the file as it was, and the file keeps its mode.
-fn write_file(
+pub(crate) fn write_file_in(
     root: &Path,
     relative: &str,
     content: &str,
     crlf: bool,
     signature: &str,
+    label: &str,
 ) -> Result<OrcaSaved, String> {
     if content.len() > FILE_MAX {
         return Err(too_large());
@@ -362,7 +395,7 @@ fn write_file(
             signature: signature.to_owned(),
         })
     };
-    let Some(path) = resolve(root, relative, false)? else {
+    let Some(path) = resolve_in(root, relative, false, label)? else {
         return refused(OrcaSaveState::Missing);
     };
     let current = match std::fs::read(&path) {
@@ -385,6 +418,16 @@ fn write_file(
         state: OrcaSaveState::Saved,
         signature: signature_of(&text),
     })
+}
+
+fn write_file(
+    root: &Path,
+    relative: &str,
+    content: &str,
+    crlf: bool,
+    signature: &str,
+) -> Result<OrcaSaved, String> {
+    write_file_in(root, relative, content, crlf, signature, "プラグイン")
 }
 
 /// Writes `bytes` to a temporary file beside `path`, gives it the mode of `path` and renames it over `path`; the temporary file is removed when a step fails.
@@ -509,19 +552,21 @@ fn ensure_real_dir(dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// A-51 (#1644): validates `folder` against `plugins_root`, prepares `name` and `data` (base64, up to 20 MiB, non-empty, magic-byte image detection and extension completion via `orca_attach::prepare`), writes the bytes atomically into `{config_dir}/plugin-drops/{folder}/` outside the plugin folder, and returns `AttachedFile { text, bracketed }`.
-fn attach_file(
-    plugins_root: &Path,
+/// A-51 (#1644), A-32 (#1698): validates `folder` against `root`, prepares `name` and `data` (base64, up to 20 MiB, non-empty, magic-byte image detection and extension completion via `orca_attach::prepare`), writes the bytes atomically into `{config_dir}/{drops_dir}/{folder}/` outside the workspace folder, and returns `AttachedFile { text, bracketed }`.
+pub(crate) fn attach_file_in(
+    root: &Path,
     config_dir: &Path,
+    drops_dir: &str,
     folder: &str,
     name: &str,
     data: &str,
+    label: &str,
 ) -> Result<AttachedFile, String> {
-    plugin_dir(plugins_root, folder)?;
+    folder_dir(root, folder, label)?;
     let (placed, image, bytes) = crate::orca_attach::prepare(name, data)?;
     std::fs::create_dir_all(config_dir)
         .map_err(|e| format!("添付ファイルの保存先を作れません: {e}"))?;
-    let drops_root = config_dir.join(DROPS_DIR);
+    let drops_root = config_dir.join(drops_dir);
     ensure_real_dir(&drops_root)?;
     let dest_dir = drops_root.join(folder);
     ensure_real_dir(&dest_dir)?;
@@ -538,6 +583,24 @@ fn attach_file(
         let _ = std::fs::remove_file(&path);
     }
     attached
+}
+
+fn attach_file(
+    plugins_root: &Path,
+    config_dir: &Path,
+    folder: &str,
+    name: &str,
+    data: &str,
+) -> Result<AttachedFile, String> {
+    attach_file_in(
+        plugins_root,
+        config_dir,
+        DROPS_DIR,
+        folder,
+        name,
+        data,
+        "プラグイン",
+    )
 }
 
 /// A-51 (#1644): saves a file dropped or pasted on a plugin's terminal (`data` is base64, up to 20 MiB) into `app_config_dir/plugin-drops/{folder}/` (outside the plugin folder) and answers `AttachedFile { text, bracketed }`, identical to A-10.

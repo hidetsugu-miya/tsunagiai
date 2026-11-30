@@ -56,7 +56,7 @@ pub const RULES: Rules = Rules {
         "mail-draft",
         "preview-open",
     ],
-    changes: &["todo", "calendar", "calendar-shown", "skills"],
+    changes: &["todo", "calendar", "calendar-shown"],
     wait: Duration::from_secs(5),
 };
 
@@ -704,8 +704,6 @@ mod tests {
         assert!(check(&changed("todo"), &RULES).is_ok());
         assert!(check(&changed("calendar"), &RULES).is_ok());
         assert!(check(&changed("calendar-shown"), &RULES).is_ok());
-        assert!(check(&changed("skills"), &RULES).is_ok());
-        assert!(check(&changed("skills"), &LISTED).is_err());
         assert!(check(&changed("calendar"), &LISTED).is_err());
     }
 

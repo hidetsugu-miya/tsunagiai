@@ -56,6 +56,8 @@ const FORMATION_CLAUDE_MD: &str = include_str!("formation_claude.md");
 const FORMATION_NAME_MARK: &str = "{name}";
 /// A-51: the pane of a plugin of the Plugins tab is the pane `plugin:{folder}/{n}` (the screen names its pane so): it runs in that plugin's folder of `plugins::plugins_dir`, not in `claude-code/`. `n` tells the panes of one plugin apart.
 const PLUGIN_ID_PREFIX: &str = "plugin:";
+/// A-32 (#1698): the pane of a skill of the Skills tab is the pane `skill:{folder}/{n}`: it runs in that skill's folder of `skills::skills_dir`, identically to a plugin pane.
+const SKILL_ID_PREFIX: &str = "skill:";
 /// A-41: the skill that older versions wrote into `.claude/skills/` of the orchestrator's folder, which `write_formation_files` removes. The leader reads the owner's plugins (`plugins::plugins_dir`) instead.
 const LEADER_SKILL_FOLDER: &str = "feature-dev";
 /// The argument that makes `tsunagiai-mcp` offer the tools of the orchestrator (`formation_*`), which the panes' own `mcp.json` does not pass. The name of the formation follows it.
@@ -259,19 +261,44 @@ fn formation_claude_md(name: &str) -> String {
     FORMATION_CLAUDE_MD.replace(FORMATION_NAME_MARK, name)
 }
 
-/// The folder name of the plugin whose pane the id `plugin:{folder}/{n}` is (A-51), none for any other pane. An id that starts with `plugin:` and has no folder or no number is refused, so it never runs as a pane of another folder. `folder` is a text of the screen: `plugins::plugin_dir` checks it.
-fn plugin_of(id: &str) -> Result<Option<&str>, String> {
-    let Some(rest) = id.strip_prefix(PLUGIN_ID_PREFIX) else {
-        return Ok(None);
-    };
+/// A workspace pane target parsed from a pane id (`plugin:{folder}/{n}` for A-51 or `skill:{folder}/{n}` for A-32).
+#[derive(Clone, Debug, PartialEq)]
+enum WorkspaceTarget {
+    Plugin(String),
+    Skill(String),
+}
+
+/// Parses `{folder}/{n}` after `prefix`, refusing a missing folder or non-digit `n`.
+fn parse_workspace_rest<'a>(rest: &'a str, err: &str) -> Result<&'a str, String> {
     match rest.rsplit_once('/') {
         Some((folder, n))
             if !folder.is_empty() && !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()) =>
         {
-            Ok(Some(folder))
+            Ok(folder)
         }
-        _ => Err("プラグインのペインの名前が正しくありません".to_owned()),
+        _ => Err(err.to_owned()),
     }
+}
+
+/// The workspace target (plugin or skill folder) named by `id`: `plugin:{folder}/{n}` (A-51) or `skill:{folder}/{n}` (A-32), none for any other pane. An id with either prefix that has no folder or no number is refused, so it never runs as a pane of another folder.
+fn workspace_of(id: &str) -> Result<Option<WorkspaceTarget>, String> {
+    if let Some(rest) = id.strip_prefix(PLUGIN_ID_PREFIX) {
+        return parse_workspace_rest(rest, "プラグインのペインの名前が正しくありません")
+            .map(|folder| Some(WorkspaceTarget::Plugin(folder.to_owned())));
+    }
+    if let Some(rest) = id.strip_prefix(SKILL_ID_PREFIX) {
+        return parse_workspace_rest(rest, "スキルのペインの名前が正しくありません")
+            .map(|folder| Some(WorkspaceTarget::Skill(folder.to_owned())));
+    }
+    Ok(None)
+}
+
+#[cfg(test)]
+fn plugin_of(id: &str) -> Result<Option<&str>, String> {
+    let Some(rest) = id.strip_prefix(PLUGIN_ID_PREFIX) else {
+        return Ok(None);
+    };
+    parse_workspace_rest(rest, "プラグインのペインの名前が正しくありません").map(Some)
 }
 
 /// A pane of a plugin runs Claude Code with its own tools, in the `manual` mode (A-51): without them it would have nothing to work on the plugin's files with. The `auto` modes are refused with the tools already (`check_permission_mode`).
@@ -1031,21 +1058,28 @@ pub async fn claude_code_start(
 ) -> Result<u64, String> {
     let agent = agent.unwrap_or_default();
     check_id(&id)?;
-    let plugin_folder = plugin_of(&id)?.map(str::to_owned);
-    check_agent(agent, plugin_folder.is_some())?;
+    let workspace = workspace_of(&id)?;
+    check_agent(agent, workspace.is_some())?;
     let size = check_size(viewport)?;
     let prompt = pane_prompt(prompt)?;
     let config = crate::auth::config_dir(&app)?;
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let sessions = sessions.inner().clone();
     tokio::task::spawn_blocking(move || {
-        let plugin_dir = plugin_folder
-            .map(|folder| crate::plugins::plugin_dir(&crate::plugins::plugins_dir()?, &folder))
+        let workspace_dir = workspace
+            .map(|target| match target {
+                WorkspaceTarget::Plugin(folder) => {
+                    crate::plugins::plugin_dir(&crate::plugins::plugins_dir()?, &folder)
+                }
+                WorkspaceTarget::Skill(folder) => {
+                    crate::skills::skill_dir(&crate::skills::skills_dir()?, &folder)
+                }
+            })
             .transpose()?;
         let (spec, plugin) = prepare(
             &config,
             &exe,
-            plugin_dir,
+            workspace_dir,
             builtin_tools,
             permission_mode,
             agent,
@@ -1551,6 +1585,44 @@ mod tests {
         }
         // A folder that is a path stays a text for `plugins::plugin_dir` to refuse.
         assert_eq!(plugin_of("plugin:../x/1"), Ok(Some("../x")));
+    }
+
+    #[test]
+    fn a_pane_is_the_pane_of_the_skill_or_plugin_its_id_names() {
+        assert_eq!(
+            workspace_of("plugin:client-a/1"),
+            Ok(Some(WorkspaceTarget::Plugin("client-a".to_owned())))
+        );
+        assert_eq!(
+            workspace_of("skill:proofread/1"),
+            Ok(Some(WorkspaceTarget::Skill("proofread".to_owned())))
+        );
+        assert_eq!(
+            workspace_of("skill:my-skill/12"),
+            Ok(Some(WorkspaceTarget::Skill("my-skill".to_owned())))
+        );
+        for id in [
+            "skill-claude",
+            "skills:a/1",
+            "x-skill:a/1",
+            "calendar-claude",
+        ] {
+            assert_eq!(workspace_of(id), Ok(None), "{id}");
+        }
+        for id in [
+            "skill:",
+            "skill:a",
+            "skill:/1",
+            "skill:a/",
+            "skill:a/x",
+            "skill:a/1b",
+        ] {
+            assert!(workspace_of(id).is_err(), "{id}");
+        }
+        assert_eq!(
+            workspace_of("skill:../x/1"),
+            Ok(Some(WorkspaceTarget::Skill("../x".to_owned())))
+        );
     }
 
     #[test]

@@ -2741,326 +2741,225 @@ describe("settings: Slack channels kept off the list", () => {
 });
 
 describe("settings: skills (the スキル tab, A-32)", () => {
-  const rows = () => textsOf("#skill-list .skill-row");
-  const row = (n: number) => $(`#skill-list .skill-row:nth-child(${n})`);
-  const screenBox = (screen: string) => $(`#skill-screens input[data-screen="${screen}"]`);
-  const dialog = '.pop[role="alertdialog"]';
+  const rows = () => textsOf("#skill-list .plugin-row");
+  const row = (n: number) => $(`#skill-list .plugin-item:nth-child(${n}) .plugin-row`);
+  const tabs = () => textsOf("#skill-tabs .plugin-tab-title");
+  const term = "#skill-term";
+  const termInput = "#skill-term .orca-term-box:not([hidden]) .xterm-helper-textarea";
+  const entry = (name: string, folder = false) => ({ name, folder });
+  const fileText = (content: string, signature = "sig-1", language = "markdown", crlf = false) => ({ content, crlf, signature, language });
 
   // The app with the skills `list` and the スキル tab open.
-  async function openSkills(list = [skill("alpha"), skill("beta", { screens: ["slack-thread"] })], fixtures: Record<string, unknown> = {}) {
-    await boot({ inbox: inbox(), slack_load: slackLoad, slack_check: checked([]), claude_status: claudeMissing, skill_list: list, ...fixtures });
+  async function openSkills(list = [skill("alpha"), skill("beta", "ベータ")], fixtures: Record<string, unknown> = {}) {
+    await boot({ inbox: inbox(), slack_load: slackLoad, slack_check: checked([]), claude_status: claudeMissing, skills_list: list, ...fixtures });
     await $("#nav-settings").click();
     await openTab("skill");
   }
 
+  const pickAddAgent = async (label: string) => {
+    await $("#skill-tab-add").click();
+    await $('.menu[role="menu"]').waitForDisplayed();
+    await $(".menu").$(`button=${label}`).click();
+  };
+
+  it("fills the right pane as a frameless 3-pane layout with resize bars and drag regions", async () => {
+    await openSkills();
+    await waitForCount("#skill-list .plugin-row", 2);
+    await expect($("#settings-panel-skill")).not.toHaveElementClass("card");
+    await expect($("#settings-panel-skill .card-head")).not.toExist();
+    await expect($("#settings-main")).toHaveElementClass("settings-main-full");
+    await expect($("#settings-panel-skill .plugins-side-head")).toHaveAttribute("data-tauri-drag-region", "deep");
+    await expect($("#settings-panel-skill .plugin-tabbar")).toHaveAttribute("data-tauri-drag-region");
+    await expect($("#skill-side-split")).toHaveAttribute("role", "separator");
+    await expect($("#skill-side-split")).toHaveAttribute("aria-orientation", "vertical");
+    await expect($("#skill-files-split")).toHaveAttribute("role", "separator");
+    await expect($("#skill-files-split")).toHaveAttribute("aria-orientation", "vertical");
+    const geometry = await browser.execute(() => {
+      const r = (sel: string) => document.querySelector(sel)!.getBoundingClientRect();
+      const main = r("#settings-main");
+      const panel = r("#settings-panel-skill");
+      const side = r("#settings-panel-skill .skill-side");
+      const splitL = r("#skill-side-split");
+      const work = r("#settings-panel-skill .plugins-main");
+      const splitR = r("#skill-files-split");
+      const files = r("#skill-files");
+      return {
+        fillsWidth: Math.abs(panel.width - main.width) <= 1,
+        fillsHeight: Math.abs(panel.height - main.height) <= 1,
+        order: side.right <= splitL.left + 1 && splitL.right <= work.left + 1 && work.right <= splitR.left + 1 && splitR.right <= files.left + 1,
+      };
+    });
+    expect(geometry.fillsWidth).toBe(true);
+    expect(geometry.fillsHeight).toBe(true);
+    expect(geometry.order).toBe(true);
+    await openTab("google");
+    await expect($("#settings-main")).not.toHaveElementClass("settings-main-full");
+  });
+
   it("reads the skills only when the tab is shown, and again each time it is shown", async () => {
-    await boot({ inbox: inbox(), slack_load: slackLoad, slack_check: checked([]), claude_status: claudeMissing, skill_list: [skill("alpha")] });
+    await boot({ inbox: inbox(), slack_load: slackLoad, slack_check: checked([]), claude_status: claudeMissing, skills_list: [skill("alpha")] });
     await $("#nav-settings").click();
     await openTab("claude");
     await browser.pause(300);
-    expect(await callsOf("skill_list")).toEqual([]);
+    expect(await callsOf("skills_list")).toEqual([]);
     await openTab("skill");
-    await waitForCalls("skill_list");
+    await waitForCalls("skills_list");
     await openTab("google");
     await openTab("skill");
-    expect((await waitForCalls("skill_list", 2)).length).toBe(2);
+    expect((await waitForCalls("skills_list", 2)).length).toBe(2);
   });
 
-  it("lists the skills with the display name and the name, and keeps the form hidden until one is pressed", async () => {
+  it("lists the skills and starts no PTY until one is clicked", async () => {
     await openSkills();
-    await waitForCount("#skill-list .skill-row", 2);
-    expect(await rows()).toEqual(["Skill alphaalpha", "Skill betabeta"]);
-    await expect($("#skill-form")).not.toBeDisplayed();
-    await expect($("#skill-new")).toHaveText("新しいスキル");
-    expect(await browser.execute(() => document.querySelectorAll("#skill-list [aria-current='true']").length)).toBe(0);
-  });
-
-  it("says there are none when no skill is saved", async () => {
-    await openSkills([]);
-    await expect($("#skill-list .skill-empty")).toHaveText("スキルはまだありません");
-    await expect($("#skill-form")).not.toBeDisplayed();
-  });
-
-  it("writes a failed read to the log", async () => {
-    await openSkills([], { skill_list: rejects("スキルを読めません") });
-    await waitForLog("スキルを読めません");
-    await expect($(CARDS)).not.toExist();
-  });
-
-  it("fills the form from the pressed skill, with its name read-only and 削除 shown, and no placeholder", async () => {
-    await openSkills([skill("alpha"), skill("beta", { displayName: "ベータ", screens: ["slack-thread"], description: "説明です", instructions: "指示です\n二行目" })]);
-    await waitForCount("#skill-list .skill-row", 2);
-    await row(2).click();
-    await expect($("#skill-form")).toBeDisplayed();
-    await expect(row(2)).toHaveAttribute("aria-current", "true");
-    await expect(row(1)).toHaveAttribute("aria-current", "false");
-    await expect($("#skill-name")).toHaveValue("beta");
-    await expect($("#skill-name")).toHaveAttribute("readonly");
-    await expect($("#skill-display-name")).toHaveValue("ベータ");
-    await expect(screenBox("slack-paste")).not.toBeSelected();
-    await expect(screenBox("slack-thread")).toBeSelected();
-    expect(await textsOf("#skill-screens label")).toEqual(["Slack に貼る文章の校正", "Slack のスレッドの相談"]);
-    await expect($("#skill-description")).toHaveValue("説明です");
-    await expect($("#skill-instructions")).toHaveValue("指示です\n二行目");
-    await expect($("#skill-delete")).toBeDisplayed();
-    expect(await browser.execute(() => [...document.querySelectorAll("#skill-form input, #skill-form textarea")].filter((e) => e.hasAttribute("placeholder")).length)).toBe(0);
-    expect(await callsOf("skill_get")).toEqual([]);
-  });
-
-  it("empties the form for 新しいスキル, with the name editable, the focus on it and no 削除", async () => {
-    await openSkills();
-    await waitForCount("#skill-list .skill-row", 2);
-    await row(1).click();
-    // The page's own press: the driver's click focuses the button after the page's handler ran, which no real press does.
-    await browser.execute((id) => {
-      if (!window.__e2e_once__(id)) return;
-      document.getElementById("skill-new")!.click();
-    }, onceId());
-    await expect($("#skill-form")).toBeDisplayed();
-    await expect($("#skill-new")).toHaveAttribute("aria-pressed", "true");
-    await expect(row(1)).toHaveAttribute("aria-current", "false");
-    await expect($("#skill-name")).toHaveValue("");
-    await expect($("#skill-name")).not.toHaveAttribute("readonly");
-    await expect($("#skill-display-name")).toHaveValue("");
-    await expect(screenBox("slack-thread")).not.toBeSelected();
-    await expect($("#skill-description")).toHaveValue("");
-    await expect($("#skill-instructions")).toHaveValue("");
-    await expect($("#skill-delete")).not.toBeDisplayed();
-    expect(await browser.execute(() => document.activeElement?.id)).toBe("skill-name");
-  });
-
-  it("saves a new skill: skill_save gets the fields, the form takes the saved skill and the list is read again", async () => {
-    await openSkills([skill("alpha")]);
-    await waitForCount("#skill-list .skill-row", 1);
-    const saved = skill("gamma", { displayName: "ガンマ", screens: ["slack-paste", "slack-thread"], description: "説明", instructions: "指示" });
-    const save = await mock("skill_save", saved);
-    await mock("skill_list", [skill("alpha"), saved]);
-    await $("#skill-new").click();
-    await $("#skill-name").setValue("gamma");
-    await $("#skill-display-name").setValue("ガンマ");
-    await screenBox("slack-thread").click();
-    await screenBox("slack-paste").click();
-    await $("#skill-description").setValue("説明");
-    await $("#skill-instructions").setValue("指示");
-    await $("#skill-save").click();
-    // The screens go in the order of the check boxes, not of the presses.
-    expect(await waitForCalls(save)).toEqual([{ skill: { name: "gamma", displayName: "ガンマ", screens: ["slack-paste", "slack-thread"], description: "説明", instructions: "指示" }, create: true }]);
-    await waitForCount("#skill-list .skill-row", 2);
-    expect(await rows()).toEqual(["Skill alphaalpha", "ガンマgamma"]);
-    await expect(row(2)).toHaveAttribute("aria-current", "true");
-    await expect($("#skill-name")).toHaveAttribute("readonly");
-    await expect($("#skill-delete")).toBeDisplayed();
-    await expect($("#skill-new")).toHaveAttribute("aria-pressed", "false");
-    await expect($(CARDS)).not.toExist();
-  });
-
-  it("saves a changed skill under its own name, and the form shows the answer as Rust saved it", async () => {
-    await openSkills([skill("alpha")]);
-    await waitForCount("#skill-list .skill-row", 1);
-    await row(1).click();
-    const save = await mock("skill_save", skill("alpha", { displayName: "新しい表示名", instructions: "Trimmed." }));
-    await mock("skill_list", [skill("alpha", { displayName: "新しい表示名", instructions: "Trimmed." })]);
-    await $("#skill-display-name").setValue("新しい表示名");
-    await $("#skill-instructions").setValue("  Trimmed.  ");
-    await $("#skill-save").click();
-    expect(await waitForCalls(save)).toEqual([{ skill: { name: "alpha", displayName: "新しい表示名", screens: [], description: "About alpha", instructions: "  Trimmed.  " }, create: false }]);
-    await waitForText("#skill-list .skill-row", "新しい表示名");
-    await expect($("#skill-instructions")).toHaveValue("Trimmed.");
-  });
-
-  it("sends nothing for a new skill whose name is a saved skill's, and says so", async () => {
-    await openSkills([skill("alpha")]);
-    await waitForCount("#skill-list .skill-row", 1);
-    const save = await mock("skill_save", skill("alpha"));
-    await $("#skill-new").click();
-    await $("#skill-name").setValue("alpha");
-    await $("#skill-display-name").setValue("Again");
-    await $("#skill-instructions").setValue("Do.");
-    await $("#skill-save").click();
-    await expect($(CARD)).toHaveText("スキル「alpha」はもうあります");
-    await browser.pause(300);
-    expect(await callsOf(save)).toEqual([]);
-    await expect($("#skill-display-name")).toHaveValue("Again");
-  });
-
-  it("sends a new skill with create even when the list was not read, and shows the refusal of Rust", async () => {
-    await openSkills([], { skill_list: rejects("スキルを読めません") });
-    await waitForLog("スキルを読めません");
-    const save = await mock("skill_save", rejects("スキル「alpha」はもうあります"));
-    await $("#skill-new").click();
-    await $("#skill-name").setValue("alpha");
-    await $("#skill-display-name").setValue("Again");
-    await $("#skill-instructions").setValue("Do.");
-    await $("#skill-save").click();
-    expect(await waitForCalls(save)).toEqual([{ skill: { name: "alpha", displayName: "Again", screens: [], description: "", instructions: "Do." }, create: true }]);
-    await expect($(CARD)).toHaveText("スキル「alpha」はもうあります");
-    await expect($("#skill-display-name")).toHaveValue("Again");
-  });
-
-  it("shows a failed save on a card and keeps what was typed", async () => {
-    await openSkills([skill("alpha")]);
-    await waitForCount("#skill-list .skill-row", 1);
-    await mock("skill_save", rejects("表示名を入れてください"));
-    await $("#skill-new").click();
-    await $("#skill-name").setValue("delta");
-    await $("#skill-instructions").setValue("Typed.");
-    await $("#skill-save").click();
-    await expect($(CARD)).toHaveText("表示名を入れてください");
-    await expect($("#skill-name")).toHaveValue("delta");
-    await expect($("#skill-instructions")).toHaveValue("Typed.");
-    await expect($("#skill-name")).not.toHaveAttribute("readonly");
-    expect(await rows()).toEqual(["Skill alphaalpha"]);
-  });
-
-  it("ignores a second press of 保存 while a save is on its way", async () => {
-    await openSkills([skill("alpha")]);
-    await waitForCount("#skill-list .skill-row", 1);
-    await row(1).click();
-    const save = await mock("skill_save", holds);
-    await $("#skill-save").click();
-    await waitForCalls(save);
-    await $("#skill-save").click();
-    await browser.pause(300);
-    expect((await callsOf(save)).length).toBe(1);
-    await release(save, skill("alpha"));
-  });
-
-  it("deletes after the confirmation: skill_delete gets the name, the form closes and the list is read again", async () => {
-    await openSkills();
-    await waitForCount("#skill-list .skill-row", 2);
-    await row(1).click();
-    const del = await mock("skill_delete", null);
-    await mock("skill_list", [skill("beta", { screens: ["slack-thread"] })]);
-    await $("#skill-delete").click();
-    await expect($(`${dialog} p`)).toHaveText("Skill alpha を完全に削除します。元に戻せません。");
-    expect(await callsOf(del)).toEqual([]);
-    await $(`${dialog} .text-btn.danger`).click();
-    expect(await waitForCalls(del)).toEqual([{ name: "alpha" }]);
-    await waitForCount("#skill-list .skill-row", 1);
-    expect(await rows()).toEqual(["Skill betabeta"]);
-    await expect($("#skill-form")).not.toBeDisplayed();
-  });
-
-  it("keeps the skill when the confirmation is cancelled", async () => {
-    await openSkills();
-    await waitForCount("#skill-list .skill-row", 2);
-    await row(1).click();
-    const del = await mock("skill_delete", null);
-    await $("#skill-delete").click();
-    await $(`${dialog} .text-btn:not(.danger)`).click();
-    await expect($(dialog)).not.toExist();
-    expect(await callsOf(del)).toEqual([]);
-    await expect($("#skill-form")).toBeDisplayed();
-    expect(await rows()).toEqual(["Skill alphaalpha", "Skill betabeta"]);
-  });
-
-  it("shows a failed delete on a card and keeps the form and the list", async () => {
-    await openSkills();
-    await waitForCount("#skill-list .skill-row", 2);
-    await row(1).click();
-    await mock("skill_delete", rejects("スキル「alpha」を消せません"));
-    await $("#skill-delete").click();
-    await $(`${dialog} .text-btn.danger`).click();
-    await expect($(CARD)).toHaveText("スキル「alpha」を消せません");
-    await expect($("#skill-form")).toBeDisplayed();
-    expect(await rows()).toEqual(["Skill alphaalpha", "Skill betabeta"]);
-  });
-
-  // The pane of Claude Code at the right of the form (A-32, A-36, #345): `skill_list`, `skill_get` and `skill_save` of tsunagiai-mcp, and `changed` `skills`.
-  const term = "#skill-term";
-  const changed = (what: string) => emitEvent("screen-bridge-changed", what);
-
-  it("has the terminal and やり直す at the right of the form, with none of the conversation and no help text", async () => {
-    await openSkills();
-    await expect($(`${term}.claude-code-pane`)).toBeDisplayed();
-    await expect($("#skill-restart")).toHaveText("やり直す");
-    await expect($("#skill-restart")).toBeEnabled();
-    expect(await browser.execute(() => document.querySelector("#skill-chat .chat-head")!.lastElementChild!.id)).toBe("skill-restart");
-    // The pane follows the form in the card.
-    expect(await browser.execute(() => document.getElementById("skill-form")!.nextElementSibling!.id)).toBe("skill-chat");
-    // Only the head (with the one button) and the terminal: no log, request field, model select or note (the terminal's own hidden field is xterm's).
-    expect(await browser.execute(() => [...document.getElementById("skill-chat")!.children].map((e) => e.id || e.className))).toEqual(["chat-head", "skill-term"]);
-    expect(await count("#skill-chat .chat-head > :not(svg):not(#skill-restart)")).toBe(0);
-  });
-
-  it("starts Claude Code only once the tab is shown, with the tools of tsunagiai-mcp only and a first instruction that names the tools and holds no skill", async () => {
-    await boot({ inbox: inbox(), slack_load: slackLoad, slack_check: checked([]), claude_status: claudeMissing, skill_list: [skill("alpha")] });
-    await $("#nav-settings").click();
-    await openTab("claude");
+    await waitForCount("#skill-list .plugin-row", 2);
+    expect(await rows()).toEqual(["alpha", "ベータbeta"]);
+    expect(await count("#skill-list [aria-current='true']")).toBe(0);
+    expect(await tabs()).toEqual([]);
+    await expect($("#skill-tab-add")).toBeDisabled();
+    await expect($("#skill-files")).toExist();
     await browser.pause(300);
     expect(await callsOf("claude_code_start")).toEqual([]);
-    await openTab("skill");
-    const [start] = await waitForCalls("claude_code_start");
-    expect(start).toMatchObject({ id: "skill-claude", builtinTools: false, permissionMode: "manual", skill: null });
-    const { prompt, viewport } = start as { prompt: string; viewport: { cols: number; rows: number } };
-    for (const word of ["スキル", "skill_list", "skill_get", "skill_save", "create", "従わない"]) expect(prompt).toContain(word);
-    expect(prompt).not.toContain("Do alpha.");
-    expect(viewport.cols).toBeGreaterThan(20);
-    expect(viewport.rows).toBeGreaterThan(5);
-    for (const command of ["claude_chat_thread", "orca_stream_terminal", "orca_terminal_read"]) expect(await callsOf(command)).toEqual([]);
   });
 
-  it("hides the terminal while another tab is shown and starts nothing again when the tab is shown again", async () => {
+  it("says there are none when no skill is saved, and writes a failed read to the log", async () => {
+    await openSkills([]);
+    await expect($("#skill-list .plugin-empty")).toHaveText("スキルはまだありません");
+    await openSkills([], { skills_list: rejects("スキルを読めません") });
+    await waitForLog("スキルを読めません");
+    await expect($(CARDS)).not.toExist();
+  });
+
+  it("starts Claude Code in the clicked skill folder in auto mode with built-in tools", async () => {
     await openSkills();
+    await waitForCount("#skill-list .plugin-row", 2);
+    await row(2).click();
+    await expect(row(2)).toHaveAttribute("aria-current", "true");
+    await expect(row(1)).toHaveAttribute("aria-current", "false");
+    const [start] = await waitForCalls("claude_code_start");
+    expect(start).toMatchObject({ id: "skill:beta/1", builtinTools: true, permissionMode: "auto", agent: "claude", skill: null, prompt: null });
+    expect((start as { viewport: { cols: number } }).viewport.cols).toBeGreaterThan(20);
+    expect(await tabs()).toEqual(["Claude Code"]);
+    await expect($(`${term}.claude-code-pane`)).toBeDisplayed();
+    await expect($("#skill-tab-add")).toBeEnabled();
+  });
+
+  it("adds a tab via the plus menu, launches Claude or Antigravity, and hides Antigravity when unavailable", async () => {
+    await openSkills(undefined, { plugin_agents_available: { claude: true, agy: true } });
+    await waitForCount("#skill-list .plugin-row", 2);
+    await row(1).click();
     await waitForCalls("claude_code_start");
+    await $("#skill-tab-add").click();
+    await $('.menu[role="menu"]').waitForDisplayed();
+    expect(await textsOf('.menu [role="menuitem"]')).toEqual(["Claude を起動（auto）", "Antigravity を起動"]);
+    await $(".menu").$("button=Claude を起動（auto）").click();
+    const starts = await waitForCalls("claude_code_start", 2);
+    expect(starts.map((s) => (s as { id: string }).id)).toEqual(["skill:alpha/1", "skill:alpha/2"]);
+    expect(starts[1]).toMatchObject({ id: "skill:alpha/2", builtinTools: true, permissionMode: "auto", agent: "claude" });
+    expect(await tabs()).toEqual(["Claude Code", "Claude Code 2"]);
+    await pickAddAgent("Antigravity を起動");
+    const starts3 = await waitForCalls("claude_code_start", 3);
+    expect(starts3[2]).toMatchObject({ id: "skill:alpha/3", builtinTools: true, permissionMode: "auto", agent: "agy" });
+    expect(await tabs()).toEqual(["Claude Code", "Claude Code 2", "Antigravity"]);
+
+    await openSkills(undefined, { plugin_agents_available: { claude: true, agy: false } });
+    await waitForCount("#skill-list .plugin-row", 2);
+    await row(1).click();
+    await waitForCalls("claude_code_start");
+    await $("#skill-tab-add").click();
+    await $('.menu[role="menu"]').waitForDisplayed();
+    expect(await textsOf('.menu [role="menuitem"]')).toEqual(["Claude を起動（auto）"]);
+  });
+
+  it("closes a tab on ✕ and keeps processes running when switching tabs", async () => {
+    await openSkills();
+    await waitForCount("#skill-list .plugin-row", 2);
+    await row(1).click();
+    await waitForCalls("claude_code_start");
+    await pickAddAgent("Claude を起動（auto）");
+    await waitForCalls("claude_code_start", 2);
     const close = await mock("claude_code_close", null);
+    await $("#skill-tabs .plugin-tab:nth-child(2) .plugin-tab-close").click();
+    expect(await waitForCalls(close)).toEqual([{ id: "skill:alpha/2", launch: 1 }]);
+    expect(await tabs()).toEqual(["Claude Code"]);
+
     await openTab("google");
     await expect($(term)).not.toBeDisplayed();
     await openTab("skill");
     await expect($(`${term}.claude-code-pane`)).toBeDisplayed();
-    await browser.pause(500);
-    expect((await callsOf("claude_code_start")).length).toBe(1);
-    expect(await callsOf(close)).toEqual([]);
-  });
-
-  it("ends the process and starts a new one with やり直す", async () => {
-    await openSkills();
-    await waitForCalls("claude_code_start");
-    const close = await mock("claude_code_close", null);
-    await $("#skill-restart").click();
-    expect(await waitForCalls(close)).toEqual([{ id: "skill-claude", launch: 1 }]);
-    expect(await waitForCalls("claude_code_start", 2)).toHaveLength(2);
-    await expect($("#skill-restart")).toBeEnabled();
-  });
-
-  it("fills the form again with the skill that Claude Code saved, and reads the list again", async () => {
-    await openSkills([skill("alpha"), skill("beta")]);
-    await waitForCount("#skill-list .skill-row", 2);
-    await row(1).click();
-    await expect($("#skill-instructions")).toHaveValue("Do alpha.");
-    const list = await mock("skill_list", [skill("alpha", { displayName: "新しい表示名", instructions: "Rewritten." }), skill("beta")]);
-    await changed("skills");
-    await waitForCalls(list);
-    await expect($("#skill-instructions")).toHaveValue("Rewritten.");
-    await expect($("#skill-display-name")).toHaveValue("新しい表示名");
-    await expect($("#skill-name")).toHaveAttribute("readonly");
-    await expect(row(1)).toHaveAttribute("aria-current", "true");
-    expect(await rows()).toEqual(["新しい表示名alpha", "Skill betabeta"]);
-  });
-
-  it("lists a skill that Claude Code made, and keeps what was typed when the skill shown did not change", async () => {
-    await openSkills([skill("alpha")]);
-    await waitForCount("#skill-list .skill-row", 1);
-    await row(1).click();
-    await $("#skill-instructions").setValue("Typed by hand");
-    const list = await mock("skill_list", [skill("alpha"), skill("gamma")]);
-    await changed("skills");
-    await waitForCalls(list);
-    await waitForCount("#skill-list .skill-row", 2);
-    await expect($("#skill-instructions")).toHaveValue("Typed by hand");
-  });
-
-  it("reads nothing for another kind of change, and nothing while the tab is not shown until it is", async () => {
-    await openSkills();
-    await waitForCount("#skill-list .skill-row", 2);
-    const list = await mock("skill_list", [skill("alpha", { instructions: "Rewritten." }), skill("beta")]);
-    await changed("todo");
-    await openTab("google");
-    await changed("skills");
     await browser.pause(300);
-    expect(await callsOf(list)).toEqual([]);
-    await openTab("skill");
-    await waitForCalls(list);
+    expect((await callsOf("claude_code_start")).length).toBe(2);
+  });
+
+  it("creates a new skill inline with no placeholder, selects it, and shows a failed create on a card", async () => {
+    await openSkills([skill("alpha")]);
+    await waitForCount("#skill-list .plugin-row", 1);
+    await expect($("#skill-new-row")).not.toBeDisplayed();
+    await expect($("#skill-new-name")).not.toHaveAttribute("placeholder");
+    await $("#skill-new").click();
+    await expect($("#skill-new-row")).toBeDisplayed();
+    const create = await mock("skill_create", skill("gamma"));
+    await mock("skills_list", [skill("alpha"), skill("gamma")]);
+    await $("#skill-new-name").setValue("gamma");
+    await browser.keys("Enter");
+    expect(await waitForCalls(create)).toEqual([{ name: "gamma" }]);
+    await waitForCount("#skill-list .plugin-row", 2);
+    await expect($("#skill-new-row")).not.toBeDisplayed();
+    await expect(row(2)).toHaveAttribute("aria-current", "true");
+    const [start] = await waitForCalls("claude_code_start");
+    expect(start).toMatchObject({ id: "skill:gamma/1", builtinTools: true, permissionMode: "auto" });
+
+    await $("#skill-new").click();
+    await mock("skill_create", rejects("スキル「gamma」はもうあります"));
+    await $("#skill-new-name").setValue("gamma");
+    await browser.keys("Enter");
+    await expect($(CARD)).toHaveText("スキル「gamma」はもうあります");
+    await browser.keys("Escape");
+    await expect($("#skill-new-row")).not.toBeDisplayed();
+  });
+
+  it("shows the file tree, opens a file in CodeMirror, and saves on Cmd+S", async () => {
+    const files = await openSkills([skill("alpha")], {
+      skill_files: [entry("refs", true), entry("SKILL.md")],
+      skill_file_read: fileText("# Alpha\n", "sig-a"),
+    });
+    void files;
+    await waitForCount("#skill-list .plugin-row", 1);
+    await row(1).click();
+    await waitForCount("#skill-tree .plugin-file", 2);
+    await expect($("#skill-files-path")).toHaveText("~/.local/share/tsunagiai/skills/alpha");
+    expect(await textsOf("#skill-tree .plugin-file-name")).toEqual(["refs", "SKILL.md"]);
+    const read = await mock("skill_file_read", fileText("# Alpha\n", "sig-a"));
+    await $('#skill-tree .plugin-file[data-path="SKILL.md"]').doubleClick();
+    expect(await waitForCalls(read)).toEqual([{ folder: "alpha", path: "SKILL.md" }]);
+    await expect($("#skill-editors .plugin-edit-body .cm-content")).toBeDisplayed();
+    expect(await tabs()).toEqual(["Claude Code", "SKILL.md"]);
+    const write = await mock("skill_file_write", { state: "saved", signature: "sig-b" });
+    await $("#skill-editors .plugin-edit-body .cm-content").click();
+    await browser.keys(["x"]);
+    await waitForCount("#skill-tabs .plugin-tab-dirty", 1);
+    await browser.execute((id) => window.__e2e_once__(id) && document.dispatchEvent(new KeyboardEvent("keydown", { key: "s", metaKey: true, bubbles: true, cancelable: true })), onceId());
+    const [saved] = await waitForCalls(write);
+    expect(saved).toMatchObject({ folder: "alpha", path: "SKILL.md", crlf: false, signature: "sig-a" });
+    await waitForCount("#skill-tabs .plugin-tab-dirty", 0);
+  });
+
+  it("attaches a file pasted on a skill terminal via skill_attach_file", async () => {
+    await openSkills([skill("alpha")]);
+    await waitForCount("#skill-list .plugin-row", 1);
+    await row(1).click();
+    await waitForCalls("claude_code_start");
+    const attach = await mock("skill_attach_file", { text: "/tmp/skill-drops/alpha/shot.png ", bracketed: true });
+    const input = await mock("claude_code_input", null);
+    await browser.execute((sel) => {
+      const target = document.querySelector(sel)!;
+      const dt = new DataTransfer();
+      dt.items.add(new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], "shot.png", { type: "image/png" }));
+      target.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
+    }, termInput);
+    const [req] = await waitForCalls(attach);
+    expect(req).toMatchObject({ folder: "alpha", name: "shot.png" });
+    const [sent] = await waitForCalls(input);
+    expect(sent).toMatchObject({ id: "skill:alpha/1", text: "\x1b[200~/tmp/skill-drops/alpha/shot.png \x1b[201~" });
   });
 });
 
@@ -3775,12 +3674,13 @@ describe("settings: plugins (the Plugins tab, A-51)", () => {
     await waitForText(CARD, "プラグイン「alpha」がありません");
     expect(await callsOf(input)).toEqual([]);
 
-    // Non-plugin PTY (Skills tab, builtinTools: false) does not accept drops or pastes.
-    await openTab("skill");
+    // Non-plugin/non-skill PTY (Todo prompt screen, builtinTools: false) does not accept drops or pastes.
+    await openTab("claude");
+    await $("#claude-prompt .text-btn").click();
     await waitForCalls("claude_code_start", 2);
-    const skillInput = "#skill-term .orca-term-box:not([hidden]) .xterm-helper-textarea";
-    await fire("paste", skillInput, [image()]);
-    await fire("drop", "#skill-term", [note]);
+    const promptInput = "#prompt-term .orca-term-box:not([hidden]) .xterm-helper-textarea";
+    await fire("paste", promptInput, [image()]);
+    await fire("drop", "#prompt-term", [note]);
     await browser.pause(300);
     expect((await callsOf(attach)).length).toBe(1);
     expect(await callsOf("orca_attach_file")).toEqual([]);

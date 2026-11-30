@@ -217,6 +217,9 @@ const answers = {
   claude_code_resize: null,
   claude_code_close: null,
   plugin_agents_available: { claude: true, agy: true },
+  // A-32 (#1698): no skill yet; a spec of the Skills tab gives its own.
+  skills_list: [],
+  skill_attach_file: { text: "/Users/example/Library/Application\\ Support/jp.mysis.tsunagiai/skill-drops/alpha/shot.png ", bracketed: true },
   // A-51: no plugin yet; a spec of the Plugins tab gives its own.
   plugins_list: [],
   // A-51 (#1644): default answer for plugin terminal file attachment; specs mock `plugin_attach_file` when asserting calls.

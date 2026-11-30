@@ -36,7 +36,7 @@ export type SettingsTab = (typeof SETTINGS_TABS)[number];
 let tab: SettingsTab = "google";
 export const settingsTab = () => tab;
 
-// Shows the panel of `name` alone, closes an open hint, switches `#settings-main` to full-bleed for Plugins, and scrolls `#settings-main` to its top.
+// Shows the panel of `name` alone, closes an open hint, switches `#settings-main` to full-bleed for Plugins and Skills, and scrolls `#settings-main` to its top.
 export function selectSettingsTab(name: SettingsTab) {
   tab = name;
   for (const t of SETTINGS_TABS) {
@@ -47,7 +47,7 @@ export function selectSettingsTab(name: SettingsTab) {
   }
   closeHint();
   const main = $("settings-main");
-  main.classList.toggle("settings-main-full", name === "plugins");
+  main.classList.toggle("settings-main-full", name === "plugins" || name === "skill");
   main.scrollTop = 0;
   // The connection is asked about only once the Claude tab is shown.
   if (name === "claude") showClaudeTab();

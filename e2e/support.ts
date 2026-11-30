@@ -585,8 +585,8 @@ export const claudeSettings: ClaudeSettings = {
   orcaHandoff: { model: "sonnet", effort: "medium" },
 };
 
-// A saved skill (A-32) as `skill_list` answers it; `extra` changes the parts.
-export const skill = (name: string, extra: Partial<Skill> = {}): Skill => ({ name, displayName: `Skill ${name}`, screens: [], description: `About ${name}`, instructions: `Do ${name}.`, ...extra });
+// A saved skill (A-32, #1698) as `skills_list` answers it.
+export const skill = (folder: string, name = folder): Skill => ({ folder, name, path: `~/.local/share/tsunagiai/skills/${folder}` });
 
 // A line of the log (A-28) as `log_read` answers it.
 export const logLine = (time: string, level: LogEntry["level"], source: string, message: string): LogEntry => ({ time, level, source, message });

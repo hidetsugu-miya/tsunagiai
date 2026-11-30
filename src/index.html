@@ -457,40 +457,26 @@
         </div>
       </section>
       </div>
-      <section id="settings-panel-skill" class="card skill-card" role="tabpanel" aria-labelledby="settings-tab-skill" hidden>
-        <div class="card-head">
-          <h2>
-            <span class="logo claude"><svg data-svg="file"></svg></span>スキル
-          </h2>
-        </div>
-        <div class="skill-body">
-          <div class="skill-side">
-            <div id="skill-list"></div>
-            <button id="skill-new" type="button" class="text-btn">新しいスキル</button>
+      <section id="settings-panel-skill" class="split-main" role="tabpanel" aria-labelledby="settings-tab-skill" hidden>
+        <aside class="plugins-side skill-side" aria-label="スキル一覧">
+          <div class="plugins-side-head" data-tauri-drag-region="deep">
+            <span>スキル</span>
+            <button id="skill-new" type="button" class="icon-btn" aria-label="新しいスキル"><svg data-svg="plus"></svg></button>
           </div>
-          <form id="skill-form" hidden>
-            <label class="skill-field">名前<input id="skill-name" autocomplete="off" spellcheck="false"></label>
-            <label class="skill-field">表示名<input id="skill-display-name" autocomplete="off"></label>
-            <fieldset id="skill-screens" class="skill-field">
-              <legend>使う画面</legend>
-              <label><input type="checkbox" data-screen="slack-paste">Slack に貼る文章の校正</label>
-              <label><input type="checkbox" data-screen="slack-thread">Slack のスレッドの相談</label>
-            </fieldset>
-            <label class="skill-field">説明<textarea id="skill-description" rows="3"></textarea></label>
-            <label class="skill-field">指示<textarea id="skill-instructions" rows="12"></textarea></label>
-            <div class="skill-actions">
-              <button id="skill-delete" type="button" class="text-btn danger" hidden>削除</button>
-              <button id="skill-save" class="text-btn primary">保存</button>
-            </div>
-          </form>
-          <aside id="skill-chat" class="chat-pane" aria-label="Claude と編集">
-            <div class="chat-head">
-              <svg data-svg="claude"></svg>
-              Claude と編集
-              <button id="skill-restart" type="button" class="text-btn chat-clear">やり直す</button>
+          <div id="skill-new-row" hidden><input id="skill-new-name" autocomplete="off" spellcheck="false" aria-label="スキルの名前"></div>
+          <div id="skill-list"></div>
+        </aside>
+        <div id="skill-side-split" class="split-bar" role="separator" aria-orientation="vertical" aria-label="スキル一覧の幅" aria-valuemin="15" aria-valuemax="40" aria-valuenow="20" tabindex="0"><span></span></div>
+        <div id="skill-workspace" class="split-main">
+          <div class="plugins-main">
+            <div class="plugin-tabbar" data-tauri-drag-region>
+              <div id="skill-tabs" class="plugin-tabs" role="tablist" aria-label="Claude Code"></div>
+              <button id="skill-tab-add" type="button" class="icon-btn plugin-plus" aria-label="エージェントのタブを足す"><svg data-svg="plus"></svg></button>
             </div>
             <div id="skill-term"></div>
-          </aside>
+          </div>
+          <div id="skill-files-split" class="split-bar" role="separator" aria-orientation="vertical" aria-label="ファイル欄の幅" aria-valuemin="15" aria-valuemax="40" aria-valuenow="22" tabindex="0"><span></span></div>
+          <aside id="skill-files" aria-label="ファイル"></aside>
         </div>
       </section>
       <section id="settings-panel-plugins" class="split-main" role="tabpanel" aria-labelledby="settings-tab-plugins" hidden>

@@ -670,14 +670,18 @@ export interface Commands {
   side_menu_settings: { args: undefined; result: MenuSettings };
   // #676: saves the whole list and answers the settings saved. A list that is not each screen once, or that turns the inbox off, is an error and nothing is written.
   side_menu_settings_set: { args: { items: MenuEntry[] }; result: MenuSettings };
-  // The skills (`claude-plugin/skills/{name}/SKILL.md` in the config folder), by name. A folder that is not a skill is left out.
-  skill_list: { args: undefined; result: Skill[] };
-  // One skill by its name; an error when there is none or the name is not a valid one.
-  skill_get: { args: { name: string }; result: Skill };
-  // Saves a skill (a new one, or the one of that name replaced) and answers it as saved: trimmed, the screens in a fixed order. A name or text that cannot be saved is an error in Japanese.
-  skill_save: { args: { skill: Skill; create: boolean }; result: Skill };
-  // Deletes a skill; an error when there is none or the name is not a valid one. Answers null.
-  skill_delete: { args: { name: string }; result: null };
+  // A-32 (#1698): the skills of this PC (`~/.local/share/tsunagiai/skills/`, migrating legacy `claude-plugin/skills/` on first read), by folder name.
+  skills_list: { args: undefined; result: Skill[] };
+  // A-32 (#1698): makes a skill of that name (1 to 64 of a to z, 0 to 9 and `-`, no leading/trailing `-` or `--`) with `SKILL.md`, and answers it.
+  skill_create: { args: { name: string }; result: Skill };
+  // A-32 (#1698): the entries of the folder `dir` of the skill `folder` ("" is the skill's own folder), folders first.
+  skill_files: { args: { folder: string; dir: string }; result: PluginEntry[] };
+  // A-32 (#1698): the text of the file `path` of the skill `folder` for the editor, with its signature.
+  skill_file_read: { args: { folder: string; path: string; known?: string }; result: OrcaFileText };
+  // A-32 (#1698): saves `content` over the file only when the disk still holds the text whose `signature` is given.
+  skill_file_write: { args: { folder: string; path: string; content: string; crlf: boolean; signature: string }; result: OrcaSaved };
+  // A-32 (#1698): saves a file dropped or pasted on a skill's terminal into `app_config_dir/skill-drops/{folder}/` and answers `{ text, bracketed }`.
+  skill_attach_file: { args: { folder: string; name: string; data: string }; result: AttachedFile };
   // A-51: the plugins of this PC (the folders of `~/.local/share/tsunagiai/plugins/`, made when it is missing) with their skills, by folder name. Each has the folder, the name Claude Code calls it by (`plugin.json`, else the folder) and the names of the skills (the folders of `skills/` with a `SKILL.md`).
   plugins_list: { args: undefined; result: Plugin[] };
   // A-51: makes a plugin of that name (1 to 64 of a to z, 0 to 9 and `-`, starting with a letter or a digit) with `.claude-plugin/plugin.json`, and answers it. A name that is not valid or is taken is an error in Japanese.
