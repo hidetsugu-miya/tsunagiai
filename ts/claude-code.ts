@@ -14,7 +14,7 @@ export interface ClaudeCodeOptions {
   id: string;
   // Leaves Claude Code's own tools on (the database screen and Plugins tab do; the others never).
   builtinTools?: boolean;
-  // How Claude Code asks for a tool (#1074): "manual" (the default) asks the owner for every tool that writes; "auto" runs them unasked (the calendar pane without built-in tools, and the Plugins tab with built-in tools, #1643); "auto-todo-draft" is the pane of a Todo's draft (#1148: Sonnet at the effort high).
+  // How Claude Code asks for a tool (#1074): "manual" (the default) asks the owner for every tool that writes; "auto" runs them unasked (the calendar pane without built-in tools, and the Plugins tab with built-in tools, #1643).
   permissionMode?: ClaudeCodePermissionMode;
   // Which AI CLI the pane runs (A-36, A-51, #1643): "claude" (default) or "agy" (Antigravity, plugin panes only).
   agent?: ClaudeCodeAgent;

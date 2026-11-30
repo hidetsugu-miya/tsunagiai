@@ -5,12 +5,14 @@
 //! the screen is told only whether one is saved (`DatabaseProfileView::password_saved`).
 //! The id is made here at the first save and never changes, so that renaming a connection leaves its password where it is.
 //! The connections that are open (D-3) are in `session::Sessions`: `database_connect` opens one (the script of the connection when it has one, then the MySQL session) and reads the databases, `database_tables` reads the tables of one, `database_records` reads a page of a table's records (D-4, `records.rs`), `database_apply` writes the changes the records tab has gathered in one transaction (D-4, `write.rs`, #863), `database_structure` reads the columns of a table (D-5, `structure.rs`), `database_schema` reads every table of a database with its columns for the completion of the SQL editor (D-6, `schema.rs`, #1703), `database_sql` runs the text of the SQL tab (D-6, `sql.rs`), `database_sql_csv` writes the rows of one statement of it to a CSV file (D-6, `csv.rs`, #1438), `database_disconnect` closes it and ends its script (`script.rs`: the script that opens the way to the database, #718).
-//! `tsunagiai-mcp` saves a connection (`save_without_password`) and tests a saved one (`test_saved`) through the same functions (D-8).
+//! `tsunagiai-mcp` saves a connection (`save_without_password`) and tests a saved one (`test_saved`) through the same functions (D-8), and reads and saves the columns that a query for the AI hides (`masks.rs`, `database-masks.json`, D-11): a delete of the connection takes them away.
 //! The checks of an input (`check`, `upsert`, `password_change`) are pure functions; the keychain is behind `PasswordStore` so that the flows can be tried without it.
 
 pub mod csv;
 pub mod favorites;
+pub mod masks;
 pub mod mysql;
+pub mod query;
 pub mod records;
 pub mod schema;
 pub mod script;
@@ -402,16 +404,24 @@ pub fn save_without_password(
     save(dir, passwords, profile, None)
 }
 
-/// Deletes a connection and its password. The password goes first: a failure then leaves the connection, and no password is left that no connection shows.
-/// An id that is not saved is already deleted.
+/// Deletes a connection, its password and its hidden columns (D-11). The password goes first: a failure then leaves the connection, and no password is left that no connection shows.
+/// The hidden columns go last. A failure to take them away (the file cannot be read) is not the result of the delete, which is done: it goes to the app's log (A-28), and a delete again (an id that is not saved is already deleted) tries to take them away once more.
 pub fn delete(dir: &Path, passwords: &impl PasswordStore, id: &str) -> Result<(), String> {
     let mut profiles = load(dir)?;
-    let Some(at) = profiles.iter().position(|p| p.id == id) else {
-        return Ok(());
-    };
-    passwords.delete(id)?;
-    profiles.remove(at);
-    store(dir, &profiles)
+    if let Some(at) = profiles.iter().position(|p| p.id == id) {
+        passwords.delete(id)?;
+        profiles.remove(at);
+        store(dir, &profiles)?;
+    }
+    if let Err(e) = masks::forget(dir, id) {
+        let _ = crate::app_log::write(
+            dir,
+            crate::app_log::LogLevel::Error,
+            "database:delete",
+            &format!("接続を削除しましたが、伏せる列を消せませんでした: {e}"),
+        );
+    }
+    Ok(())
 }
 
 /// Whom a connection logs in as and where: the user, and the place, which is its script, its host and its port, with a script or without one. The name is not part of it.
@@ -628,6 +638,44 @@ async fn open_session(
         .await
 }
 
+/// Opens the saved connection of `id` with its saved password and keeps its session (D-3, and the query for the AI of D-11): `open_session`, then a second look at the file.
+/// A save or a delete that came while it opened found no session to close, so a session opened with a login that is gone is closed here.
+async fn open_saved(
+    dir: &Path,
+    sessions: &session::Sessions,
+    scripts: &script::Scripts,
+    id: &str,
+    on_line: Option<script::OnLine>,
+    opening: &session::Opening,
+) -> Result<(), String> {
+    let (read_dir, wanted) = (dir.to_owned(), id.to_owned());
+    let (profile, password) =
+        tokio::task::spawn_blocking(move || saved_login(&read_dir, &Keychain, &wanted))
+            .await
+            .map_err(|e| e.to_string())??;
+    open_session(
+        sessions,
+        scripts,
+        &profile,
+        &password,
+        on_line,
+        Some(opening),
+    )
+    .await?;
+    let (read_dir, wanted) = (dir.to_owned(), id.to_owned());
+    let now = tokio::task::spawn_blocking(move || {
+        let _saving = SAVING.lock().unwrap_or_else(|e| e.into_inner());
+        saved_login(&read_dir, &Keychain, &wanted)
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    if let Err(why) = login_unchanged(&(profile, password), &now) {
+        sessions.disconnect(scripts, id).await;
+        return Err(why);
+    }
+    Ok(())
+}
+
 /// The saved connections, each with whether its password is saved.
 #[tauri::command]
 pub async fn database_profiles(app: AppHandle) -> Result<Vec<DatabaseProfileView>, String> {
@@ -743,34 +791,8 @@ pub async fn database_connect(
     let opening = sessions.begin(&id);
     if !sessions.has(&scripts, &id).await {
         let dir = config_dir(&app)?;
-        let wanted = id.clone();
-        let (profile, password) =
-            tokio::task::spawn_blocking(move || saved_login(&dir, &Keychain, &wanted))
-                .await
-                .map_err(|e| e.to_string())??;
         let on_line = script_output_to_screen(&app, &id);
-        open_session(
-            &sessions,
-            &scripts,
-            &profile,
-            &password,
-            Some(on_line),
-            Some(&opening),
-        )
-        .await?;
-        // A save or a delete that came while it opened found no session to close: look again, and close what was opened with a login that is gone.
-        let dir = config_dir(&app)?;
-        let wanted = id.clone();
-        let now = tokio::task::spawn_blocking(move || {
-            let _saving = SAVING.lock().unwrap_or_else(|e| e.into_inner());
-            saved_login(&dir, &Keychain, &wanted)
-        })
-        .await
-        .map_err(|e| e.to_string())?;
-        if let Err(why) = login_unchanged(&(profile, password), &now) {
-            sessions.disconnect(&scripts, &id).await;
-            return Err(why);
-        }
+        open_saved(&dir, &sessions, &scripts, &id, Some(on_line), &opening).await?;
     }
     let read = sessions.databases(&scripts, &id).await;
     // A stop that came while the databases were read has closed the session itself, and what this answers is for a screen that dropped the row; a session opened again meanwhile is not touched.
@@ -1491,6 +1513,64 @@ mod tests {
         assert_eq!(list(&dir, &passwords).unwrap(), vec![b]);
         // The name can be used again.
         assert!(save(&dir, &passwords, direct("a"), None).is_ok());
+    }
+
+    #[test]
+    fn delete_takes_the_hidden_columns_of_the_connection_away_and_keeps_the_others() {
+        let dir = temp_dir("delete-masks");
+        let passwords = Memory::default();
+        let a = save(&dir, &passwords, direct("a"), None)
+            .unwrap()
+            .profile
+            .id;
+        let b = save(&dir, &passwords, direct("b"), None)
+            .unwrap()
+            .profile
+            .id;
+        let column = |c: &str| masks::MaskedColumn {
+            database: "d".to_owned(),
+            table: "t".to_owned(),
+            column: c.to_owned(),
+        };
+        masks::save(&dir, &a, vec![column("x")]).unwrap();
+        masks::save(&dir, &b, vec![column("y")]).unwrap();
+        delete(&dir, &passwords, &a).unwrap();
+        assert_eq!(masks::read(&dir, &b).unwrap(), vec![column("y")]);
+        let text = std::fs::read_to_string(dir.join("database-masks.json")).unwrap();
+        assert!(!text.contains(&a), "{text}");
+        // A connection that is gone and still has columns (a delete that stopped half way) loses them at the next delete.
+        std::fs::write(dir.join("database-masks.json"), text.replace(&b, "stale")).unwrap();
+        delete(&dir, &passwords, "stale").unwrap();
+        assert!(!std::fs::read_to_string(dir.join("database-masks.json"))
+            .unwrap()
+            .contains("stale"));
+        assert!(list(&dir, &passwords).unwrap().len() == 1);
+    }
+
+    #[test]
+    fn a_failure_to_take_the_hidden_columns_away_is_logged_and_the_delete_is_done() {
+        let dir = temp_dir("delete-masks-unreadable");
+        let passwords = Memory::default();
+        let a = save(&dir, &passwords, direct("a"), Some("pa".to_owned()))
+            .unwrap()
+            .profile
+            .id;
+        // A file of the hidden columns that cannot be read (and must never be replaced).
+        std::fs::write(dir.join("database-masks.json"), "not json").unwrap();
+        delete(&dir, &passwords, &a).unwrap();
+        assert!(list(&dir, &passwords).unwrap().is_empty());
+        assert_eq!(passwords.get(&a), None);
+        assert_eq!(
+            std::fs::read_to_string(dir.join("database-masks.json")).unwrap(),
+            "not json"
+        );
+        let log = crate::app_log::read(&dir).unwrap();
+        assert_eq!(log.len(), 1, "{log:?}");
+        assert_eq!(log[0].level, crate::app_log::LogLevel::Error);
+        assert!(
+            log[0].message.contains("伏せる列を消せませんでした"),
+            "{log:?}"
+        );
     }
 
     #[test]

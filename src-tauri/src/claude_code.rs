@@ -3,7 +3,6 @@
 //! (only paths the app decided are in it: nothing that comes from a mail, a message or a Todo), and it starts `claude --tools '' --permission-mode manual --setting-sources user --strict-mcp-config --mcp-config {the file}` (the built-in tools stay on when the screen asks, as the database screen does).
 //! `manual` asks for every tool that writes, whatever `defaultMode` the owner's settings hold, and `--setting-sources user` leaves out the project and local settings of the shared folder, so an "always allow" chosen in one pane does not reach the others.
 //! The calendar pane (C-6) starts in `auto` (#1074, `start-auto.sh`): it runs with no built-in tools and with an MCP config (`mcp-calendar.json`) that starts `tsunagiai-mcp --calendar`, which offers only the tools of the calendar screen (`CALENDAR_TOOLS`), so that no other tool that writes runs unasked.
-//! The pane of a Todo's draft (S-18) starts in `auto` too (#1148, `start-auto-todo-draft.sh`, `mcp-todo-draft.json`, `tsunagiai-mcp --todo-draft`, `TODO_DRAFT_TOOLS`), with `--model sonnet --effort high`; it has no tool that posts, so no question is set.
 //! The MCP config names `tsunagiai-mcp` next to the app's own executable (`Contents/MacOS/` in the bundle) and nothing else; the child is started as an argument array, with no shell of ours in between except `/bin/sh` running the script.
 //! A session is a process group of its own (the pseudo terminal makes the child a session leader): closing a pane, the end of the app, and a screen that no longer takes the output stop the whole group.
 //! What the terminal prints and the keys typed are only in the channel of the pane: no log line, no error text.
@@ -39,17 +38,12 @@ const SCRIPT_WITH_TOOLS_FILE: &str = "start-with-tools.sh";
 /// #1074: the script and the MCP config of a pane in the `auto` permission mode.
 const SCRIPT_AUTO_FILE: &str = "start-auto.sh";
 const MCP_CALENDAR_FILE: &str = "mcp-calendar.json";
-/// The script and the MCP config of the pane of a Todo's draft, which starts in `auto` too (S-18, #1148).
-const SCRIPT_AUTO_TODO_DRAFT_FILE: &str = "start-auto-todo-draft.sh";
-const MCP_TODO_DRAFT_FILE: &str = "mcp-todo-draft.json";
 /// A-51 (#1643): the script and empty MCP config of a plugin pane in the `auto` permission mode (keeps Claude Code's own tools, disables MCP tools).
 const SCRIPT_PLUGIN_AUTO_FILE: &str = "start-plugin-auto.sh";
 const MCP_NONE_FILE: &str = "mcp-none.json";
 const EMPTY_MCP_CONFIG: &str = r#"{"mcpServers":{}}"#;
 /// The argument that makes `tsunagiai-mcp` offer the tools of the calendar pane only (`CALENDAR_TOOLS`, C-6).
 const CALENDAR_MCP_ARG: &str = "--calendar";
-/// The argument that makes `tsunagiai-mcp` offer the tools of the Todo draft pane only (`TODO_DRAFT_TOOLS`, S-18).
-const TODO_DRAFT_MCP_ARG: &str = "--todo-draft";
 const FORMATION_CLAUDE_MD_FILE: &str = "CLAUDE.md";
 /// The text of the orchestrator's `CLAUDE.md`: its role and its steps, with `{name}` where its own name goes. It holds nothing that comes from outside.
 const FORMATION_CLAUDE_MD: &str = include_str!("formation_claude.md");
@@ -93,8 +87,7 @@ pub enum ClaudeCodeEvent {
 }
 
 /// How the pane's Claude Code asks for a tool (#1074): `manual` asks the owner for every tool that writes, `auto` runs the tools with no question (without Claude Code's own tools on non-plugin panes, and with them on a plugin pane, A-51 #1643).
-/// `auto-todo-draft` (#1148) is the pane of a Todo's draft's: the tools of that screen only (it has no tool that posts, so no question is set), and the model Sonnet at the effort high.
-/// The screen names one of the three, and any other text is refused when the argument is read.
+/// The screen names one of the two, and any other text is refused when the argument is read.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -103,8 +96,6 @@ pub enum ClaudeCodePermissionMode {
     #[default]
     Manual,
     Auto,
-    #[serde(rename = "auto-todo-draft")]
-    AutoTodoDraft,
 }
 
 /// Which AI CLI the pane runs (A-36, A-51, #1643): `claude` (default) is Claude Code, `agy` is Antigravity (`agy --mode auto`, allowed only on a plugin pane).
@@ -192,21 +183,11 @@ fn launch_script(claude: &Path, mcp_config: &Path, builtin_tools: bool) -> Strin
 
 /// The launch script of a pane in the `auto` permission mode (#1074): the same shape as `launch_script` without the built-in tools, with `--permission-mode auto`, and the MCP config that offers the calendar tools only.
 fn auto_launch_script(claude: &Path, mcp_config: &Path) -> String {
-    auto_script(claude, mcp_config, "")
-}
-
-/// The launch script of the pane of a Todo's draft (S-18, #1148): the `auto` script with `--model sonnet --effort high`.
-fn todo_draft_launch_script(claude: &Path, mcp_config: &Path) -> String {
-    auto_script(claude, mcp_config, " --model sonnet --effort high")
-}
-
-/// The `auto` script with `flags` after `--permission-mode auto`: each is a fixed flag and a value the app decided.
-fn auto_script(claude: &Path, mcp_config: &Path, flags: &str) -> String {
     format!(
         "#!/bin/sh\n\
          # Written by tsunagiai (A-36) at each start of a Claude Code pane; a change here is lost.\n\
          PATH=\"$PATH:/usr/local/bin:/opt/homebrew/bin\"\n\
-         exec {claude} --tools '' --permission-mode auto{flags} --setting-sources user --strict-mcp-config --mcp-config {config} \"$@\"\n",
+         exec {claude} --tools '' --permission-mode auto --setting-sources user --strict-mcp-config --mcp-config {config} \"$@\"\n",
         claude = sh_quote(&claude.to_string_lossy()),
         config = sh_quote(&mcp_config.to_string_lossy()),
     )
@@ -225,7 +206,7 @@ fn plugin_auto_launch_script(claude: &Path, mcp_config: &Path) -> String {
 }
 
 /// What a start may ask for: `auto` runs tools with no question, so it is never given Claude Code's own tools on non-plugin panes (Bash would run unasked).
-/// On a plugin pane (`plugin:{folder}/{n}`, A-51 #1643), `Auto` with `builtin_tools: true` is allowed; `AutoTodoDraft` stays refused.
+/// On a plugin pane (`plugin:{folder}/{n}`, A-51 #1643), `Auto` with `builtin_tools: true` is allowed.
 fn check_permission_mode(
     builtin_tools: bool,
     mode: ClaudeCodePermissionMode,
@@ -236,7 +217,6 @@ fn check_permission_mode(
         (ClaudeCodePermissionMode::Manual, _, _)
             | (ClaudeCodePermissionMode::Auto, false, _)
             | (ClaudeCodePermissionMode::Auto, true, true)
-            | (ClaudeCodePermissionMode::AutoTodoDraft, false, _)
     );
     if !allowed {
         return Err("auto mode のペインでは、Claude Code 自身のツールは使えません".to_owned());
@@ -437,7 +417,7 @@ static FILES: Mutex<()> = Mutex::new(());
 
 /// Writes `mcp.json` and the launch script in `claude-code/` of `config` and answers the script's path.
 /// In the `auto` mode with `builtin_tools` (plugin panes only, checked by `check_permission_mode`) it writes the empty `mcp-none.json` (`{"mcpServers":{}}`) and `start-plugin-auto.sh`.
-/// In the `auto` mode without `builtin_tools` it writes `mcp-calendar.json` (`--calendar`) and `start-auto.sh`, and in `auto-todo-draft` `mcp-todo-draft.json` (`--todo-draft`) and `start-auto-todo-draft.sh`.
+/// In the `auto` mode without `builtin_tools` it writes `mcp-calendar.json` (`--calendar`) and `start-auto.sh`.
 fn write_files(
     config: &Path,
     claude: &Path,
@@ -468,19 +448,6 @@ fn write_files(
             &auto_launch_script(claude, &dir.join(MCP_CALENDAR_FILE)),
         )?;
         return Ok(dir.join(SCRIPT_AUTO_FILE));
-    }
-    if mode == ClaudeCodePermissionMode::AutoTodoDraft {
-        crate::accounts::write_atomic(
-            &dir,
-            MCP_TODO_DRAFT_FILE,
-            &mcp_config(mcp, &[TODO_DRAFT_MCP_ARG]),
-        )?;
-        crate::accounts::write_atomic(
-            &dir,
-            SCRIPT_AUTO_TODO_DRAFT_FILE,
-            &todo_draft_launch_script(claude, &dir.join(MCP_TODO_DRAFT_FILE)),
-        )?;
-        return Ok(dir.join(SCRIPT_AUTO_TODO_DRAFT_FILE));
     }
     let script = if builtin_tools {
         SCRIPT_WITH_TOOLS_FILE
@@ -1114,7 +1081,7 @@ pub async fn antigravity_status() -> AntigravityStatus {
         })
 }
 
-/// Starts Claude Code (or Antigravity on a plugin pane, A-51 #1643) in a pseudo terminal for the pane `id` (the pane `plugin:{folder}/{n}` runs in the folder `folder` of the owner's plugins with Claude Code's own tools, A-51): its output and its end go through `channel`. `builtin_tools` leaves Claude Code's own tools on (the screens give it only the tools of `tsunagiai-mcp` otherwise), `permission_mode` is `manual`, `auto` (#1074: for the calendar pane, with the calendar tools only; or for a plugin pane with built-in tools, #1643) or `auto-todo-draft` (#1148: for the pane of a Todo's draft, with that screen's tools only); every mode but `manual` with `builtin_tools` is refused outside plugin panes,
+/// Starts Claude Code (or Antigravity on a plugin pane, A-51 #1643) in a pseudo terminal for the pane `id` (the pane `plugin:{folder}/{n}` runs in the folder `folder` of the owner's plugins with Claude Code's own tools, A-51): its output and its end go through `channel`. `builtin_tools` leaves Claude Code's own tools on (the screens give it only the tools of `tsunagiai-mcp` otherwise), `permission_mode` is `manual` or `auto` (#1074: for the calendar pane, with the calendar tools only; or for a plugin pane with built-in tools, #1643); `auto` with `builtin_tools` is refused outside plugin panes,
 /// `agent` is `claude` (default) or `agy` (plugin panes only), `skill` is a saved skill that it is given, and `prompt` is its first instruction (A-36, #976, #1293: passed as `--append-system-prompt {prompt}`, so it is not shown in the terminal). A failure is the message the pane shows. An `id` that has a process is ended first. The answer is the number of this start, which `claude_code_close` takes with the id.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
@@ -1425,94 +1392,6 @@ mod tests {
         assert!(manual_text.contains(" --permission-mode manual "));
         let mcp = std::fs::read_to_string(config.join("claude-code/mcp.json")).unwrap();
         assert!(!mcp.contains("--calendar"));
-        std::fs::remove_dir_all(config).unwrap();
-    }
-
-    #[test]
-    fn the_todo_draft_script_is_the_auto_script_with_sonnet_and_high_and_no_settings() {
-        let script = todo_draft_launch_script(
-            Path::new("/Users/x/.local/bin/claude"),
-            Path::new("/c/app/claude-code/mcp-todo-draft.json"),
-        );
-        assert_eq!(
-            script,
-            "#!/bin/sh\n\
-             # Written by tsunagiai (A-36) at each start of a Claude Code pane; a change here is lost.\n\
-             PATH=\"$PATH:/usr/local/bin:/opt/homebrew/bin\"\n\
-             exec '/Users/x/.local/bin/claude' --tools '' --permission-mode auto --model sonnet --effort high --setting-sources user --strict-mcp-config --mcp-config '/c/app/claude-code/mcp-todo-draft.json' \"$@\"\n"
-        );
-        // No tool of this pane posts, so no question is set; the calendar pane's script has no model either.
-        assert!(!script.contains("--settings"));
-        assert!(
-            !auto_launch_script(Path::new("/bin/claude"), Path::new("/c/m.json"))
-                .contains("--model")
-        );
-    }
-
-    #[test]
-    fn the_todo_draft_mode_is_read_as_its_own_word_and_is_refused_as_auto_is() {
-        use ClaudeCodePermissionMode::{Auto, AutoTodoDraft};
-        let read = |text: &str| serde_json::from_str::<ClaudeCodePermissionMode>(text);
-        assert_eq!(read("\"auto-todo-draft\"").unwrap(), AutoTodoDraft);
-        for bad in [
-            "\"autotododraft\"",
-            "\"auto_todo_draft\"",
-            "\"todo-draft\"",
-            "\"Auto-todo-draft\"",
-        ] {
-            assert!(read(bad).is_err(), "{bad}");
-        }
-        assert_eq!(check_permission_mode(false, AutoTodoDraft, false), Ok(()));
-        assert!(check_permission_mode(true, AutoTodoDraft, false)
-            .unwrap_err()
-            .contains("ツール"));
-        assert!(check_permission_mode(true, AutoTodoDraft, true)
-            .unwrap_err()
-            .contains("ツール"));
-        assert_ne!(Auto, AutoTodoDraft);
-    }
-
-    #[test]
-    fn a_todo_draft_start_writes_its_own_config_and_script_and_leaves_the_others() {
-        let config = temp_dir("files-todo-draft");
-        let calendar = write_files(
-            &config,
-            Path::new("/bin/claude"),
-            Path::new("/app/tsunagiai-mcp"),
-            false,
-            ClaudeCodePermissionMode::Auto,
-        )
-        .unwrap();
-        let calendar_text = std::fs::read_to_string(&calendar).unwrap();
-        let draft = write_files(
-            &config,
-            Path::new("/bin/claude"),
-            Path::new("/app/tsunagiai-mcp"),
-            false,
-            ClaudeCodePermissionMode::AutoTodoDraft,
-        )
-        .unwrap();
-        assert_eq!(draft, config.join("claude-code/start-auto-todo-draft.sh"));
-        let text = std::fs::read_to_string(&draft).unwrap();
-        assert!(text.contains(" --permission-mode auto --model sonnet --effort high "));
-        assert!(text.contains(&format!(
-            "--mcp-config '{}'",
-            config.join("claude-code/mcp-todo-draft.json").display()
-        )));
-        let mcp: serde_json::Value = serde_json::from_str(
-            &std::fs::read_to_string(config.join("claude-code/mcp-todo-draft.json")).unwrap(),
-        )
-        .unwrap();
-        assert_eq!(
-            mcp,
-            serde_json::json!({"mcpServers": {"tsunagiai": {
-                "command": "/app/tsunagiai-mcp",
-                "args": ["--todo-draft"]
-            }}})
-        );
-        // The calendar pane's files are as they were.
-        assert_eq!(std::fs::read_to_string(&calendar).unwrap(), calendar_text);
-        assert!(!calendar_text.contains("--model"));
         std::fs::remove_dir_all(config).unwrap();
     }
 

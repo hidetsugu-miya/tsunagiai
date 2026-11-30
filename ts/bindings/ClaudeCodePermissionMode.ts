@@ -2,7 +2,6 @@
 
 /**
  * How the pane's Claude Code asks for a tool (#1074): `manual` asks the owner for every tool that writes, `auto` runs the tools with no question (without Claude Code's own tools on non-plugin panes, and with them on a plugin pane, A-51 #1643).
- * `auto-todo-draft` (#1148) is the pane of a Todo's draft's: the tools of that screen only (it has no tool that posts, so no question is set), and the model Sonnet at the effort high.
- * The screen names one of the three, and any other text is refused when the argument is read.
+ * The screen names one of the two, and any other text is refused when the argument is read.
  */
-export type ClaudeCodePermissionMode = "manual" | "auto" | "auto-todo-draft";
+export type ClaudeCodePermissionMode = "manual" | "auto";

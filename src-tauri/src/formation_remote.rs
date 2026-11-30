@@ -26,6 +26,7 @@ use ts_rs::TS;
 use crate::{
     accounts,
     auth::config_dir,
+    database,
     formation::{self, terminal_close_args, FLOATING_WORKTREE, LOCAL},
     formation_assets,
     formation_server::{
@@ -1189,11 +1190,16 @@ fn lsp_answer(
     Some(lsp_plugin::LspPush::of(request)?.and_then(|push| push.run(config, environment, listed)))
 }
 
-/// What the app does with a push of `environment`: a request of the language servers is done with the settings of that environment and answered with the settings as saved (`lsp_answer`), the request to open a preview is given to the screen of the development screen (`preview-open`), which answers it (with no value: `preview.open` gives none back), and every other push is refused.
+/// What the app does with a push of `environment`: a request of the connections of the database screen (`db.profiles`) or a read only query on one (`db.query`, D-11, #1730) is answered as `db_profiles` and `db_query` are on this Mac (the hidden columns of the connection hide what they hide, and no push reads or writes them), a request of the language servers is done with the settings of that environment and answered with the settings as saved (`lsp_answer`), the request to open a preview is given to the screen of the development screen (`preview-open`), which answers it (with no value: `preview.open` gives none back), and every other push is refused.
 fn push_handler(app: tauri::AppHandle, config: PathBuf, environment: String) -> PushHandler {
     Arc::new(move |request| {
         let (app, config, environment) = (app.clone(), config.clone(), environment.clone());
         Box::pin(async move {
+            if let Some(push) = database::query::DbPush::of(&request) {
+                let sessions = tauri::Manager::state::<database::session::Sessions>(&app);
+                let scripts = tauri::Manager::state::<database::script::Scripts>(&app);
+                return push?.answer(&config, &sessions, &scripts).await.map(Some);
+            }
             if lsp_plugin::LspPush::of(&request).is_some() {
                 return orca::blocking(move || {
                     lsp_answer(&config, &environment, &request, || {

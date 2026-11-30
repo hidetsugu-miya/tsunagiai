@@ -82,10 +82,18 @@ const PUSH_ACK_TIMEOUT: Duration = Duration::from_secs(10);
 const PUSH_ACK_TIMEOUT: Duration = Duration::from_millis(300);
 /// How long `Hub::push` takes in all: the wait for the line, the push and the answer.
 const PUSH_WAIT: Duration = Duration::from_secs(15);
+/// How long the daemon waits for the app's answer to a `db.query` (D-11, #1730): the longest run of the app (`database::query::RUN_LIMIT`: the script of a connection that is not open, 120 seconds, its login, 15, the connection of the query, 15, and the statement, 35) fits, with room to spare.
+const DB_QUERY_ACK: Duration = Duration::from_secs(190);
+#[cfg(not(test))]
+const DB_QUERY_ACK_TIMEOUT: Duration = DB_QUERY_ACK;
+#[cfg(test)]
+const DB_QUERY_ACK_TIMEOUT: Duration = Duration::from_secs(2);
+/// How long `Hub::push` takes in all for a `db.query`.
+const DB_QUERY_WAIT: Duration = Duration::from_secs(195);
 /// The pushes that wait for the connection at once.
 const PUSH_QUEUE: usize = 8;
 /// The most bytes of the value a handler gives back for one push; more is answered as a refusal, so that the answer (and the daemon's reply to the `tsunagiai-mcp`) stays under `MAX_PAYLOAD`.
-const MAX_RESULT: usize = MAX_PAYLOAD - 1024;
+pub const MAX_RESULT: usize = MAX_PAYLOAD - 1024;
 const NOT_CONNECTED: &str = "アプリがつながっていません";
 
 const REMOTE_DIR: &str = "remote";
@@ -809,6 +817,28 @@ pub struct PushRequest {
     pub params: Value,
 }
 
+/// How long a push waits: for the app's answer (`ack`), and in all (`whole`: the wait for the line, the push and the answer).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct PushWaits {
+    ack: Duration,
+    whole: Duration,
+}
+
+/// The waits of `request`: `PUSH_ACK_TIMEOUT` and `PUSH_WAIT`, except for `db.query`, which may start a script and run a statement (D-11, #1730). The daemon reads the method for this and nothing else of the request.
+fn waits(request: &PushRequest) -> PushWaits {
+    if request.method == crate::database::query::QUERY_METHOD {
+        PushWaits {
+            ack: DB_QUERY_ACK_TIMEOUT,
+            whole: DB_QUERY_WAIT,
+        }
+    } else {
+        PushWaits {
+            ack: PUSH_ACK_TIMEOUT,
+            whole: PUSH_WAIT,
+        }
+    }
+}
+
 /// One push on its way to the app, and where the answer of the app goes.
 struct Delivery {
     request: PushRequest,
@@ -841,7 +871,7 @@ impl Hub {
             .clone()
             .ok_or(NOT_CONNECTED)?;
         let (done, answer) = oneshot::channel();
-        timeout(PUSH_WAIT, async {
+        timeout(waits(&request).whole, async {
             sender
                 .send(Delivery { request, done })
                 .await
@@ -871,7 +901,7 @@ where
         .send(Message::Binary(frame.into()))
         .await
         .map_err(|_| BROKEN.to_owned())?;
-    let answer = timeout(PUSH_ACK_TIMEOUT, next_binary(socket))
+    let answer = timeout(waits(request).ack, next_binary(socket))
         .await
         .map_err(|_| "アプリが時間内に答えませんでした".to_owned())?
         .and_then(|frame| channel.open(&frame))
@@ -903,6 +933,10 @@ where
         tokio::select! {
             delivery = deliveries.recv() => {
                 let delivery = delivery?;
+                // The one who pushed gave up while this waited its turn (`Hub::push` ran out of time and failed): the app is not asked, or the request it was told had failed would be done later.
+                if delivery.done.is_closed() {
+                    continue;
+                }
                 let answer = deliver(socket, channel, &delivery.request).await;
                 let broken = answer.is_err();
                 let _ = delivery.done.send(answer.and_then(|app| app));
@@ -1002,7 +1036,7 @@ pub async fn push_to_daemon_result(
 ) -> Result<Option<Value>, String> {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let send = serde_json::to_vec(request).map_err(|e| e.to_string())?;
-    timeout(PUSH_WAIT + HANDSHAKE_DEADLINE, async {
+    timeout(waits(request).whole + HANDSHAKE_DEADLINE, async {
         let mut stream = tokio::net::UnixStream::connect(push_socket(config))
             .await
             .map_err(|_| "サーバーが動いていません".to_owned())?;
@@ -3391,6 +3425,81 @@ mod tests {
             served.hub.push(request("lsp.settings")).await,
             Err("答えが大きすぎます".to_owned())
         );
+        served.task.abort();
+        std::fs::remove_dir_all(&served.config).unwrap();
+    }
+
+    /// A handler that answers every request with `result` after `pause`.
+    fn answering_after(pause: Duration, result: Value) -> PushHandler {
+        Arc::new(move |_| {
+            let result = result.clone();
+            Box::pin(async move {
+                tokio::time::sleep(pause).await;
+                Ok(Some(result))
+            })
+        })
+    }
+
+    #[test]
+    fn only_a_db_query_waits_longer_than_the_other_pushes() {
+        let other = waits(&request("lsp.settings"));
+        assert_eq!(
+            other,
+            PushWaits {
+                ack: PUSH_ACK_TIMEOUT,
+                whole: PUSH_WAIT
+            }
+        );
+        assert_eq!(waits(&request("preview.open")), other);
+        assert_eq!(waits(&request("db.profiles")), other);
+        let query = waits(&request("db.query"));
+        assert!(query.ack > other.ack && query.whole > other.whole);
+        assert!(query.whole > query.ack);
+        // The longest run of the app fits in the wait for its answer (the one of production, not the short one of the tests), and that in the wait in all.
+        let run = crate::database::query::RUN_LIMIT;
+        assert!(DB_QUERY_ACK > run);
+        assert!(DB_QUERY_WAIT > DB_QUERY_ACK);
+    }
+
+    #[tokio::test]
+    async fn a_push_whose_sender_gave_up_while_it_waited_is_not_given_to_the_app() {
+        let served = served("net-push-gave-up").await;
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let _app = subscribed(&served, recording(&seen, None)).await;
+        // Let the connection attach, then queue a push whose answer nobody waits for any more (`Hub::push` timed out and dropped it).
+        served.hub.push(request("first")).await.unwrap();
+        let sender = served.hub.app.lock().unwrap().clone().unwrap();
+        let (done, answer) = oneshot::channel();
+        drop(answer);
+        sender
+            .send(Delivery {
+                request: request("gave-up"),
+                done,
+            })
+            .await
+            .unwrap();
+        served.hub.push(request("after")).await.unwrap();
+        assert_eq!(*seen.lock().unwrap(), [request("first"), request("after")]);
+        served.task.abort();
+        std::fs::remove_dir_all(&served.config).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_db_query_may_take_longer_to_answer_than_another_push_may() {
+        // The app answers after more than the other pushes wait for.
+        let slow = PUSH_ACK_TIMEOUT * 2;
+        let served = served("net-push-long").await;
+        let _app = subscribed(&served, answering_after(slow, json!("{\"rows\":[]}"))).await;
+        assert_eq!(
+            served.hub.push(request("db.query")).await,
+            Ok(Some(json!("{\"rows\":[]}")))
+        );
+        served.task.abort();
+        std::fs::remove_dir_all(&served.config).unwrap();
+        let served = self::served("net-push-long-other").await;
+        let _app = subscribed(&served, answering_after(slow, json!("{}"))).await;
+        let error = served.hub.push(request("lsp.settings")).await.unwrap_err();
+        assert!(error.contains("答えませんでした"), "{error}");
         served.task.abort();
         std::fs::remove_dir_all(&served.config).unwrap();
     }
