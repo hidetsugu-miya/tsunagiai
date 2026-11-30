@@ -6,7 +6,7 @@ import { setNotice } from "./error-card.js";
 import { CLOSE_SVG, SUMMARY_SVG } from "./icons.js";
 import { invoke } from "./ipc.js";
 import { mailText } from "./mail-text.js";
-import type { OpenThread } from "./thread.js";
+import type { OpenThread } from "./mail-message.js";
 
 type State = { phase: "loading" } | { phase: "done"; points: string[]; open: boolean } | { phase: "failed"; error: string };
 

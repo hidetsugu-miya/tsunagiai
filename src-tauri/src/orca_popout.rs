@@ -101,6 +101,16 @@ pub struct PopoutTodo {
     pub id: String,
 }
 
+/// The mail thread that a mail's tab (M-15) shows: the account address and the thread id (Gmail thread id or iCloud hex thread id). The tab's id is `mail:{account}/{id}`, its project is `mail` and it has no environment or right pane.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(test, derive(TS))]
+#[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
+#[serde(rename_all = "camelCase")]
+pub struct PopoutMail {
+    pub account: String,
+    pub id: String,
+}
+
 /// What a window shows, by the kind of the tab.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
@@ -114,6 +124,7 @@ pub enum PopoutContent {
     Definition(PopoutDefinition),
     Database(PopoutDatabase),
     Todo(PopoutTodo),
+    Mail(PopoutMail),
 }
 
 /// The worktree that the right pane of a window (A-46, A-18) shows: its path, the heading (`{repo} ・ {branch}`), and its git branch (null when the branch is no button of A-25).
@@ -343,6 +354,33 @@ fn check_task_id(id: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// The project of the tab of a mail thread (M-15): the Mail screen is no Orca project, so the key is a fixed one that no Orca project has (those begin `proj_`).
+const MAIL_PROJECT: &str = "mail";
+/// The most that an account email address holds.
+const MAX_MAIL_ACCOUNT: usize = 320;
+/// The most that the id of a mail thread holds (an iCloud hex thread id can reach 1,996 bytes).
+const MAX_MAIL_ID: usize = MAX_TEXT;
+
+fn check_mail_account(account: &str) -> Result<(), String> {
+    if account.is_empty()
+        || account.len() > MAX_MAIL_ACCOUNT
+        || !account.contains('@')
+        || account
+            .chars()
+            .any(|c| c.is_control() || c.is_whitespace() || c == '/')
+    {
+        return Err("アカウントが正しくありません".into());
+    }
+    Ok(())
+}
+
+fn check_mail_id(id: &str) -> Result<(), String> {
+    if id.is_empty() || id.len() > MAX_MAIL_ID || !id.bytes().all(|b| b.is_ascii_alphanumeric()) {
+        return Err("メールが正しくありません".into());
+    }
+    Ok(())
+}
+
 fn check_connection_name(name: &str) -> Result<(), String> {
     if name.len() > MAX_TEXT || name.chars().any(char::is_control) {
         return Err("接続の名前が正しくありません".into());
@@ -425,6 +463,18 @@ fn check(tab: &PopoutTab) -> Result<(), String> {
                 || tab.files.is_some()
             {
                 return Err("タスクのタブが正しくありません".into());
+            }
+        }
+        PopoutContent::Mail(m) => {
+            // The tab is the mail thread's own (`mail:{account}/{id}`), of the Mail screen: no Orca project, no place and no right pane of its own.
+            check_mail_account(&m.account)?;
+            check_mail_id(&m.id)?;
+            if tab.tab != format!("mail:{}/{}", m.account, m.id)
+                || tab.project != MAIL_PROJECT
+                || tab.environment.is_some()
+                || tab.files.is_some()
+            {
+                return Err("メールのタブが正しくありません".into());
             }
         }
         PopoutContent::Database(d) => {
@@ -571,25 +621,32 @@ impl Table {
         }
     }
 
-    /// The slot of a window of a development-screen tab (any tab but a Todo window T-11).
+    /// The slot of a window of a development-screen tab (any tab but a Todo window T-11 or a Mail window M-15).
     fn dev_slot(&self, label: &str) -> Result<&Slot, String> {
         let slot = self
             .slots
             .get(label)
             .ok_or("このウィンドウにタブがありません")?;
-        if matches!(slot.tab.content, PopoutContent::Todo(_)) {
+        if matches!(
+            slot.tab.content,
+            PopoutContent::Todo(_) | PopoutContent::Mail(_)
+        ) {
             return Err("このウィンドウには右ペインがありません".into());
         }
         Ok(slot)
     }
 
-    /// The slot of a window that has a right pane of its own (any development-screen tab with a worktree; a Todo tab has none).
+    /// The slot of a window that has a right pane of its own (any development-screen tab with a worktree; Todo and Mail tabs have none).
     fn files_slot(&self, label: &str) -> Result<&Slot, String> {
         let slot = self
             .slots
             .get(label)
             .ok_or("このウィンドウにタブがありません")?;
-        if matches!(slot.tab.content, PopoutContent::Todo(_)) || slot.tab.files.is_none() {
+        if matches!(
+            slot.tab.content,
+            PopoutContent::Todo(_) | PopoutContent::Mail(_)
+        ) || slot.tab.files.is_none()
+        {
             return Err("このウィンドウにはファイル欄がありません".into());
         }
         Ok(slot)
@@ -2236,5 +2293,119 @@ mod tests {
         for bad in ["", "a-b", "a/b", &"a".repeat(MAX_TASK_ID + 1)] {
             assert!(table.open_todo_of("tab-1", bad.into()).is_err(), "{bad}");
         }
+    }
+
+    fn mail_tab(account: &str, id: &str) -> PopoutTab {
+        PopoutTab {
+            tab: format!("mail:{account}/{id}"),
+            project: MAIL_PROJECT.into(),
+            title: "件名".into(),
+            status: OrcaStatus::Done,
+            label: "".into(),
+            environment: None,
+            files: None,
+            content: PopoutContent::Mail(PopoutMail {
+                account: account.into(),
+                id: id.into(),
+            }),
+        }
+    }
+
+    #[test]
+    fn mail_tab_validates_fields_and_roundtrips_json() {
+        // Gmail thread ID and long iCloud hex thread ID both pass.
+        let gmail = mail_tab("alice@example.com", "18c3f0a1b2");
+        assert!(check(&gmail).is_ok());
+        assert!(!has_document(&gmail.content));
+        let icloud = mail_tab("alice@icloud.com", &"3c6162".repeat(40));
+        assert!(check(&icloud).is_ok());
+
+        // JSON roundtrip matches the frontend payload shape.
+        let json = serde_json::json!({
+            "tab": "mail:alice@example.com/18c3f0a1b2",
+            "project": "mail",
+            "title": "件名",
+            "status": "done",
+            "label": "",
+            "environment": null,
+            "files": null,
+            "content": { "kind": "mail", "account": "alice@example.com", "id": "18c3f0a1b2" }
+        });
+        let decoded: PopoutTab = serde_json::from_value(json.clone()).unwrap();
+        assert_eq!(decoded, gmail);
+        assert_eq!(serde_json::to_value(&decoded).unwrap(), json);
+
+        // Invalid account.
+        for bad_account in [
+            "",
+            "no-at-sign",
+            "a/b@example.com",
+            "a b@example.com",
+            "a\nb@example.com",
+            &format!("{}@example.com", "a".repeat(MAX_MAIL_ACCOUNT)),
+        ] {
+            let t = mail_tab(bad_account, "t1");
+            assert!(check(&t).is_err(), "account: {bad_account:?}");
+        }
+
+        // Invalid thread id (empty, control chars, slash, traversal, over length).
+        for bad_id in [
+            "",
+            "a/b",
+            "../t1",
+            "t1..t2",
+            "t1\nt2",
+            "t1 t2",
+            "t1-t2",
+            &"a".repeat(MAX_MAIL_ID + 1),
+        ] {
+            let t = mail_tab("alice@example.com", bad_id);
+            assert!(check(&t).is_err(), "id: {bad_id:?}");
+        }
+
+        // Mismatched tab id or project.
+        let mut bad_tab = mail_tab("alice@example.com", "t1");
+        bad_tab.tab = "mail:bob@example.com/t1".into();
+        assert!(check(&bad_tab).is_err());
+
+        let mut bad_project = mail_tab("alice@example.com", "t1");
+        bad_project.project = "proj_1".into();
+        assert!(check(&bad_project).is_err());
+
+        // environment or files present is rejected.
+        let mut with_env = mail_tab("alice@example.com", "t1");
+        with_env.environment = Some("env1".into());
+        assert!(check(&with_env).is_err());
+
+        let mut with_files = mail_tab("alice@example.com", "t1");
+        with_files.files = Some(PopoutFiles {
+            path: "/work/a".into(),
+            label: "a".into(),
+            branch: None,
+        });
+        assert!(check(&with_files).is_err());
+    }
+
+    #[test]
+    fn mail_window_refuses_right_pane_slots() {
+        let mut table = Table::default();
+        let (label, made) = table.open(mail_tab("alice@example.com", "t1")).unwrap();
+        assert!(made);
+        assert!(table.dev_slot(&label).is_err());
+        assert!(table.files_slot(&label).is_err());
+        assert!(table
+            .open_file_of(&label, "/work/a".into(), "a.rs".into())
+            .is_err());
+        assert!(table.open_todo_of(&label, "abc123".into()).is_err());
+        assert!(table.open_jira_of(&label, "APP-1".into(), 1).is_err());
+        assert!(table
+            .open_database_table_of(
+                &label,
+                "p1".into(),
+                "Local".into(),
+                "shop".into(),
+                "orders".into()
+            )
+            .is_err());
     }
 }

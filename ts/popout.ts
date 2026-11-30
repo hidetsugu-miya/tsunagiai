@@ -29,8 +29,9 @@ import { closeDiff, openDiff, refreshDiffs, showDiffs } from "./orca-diff.js";
 import { type FilesContext, type FilesMode, filesShown, initOrcaFiles, openFilesAs, refreshFiles, syncFiles, toggleFiles } from "./orca-files.js";
 import { initOrcaJira, refreshOrcaJira, syncOrcaJira } from "./orca-jira.js";
 import { initLsp } from "./orca-lsp.js";
-import { databaseIcon, definitionIcon, diffIcon, fileIcon, lockIcon, statusIcon, todoIcon } from "./orca-status.js";
+import { databaseIcon, definitionIcon, diffIcon, fileIcon, lockIcon, mailIcon, statusIcon, todoIcon } from "./orca-status.js";
 import { drawOrcaTodoList, initOrcaTodo, orcaTodoShown, syncOrcaTodo } from "./orca-todo.js";
+import { showMail } from "./mail-window.js";
 import { todoState } from "./todo-data.js";
 import { showTodo } from "./todo-window.js";
 import { applyTerminalFont, applyTerminalTheme, hideTerminals, initOrcaTerminal, showTerminals, type TermSource } from "./orca-terminal.js";
@@ -95,6 +96,17 @@ const shows: { [K in PopoutTab["content"]["kind"]]: (tab: PopoutTab & { content:
       gone: () => void invoke("orca_popout_close").catch(fail),
     });
   },
+  mail: (tab) => {
+    showBody("mail");
+    showMail(tab.content.account, tab.content.id, tab.title, {
+      fail,
+      named: (name) => {
+        $("popout-name").textContent = name;
+        document.title = name;
+      },
+      gone: () => void invoke("orca_popout_close").catch(fail),
+    });
+  },
 };
 
 // The diff, the definition or the database tab that this page opened from the conditions of its tab: it is opened again only when the tab's conditions are other than the ones it was opened with (the screen gives the tab at each change of its name or status too).
@@ -110,11 +122,12 @@ function showDocument(tab: PopoutTab, open: () => string, close: (id: string) =>
   show([{ id: opened.id, host: $("popout-file") }]);
 }
 
-// The body is the terminal, the editor (a file, a diff, a definition, a database) or the detail of a task of the tab (a window shows one tab).
-function showBody(shown: "term" | "file" | "todo") {
+// The body is the terminal, the editor (a file, a diff, a definition, a database), the detail of a task, or the detail of a mail thread (a window shows one tab).
+function showBody(shown: "term" | "file" | "todo" | "mail") {
   $("popout-term").hidden = shown !== "term";
   $("popout-file").hidden = shown !== "file";
   $("popout-todo").hidden = shown !== "todo";
+  $("popout-mail").hidden = shown !== "mail";
 }
 
 function showFile(tab: PopoutTab & { content: { kind: "file" } }) {
@@ -154,10 +167,11 @@ function iconOf(tab: PopoutTab) {
   if (content.kind === "definition") return definitionIcon();
   if (content.kind === "database") return databaseIcon();
   if (content.kind === "todo") return todoIcon();
+  if (content.kind === "mail") return mailIcon();
   return statusIcon(tab.status, tab.label);
 }
 
-const hasRightPane = (tab: PopoutTab | null) => tab !== null && tab.content.kind !== "todo";
+const hasRightPane = (tab: PopoutTab | null) => tab !== null && tab.content.kind !== "todo" && tab.content.kind !== "mail";
 
 function filesContextOf(tab: PopoutTab | null): FilesContext | null {
   if (!hasRightPane(tab)) return null;
@@ -267,6 +281,11 @@ async function drawLook() {
   const root = document.documentElement.style;
   if (fonts.editor.family) root.setProperty("--editor-family", `${JSON.stringify(fonts.editor.family)}, ui-monospace, Menlo, monospace`);
   root.setProperty("--editor-size", `${fonts.editor.size}px`);
+  if (fonts.app.family) root.setProperty("--ff-app", `${JSON.stringify(fonts.app.family)}, -apple-system, sans-serif`);
+  if (fonts.app.size !== 14) root.setProperty("--fs-app", String(fonts.app.size / 14));
+  if (fonts.mail.family) root.setProperty("--ff-mail", `${JSON.stringify(fonts.mail.family)}, var(--ff-base)`);
+  if (fonts.mail.size !== 14) root.setProperty("--fs-mail", String(fonts.mail.size / 14));
+  if (fonts.mono.family) root.setProperty("--ff-mono", `${JSON.stringify(fonts.mono.family)},`);
   const colorsOf = (name: string) => themes.themes.find((t) => t.name === name)?.colors;
   const [light, dark] = [colorsOf(themes.selection.light), colorsOf(themes.selection.dark)];
   applyTerminalTheme(light && dark ? { light, dark, appearance: themes.selection.appearance } : null);

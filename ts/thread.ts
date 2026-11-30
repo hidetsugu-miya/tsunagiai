@@ -1,31 +1,24 @@
-// The thread detail view (M-2, M-14): shown in the right pane (#mail-side) with a tab strip (#mail-tabbar / #mail-tabs), the messages of the selected thread, their folding, the row of its operations and the reply field (shown by the reply button of the latest message).
-import type { MessageDetail } from "./bindings/MessageDetail";
+// The thread detail view (M-2, M-14, M-15): shown in the right pane (#mail-side) with a tab strip (#mail-tabbar / #mail-tabs), the messages of the selected thread, their folding, the row of its operations and the reply field (shown by the reply button of the latest message).
+import type { PopoutTab } from "./bindings/PopoutTab";
 import type { ThreadDetail } from "./bindings/ThreadDetail";
-import { $, span, tag } from "./dom.js";
-import { avatarColor, formatDate, formatDetailDate, initials, unescapeHtml } from "./format.js";
-import { CLOSE_SVG, PERSON_SVG, RETURN_SVG } from "./icons.js";
+import { $, tag } from "./dom.js";
+import { CLOSE_SVG, POPOUT_SVG } from "./icons.js";
 import { applySync, load, removeRow } from "./inbox.js";
 import { rows, setReadState, updateBadge } from "./inbox-rows.js";
 import { invoke } from "./ipc.js";
-import { autoFit, fitAfterImages, frameObserver, linkTextUrls, plainBody, routeLinks, withBodyCsp } from "./mail-frame.js";
-import { externalImages, knownSenders, offerImages, resetImageBars, showCidImages, type ThreadCtx } from "./mail-images.js";
+import { frameObserver } from "./mail-frame.js";
+import { knownSenders, resetImageBars, type ThreadCtx } from "./mail-images.js";
+import { loadingMessage, makeMailTodo, type OpenThread, renderMessage } from "./mail-message.js";
 import { clearSummary, initSummary, renderSummary, summaryPressed } from "./mail-summary.js";
-import { linkify } from "./mail-text.js";
+import { openMenu } from "./menu.js";
 import { currentScreen } from "./nav.js";
-import { bindReply, discardReplyDraft, initReply, openReply, resetReply, saveReplyDraft, type ReplyTarget } from "./mail-reply.js";
+import { bindReply, discardReplyDraft, initReply, resetReply, saveReplyDraft, type ReplyTarget } from "./mail-reply.js";
+import { endAccountMailPopouts, focusPopout, initMailPopout, popOut } from "./orca-popout.js";
 import { initSplit, type SplitHandle } from "./split.js";
-import { makeTodo } from "./todo-add.js";
 import { logError, showFailure } from "./error-card.js";
 import { syncSummaryButton } from "./view.js";
 
-// The thread shown in the detail view and its list row (null for a thread opened from Todo that the list does not hold).
-export interface OpenThread {
-  id: string;
-  account: string;
-  li: HTMLLIElement | null;
-  messages: MessageDetail[];
-  subject: string;
-}
+export type { OpenThread };
 export const opened: { current: OpenThread | null } = { current: null };
 
 // The thread the detail view is waiting for, or shows a failure for, in place of `opened` (which is empty until the thread arrives).
@@ -126,6 +119,10 @@ function drawTabs() {
     close.innerHTML = CLOSE_SVG;
     close.onclick = () => closeMailTab(tab.key);
     wrap.append(select, close);
+    wrap.oncontextmenu = (e) => {
+      e.preventDefault();
+      openMenu(select, [{ label: "別ウィンドウで開く", color: "var(--accent)", icon: POPOUT_SVG, current: false, pick: () => void popOutMailTab(tab.key) }]);
+    };
     return wrap;
   });
   $("mail-tabs").replaceChildren(...nodes);
@@ -133,133 +130,28 @@ function drawTabs() {
   $("mail-tabs").querySelector<HTMLElement>('[aria-selected="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
 }
 
-// The header of an open message: avatar, sender, recipients and date. A div, so the address can be selected;
-// when the message can be folded it acts as a button (`message` adds the click).
-// `replyable` puts the button that shows the reply field (M-10) at the right of the date.
-function openHead(m: MessageDetail, foldable: boolean, replyable: boolean) {
-  const head = document.createElement("div");
-  head.className = "msg-head";
-  if (foldable) {
-    head.setAttribute("role", "button");
-    head.tabIndex = 0;
-  }
-  const avatar = span("msg-avatar", "");
-  avatar.innerHTML = PERSON_SVG;
-  const who = span("who", "");
-  who.append(span("name", m.fromName || m.fromAddress));
-  if (m.fromName) who.append(" ", span("addr", `<${m.fromAddress}>`));
-  if (m.toLabel) who.append(span("to", m.toLabel));
-  const when = span("when", formatDetailDate(m.dateMs));
-  if (!replyable) {
-    head.append(avatar, who, when);
-    return head;
-  }
-  const reply = document.createElement("button");
-  reply.id = "mail-reply-open";
-  reply.className = "icon-btn msg-reply";
-  reply.type = "button";
-  reply.setAttribute("aria-label", "返信");
-  reply.innerHTML = RETURN_SVG;
-  // The button is inside the head that folds the message: neither its click nor Enter and Space may reach it.
-  reply.onclick = (e) => {
-    e.stopPropagation();
-    openReply();
-  };
-  reply.onkeydown = (e) => e.stopPropagation();
-  const side = span("msg-side", "");
-  side.append(when, reply);
-  head.append(avatar, who, side);
-  return head;
-}
+const windowOf = (account: string, id: string) => `mail:${account}/${id}`;
+const popoutOf = (account: string, id: string, title: string): PopoutTab => ({
+  tab: windowOf(account, id),
+  project: "mail",
+  title,
+  status: "done",
+  label: "",
+  environment: null,
+  files: null,
+  content: { kind: "mail", account, id },
+});
 
-// The one line an earlier message of a thread is folded to: small avatar, sender, snippet and date.
-function foldedHead(m: MessageDetail) {
-  const name = m.fromName || m.fromAddress;
-  const head = document.createElement("button");
-  head.className = "msg-head folded";
-  const avatar = span("avatar", initials(name));
-  avatar.style.background = avatarColor(name);
-  const snip = span("snip", "");
-  snip.append(span("name", name), ` ${unescapeHtml(m.snippet)}`);
-  head.append(avatar, snip, span("when", formatDate(m.dateMs)));
-  return head;
-}
+// Brings the popout window of `(account, id)` to the front if one exists; false otherwise (M-15).
+export const focusMailPopout = (account: string, id: string) => focusPopout(windowOf(account, id));
 
-// `ctx` is the open thread's.
-// `folded` starts the message as one line; the head toggles it. A thread's only message has no toggle.
-// `replyable` is the message the reply goes to: its head has the reply button.
-function message(m: MessageDetail, ctx: ThreadCtx, folded: boolean, foldable: boolean, replyable: boolean) {
-  const article = document.createElement("article");
-  const open = openHead(m, foldable, replyable);
-  const body = document.createElement("div");
-  body.className = "msg-body";
-  article.append(open, body);
-  // A folded message is built when it is first opened, so its images are not fetched while it is out of sight.
-  const build = () => {
-    if (m.html) {
-      // No allow-scripts: scripts do not run. allow-same-origin only lets this page read the document's height and rewrite its links.
-      // allow-top-navigation-by-user-activation lets a click on a link navigate the top window, and only a click; Rust's on_navigation
-      // always cancels that and opens the browser (see `routeLinks`).
-      // Invariant: never add allow-scripts, allow-popups, allow-forms or allow-top-navigation, and never widen the sandbox beyond these two.
-      // With the page's origin shared, the missing allow-scripts (backed by the CSP's script-src 'self') is the only guard.
-      const frame = document.createElement("iframe");
-      frame.setAttribute("sandbox", "allow-same-origin allow-top-navigation-by-user-activation");
-      frame.srcdoc = withBodyCsp(plainBody(m.body));
-      autoFit(frame, (doc) => {
-        linkTextUrls(doc);
-        routeLinks(doc);
-        ctx.cids.then((byMessage) => {
-          if (ctx.stale()) return;
-          if (!byMessage[m.id]) return;
-          showCidImages(doc, byMessage[m.id]);
-          fitAfterImages(frame);
-        });
-        const urls = externalImages(doc);
-        if (urls.length) offerImages(m, frame, urls, ctx);
-      });
-      body.append(frame);
-    } else {
-      const text = document.createElement("div");
-      text.className = "plain";
-      text.append(...linkify(m.body));
-      body.append(text);
-    }
-  };
-  if (foldable) {
-    const line = foldedHead(m);
-    article.prepend(line);
-    open.setAttribute("aria-expanded", "true");
-    line.setAttribute("aria-expanded", "false");
-    // A frame folded after it was fitted is 0 wide when the message reopens; `frameObserver` fits it again.
-    const fold = (folded: boolean) => {
-      article.classList.toggle("folded", folded);
-      line.hidden = !folded;
-      open.hidden = folded;
-      body.hidden = folded;
-      if (!folded && !body.firstChild) build();
-    };
-    // The head that was clicked goes away, so the focus moves to its counterpart.
-    line.onclick = () => {
-      fold(false);
-      open.focus();
-    };
-    // Dragging over the address to copy it ends in a click; it must not fold the message.
-    open.onclick = () => {
-      if (getSelection()!.toString()) return;
-      fold(true);
-      line.focus();
-    };
-    open.onkeydown = (e) => {
-      if (e.key !== "Enter" && e.key !== " ") return;
-      e.preventDefault();
-      fold(true);
-      line.focus();
-    };
-    fold(folded);
-  } else {
-    build();
-  }
-  return article;
+// Takes the tab out of `#mail-tabs` (selecting its neighbor and dropping its reply draft) and opens it in a popout window (M-15).
+async function popOutMailTab(key: string) {
+  const tab = tabs.find((t) => t.key === key);
+  if (!tab) return;
+  const title = tab.subject || "(件名なし)";
+  closeMailTab(key);
+  await popOut(popoutOf(tab.account, tab.id, title));
 }
 
 // Marks a just-opened unread thread read in Gmail and in its row, if the list has one. A failure is shown, the row stays unread.
@@ -281,34 +173,6 @@ async function markRead(account: string, id: string) {
 
 // The buttons of the row above the subject (#thread-actions) that act on the loaded thread. They are disabled until it arrives.
 const ACTIONS = ["thread-summary", "thread-todo", "trash", "archive"];
-
-// What the detail view holds until the thread arrives: the sender the list row has (none for a thread opened from Todo with no row),
-// and in the body's place a note and gray lines. The body is returned, so a failure can take its place.
-function loadingMessage(fromName = "", fromAddress = "") {
-  const article = document.createElement("article");
-  const head = document.createElement("div");
-  head.className = "msg-head";
-  const avatar = span("msg-avatar", "");
-  avatar.innerHTML = PERSON_SVG;
-  const who = span("who", "");
-  if (fromName || fromAddress) {
-    who.append(span("name", fromName || fromAddress));
-    if (fromName) who.append(" ", span("addr", `<${fromAddress}>`));
-  }
-  head.append(avatar, who);
-  const body = document.createElement("div");
-  body.className = "msg-body";
-  body.setAttribute("role", "status");
-  const note = document.createElement("div");
-  note.className = "msg-loading";
-  note.append(span("spin", ""), "読み込んでいます…");
-  const bars = document.createElement("div");
-  bars.className = "msg-bars";
-  bars.append(span("", ""), span("", ""), span("", ""));
-  body.append(note, bars);
-  article.append(head, body);
-  return { article, body };
-}
 
 // The thread to draw and where it was opened from.
 interface ThreadTarget {
@@ -346,7 +210,7 @@ function draw(t: ThreadDetail, { id, account, li }: ThreadTarget, seq: number) {
   // Newest first. Only the latest message (the first) is open when the thread has several.
   const several = t.messages.length > 1;
   $("messages").replaceChildren(
-    ...[...t.messages].reverse().map((m, i) => message(m, ctx, several && i > 0, several, i === 0)),
+    ...[...t.messages].reverse().map((m, i) => renderMessage(m, ctx, several && i > 0, several, i === 0)),
   );
   // A Todo still being made from the thread opened before keeps its button until it ends.
   for (const button of ACTIONS) {
@@ -464,11 +328,12 @@ function clearDetailPane() {
   if (currentScreen() === "mail") syncMailSide("list");
 }
 
-// Opens a thread in a tab of the right pane (appending at the end, or selecting its existing tab without duplicating it).
+// Opens a thread in a tab of the right pane (appending at the end, or selecting its existing tab without duplicating it); a thread already open in a popout window is focused instead (M-15).
 export async function openThread(
   { id, account, subject, fromName, fromAddress }: { id: string; account: string; subject?: string; fromName?: string; fromAddress?: string },
   _li: HTMLLIElement | null = null,
 ) {
+  if (focusPopout(windowOf(account, id))) return;
   const key = `${account}/${id}`;
   if (key === selectedKey) {
     if (currentScreen() === "mail") syncMailSide("list");
@@ -500,8 +365,9 @@ export function closeMailTab(key: string) {
   }
 }
 
-// Closes every open tab belonging to `account` (when the account is removed or needs login), keeping the neighbor selection rule.
+// Closes every open tab and popout window belonging to `account` (when the account is removed or needs login), keeping the neighbor selection rule.
 export function closeAccountTabs(account: string) {
+  endAccountMailPopouts(account);
   const removed = tabs.filter((t) => t.account === account);
   if (removed.length === 0) return;
   for (const t of removed) discardReplyDraft(t.key);
@@ -529,7 +395,17 @@ function removeCurrent(command: "archive" | "trash") {
 
 export function initThread() {
   initSummary();
-  initReply(reloadSent);
+  initReply(reloadSent, (account) => applySync(account, { kind: "needsLogin" }));
+  initMailPopout({
+    restore: (account, id, title) => {
+      const r = rows.get(`${account}/${id}`);
+      void openThread(r?.t ?? { id, account, subject: title }, r?.li ?? null);
+    },
+    closed: (account, id) => {
+      discardReplyDraft(`${account}/${id}`);
+    },
+    failed: (e) => showFailure("thread", e),
+  });
   split = initSplit($("mail-screen"), $("mail-split"), {
     min: SIDE_LEAST,
     max: SIDE_MOST,
@@ -541,7 +417,7 @@ export function initThread() {
   $("thread-todo").onclick = () => {
     const current = opened.current;
     if (!current) return;
-    makeTodo(current.account, current.id, $("thread-subject").textContent!, $<HTMLButtonElement>("thread-todo"));
+    makeMailTodo(current.account, current.id, $("thread-subject").textContent!, $<HTMLButtonElement>("thread-todo"));
   };
   $("thread-summary").onclick = () => summaryPressed(opened.current!);
   $("trash").onclick = () => removeCurrent("trash");

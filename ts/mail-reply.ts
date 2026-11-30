@@ -1,7 +1,6 @@
 // The reply field at the bottom of the open thread (M-10), shown when the reply button of the latest message is pressed: the kind of reply, who it goes to as chips, Cc and Bcc, the text (the rich editor, Markdown), the files (M-12), and "送信" / "破棄".
 import type { ReplyChoices } from "./bindings/ReplyChoices";
 import { $ } from "./dom.js";
-import { applySync } from "./inbox.js";
 import { invoke } from "./ipc.js";
 import { type AttachmentsSnapshot, mailAttachments } from "./mail-attach.js";
 import { type RecipientsSnapshot, recipientRows } from "./mail-recipients.js";
@@ -48,6 +47,8 @@ const recipients = recipientRows("mail-reply");
 let attachments: ReturnType<typeof mailAttachments>;
 // Reads the thread again after a reply went out.
 let reload: (target: ReplyTarget) => Promise<void>;
+// Called when send_mail answers null (the account must log in again).
+let onNeedsLogin: (account: string) => void = () => {};
 
 // The text of the reply: the editor takes the place of #mail-reply-body (initReply), and the text is its Markdown.
 const editor = createRichEditor({
@@ -203,7 +204,7 @@ async function send() {
       return;
     }
     // The text stays when the account must log in again.
-    if (done === null) return applySync(sent.account, { kind: "needsLogin" });
+    if (done === null) return onNeedsLogin(sent.account);
     filled = null;
     discard();
     await reload(sent);
@@ -215,8 +216,9 @@ async function send() {
   }
 }
 
-export function initReply(reloadThread: (target: ReplyTarget) => Promise<void>) {
+export function initReply(reloadThread: (target: ReplyTarget) => Promise<void>, needsLogin: (account: string) => void = () => {}) {
   reload = reloadThread;
+  onNeedsLogin = needsLogin;
   mode().onchange = () => fill(mode().value as Mode);
   recipients.init();
   attachments = mailAttachments($("mail-reply"), $("mail-reply-attach"), $<HTMLButtonElement>("mail-reply-attach-open"), "mail-reply", () => target?.account ?? "");

@@ -7,6 +7,7 @@ import { $, composing, isMac, tag } from "./dom.js";
 import { markAllRead, place, pending, row, rowKey, rows, updateBadge } from "./inbox-rows.js";
 import { invoke } from "./ipc.js";
 import { currentScreen } from "./nav.js";
+import { endMailPopout } from "./orca-popout.js";
 import { closeMailTab, opened } from "./thread.js";
 import { hideToast, toast } from "./toast.js";
 import { initUnreadPane } from "./unread-pane.js";
@@ -35,6 +36,7 @@ export async function removeRow(command: "archive" | "trash", account: string, i
   const seq = ++removeSeq;
   pending.add(key);
   closeMailTab(key);
+  endMailPopout(account, id);
   li.remove();
   updateBadge();
   try {

@@ -8,7 +8,7 @@ html, body { height: 100%; }
 /* A-35: the height of the footer, which the pane of the unread also stops at. */
 :root { --footer-h: 36px; }
 body { font-family: var(--ff-base); font-size: calc(14px * var(--fs)); margin: 0; display: flex; }
-#inbox-header, #new-mail-header, #mail-area, #mail-side { --fs: var(--fs-mail, 1); font-family: var(--ff-mail, var(--ff-base)); font-size: calc(14px * var(--fs)); }
+#inbox-header, #new-mail-header, #mail-area, #mail-side, #popout-mail { --fs: var(--fs-mail, 1); font-family: var(--ff-mail, var(--ff-base)); font-size: calc(14px * var(--fs)); }
 #calendar { --fs: var(--fs-calendar, 1); font-family: var(--ff-calendar, var(--ff-base)); font-size: calc(14px * var(--fs)); }
 #projects { --fs: var(--fs-todo-list, 1); font-family: var(--ff-todo-list, var(--ff-base)); font-size: calc(14px * var(--fs)); }
 #todo-body, #todo-side, #todo-handoff, #popout-todo, .orca-todo-tab { --fs: var(--fs-todo-work, 1); font-family: var(--ff-todo-work, var(--ff-base)); font-size: calc(14px * var(--fs)); }
@@ -2079,6 +2079,9 @@ body#popout #orca-files-bar { min-height: 40px; }
 /* T-11: the window of a task holds the detail of the Todo screen (#todo-detail, whose rules apply), scrolled as #todo-pane is. */
 #popout-todo { flex: 1; min-height: 0; overflow-y: auto; padding: 8px 16px 32px; background: var(--surface); }
 #popout-todo ul { list-style: none; margin: 0; padding: 0; }
+/* M-15: the window of a mail thread holds the detail of the Mail screen (#thread, whose rules apply), scrolled as #mail-pane is. */
+#popout-mail { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; padding: 0 24px 0 32px; container-type: size; background: var(--surface); }
+#popout-mail > #thread:not([hidden]) { flex: 1 0 auto; display: flex; flex-direction: column; }
 /* The host of a Claude Code pane (A-36), as `#orca-panes .orca-term` is the host of an Orca terminal: the box of the terminal fills it. */
 .claude-code-pane { position: relative; flex: 1; min-height: 0; background: var(--term-bg); }
 .orca-drop { position: fixed; z-index: 30; box-sizing: border-box; border: 2px solid var(--accent); border-radius: 8px; background: var(--soft); opacity: .6; pointer-events: none; }

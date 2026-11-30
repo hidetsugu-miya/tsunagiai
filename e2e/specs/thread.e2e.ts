@@ -1,4 +1,4 @@
-import { account, boot, callsOf, claudeKeyReady, icloudAccount, icloudInbox, claudeLoggedOut, claudeReady, connection, count, holds, inbox, mock, onceId, rejects, release, rowOf, textsOf, threadDetail, threadLoaded, waitForCalls, waitForCount, CARDS, CARD, waitForCard, waitForLog } from "../support";
+import { account, boot, callsOf, claudeKeyReady, icloudAccount, icloudInbox, claudeLoggedOut, claudeReady, connection, count, holds, inbox, mock, onceId, rejects, release, rowOf, sendPopout, textsOf, threadDetail, threadLoaded, waitForCalls, waitForCount, CARDS, CARD, waitForCard, waitForLog } from "../support";
 import type { HeldThread } from "../../ts/bindings/HeldThread";
 import type { ThreadRefresh } from "../../ts/bindings/ThreadRefresh";
 
@@ -1361,5 +1361,160 @@ describe("mail detail tabs and layout (M-14)", () => {
     } finally {
       await browser.setWindowSize(initial.width, initial.height);
     }
+  });
+});
+
+describe("mail popout (M-15)", () => {
+  const windowOf = (id: string, title: string, acct = account) => ({
+    tab: `mail:${acct}/${id}`,
+    project: "mail",
+    title,
+    status: "done",
+    label: "",
+    environment: null,
+    files: null,
+    content: { kind: "mail", account: acct, id },
+  });
+  const tabTitles = () => textsOf("#mail-tabs .orca-tab-title");
+  const selectedTitle = () => browser.execute(() => document.querySelector('#mail-tabs .orca-tab-btn[aria-selected="true"] .orca-tab-title')?.textContent ?? null);
+  const rightClickTab = (key: string) =>
+    browser.execute((id, k) => {
+      if (!window.__e2e_once__(id)) return;
+      const el = document.querySelector<HTMLElement>(`#mail-tabs [data-tab="${CSS.escape(k)}"]`);
+      el?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    }, onceId(), key);
+
+  async function openTwoTabs() {
+    await boot({ inbox: inbox() });
+    await waitForCount("#unread-threads li", 2);
+    await mock("set_read", true);
+    await mock("thread", threadDetail("First unread", "Body 1", false));
+    await rowOf("unread-threads", "First unread").$(".subject").click();
+    await threadLoaded();
+    await mock("thread", threadDetail("Second unread", "Body 2", false));
+    await rowOf("unread-threads", "Second unread").$(".subject").click();
+    await threadLoaded();
+    expect(await tabTitles()).toEqual(["First unread", "Second unread"]);
+  }
+
+  async function popOutTab(key: string) {
+    await rightClickTab(key);
+    await $('.menu[role="menu"] button').click();
+  }
+
+  it("opens context menu on right-click, calls orca_popout_open, removes the tab, and selects neighbor", async () => {
+    await openTwoTabs();
+    await mock("thread", threadDetail("First unread", "Body 1", false));
+    await (await $$("#mail-tabs .orca-tab-btn"))[0].click();
+    await threadLoaded();
+    expect(await selectedTitle()).toBe("First unread");
+
+    await rightClickTab(`${account}/t1`);
+    expect(await textsOf('.menu[role="menu"] > *')).toEqual(["別ウィンドウで開く"]);
+    expect(await count('.menu[role="menu"] svg')).toBe(1);
+
+    const opened = await mock("orca_popout_open", "tab-1");
+    await mock("thread", threadDetail("Second unread", "Body 2", false));
+    await $('.menu[role="menu"] button').click();
+    expect(await waitForCalls(opened)).toEqual([{ tab: windowOf("t1", "First unread") }]);
+    expect(await tabTitles()).toEqual(["Second unread"]);
+    expect(await selectedTitle()).toBe("Second unread");
+  });
+
+  it("restores the tab at the end and shows an error card when orca_popout_open fails", async () => {
+    await openTwoTabs();
+    const opened = await mock("orca_popout_open", rejects("別ウィンドウを開けませんでした: test"));
+    await mock("thread", threadDetail("First unread", "Body 1", false));
+    await popOutTab(`${account}/t1`);
+    await waitForCalls(opened);
+    await expect($(CARD)).toHaveText("別ウィンドウを開けませんでした: test");
+    expect(await tabTitles()).toEqual(["Second unread", "First unread"]);
+    expect(await selectedTitle()).toBe("First unread");
+  });
+
+  it("focuses existing popout window instead of opening a duplicate tab", async () => {
+    await openTwoTabs();
+    await mock("orca_popout_open", "tab-1");
+    await popOutTab(`${account}/t1`);
+    await waitForCalls("orca_popout_open");
+
+    const focused = await mock("orca_popout_focus", null);
+    await rowOf("unread-threads", "First unread").$(".subject").click();
+    expect(await waitForCalls(focused)).toEqual([{ tab: `mail:${account}/t1` }]);
+    expect(await tabTitles()).toEqual(["Second unread"]);
+
+    // Unread pane also focuses the popout without creating a duplicate tab.
+    await $("#footer-bell").click();
+    await expect($("#unread-pane")).toBeDisplayed();
+    await (await $$("#unread-pane-list li[data-kind='mail']"))[0].click();
+    expect(await waitForCalls(focused, 2)).toEqual([{ tab: `mail:${account}/t1` }, { tab: `mail:${account}/t1` }]);
+    expect(await tabTitles()).toEqual(["Second unread"]);
+  });
+
+  it("handles restore and close actions from the popout window", async () => {
+    await openTwoTabs();
+    await mock("orca_popout_open", "tab-1");
+    await popOutTab(`${account}/t1`);
+    await waitForCalls("orca_popout_open");
+
+    const ended = await mock("orca_popout_end", null);
+    await mock("thread", threadDetail("First unread", "Body 1", false));
+    await sendPopout({ kind: "restore", tab: `mail:${account}/t1` });
+    expect(await waitForCalls(ended)).toEqual([{ tab: `mail:${account}/t1` }]);
+    await threadLoaded();
+    expect(await tabTitles()).toEqual(["Second unread", "First unread"]);
+    expect(await selectedTitle()).toBe("First unread");
+
+    // Pop out again and close via red button: ends window and leaves no tab, then row click opens a tab again.
+    await mock("thread", threadDetail("Second unread", "Body 2", false));
+    await popOutTab(`${account}/t1`);
+    await waitForCalls("orca_popout_open", 2);
+    await threadLoaded();
+    await sendPopout({ kind: "close", tab: `mail:${account}/t1` });
+    expect(await waitForCalls(ended, 2)).toEqual([{ tab: `mail:${account}/t1` }, { tab: `mail:${account}/t1` }]);
+    expect(await tabTitles()).toEqual(["Second unread"]);
+
+    await mock("thread", threadDetail("First unread", "Body 1", false));
+    await rowOf("unread-threads", "First unread").$(".subject").click();
+    await threadLoaded();
+    expect(await tabTitles()).toEqual(["Second unread", "First unread"]);
+  });
+
+  it("ends the mail popout window when the thread is trashed, archived, or its account is removed", async () => {
+    await openTwoTabs();
+    await mock("orca_popout_open", "tab-1");
+    await popOutTab(`${account}/t1`);
+    await waitForCalls("orca_popout_open");
+
+    // Trash from inbox row ends the popout window.
+    const ended = await mock("orca_popout_end", null);
+    await mock("trash", true);
+    await rowOf("unread-threads", "First unread").$(".trash-row").click();
+    expect(await waitForCalls(ended)).toEqual([{ tab: `mail:${account}/t1` }]);
+
+    // Archive from inbox row ends the popout window.
+    await popOutTab(`${account}/t2`);
+    await waitForCalls("orca_popout_open", 2);
+    await mock("archive", true);
+    await rowOf("unread-threads", "Second unread").$(".archive-row").click();
+    expect(await waitForCalls(ended, 2)).toEqual([{ tab: `mail:${account}/t1` }, { tab: `mail:${account}/t2` }]);
+
+    // Account removal ends any mail popout window of that account.
+    await mock("thread", threadDetail("Already read", "Body 3", false));
+    await rowOf("read-threads", "Already read").$(".subject").click();
+    await threadLoaded();
+    await popOutTab(`${account}/t3`);
+    await waitForCalls("orca_popout_open", 3);
+
+    await mock("remove_account", null);
+    await mock("inbox", { accounts: [], threads: [], needsLogin: [], failed: {}, historyIds: {} });
+    await $("#nav-settings").click();
+    await $(`button[aria-label="${account} の接続を解除"]`).click();
+    await $('[role="alertdialog"]').$("button=解除").click();
+    expect(await waitForCalls(ended, 3)).toEqual([
+      { tab: `mail:${account}/t1` },
+      { tab: `mail:${account}/t2` },
+      { tab: `mail:${account}/t3` },
+    ]);
   });
 });
