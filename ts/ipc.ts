@@ -1,6 +1,7 @@
 // The commands of src-tauri (`invoke_handler`): each one's arguments and answer. The data types are ts-rs's (bindings/).
 // A command with no arguments is called as `invoke("inbox")`. An answer of `null` is what a Rust `()` or `None` becomes.
 import type { AiUsageLaunchdTarget } from "./bindings/AiUsageLaunchdTarget";
+import type { AntigravityStatus } from "./bindings/AntigravityStatus";
 import type { AppInfo } from "./bindings/AppInfo";
 import type { AttachedFile } from "./bindings/AttachedFile";
 import type { BrowsedDir } from "./bindings/BrowsedDir";
@@ -395,6 +396,8 @@ export interface Commands {
   // The user's own icon in each workspace.
   // Whether Claude can be used with the method in use (the subscription logged in, or an API key that is not refused).
   claude_status: { args: undefined; result: Claude };
+  // A-53 (#1701): whether `agy` (Antigravity CLI) is installed on this Mac, its path and version.
+  antigravity_status: { args: undefined; result: AntigravityStatus };
   // The settings card's view: the method in use, the subscription's and the API key's own states, and the usable state (`claude`) of the method in use.
   claude_connection: { args: undefined; result: ClaudeConnection };
   // Checks the key at Anthropic and, only if it works, stores it. With `switch` it also makes the key the method and logs Claude Code out (unless the key was the method already);

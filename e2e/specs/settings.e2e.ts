@@ -3,7 +3,7 @@ import type { SentryConnection } from "../../ts/bindings/SentryConnection";
 import { typeIn } from "../orca-support";
 import { account, boot, thread, copiedTexts, logLine, skill, stubClipboard, checked, chooseAppearance, chooseOption, fire, fontSettings, formationConsent, chooseTheme, hiddenChannel, huge, image, claudeKeyReady, claudeLoggedOut, claudeMissing, claudeReady, claudeSettings, connection, count, emitEvent, holds, inbox, mock, note, PNG, rejects, onceId, release, sendClaudeCode, slackLoad, socketStatus, workspace, terminalThemes, textsOf, timeline, todoData, todoPrompt, waitForCalls, waitForCount, waitForText, weekOfToday, callsOf, CARD, CARDS, waitForLog } from "../support";
 
-type Tab = "google" | "icloud" | "calendar" | "todoist" | "slack" | "notion" | "claude" | "skill" | "plugins" | "orca" | "menu" | "font" | "update" | "log";
+type Tab = "google" | "icloud" | "calendar" | "todoist" | "slack" | "notion" | "claude" | "antigravity" | "skill" | "plugins" | "orca" | "menu" | "font" | "update" | "log";
 
 // Presses a tab of the settings screen.
 const openTab = (tab: Tab) => $(`#settings-tab-${tab}`).click();
@@ -16,7 +16,7 @@ async function openSettings(missingScopes: string[], claude: unknown = claudeMis
   if (tab !== "google") await openTab(tab);
 }
 
-const TABS: [Tab, string][] = [["google", "Google"], ["icloud", "iCloud"], ["calendar", "カレンダー"], ["todoist", "Todoist"], ["slack", "Slack"], ["notion", "Notion"], ["claude", "Claude"], ["skill", "スキル"], ["plugins", "Plugins"], ["orca", "開発"], ["menu", "メニュー"], ["font", "フォント"], ["update", "アップデート"], ["log", "ログ"]];
+const TABS: [Tab, string][] = [["google", "Google"], ["icloud", "iCloud"], ["calendar", "カレンダー"], ["todoist", "Todoist"], ["slack", "Slack"], ["notion", "Notion"], ["claude", "Claude"], ["antigravity", "Antigravity"], ["skill", "スキル"], ["plugins", "Plugins"], ["orca", "開発"], ["menu", "メニュー"], ["font", "フォント"], ["update", "アップデート"], ["log", "ログ"]];
 
 const unlinkButton = () => $('button[aria-label="Example Team の接続を解除"]');
 
@@ -3748,5 +3748,82 @@ describe("settings: plugins (the Plugins tab, A-51)", () => {
     await $("#plugin-tabs .plugin-tab:nth-child(1) .plugin-tab-btn").click();
     await expect($(term)).toBeDisplayed();
     expect((await callsOf("claude_code_start")).length).toBe(1);
+  });
+});
+
+describe("settings: Antigravity (A-53)", () => {
+  const openAntigravity = async (fixtures: Record<string, unknown> = {}) => {
+    await boot({ inbox: inbox(), slack_load: slackLoad, slack_check: checked([]), claude_status: claudeReady, ...fixtures });
+    await $("#nav-settings").click();
+    await expect($("#settings")).toBeDisplayed();
+    expect(await callsOf("antigravity_status")).toEqual([]);
+    await openTab("antigravity");
+  };
+
+  it("shows the connection card with installed status, version and path, and refreshes on 確認する", async () => {
+    await openAntigravity({
+      antigravity_status: { installed: true, path: "/opt/homebrew/bin/agy", version: "agy 1.2.3" },
+    });
+    await waitForCalls("antigravity_status");
+    expect(await textsOf("#settings-panel-antigravity > .card .card-head h2")).toEqual(["Antigravity の接続", "AI 使用量"]);
+    await expect($("#antigravity-items .item-name")).toHaveText("Antigravity CLI");
+    await expect($("#antigravity-items .status.ok")).toHaveText("利用可能");
+    await expect($("#antigravity-items .item-meta")).toHaveText("agy 1.2.3 ・ /opt/homebrew/bin/agy");
+
+    const recheck = await mock("antigravity_status", holds);
+    await $("#antigravity-recheck").click();
+    await waitForCalls(recheck);
+    await expect($("#antigravity-recheck")).toBeDisabled();
+    await expect($("#antigravity-items .status")).toHaveText("確認中");
+    await release(recheck, { installed: true, path: "/usr/local/bin/agy", version: "agy 1.3.0" });
+    await expect($("#antigravity-recheck")).toBeEnabled();
+    await expect($("#antigravity-items .status.ok")).toHaveText("利用可能");
+    await expect($("#antigravity-items .item-meta")).toHaveText("agy 1.3.0 ・ /usr/local/bin/agy");
+  });
+
+  it("shows 未インストール when agy is not installed, and opens the ? hint popup", async () => {
+    await openAntigravity({
+      antigravity_status: { installed: false, path: null, version: null },
+    });
+    await waitForCalls("antigravity_status");
+    await expect($("#antigravity-items .status.off")).toHaveText("未インストール");
+    await expect($("#antigravity-items .item-meta")).toHaveText("agy が見つかりません");
+
+    await $("#antigravity-help").click();
+    const pop = $(".pop");
+    await expect(pop).toBeDisplayed();
+    await expect(pop).toHaveText(expect.stringContaining("Antigravity の設定方法"));
+    await expect(pop).toHaveText(expect.stringContaining("agy"));
+  });
+
+  it("mounts the shared AI usage per-PC switches and keeps them in sync with the Claude tab", async () => {
+    await openAntigravity({
+      antigravity_status: { installed: true, path: "/opt/homebrew/bin/agy", version: "agy 1.2.3" },
+      ai_usage_launchd_list: [
+        { environment: null, name: "my-mac", enabled: false, error: null },
+        { environment: "PC 1", name: "PC 1", enabled: true, error: null },
+      ],
+    });
+    await waitForCalls("ai_usage_launchd_list");
+    expect(await textsOf("#antigravity-ai-usage .item-name")).toEqual(["my-mac", "PC 1"]);
+    const agyLocal = $('#antigravity-ai-usage button.switch[data-ai-usage-env="local"]');
+    const agyRemote = $('#antigravity-ai-usage button.switch[data-ai-usage-env="remote:PC 1"]');
+    await expect(agyLocal).toHaveAttribute("aria-checked", "false");
+    await expect(agyRemote).toHaveAttribute("aria-checked", "true");
+
+    const set = await mock("ai_usage_launchd_set", true);
+    await agyLocal.click();
+    expect(await waitForCalls(set)).toEqual([{ environment: null, enabled: true }]);
+    await expect(agyLocal).toHaveAttribute("aria-checked", "true");
+
+    // Switching to Claude tab reflects the toggled state immediately (even before reload returns).
+    const holdList = await mock("ai_usage_launchd_list", holds);
+    await openTab("claude");
+    const claudeLocal = $('#claude-ai-usage button.switch[data-ai-usage-env="local"]');
+    await expect(claudeLocal).toHaveAttribute("aria-checked", "true");
+    await release(holdList, [
+      { environment: null, name: "my-mac", enabled: true, error: null },
+      { environment: "PC 1", name: "PC 1", enabled: true, error: null },
+    ]);
   });
 });

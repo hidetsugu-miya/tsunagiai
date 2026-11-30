@@ -137,6 +137,17 @@ pub struct PluginAgents {
     pub agy: bool,
 }
 
+/// Whether `agy` (Antigravity CLI) is installed on this Mac, its path and version (A-53, #1701).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(TS))]
+#[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
+#[serde(rename_all = "camelCase")]
+pub struct AntigravityStatus {
+    pub installed: bool,
+    pub path: Option<String>,
+    pub version: Option<String>,
+}
+
 /// A saved skill that the pane's Claude Code is given with `--plugin-dir` (A-32).
 #[derive(Deserialize, Debug)]
 pub struct ClaudeCodeSkill {
@@ -1038,6 +1049,69 @@ pub async fn plugin_agents_available() -> PluginAgents {
         claude: false,
         agy: false,
     })
+}
+
+/// How long `agy --version` may take before giving up and reporting no version (A-53, #1701).
+const AGY_VERSION_TIMEOUT: Duration = Duration::from_secs(5);
+/// Most bytes read from `agy --version` stdout.
+const AGY_VERSION_LIMIT: usize = 4096;
+
+/// First trimmed non-empty line of `agy --version` output.
+fn parse_agy_version(out: &str) -> Option<String> {
+    out.lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .map(str::to_owned)
+}
+
+/// Builds `AntigravityStatus` from an optional resolved path and a version reader.
+fn build_antigravity_status(
+    path: Option<PathBuf>,
+    read_version: impl FnOnce(&Path) -> Option<String>,
+) -> AntigravityStatus {
+    match path {
+        Some(p) => {
+            let version = read_version(&p);
+            AntigravityStatus {
+                installed: true,
+                path: Some(p.to_string_lossy().into_owned()),
+                version,
+            }
+        }
+        None => AntigravityStatus {
+            installed: false,
+            path: None,
+            version: None,
+        },
+    }
+}
+
+fn read_agy_version(agy: &Path) -> Option<String> {
+    let program = agy.to_string_lossy();
+    let ran = crate::ssh::run_process(
+        &program,
+        &["--version".to_owned()],
+        Vec::new(),
+        AGY_VERSION_LIMIT,
+        AGY_VERSION_TIMEOUT,
+    )
+    .ok()?;
+    if ran.code != Some(0) {
+        return None;
+    }
+    parse_agy_version(&String::from_utf8_lossy(&ran.stdout))
+}
+
+/// Checks whether `agy` (Antigravity CLI) is installed on this Mac and reads its version (A-53, #1701).
+#[tauri::command]
+pub async fn antigravity_status() -> AntigravityStatus {
+    tokio::task::spawn_blocking(|| build_antigravity_status(agy_path().ok(), read_agy_version))
+        .await
+        .unwrap_or(AntigravityStatus {
+            installed: false,
+            path: None,
+            version: None,
+        })
 }
 
 /// Starts Claude Code (or Antigravity on a plugin pane, A-51 #1643) in a pseudo terminal for the pane `id` (the pane `plugin:{folder}/{n}` runs in the folder `folder` of the owner's plugins with Claude Code's own tools, A-51): its output and its end go through `channel`. `builtin_tools` leaves Claude Code's own tools on (the screens give it only the tools of `tsunagiai-mcp` otherwise), `permission_mode` is `manual`, `auto` (#1074: for the calendar pane, with the calendar tools only; or for a plugin pane with built-in tools, #1643) or `auto-todo-draft` (#1148: for the pane of a Todo's draft, with that screen's tools only); every mode but `manual` with `builtin_tools` is refused outside plugin panes,
@@ -2557,5 +2631,57 @@ mod tests {
             "{message}"
         );
         assert_eq!(held(&code), 0);
+    }
+
+    #[test]
+    fn parse_agy_version_returns_first_trimmed_non_empty_line() {
+        assert_eq!(
+            parse_agy_version("agy 1.2.3\n"),
+            Some("agy 1.2.3".to_owned())
+        );
+        assert_eq!(
+            parse_agy_version("\n  \n  1.4.0 (build 42)  \nsecond line\n"),
+            Some("1.4.0 (build 42)".to_owned())
+        );
+        assert_eq!(parse_agy_version(""), None);
+        assert_eq!(parse_agy_version("   \n\t\n"), None);
+    }
+
+    #[test]
+    fn build_antigravity_status_handles_installed_version_failure_and_missing() {
+        let ok = build_antigravity_status(Some(PathBuf::from("/opt/homebrew/bin/agy")), |p| {
+            assert_eq!(p, Path::new("/opt/homebrew/bin/agy"));
+            Some("agy 2.0.0".to_owned())
+        });
+        assert_eq!(
+            ok,
+            AntigravityStatus {
+                installed: true,
+                path: Some("/opt/homebrew/bin/agy".to_owned()),
+                version: Some("agy 2.0.0".to_owned()),
+            }
+        );
+
+        let no_ver = build_antigravity_status(Some(PathBuf::from("/usr/local/bin/agy")), |_| None);
+        assert_eq!(
+            no_ver,
+            AntigravityStatus {
+                installed: true,
+                path: Some("/usr/local/bin/agy".to_owned()),
+                version: None,
+            }
+        );
+
+        let missing = build_antigravity_status(None, |_| {
+            panic!("read_version must not run when agy is missing")
+        });
+        assert_eq!(
+            missing,
+            AntigravityStatus {
+                installed: false,
+                path: None,
+                version: None,
+            }
+        );
     }
 }

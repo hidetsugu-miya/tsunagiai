@@ -617,6 +617,7 @@ pub fn run() {
             claude_code::claude_code_resize,
             claude_code::claude_code_close,
             claude_code::plugin_agents_available,
+            claude_code::antigravity_status,
             screen_bridge::screen_bridge_answer,
             formation::formation_children,
             formation::formation_environments,

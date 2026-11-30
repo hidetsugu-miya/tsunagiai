@@ -296,6 +296,7 @@
           <button id="settings-tab-slack" class="tab" role="tab" aria-controls="settings-panel-slack" aria-selected="false" tabindex="-1">Slack</button>
           <button id="settings-tab-notion" class="tab" role="tab" aria-controls="settings-panel-notion" aria-selected="false" tabindex="-1">Notion</button>
           <button id="settings-tab-claude" class="tab" role="tab" aria-controls="settings-panel-claude" aria-selected="false" tabindex="-1">Claude</button>
+          <button id="settings-tab-antigravity" class="tab" role="tab" aria-controls="settings-panel-antigravity" aria-selected="false" tabindex="-1">Antigravity</button>
           <button id="settings-tab-skill" class="tab" role="tab" aria-controls="settings-panel-skill" aria-selected="false" tabindex="-1">スキル</button>
           <button id="settings-tab-plugins" class="tab" role="tab" aria-controls="settings-panel-plugins" aria-selected="false" tabindex="-1">Plugins</button>
           <button id="settings-tab-orca" class="tab" role="tab" aria-controls="settings-panel-orca" aria-selected="false" tabindex="-1">開発</button>
@@ -450,6 +451,24 @@
       <section class="card">
         <div class="card-head"><h2>AI 使用量</h2></div>
         <div id="claude-ai-usage"></div>
+      </section>
+      </div>
+      <div id="settings-panel-antigravity" role="tabpanel" aria-labelledby="settings-tab-antigravity" hidden>
+      <section class="card">
+        <div class="card-head">
+          <h2>
+            <span class="logo antigravity"><svg data-svg="agent"></svg></span>Antigravity の接続
+          </h2>
+          <button id="antigravity-recheck" type="button" class="text-btn">確認する</button>
+          <button id="antigravity-help" type="button" class="icon-btn" data-hint aria-label="Antigravity の設定方法" aria-expanded="false">
+            <svg data-svg="help"></svg>
+          </button>
+        </div>
+        <div id="antigravity-items"></div>
+      </section>
+      <section class="card">
+        <div class="card-head"><h2>AI 使用量</h2></div>
+        <div id="antigravity-ai-usage"></div>
       </section>
       </div>
       <section id="settings-panel-skill" class="split-main" role="tabpanel" aria-labelledby="settings-tab-skill" hidden>

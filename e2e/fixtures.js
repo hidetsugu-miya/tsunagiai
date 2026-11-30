@@ -217,6 +217,8 @@ const answers = {
   claude_code_resize: null,
   claude_code_close: null,
   plugin_agents_available: { claude: true, agy: true },
+  // A-53 (#1701): Antigravity CLI status for the Antigravity settings tab.
+  antigravity_status: { installed: false, path: null, version: null },
   // A-32 (#1698): no skill yet; a spec of the Skills tab gives its own.
   skills_list: [],
   skill_attach_file: { text: "/Users/example/Library/Application\\ Support/jp.mysis.tsunagiai/skill-drops/alpha/shot.png ", bracketed: true },

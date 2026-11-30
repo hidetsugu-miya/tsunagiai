@@ -1,8 +1,9 @@
-// The settings screen: a fixed left side pane with 14 vertical tabs for Google, iCloud (`ts/icloud-settings.ts`), the calendar (the day the week starts on), Todoist (whether it is connected), Slack, Notion (`ts/notion-settings.ts`), Claude, the skills (`ts/skill-settings.ts`), the plugins (`ts/plugin-settings.ts`), 開発 (the tab `orca`: the card of the terminal colors `ts/orca-theme.ts`, that of the PCs with the server of A-37 `ts/formation-consent-settings.ts`, that of the pairing of this machine's Orca `ts/orca-pairing-settings.ts`), the menu (`ts/settings-menu.ts`: the order and the on and off of the sidebar's screens), the fonts (`ts/font-settings.ts`), the updater and the log (`ts/log-settings.ts`).
+// The settings screen: a fixed left side pane with 15 vertical tabs for Google, iCloud (`ts/icloud-settings.ts`), the calendar (the day the week starts on), Todoist (whether it is connected), Slack, Notion (`ts/notion-settings.ts`), Claude, Antigravity (`ts/antigravity.ts`), the skills (`ts/skill-settings.ts`), the plugins (`ts/plugin-settings.ts`), 開発 (the tab `orca`: the card of the terminal colors `ts/orca-theme.ts`, that of the PCs with the server of A-37 `ts/formation-consent-settings.ts`, that of the pairing of this machine's Orca `ts/orca-pairing-settings.ts`), the menu (`ts/settings-menu.ts`: the order and the on and off of the sidebar's screens), the fonts (`ts/font-settings.ts`), the updater and the log (`ts/log-settings.ts`).
 // The fixed side pane holds the heading and vertical tabs while `#settings-main` scrolls (the Plugins tab fills `#settings-main` as a full-height, full-width 3-pane workspace). A token is never shown; Rust keeps it in the keychain.
 import type { HiddenChannel } from "./bindings/HiddenChannel";
 import type { SlackLoad } from "./bindings/SlackLoad";
 import type { Workspace } from "./bindings/Workspace";
+import { showAntigravityTab } from "./antigravity.js";
 import { calendarFirstDay, setCalendarFirstDay } from "./calendar.js";
 import { loadModelSettings, showClaudeTab } from "./claude.js";
 import { $, tag } from "./dom.js";
@@ -29,7 +30,7 @@ import { logError, showFailure } from "./error-card.js";
 
 let settingsSeq = 0;
 
-export const SETTINGS_TABS = ["google", "icloud", "calendar", "todoist", "slack", "notion", "claude", "skill", "plugins", "orca", "menu", "font", "update", "log"] as const;
+export const SETTINGS_TABS = ["google", "icloud", "calendar", "todoist", "slack", "notion", "claude", "antigravity", "skill", "plugins", "orca", "menu", "font", "update", "log"] as const;
 export type SettingsTab = (typeof SETTINGS_TABS)[number];
 
 // The tab shown; the settings screen opens on Google unless the way in names another.
@@ -51,6 +52,8 @@ export function selectSettingsTab(name: SettingsTab) {
   main.scrollTop = 0;
   // The connection is asked about only once the Claude tab is shown.
   if (name === "claude") showClaudeTab();
+  // The local `agy` CLI status and AI usage launchd switches are read once the Antigravity tab is shown (A-53).
+  if (name === "antigravity") showAntigravityTab();
   // The skills are read only once the Skill tab is shown, and its Claude pane is shown and hidden with the tab.
   if (name === "skill") showSkillTab();
   else hideSkillClaude();
