@@ -266,7 +266,7 @@ mod tests {
             from_name: "Alice".into(),
             from_address: "alice@example.com".into(),
             to: "me@example.com".into(),
-            to_label: "To 自分".into(),
+            to_label: "To 自分 <me@example.com>".into(),
             date_ms: 1,
             snippet: String::new(),
             html: true,

@@ -18,7 +18,7 @@ fromAddress: string,
  */
 to: string, 
 /**
- * The To line the header shows: "To 自分" when the account that reads the thread is a recipient, else the recipients' names; empty with no To.
+ * The To line the header shows: "To 自分 <address>" (the address of the account that reads the thread) when that account is a recipient, else the recipients' names; empty with no To.
  */
 toLabel: string, dateMs: number, 
 /**
