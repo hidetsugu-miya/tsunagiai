@@ -1985,12 +1985,94 @@ pub(crate) fn orca_read(args: &[String]) -> Result<Value, String> {
     orca::call(args, orca::READ_TIMEOUT).map_err(orca::message_of)
 }
 
-fn read_repos(environment: &str) -> Result<Vec<Repo>, String> {
+fn is_missing_dir_error(err: &CallError) -> bool {
+    let matches =
+        |s: &str| s.contains("ENOENT") || s.contains("ENOTDIR") || s.contains("selector_not_found");
+    matches(&err.shown) || matches(&err.detail)
+}
+
+fn is_abort_stat_error(err: &CallError) -> bool {
+    err.detail.is_empty()
+        || err.shown.contains("method_not_found")
+        || err.detail.contains("method_not_found")
+}
+
+fn filter_existing_local_repos(repos: Vec<Repo>) -> Vec<Repo> {
+    repos
+        .into_iter()
+        .filter(|repo| !repo.path.is_empty() && Path::new(&repo.path).is_dir())
+        .collect()
+}
+
+async fn check_existing_remote_repos<R: Rpc>(rpc: &mut R, repos: &[Repo]) -> Vec<bool> {
+    let mut keep = vec![true; repos.len()];
+    for (idx, repo) in repos.iter().enumerate() {
+        if repo.path.is_empty() {
+            keep[idx] = false;
+            continue;
+        }
+        let params = worktree_params(&repo.path, None, json!({"relativePath": ""}));
+        match rpc.call("files.stat", params).await {
+            Ok(v) => {
+                keep[idx] = v.get("isDirectory").and_then(Value::as_bool) != Some(false);
+            }
+            Err(err) => {
+                if is_missing_dir_error(&err) {
+                    keep[idx] = false;
+                } else if is_abort_stat_error(&err) {
+                    for (j, rest) in repos.iter().enumerate().skip(idx + 1) {
+                        if rest.path.is_empty() {
+                            keep[j] = false;
+                        }
+                    }
+                    break;
+                }
+            }
+        }
+    }
+    keep
+}
+
+fn filter_existing_repos(environment: &str, mut repos: Vec<Repo>) -> Vec<Repo> {
+    if environment == LOCAL {
+        return filter_existing_local_repos(repos);
+    }
+    repos.retain(|repo| !repo.path.is_empty());
+    if repos.is_empty() {
+        return repos;
+    }
+    let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+        return repos;
+    };
+    let keep = runtime.block_on(async {
+        tokio::time::timeout(orca::READ_TIMEOUT, async {
+            let mut connection = Connection::open(orca_target(environment)).await.ok()?;
+            Some(check_existing_remote_repos(&mut connection, &repos).await)
+        })
+        .await
+        .ok()
+        .flatten()
+    });
+    match keep {
+        Some(flags) => repos
+            .into_iter()
+            .zip(flags)
+            .filter_map(|(repo, keep)| keep.then_some(repo))
+            .collect(),
+        None => repos,
+    }
+}
+
+fn read_repos_raw(environment: &str) -> Result<Vec<Repo>, String> {
     orca_read(&repo_list_args(environment)).map(|result| repos_of(&result))
 }
 
+fn read_repos(environment: &str) -> Result<Vec<Repo>, String> {
+    read_repos_raw(environment).map(|repos| filter_existing_repos(environment, repos))
+}
+
 fn repos(environment: &str) -> Result<Vec<Repo>, Refusal> {
-    read_repos(environment).map_err(|e| Refusal::failed(STEP_REPOS, e))
+    read_repos_raw(environment).map_err(|e| Refusal::failed(STEP_REPOS, e))
 }
 
 fn read_saved_environments() -> Result<Vec<Environment>, String> {
@@ -2041,10 +2123,17 @@ fn read_each_repos(
     environments: &[&str],
     read: &(dyn Fn(&str) -> Result<Vec<Repo>, String> + Sync),
 ) -> Vec<Result<Vec<Repo>, String>> {
+    let runtime = tokio::runtime::Handle::try_current().ok();
     std::thread::scope(|scope| {
         let started: Vec<_> = environments
             .iter()
-            .map(|environment| scope.spawn(move || read(environment)))
+            .map(|environment| {
+                let runtime = runtime.as_ref();
+                scope.spawn(move || {
+                    let _inside = runtime.map(tokio::runtime::Handle::enter);
+                    read(environment)
+                })
+            })
             .collect();
         started
             .into_iter()
@@ -5569,7 +5658,7 @@ fn delete_with(
     }
     close_orchestrator_terminal(config, formation, read, write).map_err(|e| {
         format!(
-            "リーダーのターミナルを閉じられないので、フォーメーション「{formation}」を削除していません（子は閉じていません。リーダーのプロセスは終えています）。{e}"
+            "リーダーのターミナルを閉じられないので、フォーメーション「{formation}」を削除していません（子は閉じていません。リーダーは動いたままです）。{e}"
         )
     })?;
     let mut preserved = Vec::new();
@@ -5928,7 +6017,7 @@ pub async fn formation_create(
             &view,
             now_ms(),
             &|environment| worktree_base(&config, environment),
-            &read_repos,
+            &read_repos_raw,
             &|args| orca::write(args),
         )
     })
@@ -15734,6 +15823,8 @@ mod tests {
             delete_with(&config, "api-work", None, &listed, &closing, &no_remote_git).unwrap_err();
         assert!(
             err.contains("リーダーのターミナルを閉じられない")
+                && err.contains("子は閉じていません。リーダーは動いたままです")
+                && !err.contains("リーダーのプロセスは終えています")
                 && err.contains("terminal_handle_stale"),
             "{err}"
         );
@@ -16272,5 +16363,136 @@ mod tests {
         }
 
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn filter_existing_local_repos_keeps_only_existing_directories() {
+        let dir = temp_dir("existing-local-repos");
+        let existing = dir.join("real-repo");
+        std::fs::create_dir_all(&existing).unwrap();
+        let file = dir.join("not-a-dir");
+        std::fs::write(&file, "hello").unwrap();
+        let missing = dir.join("deleted-repo");
+
+        let mk = |name: &str, path: String| Repo {
+            id: format!("id-{name}"),
+            name: name.into(),
+            path,
+            worktree_base_path: String::new(),
+        };
+        let repos = vec![
+            mk("real", existing.to_string_lossy().into_owned()),
+            mk("missing", missing.to_string_lossy().into_owned()),
+            mk("empty", String::new()),
+            mk("file", file.to_string_lossy().into_owned()),
+        ];
+
+        let kept = filter_existing_local_repos(repos);
+        let names: Vec<&str> = kept.iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(names, vec!["real"]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn filter_existing_remote_repos_filters_by_files_stat_and_fails_open() {
+        struct StatRpc {
+            calls: Vec<(String, Value)>,
+        }
+        impl Rpc for StatRpc {
+            async fn call(&mut self, method: &str, params: Value) -> Result<Value, CallError> {
+                self.calls.push((method.to_owned(), params.clone()));
+                assert_eq!(method, "files.stat");
+                assert_eq!(params["relativePath"], "");
+                match params["worktree"].as_str().unwrap_or("") {
+                    "path:/remote/ok-dir" => Ok(json!({"isDirectory": true})),
+                    "path:/remote/missing-field" => Ok(json!({})),
+                    "path:/remote/not-dir" => Ok(json!({"isDirectory": false})),
+                    "path:/remote/enoent" => {
+                        Err(orca_error("ファイルがありません", "ENOENT: no such file"))
+                    }
+                    "path:/remote/enotdir" => {
+                        Err(orca_error("ディレクトリではありません", "ENOTDIR"))
+                    }
+                    "path:/remote/selector" => {
+                        Err(orca_error("selector_not_found", "worktree not found"))
+                    }
+                    "path:/remote/other-err" => Err(orca_error("permission denied", "EACCES")),
+                    "path:/remote/method-missing" => {
+                        Err(orca_error("method_not_found", "unknown method"))
+                    }
+                    "path:/remote/timeout" => Err(orca_error("timeout", "")),
+                    other => panic!("unexpected worktree: {other}"),
+                }
+            }
+        }
+
+        let mk = |name: &str, path: &str| Repo {
+            id: format!("id-{name}"),
+            name: name.into(),
+            path: path.into(),
+            worktree_base_path: String::new(),
+        };
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+
+        // Normal filtering: keeps isDirectory:true, missing isDirectory field, and non-fatal errors; drops false / missing-dir errors / empty path.
+        let repos = vec![
+            mk("ok-dir", "/remote/ok-dir"),
+            mk("missing-field", "/remote/missing-field"),
+            mk("not-dir", "/remote/not-dir"),
+            mk("enoent", "/remote/enoent"),
+            mk("enotdir", "/remote/enotdir"),
+            mk("selector", "/remote/selector"),
+            mk("other-err", "/remote/other-err"),
+            mk("empty", ""),
+        ];
+        let mut rpc = StatRpc { calls: Vec::new() };
+        let keep = rt.block_on(check_existing_remote_repos(&mut rpc, &repos));
+        let names: Vec<&str> = repos
+            .iter()
+            .zip(keep)
+            .filter_map(|(r, k)| k.then_some(r.name.as_str()))
+            .collect();
+        assert_eq!(names, vec!["ok-dir", "missing-field", "other-err"]);
+        assert_eq!(rpc.calls.len(), 7);
+
+        // On method_not_found or broken connection (empty detail), stops issuing further RPCs and keeps remaining non-empty repos.
+        let abort_repos = vec![
+            mk("ok-dir", "/remote/ok-dir"),
+            mk("method-missing", "/remote/method-missing"),
+            mk("after-abort", "/remote/enoent"),
+            mk("empty-after-abort", ""),
+        ];
+        let mut rpc = StatRpc { calls: Vec::new() };
+        let keep = rt.block_on(check_existing_remote_repos(&mut rpc, &abort_repos));
+        let names: Vec<&str> = abort_repos
+            .iter()
+            .zip(keep)
+            .filter_map(|(r, k)| k.then_some(r.name.as_str()))
+            .collect();
+        assert_eq!(names, vec!["ok-dir", "method-missing", "after-abort"]);
+        assert_eq!(rpc.calls.len(), 2);
+
+        let timeout_repos = vec![
+            mk("timeout", "/remote/timeout"),
+            mk("after-timeout", "/remote/not-dir"),
+        ];
+        let mut rpc = StatRpc { calls: Vec::new() };
+        let keep = rt.block_on(check_existing_remote_repos(&mut rpc, &timeout_repos));
+        let names: Vec<&str> = timeout_repos
+            .iter()
+            .zip(keep)
+            .filter_map(|(r, k)| k.then_some(r.name.as_str()))
+            .collect();
+        assert_eq!(names, vec!["timeout", "after-timeout"]);
+        assert_eq!(rpc.calls.len(), 1);
+
+        // Outside a tokio runtime, filter_existing_repos fails open while still dropping empty paths.
+        let outside =
+            filter_existing_repos("mac-studio", vec![mk("a", "/remote/a"), mk("empty", "")]);
+        let names: Vec<&str> = outside.iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(names, vec!["a"]);
     }
 }
