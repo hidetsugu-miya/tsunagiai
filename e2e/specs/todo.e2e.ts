@@ -3906,6 +3906,40 @@ describe("todo: tabs of task details (T-10)", () => {
     expect((await rect("#todo-tools")).height).toBe((await rect("#todo-body > header")).height);
   });
 
+  it("centres the add field and the list in 60% of the tasks' column while no tab is open, and gives them the whole width back while a tab is open", async () => {
+    await openWork();
+    // The inside of `#todo-main` (its padding left out) and where the field, the pending notes and the list lie in it.
+    const place = () =>
+      browser.execute(() => {
+        const main = document.getElementById("todo-main")!;
+        const cs = getComputedStyle(main);
+        const left = main.getBoundingClientRect().left + main.clientLeft + parseFloat(cs.paddingLeft);
+        const width = main.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+        const lay = (id: string) => {
+          const r = document.getElementById(id)!.getBoundingClientRect();
+          return { width: r.width, start: r.left - left, end: left + width - r.right };
+        };
+        return { width, add: lay("todo-add"), list: lay("todo-list") };
+      });
+    await expect($("#todo")).toHaveElementClass("side-off");
+    const off = await place();
+    for (const part of [off.add, off.list]) {
+      expect(Math.abs(part.width / off.width - 0.6)).toBeLessThanOrEqual(0.01);
+      expect(Math.abs(part.start - part.end)).toBeLessThanOrEqual(1);
+    }
+    await expect($("#todo-title")).toBeDisplayed();
+    await rowOf("Write report").click();
+    await expect($("#todo")).not.toHaveElementClass("side-off");
+    const on = await place();
+    for (const part of [on.add, on.list]) {
+      expect(Math.abs(part.width - on.width)).toBeLessThanOrEqual(1);
+      expect(Math.abs(part.start)).toBeLessThanOrEqual(1);
+    }
+    await closeOf("Write report").click();
+    await expect($("#todo")).toHaveElementClass("side-off");
+    expect(Math.abs((await place()).list.width / off.width - 0.6)).toBeLessThanOrEqual(0.01);
+  });
+
   it("keeps the description being edited of each task by its ID: selecting another tab does not drop it, and closing the tab does", async () => {
     const data = todoData();
     await openWork({ ...data, tasks: data.tasks.map((t) => (t.id === "k1" ? { ...t, description: "Report text" } : t)) });
