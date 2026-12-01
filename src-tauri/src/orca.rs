@@ -670,24 +670,27 @@ fn worktree_status(worktree: &Value) -> OrcaStatus {
 }
 
 /// The icon of a worktree's row in the project list (A-8): the highest rank among the worktree's own status and its agents' (with a live pty, and not a launched child's: Orca gives the terminal of a Dispatch the leader's pane as its `parentPaneKey`, and a formation's child is one, so its state is in no icon, A-8; `rows_of` keeps its row for the count of the sidebar button).
-/// Orca's own status of a worktree follows the agent in it, so a worktree whose live agents all have a `parentPaneKey` (one that holds only a Dispatch's terminal) is ranked as idle, whatever its own status says.
+/// Orca's own status of a worktree follows every agent in it, so when any live agent has a `parentPaneKey`, `worktree_status` is left out and only the live top-level agents rank the worktree (a worktree with no live top-level agent is then idle, whatever its own status says).
 fn worktree_rank(worktree: &Value) -> OrcaStatus {
-    let live = || {
-        worktree["agents"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|agent| agent["hasLivePty"] == true)
-    };
-    let mut top_level = live()
-        .filter(|agent| agent["parentPaneKey"].is_null())
-        .peekable();
-    if top_level.peek().is_none() && live().next().is_some() {
-        return OrcaStatus::Idle;
+    let mut has_live_child = false;
+    let mut top_status = OrcaStatus::Idle;
+    for agent in worktree["agents"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|agent| agent["hasLivePty"] == true)
+    {
+        if agent["parentPaneKey"].is_null() {
+            top_status = top_status.min(agent_status(agent));
+        } else {
+            has_live_child = true;
+        }
     }
-    top_level.fold(worktree_status(worktree), |status, agent| {
-        status.min(agent_status(agent))
-    })
+    if has_live_child {
+        top_status
+    } else {
+        top_status.min(worktree_status(worktree))
+    }
 }
 
 const LOCAL_HOST: &str = "local";
@@ -7334,9 +7337,12 @@ mod tests {
                 "{own}"
             );
         }
-        // A worktree that also holds a top-level agent, or has no live agent at all, keeps its own status.
+        // When a live child shares a worktree with the owner, Orca's own status reflects the child too, so only the top-level agents rank it.
         let both = worktree("/w/x", "working", vec![child("waiting"), owner.clone()]);
-        assert_eq!(worktree_rank(&both), OrcaStatus::Working);
+        assert_eq!(worktree_rank(&both), OrcaStatus::Done);
+        let both_waiting = worktree("/w/x2", "waiting", vec![child("waiting"), owner.clone()]);
+        assert_eq!(worktree_rank(&both_waiting), OrcaStatus::Done);
+        // Without a live child, the worktree keeps its own status.
         let none = worktree("/w/y", "working", vec![dead]);
         assert_eq!(worktree_rank(&none), OrcaStatus::Working);
         assert_eq!(
