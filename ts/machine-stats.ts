@@ -1,16 +1,16 @@
 // The load of the machines and the AI weekly usage per PC in the footer (A-48, #1700): at the left (`#footer-stats`), CPU, memory, and Claude / Antigravity weekly usage of this Mac and each saved environment; pressed, opens the pane "リソース" from the right with all of them including reset times.
-// Rust reads Orca (`machine_resources` every 5 seconds) and per-PC `ai-usage.json` (`ai_usage_all` every 60 seconds); this module only reads those commands and draws, as text. A read does not start while the window is hidden or while the one before it is not back, and the machines drawn are always the last answer, so a saved environment that left the list is not drawn or read again.
+// Rust reads Orca (`machine_resources` every 5 seconds) and per-PC `ai-usage.json` (`ai_usage_all`, read every 60 seconds by `ts/ai-usage-tiles.ts`, which the sidebar's tiles share with this module); this module only reads `machine_resources` and draws, as text. A read does not start while the window is hidden or while the one before it is not back, and the machines drawn are always the last answer, so a saved environment that left the list is not drawn or read again.
 import type { AiUsage } from "./bindings/AiUsage";
 import type { AiUsageEntry } from "./bindings/AiUsageEntry";
 import type { MachineAiUsage } from "./bindings/MachineAiUsage";
 import type { MachineResources } from "./bindings/MachineResources";
 import { $, el, span, tag } from "./dom.js";
+import { activeEntry, formatReset, onAiUsage, refreshAiUsage } from "./ai-usage-tiles.js";
 import { periodMs } from "./e2e-timers.js";
 import { closeOtherPanes, registerPane } from "./footer.js";
 import { invoke } from "./ipc.js";
 
 const RESOURCES_MS = 5_000;
-const AI_USAGE_MS = 60_000;
 // A number at or over this is drawn in orange.
 const HOT = 80;
 const NONE = "—";
@@ -19,22 +19,8 @@ const NONE = "—";
 let resources: MachineResources[] | null = null;
 let readingResources = false;
 let aiUsages: MachineAiUsage[] | null = null;
-let readingAi = false;
 
 const isOpen = () => !$("resource-pane").hidden;
-
-const pad2 = (n: number) => String(n).padStart(2, "0");
-
-// Local `MM/DD HH:MM` from Unix seconds.
-function formatReset(unixSecs: number): string {
-  const d = new Date(unixSecs * 1000);
-  return `${pad2(d.getMonth() + 1)}/${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
-}
-
-// Active (unexpired) AI usage entry, or null when missing or expired.
-function activeEntry(entry: AiUsageEntry | null | undefined): AiUsageEntry | null {
-  return entry != null && entry.resetsAt * 1000 > Date.now() ? entry : null;
-}
 
 function usageFor(environment: string | null): AiUsage | null {
   return aiUsages?.find((u) => u.environment === environment)?.usage ?? null;
@@ -145,20 +131,6 @@ async function readResources() {
   }
 }
 
-// Reads the per-PC AI weekly usage snapshots; a failure leaves what was drawn.
-export async function refreshAiUsage() {
-  if (document.hidden || readingAi) return;
-  readingAi = true;
-  try {
-    aiUsages = (await invoke("ai_usage_all")).machines;
-    draw();
-  } catch {
-    // Nothing to draw again.
-  } finally {
-    readingAi = false;
-  }
-}
-
 function setExpanded(open: boolean) {
   $("footer-stats").setAttribute("aria-expanded", String(open));
 }
@@ -187,8 +159,11 @@ export function initMachineStats() {
     const target = e.target as Element;
     if (isOpen() && !$("resource-pane").contains(target) && !$("footer-stats").contains(target)) close();
   });
+  // The tiles read `ai_usage_all` (at the start and by the period); the footer draws each answer.
+  onAiUsage((answer) => {
+    aiUsages = answer.machines;
+    draw();
+  });
   readResources();
-  refreshAiUsage();
   setInterval(readResources, periodMs("machineResources", RESOURCES_MS));
-  setInterval(refreshAiUsage, periodMs("aiUsage", AI_USAGE_MS));
 }

@@ -8,7 +8,7 @@ import type { Method } from "./bindings/Method";
 import type { Model } from "./bindings/Model";
 import { $, tag } from "./dom.js";
 import { CLAUDE_SVG, KEY_SVG, LINK_SVG } from "./icons.js";
-import { closeClaudePopup } from "./accounts.js";
+import { drawUsage } from "./ai-usage-tiles.js";
 import { code, confirmUnlink, hintPopup, toggleHint } from "./hint.js";
 import { loadAiUsageLaunchd, mountAiUsageSettings } from "./ai-usage-settings.js";
 import { invoke } from "./ipc.js";
@@ -162,13 +162,11 @@ async function changeConnection(change: () => Promise<string | null>) {
   if (remaining) showFailure("claude", remaining);
 }
 
-// Takes the usable state (`claude_status`, or the `claude` of `claude_connection`): the sidebar's Claude avatar (only while Claude is usable), the settings card, and the Todo add field follow.
+// Takes the usable state (`claude_status`, or the `claude` of `claude_connection`): the login dot of the sidebar's tiles (only while Claude is usable), the settings card, and the Todo add field follow.
 function applyClaude(next: Claude | null) {
   claude = next;
-  $("claude-btn").hidden = next?.state !== "ready";
   setClaudeReady(next?.state === "ready");
-  if (next?.state === "ready") $("claude-btn").setAttribute("aria-label", `Claude: ${next.method === "apiKey" ? "API キー" : next.email}`);
-  else closeClaudePopup();
+  drawUsage();
   redrawConnection();
   updateAddMode();
   refreshSlackThread();
