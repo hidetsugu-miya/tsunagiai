@@ -830,6 +830,12 @@ body.dragging-task, body.dragging-task * { cursor: grabbing !important; user-sel
 .c-meta { display: flex; align-items: baseline; gap: 8px; }
 .c-date { font-size: calc(12px * var(--fs)); color: #888; }
 .c-text { margin-top: 2px; line-height: 1.6; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+.c-edit { display: block; box-sizing: border-box; width: 100%; margin-top: 6px; min-height: 64px; padding: 8px 10px; border: 1px solid var(--chip-line); border-radius: 8px; background: var(--surface); font: inherit; color: inherit; line-height: 1.6; resize: none; overflow: hidden; }
+.c-edit:focus { outline: 2px solid var(--accent); border-color: transparent; }
+.c-edit:disabled { opacity: .6; cursor: default; }
+.c-edit-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
+.c-edit-actions .text-btn { height: 28px; padding: 0 12px; border-radius: 14px; font: inherit; font-size: calc(12px * var(--fs)); }
+.c-edit-actions .text-btn:disabled { opacity: .4; cursor: default; }
 .c-file { display: flex; align-items: center; gap: 10px; margin-top: 8px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 12px; color: #666; text-decoration: none; }
 a.c-file:hover { background: var(--hover); }
 .c-file svg { width: 28px; height: 28px; color: #aaa; flex: none; }
