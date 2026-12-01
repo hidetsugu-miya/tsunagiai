@@ -1,9 +1,9 @@
 use std::{
     cmp::Reverse,
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     future::Future,
     path::Path,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, PoisonError},
 };
 
 use chrono::{
@@ -726,8 +726,10 @@ pub fn calendar_month(year: i32, month: u32, first_day: u8) -> Result<MonthGrid,
 
 /// How long before its start an event is told of (C-8), in minutes.
 const NOTICE_LEAD_MIN: i64 = 5;
+/// When the second stage of C-8 begins, in minutes before the start: pressing a card in the 5-minute stage still lets it appear again here.
+const NOTICE_FINAL_MIN: i64 = 1;
 
-/// An event that C-8 tells of: how many minutes are left to its start (`started` false, 1 to 5), or have passed since it (`started` true; 0 in the first minute).
+/// An event that C-8 tells of: how many minutes are left to its start (`started` false, 1 to 5), or have passed since it (`started` true; 0 in the first minute), and which stage it is in (`5` before the last minute, `1` from 1 minute before the start onward).
 #[derive(Serialize, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -736,10 +738,12 @@ pub struct EventNotice {
     event: TimedItem,
     minutes: u32,
     started: bool,
+    stage: u8,
 }
 
 /// The events that C-8 tells of at `now`, the one that starts first first. Only a timed event is given, so an all-day one is never told of.
 /// An event that is not declined is told of from 5 minutes before its start to its start. One with a Google Meet link is told of after its start too, until its end: it stays until the owner has pressed a button of its card, and goes at its end whether or not one was pressed. One whose end cannot be read is gone at its start.
+/// Each notice carries its stage (`5` while more than 1 minute remains, `1` from 1 minute before the start onward, including after the start for a Meet event).
 /// An event that runs past midnight has an item on each day, and is told of once.
 fn event_notices(events: &[TimedItem], now: DateTime<Utc>) -> Vec<EventNotice> {
     let mut seen = HashSet::new();
@@ -771,12 +775,18 @@ fn event_notices(events: &[TimedItem], now: DateTime<Utc>) -> Vec<EventNotice> {
         } else {
             (seconds + 59) / 60
         };
+        let stage = if started || wait <= Duration::minutes(NOTICE_FINAL_MIN) {
+            NOTICE_FINAL_MIN as u8
+        } else {
+            NOTICE_LEAD_MIN as u8
+        };
         found.push((
             start,
             EventNotice {
                 event: item.clone(),
                 minutes: minutes as u32,
                 started,
+                stage,
             },
         ));
     }
@@ -790,6 +800,131 @@ pub fn calendar_notices(events: Vec<TimedItem>, now_ms: i64) -> Result<Vec<Event
     let now = DateTime::from_timestamp_millis(now_ms)
         .ok_or_else(|| format!("時刻が不正です: {now_ms}"))?;
     Ok(event_notices(&events, now))
+}
+
+/// Plays the macOS Glass alert sound when a new pre-start notice card appears (C-8).
+/// Spawns `afplay` without waiting and ignores failures so audio errors never disrupt the app.
+#[tauri::command]
+pub fn calendar_notice_sound() {
+    #[cfg(target_os = "macos")]
+    {
+        use std::process::{Command, Stdio};
+
+        if let Ok(mut child) = Command::new("/usr/bin/afplay")
+            .arg("/System/Library/Sounds/Glass.aiff")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+        {
+            let _ = std::thread::Builder::new()
+                .name("calendar-notice-sound".into())
+                .spawn(move || {
+                    let _ = child.wait();
+                });
+        }
+    }
+}
+
+const NOTICES_FILE: &str = "calendar-notices.json";
+/// Longest notice key accepted, in characters (account + calendar ID + event ID + RFC 3339 start + stage).
+const NOTICE_KEY_MAX: usize = 2048;
+/// Most pressed notice entries kept in `calendar-notices.json`; oldest-ending entries are dropped past this cap.
+const NOTICE_PRESSED_MAX: usize = 500;
+
+/// Serializes read-modify-write updates to `calendar-notices.json` within the process.
+static NOTICES_WRITING: Mutex<()> = Mutex::new(());
+
+/// Notice keys are newline-delimited identifiers (`account\ncalendarId\neventId\nstart\nstage`), so `\n` is allowed while other control characters are refused.
+fn check_notice_key(key: &str) -> Result<(), String> {
+    if key.trim().is_empty()
+        || key.chars().count() > NOTICE_KEY_MAX
+        || key.chars().any(|c| c.is_control() && c != '\n')
+    {
+        return Err("通知のキーが不正です".into());
+    }
+    Ok(())
+}
+
+/// Parses `calendar-notices.json`, keeping only valid keys whose RFC 3339 end time is strictly after `now`.
+/// Broken JSON or unexpected shapes yield an empty map.
+fn parse_pressed_notices(text: &str, now: DateTime<Utc>) -> BTreeMap<String, String> {
+    let Ok(mut entries) = serde_json::from_str::<BTreeMap<String, String>>(text) else {
+        return BTreeMap::new();
+    };
+    entries.retain(|key, end| {
+        check_notice_key(key).is_ok()
+            && DateTime::parse_from_rfc3339(end).is_ok_and(|dt| dt.with_timezone(&Utc) > now)
+    });
+    entries
+}
+
+/// Reads `calendar-notices.json` from `dir`, returning only entries whose end time is after `now`.
+/// A missing, unreadable, or broken file yields an empty map.
+fn load_pressed_notices_at(dir: &Path, now: DateTime<Utc>) -> BTreeMap<String, String> {
+    std::fs::read_to_string(dir.join(NOTICES_FILE))
+        .map(|text| parse_pressed_notices(&text, now))
+        .unwrap_or_default()
+}
+
+/// Returns the pressed notice keys that have not yet ended at `now`.
+fn load_pressed_notice_keys_at(dir: &Path, now: DateTime<Utc>) -> Vec<String> {
+    load_pressed_notices_at(dir, now).into_keys().collect()
+}
+
+/// Records `key` with its event's RFC 3339 `end` time in `calendar-notices.json`, pruning entries ended at or before `now`.
+fn record_pressed_notice_at(
+    dir: &Path,
+    key: &str,
+    end: &str,
+    now: DateTime<Utc>,
+) -> Result<(), String> {
+    check_notice_key(key)?;
+    let end_dt = DateTime::parse_from_rfc3339(end).map_err(|_| "終了時刻が不正です".to_owned())?;
+    let _one_at_a_time = NOTICES_WRITING
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    let mut entries = load_pressed_notices_at(dir, now);
+    if end_dt.with_timezone(&Utc) > now {
+        entries.insert(key.to_owned(), end_dt.to_rfc3339());
+        while entries.len() > NOTICE_PRESSED_MAX {
+            let earliest = entries
+                .iter()
+                .min_by_key(|(_, v)| {
+                    DateTime::parse_from_rfc3339(v)
+                        .map(|dt| dt.with_timezone(&Utc))
+                        .unwrap_or(now)
+                })
+                .map(|(k, _)| k.clone());
+            if let Some(k) = earliest {
+                entries.remove(&k);
+            } else {
+                break;
+            }
+        }
+    }
+    let text = serde_json::to_string_pretty(&entries).map_err(|e| e.to_string())?;
+    write_atomic(dir, NOTICES_FILE, &text)
+}
+
+/// The notice keys pressed and not yet ended, read from `calendar-notices.json` (C-8).
+#[tauri::command]
+pub async fn calendar_notices_pressed(app: AppHandle) -> Result<Vec<String>, String> {
+    let dir = config_dir(&app)?;
+    tokio::task::spawn_blocking(move || load_pressed_notice_keys_at(&dir, Utc::now()))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Records a pressed notice key and its event's RFC 3339 end time in `calendar-notices.json` (C-8), pruning ended entries.
+#[tauri::command]
+pub async fn calendar_notice_press(app: AppHandle, key: String, end: String) -> Result<(), String> {
+    check_notice_key(&key)?;
+    DateTime::parse_from_rfc3339(&end).map_err(|_| "終了時刻が不正です".to_owned())?;
+    let dir = config_dir(&app)?;
+    tokio::task::spawn_blocking(move || record_pressed_notice_at(&dir, &key, &end, Utc::now()))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 const SELECTION_FILE: &str = "calendar-selection.json";
@@ -3869,10 +4004,10 @@ mod tests {
         }
     }
 
-    fn told(items: &[TimedItem], now: &str) -> Vec<(u32, bool)> {
+    fn told(items: &[TimedItem], now: &str) -> Vec<(u32, bool, u8)> {
         event_notices(items, at(now))
             .iter()
-            .map(|n| (n.minutes, n.started))
+            .map(|n| (n.minutes, n.started, n.stage))
             .collect()
     }
 
@@ -3884,10 +4019,13 @@ mod tests {
             "2026-10-29T10:30:00+09:00",
         )]);
         assert_eq!(told(&items, "2026-10-29T00:54:59Z"), vec![]);
-        assert_eq!(told(&items, "2026-10-29T00:55:00Z"), vec![(5, false)]);
-        assert_eq!(told(&items, "2026-10-29T00:55:30Z"), vec![(5, false)]);
-        assert_eq!(told(&items, "2026-10-29T00:56:00Z"), vec![(4, false)]);
-        assert_eq!(told(&items, "2026-10-29T00:59:59Z"), vec![(1, false)]);
+        assert_eq!(told(&items, "2026-10-29T00:55:00Z"), vec![(5, false, 5)]);
+        assert_eq!(told(&items, "2026-10-29T00:55:30Z"), vec![(5, false, 5)]);
+        assert_eq!(told(&items, "2026-10-29T00:56:00Z"), vec![(4, false, 5)]);
+        // 1 minute and 1 second before start is still stage 5; 1 minute before start and after is stage 1.
+        assert_eq!(told(&items, "2026-10-29T00:58:59Z"), vec![(2, false, 5)]);
+        assert_eq!(told(&items, "2026-10-29T00:59:00Z"), vec![(1, false, 1)]);
+        assert_eq!(told(&items, "2026-10-29T00:59:59Z"), vec![(1, false, 1)]);
         // At its start, and after it, an event with no Meet link is gone.
         assert_eq!(told(&items, "2026-10-29T01:00:00Z"), vec![]);
         assert_eq!(told(&items, "2026-10-29T01:10:00Z"), vec![]);
@@ -3899,12 +4037,14 @@ mod tests {
             "2026-10-29T10:00:00+09:00",
             "2026-10-29T10:30:00+09:00",
         ))]);
-        assert_eq!(told(&items, "2026-10-29T00:55:00Z"), vec![(5, false)]);
-        assert_eq!(told(&items, "2026-10-29T01:00:00Z"), vec![(0, true)]);
-        assert_eq!(told(&items, "2026-10-29T01:00:59Z"), vec![(0, true)]);
-        assert_eq!(told(&items, "2026-10-29T01:03:10Z"), vec![(3, true)]);
+        assert_eq!(told(&items, "2026-10-29T00:55:00Z"), vec![(5, false, 5)]);
+        assert_eq!(told(&items, "2026-10-29T00:58:59Z"), vec![(2, false, 5)]);
+        assert_eq!(told(&items, "2026-10-29T00:59:00Z"), vec![(1, false, 1)]);
+        assert_eq!(told(&items, "2026-10-29T01:00:00Z"), vec![(0, true, 1)]);
+        assert_eq!(told(&items, "2026-10-29T01:00:59Z"), vec![(0, true, 1)]);
+        assert_eq!(told(&items, "2026-10-29T01:03:10Z"), vec![(3, true, 1)]);
         // The last second before its end it stays, at its end (10:30 JST is 01:30Z) and after it, it is gone.
-        assert_eq!(told(&items, "2026-10-29T01:29:59Z"), vec![(29, true)]);
+        assert_eq!(told(&items, "2026-10-29T01:29:59Z"), vec![(29, true, 1)]);
         assert_eq!(told(&items, "2026-10-29T01:30:00Z"), vec![]);
         assert_eq!(told(&items, "2026-10-29T14:59:00Z"), vec![]);
     }
@@ -3917,16 +4057,16 @@ mod tests {
             "2026-10-30T01:00:00+09:00",
         ))]);
         // 23:30 JST on the first day and 0:30 JST on the second day; the end is 1:00 JST (16:00Z).
-        assert_eq!(told(&night, "2026-10-29T14:30:00Z"), vec![(30, true)]);
-        assert_eq!(told(&night, "2026-10-29T15:30:00Z"), vec![(90, true)]);
-        assert_eq!(told(&night, "2026-10-29T15:59:59Z"), vec![(119, true)]);
+        assert_eq!(told(&night, "2026-10-29T14:30:00Z"), vec![(30, true, 1)]);
+        assert_eq!(told(&night, "2026-10-29T15:30:00Z"), vec![(90, true, 1)]);
+        assert_eq!(told(&night, "2026-10-29T15:59:59Z"), vec![(119, true, 1)]);
         assert_eq!(told(&night, "2026-10-29T16:00:00Z"), vec![]);
         let mut unread = notice_items(vec![meet(timed(
             "2026-10-29T10:00:00+09:00",
             "2026-10-29T10:30:00+09:00",
         ))]);
         unread[0].info.end.clear();
-        assert_eq!(told(&unread, "2026-10-29T00:57:00Z"), vec![(3, false)]);
+        assert_eq!(told(&unread, "2026-10-29T00:57:00Z"), vec![(3, false, 5)]);
         assert_eq!(told(&unread, "2026-10-29T01:05:00Z"), vec![]);
     }
 
@@ -3946,7 +4086,7 @@ mod tests {
                 response,
                 ..plain.clone()
             }]);
-            assert_eq!(told(&items, "2026-10-29T00:57:00Z"), vec![(3, false)]);
+            assert_eq!(told(&items, "2026-10-29T00:57:00Z"), vec![(3, false, 5)]);
         }
         items = notice_items(vec![plain]);
         items[0].info.start.clear();
@@ -3966,9 +4106,12 @@ mod tests {
         let items = notice_items(vec![at_nine, at_eight_fifty_nine]);
         let got: Vec<_> = event_notices(&items, at("2026-10-28T23:58:00Z"))
             .iter()
-            .map(|n| (n.event.info.event_id.clone(), n.minutes))
+            .map(|n| (n.event.info.event_id.clone(), n.minutes, n.stage))
             .collect();
-        assert_eq!(got, vec![("early".to_string(), 1), ("nine".to_string(), 5)]);
+        assert_eq!(
+            got,
+            vec![("early".to_string(), 1, 1), ("nine".to_string(), 5, 5)]
+        );
         // 23:58 to 1:00: an item on each day, the same start, one notice. Told of at 23:55 JST on the first day.
         let night = RawEvent {
             event_id: "night".into(),
@@ -3979,9 +4122,9 @@ mod tests {
         };
         let items = notice_items(vec![night]);
         assert_eq!(items.len(), 2);
-        assert_eq!(told(&items, "2026-10-29T14:55:00Z"), vec![(3, false)]);
+        assert_eq!(told(&items, "2026-10-29T14:55:00Z"), vec![(3, false, 5)]);
         // On the second day it is still the one notice, until its end at 1:00 JST (16:00Z).
-        assert_eq!(told(&items, "2026-10-29T15:30:00Z"), vec![(32, true)]);
+        assert_eq!(told(&items, "2026-10-29T15:30:00Z"), vec![(32, true, 1)]);
         assert_eq!(told(&items, "2026-10-29T16:00:00Z"), vec![]);
     }
 
@@ -5753,5 +5896,89 @@ mod tests {
         }
         let error = check_person(&accounts, "other@example.com", "y@example.com").unwrap_err();
         assert!(error.contains("登録されていないアカウント"), "{error}");
+    }
+
+    fn notices_temp_dir(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "tsunagiai-cal-notices-{}-{name}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn pressed_notices_drop_ended_entries_on_read_and_write() {
+        let dir = notices_temp_dir("prune");
+        let now = DateTime::parse_from_rfc3339("2026-12-01T10:30:00+09:00")
+            .unwrap()
+            .with_timezone(&Utc);
+        let k_active = "a@example.com\nc1\ne1\n2026-12-01T10:00:00+09:00\n5";
+        let k_edge = "a@example.com\nc1\ne2\n2026-12-01T09:30:00+09:00\n1";
+        let k_past = "a@example.com\nc1\ne3\n2026-12-01T09:00:00+09:00\n1";
+
+        // Writing an active entry keeps it; writing an entry ended at or before now does not keep it.
+        record_pressed_notice_at(&dir, k_active, "2026-12-01T11:00:00+09:00", now).unwrap();
+        record_pressed_notice_at(&dir, k_edge, "2026-12-01T10:30:00+09:00", now).unwrap();
+        record_pressed_notice_at(&dir, k_past, "2026-12-01T10:00:00+09:00", now).unwrap();
+        assert_eq!(load_pressed_notice_keys_at(&dir, now), vec![k_active]);
+
+        // Once time passes the active entry's end, reading excludes it and the next write removes it from disk.
+        let later = DateTime::parse_from_rfc3339("2026-12-01T11:00:00+09:00")
+            .unwrap()
+            .with_timezone(&Utc);
+        assert!(load_pressed_notice_keys_at(&dir, later).is_empty());
+
+        let k_next = "a@example.com\nc1\ne4\n2026-12-01T11:30:00+09:00\n5";
+        record_pressed_notice_at(&dir, k_next, "2026-12-01T12:00:00+09:00", later).unwrap();
+        let raw = std::fs::read_to_string(dir.join(NOTICES_FILE)).unwrap();
+        assert!(
+            !raw.contains("e1"),
+            "ended entry should be pruned on write: {raw}"
+        );
+        assert!(raw.contains("e4"), "new entry should be written: {raw}");
+        assert_eq!(load_pressed_notice_keys_at(&dir, later), vec![k_next]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn broken_or_missing_pressed_notices_file_reads_as_empty_and_recovers_on_write() {
+        let dir = notices_temp_dir("broken");
+        let now = DateTime::parse_from_rfc3339("2026-12-01T10:00:00+09:00")
+            .unwrap()
+            .with_timezone(&Utc);
+        assert!(load_pressed_notice_keys_at(&dir, now).is_empty());
+
+        for bad in ["", "{", "[]", r#"{"k": 123}"#, r#"{"k": "not-a-time"}"#] {
+            std::fs::write(dir.join(NOTICES_FILE), bad).unwrap();
+            assert!(
+                load_pressed_notice_keys_at(&dir, now).is_empty(),
+                "should treat as empty: {bad}"
+            );
+        }
+
+        let key = "a@example.com\nc1\ne1\n2026-12-01T10:05:00+09:00\n5";
+        record_pressed_notice_at(&dir, key, "2026-12-01T11:00:00+09:00", now).unwrap();
+        assert_eq!(load_pressed_notice_keys_at(&dir, now), vec![key]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn invalid_pressed_notice_input_is_refused_without_writing() {
+        let dir = notices_temp_dir("invalid");
+        let now = DateTime::parse_from_rfc3339("2026-12-01T10:00:00+09:00")
+            .unwrap()
+            .with_timezone(&Utc);
+        let ok_end = "2026-12-01T11:00:00+09:00";
+        assert!(record_pressed_notice_at(&dir, "", ok_end, now).is_err());
+        assert!(record_pressed_notice_at(&dir, "   ", ok_end, now).is_err());
+        assert!(record_pressed_notice_at(&dir, "a\0b", ok_end, now).is_err());
+        assert!(
+            record_pressed_notice_at(&dir, &"a".repeat(NOTICE_KEY_MAX + 1), ok_end, now).is_err()
+        );
+        assert!(record_pressed_notice_at(&dir, "a\nb\nc\nd\n5", "not-rfc3339", now).is_err());
+        assert!(!dir.join(NOTICES_FILE).exists());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

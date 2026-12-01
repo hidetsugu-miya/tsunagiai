@@ -177,6 +177,18 @@ pub enum OrcaDestination {
     New { path: String },
 }
 
+/// A file path printed as text in an Orca terminal, resolved against its worktree (A-8, #1758).
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(test, derive(TS))]
+#[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum OrcaTermPath {
+    /// A file inside the terminal's worktree; `path` is relative to the worktree.
+    Inside { path: String, html: bool },
+    /// A file outside the terminal's worktree on this machine; `path` is absolute. Never returned for a saved environment.
+    Outside { path: String, html: bool },
+}
+
 /// A terminal of Orca that runs no Claude (a shell, or another agent), in a worktree that is listed (A-8). The screen shows it as a tab and mirrors it.
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
@@ -2628,6 +2640,234 @@ pub async fn orca_link_open(uri: String) -> Result<(), String> {
     blocking(move || open_link(&path)).await?
 }
 
+/// A validated candidate path extracted from terminal text, before checking whether the file exists.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum TermPathCandidate {
+    Inside {
+        relative: String,
+        full: String,
+        html: bool,
+    },
+    Outside {
+        full: String,
+        html: bool,
+    },
+}
+
+/// Validates and classifies a path taken from terminal text (`text`) against the terminal's `worktree` (A-8, #1758).
+/// Applies the same checks as `link_relative` / `link_absolute` (`check_relative`: no `..`, no `.`, no empty part, no control character, no U+FFFD, at most `MAX_PATH`).
+/// A relative path may start with `./`, which is stripped once before `check_relative`.
+/// For a saved environment (`remote` true), a path outside the worktree is never returned.
+fn classify_term_path(text: &str, worktree: &str, remote: bool) -> Option<TermPathCandidate> {
+    if !worktree.starts_with('/')
+        || worktree.len() > crate::orca_files::MAX_PATH
+        || worktree.chars().any(char::is_control)
+    {
+        return None;
+    }
+    if text.is_empty()
+        || text.len() > crate::orca_files::MAX_PATH
+        || text.chars().any(char::is_control)
+        || text.contains('\u{FFFD}')
+    {
+        return None;
+    }
+    let base = worktree.trim_end_matches('/');
+    if let Some(below_root) = text.strip_prefix('/') {
+        crate::orca_files::check_relative(below_root, false).ok()?;
+        if text == base {
+            return None;
+        }
+        if let Some(relative) = text
+            .strip_prefix(base)
+            .and_then(|rest| rest.strip_prefix('/'))
+        {
+            crate::orca_files::check_relative(relative, false).ok()?;
+            Some(TermPathCandidate::Inside {
+                html: has_html_name(Path::new(relative)),
+                relative: relative.to_owned(),
+                full: text.to_owned(),
+            })
+        } else if remote {
+            None
+        } else {
+            Some(TermPathCandidate::Outside {
+                html: has_html_name(Path::new(text)),
+                full: text.to_owned(),
+            })
+        }
+    } else {
+        let relative = text.strip_prefix("./").unwrap_or(text);
+        crate::orca_files::check_relative(relative, false).ok()?;
+        let full = format!("{base}/{relative}");
+        if full.len() > crate::orca_files::MAX_PATH {
+            return None;
+        }
+        Some(TermPathCandidate::Inside {
+            html: has_html_name(Path::new(relative)),
+            relative: relative.to_owned(),
+            full,
+        })
+    }
+}
+
+/// Checks on this machine's disk (`std::fs::metadata`, following symbolic links) that `candidate` is an existing regular file.
+/// For a path outside the worktree, `html` follows `html_file` (canonicalized name and regular file), matching `open_link`.
+fn resolve_local_term_path(candidate: TermPathCandidate) -> Option<OrcaTermPath> {
+    match candidate {
+        TermPathCandidate::Inside {
+            relative,
+            full,
+            html,
+        } => {
+            if !std::fs::metadata(&full).is_ok_and(|meta| meta.is_file()) {
+                return None;
+            }
+            Some(OrcaTermPath::Inside {
+                path: relative,
+                html,
+            })
+        }
+        TermPathCandidate::Outside { full, .. } => {
+            if !std::fs::metadata(&full).is_ok_and(|meta| meta.is_file()) {
+                return None;
+            }
+            Some(OrcaTermPath::Outside {
+                html: html_file(&full).is_some(),
+                path: full,
+            })
+        }
+    }
+}
+
+/// Whether `relative` exists as a file in the worktree at `path` on a saved environment, via Orca's `files.stat`.
+/// `ENOENT`, `EISDIR`, `ENOTDIR`, or a reply marking a directory (`isDirectory: true` or `isFile: false`) answers `Ok(false)`.
+async fn remote_file_exists(
+    rpc: &mut impl crate::orca_attach::Rpc,
+    path: &str,
+    relative: &str,
+) -> Result<bool, String> {
+    match rpc
+        .call(
+            "files.stat",
+            crate::orca_attach::worktree_params(
+                path,
+                None,
+                serde_json::json!({"relativePath": relative}),
+            ),
+        )
+        .await
+    {
+        Ok(answer) => {
+            let is_dir = answer["isDirectory"].as_bool() == Some(true)
+                || answer["isFile"].as_bool() == Some(false);
+            Ok(!is_dir)
+        }
+        Err(e)
+            if e.detail.contains("ENOENT")
+                || e.detail.contains("EISDIR")
+                || e.detail.contains("ENOTDIR") =>
+        {
+            Ok(false)
+        }
+        Err(e) => Err(e.shown),
+    }
+}
+
+/// Maximum number of candidate paths checked in a single `orca_term_path` batch; entries past this index answer `None`.
+const MAX_TERM_PATH_BATCH: usize = 64;
+
+/// Classifies each entry in `texts`, turning entries at or past `MAX_TERM_PATH_BATCH` into `None` while preserving length and order.
+fn classify_term_paths(
+    texts: &[String],
+    path: &str,
+    remote: bool,
+) -> Vec<Option<TermPathCandidate>> {
+    texts
+        .iter()
+        .enumerate()
+        .map(|(i, text)| {
+            if i < MAX_TERM_PATH_BATCH {
+                classify_term_path(text, path, remote)
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
+/// Resolves all classified candidates for a saved environment sequentially over a single Orca RPC connection.
+async fn resolve_remote_term_paths(
+    rpc: &mut impl crate::orca_attach::Rpc,
+    path: &str,
+    candidates: Vec<Option<TermPathCandidate>>,
+) -> Result<Vec<Option<OrcaTermPath>>, String> {
+    let mut out = Vec::with_capacity(candidates.len());
+    for candidate in candidates {
+        let resolved = match candidate {
+            Some(TermPathCandidate::Inside { relative, html, .. }) => {
+                if remote_file_exists(rpc, path, &relative).await? {
+                    Some(OrcaTermPath::Inside {
+                        path: relative,
+                        html,
+                    })
+                } else {
+                    None
+                }
+            }
+            Some(TermPathCandidate::Outside { .. }) | None => None,
+        };
+        out.push(resolved);
+    }
+    Ok(out)
+}
+
+/// Checks whether each entry in `texts` (an absolute path or a path relative to the terminal's worktree `path`, taken from terminal text) names an existing file, and whether it lies inside or outside the worktree and is HTML (A-8, #1758).
+/// Invalid paths, directories, missing files, paths outside the worktree on a saved environment, and entries past `MAX_TERM_PATH_BATCH` answer `None`.
+/// Returns a vector of the same length and order as `texts`. On a saved environment, opens at most one Orca connection per batch, and opens none when no candidate lies inside the worktree.
+#[tauri::command]
+pub async fn orca_term_path(
+    texts: Vec<String>,
+    path: String,
+    environment: Option<String>,
+) -> Result<Vec<Option<OrcaTermPath>>, String> {
+    let candidates = classify_term_paths(&texts, &path, environment.is_some());
+    match environment {
+        None => {
+            if candidates.iter().all(Option::is_none) {
+                return Ok(vec![None; candidates.len()]);
+            }
+            blocking(move || {
+                candidates
+                    .into_iter()
+                    .map(|c| c.and_then(resolve_local_term_path))
+                    .collect()
+            })
+            .await
+        }
+        Some(env) => {
+            if !candidates
+                .iter()
+                .any(|c| matches!(c, Some(TermPathCandidate::Inside { .. })))
+            {
+                return Ok(vec![None; candidates.len()]);
+            }
+            crate::orca_files::cached_host_of(&path, Some(&env)).await?;
+            let read = async {
+                let mut connection = crate::orca_link::Connection::open(Some(env.clone())).await?;
+                resolve_remote_term_paths(&mut connection, &path, candidates).await
+            };
+            match read.await {
+                Ok(results) => Ok(results),
+                Err(e) => {
+                    forget_worktree_host(&path, Some(&env));
+                    Err(e)
+                }
+            }
+        }
+    }
+}
+
 /// Whether `name` ends with `.html` or `.htm`, whatever the case.
 fn has_html_name(name: &std::path::Path) -> bool {
     name.extension()
@@ -3186,6 +3426,402 @@ mod tests {
             assert!(link_relative(uri, wt).is_err(), "{wt:?} was accepted");
         }
         assert_eq!(link_relative("file:///a.txt", "/").as_deref(), Ok("a.txt"));
+    }
+
+    #[test]
+    fn classify_term_path_splits_inside_and_outside_and_detects_html() {
+        let wt = "/work/example";
+        assert_eq!(
+            classify_term_path("/work/example/tmp/layout.html", wt, false),
+            Some(TermPathCandidate::Inside {
+                relative: "tmp/layout.html".into(),
+                full: "/work/example/tmp/layout.html".into(),
+                html: true,
+            })
+        );
+        assert_eq!(
+            classify_term_path("/work/example/tmp/OLD.HTM", "/work/example/", true),
+            Some(TermPathCandidate::Inside {
+                relative: "tmp/OLD.HTM".into(),
+                full: "/work/example/tmp/OLD.HTM".into(),
+                html: true,
+            })
+        );
+        assert_eq!(
+            classify_term_path("src/view.ts", wt, false),
+            Some(TermPathCandidate::Inside {
+                relative: "src/view.ts".into(),
+                full: "/work/example/src/view.ts".into(),
+                html: false,
+            })
+        );
+        assert_eq!(
+            classify_term_path("./tmp/page.htm", wt, true),
+            Some(TermPathCandidate::Inside {
+                relative: "tmp/page.htm".into(),
+                full: "/work/example/tmp/page.htm".into(),
+                html: true,
+            })
+        );
+        assert_eq!(
+            classify_term_path("/a.html", "/", false),
+            Some(TermPathCandidate::Inside {
+                relative: "a.html".into(),
+                full: "/a.html".into(),
+                html: true,
+            })
+        );
+        assert_eq!(
+            classify_term_path("/Users/me/notes/a.html", wt, false),
+            Some(TermPathCandidate::Outside {
+                full: "/Users/me/notes/a.html".into(),
+                html: true,
+            })
+        );
+        // Prefix trap: `/work/example2/...` is outside `/work/example`, never inside.
+        assert_eq!(
+            classify_term_path("/work/example2/a.txt", wt, false),
+            Some(TermPathCandidate::Outside {
+                full: "/work/example2/a.txt".into(),
+                html: false,
+            })
+        );
+        // Saved environment never returns a path outside the worktree.
+        assert_eq!(classify_term_path("/Users/me/notes/a.html", wt, true), None);
+        assert_eq!(classify_term_path("/work/example2/a.txt", wt, true), None);
+    }
+
+    #[test]
+    fn classify_term_path_rejects_invalid_paths_and_worktrees() {
+        let wt = "/work/example";
+        let long = format!("/work/example/{}", "a/".repeat(2100));
+        let long_rel = "a/".repeat(2100);
+        for bad in [
+            "",
+            "/",
+            "/work/example",
+            "/work/example/",
+            "/work/example/dir/",
+            "/work/example//a.txt",
+            "/work/example/../secret.txt",
+            "/work/example/./a.txt",
+            "/etc/../passwd",
+            ".",
+            "..",
+            "./",
+            "./..",
+            "./../secret.txt",
+            "../secret.txt",
+            "a/../b.txt",
+            "a/./b.txt",
+            "a//b.txt",
+            "a/b/",
+            "a\0b.txt",
+            "a\nb.txt",
+            "a\x1bb.txt",
+            "a\x7fb.txt",
+            "a\u{FFFD}b.txt",
+            long.as_str(),
+            long_rel.as_str(),
+        ] {
+            assert_eq!(
+                classify_term_path(bad, wt, false),
+                None,
+                "{bad:?} was accepted (local)"
+            );
+            assert_eq!(
+                classify_term_path(bad, wt, true),
+                None,
+                "{bad:?} was accepted (remote)"
+            );
+        }
+        for bad_wt in [
+            "",
+            "work/example",
+            "../work/example",
+            "/work/ex\nample",
+            "/work/ex\0ample",
+        ] {
+            assert_eq!(
+                classify_term_path("a.txt", bad_wt, false),
+                None,
+                "{bad_wt:?} was accepted"
+            );
+        }
+    }
+
+    #[test]
+    fn resolve_local_term_path_checks_existence_files_only_and_symlinks() {
+        let dir =
+            std::env::temp_dir().join(format!("tsunagiai-orca-term-path-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let wt = dir.join("wt");
+        let outside = dir.join("outside");
+        std::fs::create_dir_all(wt.join("sub")).unwrap();
+        std::fs::create_dir_all(wt.join("bundle.html")).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(wt.join("sub/page.html"), "<h1>hi</h1>").unwrap();
+        std::fs::write(wt.join("sub/code.rs"), "fn main() {}").unwrap();
+        std::fs::write(outside.join("doc.html"), "<h1>out</h1>").unwrap();
+        std::fs::write(outside.join("note.md"), "note").unwrap();
+        std::fs::write(outside.join("run.command"), "#!/bin/sh").unwrap();
+        std::os::unix::fs::symlink(outside.join("doc.html"), outside.join("alias.html")).unwrap();
+        std::os::unix::fs::symlink(outside.join("run.command"), outside.join("fake.html")).unwrap();
+        std::os::unix::fs::symlink(outside.join("missing.html"), outside.join("dangling.html"))
+            .unwrap();
+        let wt_str = wt.to_str().unwrap();
+        let out_str = |name: &str| outside.join(name).to_str().unwrap().to_owned();
+
+        // Existing files inside the worktree.
+        assert_eq!(
+            resolve_local_term_path(classify_term_path("sub/page.html", wt_str, false).unwrap()),
+            Some(OrcaTermPath::Inside {
+                path: "sub/page.html".into(),
+                html: true,
+            })
+        );
+        assert_eq!(
+            resolve_local_term_path(
+                classify_term_path(&format!("{wt_str}/sub/code.rs"), wt_str, false).unwrap()
+            ),
+            Some(OrcaTermPath::Inside {
+                path: "sub/code.rs".into(),
+                html: false,
+            })
+        );
+        // Directories (including .html bundle) and missing files return None.
+        assert_eq!(
+            resolve_local_term_path(classify_term_path("sub", wt_str, false).unwrap()),
+            None
+        );
+        assert_eq!(
+            resolve_local_term_path(classify_term_path("bundle.html", wt_str, false).unwrap()),
+            None
+        );
+        assert_eq!(
+            resolve_local_term_path(classify_term_path("sub/missing.rs", wt_str, false).unwrap()),
+            None
+        );
+        // Existing files outside the worktree on this machine.
+        assert_eq!(
+            resolve_local_term_path(
+                classify_term_path(&out_str("doc.html"), wt_str, false).unwrap()
+            ),
+            Some(OrcaTermPath::Outside {
+                path: out_str("doc.html"),
+                html: true,
+            })
+        );
+        assert_eq!(
+            resolve_local_term_path(
+                classify_term_path(&out_str("note.md"), wt_str, false).unwrap()
+            ),
+            Some(OrcaTermPath::Outside {
+                path: out_str("note.md"),
+                html: false,
+            })
+        );
+        // Symlink to HTML outside is html: true; symlink to non-HTML named .html is html: false; dangling is None.
+        assert_eq!(
+            resolve_local_term_path(
+                classify_term_path(&out_str("alias.html"), wt_str, false).unwrap()
+            ),
+            Some(OrcaTermPath::Outside {
+                path: out_str("alias.html"),
+                html: true,
+            })
+        );
+        assert_eq!(
+            resolve_local_term_path(
+                classify_term_path(&out_str("fake.html"), wt_str, false).unwrap()
+            ),
+            Some(OrcaTermPath::Outside {
+                path: out_str("fake.html"),
+                html: false,
+            })
+        );
+        assert_eq!(
+            resolve_local_term_path(
+                classify_term_path(&out_str("dangling.html"), wt_str, false).unwrap()
+            ),
+            None
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn remote_file_exists_interprets_files_stat_replies() {
+        struct FakeStat {
+            reply: Option<Result<Value, crate::orca_link::CallError>>,
+            seen: Vec<(String, Value)>,
+        }
+        impl crate::orca_attach::Rpc for FakeStat {
+            async fn call(
+                &mut self,
+                method: &str,
+                params: Value,
+            ) -> Result<Value, crate::orca_link::CallError> {
+                self.seen.push((method.to_owned(), params));
+                self.reply.take().expect("one reply")
+            }
+        }
+        let err = |shown: &str, detail: &str| crate::orca_link::CallError {
+            shown: shown.into(),
+            detail: detail.into(),
+        };
+
+        let mut rpc = FakeStat {
+            reply: Some(Ok(serde_json::json!({"size": 42}))),
+            seen: Vec::new(),
+        };
+        assert_eq!(
+            remote_file_exists(&mut rpc, "/work/a", "tmp/page.html").await,
+            Ok(true)
+        );
+        assert_eq!(
+            rpc.seen,
+            [(
+                "files.stat".to_owned(),
+                serde_json::json!({"worktree": "path:/work/a", "relativePath": "tmp/page.html"})
+            )]
+        );
+
+        for dir_reply in [
+            serde_json::json!({"size": 0, "isDirectory": true}),
+            serde_json::json!({"size": 0, "isFile": false}),
+        ] {
+            let mut rpc = FakeStat {
+                reply: Some(Ok(dir_reply)),
+                seen: Vec::new(),
+            };
+            assert_eq!(
+                remote_file_exists(&mut rpc, "/work/a", "src").await,
+                Ok(false)
+            );
+        }
+
+        for missing in [
+            "ENOENT: no such file",
+            "EISDIR: illegal operation",
+            "ENOTDIR: not a dir",
+        ] {
+            let mut rpc = FakeStat {
+                reply: Some(Err(err("Orca がエラーを返しました", missing))),
+                seen: Vec::new(),
+            };
+            assert_eq!(
+                remote_file_exists(&mut rpc, "/work/a", "nope.txt").await,
+                Ok(false)
+            );
+        }
+
+        let mut rpc = FakeStat {
+            reply: Some(Err(err("接続が切れました", "connection closed"))),
+            seen: Vec::new(),
+        };
+        assert_eq!(
+            remote_file_exists(&mut rpc, "/work/a", "a.txt").await,
+            Err("接続が切れました".to_owned())
+        );
+    }
+
+    #[test]
+    fn classify_term_paths_caps_at_batch_limit_and_preserves_order() {
+        let mut texts: Vec<String> = (0..MAX_TERM_PATH_BATCH + 2)
+            .map(|i| format!("src/file_{i}.rs"))
+            .collect();
+        texts[1] = "../bad.rs".into();
+        let classified = classify_term_paths(&texts, "/work/a", true);
+        assert_eq!(classified.len(), MAX_TERM_PATH_BATCH + 2);
+        assert!(matches!(
+            &classified[0],
+            Some(TermPathCandidate::Inside { relative, html: false, .. }) if relative == "src/file_0.rs"
+        ));
+        assert_eq!(classified[1], None);
+        assert!(matches!(
+            &classified[MAX_TERM_PATH_BATCH - 1],
+            Some(TermPathCandidate::Inside { relative, html: false, .. }) if relative == &format!("src/file_{}.rs", MAX_TERM_PATH_BATCH - 1)
+        ));
+        assert_eq!(classified[MAX_TERM_PATH_BATCH], None);
+        assert_eq!(classified[MAX_TERM_PATH_BATCH + 1], None);
+    }
+
+    #[tokio::test]
+    async fn resolve_remote_term_paths_reuses_one_rpc_and_skips_non_inside() {
+        struct BatchStat {
+            replies: std::collections::VecDeque<Result<Value, crate::orca_link::CallError>>,
+            seen: Vec<String>,
+        }
+        impl crate::orca_attach::Rpc for BatchStat {
+            async fn call(
+                &mut self,
+                method: &str,
+                params: Value,
+            ) -> Result<Value, crate::orca_link::CallError> {
+                assert_eq!(method, "files.stat");
+                self.seen
+                    .push(params["relativePath"].as_str().unwrap().to_owned());
+                self.replies.pop_front().expect("queued reply")
+            }
+        }
+        let texts = vec![
+            "tmp/page.html".into(),
+            "/etc/hosts".into(),
+            "src/missing.rs".into(),
+            "src/main.rs".into(),
+        ];
+        let candidates = classify_term_paths(&texts, "/work/a", true);
+        let mut rpc = BatchStat {
+            replies: std::collections::VecDeque::from([
+                Ok(serde_json::json!({"size": 10})),
+                Err(crate::orca_link::CallError {
+                    shown: "err".into(),
+                    detail: "ENOENT: missing".into(),
+                }),
+                Ok(serde_json::json!({"size": 20})),
+            ]),
+            seen: Vec::new(),
+        };
+        let resolved = resolve_remote_term_paths(&mut rpc, "/work/a", candidates)
+            .await
+            .unwrap();
+        assert_eq!(
+            resolved,
+            vec![
+                Some(OrcaTermPath::Inside {
+                    path: "tmp/page.html".into(),
+                    html: true,
+                }),
+                None,
+                None,
+                Some(OrcaTermPath::Inside {
+                    path: "src/main.rs".into(),
+                    html: false,
+                }),
+            ]
+        );
+        // Only the three inside candidates hit files.stat; `/etc/hosts` was skipped.
+        assert_eq!(
+            rpc.seen,
+            vec!["tmp/page.html", "src/missing.rs", "src/main.rs"]
+        );
+    }
+
+    #[tokio::test]
+    async fn orca_term_path_remote_skips_connection_when_no_inside_candidates() {
+        assert_eq!(
+            orca_term_path(vec![], "/work/a".into(), Some("Studio".into())).await,
+            Ok(vec![])
+        );
+        assert_eq!(
+            orca_term_path(
+                vec!["/etc/hosts".into(), "../secret.txt".into()],
+                "/work/a".into(),
+                Some("Studio".into()),
+            )
+            .await,
+            Ok(vec![None, None])
+        );
     }
 
     #[test]

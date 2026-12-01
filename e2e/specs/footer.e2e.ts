@@ -658,7 +658,7 @@ describe("footer: the tabs of the pane of the notices", () => {
     w.timed = w.timed.map((t, i) => ({ ...t, eventId: `e${i}`, calendarId: "c1", start: rfc(today, "10:00"), end: rfc(today, "11:00") }));
     return w;
   };
-  const notice = (summary: string, over: Partial<EventNotice> = {}): EventNotice => ({ event: week().timed.find((t) => t.summary === summary)!, minutes: 5, started: false, ...over });
+  const notice = (summary: string, over: Partial<EventNotice> = {}): EventNotice => ({ event: week().timed.find((t) => t.summary === summary)!, minutes: 5, started: false, stage: 5, ...over });
   // Two unread mails (the default inbox), the event "Team sync" being told of and the task "Write report" that is due: 4 in all.
   const start = (over: Record<string, unknown> = {}) =>
     boot({ inbox: inbox(), slack_load: slackLoad, slack_timeline: timeline([]), claude_status: claudeReady, calendar_week: week(), calendar_notices: [notice("Team sync")], todoist_load: todoData(), ...timers({ calendarNotice: TICK }), ...over });
@@ -725,7 +725,7 @@ describe("footer: the tabs of the pane of the notices", () => {
   });
 
   it("draws a row of an event with its title, its time and how long to its start, and one of a task with its name and its due", async () => {
-    await start({ calendar_notices: [notice("Team sync", { minutes: 3, started: true })] });
+    await start({ calendar_notices: [notice("Team sync", { minutes: 3, started: true, stage: 1 })] });
     await open();
     await $(`${TABS}[data-tab="calendar"]`).click();
     await waitForCount(ROWS, 1);

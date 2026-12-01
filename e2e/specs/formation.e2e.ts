@@ -1309,6 +1309,22 @@ describe("orchestration mode: close a child from its card", () => {
     await waitForCount(CARDS, 0);
   });
 
+  it("does not show the kept-branch warning card again after closing it and leaving and returning to the screen", async () => {
+    await openSession(mixed());
+    const close = await mock("formation_close_child", { ...gone, preservedBranch: "me/web-update" });
+    await mock("formation_children", without("web-update"));
+    await ask("web-update");
+    await yes().click();
+    await waitForCalls(close);
+    await waitForCard("「web-update」のブランチは、どのリモートにもないコミットがあるので、ローカルに残しました（me/web-update）");
+    await $(`${CARDS} .error-card-close`).click();
+    await waitForCount(CARDS, 0);
+    await $("#nav-mail").click();
+    await $("#nav-orca").click();
+    await browser.pause(READ * 2);
+    expect(await count(CARDS)).toBe(0);
+  });
+
   it("closes it with force on 強制削除, and takes the card away", async () => {
     await openSession(mixed());
     const close = await mock("formation_close_child", kept);
@@ -1652,6 +1668,18 @@ describe("orchestration mode: the list of the formations", () => {
     expect(await count(CARDS)).toBe(1);
     await mock("formation_list", listed());
     await waitForCount(CARDS, 0);
+  });
+
+  it("shows the failed-read card of the list again after closing it and leaving and returning to the screen", async () => {
+    await openList();
+    await mock("formation_list", rejects("一覧を読めません"));
+    await waitForCard("一覧を読めません");
+    await $(`${CARDS} .error-card-close`).click();
+    await waitForCount(CARDS, 0);
+    await $("#nav-mail").click();
+    await $("#nav-orca").click();
+    await waitForCard("一覧を読めません");
+    expect(await count(CARDS)).toBe(1);
   });
 
   it("has the divider of the Orca list for the formations too, at 19% of the screen at first", async () => {
@@ -2390,6 +2418,23 @@ describe("orchestration mode: delete a formation", () => {
     await browser.waitUntil(async () => (await rowNames()).join() === "formation,won-2485");
     await waitForCard("どのリモートにもないコミットがあるブランチは、ローカルに残しました: api-update: me/a、web-update: me/web-update");
     expect(await count(WARN_CARDS)).toBe(1);
+  });
+
+  it("does not show the kept-branches warning card again after closing it and leaving and returning to the screen", async () => {
+    await openList();
+    const del = await mock("formation_delete", { deleted: true, kept: [], preserved: ["api-update: me/a", "web-update: me/web-update"] });
+    await mock("formation_list", without("mail-summary"));
+    await ask("mail-summary");
+    await yes().click();
+    await waitForCalls(del);
+    await browser.waitUntil(async () => (await rowNames()).join() === "formation,won-2485");
+    await waitForCard("どのリモートにもないコミットがあるブランチは、ローカルに残しました: api-update: me/a、web-update: me/web-update");
+    await $(`${CARDS} .error-card-close`).click();
+    await waitForCount(CARDS, 0);
+    await $("#nav-mail").click();
+    await $("#nav-orca").click();
+    await browser.pause(READ * 2);
+    expect(await count(CARDS)).toBe(0);
   });
 
   it("shows the words of a forced deletion that is refused, and keeps the formation", async () => {

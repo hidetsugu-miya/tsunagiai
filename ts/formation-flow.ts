@@ -55,14 +55,15 @@ let failure: string | null = null;
 let instructed: string[] = [];
 // The messages between the leader and the children (the last read of `formation_messages`, oldest first, #1085). Read only while the standard view is shown; the compact view has `instructed`.
 let messages: FormationMessage[] = [];
-// What a close told that is no failure: the branch that Orca kept for the commits no remote has (a warning card). It stays until the next close or another formation, which a read of the children does not clear.
+// What a close told that is no failure: the branch that Orca kept for the commits no remote has (a warning card). It stays until the next close, another formation, or leaving the screen, which a read of the children does not clear.
 let notice: string | null = null;
 const NOTICE_READ = "formation-flow:read";
 const NOTICE_KEPT = "formation-flow:kept";
 
-// The cards of the flow pane (A-28): the read of the children that failed, and the branch that a close kept. They are there while a formation is shown (`watching` is "flow") and go with it.
+// The cards of the flow pane (A-28): the read of the children that failed, and the branch that a close kept. They are there while a formation is shown (`watching` is "flow") and go with it; the kept-branch notice is cleared when the screen is left.
 function drawNotices() {
   const on = watching === "flow";
+  if (!on) notice = null;
   setNotice(NOTICE_READ, on && failure !== null ? { text: failure } : null);
   setNotice(NOTICE_KEPT, on && notice !== null ? { text: notice, warn: true } : null);
 }

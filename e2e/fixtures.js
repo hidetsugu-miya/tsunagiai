@@ -65,6 +65,9 @@ const answers = {
   // C-8: the app reads the week of today in the background once an account is known; a spec of the notices mocks `calendar_week` and `calendar_notices`.
   calendar_week: { weekStart: "1970-01-04", allDay: [], timed: [], needsLogin: [], failed: {}, calendarFailed: [] },
   calendar_notices: [],
+  calendar_notice_sound: null,
+  calendar_notices_pressed: [],
+  calendar_notice_press: null,
   set_calendar_first_day: null,
   calendar_choices: { accounts: [], needsLogin: [], failed: {} },
   set_calendar_shown: null,
@@ -132,6 +135,8 @@ const answers = {
   orca_terminal_read: [],
   orca_terminal_input: null,
   orca_open_url: null,
+  // A-8 (#1758): terminal path batch resolution returns an empty list by default; specs mock `orca_term_path` for paths under test.
+  orca_term_path: [],
   // A-16: Claude alone is installed, so the plus has its row 「Claude を起動」; a spec that draws other agents of the plus menu mocks `orca_agents_installed`.
   orca_agents_installed: [{ id: "claude", name: "Claude", default: true }],
   // M-12: a file may always be added; a spec that picks files mocks `mail_attach_pick`.

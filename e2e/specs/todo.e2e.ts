@@ -128,33 +128,35 @@ describe("todo", () => {
     expect(await callsOf(addFromSlack)).toEqual([]);
   });
 
-  it("opens the draft in the place of the list inside the Todo screen, with no dimmed layer and the side menu left, and the back button at the left of the header", async () => {
+  it("opens the draft as a tab in the right pane while keeping the list on the left, with no popout menu or task buttons", async () => {
     await openSummaryCard();
-    await expect($("#todo-main > #todo-draft")).toBeDisplayed();
+    await expect($("#todo-pane > #todo-draft")).toBeDisplayed();
     await expect($("#todo-draft")).not.toHaveAttribute("role");
     await expect($("#todo-draft")).not.toHaveAttribute("aria-modal");
     expect(await count(".scrim")).toBe(0);
-    await expect($("#todo-list")).not.toBeDisplayed();
-    await expect($("#todo-add")).not.toBeDisplayed();
+    await expect($("#todo-list")).toBeDisplayed();
+    await expect($("#todo-add")).toBeDisplayed();
+    await expect($("#todo-search")).toBeDisplayed();
     await expect($("#todo")).toBeDisplayed();
     await expect($("#sidebar")).toBeDisplayed();
-    await expect($("#todo-back")).toBeDisplayed();
-    await expect($("#todo-title")).toHaveText("Todo の案");
-    const place = (selector: string) => browser.execute((s) => document.querySelector(s)!.getBoundingClientRect().toJSON(), selector);
-    const [back, title] = [await place("#todo-back"), await place("#todo-title")];
-    expect(back.right).toBeLessThanOrEqual(title.left);
-    // The side menu and the projects list are not made inert as a modal would; only the projects list is, so no other list is chosen under the page.
-    expect(await browser.execute(() => document.getElementById("sidebar")!.inert || document.getElementById("content")!.inert)).toBe(false);
-    expect(await browser.execute(() => document.getElementById("projects")!.inert)).toBe(true);
+    await expect($("#todo-title")).toHaveText("今日");
+    await expect($("#todo-tabs .orca-tab.todo-tab-draft .orca-tab-title")).toHaveText("案: Reply to the vendor");
+    await expect($("#todo-tabs .orca-tab.todo-tab-draft .orca-tab-btn")).toHaveAttribute("aria-selected", "true");
+    await expect($("#todo-orca-open")).not.toBeDisplayed();
+    await expect($("#todo-more")).not.toBeDisplayed();
+    expect(await browser.execute(() => document.getElementById("sidebar")!.inert || document.getElementById("content")!.inert || document.getElementById("projects")!.inert)).toBe(false);
+    // Right-clicking a draft tab does not open the popout menu.
+    await $("#todo-tabs .orca-tab.todo-tab-draft .orca-tab-btn").click({ button: "right" });
+    expect(await count(".menu")).toBe(0);
   });
 
   // S-18 is retired: the page is the draft alone, with no Claude pane, no divider, no way back for a write and no target on the screen bridge.
-  it("puts 280px of details beside the name and the description, and has no Claude pane", async () => {
+  it("puts 220px of details with the name and the description, and has no Claude pane", async () => {
     await openSummaryCard();
     expect(await count("#draft-chat, #draft-split, #draft-consult, #draft-restart, #todo-draft .draft-undo, #todo-draft .chat-head")).toBe(0);
     await expect($("#todo-draft .draft-todo")).toBeDisplayed();
     expect(await browser.execute(() => document.querySelector("#todo-draft .draft-todo")!.getBoundingClientRect().width / document.getElementById("todo-draft")!.clientWidth)).toBeCloseTo(1, 1);
-    expect(await browser.execute(() => document.querySelector("#todo-draft .detail-side")!.getBoundingClientRect().width)).toBe(280);
+    expect(await browser.execute(() => document.querySelector("#todo-draft .detail-side")!.getBoundingClientRect().width)).toBe(220);
   });
 
   it("shows the workspace and the first line of the linked message in the header row, and opens the message from 'Slack で開く'", async () => {
@@ -200,7 +202,7 @@ describe("todo", () => {
     expect(await count("#todo-draft .draft-quote")).toBe(0);
   });
 
-  it("keeps the page over a background refresh of the Todo data", async () => {
+  it("keeps the draft over a background refresh of the Todo data and across switching tabs", async () => {
     await openSummaryCard();
     await $("#todo-draft .draft-name").setValue("My own name");
     const data = todoData();
@@ -210,20 +212,34 @@ describe("todo", () => {
     await waitForCalls(load);
     await expect($("#todo-draft")).toBeDisplayed();
     await expect($("#todo-draft .draft-name")).toHaveValue("My own name");
-    await expect($("#todo-back")).toBeDisplayed();
-    await expect($("#todo-list")).not.toBeDisplayed();
-    // The list under the page took the new data: it shows when the page is left.
-    await $("#todo-back").click();
+    await expect($("#todo-list")).toBeDisplayed();
     await waitForText("#todo-list", "Write report v2");
+    // Switching to a task tab and back keeps what was typed in the draft.
+    await $("#todo-list li.task").click();
+    await expect($("#todo-detail")).toBeDisplayed();
+    await $("#todo-tabs .orca-tab.todo-tab-draft .orca-tab-btn").click();
+    await expect($("#todo-draft")).toBeDisplayed();
+    await expect($("#todo-draft .draft-name")).toHaveValue("My own name");
   });
 
-  it("puts the name and description on the left and the project, date and labels beside them, with 破棄 at the left and the + at the right of the foot", async () => {
+  it("puts the project, date and labels beside the body when wide and under it when narrow, with 破棄 at the left and the + at the right of the foot", async () => {
     await openSummaryCard();
     const place = (selector: string) => browser.execute((s) => document.querySelector(s)!.getBoundingClientRect().toJSON(), selector);
-    const [name, side, drop, add] = [await place("#todo-draft .draft-name"), await place("#todo-draft .detail-side"), await place("#todo-draft .draft-drop"), await place("#todo-draft .draft-add")];
-    expect(name.right).toBeLessThanOrEqual(side.left);
+    // In the default 1200px window the right pane is narrow enough that the side column wraps under .draft-main, keeping the inputs editable.
+    const [main, name, side, drop, add] = [await place("#todo-draft .draft-main"), await place("#todo-draft .draft-name"), await place("#todo-draft .detail-side"), await place("#todo-draft .draft-drop"), await place("#todo-draft .draft-add")];
+    expect(main.width).toBeGreaterThanOrEqual(200);
+    expect(name.width).toBeGreaterThanOrEqual(200);
+    expect(side.top).toBeGreaterThanOrEqual(main.bottom);
+    expect(side.width).toBe(220);
     expect(drop.right).toBeLessThan(add.left);
     expect(drop.top).toBeGreaterThan(name.bottom);
+    // In a wide window the side column sits beside .draft-main.
+    await inWindow(1600, async () => {
+      await browser.waitUntil(async () => (await place("#todo-draft .draft-body")).width >= 596, { timeoutMsg: "the draft body did not widen with the window" });
+      const [wideMain, wideName, wideSide] = [await place("#todo-draft .draft-main"), await place("#todo-draft .draft-name"), await place("#todo-draft .detail-side")];
+      expect(wideName.right).toBeLessThanOrEqual(wideSide.left);
+      expect(wideSide.top).toBeLessThan(wideMain.bottom);
+    });
     await expect($("#todo-draft .detail-side")).toHaveText(expect.stringContaining("プロジェクト"));
     await expect($("#todo-draft .detail-side")).toHaveText(expect.stringContaining("日付"));
     await expect($("#todo-draft .detail-side")).toHaveText(expect.stringContaining("ラベル"));
@@ -232,24 +248,23 @@ describe("todo", () => {
     await expect($("#todo-draft .draft-add svg")).toExist();
   });
 
-  it("keeps the page open on Escape, has no ✕, and goes back to the list with the back button without calling the add command", async () => {
+  it("keeps the draft open on Escape and discards it with the tab's × without calling the add command", async () => {
     const { addFromSlack } = await openSummaryCard();
     await $("#todo-draft .draft-name").click();
     await browser.keys("Escape");
     await expect($("#todo-draft")).toExist();
     expect(await count("#todo-draft .draft-close, #todo-draft .icon-btn[aria-label=閉じる]")).toBe(0);
-    await $("#todo-back").click();
+    await $("#todo-tabs .orca-tab.todo-tab-draft .orca-tab-close").click();
     await $("#todo-draft").waitForExist({ reverse: true });
     expect(await callsOf(addFromSlack)).toEqual([]);
+    await expect($("#todo-side")).not.toBeDisplayed();
     await expect($("#todo-list")).toBeDisplayed();
     await expect($("#todo-add")).toBeDisplayed();
-    await expect($("#todo-back")).not.toBeDisplayed();
     await expect($("#todo-title")).toHaveText("今日");
-    expect(await browser.execute(() => document.getElementById("projects")!.inert)).toBe(false);
     await expect($("#todo-add-input")).toBeEnabled();
   });
 
-  it("opens the page in the place of the list while a task has a tab, hides the side, and brings the tab back when the page is closed", async () => {
+  it("opens a draft as a new tab beside an open task tab, and closing it selects the neighbour", async () => {
     await openTodo();
     const summarize = await mock("todoist_summarize_slack", holds);
     await $("#todo-add-input").setValue(slackMessageUrl);
@@ -261,15 +276,21 @@ describe("todo", () => {
     await $("#todo-draft").waitForExist();
     await expect($("#todo-draft .draft-name")).toHaveValue("Reply to the vendor");
     expect(await count("#todo-pending .pending")).toBe(0);
-    await expect($("#todo-side")).not.toBeDisplayed();
-    await $("#todo-back").click();
+    await expect($("#todo-side")).toBeDisplayed();
+    await expect($("#todo-list")).toBeDisplayed();
+    expect(await textsOf("#todo-tabs .orca-tab-title")).toEqual(["Write report", "案: Reply to the vendor"]);
+    await expect($("#todo-orca-open")).not.toBeDisplayed();
+    await expect($("#todo-more")).not.toBeDisplayed();
+    await $("#todo-tabs .orca-tab.todo-tab-draft .orca-tab-close").click();
     await $("#todo-draft").waitForExist({ reverse: true });
     await expect($("#todo-side")).toBeDisplayed();
     await expect($("#todo-detail .name")).toHaveValue("Write report");
+    await expect($("#todo-orca-open")).toBeDisplayed();
+    await expect($("#todo-more")).toBeDisplayed();
     expect(await count("#todo-tabs .orca-tab")).toBe(1);
   });
 
-  it("opens the next summary when the first page is closed, and shows it as a row until then", async () => {
+  it("opens multiple summaries as separate draft tabs with no waiting row, also when ready on another screen", async () => {
     await openTodo();
     const summarize = await mock("todoist_summarize_slack", holds);
     await mock("todoist_add_from_slack", "Reply to the vendor");
@@ -280,11 +301,17 @@ describe("todo", () => {
     await waitForCalls(summarize, 2);
     await release(summarize, { ...slackSummary, content: "First draft" });
     await expect($("#todo-draft .draft-name")).toHaveValue("First draft");
+    // Switch away to another screen while the second summary finishes.
+    await $("#nav-settings").click();
     await release(summarize, { ...slackSummary, content: "Second draft" });
-    await expect($("#todo-pending .pending")).toHaveText(expect.stringContaining("Todo の案ができました"));
-    await $("#todo-draft .draft-drop").click();
+    await $("#nav-todo").click();
     await expect($("#todo-draft .draft-name")).toHaveValue("Second draft");
+    expect(await textsOf("#todo-tabs .orca-tab-title")).toEqual(["案: First draft", "案: Second draft"]);
     expect(await count("#todo-pending .pending")).toBe(0);
+    // Discarding the second draft selects the first.
+    await $("#todo-draft .draft-drop").click();
+    await expect($("#todo-draft .draft-name")).toHaveValue("First draft");
+    expect(await textsOf("#todo-tabs .orca-tab-title")).toEqual(["案: First draft"]);
   });
 
   it("summarizes a Slack link while an API key is in use", async () => {
@@ -630,7 +657,7 @@ describe("todo", () => {
     await expect($("#todo-add-input")).toHaveValue("Buy milk");
   });
 
-  it("shows a spinner on the page's add button while the Slack task is being added, and 破棄 and the back button stay disabled", async () => {
+  it("shows a spinner on the draft's add button while the Slack task is being added, and 破棄 and the tab's × stay disabled", async () => {
     const { addFromSlack } = await openSummaryCard();
     await mock("todoist_add_from_slack", holds);
     await $("#todo-draft .draft-add").click();
@@ -639,9 +666,10 @@ describe("todo", () => {
     await expect($("#todo-draft .draft-add .spin")).toExist();
     await expect($("#todo-draft .draft-add")).toBeDisabled();
     await expect($("#todo-draft .draft-drop")).toBeDisabled();
-    await expect($("#todo-back")).toBeDisabled();
+    await expect($("#todo-tabs .orca-tab.todo-tab-draft .orca-tab-close")).toBeDisabled();
     await release(addFromSlack, "Reply to the vendor");
     await $("#todo-draft").waitForExist({ reverse: true });
+    await expect($("#todo-side")).not.toBeDisplayed();
   });
 
   it("keeps the button as 追加 and hints at the Claude login while Claude is missing", async () => {
@@ -2857,8 +2885,9 @@ describe("todo detail comments", () => {
     expect(await count(rows)).toBe(0);
   });
 
-  // The 「…」 of the n-th comment, and the one item of its menu.
+  // The 「…」 of the n-th comment, and the items of its menu.
   const moreOf = (n: number) => `${rows}:nth-child(${n}) .c-more`;
+  const editItem = '.menu[role="menu"] button:first-child';
   const deleteItem = '.menu[role="menu"] button.danger';
   const openMenuOf = (n: number) => $(moreOf(n)).click();
 
@@ -2881,7 +2910,7 @@ describe("todo detail comments", () => {
     await openMenuOf(2);
     await expect($(moreOf(2))).toHaveAttribute("aria-expanded", "true");
     await expect($(moreOf(2))).toHaveAttribute("aria-label", "コメントの操作");
-    expect(await textsOf('.menu[role="menu"] button')).toEqual(["削除"]);
+    expect(await textsOf('.menu[role="menu"] button')).toEqual(["編集", "削除"]);
   });
 
   it("deletes a comment with two presses of 削除: the first only asks, the second takes the row off and calls todoist_delete_comment with its id", async () => {
@@ -2936,6 +2965,92 @@ describe("todo detail comments", () => {
     ]);
     await waitForCount(rows, 3);
     await expect($("#todo-detail .c-count")).toHaveText("3");
+  });
+
+  it("edits a comment in place with its Markdown text, disables the controls while saving, and redraws it from todoist_update_comment", async () => {
+    await openReport();
+    await waitForCount(rows, 3);
+    const update = await mock("todoist_update_comment", holds);
+    await openMenuOf(1);
+    await $(editItem).click();
+    const editArea = `${rows}:nth-child(1) .c-edit`;
+    const cancelBtn = `${rows}:nth-child(1) .c-edit-actions button:first-child`;
+    const saveBtn = `${rows}:nth-child(1) .c-edit-actions button.primary`;
+    await expect($(editArea)).toHaveValue("- point one\n- point **two**");
+    await expect($(`${rows}:nth-child(1) .c-text`)).not.toExist();
+    await $(editArea).setValue("updated **text**");
+    await $(saveBtn).click();
+    expect(await waitForCalls(update)).toEqual([{ id: "c1", content: "updated **text**" }]);
+    await expect($(editArea)).toBeDisabled();
+    await expect($(cancelBtn)).toBeDisabled();
+    await expect($(saveBtn)).toBeDisabled();
+    await release(update, comment("c1", "Alice Example", "updated **text**", { date: today, time: "09:30" }));
+    await $(editArea).waitForExist({ reverse: true });
+    await expect($(`${rows}:nth-child(1) .c-text`)).toHaveText("updated text");
+    await expect($(`${rows}:nth-child(1) .c-text strong`)).toHaveText("text");
+  });
+
+  it("saves a comment edit on Cmd+Enter and keeps its file card", async () => {
+    await openReport();
+    await waitForCount(rows, 3);
+    const update = await mock(
+      "todoist_update_comment",
+      comment("c2", "Bob Example", "Updated note", undefined, { fileName: "plan.md", fileUrl: "https://files.example.com/plan.md" }),
+    );
+    await openMenuOf(2);
+    await $(editItem).click();
+    const editArea = `${rows}:nth-child(2) .c-edit`;
+    await expect($(editArea)).toHaveValue("See attached");
+    await expect($(`${rows}:nth-child(2) .c-file`)).toExist();
+    await $(editArea).setValue("Updated note");
+    await browser.execute((id) => {
+      if (!window.__e2e_once__(id)) return;
+      const mac = /Mac/.test(navigator.platform);
+      const key = new KeyboardEvent("keydown", { key: "Enter", metaKey: mac, ctrlKey: !mac, bubbles: true, cancelable: true });
+      document.querySelector("#todo-detail .c-row:nth-child(2) .c-edit")!.dispatchEvent(key);
+    }, onceId());
+    expect(await waitForCalls(update)).toEqual([{ id: "c2", content: "Updated note" }]);
+    await $(editArea).waitForExist({ reverse: true });
+    await expect($(`${rows}:nth-child(2) .c-text`)).toHaveText("Updated note");
+    await expect($(`${rows}:nth-child(2) .c-file`)).toHaveText("plan.md");
+  });
+
+  it("cancels editing a comment with キャンセル or Escape without calling todoist_update_comment", async () => {
+    await openReport();
+    await waitForCount(rows, 3);
+    const update = await mock("todoist_update_comment", comment("c1", "Alice Example", "never"));
+    const editArea = `${rows}:nth-child(1) .c-edit`;
+    const cancelBtn = `${rows}:nth-child(1) .c-edit-actions button:first-child`;
+    await openMenuOf(1);
+    await $(editItem).click();
+    await $(editArea).setValue("discarded");
+    await $(cancelBtn).click();
+    await $(editArea).waitForExist({ reverse: true });
+    await expect($(`${rows}:nth-child(1) .c-text`)).toHaveText(expect.stringContaining("point one"));
+    await openMenuOf(1);
+    await $(editItem).click();
+    await $(editArea).setValue("also discarded");
+    await browser.keys("Escape");
+    await $(editArea).waitForExist({ reverse: true });
+    await expect($(`${rows}:nth-child(1) .c-text`)).toHaveText(expect.stringContaining("point one"));
+    expect(await callsOf(update)).toEqual([]);
+  });
+
+  it("keeps the editor and shows an error card when updating a comment fails", async () => {
+    await openReport();
+    await waitForCount(rows, 3);
+    const update = await mock("todoist_update_comment", rejects("update failed"));
+    const editArea = `${rows}:nth-child(1) .c-edit`;
+    const saveBtn = `${rows}:nth-child(1) .c-edit-actions button.primary`;
+    await openMenuOf(1);
+    await $(editItem).click();
+    await $(editArea).setValue("keep this edit");
+    await $(saveBtn).click();
+    expect(await waitForCalls(update)).toEqual([{ id: "c1", content: "keep this edit" }]);
+    await expect($(CARD)).toHaveText(expect.stringContaining("update failed"));
+    await expect($(editArea)).toHaveValue("keep this edit");
+    await expect($(editArea)).toBeEnabled();
+    await expect($(saveBtn)).toBeEnabled();
   });
 
   it("shows a comment once when the fetch answers before the add does", async () => {
@@ -3897,8 +4012,7 @@ describe("todo: tabs of task details (T-10)", () => {
     await expect($("#todo-detail")).not.toBeDisplayed();
     await expect($("#todo-more")).not.toBeDisplayed();
     await expect($("#todo-orca-open")).not.toBeDisplayed();
-    expect(await count("#todo-tool-claude, #todo-claude")).toBe(0);
-    await expect($("#todo-back")).not.toBeDisplayed();
+    expect(await count("#todo-tool-claude, #todo-claude, #todo-back")).toBe(0);
     await rowOf("Write report").click();
     await expect($("#todo-side")).toBeDisplayed();
     await expect($("#todo-split")).toBeDisplayed();
@@ -3968,7 +4082,7 @@ describe("todo: tabs of task details (T-10)", () => {
     expect(await nameOfDetail()).toBe("Write report");
     await expect($("#todo-list")).toBeDisplayed();
     expect(await count(ROWS)).toBe(2);
-    await expect($("#todo-back")).not.toBeDisplayed();
+    expect(await count("#todo-back")).toBe(0);
     await rowOf("Plan trip").click();
     expect(await tabTitles()).toEqual(["Write report", "Plan trip"]);
     expect(await selectedTitle()).toBe("Plan trip");

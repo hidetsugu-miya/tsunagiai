@@ -20,6 +20,7 @@ const notice = (summary: string, over: Partial<EventNotice> = {}): EventNotice =
   event: week().timed.find((t) => t.summary === summary)!,
   minutes: 5,
   started: false,
+  stage: 5,
   ...over,
 });
 
@@ -79,17 +80,46 @@ describe("calendar: notice of an event before it starts", () => {
   it("draws the minutes again with the clock, and takes a card off when Rust no longer answers it", async () => {
     await start([notice("Team sync")]);
     await expect($(`${NOTICE} .event-card-when`)).toHaveText("5 分後 · 10:00–11:00");
-    await mock("calendar_notices", [notice("Team sync", { minutes: 1 })]);
+    await mock("calendar_notices", [notice("Team sync", { minutes: 1, stage: 1 })]);
     await browser.waitUntil(async () => (await textsOf(`${NOTICE} .event-card-when`))[0] === "1 分後 · 10:00–11:00", { timeoutMsg: "the minutes were not drawn again" });
-    await mock("calendar_notices", [notice("Team sync", { minutes: 3, started: true })]);
+    await mock("calendar_notices", [notice("Team sync", { minutes: 3, started: true, stage: 1 })]);
     await browser.waitUntil(async () => (await textsOf(`${NOTICE} .event-card-when`))[0] === "開始から 3 分 · 10:00–11:00");
-    await mock("calendar_notices", [notice("Team sync", { minutes: 0, started: true })]);
+    await mock("calendar_notices", [notice("Team sync", { minutes: 0, started: true, stage: 1 })]);
     await browser.waitUntil(async () => (await textsOf(`${NOTICE} .event-card-when`))[0] === "開始 · 10:00–11:00");
     expect(await count(NOTICE)).toBe(1);
     await mock("calendar_notices", []);
     await browser.waitUntil(async () => (await count(NOTICE)) === 0, { timeoutMsg: "the card stayed" });
     await expect($(COUNT)).not.toBeDisplayed();
     await expect($("#nav-calendar")).toHaveAttribute("aria-label", "カレンダー");
+  });
+
+  it("shows the card again at 1 minute before start after closing at 5 minutes, and keeps it off once closed at 1 minute", async () => {
+    await start([notice("Team sync")]);
+    await expect($(COUNT)).toHaveText("1");
+    await $(`${NOTICE} .error-card-close`).click();
+    await expect($(NOTICE)).not.toExist();
+    await expect($(COUNT)).not.toBeDisplayed();
+    // Still in stage 5: the card does not come back.
+    await mock("calendar_notices", [notice("Team sync", { minutes: 4, stage: 5 })]);
+    await tick();
+    await tick();
+    expect(await count(NOTICE)).toBe(0);
+    await expect($(COUNT)).not.toBeDisplayed();
+    // Entering stage 1 (1 minute before start): the card appears again.
+    await mock("calendar_notices", [notice("Team sync", { minutes: 1, stage: 1 })]);
+    await browser.waitUntil(async () => (await count(NOTICE)) === 1, { timeoutMsg: "the card did not appear again at 1 minute" });
+    await expect($(`${NOTICE} .event-card-when`)).toHaveText("1 分後 · 10:00–11:00");
+    await expect($(COUNT)).toHaveText("1");
+    // Closing in stage 1 keeps it off through the start and until the end.
+    await $(`${NOTICE} .error-card-close`).click();
+    await expect($(NOTICE)).not.toExist();
+    await expect($(COUNT)).not.toBeDisplayed();
+    await mock("calendar_notices", [notice("Team sync", { minutes: 0, started: true, stage: 1 })]);
+    await tick();
+    await mock("calendar_notices", [notice("Team sync", { minutes: 3, started: true, stage: 1 })]);
+    await tick();
+    expect(await count(NOTICE)).toBe(0);
+    await expect($(COUNT)).not.toBeDisplayed();
   });
 
   it("takes the card off for good with the close button, which opens nothing", async () => {
@@ -218,6 +248,57 @@ describe("calendar: notice of an event before it starts", () => {
     await waitForCalls("inbox", 2);
     await browser.pause(300);
     expect(await callsOf("calendar_notices")).toHaveLength(1);
+  });
+
+  it("plays the notice sound once for a new 5-minute card and once for a 1-minute card, not on redraws or started events", async () => {
+    await start([notice("Team sync", { minutes: 5, stage: 5 })]);
+    await expect($(`${NOTICE} .event-card-when`)).toHaveText("5 分後 · 10:00–11:00");
+    await waitForCalls("calendar_notice_sound", 1);
+    expect(await callsOf("calendar_notice_sound")).toHaveLength(1);
+    // Redrawing the same stage (remaining minutes updated) does not play the sound again.
+    await mock("calendar_notices", [notice("Team sync", { minutes: 4, stage: 5 })]);
+    await browser.waitUntil(async () => (await textsOf(`${NOTICE} .event-card-when`))[0] === "4 分後 · 10:00–11:00");
+    await tick();
+    expect(await callsOf("calendar_notice_sound")).toHaveLength(1);
+    // Entering stage 1 (1 minute before start) opens a new card and plays the sound once more.
+    await mock("calendar_notices", [notice("Team sync", { minutes: 1, stage: 1 })]);
+    await browser.waitUntil(async () => (await textsOf(`${NOTICE} .event-card-when`))[0] === "1 分後 · 10:00–11:00");
+    await waitForCalls("calendar_notice_sound", 2);
+    expect(await callsOf("calendar_notice_sound")).toHaveLength(2);
+    // Updating to started on the same stage does not play the sound again.
+    await mock("calendar_notices", [notice("Team sync", { minutes: 2, started: true, stage: 1 })]);
+    await browser.waitUntil(async () => (await textsOf(`${NOTICE} .event-card-when`))[0] === "開始から 2 分 · 10:00–11:00");
+    // A brand-new card for an event that has already started does not play the sound either.
+    await mock("calendar_notices", [notice("Team sync", { minutes: 2, started: true, stage: 1 }), notice("Maybe lunch", { minutes: 3, started: true, stage: 1 })]);
+    await browser.waitUntil(async () => (await count(NOTICE)) === 2);
+    await tick();
+    expect(await callsOf("calendar_notice_sound")).toHaveLength(2);
+  });
+
+  it("does not show a card for a notice already recorded in calendar_notices_pressed", async () => {
+    const team = notice("Team sync");
+    const teamKey = `${team.event.account}\n${team.event.calendarId}\n${team.event.eventId}\n${team.event.start}\n${team.stage}`;
+    await boot({
+      inbox: inbox(),
+      calendar_week: week(),
+      calendar_notices: [team, notice("Maybe lunch")],
+      calendar_notices_pressed: [teamKey],
+      ...timers({ calendarNotice: TICK }),
+    });
+    await waitForCalls("calendar_notices_pressed");
+    await expect($(COUNT)).toHaveText("1");
+    expect(await textsOf(`${NOTICE} .event-card-title`)).toEqual(["Maybe lunch"]);
+  });
+
+  it("saves the key and end time with calendar_notice_press when a card is pressed", async () => {
+    const team = notice("Team sync");
+    const teamKey = `${team.event.account}\n${team.event.calendarId}\n${team.event.eventId}\n${team.event.start}\n${team.stage}`;
+    await start([team]);
+    await expect($(COUNT)).toHaveText("1");
+    await $(`${NOTICE} .error-card-close`).click();
+    await expect($(NOTICE)).not.toExist();
+    const calls = (await waitForCalls("calendar_notice_press")) as { key: string; end: string }[];
+    expect(calls).toEqual([{ key: teamKey, end: team.event.end }]);
   });
 
   it("reads nothing while no account is left", async () => {

@@ -80,11 +80,36 @@ declare const pele: {
 declare const DOMPurify: { sanitize(html: string, config?: Record<string, unknown>): string };
 
 // xterm.js (src/vendor/xterm.js), its fit addon (src/vendor/addon-fit.js), its Unicode 11 addon (src/vendor/addon-unicode11.js), its web links addon (src/vendor/addon-web-links.js) and its WebGL addon (src/vendor/addon-webgl.js): only what the terminals of the Orca screen use.
+interface XTermBufferCell {
+  getChars(): string;
+  getWidth(): number;
+}
+interface XTermBufferLine {
+  readonly isWrapped: boolean;
+  readonly length: number;
+  getCell(x: number, cell?: XTermBufferCell): XTermBufferCell | undefined;
+}
+interface XTermBuffer {
+  getLine(y: number): XTermBufferLine | undefined;
+  getNullCell(): XTermBufferCell;
+}
+interface XTermLink {
+  range: { start: { x: number; y: number }; end: { x: number; y: number } };
+  text: string;
+  decorations?: { pointerCursor: boolean; underline: boolean };
+  activate(event: MouseEvent, text: string): void;
+  hover?(event: MouseEvent, text: string): void;
+  leave?(event: MouseEvent, text: string): void;
+}
+interface XTermLinkProvider {
+  provideLinks(bufferLineNumber: number, callback: (links: XTermLink[] | undefined) => void): void;
+}
 interface XTerm {
   cols: number;
   rows: number;
   // The widths of characters (Unicode 11, set when the addon is loaded); a proposed API of xterm.js, so the terminal is made with `allowProposedApi`.
   unicode: { activeVersion: string };
+  readonly buffer: { readonly active: XTermBuffer };
   open(parent: HTMLElement): void;
   // `callback` is called once the data is parsed.
   write(data: string, callback?: () => void): void;
@@ -99,6 +124,7 @@ interface XTerm {
   onSelectionChange(listener: () => void): { dispose(): void };
   dispose(): void;
   loadAddon(addon: unknown): void;
+  registerLinkProvider(linkProvider: XTermLinkProvider): { dispose(): void };
   onData(listener: (data: string) => void): { dispose(): void };
   // The options that are set while the terminal lives: the font (A-20) and the colors of the theme (A-14).
   options: { fontFamily: string; fontSize: number; fontWeight: string | number; theme: Record<string, unknown> };

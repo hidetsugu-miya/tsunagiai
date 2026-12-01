@@ -5,12 +5,12 @@ import { $, composing, isMac, tag } from "./dom.js";
 import { hostOf } from "./format.js";
 import { CLAUDE_SVG, DATE_SVG, FOLDER_SVG, SLACK_SVG } from "./icons.js";
 import { invoke } from "./ipc.js";
-import { currentScreen, setScreen } from "./nav.js";
+import { setScreen } from "./nav.js";
 import { getSlackWorkspaces, loadSlackWorkspaces } from "./slack-workspaces.js";
 import { toast } from "./toast.js";
 import { inboxOf, projectName, projectOf, todoState, viewProjectId } from "./todo-data.js";
 import { openDueEditor, openProjectPicker } from "./todo-detail.js";
-import { draftOpen, type DraftHooks, openDraft } from "./todo-draft.js";
+import { type DraftHooks, openDraft } from "./todo-draft.js";
 import { todoCall } from "./todo-write.js";
 import { loadTodo } from "./todo.js";
 import { setNotice, showFailure } from "./error-card.js";
@@ -54,8 +54,6 @@ let adding = false;
 // What the add field's button and hint last showed; the list's redraw calls updateAddMode every 10 seconds.
 let shownAddMode: { summarize: boolean; hint: string; adding: boolean } | null = null;
 export function updateAddMode() {
-  // A draft that was ready while another screen was shown opens once the Todo screen is shown again.
-  if (currentScreen() === "todo") openNextDraft();
   const { summarize, hint } = addMode();
   if (shownAddMode?.summarize === summarize && shownAddMode.hint === hint && shownAddMode.adding === adding) return;
   shownAddMode = { summarize, hint, adding };
@@ -95,21 +93,16 @@ export interface ReviewHooks {
 export const addSlackTodo = (job: ReviewJob, content: string, description: string, due: string) =>
   invoke("todoist_add_from_slack", { url: job.url, content, description, due, projectId: job.projectId, today: job.today });
 
-// The Slack links being summarised or waiting for the user's confirmation, above the list. Several may be there at once. A summary that failed leaves the list and is a card (A-28).
-// `el` is the row drawn for it: a row is replaced alone, so a row being typed in keeps its focus when another one changes.
+// The Slack links being summarised, above the list. Several may be there at once. Once summarised, the row leaves and a draft tab opens in `#todo-side` (S-2); a summary that failed leaves the list and is a card (A-28).
+// `el` is the row drawn for it.
 interface PendingAdd extends ReviewJob {
-  // Set when Claude has answered; the draft page then asks the user to confirm it.
-  summary: Summary | null;
-  // Whether the draft page was opened for it; its row is then gone.
-  opened: boolean;
   el: HTMLElement | null;
 }
 const pendingAdds: PendingAdd[] = [];
 
 // Draws the job's row where it is, or at the end for a new job.
 function showPending(job: PendingAdd) {
-  if (job.opened) return;
-  const row = job.summary ? readyRow(job) : busyRow(job);
+  const row = busyRow(job);
   if (job.el) job.el.replaceWith(row);
   else $("todo-pending").append(row);
   job.el = row;
@@ -119,24 +112,6 @@ function removePending(job: PendingAdd) {
   const i = pendingAdds.indexOf(job);
   if (i >= 0) pendingAdds.splice(i, 1);
   job.el?.remove();
-}
-
-// A summary that waits for the draft page, which is open for another one or cannot open on this screen.
-function readyRow(job: PendingAdd) {
-  const row = tag("div", "pending");
-  row.append(tag("span", "sp", "Todo の案ができました"), tag("span", "pending-channel", job.host ?? ""));
-  return row;
-}
-
-// Opens the draft page for the first summary that waits for it, when no draft is open, the Todo screen is shown and it has its data (not the token form).
-function openNextDraft() {
-  if (draftOpen() || currentScreen() !== "todo" || todoState.todo === null) return;
-  const job = pendingAdds.find((j) => j.summary && !j.opened);
-  if (!job?.summary) return;
-  job.opened = true;
-  job.el?.remove();
-  job.el = null;
-  openDraft(job, job.summary, draftHooks(job));
 }
 
 function busyRow(job: PendingAdd) {
@@ -155,20 +130,14 @@ function summaryFailed(e: unknown) {
   setNotice(`todo-add:summary-${++deniedSummaries}`, { text, warn: true, actions: [{ label: "設定を開く", run: () => setScreen("settings", "slack") }] });
 }
 
-// The draft page of the Todo add field: it goes away when dropped or added (the next waiting one opens), and the list is read again after an add.
-const draftHooks = (job: PendingAdd): DraftHooks => ({
-  remove: () => {
-    removePending(job);
-    openNextDraft();
-  },
+// The draft tab of the Todo add field: the list is read again after an add.
+const draftHooks: DraftHooks = {
   added: (name) => {
-    removePending(job);
     // null: a token is needed, and the load shows the token form.
     if (name !== null) toast(`「${name}」を追加しました`);
     loadTodo(false, false);
-    openNextDraft();
   },
-});
+};
 
 function reviewField(label: string, control: HTMLElement) {
   const field = tag("label", "review-field");
@@ -302,22 +271,20 @@ function addFromSlack(url: string) {
   input.value = "";
   updateAddMode();
   input.focus();
-  const job: PendingAdd = { url, host: slackMessageHost(url), summary: null, opened: false, projectId: inToday ? null : (viewProjectId(todoState.view) ?? null), recommended: null, today: inToday, el: null };
+  const job: PendingAdd = { url, host: slackMessageHost(url), projectId: inToday ? null : (viewProjectId(todoState.view) ?? null), recommended: null, today: inToday, el: null };
   pendingAdds.push(job);
   showPending(job);
   invoke("todoist_summarize_slack", { url }).then(
     (summary) => {
+      removePending(job);
       // null: a token is needed, and the load shows the token form. Todoist disconnected meanwhile: there is no project to add to.
       if (summary === null || todoState.todo === null) {
-        removePending(job);
         loadTodo(false, false);
         return;
       }
-      // Claude's project starts the card, when the list has it (Rust checked it against the sync it last read).
+      // Claude's project starts the draft, when the list has it (Rust checked it against the sync it last read).
       if (summary.projectId !== null && projectOf(summary.projectId)) job.projectId = job.recommended = summary.projectId;
-      job.summary = summary;
-      showPending(job);
-      openNextDraft();
+      openDraft(job, summary, draftHooks);
     },
     (e) => {
       removePending(job);

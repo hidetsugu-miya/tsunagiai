@@ -23,12 +23,15 @@ import type { ClaudeCodeAgent } from "./bindings/ClaudeCodeAgent";
 import type { ClaudeCodeEvent } from "./bindings/ClaudeCodeEvent";
 import type { OrcaFitMode } from "./bindings/OrcaFitMode";
 import type { OrcaTermEvent } from "./bindings/OrcaTermEvent";
+import type { OrcaTermPath } from "./bindings/OrcaTermPath";
 import type { ClaudeCodePermissionMode } from "./bindings/ClaudeCodePermissionMode";
 import type { SkillScreen } from "./bindings/SkillScreen";
 import type { TerminalColors } from "./bindings/TerminalColors";
 import { $, composing } from "./dom.js";
 import { periodMs } from "./e2e-timers.js";
+import { EYE_SVG, FILE_SVG, OPEN_SVG } from "./icons.js";
 import { invoke } from "./ipc.js";
+import { type MenuItem, openMenu } from "./menu.js";
 import { listenForFiles, readFiles, uploadAttachments } from "./orca-attach.js";
 import { loadTerminalLibs, terminalLibsReady } from "./vendor-load.js";
 
@@ -61,6 +64,21 @@ const URL_REGEX = /(https?|HTTPS?):[/]{2}[^\s"'!*(){}|\\^<>`\u3000-\u303f\uff00-
 
 // A link of the file scheme (a URL scheme is not case-sensitive).
 const FILE_LINK = /^file:/i;
+
+// URLs on a terminal line (`scheme://...`) are skipped when scanning for plain-text file paths (A-8, #1759).
+const SCHEME_URL_REGEX = /[A-Za-z][A-Za-z0-9+.-]*:\/\/[^\s"'`()[\]{}<>|\u3000-\u303f\uff00-\uffef]*/g;
+// Maximal run of characters that may appear in a file path (no spaces, quotes, brackets, colons, backslashes, or full-width punctuation/brackets).
+const PATH_TOKEN_REGEX = /[^\s"'`()[\]{}<>|*?;:\\\u3000-\u303f\uff00-\uffef]+/g;
+// Trailing sentence punctuation stripped from a path candidate.
+const TRAILING_PUNCT = /[.,!~]+$/;
+// A single-segment file name (no `/`) must carry a letter-starting extension so plain words and version numbers are skipped.
+const SINGLE_FILE_REGEX = /^[^/.][^/]*\.[A-Za-z][A-Za-z0-9_-]{0,15}$/;
+
+// Which action the owner picked from the right-click menu of a plain-text path in a terminal (A-8, #1759).
+export type TermPathAction = "preview" | "editor" | "outside";
+
+// Turns an absolute POSIX path into a `file://` URI for `orca_link_open`, percent-encoding each segment.
+export const pathToFileUri = (path: string) => `file://${path.split("/").map(encodeURIComponent).join("/")}`;
 
 // Where a terminal comes from: the stream of a saved environment or of this machine's paired Orca, a mirror (of this machine, or of a saved environment that is not streamed), or a pseudo terminal that tsunagiai opened itself for Claude Code (`pty`, A-36: `handle` is the id of the pane).
 // `path` is the worktree the terminal runs in and `environment` where the terminal's row is (null: this machine), where a file dropped on it is put (A-10); a pty has neither ("" and null) and takes files only when `pty.builtinTools` is true and `pty.attach` is provided (A-51).
@@ -133,6 +151,8 @@ interface Instance {
   ready: Promise<number | null>;
   // Whether its process has ended or could not start (a pty), or its terminal ended (a stream or a mirror: the list, the end of the stream or a refused send said so): the keys typed are dropped, and it reads nothing.
   ended: boolean;
+  // Cancels any debounced terminal-path lookup waiting to fire for this instance.
+  cancelLink: () => void;
 }
 
 const instances = new Map<string, Instance>();
@@ -153,6 +173,8 @@ const listening = new WeakSet<HTMLElement>();
 let onError: (e: unknown) => void = () => {};
 // What a ⌘+click on a `file:` link does (A-8): the development screen opens the file of the terminal's worktree (`initOrcaTerminal`).
 let onFileLink: (source: TermSource, uri: string) => void = () => {};
+// What a pick from the right-click menu of a plain-text path does (A-8, #1759).
+let onTermPath: (source: TermSource, target: OrcaTermPath, action: TermPathAction) => void = () => {};
 // The font chosen in the settings for the terminals (A-20): the family (null is the app's own) and the size.
 let chosenFont: { family: string | null; size: number } = { family: null, size: DEFAULT_FONT_SIZE };
 // The colors of the theme chosen for each appearance, and which of them is drawn (A-14, A-15); null before they are read.
@@ -286,6 +308,121 @@ function useWebgl(term: XTerm) {
   }
 }
 
+// Collects the logical line containing the 1-based `bufferLineNumber` (joining `isWrapped` lines above and below), along with the 1-based cell range of each UTF-16 code unit so wrapped and wide characters map back to exact xterm.js coordinates (A-8, #1759).
+function readLogicalLine(term: XTerm, bufferLineNumber: number): { text: string; cells: { startX: number; endX: number; y: number }[] } | null {
+  const buffer = term.buffer.active;
+  const lineIndex = bufferLineNumber - 1;
+  if (!buffer.getLine(lineIndex)) return null;
+  let start = lineIndex;
+  let back = 0;
+  while (start > 0 && back < 2048) {
+    const line = buffer.getLine(start);
+    if (!line?.isWrapped) break;
+    const prev = buffer.getLine(start - 1);
+    if (!prev) break;
+    start--;
+    back += prev.length;
+  }
+  const cell = buffer.getNullCell();
+  const padCell = buffer.getNullCell();
+  const cells: { startX: number; endX: number; y: number }[] = [];
+  let text = "";
+  for (let y = start; text.length < 4096; y++) {
+    const line = buffer.getLine(y);
+    if (!line || (y > start && !line.isWrapped)) break;
+    const next = buffer.getLine(y + 1);
+    for (let x = 0; x < line.length; x++) {
+      line.getCell(x, cell);
+      const width = cell.getWidth();
+      if (width === 0) continue;
+      const chars = cell.getChars();
+      // xterm.js leaves the last cell empty when a wide character wraps to the next line; skip that padding cell so the joined text matches what the program printed.
+      if (chars === "" && x === line.length - 1 && next?.isWrapped) {
+        next.getCell(0, padCell);
+        if (padCell.getWidth() === 2) continue;
+      }
+      const str = chars || " ";
+      text += str;
+      for (let k = 0; k < str.length; k++) cells.push({ startX: x + 1, endX: x + width, y: y + 1 });
+    }
+  }
+  return { text, cells };
+}
+
+function isPathCandidate(token: string): boolean {
+  if (token.startsWith("//") || token.endsWith("/") || token.includes("//")) return false;
+  if (token.includes("/")) {
+    const trimmed = token.startsWith("/") ? token.slice(1) : token.startsWith("./") ? token.slice(2) : token;
+    if (trimmed === "") return false;
+    return !trimmed.split("/").some((part) => part === "" || part === "." || part === "..");
+  }
+  return SINGLE_FILE_REGEX.test(token);
+}
+
+// Extracts candidate file paths from a logical terminal line, ignoring URLs (`scheme://...`) and stripping trailing sentence punctuation.
+function findPathCandidates(text: string): { text: string; start: number; end: number }[] {
+  const urls: [number, number][] = [];
+  for (const m of text.matchAll(SCHEME_URL_REGEX)) urls.push([m.index, m.index + m[0].length]);
+  const out: { text: string; start: number; end: number }[] = [];
+  for (const m of text.matchAll(PATH_TOKEN_REGEX)) {
+    const start = m.index;
+    const trimmed = m[0].replace(TRAILING_PUNCT, "");
+    if (!trimmed) continue;
+    const end = start + trimmed.length;
+    if (urls.some(([uStart, uEnd]) => start < uEnd && end > uStart)) continue;
+    if (isPathCandidate(trimmed)) out.push({ text: trimmed, start, end });
+  }
+  return out;
+}
+
+// Short-lived cache of `orca_term_path` answers keyed by `(environment, path, text)` so repeated hover over the same line reuses the answer without another IPC or remote RPC.
+const TERM_PATH_CACHE_TTL_MS = 30_000;
+const TERM_PATH_CACHE_MAX = 512;
+const TERM_PATH_DEBOUNCE_MS = 120;
+const termPathCache = new Map<string, { value: OrcaTermPath | null; expiresAt: number }>();
+
+function termPathCacheKey(environment: string | null, path: string, text: string): string {
+  return `${environment === null ? "local" : `env:${environment}`}\0${path}\0${text}`;
+}
+
+function readTermPathCache(key: string, now: number): { hit: true; value: OrcaTermPath | null } | { hit: false } {
+  const entry = termPathCache.get(key);
+  if (!entry) return { hit: false };
+  if (entry.expiresAt <= now) {
+    termPathCache.delete(key);
+    return { hit: false };
+  }
+  return { hit: true, value: entry.value };
+}
+
+function writeTermPathCache(key: string, value: OrcaTermPath | null, now: number) {
+  termPathCache.delete(key);
+  termPathCache.set(key, { value, expiresAt: now + TERM_PATH_CACHE_TTL_MS });
+  while (termPathCache.size > TERM_PATH_CACHE_MAX) {
+    const oldest = termPathCache.keys().next().value;
+    if (oldest === undefined) break;
+    termPathCache.delete(oldest);
+  }
+}
+
+// Opens the right-click menu for a resolved file path in a terminal (A-8, #1759).
+function openPathMenu(anchor: HTMLElement, source: TermSource, target: OrcaTermPath, at: { x: number; y: number }) {
+  const row = (label: string, icon: string, action: TermPathAction): MenuItem => ({
+    label,
+    color: "var(--accent)",
+    icon,
+    current: false,
+    pick: () => onTermPath(source, target, action),
+  });
+  const items =
+    target.kind === "outside"
+      ? [row("既定のアプリで開く", OPEN_SVG, "outside")]
+      : target.html
+        ? [row("プレビューで開く", EYE_SVG, "preview"), row("エディタで開く", FILE_SVG, "editor")]
+        : [row("エディタで開く", FILE_SVG, "editor")];
+  openMenu(anchor, items, { at });
+}
+
 function newInstance(source: TermSource, owner: string): Instance {
   const el = document.createElement("div");
   el.className = "orca-term-box";
@@ -319,9 +456,125 @@ function newInstance(source: TermSource, owner: string): Instance {
   term.loadAddon(new Unicode11Addon.Unicode11Addon());
   term.unicode.activeVersion = "11";
   term.loadAddon(new WebLinksAddon.WebLinksAddon(open, { hover, leave, urlRegex: URL_REGEX }));
+  // Plain-text file paths on the development screen (A-8, #1759): candidates verified via `orca_term_path` get xterm's underline decoration on hover and open a context menu on right-click.
+  let hoveredPath: OrcaTermPath | null = null;
+  let linkGeneration = 0;
+  let pendingLinkTimer: number | null = null;
+  let pendingLinkCancel: (() => void) | null = null;
+  const cancelPendingLink = () => {
+    if (pendingLinkTimer !== null) {
+      clearTimeout(pendingLinkTimer);
+      pendingLinkTimer = null;
+    }
+    if (pendingLinkCancel !== null) {
+      const cancel = pendingLinkCancel;
+      pendingLinkCancel = null;
+      cancel();
+    }
+  };
+  term.registerLinkProvider({
+    provideLinks(bufferLineNumber, callback) {
+      cancelPendingLink();
+      const gen = ++linkGeneration;
+      const { path, environment } = instance.source;
+      if (path === "" || !DEVELOPMENT_OWNERS.has(instance.owner)) {
+        callback(undefined);
+        return;
+      }
+      const line = readLogicalLine(term, bufferLineNumber);
+      if (!line) {
+        callback(undefined);
+        return;
+      }
+      const candidates = findPathCandidates(line.text);
+      if (candidates.length === 0) {
+        callback(undefined);
+        return;
+      }
+      const resolved = new Map<string, OrcaTermPath>();
+      const missing: string[] = [];
+      const now = Date.now();
+      for (const text of new Set(candidates.map((c) => c.text))) {
+        const cached = readTermPathCache(termPathCacheKey(environment, path, text), now);
+        if (cached.hit) {
+          if (cached.value !== null) resolved.set(text, cached.value);
+        } else {
+          missing.push(text);
+        }
+      }
+      const finish = () => {
+        const links: XTermLink[] = [];
+        for (const c of candidates) {
+          const hit = resolved.get(c.text);
+          if (!hit) continue;
+          const first = line.cells[c.start];
+          const last = line.cells[c.end - 1];
+          if (!first || !last) continue;
+          links.push({
+            range: { start: { x: first.startX, y: first.y }, end: { x: last.endX, y: last.y } },
+            text: c.text,
+            activate: () => {},
+            hover: () => {
+              hoveredPath = hit;
+            },
+            leave: () => {
+              if (hoveredPath === hit) hoveredPath = null;
+            },
+          });
+        }
+        callback(links.length > 0 ? links : undefined);
+      };
+      if (missing.length === 0) {
+        finish();
+        return;
+      }
+      pendingLinkCancel = () => callback(undefined);
+      pendingLinkTimer = window.setTimeout(() => {
+        pendingLinkTimer = null;
+        pendingLinkCancel = null;
+        if (gen !== linkGeneration || !el.isConnected) {
+          callback(undefined);
+          return;
+        }
+        void invoke("orca_term_path", { texts: missing, path, environment })
+          .then(
+            (results) => {
+              const settledAt = Date.now();
+              for (let i = 0; i < missing.length; i++) {
+                const text = missing[i]!;
+                const hit = results[i] ?? null;
+                writeTermPathCache(termPathCacheKey(environment, path, text), hit, settledAt);
+                if (hit !== null) resolved.set(text, hit);
+              }
+            },
+            () => {
+              // Do not cache transient IPC failures so a later hover can retry.
+            },
+          )
+          .then(() => {
+            if (gen !== linkGeneration) {
+              callback(undefined);
+              return;
+            }
+            finish();
+          });
+      }, TERM_PATH_DEBOUNCE_MS);
+    },
+  });
   term.open(el);
   useWebgl(term);
-  const instance: Instance = { term, fit, el, source, host: null, owner, channel: null, generation: 0, fitMode: null, pane: null, claimed: null, timer: null, last: null, reading: false, pending: "", sending: false, failing: false, replaying: 0, copy: null, copyQueued: false, ready: Promise.resolve(null), ended: false };
+  const instance: Instance = { term, fit, el, source, host: null, owner, channel: null, generation: 0, fitMode: null, pane: null, claimed: null, timer: null, last: null, reading: false, pending: "", sending: false, failing: false, replaying: 0, copy: null, copyQueued: false, ready: Promise.resolve(null), ended: false, cancelLink: cancelPendingLink };
+  el.addEventListener("mouseleave", () => {
+    hoveredPath = null;
+    ++linkGeneration;
+    cancelPendingLink();
+  });
+  el.addEventListener("contextmenu", (event) => {
+    const target = hoveredPath;
+    if (target === null || instance.source.path === "" || !DEVELOPMENT_OWNERS.has(instance.owner)) return;
+    event.preventDefault();
+    openPathMenu(el, instance.source, target, { x: event.clientX, y: event.clientY });
+  });
   // The clipboard request of a program. Returning true says it was handled, so xterm.js passes it on to nobody.
   term.parser.registerOscHandler(52, (data) => {
     const text = instance.replaying > 0 ? null : osc52Text(data);
@@ -789,6 +1042,7 @@ function dropTerminal(id: string) {
   }
   // The terminal left Orca's list: the keys not sent yet have nowhere to go.
   instance.pending = "";
+  instance.cancelLink();
   shown.delete(id);
   owners.delete(id);
   instance.term.dispose();
@@ -819,10 +1073,15 @@ export function giveBackTerminal(id: string, owner: string) {
   if (instance && instance.owner === owner) instance.owner = ORCA_SCREEN;
 }
 
-// `report` is what a failed send of typed keys does (the screen shows the message), and `openFileLink` what a ⌘+click on a `file:` link does.
-export function initOrcaTerminal(report: (e: unknown) => void, openFileLink: (source: TermSource, uri: string) => void) {
+// `report` is what a failed send of typed keys does (the screen shows the message), `openFileLink` what a ⌘+click on a `file:` link does, and `openTermPath` what a pick from the right-click menu of a plain-text path does (A-8, #1759).
+export function initOrcaTerminal(
+  report: (e: unknown) => void,
+  openFileLink: (source: TermSource, uri: string) => void,
+  openTermPath: (source: TermSource, target: OrcaTermPath, action: TermPathAction) => void = () => {},
+) {
   onError = report;
   onFileLink = openFileLink;
+  onTermPath = openTermPath;
   document.fonts?.ready.then(fitSoon).catch(() => {});
   // The system's appearance picks the light or the dark colors (unless the settings fix it, then a change of it draws nothing new).
   darkScheme.addEventListener("change", () => {

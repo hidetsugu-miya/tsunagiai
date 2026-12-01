@@ -3,7 +3,7 @@
 import type { Comment } from "./bindings/Comment";
 import { composing, isMac, tag } from "./dom.js";
 import { avatarColor, hostOf, initials } from "./format.js";
-import { CHEVRON_SVG, CLIP_SVG, CLOSE_SVG, DELETE_SVG, FILE_SVG, MORE_SVG, SEND_SVG } from "./icons.js";
+import { CHEVRON_SVG, CLIP_SVG, CLOSE_SVG, DELETE_SVG, EDIT_SVG, FILE_SVG, MORE_SVG, SEND_SVG } from "./icons.js";
 import { invoke, invokeRaw, type Upload } from "./ipc.js";
 import { closeMenu, openMenu } from "./menu.js";
 import { dueLabel, markdownHtml, todoState } from "./todo-data.js";
@@ -30,6 +30,43 @@ const sending = new Set<string>();
 const folded = new Set<string>();
 // The comments whose delete is on its way: a fetch that answers meanwhile may still hold them, and does not bring them back.
 const removing = new Set<string>();
+// Per task, the comments being edited (comment ID -> text in its textarea) and those whose update is on its way.
+const edits = new Map<string, Map<string, string>>();
+const saving = new Map<string, Set<string>>();
+
+function editsOf(taskId: string) {
+  let map = edits.get(taskId);
+  if (!map) {
+    map = new Map();
+    edits.set(taskId, map);
+  }
+  return map;
+}
+
+function isSaving(taskId: string, commentId: string) {
+  return saving.get(taskId)?.has(commentId) ?? false;
+}
+
+function setSaving(taskId: string, commentId: string, busy: boolean) {
+  if (busy) {
+    let set = saving.get(taskId);
+    if (!set) {
+      set = new Set();
+      saving.set(taskId, set);
+    }
+    set.add(commentId);
+  } else {
+    const set = saving.get(taskId);
+    set?.delete(commentId);
+    if (set?.size === 0) saving.delete(taskId);
+  }
+}
+
+function clearEdit(taskId: string, commentId: string) {
+  const map = edits.get(taskId);
+  map?.delete(commentId);
+  if (map?.size === 0) edits.delete(taskId);
+}
 
 // The comments of a task that are loaded (none when they were not fetched), for the content handed to Orca (A-9).
 export const loadedComments = (taskId: string) => held.get(taskId);
@@ -56,20 +93,72 @@ const views = new Map<string, View>();
 // Forgets the section drawn last for `taskId`, when its tab is closed: a detail that is out of the page has nothing left to draw an answer into.
 export function dropComments(taskId: string) {
   views.delete(taskId);
+  edits.delete(taskId);
+  saving.delete(taskId);
 }
 
 // The task whose 「ファイルを添付」 was pressed last: the file the picker gives is for it.
 let pickedFor: string | null = null;
 
-// The menu of a comment's 「…」: 「削除」 alone. Todoist cannot undo a delete, so it asks twice as the task's does: the first press opens the menu again with 「もう一度押すと削除」, and closing it starts the question again.
+// The menu of a comment's 「…」: 「編集」 above 「削除」. Todoist cannot undo a delete, so 「削除」 asks twice as the task's does: the first press opens the menu again with 「もう一度押すと削除」, and closing it starts the question again.
 function openCommentMenu(anchor: Element, taskId: string, c: Comment, asked = false) {
-  const pick = () => (asked ? removeComment(taskId, c) : openCommentMenu(anchor, taskId, c, true));
-  openMenu(anchor, [{ label: asked ? "もう一度押すと削除" : "削除", color: "", icon: DELETE_SVG, current: false, danger: true, pick }]);
+  const busy = isSaving(taskId, c.id);
+  const pickDelete = () => (asked ? removeComment(taskId, c) : openCommentMenu(anchor, taskId, c, true));
+  openMenu(anchor, [
+    { label: "編集", color: "", icon: EDIT_SVG, current: false, disabled: busy, pick: () => startEdit(taskId, c) },
+    { label: asked ? "もう一度押すと削除" : "削除", color: "", icon: DELETE_SVG, current: false, danger: true, disabled: busy, pick: pickDelete },
+  ]);
+}
+
+function startEdit(taskId: string, c: Comment) {
+  if (isSaving(taskId, c.id)) return;
+  const map = editsOf(taskId);
+  if (!map.has(c.id)) map.set(c.id, c.content);
+  redraw(taskId);
+  const area = views.get(taskId)?.list.querySelector<HTMLTextAreaElement>(`[data-field="${CSS.escape(`comment-edit-${c.id}`)}"]`);
+  if (area) {
+    growInput(area);
+    area.focus();
+  }
+}
+
+function cancelEdit(taskId: string, commentId: string) {
+  if (isSaving(taskId, commentId)) return;
+  clearEdit(taskId, commentId);
+  redraw(taskId);
+}
+
+// Updates the comment's text with `todoist_update_comment`; on failure the editor stays open and shows the error card (A-28). A token that is needed takes the load that shows its form.
+async function saveEdit(taskId: string, c: Comment) {
+  if (isSaving(taskId, c.id)) return;
+  const content = edits.get(taskId)?.get(c.id);
+  if (content === undefined || !content.trim()) return;
+  setSaving(taskId, c.id, true);
+  redraw(taskId);
+  let tokenNeeded = false;
+  try {
+    const updated = await invoke("todoist_update_comment", { id: c.id, content });
+    if (updated === null) tokenNeeded = true;
+    else {
+      held.set(
+        taskId,
+        (held.get(taskId) ?? []).map((x) => (x.id === updated.id ? updated : x)),
+      );
+      clearEdit(taskId, c.id);
+    }
+  } catch (e) {
+    showFailure("todo-comments", e);
+  }
+  setSaving(taskId, c.id, false);
+  redraw(taskId);
+  if (tokenNeeded) loadTodo();
 }
 
 // Takes the comment off the screen at once and deletes it; a failure shows its error and fetches the comments again, which brings the comment back. A token that is needed takes the load that shows its form.
 async function removeComment(taskId: string, c: Comment) {
   removing.add(c.id);
+  clearEdit(taskId, c.id);
+  setSaving(taskId, c.id, false);
   held.set(taskId, (held.get(taskId) ?? []).filter((x) => x.id !== c.id));
   redraw(taskId);
   let refetch = true;
@@ -98,12 +187,51 @@ function commentRow(c: Comment, taskId: string) {
   meta.append(tag("b", "c-author", c.author));
   if (c.posted) meta.append(tag("span", "c-date", dueLabel(c.posted)));
   main.append(meta);
-  // A comment of only a file has the file's name as its text, which the file card says already.
-  const text = c.content.trim();
-  if (text && text !== c.attachment?.fileName) {
-    const body = tag("div", "c-text md");
-    body.innerHTML = markdownHtml(c.content);
-    main.append(body);
+  // A comment being edited replaces its text with an editor and keeps any attachment card below it.
+  const editText = edits.get(taskId)?.get(c.id);
+  if (editText !== undefined) {
+    const busy = isSaving(taskId, c.id);
+    const area = tag("textarea", "c-edit");
+    area.rows = 1;
+    area.value = editText;
+    area.dataset.field = `comment-edit-${c.id}`;
+    area.setAttribute("aria-label", "コメントを編集");
+    area.autocomplete = "off";
+    area.disabled = busy;
+    const cancel = tag("button", "text-btn", "キャンセル");
+    cancel.type = "button";
+    cancel.disabled = busy;
+    cancel.onclick = () => cancelEdit(taskId, c.id);
+    const save = tag("button", "text-btn primary", "保存");
+    save.type = "button";
+    save.disabled = busy || !editText.trim();
+    save.onclick = () => saveEdit(taskId, c);
+    area.oninput = () => {
+      editsOf(taskId).set(c.id, area.value);
+      growInput(area);
+      save.disabled = isSaving(taskId, c.id) || !area.value.trim();
+    };
+    area.onkeydown = (e) => {
+      if (composing(e)) return;
+      if (e.key === "Escape") {
+        e.preventDefault();
+        cancelEdit(taskId, c.id);
+      } else if (e.key === "Enter" && (isMac ? e.metaKey : e.ctrlKey)) {
+        e.preventDefault();
+        saveEdit(taskId, c);
+      }
+    };
+    const actions = tag("div", "c-edit-actions");
+    actions.append(cancel, save);
+    main.append(area, actions);
+  } else {
+    // A comment of only a file has the file's name as its text, which the file card says already.
+    const text = c.content.trim();
+    if (text && text !== c.attachment?.fileName) {
+      const body = tag("div", "c-text md");
+      body.innerHTML = markdownHtml(c.content);
+      main.append(body);
+    }
   }
   if (c.attachment) {
     // A card with no address is not a link.
@@ -144,6 +272,9 @@ function drawFailureCard(openTaskId: string | null) {
 export const clearCommentNotices = () => drawFailureCard(null);
 
 function drawList(v: View) {
+  const active = document.activeElement instanceof HTMLTextAreaElement && v.list.contains(document.activeElement) ? document.activeElement : null;
+  const field = active?.dataset.field ?? null;
+  const caret = active ? active.selectionStart : null;
   const comments = held.get(v.taskId);
   const failure = failures.get(v.taskId);
   // Only a section that is in the page takes the card: a section that a redraw replaced leaves the card as it is.
@@ -160,6 +291,12 @@ function drawList(v: View) {
   }
   if (comments?.length === 0 && !failure) nodes.push(tag("div", "c-note", "コメントはまだありません"));
   v.list.replaceChildren(...nodes);
+  if (v.list.isConnected) for (const area of v.list.querySelectorAll<HTMLTextAreaElement>(".c-edit")) growInput(area);
+  if (field) {
+    const again = v.list.querySelector<HTMLTextAreaElement>(`[data-field="${CSS.escape(field)}"]`);
+    again?.focus();
+    if (caret != null) again?.setSelectionRange(caret, caret);
+  }
 }
 
 // The field's controls follow the draft: the send button needs text or a file and waits while a comment is on its way (the field stays, so it keeps its focus).
@@ -203,7 +340,10 @@ function growInput(input: HTMLTextAreaElement) {
 
 // A detached field has no height to read, so the detail calls this once the section is in the page.
 export function fitCommentInput() {
-  for (const v of views.values()) if (v.input.isConnected) growInput(v.input);
+  for (const v of views.values()) {
+    if (v.input.isConnected) growInput(v.input);
+    if (v.list.isConnected) for (const area of v.list.querySelectorAll<HTMLTextAreaElement>(".c-edit")) growInput(area);
+  }
 }
 
 // The one file picker, outside the detail, which a redraw replaces: a redraw while the panel is open would drop the chosen file.

@@ -120,6 +120,7 @@ import type { OrcaSaved } from "./bindings/OrcaSaved";
 import type { OrcaScratchpad } from "./bindings/OrcaScratchpad";
 import type { OrcaAgent } from "./bindings/OrcaAgent";
 import type { OrcaStarted } from "./bindings/OrcaStarted";
+import type { OrcaTermPath } from "./bindings/OrcaTermPath";
 import type { OrcaViewport } from "./bindings/OrcaViewport";
 import type { PaneLayout } from "./bindings/PaneLayout";
 import type { PaneOp } from "./bindings/PaneOp";
@@ -176,6 +177,12 @@ export interface Commands {
   // The weeks that hold the month (1 to 12) of the small calendar of C-4.
   calendar_month: { args: { year: number; month: number; firstDay: number }; result: MonthGrid };
   calendar_notices: { args: { events: TimedItem[]; nowMs: number }; result: EventNotice[] };
+  // C-8: plays the macOS Glass alert sound when a new pre-start notice card appears (no-op off macOS).
+  calendar_notice_sound: { args: undefined; result: null };
+  // C-8: the notice keys pressed and not yet ended, read from `calendar-notices.json`.
+  calendar_notices_pressed: { args: undefined; result: string[] };
+  // C-8: records a pressed notice key and its event's RFC 3339 end time in `calendar-notices.json`.
+  calendar_notice_press: { args: { key: string; end: string }; result: null };
   calendar_choices: { args: undefined; result: CalendarChoices };
   set_calendar_shown: { args: { account: string; calendarId: string; shown: boolean }; result: null };
   // C-5: the calendars an event can be created in (those of each account that the user owns), in the shape of `calendar_choices`.
@@ -263,6 +270,8 @@ export interface Commands {
   todoist_upload: { args: Uint8Array; result: Upload | null };
   // `attachment` is what `todoist_upload` answered. null: a token is needed.
   todoist_add_comment: { args: { taskId: string; content: string; attachment: Upload | null }; result: Comment | null };
+  // T-3: updates a comment's text and answers the updated comment. null: a token is needed.
+  todoist_update_comment: { args: { id: string; content: string }; result: Comment | null };
   todoist_delete_comment: { args: { id: string }; result: boolean | null };
   slack_load: { args: undefined; result: SlackLoad };
   slack_check: { args: { teamId: string }; result: Checked };
@@ -475,6 +484,8 @@ export interface Commands {
   orca_link_relative: { args: { uri: string; path: string }; result: string };
   // A-8: opens the file of the `file:` link `uri`, for a link ⌘+clicked in a terminal of this machine that names a file outside the worktree: a regular HTML file (`.html` or `.htm`, also what a symbolic link leads to) with `open`, any other file in Zed (`open -a Zed`). Fails with the message when the link names no file (a `..`, a control character), the file is missing, or Zed is not installed.
   orca_link_open: { args: { uri: string }; result: null };
+  // A-8 (#1758): checks whether each entry in `texts` (an absolute path or a path relative to the worktree `path`, taken from terminal text) names an existing file, and answers in the same order whether each is inside (relative path) or outside (absolute path, this machine only) the worktree and whether it is HTML; null for invalid paths, directories, missing files, paths outside the worktree in a saved environment, and entries past the batch cap.
+  orca_term_path: { args: { texts: string[]; path: string; environment: string | null }; result: (OrcaTermPath | null)[] };
   // A-12: whether this machine's Orca is paired (the pairing is in the keychain, never returned). Asks Orca nothing.
   orca_pairing_status: { args: undefined; result: OrcaPairing };
   // A-12: keeps the pairing of a link that Orca made for "This computer" (the token is exchanged with Orca, which must run, and stored in the keychain); answers whether a pairing is kept.

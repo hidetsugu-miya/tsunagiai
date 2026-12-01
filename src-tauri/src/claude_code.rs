@@ -59,6 +59,15 @@ const FORMATION_MCP_ARG: &str = "--formation";
 /// The name the MCP server has in Claude Code (`mcp__tsunagiai__...`), as in `.mcp.json` of the repository.
 const MCP_NAME: &str = "tsunagiai";
 const MCP_BINARY: &str = "tsunagiai-mcp";
+/// The name and endpoint of CircleCI's hosted MCP server, added to the formation leader's `mcp.json` (#1755).
+const CIRCLECI_MCP_NAME: &str = "circleci";
+const CIRCLECI_MCP_URL: &str = "https://mcp.circleci.com/v1/mcp";
+/// CircleCI MCP tools that change CircleCI state, denied in the formation leader's `permissions.deny` (#1755).
+const CIRCLECI_DENY_TOOLS: &[&str] = &[
+    "mcp__circleci__rerun_workflow",
+    "mcp__circleci__cancel_workflow",
+    "mcp__circleci__rollback_deploy_component",
+];
 /// The characters one send of keys may carry (the screen sends at most half of it).
 const INPUT_LIMIT: usize = 100_000;
 /// The most cells a side of the terminal may have.
@@ -157,6 +166,17 @@ pub fn claude_code_dir(config: &Path) -> PathBuf {
 pub(crate) fn mcp_config(mcp: &Path, args: &[&str]) -> String {
     serde_json::to_string_pretty(&serde_json::json!({
         "mcpServers": { MCP_NAME: { "command": mcp.to_string_lossy(), "args": args } }
+    }))
+    .unwrap_or_default()
+}
+
+/// The text of the formation leader's `mcp.json` (#1755): `tsunagiai-mcp --formation {name}` plus CircleCI's hosted HTTP MCP server.
+fn formation_mcp_config(mcp: &Path, name: &str) -> String {
+    serde_json::to_string_pretty(&serde_json::json!({
+        "mcpServers": {
+            MCP_NAME: { "command": mcp.to_string_lossy(), "args": [FORMATION_MCP_ARG, name] },
+            CIRCLECI_MCP_NAME: { "type": "http", "url": CIRCLECI_MCP_URL },
+        }
     }))
     .unwrap_or_default()
 }
@@ -463,8 +483,8 @@ fn write_files(
     Ok(dir.join(script))
 }
 
-/// Writes `CLAUDE.md`, `mcp.json`, the launch script (which gives the leader the folder of the owner's plugins, `plugins`, made when it is missing, A-41) and `.claude/settings.json` (only the rule that denies editing `plugins`) in `formations/{name}/` of `config`, removes the skill `.claude/skills/feature-dev/` that an older version wrote, and answers the script's path. The other files of the folder stay. `mcp.json` names the formation (`--formation {name}`), so that the tools of `tsunagiai-mcp` read and write the record of that formation only.
-/// The orchestrator reads the project settings of its folder (`--setting-sources user,project`: the `.claude/settings.json` of its working folder, which is this folder), and it can write there in auto mode: the settings are made again at each start, so a permission or a hook it added does not stay for the next one. They hold the rule `Edit(//{plugins}/**)` of `permissions.deny` (`plugins::edit_deny_rule`), so that the leader, which loads `plugins` with `--plugin-dir`, cannot put a hook or an MCP server there that every later start would run.
+/// Writes `CLAUDE.md`, `mcp.json`, the launch script (which gives the leader the folder of the owner's plugins, `plugins`, made when it is missing, A-41) and `.claude/settings.json` (the rule that denies editing `plugins` and the CircleCI MCP write tools, #1755) in `formations/{name}/` of `config`, removes the skill `.claude/skills/feature-dev/` that an older version wrote, and answers the script's path. The other files of the folder stay. `mcp.json` names `tsunagiai` (`--formation {name}`, so that the tools of `tsunagiai-mcp` read and write the record of that formation only) and CircleCI's hosted HTTP MCP server (`circleci`, #1755).
+/// The orchestrator reads the project settings of its folder (`--setting-sources user,project`: the `.claude/settings.json` of its working folder, which is this folder), and it can write there in auto mode: the settings are made again at each start, so a permission or a hook it added does not stay for the next one. They hold the rule `Edit(//{plugins}/**)` of `permissions.deny` (`plugins::edit_deny_rule`), so that the leader, which loads `plugins` with `--plugin-dir`, cannot put a hook or an MCP server there that every later start would run, together with the CircleCI MCP state-changing tools (`CIRCLECI_DENY_TOOLS`, #1755).
 fn write_formation_files(
     config: &Path,
     name: &str,
@@ -478,7 +498,7 @@ fn write_formation_files(
     let dir = crate::formation::dir(config, name);
     let _writing = FILES.lock().unwrap_or_else(|e| e.into_inner());
     crate::accounts::write_atomic(&dir, FORMATION_CLAUDE_MD_FILE, &formation_claude_md(name))?;
-    crate::accounts::write_atomic(&dir, MCP_FILE, &mcp_config(mcp, &[FORMATION_MCP_ARG, name]))?;
+    crate::accounts::write_atomic(&dir, MCP_FILE, &formation_mcp_config(mcp, name))?;
     crate::accounts::write_atomic(
         &dir,
         SCRIPT_FILE,
@@ -554,10 +574,13 @@ fn drop_link(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Writes the leader's `settings.json` in `claude_dir`: the deny rule for editing `plugins`. The orchestrator can write in its folder, so a link it placed there (the folder, the file or its temporary file) is removed first, and what it leads to is not written.
+/// Writes the leader's `settings.json` in `claude_dir`: the deny rule for editing `plugins` and the CircleCI MCP tools that change state (#1755). The orchestrator can write in its folder, so a link it placed there (the folder, the file or its temporary file) is removed first, and what it leads to is not written.
 fn write_leader_settings(claude_dir: &Path, plugins: &Path) -> Result<(), String> {
+    let mut deny = Vec::with_capacity(1 + CIRCLECI_DENY_TOOLS.len());
+    deny.push(crate::plugins::edit_deny_rule(plugins)?);
+    deny.extend(CIRCLECI_DENY_TOOLS.iter().map(|&tool| tool.to_owned()));
     let settings = serde_json::to_string_pretty(&serde_json::json!({
-        "permissions": {"deny": [crate::plugins::edit_deny_rule(plugins)?]}
+        "permissions": {"deny": deny}
     }))
     .map_err(|e| e.to_string())?;
     drop_link(claude_dir)?;
@@ -1246,6 +1269,28 @@ mod tests {
     }
 
     #[test]
+    fn formation_mcp_config_includes_tsunagiai_and_circleci() {
+        let config: serde_json::Value = serde_json::from_str(&formation_mcp_config(
+            Path::new("/app/tsunagiai-mcp"),
+            "formation",
+        ))
+        .unwrap();
+        assert_eq!(
+            config,
+            serde_json::json!({"mcpServers": {
+                "tsunagiai": {
+                    "command": "/app/tsunagiai-mcp",
+                    "args": ["--formation", "formation"]
+                },
+                "circleci": {
+                    "type": "http",
+                    "url": "https://mcp.circleci.com/v1/mcp"
+                }
+            }})
+        );
+    }
+
+    #[test]
     fn a_word_in_single_quotes_keeps_a_quote_in_it() {
         assert_eq!(sh_quote("a b"), "'a b'");
         assert_eq!(sh_quote("it's"), r"'it'\''s'");
@@ -1689,10 +1734,15 @@ mod tests {
     }
 
     #[cfg(unix)]
-    /// The settings of a leader whose plugins' folder is `config/plugins`: the one deny rule.
+    /// The settings of a leader whose plugins' folder is `config/plugins`: the plugins edit deny rule and the CircleCI state-changing MCP tools (#1755).
     fn leader_settings_text(config: &Path) -> String {
         serde_json::to_string_pretty(&serde_json::json!({
-            "permissions": {"deny": [format!("Edit(/{}/**)", config.join("plugins").display())]}
+            "permissions": {"deny": [
+                format!("Edit(/{}/**)", config.join("plugins").display()),
+                "mcp__circleci__rerun_workflow",
+                "mcp__circleci__cancel_workflow",
+                "mcp__circleci__rollback_deploy_component",
+            ]}
         }))
         .unwrap()
     }
@@ -1787,8 +1837,17 @@ mod tests {
         let mcp: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(dir.join("mcp.json")).unwrap()).unwrap();
         assert_eq!(
-            mcp["mcpServers"]["tsunagiai"]["args"],
-            serde_json::json!(["--formation", "formation"])
+            mcp,
+            serde_json::json!({"mcpServers": {
+                "tsunagiai": {
+                    "command": "/app/tsunagiai-mcp",
+                    "args": ["--formation", "formation"]
+                },
+                "circleci": {
+                    "type": "http",
+                    "url": "https://mcp.circleci.com/v1/mcp"
+                }
+            }})
         );
         assert_eq!(
             std::fs::read_to_string(dir.join("CLAUDE.md")).unwrap(),
@@ -1949,12 +2008,16 @@ mod tests {
                 cwd: dir.clone(),
             }
         );
-        // `mcp.json` points at the running `tsunagiai-mcp` with the name of the formation, and the script is the one the app's own pane runs.
+        // `mcp.json` points at the running `tsunagiai-mcp` with the name of the formation and CircleCI's hosted MCP server, and the script is the one the app's own pane runs.
         let mcp: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(dir.join("mcp.json")).unwrap()).unwrap();
         assert_eq!(
             mcp["mcpServers"]["tsunagiai"],
             serde_json::json!({"command": "/app/tsunagiai-mcp", "args": ["--formation", "api-work"]})
+        );
+        assert_eq!(
+            mcp["mcpServers"]["circleci"],
+            serde_json::json!({"type": "http", "url": "https://mcp.circleci.com/v1/mcp"})
         );
         assert_eq!(
             std::fs::read_to_string(dir.join("start.sh")).unwrap(),
