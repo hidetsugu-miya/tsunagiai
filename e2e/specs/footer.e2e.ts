@@ -1,4 +1,5 @@
 import type { AiUsage } from "../../ts/bindings/AiUsage";
+import type { AiUsageEntry } from "../../ts/bindings/AiUsageEntry";
 import type { MachineAiUsage } from "../../ts/bindings/MachineAiUsage";
 import type { MachineResources } from "../../ts/bindings/MachineResources";
 import type { EventNotice } from "../../ts/bindings/EventNotice";
@@ -657,12 +658,12 @@ describe("footer: the resources (A-48)", () => {
       const p = (n: number) => String(n).padStart(2, "0");
       return `${p(d.getMonth() + 1)}/${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
     };
-    const usage = (claude: AiUsage["claude"], antigravity: AiUsage["antigravity"] = null): AiUsage => ({
+    const usage = (claude: AiUsageEntry | null, antigravity: AiUsage["antigravity"] = null): AiUsage => ({
       updatedAt: Math.floor(Date.now() / 1000),
-      claude,
+      claudeAccounts: claude ? [{ accountUuid: "a1", email: "me@example.com", plan: "Max", profiles: [], ...claude }] : [],
       antigravity,
     });
-    const pcUsage = (environment: string | null, name: string, claude: AiUsage["claude"], antigravity: AiUsage["antigravity"] = null): MachineAiUsage => ({
+    const pcUsage = (environment: string | null, name: string, claude: AiUsageEntry | null, antigravity: AiUsage["antigravity"] = null): MachineAiUsage => ({
       environment,
       name,
       usage: usage(claude, antigravity),

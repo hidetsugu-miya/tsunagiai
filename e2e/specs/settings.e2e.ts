@@ -662,7 +662,7 @@ describe("settings: Claude", () => {
     await expect(errSw).toBeDisabled();
 
     const set = await mock("ai_usage_launchd_set", holds);
-    const usage = await mock("ai_usage_all", [{ environment: null, name: "my-mac", usage: { updatedAt: 0, claude: null, antigravity: null } }]);
+    const usage = await mock("ai_usage_all", [{ environment: null, name: "my-mac", usage: { updatedAt: 0, claudeAccounts: [], antigravity: null } }]);
     await localSw.click();
     expect(await waitForCalls(set)).toEqual([{ environment: null, enabled: false }]);
     await expect(localSw).toBeDisabled();
@@ -673,7 +673,7 @@ describe("settings: Claude", () => {
     await waitForCalls(usage);
 
     const setRemote = await mock("ai_usage_launchd_set", true);
-    const usage2 = await mock("ai_usage_all", [{ environment: null, name: "my-mac", usage: { updatedAt: 0, claude: null, antigravity: null } }]);
+    const usage2 = await mock("ai_usage_all", [{ environment: null, name: "my-mac", usage: { updatedAt: 0, claudeAccounts: [], antigravity: null } }]);
     await remoteSw.click();
     expect(await waitForCalls(setRemote)).toEqual([{ environment: "PC 1", enabled: true }]);
     await expect(remoteSw).toHaveAttribute("aria-checked", "true");

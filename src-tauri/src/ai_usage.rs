@@ -4,6 +4,10 @@
 //! (`jp.mysis.tsunagiai.ai-usage`) that runs `tsunagiai-mcp --fetch-ai-usage`
 //! every 10 minutes (`StartInterval = 600`) only while the `claude` or `agy`
 //! CLI process is running.
+//! Claude Code usage is read once for each account (#1761): the config folders are
+//! `~/.claude` (its `~/.claude.json`) and each profile `~/.config/claude/profiles/{name}`,
+//! and the folders whose `.claude.json` holds the same `oauthAccount.accountUuid` share one
+//! `claude -p /usage` run (`CLAUDE_CONFIG_DIR` is set for a profile and removed for `~/.claude`).
 //! The app itself never executes `claude -p /usage` or `agy -p /usage`; it only reads the JSON
 //! file and manages the user's LaunchAgent plist.
 
@@ -63,9 +67,27 @@ pub struct AiUsageEntry {
     pub resets_at: i64,
 }
 
+/// Weekly usage of one Claude account (A-48, #1761), from the config folders whose
+/// `.claude.json` holds its `oauthAccount.accountUuid`. `profiles` names the profiles of
+/// `~/.config/claude/profiles/` that hold it (`~/.claude` has no name and adds none), and `plan`
+/// is `planDisplayName`, or `Team` for an `organizationType` of `claude_team` without one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(TS))]
+#[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
+#[serde(rename_all = "camelCase")]
+pub struct ClaudeAccountUsage {
+    pub account_uuid: String,
+    pub email: String,
+    pub plan: Option<String>,
+    pub profiles: Vec<String>,
+    pub used_percent: u32,
+    #[cfg_attr(test, ts(type = "number"))]
+    pub resets_at: i64,
+}
+
 /// Snapshot of AI weekly usage read from `~/.local/share/tsunagiai/ai-usage.json`.
-/// Missing or corrupt files return `AiUsage { updated_at: 0, claude: None, antigravity: None }`.
-/// An expired entry (`resets_at <= now`) is returned as `None`.
+/// Missing or corrupt files return `AiUsage { updated_at: 0, claude_accounts: [], antigravity: None }`.
+/// An expired entry (`resets_at <= now`) is returned as `None` (an expired account is left out).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -73,7 +95,8 @@ pub struct AiUsageEntry {
 pub struct AiUsage {
     #[cfg_attr(test, ts(type = "number"))]
     pub updated_at: i64,
-    pub claude: Option<AiUsageEntry>,
+    #[serde(default)]
+    pub claude_accounts: Vec<ClaudeAccountUsage>,
     pub antigravity: Option<AiUsageEntry>,
 }
 
@@ -157,20 +180,51 @@ fn parse_usage_entry(value: &Value, now_secs: i64) -> Option<AiUsageEntry> {
     })
 }
 
+fn parse_claude_account(value: &Value, now_secs: i64) -> Option<ClaudeAccountUsage> {
+    let entry = parse_usage_entry(value, now_secs)?;
+    let obj = value.as_object()?;
+    let account_uuid = obj.get("accountUuid")?.as_str().filter(|s| !s.is_empty())?;
+    let email = obj.get("email")?.as_str()?;
+    let plan = match obj.get("plan") {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(v.as_str()?.to_owned()),
+    };
+    let profiles = obj
+        .get("profiles")?
+        .as_array()?
+        .iter()
+        .map(|p| p.as_str().map(str::to_owned))
+        .collect::<Option<Vec<_>>>()?;
+    Some(ClaudeAccountUsage {
+        account_uuid: account_uuid.to_owned(),
+        email: email.to_owned(),
+        plan,
+        profiles,
+        used_percent: entry.used_percent,
+        resets_at: entry.resets_at,
+    })
+}
+
 fn parse_ai_usage(text: &str, now_secs: i64) -> AiUsage {
     let Ok(Value::Object(map)) = serde_json::from_str::<Value>(text) else {
         return AiUsage::default();
     };
     let updated_at = map.get("updatedAt").and_then(Value::as_i64).unwrap_or(0);
-    let claude = map
-        .get("claude")
-        .and_then(|v| parse_usage_entry(v, now_secs));
+    let claude_accounts = map
+        .get("claudeAccounts")
+        .and_then(Value::as_array)
+        .map(|list| {
+            list.iter()
+                .filter_map(|v| parse_claude_account(v, now_secs))
+                .collect()
+        })
+        .unwrap_or_default();
     let antigravity = map
         .get("antigravity")
         .and_then(|v| parse_usage_entry(v, now_secs));
     AiUsage {
         updated_at,
-        claude,
+        claude_accounts,
         antigravity,
     }
 }
@@ -802,6 +856,175 @@ fn parse_antigravity_usage(raw_json: &str) -> Option<AiUsageEntry> {
     })
 }
 
+// ---- Claude Code config folders and accounts (#1761) ----
+
+/// Relative path components of the Claude Code profiles under `$HOME`.
+const CLAUDE_PROFILES_FOLDERS: [&str; 3] = [".config", "claude", "profiles"];
+const CLAUDE_STATE_FILE: &str = ".claude.json";
+
+/// One Claude Code config folder: `~/.claude` (`profile: None`, whose state is `~/.claude.json`
+/// and which runs with no `CLAUDE_CONFIG_DIR`) or the profile `~/.config/claude/profiles/{name}`
+/// (whose state is `{folder}/.claude.json` and which runs with `CLAUDE_CONFIG_DIR={folder}`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ClaudeConfig {
+    profile: Option<String>,
+    config_dir: Option<PathBuf>,
+    state_file: PathBuf,
+}
+
+/// The account of `oauthAccount` in a `.claude.json`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ClaudeAccount {
+    uuid: String,
+    email: String,
+    plan: Option<String>,
+}
+
+/// One `claude -p /usage` run: an account, the profiles that hold it, and the config folder
+/// it runs with (`None`: `~/.claude`, no `CLAUDE_CONFIG_DIR`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct AccountQuery {
+    account: ClaudeAccount,
+    profiles: Vec<String>,
+    config_dir: Option<PathBuf>,
+}
+
+/// `~/.claude` first, then each folder of `~/.config/claude/profiles/` by name (a hidden name,
+/// a file and a name that is not UTF-8 are left out). A missing profiles folder lists none.
+fn claude_configs_in(home: &Path) -> Vec<ClaudeConfig> {
+    let mut configs = vec![ClaudeConfig {
+        profile: None,
+        config_dir: None,
+        state_file: home.join(CLAUDE_STATE_FILE),
+    }];
+    let profiles_dir = CLAUDE_PROFILES_FOLDERS
+        .iter()
+        .fold(home.to_path_buf(), |dir, name| dir.join(name));
+    let mut profiles: Vec<(String, PathBuf)> = std::fs::read_dir(&profiles_dir)
+        .map(|entries| {
+            entries
+                .filter_map(Result::ok)
+                .filter_map(|entry| {
+                    let name = entry.file_name().into_string().ok()?;
+                    let path = entry.path();
+                    (!name.starts_with('.') && path.is_dir()).then_some((name, path))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    profiles.sort();
+    configs.extend(profiles.into_iter().map(|(name, path)| ClaudeConfig {
+        profile: Some(name),
+        state_file: path.join(CLAUDE_STATE_FILE),
+        config_dir: Some(path),
+    }));
+    configs
+}
+
+/// The plan shown for an `oauthAccount`: `planDisplayName`, else `Team` for an
+/// `organizationType` of `claude_team`, else none.
+fn plan_of(oauth: &serde_json::Map<String, Value>) -> Option<String> {
+    if let Some(name) = oauth
+        .get("planDisplayName")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return Some(name.to_owned());
+    }
+    (oauth.get("organizationType").and_then(Value::as_str) == Some("claude_team"))
+        .then(|| "Team".to_owned())
+}
+
+/// The account of a `.claude.json`, or none when it has no `oauthAccount.accountUuid`.
+fn parse_claude_account_state(text: &str) -> Option<ClaudeAccount> {
+    let payload: Value = serde_json::from_str(text).ok()?;
+    let oauth = payload.get("oauthAccount")?.as_object()?;
+    let uuid = oauth
+        .get("accountUuid")?
+        .as_str()
+        .filter(|s| !s.is_empty())?;
+    let email = oauth
+        .get("emailAddress")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    Some(ClaudeAccount {
+        uuid: uuid.to_owned(),
+        email: email.to_owned(),
+        plan: plan_of(oauth),
+    })
+}
+
+/// One query for each account, in the order the accounts first appear: the profiles that hold
+/// it, and the config folder of its first appearance (so `~/.claude` wins when it holds it).
+fn group_by_account(found: Vec<(ClaudeConfig, ClaudeAccount)>) -> Vec<AccountQuery> {
+    let mut queries: Vec<AccountQuery> = Vec::new();
+    for (config, account) in found {
+        let query = match queries.iter_mut().find(|q| q.account.uuid == account.uuid) {
+            Some(query) => query,
+            None => {
+                queries.push(AccountQuery {
+                    account,
+                    profiles: Vec::new(),
+                    config_dir: config.config_dir.clone(),
+                });
+                queries.last_mut().expect("just pushed")
+            }
+        };
+        if let Some(profile) = config.profile {
+            query.profiles.push(profile);
+        }
+    }
+    queries
+}
+
+/// The queries of the config folders under `home`; a folder whose `.claude.json` is missing,
+/// unreadable or has no `oauthAccount` is skipped.
+fn account_queries_in(home: &Path) -> Vec<AccountQuery> {
+    let found = claude_configs_in(home)
+        .into_iter()
+        .filter_map(|config| {
+            let text = std::fs::read_to_string(&config.state_file).ok()?;
+            let account = parse_claude_account_state(&text)?;
+            Some((config, account))
+        })
+        .collect();
+    group_by_account(found)
+}
+
+/// The accounts to write: each query with its fresh usage, or the usage the file held for the
+/// same account when its run failed (an account with neither is left out). Accounts no longer
+/// found in any config folder are dropped.
+fn merge_claude_accounts(
+    queries: &[AccountQuery],
+    fetched: Vec<Option<AiUsageEntry>>,
+    previous: &[ClaudeAccountUsage],
+) -> Vec<ClaudeAccountUsage> {
+    queries
+        .iter()
+        .zip(fetched)
+        .filter_map(|(query, entry)| {
+            let entry = entry.or_else(|| {
+                previous
+                    .iter()
+                    .find(|p| p.account_uuid == query.account.uuid)
+                    .map(|p| AiUsageEntry {
+                        used_percent: p.used_percent,
+                        resets_at: p.resets_at,
+                    })
+            })?;
+            Some(ClaudeAccountUsage {
+                account_uuid: query.account.uuid.clone(),
+                email: query.account.email.clone(),
+                plan: query.account.plan.clone(),
+                profiles: query.profiles.clone(),
+                used_percent: entry.used_percent,
+                resets_at: entry.resets_at,
+            })
+        })
+        .collect()
+}
+
 // ---- Fetch execution and atomic JSON merge ----
 
 fn extended_path(home: &Path, existing: Option<&OsStr>) -> OsString {
@@ -827,16 +1050,24 @@ fn process_running(name: &str, path_env: &OsStr) -> bool {
         .is_ok_and(|s| s.success())
 }
 
+/// `envs`: each variable set to its value, or removed for `None`.
 fn run_cli_stdout_with(
     program: &str,
     args: &[&str],
     path_env: &OsStr,
+    envs: &[(&str, Option<&OsStr>)],
     limit: usize,
     timeout: std::time::Duration,
 ) -> Option<String> {
-    let mut child = Command::new(program)
-        .args(args)
-        .env("PATH", path_env)
+    let mut command = Command::new(program);
+    command.args(args).env("PATH", path_env);
+    for (key, value) in envs {
+        match value {
+            Some(value) => command.env(key, value),
+            None => command.env_remove(key),
+        };
+    }
+    let mut child = command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -871,17 +1102,22 @@ fn run_cli_stdout_with(
     (!trimmed.is_empty()).then(|| trimmed.to_owned())
 }
 
-fn run_cli_stdout(program: &str, args: &[&str], path_env: &OsStr) -> Option<String> {
-    run_cli_stdout_with(program, args, path_env, CLI_STDOUT_LIMIT, CLI_TIMEOUT)
+fn run_cli_stdout(
+    program: &str,
+    args: &[&str],
+    path_env: &OsStr,
+    envs: &[(&str, Option<&OsStr>)],
+) -> Option<String> {
+    run_cli_stdout_with(program, args, path_env, envs, CLI_STDOUT_LIMIT, CLI_TIMEOUT)
 }
 
 fn merge_and_write_usage_in(
     home: &Path,
     now_secs: i64,
-    claude: Option<AiUsageEntry>,
+    claude_accounts: Option<Vec<ClaudeAccountUsage>>,
     antigravity: Option<AiUsageEntry>,
 ) -> Result<(), String> {
-    if claude.is_none() && antigravity.is_none() {
+    if claude_accounts.is_none() && antigravity.is_none() {
         return Ok(());
     }
     let mut map = match std::fs::read_to_string(usage_path_in(home)) {
@@ -892,10 +1128,12 @@ fn merge_and_write_usage_in(
         Err(_) => serde_json::Map::new(),
     };
     map.insert("updatedAt".to_owned(), Value::from(now_secs));
-    if let Some(entry) = claude {
-        let val = serde_json::to_value(entry)
+    if let Some(accounts) = claude_accounts {
+        let val = serde_json::to_value(accounts)
             .map_err(|e| format!("Claude 使用量の JSON 化に失敗しました: {e}"))?;
-        map.insert("claude".to_owned(), val);
+        map.insert("claudeAccounts".to_owned(), val);
+        // The single `claude` entry of before #1761 is replaced by the accounts.
+        map.remove("claude");
     }
     if let Some(entry) = antigravity {
         let val = serde_json::to_value(entry)
@@ -908,45 +1146,64 @@ fn merge_and_write_usage_in(
 }
 
 fn run_fetch_in(home: &Path, path_env: &OsStr, now_utc: DateTime<Utc>) -> Result<(), String> {
-    let run_claude = process_running("claude", path_env);
+    let queries = if process_running("claude", path_env) {
+        account_queries_in(home)
+    } else {
+        Vec::new()
+    };
     let run_agy = process_running("agy", path_env);
-    let (claude, antigravity) = std::thread::scope(|s| {
-        let claude_handle = run_claude.then(|| {
-            s.spawn(|| {
-                run_cli_stdout(
-                    "claude",
-                    &[
-                        "-p",
-                        "/usage",
-                        "--output-format",
-                        "json",
-                        "--no-session-persistence",
-                    ],
-                    path_env,
-                )
-                .and_then(|out| parse_claude_usage(&out, now_utc))
+    let (fetched, antigravity) = std::thread::scope(|s| {
+        let claude_handles: Vec<_> = queries
+            .iter()
+            .map(|query| {
+                s.spawn(move || {
+                    let config_dir = query.config_dir.as_deref().map(Path::as_os_str);
+                    run_cli_stdout(
+                        "claude",
+                        &[
+                            "-p",
+                            "/usage",
+                            "--output-format",
+                            "json",
+                            "--no-session-persistence",
+                        ],
+                        path_env,
+                        &[("CLAUDE_CONFIG_DIR", config_dir)],
+                    )
+                    .and_then(|out| parse_claude_usage(&out, now_utc))
+                })
             })
-        });
+            .collect();
         let agy_handle = run_agy.then(|| {
             s.spawn(|| {
                 run_cli_stdout(
                     "agy",
                     &["-p", "/usage", "--output-format", "json"],
                     path_env,
+                    &[],
                 )
                 .and_then(|out| parse_antigravity_usage(&out))
             })
         });
-        let claude = claude_handle.and_then(|h| h.join().ok().flatten());
+        let fetched: Vec<Option<AiUsageEntry>> = claude_handles
+            .into_iter()
+            .map(|h| h.join().ok().flatten())
+            .collect();
         let antigravity = agy_handle.and_then(|h| h.join().ok().flatten());
-        (claude, antigravity)
+        (fetched, antigravity)
     });
 
-    merge_and_write_usage_in(home, now_utc.timestamp(), claude, antigravity)
+    // Nothing of Claude is written unless at least one account answered.
+    let claude_accounts = fetched.iter().any(Option::is_some).then(|| {
+        let previous = read_ai_usage_in(home, now_utc.timestamp()).claude_accounts;
+        merge_claude_accounts(&queries, fetched, &previous)
+    });
+    merge_and_write_usage_in(home, now_utc.timestamp(), claude_accounts, antigravity)
 }
 
 /// A-48 (#1697): invoked by `tsunagiai-mcp --fetch-ai-usage` from the LaunchAgent.
-/// Checks `pgrep -x claude` and `pgrep -x agy`, queries running CLIs, and atomically updates
+/// Checks `pgrep -x claude` and `pgrep -x agy`, queries running CLIs (`claude` once for each
+/// account of `~/.claude` and the profiles, #1761), and atomically updates
 /// `~/.local/share/tsunagiai/ai-usage.json` (mode `0600`).
 pub fn run_fetch() -> Result<(), String> {
     let home = home_dir()?;
@@ -1354,6 +1611,29 @@ mod tests {
         dir
     }
 
+    fn account(
+        uuid: &str,
+        email: &str,
+        plan: Option<&str>,
+        profiles: &[&str],
+        used_percent: u32,
+    ) -> ClaudeAccountUsage {
+        ClaudeAccountUsage {
+            account_uuid: uuid.to_owned(),
+            email: email.to_owned(),
+            plan: plan.map(str::to_owned),
+            profiles: profiles.iter().map(|p| (*p).to_owned()).collect(),
+            used_percent,
+            resets_at: 1_796_349_600,
+        }
+    }
+
+    fn state(uuid: &str, email: &str, extra: &str) -> String {
+        format!(
+            r#"{{"numStartups": 3, "oauthAccount": {{"accountUuid": "{uuid}", "emailAddress": "{email}"{extra}}}}}"#
+        )
+    }
+
     #[test]
     fn requested_detects_fetch_arg() {
         assert!(requested(["--fetch-ai-usage".to_owned()]));
@@ -1389,7 +1669,13 @@ mod tests {
     fn parses_valid_json_and_ignores_extra_keys() {
         let json = r#"{
             "updatedAt": 1795933000,
-            "claude": {"usedPercent": 20, "resetsAt": 1796349600},
+            "claude": {"usedPercent": 70, "resetsAt": 1796349600},
+            "claudeAccounts": [
+                {"accountUuid": "a1", "email": "me@example.com", "plan": "Max", "profiles": ["studio", "private"], "usedPercent": 20, "resetsAt": 1796349600, "extra": 1},
+                {"accountUuid": "b2", "email": "work@example.com", "plan": null, "profiles": [], "usedPercent": 5, "resetsAt": 1796349600},
+                {"accountUuid": "", "email": "x@example.com", "profiles": [], "usedPercent": 5, "resetsAt": 1796349600},
+                {"accountUuid": "c3", "email": "y@example.com", "profiles": [1], "usedPercent": 5, "resetsAt": 1796349600}
+            ],
             "antigravity": {"usedPercent": 45, "resetsAt": 1796349600},
             "other": {"usedPercent": 99, "resetsAt": 1796349600}
         }"#;
@@ -1398,10 +1684,16 @@ mod tests {
             got,
             AiUsage {
                 updated_at: 1_795_933_000,
-                claude: Some(AiUsageEntry {
-                    used_percent: 20,
-                    resets_at: 1_796_349_600,
-                }),
+                claude_accounts: vec![
+                    account(
+                        "a1",
+                        "me@example.com",
+                        Some("Max"),
+                        &["studio", "private"],
+                        20
+                    ),
+                    account("b2", "work@example.com", None, &[], 5),
+                ],
                 antigravity: Some(AiUsageEntry {
                     used_percent: 45,
                     resets_at: 1_796_349_600,
@@ -1414,14 +1706,14 @@ mod tests {
     fn expired_usage_entries_become_none() {
         let json = r#"{
             "updatedAt": 1795933000,
-            "claude": {"usedPercent": 80, "resetsAt": 1796349600},
+            "claudeAccounts": [{"accountUuid": "a1", "email": "me@example.com", "plan": "Max", "profiles": [], "usedPercent": 80, "resetsAt": 1796349600}],
             "antigravity": {"usedPercent": 35, "resetsAt": 1796349700}
         }"#;
         assert_eq!(
             parse_ai_usage(json, 1_796_349_600),
             AiUsage {
                 updated_at: 1_795_933_000,
-                claude: None,
+                claude_accounts: Vec::new(),
                 antigravity: Some(AiUsageEntry {
                     used_percent: 35,
                     resets_at: 1_796_349_700,
@@ -1432,7 +1724,7 @@ mod tests {
             parse_ai_usage(json, 1_796_349_700),
             AiUsage {
                 updated_at: 1_795_933_000,
-                claude: None,
+                claude_accounts: Vec::new(),
                 antigravity: None,
             }
         );
@@ -1440,7 +1732,7 @@ mod tests {
             parse_ai_usage(json, 1_796_349_701),
             AiUsage {
                 updated_at: 1_795_933_000,
-                claude: None,
+                claude_accounts: Vec::new(),
                 antigravity: None,
             }
         );
@@ -1461,14 +1753,14 @@ mod tests {
 
         std::fs::write(
             usage_path_in(&home),
-            r#"{"updatedAt": 1795933000, "claude": {"usedPercent": -5, "resetsAt": 1796349600}, "antigravity": {"usedPercent": "bad", "resetsAt": 1796349600}}"#,
+            r#"{"updatedAt": 1795933000, "claudeAccounts": [{"accountUuid": "a1", "email": "me@example.com", "profiles": [], "usedPercent": -5, "resetsAt": 1796349600}], "antigravity": {"usedPercent": "bad", "resetsAt": 1796349600}}"#,
         )
         .unwrap();
         assert_eq!(
             read_ai_usage_in(&home, 1_795_933_100),
             AiUsage {
                 updated_at: 1_795_933_000,
-                claude: None,
+                claude_accounts: Vec::new(),
                 antigravity: None,
             }
         );
@@ -1687,6 +1979,214 @@ mod tests {
         assert!(parse_antigravity_usage(bool_rem).is_none());
     }
 
+    #[test]
+    fn claude_configs_list_dot_claude_first_then_profiles_by_name() {
+        let home = temp_home("claude-configs");
+        assert_eq!(
+            claude_configs_in(&home),
+            vec![ClaudeConfig {
+                profile: None,
+                config_dir: None,
+                state_file: home.join(".claude.json"),
+            }]
+        );
+
+        let profiles = home.join(".config/claude/profiles");
+        for name in ["studio", "private", ".hidden", "acme"] {
+            std::fs::create_dir_all(profiles.join(name)).unwrap();
+        }
+        std::fs::write(profiles.join("not-a-folder"), "").unwrap();
+        let got = claude_configs_in(&home);
+        let names: Vec<Option<&str>> = got.iter().map(|c| c.profile.as_deref()).collect();
+        assert_eq!(
+            names,
+            vec![None, Some("acme"), Some("private"), Some("studio")]
+        );
+        assert_eq!(got[2].config_dir, Some(profiles.join("private")));
+        assert_eq!(got[2].state_file, profiles.join("private/.claude.json"));
+
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn plan_is_display_name_or_team_for_a_team_organization() {
+        let plan = |extra: &str| {
+            parse_claude_account_state(&state("a1", "me@example.com", extra))
+                .unwrap()
+                .plan
+        };
+        assert_eq!(
+            plan(r#", "planDisplayName": "Max", "organizationType": "claude_max""#),
+            Some("Max".to_owned())
+        );
+        assert_eq!(
+            plan(r#", "planDisplayName": "Ultra", "organizationType": "claude_team""#),
+            Some("Ultra".to_owned())
+        );
+        assert_eq!(
+            plan(r#", "organizationType": "claude_team""#),
+            Some("Team".to_owned())
+        );
+        assert_eq!(
+            plan(r#", "planDisplayName": " ", "organizationType": "claude_team""#),
+            Some("Team".to_owned())
+        );
+        assert_eq!(plan(r#", "organizationType": "claude_max""#), None);
+        assert_eq!(plan(""), None);
+    }
+
+    #[test]
+    fn claude_account_state_needs_an_oauth_account_uuid() {
+        assert_eq!(
+            parse_claude_account_state(&state("a1", "me@example.com", "")),
+            Some(ClaudeAccount {
+                uuid: "a1".to_owned(),
+                email: "me@example.com".to_owned(),
+                plan: None,
+            })
+        );
+        assert_eq!(parse_claude_account_state(r#"{"numStartups": 3}"#), None);
+        assert_eq!(
+            parse_claude_account_state(r#"{"oauthAccount": null}"#),
+            None
+        );
+        assert_eq!(
+            parse_claude_account_state(r#"{"oauthAccount": {"emailAddress": "me@example.com"}}"#),
+            None
+        );
+        assert_eq!(
+            parse_claude_account_state(&state("", "me@example.com", "")),
+            None
+        );
+        assert_eq!(parse_claude_account_state("{broken"), None);
+    }
+
+    #[test]
+    fn accounts_are_grouped_by_uuid_with_their_profiles() {
+        let config = |profile: Option<&str>| ClaudeConfig {
+            profile: profile.map(str::to_owned),
+            config_dir: profile.map(|p| PathBuf::from(format!("/p/{p}"))),
+            state_file: PathBuf::from("/unused"),
+        };
+        let acct = |uuid: &str| ClaudeAccount {
+            uuid: uuid.to_owned(),
+            email: format!("{uuid}@example.com"),
+            plan: None,
+        };
+        let got = group_by_account(vec![
+            (config(None), acct("a1")),
+            (config(Some("acme")), acct("b2")),
+            (config(Some("private")), acct("a1")),
+            (config(Some("studio")), acct("a1")),
+        ]);
+        assert_eq!(
+            got,
+            vec![
+                AccountQuery {
+                    account: acct("a1"),
+                    profiles: vec!["private".to_owned(), "studio".to_owned()],
+                    config_dir: None,
+                },
+                AccountQuery {
+                    account: acct("b2"),
+                    profiles: vec!["acme".to_owned()],
+                    config_dir: Some(PathBuf::from("/p/acme")),
+                },
+            ]
+        );
+
+        // Without ~/.claude, the first profile's folder runs the query.
+        let got = group_by_account(vec![
+            (config(Some("private")), acct("a1")),
+            (config(Some("studio")), acct("a1")),
+        ]);
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].config_dir, Some(PathBuf::from("/p/private")));
+        assert!(group_by_account(Vec::new()).is_empty());
+    }
+
+    #[test]
+    fn account_queries_skip_folders_without_an_oauth_account() {
+        let home = temp_home("account-queries");
+        let profiles = home.join(".config/claude/profiles");
+        for name in ["empty", "no-oauth", "private", "work"] {
+            std::fs::create_dir_all(profiles.join(name)).unwrap();
+        }
+        std::fs::write(profiles.join("no-oauth/.claude.json"), "{}").unwrap();
+        std::fs::write(
+            profiles.join("private/.claude.json"),
+            state("a1", "me@example.com", r#", "planDisplayName": "Max""#),
+        )
+        .unwrap();
+        std::fs::write(
+            profiles.join("work/.claude.json"),
+            state(
+                "b2",
+                "work@example.com",
+                r#", "organizationType": "claude_team""#,
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            home.join(".claude.json"),
+            state("a1", "me@example.com", r#", "planDisplayName": "Max""#),
+        )
+        .unwrap();
+
+        let got = account_queries_in(&home);
+        assert_eq!(got.len(), 2);
+        assert_eq!(got[0].account.uuid, "a1");
+        assert_eq!(got[0].profiles, vec!["private".to_owned()]);
+        assert_eq!(got[0].config_dir, None);
+        assert_eq!(got[1].account.uuid, "b2");
+        assert_eq!(got[1].account.plan.as_deref(), Some("Team"));
+        assert_eq!(got[1].profiles, vec!["work".to_owned()]);
+        assert_eq!(got[1].config_dir, Some(profiles.join("work")));
+
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn merge_keeps_the_previous_usage_of_a_failed_account_and_drops_gone_ones() {
+        let query = |uuid: &str, profiles: &[&str]| AccountQuery {
+            account: ClaudeAccount {
+                uuid: uuid.to_owned(),
+                email: format!("{uuid}@example.com"),
+                plan: Some("Max".to_owned()),
+            },
+            profiles: profiles.iter().map(|p| (*p).to_owned()).collect(),
+            config_dir: None,
+        };
+        let queries = vec![
+            query("a1", &["private"]),
+            query("b2", &[]),
+            query("c3", &[]),
+        ];
+        let previous = vec![
+            account("b2", "old@example.com", None, &["old"], 40),
+            account("gone", "gone@example.com", None, &[], 90),
+        ];
+        let got = merge_claude_accounts(
+            &queries,
+            vec![
+                Some(AiUsageEntry {
+                    used_percent: 12,
+                    resets_at: 1_796_349_600,
+                }),
+                None,
+                None,
+            ],
+            &previous,
+        );
+        assert_eq!(
+            got,
+            vec![
+                account("a1", "a1@example.com", Some("Max"), &["private"], 12),
+                account("b2", "b2@example.com", Some("Max"), &[], 40),
+            ]
+        );
+    }
+
     #[cfg(unix)]
     #[test]
     fn run_fetch_in_parses_claude_and_antigravity_and_preserves_other_keys() {
@@ -1703,10 +2203,38 @@ mod tests {
             .with_timezone(&Utc);
         let path_env = extended_path(&home, Some(OsStr::new("/usr/bin:/bin")));
 
-        // Pre-populate another provider key to verify it is preserved.
+        // ~/.claude and the profile "private" share one account, "work" has another,
+        // and "no-oauth" has none.
+        let profiles = home.join(".config/claude/profiles");
+        for name in ["no-oauth", "private", "work"] {
+            std::fs::create_dir_all(profiles.join(name)).unwrap();
+        }
+        std::fs::write(profiles.join("no-oauth/.claude.json"), "{}").unwrap();
+        let max = r#", "planDisplayName": "Max""#;
+        std::fs::write(
+            home.join(".claude.json"),
+            state("a1", "me@example.com", max),
+        )
+        .unwrap();
+        std::fs::write(
+            profiles.join("private/.claude.json"),
+            state("a1", "me@example.com", max),
+        )
+        .unwrap();
+        std::fs::write(
+            profiles.join("work/.claude.json"),
+            state(
+                "b2",
+                "work@example.com",
+                r#", "organizationType": "claude_team""#,
+            ),
+        )
+        .unwrap();
+
+        // Pre-populate another provider key and the old single claude entry.
         std::fs::write(
             usage_path_in(&home),
-            r#"{"updatedAt": 100, "antigravity": {"usedPercent": 42, "resetsAt": 1999999999}, "custom": 1}"#,
+            r#"{"updatedAt": 100, "antigravity": {"usedPercent": 42, "resetsAt": 1999999999}, "claude": {"usedPercent": 1, "resetsAt": 1999999999}, "custom": 1}"#,
         )
         .unwrap();
 
@@ -1715,30 +2243,59 @@ mod tests {
             std::fs::write(&p, body).unwrap();
             std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o700)).unwrap();
         };
+        let calls = home.join("claude-calls.log");
+        // The fake claude logs the CLAUDE_CONFIG_DIR it got ("unset" when none) and answers
+        // 20% for ~/.claude and $work_percent% for the profile "work".
+        let fake_claude = |work_percent: &str| {
+            format!(
+                "#!/bin/sh\necho \"${{CLAUDE_CONFIG_DIR-unset}}\" >> '{}'\ncase \"${{CLAUDE_CONFIG_DIR-unset}}\" in\n  unset) p=20 ;;\n  */work) p={work_percent} ;;\n  *) exit 1 ;;\nesac\n[ \"$p\" = fail ] && exit 1\nprintf '%s' \"{{\\\"result\\\":\\\"Current week (all models): $p% used · resets Dec 4, 2026, 11am (Asia/Tokyo)\\\"}}\"\n",
+                calls.display()
+            )
+        };
+        let read_calls = || -> Vec<String> {
+            let text = std::fs::read_to_string(&calls).unwrap_or_default();
+            let _ = std::fs::remove_file(&calls);
+            let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
+            lines.sort();
+            lines
+        };
+        let read_json = || -> Value {
+            serde_json::from_str(&std::fs::read_to_string(usage_path_in(&home)).unwrap()).unwrap()
+        };
 
-        // 1. When neither claude nor agy is running, existing file is untouched.
+        // 1. When neither claude nor agy is running, existing file is untouched and claude is not run.
         write_exe("pgrep", "#!/bin/sh\nexit 1\n");
-        write_exe("claude", "#!/bin/sh\nexit 1\n");
+        write_exe("claude", &fake_claude("55"));
         write_exe("agy", "#!/bin/sh\nexit 1\n");
 
         run_fetch_in(&home, &path_env, now).unwrap();
-        let raw_before = std::fs::read_to_string(usage_path_in(&home)).unwrap();
-        assert!(!raw_before.contains("claude"));
+        assert!(read_calls().is_empty());
+        let v = read_json();
+        assert_eq!(v["claude"]["usedPercent"], 1);
+        assert!(v.get("claudeAccounts").is_none());
 
-        // 2. When only claude is running, claude is updated, antigravity & custom preserved, mode 0o600.
+        // 2. When only claude is running, each account is queried once: ~/.claude with no
+        // CLAUDE_CONFIG_DIR (even when this process has one) and "work" with its folder.
         write_exe("pgrep", "#!/bin/sh\n[ \"$2\" = \"claude\" ]\n");
-        write_exe(
-            "claude",
-            "#!/bin/sh\nprintf '%s' '{\"result\":\"Current session: 5% used · resets 3pm (Asia/Tokyo)\\nCurrent week (all models): 20% used · resets Dec 4, 2026, 11am (Asia/Tokyo)\"}'\n",
-        );
 
         run_fetch_in(&home, &path_env, now).unwrap();
-        let raw_after_claude = std::fs::read_to_string(usage_path_in(&home)).unwrap();
-        let v: Value = serde_json::from_str(&raw_after_claude).unwrap();
+        let mut expected_calls = vec![
+            profiles.join("work").display().to_string(),
+            "unset".to_owned(),
+        ];
+        expected_calls.sort();
+        assert_eq!(read_calls(), expected_calls);
+        let v = read_json();
         assert_eq!(v["antigravity"]["usedPercent"], 42);
         assert_eq!(v["custom"], 1);
-        assert_eq!(v["claude"]["usedPercent"], 20);
-        assert_eq!(v["claude"]["resetsAt"], 1_796_349_600);
+        assert!(v.get("claude").is_none());
+        assert_eq!(
+            v["claudeAccounts"],
+            serde_json::json!([
+                {"accountUuid": "a1", "email": "me@example.com", "plan": "Max", "profiles": ["private"], "usedPercent": 20, "resetsAt": 1_796_349_600},
+                {"accountUuid": "b2", "email": "work@example.com", "plan": "Team", "profiles": ["work"], "usedPercent": 55, "resetsAt": 1_796_349_600}
+            ])
+        );
         assert_eq!(v["updatedAt"], now.timestamp());
         let mode = std::fs::metadata(usage_path_in(&home))
             .unwrap()
@@ -1747,7 +2304,16 @@ mod tests {
             & 0o777;
         assert_eq!(mode, 0o600);
 
-        // 3. When only agy is running, antigravity is updated and claude is preserved.
+        // 3. An account whose query fails keeps the usage it had.
+        write_exe("claude", &fake_claude("fail"));
+        run_fetch_in(&home, &path_env, now).unwrap();
+        assert_eq!(read_calls().len(), 2);
+        let v = read_json();
+        assert_eq!(v["claudeAccounts"][0]["usedPercent"], 20);
+        assert_eq!(v["claudeAccounts"][1]["accountUuid"], "b2");
+        assert_eq!(v["claudeAccounts"][1]["usedPercent"], 55);
+
+        // 4. When only agy is running, antigravity is updated and the accounts are preserved.
         write_exe("pgrep", "#!/bin/sh\n[ \"$2\" = \"agy\" ]\n");
         write_exe(
             "agy",
@@ -1757,14 +2323,14 @@ printf '%s' '{"num_turns":0,"command":{"data":{"groups":[{"name":"Gemini Models"
         );
 
         run_fetch_in(&home, &path_env, now).unwrap();
-        let raw_after_agy = std::fs::read_to_string(usage_path_in(&home)).unwrap();
-        let v: Value = serde_json::from_str(&raw_after_agy).unwrap();
-        assert_eq!(v["claude"]["usedPercent"], 20);
-        assert_eq!(v["claude"]["resetsAt"], 1_796_349_600);
+        assert!(read_calls().is_empty());
+        let v = read_json();
+        assert_eq!(v["claudeAccounts"][0]["usedPercent"], 20);
+        assert_eq!(v["claudeAccounts"][1]["usedPercent"], 55);
         assert_eq!(v["antigravity"]["usedPercent"], 65);
         assert_eq!(v["antigravity"]["resetsAt"], 1_796_441_400);
 
-        // 4. Out-of-range remaining_fraction from agy does not overwrite existing entries.
+        // 5. Out-of-range remaining_fraction from agy does not overwrite existing entries.
         write_exe(
             "agy",
             r#"#!/bin/sh
@@ -1773,9 +2339,8 @@ printf '%s' '{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"
         );
 
         run_fetch_in(&home, &path_env, now).unwrap();
-        let raw_after_invalid = std::fs::read_to_string(usage_path_in(&home)).unwrap();
-        let v: Value = serde_json::from_str(&raw_after_invalid).unwrap();
-        assert_eq!(v["claude"]["usedPercent"], 20);
+        let v = read_json();
+        assert_eq!(v["claudeAccounts"][0]["usedPercent"], 20);
         assert_eq!(v["antigravity"]["usedPercent"], 65);
         assert_eq!(v["antigravity"]["resetsAt"], 1_796_441_400);
 
@@ -1813,6 +2378,7 @@ printf '%s' '{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"
             "/bin/sh",
             &["-c", "sleep 5"],
             path_env,
+            &[],
             1024,
             std::time::Duration::from_millis(100),
         );
@@ -1822,6 +2388,7 @@ printf '%s' '{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"
             "/bin/sh",
             &["-c", "printf 'abcdefghij'"],
             path_env,
+            &[],
             4,
             std::time::Duration::from_secs(5),
         );
@@ -1835,10 +2402,7 @@ printf '%s' '{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"
             name: "mac-studio".to_owned(),
             usage: AiUsage {
                 updated_at: 1_795_933_000,
-                claude: Some(AiUsageEntry {
-                    used_percent: 25,
-                    resets_at: 1_796_349_600,
-                }),
+                claude_accounts: vec![account("a1", "me@example.com", Some("Max"), &["work"], 25)],
                 antigravity: None,
             },
         };
@@ -1846,7 +2410,9 @@ printf '%s' '{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"
         assert_eq!(v["environment"], "mac-studio");
         assert_eq!(v["name"], "mac-studio");
         assert_eq!(v["usage"]["updatedAt"], 1_795_933_000);
-        assert_eq!(v["usage"]["claude"]["usedPercent"], 25);
+        assert_eq!(v["usage"]["claudeAccounts"][0]["usedPercent"], 25);
+        assert_eq!(v["usage"]["claudeAccounts"][0]["accountUuid"], "a1");
+        assert_eq!(v["usage"]["claudeAccounts"][0]["profiles"][0], "work");
         assert_eq!(v["usage"]["antigravity"], Value::Null);
 
         let target = AiUsageLaunchdTarget {

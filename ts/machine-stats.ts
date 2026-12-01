@@ -66,7 +66,7 @@ function machineChip(m: MachineResources) {
     tag("b", "stat-name", m.name),
     stat("CPU", ok ? m.cpuPercent : null),
     stat("メモリ", ok ? m.memoryPercent : null),
-    aiGroup("dot-claude", "Claude", activeEntry(usage?.claude)),
+    aiGroup("dot-claude", "Claude", activeEntry(usage?.claudeAccounts[0])),
     aiGroup("dot-ag", "AG", activeEntry(usage?.antigravity)),
   );
   return chip;
@@ -115,7 +115,7 @@ function machineSection(m: MachineResources) {
   section.append(
     row("CPU", ok ? m.cpuPercent : null, load),
     row("メモリ", ok ? m.memoryPercent : null, bytes),
-    aiRow("dot-claude", "Claude（週次）", activeEntry(usage?.claude)),
+    aiRow("dot-claude", "Claude（週次）", activeEntry(usage?.claudeAccounts[0])),
     aiRow("dot-ag", "Antigravity（週次）", activeEntry(usage?.antigravity)),
   );
   return section;
