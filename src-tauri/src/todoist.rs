@@ -633,6 +633,12 @@ fn project_api_url(id: &str, action: Option<&str>) -> Result<String, String> {
     })
 }
 
+/// `/comments/{id}`. The ID comes from the frontend; Todoist's are alphanumeric, so anything else is refused.
+fn comment_api_url(id: &str) -> Result<String, String> {
+    valid_id(id, "コメント ID")?;
+    Ok(format!("/comments/{id}"))
+}
+
 /// The URL and body that move task `id` under `parent_id`, as its last subtask. Both IDs come from the frontend, and a task cannot be its own parent.
 fn move_under_request(id: &str, parent_id: &str) -> Result<(String, Value), String> {
     let url = task_api_url(id, Some("move"))?;
@@ -2873,6 +2879,20 @@ pub async fn todoist_add_comment(
     Ok(Some(comment_of(&Local, &created, &names)))
 }
 
+/// Deletes a comment for good (T-3; `DELETE /comments/{id}`), the user's own or another's; Todoist cannot undo it, so the screen asks twice.
+/// Todoist's refusal comes back as the error. `None` means a token is needed.
+#[tauri::command]
+pub async fn todoist_delete_comment(
+    auth: State<'_, Auth>,
+    state: State<'_, TodoistState>,
+    id: String,
+) -> Result<Option<bool>, String> {
+    let command = "todoist_delete_comment";
+    let url = comment_api_url(&id).map_err(|e| log_failure(command, TOKEN_USER, e))?;
+    let done = request(&auth, &state, command, Method::DELETE, &url, None).await?;
+    Ok(done.map(|_| true))
+}
+
 /// Opens the task in the browser (Todoist's web app).
 #[tauri::command]
 pub fn todoist_open(app: AppHandle, id: String) -> Result<(), String> {
@@ -3465,6 +3485,21 @@ mod tests {
             task_web_url("6XGg").unwrap(),
             "https://app.todoist.com/app/task/6XGg"
         );
+    }
+
+    #[test]
+    fn comment_urls_refuse_ids_that_are_not_alphanumeric() {
+        assert_eq!(
+            comment_api_url("6XGgmFVcrG5RRjVr").unwrap(),
+            "/comments/6XGgmFVcrG5RRjVr"
+        );
+        for id in ["", "a/b", "a?b", "../x", "a b"] {
+            assert_eq!(
+                comment_api_url(id).unwrap_err(),
+                "コメント IDが不正です",
+                "{id}"
+            );
+        }
     }
 
     #[test]

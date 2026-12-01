@@ -2842,6 +2842,87 @@ describe("todo detail comments", () => {
     expect(await count(rows)).toBe(0);
   });
 
+  // The 「…」 of the n-th comment, and the one item of its menu.
+  const moreOf = (n: number) => `${rows}:nth-child(${n}) .c-more`;
+  const deleteItem = '.menu[role="menu"] button.danger';
+  const openMenuOf = (n: number) => $(moreOf(n)).click();
+
+  // :hover and :focus never match in the E2E window: the hidden state is the computed style, and the rule that shows the button is read from the stylesheet to say that the pointer, the focus or the open menu in the row lifts it.
+  it("draws a 「…」 on each comment, hidden until the pointer or the focus is in the row, and shown while its menu is open", async () => {
+    await openReport();
+    await waitForCount(rows, 3);
+    expect(await count("#todo-detail .c-row .c-more.icon-btn")).toBe(3);
+    const hidden = await browser.execute(() => [...document.querySelectorAll("#todo-detail .c-more")].map((b) => getComputedStyle(b).visibility));
+    expect(hidden).toEqual(["hidden", "hidden", "hidden"]);
+    const showing = await browser.execute(() => {
+      const found: string[] = [];
+      for (const sheet of document.styleSheets)
+        for (const rule of sheet.cssRules) if (rule instanceof CSSStyleRule && rule.selectorText.includes(".c-more") && rule.style.visibility === "visible") found.push(rule.selectorText);
+      return found.join(", ");
+    });
+    expect(showing).toContain(".c-row:hover");
+    expect(showing).toContain(".c-row:focus-within");
+    expect(showing).toContain('[aria-expanded="true"]');
+    await openMenuOf(2);
+    await expect($(moreOf(2))).toHaveAttribute("aria-expanded", "true");
+    await expect($(moreOf(2))).toHaveAttribute("aria-label", "コメントの操作");
+    expect(await textsOf('.menu[role="menu"] button')).toEqual(["削除"]);
+  });
+
+  it("deletes a comment with two presses of 削除: the first only asks, the second takes the row off and calls todoist_delete_comment with its id", async () => {
+    await openReport();
+    await waitForCount(rows, 3);
+    const del = await mock("todoist_delete_comment", true);
+    await openMenuOf(2);
+    await expect($(deleteItem)).toHaveText("削除");
+    await $(deleteItem).click();
+    await expect($(deleteItem)).toHaveText("もう一度押すと削除");
+    expect(await callsOf(del)).toEqual([]);
+    expect(await count(rows)).toBe(3);
+    await $(deleteItem).click();
+    expect(await waitForCalls(del)).toEqual([{ id: "c2" }]);
+    await waitForCount(rows, 2);
+    expect(await textsOf("#todo-detail .c-author")).toEqual(["Alice Example", "Alice Example"]);
+    await expect($("#todo-detail .c-count")).toHaveText("2");
+    await expect($(".menu")).not.toExist();
+    // The answer of Todoist does not bring it back.
+    await browser.pause(300);
+    expect(await count(rows)).toBe(2);
+    expect(await callsOf("todoist_comments")).toHaveLength(1);
+  });
+
+  it("asks the question again when the menu is closed after one press", async () => {
+    await openReport();
+    await waitForCount(rows, 3);
+    const del = await mock("todoist_delete_comment", true);
+    await openMenuOf(1);
+    await $(deleteItem).click();
+    await expect($(deleteItem)).toHaveText("もう一度押すと削除");
+    await browser.keys("Escape");
+    await expect($(".menu")).not.toExist();
+    await openMenuOf(1);
+    await expect($(deleteItem)).toHaveText("削除");
+    expect(await callsOf(del)).toEqual([]);
+    expect(await count(rows)).toBe(3);
+  });
+
+  it("shows the error and brings the comment back when the delete fails", async () => {
+    await openReport();
+    await waitForCount(rows, 3);
+    const del = await mock("todoist_delete_comment", rejects("denied"));
+    await openMenuOf(3);
+    await $(deleteItem).click();
+    await $(deleteItem).click();
+    expect(await waitForCalls(del)).toEqual([{ id: "c3" }]);
+    await expect($(CARD)).toHaveText(expect.stringContaining("denied"));
+    expect(await waitForCalls("todoist_comments", 2)).toEqual([
+      { taskId: "k1", projectId: "p1" },
+      { taskId: "k1", projectId: "p1" },
+    ]);
+    await waitForCount(rows, 3);
+    await expect($("#todo-detail .c-count")).toHaveText("3");
+  });
+
   it("shows a comment once when the fetch answers before the add does", async () => {
     await boot({ inbox: inbox(), todoist_load: todoData(), slack_load: slackLoad, claude_status: claudeReady });
     await mock("todoist_comments", holds);
