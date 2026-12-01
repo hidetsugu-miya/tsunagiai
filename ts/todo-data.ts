@@ -35,9 +35,9 @@ export const todoState = {
   kept: false,
   // "today", "inbox", or a project's ID.
   view: "today",
-  // The IDs of the tasks that have a tab in the right side (T-10), in the order of the tabs. Kept in memory only.
+  // The IDs of the tasks and drafts (S-2) that have a tab in the right side (T-10), in the order of the tabs. Kept in memory only.
   tabs: [] as string[],
-  // The ID of the selected tab (its detail is drawn under the strip), or null with no tab.
+  // The ID of the selected tab (its detail or draft is drawn under the strip), or null with no tab.
   selected: null as string | null,
   // Only the latest of overlapping loads may draw.
   seq: 0,
@@ -87,13 +87,17 @@ export interface TaskFields {
   labels?: string[];
 }
 
-// Selects the tab of the task `id`, and opens one at the end of the strip when the task has none (T-10): the same task never has two.
+// Draft tab IDs in `todoState.tabs` start with this prefix (S-2); Todoist task IDs never do.
+export const DRAFT_TAB_PREFIX = "draft:";
+export const isDraftTab = (id: string) => id.startsWith(DRAFT_TAB_PREFIX);
+
+// Selects the tab of the task or draft `id`, and opens one at the end of the strip when it has none (T-10): the same ID never has two.
 export function openTab(id: string) {
   if (!todoState.tabs.includes(id)) todoState.tabs.push(id);
   todoState.selected = id;
 }
 
-// Closes the tab of the task `id`. Closing the selected tab selects its neighbour: the one that came after it, else the one before it, else none.
+// Closes the tab `id`. Closing the selected tab selects its neighbour: the one that came after it, else the one before it, else none.
 export function closeTab(id: string) {
   const i = todoState.tabs.indexOf(id);
   if (i < 0) return;
@@ -103,9 +107,9 @@ export function closeTab(id: string) {
   if (todoState.selected === id) todoState.selected = todoState.tabs[i] ?? todoState.tabs[i - 1] ?? null;
 }
 
-// Closes the tabs of the tasks that are no longer in the data (completed, deleted, moved away with a project that went): each as `closeTab` does.
+// Closes the tabs of the tasks that are no longer in the data (completed, deleted, moved away with a project that went): each as `closeTab` does. Draft tabs stay.
 export function pruneTabs() {
-  for (const id of [...todoState.tabs]) if (!todoState.taskById.has(id)) closeTab(id);
+  for (const id of [...todoState.tabs]) if (!isDraftTab(id) && !todoState.taskById.has(id)) closeTab(id);
 }
 
 // Whether the search field holds a word, so that the results take the place of the list (T-9).
@@ -429,7 +433,7 @@ export function moveProjectLocal(id: string, parentId: string | null) {
 export function dropProjectLocal(id: string) {
   const todo = todoState.todo!;
   const gone = projectTreeIds(id);
-  for (const tab of [...todoState.tabs]) if (gone.has(todoState.taskById.get(tab)?.projectId ?? "")) closeTab(tab);
+  for (const tab of [...todoState.tabs]) if (!isDraftTab(tab) && gone.has(todoState.taskById.get(tab)?.projectId ?? "")) closeTab(tab);
   if (gone.has(todoState.view)) todoState.view = "today";
   todo.projects = todo.projects.filter((p) => !gone.has(p.id));
   todo.tasks = todo.tasks.filter((t) => !gone.has(t.projectId));

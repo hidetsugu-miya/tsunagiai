@@ -17,9 +17,9 @@ import { drawListToggle, listToggle } from "./list-toggle.js";
 import { onScreenChanged } from "./screen-bridge.js";
 import { initSplit, type SplitHandle } from "./split.js";
 import { renderDetail } from "./todo-detail.js";
-import { discardDraft, draftOpen } from "./todo-draft.js";
+import { clearDrafts, discardDraft, draftSaving, draftTitle, mountDraft, unmountDraft } from "./todo-draft.js";
 import { clearCommentNotices, loadedComments } from "./todo-comments.js";
-import { closeTab, drawOrcaTodo, editingField, openTab, orcaTodoWanted, projectName, projectOf, pruneTabs, recountTodo, searching, setTodoCount, settleLocal, todoState } from "./todo-data.js";
+import { closeTab, drawOrcaTodo, editingField, isDraftTab, openTab, orcaTodoWanted, projectName, projectOf, pruneTabs, recountTodo, searching, setTodoCount, settleLocal, todoState } from "./todo-data.js";
 import { renderList, renderProjects } from "./todo-list.js";
 import { clearSearch, initTodoSearch, searchTodo } from "./todo-search.js";
 import { cancelTodoReload, scheduleTodoReload, todoCall } from "./todo-write.js";
@@ -114,24 +114,22 @@ export function syncTodoHandoff() {
   handoff.refreshCard();
 }
 
-// Which part the left of the Todo screen shows: the token form, the task list, or the page of a draft (S-2). The side, with the tabs, is shown with the list only.
-export function todoMode(mode: "token" | "list" | "draft") {
+// Which part the left of the Todo screen shows: the token form or the task list. The side, with the tabs, is shown with the list only.
+export function todoMode(mode: "token" | "list") {
   $("todo-token").hidden = mode !== "token";
   tokenForm = mode === "token";
   layoutList();
   $("todo-add").hidden = mode !== "list";
   $("todo-pending").hidden = mode !== "list";
   $("todo-list").hidden = mode !== "list";
-  $("todo-back").hidden = mode !== "draft";
-  $("todo-main").classList.toggle("drafting", mode === "draft");
-  document.getElementById("todo-draft")?.toggleAttribute("hidden", mode !== "draft");
-  // The search has no place in the token form or the page of a draft.
-  $("todo-search").hidden = mode === "token" || mode === "draft";
+  // The search has no place in the token form.
+  $("todo-search").hidden = mode === "token";
   sideUsable = mode === "list";
   layoutPanes();
   if (mode !== "list") {
     // The side is away: its detail is drawn as new when it comes back (its comments are fetched again), and the comments' card goes.
     $("todo-detail").hidden = true;
+    unmountDraft();
     clearCommentNotices();
     handoff.sync();
   }
@@ -149,6 +147,7 @@ export function showTokenForm() {
   // The disconnect cleared the backend's completed tasks too.
   todoState.doneStale = true;
   setTodoCount([]);
+  clearDrafts();
   todoState.tabs = [];
   todoState.selected = null;
   clearSearch();
@@ -176,18 +175,19 @@ export function openTodoTask(id: string) {
   if (todoState.todo) renderTodo();
 }
 
-// The strip of tabs of the side: a tab for each open task (its name, cut with an ellipsis, and ×), the selected one marked as the tabs of the Orca work pane are.
+// The strip of tabs of the side: a tab for each open task or draft (S-2), its title cut with an ellipsis and ×, the selected one marked as the tabs of the Orca work pane are.
 function drawTabs() {
   const focused = document.activeElement?.closest<HTMLElement>("#todo-tabs [data-tab]")?.dataset.tab;
   const nodes = todoState.tabs.map((id) => {
-    const wrap = tag("div", "orca-tab");
+    const draft = isDraftTab(id);
+    const wrap = tag("div", draft ? "orca-tab todo-tab-draft" : "orca-tab");
     wrap.dataset.tab = id;
     wrap.setAttribute("role", "presentation");
     const select = tag("button", "orca-tab-btn");
     select.type = "button";
     select.setAttribute("role", "tab");
     select.setAttribute("aria-selected", String(id === todoState.selected));
-    select.append(tag("span", "orca-tab-title", todoState.taskById.get(id)?.content ?? ""));
+    select.append(tag("span", "orca-tab-title", draft ? draftTitle(id) : (todoState.taskById.get(id)?.content ?? "")));
     select.onclick = () => {
       todoState.selected = id;
       renderTodo();
@@ -197,15 +197,21 @@ function drawTabs() {
     close.type = "button";
     close.setAttribute("aria-label", "閉じる");
     close.innerHTML = CLOSE_SVG;
+    if (draft) close.disabled = draftSaving(id);
     close.onclick = () => {
-      closeTab(id);
-      renderTodo();
+      if (draft) discardDraft(id);
+      else {
+        closeTab(id);
+        renderTodo();
+      }
     };
     wrap.append(select, close);
-    wrap.oncontextmenu = (e) => {
-      e.preventDefault();
-      openMenu(select, [{ label: "別ウィンドウで開く", color: "var(--accent)", icon: POPOUT_SVG, current: false, pick: () => void popOutTask(id) }]);
-    };
+    if (!draft) {
+      wrap.oncontextmenu = (e) => {
+        e.preventDefault();
+        openMenu(select, [{ label: "別ウィンドウで開く", color: "var(--accent)", icon: POPOUT_SVG, current: false, pick: () => void popOutTask(id) }]);
+      };
+    }
     return wrap;
   });
   $("todo-tabs").replaceChildren(...nodes);
@@ -213,20 +219,27 @@ function drawTabs() {
   $("todo-tabs").querySelector<HTMLElement>('[aria-selected="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
 }
 
-// The side (T-10): shown while at least one tab is open; holds the strip of tabs, the detail of the selected one and, under it, the pane that hands that task to Orca (A-9).
+// The side (T-10): shown while at least one tab is open; holds the strip of tabs, the detail or draft of the selected one and, for a task tab, the pane that hands it to Orca (A-9).
 function renderSide() {
   layoutPanes();
   const id = todoState.selected;
+  const draft = id !== null && isDraftTab(id);
+  const isTask = id !== null && !draft;
   drawTabs();
-  $("todo-more").hidden = id === null;
-  $("todo-orca-open").hidden = id === null;
+  $("todo-more").hidden = !isTask;
+  $("todo-orca-open").hidden = !isTask;
   const detail = $("todo-detail");
-  if (id === null) {
+  if (isTask) {
+    unmountDraft();
+    renderDetail(detail, id);
+  } else {
     detail.hidden = true;
     detail.replaceChildren();
     delete detail.dataset.task;
     clearCommentNotices();
-  } else renderDetail(detail, id);
+    if (draft) mountDraft($("todo-pane"), id);
+    else unmountDraft();
+  }
   syncTodoHandoff();
 }
 
@@ -262,14 +275,8 @@ export function renderTodo() {
   // A task that is gone from the data (completed, deleted) loses its tab.
   pruneTabs();
   renderProjects();
-  // An open draft stays whatever the refresh brings; only its own back button and 破棄 close it.
-  if (draftOpen()) {
-    todoMode("draft");
-    $("todo-title").textContent = "Todo の案";
-  } else {
-    renderList();
-    renderSide();
-  }
+  renderList();
+  renderSide();
   syncTodoPopouts(lookTask);
   drawOrcaTodo();
 }
@@ -363,7 +370,7 @@ function menuItem(icon: string, label: string) {
 
 function openMoreMenu() {
   const id = todoState.selected;
-  if (!id) return;
+  if (!id || isDraftTab(id)) return;
   const menu = tag("div", "menu");
   menu.setAttribute("role", "menu");
   const url = todoState.taskById.get(id)?.url;
@@ -500,7 +507,7 @@ export function initTodo() {
   const inHeader = listToggle("プロジェクト一覧", toggleList);
   inHeader.id = "todo-list-toggle";
   inHeader.hidden = true;
-  $("todo-back").before(inHeader);
+  $("todo-title").before(inHeader);
   layoutList();
   handoff = new HandoffPane({
     root: $("todo-handoff"),
@@ -542,10 +549,6 @@ export function initTodo() {
     wasOpen = false;
     if (was) closeMoreMenu();
     else openMoreMenu();
-  };
-  // The back button is shown on the page of a draft only.
-  $("todo-back").onclick = () => {
-    if (draftOpen()) discardDraft();
   };
   $("todo-token").onsubmit = async (e) => {
     e.preventDefault();
