@@ -122,7 +122,7 @@ fn split_recipients(to: &str) -> Vec<&str> {
         .collect()
 }
 
-/// The To line of a message: "To 自分" when `account` is among the recipients (the addresses compare in lower case),
+/// The To line of a message: "To 自分 <{account}>" when `account` is among the recipients (the addresses compare in lower case; "To 自分" alone when `account` is empty),
 /// else "To " and the recipients' names (or addresses) joined with ", "; empty with no To.
 pub fn recipients_label(to: &str, account: &str) -> String {
     let people: Vec<SplitAddress> = split_recipients(to)
@@ -132,9 +132,14 @@ pub fn recipients_label(to: &str, account: &str) -> String {
     if people.is_empty() {
         return String::new();
     }
+    let account_address = account;
     let account = account.to_lowercase();
     if people.iter().any(|p| p.address.to_lowercase() == account) {
-        return "To 自分".to_owned();
+        return if account.is_empty() {
+            "To 自分".to_owned()
+        } else {
+            format!("To 自分 <{account_address}>")
+        };
     }
     let names: Vec<&str> = people.iter().map(SplitAddress::display).collect();
     format!("To {}", names.join(", "))
@@ -421,15 +426,16 @@ mod tests {
     fn the_to_line_says_to_me_when_the_account_is_a_recipient() {
         assert_eq!(
             recipients_label("me@example.com", "me@example.com"),
-            "To 自分"
+            "To 自分 <me@example.com>"
         );
+        // The address is the account's own, as it was given, not the one the header had.
         assert_eq!(
             recipients_label("Me <ME@Example.com>", "me@EXAMPLE.com"),
-            "To 自分"
+            "To 自分 <me@EXAMPLE.com>"
         );
         assert_eq!(
             recipients_label("Bob <b@y>, Me <me@example.com>", "me@example.com"),
-            "To 自分"
+            "To 自分 <me@example.com>"
         );
         // The comma inside the quotes does not make a recipient of the account's address.
         assert_eq!(
@@ -453,6 +459,7 @@ mod tests {
         // A name with no address still names the recipient, and an empty account matches an empty address only.
         assert_eq!(recipients_label("Bob <>", "me@example.com"), "To Bob");
         assert_eq!(recipients_label("Bob <>", ""), "To 自分");
+        assert_eq!(recipients_label("Bob <b@y>", ""), "To Bob");
     }
 
     fn mailboxes(list: &[Recipient]) -> Vec<&str> {

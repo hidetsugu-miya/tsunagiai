@@ -356,7 +356,7 @@ mod tests {
         );
         // A name with a comma stays one recipient.
         assert_eq!(m.to, "me@icloud.com, \"Doe, Bob\" <bob@example.com>");
-        assert_eq!(m.to_label, "To 自分");
+        assert_eq!(m.to_label, "To 自分 <me@icloud.com>");
         let other = thread_detail("someone@icloud.com", &refs, false);
         assert_eq!(other.messages[0].to_label, "To me@icloud.com, Doe, Bob");
     }

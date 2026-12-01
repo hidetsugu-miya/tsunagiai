@@ -863,7 +863,7 @@ mod tests {
         assert!(detail.messages.iter().all(|m| !m.html && !m.authenticated));
         assert_eq!(detail.messages[0].id, "i-1700-10");
         assert_eq!(detail.messages[1].id, "s-1800-5");
-        assert_eq!(detail.messages[0].to_label, "To 自分");
+        assert_eq!(detail.messages[0].to_label, "To 自分 <me@icloud.com>");
         assert!(detail.pending_images.is_empty());
         // A reply goes to the sender of the latest mail.
         assert_eq!(detail.reply.one.to[0].label, "Alice");

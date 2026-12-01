@@ -80,12 +80,12 @@ const shapeOf = (tree: TreeModel): unknown => (tree.kind === "pane" ? tree.pane.
 
 // The parts of the file pane, in the order of its top row (A-18).
 const MODES: [FilesMode, string, string][] = [
-  ["files", "ファイル", FOLDER_SVG],
   ["history", "履歴", BRANCH_SVG],
   ["server", "言語サーバー", SERVER_SVG],
   ["database", "データベース", DATABASE_SVG],
   ["jira", "Jira", TICKET_SVG],
   ["todo", "Todo", TODO_SVG],
+  ["files", "ファイル", FOLDER_SVG],
 ];
 
 function newPane(id: string): PaneEl {

@@ -1033,7 +1033,7 @@ describe("orca: files and editor (A-18)", () => {
     const hidden = await modeBoxes();
     expect(hidden).toHaveLength(6);
     expect(hidden.every((b) => !b.inFiles && b.pressed === "false")).toBe(true);
-    expect(hidden.map((b) => b.label)).toEqual(["ファイル", "履歴", "言語サーバー", "データベース", "Jira", "Todo"]);
+    expect(hidden.map((b) => b.label)).toEqual(["履歴", "言語サーバー", "データベース", "Jira", "Todo", "ファイル"]);
     await mock("orca_files_list", root());
     await project("example-app").click();
     await filesToggle().click();
@@ -1042,7 +1042,7 @@ describe("orca: files and editor (A-18)", () => {
     const shown = await modeBoxes();
     expect(shown).toHaveLength(6);
     expect(shown.every((b) => b.inFiles)).toBe(true);
-    expect(shown.map((b) => [b.label, b.pressed])).toEqual([["ファイル", "true"], ["履歴", "false"], ["言語サーバー", "false"], ["データベース", "false"], ["Jira", "false"], ["Todo", "false"]]);
+    expect(shown.map((b) => [b.label, b.pressed])).toEqual([["履歴", "false"], ["言語サーバー", "false"], ["データベース", "false"], ["Jira", "false"], ["Todo", "false"], ["ファイル", "true"]]);
     // The 6 icons stay at the exact same horizontal coordinates when opened and closed.
     for (let i = 0; i < 6; i++) {
       expect(shown[i].left).toBeCloseTo(hidden[i].left, 0);
@@ -1050,7 +1050,7 @@ describe("orca: files and editor (A-18)", () => {
     }
     const box = await browser.execute(() => {
       const r = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
-      return { workRight: r("#orca-work").right, splitLeft: r("#orca-files-split").left, splitRight: r("#orca-files-split").right, filesLeft: r("#orca-files").left, filesRight: r("#orca-files").right, share: r("#orca-files").width / r("#orca").width, barTop: r("#orca-files-bar").top, barHeight: r("#orca-files-bar").height, headTop: r("#orca-files-head").top, headBottom: r("#orca-files-head").bottom, tabsTop: r(".orca-tabbar").top, tabs: r(".orca-tabbar").height, lastRight: r("#orca-files-mode-todo").right };
+      return { workRight: r("#orca-work").right, splitLeft: r("#orca-files-split").left, splitRight: r("#orca-files-split").right, filesLeft: r("#orca-files").left, filesRight: r("#orca-files").right, share: r("#orca-files").width / r("#orca").width, barTop: r("#orca-files-bar").top, barHeight: r("#orca-files-bar").height, headTop: r("#orca-files-head").top, headBottom: r("#orca-files-head").bottom, tabsTop: r(".orca-tabbar").top, tabs: r(".orca-tabbar").height, lastRight: r("#orca-files-mode-files").right };
     });
     expect(box.workRight).toBeLessThanOrEqual(box.splitLeft + 1);
     expect(box.splitRight).toBeLessThanOrEqual(box.filesLeft + 1);
@@ -1069,7 +1069,7 @@ describe("orca: files and editor (A-18)", () => {
     expect(back.every((b) => !b.inFiles && b.pressed === "false")).toBe(true);
     const corner = await browser.execute(() => {
       const bar = document.querySelector(".orca-tabbar")!.getBoundingClientRect();
-      const last = document.querySelector('.orca-tabbar .orca-tab-modes:not([hidden]) .orca-tab-mode[data-mode="todo"]')!.getBoundingClientRect();
+      const last = document.querySelector('.orca-tabbar .orca-tab-modes:not([hidden]) .orca-tab-mode[data-mode="files"]')!.getBoundingClientRect();
       const plus = document.querySelector(".orca-plus")!.getBoundingClientRect();
       return { barRight: bar.right, lastRight: last.right, plusRight: plus.right };
     });
@@ -1108,7 +1108,7 @@ describe("orca: files and editor (A-18)", () => {
       browser.execute(() =>
         [...document.querySelectorAll<HTMLElement>(".orca-tabbar .orca-tab-mode")].filter((b) => b.getClientRects().length > 0).map((b) => [b.getAttribute("aria-label"), b.getAttribute("aria-pressed"), b.querySelector("svg") !== null]),
       );
-    const names = ["ファイル", "履歴", "言語サーバー", "データベース", "Jira", "Todo"];
+    const names = ["履歴", "言語サーバー", "データベース", "Jira", "Todo", "ファイル"];
     expect(await icons()).toEqual(names.map((n) => [n, "false", true]));
     const place = await browser.execute(() => {
       const r = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
@@ -4249,11 +4249,11 @@ describe("orca: files and editor (A-18)", () => {
       onceId(),
     );
 
-  it("has the buttons of the files, of the history, of the language server, of the database, of Jira and of Todo in the top row, and shows the files at the start without reading the history (A-27, A-34)", async () => {
+  it("has the buttons of the history, of the language server, of the database, of Jira, of Todo and of the files in the top row, and shows the files at the start without reading the history (A-27, A-34)", async () => {
     await openFiles(historyFixtures());
     await waitForCount("#orca-files-tree .orca-file", 4);
     const bar = await browser.execute(() => [...document.querySelectorAll<HTMLElement>("#orca-files-bar > button")].map((b) => [b.getAttribute("aria-label"), b.getAttribute("aria-pressed"), b.querySelector("svg") !== null]));
-    expect(bar).toEqual([["ファイル", "true", true], ["履歴", "false", true], ["言語サーバー", "false", true], ["データベース", "false", true], ["Jira", "false", true], ["Todo", "false", true]]);
+    expect(bar).toEqual([["履歴", "false", true], ["言語サーバー", "false", true], ["データベース", "false", true], ["Jira", "false", true], ["Todo", "false", true], ["ファイル", "true", true]]);
     await expect($("#orca-files-tree")).toBeDisplayed();
     await expect($("#orca-history")).not.toBeDisplayed();
     await expect($("#orca-database")).not.toBeDisplayed();

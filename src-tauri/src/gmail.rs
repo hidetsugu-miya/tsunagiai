@@ -214,7 +214,7 @@ pub struct MessageDetail {
     pub(crate) from_address: String,
     /// The To header as sent; empty when the message has none.
     pub(crate) to: String,
-    /// The To line the header shows: "To 自分" when the account that reads the thread is a recipient, else the recipients' names; empty with no To.
+    /// The To line the header shows: "To 自分 <address>" (the address of the account that reads the thread) when that account is a recipient, else the recipients' names; empty with no To.
     pub(crate) to_label: String,
     #[cfg_attr(test, ts(type = "number"))]
     pub(crate) date_ms: i64,
@@ -2097,8 +2097,8 @@ mod tests {
                 .to_label
                 .clone()
         };
-        assert_eq!(line("me@example.com"), "To 自分");
-        assert_eq!(line("b@example.com"), "To 自分");
+        assert_eq!(line("me@example.com"), "To 自分 <me@example.com>");
+        assert_eq!(line("b@example.com"), "To 自分 <b@example.com>");
         assert_eq!(line("c@example.com"), "To Me, B");
         let d = ThreadDetail::new(&t, false, "c@example.com");
         let value = serde_json::to_value(&d).unwrap();

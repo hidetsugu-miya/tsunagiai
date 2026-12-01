@@ -2204,6 +2204,8 @@ body.orca-dragging .orca-edit-preview iframe, #orca-panes[data-resizing] .orca-e
 #todo.below #todo-side { flex-grow: clamp(0.35, var(--chat-h, 0.5), 0.65); min-height: 0; }
 /* While the side is hidden (no tab, the token form, the page of a draft) the tasks' column takes the whole width or height: its share alone would leave the rest empty. */
 #todo.side-off #todo-body, #todo.below.side-off #todo-body { flex-grow: 1; }
+/* T-10: with no tab open the add field, the pending notes and the list take the middle 60% of the tasks' column; the header (title and search) keeps the whole width, and with a tab open they have the whole width again. */
+#todo.side-off #todo-add, #todo.side-off #todo-pending, #todo.side-off #todo-list { width: 60%; margin-left: auto; margin-right: auto; }
 #todo.below #todo-split { width: auto; height: 7px; border-left: 0; border-top: 1px solid var(--line); cursor: row-resize; }
 #todo.below #todo-split span { width: 32px; height: 3px; }
 #todo.below #todo-work.dragging { cursor: row-resize; }
