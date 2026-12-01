@@ -1985,8 +1985,63 @@ pub(crate) fn orca_read(args: &[String]) -> Result<Value, String> {
     orca::call(args, orca::READ_TIMEOUT).map_err(orca::message_of)
 }
 
+fn is_missing_dir_error(err: &CallError) -> bool {
+    let matches =
+        |s: &str| s.contains("ENOENT") || s.contains("ENOTDIR") || s.contains("selector_not_found");
+    matches(&err.shown) || matches(&err.detail)
+}
+
+fn filter_existing_local_repos(repos: Vec<Repo>) -> Vec<Repo> {
+    repos
+        .into_iter()
+        .filter(|repo| !repo.path.is_empty() && Path::new(&repo.path).is_dir())
+        .collect()
+}
+
+async fn filter_existing_remote_repos<R: Rpc>(rpc: &mut R, repos: Vec<Repo>) -> Vec<Repo> {
+    let mut kept = Vec::with_capacity(repos.len());
+    for repo in repos {
+        if repo.path.is_empty() {
+            continue;
+        }
+        let params = worktree_params(&repo.path, None, json!({"relativePath": ""}));
+        match rpc.call("files.stat", params).await {
+            Ok(v) => {
+                if v.get("isDirectory").and_then(Value::as_bool) == Some(true) {
+                    kept.push(repo);
+                }
+            }
+            Err(err) => {
+                if !is_missing_dir_error(&err) {
+                    kept.push(repo);
+                }
+            }
+        }
+    }
+    kept
+}
+
+fn filter_existing_repos(environment: &str, repos: Vec<Repo>) -> Vec<Repo> {
+    if environment == LOCAL {
+        return filter_existing_local_repos(repos);
+    }
+    if repos.iter().all(|repo| repo.path.is_empty()) {
+        return Vec::new();
+    }
+    let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+        return repos;
+    };
+    runtime.block_on(async {
+        match Connection::open(orca_target(environment)).await {
+            Ok(mut connection) => filter_existing_remote_repos(&mut connection, repos).await,
+            Err(_) => repos,
+        }
+    })
+}
+
 fn read_repos(environment: &str) -> Result<Vec<Repo>, String> {
-    orca_read(&repo_list_args(environment)).map(|result| repos_of(&result))
+    orca_read(&repo_list_args(environment))
+        .map(|result| filter_existing_repos(environment, repos_of(&result)))
 }
 
 fn repos(environment: &str) -> Result<Vec<Repo>, Refusal> {
@@ -2041,10 +2096,17 @@ fn read_each_repos(
     environments: &[&str],
     read: &(dyn Fn(&str) -> Result<Vec<Repo>, String> + Sync),
 ) -> Vec<Result<Vec<Repo>, String>> {
+    let runtime = tokio::runtime::Handle::try_current().ok();
     std::thread::scope(|scope| {
         let started: Vec<_> = environments
             .iter()
-            .map(|environment| scope.spawn(move || read(environment)))
+            .map(|environment| {
+                let runtime = runtime.as_ref();
+                scope.spawn(move || {
+                    let _inside = runtime.map(tokio::runtime::Handle::enter);
+                    read(environment)
+                })
+            })
             .collect();
         started
             .into_iter()
@@ -16274,5 +16336,92 @@ mod tests {
         }
 
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn filter_existing_local_repos_keeps_only_existing_directories() {
+        let dir = temp_dir("existing-local-repos");
+        let existing = dir.join("real-repo");
+        std::fs::create_dir_all(&existing).unwrap();
+        let file = dir.join("not-a-dir");
+        std::fs::write(&file, "hello").unwrap();
+        let missing = dir.join("deleted-repo");
+
+        let mk = |name: &str, path: String| Repo {
+            id: format!("id-{name}"),
+            name: name.into(),
+            path,
+            worktree_base_path: String::new(),
+        };
+        let repos = vec![
+            mk("real", existing.to_string_lossy().into_owned()),
+            mk("missing", missing.to_string_lossy().into_owned()),
+            mk("empty", String::new()),
+            mk("file", file.to_string_lossy().into_owned()),
+        ];
+
+        let kept = filter_existing_local_repos(repos);
+        let names: Vec<&str> = kept.iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(names, vec!["real"]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn filter_existing_remote_repos_filters_by_files_stat_and_fails_open() {
+        struct StatRpc {
+            calls: Vec<(String, Value)>,
+        }
+        impl Rpc for StatRpc {
+            async fn call(&mut self, method: &str, params: Value) -> Result<Value, CallError> {
+                self.calls.push((method.to_owned(), params.clone()));
+                assert_eq!(method, "files.stat");
+                assert_eq!(params["relativePath"], "");
+                match params["worktree"].as_str().unwrap_or("") {
+                    "path:/remote/ok-dir" => Ok(json!({"isDirectory": true})),
+                    "path:/remote/not-dir" => Ok(json!({"isDirectory": false})),
+                    "path:/remote/enoent" => {
+                        Err(orca_error("ファイルがありません", "ENOENT: no such file"))
+                    }
+                    "path:/remote/enotdir" => {
+                        Err(orca_error("ディレクトリではありません", "ENOTDIR"))
+                    }
+                    "path:/remote/selector" => {
+                        Err(orca_error("selector_not_found", "worktree not found"))
+                    }
+                    "path:/remote/method-missing" => {
+                        Err(orca_error("method_not_found", "unknown method"))
+                    }
+                    "path:/remote/timeout" => Err(orca_error("timeout", "")),
+                    other => panic!("unexpected worktree: {other}"),
+                }
+            }
+        }
+
+        let mk = |name: &str, path: &str| Repo {
+            id: format!("id-{name}"),
+            name: name.into(),
+            path: path.into(),
+            worktree_base_path: String::new(),
+        };
+        let repos = vec![
+            mk("ok-dir", "/remote/ok-dir"),
+            mk("not-dir", "/remote/not-dir"),
+            mk("enoent", "/remote/enoent"),
+            mk("enotdir", "/remote/enotdir"),
+            mk("selector", "/remote/selector"),
+            mk("method-missing", "/remote/method-missing"),
+            mk("timeout", "/remote/timeout"),
+            mk("empty", ""),
+        ];
+        let mut rpc = StatRpc { calls: Vec::new() };
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let kept = rt.block_on(filter_existing_remote_repos(&mut rpc, repos));
+        let names: Vec<&str> = kept.iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(names, vec!["ok-dir", "method-missing", "timeout"]);
+        assert_eq!(rpc.calls.len(), 7);
     }
 }
