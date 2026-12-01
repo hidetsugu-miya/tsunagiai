@@ -1089,8 +1089,9 @@ export const popoutTab = (tab: string, handle: string, title: string, extra: Par
 
 // A-12, A-18: an event of the watch of the files of a worktree (`orca_stream_files`).
 export const sendFiles = (event: OrcaFilesEvent, nth = -1) => deliver("orca_stream_files", event, nth);
-// A-36: an event of the process of a Claude Code pane (`claude_code_start`).
+// A-36: an event of the process of a Claude Code pane (`claude_code_start`), or of a reattached persistent workspace PTY (`claude_code_attach`, #1786).
 export const sendClaudeCode = (event: ClaudeCodeEvent, nth = -1) => deliver("claude_code_start", event, nth);
+export const sendClaudeCodeAttach = (event: ClaudeCodeEvent, nth = -1) => deliver("claude_code_attach", event, nth);
 
 // ---- files pasted or dropped (A-10) ----
 

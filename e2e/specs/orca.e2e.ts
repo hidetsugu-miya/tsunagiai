@@ -4,7 +4,7 @@ import type { OrcaSaved } from "../../ts/bindings/OrcaSaved";
 import type { OrcaStarted } from "../../ts/bindings/OrcaStarted";
 import type { PaneLayout } from "../../ts/bindings/PaneLayout";
 import type { PaneNode } from "../../ts/bindings/PaneNode";
-import { askScreen, boot, callsOf, claudeReady, chooseAppearance, chooseOption, chooseTheme, copiedTexts, count, databaseRecords, fire, formationEntry, formationList, fontSettings, holds, huge, image, inbox, isoDate, jiraDetail, jiraProject, listedChild, logged, mock, note, onceId, orcaRow, orcaTerminal, orcaWorktree, PNG, popoutTab, rejects, release, sendClaudeCode, sendPopout, sendStream, sendTerm, setClock, slackLoad, setDark, stubClipboard, terminalThemes, textsOf, timers, todoData, waitForCalls, waitForCard, waitForCount, WARN_CARDS, CARD, CARDS } from "../support";
+import { askScreen, boot, callsOf, claudeReady, chooseAppearance, chooseOption, chooseTheme, copiedTexts, count, databaseRecords, fire, formationEntry, formationList, fontSettings, holds, huge, image, inbox, isoDate, jiraDetail, jiraProject, listedChild, logged, mock, note, onceId, orcaRow, orcaTerminal, orcaWorktree, PNG, popoutTab, rejects, release, sendClaudeCode, sendClaudeCodeAttach, sendPopout, sendStream, sendTerm, setClock, slackLoad, setDark, stubClipboard, terminalThemes, textsOf, timers, todoData, waitForCalls, waitForCard, waitForCount, WARN_CARDS, CARD, CARDS } from "../support";
 import { beside, claudeTab, CONTENT, filesToggle, onThisMachine, openOrca, orcaOverview, pickItem, project, sample, selectedTab, showAgain, streamList, studio, tabOf, tabTitles, typeIn, waitForText, worktrees } from "../orca-support";
 
 // example-app with a second worktree, so that the plus asks which one (A-16); example-api keeps its one.
@@ -6230,5 +6230,89 @@ describe("orca: running plugin tabs (A-8, A-51)", () => {
     await $("#nav-orca").click();
     await expect($("#orca-plugin")).not.toBeDisplayed();
     await expect($("#orca-session")).toBeDisplayed();
+  });
+
+  // #1786: startup restores running plugin tabs and the last selected project or plugin on the development screen.
+  it("restores running plugin tabs at startup and reattaches when selected in Orca", async () => {
+    await boot({
+      inbox: inbox(),
+      orca_overview: orcaOverview([orcaRow("example-app", "feat/a", "Write the docs", { minutes: 2 })], [orcaWorktree("example-app", "feat/a")]),
+      claude_code_list: [{ id: "plugin:my-review-plugin/1", agent: "claude", launch: 3, startedAt: Date.now() - 5_000 }],
+    });
+    await browser.waitUntil(async () => (await $("#nav-orca").getAttribute("aria-label")) === "開発（作業中 2 件）", { timeoutMsg: "working badge did not include restored plugin" });
+    expect(await marked()).toBe(true);
+
+    await $("#nav-orca").click();
+    await expect($('#orca-feed .orca-plugin-project[data-plugin="my-review-plugin"]')).toBeDisplayed();
+    expect(await callsOf("claude_code_start")).toEqual([]);
+
+    await $('#orca-feed .orca-plugin-project[data-plugin="my-review-plugin"]').click();
+    await expect($("#orca-plugin")).toBeDisplayed();
+    const [attach] = await waitForCalls("claude_code_attach", 1);
+    expect(attach).toMatchObject({ id: "plugin:my-review-plugin/1" });
+    expect(await callsOf("claude_code_start")).toEqual([]);
+
+    await sendClaudeCodeAttach({ kind: "output", data: "restored in orca" }, 0);
+    await browser.waitUntil(async () => (await textsOf("#plugin-term .xterm-rows")).some((t) => t.includes("restored in orca")), { timeoutMsg: "plugin term never showed restored output" });
+  });
+
+  it("saves the selected project and plugin with orca_selection_set and restores them on startup", async () => {
+    const overview = orcaOverview(
+      [
+        orcaRow("example-app", "feat/a", "First", { minutes: 2 }),
+        orcaRow("beta-api", "main", "Second", { minutes: 1 }),
+      ],
+      [orcaWorktree("example-app", "feat/a"), orcaWorktree("beta-api", "main")],
+    );
+    await boot({
+      inbox: inbox(),
+      orca_overview: overview,
+      claude_code_list: [{ id: "plugin:my-review-plugin/1", agent: "claude", launch: 1, startedAt: Date.now() - 5_000 }],
+    });
+    await $("#nav-orca").click();
+    await waitForCount("#orca-feed .orca-project", 3);
+
+    await $('#orca-feed .orca-project[data-key="proj_example-app"]').click();
+    const calls1 = await waitForCalls("orca_selection_set", 1);
+    expect(calls1[0]).toEqual({ selection: { kind: "project", environment: null, projectKey: "proj_example-app" } });
+
+    await $('#orca-feed .orca-plugin-project[data-plugin="my-review-plugin"]').click();
+    const calls2 = await waitForCalls("orca_selection_set", 2);
+    expect(calls2[1]).toEqual({ selection: { kind: "plugin", folder: "my-review-plugin" } });
+
+    // Reboot with a saved project selection -> auto-selects without writing back.
+    await boot({
+      inbox: inbox(),
+      orca_overview: overview,
+      orca_selection_get: { kind: "project", environment: null, projectKey: "proj_beta-api" },
+    });
+    await $("#nav-orca").click();
+    await expect($('#orca-feed .orca-project[data-key="proj_beta-api"]')).toHaveAttribute("aria-pressed", "true");
+    await expect($("#orca-session")).toBeDisplayed();
+    expect(await callsOf("orca_selection_set")).toEqual([]);
+
+    // Reboot with a saved running plugin selection -> auto-selects and reattaches without writing back.
+    await boot({
+      inbox: inbox(),
+      orca_overview: overview,
+      claude_code_list: [{ id: "plugin:my-review-plugin/1", agent: "claude", launch: 2, startedAt: Date.now() - 5_000 }],
+      orca_selection_get: { kind: "plugin", folder: "my-review-plugin" },
+    });
+    await $("#nav-orca").click();
+    await expect($("#orca-plugin")).toBeDisplayed();
+    await expect($('#orca-feed .orca-plugin-project[data-plugin="my-review-plugin"]')).toHaveAttribute("aria-pressed", "true");
+    const [attach] = await waitForCalls("claude_code_attach", 1);
+    expect(attach).toMatchObject({ id: "plugin:my-review-plugin/1" });
+    expect(await callsOf("orca_selection_set")).toEqual([]);
+
+    // Reboot with a saved project that no longer exists -> remains unselected.
+    await boot({
+      inbox: inbox(),
+      orca_overview: overview,
+      orca_selection_get: { kind: "project", environment: null, projectKey: "proj_missing" },
+    });
+    await $("#nav-orca").click();
+    await waitForCount("#orca-feed .orca-project", 2);
+    expect(await count('#orca-feed .orca-project[aria-pressed="true"]')).toBe(0);
   });
 });

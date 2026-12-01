@@ -2,7 +2,7 @@ import type { AiUsageAll } from "../../ts/bindings/AiUsageAll";
 import type { NotionAccount } from "../../ts/bindings/NotionAccount";
 import type { SentryConnection } from "../../ts/bindings/SentryConnection";
 import { typeIn } from "../orca-support";
-import { account, boot, thread, copiedTexts, logLine, skill, stubClipboard, checked, chooseAppearance, chooseOption, fire, fontSettings, formationConsent, chooseTheme, hiddenChannel, huge, image, claudeKeyReady, claudeLoggedOut, claudeMissing, claudeReady, claudeSettings, connection, count, emitEvent, holds, inbox, mock, note, PNG, rejects, onceId, release, sendClaudeCode, slackLoad, socketStatus, workspace, terminalThemes, textsOf, timeline, todoData, todoPrompt, waitForCalls, waitForCount, waitForText, weekOfToday, callsOf, CARD, CARDS, waitForLog } from "../support";
+import { account, boot, thread, copiedTexts, logLine, skill, stubClipboard, checked, chooseAppearance, chooseOption, fire, fontSettings, formationConsent, chooseTheme, hiddenChannel, huge, image, claudeKeyReady, claudeLoggedOut, claudeMissing, claudeReady, claudeSettings, connection, count, emitEvent, holds, inbox, mock, note, PNG, rejects, onceId, release, sendClaudeCode, sendClaudeCodeAttach, slackLoad, socketStatus, workspace, terminalThemes, textsOf, timeline, todoData, todoPrompt, waitForCalls, waitForCount, waitForText, weekOfToday, callsOf, CARD, CARDS, waitForLog } from "../support";
 
 type Tab = "google" | "icloud" | "calendar" | "todoist" | "slack" | "notion" | "claude" | "antigravity" | "skill" | "plugins" | "orca" | "menu" | "font" | "update" | "log";
 
@@ -3011,6 +3011,43 @@ describe("settings: skills (the スキル tab, A-32)", () => {
     const [sent] = await waitForCalls(input);
     expect(sent).toMatchObject({ id: "skill:alpha/1", text: "\x1b[200~/tmp/skill-drops/alpha/shot.png \x1b[201~" });
   });
+
+  // #1786: restores running skill PTY tabs from the daemon and reattaches instead of starting anew.
+  it("restores running skill tabs from claude_code_list and reattaches via claude_code_attach", async () => {
+    await openSkills([skill("alpha"), skill("beta")], {
+      plugin_agents_available: { claude: true, agy: true },
+      claude_code_list: [
+        { id: "skill:alpha/3", agent: "agy", launch: 2, startedAt: Date.now() - 10_000 },
+        { id: "skill:alpha/2", agent: "claude", launch: 1, startedAt: Date.now() - 20_000 },
+      ],
+    });
+    await waitForCount("#skill-list .plugin-row", 2);
+    expect(await callsOf("claude_code_start")).toEqual([]);
+    expect(await callsOf("claude_code_attach")).toEqual([]);
+
+    await row(1).click();
+    const [attach1] = await waitForCalls("claude_code_attach", 1);
+    expect(attach1).toMatchObject({ id: "skill:alpha/2" });
+    expect(await callsOf("claude_code_start")).toEqual([]);
+    expect(await tabs()).toEqual(["Claude Code", "Antigravity"]);
+
+    await sendClaudeCodeAttach({ kind: "output", data: "skill scrollback\r\n" }, 0);
+    await sendClaudeCodeAttach({ kind: "output", data: "skill live line" }, 0);
+    await waitForText(`${term} .xterm-rows`, "skill scrollback");
+    await waitForText(`${term} .xterm-rows`, "skill live line");
+
+    // Switching to the second restored tab also reattaches without starting anew.
+    await $("#skill-tabs .plugin-tab:nth-child(2) .plugin-tab-btn").click();
+    const attachCalls = await waitForCalls("claude_code_attach", 2);
+    expect(attachCalls[1]).toMatchObject({ id: "skill:alpha/3" });
+    expect(await callsOf("claude_code_start")).toEqual([]);
+
+    // Adding a new tab starts from max restored index + 1 (skill:alpha/4).
+    await pickAddAgent("Claude を起動（auto）");
+    const [start] = await waitForCalls("claude_code_start", 1);
+    expect(start).toMatchObject({ id: "skill:alpha/4", agent: "claude" });
+    expect(await tabs()).toEqual(["Claude Code", "Antigravity", "Claude Code 2"]);
+  });
 });
 
 describe("settings: log (the ログ tab, A-3, A-28)", () => {
@@ -3772,6 +3809,36 @@ describe("settings: plugins (the Plugins tab, A-51)", () => {
     await $("#plugin-tabs .plugin-tab:nth-child(1) .plugin-tab-btn").click();
     await expect($(term)).toBeDisplayed();
     expect((await callsOf("claude_code_start")).length).toBe(1);
+  });
+
+  // #1786: restores running plugin PTY tabs from the daemon, reattaches on first show, and restarts with claude_code_start after an abnormal end.
+  it("restores running plugin tabs from claude_code_list, reattaches, and uses claude_code_start on restart", async () => {
+    await openPlugins([plugin("alpha"), plugin("beta")], {
+      claude_code_list: [{ id: "plugin:alpha/2", agent: "claude", launch: 5, startedAt: Date.now() - 15_000 }],
+    });
+    await waitForCount("#plugin-list .plugin-row", 2);
+    expect(await callsOf("claude_code_start")).toEqual([]);
+    expect(await callsOf("claude_code_attach")).toEqual([]);
+
+    await row(1).click();
+    const [attach] = await waitForCalls("claude_code_attach", 1);
+    expect(attach).toMatchObject({ id: "plugin:alpha/2" });
+    expect(await callsOf("claude_code_start")).toEqual([]);
+    expect(await tabs()).toEqual(["Claude Code"]);
+
+    await sendClaudeCodeAttach({ kind: "output", data: "plugin scrollback\r\n" }, 0);
+    await sendClaudeCodeAttach({ kind: "output", data: "plugin live output" }, 0);
+    await waitForText(`${term} .xterm-rows`, "plugin scrollback");
+    await waitForText(`${term} .xterm-rows`, "plugin live output");
+
+    // Non-clean exit keeps the tab open; leaving and returning restarts via claude_code_start, not claude_code_attach.
+    await sendClaudeCodeAttach({ kind: "ended", message: "プロセスが終了しました", clean: false }, 0);
+    await waitForText(`${term} .xterm-rows`, "プロセスが終了しました");
+    await openTab("google");
+    await openTab("plugins");
+    const [restarted] = await waitForCalls("claude_code_start", 1);
+    expect(restarted).toMatchObject({ id: "plugin:alpha/2", builtinTools: true, permissionMode: "auto", agent: "claude" });
+    expect((await callsOf("claude_code_attach")).length).toBe(1);
   });
 });
 

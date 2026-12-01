@@ -48,6 +48,7 @@ pub mod orca_pairing;
 pub mod orca_panes;
 pub mod orca_popout;
 pub mod orca_preview;
+pub mod orca_selection;
 pub mod orca_stream;
 pub mod orca_theme;
 pub mod orca_titles;
@@ -605,6 +606,8 @@ pub fn run() {
             orca_titles::orca_titles,
             orca_titles::orca_title_set,
             orca_titles::orca_titles_forget,
+            orca_selection::orca_selection_get,
+            orca_selection::orca_selection_set,
             app_log::log_write,
             app_log::log_read,
             app_log::log_open_folder,

@@ -119,6 +119,7 @@ import type { OrcaPairing } from "./bindings/OrcaPairing";
 import type { OrcaRemoteBranch } from "./bindings/OrcaRemoteBranch";
 import type { OrcaSaved } from "./bindings/OrcaSaved";
 import type { OrcaScratchpad } from "./bindings/OrcaScratchpad";
+import type { OrcaSelection } from "./bindings/OrcaSelection";
 import type { OrcaAgent } from "./bindings/OrcaAgent";
 import type { OrcaStarted } from "./bindings/OrcaStarted";
 import type { OrcaTermPath } from "./bindings/OrcaTermPath";
@@ -664,6 +665,10 @@ export interface Commands {
   orca_title_set: { args: { target: string; key: string; title: string }; result: Record<string, Record<string, string>> };
   // A-8: takes out the titles of the sessions `keys` of `target` with one write (the sessions that a list read well no longer holds); answers every title saved.
   orca_titles_forget: { args: { target: string; keys: string[] }; result: Record<string, Record<string, string>> };
+  // A-8 (#1786): the last selected project or running plugin on the development screen (`orca-selection.json`), or null when none is saved.
+  orca_selection_get: { args: undefined; result: OrcaSelection | null };
+  // A-8 (#1786): saves the last selected project or running plugin on the development screen, or clears it when `selection` is null.
+  orca_selection_set: { args: { selection: OrcaSelection | null }; result: null };
   // A-25: switches the worktree at `path` to the local branch `name`, or to the remote one (`kind` "remote", `name` like `origin/feature/a`). Orca's refusal is the error's message; a `warning` comes with a switch that worked.
   orca_switch_branch: { args: { path: string; kind: "local" | "remote"; name: string; environment: string | null }; result: OrcaBranchSwitched };
   // A-44: stages (`orca_files_stage`), unstages (`orca_files_unstage`) or puts back as HEAD has them (`orca_files_revert`, which deletes a file that HEAD lacks, for good) the changes of `paths` (files and folders from the worktree; a folder is the changes under it). A path outside the worktree and the root are refused; Orca's refusal is the error's message.

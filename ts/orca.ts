@@ -18,6 +18,7 @@ import type { OrcaLocal } from "./bindings/OrcaLocal";
 import type { OrcaOverview } from "./bindings/OrcaOverview";
 import type { OrcaProject } from "./bindings/OrcaProject";
 import type { OrcaRow } from "./bindings/OrcaRow";
+import type { OrcaSelection } from "./bindings/OrcaSelection";
 import type { OrcaStarted } from "./bindings/OrcaStarted";
 import type { OrcaStatus } from "./bindings/OrcaStatus";
 import type { OrcaStreamEvent } from "./bindings/OrcaStreamEvent";
@@ -60,7 +61,7 @@ import { awayFile, awayFileIn, awayIn, focusPopout, initPopout, initWorkTodoPopo
 import { databaseIcon, definitionIcon, diffIcon, fileIcon, lockIcon, STATUS_LABELS, statusIcon, ticketIcon, todoIcon } from "./orca-status.js";
 import { openScratchpad } from "./orca-scratchpad.js";
 import { hideTerminals, initOrcaTerminal, pathToFileUri, type Placement, pruneTerminals, showTerminals, type TermPathAction, type TermSource } from "./orca-terminal.js";
-import { activePluginTab, mountPluginWorkspace, onPluginTabsChange, type RunningPlugin, type RunningPluginTab, runningPluginTabs, setPluginListToggle, unmountPluginWorkspace } from "./plugin-settings.js";
+import { activePluginTab, mountPluginWorkspace, onPluginTabsChange, restorePluginTabs, type RunningPlugin, type RunningPluginTab, runningPluginTabs, setPluginListToggle, unmountPluginWorkspace } from "./plugin-settings.js";
 import { type Fields, registerDraftTarget } from "./screen-bridge.js";
 import { initSplit } from "./split.js";
 import { hideStay, showStay } from "./toast.js";
@@ -136,6 +137,9 @@ let projectKey: string | null = null;
 let selectedPluginFolder: string | null = null;
 export const currentPlugin = () => selectedPluginFolder;
 const isPluginRunning = (folder: string) => runningPluginTabs().some((p) => p.folder === folder);
+// The last selected project or running plugin saved on disk (`orca-selection.json`, A-8, #1786).
+let savedSelection: Promise<OrcaSelection | null> | null = null;
+let selectionApplied = false;
 // The projects with a working session, in the order they entered that group. A read does not reorder them (the project list of the read is newest first by activity, which moves with the work); one that starts to work is put first, one that stops leaves the group.
 let workingOrder: string[] = [];
 // The target `workingOrder` was made for: the keys of another target are not these.
@@ -687,8 +691,9 @@ function activeNode({ row: r, tab: t }: Active, now: number) {
 }
 
 // Selects a running plugin in the development screen and mounts its shared workspace into `#orca-plugin` (A-8, A-51).
-function selectPluginInOrca(folder: string, tabId?: string) {
+function selectPluginInOrca(folder: string, tabId?: string, persist = true) {
   started = null;
+  selectionApplied = true;
   selectedPluginFolder = folder;
   deselectFormation();
   $("orca-session").hidden = true;
@@ -697,6 +702,7 @@ function selectPluginInOrca(folder: string, tabId?: string) {
   mountPluginWorkspace($("orca-plugin"), folder, tabId);
   drawPluginToggle();
   draw();
+  if (persist) saveSelection({ kind: "plugin", folder });
 }
 
 // Clears the selected plugin in the development screen and returns to `#orca-session` (unless a formation is selected).
@@ -1463,6 +1469,7 @@ function settle() {
   }
   void forgetTitles();
   claimStarted();
+  void maybeRestoreSelection();
 }
 
 // A start that gave a pane key or a handle waits for its tab: a Claude session's row is matched by either (as the side pane of A-9 does), a terminal by its handle, and an AI CLI's start by both (it is a plain terminal, or a Claude row when it is Claude that runs in it).
@@ -1828,6 +1835,7 @@ export function showOrca() {
   forgetFailed.clear();
   feedKey = "";
   draw();
+  void maybeRestoreSelection();
   // The environments are read when the screen is shown, whatever read is on its way.
   load("full", true);
 }
@@ -1871,13 +1879,65 @@ export function openWorktreeDialog(anchor: Element, worktrees: OrcaWorktree[], c
 
 // ---- selecting and closing ----
 
+function saveSelection(selection: OrcaSelection | null) {
+  void invoke("orca_selection_set", { selection }).catch((e) => logError("orca", e));
+}
+
+function readSavedSelection(): Promise<OrcaSelection | null> {
+  if (savedSelection === null) {
+    savedSelection = invoke("orca_selection_get").catch((e) => {
+      logError("orca", e);
+      return null;
+    });
+  }
+  return savedSelection;
+}
+
+async function maybeRestoreSelection() {
+  if (selectionApplied || projectKey !== null || selectedPluginFolder !== null || currentFormation() !== null) {
+    selectionApplied = true;
+    return;
+  }
+  const saved = await readSavedSelection();
+  if (selectionApplied || projectKey !== null || selectedPluginFolder !== null || currentFormation() !== null) {
+    selectionApplied = true;
+    return;
+  }
+  if (saved === null) {
+    selectionApplied = true;
+    return;
+  }
+  if (saved.kind === "plugin") {
+    await restorePluginTabs();
+    if (selectionApplied || projectKey !== null || selectedPluginFolder !== null || currentFormation() !== null) {
+      selectionApplied = true;
+      return;
+    }
+    selectionApplied = true;
+    if (isPluginRunning(saved.folder)) selectPluginInOrca(saved.folder, undefined, false);
+    return;
+  }
+  const found = mix.projects.some((p) => p.key === saved.projectKey && placeOf(p) === saved.environment);
+  if (found) {
+    selectionApplied = true;
+    setProject(saved.projectKey, false);
+    draw();
+    return;
+  }
+  if (view?.state === "missing" || (listRead(saved.environment) && mix.projects.length > 0)) {
+    selectionApplied = true;
+  }
+}
+
 // Makes `key` the selected project.
-function setProject(key: string | null) {
+function setProject(key: string | null, persist = true) {
   projectKey = key;
   // A project or a session is selected: no formation or plugin is.
   if (key !== null) {
+    selectionApplied = true;
     deselectFormation();
     deselectPlugin();
+    if (persist) saveSelection({ kind: "project", environment: projectPlace(key), projectKey: key });
   }
 }
 
@@ -2675,4 +2735,5 @@ export function initOrca() {
     if (listShown()) drawFeed();
   });
   void loadTitles();
+  void maybeRestoreSelection();
 }

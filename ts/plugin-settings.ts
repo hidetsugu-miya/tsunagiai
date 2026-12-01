@@ -4,6 +4,7 @@
 // The tabs belong to the plugin: another plugin shows its own tabs, and the processes of the others go on. The first pane of a plugin starts when the plugin is selected and the tab is in view.
 // The terminal is hidden while the tab or the settings are left (the processes go on), and a plugin that left the folder takes its panes with it.
 import type { ClaudeCodeAgent } from "./bindings/ClaudeCodeAgent";
+import type { ClaudeCodeSession } from "./bindings/ClaudeCodeSession";
 import type { Plugin } from "./bindings/Plugin";
 import type { PluginAgents } from "./bindings/PluginAgents";
 import { closeClaudeCode, hideClaudeCode, isClaudeCodeShowing, showClaudeCode } from "./claude-code.js";
@@ -22,6 +23,7 @@ interface PaneTab {
   agent?: ClaudeCodeAgent;
   file?: string;
   startedAt?: number;
+  reattach?: boolean;
 }
 
 export interface RunningPluginTab {
@@ -64,6 +66,10 @@ let agentsRead: Promise<PluginAgents> | null = null;
 const tabListeners = new Set<() => void>();
 // List toggle button prepended to `.plugin-tabbar` while mounted in `#orca-plugin` (A-23).
 let listToggleEl: HTMLButtonElement | null = null;
+// Restoring persistent daemon PTY tabs runs once (idempotent after success, deduplicated while in flight).
+let restored = false;
+let restoring: Promise<void> | null = null;
+const PLUGIN_TAB_ID = /^plugin:([^/]+)\/(\d+)$/;
 
 export function setPluginListToggle(button: HTMLButtonElement) {
   listToggleEl = button;
@@ -121,19 +127,71 @@ function loadAgents(): Promise<PluginAgents> {
   return agentsRead ?? readAgents();
 }
 
+function nextTitle(o: Open, agent: ClaudeCodeAgent): string {
+  if (agent === "agy") {
+    const k = ++o.agyCount;
+    return k === 1 ? "Antigravity" : `Antigravity ${k}`;
+  }
+  const k = ++o.claudeCount;
+  return k === 1 ? "Claude Code" : `Claude Code ${k}`;
+}
+
+// Restores running `plugin:{folder}/{n}` PTY sessions held by the local PTY daemon into `open` (#1786).
+export function restorePluginTabs(): Promise<void> {
+  if (restored) return Promise.resolve();
+  if (restoring !== null) return restoring;
+  const p = invoke("claude_code_list")
+    .then(
+      (sessions) => {
+        restored = true;
+        const matched: { folder: string; n: number; session: ClaudeCodeSession }[] = [];
+        for (const session of sessions) {
+          const m = PLUGIN_TAB_ID.exec(session.id);
+          if (!m) continue;
+          const n = Number(m[2]);
+          if (!Number.isSafeInteger(n) || n <= 0) continue;
+          matched.push({ folder: m[1]!, n, session });
+        }
+        matched.sort((a, b) => a.n - b.n);
+        let added = false;
+        for (const { folder, n, session } of matched) {
+          const o = open.get(folder) ?? { tabs: [], active: "", count: 0, claudeCount: 0, agyCount: 0 };
+          if (n > o.count) o.count = n;
+          if (o.tabs.some((t) => t.id === session.id)) {
+            open.set(folder, o);
+            continue;
+          }
+          const title = nextTitle(o, session.agent);
+          o.tabs.push({ id: session.id, title, agent: session.agent, startedAt: session.startedAt, reattach: true });
+          if (o.active === "") o.active = session.id;
+          open.set(folder, o);
+          added = true;
+        }
+        if (added) {
+          if (selected !== null) {
+            drawTabs();
+            syncPane();
+          }
+          notifyTabsChange();
+        }
+      },
+      (e) => {
+        logError("plugin-settings", e);
+      },
+    )
+    .finally(() => {
+      if (restoring === p) restoring = null;
+    });
+  restoring = p;
+  return p;
+}
+
 // Opens a new tab of `agent` (Claude Code or Antigravity) in the plugin `folder` and makes it the one shown. Nothing starts until `syncPane` shows it.
 function openTab(folder: string, agent: ClaudeCodeAgent = "claude") {
   const o = open.get(folder) ?? { tabs: [], active: "", count: 0, claudeCount: 0, agyCount: 0 };
   const n = ++o.count;
   const id = paneId(folder, n);
-  let title: string;
-  if (agent === "agy") {
-    const k = ++o.agyCount;
-    title = k === 1 ? "Antigravity" : `Antigravity ${k}`;
-  } else {
-    const k = ++o.claudeCount;
-    title = k === 1 ? "Claude Code" : `Claude Code ${k}`;
-  }
+  const title = nextTitle(o, agent);
   o.tabs.push({ id, title, agent, startedAt: Date.now() });
   o.active = id;
   open.set(folder, o);
@@ -196,6 +254,7 @@ function syncPane() {
         builtinTools: true,
         permissionMode: "auto",
         agent,
+        reattach: tab?.reattach,
         onEnd: () => void closeTab(folder, id),
         attach: (name, data) => invoke("plugin_attach_file", { folder, name, data }),
         onError: (e) => showFailure("plugin-settings", e),
@@ -263,7 +322,7 @@ function selectPlugin(folder: string) {
   if (!open.get(folder)?.tabs.length) openTab(folder);
   drawList();
   drawTabs();
-  showTree(plugins.find((p) => p.folder === folder) ?? null);
+  showTree(plugins.find((p) => p.folder === folder) ?? { folder, name: folder, path: folder, skills: [] });
   syncPane();
 }
 
@@ -277,7 +336,7 @@ export function mountPluginWorkspace(host: HTMLElement, folder: string, tabId?: 
   else if (!o?.tabs.length) openTab(folder);
   drawList();
   drawTabs();
-  showTree(plugins.find((p) => p.folder === folder) ?? null);
+  showTree(plugins.find((p) => p.folder === folder) ?? { folder, name: folder, path: folder, skills: [] });
   syncPane();
 }
 
@@ -296,7 +355,7 @@ async function loadPlugins() {
   const seq = ++listSeq;
   let list: Plugin[];
   try {
-    list = await invoke("plugins_list");
+    [list] = await Promise.all([invoke("plugins_list"), restorePluginTabs()]);
   } catch (e) {
     return logError("plugin-settings", e);
   }
@@ -416,4 +475,5 @@ export function initPluginSettings() {
   new ResizeObserver(syncPane).observe($("plugin-term"));
   // The terminal's host has no size while a file tab holds its place, so the tree's is watched too.
   new ResizeObserver(syncPane).observe($("plugin-files"));
+  void restorePluginTabs();
 }
