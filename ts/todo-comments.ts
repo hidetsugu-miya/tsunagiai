@@ -115,7 +115,7 @@ function startEdit(taskId: string, c: Comment) {
   const map = editsOf(taskId);
   if (!map.has(c.id)) map.set(c.id, c.content);
   redraw(taskId);
-  const area = views.get(taskId)?.list.querySelector<HTMLTextAreaElement>(`[data-field="comment-edit-${c.id}"]`);
+  const area = views.get(taskId)?.list.querySelector<HTMLTextAreaElement>(`[data-field="${CSS.escape(`comment-edit-${c.id}`)}"]`);
   if (area) {
     growInput(area);
     area.focus();
@@ -293,7 +293,7 @@ function drawList(v: View) {
   v.list.replaceChildren(...nodes);
   if (v.list.isConnected) for (const area of v.list.querySelectorAll<HTMLTextAreaElement>(".c-edit")) growInput(area);
   if (field) {
-    const again = v.list.querySelector<HTMLTextAreaElement>(`[data-field="${field}"]`);
+    const again = v.list.querySelector<HTMLTextAreaElement>(`[data-field="${CSS.escape(field)}"]`);
     again?.focus();
     if (caret != null) again?.setSelectionRange(caret, caret);
   }

@@ -144,6 +144,8 @@ export function openDraft(job: ReviewJob, summary: Summary, hooks: DraftHooks) {
   main.append(name, description, link, ...omitted, ...targetCut);
   const side = tag("aside", "detail-side");
   side.append(field("プロジェクト", projectButton), field("日付", dueButton), labels);
+  const body = tag("div", "draft-body");
+  body.append(main, side);
 
   const drop = tag("button", "text-btn danger draft-drop", "破棄");
   drop.type = "button";
@@ -151,7 +153,7 @@ export function openDraft(job: ReviewJob, summary: Summary, hooks: DraftHooks) {
   const foot = tag("div", "draft-foot");
   foot.append(drop, tag("span", "draft-grow"), add);
   const todo = tag("section", "draft-todo");
-  todo.append(head, main, side, foot);
+  todo.append(head, body, foot);
 
   const page = tag("section", "draft");
   page.id = "todo-draft";

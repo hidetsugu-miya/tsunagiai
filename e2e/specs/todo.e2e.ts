@@ -151,12 +151,12 @@ describe("todo", () => {
   });
 
   // S-18 is retired: the page is the draft alone, with no Claude pane, no divider, no way back for a write and no target on the screen bridge.
-  it("puts 280px of details beside the name and the description, and has no Claude pane", async () => {
+  it("puts 220px of details with the name and the description, and has no Claude pane", async () => {
     await openSummaryCard();
     expect(await count("#draft-chat, #draft-split, #draft-consult, #draft-restart, #todo-draft .draft-undo, #todo-draft .chat-head")).toBe(0);
     await expect($("#todo-draft .draft-todo")).toBeDisplayed();
     expect(await browser.execute(() => document.querySelector("#todo-draft .draft-todo")!.getBoundingClientRect().width / document.getElementById("todo-draft")!.clientWidth)).toBeCloseTo(1, 1);
-    expect(await browser.execute(() => document.querySelector("#todo-draft .detail-side")!.getBoundingClientRect().width)).toBe(280);
+    expect(await browser.execute(() => document.querySelector("#todo-draft .detail-side")!.getBoundingClientRect().width)).toBe(220);
   });
 
   it("shows the workspace and the first line of the linked message in the header row, and opens the message from 'Slack で開く'", async () => {
@@ -222,13 +222,24 @@ describe("todo", () => {
     await expect($("#todo-draft .draft-name")).toHaveValue("My own name");
   });
 
-  it("puts the name and description on the left and the project, date and labels beside them, with 破棄 at the left and the + at the right of the foot", async () => {
+  it("puts the project, date and labels beside the body when wide and under it when narrow, with 破棄 at the left and the + at the right of the foot", async () => {
     await openSummaryCard();
     const place = (selector: string) => browser.execute((s) => document.querySelector(s)!.getBoundingClientRect().toJSON(), selector);
-    const [name, side, drop, add] = [await place("#todo-draft .draft-name"), await place("#todo-draft .detail-side"), await place("#todo-draft .draft-drop"), await place("#todo-draft .draft-add")];
-    expect(name.right).toBeLessThanOrEqual(side.left);
+    // In the default 1200px window the right pane is narrow enough that the side column wraps under .draft-main, keeping the inputs editable.
+    const [main, name, side, drop, add] = [await place("#todo-draft .draft-main"), await place("#todo-draft .draft-name"), await place("#todo-draft .detail-side"), await place("#todo-draft .draft-drop"), await place("#todo-draft .draft-add")];
+    expect(main.width).toBeGreaterThanOrEqual(200);
+    expect(name.width).toBeGreaterThanOrEqual(200);
+    expect(side.top).toBeGreaterThanOrEqual(main.bottom);
+    expect(side.width).toBe(220);
     expect(drop.right).toBeLessThan(add.left);
     expect(drop.top).toBeGreaterThan(name.bottom);
+    // In a wide window the side column sits beside .draft-main.
+    await inWindow(1600, async () => {
+      await browser.waitUntil(async () => (await place("#todo-draft .draft-body")).width >= 596, { timeoutMsg: "the draft body did not widen with the window" });
+      const [wideMain, wideName, wideSide] = [await place("#todo-draft .draft-main"), await place("#todo-draft .draft-name"), await place("#todo-draft .detail-side")];
+      expect(wideName.right).toBeLessThanOrEqual(wideSide.left);
+      expect(wideSide.top).toBeLessThan(wideMain.bottom);
+    });
     await expect($("#todo-draft .detail-side")).toHaveText(expect.stringContaining("プロジェクト"));
     await expect($("#todo-draft .detail-side")).toHaveText(expect.stringContaining("日付"));
     await expect($("#todo-draft .detail-side")).toHaveText(expect.stringContaining("ラベル"));

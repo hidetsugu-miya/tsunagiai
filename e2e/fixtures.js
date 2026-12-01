@@ -135,8 +135,8 @@ const answers = {
   orca_terminal_read: [],
   orca_terminal_input: null,
   orca_open_url: null,
-  // A-8 (#1758): terminal path resolution returns null (no file) by default; specs mock `orca_term_path` for paths under test.
-  orca_term_path: null,
+  // A-8 (#1758): terminal path batch resolution returns an empty list by default; specs mock `orca_term_path` for paths under test.
+  orca_term_path: [],
   // A-16: Claude alone is installed, so the plus has its row 「Claude を起動」; a spec that draws other agents of the plus menu mocks `orca_agents_installed`.
   orca_agents_installed: [{ id: "claude", name: "Claude", default: true }],
   // M-12: a file may always be added; a spec that picks files mocks `mail_attach_pick`.

@@ -151,6 +151,8 @@ interface Instance {
   ready: Promise<number | null>;
   // Whether its process has ended or could not start (a pty), or its terminal ended (a stream or a mirror: the list, the end of the stream or a refused send said so): the keys typed are dropped, and it reads nothing.
   ended: boolean;
+  // Cancels any debounced terminal-path lookup waiting to fire for this instance.
+  cancelLink: () => void;
 }
 
 const instances = new Map<string, Instance>();
@@ -373,6 +375,36 @@ function findPathCandidates(text: string): { text: string; start: number; end: n
   return out;
 }
 
+// Short-lived cache of `orca_term_path` answers keyed by `(environment, path, text)` so repeated hover over the same line reuses the answer without another IPC or remote RPC.
+const TERM_PATH_CACHE_TTL_MS = 30_000;
+const TERM_PATH_CACHE_MAX = 512;
+const TERM_PATH_DEBOUNCE_MS = 120;
+const termPathCache = new Map<string, { value: OrcaTermPath | null; expiresAt: number }>();
+
+function termPathCacheKey(environment: string | null, path: string, text: string): string {
+  return `${environment === null ? "local" : `env:${environment}`}\0${path}\0${text}`;
+}
+
+function readTermPathCache(key: string, now: number): { hit: true; value: OrcaTermPath | null } | { hit: false } {
+  const entry = termPathCache.get(key);
+  if (!entry) return { hit: false };
+  if (entry.expiresAt <= now) {
+    termPathCache.delete(key);
+    return { hit: false };
+  }
+  return { hit: true, value: entry.value };
+}
+
+function writeTermPathCache(key: string, value: OrcaTermPath | null, now: number) {
+  termPathCache.delete(key);
+  termPathCache.set(key, { value, expiresAt: now + TERM_PATH_CACHE_TTL_MS });
+  while (termPathCache.size > TERM_PATH_CACHE_MAX) {
+    const oldest = termPathCache.keys().next().value;
+    if (oldest === undefined) break;
+    termPathCache.delete(oldest);
+  }
+}
+
 // Opens the right-click menu for a resolved file path in a terminal (A-8, #1759).
 function openPathMenu(anchor: HTMLElement, source: TermSource, target: OrcaTermPath, at: { x: number; y: number }) {
   const row = (label: string, icon: string, action: TermPathAction): MenuItem => ({
@@ -426,8 +458,24 @@ function newInstance(source: TermSource, owner: string): Instance {
   term.loadAddon(new WebLinksAddon.WebLinksAddon(open, { hover, leave, urlRegex: URL_REGEX }));
   // Plain-text file paths on the development screen (A-8, #1759): candidates verified via `orca_term_path` get xterm's underline decoration on hover and open a context menu on right-click.
   let hoveredPath: OrcaTermPath | null = null;
+  let linkGeneration = 0;
+  let pendingLinkTimer: number | null = null;
+  let pendingLinkCancel: (() => void) | null = null;
+  const cancelPendingLink = () => {
+    if (pendingLinkTimer !== null) {
+      clearTimeout(pendingLinkTimer);
+      pendingLinkTimer = null;
+    }
+    if (pendingLinkCancel !== null) {
+      const cancel = pendingLinkCancel;
+      pendingLinkCancel = null;
+      cancel();
+    }
+  };
   term.registerLinkProvider({
     provideLinks(bufferLineNumber, callback) {
+      cancelPendingLink();
+      const gen = ++linkGeneration;
       const { path, environment } = instance.source;
       if (path === "" || !DEVELOPMENT_OWNERS.has(instance.owner)) {
         callback(undefined);
@@ -443,13 +491,18 @@ function newInstance(source: TermSource, owner: string): Instance {
         callback(undefined);
         return;
       }
-      const unique = [...new Set(candidates.map((c) => c.text))];
-      void Promise.all(unique.map((text) => invoke("orca_term_path", { text, path, environment }).catch(() => null))).then((results) => {
-        const resolved = new Map<string, OrcaTermPath>();
-        for (let i = 0; i < unique.length; i++) {
-          const hit = results[i];
-          if (hit) resolved.set(unique[i]!, hit);
+      const resolved = new Map<string, OrcaTermPath>();
+      const missing: string[] = [];
+      const now = Date.now();
+      for (const text of new Set(candidates.map((c) => c.text))) {
+        const cached = readTermPathCache(termPathCacheKey(environment, path, text), now);
+        if (cached.hit) {
+          if (cached.value !== null) resolved.set(text, cached.value);
+        } else {
+          missing.push(text);
         }
+      }
+      const finish = () => {
         const links: XTermLink[] = [];
         for (const c of candidates) {
           const hit = resolved.get(c.text);
@@ -470,14 +523,51 @@ function newInstance(source: TermSource, owner: string): Instance {
           });
         }
         callback(links.length > 0 ? links : undefined);
-      });
+      };
+      if (missing.length === 0) {
+        finish();
+        return;
+      }
+      pendingLinkCancel = () => callback(undefined);
+      pendingLinkTimer = window.setTimeout(() => {
+        pendingLinkTimer = null;
+        pendingLinkCancel = null;
+        if (gen !== linkGeneration || !el.isConnected) {
+          callback(undefined);
+          return;
+        }
+        void invoke("orca_term_path", { texts: missing, path, environment })
+          .then(
+            (results) => {
+              const settledAt = Date.now();
+              for (let i = 0; i < missing.length; i++) {
+                const text = missing[i]!;
+                const hit = results[i] ?? null;
+                writeTermPathCache(termPathCacheKey(environment, path, text), hit, settledAt);
+                if (hit !== null) resolved.set(text, hit);
+              }
+            },
+            () => {
+              // Do not cache transient IPC failures so a later hover can retry.
+            },
+          )
+          .then(() => {
+            if (gen !== linkGeneration) {
+              callback(undefined);
+              return;
+            }
+            finish();
+          });
+      }, TERM_PATH_DEBOUNCE_MS);
     },
   });
   term.open(el);
   useWebgl(term);
-  const instance: Instance = { term, fit, el, source, host: null, owner, channel: null, generation: 0, fitMode: null, pane: null, claimed: null, timer: null, last: null, reading: false, pending: "", sending: false, failing: false, replaying: 0, copy: null, copyQueued: false, ready: Promise.resolve(null), ended: false };
+  const instance: Instance = { term, fit, el, source, host: null, owner, channel: null, generation: 0, fitMode: null, pane: null, claimed: null, timer: null, last: null, reading: false, pending: "", sending: false, failing: false, replaying: 0, copy: null, copyQueued: false, ready: Promise.resolve(null), ended: false, cancelLink: cancelPendingLink };
   el.addEventListener("mouseleave", () => {
     hoveredPath = null;
+    ++linkGeneration;
+    cancelPendingLink();
   });
   el.addEventListener("contextmenu", (event) => {
     const target = hoveredPath;
@@ -952,6 +1042,7 @@ function dropTerminal(id: string) {
   }
   // The terminal left Orca's list: the keys not sent yet have nowhere to go.
   instance.pending = "";
+  instance.cancelLink();
   shown.delete(id);
   owners.delete(id);
   instance.term.dispose();

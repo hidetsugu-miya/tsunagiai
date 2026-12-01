@@ -2774,38 +2774,97 @@ async fn remote_file_exists(
     }
 }
 
-/// Checks whether `text` (an absolute path or a path relative to the terminal's worktree `path`, taken from terminal text) names an existing file, and whether it lies inside or outside the worktree and is HTML (A-8, #1758).
-/// Invalid paths, directories, missing files, and paths outside the worktree on a saved environment answer `None`.
+/// Maximum number of candidate paths checked in a single `orca_term_path` batch; entries past this index answer `None`.
+const MAX_TERM_PATH_BATCH: usize = 64;
+
+/// Classifies each entry in `texts`, turning entries at or past `MAX_TERM_PATH_BATCH` into `None` while preserving length and order.
+fn classify_term_paths(
+    texts: &[String],
+    path: &str,
+    remote: bool,
+) -> Vec<Option<TermPathCandidate>> {
+    texts
+        .iter()
+        .enumerate()
+        .map(|(i, text)| {
+            if i < MAX_TERM_PATH_BATCH {
+                classify_term_path(text, path, remote)
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
+/// Resolves all classified candidates for a saved environment sequentially over a single Orca RPC connection.
+async fn resolve_remote_term_paths(
+    rpc: &mut impl crate::orca_attach::Rpc,
+    path: &str,
+    candidates: Vec<Option<TermPathCandidate>>,
+) -> Result<Vec<Option<OrcaTermPath>>, String> {
+    let mut out = Vec::with_capacity(candidates.len());
+    for candidate in candidates {
+        let resolved = match candidate {
+            Some(TermPathCandidate::Inside { relative, html, .. }) => {
+                if remote_file_exists(rpc, path, &relative).await? {
+                    Some(OrcaTermPath::Inside {
+                        path: relative,
+                        html,
+                    })
+                } else {
+                    None
+                }
+            }
+            Some(TermPathCandidate::Outside { .. }) | None => None,
+        };
+        out.push(resolved);
+    }
+    Ok(out)
+}
+
+/// Checks whether each entry in `texts` (an absolute path or a path relative to the terminal's worktree `path`, taken from terminal text) names an existing file, and whether it lies inside or outside the worktree and is HTML (A-8, #1758).
+/// Invalid paths, directories, missing files, paths outside the worktree on a saved environment, and entries past `MAX_TERM_PATH_BATCH` answer `None`.
+/// Returns a vector of the same length and order as `texts`. On a saved environment, opens at most one Orca connection per batch, and opens none when no candidate lies inside the worktree.
 #[tauri::command]
 pub async fn orca_term_path(
-    text: String,
+    texts: Vec<String>,
     path: String,
     environment: Option<String>,
-) -> Result<Option<OrcaTermPath>, String> {
-    let Some(candidate) = classify_term_path(&text, &path, environment.is_some()) else {
-        return Ok(None);
-    };
-    match (environment, candidate) {
-        (None, candidate) => blocking(move || resolve_local_term_path(candidate)).await,
-        (Some(env), TermPathCandidate::Inside { relative, html, .. }) => {
+) -> Result<Vec<Option<OrcaTermPath>>, String> {
+    let candidates = classify_term_paths(&texts, &path, environment.is_some());
+    match environment {
+        None => {
+            if candidates.iter().all(Option::is_none) {
+                return Ok(vec![None; candidates.len()]);
+            }
+            blocking(move || {
+                candidates
+                    .into_iter()
+                    .map(|c| c.and_then(resolve_local_term_path))
+                    .collect()
+            })
+            .await
+        }
+        Some(env) => {
+            if !candidates
+                .iter()
+                .any(|c| matches!(c, Some(TermPathCandidate::Inside { .. })))
+            {
+                return Ok(vec![None; candidates.len()]);
+            }
             crate::orca_files::cached_host_of(&path, Some(&env)).await?;
             let read = async {
                 let mut connection = crate::orca_link::Connection::open(Some(env.clone())).await?;
-                remote_file_exists(&mut connection, &path, &relative).await
+                resolve_remote_term_paths(&mut connection, &path, candidates).await
             };
-            let exists = match read.await {
-                Ok(exists) => exists,
+            match read.await {
+                Ok(results) => Ok(results),
                 Err(e) => {
                     forget_worktree_host(&path, Some(&env));
-                    return Err(e);
+                    Err(e)
                 }
-            };
-            Ok(exists.then_some(OrcaTermPath::Inside {
-                path: relative,
-                html,
-            }))
+            }
         }
-        (Some(_), TermPathCandidate::Outside { .. }) => Ok(None),
     }
 }
 
@@ -3663,6 +3722,105 @@ mod tests {
         assert_eq!(
             remote_file_exists(&mut rpc, "/work/a", "a.txt").await,
             Err("接続が切れました".to_owned())
+        );
+    }
+
+    #[test]
+    fn classify_term_paths_caps_at_batch_limit_and_preserves_order() {
+        let mut texts: Vec<String> = (0..MAX_TERM_PATH_BATCH + 2)
+            .map(|i| format!("src/file_{i}.rs"))
+            .collect();
+        texts[1] = "../bad.rs".into();
+        let classified = classify_term_paths(&texts, "/work/a", true);
+        assert_eq!(classified.len(), MAX_TERM_PATH_BATCH + 2);
+        assert!(matches!(
+            &classified[0],
+            Some(TermPathCandidate::Inside { relative, html: false, .. }) if relative == "src/file_0.rs"
+        ));
+        assert_eq!(classified[1], None);
+        assert!(matches!(
+            &classified[MAX_TERM_PATH_BATCH - 1],
+            Some(TermPathCandidate::Inside { relative, html: false, .. }) if relative == &format!("src/file_{}.rs", MAX_TERM_PATH_BATCH - 1)
+        ));
+        assert_eq!(classified[MAX_TERM_PATH_BATCH], None);
+        assert_eq!(classified[MAX_TERM_PATH_BATCH + 1], None);
+    }
+
+    #[tokio::test]
+    async fn resolve_remote_term_paths_reuses_one_rpc_and_skips_non_inside() {
+        struct BatchStat {
+            replies: std::collections::VecDeque<Result<Value, crate::orca_link::CallError>>,
+            seen: Vec<String>,
+        }
+        impl crate::orca_attach::Rpc for BatchStat {
+            async fn call(
+                &mut self,
+                method: &str,
+                params: Value,
+            ) -> Result<Value, crate::orca_link::CallError> {
+                assert_eq!(method, "files.stat");
+                self.seen
+                    .push(params["relativePath"].as_str().unwrap().to_owned());
+                self.replies.pop_front().expect("queued reply")
+            }
+        }
+        let texts = vec![
+            "tmp/page.html".into(),
+            "/etc/hosts".into(),
+            "src/missing.rs".into(),
+            "src/main.rs".into(),
+        ];
+        let candidates = classify_term_paths(&texts, "/work/a", true);
+        let mut rpc = BatchStat {
+            replies: std::collections::VecDeque::from([
+                Ok(serde_json::json!({"size": 10})),
+                Err(crate::orca_link::CallError {
+                    shown: "err".into(),
+                    detail: "ENOENT: missing".into(),
+                }),
+                Ok(serde_json::json!({"size": 20})),
+            ]),
+            seen: Vec::new(),
+        };
+        let resolved = resolve_remote_term_paths(&mut rpc, "/work/a", candidates)
+            .await
+            .unwrap();
+        assert_eq!(
+            resolved,
+            vec![
+                Some(OrcaTermPath::Inside {
+                    path: "tmp/page.html".into(),
+                    html: true,
+                }),
+                None,
+                None,
+                Some(OrcaTermPath::Inside {
+                    path: "src/main.rs".into(),
+                    html: false,
+                }),
+            ]
+        );
+        // Only the three inside candidates hit files.stat; `/etc/hosts` was skipped.
+        assert_eq!(
+            rpc.seen,
+            vec!["tmp/page.html", "src/missing.rs", "src/main.rs"]
+        );
+    }
+
+    #[tokio::test]
+    async fn orca_term_path_remote_skips_connection_when_no_inside_candidates() {
+        assert_eq!(
+            orca_term_path(vec![], "/work/a".into(), Some("Studio".into())).await,
+            Ok(vec![])
+        );
+        assert_eq!(
+            orca_term_path(
+                vec!["/etc/hosts".into(), "../secret.txt".into()],
+                "/work/a".into(),
+                Some("Studio".into()),
+            )
+            .await,
+            Ok(vec![None, None])
         );
     }
 

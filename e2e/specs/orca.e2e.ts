@@ -3289,7 +3289,7 @@ describe("orca: links in a terminal (A-8, A-12)", () => {
   async function rightClickOn(needle: string) {
     const at = await aim(needle);
     await mouse("mousemove", at, {});
-    await browser.pause(150);
+    await browser.pause(250);
     await mouse("contextmenu", at, { button: 2 });
   }
   const titleOf = () => browser.execute((selector) => document.querySelector(selector)!.getAttribute("title") ?? "", shownBox);
@@ -3493,10 +3493,10 @@ describe("orca: links in a terminal (A-8, A-12)", () => {
 
   it("shows preview and editor items on right-click of an HTML path inside the worktree, and preview opens a popout window", async () => {
     await openMirrorWith(["$ build", "ファイル: 「tmp/page.html」"], "tmp/page.html");
-    const check = await mock("orca_term_path", { kind: "inside", path: "tmp/page.html", html: true });
+    const check = await mock("orca_term_path", [{ kind: "inside", path: "tmp/page.html", html: true }]);
     const popout = await mock("orca_popout_open", "tab-1");
     await rightClickOn("tmp/page.html");
-    expect(await waitForCalls(check)).toEqual([{ text: "tmp/page.html", path: WORKTREE, environment: null }]);
+    expect(await waitForCalls(check)).toEqual([{ texts: ["tmp/page.html"], path: WORKTREE, environment: null }]);
     await expect($('.menu[role="menu"]')).toBeDisplayed();
     expect(await menuItems()).toEqual(["プレビューで開く", "エディタで開く"]);
     await $('.menu[role="menu"]').$("button=プレビューで開く").click();
@@ -3507,7 +3507,7 @@ describe("orca: links in a terminal (A-8, A-12)", () => {
 
   it("opens an HTML path inside the worktree as an editor tab when editor is picked from the right-click menu", async () => {
     await openMirrorWith(["$ build", "tmp/page.html"], "tmp/page.html");
-    await mock("orca_term_path", { kind: "inside", path: "tmp/page.html", html: true });
+    await mock("orca_term_path", [{ kind: "inside", path: "tmp/page.html", html: true }]);
     const popout = await mock("orca_popout_open", "tab-1");
     await rightClickOn("tmp/page.html");
     await expect($('.menu[role="menu"]')).toBeDisplayed();
@@ -3519,9 +3519,9 @@ describe("orca: links in a terminal (A-8, A-12)", () => {
 
   it("shows only the editor item for a non-HTML path inside the worktree", async () => {
     await openMirrorWith(["$ rg", "src/main.rs:42"], "src/main.rs");
-    const check = await mock("orca_term_path", { kind: "inside", path: "src/main.rs", html: false });
+    const check = await mock("orca_term_path", [{ kind: "inside", path: "src/main.rs", html: false }]);
     await rightClickOn("src/main.rs");
-    expect(await waitForCalls(check)).toEqual([{ text: "src/main.rs", path: WORKTREE, environment: null }]);
+    expect(await waitForCalls(check)).toEqual([{ texts: ["src/main.rs"], path: WORKTREE, environment: null }]);
     await expect($('.menu[role="menu"]')).toBeDisplayed();
     expect(await menuItems()).toEqual(["エディタで開く"]);
     await $('.menu[role="menu"]').$("button=エディタで開く").click();
@@ -3531,10 +3531,10 @@ describe("orca: links in a terminal (A-8, A-12)", () => {
 
   it("shows default-app item for a path outside the worktree on this machine and calls orca_link_open", async () => {
     await openMirrorWith(["$ handoff", "ファイル: /Users/me/Desktop/report.html"], "report.html");
-    const check = await mock("orca_term_path", { kind: "outside", path: "/Users/me/Desktop/report.html", html: true });
+    const check = await mock("orca_term_path", [{ kind: "outside", path: "/Users/me/Desktop/report.html", html: true }]);
     const open = await mock("orca_link_open", null);
     await rightClickOn("report.html");
-    expect(await waitForCalls(check)).toEqual([{ text: "/Users/me/Desktop/report.html", path: WORKTREE, environment: null }]);
+    expect(await waitForCalls(check)).toEqual([{ texts: ["/Users/me/Desktop/report.html"], path: WORKTREE, environment: null }]);
     await expect($('.menu[role="menu"]')).toBeDisplayed();
     expect(await menuItems()).toEqual(["既定のアプリで開く"]);
     await $('.menu[role="menu"]').$("button=既定のアプリで開く").click();
@@ -3543,15 +3543,15 @@ describe("orca: links in a terminal (A-8, A-12)", () => {
 
   it("shows no menu for a path outside the worktree in a saved environment when orca_term_path returns null", async () => {
     await openStream("$ cat\r\n/etc/hosts", "/etc/hosts");
-    const check = await mock("orca_term_path", null);
+    const check = await mock("orca_term_path", [null]);
     await rightClickOn("/etc/hosts");
-    expect(await waitForCalls(check)).toEqual([{ text: "/etc/hosts", path: WORKTREE, environment: "Studio" }]);
+    expect(await waitForCalls(check)).toEqual([{ texts: ["/etc/hosts"], path: WORKTREE, environment: "Studio" }]);
     await expect($('.menu[role="menu"]')).not.toExist();
   });
 
   it("shows no menu on right-click of plain text that is not a path", async () => {
     await openMirrorWith(["$ echo hello", "ただのテキスト"], "ただのテキスト");
-    const check = await mock("orca_term_path", { kind: "inside", path: "unused", html: false });
+    const check = await mock("orca_term_path", [{ kind: "inside", path: "unused", html: false }]);
     await rightClickOn("ただのテキスト");
     await expect($('.menu[role="menu"]')).not.toExist();
     expect(await callsOf(check)).toEqual([]);
@@ -3559,7 +3559,7 @@ describe("orca: links in a terminal (A-8, A-12)", () => {
 
   it("does nothing on left-click of a path link and keeps ⌘+click on URL links working", async () => {
     await openMirrorWith(["$ open", "tmp/page.html https://example.com/docs"], "example.com");
-    await mock("orca_term_path", { kind: "inside", path: "tmp/page.html", html: true });
+    await mock("orca_term_path", [{ kind: "inside", path: "tmp/page.html", html: true }]);
     const open = await mock("orca_open_url", null);
     const popout = await mock("orca_popout_open", "tab-1");
     await clickOn("tmp/page.html");
