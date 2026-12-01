@@ -1610,6 +1610,13 @@ mod tests {
             // Stale socket is replaced
             drop(listener);
             assert!(path.exists());
+            // Wait briefly in case a parallel test forked before exec closed the inherited fd.
+            let deadline = Instant::now() + Duration::from_millis(500);
+            while std::os::unix::net::UnixStream::connect(&path).is_ok()
+                && Instant::now() < deadline
+            {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
             let _listener2 = bind(&path).unwrap();
 
             // Regular file is refused and preserved
