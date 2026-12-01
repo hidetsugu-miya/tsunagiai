@@ -75,6 +75,7 @@ const answers = {
   todoist_load: null,
   todoist_connected: false,
   todoist_comments: [],
+  todoist_delete_comment: true,
   todoist_picked_due: null,
   // T-9: a search finds nothing; a spec that types in the search field mocks `todoist_search` with the hits it should read.
   todoist_search: [],

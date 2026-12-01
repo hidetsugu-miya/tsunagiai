@@ -808,6 +808,9 @@ body.dragging-task, body.dragging-task * { cursor: grabbing !important; user-sel
 .c-list { display: flex; flex-direction: column; gap: 18px; padding-top: 14px; }
 .c-row { display: flex; align-items: flex-start; gap: 12px; }
 .c-main { flex: 1; min-width: 0; }
+.c-more { flex: none; width: 28px; height: 28px; margin: -4px 0 0 auto; visibility: hidden; }
+.c-more svg { width: 16px; height: 16px; }
+.c-row:hover .c-more, .c-row:focus-within .c-more, .c-more[aria-expanded="true"] { visibility: visible; }
 .c-meta { display: flex; align-items: baseline; gap: 8px; }
 .c-date { font-size: calc(12px * var(--fs)); color: #888; }
 .c-text { margin-top: 2px; line-height: 1.6; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
