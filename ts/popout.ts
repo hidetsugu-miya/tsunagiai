@@ -6,6 +6,7 @@
 // A diff, a definition and a database tab (A-24, A-34, A-43) are opened here with the modules of the Orca screen, from the conditions of the tab (the file of the difference and its commit, the question of the definition, the table with its tab, page and SQL); a diff is read again by the clock too, and a place that a definition tab opens is shown by the Orca screen in its own pane.
 // A task of the Todo screen (T-11) is drawn here by `ts/todo-window.ts`: the detail of the Todo screen, which reads and writes the task through the `todoist_*` commands.
 // A file (A-18, A-29) is opened here with the editor of the Orca screen (`ts/orca-editor.ts`), read from the disk again: nothing of the editor it left (the undo history, the scroll, the caret) comes with it. Its disk is read by the clock (the watch of the disk belongs to the Orca screen), its language server is the one that screen started, and what its editor opens next (a definition, A-34) is shown by the Orca screen in its own pane (`orca_popout_definition`).
+import type { OrcaTermPath } from "./bindings/OrcaTermPath";
 import type { PopoutPage } from "./bindings/PopoutPage";
 import type { PopoutTab } from "./bindings/PopoutTab";
 import type { Todo } from "./bindings/Todo";
@@ -34,7 +35,7 @@ import { drawOrcaTodoList, initOrcaTodo, orcaTodoShown, syncOrcaTodo } from "./o
 import { showMail } from "./mail-window.js";
 import { todoState } from "./todo-data.js";
 import { showTodo } from "./todo-window.js";
-import { applyTerminalFont, applyTerminalTheme, hideTerminals, initOrcaTerminal, showTerminals, type TermSource } from "./orca-terminal.js";
+import { applyTerminalFont, applyTerminalTheme, hideTerminals, initOrcaTerminal, pathToFileUri, showTerminals, type TermPathAction, type TermSource } from "./orca-terminal.js";
 
 const OWNER = "orca-popout";
 const MODES: readonly [FilesMode, string, string][] = [
@@ -157,6 +158,16 @@ async function openTerminalLink(source: TermSource, uri: string) {
   }
   if (/\.html?$/i.test(relative)) await invoke("orca_file_open_in_browser", { path, relative, environment });
   else await invoke("orca_popout_open_file", { path, relative });
+}
+
+// A plain-text file path right-clicked in a popped-out terminal (A-8, A-46, #1759).
+async function openTerminalPath(source: TermSource, target: OrcaTermPath, action: TermPathAction) {
+  if (action === "outside") {
+    await invoke("orca_link_open", { uri: pathToFileUri(target.path) });
+    return;
+  }
+  if (action === "preview") await invoke("orca_file_open_in_browser", { path: source.path, relative: target.path, environment: source.environment });
+  else await invoke("orca_popout_open_file", { path: source.path, relative: target.path });
 }
 
 // The icon of the header: the one the tab has in its pane.
@@ -325,7 +336,11 @@ async function init() {
   initHint();
   initFileDrops();
   initSplit(document.body, $("orca-files-split"), { side: "right", min: 0.15, max: 0.4, initial: 0.22, property: "--files-w" });
-  initOrcaTerminal(fail, (source, uri) => void openTerminalLink(source, uri).catch(fail));
+  initOrcaTerminal(
+    fail,
+    (source, uri) => void openTerminalLink(source, uri).catch(fail),
+    (source, target, action) => void openTerminalPath(source, target, action).catch(fail),
+  );
   initOrcaEditor({
     changed: () => {
       if (current?.content.kind === "file") showFile(current as PopoutTab & { content: { kind: "file" } });

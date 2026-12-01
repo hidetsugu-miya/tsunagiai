@@ -22,6 +22,7 @@ import type { OrcaStarted } from "./bindings/OrcaStarted";
 import type { OrcaStatus } from "./bindings/OrcaStatus";
 import type { OrcaStreamEvent } from "./bindings/OrcaStreamEvent";
 import type { OrcaTerminal } from "./bindings/OrcaTerminal";
+import type { OrcaTermPath } from "./bindings/OrcaTermPath";
 import type { OrcaWorktree } from "./bindings/OrcaWorktree";
 import type { PaneNode } from "./bindings/PaneNode";
 import type { PaneOp } from "./bindings/PaneOp";
@@ -58,7 +59,7 @@ import { closePeek, drawPeek, initPeek, openPeek, peeking } from "./orca-peek.js
 import { awayFile, awayFileIn, awayIn, focusPopout, initPopout, initWorkTodoPopout, isAway, movePopoutFiles, popOut, syncPopouts } from "./orca-popout.js";
 import { databaseIcon, definitionIcon, diffIcon, fileIcon, lockIcon, STATUS_LABELS, statusIcon, ticketIcon, todoIcon } from "./orca-status.js";
 import { openScratchpad } from "./orca-scratchpad.js";
-import { hideTerminals, initOrcaTerminal, type Placement, pruneTerminals, showTerminals, type TermSource } from "./orca-terminal.js";
+import { hideTerminals, initOrcaTerminal, pathToFileUri, type Placement, pruneTerminals, showTerminals, type TermPathAction, type TermSource } from "./orca-terminal.js";
 import { activePluginTab, mountPluginWorkspace, onPluginTabsChange, type RunningPlugin, type RunningPluginTab, runningPluginTabs, setPluginListToggle, unmountPluginWorkspace } from "./plugin-settings.js";
 import { type Fields, registerDraftTarget } from "./screen-bridge.js";
 import { initSplit } from "./split.js";
@@ -1332,6 +1333,15 @@ async function openTerminalLink(source: TermSource, uri: string) {
   else await openCheckedPreview(path, relative, environment);
 }
 
+// A plain-text file path right-clicked in a terminal (A-8, #1759): an HTML file inside the worktree opens in a preview window (A-45) or as an editor tab (A-18), any other file inside the worktree opens as an editor tab, and a file outside the worktree on this machine opens via `orca_link_open`.
+async function openTerminalPath(source: TermSource, target: OrcaTermPath, action: TermPathAction) {
+  if (action === "outside") {
+    await invoke("orca_link_open", { uri: pathToFileUri(target.path) });
+    return;
+  }
+  await openCheckedPreview(source.path, target.path, source.environment, action === "preview");
+}
+
 registerDraftTarget("preview-open", {
   names: ["path", "relative", "environment"],
   isOpen: () => true,
@@ -2488,7 +2498,11 @@ function initSearch() {
 }
 
 export function initOrca() {
-  initOrcaTerminal((e) => showFailure("orca", e), (source, uri) => void openTerminalLink(source, uri).catch((e) => showFailure("orca", e)));
+  initOrcaTerminal(
+    (e) => showFailure("orca", e),
+    (source, uri) => void openTerminalLink(source, uri).catch((e) => showFailure("orca", e)),
+    (source, target, action) => void openTerminalPath(source, target, action).catch((e) => showFailure("orca", e)),
+  );
   initPeek(statusIcon, selectSession);
   initWorkTodoPopout((id) => {
     if (todoState.taskById.has(id)) openTodoTask(id);
