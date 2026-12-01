@@ -621,6 +621,8 @@ pub fn run() {
             plugins::plugin_file_write,
             plugins::plugin_attach_file,
             claude_code::claude_code_start,
+            claude_code::claude_code_list,
+            claude_code::claude_code_attach,
             claude_code::claude_code_input,
             claude_code::claude_code_resize,
             claude_code::claude_code_close,

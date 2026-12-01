@@ -83,6 +83,7 @@ import type { PluginEntry } from "./bindings/PluginEntry";
 import type { Skill } from "./bindings/Skill";
 import type { ClaudeCodeAgent } from "./bindings/ClaudeCodeAgent";
 import type { ClaudeCodePermissionMode } from "./bindings/ClaudeCodePermissionMode";
+import type { ClaudeCodeSession } from "./bindings/ClaudeCodeSession";
 import type { SkillScreen } from "./bindings/SkillScreen";
 import type { NewEvent } from "./bindings/NewEvent";
 import type { JiraBoard } from "./bindings/JiraBoard";
@@ -510,6 +511,10 @@ export interface Commands {
   orca_stream_input: { args: { environment: string | null; handle: string; text: string; viewport: OrcaViewport | null }; result: null };
   // A-36, A-51 (#1643): starts Claude Code (or Antigravity `agy` on a plugin pane) in a pseudo terminal for the pane `id` (one that `id` had is ended): its output and its end go to `channel` (a `ClaudeCodeEvent` at a time). `builtinTools` leaves Claude Code's own tools on, `permissionMode` is "manual" (it asks the owner for every tool that writes), "auto" (the calendar pane without built-in tools, #1074; or a plugin pane with built-in tools, #1643); Rust refuses `auto` with `builtinTools` outside plugin panes, and refuses `agent: "agy"` outside plugin panes. `skill` is a saved skill it is given, `prompt` is its first instruction (1 to 20,000 characters, null for none). The answer is the number of this start. A failure is the message the pane shows.
   claude_code_start: { args: { id: string; viewport: OrcaViewport; builtinTools: boolean; permissionMode: ClaudeCodePermissionMode; agent: ClaudeCodeAgent; skill: { name: string; screen: SkillScreen } | null; prompt: string | null; channel: unknown }; result: number };
+  // #1785: persistent workspace PTY sessions (`plugin:` / `skill:`) currently running in the local PTY daemon; returns [] when the daemon is not running (never spawns it).
+  claude_code_list: { args: undefined; result: ClaudeCodeSession[] };
+  // #1785: reattaches to a running persistent workspace PTY session (`plugin:` / `skill:`) in the local PTY daemon, replays scrollback then streams live `ClaudeCodeEvent`s, and optionally resizes to `viewport`.
+  claude_code_attach: { args: { id: string; viewport: OrcaViewport | null; channel: unknown }; result: number };
   // A-36: types `text` into the pane `id` as it is (no Enter is added).
   claude_code_input: { args: { id: string; text: string }; result: null };
   // A-36: the new size of the pane `id` in cells.

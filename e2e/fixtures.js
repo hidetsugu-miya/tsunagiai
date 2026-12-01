@@ -221,6 +221,8 @@ const answers = {
   orca_stream_input: null,
   // A-36: a Claude Code pane's process; a spec that checks the calls reads them with `callsOf`.
   claude_code_start: 1,
+  claude_code_list: [],
+  claude_code_attach: 1,
   claude_code_input: null,
   claude_code_resize: null,
   claude_code_close: null,
