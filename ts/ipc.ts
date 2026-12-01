@@ -264,6 +264,8 @@ export interface Commands {
   todoist_upload: { args: Uint8Array; result: Upload | null };
   // `attachment` is what `todoist_upload` answered. null: a token is needed.
   todoist_add_comment: { args: { taskId: string; content: string; attachment: Upload | null }; result: Comment | null };
+  // T-3: updates a comment's text and answers the updated comment. null: a token is needed.
+  todoist_update_comment: { args: { id: string; content: string }; result: Comment | null };
   todoist_delete_comment: { args: { id: string }; result: boolean | null };
   slack_load: { args: undefined; result: SlackLoad };
   slack_check: { args: { teamId: string }; result: Checked };

@@ -399,6 +399,7 @@ pub fn run() {
             todoist::todoist_comments,
             todoist::todoist_upload,
             todoist::todoist_add_comment,
+            todoist::todoist_update_comment,
             todoist::todoist_delete_comment,
             todoist::todoist_open,
             slack::slack_load,
