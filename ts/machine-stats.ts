@@ -1,11 +1,7 @@
-// The load of the machines and the AI weekly usage per PC in the footer (A-48, #1700): at the left (`#footer-stats`), CPU, memory, and Claude / Antigravity weekly usage of this Mac and each saved environment; pressed, opens the pane "リソース" from the right with all of them including reset times.
-// Rust reads Orca (`machine_resources` every 5 seconds) and per-PC `ai-usage.json` (`ai_usage_all`, read every 60 seconds by `ts/ai-usage-tiles.ts`, which the sidebar's tiles share with this module); this module only reads `machine_resources` and draws, as text. A read does not start while the window is hidden or while the one before it is not back, and the machines drawn are always the last answer, so a saved environment that left the list is not drawn or read again.
-import type { AiUsage } from "./bindings/AiUsage";
-import type { AiUsageEntry } from "./bindings/AiUsageEntry";
-import type { MachineAiUsage } from "./bindings/MachineAiUsage";
+// The load of the machines in the footer (A-48, #1700): at the left (`#footer-stats`), CPU and memory of this Mac and each saved environment; pressed, opens the pane "リソース" from the right with them and their details.
+// Rust reads Orca (`machine_resources` every 5 seconds); this module only reads `machine_resources` and draws, as text. A read does not start while the window is hidden or while the one before it is not back, and the machines drawn are always the last answer, so a saved environment that left the list is not drawn or read again.
 import type { MachineResources } from "./bindings/MachineResources";
 import { $, el, span, tag } from "./dom.js";
-import { activeEntry, formatReset, onAiUsage, refreshAiUsage } from "./ai-usage-tiles.js";
 import { periodMs } from "./e2e-timers.js";
 import { closeOtherPanes, registerPane } from "./footer.js";
 import { invoke } from "./ipc.js";
@@ -18,13 +14,8 @@ const NONE = "—";
 // The last answers; null until the first one is back.
 let resources: MachineResources[] | null = null;
 let readingResources = false;
-let aiUsages: MachineAiUsage[] | null = null;
 
 const isOpen = () => !$("resource-pane").hidden;
-
-function usageFor(environment: string | null): AiUsage | null {
-  return aiUsages?.find((u) => u.environment === environment)?.usage ?? null;
-}
 
 const num = (value: number | null) => {
   const node = tag("b", "stat-num", value === null ? NONE : `${value}%`);
@@ -38,23 +29,10 @@ const stat = (label: string, value: number | null) => {
   return node;
 };
 
-function aiGroup(dotClass: string, label: string, entry: AiUsageEntry | null) {
-  const group = span("stat-group", "");
-  group.append(tag("i", `dot-ai ${dotClass}`), stat(label, entry ? entry.usedPercent : null));
-  return group;
-}
-
 function machineChip(m: MachineResources) {
   const chip = span("stat-machine", "");
   const ok = m.error === null;
-  const usage = usageFor(m.environment);
-  chip.append(
-    tag("b", "stat-name", m.name),
-    stat("CPU", ok ? m.cpuPercent : null),
-    stat("メモリ", ok ? m.memoryPercent : null),
-    aiGroup("dot-claude", "Claude", activeEntry(usage?.claudeAccounts[0])),
-    aiGroup("dot-ag", "AG", activeEntry(usage?.antigravity)),
-  );
+  chip.append(tag("b", "stat-name", m.name), stat("CPU", ok ? m.cpuPercent : null), stat("メモリ", ok ? m.memoryPercent : null));
   return chip;
 }
 
@@ -80,30 +58,13 @@ function row(label: string, value: number | null, sub = "") {
 
 const gb = (bytes: number) => Number((bytes / 1024 ** 3).toFixed(1));
 
-function aiRow(dotClass: string, label: string, entry: AiUsageEntry | null) {
-  const node = el("res-row");
-  const key = span("res-key", "");
-  key.append(tag("i", `dot-ai ${dotClass}`), label);
-  const val = span("res-val", "");
-  val.append(num(entry ? entry.usedPercent : null));
-  if (entry) val.append(span("stat-limit", ` ・ ${formatReset(entry.resetsAt)}`));
-  node.append(key, val);
-  return node;
-}
-
 function machineSection(m: MachineResources) {
   const section = tag("section", "res-machine");
   section.append(tag("h3", "", m.name));
   const ok = m.error === null;
   const load = ok && m.loadAverage !== null && m.cores !== null ? `${m.loadAverage.toFixed(2)} / ${m.cores} コア` : "";
   const bytes = ok && m.usedBytes !== null && m.totalBytes !== null ? `${gb(m.usedBytes)} / ${gb(m.totalBytes)} GB` : "";
-  const usage = usageFor(m.environment);
-  section.append(
-    row("CPU", ok ? m.cpuPercent : null, load),
-    row("メモリ", ok ? m.memoryPercent : null, bytes),
-    aiRow("dot-claude", "Claude（週次）", activeEntry(usage?.claudeAccounts[0])),
-    aiRow("dot-ag", "Antigravity（週次）", activeEntry(usage?.antigravity)),
-  );
+  section.append(row("CPU", ok ? m.cpuPercent : null, load), row("メモリ", ok ? m.memoryPercent : null, bytes));
   return section;
 }
 
@@ -147,7 +108,6 @@ function toggle() {
   setExpanded(true);
   drawPane();
   readResources();
-  refreshAiUsage();
 }
 
 export function initMachineStats() {
@@ -158,11 +118,6 @@ export function initMachineStats() {
   document.addEventListener("mousedown", (e) => {
     const target = e.target as Element;
     if (isOpen() && !$("resource-pane").contains(target) && !$("footer-stats").contains(target)) close();
-  });
-  // The tiles read `ai_usage_all` (at the start and by the period); the footer draws each answer.
-  onAiUsage((answer) => {
-    aiUsages = answer.machines;
-    draw();
   });
   readResources();
   setInterval(readResources, periodMs("machineResources", RESOURCES_MS));

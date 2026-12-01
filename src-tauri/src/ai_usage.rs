@@ -58,12 +58,9 @@ const START_INTERVAL_SECS: u32 = 600;
 
 /// Weekly usage of one AI provider read from `~/.local/share/tsunagiai/ai-usage.json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(TS))]
-#[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
 #[serde(rename_all = "camelCase")]
 pub struct AiUsageEntry {
     pub used_percent: u32,
-    #[cfg_attr(test, ts(type = "number"))]
     pub resets_at: i64,
 }
 
@@ -72,8 +69,6 @@ pub struct AiUsageEntry {
 /// `~/.config/claude/profiles/` that hold it (`~/.claude` has no name and adds none), and `plan`
 /// is `planDisplayName`, or `Team` for an `organizationType` of `claude_team` without one.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(TS))]
-#[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
 #[serde(rename_all = "camelCase")]
 pub struct ClaudeAccountUsage {
     pub account_uuid: String,
@@ -81,7 +76,6 @@ pub struct ClaudeAccountUsage {
     pub plan: Option<String>,
     pub profiles: Vec<String>,
     pub used_percent: u32,
-    #[cfg_attr(test, ts(type = "number"))]
     pub resets_at: i64,
 }
 
@@ -89,21 +83,18 @@ pub struct ClaudeAccountUsage {
 /// Missing or corrupt files return `AiUsage { updated_at: 0, claude_accounts: [], antigravity: None }`.
 /// An expired entry (`resets_at <= now`) is returned as `None` (an expired account is left out).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[cfg_attr(test, derive(TS))]
-#[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
 #[serde(rename_all = "camelCase")]
 pub struct AiUsage {
-    #[cfg_attr(test, ts(type = "number"))]
     pub updated_at: i64,
+
     #[serde(default)]
     pub claude_accounts: Vec<ClaudeAccountUsage>,
     pub antigravity: Option<AiUsageEntry>,
 }
 
 /// AI weekly usage for one machine: this Mac (`environment: None`) or a pinned remote PC (`Some(env)`).
+/// `merge_ai_usage` takes these in; they are not sent to the screen.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(TS))]
-#[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
 #[serde(rename_all = "camelCase")]
 pub struct MachineAiUsage {
     pub environment: Option<String>,
@@ -114,7 +105,7 @@ pub struct MachineAiUsage {
 /// One Claude account across the machines that hold it (A-48, #1762): the usage, address and plan
 /// come from the machine whose `updated_at` is the newest (the first one listed on a tie), `profiles`
 /// are the profile names of all machines without repeats (sorted), and `machines` are the names of the
-/// machines that hold the account, in the order of `AiUsageAll::machines`.
+/// machines that hold the account, in the order they were merged (this Mac first).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -143,14 +134,13 @@ pub struct MergedAntigravity {
     pub machines: Vec<String>,
 }
 
-/// What `ai_usage_all` returns (A-48, #1762): the usage of each machine as read, and the usage merged
-/// across machines by `accountUuid` (Claude) and into one entry (Antigravity).
+/// What `ai_usage_all` returns (A-48, #1762): the usage merged across machines by `accountUuid`
+/// (Claude) and into one entry (Antigravity).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
 #[serde(rename_all = "camelCase")]
 pub struct AiUsageAll {
-    pub machines: Vec<MachineAiUsage>,
     pub claude_accounts: Vec<MergedClaudeAccount>,
     pub antigravity: Option<MergedAntigravity>,
 }
@@ -1554,7 +1544,6 @@ pub fn merge_ai_usage(machines: Vec<MachineAiUsage>) -> AiUsageAll {
         account.profiles.sort();
     }
     AiUsageAll {
-        machines,
         claude_accounts: accounts,
         antigravity: antigravity.map(|(_, a)| a),
     }
@@ -2564,7 +2553,6 @@ printf '%s' '{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"
                 machines: vec!["my-mac".to_owned(), "PC 1".to_owned()],
             }]
         );
-        assert_eq!(merged.machines.len(), 2);
     }
 
     #[test]
@@ -2620,7 +2608,7 @@ printf '%s' '{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"
     }
 
     #[test]
-    fn merge_keeps_every_machine_and_adds_nothing_for_one_that_gave_nothing() {
+    fn merge_adds_nothing_for_a_machine_that_gave_nothing() {
         let merged = merge_ai_usage(vec![
             machine(
                 "my-mac",
@@ -2634,12 +2622,10 @@ printf '%s' '{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"
                 usage: AiUsage::default(),
             },
         ]);
-        assert_eq!(merged.machines.len(), 2);
         assert_eq!(merged.claude_accounts.len(), 1);
         assert_eq!(merged.claude_accounts[0].machines, ["my-mac"]);
         assert_eq!(merged.antigravity, None);
         let empty = merge_ai_usage(vec![]);
-        assert!(empty.machines.is_empty());
         assert!(empty.claude_accounts.is_empty());
         assert_eq!(empty.antigravity, None);
     }
@@ -2653,7 +2639,7 @@ printf '%s' '{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"
             Some(30),
         )]);
         let v = serde_json::to_value(&merged).unwrap();
-        assert_eq!(v["machines"][0]["name"], "my-mac");
+        assert!(v.get("machines").is_none());
         assert_eq!(v["claudeAccounts"][0]["accountUuid"], "a1");
         assert_eq!(v["claudeAccounts"][0]["usedPercent"], 12);
         assert_eq!(v["claudeAccounts"][0]["machines"][0], "my-mac");

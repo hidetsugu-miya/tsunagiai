@@ -11,7 +11,6 @@ const openTab = (tab: Tab) => $(`#settings-tab-${tab}`).click();
 
 // A-48 (#1763): the one Claude account that `claudeReady` names, so that its tile in the sidebar can show the login dot (`loginDot`).
 const usageOfClaude: AiUsageAll = {
-  machines: [],
   claudeAccounts: [{ accountUuid: "u1", email: "claude@example.com", plan: "Max", profiles: ["work"], usedPercent: 42, resetsAt: Math.floor(Date.now() / 1000) + 3 * 24 * 3600, machines: ["my-mac"] }],
   antigravity: null,
 };
@@ -673,7 +672,7 @@ describe("settings: Claude", () => {
     await expect(errSw).toBeDisabled();
 
     const set = await mock("ai_usage_launchd_set", holds);
-    const usage = await mock("ai_usage_all", { machines: [{ environment: null, name: "my-mac", usage: { updatedAt: 0, claudeAccounts: [], antigravity: null } }], claudeAccounts: [], antigravity: null });
+    const usage = await mock("ai_usage_all", { claudeAccounts: [], antigravity: null });
     await localSw.click();
     expect(await waitForCalls(set)).toEqual([{ environment: null, enabled: false }]);
     await expect(localSw).toBeDisabled();
@@ -684,7 +683,7 @@ describe("settings: Claude", () => {
     await waitForCalls(usage);
 
     const setRemote = await mock("ai_usage_launchd_set", true);
-    const usage2 = await mock("ai_usage_all", { machines: [{ environment: null, name: "my-mac", usage: { updatedAt: 0, claudeAccounts: [], antigravity: null } }], claudeAccounts: [], antigravity: null });
+    const usage2 = await mock("ai_usage_all", { claudeAccounts: [], antigravity: null });
     await remoteSw.click();
     expect(await waitForCalls(setRemote)).toEqual([{ environment: "PC 1", enabled: true }]);
     await expect(remoteSw).toHaveAttribute("aria-checked", "true");

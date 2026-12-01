@@ -14,7 +14,7 @@ const formatLocal = (unixSecs: number) => {
   return `${p(d.getMonth() + 1)}/${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 };
 const account = (over: Partial<MergedClaudeAccount> = {}): MergedClaudeAccount => ({ accountUuid: "u1", email: "claude@example.com", plan: "Max", profiles: ["work"], usedPercent: 42, resetsAt: later(3), machines: ["my-mac"], ...over });
-const usageAll = (claudeAccounts: MergedClaudeAccount[], antigravity: AiUsageAll["antigravity"] = null): AiUsageAll => ({ machines: [], claudeAccounts, antigravity });
+const usageAll = (claudeAccounts: MergedClaudeAccount[], antigravity: AiUsageAll["antigravity"] = null): AiUsageAll => ({ claudeAccounts, antigravity });
 
 describe("sidebar", () => {
   it("shows no AI usage tile and no Claude avatar with no usage, and the bottom group is settings then the version", async () => {
@@ -733,5 +733,25 @@ describe("sidebar: AI usage tiles (A-48, #1763)", () => {
     await expect($("#account-popup")).not.toBeDisplayed();
     expect((await drawn())[0]).toBe("CLAUDE");
     expect(await drawn()).toHaveLength(3);
+  });
+
+  it("reads ai_usage_all one at a time, and reads nothing while the window is hidden", async () => {
+    await start(timers({ aiUsage: 300, machineResources: 600_000 }));
+    await waitForCount(".ai-tile", 4);
+    const polled = await mock("ai_usage_all", holds);
+    await waitForCalls(polled);
+    // The reading that is not back is not followed by another.
+    await browser.pause(900);
+    expect(await callsOf(polled)).toHaveLength(1);
+    await release(polled, answer());
+    await waitForCalls(polled, 2);
+    await release(polled, answer());
+
+    await browser.execute(() => Object.defineProperty(document, "hidden", { get: () => true, configurable: true }));
+    const hiddenMock = await mock("ai_usage_all", answer());
+    await browser.pause(1000);
+    expect(await callsOf(hiddenMock)).toEqual([]);
+    await browser.execute(() => Object.defineProperty(document, "hidden", { get: () => false, configurable: true }));
+    await waitForCalls(hiddenMock);
   });
 });

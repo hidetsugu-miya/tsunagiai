@@ -1,7 +1,6 @@
-// The AI weekly usage tiles of the sidebar and the popup of an account (A-48, #1763), and the one read of `ai_usage_all` that the footer shares.
-// Rust answers the usage of each machine and the same merged by account (#1762); this module reads it every 60 seconds while the window is shown, draws a tile for each Claude account (CLAUDE) and for Antigravity (AG), and a press on a tile opens its popup. The popup stands in the frame of #account-popup.
+// The AI weekly usage tiles of the sidebar and the popup of an account (A-48, #1763).
+// Rust answers the usage merged by account across the machines (#1762); this module reads it every 60 seconds while the window is shown, draws a tile for each Claude account (CLAUDE) and for Antigravity (AG), and a press on a tile opens its popup. The popup stands in the frame of #account-popup.
 import type { AiUsageAll } from "./bindings/AiUsageAll";
-import type { AiUsageEntry } from "./bindings/AiUsageEntry";
 import type { MergedAntigravity } from "./bindings/MergedAntigravity";
 import type { MergedClaudeAccount } from "./bindings/MergedClaudeAccount";
 import { getClaude } from "./claude.js";
@@ -23,26 +22,13 @@ let reading = false;
 let openKey: string | null = null;
 // What the tiles were last drawn from, so that a read with nothing new leaves the buttons (and the focus on one) alone.
 let drawnKey = "";
-// Who else wants the answer (the footer, until it stops drawing AI usage).
-const listeners: ((answer: AiUsageAll) => void)[] = [];
 
 const pad2 = (n: number) => String(n).padStart(2, "0");
 
 // Local `MM/DD HH:MM` from Unix seconds.
-export function formatReset(unixSecs: number): string {
+function formatReset(unixSecs: number): string {
   const d = new Date(unixSecs * 1000);
   return `${pad2(d.getMonth() + 1)}/${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
-}
-
-// Active (unexpired) AI usage entry, or null when missing or expired.
-export function activeEntry(entry: AiUsageEntry | null | undefined): AiUsageEntry | null {
-  return entry != null && entry.resetsAt * 1000 > Date.now() ? entry : null;
-}
-
-// Calls `listener` with each answer, and at once with the last one when there is one.
-export function onAiUsage(listener: (answer: AiUsageAll) => void) {
-  listeners.push(listener);
-  if (all) listener(all);
 }
 
 // Reads `ai_usage_all` and draws it; a failure leaves what was drawn. Nothing is read while the window is hidden or the read before is not back.
@@ -52,7 +38,6 @@ export async function refreshAiUsage() {
   try {
     all = await invoke("ai_usage_all");
     drawUsage();
-    for (const listener of listeners) listener(all);
   } catch {
     // Nothing to draw again.
   } finally {
