@@ -694,6 +694,27 @@ pub(crate) fn add_dirs(
     dirs
 }
 
+/// The directories that a Claude Code child of `environment` is started with (#1735): the folders of the formation's projects of that environment (`projects`, looked up in `repos`, that environment's `orca repo list`) and the worktrees of the children `record` already holds there, each once, without the child's own repository `own_repo` and its own folder `own_path`. A project that `repos` does not list is left out: a launch does not stop for it.
+fn child_add_dirs(
+    projects: &[FormationProject],
+    repos: &[Repo],
+    record: &[Child],
+    environment: &str,
+    own_repo: &str,
+    own_path: &str,
+) -> Vec<String> {
+    let repo_paths: Vec<String> = projects
+        .iter()
+        .filter(|project| project.environment == environment)
+        .filter_map(|project| resolve_repo(repos, &project.repo).ok())
+        .map(|repo| repo.path.clone())
+        .collect();
+    add_dirs(&repo_paths, record, environment)
+        .into_iter()
+        .filter(|dir| dir != own_repo && dir != own_path)
+        .collect()
+}
+
 /// The folders of the repositories that `names` name in `repos` (by display name, id or path, as `resolve_repo` takes them). A name that is not one repository of the list is an error.
 fn repo_paths_of(repos: &[Repo], names: &[String]) -> Result<Vec<String>, String> {
     names
@@ -1265,8 +1286,12 @@ const CLAUDE_CHILD_EFFORT: &str = "medium";
 /// What a Claude Code child runs at: the auto mode (it never stops to ask) at the effort `medium` (#911).
 const CLAUDE_CHILD_MODE: &str = "--permission-mode auto --effort medium";
 
-/// The `.claude/settings.local.json` written into a remote Claude Code child's worktree before `worker-start --on` (#1586): the Figma permissions, the rule denying edits to that PC's synced plugins folder, and `effortLevel` (`--effort` on `worker-start` requires `--model`).
-fn remote_child_settings(permissions: &Value) -> String {
+/// The `.claude/settings.local.json` written into a remote Claude Code child's worktree before `worker-start --on` (#1586): the Figma permissions, the rule denying edits to that PC's synced plugins folder, `permissions.additionalDirectories` (#1735; the key is left out when there is none) and `effortLevel` (`--effort` on `worker-start` requires `--model`).
+fn remote_child_settings(permissions: &Value, add_dirs: &[String]) -> String {
+    let mut permissions = permissions.clone();
+    if let (false, Some(object)) = (add_dirs.is_empty(), permissions.as_object_mut()) {
+        object.insert("additionalDirectories".to_owned(), json!(add_dirs));
+    }
     serde_json::to_string_pretty(&json!({
         "permissions": permissions,
         "effortLevel": CLAUDE_CHILD_EFFORT,
@@ -1286,14 +1311,27 @@ fn remote_plugins_dir(worktree_base: &str) -> Result<PathBuf, String> {
     Ok(Path::new(home).join(".local/share/tsunagiai/plugins"))
 }
 
-/// The command of the child's terminal: for Claude Code, Claude Code in auto mode at the effort `medium` (#911) under its name (`claude -n`), with the folder of the owner's plugins (`--plugin-dir`, A-41, in single quotes: the path may hold a space) and its settings (`--settings {settings}`, the Figma permissions, #1162). The name was checked, so the rest of the command line holds nothing a shell would read.
-fn child_command(agent: FormationAgent, name: &str, plugin_dir: &Path, settings: &Path) -> String {
+/// The command of the child's terminal: for Claude Code, Claude Code in auto mode at the effort `medium` (#911) under its name (`claude -n`), with the folder of the owner's plugins (`--plugin-dir`, A-41, in single quotes: the path may hold a space) and its settings (`--settings {settings}`, the Figma permissions, #1162), then one `--add-dir {folder}` (in single quotes) for each of `add_dirs` (#1735). A Codex child gets none of it. The name was checked, so the rest of the command line holds nothing a shell would read.
+fn child_command(
+    agent: FormationAgent,
+    name: &str,
+    plugin_dir: &Path,
+    settings: &Path,
+    add_dirs: &[String],
+) -> String {
     match agent {
-        FormationAgent::Claude => format!(
-            "claude -n {name} {CLAUDE_CHILD_MODE} --plugin-dir {} --settings {}",
-            crate::claude_code::sh_quote(&plugin_dir.to_string_lossy()),
-            crate::claude_code::sh_quote(&settings.to_string_lossy())
-        ),
+        FormationAgent::Claude => {
+            let mut command = format!(
+                "claude -n {name} {CLAUDE_CHILD_MODE} --plugin-dir {} --settings {}",
+                crate::claude_code::sh_quote(&plugin_dir.to_string_lossy()),
+                crate::claude_code::sh_quote(&settings.to_string_lossy())
+            );
+            for dir in add_dirs {
+                command.push_str(" --add-dir ");
+                command.push_str(&crate::claude_code::sh_quote(dir));
+            }
+            command
+        }
         FormationAgent::Codex => CODEX_COMMAND.to_owned(),
     }
 }
@@ -1305,12 +1343,13 @@ fn terminal_create_args(
     name: &str,
     plugin_dir: &Path,
     settings: &Path,
+    add_dirs: &[String],
     environment: &str,
 ) -> Vec<String> {
     terminal_command_args(
         path,
         name,
-        &child_command(agent, name, plugin_dir, settings),
+        &child_command(agent, name, plugin_dir, settings, add_dirs),
         environment,
     )
 }
@@ -2305,9 +2344,9 @@ pub fn launch(
     let environment = chosen_environment(&mut None, environment)?;
     let environment = environment.as_str();
     // A Claude Code child of another PC is started as a Dispatch with `orca orchestration worker-start --on {environment}` (#1586):
-    // before anything is made, sync the owner's plugins to that PC and prepare the `.claude/settings.local.json` text (Figma permissions + deny rule for that PC's plugins folder + `effortLevel: "medium"`).
+    // before anything is made, sync the owner's plugins to that PC and prepare the permissions of its `.claude/settings.local.json` (Figma permissions + deny rule for that PC's plugins folder; `remote_child_settings` adds the added directories and `effortLevel: "medium"` once the worktree is known).
     let remote_claude = agent == FormationAgent::Claude && environment != LOCAL;
-    let (remote_worktree_base, remote_settings) = if remote_claude {
+    let (remote_worktree_base, remote_permissions) = if remote_claude {
         crate::formation_remote::send_plugins_from_here(config, environment)
             .map_err(|e| Refusal::failed(STEP_PLUGIN, e))?;
         let local_plugins =
@@ -2318,7 +2357,7 @@ pub fn launch(
             remote_plugins_dir(&base).map_err(|e| Refusal::failed(STEP_SETTINGS, e))?;
         let permissions = crate::plugins::agent_permissions_for(&local_plugins, &remote_plugins)
             .map_err(|e| Refusal::failed(STEP_SETTINGS, e))?;
-        (Some(base), Some(remote_child_settings(&permissions)))
+        (Some(base), Some(permissions))
     } else {
         (None, None)
     };
@@ -2382,7 +2421,17 @@ pub fn launch(
     };
     let from = leader_terminal(std::env::var("ORCA_TERMINAL_HANDLE").ok());
     let from = from.as_deref();
-    if let Some(remote_settings) = remote_settings {
+    // The folders a Claude Code child is added (#1735): the other projects of the formation and the worktrees its other children already have in this environment. A Codex child has none.
+    let add_dirs = if agent == FormationAgent::Claude {
+        let projects = read_meta(config, formation)
+            .map(|meta| meta.projects)
+            .unwrap_or_default();
+        child_add_dirs(&projects, &list, &record, environment, &repo.path, &path)
+    } else {
+        Vec::new()
+    };
+    if let Some(permissions) = remote_permissions {
+        let remote_settings = remote_child_settings(&permissions, &add_dirs);
         // Write `.claude/settings.local.json` into the remote worktree before `worker-start --on` starts Claude Code.
         let host_id =
             orca::worktree_host(&path, Some(environment)).map_err(|e| kept(STEP_SETTINGS, e))?;
@@ -2455,7 +2504,15 @@ pub fn launch(
             "dispatchId": dispatch_id,
         }));
     }
-    let terminal = terminal_create_args(&path, agent, name, &plugin_dir, &settings, environment);
+    let terminal = terminal_create_args(
+        &path,
+        agent,
+        name,
+        &plugin_dir,
+        &settings,
+        &add_dirs,
+        environment,
+    );
     let made = orca::write(&terminal).map_err(|e| kept(STEP_TERMINAL, e))?;
     let (handle, pane_key) = created_terminal_of(&made).map_err(|e| kept(STEP_TERMINAL, e))?;
     let child = Child {
@@ -5785,6 +5842,61 @@ mod tests {
     }
 
     #[test]
+    fn a_child_is_added_the_other_projects_and_the_worktrees_of_the_other_children_of_its_environment(
+    ) {
+        let project = |environment: &str, repo: &str| FormationProject {
+            environment: environment.into(),
+            repo: repo.into(),
+        };
+        let repos = [
+            repo_at("api", "/r/api"),
+            repo_at("web", "/r/web"),
+            repo_at("batch", "/r/batch"),
+        ];
+        let projects = [
+            project(LOCAL, "api"),
+            project(LOCAL, "web"),
+            // Another environment's repository is not a folder of this PC.
+            project("mac-studio", "batch"),
+            // A project that this PC's Orca does not list does not stop the launch.
+            project(LOCAL, "gone"),
+        ];
+        let at = |name: &str, path: &str, environment: &str| {
+            let mut child = in_environment(launched(name, "api"), environment);
+            child.launch.as_mut().unwrap().path = path.into();
+            child
+        };
+        let record = [
+            at("a", "/w/a", LOCAL),
+            at("b", "/w/b", "mac-studio"),
+            planned("c", "web"),
+            at("d", "/w/own", LOCAL),
+        ];
+        // Its own repository and its own folder are left out.
+        assert_eq!(
+            child_add_dirs(&projects, &repos, &record, LOCAL, "/r/api", "/w/own"),
+            ["/r/web", "/w/a"]
+        );
+        assert_eq!(
+            child_add_dirs(&projects, &repos, &record, LOCAL, "/r/web", "/r/web"),
+            ["/r/api", "/w/a", "/w/own"]
+        );
+        // The remote PC: its own project list of that environment and the children there.
+        assert_eq!(
+            child_add_dirs(
+                &projects,
+                &[repo_at("batch", "/srv/batch"), repo_at("api", "/srv/api")],
+                &record,
+                "mac-studio",
+                "/srv/api",
+                "/srv/w/new"
+            ),
+            ["/srv/batch", "/w/b"]
+        );
+        assert!(child_add_dirs(&[], &[], &[], LOCAL, "/r/api", "/w/own").is_empty());
+    }
+
+    #[test]
     fn a_selected_project_is_the_folder_of_the_one_repository_that_its_name_names() {
         let repos = [
             repo_at("api", "/r/api"),
@@ -6770,6 +6882,7 @@ mod tests {
                 "web-2",
                 Path::new("/c/plugins"),
                 Path::new("/c/formations/f/settings-web-2.json"),
+                &[],
                 "local"
             ),
             [
@@ -6884,7 +6997,8 @@ mod tests {
     fn a_codex_child_is_started_with_its_sandbox_and_no_plugin_or_name_flag() {
         let plugin = Path::new("/c/plugins");
         let settings = Path::new("/c/formations/f/settings-web-2.json");
-        let command = child_command(FormationAgent::Codex, "web-2", plugin, settings);
+        let added = ["/r/api".to_owned()];
+        let command = child_command(FormationAgent::Codex, "web-2", plugin, settings, &added);
         assert_eq!(
             command,
             "codex --sandbox workspace-write --ask-for-approval never"
@@ -6900,6 +7014,7 @@ mod tests {
             "web-2",
             plugin,
             settings,
+            &added,
             "local",
         );
         // Its title is the child's name, and its command is the one above.
@@ -6975,16 +7090,29 @@ mod tests {
                 FormationAgent::Claude,
                 "web-2",
                 Path::new("/c/plugins"),
-                settings
+                settings,
+                &[]
             ),
             "claude -n web-2 --permission-mode auto --effort medium --plugin-dir '/c/plugins' --settings '/c/formations/f/settings-web-2.json'"
+        );
+        // The added directories follow, each in single quotes after its own `--add-dir` (#1735).
+        assert_eq!(
+            child_command(
+                FormationAgent::Claude,
+                "web-2",
+                Path::new("/c/plugins"),
+                settings,
+                &["/r/api".to_owned(), "/w/it's here".to_owned()]
+            ),
+            "claude -n web-2 --permission-mode auto --effort medium --plugin-dir '/c/plugins' --settings '/c/formations/f/settings-web-2.json' --add-dir '/r/api' --add-dir '/w/it'\\''s here'"
         );
         // A folder with a space or a quote stays one word.
         assert!(child_command(
             FormationAgent::Claude,
             "web-2",
             Path::new("/c/it's here/plugins"),
-            Path::new("/c/it's here/settings.json")
+            Path::new("/c/it's here/settings.json"),
+            &[]
         )
         .ends_with(
             r"--plugin-dir '/c/it'\''s here/plugins' --settings '/c/it'\''s here/settings.json'"
@@ -7004,6 +7132,7 @@ mod tests {
                 "web-2",
                 Path::new("/c/plugins"),
                 Path::new("/c/settings.json"),
+                &["/r/api".to_owned()],
                 environment,
             ),
             terminal_wait_args("term_1", environment),
@@ -14511,8 +14640,11 @@ mod tests {
         let remote_plugins = Path::new("/Users/pc/.local/share/tsunagiai/plugins");
         let permissions =
             crate::plugins::agent_permissions_for(&local_plugins, remote_plugins).unwrap();
-        let parsed: Value = serde_json::from_str(&remote_child_settings(&permissions)).unwrap();
+        let parsed: Value =
+            serde_json::from_str(&remote_child_settings(&permissions, &[])).unwrap();
         assert_eq!(parsed["effortLevel"], "medium");
+        // With no added directory the key is left out.
+        assert!(parsed["permissions"].get("additionalDirectories").is_none());
         assert!(parsed["permissions"]["allow"][0]
             .as_str()
             .unwrap()
@@ -14521,6 +14653,17 @@ mod tests {
             .as_array()
             .unwrap()
             .contains(&json!("Edit(//Users/pc/.local/share/tsunagiai/plugins/**)")));
+        // The added directories (#1735) go into `permissions` and leave the rest as it was.
+        let added = ["/srv/api".to_owned(), "/srv/w/api-req".to_owned()];
+        let with: Value =
+            serde_json::from_str(&remote_child_settings(&permissions, &added)).unwrap();
+        assert_eq!(
+            with["permissions"]["additionalDirectories"],
+            json!(["/srv/api", "/srv/w/api-req"])
+        );
+        assert_eq!(with["permissions"]["allow"], parsed["permissions"]["allow"]);
+        assert_eq!(with["permissions"]["deny"], parsed["permissions"]["deny"]);
+        assert_eq!(with["effortLevel"], "medium");
         std::fs::remove_dir_all(&config).unwrap();
     }
 
