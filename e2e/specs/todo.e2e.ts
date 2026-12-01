@@ -1,8 +1,23 @@
 import { askScreen, boot, callsOf, claudeKeyReady, claudeMissing, claudeReady, comment, copiedTexts, count, dueToday, holds, icloudAccount, icloudInbox, inbox, mock, onceId, pickFile, rejects, release, sendPopout, setClock, slackLoad, slackMessageUrl, slackSummary, stubClipboard, task, textsOf, today, todoData, waitForCalls, waitForCount, waitForText, openTodo, taskHit, threadDetail, threadLoaded, CARD, CARDS, WARN_CARDS, waitForCard } from "../support";
 import { pickItem } from "../orca-support";
+import type { Subtask } from "../../ts/bindings/Subtask";
 
 // A press as a mouse makes it. WebDriver's element click sends no pointerdown, which is what closes a popover (as in calendar.e2e.ts).
 const press = (target: ChainablePromiseElement) => browser.action("pointer").move({ origin: target }).down().up().perform();
+
+// An entry of a task's subtask list for `t`: the row of the detail has what `more` says besides its name and due moment (T-1).
+const subtaskOf = (t: Pick<Subtask, "id" | "content" | "due">, more: Partial<Subtask> = {}): Subtask => ({
+  id: t.id,
+  content: t.content,
+  done: false,
+  due: t.due,
+  description: "",
+  labels: [],
+  commentCount: 0,
+  subDone: 0,
+  subTotal: 0,
+  ...more,
+});
 
 // Presses the × of the selected tab of the side (T-10).
 const closeSelectedTab = () => $('#todo-tabs [aria-selected="true"] + .orca-tab-close').click();
@@ -840,7 +855,7 @@ const projectOf = (id: string) => $(`#projects .proj[data-view="${id}"]`);
 function reportUnderTrip(data = todoData()) {
   const [report, trip] = data.tasks;
   report.parent = { id: trip.id, content: trip.content };
-  trip.subtasks.push({ id: report.id, content: report.content, done: false, due: report.due });
+  trip.subtasks.push(subtaskOf(report));
   trip.subTotal++;
   return data;
 }
@@ -2183,7 +2198,7 @@ function tripWithBag() {
   const data = todoData();
   const trip = data.tasks[1];
   const bag = { ...task("k5", "Pack bag", "p1", "none"), parent: { id: trip.id, content: trip.content } };
-  trip.subtasks.push({ id: bag.id, content: bag.content, done: false, due: bag.due });
+  trip.subtasks.push(subtaskOf(bag));
   trip.subTotal++;
   data.tasks.push(bag);
   return data;
@@ -2235,7 +2250,7 @@ describe("todo detail: moving a subtask", () => {
   it("has no grip, buttons or row to open on a done subtask", async () => {
     // "Plan trip" with a done subtask, "Book hotel" (k6), which has no row among the tasks.
     const data = todoData();
-    data.tasks[1].subtasks.push({ id: "k6", content: "Book hotel", done: true, due: null });
+    data.tasks[1].subtasks.push(subtaskOf({ id: "k6", content: "Book hotel", due: null }, { done: true }));
     data.tasks[1].subTotal++;
     await boot({ inbox: inbox(), todoist_load: data, slack_load: slackLoad, claude_status: claudeReady });
     await $("#nav-todo").click();
@@ -2319,7 +2334,7 @@ describe("todo detail: moving a subtask", () => {
     const after = tripWithBag();
     const [, trip, flights, , bag] = after.tasks;
     bag.parent = { id: flights.id, content: flights.content };
-    flights.subtasks.push({ id: bag.id, content: bag.content, done: false, due: bag.due });
+    flights.subtasks.push(subtaskOf(bag));
     flights.subTotal++;
     trip.subtasks = trip.subtasks.filter((x) => x.id !== bag.id);
     trip.subTotal--;
@@ -2422,7 +2437,7 @@ describe("todo subtask being created", () => {
     const data = todoData();
     names.forEach((name, i) => {
       const id = `n${i}`;
-      data.tasks[1].subtasks.push({ id, content: name, done: false, due: null });
+      data.tasks[1].subtasks.push(subtaskOf({ id, content: name, due: null }));
       data.tasks[1].subTotal++;
       data.tasks.push({ ...task(id, name, "p1", "none"), parent: { id: "k2", content: "Plan trip" } });
     });
@@ -4369,5 +4384,71 @@ describe("todo with the link of an iCloud mail", () => {
     expect(await count("#todo-list li.task .mail-row")).toBe(0);
     await row.click();
     expect(await count("#todo-detail .mail-link")).toBe(0);
+  });
+});
+
+describe("todo detail: the subtasks in three lines (T-1)", () => {
+  const SUBS = "#todo-detail .subs li.task";
+  const subRow = (name: string) => $(`//section[@id="todo-detail"]//ul[contains(@class,"subs")]/li[contains(., "${name}")]`);
+  // "Plan trip" with "Book flights", which has a description of two lines, a due moment, two comments, a label and a subtask of its own; "Pack bag", which has none of these; and the done "Book hotel", which has them but is drawn by its name.
+  async function openTrip() {
+    const data = tripWithBag();
+    const [flights] = data.tasks[1].subtasks;
+    Object.assign(flights, {
+      description: "https://example.com/flights\nsecond line",
+      due: { date: today, time: "13:55", string: "today", recurring: false },
+      commentCount: 2,
+      labels: ["進行中"],
+      subDone: 0,
+      subTotal: 1,
+    });
+    data.tasks[1].subtasks.push(subtaskOf({ id: "k6", content: "Book hotel", due: null }, { done: true, description: "hidden", commentCount: 4, labels: ["x"], subTotal: 2 }));
+    data.tasks[1].subTotal++;
+    await boot({ inbox: inbox(), todoist_load: data, slack_load: slackLoad, claude_status: claudeReady });
+    await $("#nav-todo").click();
+    await waitForCount("#todo-list li.task", 1);
+    await $('#projects .proj[data-view="p1"]').click();
+    await waitForCount("#todo-list li.task", 2);
+    await rowOf("Plan trip").click();
+    await waitForCount(SUBS, 3);
+  }
+
+  it("draws the name, the first line of the description (underlined for an address), and the due moment, comments, labels and subtask count", async () => {
+    await openTrip();
+    const row = subRow("Book flights");
+    await expect(row.$(".t")).toHaveText("Book flights");
+    await expect(row.$(".sub-desc")).toHaveText("https://example.com/flights");
+    await expect(row.$(".sub-desc")).toHaveElementClass("url");
+    expect(await count(`${SUBS}[data-id="k3"] .meta .due`)).toBe(1);
+    await expect(row.$(".meta .comments")).toHaveText("2");
+    expect(await count(`${SUBS}[data-id="k3"] .meta .comments svg`)).toBe(1);
+    await expect(row.$(".meta .label")).toHaveText("進行中");
+    await expect(row.$(".meta .subcount")).toHaveText("0/1");
+    // The name above the description, which is above the third line, and no date at the right end.
+    const tops = await browser.execute(() => {
+      const li = document.querySelector('#todo-detail .subs li[data-id="k3"]')!;
+      const top = (sel: string) => li.querySelector(sel)!.getBoundingClientRect().top;
+      return [top(".t"), top(".sub-desc"), top(".meta"), li.querySelector(".trail") === null];
+    });
+    expect(tops[0]).toBeLessThan(tops[1] as number);
+    expect(tops[1]).toBeLessThan(tops[2] as number);
+    expect(tops[3]).toBe(true);
+  });
+
+  it("leaves out the second line of a row with no description and the third line of a row with nothing in it", async () => {
+    await openTrip();
+    const bag = `${SUBS}[data-id="k5"]`;
+    await expect(subRow("Pack bag").$(".t")).toHaveText("Pack bag");
+    expect(await count(`${bag} .sub-desc`)).toBe(0);
+    expect(await count(`${bag} .meta`)).toBe(0);
+  });
+
+  it("draws a done subtask by its name only", async () => {
+    await openTrip();
+    const done = `${SUBS}.done`;
+    expect(await count(done)).toBe(1);
+    await expect($(`${done} .t`)).toHaveText("Book hotel");
+    expect(await count(`${done} .sub-desc`)).toBe(0);
+    expect(await count(`${done} .meta`)).toBe(0);
   });
 });

@@ -215,7 +215,7 @@ function taskRows(t: TaskItem, showProject: boolean, accounts: Set<string | unde
 }
 
 // A chip of the third line of a row: the icon and the text (or the nodes of a text with hits, `marked`).
-function metaChip(cls: string, icon: string, text: string | Node[]) {
+export function metaChip(cls: string, icon: string, text: string | Node[]) {
   const chip = tag("span", cls);
   chip.innerHTML = icon;
   chip.append(...(typeof text === "string" ? [text] : text));
@@ -237,7 +237,7 @@ function marked(text: string, spans: HitSpan[] = []): Node[] {
 
 // The line of a description for the second line of a row, with the hits (`spans`, offsets in the whole description) that fall in it: the first line that is not empty,
 // or, in a search, the first line a hit is in, so that the row shows why it was found.
-function descLine(description: string, spans: HitSpan[]) {
+export function descLine(description: string, spans: HitSpan[]) {
   let first: { text: string; spans: HitSpan[] } | undefined;
   let at = 0;
   for (const line of description.split("\n")) {
