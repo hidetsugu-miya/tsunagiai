@@ -549,6 +549,9 @@ h1, h2 { flex: 1; font-size: calc(15px * var(--fs)); margin: 0; overflow: hidden
 #todo-tools .orca-tab { height: calc(var(--header-h) - 4px); }
 #todo-tools .orca-tab-close { width: 22px; height: 22px; }
 #todo-tools .orca-tab-close svg { width: 14px; height: 14px; }
+/* S-2: a draft tab in #todo-tabs is visually distinct from a task tab. */
+#todo-tools .orca-tab.todo-tab-draft { border-color: var(--chip-line); border-style: dashed; background: var(--soft); color: var(--accent-text); }
+#todo-tools .orca-tab.todo-tab-draft:has(.orca-tab-btn[aria-selected="true"]) { border-color: var(--accent); border-style: solid; background: var(--surface); color: var(--accent-text); }
 #todo-orca-open { margin-left: auto; }
 /* A-9: the button "Orca に渡す" in the header of a task is filled while the pane under the detail is open. */
 #todo-orca-open[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); }
@@ -609,8 +612,8 @@ button.review-chip:hover { background: var(--hover); }
 @keyframes spin { to { transform: rotate(360deg); } }
 .text-btn.primary .spin { border-color: var(--accent-dim); border-top-color: #fff; }
 .review-add { display: inline-flex; align-items: center; gap: 6px; }
-/* The page of Claude's draft of a Todo (ts/todo-draft.ts), in the place of the list: the draft like the task detail, project, date and labels beside it. */
-#todo-main.drafting { display: flex; flex-direction: column; overflow: hidden; padding-bottom: 16px; }
+/* The draft of a Todo from a Slack message (ts/todo-draft.ts), in a tab of #todo-pane: the draft like the task detail, project, date and labels beside it. */
+#todo-pane:has(#todo-draft) { display: flex; flex-direction: column; overflow: hidden; padding-bottom: 16px; }
 .draft { flex: 1; min-height: 0; display: flex; overflow: hidden; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
 .draft:focus { outline: none; }
 .draft-todo { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) 280px; grid-template-rows: auto minmax(0, 1fr) auto; min-width: 0; min-height: 0; }
