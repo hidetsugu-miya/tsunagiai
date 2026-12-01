@@ -313,7 +313,7 @@ export const threadDetail = (subject: string, body: string, unread: boolean): Th
       fromName: "Alice",
       fromAddress: "alice@example.com",
       to: account,
-      toLabel: "To 自分",
+      toLabel: `To 自分 <${account}>`,
       dateMs: Date.now() - 60_000,
       snippet: body,
       html: false,
