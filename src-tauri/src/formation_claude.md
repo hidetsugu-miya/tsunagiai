@@ -81,7 +81,7 @@
 
 - リーダーと子は、Orca の orchestration で連絡し合います。このフォーメーションの Run と、子ごとの Dispatch が宛先です。
 - Run の id と子の Dispatch の id は、`formation_launch` の答えの `runId` と `dispatchId` にあります。控えておきます。
-- 起動し直したときは、このフォルダの `formation.json` を読みます。`runId` が Run の id で、`dispatches` が子の名前ごとの Dispatch の id です。子に送る前と、子を待つ前に、`orca orchestration run-use --id {runId} --json` を一度走らせて、この端末でその Run を引き継ぎます。
+- 起動し直したときは、このフォルダの `formation.json` を読みます。`runId` が Run の id で、`dispatches` が子の名前ごとの Dispatch の id です。`formation_launch` は、この端末がまだその Run を担当していなければ自動で引き継ぎます。子を起動せずに先に子へ送る（`send`）か子を待つ（`check`）ときは、その前に `orca orchestration run-use --id {runId} --json` を一度走らせて、この端末でその Run を引き継ぎます。
 - 子への指示は `orca orchestration send --run {runId} --to dispatch:{dispatchId}` で送ります。`--subject` が最初の行、`--body-file -` が残りの行です。
 - 子の返事は、`orca orchestration check --run {runId} --wait --timeout-ms 540000 --json` で受け取ります。バックグラウンドで走らせて終わりを待ち、読んだら走らせ直します。同時に二つは走らせません。
 - 子には、最初の指示の前に Orca の説明が付きます。子はそれに従って送り、受け取ります。

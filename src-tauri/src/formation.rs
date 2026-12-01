@@ -1442,6 +1442,35 @@ fn run_create_args(formation: &str, environment: &str, from: Option<&str>) -> Ve
     )
 }
 
+fn run_current_args(environment: &str, from: Option<&str>) -> Vec<String> {
+    on(
+        from_leader(
+            vec![
+                "orchestration".into(),
+                "run-current".into(),
+                "--json".into(),
+            ],
+            from,
+        ),
+        environment,
+    )
+}
+
+fn run_use_args(run_id: &str, environment: &str, from: Option<&str>) -> Vec<String> {
+    on(
+        from_leader(
+            vec![
+                "orchestration".into(),
+                "run-use".into(),
+                format!("--id={run_id}"),
+                "--json".into(),
+            ],
+            from,
+        ),
+        environment,
+    )
+}
+
 fn task_create_args(
     run_id: &str,
     formation: &str,
@@ -1622,7 +1651,7 @@ fn pane_key_of_terminal(list: &Value, handle: &str) -> Option<String> {
     Some(key)
 }
 
-/// The Run of `formation`: the one `formation.json` holds, else a new one (`run-create`), kept there. The Run is bound to the sender's terminal, the leader's: `from` names it (`leader_terminal`), and without it Orca looks for `ORCA_TERMINAL_HANDLE`, which the leader's terminal gives the `tsunagiai-mcp` of its Claude Code, then guesses from the working folder (Orca 1.4.280, `terminal-identity.js`). Children launched side by side share one Run: the lock of the file `RUN_LOCK` is held while it is read and made.
+/// The Run of `formation`: the one `formation.json` holds (re-bound to the leader's terminal with `run-use` when `run-current` does not already name it, so a restarted leader takes over without cancelling an active `check --wait`, #1782), else a new one (`run-create`), kept there. The Run is bound to the sender's terminal, the leader's: `from` names it (`leader_terminal`), and without it Orca looks for `ORCA_TERMINAL_HANDLE`, which the leader's terminal gives the `tsunagiai-mcp` of its Claude Code, then guesses from the working folder (Orca 1.4.280, `terminal-identity.js`). Children launched side by side share one Run: the lock of the file `RUN_LOCK` is held while it is read and made.
 fn ensure_run(
     config: &Path,
     formation: &str,
@@ -1633,6 +1662,12 @@ fn ensure_run(
     let _held = lock_file(config, formation, RUN_LOCK)?;
     if let Some(id) = read_meta(config, formation)?.run_id {
         check_orca_id(&id)?;
+        let current = write(&run_current_args(environment, from))?;
+        let current_id =
+            orca::text_of(&current, "runId").or_else(|| orca::text_of(&current["run"], "id"));
+        if current_id != Some(id.as_str()) {
+            write(&run_use_args(&id, environment, from))?;
+        }
         return Ok(id);
     }
     let id = orca_id_of(
@@ -8090,6 +8125,8 @@ mod tests {
         calls.run(args)?;
         Ok(match args[1].as_str() {
             "run-create" => json!({"runId": "run_1"}),
+            "run-current" => json!({"runId": "run_1"}),
+            "run-use" => json!({"runId": "run_1"}),
             "task-create" => json!({"taskId": "task_1", "status": "ready"}),
             "dispatch" => json!({
                 "dispatch": {"id": "ctx_1", "status": "dispatched"},
@@ -8114,13 +8151,14 @@ mod tests {
             ("run_1", "ctx_1")
         );
         dispatch_child(&config, F, "b", "term_b", LOCAL, None, &write).unwrap();
-        // One Run for both; a task and a Dispatch for each.
+        // One Run for both; the second child confirms `run-current` matches without calling `run-use`.
         assert_eq!(
             orca.names(),
             [
                 "orchestration run-create",
                 "orchestration task-create",
                 "orchestration dispatch",
+                "orchestration run-current",
                 "orchestration task-create",
                 "orchestration dispatch",
             ]
@@ -8133,6 +8171,7 @@ mod tests {
             calls[2],
             dispatch_args("run_1", "task_1", "term_a", LOCAL, None)
         );
+        assert_eq!(calls[3], run_current_args(LOCAL, None));
         assert!(calls[2].contains(&"--return-preamble".to_owned()));
         assert!(!calls[2].contains(&"--inject".to_owned()));
         assert!(calls[2].contains(&"--environment=local".to_owned()));
@@ -8141,6 +8180,103 @@ mod tests {
         assert_eq!(meta.dispatches["a"], "ctx_1");
         assert_eq!(meta.dispatches["b"], "ctx_1");
         std::fs::remove_dir_all(&config).unwrap();
+    }
+
+    #[test]
+    fn run_current_and_run_use_args_carry_from_and_environment() {
+        assert_eq!(
+            run_current_args(LOCAL, Some("term_leader")),
+            [
+                "orchestration",
+                "run-current",
+                "--from=term_leader",
+                "--json",
+                "--environment=local",
+            ]
+        );
+        assert_eq!(
+            run_current_args("studio", None),
+            [
+                "orchestration",
+                "run-current",
+                "--json",
+                "--environment=studio",
+            ]
+        );
+        assert_eq!(
+            run_use_args("run_1", LOCAL, Some("term_leader")),
+            [
+                "orchestration",
+                "run-use",
+                "--id=run_1",
+                "--from=term_leader",
+                "--json",
+                "--environment=local",
+            ]
+        );
+        assert_eq!(
+            run_use_args("run_1", "studio", None),
+            [
+                "orchestration",
+                "run-use",
+                "--id=run_1",
+                "--json",
+                "--environment=studio",
+            ]
+        );
+    }
+
+    #[test]
+    fn ensure_run_reclaims_an_existing_run_only_when_run_current_differs() {
+        // Already coordinating the same Run: `run-use` must not be called (it cancels active `check --wait`).
+        let config = temp_dir("ensure-run-same");
+        std::fs::create_dir_all(dir(&config, F)).unwrap();
+        update_meta(&config, F, |meta| meta.run_id = Some("run_1".into())).unwrap();
+        let orca = Calls::new();
+        let id = ensure_run(&config, F, LOCAL, Some("term_leader"), &|args| {
+            orca.run(args)?;
+            Ok(json!({"runId": "run_1"}))
+        })
+        .unwrap();
+        assert_eq!(id, "run_1");
+        assert_eq!(orca.names(), ["orchestration run-current"]);
+        assert_eq!(
+            orca.0.borrow()[0],
+            run_current_args(LOCAL, Some("term_leader"))
+        );
+        std::fs::remove_dir_all(&config).unwrap();
+
+        // After a leader restart (`run-current` returns `null`): `run-use --id=run_1` is called with `--from`.
+        for current_reply in [
+            Value::Null,
+            json!({}),
+            json!({"runId": null}),
+            json!({"runId": "run_other"}),
+        ] {
+            let config = temp_dir("ensure-run-reclaim");
+            std::fs::create_dir_all(dir(&config, F)).unwrap();
+            update_meta(&config, F, |meta| meta.run_id = Some("run_1".into())).unwrap();
+            let orca = Calls::new();
+            let id = ensure_run(&config, F, LOCAL, Some("term_new"), &|args| {
+                orca.run(args)?;
+                Ok(match args[1].as_str() {
+                    "run-current" => current_reply.clone(),
+                    "run-use" => json!({"runId": "run_1", "objective": "formation formation"}),
+                    _ => json!({}),
+                })
+            })
+            .unwrap();
+            assert_eq!(id, "run_1");
+            assert_eq!(
+                orca.names(),
+                ["orchestration run-current", "orchestration run-use"],
+                "for current_reply={current_reply}"
+            );
+            let calls = orca.0.borrow();
+            assert_eq!(calls[0], run_current_args(LOCAL, Some("term_new")));
+            assert_eq!(calls[1], run_use_args("run_1", LOCAL, Some("term_new")));
+            std::fs::remove_dir_all(&config).unwrap();
+        }
     }
 
     #[test]
