@@ -3354,21 +3354,64 @@ fn parse_raw_diff(bytes: &[u8]) -> Result<Vec<RawDiffEntry>, Refusal> {
     Ok(entries)
 }
 
-fn git_bytes(args: &[String]) -> Result<Vec<u8>, String> {
-    let out = Command::new("git")
+/// Maximum raw bytes read from `git diff --raw --no-renames --no-ext-diff -z` in `collect_skill_patches`.
+const SKILL_PATCH_MAX_DIFF_BYTES: usize = 1024 * 1024;
+
+enum GitReadError {
+    TooLarge,
+    Failed(String),
+}
+
+fn git_bytes_limited(args: &[String], limit: usize) -> Result<Vec<u8>, GitReadError> {
+    use std::io::Read;
+    let mut child = Command::new("git")
         .args(args)
         .env("GIT_OPTIONAL_LOCKS", "0")
         .stdin(Stdio::null())
-        .output()
-        .map_err(|e| format!("git を起動できません: {e}"))?;
-    if out.status.success() {
-        return Ok(out.stdout);
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| GitReadError::Failed(format!("git を起動できません: {e}")))?;
+    let mut stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| GitReadError::Failed("git の標準出力を開けません".to_owned()))?;
+    let mut stderr = child.stderr.take();
+    // Drain stderr on a background thread (capped) so git cannot block on a full stderr pipe.
+    let stderr_task = std::thread::spawn(move || {
+        let mut err_buf = Vec::new();
+        if let Some(s) = stderr.take() {
+            let _ = s.take(64 * 1024).read_to_end(&mut err_buf);
+        }
+        err_buf
+    });
+    let mut buf = Vec::new();
+    let read_res = stdout
+        .by_ref()
+        .take((limit as u64).saturating_add(1))
+        .read_to_end(&mut buf);
+    drop(stdout);
+    if read_res.is_ok() && buf.len() > limit {
+        let _ = child.kill();
+        let _ = child.wait();
+        let _ = stderr_task.join();
+        return Err(GitReadError::TooLarge);
     }
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    Err(stderr
-        .lines()
-        .next()
-        .map_or_else(|| "git が失敗しました".to_owned(), str::to_owned))
+    let status = child
+        .wait()
+        .map_err(|e| GitReadError::Failed(format!("git の終了を待てません: {e}")))?;
+    let err_buf = stderr_task.join().unwrap_or_default();
+    read_res.map_err(|e| GitReadError::Failed(format!("git の出力を読めません: {e}")))?;
+    if status.success() {
+        return Ok(buf);
+    }
+    let stderr_text = String::from_utf8_lossy(&err_buf);
+    Err(GitReadError::Failed(
+        stderr_text
+            .lines()
+            .next()
+            .map_or_else(|| "git が失敗しました".to_owned(), str::to_owned),
+    ))
 }
 
 /// Extracts and validates the `skills/**/*.md` patch set between `base` and `head` in `worktree`.
@@ -3391,10 +3434,15 @@ fn collect_skill_patches(
         "diff".to_owned(),
         "--raw".to_owned(),
         "--no-renames".to_owned(),
+        "--no-ext-diff".to_owned(),
         "-z".to_owned(),
         format!("{base}..{head}"),
+        "--".to_owned(),
     ];
-    let raw = git_bytes(&diff_args).map_err(|e| Refusal::failed(STEP_PLUGIN_DIFF, e))?;
+    let raw = git_bytes_limited(&diff_args, SKILL_PATCH_MAX_DIFF_BYTES).map_err(|e| match e {
+        GitReadError::TooLarge => Refusal::from("差分が大きすぎます".to_owned()),
+        GitReadError::Failed(msg) => Refusal::failed(STEP_PLUGIN_DIFF, msg),
+    })?;
     let entries = parse_raw_diff(&raw)?;
     if entries.is_empty() {
         return Err(Refusal::from(
@@ -3419,14 +3467,15 @@ fn collect_skill_patches(
                     format!("{head}:{}", entry.path),
                 ];
                 let bytes =
-                    git_bytes(&show_args).map_err(|e| Refusal::failed(STEP_PLUGIN_DIFF, e))?;
-                if bytes.len() > crate::plugins::SKILL_PATCH_MAX_FILE_BYTES {
-                    return Err(Refusal::from(format!(
-                        "ファイルサイズの上限（{} KiB）を超えています: {}",
-                        crate::plugins::SKILL_PATCH_MAX_FILE_BYTES / 1024,
-                        entry.path
-                    )));
-                }
+                    git_bytes_limited(&show_args, crate::plugins::SKILL_PATCH_MAX_FILE_BYTES)
+                        .map_err(|e| match e {
+                            GitReadError::TooLarge => Refusal::from(format!(
+                                "ファイルサイズの上限（{} KiB）を超えています: {}",
+                                crate::plugins::SKILL_PATCH_MAX_FILE_BYTES / 1024,
+                                entry.path
+                            )),
+                            GitReadError::Failed(msg) => Refusal::failed(STEP_PLUGIN_DIFF, msg),
+                        })?;
                 let content = String::from_utf8(bytes).map_err(|_| {
                     Refusal::from(format!(
                         "UTF-8 テキストではないため取り込めません: {}",
@@ -16187,6 +16236,18 @@ mod tests {
         let head_bin = run_git(&["rev-parse", "HEAD"]);
         assert!(collect_skill_patches(&repo, &head_mcp, &head_bin).is_err());
 
+        // Commit adding an oversized blob (> SKILL_PATCH_MAX_FILE_BYTES) is refused during bounded read.
+        let oversized = vec![b'a'; crate::plugins::SKILL_PATCH_MAX_FILE_BYTES + 1];
+        std::fs::write(repo.join("skills/s1/huge.md"), &oversized).unwrap();
+        run_git(&["add", "skills/s1/huge.md"]);
+        run_git(&["commit", "-m", "oversized"]);
+        let head_huge = run_git(&["rev-parse", "HEAD"]);
+        let huge_err = collect_skill_patches(&repo, &head_bin, &head_huge).unwrap_err();
+        assert!(
+            huge_err.error.contains("ファイルサイズの上限"),
+            "unexpected err: {huge_err:?}"
+        );
+
         // Commit adding executable mode (100755) under skills/ is refused.
         #[cfg(unix)]
         {
@@ -16200,7 +16261,7 @@ mod tests {
             run_git(&["add", "skills/s1/exec.md"]);
             run_git(&["commit", "-m", "bad exec"]);
             let head_exec = run_git(&["rev-parse", "HEAD"]);
-            assert!(collect_skill_patches(&repo, &head_bin, &head_exec).is_err());
+            assert!(collect_skill_patches(&repo, &head_huge, &head_exec).is_err());
 
             // Commit adding a symlink (120000) under skills/ is refused.
             std::os::unix::fs::symlink("SKILL.md", repo.join("skills/s1/sym.md")).unwrap();

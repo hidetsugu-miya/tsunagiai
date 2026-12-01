@@ -24,6 +24,7 @@ interface PaneTab {
   file?: string;
   startedAt?: number;
   reattach?: boolean;
+  launch?: number;
 }
 
 export interface RunningPluginTab {
@@ -162,7 +163,7 @@ export function restorePluginTabs(): Promise<void> {
             continue;
           }
           const title = nextTitle(o, session.agent);
-          o.tabs.push({ id: session.id, title, agent: session.agent, startedAt: session.startedAt, reattach: true });
+          o.tabs.push({ id: session.id, title, agent: session.agent, startedAt: session.startedAt, reattach: true, launch: session.launch });
           if (o.active === "") o.active = session.id;
           open.set(folder, o);
           added = true;
@@ -211,6 +212,13 @@ function openFile(folder: string, relative: string) {
   notifyTabsChange();
 }
 
+// Closes the terminal instance for an agent tab, or directly closes a restored daemon PTY that was never shown yet.
+function closeAgentTab(tab: PaneTab) {
+  if (!closeClaudeCode(tab.id, OWNER) && tab.launch !== undefined) {
+    invoke("claude_code_close", { id: tab.id, launch: tab.launch }).catch(() => {});
+  }
+}
+
 // Ends the pane `id` of the plugin `folder` (for a file, closes its editor, which saves the typing first and stays when that fails) and takes its tab away; the tab next to it is shown in its place.
 async function closeTab(folder: string, id: string) {
   const tab = open.get(folder)?.tabs.find((t) => t.id === id);
@@ -218,7 +226,7 @@ async function closeTab(folder: string, id: string) {
   if (tab.file !== undefined) {
     if (!(await closeEditor(folder, tab.file))) return;
   } else {
-    closeClaudeCode(id, OWNER);
+    closeAgentTab(tab);
   }
   // The tabs may have changed while the editor saved.
   const o = open.get(folder);
@@ -365,7 +373,7 @@ async function loadPlugins() {
   let dropped = false;
   for (const [folder, o] of [...open]) {
     if (list.some((p) => p.folder === folder)) continue;
-    for (const t of o.tabs) if (t.file === undefined) closeClaudeCode(t.id, OWNER);
+    for (const t of o.tabs) if (t.file === undefined) closeAgentTab(t);
     open.delete(folder);
     dropPlugin(folder);
     if (selected === folder) selected = null;

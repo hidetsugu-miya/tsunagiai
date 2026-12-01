@@ -3840,6 +3840,28 @@ describe("settings: plugins (the Plugins tab, A-51)", () => {
     expect(restarted).toMatchObject({ id: "plugin:alpha/2", builtinTools: true, permissionMode: "auto", agent: "claude" });
     expect((await callsOf("claude_code_attach")).length).toBe(1);
   });
+
+  // Closing an unshown restored tab must still call claude_code_close with its launch so the daemon process does not leak.
+  it("closes an unshown restored plugin tab via claude_code_close with id and launch", async () => {
+    await openPlugins([plugin("alpha")], {
+      claude_code_list: [
+        { id: "plugin:alpha/2", agent: "claude", launch: 5, startedAt: Date.now() - 20_000 },
+        { id: "plugin:alpha/3", agent: "agy", launch: 9, startedAt: Date.now() - 10_000 },
+      ],
+    });
+    const close = await mock("claude_code_close", null);
+    await waitForCount("#plugin-list .plugin-row", 1);
+    await row(1).click();
+    await waitForCalls("claude_code_attach", 1);
+    expect(await tabs()).toEqual(["Claude Code", "Antigravity"]);
+
+    // Close the second tab without ever showing it.
+    await $("#plugin-tabs .plugin-tab:nth-child(2) .plugin-tab-close").click();
+    const [closed] = await waitForCalls(close, 1);
+    expect(closed).toEqual({ id: "plugin:alpha/3", launch: 9 });
+    expect((await callsOf("claude_code_attach")).length).toBe(1);
+    expect(await tabs()).toEqual(["Claude Code"]);
+  });
 });
 
 describe("settings: Antigravity (A-53)", () => {

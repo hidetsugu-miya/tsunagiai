@@ -1066,11 +1066,12 @@ export function pruneTerminals(keep: (id: string, source: TermSource) => boolean
 export const whenStarted = (id: string) => (instances.get(id)?.ready ?? Promise.resolve(null)).then(() => {});
 
 // Forgets the terminal of the handle `id` that the pane `owner` made (its session was forgotten, or the pane shows another). One the Orca screen took since stays: it is the screen's to forget.
-export function releaseTerminal(id: string, owner: string) {
+export function releaseTerminal(id: string, owner: string): boolean {
   const instance = instances.get(id);
-  if (!instance || instance.owner !== owner) return;
+  if (!instance || instance.owner !== owner) return false;
   hideTerminals(owner);
   dropTerminal(id);
+  return true;
 }
 
 // Gives the terminal of the handle `id` that the pane `owner` showed back to the Orca screen, hidden, and hides what `owner` waits to show. The keys not sent yet stay (A-12): the screen forgets the terminal when its session leaves Orca's list (`pruneTerminals`).

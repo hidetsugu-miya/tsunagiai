@@ -60,9 +60,9 @@ export function hideClaudeCode(owner: string) {
   hideTerminals(owner);
 }
 
-// Forgets the terminal `id` of the pane `owner` and ends its process.
-export function closeClaudeCode(id: string, owner: string) {
-  releaseTerminal(id, owner);
+// Forgets the terminal `id` of the pane `owner` and ends its process. Returns whether an instance was registered and closed.
+export function closeClaudeCode(id: string, owner: string): boolean {
+  return releaseTerminal(id, owner);
 }
 
 // Resolves when the start of the process of the pane `id` has answered, so a screen can leave a restart alone until then.

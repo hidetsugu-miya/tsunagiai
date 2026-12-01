@@ -6,7 +6,7 @@
 //! (`list`, `start`, `attach`, `detach`, `input`, `resize`, `close`).
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     io::{Read, Write},
     path::{Path, PathBuf},
     sync::{
@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     net::{UnixListener, UnixStream},
-    sync::{mpsc as tokio_mpsc, Notify},
+    sync::Notify,
     time::timeout,
 };
 
@@ -54,9 +54,9 @@ const READ_BUFFER: usize = 16 * 1024;
 /// How long to wait for the initial request line on a newly accepted connection.
 #[cfg(unix)]
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
-/// Channel capacity for live output events sent to an attached client.
+/// How long an unattached session's final snapshot and exit status are kept for a late `attach`.
 #[cfg(unix)]
-const ATTACH_CHANNEL_CAPACITY: usize = 512;
+const ENDED_RETENTION: Duration = Duration::from_secs(5);
 
 /// Returns `<config_dir>/pty-daemon.sock`.
 pub fn socket_path(config_dir: &Path) -> PathBuf {
@@ -236,17 +236,19 @@ pub enum StreamEvent {
 
 // ---- scrollback ring buffer ----
 
-/// Bounded UTF-8 scrollback buffer. When capacity is exceeded, bytes are dropped from the front
-/// while preserving valid UTF-8 character boundaries.
+/// Bounded UTF-8 scrollback buffer. When capacity is exceeded, chunks are dropped from the front
+/// in O(chunk length) while preserving valid UTF-8 character boundaries.
 struct Scrollback {
-    buf: String,
+    chunks: VecDeque<String>,
+    total_bytes: usize,
     limit: usize,
 }
 
 impl Scrollback {
     fn new(limit: usize) -> Self {
         Self {
-            buf: String::new(),
+            chunks: VecDeque::new(),
+            total_bytes: 0,
             limit,
         }
     }
@@ -257,19 +259,58 @@ impl Scrollback {
         }
         if data.len() >= self.limit {
             let start = ceil_char_boundary(data, data.len() - self.limit);
-            self.buf.clear();
-            self.buf.push_str(&data[start..]);
+            self.chunks.clear();
+            let tail = &data[start..];
+            if tail.is_empty() {
+                self.total_bytes = 0;
+            } else {
+                self.total_bytes = tail.len();
+                self.chunks.push_back(tail.to_owned());
+            }
             return;
         }
-        self.buf.push_str(data);
-        if self.buf.len() > self.limit {
-            let cut = ceil_char_boundary(&self.buf, self.buf.len() - self.limit);
-            self.buf.drain(..cut);
+        self.total_bytes += data.len();
+        self.chunks.push_back(data.to_owned());
+        while self.total_bytes > self.limit {
+            let excess = self.total_bytes - self.limit;
+            let Some(front) = self.chunks.front_mut() else {
+                self.total_bytes = 0;
+                break;
+            };
+            if front.len() <= excess {
+                self.total_bytes -= front.len();
+                self.chunks.pop_front();
+            } else {
+                let cut = ceil_char_boundary(front, excess);
+                if cut >= front.len() {
+                    self.total_bytes -= front.len();
+                    self.chunks.pop_front();
+                } else {
+                    front.drain(..cut);
+                    self.total_bytes -= cut;
+                    break;
+                }
+            }
         }
     }
 
     fn snapshot(&self) -> String {
-        self.buf.clone()
+        let mut out = String::with_capacity(self.total_bytes);
+        for chunk in &self.chunks {
+            out.push_str(chunk);
+        }
+        out
+    }
+
+    #[cfg(unix)]
+    fn take_all(&mut self) -> Option<String> {
+        if self.chunks.is_empty() {
+            return None;
+        }
+        let out = self.snapshot();
+        self.chunks.clear();
+        self.total_bytes = 0;
+        Some(out)
     }
 }
 
@@ -460,15 +501,32 @@ pub fn spawn_daemon(_mcp_bin: &Path, _config_dir: &Path) -> Result<std::process:
 // ---- session management (unix) ----
 
 #[cfg(unix)]
+struct SubscriberQueue {
+    pending: Scrollback,
+    ended: Option<StreamEvent>,
+    closed: bool,
+}
+
+#[cfg(unix)]
 struct Subscriber {
     id: u64,
-    tx: tokio_mpsc::Sender<StreamEvent>,
+    queue: Arc<Mutex<SubscriberQueue>>,
+    notify: Arc<Notify>,
+}
+
+#[cfg(unix)]
+fn close_subscriber(sub: Subscriber) {
+    let mut q = sub.queue.lock().unwrap_or_else(|e| e.into_inner());
+    q.closed = true;
+    drop(q);
+    sub.notify.notify_one();
 }
 
 #[cfg(unix)]
 struct OutputState {
     scrollback: Scrollback,
     subscriber: Option<Subscriber>,
+    ended: Option<StreamEvent>,
 }
 
 #[cfg(unix)]
@@ -482,6 +540,45 @@ struct Session {
     pgid: i32,
     ended: Arc<AtomicBool>,
     output: Arc<Mutex<OutputState>>,
+}
+
+#[cfg(unix)]
+struct FinishedSession {
+    agent: String,
+    launch: u64,
+    started_at: u64,
+    snapshot: String,
+    ended: StreamEvent,
+    finished_at: Instant,
+}
+
+#[cfg(unix)]
+struct SessionStore {
+    running: HashMap<String, Arc<Session>>,
+    finished: HashMap<String, FinishedSession>,
+}
+
+#[cfg(unix)]
+impl SessionStore {
+    fn purge_expired(&mut self) {
+        self.finished
+            .retain(|_, f| f.finished_at.elapsed() <= ENDED_RETENTION);
+    }
+}
+
+#[cfg(unix)]
+enum AttachResult {
+    Live {
+        session: Arc<Session>,
+        attach_id: u64,
+        response: Response,
+        queue: Arc<Mutex<SubscriberQueue>>,
+        notify: Arc<Notify>,
+    },
+    AlreadyEnded {
+        response: Response,
+        ended: StreamEvent,
+    },
 }
 
 #[cfg(unix)]
@@ -500,7 +597,7 @@ struct StartParams {
 
 #[cfg(unix)]
 struct DaemonState {
-    sessions: Mutex<HashMap<String, Arc<Session>>>,
+    sessions: Mutex<SessionStore>,
     next_launch: AtomicU64,
     next_attach: AtomicU64,
     active_clients: AtomicUsize,
@@ -511,7 +608,10 @@ struct DaemonState {
 impl DaemonState {
     fn new() -> Self {
         Self {
-            sessions: Mutex::new(HashMap::new()),
+            sessions: Mutex::new(SessionStore {
+                running: HashMap::new(),
+                finished: HashMap::new(),
+            }),
             next_launch: AtomicU64::new(0),
             next_attach: AtomicU64::new(0),
             active_clients: AtomicUsize::new(0),
@@ -519,17 +619,18 @@ impl DaemonState {
         }
     }
 
-    fn lock_sessions(&self) -> std::sync::MutexGuard<'_, HashMap<String, Arc<Session>>> {
+    fn lock_sessions(&self) -> std::sync::MutexGuard<'_, SessionStore> {
         self.sessions.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     fn is_idle(&self) -> bool {
-        self.active_clients.load(Ordering::SeqCst) == 0 && self.lock_sessions().is_empty()
+        self.active_clients.load(Ordering::SeqCst) == 0 && self.lock_sessions().running.is_empty()
     }
 
     fn list(&self) -> Vec<SessionInfo> {
         let mut items: Vec<SessionInfo> = self
             .lock_sessions()
+            .running
             .values()
             .map(|s| SessionInfo {
                 id: s.id.clone(),
@@ -618,6 +719,7 @@ impl DaemonState {
         let output = Arc::new(Mutex::new(OutputState {
             scrollback: Scrollback::new(SCROLLBACK_LIMIT),
             subscriber: None,
+            ended: None,
         }));
         let session = Arc::new(Session {
             id: params.id.clone(),
@@ -631,7 +733,12 @@ impl DaemonState {
             output: output.clone(),
         });
 
-        let old = self.lock_sessions().insert(params.id.clone(), session);
+        let old = {
+            let mut store = self.lock_sessions();
+            store.purge_expired();
+            store.finished.remove(&params.id);
+            store.running.insert(params.id.clone(), session)
+        };
         if let Some(old) = old {
             stop_later(old.pgid, old.ended.clone());
         }
@@ -647,54 +754,99 @@ impl DaemonState {
         Ok((launch, started_at))
     }
 
-    fn attach(
-        &self,
-        id: &str,
-        expected_launch: Option<u64>,
-    ) -> Result<
-        (
-            Arc<Session>,
-            u64,
-            Response,
-            tokio_mpsc::Receiver<StreamEvent>,
-        ),
-        String,
-    > {
+    fn attach(&self, id: &str, expected_launch: Option<u64>) -> Result<AttachResult, String> {
         check_id(id)?;
         let session = {
-            let sessions = self.lock_sessions();
-            let Some(session) = sessions.get(id) else {
-                return Err("セッションが見つかりません".to_owned());
-            };
-            if expected_launch.is_some_and(|l| session.launch != l) {
+            let mut store = self.lock_sessions();
+            store.purge_expired();
+            if let Some(session) = store.running.get(id) {
+                if expected_launch.is_some_and(|l| session.launch != l) {
+                    return Err("セッションが見つかりません".to_owned());
+                }
+                Arc::clone(session)
+            } else if let Some(finished) = store.finished.get(id) {
+                if expected_launch.is_some_and(|l| finished.launch != l) {
+                    return Err("セッションが見つかりません".to_owned());
+                }
+                let finished = store.finished.remove(id).unwrap();
+                let resp = Response::attached(
+                    finished.launch,
+                    finished.agent,
+                    finished.started_at,
+                    finished.snapshot,
+                );
+                return Ok(AttachResult::AlreadyEnded {
+                    response: resp,
+                    ended: finished.ended,
+                });
+            } else {
                 return Err("セッションが見つかりません".to_owned());
             }
-            Arc::clone(session)
         };
         let attach_id = self.next_attach.fetch_add(1, Ordering::SeqCst) + 1;
-        let (tx, rx) = tokio_mpsc::channel(ATTACH_CHANNEL_CAPACITY);
-        let snapshot = {
+        let queue = Arc::new(Mutex::new(SubscriberQueue {
+            pending: Scrollback::new(SCROLLBACK_LIMIT),
+            ended: None,
+            closed: false,
+        }));
+        let notify = Arc::new(Notify::new());
+        let (snapshot, already_ended, old_sub) = {
             let mut out = session.output.lock().unwrap_or_else(|e| e.into_inner());
             let snap = out.scrollback.snapshot();
-            // Replacing `subscriber` drops the previous sender, ending any older attach stream.
-            out.subscriber = Some(Subscriber { id: attach_id, tx });
-            snap
+            if let Some(ended) = out.ended.clone() {
+                (snap, Some(ended), None)
+            } else {
+                let old = out.subscriber.replace(Subscriber {
+                    id: attach_id,
+                    queue: Arc::clone(&queue),
+                    notify: Arc::clone(&notify),
+                });
+                (snap, None, old)
+            }
         };
+        if let Some(old) = old_sub {
+            close_subscriber(old);
+        }
         let resp = Response::attached(
             session.launch,
             session.agent.clone(),
             session.started_at,
             snapshot,
         );
-        Ok((session, attach_id, resp, rx))
+        if let Some(ended) = already_ended {
+            let mut store = self.lock_sessions();
+            if store
+                .finished
+                .get(id)
+                .is_some_and(|f| f.launch == session.launch)
+            {
+                store.finished.remove(id);
+            }
+            return Ok(AttachResult::AlreadyEnded {
+                response: resp,
+                ended,
+            });
+        }
+        Ok(AttachResult::Live {
+            session,
+            attach_id,
+            response: resp,
+            queue,
+            notify,
+        })
     }
 
     fn detach(&self, id: &str) -> Result<(), String> {
         check_id(id)?;
-        let session = self.lock_sessions().get(id).cloned();
+        let session = self.lock_sessions().running.get(id).cloned();
         if let Some(session) = session {
-            let mut out = session.output.lock().unwrap_or_else(|e| e.into_inner());
-            out.subscriber = None;
+            let old = {
+                let mut out = session.output.lock().unwrap_or_else(|e| e.into_inner());
+                out.subscriber.take()
+            };
+            if let Some(old) = old {
+                close_subscriber(old);
+            }
         }
         Ok(())
     }
@@ -702,7 +854,7 @@ impl DaemonState {
     fn input(&self, id: &str, text: String) -> Result<(), String> {
         check_id(id)?;
         check_input(&text)?;
-        let session = self.lock_sessions().get(id).cloned();
+        let session = self.lock_sessions().running.get(id).cloned();
         let Some(session) = session else {
             return Err("セッションが見つかりません".to_owned());
         };
@@ -715,7 +867,7 @@ impl DaemonState {
     fn resize(&self, id: &str, rows: u16, cols: u16) -> Result<(), String> {
         check_id(id)?;
         check_size(rows, cols)?;
-        let session = self.lock_sessions().get(id).cloned();
+        let session = self.lock_sessions().running.get(id).cloned();
         let Some(session) = session else {
             return Err("セッションが見つかりません".to_owned());
         };
@@ -733,12 +885,20 @@ impl DaemonState {
     fn close(&self, id: &str, launch: Option<u64>) -> Result<(), String> {
         check_id(id)?;
         let removed = {
-            let mut sessions = self.lock_sessions();
-            let matches = sessions
+            let mut store = self.lock_sessions();
+            if store
+                .finished
+                .get(id)
+                .is_some_and(|f| launch.is_none_or(|l| f.launch == l))
+            {
+                store.finished.remove(id);
+            }
+            let matches = store
+                .running
                 .get(id)
                 .is_some_and(|s| launch.is_none_or(|l| s.launch == l));
             if matches {
-                sessions.remove(id)
+                store.running.remove(id)
             } else {
                 None
             }
@@ -750,12 +910,34 @@ impl DaemonState {
         Ok(())
     }
 
-    fn forget(&self, id: &str, launch: u64) {
-        let mut sessions = self.lock_sessions();
-        if sessions.get(id).is_some_and(|s| s.launch == launch) {
-            sessions.remove(id);
+    fn finish(
+        &self,
+        id: &str,
+        launch: u64,
+        snapshot: String,
+        ended: StreamEvent,
+        had_subscriber: bool,
+    ) {
+        let mut store = self.lock_sessions();
+        store.purge_expired();
+        if store.running.get(id).is_some_and(|s| s.launch == launch) {
+            if let Some(session) = store.running.remove(id) {
+                if !had_subscriber {
+                    store.finished.insert(
+                        id.to_owned(),
+                        FinishedSession {
+                            agent: session.agent.clone(),
+                            launch: session.launch,
+                            started_at: session.started_at,
+                            snapshot,
+                            ended,
+                            finished_at: Instant::now(),
+                        },
+                    );
+                }
+            }
         }
-        drop(sessions);
+        drop(store);
         self.idle_notify.notify_one();
     }
 }
@@ -792,35 +974,54 @@ fn run_reader(
     let status = child.wait();
     ended.store(true, Ordering::SeqCst);
     let end_event = ended_event(status, agent);
-    {
+    let (snapshot, had_subscriber) = {
         let mut out = output.lock().unwrap_or_else(|e| e.into_inner());
+        out.ended = Some(end_event.clone());
         if let Some(sub) = out.subscriber.take() {
-            let _ = sub.tx.try_send(end_event);
+            let mut q = sub.queue.lock().unwrap_or_else(|e| e.into_inner());
+            q.ended = Some(end_event.clone());
+            drop(q);
+            sub.notify.notify_one();
+            (String::new(), true)
+        } else {
+            (out.scrollback.snapshot(), false)
         }
-    }
-    state.forget(id, launch);
+    };
+    state.finish(id, launch, snapshot, end_event, had_subscriber);
 }
 
 #[cfg(unix)]
 fn push_output(output: &Mutex<OutputState>, data: String) {
     let mut out = output.lock().unwrap_or_else(|e| e.into_inner());
     out.scrollback.push(&data);
+    let mut drop_sub = false;
     if let Some(sub) = &out.subscriber {
-        if sub.tx.try_send(StreamEvent::Output { data }).is_err() {
-            out.subscriber = None;
+        let mut q = sub.queue.lock().unwrap_or_else(|e| e.into_inner());
+        if q.closed {
+            drop_sub = true;
+        } else {
+            q.pending.push(&data);
+            drop(q);
+            sub.notify.notify_one();
         }
+    }
+    if drop_sub {
+        out.subscriber = None;
     }
 }
 
 // ---- Unix socket server ----
 
 /// Binds the Unix domain socket at `path` (mode 0600).
-/// Refuses paths over 100 bytes and refuses to overwrite non-socket files or symlinks.
+/// Refuses paths over 100 bytes, refuses to replace a live daemon's socket, and refuses to overwrite non-socket files or symlinks.
 #[cfg(unix)]
 pub fn bind(path: &Path) -> Result<UnixListener, String> {
     use std::{
         fs,
-        os::unix::fs::{FileTypeExt, PermissionsExt},
+        os::unix::{
+            fs::{FileTypeExt, PermissionsExt},
+            net::UnixStream as StdUnixStream,
+        },
     };
     if path.as_os_str().len() > MAX_SOCKET_PATH {
         return Err(format!("ソケットの場所が長すぎます（{}）", path.display()));
@@ -830,8 +1031,16 @@ pub fn bind(path: &Path) -> Result<UnixListener, String> {
             .map_err(|e| format!("{} を作れません: {e}", parent.display()))?;
     }
     match fs::symlink_metadata(path) {
-        Ok(meta) if meta.file_type().is_socket() => fs::remove_file(path)
-            .map_err(|e| format!("古いソケット {} を消せません: {e}", path.display()))?,
+        Ok(meta) if meta.file_type().is_socket() => {
+            if StdUnixStream::connect(path).is_ok() {
+                return Err(format!(
+                    "すでに別の PTY デーモンが動いています（{}）",
+                    path.display()
+                ));
+            }
+            fs::remove_file(path)
+                .map_err(|e| format!("古いソケット {} を消せません: {e}", path.display()))?;
+        }
         Ok(_) => {
             return Err(format!(
                 "{} にソケット以外のファイルがあります",
@@ -851,11 +1060,33 @@ pub fn bind(path: &Path) -> Result<UnixListener, String> {
 }
 
 #[cfg(unix)]
-fn remove_socket_if_socket(path: &Path) {
-    use std::os::unix::fs::FileTypeExt;
-    if std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_socket()) {
-        let _ = std::fs::remove_file(path);
+fn socket_identity(path: &Path) -> Option<(u64, u64)> {
+    use std::os::unix::fs::{FileTypeExt, MetadataExt};
+    let meta = std::fs::symlink_metadata(path).ok()?;
+    if meta.file_type().is_socket() {
+        Some((meta.dev(), meta.ino()))
+    } else {
+        None
     }
+}
+
+#[cfg(unix)]
+fn remove_socket_if_owned(path: &Path, expected: Option<(u64, u64)>) {
+    if let Some(expected) = expected {
+        if socket_identity(path) == Some(expected) {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
+#[cfg(unix)]
+fn is_same_uid(stream: &UnixStream) -> bool {
+    let Ok(cred) = stream.peer_cred() else {
+        return false;
+    };
+    // SAFETY: `geteuid` has no preconditions and always succeeds.
+    let my_uid = unsafe { libc::geteuid() };
+    cred.uid() == my_uid
 }
 
 #[cfg(unix)]
@@ -989,14 +1220,25 @@ async fn serve_client(stream: UnixStream, state: Arc<DaemonState>, _guard: Clien
             Err(e) => {
                 let _ = write_json_line(&mut write_half, &Response::err(e)).await;
             }
-            Ok((session, attach_id, initial, mut rx)) => {
+            Ok(AttachResult::AlreadyEnded { response, ended }) => {
+                if write_json_line(&mut write_half, &response).await.is_ok() {
+                    let _ = write_json_line(&mut write_half, &ended).await;
+                }
+            }
+            Ok(AttachResult::Live {
+                session,
+                attach_id,
+                response: initial,
+                queue,
+                notify,
+            }) => {
                 if write_json_line(&mut write_half, &initial).await.is_err() {
                     clear_subscriber(&session, attach_id);
                     return;
                 }
                 loop {
                     tokio::select! {
-                        event = rx.recv() => {
+                        event = next_subscriber_event(&queue, &notify) => {
                             match event {
                                 Some(ev) => {
                                     let is_ended = matches!(ev, StreamEvent::Ended { .. });
@@ -1019,6 +1261,10 @@ async fn serve_client(stream: UnixStream, state: Arc<DaemonState>, _guard: Clien
                             }
                         }
                     }
+                }
+                {
+                    let mut q = queue.lock().unwrap_or_else(|e| e.into_inner());
+                    q.closed = true;
                 }
                 clear_subscriber(&session, attach_id);
             }
@@ -1056,17 +1302,50 @@ async fn serve_client(stream: UnixStream, state: Arc<DaemonState>, _guard: Clien
 }
 
 #[cfg(unix)]
+async fn next_subscriber_event(
+    queue: &Mutex<SubscriberQueue>,
+    notify: &Notify,
+) -> Option<StreamEvent> {
+    loop {
+        let notified = notify.notified();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
+        {
+            let mut q = queue.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(data) = q.pending.take_all() {
+                return Some(StreamEvent::Output { data });
+            }
+            if let Some(ended) = q.ended.take() {
+                return Some(ended);
+            }
+            if q.closed {
+                return None;
+            }
+        }
+        notified.await;
+    }
+}
+
+#[cfg(unix)]
 fn clear_subscriber(session: &Session, attach_id: u64) {
-    let mut out = session.output.lock().unwrap_or_else(|e| e.into_inner());
-    if out.subscriber.as_ref().is_some_and(|s| s.id == attach_id) {
-        out.subscriber = None;
+    let old = {
+        let mut out = session.output.lock().unwrap_or_else(|e| e.into_inner());
+        if out.subscriber.as_ref().is_some_and(|s| s.id == attach_id) {
+            out.subscriber.take()
+        } else {
+            None
+        }
+    };
+    if let Some(sub) = old {
+        close_subscriber(sub);
     }
 }
 
 /// Runs the accept loop on an already bound `UnixListener` until the daemon becomes idle for
-/// `idle_timeout`, then removes `socket_path`.
+/// `idle_timeout`, then removes `socket_path` if it still points to the same `(dev, ino)` socket.
 #[cfg(unix)]
 pub async fn serve_listener(listener: UnixListener, socket_path: PathBuf, idle_timeout: Duration) {
+    let owned_socket = socket_identity(&socket_path);
     let state = Arc::new(DaemonState::new());
     loop {
         if state.is_idle() {
@@ -1076,6 +1355,9 @@ pub async fn serve_listener(listener: UnixListener, socket_path: PathBuf, idle_t
                 accepted = listener.accept() => {
                     match accepted {
                         Ok((stream, _)) => {
+                            if !is_same_uid(&stream) {
+                                continue;
+                            }
                             state.active_clients.fetch_add(1, Ordering::SeqCst);
                             let guard = ClientGuard { state: Arc::clone(&state) };
                             tokio::spawn(serve_client(stream, Arc::clone(&state), guard));
@@ -1095,6 +1377,9 @@ pub async fn serve_listener(listener: UnixListener, socket_path: PathBuf, idle_t
                 accepted = listener.accept() => {
                     match accepted {
                         Ok((stream, _)) => {
+                            if !is_same_uid(&stream) {
+                                continue;
+                            }
                             state.active_clients.fetch_add(1, Ordering::SeqCst);
                             let guard = ClientGuard { state: Arc::clone(&state) };
                             tokio::spawn(serve_client(stream, Arc::clone(&state), guard));
@@ -1107,7 +1392,7 @@ pub async fn serve_listener(listener: UnixListener, socket_path: PathBuf, idle_t
         }
     }
     drop(listener);
-    remove_socket_if_socket(&socket_path);
+    remove_socket_if_owned(&socket_path, owned_socket);
 }
 
 /// Binds `socket_path` and serves requests until idle for `idle_timeout`.
@@ -1317,6 +1602,10 @@ mod tests {
             let listener = bind(&path).unwrap();
             let mode = std::fs::metadata(&path).unwrap().permissions().mode();
             assert_eq!(mode & 0o777, 0o600);
+
+            // Live listener socket is refused (never unlinked while active)
+            let err = bind(&path).unwrap_err();
+            assert!(err.contains("別の PTY デーモン"), "unexpected err: {err}");
 
             // Stale socket is replaced
             drop(listener);
@@ -1569,6 +1858,143 @@ mod tests {
             assert!(
                 !path.exists(),
                 "socket file should be removed on idle shutdown"
+            );
+        }
+
+        #[tokio::test]
+        async fn burst_output_does_not_disconnect_subscriber() {
+            let dir = short_dir("burst");
+            let path = socket_path(&dir);
+            let listener = bind(&path).unwrap();
+            let server = tokio::spawn(serve_listener(
+                listener,
+                path.clone(),
+                Duration::from_secs(10),
+            ));
+
+            // Wait for input before emitting a burst of 1500 lines so the subscriber is attached first.
+            let started = send_request(
+                &path,
+                &start_sh(
+                    "plugin:burst/1",
+                    "read go; i=0; while [ $i -lt 1500 ]; do printf 'LINE-%04d\\n' $i; i=$((i+1)); done; printf 'BURST_DONE\\n'",
+                ),
+            )
+            .await;
+            assert!(started.ok, "{started:?}");
+            let launch = started.launch.unwrap();
+
+            let (resp, mut reader, _write) =
+                open_attach(&path, "plugin:burst/1", Some(launch)).await;
+            assert!(resp.ok);
+
+            let sent = send_request(
+                &path,
+                &Request::Input {
+                    id: "plugin:burst/1".to_owned(),
+                    text: "go\n".to_owned(),
+                },
+            )
+            .await;
+            assert!(sent.ok);
+
+            let mut received = resp.snapshot.unwrap_or_default();
+            let mut clean_end = None;
+            while let Some(ev) = next_event(&mut reader).await {
+                match ev {
+                    StreamEvent::Output { data } => received.push_str(&data),
+                    StreamEvent::Ended { clean, .. } => {
+                        clean_end = Some(clean);
+                        break;
+                    }
+                }
+            }
+            assert!(
+                received.contains("BURST_DONE"),
+                "expected BURST_DONE in output tail"
+            );
+            assert_eq!(clean_end, Some(true));
+            server.abort();
+        }
+
+        #[tokio::test]
+        async fn attach_after_immediate_exit_still_delivers_snapshot_and_ended() {
+            let dir = short_dir("fast-exit");
+            let path = socket_path(&dir);
+            let listener = bind(&path).unwrap();
+            let server = tokio::spawn(serve_listener(
+                listener,
+                path.clone(),
+                Duration::from_secs(10),
+            ));
+
+            let started = send_request(
+                &path,
+                &start_sh("plugin:fast/1", "printf 'boom\\n'; exit 1"),
+            )
+            .await;
+            assert!(started.ok, "{started:?}");
+            let launch = started.launch.unwrap();
+
+            // Wait until the process exits and disappears from `list`.
+            let deadline = Instant::now() + Duration::from_secs(3);
+            loop {
+                let listed = send_request(&path, &Request::List).await;
+                if listed.sessions.unwrap_or_default().is_empty() {
+                    break;
+                }
+                assert!(Instant::now() < deadline, "session did not exit in time");
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+
+            // Late attach still receives the output snapshot and Ended { clean: false }.
+            let (resp, mut reader, _write) =
+                open_attach(&path, "plugin:fast/1", Some(launch)).await;
+            assert!(resp.ok, "{resp:?}");
+            assert!(
+                resp.snapshot.as_deref().unwrap_or("").contains("boom"),
+                "snapshot was: {:?}",
+                resp.snapshot
+            );
+            let ev = next_event(&mut reader).await;
+            assert!(
+                matches!(ev, Some(StreamEvent::Ended { clean: false, .. })),
+                "expected Ended(clean=false), got {ev:?}"
+            );
+
+            // Second attach after consumption returns not found.
+            let (resp2, _, _) = open_attach(&path, "plugin:fast/1", Some(launch)).await;
+            assert!(!resp2.ok);
+            server.abort();
+        }
+
+        #[tokio::test]
+        async fn idle_shutdown_does_not_remove_replaced_socket() {
+            let dir = short_dir("devino");
+            let path = socket_path(&dir);
+            let listener = bind(&path).unwrap();
+            let server = tokio::spawn(serve_listener(
+                listener,
+                path.clone(),
+                Duration::from_millis(150),
+            ));
+
+            // Ensure `serve_listener` has started and recorded the original socket's (dev, ino).
+            assert!(send_request(&path, &Request::List).await.ok);
+
+            // Replace the socket file on disk with a different socket (different inode).
+            let backup = dir.join("old.sock");
+            std::fs::rename(&path, &backup).unwrap();
+            let _replacement = UnixListener::bind(&path).unwrap();
+
+            timeout(Duration::from_secs(3), server)
+                .await
+                .expect("daemon did not shut down while idle")
+                .unwrap();
+
+            assert!(
+                path.exists(),
+                "replacement socket with different inode must not be deleted"
             );
         }
     }
