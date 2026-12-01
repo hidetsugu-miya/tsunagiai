@@ -603,16 +603,18 @@ pub struct FormationProject {
 const PROJECTS_LIMIT: usize = 50;
 const PROJECT_NAME_LIMIT: usize = 200;
 
+/// A character that is a control, hidden or a line separator.
+fn hidden_char(c: char) -> bool {
+    c.is_control()
+        || matches!(c, '\u{2028}' | '\u{2029}')
+        || crate::orca_handoff::without_hidden(&c.to_string()).is_empty()
+}
+
 /// A name of an environment or a repository for the first instruction: 1 to 200 characters, and none that is a control, hidden or a line separator, so it cannot leave its line of the quote.
 fn check_project_name(name: &str) -> Result<(), String> {
-    let hidden = |c: char| {
-        c.is_control()
-            || matches!(c, '\u{2028}' | '\u{2029}')
-            || crate::orca_handoff::without_hidden(&c.to_string()).is_empty()
-    };
     if name.trim().is_empty()
         || name.chars().count() > PROJECT_NAME_LIMIT
-        || name.chars().any(hidden)
+        || name.chars().any(hidden_char)
     {
         return Err("プロジェクトの名前が正しくありません".to_owned());
     }
@@ -657,6 +659,71 @@ pub fn local_first_prompt(repos: &[String]) -> Result<Option<String>, String> {
         })
         .collect();
     first_prompt(&there)
+}
+
+// ---- the directories added to Claude Code ----
+
+/// Whether `path` may be given to Claude Code as an added directory (`--add-dir`, A-37): an absolute path with no control, hidden or line-separator character, so it stays one argument that no option can be taken from.
+pub(crate) fn check_add_dir(path: &str) -> Result<(), String> {
+    if !Path::new(path).is_absolute() || path.chars().any(hidden_char) {
+        return Err(
+            "追加するディレクトリは、絶対パスで、制御文字のないものにしてください".to_owned(),
+        );
+    }
+    Ok(())
+}
+
+/// The directories to add for an agent that runs in `environment` (#1734): the folders of the repositories `repo_paths`, then the worktrees of the launched `children` of that environment, each once and in that order. A path that `check_add_dir` refuses is left out (a record's path is data).
+/// A caller that leaves a child out (one that must not add its own worktree) takes it out of `children` first.
+pub(crate) fn add_dirs(
+    repo_paths: &[String],
+    children: &[Child],
+    environment: &str,
+) -> Vec<String> {
+    let worktrees = children
+        .iter()
+        .filter(|child| child.environment == environment)
+        .filter_map(|child| child.launch.as_ref())
+        .map(|launch| launch.path.as_str());
+    let mut dirs: Vec<String> = Vec::new();
+    for path in repo_paths.iter().map(String::as_str).chain(worktrees) {
+        if check_add_dir(path).is_ok() && !dirs.iter().any(|dir| dir == path) {
+            dirs.push(path.to_owned());
+        }
+    }
+    dirs
+}
+
+/// The folders of the repositories that `names` name in `repos` (by display name, id or path, as `resolve_repo` takes them). A name that is not one repository of the list is an error.
+fn repo_paths_of(repos: &[Repo], names: &[String]) -> Result<Vec<String>, String> {
+    names
+        .iter()
+        .map(|name| {
+            check_project_name(name)?;
+            resolve_repo(repos, name)
+                .map(|repo| repo.path.clone())
+                .map_err(|e| format!("{e}: {name}"))
+        })
+        .collect()
+}
+
+/// The directories that the orchestrator of `formation` is started with on this PC (A-37, #1734): the folders of the repositories `projects` (read from this PC's `orca repo list`, so with no project Orca is not asked), and the worktrees of the children that this formation has launched on this PC by now.
+pub fn local_add_dirs(
+    config: &Path,
+    formation: &str,
+    projects: &[String],
+) -> Result<Vec<String>, String> {
+    check_name(formation)?;
+    let repo_paths = if projects.is_empty() {
+        Vec::new()
+    } else {
+        repo_paths_of(&read_repos(LOCAL)?, projects)?
+    };
+    Ok(add_dirs(
+        &repo_paths,
+        &read_children(config, formation),
+        LOCAL,
+    ))
 }
 
 /// What `formations/{name}/formation.json` holds (`{"createdAt": ..., "projects": [...]}`, camelCase). A formation whose folder was made before this file existed has none: it has no project and no time.
@@ -5647,6 +5714,114 @@ mod tests {
         };
         assert!(first_prompt(&many(50)).is_ok());
         assert!(first_prompt(&many(51)).is_err());
+    }
+
+    fn repo_at(name: &str, path: &str) -> Repo {
+        Repo {
+            id: format!("id-{name}"),
+            name: name.into(),
+            path: path.into(),
+            worktree_base_path: String::new(),
+        }
+    }
+
+    #[test]
+    fn an_added_directory_is_an_absolute_path_with_no_control_character() {
+        for good in ["/w/api", "/w/with space/api", "/w/日本語"] {
+            assert!(check_add_dir(good).is_ok(), "{good}");
+        }
+        for bad in [
+            "",
+            "api",
+            "./api",
+            "-/w/api",
+            "--plugin-dir",
+            "/w/a\nb",
+            "/w/a\0b",
+            "/w/a\u{2028}b",
+            "/w/a\u{200b}b",
+        ] {
+            assert!(check_add_dir(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn the_added_directories_are_the_repositories_then_the_worktrees_of_the_environment_each_once()
+    {
+        let at = |name: &str, path: &str, environment: &str| {
+            let mut child = in_environment(launched(name, "api"), environment);
+            child.launch.as_mut().unwrap().path = path.into();
+            child
+        };
+        let children = [
+            at("a", "/w/a", LOCAL),
+            planned("b", "api"),
+            at("c", "/w/c", "mac-studio"),
+            at("d", "/w/api", LOCAL),
+            at("e", "/w/a", LOCAL),
+            at("f", "relative/f", LOCAL),
+            at("g", "/w/g\nh", LOCAL),
+            at("h", "/w/h", LOCAL),
+        ];
+        let repo_paths = [
+            "/r/api".to_owned(),
+            "/r/web".to_owned(),
+            "/r/api".to_owned(),
+        ];
+        assert_eq!(
+            add_dirs(&repo_paths, &children, LOCAL),
+            ["/r/api", "/r/web", "/w/a", "/w/api", "/w/h"]
+        );
+        assert_eq!(
+            add_dirs(&repo_paths, &children, "mac-studio"),
+            ["/r/api", "/r/web", "/w/c"]
+        );
+        assert!(add_dirs(&[], &[], LOCAL).is_empty());
+        // A path that is not absolute is left out of the repositories too (a repository with no `path`).
+        assert_eq!(
+            add_dirs(&[String::new(), "/r/api".to_owned()], &[], LOCAL),
+            ["/r/api"]
+        );
+    }
+
+    #[test]
+    fn a_selected_project_is_the_folder_of_the_one_repository_that_its_name_names() {
+        let repos = [
+            repo_at("api", "/r/api"),
+            repo_at("web", "/r/web"),
+            repo_at("dup", "/r/dup1"),
+            repo_at("dup", "/r/dup2"),
+        ];
+        let names = |list: &[&str]| list.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>();
+        assert_eq!(
+            repo_paths_of(&repos, &names(&["web", "id-api", "/r/dup2"])).unwrap(),
+            ["/r/web", "/r/api", "/r/dup2"]
+        );
+        assert_eq!(repo_paths_of(&repos, &[]).unwrap(), Vec::<String>::new());
+        // A name that no repository has, one that two have, and one that cannot be shown are refused.
+        for bad in ["nothing", "dup", "", "a\nb"] {
+            assert!(repo_paths_of(&repos, &names(&[bad])).is_err(), "{bad:?}");
+        }
+        assert!(repo_paths_of(&repos, &names(&["api", "nothing"])).is_err());
+    }
+
+    #[test]
+    fn the_orchestrator_of_a_formation_with_no_project_is_added_the_worktrees_it_already_has() {
+        let config = temp_dir("add-dirs");
+        write_children(
+            &config,
+            "api-work",
+            &[launched("a", "api"), planned("b", "api")],
+        )
+        .unwrap();
+        // No project: Orca is not asked, and the record of this formation alone is read.
+        assert_eq!(
+            local_add_dirs(&config, "api-work", &[]).unwrap(),
+            ["/work/a"]
+        );
+        assert!(local_add_dirs(&config, "other", &[]).unwrap().is_empty());
+        assert!(local_add_dirs(&config, "../x", &[]).is_err());
+        std::fs::remove_dir_all(config).unwrap();
     }
 
     #[test]
