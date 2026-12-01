@@ -111,6 +111,50 @@ pub struct MachineAiUsage {
     pub usage: AiUsage,
 }
 
+/// One Claude account across the machines that hold it (A-48, #1762): the usage, address and plan
+/// come from the machine whose `updated_at` is the newest (the first one listed on a tie), `profiles`
+/// are the profile names of all machines without repeats (sorted), and `machines` are the names of the
+/// machines that hold the account, in the order of `AiUsageAll::machines`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(TS))]
+#[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
+#[serde(rename_all = "camelCase")]
+pub struct MergedClaudeAccount {
+    pub account_uuid: String,
+    pub email: String,
+    pub plan: Option<String>,
+    pub profiles: Vec<String>,
+    pub used_percent: u32,
+    #[cfg_attr(test, ts(type = "number"))]
+    pub resets_at: i64,
+    pub machines: Vec<String>,
+}
+
+/// Antigravity usage across machines (A-48, #1762): the entry of the machine whose `updated_at` is the
+/// newest (the first one listed on a tie), and the names of the machines that hold an entry.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(TS))]
+#[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
+#[serde(rename_all = "camelCase")]
+pub struct MergedAntigravity {
+    pub used_percent: u32,
+    #[cfg_attr(test, ts(type = "number"))]
+    pub resets_at: i64,
+    pub machines: Vec<String>,
+}
+
+/// What `ai_usage_all` returns (A-48, #1762): the usage of each machine as read, and the usage merged
+/// across machines by `accountUuid` (Claude) and into one entry (Antigravity).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(TS))]
+#[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
+#[serde(rename_all = "camelCase")]
+pub struct AiUsageAll {
+    pub machines: Vec<MachineAiUsage>,
+    pub claude_accounts: Vec<MergedClaudeAccount>,
+    pub antigravity: Option<MergedAntigravity>,
+}
+
 /// LaunchAgent periodic fetcher state for one machine (A-48, #1700).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(TS))]
@@ -1439,11 +1483,89 @@ fn pinned_environments_in(config: &Path) -> Vec<(String, crate::formation_remote
         .unwrap_or_default()
 }
 
-/// A-48 (#1652, #1655, #1700): reads Claude Code and Antigravity weekly usage for this Mac
-/// (`environment: None`) and each pinned remote PC (`formation-remote.json`) concurrently.
-/// Unreachable remote PCs return an empty `AiUsage::default()`.
+/// A-48 (#1762): merges the usage of the machines by `accountUuid`. An account is listed in the
+/// order it first appears (this Mac first); a machine that gave nothing holds no account, so it adds none.
+pub fn merge_ai_usage(machines: Vec<MachineAiUsage>) -> AiUsageAll {
+    let mut accounts: Vec<MergedClaudeAccount> = Vec::new();
+    // `updated_at` of the machine that the usage of each account (and of Antigravity) comes from.
+    let mut account_stamps: Vec<i64> = Vec::new();
+    let mut antigravity: Option<(i64, MergedAntigravity)> = None;
+    for machine in &machines {
+        let stamp = machine.usage.updated_at;
+        for a in &machine.usage.claude_accounts {
+            let i = match accounts
+                .iter()
+                .position(|m| m.account_uuid == a.account_uuid)
+            {
+                Some(i) => i,
+                None => {
+                    accounts.push(MergedClaudeAccount {
+                        account_uuid: a.account_uuid.clone(),
+                        email: a.email.clone(),
+                        plan: a.plan.clone(),
+                        profiles: Vec::new(),
+                        used_percent: a.used_percent,
+                        resets_at: a.resets_at,
+                        machines: Vec::new(),
+                    });
+                    account_stamps.push(stamp);
+                    accounts.len() - 1
+                }
+            };
+            let merged = &mut accounts[i];
+            if stamp > account_stamps[i] {
+                merged.email = a.email.clone();
+                merged.plan = a.plan.clone();
+                merged.used_percent = a.used_percent;
+                merged.resets_at = a.resets_at;
+                account_stamps[i] = stamp;
+            }
+            for p in &a.profiles {
+                if !merged.profiles.contains(p) {
+                    merged.profiles.push(p.clone());
+                }
+            }
+            if !merged.machines.contains(&machine.name) {
+                merged.machines.push(machine.name.clone());
+            }
+        }
+        if let Some(ag) = &machine.usage.antigravity {
+            let merged = antigravity.get_or_insert_with(|| {
+                (
+                    stamp,
+                    MergedAntigravity {
+                        used_percent: ag.used_percent,
+                        resets_at: ag.resets_at,
+                        machines: Vec::new(),
+                    },
+                )
+            });
+            if stamp > merged.0 {
+                merged.0 = stamp;
+                merged.1.used_percent = ag.used_percent;
+                merged.1.resets_at = ag.resets_at;
+            }
+            if !merged.1.machines.contains(&machine.name) {
+                merged.1.machines.push(machine.name.clone());
+            }
+        }
+    }
+    for account in &mut accounts {
+        account.profiles.sort();
+    }
+    AiUsageAll {
+        machines,
+        claude_accounts: accounts,
+        antigravity: antigravity.map(|(_, a)| a),
+    }
+}
+
+/// A-48 (#1652, #1655, #1700, #1762): reads Claude Code and Antigravity weekly usage for this Mac
+/// (`environment: None`) and each pinned remote PC (`formation-remote.json`) concurrently, and
+/// merges them across machines (`merge_ai_usage`). Unreachable remote PCs return an empty
+/// `AiUsage::default()`, and the machines that could be read are still returned.
 #[tauri::command]
-pub async fn ai_usage_all(app: tauri::AppHandle) -> Vec<MachineAiUsage> {
+pub async fn ai_usage_all(app: tauri::AppHandle) -> AiUsageAll {
     let config = crate::auth::config_dir(&app).ok();
     let (local_name, local_usage, envs) = tokio::task::spawn_blocking(move || {
         let local_name = crate::machine_stats::local_machine_name();
@@ -1490,7 +1612,7 @@ pub async fn ai_usage_all(app: tauri::AppHandle) -> Vec<MachineAiUsage> {
     let mut all = Vec::with_capacity(1 + remotes.len());
     all.push(local);
     all.extend(remotes);
-    all
+    merge_ai_usage(all)
 }
 
 /// A-48 (#1652, #1700): reads the `launchd` periodic fetcher status for this Mac
@@ -2393,6 +2515,150 @@ printf '%s' '{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"
             std::time::Duration::from_secs(5),
         );
         assert_eq!(truncated.as_deref(), Some("abcd"));
+    }
+
+    fn machine(
+        name: &str,
+        updated_at: i64,
+        accounts: Vec<ClaudeAccountUsage>,
+        ag: Option<u32>,
+    ) -> MachineAiUsage {
+        MachineAiUsage {
+            environment: Some(name.to_owned()),
+            name: name.to_owned(),
+            usage: AiUsage {
+                updated_at,
+                claude_accounts: accounts,
+                antigravity: ag.map(|used_percent| AiUsageEntry {
+                    used_percent,
+                    resets_at: 1_796_349_600 + i64::from(used_percent),
+                }),
+            },
+        }
+    }
+
+    #[test]
+    fn merge_takes_the_newest_machines_usage_and_lists_every_pc_and_profile_once() {
+        let mut stale = account("a1", "old@example.com", Some("Pro"), &["work", "side"], 10);
+        stale.resets_at = 1_796_000_000;
+        let fresh = account(
+            "a1",
+            "me@example.com",
+            Some("Max"),
+            &["side", "private"],
+            40,
+        );
+        let merged = merge_ai_usage(vec![
+            machine("my-mac", 100, vec![stale], None),
+            machine("PC 1", 200, vec![fresh.clone()], None),
+        ]);
+        assert_eq!(
+            merged.claude_accounts,
+            vec![MergedClaudeAccount {
+                account_uuid: "a1".to_owned(),
+                email: "me@example.com".to_owned(),
+                plan: Some("Max".to_owned()),
+                profiles: vec!["private".to_owned(), "side".to_owned(), "work".to_owned()],
+                used_percent: 40,
+                resets_at: fresh.resets_at,
+                machines: vec!["my-mac".to_owned(), "PC 1".to_owned()],
+            }]
+        );
+        assert_eq!(merged.machines.len(), 2);
+    }
+
+    #[test]
+    fn merge_keeps_the_first_machines_usage_on_a_tie_and_lists_accounts_by_first_appearance() {
+        let merged = merge_ai_usage(vec![
+            machine(
+                "my-mac",
+                100,
+                vec![
+                    account("a1", "me@example.com", None, &[], 10),
+                    account("b2", "work@example.com", Some("Team"), &["biz"], 5),
+                ],
+                None,
+            ),
+            machine(
+                "PC 1",
+                100,
+                vec![
+                    account("c3", "c@example.com", None, &[], 7),
+                    account("a1", "me@example.com", None, &[], 90),
+                ],
+                None,
+            ),
+        ]);
+        let uuids: Vec<_> = merged
+            .claude_accounts
+            .iter()
+            .map(|a| a.account_uuid.as_str())
+            .collect();
+        assert_eq!(uuids, ["a1", "b2", "c3"]);
+        assert_eq!(merged.claude_accounts[0].used_percent, 10);
+        assert_eq!(merged.claude_accounts[0].machines, ["my-mac", "PC 1"]);
+        assert_eq!(merged.claude_accounts[1].machines, ["my-mac"]);
+        assert_eq!(merged.claude_accounts[2].machines, ["PC 1"]);
+    }
+
+    #[test]
+    fn merge_makes_antigravity_one_entry_from_the_newest_machine() {
+        let merged = merge_ai_usage(vec![
+            machine("my-mac", 300, vec![], Some(20)),
+            machine("PC 1", 100, vec![], Some(80)),
+            machine("PC 2", 200, vec![], None),
+            machine("PC 3", 400, vec![], Some(55)),
+        ]);
+        assert_eq!(
+            merged.antigravity,
+            Some(MergedAntigravity {
+                used_percent: 55,
+                resets_at: 1_796_349_600 + 55,
+                machines: vec!["my-mac".to_owned(), "PC 1".to_owned(), "PC 3".to_owned()],
+            })
+        );
+    }
+
+    #[test]
+    fn merge_keeps_every_machine_and_adds_nothing_for_one_that_gave_nothing() {
+        let merged = merge_ai_usage(vec![
+            machine(
+                "my-mac",
+                100,
+                vec![account("a1", "me@example.com", Some("Max"), &["work"], 12)],
+                None,
+            ),
+            MachineAiUsage {
+                environment: Some("PC 1".to_owned()),
+                name: "PC 1".to_owned(),
+                usage: AiUsage::default(),
+            },
+        ]);
+        assert_eq!(merged.machines.len(), 2);
+        assert_eq!(merged.claude_accounts.len(), 1);
+        assert_eq!(merged.claude_accounts[0].machines, ["my-mac"]);
+        assert_eq!(merged.antigravity, None);
+        let empty = merge_ai_usage(vec![]);
+        assert!(empty.machines.is_empty());
+        assert!(empty.claude_accounts.is_empty());
+        assert_eq!(empty.antigravity, None);
+    }
+
+    #[test]
+    fn ai_usage_all_serializes_in_camel_case() {
+        let merged = merge_ai_usage(vec![machine(
+            "my-mac",
+            100,
+            vec![account("a1", "me@example.com", Some("Max"), &["work"], 12)],
+            Some(30),
+        )]);
+        let v = serde_json::to_value(&merged).unwrap();
+        assert_eq!(v["machines"][0]["name"], "my-mac");
+        assert_eq!(v["claudeAccounts"][0]["accountUuid"], "a1");
+        assert_eq!(v["claudeAccounts"][0]["usedPercent"], 12);
+        assert_eq!(v["claudeAccounts"][0]["machines"][0], "my-mac");
+        assert_eq!(v["antigravity"]["usedPercent"], 30);
+        assert_eq!(v["antigravity"]["machines"][0], "my-mac");
     }
 
     #[test]

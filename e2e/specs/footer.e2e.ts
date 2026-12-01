@@ -1,4 +1,5 @@
 import type { AiUsage } from "../../ts/bindings/AiUsage";
+import type { AiUsageAll } from "../../ts/bindings/AiUsageAll";
 import type { AiUsageEntry } from "../../ts/bindings/AiUsageEntry";
 import type { MachineAiUsage } from "../../ts/bindings/MachineAiUsage";
 import type { MachineResources } from "../../ts/bindings/MachineResources";
@@ -669,15 +670,18 @@ describe("footer: the resources (A-48)", () => {
       usage: usage(claude, antigravity),
     });
 
+    // ai_usage_all: the machines as read (what the footer draws) and the merge across them, which the footer does not read.
+    const usageAll = (machines: MachineAiUsage[]): AiUsageAll => ({ machines, claudeAccounts: [], antigravity: null });
+
     it("shows Claude and Antigravity weekly usage per PC inside #footer-stats (without reset times) and highlights 80% and over in orange", async () => {
       const claudeReset = futureReset(3);
       const agReset = futureReset(5);
       await start({
         machine_resources: [machine("my-mac"), saved("PC 1"), saved("PC 2")],
-        ai_usage_all: [
+        ai_usage_all: usageAll([
           pcUsage(null, "my-mac", { usedPercent: 19, resetsAt: claudeReset }, { usedPercent: 45, resetsAt: agReset }),
           pcUsage("PC 1", "PC 1", { usedPercent: 82, resetsAt: claudeReset }, { usedPercent: 88, resetsAt: agReset }),
-        ],
+        ]),
         ...quiet,
       });
       await waitForText("#footer-stats", "Claude 19%");
@@ -699,10 +703,10 @@ describe("footer: the resources (A-48)", () => {
       const expectedAgReset = formatLocal(agReset);
       await start({
         machine_resources: [machine("my-mac"), saved("PC 1")],
-        ai_usage_all: [
+        ai_usage_all: usageAll([
           pcUsage(null, "my-mac", { usedPercent: 25, resetsAt: claudeReset }, { usedPercent: 90, resetsAt: pastReset() }),
           pcUsage("PC 1", "PC 1", { usedPercent: 42, resetsAt: pastReset() }, { usedPercent: 85, resetsAt: agReset }),
-        ],
+        ]),
         ...quiet,
       });
       await waitForText("#footer-stats", "Claude 25%");
@@ -722,7 +726,7 @@ describe("footer: the resources (A-48)", () => {
     it("polls ai_usage_all every period one at a time, and reads nothing while the window is hidden", async () => {
       const resetsAt = futureReset();
       await start({
-        ai_usage_all: [pcUsage(null, "my-mac", { usedPercent: 19, resetsAt })],
+        ai_usage_all: usageAll([pcUsage(null, "my-mac", { usedPercent: 19, resetsAt })]),
         ...timers({ machineResources: 600_000, aiUsage: 300 }),
       });
       await waitForText("#footer-stats", "Claude 19%");
@@ -730,14 +734,14 @@ describe("footer: the resources (A-48)", () => {
       await waitForCalls(polled);
       await browser.pause(900);
       expect(await callsOf(polled)).toHaveLength(1);
-      await release(polled, [pcUsage(null, "my-mac", { usedPercent: 25, resetsAt })]);
+      await release(polled, usageAll([pcUsage(null, "my-mac", { usedPercent: 25, resetsAt })]));
       await waitForText("#footer-stats", "Claude 25%");
       await waitForCalls(polled, 2);
-      await release(polled, [pcUsage(null, "my-mac", { usedPercent: 26, resetsAt })]);
+      await release(polled, usageAll([pcUsage(null, "my-mac", { usedPercent: 26, resetsAt })]));
       await waitForText("#footer-stats", "Claude 26%");
 
       await browser.execute(() => Object.defineProperty(document, "hidden", { get: () => true, configurable: true }));
-      const hiddenMock = await mock("ai_usage_all", [pcUsage(null, "my-mac", { usedPercent: 30, resetsAt })]);
+      const hiddenMock = await mock("ai_usage_all", usageAll([pcUsage(null, "my-mac", { usedPercent: 30, resetsAt })]));
       await browser.pause(1000);
       expect(await callsOf(hiddenMock)).toEqual([]);
       await browser.execute(() => Object.defineProperty(document, "hidden", { get: () => false, configurable: true }));

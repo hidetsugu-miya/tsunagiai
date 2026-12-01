@@ -1,5 +1,6 @@
 // The commands of src-tauri (`invoke_handler`): each one's arguments and answer. The data types are ts-rs's (bindings/).
 // A command with no arguments is called as `invoke("inbox")`. An answer of `null` is what a Rust `()` or `None` becomes.
+import type { AiUsageAll } from "./bindings/AiUsageAll";
 import type { AiUsageLaunchdTarget } from "./bindings/AiUsageLaunchdTarget";
 import type { AntigravityStatus } from "./bindings/AntigravityStatus";
 import type { AppInfo } from "./bindings/AppInfo";
@@ -59,7 +60,6 @@ import type { LspOutsideFile } from "./bindings/LspOutsideFile";
 import type { LspPlace } from "./bindings/LspPlace";
 import type { LspRepoSettings } from "./bindings/LspRepoSettings";
 import type { LspStatus } from "./bindings/LspStatus";
-import type { MachineAiUsage } from "./bindings/MachineAiUsage";
 import type { MachineResources } from "./bindings/MachineResources";
 import type { MailSummary } from "./bindings/MailSummary";
 import type { OutgoingMail } from "./bindings/OutgoingMail";
@@ -452,8 +452,8 @@ export interface Commands {
   orca_browse_dir: { args: { environment: string; path: string }; result: BrowsedDir };
   // A-48: the CPU (the load of a minute per core, in percent) and the memory of this Mac (`environment` null) and of each saved environment, from Orca's `diagnostics.memory`. A machine that fails has its `error` and no figure; the others are still returned. Only reads.
   machine_resources: { args: undefined; result: MachineResources[] };
-  // A-48 (#1652, #1655, #1700): Claude and Antigravity weekly usage of this Mac (environment null) and each pinned remote PC (unreachable PCs return empty usage).
-  ai_usage_all: { args: undefined; result: MachineAiUsage[] };
+  // A-48 (#1652, #1655, #1700, #1762): Claude and Antigravity weekly usage of this Mac (environment null) and each pinned remote PC (`machines`; unreachable PCs return empty usage), and the same merged across the PCs by account (`claudeAccounts`, `antigravity`).
+  ai_usage_all: { args: undefined; result: AiUsageAll };
   // A-48 (#1652, #1700): whether the launchd periodic fetcher for AI usage is installed on this Mac (environment null) and each pinned remote PC.
   ai_usage_launchd_list: { args: undefined; result: AiUsageLaunchdTarget[] };
   // A-48 (#1652, #1697, #1700): enables or disables the launchd periodic fetcher for AI usage on this Mac (environment null) or a pinned remote PC; answers the resulting enabled state.

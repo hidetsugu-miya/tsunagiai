@@ -150,7 +150,7 @@ export async function refreshAiUsage() {
   if (document.hidden || readingAi) return;
   readingAi = true;
   try {
-    aiUsages = await invoke("ai_usage_all");
+    aiUsages = (await invoke("ai_usage_all")).machines;
     draw();
   } catch {
     // Nothing to draw again.
