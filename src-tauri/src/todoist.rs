@@ -108,6 +108,9 @@ struct ApiTask {
     /// The names of its labels, personal or shared.
     #[serde(default)]
     labels: Vec<String>,
+    /// How many comments the task has (T-1, the comment count of a subtask row).
+    #[serde(default)]
+    note_count: usize,
 }
 
 fn natural_priority() -> u8 {
@@ -286,6 +289,17 @@ pub struct Subtask {
     content: String,
     done: bool,
     due: Option<Due>,
+    /// What its row shows (T-1): the description, the names of the labels, the number of comments, and the subtasks of the subtask. Empty or 0 in a cache written before these fields existed.
+    #[serde(default)]
+    description: String,
+    #[serde(default)]
+    labels: Vec<String>,
+    #[serde(default)]
+    comment_count: usize,
+    #[serde(default)]
+    sub_done: usize,
+    #[serde(default)]
+    sub_total: usize,
 }
 
 /// The mail thread a task's description links to (a Gmail thread, or one of an iCloud account, M-13).
@@ -631,6 +645,12 @@ fn project_api_url(id: &str, action: Option<&str>) -> Result<String, String> {
         Some(action) => format!("/projects/{id}/{action}"),
         None => format!("/projects/{id}"),
     })
+}
+
+/// `/comments/{id}`. The ID comes from the frontend; Todoist's are alphanumeric, so anything else is refused.
+fn comment_api_url(id: &str) -> Result<String, String> {
+    valid_id(id, "コメント ID")?;
+    Ok(format!("/comments/{id}"))
 }
 
 /// The URL and body that move task `id` under `parent_id`, as its last subtask. Both IDs come from the frontend, and a task cannot be its own parent.
@@ -1227,13 +1247,21 @@ fn build_todo<Tz: TimeZone>(
             .get(t.id.as_str())
             .into_iter()
             .flatten()
-            .map(|&(s, done)| Subtask {
-                id: s.id.clone(),
-                content: s.content.clone(),
-                done,
-                due: dues
-                    .get(s.id.as_str())
-                    .map_or_else(|| due_of(tz, &s.due), Clone::clone),
+            .map(|&(s, done)| {
+                let grand = subs.get(s.id.as_str()).map_or(&[][..], Vec::as_slice);
+                Subtask {
+                    id: s.id.clone(),
+                    content: s.content.clone(),
+                    done,
+                    due: dues
+                        .get(s.id.as_str())
+                        .map_or_else(|| due_of(tz, &s.due), Clone::clone),
+                    description: s.description.clone(),
+                    labels: s.labels.clone(),
+                    comment_count: s.note_count,
+                    sub_done: grand.iter().filter(|&&(_, d)| d).count(),
+                    sub_total: grand.len(),
+                }
             })
             .collect();
         TaskItem {
@@ -2873,6 +2901,20 @@ pub async fn todoist_add_comment(
     Ok(Some(comment_of(&Local, &created, &names)))
 }
 
+/// Deletes a comment for good (T-3; `DELETE /comments/{id}`), the user's own or another's; Todoist cannot undo it, so the screen asks twice.
+/// Todoist's refusal comes back as the error. `None` means a token is needed.
+#[tauri::command]
+pub async fn todoist_delete_comment(
+    auth: State<'_, Auth>,
+    state: State<'_, TodoistState>,
+    id: String,
+) -> Result<Option<bool>, String> {
+    let command = "todoist_delete_comment";
+    let url = comment_api_url(&id).map_err(|e| log_failure(command, TOKEN_USER, e))?;
+    let done = request(&auth, &state, command, Method::DELETE, &url, None).await?;
+    Ok(done.map(|_| true))
+}
+
 /// Opens the task in the browser (Todoist's web app).
 #[tauri::command]
 pub fn todoist_open(app: AppHandle, id: String) -> Result<(), String> {
@@ -3468,6 +3510,21 @@ mod tests {
     }
 
     #[test]
+    fn comment_urls_refuse_ids_that_are_not_alphanumeric() {
+        assert_eq!(
+            comment_api_url("6XGgmFVcrG5RRjVr").unwrap(),
+            "/comments/6XGgmFVcrG5RRjVr"
+        );
+        for id in ["", "a/b", "a?b", "../x", "a b"] {
+            assert_eq!(
+                comment_api_url(id).unwrap_err(),
+                "コメント IDが不正です",
+                "{id}"
+            );
+        }
+    }
+
+    #[test]
     fn move_under_request_sends_only_the_parent() {
         assert_eq!(
             move_under_request("6XGg", "7YHh").unwrap(),
@@ -3950,6 +4007,55 @@ mod tests {
                 content: "親".into()
             })
         );
+    }
+
+    #[test]
+    fn a_subtask_carries_what_its_row_shows() {
+        let t = todo(
+            vec![
+                task(json!({"id": "A"})),
+                task(
+                    json!({"id": "B", "parent_id": "A", "content": "子", "description": "https://example.com/pr/1\n二行目",
+                            "labels": ["進行中"], "note_count": 3, "child_order": 1}),
+                ),
+                task(json!({"id": "C", "parent_id": "B", "child_order": 1})),
+                task(json!({"id": "E", "parent_id": "B", "child_order": 2})),
+                task(json!({"id": "F", "parent_id": "A", "child_order": 2})),
+            ],
+            vec![task(json!({"id": "D", "parent_id": "B", "content": "済"}))],
+        );
+        let b = &t.tasks[0].subtasks[0];
+        assert_eq!(b.id, "B");
+        assert_eq!(b.description, "https://example.com/pr/1\n二行目");
+        assert_eq!(b.labels, ["進行中"]);
+        assert_eq!(b.comment_count, 3);
+        // Its own subtasks: two open and one done.
+        assert_eq!((b.sub_done, b.sub_total), (1, 3));
+        // A subtask with nothing of these has them empty.
+        let f = &t.tasks[0].subtasks[1];
+        assert_eq!(f.id, "F");
+        assert_eq!(
+            (f.description.as_str(), f.comment_count, f.sub_total),
+            ("", 0, 0)
+        );
+        assert!(f.labels.is_empty());
+    }
+
+    #[test]
+    fn a_cache_written_before_the_row_fields_still_reads() {
+        let s: Subtask =
+            serde_json::from_value(json!({"id": "B", "content": "子", "done": false, "due": null}))
+                .unwrap();
+        assert_eq!(
+            (
+                s.description.as_str(),
+                s.comment_count,
+                s.sub_done,
+                s.sub_total
+            ),
+            ("", 0, 0, 0)
+        );
+        assert!(s.labels.is_empty());
     }
 
     #[test]

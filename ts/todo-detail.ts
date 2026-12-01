@@ -2,12 +2,12 @@
 import type { TaskItem } from "./bindings/TaskItem";
 import { composing, onEnter, tag } from "./dom.js";
 import { addDays, isoDate, WEEKDAYS } from "./format.js";
-import { CLOSE_SVG, COPY_SVG, DATE_SVG, FOLDER_SVG, MAIL_SVG, OUTDENT_SVG, PLUS_SVG, RETURN_SVG } from "./icons.js";
+import { CLOSE_SVG, COMMENT_SVG, COPY_SVG, DATE_SVG, FOLDER_SVG, MAIL_SVG, OUTDENT_SVG, PLUS_SVG, RETURN_SVG, SUB_SVG, TAG_SVG } from "./icons.js";
 import { rowButton } from "./inbox-rows.js";
 import { closeMenu, openMenu, showMenu } from "./menu.js";
 import { commentsSection, fitCommentInput } from "./todo-comments.js";
 import { accountSet, dueLabel, isTaskWindow, linkedMail, markdownHtml, PRIORITY_COLORS, projectName, projectOf, todoState } from "./todo-data.js";
-import { checkBox, gripOf, openMailFromTodo } from "./todo-list.js";
+import { checkBox, descLine, gripOf, metaChip, openMailFromTodo } from "./todo-list.js";
 import { createLabel, moveTask, saveTask, setTaskDone, todoCall } from "./todo-write.js";
 import { openTodoTab } from "./todo.js";
 import { copyText } from "./view.js";
@@ -328,7 +328,7 @@ export interface DetailHost {
 const SCREEN: DetailHost = { open: (id) => openTodoTab(id), get plain() { return isTaskWindow(); } };
 
 function subtaskRow(s: TaskItem["subtasks"][number], { open, plain }: DetailHost, parent: TaskItem) {
-  const li = tag("li", `task single${s.done ? " done" : ""}`);
+  const li = tag("li", `task tall${s.done ? " done" : ""}`);
   const box = checkBox(PRIORITY_COLORS[4], s.done, s.done ? "未完了に戻す" : "完了にする");
   box.onchange = () => {
     li.classList.toggle("done", box.checked);
@@ -343,21 +343,33 @@ function subtaskRow(s: TaskItem["subtasks"][number], { open, plain }: DetailHost
   }
   const body = tag("div", "body");
   body.append(tag("div", "t", s.content));
-  const trail = tag("div", "trail");
-  trail.append(tag("span", "due", s.due ? dueLabel(s.due) : ""));
   li.append(box, body);
-  // An open subtask moves as a row of the list does; a done one stays where it is.
+  // The row in three lines, as a row of the list (T-1): a done subtask has its name only. The first line of the description, underlined when it is an address, then the due moment, comments, labels and subtask count; a line with nothing in it is left out.
+  const first = s.done ? undefined : descLine(s.description, []);
+  if (first) li.append(tag("div", `sub-desc${/^https?:\/\//.test(first.text) ? " url" : ""}`, first.text));
+  const chips = tag("span", "chips");
+  if (!s.done) {
+    if (s.due) chips.append(metaChip(`due${t?.bucket === "overdue" ? " over" : ""}`, DATE_SVG, dueLabel(s.due)));
+    if (s.commentCount) chips.append(metaChip("comments", COMMENT_SVG, String(s.commentCount)));
+    for (const label of s.labels) chips.append(metaChip("label", TAG_SVG, label));
+    if (s.subTotal) chips.append(metaChip("subcount", SUB_SVG, `${s.subDone}/${s.subTotal}`));
+  }
+  if (chips.childElementCount) {
+    const meta = tag("div", "meta");
+    meta.append(chips);
+    li.append(meta);
+  }
+  // An open subtask moves as a row of the list does; a done one stays where it is. The buttons lie over the top right of the row.
   if (t && !s.done) {
     const actions = tag("div", "row-actions");
     actions.append(
       rowButton("project-row", "プロジェクトを移動", FOLDER_SVG, (button) => openProjectMenu(button, t)),
       rowButton("unparent-row", "親タスクから外す", OUTDENT_SVG, () => moveTask(t.id, t.projectId)),
     );
-    trail.append(actions);
+    li.append(actions);
     // The grip drags onto a project of the list or to a line between the subtasks, which the window of a task has none of (T-11).
     if (!plain) li.append(gripOf(li, t, parent));
   }
-  li.append(trail);
   return li;
 }
 

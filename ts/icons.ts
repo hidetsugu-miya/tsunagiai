@@ -38,6 +38,7 @@ export const SUB_SVG = icon("sub", '<path d="M6 4v10a3 3 0 0 0 3 3h9"/><path d="
 export const TAG_SVG = icon("tag", '<path d="M3 4v7l9.5 9.5a1.4 1.4 0 0 0 2 0l6-6a1.4 1.4 0 0 0 0-2L11 3H4a1 1 0 0 0-1 1z"/><path d="M7.5 7.5h.01"/>');
 export const OPEN_SVG = icon("open", '<path d="M14 4h6v6"/><path d="M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>');
 export const DAY_SVG = icon("day", '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18"/><path d="M12 14v3"/>');
+export const COMMENT_SVG = icon("comment", '<path d="M5 5h14v10H9l-4 4z"/>');
 export const DATE_SVG = icon("date", '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18"/>');
 export const GRIP_SVG = icon("grip", '<path d="M9 5h.01M15 5h.01M9 12h.01M15 12h.01M9 19h.01M15 19h.01"/>');
 export const CHEVRON_SVG = icon("chevron", '<path d="M9 6l6 6-6 6"/>');

@@ -822,12 +822,14 @@ fn write_lsp_plugin() -> Result<std::path::PathBuf, String> {
     lsp_plugin::write_plugin(&identity::config_dir()?, &mcp, false)
 }
 
-/// Writes the files of the orchestrator of `name` in the config folder of this machine and runs its script in place of this process, with this `tsunagiai-mcp` as the server of its `mcp.json`, and `projects` as its first instruction. It returns only when that failed, with the message.
+/// Writes the files of the orchestrator of `name` in the config folder of this machine and runs its script in place of this process, with this `tsunagiai-mcp` as the server of its `mcp.json`, `projects` as its first instruction, and the folders of those repositories and of the worktrees that the formation already has on this machine as its added directories (`--add-dir`, #1734). It returns only when that failed, with the message.
 fn start_orchestrator(name: &str, projects: &[String]) -> String {
     let start = std::env::current_exe()
         .map_err(|e| format!("tsunagiai-mcp の場所が分かりません: {e}"))
         .and_then(|mcp| {
-            claude_code::formation_start(&identity::config_dir()?, name, projects, &mcp)
+            let config = identity::config_dir()?;
+            let add_dirs = formation::local_add_dirs(&config, name, projects)?;
+            claude_code::formation_start(&config, name, projects, &add_dirs, &mcp)
         });
     let start = match start {
         Ok(start) => start,

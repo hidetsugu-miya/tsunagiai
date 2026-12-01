@@ -3,8 +3,9 @@
 import type { Comment } from "./bindings/Comment";
 import { composing, isMac, tag } from "./dom.js";
 import { avatarColor, hostOf, initials } from "./format.js";
-import { CHEVRON_SVG, CLIP_SVG, CLOSE_SVG, FILE_SVG, SEND_SVG } from "./icons.js";
+import { CHEVRON_SVG, CLIP_SVG, CLOSE_SVG, DELETE_SVG, FILE_SVG, MORE_SVG, SEND_SVG } from "./icons.js";
 import { invoke, invokeRaw, type Upload } from "./ipc.js";
+import { closeMenu, openMenu } from "./menu.js";
 import { dueLabel, markdownHtml, todoState } from "./todo-data.js";
 import { loadTodo } from "./todo.js";
 import { setNotice, showFailure } from "./error-card.js";
@@ -27,6 +28,8 @@ const failures = new Map<string, string>();
 const loading = new Set<string>();
 const sending = new Set<string>();
 const folded = new Set<string>();
+// The comments whose delete is on its way: a fetch that answers meanwhile may still hold them, and does not bring them back.
+const removing = new Set<string>();
 
 // The comments of a task that are loaded (none when they were not fetched), for the content handed to Orca (A-9).
 export const loadedComments = (taskId: string) => held.get(taskId);
@@ -40,6 +43,7 @@ function draftOf(taskId: string) {
 // The parts of the section drawn last for each task, which an answer redraws: the detail of the Todo screen, the window of a task and a tab of the Orca work pane (A-49) each draw one, and a task drawn in two of them keeps the later.
 interface View {
   taskId: string;
+  projectId: string;
   count: HTMLElement;
   head: HTMLElement;
   list: HTMLElement;
@@ -57,7 +61,35 @@ export function dropComments(taskId: string) {
 // The task whose 「ファイルを添付」 was pressed last: the file the picker gives is for it.
 let pickedFor: string | null = null;
 
-function commentRow(c: Comment) {
+// The menu of a comment's 「…」: 「削除」 alone. Todoist cannot undo a delete, so it asks twice as the task's does: the first press opens the menu again with 「もう一度押すと削除」, and closing it starts the question again.
+function openCommentMenu(anchor: Element, taskId: string, c: Comment, asked = false) {
+  const pick = () => (asked ? removeComment(taskId, c) : openCommentMenu(anchor, taskId, c, true));
+  openMenu(anchor, [{ label: asked ? "もう一度押すと削除" : "削除", color: "", icon: DELETE_SVG, current: false, danger: true, pick }]);
+}
+
+// Takes the comment off the screen at once and deletes it; a failure shows its error and fetches the comments again, which brings the comment back. A token that is needed takes the load that shows its form.
+async function removeComment(taskId: string, c: Comment) {
+  removing.add(c.id);
+  held.set(taskId, (held.get(taskId) ?? []).filter((x) => x.id !== c.id));
+  redraw(taskId);
+  let refetch = true;
+  let tokenNeeded = false;
+  try {
+    const done = await invoke("todoist_delete_comment", { id: c.id });
+    if (done === null) tokenNeeded = true;
+    else refetch = false;
+  } catch (e) {
+    showFailure("todo-comments", e);
+  }
+  removing.delete(c.id);
+  if (tokenNeeded) loadTodo();
+  else if (refetch) {
+    const v = views.get(taskId);
+    if (v) load(taskId, v.projectId);
+  }
+}
+
+function commentRow(c: Comment, taskId: string) {
   const row = tag("div", "c-row");
   const avatar = tag("div", "avatar", initials(c.author));
   avatar.style.background = avatarColor(c.author);
@@ -85,7 +117,20 @@ function commentRow(c: Comment) {
     card.append(tag("span", "c-file-name", c.attachment.fileName));
     main.append(card);
   }
-  row.append(avatar, main);
+  const more = tag("button", "icon-btn c-more");
+  more.type = "button";
+  more.innerHTML = MORE_SVG;
+  more.setAttribute("aria-label", "コメントの操作");
+  // The document's pointerdown closes an open menu before the click, so whether this press found it open is read before that.
+  let wasOpen = false;
+  more.onpointerdown = () => (wasOpen = more.hasAttribute("aria-expanded"));
+  more.onclick = () => {
+    const was = wasOpen || more.hasAttribute("aria-expanded");
+    wasOpen = false;
+    if (was) closeMenu();
+    else openCommentMenu(more, taskId, c);
+  };
+  row.append(avatar, main, more);
   return row;
 }
 
@@ -107,7 +152,7 @@ function drawList(v: View) {
   v.head.setAttribute("aria-expanded", String(open));
   v.count.textContent = comments?.length ? String(comments.length) : "";
   v.list.hidden = !open;
-  const nodes: HTMLElement[] = (comments ?? []).map(commentRow);
+  const nodes: HTMLElement[] = (comments ?? []).map((c) => commentRow(c, v.taskId));
   if (!comments && loading.has(v.taskId)) {
     const note = tag("div", "c-note");
     note.append(tag("span", "spin"), "読み込み中…");
@@ -201,7 +246,7 @@ async function load(taskId: string, projectId: string) {
     else {
       // A comment added while this was on its way is not in the answer, which may be older: it stays.
       const added = (held.get(taskId) ?? []).filter((c) => !before.has(c.id) && !answer.some((a) => a.id === c.id));
-      held.set(taskId, [...answer, ...added]);
+      held.set(taskId, [...answer.filter((a) => !removing.has(a.id)), ...added]);
     }
   } catch (e) {
     failures.set(taskId, String(e));
@@ -312,7 +357,7 @@ export function commentsSection(taskId: string, projectId: string, fresh: boolea
   };
 
   root.append(head, list, form);
-  const view: View = { taskId, count, head, list, input, send: sendButton, clip, chip };
+  const view: View = { taskId, projectId, count, head, list, input, send: sendButton, clip, chip };
   views.set(taskId, view);
   drawList(view);
   drawComposer(view);

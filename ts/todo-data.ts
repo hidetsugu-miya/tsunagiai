@@ -15,6 +15,19 @@ import { setNavCount } from "./view.js";
 // What a label created from the screen is drawn in until the reload brings Todoist's color: Todoist's default, charcoal.
 const NEW_LABEL_COLOR = "#808080";
 
+// The entry of `t` in the subtask list of its parent (T-1). A row does not know its comment count, so it shows none until the reload that follows a move.
+const subtaskOf = (t: TaskItem): TaskItem["subtasks"][number] => ({
+  id: t.id,
+  content: t.content,
+  done: false,
+  due: t.due,
+  description: t.description,
+  labels: t.labels,
+  commentCount: 0,
+  subDone: t.subDone,
+  subTotal: t.subTotal,
+});
+
 export const todoState = {
   // The last data from the backend, or null while a token is needed.
   todo: null as Todo | null,
@@ -261,7 +274,7 @@ export function moveUnderLocal(id: string, parentId: string) {
   if (!t || !parent) return;
   leaveParent(t);
   t.parent = { id: parent.id, content: parent.content };
-  parent.subtasks.push({ id: t.id, content: t.content, done: false, due: t.due });
+  parent.subtasks.push(subtaskOf(t));
   // Active subtasks first, then the completed ones.
   parent.subtasks.sort((a, b) => Number(a.done) - Number(b.done));
   recount(parent);
@@ -340,7 +353,7 @@ export function placeLocal(id: string, parentId: string | null, projectId: strin
     const at = parent.subtasks.findIndex((s) => s.id === beforeId);
     // Active subtasks first, then the completed ones: last among the active ones.
     const end = parent.subtasks.findIndex((s) => s.done);
-    parent.subtasks.splice(at >= 0 ? at : end >= 0 ? end : parent.subtasks.length, 0, { id: t.id, content: t.content, done: false, due: t.due });
+    parent.subtasks.splice(at >= 0 ? at : end >= 0 ? end : parent.subtasks.length, 0, subtaskOf(t));
     recount(parent);
     todoState.openTasks.add(parent.id);
     return;

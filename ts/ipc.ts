@@ -263,6 +263,7 @@ export interface Commands {
   todoist_upload: { args: Uint8Array; result: Upload | null };
   // `attachment` is what `todoist_upload` answered. null: a token is needed.
   todoist_add_comment: { args: { taskId: string; content: string; attachment: Upload | null }; result: Comment | null };
+  todoist_delete_comment: { args: { id: string }; result: boolean | null };
   slack_load: { args: undefined; result: SlackLoad };
   slack_check: { args: { teamId: string }; result: Checked };
   slack_add_workspace: { args: { token: string }; result: Workspace[] };

@@ -498,16 +498,19 @@ pub struct FormationStart {
 }
 
 /// The start of the orchestrator on this machine, for `tsunagiai-mcp` at `mcp` (the running one), in a terminal of this machine's Orca (A-37, #1579): the files written (`write_formation_files`), and the command that runs the script. `claude` is found as the panes find it. `projects` are the repositories of its formation, all of this machine (`local`): they are its first instruction, passed as `claude [prompt]`, so nothing has to be typed into the terminal (a typed text would wait behind Claude Code's question whether to trust the folder, which the owner answers on the screen, and which nothing here answers). With no project there is no instruction. A name that `first_prompt` refuses is an error before any file is written.
+/// `add_dirs` (`formation::local_add_dirs`, #1734) are the folders of those repositories and the worktrees that the formation already has on this machine: each is given to Claude Code as `--add-dir {folder}`, so the orchestrator may read and write there. They are arguments of the script like `--plugin-dir`, never words of a shell, and one that `formation::check_add_dir` refuses is an error before any file is written.
 pub fn formation_start(
     config: &Path,
     name: &str,
     projects: &[String],
+    add_dirs: &[String],
     mcp: &Path,
 ) -> Result<FormationStart, String> {
     formation_start_with(
         config,
         name,
         projects,
+        add_dirs,
         &claude_path()?,
         mcp,
         &crate::plugins::plugins_dir()?,
@@ -518,15 +521,27 @@ fn formation_start_with(
     config: &Path,
     name: &str,
     projects: &[String],
+    add_dirs: &[String],
     claude: &Path,
     mcp: &Path,
     plugins: &Path,
 ) -> Result<FormationStart, String> {
     let prompt = crate::formation::local_first_prompt(projects)?;
+    add_dirs
+        .iter()
+        .try_for_each(|dir| crate::formation::check_add_dir(dir))?;
     let script = write_formation_files(config, name, claude, mcp, plugins)?;
+    let mut args = launch_args(&script, None, prompt, true);
+    // After the script and before the `--` of the prompt: `--add-dir` takes several values, so each folder has its own flag.
+    args.splice(
+        1..1,
+        add_dirs
+            .iter()
+            .flat_map(|dir| ["--add-dir".to_owned(), dir.clone()]),
+    );
     Ok(FormationStart {
         program: "/bin/sh".to_owned(),
-        args: launch_args(&script, None, prompt, true),
+        args,
         cwd: crate::formation::dir(config, name),
     })
 }
@@ -1918,6 +1933,7 @@ mod tests {
             &config,
             "api-work",
             &[],
+            &[],
             Path::new("/bin/claude"),
             Path::new("/app/tsunagiai-mcp"),
             &config.join("plugins"),
@@ -1959,6 +1975,7 @@ mod tests {
             &config,
             "../x",
             &[],
+            &[],
             Path::new("/bin/claude"),
             Path::new("/app/tsunagiai-mcp"),
             &config.join("plugins"),
@@ -1975,6 +1992,7 @@ mod tests {
             &config,
             "api-work",
             &["api".to_owned(), "x'; rm -rf $HOME".to_owned()],
+            &[],
             Path::new("/bin/claude"),
             Path::new("/app/tsunagiai-mcp"),
             &config.join("plugins"),
@@ -2012,6 +2030,70 @@ mod tests {
     }
 
     #[test]
+    fn the_start_on_this_machine_adds_each_directory_before_the_prompt_and_refuses_a_bad_one_unwritten(
+    ) {
+        let config = temp_dir("formation-start-add-dirs");
+        let dirs = ["/r/api".to_owned(), "/w/with space/x'y".to_owned()];
+        let start = formation_start_with(
+            &config,
+            "api-work",
+            &["api".to_owned()],
+            &dirs,
+            Path::new("/bin/claude"),
+            Path::new("/app/tsunagiai-mcp"),
+            &config.join("plugins"),
+        )
+        .unwrap();
+        let script = config.join("formations/api-work/start.sh");
+        // The script, a flag for each folder as its own element (no shell reads them), then `--` and the prompt.
+        assert_eq!(
+            start.args[..6],
+            [
+                script.to_string_lossy().as_ref(),
+                "--add-dir",
+                "/r/api",
+                "--add-dir",
+                "/w/with space/x'y",
+                "--"
+            ]
+        );
+        assert_eq!(start.args.len(), 7);
+        // The script is the same as with no folder: they are not written into it.
+        assert!(!std::fs::read_to_string(&script)
+            .unwrap()
+            .contains("--add-dir"));
+        // With no prompt the flags are all that follows the script.
+        let none = formation_start_with(
+            &config,
+            "api-work",
+            &[],
+            &dirs[..1],
+            Path::new("/bin/claude"),
+            Path::new("/app/tsunagiai-mcp"),
+            &config.join("plugins"),
+        )
+        .unwrap();
+        assert_eq!(none.args[1..], ["--add-dir", "/r/api"]);
+        std::fs::remove_dir_all(&config).unwrap();
+        for bad in ["", "api", "--plugin-dir", "/w/a\nb"] {
+            assert!(
+                formation_start_with(
+                    &config,
+                    "api-work",
+                    &[],
+                    &["/r/api".to_owned(), bad.to_owned()],
+                    Path::new("/bin/claude"),
+                    Path::new("/app/tsunagiai-mcp"),
+                    &config.join("plugins"),
+                )
+                .is_err(),
+                "{bad:?}"
+            );
+            assert!(!config.join("formations/api-work").exists());
+        }
+    }
+
+    #[test]
     fn a_project_name_that_the_instruction_refuses_stops_the_start_before_any_file_is_written() {
         let config = temp_dir("formation-start-bad-project");
         let many: Vec<String> = (0..51).map(|i| format!("r{i}")).collect();
@@ -2020,6 +2102,7 @@ mod tests {
                 &config,
                 "api-work",
                 &bad,
+                &[],
                 Path::new("/bin/claude"),
                 Path::new("/app/tsunagiai-mcp"),
                 &config.join("plugins"),
