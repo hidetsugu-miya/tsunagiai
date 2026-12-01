@@ -1,12 +1,10 @@
-// The accounts: the popup of the Claude avatar, the Google card of the settings, logging in and removing an account.
-import type { Claude } from "./bindings/Claude";
+// The accounts: the Google card of the settings, logging in and removing an account.
 import { calendarNeedsLogin, loadCalendar, resetCalendar } from "./calendar.js";
 import { syncCalendarNotice } from "./calendar-notice.js";
-import { getClaude } from "./claude.js";
-import { $, el, tag } from "./dom.js";
+import { $, tag } from "./dom.js";
 import { avatarColor, initials } from "./format.js";
 import { confirmUnlink, hintPopup, toggleHint } from "./hint.js";
-import { CLAUDE_SVG, LINK_SVG } from "./icons.js";
+import { LINK_SVG } from "./icons.js";
 import { forgetRemoved, historyIds, load } from "./inbox.js";
 import { rows, updateBadge } from "./inbox-rows.js";
 import { invoke } from "./ipc.js";
@@ -20,21 +18,11 @@ import { show } from "./view.js";
 let inboxIssues: { needsLogin: string[]; failed: Record<string, string> } = { needsLogin: [], failed: {} };
 // The Google accounts, as the inbox last answered.
 let accounts: string[] = [];
-// Whether the Claude avatar's popup is open (it is drawn in #account-popup).
-let claudePopup = false;
 
 export const accountList = () => accounts;
 
 // Every account whose mail the list shows: the Google accounts, and the iCloud accounts the list syncs (M-13: `Inbox.accounts` holds the Google ones only, and `historyIds` has an entry for each account that loaded; an unlink takes its entry out).
 export const mailAccountSet = () => new Set([...accounts, ...historyIds.keys()]);
-
-// Closes the popup if it is Claude's (Claude can no longer be used).
-export function closeClaudePopup() {
-  if (claudePopup) closePopup();
-}
-
-// Whether the popup of Claude is open.
-export const popupOpen = () => claudePopup;
 
 // Every account's row in the settings' Google card, and a card for each account that must log in again. An account that failed to load is told by the card of the list (`inbox:load`, inbox.ts).
 export function renderAccounts({ accounts: list, needsLogin, failed }: { accounts: string[]; needsLogin: string[]; failed: Record<string, string> }) {
@@ -47,44 +35,6 @@ export function renderAccounts({ accounts: list, needsLogin, failed }: { account
   renderGoogleCard();
   // An account that must log in again is told by a card, once, until it has logged in.
   setRelogin("mail", needsLogin, (a) => `${a} は再ログインが必要です`, addAccount);
-}
-
-export function closePopup() {
-  claudePopup = false;
-  $("account-popup").hidden = true;
-  $("claude-btn").setAttribute("aria-expanded", "false");
-}
-
-// Puts the popup right of the sidebar at the Claude avatar's height, inside the window.
-function placePopup() {
-  const popup = $("account-popup");
-  popup.style.left = `${$("sidebar").getBoundingClientRect().right + 8}px`;
-  popup.style.top = `${Math.max(8, Math.min($("claude-btn").getBoundingClientRect().top, innerHeight - popup.offsetHeight - 8))}px`;
-}
-
-// Claude's popup: who is logged in and the plan (or "API キー" when a key is in use). Nothing to change here; the settings hold the rest.
-function toggleClaudePopup() {
-  if (claudePopup) return closePopup();
-  claudePopup = true;
-  $("claude-btn").setAttribute("aria-expanded", "true");
-  // The button is only shown while Claude can be used.
-  const claude = getClaude() as Extract<Claude, { state: "ready" }>;
-  const avatar = el("avatar claude");
-  avatar.innerHTML = CLAUDE_SVG;
-  const open = tag("button", "text-btn", "設定を開く");
-  open.onclick = () => {
-    closePopup();
-    setScreen("settings", "claude");
-  };
-  $("account-popup").replaceChildren(
-    avatar,
-    el("popup-email", claude.method === "apiKey" ? "API キー" : claude.email),
-    el("popup-plan", claude.plan ? `Claude ・ ${claude.plan} プラン` : "Claude"),
-    tag("span", "status ok", claude.method === "apiKey" ? "使用中" : "ログイン中"),
-    open,
-  );
-  $("account-popup").hidden = false;
-  placePopup();
 }
 
 // What the settings card says about an account: what is wrong with it, whether it needs a login, and its unread count.
@@ -181,17 +131,6 @@ async function removeAccount(account: string, button: HTMLButtonElement) {
 }
 
 export function initAccounts() {
-  $("claude-btn").onclick = toggleClaudePopup;
-  document.addEventListener("pointerdown", (e) => {
-    if (claudePopup && !(e.target as Element).closest("#account-popup, .account-btn")) closePopup();
-  });
-  document.addEventListener("keydown", (e) => {
-    if (e.key !== "Escape" || !claudePopup) return;
-    const inside = $("account-popup").contains(document.activeElement);
-    closePopup();
-    if (inside) $("claude-btn").focus();
-  });
-  window.addEventListener("resize", () => claudePopup && placePopup());
   // The unread count follows every change of the list: load, sync, read toggle, removal.
   new MutationObserver(renderGoogleCard).observe($("threads"), { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
   $("login-button").onclick = () => addAccount(null, $<HTMLButtonElement>("login-button"));

@@ -3,7 +3,7 @@ import type { AiUsageLaunchdTarget } from "./bindings/AiUsageLaunchdTarget";
 import { el, tag } from "./dom.js";
 import { logError, showFailure } from "./error-card.js";
 import { invoke } from "./ipc.js";
-import { refreshAiUsage } from "./machine-stats.js";
+import { refreshAiUsage } from "./ai-usage-tiles.js";
 import { itemRow } from "./settings.js";
 
 interface Mounted {

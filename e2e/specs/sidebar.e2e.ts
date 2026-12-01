@@ -1,29 +1,29 @@
-import { askScreen, boot, callsOf, claudeLoggedOut, claudeMissing, claudeReady, dueToday, emitEvent, holds, inbox, mock, onceId, orcaOverview, orcaRow, rejects, release, rowOf, setClock, slackLoad, slackTs, socketStatus, task, threadDetail, threadLoaded, timeline, timelineMessage, timers, today, todoData, waitForCalls, waitForCount, waitForText, weekOfToday, CARD } from "../support";
+import type { AiUsageAll } from "../../ts/bindings/AiUsageAll";
+import type { MergedClaudeAccount } from "../../ts/bindings/MergedClaudeAccount";
+import { askScreen, boot, callsOf, claudeKeyReady, claudeLoggedOut, claudeMissing, claudeReady, dueToday, emitEvent, holds, inbox, mock, onceId, orcaOverview, orcaRow, rejects, release, rowOf, setClock, slackLoad, slackTs, socketStatus, task, threadDetail, threadLoaded, timeline, timelineMessage, timers, today, todoData, waitForCalls, waitForCount, waitForText, weekOfToday, CARD } from "../support";
 
 // The ids of what the sidebar's bottom group shows, top to bottom.
 const bottomGroup = () =>
   browser.execute(() => [...document.querySelectorAll<HTMLElement>("#sidebar-bottom > *")].filter((e) => e.offsetParent !== null).map((e) => e.id));
 
+// A-48 (#1763): the answer of `ai_usage_all` that the tiles of the sidebar draw. Every reset is in the future, as Rust leaves out an expired entry.
+const later = (days: number) => Math.floor(Date.now() / 1000) + days * 24 * 3600;
+const formatLocal = (unixSecs: number) => {
+  const d = new Date(unixSecs * 1000);
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${p(d.getMonth() + 1)}/${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+};
+const account = (over: Partial<MergedClaudeAccount> = {}): MergedClaudeAccount => ({ accountUuid: "u1", email: "claude@example.com", plan: "Max", profiles: ["work"], usedPercent: 42, resetsAt: later(3), machines: ["my-mac"], ...over });
+const usageAll = (claudeAccounts: MergedClaudeAccount[], antigravity: AiUsageAll["antigravity"] = null): AiUsageAll => ({ claudeAccounts, antigravity });
+
 describe("sidebar", () => {
-  it("shows the Claude avatar while logged in, and its popup on a click", async () => {
+  it("shows no AI usage tile and no Claude avatar with no usage, and the bottom group is settings then the version", async () => {
     await boot({ inbox: inbox(), claude_status: claudeReady });
-    const button = $("#claude-btn");
-    await expect(button).toBeDisplayed();
-    await expect(button).toHaveAttribute("aria-label", "Claude: claude@example.com");
-    // The bottom group is Claude, settings, then the version last.
-    expect(await bottomGroup()).toEqual(["claude-btn", "nav-settings", "app-version"]);
+    await waitForCalls("ai_usage_all");
+    await expect($("#ai-usage")).not.toBeDisplayed();
+    await expect($("#claude-btn")).not.toExist();
+    expect(await bottomGroup()).toEqual(["nav-settings", "app-version"]);
     await expect($("#add-account")).not.toExist();
-    await button.click();
-    const popup = $("#account-popup");
-    await expect(popup).toBeDisplayed();
-    await expect(popup).toHaveText(expect.stringContaining("claude@example.com"));
-    await expect(popup).toHaveText(expect.stringContaining("Claude ・ Max プラン"));
-    await expect(button).toHaveAttribute("aria-expanded", "true");
-    // The tooltip would land on the popup, so the avatar shows none while it is open (the tooltip waits 300 ms).
-    await $("#nav-mail").moveTo();
-    await button.moveTo();
-    await browser.pause(600);
-    await expect($(".tooltip")).not.toBeDisplayed();
   });
 
   it("shows the running version from app_info under settings", async () => {
@@ -48,11 +48,12 @@ describe("sidebar", () => {
     ["Claude Code is missing", claudeMissing],
     ["Claude is logged out", claudeLoggedOut],
   ] as const) {
-    it(`hides the Claude avatar when ${name}`, async () => {
-      await boot({ inbox: inbox(), claude_status: status });
+    it(`puts the login dot on no tile when ${name}`, async () => {
+      await boot({ inbox: inbox(), claude_status: status, ai_usage_all: usageAll([account()]) });
       // The mock answers at once, so by the next script the sidebar has heard it.
       await waitForCalls("claude_status");
-      await expect($("#claude-btn")).not.toBeDisplayed();
+      await expect($(".ai-tile")).toBeDisplayed();
+      await expect($(".ai-tile .ai-login")).not.toExist();
     });
   }
 
@@ -78,8 +79,8 @@ describe("sidebar", () => {
     expect(await browser.execute(() => document.getElementById("update-pop")!.contains(document.activeElement))).toBe(false);
     await expect($("#nav-settings .nav-dot")).toBeDisplayed();
     await expect($("#nav-settings")).toHaveAttribute("aria-label", "設定（v9.9.9 があります）");
-    // The sidebar has no update button any more: the bottom group is Claude, settings, then the version.
-    expect(await bottomGroup()).toEqual(["claude-btn", "nav-settings", "app-version"]);
+    // The sidebar has no update button any more: the bottom group is settings, then the version (the AI usage tiles stand above them when there is usage).
+    expect(await bottomGroup()).toEqual(["nav-settings", "app-version"]);
     expect(await callsOf("install_update")).toEqual([]);
     const install = await mock("install_update", null);
     const restart = await mock("restart_app", null);
@@ -568,21 +569,189 @@ describe("sidebar: no account icons", () => {
     await expect($("#nav-mail")).toBeDisplayed();
     expect(await noTrays()).toEqual([false, false, false]);
   });
+});
 
-  it("opens the Claude popup beside its avatar, and closes it when the screen changes", async () => {
+describe("sidebar: AI usage tiles (A-48, #1763)", () => {
+  const r1 = later(3);
+  const r2 = later(2);
+  const r3 = later(5);
+  const r4 = later(4);
+  const answer = (): AiUsageAll =>
+    usageAll(
+      [
+        account({ accountUuid: "u1", email: "Claude@Example.com", plan: "Max", profiles: ["work", "side"], usedPercent: 42, resetsAt: r1, machines: ["Studio", "Laptop"] }),
+        account({ accountUuid: "u2", email: "home@example.com", plan: null, profiles: ["home"], usedPercent: 83, resetsAt: r2, machines: ["Laptop"] }),
+        account({ accountUuid: "u3", email: "only@example.com", plan: "Pro", profiles: [], usedPercent: 10, resetsAt: r3, machines: ["Studio"] }),
+      ],
+      { usedPercent: 67, resetsAt: r4, machines: ["Studio"] },
+    );
+  const start = (fixtures: Record<string, unknown> = {}) => boot({ inbox: inbox(), claude_status: claudeReady, ai_usage_all: answer(), ...fixtures });
+  // The group labels and the tiles in order: the name, Week and Limit of a tile, and a dot for the login.
+  const drawn = () =>
+    browser.execute(() =>
+      [...document.querySelectorAll<HTMLElement>("#ai-usage > *")].map((e) => {
+        if (e.classList.contains("ai-group")) return e.textContent;
+        const text = (c: string) => e.querySelector(c)!.textContent;
+        return [text(".ai-name-text"), text(".ai-pct"), text(".ai-reset"), e.querySelector(".ai-login") ? "●" : ""].join(" ").trim();
+      }),
+    );
+  const tileOf = (key: string) => $(`.ai-tile[data-key="${key}"]`);
+  const popupRows = () =>
+    browser.execute(() => [...document.querySelectorAll("#account-popup .popup-kv-row")].map((r) => [r.querySelector(".popup-kv-key")!.textContent, r.querySelector(".popup-kv-val")!.textContent]));
+
+  it("draws a tile for each Claude account, then one for Antigravity, each with its name, Week and Limit", async () => {
     await start();
-    await $("#claude-btn").click();
+    await waitForCount(".ai-tile", 4);
+    expect(await drawn()).toEqual([
+      "CLAUDE",
+      `work・side 42% ${formatLocal(r1)} ●`,
+      `home 83% ${formatLocal(r2)}`,
+      `only@example.com 10% ${formatLocal(r3)}`,
+      "AG",
+      `Antigravity 67% ${formatLocal(r4)}`,
+    ]);
+    expect(await bottomGroup()).toEqual(["ai-usage", "nav-settings", "app-version"]);
+    await expect($("#claude-btn")).not.toExist();
+  });
+
+  it("draws 80% and over in orange, and no other number", async () => {
+    await start({ ai_usage_all: usageAll([account({ accountUuid: "u1", usedPercent: 79 }), account({ accountUuid: "u2", usedPercent: 80 }), account({ accountUuid: "u3", usedPercent: 95 })]) });
+    await waitForCount(".ai-tile", 3);
+    expect(await browser.execute(() => [...document.querySelectorAll(".ai-pct.hot")].map((n) => n.textContent))).toEqual(["80%", "95%"]);
+    // The popup says the same of the account that is pressed.
+    await tileOf("claude:u2").click();
+    expect(await browser.execute(() => [...document.querySelectorAll("#account-popup .popup-kv-val b.hot")].map((n) => n.textContent))).toEqual(["80%"]);
+  });
+
+  it("puts the login dot on the tile whose address claude_status names, the case of the address ignored", async () => {
+    await start();
+    await waitForCount(".ai-tile", 4);
+    expect(await browser.execute(() => [...document.querySelectorAll<HTMLElement>(".ai-tile")].filter((t) => t.querySelector(".ai-login")).map((t) => t.dataset.key))).toEqual(["claude:u1"]);
+    await expect(tileOf("claude:u1")).toHaveAttribute("aria-label", "Claude: work・side（ログイン中）");
+    await expect(tileOf("claude:u2")).toHaveAttribute("aria-label", "Claude: home");
+  });
+
+  it("moves the login dot with claude_status, and takes it away with an API key", async () => {
+    await start({ claude_status: { ...claudeReady, email: "home@example.com" } });
+    await waitForCount(".ai-tile", 4);
+    expect(await drawn()).toContain(`home 83% ${formatLocal(r2)} ●`);
+    await start({ claude_status: claudeKeyReady });
+    await waitForCount(".ai-tile", 4);
+    expect((await drawn()).filter((t) => t?.endsWith("●"))).toEqual([]);
+  });
+
+  it("opens the popup of a Claude account beside the sidebar, with its address, plan, state and rows, and closes it on a second press", async () => {
+    await start();
+    await waitForCount(".ai-tile", 4);
+    const tile = tileOf("claude:u1");
+    await tile.click();
     const popup = $("#account-popup");
     await expect(popup).toBeDisplayed();
-    // The avatar is at the foot of the sidebar, so the popup is held inside the window, 8px from its bottom edge at the lowest.
-    const [popupTop, popupBottom, sideRight, popupLeft, height] = await browser.execute(() => {
+    await expect(tile).toHaveAttribute("aria-expanded", "true");
+    await expect(popup.$(".popup-email")).toHaveText("Claude@Example.com");
+    await expect(popup.$(".popup-plan")).toHaveText("Claude ・ Max プラン");
+    await expect(popup.$(".status")).toHaveText("ログイン中");
+    expect(await popupRows()).toEqual([["Week", "42%"], ["Limit", formatLocal(r1)], ["プロファイル", "work・side"], ["PC", "Studio、Laptop"]]);
+    await expect(popup.$("button=設定を開く")).toBeDisplayed();
+    // The popup stands 8px right of the sidebar and is held inside the window.
+    const [top, bottom, left, sideRight, height] = await browser.execute(() => {
       const box = document.getElementById("account-popup")!.getBoundingClientRect();
-      return [box.top, box.bottom, document.getElementById("sidebar")!.getBoundingClientRect().right, box.left, innerHeight];
+      return [box.top, box.bottom, box.left, document.getElementById("sidebar")!.getBoundingClientRect().right, innerHeight];
     });
-    expect(popupTop).toBeGreaterThanOrEqual(8);
-    expect(popupBottom).toBeLessThanOrEqual(height - 8 + 1);
-    expect(Math.round(popupLeft - sideRight)).toBe(8);
+    expect(top).toBeGreaterThanOrEqual(8);
+    expect(bottom).toBeLessThanOrEqual(height - 8 + 1);
+    expect(Math.round(left - sideRight)).toBe(8);
+    // The tooltip would land on the popup, so the tile shows none while it is open (the tooltip waits 300 ms).
+    await $("#nav-mail").moveTo();
+    await tile.moveTo();
+    await browser.pause(600);
+    await expect($(".tooltip")).not.toBeDisplayed();
+    await tile.click();
+    await expect(popup).not.toBeDisplayed();
+    await expect(tile).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("shows an account that is not the one in use as 未使用, with only Claude when it has no plan, and a dash for no profile", async () => {
+    await start();
+    await waitForCount(".ai-tile", 4);
+    await tileOf("claude:u2").click();
+    await expect($("#account-popup .popup-plan")).toHaveText("Claude");
+    await expect($("#account-popup .status")).toHaveText("未使用");
+    await expect($("#account-popup .status")).toHaveElementClass("off");
+    await tileOf("claude:u3").click();
+    await expect($("#account-popup .popup-email")).toHaveText("only@example.com");
+    expect(await popupRows()).toEqual([["Week", "10%"], ["Limit", formatLocal(r3)], ["プロファイル", "—"], ["PC", "Studio"]]);
+    // Pressing another tile moves the popup to it, and only that tile is expanded.
+    expect(await browser.execute(() => [...document.querySelectorAll<HTMLElement>('.ai-tile[aria-expanded="true"]')].map((t) => t.dataset.key))).toEqual(["claude:u3"]);
+  });
+
+  it("opens the popup of Antigravity with its Week, Limit and PCs and no account rows, and 設定を開く opens its tab", async () => {
+    await start();
+    await waitForCount(".ai-tile", 4);
+    await tileOf("antigravity").click();
+    const popup = $("#account-popup");
+    await expect(popup.$(".popup-email")).toHaveText("Antigravity");
+    await expect(popup.$(".status")).not.toExist();
+    expect(await popupRows()).toEqual([["Week", "67%"], ["Limit", formatLocal(r4)], ["PC", "Studio"]]);
+    await popup.$("button=設定を開く").click();
+    await expect($("#settings-panel-antigravity")).toBeDisplayed();
+    await expect(popup).not.toBeDisplayed();
+  });
+
+  it("closes the popup with Escape, with a press outside it, and when the screen changes", async () => {
+    await start();
+    await waitForCount(".ai-tile", 4);
+    const popup = $("#account-popup");
+    await tileOf("claude:u1").click();
+    await expect(popup).toBeDisplayed();
+    await browser.keys("Escape");
+    await expect(popup).not.toBeDisplayed();
+    await tileOf("claude:u1").click();
+    await expect(popup).toBeDisplayed();
+    // WebDriver's click sends no pointerdown, so the press is dispatched as a mouse makes it.
+    await browser.execute(() => document.getElementById("footer")!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0 })));
+    await expect(popup).not.toBeDisplayed();
+    await tileOf("claude:u1").click();
+    await expect(popup).toBeDisplayed();
     await $("#nav-todo").click();
     await expect(popup).not.toBeDisplayed();
+    await expect(tileOf("claude:u1")).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("reads ai_usage_all by the period, and draws the new answer in the tiles and in the open popup, until the account leaves it", async () => {
+    await start(timers({ aiUsage: 300, machineResources: 600_000 }));
+    await waitForCount(".ai-tile", 4);
+    await tileOf("claude:u1").click();
+    const next = answer();
+    next.claudeAccounts[0] = { ...next.claudeAccounts[0], usedPercent: 91 };
+    await mock("ai_usage_all", next);
+    await waitForText("#ai-usage", "91%");
+    expect(await popupRows()).toEqual([["Week", "91%"], ["Limit", formatLocal(r1)], ["プロファイル", "work・side"], ["PC", "Studio、Laptop"]]);
+    await expect(tileOf("claude:u1")).toHaveAttribute("aria-expanded", "true");
+    await mock("ai_usage_all", usageAll(next.claudeAccounts.slice(1), null));
+    await waitForCount(".ai-tile", 2);
+    await expect($("#account-popup")).not.toBeDisplayed();
+    expect((await drawn())[0]).toBe("CLAUDE");
+    expect(await drawn()).toHaveLength(3);
+  });
+
+  it("reads ai_usage_all one at a time, and reads nothing while the window is hidden", async () => {
+    await start(timers({ aiUsage: 300, machineResources: 600_000 }));
+    await waitForCount(".ai-tile", 4);
+    const polled = await mock("ai_usage_all", holds);
+    await waitForCalls(polled);
+    // The reading that is not back is not followed by another.
+    await browser.pause(900);
+    expect(await callsOf(polled)).toHaveLength(1);
+    await release(polled, answer());
+    await waitForCalls(polled, 2);
+    await release(polled, answer());
+
+    await browser.execute(() => Object.defineProperty(document, "hidden", { get: () => true, configurable: true }));
+    const hiddenMock = await mock("ai_usage_all", answer());
+    await browser.pause(1000);
+    expect(await callsOf(hiddenMock)).toEqual([]);
+    await browser.execute(() => Object.defineProperty(document, "hidden", { get: () => false, configurable: true }));
+    await waitForCalls(hiddenMock);
   });
 });

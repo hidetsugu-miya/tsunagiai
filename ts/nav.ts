@@ -1,5 +1,6 @@
 // Which screen the sidebar selected, and the sidebar's buttons.
-import { closePopup, renderGoogleCard } from "./accounts.js";
+import { renderGoogleCard } from "./accounts.js";
+import { closeUsagePopup } from "./ai-usage-tiles.js";
 import type { MenuEntry } from "./bindings/MenuEntry";
 import type { MenuScreen } from "./bindings/MenuScreen";
 import { $, composing, isMac } from "./dom.js";
@@ -45,7 +46,7 @@ function markNav(name: Screen) {
 export function showPromptScreen() {
   screen = "settings";
   markNav("settings");
-  closePopup(); // the popup of the Claude avatar closes with the screen
+  closeUsagePopup(); // the popup of a usage tile closes with the screen
   closeHint();
   show("prompt");
 }
@@ -54,7 +55,7 @@ export function showPromptScreen() {
 export function showNewMailScreen() {
   screen = "new-mail";
   markNav("mail");
-  closePopup();
+  closeUsagePopup();
   closeHint();
   show("new-mail");
 }
@@ -96,7 +97,7 @@ export function setScreen(name: Screen, tab?: SettingsTab) {
     watchFiles();
   }
   markNav(name);
-  closePopup();
+  closeUsagePopup();
   if (name === "calendar") {
     showCalendar();
     syncCalendarClaude();
@@ -174,7 +175,7 @@ export function initNav() {
   $("nav-slack").onclick = () => setScreen("slack");
   $("nav-orca").onclick = () => setScreen("orca");
   $("nav-database").onclick = () => setScreen("database");
-  closePopup();
+  closeUsagePopup();
   $("nav-settings").onclick = () => setScreen("settings");
   initMenuKeys();
   // A list that cannot be read leaves every screen on, as the first values are, so no screen's work waits for it.
