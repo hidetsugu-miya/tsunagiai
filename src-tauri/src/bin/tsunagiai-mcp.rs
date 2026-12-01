@@ -21,7 +21,7 @@ use tsunagiai_lib::{
     formation_server::{self, PushRequest},
     gmail, identity,
     lsp::{self, LspServerSettings},
-    lsp_plugin, mail, orca_preview, preview_plugin,
+    lsp_plugin, mail, orca_preview, preview_plugin, pty_daemon,
     screen_bridge::{self, Request as ScreenRequest},
     todoist,
 };
@@ -1706,6 +1706,15 @@ impl Tsunagiai {
 impl rmcp::ServerHandler for Tsunagiai {}
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // Local PTY daemon (#1784): keeps plugin/skill development terminals alive across app restarts, and serves no MCP.
+    match pty_daemon::mode_of(std::env::args().skip(1)) {
+        Ok(Some(args)) => std::process::exit(pty_daemon::run_cli(args)),
+        Ok(None) => {}
+        Err(e) => {
+            eprintln!("{e}");
+            std::process::exit(1);
+        }
+    }
     // The server mode of A-37 (#890): it serves the records of the formations to the app, and serves no MCP.
     match formation_server::mode_of(std::env::args().skip(1)) {
         Ok(Some(mode)) => std::process::exit(formation_server::run(mode)),

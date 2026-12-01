@@ -53,6 +53,7 @@ pub mod orca_theme;
 pub mod orca_titles;
 pub mod plugins;
 pub mod preview_plugin;
+pub mod pty_daemon;
 pub mod screen_bridge;
 pub mod sentry;
 pub mod side_menu;
