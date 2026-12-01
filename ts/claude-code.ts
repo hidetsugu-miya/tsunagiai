@@ -26,6 +26,8 @@ export interface ClaudeCodeOptions {
   onEnd?: () => void;
   // Saves a dropped or pasted file and returns what to type into the terminal (A-51, #1644; only honored when `builtinTools` is true).
   attach?: (name: string, data: string) => Promise<AttachedFile>;
+  // Reattaches to an already-running persistent workspace PTY session (`claude_code_attach`) instead of starting a new one (#1786).
+  reattach?: boolean;
   // Reports a failure during file attachment (defaults to `orca-terminal`'s error handler).
   onError?: (e: unknown) => void;
 }
@@ -42,6 +44,7 @@ export function showClaudeCode(host: HTMLElement, options: ClaudeCodeOptions, ow
     prompt: options.prompt ?? null,
     onEnd: options.onEnd,
     attach: options.attach,
+    reattach: options.reattach,
     onError: options.onError,
   };
   showTerminals([{ id, source: { kind: "pty", handle: id, path: "", environment: null, pty }, host }], id, owner);
@@ -57,9 +60,9 @@ export function hideClaudeCode(owner: string) {
   hideTerminals(owner);
 }
 
-// Forgets the terminal `id` of the pane `owner` and ends its process.
-export function closeClaudeCode(id: string, owner: string) {
-  releaseTerminal(id, owner);
+// Forgets the terminal `id` of the pane `owner` and ends its process. Returns whether an instance was registered and closed.
+export function closeClaudeCode(id: string, owner: string): boolean {
+  return releaseTerminal(id, owner);
 }
 
 // Resolves when the start of the process of the pane `id` has answered, so a screen can leave a restart alone until then.

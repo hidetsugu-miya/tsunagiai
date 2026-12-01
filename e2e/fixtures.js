@@ -130,6 +130,9 @@ const answers = {
   orca_overview: { state: "missing", message: "", target: null, environments: [], rows: [], worktrees: [], projects: [], terminals: [], known: true },
   // A-8: no title fixed; a spec that checks the pin mocks `orca_titles`.
   orca_titles: {},
+  // A-8 (#1786): no saved selection; a spec that checks selection restore gives `orca_selection_get`.
+  orca_selection_get: null,
+  orca_selection_set: null,
   orca_destination: { state: "missing", message: "", target: null, environments: [], rows: [], worktrees: [], projects: [], terminals: [], known: false },
   // The terminals of the Orca screen (A-8, A-12): this machine's mirror reads an empty screen, and a saved environment's stream sends nothing until a spec gives it events.
   orca_terminal_read: [],
@@ -221,6 +224,8 @@ const answers = {
   orca_stream_input: null,
   // A-36: a Claude Code pane's process; a spec that checks the calls reads them with `callsOf`.
   claude_code_start: 1,
+  claude_code_list: [],
+  claude_code_attach: 1,
   claude_code_input: null,
   claude_code_resize: null,
   claude_code_close: null,

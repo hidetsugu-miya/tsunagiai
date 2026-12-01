@@ -1190,7 +1190,38 @@ fn lsp_answer(
     Some(lsp_plugin::LspPush::of(request)?.and_then(|push| push.run(config, environment, listed)))
 }
 
-/// What the app does with a push of `environment`: a request of the connections of the database screen (`db.profiles`) or a read only query on one (`db.query`, D-11, #1730) is answered as `db_profiles` and `db_query` are on this Mac (the hidden columns of the connection hide what they hide, and no push reads or writes them), a request of the language servers is done with the settings of that environment and answered with the settings as saved (`lsp_answer`), the request to open a preview is given to the screen of the development screen (`preview-open`), which answers it (with no value: `preview.open` gives none back), and every other push is refused.
+/// Sends the Mac's plugins folder to the pinned `environment` (connecting with the pinned key only, starting or placing nothing) within `PLUGINS_SEND_WAIT`.
+async fn send_plugins_pinned(config: &Path, environment: &str) -> Result<(), String> {
+    let config_owned = config.to_path_buf();
+    let env_owned = environment.to_owned();
+    let has_pin =
+        orca::blocking(move || Ok::<_, String>(pins(&config_owned)?.contains_key(&env_owned)))
+            .await??;
+    if !has_pin {
+        return Ok(());
+    }
+    let work = async {
+        let mut client = connect_pinned_within(config, environment, PLUGINS_SEND_WAIT).await?;
+        send_plugins(&mut client).await
+    };
+    tokio::time::timeout(PLUGINS_SEND_WAIT, work)
+        .await
+        .unwrap_or_else(|_| Err("時間内に送れませんでした".to_owned()))
+        .map_err(|e| format!("その PC にプラグインを送れません: {e}"))
+}
+
+/// What the app answers a `plugins.apply` push (A-41, #1754): `None` for any other method, else re-validates the plugin name and every patch on the Mac (never trusting the client) and applies them atomically to `plugins_root/{plugin}`.
+fn plugins_apply_answer(
+    plugins_root: &Path,
+    request: &PushRequest,
+) -> Option<Result<crate::plugins::SkillPatchSummary, String>> {
+    let parsed = crate::plugins::parse_apply_push(request)?;
+    Some(parsed.and_then(|params| {
+        crate::plugins::apply_skill_patches(plugins_root, &params.plugin, &params.patches)
+    }))
+}
+
+/// What the app does with a push of `environment`: a request of the connections of the database screen (`db.profiles`) or a read only query on one (`db.query`, D-11, #1730) is answered as `db_profiles` and `db_query` are on this Mac (the hidden columns of the connection hide what they hide, and no push reads or writes them), a request to apply approved skill patches to a plugin (`plugins.apply`, A-41, #1754) re-validates and applies them atomically to the Mac original and immediately syncs the plugins folder back to `environment`, a request of the language servers is done with the settings of that environment and answered with the settings as saved (`lsp_answer`), the request to open a preview is given to the screen of the development screen (`preview-open`), which answers it (with no value: `preview.open` gives none back), and every other push is refused.
 fn push_handler(app: tauri::AppHandle, config: PathBuf, environment: String) -> PushHandler {
     Arc::new(move |request| {
         let (app, config, environment) = (app.clone(), config.clone(), environment.clone());
@@ -1199,6 +1230,25 @@ fn push_handler(app: tauri::AppHandle, config: PathBuf, environment: String) -> 
                 let sessions = tauri::Manager::state::<database::session::Sessions>(&app);
                 let scripts = tauri::Manager::state::<database::script::Scripts>(&app);
                 return push?.answer(&config, &sessions, &scripts).await.map(Some);
+            }
+            if request.method == crate::plugins::APPLY_PUSH_METHOD {
+                let summary = orca::blocking(move || {
+                    let dir = crate::plugins::plugins_dir()?;
+                    plugins_apply_answer(&dir, &request)
+                        .unwrap_or_else(|| Err(REFUSED_PUSH.to_owned()))
+                })
+                .await??;
+                let sync = send_plugins_pinned(&config, &environment).await;
+                let mut value = serde_json::json!({
+                    "plugin": summary.plugin,
+                    "written": summary.written,
+                    "deleted": summary.deleted,
+                    "synced": sync.is_ok(),
+                });
+                if let Err(e) = sync {
+                    value["syncError"] = Value::String(e);
+                }
+                return Ok(Some(value));
             }
             if lsp_plugin::LspPush::of(&request).is_some() {
                 return orca::blocking(move || {
@@ -3196,6 +3246,86 @@ mod tests {
             serde_json::json!([])
         );
         std::fs::remove_dir_all(config).unwrap();
+    }
+
+    #[test]
+    fn a_plugins_apply_push_revalidates_on_mac_and_rejects_disallowed_files_without_writing() {
+        let root = std::env::temp_dir().join(format!(
+            "tsunagiai-push-plugins-apply-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("alpha/.claude-plugin")).unwrap();
+        std::fs::write(
+            root.join("alpha/.claude-plugin/plugin.json"),
+            r#"{"name":"alpha"}"#,
+        )
+        .unwrap();
+        std::fs::create_dir_all(root.join("alpha/skills/dev")).unwrap();
+        std::fs::write(root.join("alpha/skills/dev/SKILL.md"), "before\n").unwrap();
+
+        // Non-matching method returns None.
+        assert!(plugins_apply_answer(&root, &push_request("preview.open")).is_none());
+
+        // Malformed params are refused.
+        let bad_params = PushRequest {
+            method: crate::plugins::APPLY_PUSH_METHOD.to_owned(),
+            params: Value::Null,
+        };
+        assert!(plugins_apply_answer(&root, &bad_params).unwrap().is_err());
+
+        // Even if a malicious client sends a disallowed file alongside a valid skill file, Mac re-validates and refuses the whole set without writing anything.
+        let mixed = crate::plugins::apply_push(
+            "alpha",
+            vec![
+                crate::plugins::SkillPatch::Write {
+                    path: "skills/dev/SKILL.md".to_owned(),
+                    content: "hacked\n".to_owned(),
+                },
+                crate::plugins::SkillPatch::Write {
+                    path: ".mcp.json".to_owned(),
+                    content: "{}".to_owned(),
+                },
+            ],
+        );
+        assert!(plugins_apply_answer(&root, &mixed).unwrap().is_err());
+        assert_eq!(
+            std::fs::read_to_string(root.join("alpha/skills/dev/SKILL.md")).unwrap(),
+            "before\n"
+        );
+        assert!(!root.join("alpha/.mcp.json").exists());
+
+        // Valid skill patches are applied atomically.
+        let ok = crate::plugins::apply_push(
+            "alpha",
+            vec![
+                crate::plugins::SkillPatch::Write {
+                    path: "skills/dev/SKILL.md".to_owned(),
+                    content: "after\n".to_owned(),
+                },
+                crate::plugins::SkillPatch::Write {
+                    path: "skills/dev/extra.md".to_owned(),
+                    content: "more\n".to_owned(),
+                },
+            ],
+        );
+        let summary = plugins_apply_answer(&root, &ok).unwrap().unwrap();
+        assert_eq!(summary.plugin, "alpha");
+        assert_eq!(
+            summary.written,
+            vec!["skills/dev/SKILL.md", "skills/dev/extra.md"]
+        );
+        assert!(summary.deleted.is_empty());
+        assert_eq!(
+            std::fs::read_to_string(root.join("alpha/skills/dev/SKILL.md")).unwrap(),
+            "after\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(root.join("alpha/skills/dev/extra.md")).unwrap(),
+            "more\n"
+        );
+
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

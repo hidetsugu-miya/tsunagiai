@@ -83,6 +83,7 @@ import type { PluginEntry } from "./bindings/PluginEntry";
 import type { Skill } from "./bindings/Skill";
 import type { ClaudeCodeAgent } from "./bindings/ClaudeCodeAgent";
 import type { ClaudeCodePermissionMode } from "./bindings/ClaudeCodePermissionMode";
+import type { ClaudeCodeSession } from "./bindings/ClaudeCodeSession";
 import type { SkillScreen } from "./bindings/SkillScreen";
 import type { NewEvent } from "./bindings/NewEvent";
 import type { JiraBoard } from "./bindings/JiraBoard";
@@ -118,6 +119,7 @@ import type { OrcaPairing } from "./bindings/OrcaPairing";
 import type { OrcaRemoteBranch } from "./bindings/OrcaRemoteBranch";
 import type { OrcaSaved } from "./bindings/OrcaSaved";
 import type { OrcaScratchpad } from "./bindings/OrcaScratchpad";
+import type { OrcaSelection } from "./bindings/OrcaSelection";
 import type { OrcaAgent } from "./bindings/OrcaAgent";
 import type { OrcaStarted } from "./bindings/OrcaStarted";
 import type { OrcaTermPath } from "./bindings/OrcaTermPath";
@@ -510,6 +512,10 @@ export interface Commands {
   orca_stream_input: { args: { environment: string | null; handle: string; text: string; viewport: OrcaViewport | null }; result: null };
   // A-36, A-51 (#1643): starts Claude Code (or Antigravity `agy` on a plugin pane) in a pseudo terminal for the pane `id` (one that `id` had is ended): its output and its end go to `channel` (a `ClaudeCodeEvent` at a time). `builtinTools` leaves Claude Code's own tools on, `permissionMode` is "manual" (it asks the owner for every tool that writes), "auto" (the calendar pane without built-in tools, #1074; or a plugin pane with built-in tools, #1643); Rust refuses `auto` with `builtinTools` outside plugin panes, and refuses `agent: "agy"` outside plugin panes. `skill` is a saved skill it is given, `prompt` is its first instruction (1 to 20,000 characters, null for none). The answer is the number of this start. A failure is the message the pane shows.
   claude_code_start: { args: { id: string; viewport: OrcaViewport; builtinTools: boolean; permissionMode: ClaudeCodePermissionMode; agent: ClaudeCodeAgent; skill: { name: string; screen: SkillScreen } | null; prompt: string | null; channel: unknown }; result: number };
+  // #1785: persistent workspace PTY sessions (`plugin:` / `skill:`) currently running in the local PTY daemon; returns [] when the daemon is not running (never spawns it).
+  claude_code_list: { args: undefined; result: ClaudeCodeSession[] };
+  // #1785: reattaches to a running persistent workspace PTY session (`plugin:` / `skill:`) in the local PTY daemon, replays scrollback then streams live `ClaudeCodeEvent`s, and optionally resizes to `viewport`.
+  claude_code_attach: { args: { id: string; viewport: OrcaViewport | null; channel: unknown }; result: number };
   // A-36: types `text` into the pane `id` as it is (no Enter is added).
   claude_code_input: { args: { id: string; text: string }; result: null };
   // A-36: the new size of the pane `id` in cells.
@@ -659,6 +665,10 @@ export interface Commands {
   orca_title_set: { args: { target: string; key: string; title: string }; result: Record<string, Record<string, string>> };
   // A-8: takes out the titles of the sessions `keys` of `target` with one write (the sessions that a list read well no longer holds); answers every title saved.
   orca_titles_forget: { args: { target: string; keys: string[] }; result: Record<string, Record<string, string>> };
+  // A-8 (#1786): the last selected project or running plugin on the development screen (`orca-selection.json`), or null when none is saved.
+  orca_selection_get: { args: undefined; result: OrcaSelection | null };
+  // A-8 (#1786): saves the last selected project or running plugin on the development screen, or clears it when `selection` is null.
+  orca_selection_set: { args: { selection: OrcaSelection | null }; result: null };
   // A-25: switches the worktree at `path` to the local branch `name`, or to the remote one (`kind` "remote", `name` like `origin/feature/a`). Orca's refusal is the error's message; a `warning` comes with a switch that worked.
   orca_switch_branch: { args: { path: string; kind: "local" | "remote"; name: string; environment: string | null }; result: OrcaBranchSwitched };
   // A-44: stages (`orca_files_stage`), unstages (`orca_files_unstage`) or puts back as HEAD has them (`orca_files_revert`, which deletes a file that HEAD lacks, for good) the changes of `paths` (files and folders from the worktree; a folder is the changes under it). A path outside the worktree and the root are refused; Orca's refusal is the error's message.

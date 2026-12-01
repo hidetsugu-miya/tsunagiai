@@ -6,6 +6,7 @@
 // Opening the tab starts no pane: the first pane of a skill starts when the skill is selected and the tab is in view.
 // The terminal is hidden while the tab or the settings are left (the processes go on), and a skill that left the folder takes its panes and editors with it.
 import type { ClaudeCodeAgent } from "./bindings/ClaudeCodeAgent";
+import type { ClaudeCodeSession } from "./bindings/ClaudeCodeSession";
 import type { PluginAgents } from "./bindings/PluginAgents";
 import type { Skill } from "./bindings/Skill";
 import { closeClaudeCode, hideClaudeCode, isClaudeCodeShowing, showClaudeCode } from "./claude-code.js";
@@ -23,6 +24,9 @@ interface PaneTab {
   title: string;
   agent?: ClaudeCodeAgent;
   file?: string;
+  startedAt?: number;
+  reattach?: boolean;
+  launch?: number;
 }
 
 // The tabs a skill has open, the one shown, and how many it has opened (overall and per agent, for tab numbering).
@@ -63,6 +67,10 @@ let busy = false;
 // Availability of CLIs on this Mac, refreshed each time the Skills tab is shown.
 let agentsCache: PluginAgents | null = null;
 let agentsRead: Promise<PluginAgents> | null = null;
+// Restoring persistent daemon PTY tabs runs once (idempotent after success, deduplicated while in flight).
+let restored = false;
+let restoring: Promise<void> | null = null;
+const SKILL_TAB_ID = /^skill:([^/]+)\/(\d+)$/;
 
 const paneId = (folder: string, n: number) => `skill:${folder}/${n}`;
 
@@ -86,20 +94,69 @@ function loadAgents(): Promise<PluginAgents> {
   return agentsRead ?? readAgents();
 }
 
+function nextTitle(o: Open, agent: ClaudeCodeAgent): string {
+  if (agent === "agy") {
+    const k = ++o.agyCount;
+    return k === 1 ? "Antigravity" : `Antigravity ${k}`;
+  }
+  const k = ++o.claudeCount;
+  return k === 1 ? "Claude Code" : `Claude Code ${k}`;
+}
+
+// Restores running `skill:{folder}/{n}` PTY sessions held by the local PTY daemon into `open` (#1786).
+export function restoreSkillTabs(): Promise<void> {
+  if (restored) return Promise.resolve();
+  if (restoring !== null) return restoring;
+  const p = invoke("claude_code_list")
+    .then(
+      (sessions) => {
+        restored = true;
+        const matched: { folder: string; n: number; session: ClaudeCodeSession }[] = [];
+        for (const session of sessions) {
+          const m = SKILL_TAB_ID.exec(session.id);
+          if (!m) continue;
+          const n = Number(m[2]);
+          if (!Number.isSafeInteger(n) || n <= 0) continue;
+          matched.push({ folder: m[1]!, n, session });
+        }
+        matched.sort((a, b) => a.n - b.n);
+        let added = false;
+        for (const { folder, n, session } of matched) {
+          const o = open.get(folder) ?? { tabs: [], active: "", count: 0, claudeCount: 0, agyCount: 0 };
+          if (n > o.count) o.count = n;
+          if (o.tabs.some((t) => t.id === session.id)) {
+            open.set(folder, o);
+            continue;
+          }
+          const title = nextTitle(o, session.agent);
+          o.tabs.push({ id: session.id, title, agent: session.agent, startedAt: session.startedAt, reattach: true, launch: session.launch });
+          if (o.active === "") o.active = session.id;
+          open.set(folder, o);
+          added = true;
+        }
+        if (added && selected !== null) {
+          drawTabs();
+          syncPane();
+        }
+      },
+      (e) => {
+        logError("skill-settings", e);
+      },
+    )
+    .finally(() => {
+      if (restoring === p) restoring = null;
+    });
+  restoring = p;
+  return p;
+}
+
 // Opens a new tab of `agent` (Claude Code or Antigravity) in the skill `folder` and makes it the one shown. Nothing starts until `syncPane` shows it.
 function openTab(folder: string, agent: ClaudeCodeAgent = "claude") {
   const o = open.get(folder) ?? { tabs: [], active: "", count: 0, claudeCount: 0, agyCount: 0 };
   const n = ++o.count;
   const id = paneId(folder, n);
-  let title: string;
-  if (agent === "agy") {
-    const k = ++o.agyCount;
-    title = k === 1 ? "Antigravity" : `Antigravity ${k}`;
-  } else {
-    const k = ++o.claudeCount;
-    title = k === 1 ? "Claude Code" : `Claude Code ${k}`;
-  }
-  o.tabs.push({ id, title, agent });
+  const title = nextTitle(o, agent);
+  o.tabs.push({ id, title, agent, startedAt: Date.now() });
   o.active = id;
   open.set(folder, o);
 }
@@ -116,6 +173,13 @@ function openFile(folder: string, relative: string) {
   syncPane();
 }
 
+// Closes the terminal instance for an agent tab, or directly closes a restored daemon PTY that was never shown yet.
+function closeAgentTab(tab: PaneTab) {
+  if (!closeClaudeCode(tab.id, OWNER) && tab.launch !== undefined) {
+    invoke("claude_code_close", { id: tab.id, launch: tab.launch }).catch(() => {});
+  }
+}
+
 // Ends the pane `id` of the skill `folder` (for a file, closes its editor, which saves the typing first and stays when that fails) and takes its tab away; the tab next to it is shown in its place.
 async function closeTab(folder: string, id: string) {
   const tab = open.get(folder)?.tabs.find((t) => t.id === id);
@@ -123,7 +187,7 @@ async function closeTab(folder: string, id: string) {
   if (tab.file !== undefined) {
     if (!(await skillFiles.closeEditor(folder, tab.file))) return;
   } else {
-    closeClaudeCode(id, OWNER);
+    closeAgentTab(tab);
   }
   // The tabs may have changed while the editor saved.
   const o = open.get(folder);
@@ -158,6 +222,7 @@ function syncPane() {
         builtinTools: true,
         permissionMode: "auto",
         agent,
+        reattach: tab?.reattach,
         onEnd: () => void closeTab(folder, id),
         attach: (name, data) => invoke("skill_attach_file", { folder, name, data }),
         onError: (e) => showFailure("skill-settings", e),
@@ -233,7 +298,7 @@ async function loadSkills() {
   const seq = ++listSeq;
   let list: Skill[];
   try {
-    list = await invoke("skills_list");
+    [list] = await Promise.all([invoke("skills_list"), restoreSkillTabs()]);
   } catch (e) {
     return logError("skill-settings", e);
   }
@@ -242,7 +307,7 @@ async function loadSkills() {
   // A skill that left the folder takes its panes (and their processes) with it.
   for (const [folder, o] of [...open]) {
     if (list.some((s) => s.folder === folder)) continue;
-    for (const t of o.tabs) if (t.file === undefined) closeClaudeCode(t.id, OWNER);
+    for (const t of o.tabs) if (t.file === undefined) closeAgentTab(t);
     open.delete(folder);
     skillFiles.dropItem(folder);
     if (selected === folder) selected = null;
@@ -343,4 +408,5 @@ export function initSkillSettings() {
   document.addEventListener("visibilitychange", syncPane);
   new ResizeObserver(syncPane).observe($("skill-term"));
   new ResizeObserver(syncPane).observe($("skill-files"));
+  void restoreSkillTabs();
 }

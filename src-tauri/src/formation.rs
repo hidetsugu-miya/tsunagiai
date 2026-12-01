@@ -1442,6 +1442,35 @@ fn run_create_args(formation: &str, environment: &str, from: Option<&str>) -> Ve
     )
 }
 
+fn run_current_args(environment: &str, from: Option<&str>) -> Vec<String> {
+    on(
+        from_leader(
+            vec![
+                "orchestration".into(),
+                "run-current".into(),
+                "--json".into(),
+            ],
+            from,
+        ),
+        environment,
+    )
+}
+
+fn run_use_args(run_id: &str, environment: &str, from: Option<&str>) -> Vec<String> {
+    on(
+        from_leader(
+            vec![
+                "orchestration".into(),
+                "run-use".into(),
+                format!("--id={run_id}"),
+                "--json".into(),
+            ],
+            from,
+        ),
+        environment,
+    )
+}
+
 fn task_create_args(
     run_id: &str,
     formation: &str,
@@ -1622,7 +1651,7 @@ fn pane_key_of_terminal(list: &Value, handle: &str) -> Option<String> {
     Some(key)
 }
 
-/// The Run of `formation`: the one `formation.json` holds, else a new one (`run-create`), kept there. The Run is bound to the sender's terminal, the leader's: `from` names it (`leader_terminal`), and without it Orca looks for `ORCA_TERMINAL_HANDLE`, which the leader's terminal gives the `tsunagiai-mcp` of its Claude Code, then guesses from the working folder (Orca 1.4.280, `terminal-identity.js`). Children launched side by side share one Run: the lock of the file `RUN_LOCK` is held while it is read and made.
+/// The Run of `formation`: the one `formation.json` holds (re-bound to the leader's terminal with `run-use` when `run-current` does not already name it, so a restarted leader takes over without cancelling an active `check --wait`, #1782), else a new one (`run-create`), kept there. The Run is bound to the sender's terminal, the leader's: `from` names it (`leader_terminal`), and without it Orca looks for `ORCA_TERMINAL_HANDLE`, which the leader's terminal gives the `tsunagiai-mcp` of its Claude Code, then guesses from the working folder (Orca 1.4.280, `terminal-identity.js`). Children launched side by side share one Run: the lock of the file `RUN_LOCK` is held while it is read and made.
 fn ensure_run(
     config: &Path,
     formation: &str,
@@ -1633,6 +1662,12 @@ fn ensure_run(
     let _held = lock_file(config, formation, RUN_LOCK)?;
     if let Some(id) = read_meta(config, formation)?.run_id {
         check_orca_id(&id)?;
+        let current = write(&run_current_args(environment, from))?;
+        let current_id =
+            orca::text_of(&current, "runId").or_else(|| orca::text_of(&current["run"], "id"));
+        if current_id != Some(id.as_str()) {
+            write(&run_use_args(&id, environment, from))?;
+        }
         return Ok(id);
     }
     let id = orca_id_of(
@@ -3191,6 +3226,335 @@ pub fn stop(config: &Path, formation: &str, name: &str) -> Result<Value, Refusal
     stop_with(config, formation, name, &orca_read, &|args| {
         orca::write(args)
     })
+}
+
+// ---- A-41 (#1754): apply approved skill patches from a worktree git diff ----
+
+const STEP_PLUGIN_DIFF: &str = "スキルの差分の読み取り";
+const STEP_PLUGIN_APPLY: &str = "プラグインの適用";
+
+/// Validates a git revision argument (`base` or `head`) for `formation_plugin_apply`: non-empty, at most 256 bytes, must not start with `-` (prevents option injection), and must not contain whitespace, control characters, `..` (range injection) or `:` (`{rev}:{path}` confusion).
+fn check_git_revision(label: &str, rev: &str) -> Result<(), Refusal> {
+    if rev.is_empty()
+        || rev.len() > 256
+        || rev.starts_with('-')
+        || rev.contains("..")
+        || rev.contains(':')
+        || rev.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
+        return Err(Refusal::from(format!(
+            "{label} の git リビジョン指定が不正です"
+        )));
+    }
+    Ok(())
+}
+
+/// Checks that `worktree` is an absolute path that resolves to one of the Orca-managed repository folders or worktrees in `folders`.
+fn check_plugin_worktree(worktree: &str, folders: &[String]) -> Result<PathBuf, Refusal> {
+    if worktree.is_empty()
+        || worktree.chars().any(char::is_control)
+        || !Path::new(worktree).is_absolute()
+    {
+        return Err(Refusal::from(
+            "worktree は絶対パスで指定してください".to_owned(),
+        ));
+    }
+    let real = Path::new(worktree)
+        .canonicalize()
+        .map_err(|e| Refusal::from(format!("worktree を開けません: {e}")))?;
+    let allowed = folders.iter().any(|folder| {
+        Path::new(folder)
+            .canonicalize()
+            .is_ok_and(|candidate| candidate == real)
+    });
+    if !allowed {
+        return Err(Refusal::from(
+            "Orca が管理しているリポジトリまたは worktree ではありません".to_owned(),
+        ));
+    }
+    Ok(real)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RawDiffKind {
+    Write,
+    Delete,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct RawDiffEntry {
+    kind: RawDiffKind,
+    path: String,
+}
+
+/// Parses `git diff --raw --no-renames -z {base}..{head}` output and mechanically validates every entry:
+/// only `skills/**/*.md` paths with regular-file mode `100644` (add/modify/delete) are allowed;
+/// executable files (`100755`), symlinks (`120000`), submodules (`160000`), type changes (`T`),
+/// and any path outside `skills/**/*.md` reject the entire diff.
+fn parse_raw_diff(bytes: &[u8]) -> Result<Vec<RawDiffEntry>, Refusal> {
+    if bytes.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut parts = bytes.split(|&b| b == 0);
+    let mut entries = Vec::new();
+    while let Some(header_bytes) = parts.next() {
+        if header_bytes.is_empty() {
+            break;
+        }
+        let header = std::str::from_utf8(header_bytes)
+            .map_err(|_| Refusal::from("git diff の出力を UTF-8 として読めません".to_owned()))?;
+        let Some(rest) = header.strip_prefix(':') else {
+            return Err(Refusal::from(
+                "git diff --raw の出力形式が想定外です".to_owned(),
+            ));
+        };
+        let fields: Vec<&str> = rest.split(' ').collect();
+        if fields.len() != 5 {
+            return Err(Refusal::from(
+                "git diff --raw の出力形式が想定外です".to_owned(),
+            ));
+        }
+        let (old_mode, new_mode, status) = (fields[0], fields[1], fields[4]);
+        let path_bytes = parts
+            .next()
+            .ok_or_else(|| Refusal::from("git diff --raw の出力にパスがありません".to_owned()))?;
+        let path = std::str::from_utf8(path_bytes)
+            .map_err(|_| Refusal::from("変更ファイル名が UTF-8 ではありません".to_owned()))?;
+
+        crate::plugins::validate_skill_path(path).map_err(Refusal::from)?;
+
+        let kind = match status {
+            "A" | "M" => {
+                if new_mode != "100644" {
+                    return Err(Refusal::from(format!(
+                        "通常ファイル（mode 100644）以外は取り込めません（mode {new_mode}）: {path}"
+                    )));
+                }
+                RawDiffKind::Write
+            }
+            "D" => {
+                if new_mode != "000000" || old_mode != "100644" {
+                    return Err(Refusal::from(format!(
+                        "通常ファイル（mode 100644）以外の削除は取り込めません（mode {old_mode}）: {path}"
+                    )));
+                }
+                RawDiffKind::Delete
+            }
+            other => {
+                return Err(Refusal::from(format!(
+                    "許可されない変更種別（{other}）が含まれています: {path}"
+                )));
+            }
+        };
+        entries.push(RawDiffEntry {
+            kind,
+            path: path.to_owned(),
+        });
+    }
+    Ok(entries)
+}
+
+/// Maximum raw bytes read from `git diff --raw --no-renames --no-ext-diff -z` in `collect_skill_patches`.
+const SKILL_PATCH_MAX_DIFF_BYTES: usize = 1024 * 1024;
+
+enum GitReadError {
+    TooLarge,
+    Failed(String),
+}
+
+fn git_bytes_limited(args: &[String], limit: usize) -> Result<Vec<u8>, GitReadError> {
+    use std::io::Read;
+    let mut child = Command::new("git")
+        .args(args)
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| GitReadError::Failed(format!("git を起動できません: {e}")))?;
+    let mut stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| GitReadError::Failed("git の標準出力を開けません".to_owned()))?;
+    let mut stderr = child.stderr.take();
+    // Drain stderr on a background thread (capped) so git cannot block on a full stderr pipe.
+    let stderr_task = std::thread::spawn(move || {
+        let mut err_buf = Vec::new();
+        if let Some(s) = stderr.take() {
+            let _ = s.take(64 * 1024).read_to_end(&mut err_buf);
+        }
+        err_buf
+    });
+    let mut buf = Vec::new();
+    let read_res = stdout
+        .by_ref()
+        .take((limit as u64).saturating_add(1))
+        .read_to_end(&mut buf);
+    drop(stdout);
+    if read_res.is_ok() && buf.len() > limit {
+        let _ = child.kill();
+        let _ = child.wait();
+        let _ = stderr_task.join();
+        return Err(GitReadError::TooLarge);
+    }
+    let status = child
+        .wait()
+        .map_err(|e| GitReadError::Failed(format!("git の終了を待てません: {e}")))?;
+    let err_buf = stderr_task.join().unwrap_or_default();
+    read_res.map_err(|e| GitReadError::Failed(format!("git の出力を読めません: {e}")))?;
+    if status.success() {
+        return Ok(buf);
+    }
+    let stderr_text = String::from_utf8_lossy(&err_buf);
+    Err(GitReadError::Failed(
+        stderr_text
+            .lines()
+            .next()
+            .map_or_else(|| "git が失敗しました".to_owned(), str::to_owned),
+    ))
+}
+
+/// Extracts and validates the `skills/**/*.md` patch set between `base` and `head` in `worktree`.
+/// Reads file contents from git commit `head` (`git cat-file blob {head}:{path}`) rather than the working tree so uncommitted files or symlinks are never followed.
+fn collect_skill_patches(
+    worktree: &Path,
+    base: &str,
+    head: &str,
+) -> Result<Vec<crate::plugins::SkillPatch>, Refusal> {
+    check_git_revision("base", base)?;
+    check_git_revision("head", head)?;
+    let wt = worktree
+        .to_str()
+        .ok_or_else(|| Refusal::from("worktree のパスを文字にできません".to_owned()))?;
+    let diff_args = vec![
+        "-C".to_owned(),
+        wt.to_owned(),
+        "-c".to_owned(),
+        "core.quotepath=false".to_owned(),
+        "diff".to_owned(),
+        "--raw".to_owned(),
+        "--no-renames".to_owned(),
+        "--no-ext-diff".to_owned(),
+        "-z".to_owned(),
+        format!("{base}..{head}"),
+        "--".to_owned(),
+    ];
+    let raw = git_bytes_limited(&diff_args, SKILL_PATCH_MAX_DIFF_BYTES).map_err(|e| match e {
+        GitReadError::TooLarge => Refusal::from("差分が大きすぎます".to_owned()),
+        GitReadError::Failed(msg) => Refusal::failed(STEP_PLUGIN_DIFF, msg),
+    })?;
+    let entries = parse_raw_diff(&raw)?;
+    if entries.is_empty() {
+        return Err(Refusal::from(
+            "base と head の間に変更がありません".to_owned(),
+        ));
+    }
+    if entries.len() > crate::plugins::SKILL_PATCH_MAX_FILES {
+        return Err(Refusal::from(format!(
+            "一度に取り込めるファイル数の上限（{} 件）を超えています",
+            crate::plugins::SKILL_PATCH_MAX_FILES
+        )));
+    }
+    let mut patches = Vec::with_capacity(entries.len());
+    for entry in entries {
+        match entry.kind {
+            RawDiffKind::Write => {
+                let show_args = vec![
+                    "-C".to_owned(),
+                    wt.to_owned(),
+                    "cat-file".to_owned(),
+                    "blob".to_owned(),
+                    format!("{head}:{}", entry.path),
+                ];
+                let bytes =
+                    git_bytes_limited(&show_args, crate::plugins::SKILL_PATCH_MAX_FILE_BYTES)
+                        .map_err(|e| match e {
+                            GitReadError::TooLarge => Refusal::from(format!(
+                                "ファイルサイズの上限（{} KiB）を超えています: {}",
+                                crate::plugins::SKILL_PATCH_MAX_FILE_BYTES / 1024,
+                                entry.path
+                            )),
+                            GitReadError::Failed(msg) => Refusal::failed(STEP_PLUGIN_DIFF, msg),
+                        })?;
+                let content = String::from_utf8(bytes).map_err(|_| {
+                    Refusal::from(format!(
+                        "UTF-8 テキストではないため取り込めません: {}",
+                        entry.path
+                    ))
+                })?;
+                patches.push(crate::plugins::SkillPatch::Write {
+                    path: entry.path,
+                    content,
+                });
+            }
+            RawDiffKind::Delete => {
+                patches.push(crate::plugins::SkillPatch::Delete { path: entry.path });
+            }
+        }
+    }
+    crate::plugins::validate_skill_patches(&patches).map_err(Refusal::from)?;
+    Ok(patches)
+}
+
+/// Applies approved skill changes (`skills/**/*.md` only) from `base..head` in an Orca-managed `worktree` into `~/.local/share/tsunagiai/plugins/{plugin}` (`formation_plugin_apply`, A-41, #1754).
+/// On a saved environment's PC (`formation_server::is_remote_pc`), pushes `plugins.apply` to the Mac app (which re-validates, applies atomically on the Mac original, and syncs back immediately) and never falls back to writing locally.
+/// On this Mac, applies atomically directly to `~/.local/share/tsunagiai/plugins/{plugin}`.
+pub async fn plugin_apply(
+    config: &Path,
+    plugin: &str,
+    worktree: &str,
+    base: &str,
+    head: &str,
+) -> Result<Value, Refusal> {
+    let valid_plugin =
+        !plugin.is_empty() && !plugin.starts_with('.') && !plugin.contains(['/', '\\', '\0']);
+    if !valid_plugin {
+        return Err(Refusal::from(format!(
+            "プラグイン「{plugin}」の名前が不正です"
+        )));
+    }
+    let worktree_owned = worktree.to_owned();
+    let base_owned = base.to_owned();
+    let head_owned = head.to_owned();
+    let patches = tokio::task::spawn_blocking(move || {
+        check_git_revision("base", &base_owned)?;
+        check_git_revision("head", &head_owned)?;
+        let folders = repo_folders()?;
+        let real = check_plugin_worktree(&worktree_owned, &folders)?;
+        collect_skill_patches(&real, &base_owned, &head_owned)
+    })
+    .await
+    .map_err(|e| Refusal::from(e.to_string()))??;
+
+    if crate::formation_server::is_remote_pc(config) {
+        let push = crate::plugins::apply_push(plugin, patches);
+        let value = crate::formation_server::push_to_daemon_result(config, &push)
+            .await
+            .map_err(|e| Refusal::failed(STEP_PLUGIN_APPLY, e))?
+            .ok_or_else(|| {
+                Refusal::from("Mac アプリから適用の結果が返りませんでした".to_owned())
+            })?;
+        let mut out = value;
+        if let Some(obj) = out.as_object_mut() {
+            obj.insert("remote".to_owned(), Value::Bool(true));
+        }
+        return Ok(out);
+    }
+
+    let plugin_owned = plugin.to_owned();
+    let summary = tokio::task::spawn_blocking(move || {
+        let dir = crate::plugins::plugins_dir().map_err(Refusal::from)?;
+        crate::plugins::apply_skill_patches(&dir, &plugin_owned, &patches).map_err(Refusal::from)
+    })
+    .await
+    .map_err(|e| Refusal::from(e.to_string()))??;
+
+    Ok(json!({
+        "plugin": summary.plugin,
+        "written": summary.written,
+        "deleted": summary.deleted,
+        "remote": false,
+    }))
 }
 
 fn stop_with(
@@ -8090,6 +8454,8 @@ mod tests {
         calls.run(args)?;
         Ok(match args[1].as_str() {
             "run-create" => json!({"runId": "run_1"}),
+            "run-current" => json!({"runId": "run_1"}),
+            "run-use" => json!({"runId": "run_1"}),
             "task-create" => json!({"taskId": "task_1", "status": "ready"}),
             "dispatch" => json!({
                 "dispatch": {"id": "ctx_1", "status": "dispatched"},
@@ -8114,13 +8480,14 @@ mod tests {
             ("run_1", "ctx_1")
         );
         dispatch_child(&config, F, "b", "term_b", LOCAL, None, &write).unwrap();
-        // One Run for both; a task and a Dispatch for each.
+        // One Run for both; the second child confirms `run-current` matches without calling `run-use`.
         assert_eq!(
             orca.names(),
             [
                 "orchestration run-create",
                 "orchestration task-create",
                 "orchestration dispatch",
+                "orchestration run-current",
                 "orchestration task-create",
                 "orchestration dispatch",
             ]
@@ -8133,6 +8500,7 @@ mod tests {
             calls[2],
             dispatch_args("run_1", "task_1", "term_a", LOCAL, None)
         );
+        assert_eq!(calls[3], run_current_args(LOCAL, None));
         assert!(calls[2].contains(&"--return-preamble".to_owned()));
         assert!(!calls[2].contains(&"--inject".to_owned()));
         assert!(calls[2].contains(&"--environment=local".to_owned()));
@@ -8141,6 +8509,103 @@ mod tests {
         assert_eq!(meta.dispatches["a"], "ctx_1");
         assert_eq!(meta.dispatches["b"], "ctx_1");
         std::fs::remove_dir_all(&config).unwrap();
+    }
+
+    #[test]
+    fn run_current_and_run_use_args_carry_from_and_environment() {
+        assert_eq!(
+            run_current_args(LOCAL, Some("term_leader")),
+            [
+                "orchestration",
+                "run-current",
+                "--from=term_leader",
+                "--json",
+                "--environment=local",
+            ]
+        );
+        assert_eq!(
+            run_current_args("studio", None),
+            [
+                "orchestration",
+                "run-current",
+                "--json",
+                "--environment=studio",
+            ]
+        );
+        assert_eq!(
+            run_use_args("run_1", LOCAL, Some("term_leader")),
+            [
+                "orchestration",
+                "run-use",
+                "--id=run_1",
+                "--from=term_leader",
+                "--json",
+                "--environment=local",
+            ]
+        );
+        assert_eq!(
+            run_use_args("run_1", "studio", None),
+            [
+                "orchestration",
+                "run-use",
+                "--id=run_1",
+                "--json",
+                "--environment=studio",
+            ]
+        );
+    }
+
+    #[test]
+    fn ensure_run_reclaims_an_existing_run_only_when_run_current_differs() {
+        // Already coordinating the same Run: `run-use` must not be called (it cancels active `check --wait`).
+        let config = temp_dir("ensure-run-same");
+        std::fs::create_dir_all(dir(&config, F)).unwrap();
+        update_meta(&config, F, |meta| meta.run_id = Some("run_1".into())).unwrap();
+        let orca = Calls::new();
+        let id = ensure_run(&config, F, LOCAL, Some("term_leader"), &|args| {
+            orca.run(args)?;
+            Ok(json!({"runId": "run_1"}))
+        })
+        .unwrap();
+        assert_eq!(id, "run_1");
+        assert_eq!(orca.names(), ["orchestration run-current"]);
+        assert_eq!(
+            orca.0.borrow()[0],
+            run_current_args(LOCAL, Some("term_leader"))
+        );
+        std::fs::remove_dir_all(&config).unwrap();
+
+        // After a leader restart (`run-current` returns `null`): `run-use --id=run_1` is called with `--from`.
+        for current_reply in [
+            Value::Null,
+            json!({}),
+            json!({"runId": null}),
+            json!({"runId": "run_other"}),
+        ] {
+            let config = temp_dir("ensure-run-reclaim");
+            std::fs::create_dir_all(dir(&config, F)).unwrap();
+            update_meta(&config, F, |meta| meta.run_id = Some("run_1".into())).unwrap();
+            let orca = Calls::new();
+            let id = ensure_run(&config, F, LOCAL, Some("term_new"), &|args| {
+                orca.run(args)?;
+                Ok(match args[1].as_str() {
+                    "run-current" => current_reply.clone(),
+                    "run-use" => json!({"runId": "run_1", "objective": "formation formation"}),
+                    _ => json!({}),
+                })
+            })
+            .unwrap();
+            assert_eq!(id, "run_1");
+            assert_eq!(
+                orca.names(),
+                ["orchestration run-current", "orchestration run-use"],
+                "for current_reply={current_reply}"
+            );
+            let calls = orca.0.borrow();
+            assert_eq!(calls[0], run_current_args(LOCAL, Some("term_new")));
+            assert_eq!(calls[1], run_use_args("run_1", LOCAL, Some("term_new")));
+            std::fs::remove_dir_all(&config).unwrap();
+        }
     }
 
     #[test]
@@ -15603,5 +16068,209 @@ mod tests {
         });
         assert!(!list.formations[0].waiting);
         std::fs::remove_dir_all(&config).unwrap();
+    }
+
+    #[test]
+    fn plugin_apply_parse_raw_diff_and_revision_checks_reject_unsafe_inputs() {
+        // Revision option injection and malformed revisions are rejected.
+        for bad in [
+            "",
+            "-p",
+            "--output=/tmp/x",
+            "main..HEAD",
+            "HEAD:skills/a.md",
+            "main branch",
+            "main\nHEAD",
+        ] {
+            assert!(check_git_revision("base", bad).is_err(), "{bad:?}");
+        }
+        for good in [
+            "HEAD",
+            "HEAD~1",
+            "origin/main",
+            "feature/skill-fix",
+            "a1b2c3d4",
+        ] {
+            assert!(check_git_revision("head", good).is_ok(), "{good:?}");
+        }
+
+        // parse_raw_diff accepts regular-file 100644 add/modify/delete under skills/**/*.md.
+        let ok_raw = b":000000 100644 0000000 1111111 A\0skills/a/SKILL.md\0\
+                       :100644 100644 1111111 2222222 M\0skills/a/ref/doc.md\0\
+                       :100644 000000 2222222 0000000 D\0skills/old.md\0";
+        let entries = parse_raw_diff(ok_raw).unwrap();
+        assert_eq!(
+            entries,
+            vec![
+                RawDiffEntry {
+                    kind: RawDiffKind::Write,
+                    path: "skills/a/SKILL.md".to_owned(),
+                },
+                RawDiffEntry {
+                    kind: RawDiffKind::Write,
+                    path: "skills/a/ref/doc.md".to_owned(),
+                },
+                RawDiffEntry {
+                    kind: RawDiffKind::Delete,
+                    path: "skills/old.md".to_owned(),
+                },
+            ]
+        );
+
+        // Executable (100755), symlink (120000), submodule (160000), type change (T), and non-skill paths are rejected.
+        for bad_raw in [
+            &b":000000 100755 0000000 1111111 A\0skills/a/SKILL.md\0"[..],
+            &b":000000 120000 0000000 1111111 A\0skills/a/link.md\0"[..],
+            &b":000000 160000 0000000 1111111 A\0skills/sub.md\0"[..],
+            &b":100644 120000 1111111 2222222 T\0skills/a/SKILL.md\0"[..],
+            &b":120000 000000 1111111 0000000 D\0skills/a/link.md\0"[..],
+            &b":000000 100644 0000000 1111111 A\0.mcp.json\0"[..],
+            &b":000000 100644 0000000 1111111 A\0agents/a.md\0"[..],
+            &b":000000 100644 0000000 1111111 A\0skills/.hidden.md\0"[..],
+            &b":000000 100644 0000000 1111111 A\0skills/a/run.sh\0"[..],
+        ] {
+            assert!(parse_raw_diff(bad_raw).is_err());
+        }
+    }
+
+    #[test]
+    fn plugin_apply_worktree_check_rejects_unlisted_paths() {
+        let dir = temp_dir("plugin-apply-wt");
+        let managed = dir.join("managed");
+        let outside = dir.join("outside");
+        std::fs::create_dir_all(&managed).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        let folders = vec![managed.to_str().unwrap().to_owned()];
+
+        assert!(check_plugin_worktree(managed.to_str().unwrap(), &folders).is_ok());
+        assert!(check_plugin_worktree(outside.to_str().unwrap(), &folders).is_err());
+        assert!(check_plugin_worktree("relative/path", &folders).is_err());
+        assert!(check_plugin_worktree("", &folders).is_err());
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn plugin_apply_collects_from_git_commits_and_rejects_disallowed_commits() {
+        let dir = temp_dir("plugin-apply-git");
+        let repo = dir.join("repo");
+        let plugins_root = dir.join("plugins");
+        std::fs::create_dir_all(&repo).unwrap();
+        std::fs::create_dir_all(plugins_root.join("my-plugin/.claude-plugin")).unwrap();
+        std::fs::write(
+            plugins_root.join("my-plugin/.claude-plugin/plugin.json"),
+            r#"{"name":"my-plugin"}"#,
+        )
+        .unwrap();
+        std::fs::create_dir_all(plugins_root.join("my-plugin/skills/s1")).unwrap();
+        std::fs::write(
+            plugins_root.join("my-plugin/skills/s1/old.md"),
+            "to be deleted\n",
+        )
+        .unwrap();
+
+        let run_git = |args: &[&str]| {
+            let out = Command::new("git")
+                .args(args)
+                .current_dir(&repo)
+                .env("GIT_AUTHOR_NAME", "test")
+                .env("GIT_AUTHOR_EMAIL", "test@example.com")
+                .env("GIT_COMMITTER_NAME", "test")
+                .env("GIT_COMMITTER_EMAIL", "test@example.com")
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "git {:?} failed: {}",
+                args,
+                String::from_utf8_lossy(&out.stderr)
+            );
+            String::from_utf8(out.stdout).unwrap().trim().to_owned()
+        };
+
+        run_git(&["init"]);
+        std::fs::create_dir_all(repo.join("skills/s1")).unwrap();
+        std::fs::write(repo.join("skills/s1/SKILL.md"), "v1\n").unwrap();
+        std::fs::write(repo.join("skills/s1/old.md"), "to be deleted\n").unwrap();
+        run_git(&["add", "."]);
+        run_git(&["commit", "-m", "base"]);
+        let base = run_git(&["rev-parse", "HEAD"]);
+
+        // Empty diff is refused.
+        assert!(collect_skill_patches(&repo, &base, &base).is_err());
+
+        // Valid skill commit: modify SKILL.md, add new.md, delete old.md.
+        std::fs::write(repo.join("skills/s1/SKILL.md"), "v2\n").unwrap();
+        std::fs::write(repo.join("skills/s1/new.md"), "# New\n").unwrap();
+        std::fs::remove_file(repo.join("skills/s1/old.md")).unwrap();
+        run_git(&["add", "-A"]);
+        run_git(&["commit", "-m", "update skills"]);
+        let head_ok = run_git(&["rev-parse", "HEAD"]);
+
+        let patches = collect_skill_patches(&repo, &base, &head_ok).unwrap();
+        let summary =
+            crate::plugins::apply_skill_patches(&plugins_root, "my-plugin", &patches).unwrap();
+        assert_eq!(summary.written.len(), 2);
+        assert_eq!(summary.deleted, vec!["skills/s1/old.md"]);
+        assert_eq!(
+            std::fs::read_to_string(plugins_root.join("my-plugin/skills/s1/SKILL.md")).unwrap(),
+            "v2\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(plugins_root.join("my-plugin/skills/s1/new.md")).unwrap(),
+            "# New\n"
+        );
+        assert!(!plugins_root.join("my-plugin/skills/s1/old.md").exists());
+
+        // Commit adding a disallowed file (.mcp.json) is refused.
+        std::fs::write(repo.join(".mcp.json"), "{}").unwrap();
+        run_git(&["add", ".mcp.json"]);
+        run_git(&["commit", "-m", "bad mcp"]);
+        let head_mcp = run_git(&["rev-parse", "HEAD"]);
+        assert!(collect_skill_patches(&repo, &head_ok, &head_mcp).is_err());
+
+        // Commit adding non-UTF-8 content under skills/ is refused.
+        std::fs::write(repo.join("skills/s1/bin.md"), [0xffu8, 0xfe, 0x00]).unwrap();
+        run_git(&["add", "skills/s1/bin.md"]);
+        run_git(&["commit", "-m", "bad utf8"]);
+        let head_bin = run_git(&["rev-parse", "HEAD"]);
+        assert!(collect_skill_patches(&repo, &head_mcp, &head_bin).is_err());
+
+        // Commit adding an oversized blob (> SKILL_PATCH_MAX_FILE_BYTES) is refused during bounded read.
+        let oversized = vec![b'a'; crate::plugins::SKILL_PATCH_MAX_FILE_BYTES + 1];
+        std::fs::write(repo.join("skills/s1/huge.md"), &oversized).unwrap();
+        run_git(&["add", "skills/s1/huge.md"]);
+        run_git(&["commit", "-m", "oversized"]);
+        let head_huge = run_git(&["rev-parse", "HEAD"]);
+        let huge_err = collect_skill_patches(&repo, &head_bin, &head_huge).unwrap_err();
+        assert!(
+            huge_err.error.contains("ファイルサイズの上限"),
+            "unexpected err: {huge_err:?}"
+        );
+
+        // Commit adding executable mode (100755) under skills/ is refused.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::write(repo.join("skills/s1/exec.md"), "# exec\n").unwrap();
+            std::fs::set_permissions(
+                repo.join("skills/s1/exec.md"),
+                std::fs::Permissions::from_mode(0o755),
+            )
+            .unwrap();
+            run_git(&["add", "skills/s1/exec.md"]);
+            run_git(&["commit", "-m", "bad exec"]);
+            let head_exec = run_git(&["rev-parse", "HEAD"]);
+            assert!(collect_skill_patches(&repo, &head_huge, &head_exec).is_err());
+
+            // Commit adding a symlink (120000) under skills/ is refused.
+            std::os::unix::fs::symlink("SKILL.md", repo.join("skills/s1/sym.md")).unwrap();
+            run_git(&["add", "skills/s1/sym.md"]);
+            run_git(&["commit", "-m", "bad symlink"]);
+            let head_sym = run_git(&["rev-parse", "HEAD"]);
+            assert!(collect_skill_patches(&repo, &head_exec, &head_sym).is_err());
+        }
+
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

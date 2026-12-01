@@ -90,6 +90,14 @@ const DB_QUERY_ACK_TIMEOUT: Duration = DB_QUERY_ACK;
 const DB_QUERY_ACK_TIMEOUT: Duration = Duration::from_secs(2);
 /// How long `Hub::push` takes in all for a `db.query`.
 const DB_QUERY_WAIT: Duration = Duration::from_secs(195);
+/// How long the daemon waits for the app's answer to a `plugins.apply` (A-41, #1754): the app applies the skill patches on the Mac and then syncs the plugins folder back to this PC (`PLUGINS_SEND_WAIT`, 180 seconds), with room to spare.
+const PLUGINS_APPLY_ACK: Duration = Duration::from_secs(190);
+#[cfg(not(test))]
+const PLUGINS_APPLY_ACK_TIMEOUT: Duration = PLUGINS_APPLY_ACK;
+#[cfg(test)]
+const PLUGINS_APPLY_ACK_TIMEOUT: Duration = Duration::from_secs(2);
+/// How long `Hub::push` takes in all for a `plugins.apply`.
+const PLUGINS_APPLY_WAIT: Duration = Duration::from_secs(195);
 /// The pushes that wait for the connection at once.
 const PUSH_QUEUE: usize = 8;
 /// The most bytes of the value a handler gives back for one push; more is answered as a refusal, so that the answer (and the daemon's reply to the `tsunagiai-mcp`) stays under `MAX_PAYLOAD`.
@@ -824,12 +832,17 @@ struct PushWaits {
     whole: Duration,
 }
 
-/// The waits of `request`: `PUSH_ACK_TIMEOUT` and `PUSH_WAIT`, except for `db.query`, which may start a script and run a statement (D-11, #1730). The daemon reads the method for this and nothing else of the request.
+/// The waits of `request`: `PUSH_ACK_TIMEOUT` and `PUSH_WAIT`, except for `db.query` (D-11, #1730) and `plugins.apply` (A-41, #1754), which may run a script/query or sync the plugins folder back to this PC. The daemon reads the method for this and nothing else of the request.
 fn waits(request: &PushRequest) -> PushWaits {
     if request.method == crate::database::query::QUERY_METHOD {
         PushWaits {
             ack: DB_QUERY_ACK_TIMEOUT,
             whole: DB_QUERY_WAIT,
+        }
+    } else if request.method == crate::plugins::APPLY_PUSH_METHOD {
+        PushWaits {
+            ack: PLUGINS_APPLY_ACK_TIMEOUT,
+            whole: PLUGINS_APPLY_WAIT,
         }
     } else {
         PushWaits {
@@ -958,6 +971,11 @@ where
 /// The socket that the daemon listens on for the requests of the `tsunagiai-mcp` of its PC, in `remote/` (a folder for this user only).
 pub fn push_socket(config: &Path) -> PathBuf {
     remote_dir(config).join(PUSH_SOCKET_FILE)
+}
+
+/// Whether this PC is a saved environment's PC where `--serve` was placed (has `remote/push.sock` or `remote/client.pub`): a tool that must write to the owner's Mac (such as `formation_plugin_apply`) pushes to the app and never falls back to writing locally on that PC.
+pub fn is_remote_pc(config: &Path) -> bool {
+    push_socket(config).exists() || remote_dir(config).join(CLIENT_PUB_FILE).exists()
 }
 
 /// One request from a `tsunagiai-mcp` of this PC: the whole of it is one `PushRequest` in JSON, and the daemon answers `{"ok": true}` (with the app's `"result"` when the handler gave one) or `{"ok": false, "error": …}` and closes.
@@ -3459,6 +3477,12 @@ mod tests {
         let run = crate::database::query::RUN_LIMIT;
         assert!(DB_QUERY_ACK > run);
         assert!(DB_QUERY_WAIT > DB_QUERY_ACK);
+        // `plugins.apply` waits long enough for the Mac app to apply and sync the plugins folder back (`PLUGINS_SEND_WAIT`).
+        let apply = waits(&request(crate::plugins::APPLY_PUSH_METHOD));
+        assert!(apply.ack > other.ack && apply.whole > other.whole);
+        assert!(apply.whole > apply.ack);
+        assert!(PLUGINS_APPLY_ACK > crate::formation_remote::PLUGINS_SEND_WAIT);
+        assert!(PLUGINS_APPLY_WAIT > PLUGINS_APPLY_ACK);
     }
 
     #[tokio::test]

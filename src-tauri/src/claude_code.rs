@@ -27,6 +27,7 @@ use ts_rs::TS;
 use crate::{
     claude_auth::{self, EnvChange},
     orca_stream::OrcaViewport,
+    pty_daemon,
     skills::{self, CallPlugin, SkillScreen},
 };
 
@@ -108,7 +109,7 @@ pub enum ClaudeCodePermissionMode {
 }
 
 /// Which AI CLI the pane runs (A-36, A-51, #1643): `claude` (default) is Claude Code, `agy` is Antigravity (`agy --mode auto`, allowed only on a plugin pane).
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
 #[serde(rename_all = "lowercase")]
@@ -125,6 +126,37 @@ impl ClaudeCodeAgent {
             Self::Agy => "Antigravity",
         }
     }
+
+    #[cfg(unix)]
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Claude => "claude",
+            Self::Agy => "agy",
+        }
+    }
+
+    #[cfg(unix)]
+    fn parse(s: &str) -> Option<Self> {
+        match s {
+            "claude" => Some(Self::Claude),
+            "agy" => Some(Self::Agy),
+            _ => None,
+        }
+    }
+}
+
+/// A running persistent workspace PTY session held by the local PTY daemon (`plugin:` / `skill:`, #1785).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(TS))]
+#[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
+#[serde(rename_all = "camelCase")]
+pub struct ClaudeCodeSession {
+    pub id: String,
+    pub agent: ClaudeCodeAgent,
+    #[cfg_attr(test, ts(type = "number"))]
+    pub launch: u64,
+    #[cfg_attr(test, ts(type = "number"))]
+    pub started_at: u64,
 }
 
 /// Which AI CLIs are installed on this Mac for the Plugins tab (A-51, #1643).
@@ -729,10 +761,21 @@ struct Reader {
     agent: ClaudeCodeAgent,
 }
 
+#[cfg(unix)]
+struct DaemonAttach {
+    launch: u64,
+    attach_seq: u64,
+    stream: std::os::unix::net::UnixStream,
+}
+
 #[derive(Default)]
 struct Inner {
     sessions: Mutex<HashMap<String, Session>>,
     seq: AtomicU64,
+    #[cfg(unix)]
+    daemon_attaches: Mutex<HashMap<String, DaemonAttach>>,
+    #[cfg(unix)]
+    daemon_spawn: Mutex<()>,
 }
 
 impl Inner {
@@ -745,6 +788,21 @@ impl Inner {
         let mut sessions = self.lock();
         if sessions.get(id).is_some_and(|s| s.seq == seq) {
             sessions.remove(id);
+        }
+    }
+
+    #[cfg(unix)]
+    fn lock_attaches(&self) -> std::sync::MutexGuard<'_, HashMap<String, DaemonAttach>> {
+        self.daemon_attaches
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+    }
+
+    #[cfg(unix)]
+    fn forget_attach(&self, id: &str, attach_seq: u64) {
+        let mut attaches = self.lock_attaches();
+        if attaches.get(id).is_some_and(|a| a.attach_seq == attach_seq) {
+            attaches.remove(id);
         }
     }
 }
@@ -951,11 +1009,370 @@ impl ClaudeCode {
         }
     }
 
-    /// Ends every process group and waits for them (the app ends).
+    /// Ends every local temporary process group and waits for them (the app ends).
+    /// Persistent workspace PTYs held by the local PTY daemon are only detached (not closed), so they survive app restarts (#1785).
     pub fn close_all(&self) {
+        #[cfg(unix)]
+        {
+            let attaches: Vec<DaemonAttach> =
+                self.inner.lock_attaches().drain().map(|(_, a)| a).collect();
+            for attach in attaches {
+                let _ = attach.stream.shutdown(std::net::Shutdown::Both);
+            }
+        }
         let sessions: Vec<Session> = self.inner.lock().drain().map(|(_, s)| s).collect();
         let groups: Vec<_> = sessions.iter().map(|s| (s.pgid, s.ended.clone())).collect();
         stop_groups(&groups, GRACE);
+    }
+}
+
+// ---- local PTY daemon client (Unix, #1785) ----
+
+#[cfg(unix)]
+const DAEMON_CONNECT_POLL: Duration = Duration::from_millis(50);
+#[cfg(unix)]
+const DAEMON_CONNECT_ATTEMPTS: usize = 100;
+#[cfg(unix)]
+const DAEMON_RPC_TIMEOUT: Duration = Duration::from_secs(10);
+
+#[cfg(unix)]
+fn is_daemon_absent(err: &std::io::Error) -> bool {
+    matches!(
+        err.kind(),
+        std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused
+    )
+}
+
+#[cfg(unix)]
+fn check_daemon_response(resp: &pty_daemon::Response) -> Result<(), String> {
+    if resp.version != Some(pty_daemon::PROTOCOL_VERSION) {
+        let actual = resp
+            .version
+            .map_or_else(|| "不明".to_owned(), |v| v.to_string());
+        return Err(format!(
+            "PTY デーモンのプロトコルバージョンが一致しません（期待: {}, 実際: {actual}）。アプリを再起動してください",
+            pty_daemon::PROTOCOL_VERSION
+        ));
+    }
+    if !resp.ok {
+        return Err(resp
+            .error
+            .clone()
+            .unwrap_or_else(|| "PTY デーモンでエラーが起きました".to_owned()));
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn daemon_write_request(
+    stream: &mut std::os::unix::net::UnixStream,
+    req: &pty_daemon::Request,
+) -> Result<(), String> {
+    let mut line = serde_json::to_vec(req).map_err(|e| e.to_string())?;
+    line.push(b'\n');
+    stream
+        .write_all(&line)
+        .and_then(|()| stream.flush())
+        .map_err(|e| format!("PTY デーモンへ送信できません: {e}"))
+}
+
+#[cfg(unix)]
+fn daemon_read_response(
+    reader: &mut std::io::BufReader<std::os::unix::net::UnixStream>,
+) -> Result<pty_daemon::Response, String> {
+    use std::io::BufRead;
+    let mut line = String::new();
+    let n = reader
+        .read_line(&mut line)
+        .map_err(|e| format!("PTY デーモンからの応答を読めません: {e}"))?;
+    if n == 0 {
+        return Err("PTY デーモンとの接続が閉じられました".to_owned());
+    }
+    let resp: pty_daemon::Response = serde_json::from_str(line.trim_end())
+        .map_err(|e| format!("PTY デーモンからの応答を解釈できません: {e}"))?;
+    check_daemon_response(&resp)?;
+    Ok(resp)
+}
+
+#[cfg(unix)]
+fn daemon_rpc_on(
+    mut stream: std::os::unix::net::UnixStream,
+    req: &pty_daemon::Request,
+) -> Result<pty_daemon::Response, String> {
+    let _ = stream.set_read_timeout(Some(DAEMON_RPC_TIMEOUT));
+    let _ = stream.set_write_timeout(Some(DAEMON_RPC_TIMEOUT));
+    daemon_write_request(&mut stream, req)?;
+    let mut reader = std::io::BufReader::new(stream);
+    daemon_read_response(&mut reader)
+}
+
+#[cfg(unix)]
+fn daemon_try_connect(sock: &Path) -> Result<Option<std::os::unix::net::UnixStream>, String> {
+    match std::os::unix::net::UnixStream::connect(sock) {
+        Ok(stream) => Ok(Some(stream)),
+        Err(e) if is_daemon_absent(&e) => Ok(None),
+        Err(e) => Err(format!("PTY デーモンに接続できません: {e}")),
+    }
+}
+
+#[cfg(unix)]
+fn is_daemon_session_gone(err: &str) -> bool {
+    err == "セッションが見つかりません" || err == "セッションはすでに終了しています"
+}
+
+#[cfg(unix)]
+fn list_daemon_sessions(sock: &Path) -> Result<Vec<ClaudeCodeSession>, String> {
+    let Some(stream) = daemon_try_connect(sock)? else {
+        return Ok(Vec::new());
+    };
+    let resp = daemon_rpc_on(stream, &pty_daemon::Request::List)?;
+    let sessions = resp
+        .sessions
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|info| {
+            let is_workspace = workspace_of(&info.id).ok().flatten().is_some();
+            if !is_workspace {
+                return None;
+            }
+            let agent = ClaudeCodeAgent::parse(&info.agent)?;
+            Some(ClaudeCodeSession {
+                id: info.id,
+                agent,
+                launch: info.launch,
+                started_at: info.started_at,
+            })
+        })
+        .collect();
+    Ok(sessions)
+}
+
+#[cfg(unix)]
+impl ClaudeCode {
+    fn connect_or_spawn(
+        &self,
+        sock: &Path,
+        spawn: impl FnOnce(&Path) -> Result<(), String>,
+        poll: Duration,
+        attempts: usize,
+    ) -> Result<std::os::unix::net::UnixStream, String> {
+        if let Some(stream) = daemon_try_connect(sock)? {
+            return Ok(stream);
+        }
+        let _spawning = self
+            .inner
+            .daemon_spawn
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(stream) = daemon_try_connect(sock)? {
+            return Ok(stream);
+        }
+        spawn(sock)?;
+        for _ in 0..attempts {
+            std::thread::sleep(poll);
+            if let Some(stream) = daemon_try_connect(sock)? {
+                return Ok(stream);
+            }
+        }
+        Err(format!(
+            "PTY デーモンに接続できませんでした（{}）",
+            sock.display()
+        ))
+    }
+
+    fn start_daemon(
+        &self,
+        id: &str,
+        spec: &Spec,
+        sock: &Path,
+        spawn: impl FnOnce(&Path) -> Result<(), String>,
+        sink: Sink,
+    ) -> Result<u64, String> {
+        let stream =
+            self.connect_or_spawn(sock, spawn, DAEMON_CONNECT_POLL, DAEMON_CONNECT_ATTEMPTS)?;
+        let mut env = Vec::new();
+        let mut remove_env = Vec::new();
+        for change in &spec.env {
+            match change {
+                EnvChange::Set(name, value) => env.push(((*name).to_owned(), value.clone())),
+                EnvChange::Remove(name) => remove_env.push((*name).to_owned()),
+            }
+        }
+        let req = pty_daemon::Request::Start {
+            id: id.to_owned(),
+            agent: spec.agent.as_str().to_owned(),
+            program: spec.program.clone(),
+            args: spec.args.clone(),
+            cwd: spec.cwd.to_string_lossy().into_owned(),
+            env,
+            remove_env,
+            remove_orca_env: true,
+            rows: spec.rows,
+            cols: spec.cols,
+        };
+        let resp = daemon_rpc_on(stream, &req)?;
+        let launch = resp
+            .launch
+            .ok_or_else(|| "PTY デーモンから起動番号が返りませんでした".to_owned())?;
+        self.attach_daemon(id, Some(launch), None, sock, sink)
+    }
+
+    fn attach_daemon(
+        &self,
+        id: &str,
+        expected_launch: Option<u64>,
+        viewport: Option<(u16, u16)>,
+        sock: &Path,
+        mut sink: Sink,
+    ) -> Result<u64, String> {
+        let mut stream =
+            daemon_try_connect(sock)?.ok_or_else(|| "PTY デーモンが起動していません".to_owned())?;
+        let _ = stream.set_read_timeout(Some(DAEMON_RPC_TIMEOUT));
+        let _ = stream.set_write_timeout(Some(DAEMON_RPC_TIMEOUT));
+        daemon_write_request(
+            &mut stream,
+            &pty_daemon::Request::Attach {
+                id: id.to_owned(),
+                launch: expected_launch,
+            },
+        )?;
+        let mut reader = std::io::BufReader::new(stream);
+        let resp = daemon_read_response(&mut reader)?;
+        let launch = resp
+            .launch
+            .ok_or_else(|| "PTY デーモンから起動番号が返りませんでした".to_owned())?;
+        let snapshot = resp.snapshot.unwrap_or_default();
+        let _ = reader.get_ref().set_read_timeout(None);
+        let handle_stream = reader
+            .get_ref()
+            .try_clone()
+            .map_err(|e| format!("ソケットを複製できません: {e}"))?;
+
+        let attach_seq = self.inner.seq.fetch_add(1, Ordering::SeqCst) + 1;
+        let old = self.inner.lock_attaches().insert(
+            id.to_owned(),
+            DaemonAttach {
+                launch,
+                attach_seq,
+                stream: handle_stream,
+            },
+        );
+        if let Some(old) = old {
+            let _ = old.stream.shutdown(std::net::Shutdown::Both);
+        }
+
+        if !snapshot.is_empty() && !sink(ClaudeCodeEvent::Output { data: snapshot }) {
+            let removed = {
+                let mut attaches = self.inner.lock_attaches();
+                if attaches.get(id).is_some_and(|a| a.attach_seq == attach_seq) {
+                    attaches.remove(id)
+                } else {
+                    None
+                }
+            };
+            if let Some(a) = removed {
+                let _ = a.stream.shutdown(std::net::Shutdown::Both);
+            }
+            return Ok(launch);
+        }
+
+        let inner = self.inner.clone();
+        let id_owned = id.to_owned();
+        std::thread::spawn(move || {
+            use std::io::BufRead;
+            let mut line = String::new();
+            loop {
+                line.clear();
+                match reader.read_line(&mut line) {
+                    Ok(0) | Err(_) => break,
+                    Ok(_) => {
+                        let Ok(ev) =
+                            serde_json::from_str::<pty_daemon::StreamEvent>(line.trim_end())
+                        else {
+                            continue;
+                        };
+                        match ev {
+                            pty_daemon::StreamEvent::Output { data } => {
+                                if !sink(ClaudeCodeEvent::Output { data }) {
+                                    break;
+                                }
+                            }
+                            pty_daemon::StreamEvent::Ended { clean, message } => {
+                                let _ = sink(ClaudeCodeEvent::Ended { clean, message });
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            inner.forget_attach(&id_owned, attach_seq);
+        });
+
+        if let Some((cols, rows)) = viewport {
+            self.resize_daemon(id, cols, rows, sock)?;
+        }
+
+        Ok(launch)
+    }
+
+    fn input_daemon(&self, id: &str, text: String, sock: &Path) -> Result<(), String> {
+        let Some(stream) = daemon_try_connect(sock)? else {
+            return Ok(());
+        };
+        match daemon_rpc_on(
+            stream,
+            &pty_daemon::Request::Input {
+                id: id.to_owned(),
+                text,
+            },
+        ) {
+            Ok(_) => Ok(()),
+            Err(e) if is_daemon_session_gone(&e) => Ok(()),
+            Err(e) => Err(e),
+        }
+    }
+
+    fn resize_daemon(&self, id: &str, cols: u16, rows: u16, sock: &Path) -> Result<(), String> {
+        let Some(stream) = daemon_try_connect(sock)? else {
+            return Ok(());
+        };
+        match daemon_rpc_on(
+            stream,
+            &pty_daemon::Request::Resize {
+                id: id.to_owned(),
+                rows,
+                cols,
+            },
+        ) {
+            Ok(_) => Ok(()),
+            Err(e) if is_daemon_session_gone(&e) => Ok(()),
+            Err(e) => Err(e),
+        }
+    }
+
+    fn close_daemon(&self, id: &str, launch: u64, sock: &Path) -> Result<(), String> {
+        let removed = {
+            let mut attaches = self.inner.lock_attaches();
+            if attaches.get(id).is_some_and(|a| a.launch == launch) {
+                attaches.remove(id)
+            } else {
+                None
+            }
+        };
+        if let Some(attach) = removed {
+            let _ = attach.stream.shutdown(std::net::Shutdown::Both);
+        }
+        let Some(stream) = daemon_try_connect(sock)? else {
+            return Ok(());
+        };
+        let _ = daemon_rpc_on(
+            stream,
+            &pty_daemon::Request::Close {
+                id: id.to_owned(),
+                launch: Some(launch),
+            },
+        )?;
+        Ok(())
     }
 }
 
@@ -1018,6 +1435,9 @@ fn prepare(
     }
     check_permission_mode(builtin_tools, permission_mode, is_plugin)?;
     check_plugin_pane(is_plugin, builtin_tools)?;
+    if is_plugin && skill.is_some() {
+        return Err("プラグイン・スキルのペインではスキル指定は使えません".to_owned());
+    }
     let mcp = checked_mcp_binary(exe)?;
     let claude = claude_path()?;
     let connection = claude_auth::load_connection(config)?;
@@ -1138,7 +1558,8 @@ pub async fn claude_code_start(
     let agent = agent.unwrap_or_default();
     check_id(&id)?;
     let workspace = workspace_of(&id)?;
-    check_agent(agent, workspace.is_some())?;
+    let is_workspace = workspace.is_some();
+    check_agent(agent, is_workspace)?;
     let size = check_size(viewport)?;
     let prompt = pane_prompt(prompt)?;
     let config = crate::auth::config_dir(&app)?;
@@ -1166,26 +1587,111 @@ pub async fn claude_code_start(
             prompt,
             size,
         )?;
-        sessions.start(
-            &id,
-            &spec,
-            plugin,
-            Box::new(move |event| channel.send(event).is_ok()),
-        )
+        let sink: Sink = Box::new(move |event| channel.send(event).is_ok());
+        #[cfg(unix)]
+        if is_workspace {
+            let sock = pty_daemon::socket_path(&config);
+            return sessions.start_daemon(
+                &id,
+                &spec,
+                &sock,
+                |_| {
+                    let mcp = checked_mcp_binary(&exe)?;
+                    let mut child = pty_daemon::spawn_daemon(&mcp, &config)?;
+                    std::thread::spawn(move || {
+                        let _ = child.wait();
+                    });
+                    Ok(())
+                },
+                sink,
+            );
+        }
+        sessions.start(&id, &spec, plugin, sink)
     })
     .await
     .map_err(|e| e.to_string())?
 }
 
+/// Lists persistent workspace PTY sessions (`plugin:` / `skill:`) currently running in the local PTY daemon (#1785).
+/// Does not spawn the daemon if it is not running (returns an empty list).
+#[tauri::command]
+pub async fn claude_code_list(app: AppHandle) -> Result<Vec<ClaudeCodeSession>, String> {
+    #[cfg(unix)]
+    {
+        let config = crate::auth::config_dir(&app)?;
+        let sock = pty_daemon::socket_path(&config);
+        tokio::task::spawn_blocking(move || list_daemon_sessions(&sock))
+            .await
+            .map_err(|e| e.to_string())?
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = app;
+        Ok(Vec::new())
+    }
+}
+
+/// Attaches to a running persistent workspace PTY session (`plugin:` / `skill:`) in the local PTY daemon (#1785).
+/// Sends any buffered scrollback as the first `Output` event, then streams live `Output` / `Ended` events, optionally resizing to `viewport`.
+#[tauri::command]
+pub async fn claude_code_attach(
+    app: AppHandle,
+    sessions: State<'_, ClaudeCode>,
+    id: String,
+    viewport: Option<OrcaViewport>,
+    channel: Channel<ClaudeCodeEvent>,
+) -> Result<u64, String> {
+    check_id(&id)?;
+    if workspace_of(&id)?.is_none() {
+        return Err("再接続できるのはプラグインまたはスキルのペインのみです".to_owned());
+    }
+    let size = viewport.map(check_size).transpose()?;
+    #[cfg(unix)]
+    {
+        let config = crate::auth::config_dir(&app)?;
+        let sock = pty_daemon::socket_path(&config);
+        let sessions = sessions.inner().clone();
+        tokio::task::spawn_blocking(move || {
+            sessions.attach_daemon(
+                &id,
+                None,
+                size,
+                &sock,
+                Box::new(move |event| channel.send(event).is_ok()),
+            )
+        })
+        .await
+        .map_err(|e| e.to_string())?
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (app, sessions, size, channel);
+        Err("この OS では PTY の再接続を使えません".to_owned())
+    }
+}
+
 /// Types `text` into the pane `id`, as it is (no Enter is added).
 #[tauri::command]
 pub async fn claude_code_input(
+    app: AppHandle,
     sessions: State<'_, ClaudeCode>,
     id: String,
     text: String,
 ) -> Result<(), String> {
     check_id(&id)?;
     check_input(&text)?;
+    let is_workspace = workspace_of(&id)?.is_some();
+    #[cfg(unix)]
+    if is_workspace {
+        let config = crate::auth::config_dir(&app)?;
+        let sock = pty_daemon::socket_path(&config);
+        let sessions = sessions.inner().clone();
+        return tokio::task::spawn_blocking(move || sessions.input_daemon(&id, text, &sock))
+            .await
+            .map_err(|e| e.to_string())?;
+    }
+    #[cfg(not(unix))]
+    let _ = (app, is_workspace);
     sessions.input(&id, text);
     Ok(())
 }
@@ -1193,23 +1699,49 @@ pub async fn claude_code_input(
 /// The new size of the pane `id` in cells.
 #[tauri::command]
 pub async fn claude_code_resize(
+    app: AppHandle,
     sessions: State<'_, ClaudeCode>,
     id: String,
     viewport: OrcaViewport,
 ) -> Result<(), String> {
     check_id(&id)?;
     let (cols, rows) = check_size(viewport)?;
+    let is_workspace = workspace_of(&id)?.is_some();
+    #[cfg(unix)]
+    if is_workspace {
+        let config = crate::auth::config_dir(&app)?;
+        let sock = pty_daemon::socket_path(&config);
+        let sessions = sessions.inner().clone();
+        return tokio::task::spawn_blocking(move || sessions.resize_daemon(&id, cols, rows, &sock))
+            .await
+            .map_err(|e| e.to_string())?;
+    }
+    #[cfg(not(unix))]
+    let _ = (app, is_workspace);
     sessions.resize(&id, cols, rows)
 }
 
 /// Ends the process of the pane `id` that `launch` (the answer of `claude_code_start`) started (the pane is closed); a process that a later start made stays.
 #[tauri::command]
 pub async fn claude_code_close(
+    app: AppHandle,
     sessions: State<'_, ClaudeCode>,
     id: String,
     launch: u64,
 ) -> Result<(), String> {
     check_id(&id)?;
+    let is_workspace = workspace_of(&id)?.is_some();
+    #[cfg(unix)]
+    if is_workspace {
+        let config = crate::auth::config_dir(&app)?;
+        let sock = pty_daemon::socket_path(&config);
+        let sessions = sessions.inner().clone();
+        return tokio::task::spawn_blocking(move || sessions.close_daemon(&id, launch, &sock))
+            .await
+            .map_err(|e| e.to_string())?;
+    }
+    #[cfg(not(unix))]
+    let _ = (app, is_workspace);
     sessions.close(&id, launch);
     Ok(())
 }
@@ -2708,5 +3240,338 @@ mod tests {
                 version: None,
             }
         );
+    }
+
+    // ---- local PTY daemon client tests (Unix, #1785) ----
+
+    #[cfg(unix)]
+    fn daemon_sock(tag: &str) -> PathBuf {
+        let path = PathBuf::from(format!("/tmp/tsg-cc-{}-{tag}.sock", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        path
+    }
+
+    #[cfg(unix)]
+    fn spawn_in_process_daemon(sock: PathBuf, idle: Duration) -> std::thread::JoinHandle<()> {
+        let (ready_tx, ready_rx) = mpsc::channel::<Result<(), String>>();
+        let handle = std::thread::spawn(move || {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            rt.block_on(async move {
+                match pty_daemon::bind(&sock) {
+                    Ok(listener) => {
+                        let _ = ready_tx.send(Ok(()));
+                        pty_daemon::serve_listener(listener, sock, idle).await;
+                    }
+                    Err(e) => {
+                        let _ = ready_tx.send(Err(e));
+                    }
+                }
+            });
+        });
+        ready_rx.recv_timeout(WAIT).unwrap().unwrap();
+        handle
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn daemon_workspace_pty_survives_close_all_and_reattaches_with_scrollback_and_new_output() {
+        let sock = daemon_sock("persist");
+        let daemon = spawn_in_process_daemon(sock.clone(), Duration::from_millis(300));
+
+        let code = ClaudeCode::default();
+        // Start a persistent workspace PTY in the daemon.
+        let (ws_sink, ws_rx) = collecting();
+        let ws_launch = code
+            .start_daemon(
+                "plugin:demo/1",
+                &spec("echo \"ws-pid:$$\"; read line; stty size; echo \"after:$line\""),
+                &sock,
+                |_| panic!("daemon is already running"),
+                ws_sink,
+            )
+            .unwrap();
+        let (ws_out, _) = until(&ws_rx, "ws-pid:");
+        let ws_pid: i32 = ws_out
+            .split("ws-pid:")
+            .nth(1)
+            .unwrap()
+            .split_whitespace()
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert!(alive(ws_pid));
+
+        // Start a temporary local PTY alongside it.
+        let (tmp_sink, tmp_rx) = collecting();
+        code.start(
+            "temp-pane",
+            &spec("sleep 30 & echo \"tmp-pid:$!\"; wait"),
+            None,
+            tmp_sink,
+        )
+        .unwrap();
+        let (tmp_out, _) = until(&tmp_rx, "tmp-pid:");
+        let tmp_pid: i32 = tmp_out
+            .split("tmp-pid:")
+            .nth(1)
+            .unwrap()
+            .split_whitespace()
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert!(alive(tmp_pid));
+
+        // `list_daemon_sessions` reports the running workspace PTY.
+        let listed = list_daemon_sessions(&sock).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].id, "plugin:demo/1");
+        assert_eq!(listed[0].agent, ClaudeCodeAgent::Claude);
+        assert_eq!(listed[0].launch, ws_launch);
+        assert!(listed[0].started_at > 0);
+
+        // Simulate app exit: `close_all` kills temporary local PTYs, but only detaches daemon PTYs.
+        code.close_all();
+        wait_for("temporary local PTY should end on close_all", || {
+            !alive(tmp_pid)
+        });
+        assert_eq!(held(&code), 0);
+        assert!(
+            alive(ws_pid),
+            "persistent daemon PTY must survive close_all"
+        );
+        let listed_after = list_daemon_sessions(&sock).unwrap();
+        assert_eq!(listed_after.len(), 1);
+        assert_eq!(listed_after[0].launch, ws_launch);
+
+        // Simulate restarted app: fresh `ClaudeCode` reattaches with a new viewport.
+        let restarted = ClaudeCode::default();
+        let (re_sink, re_rx) = collecting();
+        let re_launch = restarted
+            .attach_daemon("plugin:demo/1", None, Some((100, 30)), &sock, re_sink)
+            .unwrap();
+        assert_eq!(re_launch, ws_launch);
+
+        // First event(s) include buffered scrollback from before restart.
+        let (snap_out, _) = until(&re_rx, &format!("ws-pid:{ws_pid}"));
+        assert!(
+            snap_out.contains(&format!("ws-pid:{ws_pid}")),
+            "{snap_out:?}"
+        );
+
+        // Live input and resize work on the reattached session.
+        restarted
+            .input_daemon("plugin:demo/1", "hello\r".to_owned(), &sock)
+            .unwrap();
+        let (after_out, _) = until(&re_rx, "after:hello");
+        assert!(after_out.contains("30 100"), "{after_out:?}");
+        assert!(after_out.contains("after:hello"), "{after_out:?}");
+
+        // Wait for clean exit and verify list becomes empty.
+        wait_for("daemon session list should become empty after exit", || {
+            list_daemon_sessions(&sock).is_ok_and(|s| s.is_empty())
+        });
+        let _ = daemon.join();
+        let _ = std::fs::remove_file(&sock);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn daemon_close_terminates_persistent_session_and_ignores_stale_launch() {
+        let sock = daemon_sock("close");
+        let daemon = spawn_in_process_daemon(sock.clone(), Duration::from_millis(300));
+
+        let code = ClaudeCode::default();
+        let (sink, rx) = collecting();
+        let launch = code
+            .start_daemon(
+                "skill:demo/1",
+                &spec("echo \"pid:$$\"; sleep 30"),
+                &sock,
+                |_| panic!("daemon is already running"),
+                sink,
+            )
+            .unwrap();
+        let (out, _) = until(&rx, "pid:");
+        let pid: i32 = out
+            .split("pid:")
+            .nth(1)
+            .unwrap()
+            .split_whitespace()
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert!(alive(pid));
+
+        // Closing with a mismatched launch leaves the session running.
+        code.close_daemon("skill:demo/1", launch + 99, &sock)
+            .unwrap();
+        assert!(alive(pid));
+        assert_eq!(list_daemon_sessions(&sock).unwrap().len(), 1);
+
+        // Closing with the actual launch stops the daemon PTY.
+        code.close_daemon("skill:demo/1", launch, &sock).unwrap();
+        wait_for("daemon PTY should end on close_daemon", || !alive(pid));
+        wait_for("daemon session list should become empty", || {
+            list_daemon_sessions(&sock).is_ok_and(|s| s.is_empty())
+        });
+        let _ = daemon.join();
+        let _ = std::fs::remove_file(&sock);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn daemon_list_returns_empty_without_spawning_when_socket_is_missing() {
+        let sock = daemon_sock("missing");
+        assert!(!sock.exists());
+        assert_eq!(list_daemon_sessions(&sock), Ok(Vec::new()));
+        assert!(!sock.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn daemon_protocol_version_mismatch_returns_japanese_error() {
+        use std::os::unix::net::UnixListener;
+        let sock = daemon_sock("ver-mismatch");
+        let listener = UnixListener::bind(&sock).unwrap();
+        let server = std::thread::spawn(move || {
+            for _ in 0..2 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
+                let mut req = String::new();
+                let _ = std::io::BufRead::read_line(&mut reader, &mut req);
+                let _ = stream
+                    .write_all(b"{\"ok\":true,\"version\":999,\"sessions\":[]}\n")
+                    .and_then(|()| stream.flush());
+            }
+        });
+
+        let err_list = list_daemon_sessions(&sock).unwrap_err();
+        assert!(err_list.contains("プロトコルバージョン"), "{err_list}");
+        assert!(err_list.contains("999"), "{err_list}");
+
+        let code = ClaudeCode::default();
+        let (sink, _rx) = collecting();
+        let err_attach = code
+            .attach_daemon("plugin:demo/1", None, None, &sock, sink)
+            .unwrap_err();
+        assert!(err_attach.contains("プロトコルバージョン"), "{err_attach}");
+
+        server.join().unwrap();
+        let _ = std::fs::remove_file(&sock);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn daemon_list_filters_to_valid_workspace_ids_and_agents() {
+        use std::os::unix::net::UnixListener;
+        let sock = daemon_sock("filter");
+        let listener = UnixListener::bind(&sock).unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
+            let mut req = String::new();
+            let _ = std::io::BufRead::read_line(&mut reader, &mut req);
+            let resp = serde_json::json!({
+                "ok": true,
+                "version": pty_daemon::PROTOCOL_VERSION,
+                "sessions": [
+                    {"id": "plugin:alpha/1", "agent": "claude", "launch": 1, "started_at": 100},
+                    {"id": "skill:beta/2", "agent": "agy", "launch": 2, "started_at": 200},
+                    {"id": "mail", "agent": "claude", "launch": 3, "started_at": 300},
+                    {"id": "plugin:bad", "agent": "claude", "launch": 4, "started_at": 400},
+                    {"id": "plugin:gamma/1", "agent": "unknown", "launch": 5, "started_at": 500}
+                ]
+            });
+            let mut line = serde_json::to_vec(&resp).unwrap();
+            line.push(b'\n');
+            let _ = stream.write_all(&line).and_then(|()| stream.flush());
+        });
+
+        let listed = list_daemon_sessions(&sock).unwrap();
+        assert_eq!(
+            listed,
+            vec![
+                ClaudeCodeSession {
+                    id: "plugin:alpha/1".to_owned(),
+                    agent: ClaudeCodeAgent::Claude,
+                    launch: 1,
+                    started_at: 100,
+                },
+                ClaudeCodeSession {
+                    id: "skill:beta/2".to_owned(),
+                    agent: ClaudeCodeAgent::Agy,
+                    launch: 2,
+                    started_at: 200,
+                },
+            ]
+        );
+        server.join().unwrap();
+        let _ = std::fs::remove_file(&sock);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn daemon_auto_spawn_waits_for_socket_and_handles_errors() {
+        let code = ClaudeCode::default();
+
+        // 1. Auto-spawn succeeds after a short delay before socket becomes ready.
+        let sock = daemon_sock("autospawn-ok");
+        let daemon_handle = Arc::new(Mutex::new(None));
+        let daemon_slot = Arc::clone(&daemon_handle);
+        let stream = code
+            .connect_or_spawn(
+                &sock,
+                |s| {
+                    let s = s.to_path_buf();
+                    let h = std::thread::spawn(move || {
+                        std::thread::sleep(Duration::from_millis(60));
+                        let rt = tokio::runtime::Builder::new_current_thread()
+                            .enable_all()
+                            .build()
+                            .unwrap();
+                        rt.block_on(async move {
+                            let listener = pty_daemon::bind(&s).unwrap();
+                            pty_daemon::serve_listener(listener, s, Duration::from_millis(200))
+                                .await;
+                        });
+                    });
+                    *daemon_slot.lock().unwrap() = Some(h);
+                    Ok(())
+                },
+                Duration::from_millis(20),
+                50,
+            )
+            .unwrap();
+        let resp = daemon_rpc_on(stream, &pty_daemon::Request::List).unwrap();
+        assert_eq!(resp.sessions, Some(Vec::new()));
+        if let Some(h) = daemon_handle.lock().unwrap().take() {
+            let _ = h.join();
+        }
+        let _ = std::fs::remove_file(&sock);
+
+        // 2. Spawn failure is propagated immediately.
+        let sock_err = daemon_sock("autospawn-err");
+        let err = code
+            .connect_or_spawn(
+                &sock_err,
+                |_| Err("デーモン起動失敗".to_owned()),
+                Duration::from_millis(10),
+                5,
+            )
+            .unwrap_err();
+        assert_eq!(err, "デーモン起動失敗");
+
+        // 3. Timeout when spawn does not create a listening socket.
+        let sock_timeout = daemon_sock("autospawn-timeout");
+        let err = code
+            .connect_or_spawn(&sock_timeout, |_| Ok(()), Duration::from_millis(10), 3)
+            .unwrap_err();
+        assert!(err.contains("接続できませんでした"), "{err}");
     }
 }
