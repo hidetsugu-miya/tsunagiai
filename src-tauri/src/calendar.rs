@@ -1,9 +1,9 @@
 use std::{
     cmp::Reverse,
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     future::Future,
     path::Path,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, PoisonError},
 };
 
 use chrono::{
@@ -824,6 +824,107 @@ pub fn calendar_notice_sound() {
                 });
         }
     }
+}
+
+const NOTICES_FILE: &str = "calendar-notices.json";
+/// Longest notice key accepted, in characters (account + calendar ID + event ID + RFC 3339 start + stage).
+const NOTICE_KEY_MAX: usize = 2048;
+/// Most pressed notice entries kept in `calendar-notices.json`; oldest-ending entries are dropped past this cap.
+const NOTICE_PRESSED_MAX: usize = 500;
+
+/// Serializes read-modify-write updates to `calendar-notices.json` within the process.
+static NOTICES_WRITING: Mutex<()> = Mutex::new(());
+
+/// Notice keys are newline-delimited identifiers (`account\ncalendarId\neventId\nstart\nstage`), so `\n` is allowed while other control characters are refused.
+fn check_notice_key(key: &str) -> Result<(), String> {
+    if key.trim().is_empty()
+        || key.chars().count() > NOTICE_KEY_MAX
+        || key.chars().any(|c| c.is_control() && c != '\n')
+    {
+        return Err("通知のキーが不正です".into());
+    }
+    Ok(())
+}
+
+/// Parses `calendar-notices.json`, keeping only valid keys whose RFC 3339 end time is strictly after `now`.
+/// Broken JSON or unexpected shapes yield an empty map.
+fn parse_pressed_notices(text: &str, now: DateTime<Utc>) -> BTreeMap<String, String> {
+    let Ok(mut entries) = serde_json::from_str::<BTreeMap<String, String>>(text) else {
+        return BTreeMap::new();
+    };
+    entries.retain(|key, end| {
+        check_notice_key(key).is_ok()
+            && DateTime::parse_from_rfc3339(end).is_ok_and(|dt| dt.with_timezone(&Utc) > now)
+    });
+    entries
+}
+
+/// Reads `calendar-notices.json` from `dir`, returning only entries whose end time is after `now`.
+/// A missing, unreadable, or broken file yields an empty map.
+fn load_pressed_notices_at(dir: &Path, now: DateTime<Utc>) -> BTreeMap<String, String> {
+    std::fs::read_to_string(dir.join(NOTICES_FILE))
+        .map(|text| parse_pressed_notices(&text, now))
+        .unwrap_or_default()
+}
+
+/// Returns the pressed notice keys that have not yet ended at `now`.
+fn load_pressed_notice_keys_at(dir: &Path, now: DateTime<Utc>) -> Vec<String> {
+    load_pressed_notices_at(dir, now).into_keys().collect()
+}
+
+/// Records `key` with its event's RFC 3339 `end` time in `calendar-notices.json`, pruning entries ended at or before `now`.
+fn record_pressed_notice_at(
+    dir: &Path,
+    key: &str,
+    end: &str,
+    now: DateTime<Utc>,
+) -> Result<(), String> {
+    check_notice_key(key)?;
+    let end_dt = DateTime::parse_from_rfc3339(end).map_err(|_| "終了時刻が不正です".to_owned())?;
+    let _one_at_a_time = NOTICES_WRITING
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    let mut entries = load_pressed_notices_at(dir, now);
+    if end_dt.with_timezone(&Utc) > now {
+        entries.insert(key.to_owned(), end_dt.to_rfc3339());
+        while entries.len() > NOTICE_PRESSED_MAX {
+            let earliest = entries
+                .iter()
+                .min_by_key(|(_, v)| {
+                    DateTime::parse_from_rfc3339(v)
+                        .map(|dt| dt.with_timezone(&Utc))
+                        .unwrap_or(now)
+                })
+                .map(|(k, _)| k.clone());
+            if let Some(k) = earliest {
+                entries.remove(&k);
+            } else {
+                break;
+            }
+        }
+    }
+    let text = serde_json::to_string_pretty(&entries).map_err(|e| e.to_string())?;
+    write_atomic(dir, NOTICES_FILE, &text)
+}
+
+/// The notice keys pressed and not yet ended, read from `calendar-notices.json` (C-8).
+#[tauri::command]
+pub async fn calendar_notices_pressed(app: AppHandle) -> Result<Vec<String>, String> {
+    let dir = config_dir(&app)?;
+    tokio::task::spawn_blocking(move || load_pressed_notice_keys_at(&dir, Utc::now()))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Records a pressed notice key and its event's RFC 3339 end time in `calendar-notices.json` (C-8), pruning ended entries.
+#[tauri::command]
+pub async fn calendar_notice_press(app: AppHandle, key: String, end: String) -> Result<(), String> {
+    check_notice_key(&key)?;
+    DateTime::parse_from_rfc3339(&end).map_err(|_| "終了時刻が不正です".to_owned())?;
+    let dir = config_dir(&app)?;
+    tokio::task::spawn_blocking(move || record_pressed_notice_at(&dir, &key, &end, Utc::now()))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 const SELECTION_FILE: &str = "calendar-selection.json";
@@ -5795,5 +5896,89 @@ mod tests {
         }
         let error = check_person(&accounts, "other@example.com", "y@example.com").unwrap_err();
         assert!(error.contains("登録されていないアカウント"), "{error}");
+    }
+
+    fn notices_temp_dir(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "tsunagiai-cal-notices-{}-{name}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn pressed_notices_drop_ended_entries_on_read_and_write() {
+        let dir = notices_temp_dir("prune");
+        let now = DateTime::parse_from_rfc3339("2026-12-01T10:30:00+09:00")
+            .unwrap()
+            .with_timezone(&Utc);
+        let k_active = "a@example.com\nc1\ne1\n2026-12-01T10:00:00+09:00\n5";
+        let k_edge = "a@example.com\nc1\ne2\n2026-12-01T09:30:00+09:00\n1";
+        let k_past = "a@example.com\nc1\ne3\n2026-12-01T09:00:00+09:00\n1";
+
+        // Writing an active entry keeps it; writing an entry ended at or before now does not keep it.
+        record_pressed_notice_at(&dir, k_active, "2026-12-01T11:00:00+09:00", now).unwrap();
+        record_pressed_notice_at(&dir, k_edge, "2026-12-01T10:30:00+09:00", now).unwrap();
+        record_pressed_notice_at(&dir, k_past, "2026-12-01T10:00:00+09:00", now).unwrap();
+        assert_eq!(load_pressed_notice_keys_at(&dir, now), vec![k_active]);
+
+        // Once time passes the active entry's end, reading excludes it and the next write removes it from disk.
+        let later = DateTime::parse_from_rfc3339("2026-12-01T11:00:00+09:00")
+            .unwrap()
+            .with_timezone(&Utc);
+        assert!(load_pressed_notice_keys_at(&dir, later).is_empty());
+
+        let k_next = "a@example.com\nc1\ne4\n2026-12-01T11:30:00+09:00\n5";
+        record_pressed_notice_at(&dir, k_next, "2026-12-01T12:00:00+09:00", later).unwrap();
+        let raw = std::fs::read_to_string(dir.join(NOTICES_FILE)).unwrap();
+        assert!(
+            !raw.contains("e1"),
+            "ended entry should be pruned on write: {raw}"
+        );
+        assert!(raw.contains("e4"), "new entry should be written: {raw}");
+        assert_eq!(load_pressed_notice_keys_at(&dir, later), vec![k_next]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn broken_or_missing_pressed_notices_file_reads_as_empty_and_recovers_on_write() {
+        let dir = notices_temp_dir("broken");
+        let now = DateTime::parse_from_rfc3339("2026-12-01T10:00:00+09:00")
+            .unwrap()
+            .with_timezone(&Utc);
+        assert!(load_pressed_notice_keys_at(&dir, now).is_empty());
+
+        for bad in ["", "{", "[]", r#"{"k": 123}"#, r#"{"k": "not-a-time"}"#] {
+            std::fs::write(dir.join(NOTICES_FILE), bad).unwrap();
+            assert!(
+                load_pressed_notice_keys_at(&dir, now).is_empty(),
+                "should treat as empty: {bad}"
+            );
+        }
+
+        let key = "a@example.com\nc1\ne1\n2026-12-01T10:05:00+09:00\n5";
+        record_pressed_notice_at(&dir, key, "2026-12-01T11:00:00+09:00", now).unwrap();
+        assert_eq!(load_pressed_notice_keys_at(&dir, now), vec![key]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn invalid_pressed_notice_input_is_refused_without_writing() {
+        let dir = notices_temp_dir("invalid");
+        let now = DateTime::parse_from_rfc3339("2026-12-01T10:00:00+09:00")
+            .unwrap()
+            .with_timezone(&Utc);
+        let ok_end = "2026-12-01T11:00:00+09:00";
+        assert!(record_pressed_notice_at(&dir, "", ok_end, now).is_err());
+        assert!(record_pressed_notice_at(&dir, "   ", ok_end, now).is_err());
+        assert!(record_pressed_notice_at(&dir, "a\0b", ok_end, now).is_err());
+        assert!(
+            record_pressed_notice_at(&dir, &"a".repeat(NOTICE_KEY_MAX + 1), ok_end, now).is_err()
+        );
+        assert!(record_pressed_notice_at(&dir, "a\nb\nc\nd\n5", "not-rfc3339", now).is_err());
+        assert!(!dir.join(NOTICES_FILE).exists());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

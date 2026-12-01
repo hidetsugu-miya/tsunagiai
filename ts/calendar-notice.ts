@@ -1,6 +1,6 @@
 // C-8: the notice of an event before it starts. The week of today is read in the background every 5 minutes, whatever screen is shown,
 // and every minute Rust says which events are to be told of (`calendar_notices`); the sidebar's calendar button shows how many, and each is a card at the bottom right (the card of A-28 with its own color).
-// What was pressed is kept in memory only, so after a restart the cards that still hold come again.
+// What was pressed is saved in `calendar-notices.json` until each event ends, so dismissed cards do not come back after a restart.
 import type { EventNotice } from "./bindings/EventNotice";
 import type { Week } from "./bindings/Week";
 import { accountList } from "./accounts.js";
@@ -30,9 +30,21 @@ let nextWeek: Week | null = null;
 let nextFor = "";
 // Bumped by every draw, so that an answer that comes late is not drawn over a newer one.
 let drawSeq = 0;
-// The events whose card was pressed (参加, 予定を開く or ×), by `keyOf`.
+// The events whose card was pressed (参加, 予定を開く or ×), by `keyOf`. Loaded once from `calendar-notices.json` before the first draw.
 const pressed = new Set<string>();
+let pressedLoaded: Promise<void> | null = null;
 const cards = new Map<string, { root: HTMLElement; when: HTMLElement; n: EventNotice }>();
+
+function loadPressed(): Promise<void> {
+  pressedLoaded ??= invoke("calendar_notices_pressed")
+    .then((keys) => {
+      for (const key of keys) pressed.add(key);
+    })
+    .catch((e) => {
+      logError("calendar-notice", e);
+    });
+  return pressedLoaded;
+}
 
 const tickMs = () => periodMs("calendarNotice", TICK_MS);
 // An event is told by its account, calendar, ID, start and stage, so an event moved to another time is a new one, and a card closed in the 5-minute stage appears again in the 1-minute stage.
@@ -48,16 +60,17 @@ export const shownNotices = () => [...cards.values()].map((c) => c.n);
 
 const showCount = () => setNavCount("nav-calendar", cards.size, "カレンダー", "予定");
 
-function press(key: string) {
+function press(key: string, end: string) {
   pressed.add(key);
   cards.get(key)?.root.remove();
   cards.delete(key);
   showCount();
+  if (end) void invoke("calendar_notice_press", { key, end }).catch((e) => logError("calendar-notice", e));
 }
 
 // 「予定を開く」 of a card, and of the row of the pane (A-35): takes the card and the count off, and opens the detail of the event on the calendar.
 export function openNoticeEvent(n: EventNotice) {
-  press(keyOf(n));
+  press(keyOf(n), n.event.end);
   openCalendarEvent(n.event);
 }
 
@@ -67,7 +80,7 @@ function makeCard(key: string, n: EventNotice) {
   if (e.meetUrl) {
     const join = tag("a", "text-btn primary event-card-join", "参加");
     join.href = e.meetUrl;
-    join.onclick = () => press(key);
+    join.onclick = () => press(key, e.end);
     actions.append(join);
   }
   const open = tag("button", "text-btn", "予定を開く");
@@ -78,7 +91,7 @@ function makeCard(key: string, n: EventNotice) {
   root.setAttribute("role", "status");
   const when = root.querySelector<HTMLElement>(".error-card-text")!;
   when.classList.add("event-card-when");
-  close.onclick = () => press(key);
+  close.onclick = () => press(key, e.end);
   return { root, when, n };
 }
 
@@ -104,6 +117,7 @@ async function nextTimed() {
 async function draw() {
   if (!screenOn("calendar")) return;
   const seq = ++drawSeq;
+  const ready = loadPressed();
   const accounts = accountList();
   const events = [...(week?.timed ?? []), ...(await nextTimed())].filter((e) => accounts.includes(e.account));
   if (seq !== drawSeq) return;
@@ -116,6 +130,7 @@ async function draw() {
       return;
     }
   }
+  await ready;
   if (seq !== drawSeq) return;
   const due = found.filter((n) => !pressed.has(keyOf(n)));
   const keys = new Set(due.map(keyOf));

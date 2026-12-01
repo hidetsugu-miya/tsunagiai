@@ -179,6 +179,10 @@ export interface Commands {
   calendar_notices: { args: { events: TimedItem[]; nowMs: number }; result: EventNotice[] };
   // C-8: plays the macOS Glass alert sound when a new pre-start notice card appears (no-op off macOS).
   calendar_notice_sound: { args: undefined; result: null };
+  // C-8: the notice keys pressed and not yet ended, read from `calendar-notices.json`.
+  calendar_notices_pressed: { args: undefined; result: string[] };
+  // C-8: records a pressed notice key and its event's RFC 3339 end time in `calendar-notices.json`.
+  calendar_notice_press: { args: { key: string; end: string }; result: null };
   calendar_choices: { args: undefined; result: CalendarChoices };
   set_calendar_shown: { args: { account: string; calendarId: string; shown: boolean }; result: null };
   // C-5: the calendars an event can be created in (those of each account that the user owns), in the shape of `calendar_choices`.

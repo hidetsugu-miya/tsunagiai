@@ -275,6 +275,32 @@ describe("calendar: notice of an event before it starts", () => {
     expect(await callsOf("calendar_notice_sound")).toHaveLength(2);
   });
 
+  it("does not show a card for a notice already recorded in calendar_notices_pressed", async () => {
+    const team = notice("Team sync");
+    const teamKey = `${team.event.account}\n${team.event.calendarId}\n${team.event.eventId}\n${team.event.start}\n${team.stage}`;
+    await boot({
+      inbox: inbox(),
+      calendar_week: week(),
+      calendar_notices: [team, notice("Maybe lunch")],
+      calendar_notices_pressed: [teamKey],
+      ...timers({ calendarNotice: TICK }),
+    });
+    await waitForCalls("calendar_notices_pressed");
+    await expect($(COUNT)).toHaveText("1");
+    expect(await textsOf(`${NOTICE} .event-card-title`)).toEqual(["Maybe lunch"]);
+  });
+
+  it("saves the key and end time with calendar_notice_press when a card is pressed", async () => {
+    const team = notice("Team sync");
+    const teamKey = `${team.event.account}\n${team.event.calendarId}\n${team.event.eventId}\n${team.event.start}\n${team.stage}`;
+    await start([team]);
+    await expect($(COUNT)).toHaveText("1");
+    await $(`${NOTICE} .error-card-close`).click();
+    await expect($(NOTICE)).not.toExist();
+    const calls = (await waitForCalls("calendar_notice_press")) as { key: string; end: string }[];
+    expect(calls).toEqual([{ key: teamKey, end: team.event.end }]);
+  });
+
   it("reads nothing while no account is left", async () => {
     await boot({ inbox: { ...inbox(), accounts: [], threads: [] }, calendar_week: week(), calendar_notices: [notice("Team sync")], ...timers({ calendarNotice: TICK }) });
     await tick();

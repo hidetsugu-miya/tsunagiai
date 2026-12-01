@@ -324,6 +324,8 @@ pub fn run() {
             calendar::calendar_month,
             calendar::calendar_notices,
             calendar::calendar_notice_sound,
+            calendar::calendar_notices_pressed,
+            calendar::calendar_notice_press,
             calendar::calendar_choices,
             calendar::calendar_owned,
             calendar::calendar_search_people,

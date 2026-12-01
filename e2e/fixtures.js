@@ -66,6 +66,8 @@ const answers = {
   calendar_week: { weekStart: "1970-01-04", allDay: [], timed: [], needsLogin: [], failed: {}, calendarFailed: [] },
   calendar_notices: [],
   calendar_notice_sound: null,
+  calendar_notices_pressed: [],
+  calendar_notice_press: null,
   set_calendar_first_day: null,
   calendar_choices: { accounts: [], needsLogin: [], failed: {} },
   set_calendar_shown: null,
