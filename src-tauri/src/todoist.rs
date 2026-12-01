@@ -1543,8 +1543,20 @@ async fn send(
     query: &[(&str, String)],
     body: Option<&Value>,
 ) -> Result<Option<String>, ApiError> {
+    send_at(http, API_URL, method, token, path, query, body).await
+}
+
+async fn send_at(
+    http: &reqwest::Client,
+    api_url: &str,
+    method: Method,
+    token: &str,
+    path: &str,
+    query: &[(&str, String)],
+    body: Option<&Value>,
+) -> Result<Option<String>, ApiError> {
     let req = http
-        .request(method, format!("{API_URL}{path}"))
+        .request(method, format!("{api_url}{path}"))
         .bearer_auth(token)
         .query(query);
     let req = match body {
@@ -1643,7 +1655,19 @@ async fn send_json(
     path: &str,
     body: Option<Value>,
 ) -> Result<Option<Value>, String> {
-    let sent = send(http, method, token, path, &[], body.as_ref())
+    send_json_at(http, API_URL, token, command, method, path, body).await
+}
+
+async fn send_json_at(
+    http: &reqwest::Client,
+    api_url: &str,
+    token: &str,
+    command: &str,
+    method: Method,
+    path: &str,
+    body: Option<Value>,
+) -> Result<Option<Value>, String> {
+    let sent = send_at(http, api_url, method, token, path, &[], body.as_ref())
         .await
         .map_err(|e| log_failure(command, TOKEN_USER, e))?;
     let Some(text) = sent else {
@@ -2696,6 +2720,20 @@ fn comment_body(task_id: &str, content: &str, attachment: Option<&Value>) -> Res
     Ok(body)
 }
 
+/// The body of `POST /comments/{id}`. Trims the text and refuses a blank one or one over `COMMENT_LIMIT`.
+fn update_comment_body(content: &str) -> Result<Value, String> {
+    let content = content.trim();
+    if content.is_empty() {
+        return Err("コメントを入力してください".into());
+    }
+    if content.chars().count() > COMMENT_LIMIT {
+        return Err(format!(
+            "コメントは {COMMENT_LIMIT} 文字以内で入力してください"
+        ));
+    }
+    Ok(json!({ "content": content }))
+}
+
 /// The name and the bytes of an upload: the body must be the file's raw bytes, and the header its name, percent-encoded.
 fn upload_parts<'a>(
     name: Option<&str>,
@@ -2715,10 +2753,11 @@ fn upload_parts<'a>(
 /// A GET that answers one JSON object.
 async fn get_json<T: DeserializeOwned>(
     http: &reqwest::Client,
+    api_url: &str,
     token: &str,
     path: &str,
 ) -> Result<T, ApiError> {
-    let text = send(http, Method::GET, token, path, &[], None)
+    let text = send_at(http, api_url, Method::GET, token, path, &[], None)
         .await?
         .ok_or_else(token_rejected)?;
     parse(&text)
@@ -2733,7 +2772,18 @@ async fn comment_names(
     comments: &[ApiComment],
     project_id: Option<&str>,
 ) -> HashMap<String, String> {
-    let me = get_json::<ApiUser>(http, token, "/user")
+    comment_names_at(http, API_URL, token, command, comments, project_id).await
+}
+
+async fn comment_names_at(
+    http: &reqwest::Client,
+    api_url: &str,
+    token: &str,
+    command: &str,
+    comments: &[ApiComment],
+    project_id: Option<&str>,
+) -> HashMap<String, String> {
+    let me = get_json::<ApiUser>(http, api_url, token, "/user")
         .await
         .map_err(|e| log_failure(command, TOKEN_USER, e))
         .ok();
@@ -2899,6 +2949,66 @@ pub async fn todoist_add_comment(
         _ => HashMap::new(),
     };
     Ok(Some(comment_of(&Local, &created, &names)))
+}
+
+/// Sends `POST /comments/{id}` to `api_url` and formats the updated comment. `Ok(None)` means Todoist rejected the token.
+async fn update_comment<Tz: TimeZone>(
+    http: &reqwest::Client,
+    api_url: &str,
+    token: &str,
+    command: &str,
+    tz: &Tz,
+    url: &str,
+    body: Value,
+) -> Result<Option<Comment>, String> {
+    let Some(updated) =
+        send_json_at(http, api_url, token, command, Method::POST, url, Some(body)).await?
+    else {
+        return Ok(None);
+    };
+    let updated: ApiComment = serde_json::from_value(updated).map_err(|e| {
+        log_failure(
+            command,
+            TOKEN_USER,
+            format!("Todoist の応答を読めません: {e}"),
+        )
+    })?;
+    // The comment is the user's own, so only the user is looked up.
+    let names = comment_names_at(
+        http,
+        api_url,
+        token,
+        command,
+        std::slice::from_ref(&updated),
+        None,
+    )
+    .await;
+    Ok(Some(comment_of(tz, &updated, &names)))
+}
+
+/// Updates a comment's text (T-3; `POST /comments/{id}`) and answers it as the list shows it. `None` means a token is needed and nothing was updated.
+#[tauri::command]
+pub async fn todoist_update_comment(
+    auth: State<'_, Auth>,
+    state: State<'_, TodoistState>,
+    id: String,
+    content: String,
+) -> Result<Option<Comment>, String> {
+    let command = "todoist_update_comment";
+    let url = comment_api_url(&id).map_err(|e| log_failure(command, TOKEN_USER, e))?;
+    let body = update_comment_body(&content).map_err(|e| log_failure(command, TOKEN_USER, e))?;
+    let Some(token) = state
+        .token()
+        .await
+        .map_err(|e| log_failure(command, TOKEN_USER, e))?
+    else {
+        return Ok(None);
+    };
+    let updated = update_comment(auth.http(), API_URL, &token, command, &Local, &url, body).await?;
+    if updated.is_none() {
+        state.forget_token().await;
+    }
+    Ok(updated)
 }
 
 /// Deletes a comment for good (T-3; `DELETE /comments/{id}`), the user's own or another's; Todoist cannot undo it, so the screen asks twice.
@@ -5137,6 +5247,208 @@ mod tests {
         assert!(comment_body("k1", &format!(" {at_limit} "), None).is_ok());
         let over = comment_body("k1", &format!("{at_limit}あ"), None);
         assert!(over.unwrap_err().contains("15000"));
+    }
+
+    #[test]
+    fn an_update_comment_body_trims_and_checks_blank_and_limit() {
+        assert_eq!(
+            update_comment_body("  直した文章 \n").unwrap(),
+            json!({"content": "直した文章"})
+        );
+        assert_eq!(
+            update_comment_body("  \n"),
+            Err("コメントを入力してください".to_owned())
+        );
+        let at_limit = "あ".repeat(COMMENT_LIMIT);
+        assert!(update_comment_body(&at_limit).is_ok());
+        assert!(update_comment_body(&format!(" {at_limit} ")).is_ok());
+        let over = update_comment_body(&format!("{at_limit}あ"));
+        assert!(over.unwrap_err().contains("15000"));
+    }
+
+    /// Serves HTTP answers one after another on a local port and returns the `/api/v1` base URL and each raw request received.
+    async fn serve_api(answers: Vec<String>) -> (String, tokio::task::JoinHandle<Vec<String>>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}/api/v1", listener.local_addr().unwrap());
+        let seen = tokio::spawn(async move {
+            let mut requests = Vec::new();
+            for answer in answers {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut request = Vec::new();
+                let mut buf = [0u8; 1024];
+                loop {
+                    if let Some(sep) = request.windows(4).position(|w| w == b"\r\n\r\n") {
+                        let head = String::from_utf8_lossy(&request[..sep]).to_ascii_lowercase();
+                        let wanted = head
+                            .lines()
+                            .find_map(|l| l.strip_prefix("content-length:"))
+                            .and_then(|n| n.trim().parse::<usize>().ok())
+                            .unwrap_or(0);
+                        if request.len() - (sep + 4) >= wanted {
+                            break;
+                        }
+                    }
+                    let n = socket.read(&mut buf).await.unwrap();
+                    if n == 0 {
+                        break;
+                    }
+                    request.extend_from_slice(&buf[..n]);
+                }
+                socket.write_all(answer.as_bytes()).await.unwrap();
+                socket.shutdown().await.unwrap();
+                requests.push(String::from_utf8(request).unwrap());
+            }
+            requests
+        });
+        (base, seen)
+    }
+
+    fn http_response(status: &str, body: &str) -> String {
+        format!(
+            "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )
+    }
+
+    #[tokio::test]
+    async fn updating_a_comment_posts_json_and_reads_the_updated_comment() {
+        let updated = json!({
+            "id": "c1",
+            "posted_uid": "7",
+            "content": "直した文章",
+            "posted_at": "2026-11-02T20:30:00Z",
+            "file_attachment": {"file_name": "a.pdf", "file_url": "https://example.com/a.pdf"}
+        })
+        .to_string();
+        let user = json!({"id": "7", "full_name": "佐藤"}).to_string();
+        let (api_url, seen) = serve_api(vec![
+            http_response("200 OK", &updated),
+            http_response("200 OK", &user),
+        ])
+        .await;
+        let url = comment_api_url("c1").unwrap();
+        let body = update_comment_body("  直した文章 \n").unwrap();
+        let got = update_comment(
+            &reqwest::Client::new(),
+            &api_url,
+            "tok123",
+            "todoist_update_comment",
+            &jst(),
+            &url,
+            body,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            got,
+            Comment {
+                id: "c1".into(),
+                author: "佐藤".into(),
+                posted: Some(Posted {
+                    date: "2026-11-03".into(),
+                    time: Some("05:30".into()),
+                }),
+                content: "直した文章".into(),
+                attachment: Some(CommentFile {
+                    file_name: "a.pdf".into(),
+                    file_url: Some("https://example.com/a.pdf".into()),
+                }),
+            }
+        );
+
+        let requests = seen.await.unwrap();
+        assert_eq!(requests.len(), 2);
+        let (head, raw_body) = requests[0].split_once("\r\n\r\n").unwrap();
+        assert!(head.starts_with("POST /api/v1/comments/c1 HTTP/1.1\r\n"));
+        let lower = head.to_ascii_lowercase();
+        assert!(lower.contains("authorization: bearer tok123\r\n"));
+        assert!(lower.contains("content-type: application/json\r\n"));
+        assert_eq!(
+            serde_json::from_str::<Value>(raw_body).unwrap(),
+            json!({"content": "直した文章"})
+        );
+        assert!(requests[1].starts_with("GET /api/v1/user HTTP/1.1\r\n"));
+        assert!(requests[1]
+            .to_ascii_lowercase()
+            .contains("authorization: bearer tok123\r\n"));
+    }
+
+    #[tokio::test]
+    async fn updating_a_comment_returns_none_on_401_and_errors_on_failure_or_bad_body() {
+        let http = reqwest::Client::new();
+        let url = comment_api_url("c1").unwrap();
+
+        // 401 -> Ok(None), no follow-up request.
+        let (api_url, seen) = serve_api(vec![http_response("401 Unauthorized", "")]).await;
+        let res = update_comment(
+            &http,
+            &api_url,
+            "bad",
+            "todoist_update_comment",
+            &jst(),
+            &url,
+            update_comment_body("hi").unwrap(),
+        )
+        .await;
+        assert_eq!(res, Ok(None));
+        assert_eq!(seen.await.unwrap().len(), 1);
+
+        // 403 -> Err carrying status and body.
+        let (api_url, seen) = serve_api(vec![http_response("403 Forbidden", "denied")]).await;
+        let err = update_comment(
+            &http,
+            &api_url,
+            "tok",
+            "todoist_update_comment",
+            &jst(),
+            &url,
+            update_comment_body("hi").unwrap(),
+        )
+        .await
+        .unwrap_err();
+        assert!(err.contains("403") && err.contains("denied"));
+        assert_eq!(seen.await.unwrap().len(), 1);
+
+        // 200 with a JSON object missing `id` -> Err.
+        let (api_url, seen) = serve_api(vec![http_response("200 OK", "{}")]).await;
+        let err = update_comment(
+            &http,
+            &api_url,
+            "tok",
+            "todoist_update_comment",
+            &jst(),
+            &url,
+            update_comment_body("hi").unwrap(),
+        )
+        .await
+        .unwrap_err();
+        assert!(err.contains("Todoist の応答を読めません"));
+        assert_eq!(seen.await.unwrap().len(), 1);
+
+        // `GET /user` failure still returns the comment with `UNKNOWN_AUTHOR`.
+        let updated = json!({"id": "c1", "posted_uid": "7", "content": "hi"}).to_string();
+        let (api_url, seen) = serve_api(vec![
+            http_response("200 OK", &updated),
+            http_response("500 Internal Server Error", "oops"),
+        ])
+        .await;
+        let got = update_comment(
+            &http,
+            &api_url,
+            "tok",
+            "todoist_update_comment",
+            &jst(),
+            &url,
+            update_comment_body("hi").unwrap(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(got.author, UNKNOWN_AUTHOR);
+        assert_eq!(got.content, "hi");
+        assert_eq!(seen.await.unwrap().len(), 2);
     }
 
     #[test]
