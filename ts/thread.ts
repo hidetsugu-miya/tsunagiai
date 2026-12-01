@@ -335,7 +335,7 @@ export async function openThread(
 ) {
   if (focusPopout(windowOf(account, id))) return;
   const key = `${account}/${id}`;
-  if (key === selectedKey) {
+  if (key === selectedKey && (opened.current !== null || loading.current !== null)) {
     if (currentScreen() === "mail") syncMailSide("list");
     drawTabs();
     return;
