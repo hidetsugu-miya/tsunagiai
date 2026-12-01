@@ -2874,8 +2874,9 @@ describe("todo detail comments", () => {
     expect(await count(rows)).toBe(0);
   });
 
-  // The 「…」 of the n-th comment, and the one item of its menu.
+  // The 「…」 of the n-th comment, and the items of its menu.
   const moreOf = (n: number) => `${rows}:nth-child(${n}) .c-more`;
+  const editItem = '.menu[role="menu"] button:first-child';
   const deleteItem = '.menu[role="menu"] button.danger';
   const openMenuOf = (n: number) => $(moreOf(n)).click();
 
@@ -2898,7 +2899,7 @@ describe("todo detail comments", () => {
     await openMenuOf(2);
     await expect($(moreOf(2))).toHaveAttribute("aria-expanded", "true");
     await expect($(moreOf(2))).toHaveAttribute("aria-label", "コメントの操作");
-    expect(await textsOf('.menu[role="menu"] button')).toEqual(["削除"]);
+    expect(await textsOf('.menu[role="menu"] button')).toEqual(["編集", "削除"]);
   });
 
   it("deletes a comment with two presses of 削除: the first only asks, the second takes the row off and calls todoist_delete_comment with its id", async () => {
@@ -2953,6 +2954,92 @@ describe("todo detail comments", () => {
     ]);
     await waitForCount(rows, 3);
     await expect($("#todo-detail .c-count")).toHaveText("3");
+  });
+
+  it("edits a comment in place with its Markdown text, disables the controls while saving, and redraws it from todoist_update_comment", async () => {
+    await openReport();
+    await waitForCount(rows, 3);
+    const update = await mock("todoist_update_comment", holds);
+    await openMenuOf(1);
+    await $(editItem).click();
+    const editArea = `${rows}:nth-child(1) .c-edit`;
+    const cancelBtn = `${rows}:nth-child(1) .c-edit-actions button:first-child`;
+    const saveBtn = `${rows}:nth-child(1) .c-edit-actions button.primary`;
+    await expect($(editArea)).toHaveValue("- point one\n- point **two**");
+    await expect($(`${rows}:nth-child(1) .c-text`)).not.toExist();
+    await $(editArea).setValue("updated **text**");
+    await $(saveBtn).click();
+    expect(await waitForCalls(update)).toEqual([{ id: "c1", content: "updated **text**" }]);
+    await expect($(editArea)).toBeDisabled();
+    await expect($(cancelBtn)).toBeDisabled();
+    await expect($(saveBtn)).toBeDisabled();
+    await release(update, comment("c1", "Alice Example", "updated **text**", { date: today, time: "09:30" }));
+    await $(editArea).waitForExist({ reverse: true });
+    await expect($(`${rows}:nth-child(1) .c-text`)).toHaveText("updated text");
+    await expect($(`${rows}:nth-child(1) .c-text strong`)).toHaveText("text");
+  });
+
+  it("saves a comment edit on Cmd+Enter and keeps its file card", async () => {
+    await openReport();
+    await waitForCount(rows, 3);
+    const update = await mock(
+      "todoist_update_comment",
+      comment("c2", "Bob Example", "Updated note", undefined, { fileName: "plan.md", fileUrl: "https://files.example.com/plan.md" }),
+    );
+    await openMenuOf(2);
+    await $(editItem).click();
+    const editArea = `${rows}:nth-child(2) .c-edit`;
+    await expect($(editArea)).toHaveValue("See attached");
+    await expect($(`${rows}:nth-child(2) .c-file`)).toExist();
+    await $(editArea).setValue("Updated note");
+    await browser.execute((id) => {
+      if (!window.__e2e_once__(id)) return;
+      const mac = /Mac/.test(navigator.platform);
+      const key = new KeyboardEvent("keydown", { key: "Enter", metaKey: mac, ctrlKey: !mac, bubbles: true, cancelable: true });
+      document.querySelector("#todo-detail .c-row:nth-child(2) .c-edit")!.dispatchEvent(key);
+    }, onceId());
+    expect(await waitForCalls(update)).toEqual([{ id: "c2", content: "Updated note" }]);
+    await $(editArea).waitForExist({ reverse: true });
+    await expect($(`${rows}:nth-child(2) .c-text`)).toHaveText("Updated note");
+    await expect($(`${rows}:nth-child(2) .c-file`)).toHaveText("plan.md");
+  });
+
+  it("cancels editing a comment with キャンセル or Escape without calling todoist_update_comment", async () => {
+    await openReport();
+    await waitForCount(rows, 3);
+    const update = await mock("todoist_update_comment", comment("c1", "Alice Example", "never"));
+    const editArea = `${rows}:nth-child(1) .c-edit`;
+    const cancelBtn = `${rows}:nth-child(1) .c-edit-actions button:first-child`;
+    await openMenuOf(1);
+    await $(editItem).click();
+    await $(editArea).setValue("discarded");
+    await $(cancelBtn).click();
+    await $(editArea).waitForExist({ reverse: true });
+    await expect($(`${rows}:nth-child(1) .c-text`)).toHaveText(expect.stringContaining("point one"));
+    await openMenuOf(1);
+    await $(editItem).click();
+    await $(editArea).setValue("also discarded");
+    await browser.keys("Escape");
+    await $(editArea).waitForExist({ reverse: true });
+    await expect($(`${rows}:nth-child(1) .c-text`)).toHaveText(expect.stringContaining("point one"));
+    expect(await callsOf(update)).toEqual([]);
+  });
+
+  it("keeps the editor and shows an error card when updating a comment fails", async () => {
+    await openReport();
+    await waitForCount(rows, 3);
+    const update = await mock("todoist_update_comment", rejects("update failed"));
+    const editArea = `${rows}:nth-child(1) .c-edit`;
+    const saveBtn = `${rows}:nth-child(1) .c-edit-actions button.primary`;
+    await openMenuOf(1);
+    await $(editItem).click();
+    await $(editArea).setValue("keep this edit");
+    await $(saveBtn).click();
+    expect(await waitForCalls(update)).toEqual([{ id: "c1", content: "keep this edit" }]);
+    await expect($(CARD)).toHaveText(expect.stringContaining("update failed"));
+    await expect($(editArea)).toHaveValue("keep this edit");
+    await expect($(editArea)).toBeEnabled();
+    await expect($(saveBtn)).toBeEnabled();
   });
 
   it("shows a comment once when the fetch answers before the add does", async () => {
