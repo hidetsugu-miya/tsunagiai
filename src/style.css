@@ -647,8 +647,8 @@ button.review-chip:hover { background: var(--hover); }
 .body .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: flex; align-items: center; gap: 6px; }
 .body .t svg { width: 14px; height: 14px; color: #888; flex: none; }
 .tname { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.task.tall .desc { grid-column: 2; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: calc(12px * var(--fs)); }
-.task.tall .desc.url { text-decoration: underline; }
+.task.tall :is(.desc, .sub-desc) { grid-column: 2; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: calc(12px * var(--fs)); }
+.task.tall :is(.desc, .sub-desc).url { text-decoration: underline; }
 .task.tall .meta { grid-column: 2; display: flex; align-items: center; gap: 10px; min-width: 0; color: var(--muted); font-size: calc(12px * var(--fs)); }
 .task.tall .chips { display: flex; align-items: center; gap: 10px; min-width: 0; overflow: hidden; white-space: nowrap; }
 .task.tall .chips > * { display: inline-flex; align-items: center; gap: 4px; flex: none; }

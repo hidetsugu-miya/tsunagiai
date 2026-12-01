@@ -485,7 +485,7 @@ export const dueToday = (t: TaskItem, time: string | null): TaskItem => ({
 
 // The task `t` as a row under `parent`, and as an entry of the parent's subtask list.
 const under = (parent: TaskItem, t: TaskItem): TaskItem => {
-  parent.subtasks.push({ id: t.id, content: t.content, done: false, due: t.due });
+  parent.subtasks.push({ id: t.id, content: t.content, done: false, due: t.due, description: t.description, labels: t.labels, commentCount: 0, subDone: t.subDone, subTotal: t.subTotal });
   parent.subTotal++;
   return { ...t, parent: { id: parent.id, content: parent.content } };
 };
