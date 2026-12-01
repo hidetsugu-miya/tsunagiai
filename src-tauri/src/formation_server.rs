@@ -4,7 +4,7 @@
 //! The pieces, from the bottom up.
 //! - The frame: XSalsa20-Poly1305 under a key for each direction, with a nonce that is the direction and a counter, so that a replayed, reordered or reused frame does not open.
 //! - The handshake: each side sends an ephemeral public key, and the keys are derived from the DH of the ephemeral keys and the DH of the two pinned (static) keys together with the transcript, so that one who does not know its static key cannot derive them.
-//! - The API: JSON inside a frame (`version`, `children.read`, `children.drop`, `pages.read`, `messages.read`, `asked.read`, `asked.clear`, `page.read`, `image.read`, `page.answer`, `ai_usage.read`, `ai_usage.launchd_status`, `ai_usage.launchd_set`, `subscribe`, `stop`).
+//! - The API: JSON inside a frame (`version`, `children.read`, `children.drop`, `pages.read`, `messages.read`, `asked.read`, `asked.clear`, `page.read`, `image.read`, `html.read`, `page.answer`, `ai_usage.read`, `ai_usage.launchd_status`, `ai_usage.launchd_set`, `subscribe`, `stop`).
 //! - The pushes (#983): `subscribe` turns the connection into one that the daemon pushes requests through, so the PC can ask something of the app without a port on the app's PC. `Hub` is the daemon's end (`Hub::push`, fed by `push.sock` of `remote/`, which a `tsunagiai-mcp` of that PC reaches with `push_to_daemon_result`), `Pushes` is the app's end.
 //! - The server (`serve`, the daemon of `--serve`) and the client (`Client`), which the app uses.
 //!
@@ -102,6 +102,12 @@ const PLUGINS_APPLY_WAIT: Duration = Duration::from_secs(195);
 const PUSH_QUEUE: usize = 8;
 /// The most bytes of the value a handler gives back for one push; more is answered as a refusal, so that the answer (and the daemon's reply to the `tsunagiai-mcp`) stays under `MAX_PAYLOAD`.
 pub const MAX_RESULT: usize = MAX_PAYLOAD - 1024;
+/// The most bytes of an HTML file `html.read` reads (A-31, #1795).
+pub const HTML_LIMIT: usize = 10 * 1024 * 1024;
+/// The bytes of an HTML file one `html.read` reply carries (base64 in a frame of 1 MiB).
+const HTML_CHUNK: usize = 512 * 1024;
+const UNKNOWN_METHOD: &str = "その要求はありません";
+const UPDATE_MCP_FOR_HTML: &str = "接続先の tsunagiai-mcp がこの機能に対応していません。接続先 PC の tsunagiai-mcp を更新してください";
 const NOT_CONNECTED: &str = "アプリがつながっていません";
 
 const REMOTE_DIR: &str = "remote";
@@ -473,6 +479,127 @@ fn served_image(
     Ok(image)
 }
 
+/// `html.read`: reads a regular HTML file (`.html` / `.htm`, also after symlink resolution) on this PC in chunks of `HTML_CHUNK` bytes (A-31, #1795).
+#[derive(Deserialize)]
+struct HtmlParams {
+    path: String,
+    #[serde(default)]
+    offset: usize,
+}
+
+#[derive(Default)]
+struct HeldHtml(Vec<(String, Arc<Vec<u8>>)>);
+
+impl HeldHtml {
+    fn get(&self, path: &str) -> Option<Arc<Vec<u8>>> {
+        self.0
+            .iter()
+            .find(|(held, _)| held == path)
+            .map(|(_, bytes)| bytes.clone())
+    }
+
+    fn put(&mut self, path: String, bytes: Arc<Vec<u8>>) {
+        self.0.retain(|(held, _)| *held != path);
+        self.0.insert(0, (path, bytes));
+        self.0.truncate(SERVED_MAX);
+    }
+}
+
+static SERVED_HTML: Mutex<HeldHtml> = Mutex::new(HeldHtml(Vec::new()));
+
+fn html_too_large() -> String {
+    format!(
+        "HTML ファイルが大きすぎます（{} MiB までです）",
+        HTML_LIMIT / (1024 * 1024)
+    )
+}
+
+/// Validates an absolute HTML file path for `html.read` and `orca_remote_html_open` (A-31, #1795).
+/// Rejects relative paths, control characters, `..` / `.` / empty path components, U+FFFD, paths over `MAX_PATH`, and non-HTML names.
+pub(crate) fn check_html_path(path: &str) -> Result<(), String> {
+    if path.len() > crate::orca_files::MAX_PATH
+        || path.chars().any(char::is_control)
+        || path.contains('\u{FFFD}')
+    {
+        return Err("ファイルの場所が正しくありません".to_owned());
+    }
+    let below_root = path
+        .strip_prefix('/')
+        .ok_or_else(|| "ファイルの場所が正しくありません".to_owned())?;
+    crate::orca_files::check_relative(below_root, false)?;
+    if !crate::orca::has_html_name(Path::new(path)) {
+        return Err("HTML のファイルだけを読めます".to_owned());
+    }
+    Ok(())
+}
+
+/// Reads a validated regular HTML file (verifying `.html`/`.htm` and regular file even after symlink resolution) up to `HTML_LIMIT` bytes. Never logs the path or body.
+fn read_html_file(path: &str) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    check_html_path(path)?;
+    let real = std::fs::canonicalize(path).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            "ファイルが見つかりません".to_owned()
+        } else {
+            "ファイルを読めません".to_owned()
+        }
+    })?;
+    if !crate::orca::has_html_name(&real) {
+        return Err("HTML のファイルだけを読めます".to_owned());
+    }
+    let file = std::fs::File::open(&real).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            "ファイルが見つかりません".to_owned()
+        } else {
+            "ファイルを読めません".to_owned()
+        }
+    })?;
+    let meta = file
+        .metadata()
+        .map_err(|_| "ファイルを読めません".to_owned())?;
+    if !meta.is_file() {
+        return Err("HTML のファイルだけを読めます".to_owned());
+    }
+    if meta.len() > HTML_LIMIT as u64 {
+        return Err(html_too_large());
+    }
+    let mut bytes = Vec::with_capacity(usize::try_from(meta.len()).unwrap_or(0));
+    file.take(HTML_LIMIT as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| "ファイルを読めません".to_owned())?;
+    if bytes.len() > HTML_LIMIT {
+        return Err(html_too_large());
+    }
+    Ok(bytes)
+}
+
+fn served_html(params: &HtmlParams) -> Result<Arc<Vec<u8>>, String> {
+    check_html_path(&params.path)?;
+    if params.offset > 0 {
+        if let Some(bytes) = SERVED_HTML
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&params.path)
+        {
+            return Ok(bytes);
+        }
+    }
+    let bytes = Arc::new(read_html_file(&params.path)?);
+    SERVED_HTML
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .put(params.path.clone(), bytes.clone());
+    Ok(bytes)
+}
+
+fn map_html_read_error(error: String) -> String {
+    if error == UNKNOWN_METHOD {
+        UPDATE_MCP_FOR_HTML.to_owned()
+    } else {
+        error
+    }
+}
+
 #[derive(Deserialize)]
 struct AnswerParams {
     formation: String,
@@ -712,6 +839,22 @@ fn dispatch(
                 Err(e) => Reply::error(&e),
             }
         }
+        "html.read" => {
+            let Ok(params) = serde_json::from_value::<HtmlParams>(request.params) else {
+                return bad_params();
+            };
+            match served_html(&params) {
+                Ok(bytes) => {
+                    let start = params.offset.min(bytes.len());
+                    let end = start.saturating_add(HTML_CHUNK).min(bytes.len());
+                    Reply::ok(json!({
+                        "total": bytes.len(),
+                        "data": STANDARD.encode(&bytes[start..end]),
+                    }))
+                }
+                Err(e) => Reply::error(&e),
+            }
+        }
         "page.answer" => {
             let Ok(params) = serde_json::from_value::<AnswerParams>(request.params) else {
                 return bad_params();
@@ -811,7 +954,7 @@ fn dispatch(
             stop: true,
             ..Reply::ok(json!({"stopping": true}))
         },
-        _ => Reply::error("その要求はありません"),
+        _ => Reply::error(UNKNOWN_METHOD),
     }
 }
 
@@ -1454,6 +1597,41 @@ impl Client {
             bytes.extend_from_slice(&part);
             if bytes.len() as u64 >= total {
                 return Ok(formation_image::data_uri(mime, &bytes));
+            }
+            if part.is_empty() {
+                return Err(bad());
+            }
+        }
+    }
+
+    /// Reads a regular HTML file (`.html` / `.htm`) at `path` on that PC chunk by chunk (A-31, #1795).
+    /// When the remote `tsunagiai-mcp` does not support `html.read` yet, returns a Japanese error prompting an update.
+    pub async fn html_read(&mut self, path: &str) -> Result<Vec<u8>, String> {
+        check_html_path(path)?;
+        let bad = || "サーバーの答えの形式が正しくありません".to_owned();
+        let mut bytes: Vec<u8> = Vec::new();
+        let mut first_total: Option<u64> = None;
+        loop {
+            let result = self
+                .call("html.read", json!({"path": path, "offset": bytes.len()}))
+                .await
+                .map_err(map_html_read_error)?;
+            let total = result["total"].as_u64().ok_or_else(bad)?;
+            if total > HTML_LIMIT as u64 {
+                return Err(bad());
+            }
+            if *first_total.get_or_insert(total) != total {
+                return Err("HTML ファイルが読んでいる間に差し替わりました".to_owned());
+            }
+            let part = STANDARD
+                .decode(result["data"].as_str().ok_or_else(bad)?)
+                .map_err(|_| bad())?;
+            bytes.extend_from_slice(&part);
+            if bytes.len() as u64 > total {
+                return Err(bad());
+            }
+            if bytes.len() as u64 == total {
+                return Ok(bytes);
             }
             if part.is_empty() {
                 return Err(bad());
@@ -3804,5 +3982,162 @@ mod tests {
         client.stop().await.unwrap();
         server.await.unwrap();
         std::fs::remove_dir_all(&config).unwrap();
+    }
+
+    #[test]
+    fn check_html_path_validates_absolute_html_paths() {
+        for good in [
+            "/tmp/a.html",
+            "/Users/me/Desktop/Report.HTML",
+            "/var/tmp/page.htm",
+            "/tmp/A.HTM",
+            "/tmp/a b/あ.html",
+        ] {
+            assert_eq!(check_html_path(good), Ok(()), "{good}");
+        }
+        let long = format!("/{}.html", "a".repeat(crate::orca_files::MAX_PATH));
+        for bad in [
+            "",
+            "/",
+            "tmp/a.html",
+            "./a.html",
+            "/tmp/../a.html",
+            "/tmp/./a.html",
+            "/tmp//a.html",
+            "/tmp/a.html/",
+            "/tmp/a\0b.html",
+            "/tmp/a\nb.html",
+            "/tmp/a\u{FFFD}b.html",
+            long.as_str(),
+        ] {
+            assert!(check_html_path(bad).is_err(), "{bad:?}");
+        }
+        for non_html in [
+            "/etc/passwd",
+            "/tmp/a.txt",
+            "/tmp/a.htmx",
+            "/tmp/a.html.txt",
+            "/tmp/.html",
+            "/tmp/.htm",
+        ] {
+            assert_eq!(
+                check_html_path(non_html),
+                Err("HTML のファイルだけを読めます".to_owned()),
+                "{non_html}"
+            );
+        }
+    }
+
+    #[test]
+    fn read_html_file_enforces_regular_html_symlink_and_size_limit() {
+        let dir = temp_dir("html-read");
+        std::fs::create_dir_all(dir.join("bundle.html")).unwrap();
+        let page = dir.join("page.html");
+        let secret = dir.join("secret.txt");
+        let alias = dir.join("alias.html");
+        let fake = dir.join("fake.html");
+        let to_dir = dir.join("dir_link.html");
+        let huge = dir.join("huge.html");
+        std::fs::write(&page, b"<!doctype html><h1>ok</h1>").unwrap();
+        std::fs::write(&secret, b"secret").unwrap();
+        std::os::unix::fs::symlink(&page, &alias).unwrap();
+        std::os::unix::fs::symlink(&secret, &fake).unwrap();
+        std::os::unix::fs::symlink(dir.join("bundle.html"), &to_dir).unwrap();
+        std::fs::write(&huge, vec![b'a'; HTML_LIMIT + 1]).unwrap();
+
+        assert_eq!(
+            read_html_file(page.to_str().unwrap()),
+            Ok(b"<!doctype html><h1>ok</h1>".to_vec())
+        );
+        assert_eq!(
+            read_html_file(alias.to_str().unwrap()),
+            Ok(b"<!doctype html><h1>ok</h1>".to_vec())
+        );
+        // Symlink to non-HTML, directory named .html, symlink to directory, missing file, and oversized file are refused without leaking paths.
+        for (path, expected) in [
+            (fake.to_str().unwrap(), "HTML のファイルだけを読めます"),
+            (
+                dir.join("bundle.html").to_str().unwrap(),
+                "HTML のファイルだけを読めます",
+            ),
+            (to_dir.to_str().unwrap(), "HTML のファイルだけを読めます"),
+            (
+                dir.join("missing.html").to_str().unwrap(),
+                "ファイルが見つかりません",
+            ),
+        ] {
+            let err = read_html_file(path).unwrap_err();
+            assert_eq!(err, expected, "{path}");
+            assert!(!err.contains(path), "error must not leak path: {err}");
+        }
+        let err = read_html_file(huge.to_str().unwrap()).unwrap_err();
+        assert_eq!(err, html_too_large());
+        assert!(!err.contains(huge.to_str().unwrap()));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn map_html_read_error_prompts_update_on_unknown_method() {
+        assert_eq!(
+            map_html_read_error(UNKNOWN_METHOD.to_owned()),
+            UPDATE_MCP_FOR_HTML
+        );
+        assert_eq!(
+            map_html_read_error("ファイルが見つかりません".to_owned()),
+            "ファイルが見つかりません"
+        );
+    }
+
+    #[tokio::test]
+    async fn html_read_rpc_serves_small_empty_and_multichunk_files() {
+        let dir = temp_dir("html-rpc");
+        std::fs::create_dir_all(&dir).unwrap();
+        let small = dir.join("small.html");
+        let empty = dir.join("empty.htm");
+        let large = dir.join("large.html");
+        let large_body: Vec<u8> = (0..(HTML_CHUNK * 2 + 123))
+            .map(|i| b'a' + (i % 26) as u8)
+            .collect();
+        std::fs::write(&small, b"<p>hello</p>").unwrap();
+        std::fs::write(&empty, b"").unwrap();
+        std::fs::write(&large, &large_body).unwrap();
+
+        let (client_secret, client_public) = pair(21);
+        let (server_secret, server_public) = pair(22);
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let setup = Setup {
+            config: dir.clone(),
+            secret: server_secret,
+            client_public,
+            version: "9.9.9".to_owned(),
+            plugins: Err("no plugins".to_owned()),
+            worktrees: Err("no worktrees".to_owned()),
+        };
+        let server = tokio::spawn(serve(listener, setup));
+        let mut client = Client::connect("127.0.0.1", port, client_secret, server_public)
+            .await
+            .unwrap();
+
+        assert_eq!(
+            client.html_read(small.to_str().unwrap()).await,
+            Ok(b"<p>hello</p>".to_vec())
+        );
+        assert_eq!(client.html_read(empty.to_str().unwrap()).await, Ok(vec![]));
+        assert_eq!(
+            client.html_read(large.to_str().unwrap()).await,
+            Ok(large_body)
+        );
+        assert_eq!(
+            client
+                .html_read(dir.join("missing.html").to_str().unwrap())
+                .await,
+            Err("ファイルが見つかりません".to_owned())
+        );
+
+        client.stop().await.unwrap();
+        server.await.unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

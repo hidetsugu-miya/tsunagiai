@@ -185,7 +185,7 @@ pub enum OrcaDestination {
 pub enum OrcaTermPath {
     /// A file inside the terminal's worktree; `path` is relative to the worktree.
     Inside { path: String, html: bool },
-    /// A file outside the terminal's worktree on this machine; `path` is absolute. Never returned for a saved environment.
+    /// A file outside the terminal's worktree; `path` is absolute. For a saved environment, only validated HTML candidates (`.html` / `.htm`) are returned (`html: true`).
     Outside { path: String, html: bool },
 }
 
@@ -2657,7 +2657,7 @@ enum TermPathCandidate {
 /// Validates and classifies a path taken from terminal text (`text`) against the terminal's `worktree` (A-8, #1758).
 /// Applies the same checks as `link_relative` / `link_absolute` (`check_relative`: no `..`, no `.`, no empty part, no control character, no U+FFFD, at most `MAX_PATH`).
 /// A relative path may start with `./`, which is stripped once before `check_relative`.
-/// For a saved environment (`remote` true), a path outside the worktree is never returned.
+/// For a saved environment (`remote` true), outside-worktree paths are returned only when their name is HTML (`.html` / `.htm`, #1795).
 fn classify_term_path(text: &str, worktree: &str, remote: bool) -> Option<TermPathCandidate> {
     if !worktree.starts_with('/')
         || worktree.len() > crate::orca_files::MAX_PATH
@@ -2688,13 +2688,16 @@ fn classify_term_path(text: &str, worktree: &str, remote: bool) -> Option<TermPa
                 relative: relative.to_owned(),
                 full: text.to_owned(),
             })
-        } else if remote {
-            None
         } else {
-            Some(TermPathCandidate::Outside {
-                html: has_html_name(Path::new(text)),
-                full: text.to_owned(),
-            })
+            let html = has_html_name(Path::new(text));
+            if remote && !html {
+                None
+            } else {
+                Some(TermPathCandidate::Outside {
+                    html,
+                    full: text.to_owned(),
+                })
+            }
         }
     } else {
         let relative = text.strip_prefix("./").unwrap_or(text);
@@ -2797,6 +2800,7 @@ fn classify_term_paths(
 }
 
 /// Resolves all classified candidates for a saved environment sequentially over a single Orca RPC connection.
+/// Outside-worktree HTML candidates (`html: true`) are returned directly without hitting Orca RPC (`files.stat` is worktree-only; #1795).
 async fn resolve_remote_term_paths(
     rpc: &mut impl crate::orca_attach::Rpc,
     path: &str,
@@ -2815,7 +2819,11 @@ async fn resolve_remote_term_paths(
                     None
                 }
             }
-            Some(TermPathCandidate::Outside { .. }) | None => None,
+            Some(TermPathCandidate::Outside { full, html: true }) => Some(OrcaTermPath::Outside {
+                path: full,
+                html: true,
+            }),
+            Some(TermPathCandidate::Outside { html: false, .. }) | None => None,
         };
         out.push(resolved);
     }
@@ -2823,8 +2831,8 @@ async fn resolve_remote_term_paths(
 }
 
 /// Checks whether each entry in `texts` (an absolute path or a path relative to the terminal's worktree `path`, taken from terminal text) names an existing file, and whether it lies inside or outside the worktree and is HTML (A-8, #1758).
-/// Invalid paths, directories, missing files, paths outside the worktree on a saved environment, and entries past `MAX_TERM_PATH_BATCH` answer `None`.
-/// Returns a vector of the same length and order as `texts`. On a saved environment, opens at most one Orca connection per batch, and opens none when no candidate lies inside the worktree.
+/// Invalid paths, directories, missing files, non-HTML paths outside the worktree on a saved environment, and entries past `MAX_TERM_PATH_BATCH` answer `None`.
+/// Returns a vector of the same length and order as `texts`. On a saved environment, opens at most one Orca connection per batch, and opens none when no candidate lies inside the worktree; validated outside-worktree HTML paths are returned as `Outside { path, html: true }` (#1795).
 #[tauri::command]
 pub async fn orca_term_path(
     texts: Vec<String>,
@@ -2850,7 +2858,18 @@ pub async fn orca_term_path(
                 .iter()
                 .any(|c| matches!(c, Some(TermPathCandidate::Inside { .. })))
             {
-                return Ok(vec![None; candidates.len()]);
+                return Ok(candidates
+                    .into_iter()
+                    .map(|c| match c {
+                        Some(TermPathCandidate::Outside { full, html: true }) => {
+                            Some(OrcaTermPath::Outside {
+                                path: full,
+                                html: true,
+                            })
+                        }
+                        _ => None,
+                    })
+                    .collect());
             }
             crate::orca_files::cached_host_of(&path, Some(&env)).await?;
             let read = async {
@@ -2869,14 +2888,14 @@ pub async fn orca_term_path(
 }
 
 /// Whether `name` ends with `.html` or `.htm`, whatever the case.
-fn has_html_name(name: &std::path::Path) -> bool {
+pub(crate) fn has_html_name(name: &std::path::Path) -> bool {
     name.extension()
         .and_then(|e| e.to_str())
         .is_some_and(|e| e.eq_ignore_ascii_case("html") || e.eq_ignore_ascii_case("htm"))
 }
 
 /// The real path of the HTML file that `path` names: it is a regular file (a folder named `x.html`, a bundle, is not), its name ends with `.html` or `.htm`, and so does the name of what its symbolic links lead to. `None` for anything else, and for a file that is not there.
-fn html_file(path: &str) -> Option<std::path::PathBuf> {
+pub(crate) fn html_file(path: &str) -> Option<std::path::PathBuf> {
     let path = std::path::Path::new(path);
     if !has_html_name(path) {
         return None;
@@ -2885,36 +2904,37 @@ fn html_file(path: &str) -> Option<std::path::PathBuf> {
     (has_html_name(&real) && real.is_file()).then_some(real)
 }
 
+/// Opens a verified canonical local HTML file with `open {real}` (never through a shell).
+pub(crate) fn open_local_html(real: &std::path::Path) -> Result<(), String> {
+    let out = std::process::Command::new("open")
+        .arg(real)
+        .output()
+        .map_err(|e| format!("開けません: {e}"))?;
+    if out.status.success() {
+        return Ok(());
+    }
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    Err(format!("開けません: {}", stderr.trim()))
+}
+
 /// The file check and the wait for `open` of `orca_link_open`, run off the async runtime so the screen does not stall while `open` runs.
 fn open_link(path: &str) -> Result<(), String> {
     if std::fs::metadata(path).is_err() {
         return Err(format!("ファイルがありません: {path}"));
     }
-    let mut command = std::process::Command::new("open");
-    let in_zed = match html_file(path) {
-        Some(real) => {
-            command.arg(real);
-            false
-        }
-        None => {
-            command.args(["-a", "Zed"]).arg(path);
-            true
-        }
-    };
-    let out = command.output().map_err(|e| {
-        if in_zed {
-            format!("Zed を開けません: {e}")
-        } else {
-            format!("開けません: {e}")
-        }
-    })?;
+    if let Some(real) = html_file(path) {
+        return open_local_html(&real);
+    }
+    let out = std::process::Command::new("open")
+        .args(["-a", "Zed"])
+        .arg(path)
+        .output()
+        .map_err(|e| format!("Zed を開けません: {e}"))?;
     if out.status.success() {
         return Ok(());
     }
     let stderr = String::from_utf8_lossy(&out.stderr);
-    if !in_zed {
-        Err(format!("開けません: {}", stderr.trim()))
-    } else if stderr.contains("Unable to find application") {
+    if stderr.contains("Unable to find application") {
         Err("Zed が見つかりません。Zed を入れてください".into())
     } else {
         Err(format!("Zed で開けません: {}", stderr.trim()))
@@ -3486,9 +3506,24 @@ mod tests {
                 html: false,
             })
         );
-        // Saved environment never returns a path outside the worktree.
-        assert_eq!(classify_term_path("/Users/me/notes/a.html", wt, true), None);
+        // Saved environment returns outside HTML candidates (.html/.htm) and ignores non-HTML outside paths (#1795).
+        assert_eq!(
+            classify_term_path("/Users/me/notes/a.html", wt, true),
+            Some(TermPathCandidate::Outside {
+                full: "/Users/me/notes/a.html".into(),
+                html: true,
+            })
+        );
+        assert_eq!(
+            classify_term_path("/Users/me/notes/A.HTM", wt, true),
+            Some(TermPathCandidate::Outside {
+                full: "/Users/me/notes/A.HTM".into(),
+                html: true,
+            })
+        );
         assert_eq!(classify_term_path("/work/example2/a.txt", wt, true), None);
+        assert_eq!(classify_term_path("/Users/me/notes/.html", wt, true), None);
+        assert_eq!(classify_term_path("/Users/me/notes/a.htmx", wt, true), None);
     }
 
     #[test]
@@ -3767,6 +3802,7 @@ mod tests {
         let texts = vec![
             "tmp/page.html".into(),
             "/etc/hosts".into(),
+            "/Users/me/Desktop/report.html".into(),
             "src/missing.rs".into(),
             "src/main.rs".into(),
         ];
@@ -3793,6 +3829,10 @@ mod tests {
                     html: true,
                 }),
                 None,
+                Some(OrcaTermPath::Outside {
+                    path: "/Users/me/Desktop/report.html".into(),
+                    html: true,
+                }),
                 None,
                 Some(OrcaTermPath::Inside {
                     path: "src/main.rs".into(),
@@ -3800,7 +3840,7 @@ mod tests {
                 }),
             ]
         );
-        // Only the three inside candidates hit files.stat; `/etc/hosts` was skipped.
+        // Only the three inside candidates hit files.stat; `/etc/hosts` and the outside HTML were skipped.
         assert_eq!(
             rpc.seen,
             vec!["tmp/page.html", "src/missing.rs", "src/main.rs"]
@@ -3815,12 +3855,28 @@ mod tests {
         );
         assert_eq!(
             orca_term_path(
-                vec!["/etc/hosts".into(), "../secret.txt".into()],
+                vec![
+                    "/etc/hosts".into(),
+                    "../secret.txt".into(),
+                    "/Users/me/Desktop/diagram.html".into(),
+                    "/tmp/PAGE.HTM".into(),
+                ],
                 "/work/a".into(),
                 Some("Studio".into()),
             )
             .await,
-            Ok(vec![None, None])
+            Ok(vec![
+                None,
+                None,
+                Some(OrcaTermPath::Outside {
+                    path: "/Users/me/Desktop/diagram.html".into(),
+                    html: true,
+                }),
+                Some(OrcaTermPath::Outside {
+                    path: "/tmp/PAGE.HTM".into(),
+                    html: true,
+                }),
+            ])
         );
     }
 
