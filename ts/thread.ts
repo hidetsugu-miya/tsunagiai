@@ -37,8 +37,8 @@ interface MailTab {
 let tabs: MailTab[] = [];
 let selectedKey: string | null = null;
 
-// Where the right pane sits (M-14, matching T-10): on the right of the inbox list (35% to 65%, 55% at first), or, when the list column would be under 460px with the pane at its least (35%), under it (35% to 65% of the height, 50% at first).
-const LIST_MIN = 460;
+// Where the right pane sits (M-14, matching T-10): on the right of the inbox list (35% to 65%, 55% at first), or, when the list column would be under 440px with the pane at its initial width (55%), under it (35% to 65% of the height, 50% at first).
+const LIST_MIN = 440;
 const SIDE_LEAST = 0.35;
 const SIDE_MOST = 0.65;
 const SIDE_INITIAL = 0.55;
@@ -64,7 +64,7 @@ export function layoutMailSide() {
   }
   const width = $("mail-screen").getBoundingClientRect().width;
   if (width === 0) return;
-  setBelow((width - DIVIDER) * (1 - SIDE_LEAST) < LIST_MIN);
+  setBelow((width - DIVIDER) * (1 - SIDE_INITIAL) < LIST_MIN);
 }
 
 // Bumped by every tab load: a result that arrives for an earlier tab sees the number has moved on and leaves the page alone.

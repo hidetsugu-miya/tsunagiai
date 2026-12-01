@@ -2183,7 +2183,7 @@ body.orca-dragging .orca-edit-preview iframe, #orca-panes[data-resizing] .orca-e
 .orca-dest-list .empty { margin: 0; padding: 4px 10px; color: #888; font-size: calc(12px * var(--fs)); }
 
 /* A-9: the pane that hands the open Slack thread or Todo to Orca. The Todo has it under the comments of the open task; the Slack thread has it as the Orca tab of its right pane. */
-/* M-11, M-14: the mail screen is the column of the inbox/new-mail at the left (#mail-col) and the right side (#mail-side), which holds the tabbed thread detail (M-14, 55% at first, 35% to 65%) or the Claude Code pane while writing a new mail (M-11). In a narrow window where the list column would be under 460px with the side at its least (35%), `ts/thread.ts` gives `#mail-screen` the class `below`: the side goes under the list (35% to 65% of the height, 50% at first). */
+/* M-11, M-14: the mail screen is the column of the inbox/new-mail at the left (#mail-col) and the right side (#mail-side), which holds the tabbed thread detail (M-14, 55% at first, 35% to 65%) or the Claude Code pane while writing a new mail (M-11). In a narrow window where the list column would be under 440px with the side at its initial width (55%), `ts/thread.ts` gives `#mail-screen` the class `below`: the side goes under the list (35% to 65% of the height, 50% at first). */
 #mail-screen { flex: 1; min-width: 0; min-height: 0; display: flex; }
 #mail-col { flex-grow: calc(1 - clamp(0.35, var(--chat-w, 0.55), 0.65)); flex-shrink: 1; flex-basis: 0; min-width: 0; display: flex; flex-direction: column; }
 #mail-area { flex: 1; min-height: 0; display: flex; }
@@ -2220,7 +2220,7 @@ body.orca-dragging .orca-edit-preview iframe, #orca-panes[data-resizing] .orca-e
 #todo-work { flex: 1; min-width: 0; min-height: 0; display: flex; }
 #todo-body { flex-grow: calc(1 - clamp(0.35, var(--chat-w, 0.5), 0.5)); flex-shrink: 1; flex-basis: 0; }
 #todo-side { flex-grow: clamp(0.35, var(--chat-w, 0.5), 0.5); flex-shrink: 1; flex-basis: 0; display: flex; flex-direction: column; min-width: 0; }
-/* T-10: where the tasks' column (`#todo-body`) would be under 460px with the side on the right (the side at its least, 35% of `#todo-work`), `ts/todo.ts` gives `#todo` the class `below`: the side goes under the tasks, over the width left of the project list,
+/* T-10: where the tasks' column (`#todo-body`) would be under 440px with the side on the right (the side at its initial width, 50% of `#todo-work`), `ts/todo.ts` gives `#todo` the class `below`: the side goes under the tasks, over the width left of the project list,
    35% to 65% of the screen's height (`--chat-h`, the plain ratio that `ts/split.ts` writes, used as a flex-grow so that no height has to be known; the range is held here too), and the divider lies down. */
 #todo.below #todo-work { flex-direction: column; }
 #todo.below #todo-body { flex-grow: calc(1 - clamp(0.35, var(--chat-h, 0.5), 0.65)); min-height: 0; }

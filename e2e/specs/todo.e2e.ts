@@ -4320,7 +4320,7 @@ describe("todo: tabs of task details (T-10)", () => {
           tools: document.querySelector("#todo-side > #todo-tools") !== null,
         };
       });
-    await inWindow(800, async () => {
+    await inWindow(1070, async () => {
       await openTodo();
       await rowOf("Write report").click();
       expect(await nameOfDetail()).toBe("Write report");
@@ -4342,7 +4342,7 @@ describe("todo: tabs of task details (T-10)", () => {
       await expect(split).toHaveAttribute("aria-valuenow", "35");
       expect(await heightShare()).toBeCloseTo(0.35, 2);
     });
-    await inWindow(1600, async () => {
+    await inWindow(1200, async () => {
       await browser.waitUntil(async () => (await places()).beside, { timeoutMsg: "the side did not go back to the right" });
       expect(await places()).toMatchObject({ below: false, beside: true });
       await expect($("#todo-split")).toHaveAttribute("aria-label", "詳細の幅");
