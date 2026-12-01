@@ -346,9 +346,10 @@ function focusedControl(feed: HTMLElement): string | undefined {
   return undefined;
 }
 
-// The cards of the list (A-28), made while the development screen is shown and taken off when it is left (`hideFormation` calls this): a read of the list that failed, and the branches that a deletion kept.
+// The cards of the list (A-28), made while the development screen is shown and taken off when it is left (`hideFormation` calls this): a read of the list that failed, and the branches that a deletion kept (the latter is a one-time notice and is cleared when the screen is left).
 export function drawNotices() {
   const on = currentScreen() === "orca";
+  if (!on) deleteNotice = null;
   setNotice(NOTICE_READ, on && failure !== null ? { text: failure } : null);
   setNotice(NOTICE_KEPT, on && deleteNotice !== null ? { text: deleteNotice, warn: true } : null);
 }
