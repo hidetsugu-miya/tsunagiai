@@ -5467,4 +5467,86 @@ describe("A-37: splitting formation tabs into panes", () => {
     const resizes = (await callsOf("formation_panes")).filter((c) => (c as { op?: { kind?: string } | null }).op?.kind === "resize");
     expect(resizes.at(-1)).toMatchObject({ op: { kind: "resize", before: "p1", after: "p2" } });
   });
+
+  it("preserves split panes and open tabs when switching to a project or another formation and returning, and prunes ended children", async () => {
+    const children = [formationChild("req", "working"), formationChild("api", "working")];
+    await openSplitFlow(children, {
+      formation_list: formationList([formationEntry("formation"), formationEntry("other")]),
+    });
+    // Open a child tab and split it to the right.
+    await $('#formation-flow-list [data-child="req"]').click();
+    await expect($('.formation-tabs [data-child="req"]')).toHaveAttribute("aria-selected", "true");
+    await browser.execute(() => document.querySelector<HTMLElement>('[data-tab="child:req"]')!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 40, clientY: 20 })));
+    const sideBySide = layout(split("row", [pane("p1", ["leader"]), pane("p2", ["child:req"])], [0.4, 0.6]), "p2");
+    await mock("formation_panes", sideBySide);
+    await $(".menu button:first-child").click();
+    await browser.waitUntil(async () => (await count(".formation-pane")) === 2);
+
+    // Move to a project, then return to the formation: split panes and open tab stay intact.
+    await $(PROJECT).click();
+    await expect($("#formation")).not.toBeDisplayed();
+    await $(ROW("formation")).click();
+    await expect($("#formation")).toBeDisplayed();
+    await browser.waitUntil(async () => (await count('.formation-pane[data-pane="p2"] [data-tab="child:req"]')) === 1);
+    expect(await count(".formation-pane")).toBe(2);
+    expect(await $("#formation-panes").getAttribute("data-multi")).toBe("true");
+    expect(await $('.formation-pane[data-pane="p2"]').getAttribute("data-focused")).toBe("true");
+    await expect($('.formation-pane[data-pane="p1"] .formation-term')).toBeDisplayed();
+    await expect($('.formation-pane[data-pane="p2"] .formation-term')).toBeDisplayed();
+
+    // Move to another formation: the other formation starts with its own single leader pane.
+    await mock("formation_children", []);
+    await $(ROW("other")).click();
+    await browser.waitUntil(async () => (await count(".formation-pane")) === 1);
+    expect(await count('[data-tab="child:req"]')).toBe(0);
+    await expect($("#formation-tab-leader-main")).toHaveAttribute("aria-selected", "true");
+
+    // Return to the first formation: its split panes and open tab are restored.
+    await mock("formation_children", children);
+    await $(ROW("formation")).click();
+    await browser.waitUntil(async () => (await count('.formation-pane[data-pane="p2"] [data-tab="child:req"]')) === 1);
+    expect(await count(".formation-pane")).toBe(2);
+    expect(await $("#formation-panes").getAttribute("data-multi")).toBe("true");
+
+    // If the child ended while away, returning prunes the dead tab via formation_panes.
+    await mock("formation_children", []);
+    await $(ROW("other")).click();
+    await browser.waitUntil(async () => (await count(".formation-pane")) === 1);
+    await mock("formation_children", [formationChild("api", "working")]);
+    await mock("formation_panes", layout(pane("p1", ["leader"]), "p1"));
+    await $(ROW("formation")).click();
+    await browser.waitUntil(async () => (await count(".formation-pane")) === 1 && (await count('[data-tab="child:req"]')) === 0);
+    await expect($("#formation-tab-leader-main")).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("forgets the saved split layout and open tabs when a formation is deleted", async () => {
+    const children = [formationChild("req", "working")];
+    await openSplitFlow(children, {
+      formation_list: formationList([formationEntry("formation"), formationEntry("other")]),
+      ...timers({ formationFlow: 80, orcaMirror: 80 }),
+    });
+    await $('#formation-flow-list [data-child="req"]').click();
+    await expect($('.formation-tabs [data-child="req"]')).toHaveAttribute("aria-selected", "true");
+    await browser.execute(() => document.querySelector<HTMLElement>('[data-tab="child:req"]')!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 40, clientY: 20 })));
+    await mock("formation_panes", layout(split("row", [pane("p1", ["leader"]), pane("p2", ["child:req"])]), "p2"));
+    await $(".menu button:first-child").click();
+    await browser.waitUntil(async () => (await count(".formation-pane")) === 2);
+
+    // Delete `formation` from its row menu.
+    await mock("formation_delete", { deleted: true, kept: [], preserved: [] });
+    await mock("formation_list", formationList([formationEntry("other")]));
+    await browser.execute(() => document.querySelector<HTMLElement>('#formation-list-feed [data-formation="formation"]')!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 20, clientY: 20 })));
+    await $('.menu button[role="menuitem"]').click();
+    await $('.pop[role="alertdialog"] .text-btn.danger').click();
+    await browser.waitUntil(async () => (await count(ROW("formation"))) === 0);
+
+    // If a formation of the same name appears again, it starts fresh with one leader pane and no open child tab.
+    await mock("formation_list", formationList([formationEntry("formation"), formationEntry("other")]));
+    await browser.waitUntil(async () => (await count(ROW("formation"))) === 1);
+    await $(ROW("formation")).click();
+    await browser.waitUntil(async () => (await count("#formation-flow-list .formation-card")) === 1);
+    expect(await count(".formation-pane")).toBe(1);
+    expect(await count('[data-tab="child:req"]')).toBe(0);
+    await expect($("#formation-tab-leader-main")).toHaveAttribute("aria-selected", "true");
+  });
 });
