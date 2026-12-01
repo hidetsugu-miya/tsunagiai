@@ -654,7 +654,7 @@ describe("orca: files and editor (A-18)", () => {
   };
   // Gives the editor the focus and puts the selection `start` to `end` in it: the caret is moved by the script (the window of the E2E build has no focus, so a click does not focus the editor).
   const caretAt = setCaret;
-  // The caret set in the page reaches the editor at the `selectionchange` that follows, and a draw of the lines in between (the editor measuring a file just opened, under load) puts the selection of the editor back: it is set again until the band is as wanted.
+  // `setCaret` dispatches `selectionchange` in the same task, but an initial measurement right after opening a file can still redraw the lines: retry until `.cm-activeLine` settles on the target line.
   const bandOn = (line: string, start: number) =>
     browser.waitUntil(
       async () => {
@@ -719,7 +719,7 @@ describe("orca: files and editor (A-18)", () => {
         line,
       );
     await browser.waitUntil(() => numberAtLine("1", 0), { timeoutMsg: "the first number never came to the first line" });
-    // The caret set in the page reaches the editor at the `selectionchange` that follows, and a draw of the lines in between puts the selection of the editor back: it is set again until the band is on its line.
+    // `setCaret` dispatches `selectionchange` in the same task; retry until the editor's initial layout settles and `.cm-activeLine` is on line 3.
     await browser.waitUntil(
       async () => {
         await caretAt(6);
@@ -948,7 +948,7 @@ describe("orca: files and editor (A-18)", () => {
 
   it("folds the range at the caret with Option and Command with [ and opens it with ] (A-18)", async () => {
     await openJson();
-    // The editor takes the selection of the page at the `selectionchange` that follows, and a draw of the lines in between puts its own back: the caret is set again until the band is on the line of the caret (the second), and the key is pressed then.
+    // `setCaret` dispatches `selectionchange` in the same task; retry until the editor's initial layout settles and `.cm-activeLine` is on line 1 before pressing the key.
     await browser.waitUntil(
       async () => {
         await setCaret(5);
