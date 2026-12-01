@@ -473,6 +473,7 @@ pub fn run() {
             orca::orca_open_url,
             orca::orca_link_relative,
             orca::orca_link_open,
+            orca::orca_term_path,
             orca_attach::orca_attach_file,
             orca_attach::orca_drop_taken,
             orca_attach::orca_drop_dir,

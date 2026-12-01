@@ -120,6 +120,7 @@ import type { OrcaSaved } from "./bindings/OrcaSaved";
 import type { OrcaScratchpad } from "./bindings/OrcaScratchpad";
 import type { OrcaAgent } from "./bindings/OrcaAgent";
 import type { OrcaStarted } from "./bindings/OrcaStarted";
+import type { OrcaTermPath } from "./bindings/OrcaTermPath";
 import type { OrcaViewport } from "./bindings/OrcaViewport";
 import type { PaneLayout } from "./bindings/PaneLayout";
 import type { PaneOp } from "./bindings/PaneOp";
@@ -475,6 +476,8 @@ export interface Commands {
   orca_link_relative: { args: { uri: string; path: string }; result: string };
   // A-8: opens the file of the `file:` link `uri`, for a link ⌘+clicked in a terminal of this machine that names a file outside the worktree: a regular HTML file (`.html` or `.htm`, also what a symbolic link leads to) with `open`, any other file in Zed (`open -a Zed`). Fails with the message when the link names no file (a `..`, a control character), the file is missing, or Zed is not installed.
   orca_link_open: { args: { uri: string }; result: null };
+  // A-8 (#1758): checks whether `text` (an absolute path or a path relative to the worktree `path`, taken from terminal text) names an existing file, and answers whether it is inside (relative path) or outside (absolute path, this machine only) the worktree and whether it is HTML; null for invalid paths, directories, missing files, and paths outside the worktree in a saved environment.
+  orca_term_path: { args: { text: string; path: string; environment: string | null }; result: OrcaTermPath | null };
   // A-12: whether this machine's Orca is paired (the pairing is in the keychain, never returned). Asks Orca nothing.
   orca_pairing_status: { args: undefined; result: OrcaPairing };
   // A-12: keeps the pairing of a link that Orca made for "This computer" (the token is exchanged with Orca, which must run, and stored in the keychain); answers whether a pairing is kept.
