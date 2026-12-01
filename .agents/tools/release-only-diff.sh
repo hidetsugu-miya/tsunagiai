@@ -35,7 +35,7 @@ untested_path() {
     # 検査そのもの、または検査が呼ぶ
     .agents/tools/run-ci.sh | .agents/tools/run-e2e.sh | .agents/tools/check-ci.sh | .agents/tools/check-e2e.sh | .agents/tools/ensure-deps.sh | .agents/tools/check-icons.sh | .claude/tools/run-ci.sh | .claude/tools/run-e2e.sh | .claude/tools/check-ci.sh | .claude/tools/check-e2e.sh | .claude/tools/ensure-deps.sh | .claude/tools/check-icons.sh) return 1 ;;
     README.md | CHANGELOG.md | docs/*) return 0 ;;
-    AGENTS.md | CLAUDE.md | src-tauri/AGENTS.md | src-tauri/CLAUDE.md) return 0 ;;
+    AGENTS.md | CLAUDE.md | GEMINI.md | src-tauri/AGENTS.md | src-tauri/CLAUDE.md) return 0 ;;
     requirements/*) return 0 ;;
     .agents/rules/* | .agents/agents/* | .agents/evals/* | .agents/hooks/* | .agents/hooks.json | .agents/skills/* | .agents/tools/* | .claude/agents | .claude/rules | .claude/skills | .claude/rules/* | .claude/agents/* | .claude/evals/* | .claude/hooks/* | .claude/skills/* | .claude/tools/*) return 0 ;;
     *) return 1 ;;
