@@ -101,7 +101,7 @@ describe("orca: the window of a tab (A-46)", () => {
     await expect($("#popout-pin")).toHaveAttribute("aria-pressed", "false");
     await expect($("#popout-restore")).toHaveAttribute("aria-label", "戻す");
     // The 6 mode icons come before the pin and the restore button when the right pane is closed.
-    expect(await browser.execute(() => [...document.querySelectorAll("#popout-modes button")].map((b) => (b as HTMLElement).dataset.mode))).toEqual(["files", "history", "server", "database", "jira", "todo"]);
+    expect(await browser.execute(() => [...document.querySelectorAll("#popout-modes button")].map((b) => (b as HTMLElement).dataset.mode))).toEqual(["history", "server", "database", "jira", "todo", "files"]);
     expect(await browser.execute(() => [...document.querySelectorAll("#popout-head > button")].map((b) => b.id))).toEqual(["popout-pin", "popout-restore"]);
     expect(await count(".orca-tabs")).toBe(0);
   });

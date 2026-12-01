@@ -38,12 +38,12 @@ import { applyTerminalFont, applyTerminalTheme, hideTerminals, initOrcaTerminal,
 
 const OWNER = "orca-popout";
 const MODES: readonly [FilesMode, string, string][] = [
-  ["files", "ファイル", FOLDER_SVG],
   ["history", "履歴", BRANCH_SVG],
   ["server", "言語サーバー", SERVER_SVG],
   ["database", "データベース", DATABASE_SVG],
   ["jira", "Jira", TICKET_SVG],
   ["todo", "Todo", TODO_SVG],
+  ["files", "ファイル", FOLDER_SVG],
 ];
 
 // The tab the window shows now, as the screen last said it.
