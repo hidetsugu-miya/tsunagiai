@@ -5569,7 +5569,7 @@ fn delete_with(
     }
     close_orchestrator_terminal(config, formation, read, write).map_err(|e| {
         format!(
-            "リーダーのターミナルを閉じられないので、フォーメーション「{formation}」を削除していません（子は閉じていません。リーダーのプロセスは終えています）。{e}"
+            "リーダーのターミナルを閉じられないので、フォーメーション「{formation}」を削除していません（子は閉じていません。リーダーは動いたままです）。{e}"
         )
     })?;
     let mut preserved = Vec::new();
@@ -15734,6 +15734,8 @@ mod tests {
             delete_with(&config, "api-work", None, &listed, &closing, &no_remote_git).unwrap_err();
         assert!(
             err.contains("リーダーのターミナルを閉じられない")
+                && err.contains("子は閉じていません。リーダーは動いたままです")
+                && !err.contains("リーダーのプロセスは終えています")
                 && err.contains("terminal_handle_stale"),
             "{err}"
         );
