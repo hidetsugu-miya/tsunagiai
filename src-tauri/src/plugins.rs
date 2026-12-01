@@ -3,9 +3,12 @@
 //! The app writes none of its files into it but the new plugin that the Plugins tab of the settings makes (A-51, `plugin_create`: `{name}/.claude-plugin/plugin.json`) and the file that the owner saves in the editor of that tab (`plugin_file_write`): the owner makes the plugins. It makes the folder when it is missing, lists the plugins and their skills for that tab (`plugins_list`), and reads `.mcp.json` of each plugin to find the plugins that have the Figma server (`figma_permissions`).
 //! The file tree and the editor of that tab (A-51) read and write the files of one plugin's folder only (`plugin_files`, `plugin_file_read`, `plugin_file_write`; `resolve` keeps every path inside the folder, a link that leads out included).
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, PoisonError};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 #[cfg(test)]
@@ -617,6 +620,356 @@ pub async fn plugin_attach_file(
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+// ---- A-41 (#1754): apply approved skill patches (`skills/**/*.md` only) ----
+
+/// Push method name used by `formation_plugin_apply` on a saved environment's PC to apply skill patches on the Mac app and sync them back.
+pub const APPLY_PUSH_METHOD: &str = "plugins.apply";
+
+/// Maximum number of skill files in a single `formation_plugin_apply`.
+pub const SKILL_PATCH_MAX_FILES: usize = 50;
+
+/// Maximum UTF-8 byte size of a single skill Markdown file in `formation_plugin_apply`.
+pub const SKILL_PATCH_MAX_FILE_BYTES: usize = 256 * 1024;
+
+/// Maximum total UTF-8 byte size across all written skill files in one `formation_plugin_apply` (fits comfortably inside `formation_server::MAX_PAYLOAD`, 1 MiB, even after JSON serialization).
+pub const SKILL_PATCH_MAX_TOTAL_BYTES: usize = 512 * 1024;
+
+/// Maximum byte length of a relative skill path (`skills/**/*.md`).
+const SKILL_PATH_MAX_LEN: usize = 300;
+
+/// Serializes `apply_skill_patches` within the process so concurrent calls do not interleave on the same plugin folder.
+static APPLY_LOCK: Mutex<()> = Mutex::new(());
+
+/// Monotonic counter for unique temporary file names during atomic skill writes.
+static APPLY_TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+/// One file operation of `formation_plugin_apply` (A-41, #1754): only `skills/**/*.md` paths are accepted.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "lowercase")]
+pub enum SkillPatch {
+    Write { path: String, content: String },
+    Delete { path: String },
+}
+
+impl SkillPatch {
+    pub fn path(&self) -> &str {
+        match self {
+            Self::Write { path, .. } | Self::Delete { path } => path,
+        }
+    }
+}
+
+/// Summary returned after `apply_skill_patches` succeeds.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SkillPatchSummary {
+    pub plugin: String,
+    pub written: Vec<String>,
+    pub deleted: Vec<String>,
+}
+
+/// Parameters carried by the `plugins.apply` push request (A-41, #1754).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ApplyPushParams {
+    pub plugin: String,
+    pub patches: Vec<SkillPatch>,
+}
+
+/// Builds a `plugins.apply` `PushRequest` for sending from a saved environment's PC to the Mac app.
+pub fn apply_push(plugin: &str, patches: Vec<SkillPatch>) -> crate::formation_server::PushRequest {
+    crate::formation_server::PushRequest {
+        method: APPLY_PUSH_METHOD.to_owned(),
+        params: serde_json::json!({
+            "plugin": plugin,
+            "patches": patches,
+        }),
+    }
+}
+
+/// Parses a `PushRequest` if its method is `plugins.apply`; returns `None` for any other method.
+pub fn parse_apply_push(
+    request: &crate::formation_server::PushRequest,
+) -> Option<Result<ApplyPushParams, String>> {
+    if request.method != APPLY_PUSH_METHOD {
+        return None;
+    }
+    Some(
+        serde_json::from_value::<ApplyPushParams>(request.params.clone())
+            .map_err(|_| "プラグイン適用の引数が正しくありません".to_owned()),
+    )
+}
+
+/// Validates that `path` is strictly a relative `skills/**/*.md` path with no leading `/`, no `\` or control characters (including NUL), no empty/`.`/`..`/hidden segments, and lowercase `.md` extension.
+pub fn validate_skill_path(path: &str) -> Result<(), String> {
+    if path.is_empty() || path.len() > SKILL_PATH_MAX_LEN {
+        return Err(format!(
+            "対象外のパスです（skills/**/*.md のみ許可）: {path}"
+        ));
+    }
+    if path.contains(['\\', '\0']) || path.chars().any(char::is_control) {
+        return Err(format!("使用できない文字がパスに含まれています: {path}"));
+    }
+    if !path.starts_with("skills/") || !path.ends_with(".md") {
+        return Err(format!(
+            "skills/**/*.md 以外のファイルは取り込めません: {path}"
+        ));
+    }
+    let parts: Vec<&str> = path.split('/').collect();
+    if parts.len() < 2 {
+        return Err(format!(
+            "対象外のパスです（skills/**/*.md のみ許可）: {path}"
+        ));
+    }
+    for part in &parts {
+        if part.is_empty() || *part == "." || *part == ".." || part.starts_with('.') {
+            return Err(format!(
+                "許可されないパスセグメントが含まれています: {path}"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Validates an entire patch set before touching the filesystem: non-empty, within file count and byte size limits, all paths strictly `skills/**/*.md` with no duplicates (case-insensitively), and no NUL bytes in content.
+pub fn validate_skill_patches(patches: &[SkillPatch]) -> Result<(), String> {
+    if patches.is_empty() {
+        return Err("適用するスキルの変更がありません".to_owned());
+    }
+    if patches.len() > SKILL_PATCH_MAX_FILES {
+        return Err(format!(
+            "一度に取り込めるファイル数の上限（{SKILL_PATCH_MAX_FILES} 件）を超えています"
+        ));
+    }
+    let mut seen = HashSet::with_capacity(patches.len());
+    let mut total_bytes: usize = 0;
+    for patch in patches {
+        let path = patch.path();
+        validate_skill_path(path)?;
+        if !seen.insert(path.to_lowercase()) {
+            return Err(format!("同じパスが重複しています: {path}"));
+        }
+        if let SkillPatch::Write { content, .. } = patch {
+            if content.contains('\0') {
+                return Err(format!("バイナリ内容は取り込めません: {path}"));
+            }
+            if content.len() > SKILL_PATCH_MAX_FILE_BYTES {
+                return Err(format!(
+                    "ファイルサイズの上限（{} KiB）を超えています: {path}",
+                    SKILL_PATCH_MAX_FILE_BYTES / 1024
+                ));
+            }
+            total_bytes = total_bytes
+                .checked_add(content.len())
+                .filter(|&n| n <= SKILL_PATCH_MAX_TOTAL_BYTES)
+                .ok_or_else(|| {
+                    format!(
+                        "合計サイズの上限（{} KiB）を超えています",
+                        SKILL_PATCH_MAX_TOTAL_BYTES / 1024
+                    )
+                })?;
+        }
+    }
+    Ok(())
+}
+
+/// Verifies before any write or delete that no existing ancestor directory or target file under `canonical_root` is a symlink or escapes `canonical_root`, and that any existing target is a regular file.
+fn preflight_skill_path(canonical_root: &Path, relative: &str) -> Result<(), String> {
+    let parts: Vec<&str> = relative.split('/').collect();
+    let (parents, file_name) = parts.split_at(parts.len() - 1);
+    let mut cur = canonical_root.to_path_buf();
+    for part in parents {
+        cur.push(part);
+        match std::fs::symlink_metadata(&cur) {
+            Ok(meta) => {
+                if meta.file_type().is_symlink() {
+                    return Err(format!(
+                        "シンボリックリンクを経由して変更できません: {relative}"
+                    ));
+                }
+                if !meta.is_dir() {
+                    return Err(format!("親パスがフォルダではありません: {relative}"));
+                }
+                let real = cur
+                    .canonicalize()
+                    .map_err(|e| format!("{relative} の親を確認できません: {e}"))?;
+                if !real.starts_with(canonical_root) {
+                    return Err(format!(
+                        "プラグインフォルダの外は変更できません: {relative}"
+                    ));
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(format!("{relative} を確認できません: {e}")),
+        }
+    }
+    cur.push(file_name[0]);
+    match std::fs::symlink_metadata(&cur) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() {
+                return Err(format!(
+                    "シンボリックリンクは変更・削除できません: {relative}"
+                ));
+            }
+            if !meta.is_file() {
+                return Err(format!("通常ファイルではありません: {relative}"));
+            }
+            let real = cur
+                .canonicalize()
+                .map_err(|e| format!("{relative} を確認できません: {e}"))?;
+            if !real.starts_with(canonical_root) {
+                return Err(format!(
+                    "プラグインフォルダの外は変更できません: {relative}"
+                ));
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(format!("{relative} を確認できません: {e}")),
+    }
+    Ok(())
+}
+
+/// Ensures every parent directory of `relative` exists under `canonical_root`, creating missing ones step by step and verifying via `symlink_metadata` + `canonicalize` that none is a symlink or escapes `canonical_root`.
+fn ensure_skill_parents(canonical_root: &Path, relative: &str) -> Result<PathBuf, String> {
+    let parts: Vec<&str> = relative.split('/').collect();
+    let (parents, file_name) = parts.split_at(parts.len() - 1);
+    let mut cur = canonical_root.to_path_buf();
+    for part in parents {
+        cur.push(part);
+        match std::fs::create_dir(&cur) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(format!("{relative} のフォルダを作れません: {e}")),
+        }
+        let meta = std::fs::symlink_metadata(&cur)
+            .map_err(|e| format!("{relative} のフォルダを確認できません: {e}"))?;
+        if meta.file_type().is_symlink() || !meta.is_dir() {
+            return Err(format!(
+                "シンボリックリンクまたは通常ファイルがあるため作れません: {relative}"
+            ));
+        }
+        let real = cur
+            .canonicalize()
+            .map_err(|e| format!("{relative} のフォルダを確認できません: {e}"))?;
+        if !real.starts_with(canonical_root) {
+            return Err(format!(
+                "プラグインフォルダの外は変更できません: {relative}"
+            ));
+        }
+    }
+    Ok(cur.join(file_name[0]))
+}
+
+/// Writes `bytes` atomically to `target` using a newly-created temporary file in the same directory (mode `0o644` on Unix, no execute bits), `sync_all()`, and `rename`.
+fn write_skill_file_atomic(target: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let name = target
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let seq = APPLY_TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let temp = target.with_file_name(format!(
+        ".{name}.tsunagiai-{}-{seq}.tmp",
+        std::process::id()
+    ));
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o644);
+    }
+    let result = (|| -> std::io::Result<()> {
+        let mut file = opts.open(&temp)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            file.set_permissions(std::fs::Permissions::from_mode(0o644))?;
+        }
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        drop(file);
+        match std::fs::symlink_metadata(target) {
+            Ok(meta) if meta.file_type().is_symlink() || !meta.is_file() => {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "target is not a regular file",
+                ));
+            }
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+        }
+        std::fs::rename(&temp, target)
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&temp);
+    }
+    result
+}
+
+/// Validates and atomically applies `patches` (`skills/**/*.md` only) to the existing plugin `plugin` under `plugins_root` (A-41, #1754).
+/// All patches and existing filesystem targets are validated before any file is written or deleted; if any check fails, nothing is modified.
+/// Deleting a file that does not exist is treated as a no-op (idempotent); deleting a symlink or directory is an error.
+/// Never runs `git` in the plugin folder.
+pub fn apply_skill_patches(
+    plugins_root: &Path,
+    plugin: &str,
+    patches: &[SkillPatch],
+) -> Result<SkillPatchSummary, String> {
+    let _guard = APPLY_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+    validate_skill_patches(patches)?;
+    let root = plugin_dir(plugins_root, plugin)?;
+    let canonical_root = root
+        .canonicalize()
+        .map_err(|e| format!("プラグインのフォルダを開けません: {e}"))?;
+
+    for patch in patches {
+        preflight_skill_path(&canonical_root, patch.path())?;
+    }
+
+    let mut written = Vec::new();
+    let mut deleted = Vec::new();
+    for patch in patches {
+        match patch {
+            SkillPatch::Write { path, content } => {
+                let target = ensure_skill_parents(&canonical_root, path)?;
+                write_skill_file_atomic(&target, content.as_bytes())
+                    .map_err(|e| format!("{path} を書き込めません: {e}"))?;
+                written.push(path.clone());
+            }
+            SkillPatch::Delete { path } => {
+                let target = canonical_root.join(path);
+                match std::fs::symlink_metadata(&target) {
+                    Ok(meta) => {
+                        if meta.file_type().is_symlink() || !meta.is_file() {
+                            return Err(format!(
+                                "シンボリックリンクまたはフォルダは削除できません: {path}"
+                            ));
+                        }
+                        let real = target
+                            .canonicalize()
+                            .map_err(|e| format!("{path} を確認できません: {e}"))?;
+                        if !real.starts_with(&canonical_root) {
+                            return Err(format!("プラグインフォルダの外は削除できません: {path}"));
+                        }
+                        std::fs::remove_file(&target)
+                            .map_err(|e| format!("{path} を削除できません: {e}"))?;
+                        deleted.push(path.clone());
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(e) => return Err(format!("{path} を確認できません: {e}")),
+                }
+            }
+        }
+    }
+
+    Ok(SkillPatchSummary {
+        plugin: plugin.to_owned(),
+        written,
+        deleted,
+    })
 }
 
 #[cfg(test)]
@@ -1463,6 +1816,237 @@ mod tests {
         std::os::unix::fs::symlink(&outside_root, config_dir_link.join("plugin-drops")).unwrap();
         assert!(attach_file(&plugins_root, &config_dir_link, "alpha", "x.txt", &data).is_err());
         assert!(!outside_root.join("alpha").exists());
+
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn apply_skill_patches_writes_updates_and_deletes_markdown_under_skills() {
+        let root = temp_dir("skill-apply-ok");
+        plugin(&root, "alpha", None);
+        std::fs::create_dir_all(root.join("alpha/skills/existing")).unwrap();
+        std::fs::write(root.join("alpha/skills/existing/SKILL.md"), "old\n").unwrap();
+        std::fs::write(root.join("alpha/skills/existing/obsolete.md"), "bye\n").unwrap();
+
+        let patches = vec![
+            SkillPatch::Write {
+                path: "skills/existing/SKILL.md".to_owned(),
+                content: "updated\n".to_owned(),
+            },
+            SkillPatch::Write {
+                path: "skills/new-skill/references/guide.md".to_owned(),
+                content: "# Guide\n".to_owned(),
+            },
+            SkillPatch::Delete {
+                path: "skills/existing/obsolete.md".to_owned(),
+            },
+            // Deleting a non-existent file is idempotent (no error, not listed in deleted).
+            SkillPatch::Delete {
+                path: "skills/existing/already-gone.md".to_owned(),
+            },
+        ];
+
+        let summary = apply_skill_patches(&root, "alpha", &patches).unwrap();
+        assert_eq!(summary.plugin, "alpha");
+        assert_eq!(
+            summary.written,
+            vec![
+                "skills/existing/SKILL.md",
+                "skills/new-skill/references/guide.md"
+            ]
+        );
+        assert_eq!(summary.deleted, vec!["skills/existing/obsolete.md"]);
+        assert_eq!(
+            std::fs::read_to_string(root.join("alpha/skills/existing/SKILL.md")).unwrap(),
+            "updated\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(root.join("alpha/skills/new-skill/references/guide.md"))
+                .unwrap(),
+            "# Guide\n"
+        );
+        assert!(!root.join("alpha/skills/existing/obsolete.md").exists());
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(root.join("alpha/skills/new-skill/references/guide.md"))
+                .unwrap()
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o777, 0o644);
+        }
+
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn apply_skill_patches_rejects_disallowed_paths_and_leaves_disk_untouched() {
+        let root = temp_dir("skill-apply-bad-paths");
+        plugin(&root, "alpha", None);
+        std::fs::create_dir_all(root.join("alpha/skills/s1")).unwrap();
+        std::fs::write(root.join("alpha/skills/s1/SKILL.md"), "original\n").unwrap();
+
+        let disallowed = [
+            ".mcp.json",
+            ".claude-plugin/plugin.json",
+            "hooks/hooks.json",
+            "hooks/run.sh",
+            "agents/reviewer.md",
+            "skills/s1/run.sh",
+            "skills/s1/helper.py",
+            "skills/s1/SKILL.MD",
+            "skills/s1/SKILL.Md",
+            "/skills/s1/SKILL.md",
+            "skills/../.mcp.json",
+            "skills/./s1/SKILL.md",
+            "skills//s1/SKILL.md",
+            "skills/.hidden/SKILL.md",
+            "skills/s1/.secret.md",
+            "skills/.md",
+            "skills\\s1\\SKILL.md",
+            "skills/s1/bad\n.md",
+            "skills/s1/bad\0.md",
+            "README.md",
+            "",
+        ];
+
+        for bad in disallowed {
+            // Mix a valid patch with a disallowed patch: the entire apply must be rejected and nothing written.
+            let patches = vec![
+                SkillPatch::Write {
+                    path: "skills/s1/SKILL.md".to_owned(),
+                    content: "mutated\n".to_owned(),
+                },
+                SkillPatch::Write {
+                    path: bad.to_owned(),
+                    content: "x".to_owned(),
+                },
+            ];
+            assert!(
+                apply_skill_patches(&root, "alpha", &patches).is_err(),
+                "{bad:?}"
+            );
+            assert_eq!(
+                std::fs::read_to_string(root.join("alpha/skills/s1/SKILL.md")).unwrap(),
+                "original\n",
+                "{bad:?}"
+            );
+        }
+
+        // Non-existent plugin folder is rejected.
+        let valid_only = vec![SkillPatch::Write {
+            path: "skills/s1/SKILL.md".to_owned(),
+            content: "ok\n".to_owned(),
+        }];
+        assert!(apply_skill_patches(&root, "missing-plugin", &valid_only).is_err());
+        assert!(apply_skill_patches(&root, "../alpha", &valid_only).is_err());
+        assert!(apply_skill_patches(&root, ".hidden", &valid_only).is_err());
+
+        // Empty patch list is rejected.
+        assert!(apply_skill_patches(&root, "alpha", &[]).is_err());
+
+        // NUL byte in content is rejected.
+        let binary = vec![SkillPatch::Write {
+            path: "skills/s1/SKILL.md".to_owned(),
+            content: "abc\0def".to_owned(),
+        }];
+        assert!(apply_skill_patches(&root, "alpha", &binary).is_err());
+
+        // Single file over SKILL_PATCH_MAX_FILE_BYTES is rejected.
+        let too_big_file = vec![SkillPatch::Write {
+            path: "skills/s1/SKILL.md".to_owned(),
+            content: "a".repeat(SKILL_PATCH_MAX_FILE_BYTES + 1),
+        }];
+        assert!(apply_skill_patches(&root, "alpha", &too_big_file).is_err());
+
+        // Total size over SKILL_PATCH_MAX_TOTAL_BYTES is rejected.
+        let chunk = "a".repeat(200 * 1024);
+        let too_big_total = vec![
+            SkillPatch::Write {
+                path: "skills/s1/a.md".to_owned(),
+                content: chunk.clone(),
+            },
+            SkillPatch::Write {
+                path: "skills/s1/b.md".to_owned(),
+                content: chunk.clone(),
+            },
+            SkillPatch::Write {
+                path: "skills/s1/c.md".to_owned(),
+                content: chunk,
+            },
+        ];
+        assert!(apply_skill_patches(&root, "alpha", &too_big_total).is_err());
+        assert!(!root.join("alpha/skills/s1/a.md").exists());
+
+        // File count over SKILL_PATCH_MAX_FILES is rejected.
+        let too_many: Vec<SkillPatch> = (0..=SKILL_PATCH_MAX_FILES)
+            .map(|i| SkillPatch::Write {
+                path: format!("skills/many/f{i}.md"),
+                content: "x".to_owned(),
+            })
+            .collect();
+        assert!(apply_skill_patches(&root, "alpha", &too_many).is_err());
+        assert!(!root.join("alpha/skills/many").exists());
+
+        // Duplicate paths (including case-insensitive) are rejected.
+        let dup = vec![
+            SkillPatch::Write {
+                path: "skills/s1/Doc.md".to_owned(),
+                content: "a".to_owned(),
+            },
+            SkillPatch::Write {
+                path: "skills/s1/doc.md".to_owned(),
+                content: "b".to_owned(),
+            },
+        ];
+        assert!(apply_skill_patches(&root, "alpha", &dup).is_err());
+
+        assert_eq!(
+            std::fs::read_to_string(root.join("alpha/skills/s1/SKILL.md")).unwrap(),
+            "original\n"
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn apply_skill_patches_refuses_symlinks_in_parent_or_target() {
+        let base = temp_dir("skill-apply-symlink");
+        let root = base.join("plugins");
+        let outside = base.join("outside");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        plugin(&root, "alpha", None);
+        std::fs::create_dir_all(root.join("alpha/skills")).unwrap();
+
+        // Symlinked directory inside skills/
+        std::os::unix::fs::symlink(&outside, root.join("alpha/skills/escape")).unwrap();
+        let via_dir = vec![SkillPatch::Write {
+            path: "skills/escape/evil.md".to_owned(),
+            content: "pwned".to_owned(),
+        }];
+        assert!(apply_skill_patches(&root, "alpha", &via_dir).is_err());
+        assert!(!outside.join("evil.md").exists());
+
+        // Symlinked target file for write and delete
+        let victim = outside.join("victim.md");
+        std::fs::write(&victim, "keep").unwrap();
+        std::os::unix::fs::symlink(&victim, root.join("alpha/skills/link.md")).unwrap();
+
+        let write_link = vec![SkillPatch::Write {
+            path: "skills/link.md".to_owned(),
+            content: "overwritten".to_owned(),
+        }];
+        assert!(apply_skill_patches(&root, "alpha", &write_link).is_err());
+        assert_eq!(std::fs::read_to_string(&victim).unwrap(), "keep");
+
+        let delete_link = vec![SkillPatch::Delete {
+            path: "skills/link.md".to_owned(),
+        }];
+        assert!(apply_skill_patches(&root, "alpha", &delete_link).is_err());
+        assert!(root.join("alpha/skills/link.md").symlink_metadata().is_ok());
+        assert_eq!(std::fs::read_to_string(&victim).unwrap(), "keep");
 
         std::fs::remove_dir_all(base).unwrap();
     }
