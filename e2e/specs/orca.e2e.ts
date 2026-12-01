@@ -2885,6 +2885,17 @@ describe("orca: this machine's stream once it is paired (A-12)", () => {
     expect(await callsOf("orca_stream_terminal")).toEqual([]);
   });
 
+  it("waits for orca_stream_open to finish before subscribing a terminal (#1798)", async () => {
+    await openOrca(orcaOverview(sample(), worktrees()), { ...pairing, orca_stream_open: holds, orca_terminal_read: ["$"] });
+    await waitForCalls("orca_stream_open");
+    await project("example-app").click();
+    await waitForCount("#orca-panes .orca-tab", 1);
+    expect(await callsOf("orca_stream_terminal")).toEqual([]);
+    await release("orca_stream_open", null);
+    const [call] = await waitForCalls("orca_stream_terminal");
+    expect(call).toMatchObject({ environment: null, handle: "term_example-app" });
+  });
+
   it("starts the stream when a pairing is saved in the settings, and ends it when it is revoked", async () => {
     await openOrca(orcaOverview(sample(), worktrees()));
     await waitForCalls("orca_pairing_status");
@@ -5241,6 +5252,17 @@ describe("orca: this machine and a saved environment in one list (A-33)", () => 
       expect(await count("#orca-feed .orca-project")).toBe(4);
       expect((await chips()).filter(([, chip]) => chip === "Studio")).toHaveLength(2);
     });
+
+    it("opens an uncached project of Studio after the stream connection is lost (#1798)", async () => {
+      await openOrca(mixed());
+      await waitForCalls("orca_stream_open");
+      await sendStream({ kind: "status", live: false, message: "Studio is unreachable" });
+      await expect($(CARD)).toHaveText("Studio を読み込めませんでした: Studio is unreachable");
+      await project("studio-2").click();
+      const [call] = await waitForCalls("orca_panes");
+      expect(call).toMatchObject({ environment: "Studio", project: "proj_studio-2" });
+      await waitForCount("#orca-panes .orca-tab", 1);
+    });
   });
 
   it("shows this machine's projects alone when the first read of Studio fails, with the failure said as before", async () => {
@@ -5251,6 +5273,15 @@ describe("orca: this machine and a saved environment in one list (A-33)", () => 
       ["mac-2", null],
     ]);
     await expect($(CARD)).toHaveText("Studio を読み込めませんでした: Studio is unreachable");
+  });
+
+  it("opens a project of this machine when the first read of Studio failed (#1798)", async () => {
+    await openOrca(orcaOverview([], [], { state: "failed", message: "Studio is unreachable", ...studioOnly, local: mac() }), { orca_terminal_read: ["$"] });
+    await waitForCount("#orca-feed .orca-project", 2);
+    await project("mac-1").click();
+    const [call] = await waitForCalls("orca_panes");
+    expect(call).toMatchObject({ environment: null, project: "proj_mac-1" });
+    await waitForCount("#orca-panes .orca-tab", 1);
   });
 
   it("shows Studio's projects alone when the first read of this machine fails", async () => {

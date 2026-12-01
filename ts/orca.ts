@@ -164,10 +164,11 @@ const AGENTS_TRUST_MS = 60_000;
 // The reads on their way, by place: the plus waits for the one of its place when that place was never read, and a read that is not in this map any more (its place left the lists, or a newer read took its turn) is dropped when it ends.
 const agentReads = new Map<string | null, Promise<void>>();
 // The streams of the lists, by place: the name of the saved environment that is the target, and null for this machine's Orca (once it is paired, whatever the target is). A place with none has its list read by the clock.
-// `channel` is the stream's own: an event of another channel is not taken. `down`: it could not connect or lost its connection, so its list is read by the clock and its terminals are mirrors until it sends a list again (a saved environment's is never down: it says so as a failed read).
+// `channel` is the stream's own: an event of another channel is not taken. `down`: it could not connect or lost its connection, so its list is read by the clock and its terminals are mirrors until it sends a list again (a saved environment's is never down: it says so as a failed read). `ready`: `orca_stream_open` has resolved and registered the stream in Rust, so terminals and file watches can subscribe on it.
 interface Stream {
   channel: { onmessage: (event: OrcaStreamEvent) => void };
   down: boolean;
+  ready: boolean;
 }
 const streams = new Map<string | null, Stream>();
 // Whether this machine's Orca is paired with the app (A-12), null before it was read; `pairingSeq` is the number of the latest read (0: none was asked for).
@@ -1583,14 +1584,18 @@ function drawScreen() {
 
 // ---- the stream of the list ----
 
-// Whether this machine's Orca has a stream that is not down: its list and its terminals come by it, wherever the target is.
+// Whether this machine's Orca has a stream that is open and not down: its list and its terminals come by it, wherever the target is.
 const localStreaming = () => {
   const stream = streams.get(null);
-  return stream !== undefined && !stream.down;
+  return stream?.ready === true && !stream.down;
 };
 
-// Whether the list of the target held is streamed (this machine's, only while its stream is connected).
-const streaming = () => view !== null && (view.target === null ? localStreaming() : streams.has(view.target));
+// Whether the list of the target held is streamed (and open in Rust; this machine's, only while its stream is connected).
+const streaming = () => {
+  if (view === null) return false;
+  if (view.target === null) return localStreaming();
+  return streams.get(view.target)?.ready === true;
+};
 
 // Reads whether this machine's Orca is paired, and streams or stops streaming its list by it. The first read of the list asks for it, and the settings do after a pairing is saved or revoked (A-12).
 async function readPairing() {
@@ -1637,15 +1642,22 @@ function syncStream() {
 // Opens the stream of `place`: the name of a saved environment, null for this machine's Orca.
 function openStream(place: string | null) {
   const channel = new window.__TAURI__.core.Channel<OrcaStreamEvent>();
-  const stream: Stream = { channel, down: false };
+  const stream: Stream = { channel, down: false, ready: false };
   streams.set(place, stream);
   const current = () => streams.get(place) === stream && view !== null && (place === null || view.target === place);
   channel.onmessage = (event) => {
     if (current()) onStream(place, event);
   };
-  invoke("orca_stream_open", { environment: place, channel }).catch((e) => {
-    if (current()) onStream(place, { kind: "status", live: false, message: String(e) });
-  });
+  invoke("orca_stream_open", { environment: place, channel }).then(
+    () => {
+      if (streams.get(place)?.channel !== channel) return;
+      stream.ready = true;
+      draw();
+    },
+    (e) => {
+      if (current()) onStream(place, { kind: "status", live: false, message: String(e) });
+    },
+  );
 }
 
 // A list of the stream of the target is taken as a read that worked; a lost connection as one that failed (the rows stay, and the status says so until the list comes again).
@@ -1975,11 +1987,13 @@ function runPaneOp(op: PaneOp | null, key = projectKey) {
   syncPanes(place, key, tabs, op, () => draw(), (e) => showFailure("orca", e));
 }
 
-// Asks for the layout when the project's tabs are not the ones it was asked for with (the first time, and each time a tab came or went); only a read that worked says what the tabs are.
+// Asks for the layout when the project's tabs are not the ones it was asked for with (the first time, and each time a tab came or went); only a place whose list was read well, or a project still held in the list, says what the tabs are.
 function syncLayout(tabs: Tab[]) {
-  if (projectKey === null || view === null || view.state !== "ready") return;
+  if (projectKey === null || view === null || view.state === "missing") return;
+  const place = projectPlace(projectKey);
+  if (!listRead(place) && !mix.projects.some((p) => p.key === projectKey)) return;
   const ids = tabs.map((t) => t.id);
-  if (needsSync(projectPlace(projectKey), projectKey, ids, awayIn(projectKey, ids))) runPaneOp(null);
+  if (needsSync(place, projectKey, ids, awayIn(projectKey, ids))) runPaneOp(null);
 }
 
 // Selects the tab in its pane and gives the pane the focus, at once and then in Rust (nothing is asked when it is the selected tab already).
