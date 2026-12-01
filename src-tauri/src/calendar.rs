@@ -726,8 +726,10 @@ pub fn calendar_month(year: i32, month: u32, first_day: u8) -> Result<MonthGrid,
 
 /// How long before its start an event is told of (C-8), in minutes.
 const NOTICE_LEAD_MIN: i64 = 5;
+/// When the second stage of C-8 begins, in minutes before the start: pressing a card in the 5-minute stage still lets it appear again here.
+const NOTICE_FINAL_MIN: i64 = 1;
 
-/// An event that C-8 tells of: how many minutes are left to its start (`started` false, 1 to 5), or have passed since it (`started` true; 0 in the first minute).
+/// An event that C-8 tells of: how many minutes are left to its start (`started` false, 1 to 5), or have passed since it (`started` true; 0 in the first minute), and which stage it is in (`5` before the last minute, `1` from 1 minute before the start onward).
 #[derive(Serialize, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -736,10 +738,12 @@ pub struct EventNotice {
     event: TimedItem,
     minutes: u32,
     started: bool,
+    stage: u8,
 }
 
 /// The events that C-8 tells of at `now`, the one that starts first first. Only a timed event is given, so an all-day one is never told of.
 /// An event that is not declined is told of from 5 minutes before its start to its start. One with a Google Meet link is told of after its start too, until its end: it stays until the owner has pressed a button of its card, and goes at its end whether or not one was pressed. One whose end cannot be read is gone at its start.
+/// Each notice carries its stage (`5` while more than 1 minute remains, `1` from 1 minute before the start onward, including after the start for a Meet event).
 /// An event that runs past midnight has an item on each day, and is told of once.
 fn event_notices(events: &[TimedItem], now: DateTime<Utc>) -> Vec<EventNotice> {
     let mut seen = HashSet::new();
@@ -771,12 +775,18 @@ fn event_notices(events: &[TimedItem], now: DateTime<Utc>) -> Vec<EventNotice> {
         } else {
             (seconds + 59) / 60
         };
+        let stage = if started || wait <= Duration::minutes(NOTICE_FINAL_MIN) {
+            NOTICE_FINAL_MIN as u8
+        } else {
+            NOTICE_LEAD_MIN as u8
+        };
         found.push((
             start,
             EventNotice {
                 event: item.clone(),
                 minutes: minutes as u32,
                 started,
+                stage,
             },
         ));
     }
@@ -3869,10 +3879,10 @@ mod tests {
         }
     }
 
-    fn told(items: &[TimedItem], now: &str) -> Vec<(u32, bool)> {
+    fn told(items: &[TimedItem], now: &str) -> Vec<(u32, bool, u8)> {
         event_notices(items, at(now))
             .iter()
-            .map(|n| (n.minutes, n.started))
+            .map(|n| (n.minutes, n.started, n.stage))
             .collect()
     }
 
@@ -3884,10 +3894,13 @@ mod tests {
             "2026-10-29T10:30:00+09:00",
         )]);
         assert_eq!(told(&items, "2026-10-29T00:54:59Z"), vec![]);
-        assert_eq!(told(&items, "2026-10-29T00:55:00Z"), vec![(5, false)]);
-        assert_eq!(told(&items, "2026-10-29T00:55:30Z"), vec![(5, false)]);
-        assert_eq!(told(&items, "2026-10-29T00:56:00Z"), vec![(4, false)]);
-        assert_eq!(told(&items, "2026-10-29T00:59:59Z"), vec![(1, false)]);
+        assert_eq!(told(&items, "2026-10-29T00:55:00Z"), vec![(5, false, 5)]);
+        assert_eq!(told(&items, "2026-10-29T00:55:30Z"), vec![(5, false, 5)]);
+        assert_eq!(told(&items, "2026-10-29T00:56:00Z"), vec![(4, false, 5)]);
+        // 1 minute and 1 second before start is still stage 5; 1 minute before start and after is stage 1.
+        assert_eq!(told(&items, "2026-10-29T00:58:59Z"), vec![(2, false, 5)]);
+        assert_eq!(told(&items, "2026-10-29T00:59:00Z"), vec![(1, false, 1)]);
+        assert_eq!(told(&items, "2026-10-29T00:59:59Z"), vec![(1, false, 1)]);
         // At its start, and after it, an event with no Meet link is gone.
         assert_eq!(told(&items, "2026-10-29T01:00:00Z"), vec![]);
         assert_eq!(told(&items, "2026-10-29T01:10:00Z"), vec![]);
@@ -3899,12 +3912,14 @@ mod tests {
             "2026-10-29T10:00:00+09:00",
             "2026-10-29T10:30:00+09:00",
         ))]);
-        assert_eq!(told(&items, "2026-10-29T00:55:00Z"), vec![(5, false)]);
-        assert_eq!(told(&items, "2026-10-29T01:00:00Z"), vec![(0, true)]);
-        assert_eq!(told(&items, "2026-10-29T01:00:59Z"), vec![(0, true)]);
-        assert_eq!(told(&items, "2026-10-29T01:03:10Z"), vec![(3, true)]);
+        assert_eq!(told(&items, "2026-10-29T00:55:00Z"), vec![(5, false, 5)]);
+        assert_eq!(told(&items, "2026-10-29T00:58:59Z"), vec![(2, false, 5)]);
+        assert_eq!(told(&items, "2026-10-29T00:59:00Z"), vec![(1, false, 1)]);
+        assert_eq!(told(&items, "2026-10-29T01:00:00Z"), vec![(0, true, 1)]);
+        assert_eq!(told(&items, "2026-10-29T01:00:59Z"), vec![(0, true, 1)]);
+        assert_eq!(told(&items, "2026-10-29T01:03:10Z"), vec![(3, true, 1)]);
         // The last second before its end it stays, at its end (10:30 JST is 01:30Z) and after it, it is gone.
-        assert_eq!(told(&items, "2026-10-29T01:29:59Z"), vec![(29, true)]);
+        assert_eq!(told(&items, "2026-10-29T01:29:59Z"), vec![(29, true, 1)]);
         assert_eq!(told(&items, "2026-10-29T01:30:00Z"), vec![]);
         assert_eq!(told(&items, "2026-10-29T14:59:00Z"), vec![]);
     }
@@ -3917,16 +3932,16 @@ mod tests {
             "2026-10-30T01:00:00+09:00",
         ))]);
         // 23:30 JST on the first day and 0:30 JST on the second day; the end is 1:00 JST (16:00Z).
-        assert_eq!(told(&night, "2026-10-29T14:30:00Z"), vec![(30, true)]);
-        assert_eq!(told(&night, "2026-10-29T15:30:00Z"), vec![(90, true)]);
-        assert_eq!(told(&night, "2026-10-29T15:59:59Z"), vec![(119, true)]);
+        assert_eq!(told(&night, "2026-10-29T14:30:00Z"), vec![(30, true, 1)]);
+        assert_eq!(told(&night, "2026-10-29T15:30:00Z"), vec![(90, true, 1)]);
+        assert_eq!(told(&night, "2026-10-29T15:59:59Z"), vec![(119, true, 1)]);
         assert_eq!(told(&night, "2026-10-29T16:00:00Z"), vec![]);
         let mut unread = notice_items(vec![meet(timed(
             "2026-10-29T10:00:00+09:00",
             "2026-10-29T10:30:00+09:00",
         ))]);
         unread[0].info.end.clear();
-        assert_eq!(told(&unread, "2026-10-29T00:57:00Z"), vec![(3, false)]);
+        assert_eq!(told(&unread, "2026-10-29T00:57:00Z"), vec![(3, false, 5)]);
         assert_eq!(told(&unread, "2026-10-29T01:05:00Z"), vec![]);
     }
 
@@ -3946,7 +3961,7 @@ mod tests {
                 response,
                 ..plain.clone()
             }]);
-            assert_eq!(told(&items, "2026-10-29T00:57:00Z"), vec![(3, false)]);
+            assert_eq!(told(&items, "2026-10-29T00:57:00Z"), vec![(3, false, 5)]);
         }
         items = notice_items(vec![plain]);
         items[0].info.start.clear();
@@ -3966,9 +3981,12 @@ mod tests {
         let items = notice_items(vec![at_nine, at_eight_fifty_nine]);
         let got: Vec<_> = event_notices(&items, at("2026-10-28T23:58:00Z"))
             .iter()
-            .map(|n| (n.event.info.event_id.clone(), n.minutes))
+            .map(|n| (n.event.info.event_id.clone(), n.minutes, n.stage))
             .collect();
-        assert_eq!(got, vec![("early".to_string(), 1), ("nine".to_string(), 5)]);
+        assert_eq!(
+            got,
+            vec![("early".to_string(), 1, 1), ("nine".to_string(), 5, 5)]
+        );
         // 23:58 to 1:00: an item on each day, the same start, one notice. Told of at 23:55 JST on the first day.
         let night = RawEvent {
             event_id: "night".into(),
@@ -3979,9 +3997,9 @@ mod tests {
         };
         let items = notice_items(vec![night]);
         assert_eq!(items.len(), 2);
-        assert_eq!(told(&items, "2026-10-29T14:55:00Z"), vec![(3, false)]);
+        assert_eq!(told(&items, "2026-10-29T14:55:00Z"), vec![(3, false, 5)]);
         // On the second day it is still the one notice, until its end at 1:00 JST (16:00Z).
-        assert_eq!(told(&items, "2026-10-29T15:30:00Z"), vec![(32, true)]);
+        assert_eq!(told(&items, "2026-10-29T15:30:00Z"), vec![(32, true, 1)]);
         assert_eq!(told(&items, "2026-10-29T16:00:00Z"), vec![]);
     }
 

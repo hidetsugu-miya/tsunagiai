@@ -16,7 +16,7 @@ import { setNavCount } from "./view.js";
 const TICK_MS = 60_000;
 // The week is read once in this many ticks.
 const READ_TICKS = 5;
-// How long before its start an event is told of: keep in step with NOTICE_MIN in calendar.rs.
+// How long before its start an event is told of: keep in step with NOTICE_LEAD_MIN in calendar.rs.
 const AHEAD_MS = 5 * 60_000;
 
 // The week of today as last read, when it was read, the day it was read on, and the accounts it was read for (joined); `reading` while a read is on its way.
@@ -35,8 +35,8 @@ const pressed = new Set<string>();
 const cards = new Map<string, { root: HTMLElement; when: HTMLElement; n: EventNotice }>();
 
 const tickMs = () => periodMs("calendarNotice", TICK_MS);
-// An event is told by its account, calendar, ID and start, so an event moved to another time is a new one.
-const keyOf = (e: EventNotice["event"]) => `${e.account}\n${e.calendarId}\n${e.eventId}\n${e.start}`;
+// An event is told by its account, calendar, ID, start and stage, so an event moved to another time is a new one, and a card closed in the 5-minute stage appears again in the 1-minute stage.
+const keyOf = ({ event: e, stage }: EventNotice) => `${e.account}\n${e.calendarId}\n${e.eventId}\n${e.start}\n${stage}`;
 
 // How long to the start, or since it: 「5 分後」, 「開始」, 「開始から 3 分」.
 export const leftText = ({ minutes, started }: EventNotice) => (!started ? `${minutes} 分後` : minutes === 0 ? "開始" : `開始から ${minutes} 分`);
@@ -56,9 +56,9 @@ function press(key: string) {
 }
 
 // 「予定を開く」 of a card, and of the row of the pane (A-35): takes the card and the count off, and opens the detail of the event on the calendar.
-export function openNoticeEvent(e: EventNotice["event"]) {
-  press(keyOf(e));
-  openCalendarEvent(e);
+export function openNoticeEvent(n: EventNotice) {
+  press(keyOf(n));
+  openCalendarEvent(n.event);
 }
 
 function makeCard(key: string, n: EventNotice) {
@@ -72,7 +72,7 @@ function makeCard(key: string, n: EventNotice) {
   }
   const open = tag("button", "text-btn", "予定を開く");
   open.type = "button";
-  open.onclick = () => openNoticeEvent(e);
+  open.onclick = () => openNoticeEvent(n);
   actions.append(open);
   const { root, close } = card(whenText(n), [tag("div", "event-card-title", e.summary || "(件名なし)"), actions], "event-card");
   root.setAttribute("role", "status");
@@ -117,15 +117,15 @@ async function draw() {
     }
   }
   if (seq !== drawSeq) return;
-  const due = found.filter((n) => !pressed.has(keyOf(n.event)));
-  const keys = new Set(due.map((n) => keyOf(n.event)));
+  const due = found.filter((n) => !pressed.has(keyOf(n)));
+  const keys = new Set(due.map(keyOf));
   for (const [key, c] of cards) {
     if (keys.has(key)) continue;
     c.root.remove();
     cards.delete(key);
   }
   for (const n of due) {
-    const key = keyOf(n.event);
+    const key = keyOf(n);
     const kept = cards.get(key);
     if (kept) {
       kept.when.textContent = whenText(n);

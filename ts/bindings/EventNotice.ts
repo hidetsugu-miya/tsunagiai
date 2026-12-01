@@ -2,6 +2,6 @@
 import type { TimedItem } from "./TimedItem";
 
 /**
- * An event that C-8 tells of: how many minutes are left to its start (`started` false, 1 to 5), or have passed since it (`started` true; 0 in the first minute).
+ * An event that C-8 tells of: how many minutes are left to its start (`started` false, 1 to 5), or have passed since it (`started` true; 0 in the first minute), and which stage it is in (`5` before the last minute, `1` from 1 minute before the start onward).
  */
-export type EventNotice = { event: TimedItem, minutes: number, started: boolean, };
+export type EventNotice = { event: TimedItem, minutes: number, started: boolean, stage: number, };

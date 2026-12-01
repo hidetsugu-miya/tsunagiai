@@ -171,11 +171,11 @@ function eventItem(n: EventNotice): Item {
   return {
     kind: "calendar",
     ms: Date.parse(e.start) || 0,
-    key: JSON.stringify(["calendar", e.account, e.calendarId, e.eventId, e.start, title, range, left]),
+    key: JSON.stringify(["calendar", e.account, e.calendarId, e.eventId, e.start, n.stage, title, range, left]),
     node: () => {
       const who = el("unread-who");
       who.append(tag("b", "", title), span("unread-time", range));
-      const li = line(null, who, left, CALENDAR_SVG, "予定を開く", () => openNoticeEvent(e), []);
+      const li = line(null, who, left, CALENDAR_SVG, "予定を開く", () => openNoticeEvent(n), []);
       li.dataset.kind = "calendar";
       return li;
     },
