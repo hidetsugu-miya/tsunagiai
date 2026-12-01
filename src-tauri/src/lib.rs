@@ -323,6 +323,7 @@ pub fn run() {
             calendar::set_calendar_first_day,
             calendar::calendar_month,
             calendar::calendar_notices,
+            calendar::calendar_notice_sound,
             calendar::calendar_choices,
             calendar::calendar_owned,
             calendar::calendar_search_people,

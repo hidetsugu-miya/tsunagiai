@@ -250,6 +250,31 @@ describe("calendar: notice of an event before it starts", () => {
     expect(await callsOf("calendar_notices")).toHaveLength(1);
   });
 
+  it("plays the notice sound once for a new 5-minute card and once for a 1-minute card, not on redraws or started events", async () => {
+    await start([notice("Team sync", { minutes: 5, stage: 5 })]);
+    await expect($(`${NOTICE} .event-card-when`)).toHaveText("5 分後 · 10:00–11:00");
+    await waitForCalls("calendar_notice_sound", 1);
+    expect(await callsOf("calendar_notice_sound")).toHaveLength(1);
+    // Redrawing the same stage (remaining minutes updated) does not play the sound again.
+    await mock("calendar_notices", [notice("Team sync", { minutes: 4, stage: 5 })]);
+    await browser.waitUntil(async () => (await textsOf(`${NOTICE} .event-card-when`))[0] === "4 分後 · 10:00–11:00");
+    await tick();
+    expect(await callsOf("calendar_notice_sound")).toHaveLength(1);
+    // Entering stage 1 (1 minute before start) opens a new card and plays the sound once more.
+    await mock("calendar_notices", [notice("Team sync", { minutes: 1, stage: 1 })]);
+    await browser.waitUntil(async () => (await textsOf(`${NOTICE} .event-card-when`))[0] === "1 分後 · 10:00–11:00");
+    await waitForCalls("calendar_notice_sound", 2);
+    expect(await callsOf("calendar_notice_sound")).toHaveLength(2);
+    // Updating to started on the same stage does not play the sound again.
+    await mock("calendar_notices", [notice("Team sync", { minutes: 2, started: true, stage: 1 })]);
+    await browser.waitUntil(async () => (await textsOf(`${NOTICE} .event-card-when`))[0] === "開始から 2 分 · 10:00–11:00");
+    // A brand-new card for an event that has already started does not play the sound either.
+    await mock("calendar_notices", [notice("Team sync", { minutes: 2, started: true, stage: 1 }), notice("Maybe lunch", { minutes: 3, started: true, stage: 1 })]);
+    await browser.waitUntil(async () => (await count(NOTICE)) === 2);
+    await tick();
+    expect(await callsOf("calendar_notice_sound")).toHaveLength(2);
+  });
+
   it("reads nothing while no account is left", async () => {
     await boot({ inbox: { ...inbox(), accounts: [], threads: [] }, calendar_week: week(), calendar_notices: [notice("Team sync")], ...timers({ calendarNotice: TICK }) });
     await tick();

@@ -802,6 +802,30 @@ pub fn calendar_notices(events: Vec<TimedItem>, now_ms: i64) -> Result<Vec<Event
     Ok(event_notices(&events, now))
 }
 
+/// Plays the macOS Glass alert sound when a new pre-start notice card appears (C-8).
+/// Spawns `afplay` without waiting and ignores failures so audio errors never disrupt the app.
+#[tauri::command]
+pub fn calendar_notice_sound() {
+    #[cfg(target_os = "macos")]
+    {
+        use std::process::{Command, Stdio};
+
+        if let Ok(mut child) = Command::new("/usr/bin/afplay")
+            .arg("/System/Library/Sounds/Glass.aiff")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+        {
+            let _ = std::thread::Builder::new()
+                .name("calendar-notice-sound".into())
+                .spawn(move || {
+                    let _ = child.wait();
+                });
+        }
+    }
+}
+
 const SELECTION_FILE: &str = "calendar-selection.json";
 /// The longest calendar ID a choice may name, in bytes.
 const CALENDAR_ID_MAX: usize = 1024;

@@ -124,14 +124,19 @@ async function draw() {
     c.root.remove();
     cards.delete(key);
   }
+  let sound = false;
   for (const n of due) {
     const key = keyOf(n);
     const kept = cards.get(key);
     if (kept) {
       kept.when.textContent = whenText(n);
       kept.n = n;
-    } else cards.set(key, makeCard(key, n));
+    } else {
+      cards.set(key, makeCard(key, n));
+      if (!n.started) sound = true;
+    }
   }
+  if (sound) void invoke("calendar_notice_sound").catch((e) => logError("calendar-notice", e));
   showCount();
 }
 
