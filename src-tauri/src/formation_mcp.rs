@@ -21,29 +21,40 @@ const OUTPUT_CAP: u64 = 256 * 1024;
 const STATUS_LIMIT: usize = 200;
 /// The shell that runs it when `SHELL` is not set.
 const DEFAULT_SHELL: &str = "/bin/zsh";
-/// What the shell runs: through `direnv exec .` when the folder has a `direnv` that accepts it, else `claude` itself. The arguments of `claude` are the positional parameters, so no text of ours is read by the shell.
-const SCRIPT: &str = r#"if command -v direnv >/dev/null 2>&1 && direnv exec . true >/dev/null 2>&1; then direnv exec . claude "$@"; else claude "$@"; fi"#;
+/// What the shell runs: through `direnv exec .` when the folder has a `direnv` that accepts it, else the command itself. The command (`claude`, with `env CLAUDE_CONFIG_DIR=…` in front of it for a formation with a profile, so that the value is set after `direnv`) is the positional parameters, so no text of ours is read by the shell.
+const SCRIPT: &str = r#"if command -v direnv >/dev/null 2>&1 && direnv exec . true >/dev/null 2>&1; then direnv exec . "$@"; else "$@"; fi"#;
 /// `$0` of the script.
 const SCRIPT_NAME: &str = "tsunagiai-mcp-check";
 
-/// The arguments of `claude` that list the servers the way a child starts: the plugins' folder and the child's settings.
-pub fn claude_args(plugins: &Path, settings: &Path) -> Vec<String> {
-    vec![
-        "--plugin-dir".to_owned(),
-        plugins.to_string_lossy().into_owned(),
-        "--settings".to_owned(),
-        settings.to_string_lossy().into_owned(),
-        "mcp".to_owned(),
-        "list".to_owned(),
-    ]
+/// The command that lists the servers the way a child starts: `claude` (`env CLAUDE_CONFIG_DIR={config_dir} claude` for a formation with a profile, A-37) with the plugins' folder and the child's settings.
+pub fn claude_command(plugins: &Path, settings: &Path, config_dir: Option<&Path>) -> Vec<String> {
+    let prefix = config_dir.map(|dir| {
+        [
+            "env".to_owned(),
+            format!("CLAUDE_CONFIG_DIR={}", dir.to_string_lossy()),
+        ]
+    });
+    prefix
+        .into_iter()
+        .flatten()
+        .chain(["claude".to_owned()])
+        .chain([
+            "--plugin-dir".to_owned(),
+            plugins.to_string_lossy().into_owned(),
+            "--settings".to_owned(),
+            settings.to_string_lossy().into_owned(),
+            "mcp".to_owned(),
+            "list".to_owned(),
+        ])
+        .collect()
 }
 
-/// The arguments of the shell: a login, interactive shell (so that the owner's profile and `direnv` hook are read) that runs `SCRIPT` with `claude_args` as its positional parameters.
-pub fn shell_args(claude_args: &[String]) -> Vec<String> {
+/// The arguments of the shell: a login, interactive shell (so that the owner's profile and `direnv` hook are read) that runs `SCRIPT` with `command` (`claude_command`) as its positional parameters.
+pub fn shell_args(command: &[String]) -> Vec<String> {
     ["-l", "-i", "-c", SCRIPT, SCRIPT_NAME]
         .iter()
         .map(|a| (*a).to_owned())
-        .chain(claude_args.iter().cloned())
+        .chain(command.iter().cloned())
         .collect()
 }
 
@@ -55,7 +66,7 @@ pub fn shell_of(shell: Option<&str>) -> String {
         .to_owned()
 }
 
-/// Whether an environment variable of the leader's session is taken out of the check's: what Claude Code, `direnv` and Orca add for the leader's own terminal, and a child does not have.
+/// Whether an environment variable of the leader's session is taken out of the check's: what Claude Code, `direnv` and Orca add for the leader's own terminal, and a child does not have (a child's `CLAUDE_CONFIG_DIR` is the formation's profile, which `claude_command` sets itself).
 pub fn is_leader_variable(name: &str) -> bool {
     name == "CLAUDECODE"
         || name.starts_with("CLAUDE_CODE_")
@@ -194,11 +205,16 @@ pub fn answer(expected: &[PluginServer], output: Result<String, String>) -> Valu
 }
 
 /// Runs `claude mcp list` in `folder` through the owner's login shell and answers what it printed. The environment is the app's without what the leader's session adds (`is_leader_variable`), stdin is closed, and the shell is the leader of a session of its own (so a process group of its own, and no controlling terminal), whose group is killed as a whole when the shell ends or after `LIMIT`. Blocks, for `LIMIT` at most.
-pub fn run(folder: &Path, plugins: &Path, settings: &Path) -> Result<String, String> {
+pub fn run(
+    folder: &Path,
+    plugins: &Path,
+    settings: &Path,
+    config_dir: Option<&Path>,
+) -> Result<String, String> {
     let shell = shell_of(std::env::var("SHELL").ok().as_deref());
     let mut command = Command::new(&shell);
     command
-        .args(shell_args(&claude_args(plugins, settings)))
+        .args(shell_args(&claude_command(plugins, settings, config_dir)))
         .current_dir(folder);
     for (name, _) in std::env::vars_os() {
         if name.to_str().is_some_and(is_leader_variable) {
@@ -295,12 +311,12 @@ fn kill_group(pid: u32, child: &mut std::process::Child) {
 }
 
 /// `run` and `answer` for the child at `folder`: the answer `launch` gives as `mcp`. A plugin folder with no server is not run.
-pub fn check(folder: &Path, plugins: &Path, settings: &Path) -> Value {
+pub fn check(folder: &Path, plugins: &Path, settings: &Path, config_dir: Option<&Path>) -> Value {
     let expected = crate::plugins::plugin_servers(plugins);
     if expected.is_empty() {
         return answer(&expected, Ok(String::new()));
     }
-    answer(&expected, run(folder, plugins, settings))
+    answer(&expected, run(folder, plugins, settings, config_dir))
 }
 
 #[cfg(test)]
@@ -467,11 +483,16 @@ mod tests {
     }
 
     #[test]
-    fn the_shell_runs_a_fixed_script_and_gets_the_arguments_of_claude_as_its_own() {
-        let args = claude_args(Path::new("/p/it's here"), Path::new("/c/settings x.json"));
+    fn the_shell_runs_a_fixed_script_and_gets_the_command_as_its_own_arguments() {
+        let args = claude_command(
+            Path::new("/p/it's here"),
+            Path::new("/c/settings x.json"),
+            None,
+        );
         assert_eq!(
             args,
             [
+                "claude",
                 "--plugin-dir",
                 "/p/it's here",
                 "--settings",
@@ -487,7 +508,38 @@ mod tests {
         assert_eq!(&shell[5..], &args[..]);
         // The script holds no path of ours: they are read as `"$@"`.
         assert!(!SCRIPT.contains("/p/") && SCRIPT.matches("\"$@\"").count() == 2);
-        assert!(SCRIPT.contains("direnv exec . true") && SCRIPT.contains("direnv exec . claude"));
+        assert!(SCRIPT.contains("direnv exec . true") && SCRIPT.contains("direnv exec . \"$@\""));
+    }
+
+    #[test]
+    fn a_profile_is_set_by_env_after_direnv_and_the_script_stays_the_same() {
+        let with = claude_command(
+            Path::new("/p"),
+            Path::new("/c/s.json"),
+            Some(Path::new("/h/it's here/.config/claude/profiles/gamma")),
+        );
+        assert_eq!(
+            with,
+            [
+                "env",
+                "CLAUDE_CONFIG_DIR=/h/it's here/.config/claude/profiles/gamma",
+                "claude",
+                "--plugin-dir",
+                "/p",
+                "--settings",
+                "/c/s.json",
+                "mcp",
+                "list"
+            ]
+        );
+        // The value is a positional parameter, never part of the script.
+        let shell = shell_args(&with);
+        assert_eq!(shell[3], SCRIPT);
+        assert_eq!(&shell[5..], &with[..]);
+        assert!(!SCRIPT.contains("CLAUDE_CONFIG_DIR"));
+        // With no profile nothing of it is passed.
+        let none = claude_command(Path::new("/p"), Path::new("/c/s.json"), None);
+        assert!(none.iter().all(|a| !a.contains("CLAUDE_CONFIG_DIR")));
     }
 
     #[test]
@@ -629,7 +681,13 @@ mod tests {
         let dir = std::env::temp_dir();
         let err = {
             // `run` reads `SHELL`; a folder that is not there fails the start the same way.
-            run(&dir.join("tsunagiai-mcp-check-missing-folder"), &dir, &dir).unwrap_err()
+            run(
+                &dir.join("tsunagiai-mcp-check-missing-folder"),
+                &dir,
+                &dir,
+                None,
+            )
+            .unwrap_err()
         };
         assert!(err.contains("起動できませんでした"), "{err}");
     }

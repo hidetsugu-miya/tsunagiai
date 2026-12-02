@@ -923,17 +923,18 @@ struct AccountQuery {
     config_dir: Option<PathBuf>,
 }
 
-/// `~/.claude` first, then each folder of `~/.config/claude/profiles/` by name (a hidden name,
-/// a file and a name that is not UTF-8 are left out). A missing profiles folder lists none.
-fn claude_configs_in(home: &Path) -> Vec<ClaudeConfig> {
-    let mut configs = vec![ClaudeConfig {
-        profile: None,
-        config_dir: None,
-        state_file: home.join(CLAUDE_STATE_FILE),
-    }];
-    let profiles_dir = CLAUDE_PROFILES_FOLDERS
+/// `~/.config/claude/profiles` under `home`.
+pub(crate) fn claude_profiles_dir(home: &Path) -> PathBuf {
+    CLAUDE_PROFILES_FOLDERS
         .iter()
-        .fold(home.to_path_buf(), |dir, name| dir.join(name));
+        .fold(home.to_path_buf(), |dir, name| dir.join(name))
+}
+
+/// The profiles of `~/.config/claude/profiles/` under `home`, each with its folder, by name (a hidden name,
+/// a file and a name that is not UTF-8 are left out). A missing profiles folder lists none. The formation's
+/// choice of a profile (A-37) reads this PC's profiles through it too.
+pub(crate) fn claude_profile_dirs_in(home: &Path) -> Vec<(String, PathBuf)> {
+    let profiles_dir = claude_profiles_dir(home);
     let mut profiles: Vec<(String, PathBuf)> = std::fs::read_dir(&profiles_dir)
         .map(|entries| {
             entries
@@ -947,11 +948,25 @@ fn claude_configs_in(home: &Path) -> Vec<ClaudeConfig> {
         })
         .unwrap_or_default();
     profiles.sort();
-    configs.extend(profiles.into_iter().map(|(name, path)| ClaudeConfig {
-        profile: Some(name),
-        state_file: path.join(CLAUDE_STATE_FILE),
-        config_dir: Some(path),
-    }));
+    profiles
+}
+
+/// `~/.claude` first, then each folder of `~/.config/claude/profiles/` by name (`claude_profile_dirs_in`).
+fn claude_configs_in(home: &Path) -> Vec<ClaudeConfig> {
+    let mut configs = vec![ClaudeConfig {
+        profile: None,
+        config_dir: None,
+        state_file: home.join(CLAUDE_STATE_FILE),
+    }];
+    configs.extend(
+        claude_profile_dirs_in(home)
+            .into_iter()
+            .map(|(name, path)| ClaudeConfig {
+                profile: Some(name),
+                state_file: path.join(CLAUDE_STATE_FILE),
+                config_dir: Some(path),
+            }),
+    );
     configs
 }
 

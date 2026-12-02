@@ -2142,6 +2142,9 @@ body.orca-dragging .orca-edit-preview iframe, #orca-panes[data-resizing] .orca-e
 .formation-new-field > span { font-size: calc(12px * var(--fs)); font-weight: 700; }
 .formation-new-pop input:not([type="checkbox"]) { box-sizing: border-box; width: 100%; height: 32px; padding: 0 12px; border: 1px solid var(--chip-line); border-radius: 16px; background: var(--surface); font: inherit; color: inherit; }
 .formation-new-pop input:not([type="checkbox"]):focus { outline: 2px solid var(--accent); border-color: transparent; }
+/* The select takes the form of the input beside it: a native select keeps the radius of the theme, so it is drawn by hand, with its arrow of two gradients. */
+.formation-new-pop select { appearance: none; -webkit-appearance: none; box-sizing: border-box; width: 100%; height: 32px; padding: 0 28px 0 12px; border: 1px solid var(--chip-line); border-radius: 16px; background: linear-gradient(45deg, transparent 50%, var(--muted) 50%) calc(100% - 17px) 50% / 5px 5px no-repeat, linear-gradient(135deg, var(--muted) 50%, transparent 50%) calc(100% - 12px) 50% / 5px 5px no-repeat, var(--surface); font: inherit; color: inherit; }
+.formation-new-pop select:focus { outline: 2px solid var(--accent); border-color: transparent; }
 .formation-new-list { max-height: 260px; overflow-y: auto; border: 1px solid var(--chip-line); border-radius: 8px; }
 .formation-new-env { position: sticky; top: 0; margin: 0; padding: 4px 10px; background: var(--soft); color: var(--accent-text); font-size: calc(12px * var(--fs)); font-weight: 700; }
 .formation-new-repo { display: flex; align-items: center; gap: 10px; box-sizing: border-box; min-height: 32px; padding: 0 10px; cursor: pointer; }

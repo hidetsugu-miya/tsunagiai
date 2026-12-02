@@ -250,7 +250,7 @@ const answers = {
   formation_delete: { deleted: true, kept: [], preserved: [] },
   formation_close_child: { closed: true, reason: null, changed: [], untracked: [], unpushed: [], path: "", environment: "", preservedBranch: null },
   // A-37: one formation, `formation`, with no project and no child (no row is selected until one is pressed).
-  formation_list: { formations: [{ name: "formation", projects: [], environment: "local", createdAt: null, counts: { planned: 0, waiting: 0, working: 0, done: 0 }, children: [], folders: [], waiting: false, awaitingPage: false }], readError: null },
+  formation_list: { formations: [{ name: "formation", projects: [], environment: "local", createdAt: null, profile: null, counts: { planned: 0, waiting: 0, working: 0, done: 0 }, children: [], folders: [], waiting: false, awaitingPage: false }], readError: null },
   // A-41: the page that waits on a child (a spec that opens one gives its own with `decisionPage` of e2e/support.ts): an `open-questions` page with nothing on it.
   formation_page_read: {
     pageKind: "open-questions",
@@ -284,6 +284,8 @@ const answers = {
   formation_page_image: `data:image/svg+xml,${encodeURIComponent("<svg xmlns='http://www.w3.org/2000/svg' width='600' height='300'><rect width='600' height='300' fill='#99cccc'/></svg>")}`,
   // A-37 (#893): no PC has the owner's consent yet; a spec that needs one gives `formationConsent` of e2e/support.ts, and one that presses 「同意する」 or 「取り消す」 mocks `formation_consent` or `formation_consent_revoke`.
   formation_consents: [],
+  // A-37: the Claude Code profiles of a PC; a spec that wants some mocks `formation_profiles`.
+  formation_profiles: [],
   // J-1: no Jira connection saved yet; a spec that saves or tries one mocks `jira_save` or `jira_test`, and one that starts with a saved connection gives `jira_settings`.
   jira_settings: { site: "", email: "", hasToken: false, boardId: null },
   // J-2 (#1544): who the credential is; no account id, so the assignee select starts with 「すべての担当者」. A spec of the default gives `jira_myself`.

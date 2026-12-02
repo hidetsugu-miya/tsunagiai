@@ -285,12 +285,25 @@ fn check_agent(agent: ClaudeCodeAgent, plugin: bool) -> Result<(), String> {
 }
 
 /// The launch script of the orchestrator (A-37): the same shape, with Claude Code's own tools (no `--tools ''`), named by its formation (`-n {name}`), in the `auto` permission mode, at the effort `high` (#911), given the folder of the owner's plugins (`--plugin-dir`, A-41), and reading the project settings of its folder too.
-/// Only the paths that the app decided (the MCP config and `plugins`) and the name (`name` has passed `check_name`) and the fixed flags are in it.
-fn formation_script(claude: &Path, mcp_config: &Path, name: &str, plugins: &Path) -> String {
+/// Only the paths that the app decided (the MCP config, `plugins` and, for a formation with a profile, `config_dir`, the folder of that profile, which the script exports as `CLAUDE_CONFIG_DIR` before it runs Claude Code; none adds nothing) and the name (`name` has passed `check_name`) and the fixed flags are in it.
+fn formation_script(
+    claude: &Path,
+    mcp_config: &Path,
+    name: &str,
+    plugins: &Path,
+    config_dir: Option<&Path>,
+) -> String {
+    let config_dir = config_dir.map_or_else(String::new, |dir| {
+        format!(
+            "export CLAUDE_CONFIG_DIR={}\n",
+            sh_quote(&dir.to_string_lossy())
+        )
+    });
     format!(
         "#!/bin/sh\n\
          # Written by tsunagiai (A-37) at each start of the orchestrator; a change here is lost.\n\
          PATH=\"$PATH:/usr/local/bin:/opt/homebrew/bin\"\n\
+         {config_dir}\
          exec {claude} -n {name} --permission-mode auto --effort high --plugin-dir {plugins} --setting-sources user,project --strict-mcp-config --mcp-config {config} \"$@\"\n",
         claude = sh_quote(&claude.to_string_lossy()),
         name = sh_quote(name),
@@ -523,6 +536,7 @@ fn write_formation_files(
     claude: &Path,
     mcp: &Path,
     plugins: &Path,
+    config_dir: Option<&Path>,
 ) -> Result<PathBuf, String> {
     crate::formation::check_name(name)?;
     crate::formation::migrate_legacy(config)?;
@@ -534,7 +548,7 @@ fn write_formation_files(
     crate::accounts::write_atomic(
         &dir,
         SCRIPT_FILE,
-        &formation_script(claude, &dir.join(MCP_FILE), name, plugins),
+        &formation_script(claude, &dir.join(MCP_FILE), name, plugins, config_dir),
     )?;
     write_leader_settings(&dir.join(".claude"), plugins)?;
     remove_old_leader_skill(&dir.join(".claude"))?;
@@ -550,12 +564,14 @@ pub struct FormationStart {
 }
 
 /// The start of the orchestrator on this machine, for `tsunagiai-mcp` at `mcp` (the running one), in a terminal of this machine's Orca (A-37, #1579): the files written (`write_formation_files`), and the command that runs the script. `claude` is found as the panes find it. `projects` are the repositories of its formation, all of this machine (`local`): they are its first instruction, passed as `claude [prompt]`, so nothing has to be typed into the terminal (a typed text would wait behind Claude Code's question whether to trust the folder, which the owner answers on the screen, and which nothing here answers). With no project there is no instruction. A name that `first_prompt` refuses is an error before any file is written.
+/// `profile` (A-37) is the Claude Code profile of the formation: its folder is `~/.config/claude/profiles/{profile}` under this machine's home, which must be there (`formation::profile_folder`, checked before any file is written), the launch script exports it as `CLAUDE_CONFIG_DIR`, and this machine's `formation.json` records the profile (none removes it).
 /// `add_dirs` (`formation::local_add_dirs`, #1734) are the folders of those repositories and the worktrees that the formation already has on this machine: each is given to Claude Code as `--add-dir {folder}`, so the orchestrator may read and write there. They are arguments of the script like `--plugin-dir`, never words of a shell, and one that `formation::check_add_dir` refuses is an error before any file is written.
 pub fn formation_start(
     config: &Path,
     name: &str,
     projects: &[String],
     add_dirs: &[String],
+    profile: Option<&str>,
     mcp: &Path,
 ) -> Result<FormationStart, String> {
     formation_start_with(
@@ -563,17 +579,22 @@ pub fn formation_start(
         name,
         projects,
         add_dirs,
+        profile,
+        &dirs::home_dir().ok_or("ホームフォルダが分かりません")?,
         &claude_path()?,
         mcp,
         &crate::plugins::plugins_dir()?,
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn formation_start_with(
     config: &Path,
     name: &str,
     projects: &[String],
     add_dirs: &[String],
+    profile: Option<&str>,
+    home: &Path,
     claude: &Path,
     mcp: &Path,
     plugins: &Path,
@@ -582,7 +603,12 @@ fn formation_start_with(
     add_dirs
         .iter()
         .try_for_each(|dir| crate::formation::check_add_dir(dir))?;
-    let script = write_formation_files(config, name, claude, mcp, plugins)?;
+    // A profile whose folder is not on this machine stops the start before any file is written.
+    let config_dir = profile
+        .map(|profile| crate::formation::profile_folder(home, profile))
+        .transpose()?;
+    let script = write_formation_files(config, name, claude, mcp, plugins, config_dir.as_deref())?;
+    crate::formation::set_profile(config, name, profile)?;
     let mut args = launch_args(&script, None, prompt, true);
     // After the script and before the `--` of the prompt: `--add-dir` takes several values, so each folder has its own flag.
     args.splice(
@@ -1994,6 +2020,7 @@ mod tests {
             Path::new("/c/app/formations/formation/mcp.json"),
             "formation",
             Path::new("/c/plugins"),
+            None,
         );
         assert_eq!(
             script,
@@ -2008,12 +2035,84 @@ mod tests {
     }
 
     #[test]
+    fn the_orchestrators_script_exports_the_profile_before_it_runs_claude_and_adds_nothing_without_one(
+    ) {
+        let script = |config_dir: Option<&Path>| {
+            formation_script(
+                Path::new("/Users/x/.local/bin/claude"),
+                Path::new("/c/mcp.json"),
+                "formation",
+                Path::new("/c/plugins"),
+                config_dir,
+            )
+        };
+        assert!(!script(None).contains("CLAUDE_CONFIG_DIR"));
+        let with = script(Some(Path::new(
+            "/Users/o'neil/.config/claude/profiles/studio",
+        )));
+        let lines: Vec<&str> = with.lines().collect();
+        assert_eq!(
+            lines[3],
+            r"export CLAUDE_CONFIG_DIR='/Users/o'\''neil/.config/claude/profiles/studio'"
+        );
+        assert!(lines[4].starts_with("exec '/Users/x/.local/bin/claude' -n 'formation'"));
+        // Only the line is added.
+        assert_eq!(with.replace(&format!("{}\n", lines[3]), ""), script(None));
+    }
+
+    #[test]
+    fn the_start_with_a_profile_exports_it_records_it_and_stops_before_writing_when_its_folder_is_missing(
+    ) {
+        let config = temp_dir("formation-start-profile");
+        let home = temp_dir("formation-start-profile-home");
+        let folder = home.join(".config/claude/profiles/studio");
+        std::fs::create_dir_all(&folder).unwrap();
+        let start = |name: &str, profile: Option<&str>| {
+            formation_start_with(
+                &config,
+                name,
+                &[],
+                &[],
+                profile,
+                &home,
+                Path::new("/bin/claude"),
+                Path::new("/app/tsunagiai-mcp"),
+                &config.join("plugins"),
+            )
+        };
+        start("with", Some("studio")).unwrap();
+        let script = std::fs::read_to_string(config.join("formations/with/start.sh")).unwrap();
+        assert!(script.contains(&format!(
+            "export CLAUDE_CONFIG_DIR={}\n",
+            sh_quote(&folder.to_string_lossy())
+        )));
+        let record =
+            std::fs::read_to_string(config.join("formations/with/formation.json")).unwrap();
+        assert!(record.contains("\"profile\": \"studio\""), "{record}");
+        // Started again with none, the script has none and the record loses it.
+        start("with", None).unwrap();
+        let script = std::fs::read_to_string(config.join("formations/with/start.sh")).unwrap();
+        assert!(!script.contains("CLAUDE_CONFIG_DIR"));
+        let record =
+            std::fs::read_to_string(config.join("formations/with/formation.json")).unwrap();
+        assert!(!record.contains("profile"), "{record}");
+        // A folder that is not there, and a name that is no name, write nothing.
+        for bad in ["gone", "../studio", ""] {
+            assert!(start("none", Some(bad)).is_err(), "{bad:?}");
+            assert!(!config.join("formations/none").exists(), "{bad:?}");
+        }
+        std::fs::remove_dir_all(&config).unwrap();
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
     fn a_path_with_a_quote_stays_one_word_of_the_orchestrators_script() {
         let script = formation_script(
             Path::new("/Users/o'neil/claude"),
             Path::new("/c/o'neil/mcp.json"),
             "formation",
             Path::new("/c/o'neil/plugins"),
+            None,
         );
         assert!(script.contains(r"exec '/Users/o'\''neil/claude' -n 'formation'"));
         assert!(script.contains(r"--mcp-config '/c/o'\''neil/mcp.json' "));
@@ -2295,6 +2394,7 @@ mod tests {
                 Path::new("/bin/claude"),
                 Path::new("/app/tsunagiai-mcp"),
                 &config.join("plugins"),
+                None,
             )
             .unwrap()
         };
@@ -2351,6 +2451,7 @@ mod tests {
             Path::new("/bin/claude"),
             Path::new("/app/tsunagiai-mcp"),
             &config.join("plugins"),
+            None,
         )
         .unwrap();
         assert_eq!(script, dir.join("start.sh"));
@@ -2413,7 +2514,7 @@ mod tests {
         std::fs::create_dir_all(skills.join("other")).unwrap();
         std::fs::write(skills.join("other/SKILL.md"), "mine").unwrap();
         for _ in 0..2 {
-            write_formation_files(&config, "api-work", claude, mcp, &plugins).unwrap();
+            write_formation_files(&config, "api-work", claude, mcp, &plugins, None).unwrap();
             assert!(!skills.join("feature-dev").exists());
             assert_eq!(
                 std::fs::read_to_string(skills.join("other/SKILL.md")).unwrap(),
@@ -2441,6 +2542,7 @@ mod tests {
             Path::new("/bin/claude"),
             Path::new("/app/tsunagiai-mcp"),
             &config.join("plugins"),
+            None,
         )
         .unwrap();
         assert!(std::fs::symlink_metadata(skills.join("feature-dev")).is_err());
@@ -2466,6 +2568,7 @@ mod tests {
             Path::new("/bin/claude"),
             Path::new("/app/tsunagiai-mcp"),
             &config.join("plugins"),
+            None,
         )
         .unwrap();
         // The link is gone, nothing is written in its place, and what it led to is not touched.
@@ -2485,6 +2588,7 @@ mod tests {
             claude,
             mcp_binary,
             &config.join("plugins"),
+            None,
         )
         .unwrap();
         let dir = config.join("formations/api-work");
@@ -2508,8 +2612,15 @@ mod tests {
         // A name that is not a folder name of its own writes nothing, least of all outside `formations/`.
         for bad in ["", "..", "../x", "a/b", "A", ".claude"] {
             assert!(
-                write_formation_files(&config, bad, claude, mcp_binary, &config.join("plugins"))
-                    .is_err(),
+                write_formation_files(
+                    &config,
+                    bad,
+                    claude,
+                    mcp_binary,
+                    &config.join("plugins"),
+                    None
+                )
+                .is_err(),
                 "{bad:?}"
             );
         }
@@ -2525,6 +2636,8 @@ mod tests {
             "api-work",
             &[],
             &[],
+            None,
+            Path::new("/home/none"),
             Path::new("/bin/claude"),
             Path::new("/app/tsunagiai-mcp"),
             &config.join("plugins"),
@@ -2557,7 +2670,8 @@ mod tests {
                 "/bin/claude".as_ref(),
                 &dir.join("mcp.json"),
                 "api-work",
-                &config.join("plugins")
+                &config.join("plugins"),
+                None
             )
         );
         for file in ["CLAUDE.md", ".claude/settings.json"] {
@@ -2571,6 +2685,8 @@ mod tests {
             "../x",
             &[],
             &[],
+            None,
+            Path::new("/home/none"),
             Path::new("/bin/claude"),
             Path::new("/app/tsunagiai-mcp"),
             &config.join("plugins"),
@@ -2588,6 +2704,8 @@ mod tests {
             "api-work",
             &["api".to_owned(), "x'; rm -rf $HOME".to_owned()],
             &[],
+            None,
+            Path::new("/home/none"),
             Path::new("/bin/claude"),
             Path::new("/app/tsunagiai-mcp"),
             &config.join("plugins"),
@@ -2634,6 +2752,8 @@ mod tests {
             "api-work",
             &["api".to_owned()],
             &dirs,
+            None,
+            Path::new("/home/none"),
             Path::new("/bin/claude"),
             Path::new("/app/tsunagiai-mcp"),
             &config.join("plugins"),
@@ -2663,6 +2783,8 @@ mod tests {
             "api-work",
             &[],
             &dirs[..1],
+            None,
+            Path::new("/home/none"),
             Path::new("/bin/claude"),
             Path::new("/app/tsunagiai-mcp"),
             &config.join("plugins"),
@@ -2677,6 +2799,8 @@ mod tests {
                     "api-work",
                     &[],
                     &["/r/api".to_owned(), bad.to_owned()],
+                    None,
+                    Path::new("/home/none"),
                     Path::new("/bin/claude"),
                     Path::new("/app/tsunagiai-mcp"),
                     &config.join("plugins"),
@@ -2698,6 +2822,8 @@ mod tests {
                 "api-work",
                 &bad,
                 &[],
+                None,
+                Path::new("/home/none"),
                 Path::new("/bin/claude"),
                 Path::new("/app/tsunagiai-mcp"),
                 &config.join("plugins"),

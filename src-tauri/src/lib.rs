@@ -641,6 +641,7 @@ pub fn run() {
             formation::formation_orchestrator,
             formation::formation_list,
             formation::formation_create,
+            formation::formation_profiles,
             formation::formation_delete,
             formation::formation_close_child,
             formation_message::formation_messages,

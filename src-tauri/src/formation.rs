@@ -446,6 +446,22 @@ pub fn check_name(name: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// The most characters of the name of a Claude Code profile (a folder of `~/.config/claude/profiles/`, A-37).
+const PROFILE_LIMIT: usize = 100;
+
+/// The name of a Claude Code profile of a formation: 1 to 100 characters, not starting with `.`, with no `/`, no `\` and no control or hidden character. A folder whose name fails it is not offered as a profile, and a name that fails it is never made a path or put in a command.
+pub fn check_profile_name(name: &str) -> Result<(), String> {
+    if name.is_empty()
+        || name.chars().count() > PROFILE_LIMIT
+        || name.starts_with('.')
+        || name.contains(['/', '\\'])
+        || name.chars().any(hidden_char)
+    {
+        return Err("プロファイルの名前が正しくありません".to_owned());
+    }
+    Ok(())
+}
+
 /// Where a launched child works: a worktree that Orca makes (`branch` names its branch, or none and the branch is `formation/{formation}/{child}`; `base` is the ref a new branch starts from), or `folder`, a folder that is there already. A worktree or a folder, not both.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Place<'a> {
@@ -963,6 +979,9 @@ struct Meta {
     /// The handle of the terminal of the orchestrator in the Orca of its PC (`start_orchestrator_with`): this Mac's Orca for a formation of this Mac (since #1579), that of the saved environment for one of a saved environment. A file written before it was kept has none. A formation of a saved environment that has none never had its orchestrator started on its PC, so that PC has no record of it and the screen's polls do not ask.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     orchestrator_terminal: Option<String>,
+    /// The Claude Code profile of the formation (the folder `~/.config/claude/profiles/{name}` of its PC, A-37): the leader and the children of that PC run with it as `CLAUDE_CONFIG_DIR`. None is `~/.claude`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    profile: Option<String>,
     /// The Run of Orca's orchestration that holds the children of this formation as Dispatches (#1237): made at the first launch, in the Orca of this Mac (`ensure_run`). A formation with none has launched no child since the Run was introduced.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     run_id: Option<String>,
@@ -1034,6 +1053,43 @@ fn update_meta(
     change(&mut meta);
     let text = serde_json::to_string_pretty(&meta).map_err(|e| e.to_string())?;
     accounts::write_atomic(&dir(config, formation), FORMATION_FILE, &text)
+}
+
+/// The folder `~/.config/claude/profiles/{name}` of the Claude Code profile `name` under `home`, the home folder of the PC the process runs on: the name must pass `check_profile_name`, and the folder must be there.
+pub(crate) fn profile_folder(home: &Path, name: &str) -> Result<PathBuf, String> {
+    check_profile_name(name)?;
+    let folder = crate::ai_usage::claude_profiles_dir(home).join(name);
+    if !folder.is_dir() {
+        return Err(format!(
+            "プロファイル「{name}」のフォルダがありません（{}）",
+            folder.display()
+        ));
+    }
+    Ok(folder)
+}
+
+/// Records the Claude Code profile of `formation` in `formation.json` of this machine, or removes it (none): `tsunagiai-mcp --formation-start` writes it, so that the PC of a saved environment knows the profile that its leader was started with (A-37).
+pub(crate) fn set_profile(
+    config: &Path,
+    formation: &str,
+    profile: Option<&str>,
+) -> Result<(), String> {
+    update_meta(config, formation, |meta| {
+        meta.profile = profile.map(str::to_owned);
+    })
+}
+
+/// The folder of the profile that `formation.json` of `formation` records, or none for a formation with none (`~/.claude`). A profile with no home folder to look in is an error.
+fn formation_profile_folder(
+    config: &Path,
+    formation: &str,
+    home: Option<&Path>,
+) -> Result<Option<PathBuf>, String> {
+    let Some(profile) = read_meta(config, formation)?.profile else {
+        return Ok(None);
+    };
+    let home = home.ok_or("ホームフォルダが分かりません")?;
+    profile_folder(home, &profile).map(Some)
 }
 
 /// The PC a formation belongs to: the environment of its projects (they all have the same one, `check_one_environment`), `local` (this Mac) when it has none. Its orchestrator runs there, with its children (A-37).
@@ -1360,11 +1416,21 @@ fn remote_child_settings(permissions: &Value, add_dirs: &[String], disabled: &[S
     serde_json::to_string_pretty(&settings).unwrap_or_default()
 }
 
-/// The command of the child's terminal: for Claude Code, Claude Code in auto mode at the effort `medium` (#911) under its name (`claude -n`), with the folder of the owner's plugins (`--plugin-dir`, A-41, in single quotes: the path may hold a space) and its settings (`--settings {settings}`, the Figma permissions, #1162). The folders that the leader adds are no argument: they are in the child's `.claude/settings.local.json` (A-37). A Codex child gets none of it. The name was checked, so the rest of the command line holds nothing a shell would read.
-fn child_command(agent: FormationAgent, name: &str, plugin_dir: &Path, settings: &Path) -> String {
+/// The command of the child's terminal: for Claude Code, `env CLAUDE_CONFIG_DIR={config_dir} ` first when the formation has a profile (`config_dir`, the folder of the profile on this PC, in single quotes; none runs it with `~/.claude`, A-37), then Claude Code in auto mode at the effort `medium` (#911) under its name (`claude -n`), with the folder of the owner's plugins (`--plugin-dir`, A-41, in single quotes: the path may hold a space) and its settings (`--settings {settings}`, the Figma permissions, #1162). The folders that the leader adds are no argument: they are in the child's `.claude/settings.local.json` (A-37). A Codex child gets none of it. The name was checked, so the rest of the command line holds nothing a shell would read.
+fn child_command(
+    agent: FormationAgent,
+    name: &str,
+    plugin_dir: &Path,
+    settings: &Path,
+    config_dir: Option<&Path>,
+) -> String {
     match agent {
         FormationAgent::Claude => format!(
-            "claude -n {name} {CLAUDE_CHILD_MODE} --plugin-dir {} --settings {}",
+            "{}claude -n {name} {CLAUDE_CHILD_MODE} --plugin-dir {} --settings {}",
+            config_dir.map_or_else(String::new, |dir| format!(
+                "env CLAUDE_CONFIG_DIR={} ",
+                crate::claude_code::sh_quote(&dir.to_string_lossy())
+            )),
             crate::claude_code::sh_quote(&plugin_dir.to_string_lossy()),
             crate::claude_code::sh_quote(&settings.to_string_lossy())
         ),
@@ -1379,12 +1445,13 @@ fn terminal_create_args(
     name: &str,
     plugin_dir: &Path,
     settings: &Path,
+    config_dir: Option<&Path>,
     environment: &str,
 ) -> Vec<String> {
     terminal_command_args(
         path,
         name,
-        &child_command(agent, name, plugin_dir, settings),
+        &child_command(agent, name, plugin_dir, settings, config_dir),
         environment,
     )
 }
@@ -1833,8 +1900,13 @@ fn forget_dispatch(config: &Path, formation: &str, name: &str) {
 }
 
 /// The shell sentence that starts an orchestrator on its PC: it begins with `exec`, so the `sh` takes the place of the login shell it is typed into and the terminal ends with the process that runs in it (a sentence typed without it leaves the login shell, and the terminal, listed after Claude Code has ended; measured on Orca, #943). In it the `remote/tsunagiai-mcp` that the app put there (`formation_remote::program_path`) first runs `--serve --bind {host}`, which starts the server of A-37 unless it runs (a failure is not shown and does not stop the orchestrator), and then takes the place of the `sh` with `--formation-start {name}` and one `--project {repo}` for each of `repos` (it writes the orchestrator's files on that PC and starts Claude Code with the projects as its first instruction, so nothing is typed into the terminal afterwards). It is typed into the login shell of the terminal, whichever shell that is: the `sh -c` has its script in one single quote with none inside, and the repositories follow it as the arguments `"$@"` of that script, each in single quotes of its own (`claude_code::sh_quote`, a quote closed, escaped and opened again). sh, bash and zsh read that the same way, and fish reads it the same way too while the name holds no `\`, because fish treats a `\` inside single quotes as an escape; so a name with a `\` is refused. A PC without the program prints `MCP_NOT_PLACED` and opens a shell in its place (`exec "${SHELL:-/bin/sh}"`), so the terminal stays and the owner can read the words (an `exit` would close the terminal with them). The name must pass `check_name`, so it holds no character a shell reads, `host` must be an IP address (it is put in the sentence as the address prints), and the repositories must pass what `first_prompt` checks (`local_first_prompt`), so that a name `tsunagiai-mcp` would refuse is refused here, where the app can say it.
-fn orchestrator_command(name: &str, repos: &[String], host: &str) -> Result<String, String> {
-    let projects = orchestrator_projects(name, repos)?;
+fn orchestrator_command(
+    name: &str,
+    repos: &[String],
+    profile: Option<&str>,
+    host: &str,
+) -> Result<String, String> {
+    let projects = orchestrator_projects(name, repos, profile)?;
     let host = crate::formation_remote::parse_host(host)?;
     let program = crate::formation_remote::program_path();
     Ok(format!(
@@ -1842,28 +1914,40 @@ fn orchestrator_command(name: &str, repos: &[String], host: &str) -> Result<Stri
     ))
 }
 
-/// The checks of the name and the repositories of an orchestrator's command, and the repositories as its arguments: one ` --project {repo}` for each, in single quotes of its own (`claude_code::sh_quote`). The name must pass `check_name`, the repositories what `first_prompt` checks (`local_first_prompt`), and a repository with a `\\` is refused, because fish reads it in single quotes as an escape.
-fn orchestrator_projects(name: &str, repos: &[String]) -> Result<String, String> {
+/// The checks of the name and the repositories of an orchestrator's command, and the repositories as its arguments: one ` --project {repo}` for each, in single quotes of its own (`claude_code::sh_quote`), then ` --profile {profile}` only when the formation has one (A-37; the name passes `check_profile_name`, which holds no `\\`). The name must pass `check_name`, the repositories what `first_prompt` checks (`local_first_prompt`), and a repository with a `\\` is refused, because fish reads it in single quotes as an escape.
+fn orchestrator_projects(
+    name: &str,
+    repos: &[String],
+    profile: Option<&str>,
+) -> Result<String, String> {
     check_name(name)?;
     local_first_prompt(repos)?;
+    if let Some(profile) = profile {
+        check_profile_name(profile)?;
+    }
     if let Some(repo) = repos.iter().find(|repo| repo.contains('\\')) {
         return Err(format!(
             "リポジトリ「{repo}」の名前に \\ があります（シェルによって読み方が変わるため、使えません）"
         ));
     }
-    Ok(repos
+    let projects: String = repos
         .iter()
         .map(|repo| format!(" --project {}", crate::claude_code::sh_quote(repo)))
-        .collect())
+        .collect();
+    let profile = profile.map_or_else(String::new, |profile| {
+        format!(" --profile {}", crate::claude_code::sh_quote(profile))
+    });
+    Ok(format!("{projects}{profile}"))
 }
 
 /// The shell sentence that starts the orchestrator of a formation of this Mac in a terminal of this Mac's Orca (#1579): it begins with `exec`, so the terminal ends with the process, as `orchestrator_command`'s does, and `program` (the `tsunagiai-mcp` beside the app, `claude_code::checked_mcp_binary`) takes the place of the login shell with `--formation-start {name}` and the repositories (`orchestrator_projects`). No server is started: the app reads this Mac's records itself. `program` is one word in single quotes (`claude_code::sh_quote`), and a path with a `\\` is refused for the same reason as a repository with one.
 fn local_orchestrator_command(
     name: &str,
     repos: &[String],
+    profile: Option<&str>,
     program: &Path,
 ) -> Result<String, String> {
-    let projects = orchestrator_projects(name, repos)?;
+    let projects = orchestrator_projects(name, repos, profile)?;
     let program = program.to_string_lossy();
     if program.contains('\\') {
         return Err(format!(
@@ -2549,6 +2633,12 @@ pub fn launch(
     let wanted_dirs = check_add_dirs(add_dirs, agent).map_err(add_dirs_refusal)?;
     let environment = chosen_environment(&mut None, environment)?;
     let environment = environment.as_str();
+    // A Claude Code child of this PC runs with the profile of its formation (A-37): its folder is settled before anything is made, so that a missing one refuses the launch with no worktree.
+    let config_dir = if agent == FormationAgent::Claude && environment == LOCAL {
+        formation_profile_folder(config, formation, dirs::home_dir().as_deref())?
+    } else {
+        None
+    };
     let list = repos(environment)?;
     let repo = chosen_repo(&list, environment, repo)?;
     // `orca worktree ps` tells the folders that a child may work in and be added; it is read once, before anything is made.
@@ -2715,11 +2805,24 @@ pub fn launch(
         }
         write_additional_directories(Path::new(&path), &own_dirs)
             .map_err(|e| kept(STEP_SETTINGS, e))?;
-        formation_mcp::check(Path::new(&path), &plugin_dir, &settings)
+        formation_mcp::check(
+            Path::new(&path),
+            &plugin_dir,
+            &settings,
+            config_dir.as_deref(),
+        )
     } else {
         Value::Null
     };
-    let terminal = terminal_create_args(&path, agent, name, &plugin_dir, &settings, environment);
+    let terminal = terminal_create_args(
+        &path,
+        agent,
+        name,
+        &plugin_dir,
+        &settings,
+        config_dir.as_deref(),
+        environment,
+    );
     let made = orca::write(&terminal).map_err(|e| kept(STEP_TERMINAL, e))?;
     let (handle, pane_key) = created_terminal_of(&made).map_err(|e| kept(STEP_TERMINAL, e))?;
     let child = Child {
@@ -5424,6 +5527,8 @@ pub struct FormationEntry {
     /// When it was created (epoch milliseconds); `None` for a formation that has no `formation.json`.
     #[cfg_attr(test, ts(type = "number | null"))]
     pub created_at: Option<u64>,
+    /// The Claude Code profile its leader and its children run with (the name of a folder of `~/.config/claude/profiles/` of its PC); `None` is the default, `~/.claude`.
+    pub profile: Option<String>,
     pub counts: ChildCounts,
     /// The children that were launched, in the order of the record (`listed_children`): a planned child is not in it. The list draws them under the formation's row, and the number of them is the number it shows.
     pub children: Vec<FormationListChild>,
@@ -5631,6 +5736,7 @@ fn list_core(
             environment,
             projects: meta.projects,
             created_at: meta.created_at,
+            profile: meta.profile,
             counts: counts_of(own),
             awaiting_page: children.iter().any(|c| c.awaiting_page),
             children,
@@ -5805,8 +5911,12 @@ fn create_with(
     projects: &[FormationProject],
     view: &EnvironmentsView,
     created_at: u64,
+    profile: Option<&str>,
 ) -> Result<FormationEntry, String> {
     check_name(name)?;
+    if let Some(profile) = profile {
+        check_profile_name(profile)?;
+    }
     let projects = check_projects(projects, view)?;
     migrate_legacy(config)?;
     let _held = RECORD.lock().unwrap_or_else(PoisonError::into_inner);
@@ -5830,6 +5940,7 @@ fn create_with(
     let meta = Meta {
         projects,
         created_at: Some(created_at),
+        profile: profile.map(str::to_owned),
         orchestrator_terminal: None,
         ..Meta::default()
     };
@@ -5845,6 +5956,7 @@ fn create_with(
         environment: formation_environment(&meta.projects),
         projects: meta.projects,
         created_at: meta.created_at,
+        profile: meta.profile,
         counts: ChildCounts::default(),
         children: Vec::new(),
         folders: Vec::new(),
@@ -6111,10 +6223,10 @@ fn start_orchestrator_with(
     let command = || {
         if here {
             let program = local_program().map_err(failed)?;
-            local_orchestrator_command(formation, &repos, &program)
+            local_orchestrator_command(formation, &repos, meta.profile.as_deref(), &program)
         } else {
             let host = host_of(environment).map_err(failed)?;
-            orchestrator_command(formation, &repos, &host)
+            orchestrator_command(formation, &repos, meta.profile.as_deref(), &host)
         }
     };
     // A restart closes the terminal that runs, so its command is settled before that.
@@ -6273,24 +6385,77 @@ pub async fn formation_list(app: tauri::AppHandle) -> Result<FormationList, Stri
     .await?
 }
 
-/// Makes a formation named `name` of the `projects` (each an environment and a repository of `formation_environments`), and answers it as the list draws it. It changes no setting of Orca: the children's worktrees are made where Orca makes them (A-37). Its orchestrator, when it is started, takes the projects as its first instruction.
+/// The Claude Code profiles of this Mac (the folders of `~/.config/claude/profiles/` under `home`, the same read as the usage's, `ai_usage::claude_profile_dirs_in`), by name, those whose name passes `check_profile_name`.
+fn local_profiles(home: &Path) -> Vec<String> {
+    crate::ai_usage::claude_profile_dirs_in(home)
+        .into_iter()
+        .map(|(name, _)| name)
+        .filter(|name| check_profile_name(name).is_ok())
+        .collect()
+}
+
+/// The profiles of the PC of `environment`: this Mac's from its folder, a saved environment's from the folders of its server (`orca_browse::claude_profiles`). The default (`~/.claude`) is not in it.
+async fn profiles_of(environment: &str) -> Result<Vec<String>, String> {
+    if environment == LOCAL {
+        let home = dirs::home_dir().ok_or("ホームフォルダが分かりません")?;
+        return orca::blocking(move || local_profiles(&home)).await;
+    }
+    crate::orca_browse::saved_environment_profiles(environment.to_owned()).await
+}
+
+/// The profiles of the PC of `environment` (`local` is this Mac), by name, with no default: the choices of the profile of a new formation (A-37).
+#[tauri::command]
+pub async fn formation_profiles(environment: String) -> Result<Vec<String>, String> {
+    profiles_of(&environment).await
+}
+
+/// `wanted` must be one of the `listed` profiles of the PC of `environment`.
+fn check_profile_listed(wanted: &str, listed: &[String], environment: &str) -> Result<(), String> {
+    check_profile_name(wanted)?;
+    if listed.iter().any(|name| name == wanted) {
+        return Ok(());
+    }
+    Err(format!(
+        "プロファイル「{wanted}」は、環境「{environment}」の ~/.config/claude/profiles/ にありません"
+    ))
+}
+
+/// Makes a formation named `name` of the `projects` (each an environment and a repository of `formation_environments`) with the Claude Code `profile` (none is `~/.claude`; a name that the PC of the formation, the environment of its projects or this Mac, does not list is refused before anything is made), and answers it as the list draws it. It changes no setting of Orca: the children's worktrees are made where Orca makes them (A-37). Its orchestrator, when it is started, takes the projects as its first instruction.
 #[tauri::command]
 pub async fn formation_create(
     app: tauri::AppHandle,
     name: String,
     projects: Vec<FormationProject>,
+    profile: Option<String>,
 ) -> Result<FormationEntry, String> {
     let config = config_dir(&app)?;
+    let (view, environment) = orca::blocking({
+        let (config, name, projects) = (config.clone(), name.clone(), projects.clone());
+        move || {
+            // A name that is wrong is refused before Orca is read.
+            check_name(&name)?;
+            let view = environments_view(read_saved_environments(), &read_repos);
+            // A project of a PC with no consent is refused before anything is made.
+            let consents = crate::formation_remote::pins(&config)?;
+            let checked = check_projects(&projects, &view)?;
+            check_consent(&checked, &|environment| consents.contains_key(environment))?;
+            Ok::<_, String>((view, formation_environment(&checked)))
+        }
+    })
+    .await??;
+    if let Some(wanted) = &profile {
+        check_profile_name(wanted)?;
+        check_profile_listed(wanted, &profiles_of(&environment).await?, &environment)?;
+    }
     orca::blocking(move || {
-        // A name that is wrong is refused before Orca is read.
-        check_name(&name)?;
-        let view = environments_view(read_saved_environments(), &read_repos);
-        // A project of a PC with no consent is refused before anything is made.
-        let consents = crate::formation_remote::pins(&config)?;
-        check_consent(&check_projects(&projects, &view)?, &|environment| {
-            consents.contains_key(environment)
-        })?;
-        create_with(&config, &name, &projects, &view, now_ms())
+        create_with(
+            &config,
+            &name,
+            &projects,
+            &view,
+            now_ms(),
+            profile.as_deref(),
+        )
     })
     .await?
 }
@@ -7840,7 +8005,7 @@ mod tests {
                 FormationAgent::Claude,
                 "web-2",
                 Path::new("/c/plugins"),
-                Path::new("/c/formations/f/settings-web-2.json"),
+                Path::new("/c/formations/f/settings-web-2.json"), None, 
                 "local"
             ),
             [
@@ -7969,7 +8134,7 @@ mod tests {
     fn a_codex_child_is_started_with_its_sandbox_and_no_plugin_or_name_flag() {
         let plugin = Path::new("/c/plugins");
         let settings = Path::new("/c/formations/f/settings-web-2.json");
-        let command = child_command(FormationAgent::Codex, "web-2", plugin, settings);
+        let command = child_command(FormationAgent::Codex, "web-2", plugin, settings, None);
         assert_eq!(
             command,
             "codex --sandbox workspace-write --ask-for-approval never"
@@ -7985,6 +8150,7 @@ mod tests {
             "web-2",
             plugin,
             settings,
+            None,
             "local",
         );
         // Its title is the child's name, and its command is the one above.
@@ -8061,6 +8227,7 @@ mod tests {
             "web-2",
             Path::new("/c/plugins"),
             settings,
+            None,
         );
         assert_eq!(
             command,
@@ -8072,7 +8239,8 @@ mod tests {
             FormationAgent::Claude,
             "web-2",
             Path::new("/c/it's here/plugins"),
-            Path::new("/c/it's here/settings.json")
+            Path::new("/c/it's here/settings.json"),
+            None
         )
         .ends_with(
             r"--plugin-dir '/c/it'\''s here/plugins' --settings '/c/it'\''s here/settings.json'"
@@ -8092,6 +8260,7 @@ mod tests {
                 "web-2",
                 Path::new("/c/plugins"),
                 Path::new("/c/settings.json"),
+                None,
                 environment,
             ),
             terminal_wait_args("term_1", environment),
@@ -12109,6 +12278,7 @@ mod tests {
             &[project("e1", "/s/api"), project("mac-studio", "docs")],
             &two_environments(),
             1_700_000_000_000,
+            None,
         )
         .unwrap();
         // The environment is kept by its name and the repository by its name, whichever the call named them by.
@@ -12128,7 +12298,7 @@ mod tests {
         // Written through a temporary file and a rename.
         assert!(!dir(&config, "api-work").join("formation.json.tmp").exists());
         // No project is allowed, and the first instruction is then none.
-        create_with(&config, "empty", &[], &two_environments(), 5).unwrap();
+        create_with(&config, "empty", &[], &two_environments(), 5, None).unwrap();
         assert_eq!(
             first_prompt(&read_projects(&config, "empty").unwrap()),
             Ok(None)
@@ -12154,8 +12324,8 @@ mod tests {
     fn a_name_that_is_a_formation_or_a_child_or_no_name_makes_nothing() {
         let config = temp_dir("create-names");
         // `formation` is a name like any other: it can be made, and then it is taken.
-        create_with(&config, F, &[], &two_environments(), 1).unwrap();
-        create_with(&config, "one", &[], &two_environments(), 1).unwrap();
+        create_with(&config, F, &[], &two_environments(), 1, None).unwrap();
+        create_with(&config, "one", &[], &two_environments(), 1, None).unwrap();
         recorded_child(&config, "one", "worker");
         let view = two_environments();
         for (name, why) in [
@@ -12166,7 +12336,7 @@ mod tests {
             ("../escape", "名前は"),
             ("", "名前は"),
         ] {
-            let err = create_with(&config, name, &[], &view, 2).unwrap_err();
+            let err = create_with(&config, name, &[], &view, 2, None).unwrap_err();
             assert!(err.contains(why), "{name:?}: {err}");
         }
         assert!(!config.join("escape").exists());
@@ -12217,13 +12387,20 @@ mod tests {
             ),
             (vec![project(LOCAL, "x\ny")], "リポジトリは環境"),
         ] {
-            let err = create_with(&config, "f", &projects, &view, 1).unwrap_err();
+            let err = create_with(&config, "f", &projects, &view, 1, None).unwrap_err();
             assert!(err.contains(why), "{projects:?}: {err}");
         }
         // A list of environments that could not be read says so when an environment is missing from it.
         view.environment_list_error = Some("pairing store".into());
-        let err =
-            create_with(&config, "f", &[project("mac-studio-2", "api")], &view, 1).unwrap_err();
+        let err = create_with(
+            &config,
+            "f",
+            &[project("mac-studio-2", "api")],
+            &view,
+            1,
+            None,
+        )
+        .unwrap_err();
         assert!(err.contains("pairing store"), "{err}");
         // More projects than the first instruction takes.
         let many: Vec<_> = (0..=PROJECTS_LIMIT).map(|i| format!("r{i}")).collect();
@@ -12234,8 +12411,8 @@ mod tests {
         )]);
         // They share a path, so name them by their names.
         let projects: Vec<_> = many.iter().map(|n| project(LOCAL, n)).collect();
-        assert!(create_with(&config, "f", &projects, &big, 1).is_err());
-        assert!(create_with(&config, "f", &projects[..PROJECTS_LIMIT], &big, 1).is_ok());
+        assert!(create_with(&config, "f", &projects, &big, 1, None).is_err());
+        assert!(create_with(&config, "f", &projects[..PROJECTS_LIMIT], &big, 1, None).is_ok());
         assert!(!dir(&config, "nowhere").exists());
         std::fs::remove_dir_all(&config).unwrap();
     }
@@ -12246,7 +12423,9 @@ mod tests {
         let config = &config;
         let results: Vec<Result<FormationEntry, String>> = std::thread::scope(|scope| {
             let runs: Vec<_> = (0..4)
-                .map(|_| scope.spawn(|| create_with(config, "same", &[], &two_environments(), 1)))
+                .map(|_| {
+                    scope.spawn(|| create_with(config, "same", &[], &two_environments(), 1, None))
+                })
                 .collect();
             runs.into_iter().map(|run| run.join().unwrap()).collect()
         });
@@ -12263,9 +12442,10 @@ mod tests {
             &[project(LOCAL, "api")],
             &two_environments(),
             10,
+            None,
         )
         .unwrap();
-        create_with(&config, "beta", &[], &two_environments(), 20).unwrap();
+        create_with(&config, "beta", &[], &two_environments(), 20, None).unwrap();
         write_children(
             &config,
             "alpha",
@@ -12379,7 +12559,7 @@ mod tests {
     #[test]
     fn a_list_whose_orca_cannot_be_read_still_has_the_formations_with_their_children_working() {
         let config = temp_dir("list-unread");
-        create_with(&config, "alpha", &[], &two_environments(), 10).unwrap();
+        create_with(&config, "alpha", &[], &two_environments(), 10, None).unwrap();
         write_children(
             &config,
             "alpha",
@@ -13590,7 +13770,8 @@ mod tests {
                 project(LOCAL, "web"),
             ],
         ] {
-            let err = create_with(&config, "f", &projects, &two_environments(), 1).unwrap_err();
+            let err =
+                create_with(&config, "f", &projects, &two_environments(), 1, None).unwrap_err();
             assert!(err.contains("一つの PC に属します"), "{err}");
             assert!(
                 err.contains("「local」") && err.contains("「mac-studio」"),
@@ -13605,10 +13786,11 @@ mod tests {
             &[project(LOCAL, "api"), project(LOCAL, "web")],
             &two_environments(),
             1,
+            None,
         )
         .unwrap();
         assert_eq!(made.environment, LOCAL);
-        let empty = create_with(&config, "g", &[], &two_environments(), 1).unwrap();
+        let empty = create_with(&config, "g", &[], &two_environments(), 1, None).unwrap();
         assert_eq!(empty.environment, LOCAL);
         std::fs::remove_dir_all(&config).unwrap();
     }
@@ -13622,6 +13804,7 @@ mod tests {
             &[project(LOCAL, "api")],
             &two_environments(),
             1,
+            None,
         )
         .unwrap();
         create_with(
@@ -13630,6 +13813,7 @@ mod tests {
             &[project("mac-studio", "api")],
             &two_environments(),
             2,
+            None,
         )
         .unwrap();
         // A formation with no `formation.json` is this Mac's.
@@ -13668,7 +13852,7 @@ mod tests {
         let meta = read_meta(&config, "f").unwrap();
         assert_eq!(meta.orchestrator_terminal, None);
         assert_eq!(meta.created_at, Some(5));
-        create_with(&config, "g", &[], &two_environments(), 1).unwrap();
+        create_with(&config, "g", &[], &two_environments(), 1, None).unwrap();
         let text = std::fs::read_to_string(dir(&config, "g").join(FORMATION_FILE)).unwrap();
         assert!(!text.contains("orchestratorTerminal"), "{text}");
         // A change keeps the rest of the file.
@@ -13701,7 +13885,7 @@ mod tests {
     #[test]
     fn the_command_of_the_terminal_serves_with_the_placed_program_then_starts_the_formation_with_it(
     ) {
-        let command = orchestrator_command("api-work", &[], HOST).unwrap();
+        let command = orchestrator_command("api-work", &[], None, HOST).unwrap();
         assert_eq!(
             command,
             "exec sh -c 'm=\"$HOME/Library/Application Support/jp.mysis.tsunagiai/remote/tsunagiai-mcp\"; [ -x \"$m\" ] || { echo \"tsunagiai-mcp が置かれていません\" >&2; exec \"${SHELL:-/bin/sh}\"; }; \"$m\" --serve --bind 10.0.0.2 >/dev/null 2>&1; exec \"$m\" --formation-start api-work \"$@\"' sh"
@@ -13725,13 +13909,16 @@ mod tests {
         assert!(!command.contains('\n'));
         assert_eq!(command.matches('\'').count(), 2);
         for bad in ["", "a b", "a'b", "a;b", "../x", "$(x)", "A"] {
-            assert!(orchestrator_command(bad, &[], HOST).is_err(), "{bad:?}");
+            assert!(
+                orchestrator_command(bad, &[], None, HOST).is_err(),
+                "{bad:?}"
+            );
         }
     }
 
     #[test]
     fn the_command_of_the_terminal_takes_only_an_ip_address_as_the_address_of_its_pc() {
-        let command = orchestrator_command("api-work", &[], "fe80::1").unwrap();
+        let command = orchestrator_command("api-work", &[], None, "fe80::1").unwrap();
         assert!(command.contains("--serve --bind fe80::1 "));
         for bad in [
             "",
@@ -13740,7 +13927,7 @@ mod tests {
             "10.0.0.2:6768",
             "[::1]",
         ] {
-            let error = orchestrator_command("api-work", &[], bad).unwrap_err();
+            let error = orchestrator_command("api-work", &[], None, bad).unwrap_err();
             assert!(error.contains("IP アドレス"), "{bad:?}: {error}");
         }
     }
@@ -13748,29 +13935,30 @@ mod tests {
     #[test]
     fn the_repositories_follow_the_script_as_its_arguments_each_in_single_quotes_of_its_own() {
         let repos = |list: &[&str]| list.iter().map(|r| (*r).to_owned()).collect::<Vec<_>>();
-        let command = orchestrator_command("api-work", &repos(&["api", "my docs"]), HOST).unwrap();
+        let command =
+            orchestrator_command("api-work", &repos(&["api", "my docs"]), None, HOST).unwrap();
         // The script is the one with no project, then the arguments after `sh`, the `$0` of the script.
-        let bare = orchestrator_command("api-work", &[], HOST).unwrap();
+        let bare = orchestrator_command("api-work", &[], None, HOST).unwrap();
         assert_eq!(
             command,
             format!("{bare} --project 'api' --project 'my docs'")
         );
         // A quote in a name is closed, escaped and opened again outside the script's quote, so it ends nothing.
         let quoted =
-            orchestrator_command("api-work", &repos(&["it's; rm -rf $HOME"]), HOST).unwrap();
+            orchestrator_command("api-work", &repos(&["it's; rm -rf $HOME"]), None, HOST).unwrap();
         assert_eq!(quoted, format!("{bare} --project 'it'\\''s; rm -rf $HOME'"));
         let script_end = quoted.find("\"$@\"' sh").unwrap();
         assert_eq!(quoted[..script_end].matches('\'').count(), 1);
         // A name the instruction refuses is refused here, before anything is typed into a shell.
         let many: Vec<String> = (0..51).map(|i| format!("r{i}")).collect();
-        assert!(orchestrator_command("api-work", &many, HOST).is_err());
+        assert!(orchestrator_command("api-work", &many, None, HOST).is_err());
         for bad in ["", "a\nb", "a\u{1b}b", &"x".repeat(201)] {
             assert!(
-                orchestrator_command("api-work", &repos(&[bad]), HOST).is_err(),
+                orchestrator_command("api-work", &repos(&[bad]), None, HOST).is_err(),
                 "{bad:?}"
             );
         }
-        assert!(orchestrator_command("api-work", &many[..50], HOST).is_ok());
+        assert!(orchestrator_command("api-work", &many[..50], None, HOST).is_ok());
     }
 
     #[test]
@@ -13778,19 +13966,19 @@ mod tests {
     ) {
         let repos = |list: &[&str]| list.iter().map(|r| (*r).to_owned()).collect::<Vec<_>>();
         for bad in [&["a\\"][..], &["a\\", "b"], &["x\\\\y"], &["api", "x\\y"]] {
-            let error = orchestrator_command("api-work", &repos(bad), HOST).unwrap_err();
+            let error = orchestrator_command("api-work", &repos(bad), None, HOST).unwrap_err();
             assert!(
                 error.contains('\\') && error.contains("使えません"),
                 "{bad:?}: {error}"
             );
         }
-        assert!(orchestrator_command("api-work", &repos(&["a/b", "it's"]), HOST).is_ok());
+        assert!(orchestrator_command("api-work", &repos(&["a/b", "it's"]), None, HOST).is_ok());
     }
 
     #[test]
     fn the_terminal_is_made_in_the_floating_terminal_of_the_environment_with_the_name_of_the_formation(
     ) {
-        let command = orchestrator_command("api-work", &["api".to_owned()], HOST).unwrap();
+        let command = orchestrator_command("api-work", &["api".to_owned()], None, HOST).unwrap();
         let args = orchestrator_create_args("api-work", "mac-studio", command.clone());
         assert_eq!(args[..3], ["terminal", "create", "--worktree"]);
         assert_eq!(args[3], "global-floating-terminal");
@@ -13810,12 +13998,13 @@ mod tests {
         let repos = |list: &[&str]| list.iter().map(|r| (*r).to_owned()).collect::<Vec<_>>();
         let program = Path::new("/Applications/tsunagiai.app/Contents/MacOS/tsunagiai-mcp");
         assert_eq!(
-            local_orchestrator_command("api-work", &[], program).unwrap(),
+            local_orchestrator_command("api-work", &[], None,  program).unwrap(),
             "exec '/Applications/tsunagiai.app/Contents/MacOS/tsunagiai-mcp' --formation-start api-work"
         );
         // No server is started, and nothing is placed: the program is the app's own.
         let command =
-            local_orchestrator_command("api-work", &repos(&["api", "it's"]), program).unwrap();
+            local_orchestrator_command("api-work", &repos(&["api", "it's"]), None, program)
+                .unwrap();
         assert_eq!(
             command,
             "exec '/Applications/tsunagiai.app/Contents/MacOS/tsunagiai-mcp' --formation-start api-work --project 'api' --project 'it'\\''s'"
@@ -13825,6 +14014,7 @@ mod tests {
         assert!(local_orchestrator_command(
             "api-work",
             &[],
+            None,
             Path::new("/Users/o'neil/tsunagiai-mcp")
         )
         .unwrap()
@@ -13832,14 +14022,15 @@ mod tests {
         // The checks of the remote command: the name, the repositories, and a backslash, in the path too.
         for bad in ["", "a b", "a;b", "$(x)"] {
             assert!(
-                local_orchestrator_command(bad, &[], program).is_err(),
+                local_orchestrator_command(bad, &[], None, program).is_err(),
                 "{bad:?}"
             );
         }
-        assert!(local_orchestrator_command("api-work", &repos(&["a\nb"]), program).is_err());
-        assert!(local_orchestrator_command("api-work", &repos(&["a\\b"]), program).is_err());
-        let error = local_orchestrator_command("api-work", &[], Path::new("/x\\y/tsunagiai-mcp"))
-            .unwrap_err();
+        assert!(local_orchestrator_command("api-work", &repos(&["a\nb"]), None, program).is_err());
+        assert!(local_orchestrator_command("api-work", &repos(&["a\\b"]), None, program).is_err());
+        let error =
+            local_orchestrator_command("api-work", &[], None, Path::new("/x\\y/tsunagiai-mcp"))
+                .unwrap_err();
         assert!(error.contains("使えません"), "{error}");
     }
 
@@ -13977,6 +14168,7 @@ mod tests {
             &[project("mac-studio", "api"), project("mac-studio", "docs")],
             &two_environments(),
             1,
+            None,
         )
         .unwrap();
     }
@@ -14021,7 +14213,7 @@ mod tests {
         let repos = ["api".to_owned(), "docs".to_owned()];
         assert_eq!(
             create[7],
-            orchestrator_command("api-work", &repos, HOST).unwrap()
+            orchestrator_command("api-work", &repos, None, HOST).unwrap()
         );
         assert!(
             create[7].ends_with(" --project 'api' --project 'docs'"),
@@ -14359,9 +14551,10 @@ mod tests {
             &[project(LOCAL, "api")],
             &two_environments(),
             1,
+            None,
         )
         .unwrap();
-        create_with(&config, "empty", &[], &two_environments(), 1).unwrap();
+        create_with(&config, "empty", &[], &two_environments(), 1, None).unwrap();
         // The owner's decision of 2026-11-28 (#1579): the leader of this Mac is in the floating terminal of this Mac's Orca, as a saved environment's is in that PC's.
         let orca = Stand::new();
         let got = orca.start(&config, "here", false).unwrap();
@@ -14374,7 +14567,7 @@ mod tests {
         );
         assert_eq!(orca.steps(), ["terminal create"]);
         let command =
-            local_orchestrator_command("here", &["api".to_owned()], Path::new(PROGRAM_HERE))
+            local_orchestrator_command("here", &["api".to_owned()], None, Path::new(PROGRAM_HERE))
                 .unwrap();
         assert_eq!(
             orca.call("terminal create"),
@@ -14470,7 +14663,7 @@ mod tests {
         );
         assert!(!dir(&config, "api-work").exists());
         // A formation with no recorded terminal, and one of this Mac, close none; one whose close fails is deleted all the same.
-        create_with(&config, "plain", &[], &two_environments(), 1).unwrap();
+        create_with(&config, "plain", &[], &two_environments(), 1, None).unwrap();
         let orca = Calls::new();
         delete_with(
             &config,
@@ -15236,6 +15429,7 @@ mod tests {
             &[project(LOCAL, "api")],
             &two_environments(),
             1,
+            None,
         )
         .unwrap();
         write_children(&config, "f", &[planned("a", "api")]).unwrap();
@@ -15383,7 +15577,7 @@ mod tests {
     #[test]
     fn a_formation_of_this_mac_is_worked_on_in_place() {
         let config = temp_dir("through-record-local");
-        create_with(&config, "f", &[], &two_environments(), 1).unwrap();
+        create_with(&config, "f", &[], &two_environments(), 1, None).unwrap();
         let pc = Pc::with(vec![]);
         let access = access!(pc);
         let (_, copied) = through_record(&config, "f", &access, |at| {
@@ -16069,6 +16263,7 @@ mod tests {
             &[project("mac-studio", "api")],
             &two_environments(),
             1,
+            None,
         )
         .unwrap();
         let pc = Pc::with(vec![planned("a", "api")]);
@@ -16224,6 +16419,7 @@ mod tests {
             &[project("mac-studio", "api")],
             &two_environments(),
             1,
+            None,
         )
         .unwrap();
         let groups = |config: &Path| pc_groups(&read_metas(config, &formation_names(config, None)));
@@ -16240,6 +16436,7 @@ mod tests {
             &[project(LOCAL, "api")],
             &two_environments(),
             1,
+            None,
         )
         .unwrap();
         assert_eq!(groups(&config).len(), 1);
@@ -16473,7 +16670,7 @@ mod tests {
     {
         let config = temp_dir("waiting-local");
         for name in ["idle", "busy", "untitled", "none", "unstarted"] {
-            create_with(&config, name, &[], &two_environments(), 1).unwrap();
+            create_with(&config, name, &[], &two_environments(), 1, None).unwrap();
             if name != "unstarted" {
                 update_meta(&config, name, |m| {
                     m.orchestrator_terminal = Some(format!("term_{name}"));
@@ -16521,7 +16718,7 @@ mod tests {
     #[test]
     fn the_mark_of_this_macs_leader_is_cleared_once_when_it_works_again_after_it_waited() {
         let config = temp_dir("waiting-clear");
-        create_with(&config, "api-work", &[], &two_environments(), 1).unwrap();
+        create_with(&config, "api-work", &[], &two_environments(), 1, None).unwrap();
         update_meta(&config, "api-work", |m| {
             m.orchestrator_terminal = Some("term_a".into());
         })
@@ -16989,5 +17186,230 @@ mod tests {
             filter_existing_repos("mac-studio", vec![mk("a", "/remote/a"), mk("empty", "")]);
         let names: Vec<&str> = outside.iter().map(|r| r.name.as_str()).collect();
         assert_eq!(names, vec!["a"]);
+    }
+
+    #[test]
+    fn a_profile_name_is_a_plain_folder_name() {
+        for good in [
+            "studio",
+            "private",
+            "a b",
+            "Gamma-2",
+            "あ",
+            &"a".repeat(PROFILE_LIMIT),
+        ] {
+            assert!(check_profile_name(good).is_ok(), "{good:?}");
+        }
+        for bad in [
+            "",
+            ".",
+            "..",
+            ".hidden",
+            "a/b",
+            "/abs",
+            "a\\b",
+            "a\nb",
+            "a\tb",
+            "a\u{1b}[31m",
+            "a\u{200b}b",
+            "a\u{2028}b",
+            &"a".repeat(PROFILE_LIMIT + 1),
+        ] {
+            assert!(check_profile_name(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn the_folder_of_a_profile_is_under_the_home_and_must_be_there() {
+        let home = temp_dir("profile-home");
+        let profiles = home.join(".config/claude/profiles");
+        std::fs::create_dir_all(profiles.join("studio")).unwrap();
+        std::fs::write(profiles.join("a-file"), "x").unwrap();
+        assert_eq!(profile_folder(&home, "studio"), Ok(profiles.join("studio")));
+        for bad in ["gone", "a-file", "../studio", ".hidden", ""] {
+            assert!(profile_folder(&home, bad).is_err(), "{bad:?}");
+        }
+        assert!(profile_folder(&home, "gone").unwrap_err().contains("gone"));
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn the_profiles_of_this_mac_are_its_folders_by_name_without_hidden_ones_or_files() {
+        let home = temp_dir("profile-list");
+        let profiles = home.join(".config/claude/profiles");
+        for name in ["studio", "Private", ".hidden", "a\u{200b}b"] {
+            std::fs::create_dir_all(profiles.join(name)).unwrap();
+        }
+        std::fs::write(profiles.join("a-file"), "x").unwrap();
+        assert_eq!(local_profiles(&home), ["Private", "studio"]);
+        // No profiles folder lists none.
+        assert!(local_profiles(&home.join("nothing")).is_empty());
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn a_profile_that_the_pc_does_not_list_is_refused_with_its_name_and_the_environment() {
+        let listed = ["studio".to_owned(), "private".to_owned()];
+        assert_eq!(check_profile_listed("studio", &listed, "local"), Ok(()));
+        let err = check_profile_listed("gamma", &listed, "dev-server").unwrap_err();
+        assert!(err.contains("gamma") && err.contains("dev-server"), "{err}");
+        assert!(check_profile_listed("studio", &[], "local").is_err());
+        // A name that fails the check is refused even when it is listed.
+        assert!(check_profile_listed(".hidden", &[".hidden".to_owned()], "local").is_err());
+    }
+
+    #[test]
+    fn a_formation_keeps_its_profile_in_its_file_and_a_formation_with_none_writes_no_key() {
+        let config = temp_dir("profile-meta");
+        let made =
+            create_with(&config, "with", &[], &two_environments(), 1, Some("studio")).unwrap();
+        assert_eq!(made.profile.as_deref(), Some("studio"));
+        let plain = create_with(&config, "plain", &[], &two_environments(), 1, None).unwrap();
+        assert_eq!(plain.profile, None);
+        let text =
+            |name: &str| std::fs::read_to_string(dir(&config, name).join(FORMATION_FILE)).unwrap();
+        assert!(text("with").contains("\"profile\": \"studio\""));
+        assert!(!text("plain").contains("profile"));
+        assert_eq!(
+            read_meta(&config, "with").unwrap().profile.as_deref(),
+            Some("studio")
+        );
+        // The list draws it.
+        let list = list_with(&config, &|_, _| Ok(json!({})), &no_pull_env).unwrap();
+        let profiles: Vec<(&str, Option<&str>)> = list
+            .formations
+            .iter()
+            .map(|f| (f.name.as_str(), f.profile.as_deref()))
+            .collect();
+        assert_eq!(profiles, [("plain", None), ("with", Some("studio"))]);
+        // A name that fails the check makes nothing.
+        let err =
+            create_with(&config, "bad", &[], &two_environments(), 1, Some("a/b")).unwrap_err();
+        assert!(err.contains("プロファイル"), "{err}");
+        assert!(!dir(&config, "bad").exists());
+        std::fs::remove_dir_all(&config).unwrap();
+    }
+
+    #[test]
+    fn a_profile_is_recorded_and_taken_away_in_the_file_of_the_formation() {
+        let config = temp_dir("profile-set");
+        create_with(&config, "f", &[], &two_environments(), 1, None).unwrap();
+        set_profile(&config, "f", Some("studio")).unwrap();
+        assert_eq!(
+            read_meta(&config, "f").unwrap().profile.as_deref(),
+            Some("studio")
+        );
+        set_profile(&config, "f", None).unwrap();
+        assert_eq!(read_meta(&config, "f").unwrap().profile, None);
+        // A formation whose folder is gone is not brought back.
+        assert!(set_profile(&config, "gone", Some("studio")).is_err());
+        std::fs::remove_dir_all(&config).unwrap();
+    }
+
+    #[test]
+    fn the_folder_of_the_profile_of_a_formation_is_settled_from_its_file_and_the_home() {
+        let config = temp_dir("profile-folder-config");
+        let home = temp_dir("profile-folder-home");
+        std::fs::create_dir_all(home.join(".config/claude/profiles/studio")).unwrap();
+        create_with(&config, "plain", &[], &two_environments(), 1, None).unwrap();
+        create_with(&config, "with", &[], &two_environments(), 1, Some("studio")).unwrap();
+        create_with(
+            &config,
+            "gone",
+            &[],
+            &two_environments(),
+            1,
+            Some("private"),
+        )
+        .unwrap();
+        // No profile is no folder, even with no home.
+        assert_eq!(formation_profile_folder(&config, "plain", None), Ok(None));
+        assert_eq!(
+            formation_profile_folder(&config, "with", Some(&home)),
+            Ok(Some(home.join(".config/claude/profiles/studio")))
+        );
+        // A folder that is not there refuses before anything is made, and so does no home.
+        let err = formation_profile_folder(&config, "gone", Some(&home)).unwrap_err();
+        assert!(err.contains("private"), "{err}");
+        assert!(formation_profile_folder(&config, "with", None).is_err());
+        // The name in the file is checked again: the leader may write in its folder.
+        let mut meta = read_meta(&config, "with").unwrap();
+        meta.profile = Some("../studio".to_owned());
+        std::fs::write(
+            dir(&config, "with").join(FORMATION_FILE),
+            serde_json::to_string(&meta).unwrap(),
+        )
+        .unwrap();
+        assert!(formation_profile_folder(&config, "with", Some(&home)).is_err());
+        std::fs::remove_dir_all(&config).unwrap();
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn the_profile_is_the_last_argument_of_the_command_of_the_leader_and_only_when_there_is_one() {
+        // A saved environment's: after the projects, in the `"$@"` of the script, in single quotes of its own.
+        let command =
+            orchestrator_command("api-work", &["api".to_owned()], Some("it's studio"), HOST)
+                .unwrap();
+        assert!(
+            command.ends_with(" sh --project 'api' --profile 'it'\\''s studio'"),
+            "{command}"
+        );
+        assert!(!command.contains('\n'));
+        let none = orchestrator_command("api-work", &["api".to_owned()], None, HOST).unwrap();
+        assert!(!none.contains("--profile"));
+        // This Mac's.
+        let program = Path::new(PROGRAM_HERE);
+        assert_eq!(
+            local_orchestrator_command("api-work", &["api".to_owned()], Some("studio"), program)
+                .unwrap(),
+            "exec '/Applications/tsunagiai.app/Contents/MacOS/tsunagiai-mcp' --formation-start api-work --project 'api' --profile 'studio'"
+        );
+        assert!(!local_orchestrator_command("api-work", &[], None, program)
+            .unwrap()
+            .contains("--profile"));
+        for bad in ["", ".hidden", "a/b", "a\\b", "a\nb"] {
+            assert!(
+                orchestrator_command("api-work", &[], Some(bad), HOST).is_err(),
+                "{bad:?}"
+            );
+            assert!(
+                local_orchestrator_command("api-work", &[], Some(bad), program).is_err(),
+                "{bad:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_claude_child_with_a_profile_starts_under_env_and_any_other_child_is_as_before() {
+        let plugin = Path::new("/c/plugins");
+        let settings = Path::new("/c/settings-web-2.json");
+        let plain = child_command(FormationAgent::Claude, "web-2", plugin, settings, None);
+        assert!(plain.starts_with("claude -n web-2 "), "{plain}");
+        let dir = Path::new("/Users/me/.config/claude/profiles/it's studio");
+        let with = child_command(FormationAgent::Claude, "web-2", plugin, settings, Some(dir));
+        assert_eq!(
+            with,
+            format!(
+                "env CLAUDE_CONFIG_DIR='/Users/me/.config/claude/profiles/it'\\''s studio' {plain}"
+            )
+        );
+        // Codex has no Claude Code profile.
+        assert_eq!(
+            child_command(FormationAgent::Codex, "web-2", plugin, settings, Some(dir)),
+            child_command(FormationAgent::Codex, "web-2", plugin, settings, None)
+        );
+        // The terminal runs that command.
+        let args = terminal_create_args(
+            "/w/a",
+            FormationAgent::Claude,
+            "web-2",
+            plugin,
+            settings,
+            Some(dir),
+            "local",
+        );
+        let at = args.iter().position(|a| a == "--command").unwrap();
+        assert_eq!(args[at + 1], with);
     }
 }
