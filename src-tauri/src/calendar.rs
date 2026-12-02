@@ -265,6 +265,8 @@ struct RawEvent {
     /// The ID of the event (of one occurrence of a repeating event), and of the calendar it is on.
     event_id: String,
     calendar_id: String,
+    /// Whether the event is on a calendar the user owns (`CalendarEntry::is_mine`).
+    mine: bool,
     /// Whether the user may change or delete it (`can_change`).
     editable: bool,
     /// Background color of the calendar the event is on.
@@ -305,6 +307,7 @@ impl RawEvent {
             account: account.to_owned(),
             event_id: e.id,
             calendar_id: cal.id.clone(),
+            mine: cal.is_mine(),
             editable: can_change(cal.is_mine(), organizer_is_self(&e.organizer)),
             color: cal.background_color.clone(),
             calendar: cal.summary.clone().unwrap_or_else(|| cal.id.clone()),
@@ -376,6 +379,9 @@ pub struct Info {
     event_id: String,
     #[serde(default)]
     calendar_id: String,
+    /// Whether the event is on a calendar the user owns (`accessRole` is `owner`). Absent in a cache an older version wrote (`false`).
+    #[serde(default)]
+    mine: bool,
     /// Whether the user may change or delete the event: they organized it, on a calendar they own. Absent in a cache an older version wrote (`false`).
     #[serde(default)]
     editable: bool,
@@ -427,6 +433,7 @@ impl Info {
             summary: e.summary.clone(),
             event_id: e.event_id.clone(),
             calendar_id: e.calendar_id.clone(),
+            mine: e.mine,
             editable: e.editable,
             color: e.color.clone(),
             account: e.account.clone(),
@@ -741,7 +748,7 @@ pub struct EventNotice {
     stage: u8,
 }
 
-/// The events that C-8 tells of at `now`, the one that starts first first. Only a timed event is given, so an all-day one is never told of.
+/// The events that C-8 tells of at `now`, the one that starts first first. Only a timed event on a calendar the user owns (`mine`) is told of, so an all-day one or one on another calendar is never told of.
 /// An event that is not declined is told of from 5 minutes before its start to its start. One with a Google Meet link is told of after its start too, until its end: it stays until the owner has pressed a button of its card, and goes at its end whether or not one was pressed. One whose end cannot be read is gone at its start.
 /// Each notice carries its stage (`5` while more than 1 minute remains, `1` from 1 minute before the start onward, including after the start for a Meet event).
 /// An event that runs past midnight has an item on each day, and is told of once.
@@ -750,6 +757,9 @@ fn event_notices(events: &[TimedItem], now: DateTime<Utc>) -> Vec<EventNotice> {
     let mut found: Vec<(DateTime<FixedOffset>, EventNotice)> = Vec::new();
     for item in events {
         let info = &item.info;
+        if !info.mine {
+            continue;
+        }
         let Ok(start) = DateTime::parse_from_rfc3339(&info.start) else {
             continue;
         };
@@ -1129,10 +1139,10 @@ fn parse_range<Tz: TimeZone>(tz: &Tz, from: &str, to: &str) -> Result<(String, S
     range_bounds(tz, from, to + Duration::days(1)).ok_or("日付の範囲を求められません".into())
 }
 
-/// Puts the titled copy of an event first, so dropping the later copies keeps it.
-/// A calendar shared as free/busy only gives its events no title.
+/// Puts a copy on a calendar the user owns first, and then the titled copy, so dropping the later copies keeps it.
+/// A calendar shared as free/busy only gives its events no title, and an event on both the user's own calendar and someone else's must keep `mine: true` for C-8.
 fn titled_first(events: &mut [RawEvent]) {
-    events.sort_by_key(|e| e.summary.is_empty());
+    events.sort_by_key(|e| (!e.mine, e.summary.is_empty()));
 }
 
 /// Whether `e` repeats an event already seen: the same event on several accounts has one iCalUID and time.
@@ -3131,6 +3141,7 @@ mod tests {
             account: "a@example.com".into(),
             event_id: "ev".into(),
             calendar_id: "id@example.com".into(),
+            mine: true,
             editable: false,
             color: None,
             calendar: "c".into(),
@@ -3155,6 +3166,7 @@ mod tests {
             summary: summary.into(),
             event_id: "ev".into(),
             calendar_id: "id@example.com".into(),
+            mine: true,
             editable: false,
             color: color.map(Into::into),
             account: "a@example.com".into(),
@@ -4132,6 +4144,95 @@ mod tests {
     fn the_command_refuses_a_time_it_cannot_read() {
         assert!(calendar_notices(vec![], i64::MAX).is_err());
         assert_eq!(calendar_notices(vec![], 0).unwrap(), vec![]);
+    }
+
+    #[test]
+    fn only_events_on_my_calendars_are_told_of() {
+        let plain = timed("2026-10-29T10:00:00+09:00", "2026-10-29T10:30:00+09:00");
+        let other = RawEvent {
+            mine: false,
+            event_id: "other".into(),
+            ..plain.clone()
+        };
+        let other_meet = RawEvent {
+            mine: false,
+            event_id: "other-meet".into(),
+            ..meet(plain.clone())
+        };
+        let mine = RawEvent {
+            mine: true,
+            event_id: "mine".into(),
+            ..plain
+        };
+        let items = notice_items(vec![other, other_meet, mine]);
+        let got: Vec<_> = event_notices(&items, at("2026-10-29T00:57:00Z"))
+            .iter()
+            .map(|n| n.event.info.event_id.clone())
+            .collect();
+        assert_eq!(got, vec!["mine".to_string()]);
+        // Even with a Meet link, an event on another calendar is not told of after its start.
+        assert_eq!(told(&items, "2026-10-29T01:05:00Z"), vec![]);
+        // `RawEvent::from_api` sets `mine` from `accessRole == "owner"`.
+        let ev: ApiEvent = serde_json::from_str(
+            r#"{"id":"e1","summary":"s","start":{"dateTime":"2026-10-29T10:00:00+09:00"},"end":{"dateTime":"2026-10-29T10:30:00+09:00"}}"#,
+        )
+        .unwrap();
+        let owner_cal = cal(None);
+        let reader_cal = CalendarEntry {
+            access_role: Some("reader".into()),
+            ..cal(None)
+        };
+        let ev_other: ApiEvent = serde_json::from_str(
+            r#"{"id":"e2","summary":"s","start":{"dateTime":"2026-10-29T10:00:00+09:00"},"end":{"dateTime":"2026-10-29T10:30:00+09:00"}}"#,
+        )
+        .unwrap();
+        assert!(
+            RawEvent::from_api(ev, "a@example.com", &owner_cal)
+                .unwrap()
+                .mine
+        );
+        assert!(
+            !RawEvent::from_api(ev_other, "a@example.com", &reader_cal)
+                .unwrap()
+                .mine
+        );
+    }
+
+    #[test]
+    fn a_duplicate_event_keeps_the_my_calendar_copy_and_is_told_of() {
+        let mut other = timed("2026-10-29T10:00:00+09:00", "2026-10-29T10:30:00+09:00");
+        other.mine = false;
+        other.ical_uid = "dup-uid".into();
+        other.calendar = "他のカレンダー".into();
+        other.summary = "定例".into();
+        let mine = RawEvent {
+            mine: true,
+            calendar: "仕事".into(),
+            ..other.clone()
+        };
+        let mut events = vec![other, mine];
+        titled_first(&mut events);
+        let items = notice_items(events);
+        assert_eq!(items.len(), 1);
+        assert!(items[0].info.mine);
+        assert_eq!(items[0].info.calendar, "仕事");
+        assert_eq!(told(&items, "2026-10-29T00:57:00Z"), vec![(3, false, 5)]);
+    }
+
+    #[test]
+    fn week_from_an_older_cache_without_mine_deserializes() {
+        let w: Week = serde_json::from_str(
+            r#"{"weekStart":"2026-10-25",
+                "allDay":[{"day":1,"summary":"s","color":null,"account":"a@example.com"}],
+                "timed":[{"day":4,"startMin":600,"endMin":630,"left":0,"width":1000,"layer":0,
+                          "summary":"s","color":null,"account":"a@example.com",
+                          "start":"2026-10-29T10:00:00+09:00","end":"2026-10-29T10:30:00+09:00"}],
+                "needsLogin":[],"failed":{},"calendarFailed":[]}"#,
+        )
+        .unwrap();
+        assert!(!w.all_day[0].info.mine);
+        assert!(!w.timed[0].info.mine);
+        assert_eq!(told(&w.timed, "2026-10-29T00:57:00Z"), vec![]);
     }
 
     #[test]

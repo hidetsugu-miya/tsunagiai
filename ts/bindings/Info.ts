@@ -11,6 +11,10 @@ export type Info = { summary: string,
  */
 eventId: string, calendarId: string, 
 /**
+ * Whether the event is on a calendar the user owns (`accessRole` is `owner`). Absent in a cache an older version wrote (`false`).
+ */
+mine: boolean, 
+/**
  * Whether the user may change or delete the event: they organized it, on a calendar they own. Absent in a cache an older version wrote (`false`).
  */
 editable: boolean, 

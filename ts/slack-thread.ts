@@ -557,7 +557,7 @@ function selectAssistant(tab: "claude" | "orca") {
 // The width of a divider (`.split-bar`) is left out twice: the one of the list of channels and the one of the pane.
 const BODY_MIN = 600;
 const PANE_START = 0.3;
-const DIVIDER = 7;
+const DIVIDER = 1;
 
 export function initSlackThread() {
   handoff = new HandoffPane({

@@ -341,6 +341,7 @@ export function weekOfToday(firstDay = 0): Week {
     summary,
     eventId: "",
     calendarId: "",
+    mine: true,
     editable: false,
     color: null,
     account,

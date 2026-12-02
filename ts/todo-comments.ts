@@ -30,9 +30,36 @@ const sending = new Set<string>();
 const folded = new Set<string>();
 // The comments whose delete is on its way: a fetch that answers meanwhile may still hold them, and does not bring them back.
 const removing = new Set<string>();
+// Monotonic counter incremented when a `load` starts; paired with `removed` so a `load` started before a delete finished cannot bring the deleted comment back.
+let loadSeq = 0;
+// Per task, comments whose delete finished at `loadSeq`: a `load` with `seq <= removedAt` still excludes them, and a later successful `load` (`seq > removedAt`) prunes them.
+const removed = new Map<string, Map<string, number>>();
 // Per task, the comments being edited (comment ID -> text in its textarea) and those whose update is on its way.
 const edits = new Map<string, Map<string, string>>();
 const saving = new Map<string, Set<string>>();
+
+function markRemoved(taskId: string, commentId: string, seq: number) {
+  let map = removed.get(taskId);
+  if (!map) {
+    map = new Map();
+    removed.set(taskId, map);
+  }
+  map.set(commentId, seq);
+}
+
+function isRemovedFor(taskId: string, commentId: string, seq: number) {
+  const removedAt = removed.get(taskId)?.get(commentId);
+  return removedAt !== undefined && seq <= removedAt;
+}
+
+function pruneRemoved(taskId: string, beforeSeq: number) {
+  const map = removed.get(taskId);
+  if (!map) return;
+  for (const [id, removedAt] of map) {
+    if (removedAt < beforeSeq) map.delete(id);
+  }
+  if (map.size === 0) removed.delete(taskId);
+}
 
 function editsOf(taskId: string) {
   let map = edits.get(taskId);
@@ -95,6 +122,7 @@ export function dropComments(taskId: string) {
   views.delete(taskId);
   edits.delete(taskId);
   saving.delete(taskId);
+  if (!loading.has(taskId)) removed.delete(taskId);
 }
 
 // The task whose 「ファイルを添付」 was pressed last: the file the picker gives is for it.
@@ -175,6 +203,8 @@ async function removeComment(taskId: string, c: Comment) {
   else if (refetch) {
     const v = views.get(taskId);
     if (v) load(taskId, v.projectId);
+  } else if (views.has(taskId) || loading.has(taskId)) {
+    markRemoved(taskId, c.id, loadSeq);
   }
 }
 
@@ -374,6 +404,7 @@ function filePicker() {
 
 async function load(taskId: string, projectId: string) {
   if (loading.has(taskId)) return;
+  const seq = ++loadSeq;
   loading.add(taskId);
   failures.delete(taskId);
   setNotice(noticeKey(taskId), null);
@@ -386,12 +417,14 @@ async function load(taskId: string, projectId: string) {
     else {
       // A comment added while this was on its way is not in the answer, which may be older: it stays.
       const added = (held.get(taskId) ?? []).filter((c) => !before.has(c.id) && !answer.some((a) => a.id === c.id));
-      held.set(taskId, [...answer.filter((a) => !removing.has(a.id)), ...added]);
+      held.set(taskId, [...answer.filter((a) => !removing.has(a.id) && !isRemovedFor(taskId, a.id, seq)), ...added]);
+      pruneRemoved(taskId, seq);
     }
   } catch (e) {
     failures.set(taskId, String(e));
   }
   loading.delete(taskId);
+  if (!views.has(taskId)) removed.delete(taskId);
   redraw(taskId);
   // A token is needed: the load of the Todo screen shows the form for it.
   if (tokenNeeded) loadTodo();
