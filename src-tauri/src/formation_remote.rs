@@ -1226,6 +1226,19 @@ fn push_handler(app: tauri::AppHandle, config: PathBuf, environment: String) -> 
     Arc::new(move |request| {
         let (app, config, environment) = (app.clone(), config.clone(), environment.clone());
         Box::pin(async move {
+            if let Some(parsed) = crate::mcp_auth::parse_auth_push(&request) {
+                use tauri_plugin_opener::OpenerExt;
+                let validated = parsed?;
+                let listener =
+                    crate::mcp_auth::CallbackListener::bind(validated.callback_port).await?;
+                app.opener()
+                    .open_url(&validated.url, None::<&str>)
+                    .map_err(|e| format!("ブラウザを開けません: {e}"))?;
+                let callback_url = listener
+                    .wait(&validated, crate::mcp_auth::AUTH_TIMEOUT)
+                    .await?;
+                return Ok(Some(serde_json::json!({ "callbackUrl": callback_url })));
+            }
             if let Some(push) = database::query::DbPush::of(&request) {
                 let sessions = tauri::Manager::state::<database::session::Sessions>(&app);
                 let scripts = tauri::Manager::state::<database::script::Scripts>(&app);

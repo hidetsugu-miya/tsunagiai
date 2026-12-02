@@ -98,6 +98,14 @@ const PLUGINS_APPLY_ACK_TIMEOUT: Duration = PLUGINS_APPLY_ACK;
 const PLUGINS_APPLY_ACK_TIMEOUT: Duration = Duration::from_secs(2);
 /// How long `Hub::push` takes in all for a `plugins.apply`.
 const PLUGINS_APPLY_WAIT: Duration = Duration::from_secs(195);
+/// How long the daemon waits for the app's answer to a `mcp.auth_browser` (A-54): covers `mcp_auth::AUTH_TIMEOUT` (300 seconds) with room to spare so the app's own timeout message arrives first.
+const MCP_AUTH_ACK: Duration = Duration::from_secs(310);
+#[cfg(not(test))]
+const MCP_AUTH_ACK_TIMEOUT: Duration = MCP_AUTH_ACK;
+#[cfg(test)]
+const MCP_AUTH_ACK_TIMEOUT: Duration = Duration::from_secs(2);
+/// How long `Hub::push` takes in all for a `mcp.auth_browser`.
+const MCP_AUTH_WAIT: Duration = Duration::from_secs(315);
 /// The pushes that wait for the connection at once.
 const PUSH_QUEUE: usize = 8;
 /// The most bytes of the value a handler gives back for one push; more is answered as a refusal, so that the answer (and the daemon's reply to the `tsunagiai-mcp`) stays under `MAX_PAYLOAD`.
@@ -986,6 +994,11 @@ fn waits(request: &PushRequest) -> PushWaits {
         PushWaits {
             ack: PLUGINS_APPLY_ACK_TIMEOUT,
             whole: PLUGINS_APPLY_WAIT,
+        }
+    } else if request.method == crate::mcp_auth::PUSH_METHOD {
+        PushWaits {
+            ack: MCP_AUTH_ACK_TIMEOUT,
+            whole: MCP_AUTH_WAIT,
         }
     } else {
         PushWaits {
@@ -3661,6 +3674,12 @@ mod tests {
         assert!(apply.whole > apply.ack);
         assert!(PLUGINS_APPLY_ACK > crate::formation_remote::PLUGINS_SEND_WAIT);
         assert!(PLUGINS_APPLY_WAIT > PLUGINS_APPLY_ACK);
+        // `mcp.auth_browser` waits long enough for the owner to complete browser OAuth (`mcp_auth::AUTH_TIMEOUT`).
+        let auth = waits(&request(crate::mcp_auth::PUSH_METHOD));
+        assert!(auth.ack > other.ack && auth.whole > other.whole);
+        assert!(auth.whole > auth.ack);
+        assert!(MCP_AUTH_ACK > crate::mcp_auth::AUTH_TIMEOUT);
+        assert!(MCP_AUTH_WAIT > MCP_AUTH_ACK);
     }
 
     #[tokio::test]
