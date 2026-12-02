@@ -2967,6 +2967,28 @@ describe("todo detail comments", () => {
     await expect($("#todo-detail .c-count")).toHaveText("3");
   });
 
+  it("does not bring a deleted comment back when an earlier fetch answers after the delete succeeded", async () => {
+    await openReport();
+    await waitForCount(rows, 3);
+    const fetch = await mock("todoist_comments", holds);
+    await $("#nav-mail").click();
+    await $("#nav-todo").click();
+    await waitForCalls(fetch);
+    const del = await mock("todoist_delete_comment", holds);
+    await openMenuOf(2);
+    await $(deleteItem).click();
+    await $(deleteItem).click();
+    expect(await waitForCalls(del)).toEqual([{ id: "c2" }]);
+    await waitForCount(rows, 2);
+    await release(del, true);
+    // The earlier fetch answers after the delete succeeded and still contains c2, plus a new comment c4 to confirm the answer was applied.
+    await release(fetch, [...thread, comment("c4", "Carol Example", "Fresh")]);
+    await waitForCount(rows, 3);
+    expect(await textsOf("#todo-detail .c-author")).toEqual(["Alice Example", "Alice Example", "Carol Example"]);
+    await expect($("#todo-detail .comments")).not.toHaveText(expect.stringContaining("See attached"));
+    await expect($("#todo-detail .c-count")).toHaveText("3");
+  });
+
   it("edits a comment in place with its Markdown text, disables the controls while saving, and redraws it from todoist_update_comment", async () => {
     await openReport();
     await waitForCount(rows, 3);
