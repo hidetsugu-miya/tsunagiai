@@ -35,7 +35,7 @@ import { drawOrcaTodoList, initOrcaTodo, orcaTodoShown, syncOrcaTodo } from "./o
 import { showMail } from "./mail-window.js";
 import { todoState } from "./todo-data.js";
 import { showTodo } from "./todo-window.js";
-import { applyTerminalFont, applyTerminalTheme, hideTerminals, initOrcaTerminal, pathToFileUri, showTerminals, type TermPathAction, type TermSource } from "./orca-terminal.js";
+import { applyTerminalFont, applyTerminalTheme, fileUriToHtmlPath, hideTerminals, initOrcaTerminal, pathToFileUri, showTerminals, type TermPathAction, type TermSource } from "./orca-terminal.js";
 
 const OWNER = "orca-popout";
 const MODES: readonly [FilesMode, string, string][] = [
@@ -145,14 +145,19 @@ function showTerminal(tab: PopoutTab & { content: { kind: "claude" | "terminal" 
   showTerminals([{ id: handle, source, host: $("popout-term") }], handle, OWNER);
 }
 
-// A `file:` link ⌘+clicked in a terminal (A-8, A-46, #1692): Rust gives its path inside the worktree of the terminal (and refuses one outside it, which opens on this machine via `orca_link_open`), then an HTML file (`.html` or `.htm`) opens in the default browser (A-31), and any other file opens in the main window's work pane (`orca_popout_open_file`).
+// A `file:` link ⌘+clicked in a terminal (A-8, A-46, #1692, #1796): Rust gives its path inside the worktree of the terminal; outside the worktree, this machine opens via `orca_link_open`, and a saved environment opens HTML links via `orca_remote_html_open` while refusing non-HTML links. Inside the worktree, an HTML file (`.html` or `.htm`) opens in the default browser (A-31), and any other file opens in the main window's work pane (`orca_popout_open_file`).
 async function openTerminalLink(source: TermSource, uri: string) {
   const { path, environment } = source;
   let relative: string;
   try {
     relative = await invoke("orca_link_relative", { uri, path });
   } catch (e) {
-    if (environment !== null) throw e;
+    if (environment !== null) {
+      const htmlPath = fileUriToHtmlPath(uri);
+      if (htmlPath === null) throw e;
+      await invoke("orca_remote_html_open", { path: htmlPath, environment });
+      return;
+    }
     await invoke("orca_link_open", { uri });
     return;
   }
@@ -160,14 +165,18 @@ async function openTerminalLink(source: TermSource, uri: string) {
   else await invoke("orca_popout_open_file", { path, relative });
 }
 
-// A plain-text file path right-clicked in a popped-out terminal (A-8, A-46, #1759).
+// A plain-text file path in a popped-out terminal (A-8, A-46, #1759, #1796).
 async function openTerminalPath(source: TermSource, target: OrcaTermPath, action: TermPathAction) {
-  if (action === "outside") {
-    await invoke("orca_link_open", { uri: pathToFileUri(target.path) });
+  if (target.kind === "outside") {
+    if (target.html) await invoke("orca_remote_html_open", { path: target.path, environment: source.environment });
+    else await invoke("orca_link_open", { uri: pathToFileUri(target.path) });
     return;
   }
-  if (action === "preview") await invoke("orca_file_open_in_browser", { path: source.path, relative: target.path, environment: source.environment });
-  else await invoke("orca_popout_open_file", { path: source.path, relative: target.path });
+  if (action === "browser" || action === "preview") {
+    await invoke("orca_file_open_in_browser", { path: source.path, relative: target.path, environment: source.environment });
+  } else {
+    await invoke("orca_popout_open_file", { path: source.path, relative: target.path });
+  }
 }
 
 // The icon of the header: the one the tab has in its pane.

@@ -486,7 +486,7 @@ export interface Commands {
   orca_link_relative: { args: { uri: string; path: string }; result: string };
   // A-8: opens the file of the `file:` link `uri`, for a link ⌘+clicked in a terminal of this machine that names a file outside the worktree: a regular HTML file (`.html` or `.htm`, also what a symbolic link leads to) with `open`, any other file in Zed (`open -a Zed`). Fails with the message when the link names no file (a `..`, a control character), the file is missing, or Zed is not installed.
   orca_link_open: { args: { uri: string }; result: null };
-  // A-8 (#1758): checks whether each entry in `texts` (an absolute path or a path relative to the worktree `path`, taken from terminal text) names an existing file, and answers in the same order whether each is inside (relative path) or outside (absolute path, this machine only) the worktree and whether it is HTML; null for invalid paths, directories, missing files, paths outside the worktree in a saved environment, and entries past the batch cap.
+  // A-8 (#1758, #1795): checks whether each entry in `texts` (an absolute path or a path relative to the worktree `path`, taken from terminal text) names an existing file, and answers in the same order whether each is inside (relative path) or outside (absolute path; on a saved environment only validated HTML paths) the worktree and whether it is HTML; null for invalid paths, directories, missing files, non-HTML paths outside the worktree in a saved environment, and entries past the batch cap.
   orca_term_path: { args: { texts: string[]; path: string; environment: string | null }; result: (OrcaTermPath | null)[] };
   // A-12: whether this machine's Orca is paired (the pairing is in the keychain, never returned). Asks Orca nothing.
   orca_pairing_status: { args: undefined; result: OrcaPairing };
@@ -679,6 +679,8 @@ export interface Commands {
   orca_file_download: { args: { path: string; relative: string; environment: string | null }; result: string | null };
   // A-31: opens the HTML file `relative` of the worktree in the default browser of this PC, from the server of the app. It answers nothing: the address is never given to the page.
   orca_file_open_in_browser: { args: { path: string; relative: string; environment: string | null }; result: null };
+  // A-31 (#1795): opens an HTML file outside any worktree in the default browser of this PC (locally via `open` when it exists on this Mac, otherwise fetched from the saved environment's `tsunagiai-mcp --serve` and served by the A-31 server).
+  orca_remote_html_open: { args: { path: string; environment: string | null }; result: null };
   // A-31: starts the same server and answers the address of the HTML file `relative` of the worktree, for the preview frame of the editor only.
   orca_file_preview_url: { args: { path: string; relative: string; environment: string | null }; result: string };
   // A-45: the checks of A-31 again for a request to open a preview that came from outside the app: the file is an HTML file inside the worktree, and the worktree is one of the target's list read just now. It starts no server.

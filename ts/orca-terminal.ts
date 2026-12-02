@@ -74,11 +74,23 @@ const TRAILING_PUNCT = /[.,!~]+$/;
 // A single-segment file name (no `/`) must carry a letter-starting extension so plain words and version numbers are skipped.
 const SINGLE_FILE_REGEX = /^[^/.][^/]*\.[A-Za-z][A-Za-z0-9_-]{0,15}$/;
 
-// Which action the owner picked from the right-click menu of a plain-text path in a terminal (A-8, #1759).
-export type TermPathAction = "preview" | "editor" | "outside";
+// Which action was triggered on a plain-text path in a terminal (A-8, #1759, #1796): right-click menu items (`preview`, `editor`, `outside`) or ⌘+left-click on an HTML path (`browser`).
+export type TermPathAction = "preview" | "editor" | "outside" | "browser";
 
 // Turns an absolute POSIX path into a `file://` URI for `orca_link_open`, percent-encoding each segment.
 export const pathToFileUri = (path: string) => `file://${path.split("/").map(encodeURIComponent).join("/")}`;
+
+// Extracts a decoded POSIX path from a `file:` URI when its name ends with `.html` or `.htm` (case-insensitive), else null (A-8, #1796).
+export function fileUriToHtmlPath(uri: string): string | null {
+  try {
+    const url = new URL(uri);
+    if (url.protocol !== "file:") return null;
+    const path = decodeURIComponent(url.pathname);
+    return path.startsWith("/") && /\.html?$/i.test(path) ? path : null;
+  } catch {
+    return null;
+  }
+}
 
 // Where a terminal comes from: the stream of a saved environment or of this machine's paired Orca, a mirror (of this machine, or of a saved environment that is not streamed), or a pseudo terminal that tsunagiai opened itself for Claude Code (`pty`, A-36: `handle` is the id of the pane).
 // `path` is the worktree the terminal runs in and `environment` where the terminal's row is (null: this machine), where a file dropped on it is put (A-10); a pty has neither ("" and null) and takes files only when `pty.builtinTools` is true and `pty.attach` is provided (A-51).
@@ -514,7 +526,12 @@ function newInstance(source: TermSource, owner: string): Instance {
           links.push({
             range: { start: { x: first.startX, y: first.y }, end: { x: last.endX, y: last.y } },
             text: c.text,
-            activate: () => {},
+            activate: (event) => {
+              if (!event.metaKey || event.ctrlKey || event.altKey || event.button !== 0 || !hit.html) return;
+              if (instance.source.path === "" || !DEVELOPMENT_OWNERS.has(instance.owner)) return;
+              onTermPath(instance.source, hit, "browser");
+              term.clearSelection();
+            },
             hover: () => {
               hoveredPath = hit;
             },
