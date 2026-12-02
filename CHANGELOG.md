@@ -3,6 +3,10 @@
 The newest version comes first.
 The project was named cookup until v0.14.6, and cookapps until v0.80.0.
 
+## v0.110.0
+
+A-54: `tsunagiai-mcp` に `mcp_auth` ツールを追加し、開発画面のリーダーや設定済みの Claude Code から OAuth が必要な MCP サーバーのブラウザ認証を行えるようにした（#1820、#1821）。任意の URL は受け付けず、`claude mcp login --no-browser` を起動して `https://` の認可 URL とローカルの `redirect_uri` を検証したうえでこの Mac の既定のブラウザを開き、保存した環境の PC では Mac 側でコールバック URL を受け取ってリモート PC へ中継する。
+
 ## v0.109.11
 
 A-48: 開発画面の左ペイン最下部のドックにある「AI 使用量」と「リソース」をそれぞれ枠線付きのカードで囲み、上の区切り線を濃くして、見出し・行・補助文字とアイコンをひと回り大きくした（#1815）。
