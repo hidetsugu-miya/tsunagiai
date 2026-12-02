@@ -45,7 +45,17 @@ function machineRow(m: MachineResources, index: number) {
   return button;
 }
 
+let dockKey = "";
+
+function dockKeyOf(list: MachineResources[] | null): string {
+  if (!list || list.length === 0) return "";
+  return JSON.stringify(list.map((m) => [m.name, m.error === null, m.cpuPercent, m.memoryPercent]));
+}
+
 function drawDock() {
+  const key = dockKeyOf(resources);
+  if (key === dockKey) return;
+  dockKey = key;
   const box = $("orca-resources");
   if (!resources || resources.length === 0) {
     box.hidden = true;

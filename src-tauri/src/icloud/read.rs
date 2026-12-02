@@ -243,10 +243,36 @@ fn scan_window(folder: Folder) -> u32 {
     }
 }
 
+/// Matches `key` against `raws` using header-only parsing (avoiding cloning `Raw` or full MIME body parsing), returning the `(folder, uid)` pairs of the matched thread.
+fn match_thread_uids<'a>(
+    parser: &MessageParser,
+    key: &str,
+    raws: impl IntoIterator<Item = &'a Raw>,
+) -> Option<Vec<(Folder, u32)>> {
+    let refs: Vec<&Raw> = raws.into_iter().collect();
+    let raw_nodes: Vec<Node> = refs
+        .iter()
+        .map(|raw| {
+            let msg = parser.parse_headers(&raw.bytes).unwrap_or_default();
+            node(raw, &msg)
+        })
+        .collect();
+    let (nodes, groups) = group_with_linked(&raw_nodes);
+    let found = find_group(&groups, &raw_nodes, &nodes, key)?;
+    Some(
+        found
+            .members
+            .iter()
+            .map(|&i| (refs[i].folder, refs[i].uid))
+            .collect(),
+    )
+}
+
 /// Fallback when `UID SEARCH HEADER` found no matching thread for `key`: scans `HEADERS` of the newest window of each folder,
 /// matches the thread locally, and fetches `what` for the matched UIDs when `what != HEADERS`.
 async fn scan_thread_in<S: Io>(
     session: &mut Session<S>,
+    parser: &MessageParser,
     key: &str,
     folders: &[Folder],
     what: &str,
@@ -255,11 +281,17 @@ async fn scan_thread_in<S: Io>(
     let mut scanned: Vec<Raw> = Vec::new();
     let mut last_examined: Option<(Folder, u32)> = None;
     for &folder in folders {
-        let Some(mailbox) = examine(session, folder).await?.filter(|m| m.exists > 0) else {
+        let Some(mailbox) = examine(session, folder).await? else {
+            // EXAMINE returning NO leaves no mailbox selected (RFC 3501 §6.3.2).
+            last_examined = None;
             continue;
         };
         let validity = mailbox.uid_validity.unwrap_or(0);
+        // Even an empty folder becomes the selected mailbox on EXAMINE OK.
         last_examined = Some((folder, validity));
+        if mailbox.exists == 0 {
+            continue;
+        }
         let first = mailbox
             .exists
             .saturating_sub(scan_window(folder) - 1)
@@ -286,17 +318,7 @@ async fn scan_thread_in<S: Io>(
     if scanned.is_empty() {
         return Ok(());
     }
-    let combined: Vec<Raw> = mails
-        .iter()
-        .cloned()
-        .chain(scanned.iter().cloned())
-        .collect();
-    let Some(matched) = with_thread(key, &combined, |_, members| {
-        members
-            .iter()
-            .map(|m| (m.raw.folder, m.raw.uid))
-            .collect::<Vec<_>>()
-    }) else {
+    let Some(matched) = match_thread_uids(parser, key, mails.iter().chain(&scanned)) else {
         return Ok(());
     };
     if what == HEADERS {
@@ -393,8 +415,8 @@ pub(super) async fn thread_mails_in<S: Io>(
         }
         frontier = next;
     }
-    if with_thread(key, &mails, |_, _| ()).is_none() {
-        scan_thread_in(session, key, folders, what, &mut mails).await?;
+    if match_thread_uids(&parser, key, mails.iter()).is_none() {
+        scan_thread_in(session, &parser, key, folders, what, &mut mails).await?;
     }
     Ok(mails)
 }
@@ -1040,6 +1062,58 @@ mod tests {
             .count();
         assert_eq!(uid_fetches_for_headers, 0, "{seen:?}");
         assert_eq!(headers_only.len(), 3);
+    }
+
+    #[tokio::test]
+    async fn header_scan_re_examines_inbox_when_sent_folder_is_empty_or_missing() {
+        let inbox_mail = || Stored {
+            uid: 10,
+            flags: "\\Seen",
+            date: "27-Nov-2026 10:00:00 +0900",
+            raw: mail(Some("solo@x"), &[], ALICE, ME, "Solo", "solo body"),
+        };
+        // Case 1: Sent Messages exists with 0 messages.
+        let (stream, server) = serve_with(
+            vec![
+                Box {
+                    name: "INBOX",
+                    validity: 1700,
+                    mails: vec![inbox_mail()],
+                },
+                Box {
+                    name: "Sent Messages",
+                    validity: 1800,
+                    mails: vec![],
+                },
+            ],
+            false,
+        )
+        .await;
+        let mut session = login_session(stream, ME, "pw").await.unwrap();
+        let mails = thread_mails(&mut session, "solo@x").await.unwrap();
+        let _ = session.logout().await;
+        server.await.unwrap();
+        let detail = thread(&thread_id("solo@x"), ME, &mails, false).unwrap();
+        assert_eq!(detail.messages.len(), 1);
+        assert_eq!(detail.messages[0].body.trim(), "solo body");
+
+        // Case 2: Sent Messages does not exist (EXAMINE returns NO).
+        let (stream, server) = serve_with(
+            vec![Box {
+                name: "INBOX",
+                validity: 1700,
+                mails: vec![inbox_mail()],
+            }],
+            false,
+        )
+        .await;
+        let mut session = login_session(stream, ME, "pw").await.unwrap();
+        let mails = thread_mails(&mut session, "solo@x").await.unwrap();
+        let _ = session.logout().await;
+        server.await.unwrap();
+        let detail = thread(&thread_id("solo@x"), ME, &mails, false).unwrap();
+        assert_eq!(detail.messages.len(), 1);
+        assert_eq!(detail.messages[0].body.trim(), "solo body");
     }
 
     #[tokio::test]
