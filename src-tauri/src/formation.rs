@@ -6423,7 +6423,7 @@ fn terminal_is_gone(
 /// The terminal of the orchestrator of `formation` (A-37): the one the file records when it is still in that Orca's `terminal list` (of every terminal), else a new one. With `restart` the recorded one is closed first, so that the new one starts Claude Code again; one that cannot be closed and is still listed stops the restart, because a new terminal beside it would run a second orchestrator.
 /// A new terminal is made in the floating terminal of that PC's Orca (`FLOATING_WORKTREE`), titled with the formation's name, running `orchestrator_command` with the address of that PC (`host_of`: where the server of A-37 listens), which gives the projects to Claude Code as its first instruction (every project in `local`, as the orchestrator of this Mac has it). The app does not wait for Claude Code and sends it nothing: Claude Code first asks whether to trust the folder (its answer is No, exit), and the owner answers that in the terminal the screen shows, which nothing here answers. Only when the terminal is made and its handle is written in `formation.json` (the screen's polls read the PC's record only of a formation that has one, `Meta::orchestrator_terminal`) does the start succeed; a terminal whose handle cannot be recorded is closed, so none is left running with no record. A recorded handle that is no longer listed stays in the file until the new one replaces it, so that the children the orchestrator launched stay in the screen's reads when the start fails. When Claude Code ends, the terminal ends with it (`orchestrator_command` replaces the login shell), so it leaves that list and the next ask makes a new one (#943).
 /// Before a new terminal is made, `send_plugins` puts the owner's plugins of this PC on that PC (`formation_remote::send_plugins`): a failure stops the start with nothing made. A restart sends them before the leader that runs is closed, so a failure leaves that leader running.
-/// A formation of this Mac has its leader in a terminal of this Mac's Orca the same way (the owner's decision of 2026-11-28, #1579: Orca gives the terminal `ORCA_TERMINAL_HANDLE`, by which the orchestration knows the leader), running `local_orchestrator_command` with `local_program` (the `tsunagiai-mcp` beside the app) in place of `host_of`, and nothing is sent: the plugins are this Mac's own.
+/// A formation of this Mac has its leader in a terminal of this Mac's Orca the same way (the owner's decision of 2026-11-28, #1579: Orca gives the terminal `ORCA_TERMINAL_HANDLE`, by which the orchestration knows the leader), running `local_orchestrator_command` with `local_program` (the `tsunagiai-mcp` beside the app) in place of `host_of`, and nothing is sent: the plugins are this Mac's own. The folder of its profile is looked for under `home` (this Mac's home) before a terminal is closed or made (#1836), because the leader finds a missing folder only inside its terminal, which ends with it and leaves no message.
 #[allow(clippy::too_many_arguments)]
 fn start_orchestrator_with(
     config: &Path,
@@ -6434,6 +6434,7 @@ fn start_orchestrator_with(
     host_of: &dyn Fn(&str) -> Result<String, String>,
     send_plugins: &dyn Fn(&str) -> Result<(), String>,
     local_program: &dyn Fn() -> Result<PathBuf, String>,
+    home: Option<&Path>,
 ) -> Result<FormationOrchestrator, String> {
     check_name(formation)?;
     if !dir(config, formation).is_dir() {
@@ -6455,6 +6456,8 @@ fn start_orchestrator_with(
     // The command of a new terminal: on this Mac with the `tsunagiai-mcp` beside the app, on a saved environment with the address of its PC.
     let command = || {
         if here {
+            // The folder of the profile is settled here, before a terminal is closed or made: the leader checks it only inside its own terminal, where a missing folder ends the terminal with the message.
+            formation_profile_folder(config, formation, home).map_err(failed)?;
             let program = local_program().map_err(failed)?;
             local_orchestrator_command(formation, &repos, meta.profile.as_deref(), &program)
         } else {
@@ -6553,6 +6556,7 @@ pub async fn formation_orchestrator(
 ) -> Result<FormationOrchestrator, String> {
     let dir = config_dir(&app)?;
     let version = app.package_info().version.to_string();
+    let home = dirs::home_dir();
     orca::blocking(move || {
         let open = pc_connect(&dir, &version, true);
         start_orchestrator_with(
@@ -6575,6 +6579,7 @@ pub async fn formation_orchestrator(
                     &std::env::current_exe().map_err(|e| e.to_string())?,
                 )
             },
+            home.as_deref(),
         )
     })
     .await?
@@ -14943,6 +14948,7 @@ mod tests {
                 &|_| Ok(HOST.to_owned()),
                 &|_| Ok(()),
                 &|| Ok(PathBuf::from(PROGRAM_HERE)),
+                None,
             )
         }
         fn steps(&self) -> Vec<String> {
@@ -15099,6 +15105,7 @@ mod tests {
                 },
                 &|_| Ok(()),
                 &|| panic!("a leader of a saved environment runs no program of this Mac"),
+                None,
             )
         };
         let refuse = |_: &str| Err("接続先「mac.local」は IP アドレスではありません".to_owned());
@@ -15206,6 +15213,7 @@ mod tests {
             &|_| Ok(HOST.to_owned()),
             &|_| Ok(()),
             &|| panic!("a leader of a saved environment runs no program of this Mac"),
+            None,
         )
         .is_err());
         let steps: Vec<String> = calls.borrow().iter().map(|a| a[..2].join(" ")).collect();
@@ -15235,6 +15243,7 @@ mod tests {
                     send(environment)
                 },
                 &|| panic!("a leader of a saved environment runs no program of this Mac"),
+                None,
             )
         };
         // A send that fails stops the start before a terminal is made: nothing is recorded.
@@ -15288,6 +15297,7 @@ mod tests {
                     }
                 },
                 &|| panic!("a leader of a saved environment runs no program of this Mac"),
+                None,
             )
         };
         // The send fails: no terminal is closed or made, and the recorded one stays.
@@ -15393,6 +15403,7 @@ mod tests {
                 &|_| panic!("a leader of this Mac needs no address"),
                 &|_| panic!("a leader of this Mac is sent no plugins"),
                 program,
+                None,
             )
         };
         // A program that is not there stops the restart before the leader that runs is closed.
@@ -15415,6 +15426,72 @@ mod tests {
             terminal_close_args("term_new", LOCAL)
         );
         std::fs::remove_dir_all(&config).unwrap();
+    }
+
+    #[test]
+    fn a_leader_of_this_mac_whose_profile_folder_is_gone_is_refused_before_a_terminal_is_closed_or_made(
+    ) {
+        let config = temp_dir("orchestrator-profile-gone-config");
+        let home = temp_dir("orchestrator-profile-gone-home");
+        create_with(
+            &config,
+            "here",
+            &[project(LOCAL, "api")],
+            &two_environments(),
+            1,
+            Some("studio"),
+        )
+        .unwrap();
+        update_meta(&config, "here", |m| {
+            m.orchestrator_terminal = Some("term_old".into());
+        })
+        .unwrap();
+        let mut orca = Stand::new();
+        orca.listed = json!({"terminals": [{"handle": "term_old"}]});
+        let gone = Stand::new();
+        let start = |orca: &Stand, restart: bool, home: Option<&Path>| {
+            start_orchestrator_with(
+                &config,
+                "here",
+                restart,
+                &|args| orca.run(args),
+                &|args| orca.run(args),
+                &|_| panic!("a leader of this Mac needs no address"),
+                &|_| panic!("a leader of this Mac is sent no plugins"),
+                &|| Ok(PathBuf::from(PROGRAM_HERE)),
+                home,
+            )
+        };
+        // The folder was removed after the formation was made: a restart is refused before the leader that runs is closed.
+        let err = start(&orca, true, Some(&home)).unwrap_err();
+        assert!(
+            err.contains("プロファイル「studio」のフォルダがありません"),
+            "{err}"
+        );
+        assert!(orca.steps().is_empty(), "{:?}", orca.steps());
+        assert_eq!(recorded_terminal(&config, "here"), Some("term_old".into()));
+        // So is a start that has to make a terminal: the recorded one is not listed any more.
+        let err = start(&gone, false, Some(&home)).unwrap_err();
+        assert!(err.contains("studio"), "{err}");
+        // Only the list was read.
+        assert_eq!(gone.steps(), ["terminal list"]);
+        assert_eq!(recorded_terminal(&config, "here"), Some("term_old".into()));
+        // A home that is not known refuses it too.
+        assert!(start(&orca, true, None).is_err());
+        assert!(!orca.steps().contains(&"terminal close".to_owned()));
+        assert!(!orca.steps().contains(&"terminal create".to_owned()));
+        // With the folder there, the restart goes on.
+        std::fs::create_dir_all(home.join(".config/claude/profiles/studio")).unwrap();
+        assert_eq!(start(&orca, true, Some(&home)).unwrap().handle, "term_new");
+        assert_eq!(
+            orca.steps()
+                .iter()
+                .filter(|s| *s == "terminal close")
+                .count(),
+            1
+        );
+        std::fs::remove_dir_all(&config).unwrap();
+        std::fs::remove_dir_all(&home).unwrap();
     }
 
     #[test]
