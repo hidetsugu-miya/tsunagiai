@@ -10,7 +10,7 @@ export function watchFooterCount(listener: (count: number, counts: FooterCounts)
   onCount = listener;
 }
 
-// The panes that open from the footer over the screen (the unread, A-35, and the resources, A-48) stand one at a time: a pane registers how it closes, and one that opens closes the others.
+// The panes that open over the screen (the unread from the footer, A-35, and the resources from the development screen's dock, A-48) stand one at a time: a pane registers how it closes, and one that opens closes the others.
 const panes = new Map<string, () => void>();
 export function registerPane(name: string, close: () => void) {
   panes.set(name, close);

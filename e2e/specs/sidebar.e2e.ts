@@ -750,7 +750,7 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
   });
 
   it("reads ai_usage_all by the period, and draws the new answer in the tiles and in the open popup, until the account leaves it", async () => {
-    await start(timers({ aiUsage: 300, machineResources: 600_000 }));
+    await start({ machine_resources: [], ...timers({ aiUsage: 300, machineResources: 600_000 }) });
     await waitForCount(".ai-tile", 4);
     await tileOf("claude:u1").click();
     const next = answer();

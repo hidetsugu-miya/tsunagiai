@@ -1,9 +1,11 @@
-// The load of the machines in the footer (A-48, #1700): at the left (`#footer-stats`), CPU and memory of this Mac and each saved environment; pressed, opens the pane "リソース" from the right with them and their details.
+// The load of the machines in the development screen's bottom dock (A-48, #1700, #1811): inside `#orca-dock > #orca-resources`, CPU and memory of this Mac and each saved environment; pressed, opens the pane "リソース" from the right with them and their details.
 // Rust reads Orca (`machine_resources` every 5 seconds); this module only reads `machine_resources` and draws, as text. A read does not start while the window is hidden or while the one before it is not back, and the machines drawn are always the last answer, so a saved environment that left the list is not drawn or read again.
+import { syncOrcaDock } from "./ai-usage-tiles.js";
 import type { MachineResources } from "./bindings/MachineResources";
 import { $, el, span, tag } from "./dom.js";
 import { periodMs } from "./e2e-timers.js";
 import { closeOtherPanes, registerPane } from "./footer.js";
+import { ACTIVITY_SVG, MONITOR_SVG, SERVER_PC_SVG } from "./icons.js";
 import { invoke } from "./ipc.js";
 
 const RESOURCES_MS = 5_000;
@@ -29,23 +31,34 @@ const stat = (label: string, value: number | null) => {
   return node;
 };
 
-function machineChip(m: MachineResources) {
-  const chip = span("stat-machine", "");
+function machineRow(m: MachineResources, index: number) {
+  const button = tag("button", "res-row");
+  button.type = "button";
+  button.setAttribute("aria-expanded", String(isOpen()));
+  button.setAttribute("aria-controls", "resource-pane");
+  const icon = span("res-icon", "");
+  icon.setAttribute("aria-hidden", "true");
+  icon.innerHTML = index === 0 ? MONITOR_SVG : SERVER_PC_SVG;
   const ok = m.error === null;
-  chip.append(tag("b", "stat-name", m.name), stat("CPU", ok ? m.cpuPercent : null), stat("メモリ", ok ? m.memoryPercent : null));
-  return chip;
+  button.append(icon, span("res-name", m.name), stat("CPU", ok ? m.cpuPercent : null), stat("メモリ", ok ? m.memoryPercent : null));
+  button.onclick = toggle;
+  return button;
 }
 
-function drawFooter() {
-  const button = $("footer-stats");
+function drawDock() {
+  const box = $("orca-resources");
   if (!resources || resources.length === 0) {
-    button.hidden = true;
-    button.replaceChildren();
+    box.hidden = true;
+    box.replaceChildren();
+    syncOrcaDock();
     return;
   }
-  button.hidden = false;
-  // A separator stands between two machines.
-  button.replaceChildren(...resources.flatMap((m, i): Node[] => (i === 0 ? [machineChip(m)] : [tag("i", "stat-sep"), machineChip(m)])));
+  box.hidden = false;
+  const head = tag("h2", "orca-dock-head");
+  head.innerHTML = ACTIVITY_SVG;
+  head.append("リソース");
+  box.replaceChildren(head, ...resources.map(machineRow));
+  syncOrcaDock();
 }
 
 // A line of the pane: the key, the number, and under them the small text (the load and the cores, the bytes) when there is one.
@@ -74,7 +87,7 @@ function drawPane() {
 }
 
 const draw = () => {
-  drawFooter();
+  drawDock();
   drawPane();
 };
 
@@ -93,7 +106,9 @@ async function readResources() {
 }
 
 function setExpanded(open: boolean) {
-  $("footer-stats").setAttribute("aria-expanded", String(open));
+  for (const button of $("orca-resources").querySelectorAll<HTMLElement>("button.res-row")) {
+    button.setAttribute("aria-expanded", String(open));
+  }
 }
 
 function close() {
@@ -112,12 +127,11 @@ function toggle() {
 
 export function initMachineStats() {
   registerPane("resources", close);
-  $("footer-stats").onclick = toggle;
   $("resource-pane-close").onclick = close;
-  // A press outside the pane (the footer's own button excepted, which toggles it) closes it.
+  // A press outside the pane (the dock's own rows excepted, which toggle it) closes it.
   document.addEventListener("mousedown", (e) => {
     const target = e.target as Element;
-    if (isOpen() && !$("resource-pane").contains(target) && !$("footer-stats").contains(target)) close();
+    if (isOpen() && !$("resource-pane").contains(target) && !$("orca-resources").contains(target)) close();
   });
   readResources();
   setInterval(readResources, periodMs("machineResources", RESOURCES_MS));
