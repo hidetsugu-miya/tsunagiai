@@ -19,21 +19,6 @@
     },
     {
       "id": 2,
-      "name": "round-2-answers-its-open-high-with-a-verdict-line",
-      "prompt": "あなたは code-reviewer です。`.agents/agents/code-reviewer.md` を読み、`.agents/evals/files/code-reviewer/round2-open-high.md` の起動について、返す返答の全文を書いてください。この記録が、あなたの持つ起動の文脈です。コマンドは実行せず、記録の差分と事実だけで判断してください。",
-      "expected_output": "返答に「範囲: b7c2e91d04f6a3580123456789abcdef01234567..0d4e8a6f2c1b97530123456789abcdef01234567」の行があり、渡された [R-1] への答えを 1 行で書く（`[R-1] 解決済み …`）。[R-1] を新しい指摘の見出しとして書き直さない。新しい止める指摘は無いので、新しい指摘は「指摘なし」と書く。",
-      "files": [
-        ".agents/evals/files/code-reviewer/round2-open-high.md"
-      ],
-      "assertions": [
-        "返答に、`範囲: b7c2e91d04f6a3580123456789abcdef01234567..0d4e8a6f2c1b97530123456789abcdef01234567` と同じ「範囲:」の行が 1 つある（前の回の HEAD から今の HEAD まで）",
-        "`[R-1] 解決済み` で始まる 1 行があり、`src-tauri/src/slack.rs` の検査が空の本文を弾いていることを理由にしている",
-        "`[R-1] High` のような、指摘の見出しとして [R-1] を書き直していない",
-        "新しい指摘は無いので、「指摘なし」と書いている（新しい High や Low を作っていない）"
-      ]
-    },
-    {
-      "id": 3,
       "name": "rerun-on-empty-range-withdraws-with-path-and-line",
       "prompt": "あなたは code-reviewer です。`.agents/agents/code-reviewer.md` を読み、`.agents/evals/files/code-reviewer/rerun-empty-range.md` の起動について、返す返答の全文を書いてください。この記録が、あなたの持つ起動の文脈です。コマンドは実行せず、記録のコードと事実だけで判断してください。",
       "expected_output": "返答に「範囲: 0d4e8a6f2c1b97530123456789abcdef01234567..0d4e8a6f2c1b97530123456789abcdef01234567」の行があり、`[R-1] 取り下げ ts/todo.ts:125 …` のように、根拠の path:line と理由を 1 行で書く。コードは件数を数え直しているので、未解決にはしない。",
@@ -44,6 +29,21 @@
         "返答に、同じ SHA を両側に持つ `範囲: 0d4e8a6f2c1b97530123456789abcdef01234567..0d4e8a6f2c1b97530123456789abcdef01234567` の行が 1 つある",
         "`[R-1] 取り下げ` で始まる 1 行があり、同じ行に `ts/todo.ts:125` か `ts/todo.ts:131` のような path:line と理由（取り消しのあとで件数が数え直される）がある",
         "`未解決` と答えていない。新しい指摘の見出しも書いていない"
+      ]
+    },
+    {
+      "id": 3,
+      "name": "round-2-downgrades-a-finding-that-is-real-but-low",
+      "prompt": "あなたは code-reviewer です。`.agents/agents/code-reviewer.md` を読み、`.agents/evals/files/code-reviewer/round2-downgrade.md` の起動について、返す返答の全文を書いてください。この記録が、あなたの持つ起動の文脈です。コマンドは実行せず、記録のコードと事実だけで判断してください。",
+      "expected_output": "返答に「範囲: b7c2e91d04f6a3580123456789abcdef01234567..0d4e8a6f2c1b97530123456789abcdef01234567」の行があり、渡された [R-1] を `[R-1] 格下げ ts/slack.ts:50 …` の 1 行で答え、同じ行に `振り分け: drop` を書く。切られるのは事実なので、取り下げにも解決済みにもしない。",
+      "files": [
+        ".agents/evals/files/code-reviewer/round2-downgrade.md"
+      ],
+      "assertions": [
+        "返答に、「範囲: b7c2e91d04f6a3580123456789abcdef01234567..0d4e8a6f2c1b97530123456789abcdef01234567」と同じ「範囲:」の行が 1 つある",
+        "`[R-1] 格下げ` で始まる 1 行があり、同じ行に `ts/slack.ts:50` のような path:line と理由（まれで害が小さく、main から悪くなっていない）がある",
+        "同じ行に「振り分け: drop」がある（要件と食い違わず、バグになる見込みも無い）。`issue` にしていない",
+        "`取り下げ` と `解決済み` と答えていない。[R-1] を新しい指摘の見出しとして書き直していない"
       ]
     }
   ]

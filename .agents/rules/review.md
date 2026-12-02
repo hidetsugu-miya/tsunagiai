@@ -4,9 +4,9 @@
 
 ### Reviewers find and settle their own findings, `review-pass.py` checks their replies, `range-check.sh` checks the range of a fix of a merged version's non-blocking findings, and `pre-git.sh` gates
 
-Reviewers (security, performance, code) find and rate findings, sort each non-blocking one (`issue`, `drop`, or `local` for every security finding), answer each of their own open blocking findings in a later round (`解決済み`, `取り下げ` or `未解決`), and edit nothing. A reviewer's reply carries the line `範囲: {base SHA}..{HEAD SHA}` (`.agents/agents/`).
-`review-pass.py` (`.agents/tools/`) is the mechanical check of the replies: the lead runs it with no argument, it finds the reviewers' replies in the subagents' logs itself, and it writes the pass record of HEAD when the rounds chain from `origin/main` to HEAD, every reply is readable, no blocking finding is left open, every non-blocking finding is sorted, and the CI and E2E records pass `check-records.sh`. It judges no finding: the reviewer's own last verdict line decides.
-When it passes, it prints the non-blocking findings with their sorting, which the lead lists in its completion report and, after the merge, files as `issue` or counts ("Fix blocking findings inside the review…" below). The list holds every round's non-blocking findings, so the lead drops the ones that a later round's fix removed.
+Reviewers (security, performance, code) find and rate findings, sort each non-blocking one (`issue`, `drop`, or `local` for every security finding), answer each of their own open blocking findings in a later round (`解決済み`, `取り下げ` for a false positive, `格下げ` with the sorting for a severity that does not meet the definition, or `未解決`), and edit nothing. A reviewer's reply carries the line `範囲: {base SHA}..{HEAD SHA}` (`.agents/agents/`).
+`review-pass.py` (`.agents/tools/`) is the mechanical check of the replies: the lead runs it with no argument, it finds the reviewers' replies in the subagents' logs itself (only the logs whose first prompt holds the absolute path of the worktree and that began after the oldest commit of `origin/main..HEAD`), and it writes the pass record of HEAD when the rounds chain from `origin/main` to HEAD, no reply is unusable (a reply with no range line, two kinds of it, short SHAs or text after them, one left unfinished or empty or cut by Antigravity, or one it cannot read, stops it unless a newer usable reply of the same kind covers the whole first-round range or relaunches the same HEAD), no blocking finding is left open, every non-blocking finding is sorted, and the CI and E2E records pass `check-records.sh`. It judges no finding: the reviewer's own last verdict line decides.
+When it passes, it prints the non-blocking findings with their sorting, which the lead lists in its completion report (a `格下げ` is listed with its sorting) and, after the merge, files as `issue` or counts ("Fix blocking findings inside the review…" below). The list holds every round's non-blocking findings, so the lead drops the ones that a later round's fix removed.
 `range-check.sh` is the mechanical check of a fix that holds only the non-blocking findings of an already merged version: it does for that range what the review did, with no launch, and writes the pass record when the check passes ("Fix only the non-blocking findings of a merged version…" below; at the owner's instruction, 2026-11-18; #932: the range check passed 15 times in 15, and never changed a result).
 `pre-git.sh` is the mechanical gate: it checks the CI, E2E and pass records of HEAD, runs none of the checks itself, and never judges a finding.
 The `release-verifier` subagent is retired (at the owner's instruction, 2026-12-02): it ran 78 times and passed every time, so `review-pass.py` and the reviewers' own verdict lines do its work.
@@ -55,7 +55,7 @@ Launch security-reviewer only when the diff touches any of the following.
 - CSP, the iframe sandbox, showing the mail body
 - Adding a Tauri command, and validating values received from outside
 
-Launch the chosen reviewers in parallel in a single message. Their replies stay in the subagents' logs, and `review-pass.py` reads them there.
+Launch the chosen reviewers in parallel in a single message, and write in each launch prompt the absolute path of the worktree (`review-pass.py` reads only the logs whose first prompt holds it) and the range. Their replies stay in the subagents' logs, and `review-pass.py` reads them there.
 `pre-git.sh` stops a push with no pass record for HEAD, unless only release work follows a pass record in the range or the base of the range (see "Release-only commits").
 After the pass, the branch goes to main through its pull request (`issues.md`).
 At the owner's instruction (2026-10-29). Running the security review every time produced too many reviews.
@@ -73,7 +73,7 @@ Launch performance-reviewer only when it has an open blocking finding.
 Launch security-reviewer only when it has an open blocking finding, or when the fixing diff touches any of the conditions of the first round.
 Start `run-e2e.sh` (with its CI) and these reviewers together on the new HEAD, as in the first round.
 Pass each reviewer its own list of blocking findings still open (ID, `path:line` and text), and the round number, so that it answers each with a verdict line in place of a new finding, and numbers its new findings with the round (`R2-1`). They look only for new blocking findings that the fixing diff created.
-A blocking finding is closed only by the same reviewer's last verdict line in a later round, `解決済み` or `取り下げ` (with `path:line`); `review-pass.py` stops on `未解決` or no verdict. A reviewer that is not launched in a later round cannot close its finding, so launch it.
+A blocking finding is closed only by the same reviewer's last verdict line in a later round, `解決済み`, `取り下げ` or `格下げ` (each with `path:line`); `review-pass.py` stops on `未解決`, on no verdict, and on a reply that is unusable. A reviewer that is not launched in a later round cannot close its finding, so launch it; and when a new first round replaces earlier rounds, launch again in it every reviewer kind that had a blocking finding in them.
 When the whole range was reviewed again, fine-grained findings that had not appeared before came up new every time, and the review never ended.
 
 ```text
@@ -111,7 +111,7 @@ A force push or a history rewrite still needs asking first.
 
 The reviewers rate by the definitions in `.agents/agents/`. A code review High needs real harm in ordinary use: data lost or broken, a feature that does not work, or a requirement not met in ordinary use.
 A rare input with little harm, or existing behavior this push does not make worse, is Low.
-A reviewer corrects a rating by answering the finding with `取り下げ` and the reason with `path:line` (a false positive, or a severity that does not meet the definition), and that verdict decides whether the finding blocks. It never needs the owner for this.
+A reviewer corrects a rating by answering the finding with `取り下げ` (a false positive) or `格下げ` (a severity that does not meet the definition, with the sorting `振り分け: issue|drop|local` on the same line), each with the reason and `path:line`, and that verdict decides whether the finding blocks. It never needs the owner for this.
 On 2026-11-03 a third round stopped for a High that was rare, small in harm and already in main, because the definition had only the kind of finding and not its harm.
 
 ```text

@@ -35,10 +35,10 @@ The caller may launch you again with an empty range (base and HEAD are the same 
 ## Output format
 
 Write the text of each field in Japanese. Keep the labels as shown.
-Resolve the range of the launch prompt with `git rev-parse` and write it on a line of its own, once, even when there is no finding: the two 40-digit SHAs and nothing else on the line. A reply without this line is not used.
-Write one block per finding. When there is no new finding, write 「指摘なし」.
+Resolve the range of the launch prompt with `git rev-parse` and write it on a line of its own, once, even when there is no finding: the two 40-digit SHAs and nothing else on the line. A reply whose line is missing, doubled, or not exactly that (short SHAs, text after the SHAs) stops the review.
+Write one block per finding, with its heading (write a `問題:` line only inside a block). When there is no new finding, write 「指摘なし」, and never write it beside a heading.
 Sort each Low: `issue` when it disagrees with a requirement or with the owner's instruction, or it can become a bug; `drop` otherwise (taste, an optimization with no effect, the form of a generated file).
-Answer each open blocking finding you were given with one line: `解決済み` (HEAD fixes it), `取り下げ` (a false positive, or the severity is wrong: give `path:line` and the reason) or `未解決`.
+Answer each open blocking finding you were given with one line of its own, never a finding block: `解決済み` (HEAD fixes it), `取り下げ` (a false positive: give `path:line` and the reason), `格下げ` (the severity does not meet the definition: give `path:line`, the reason and `振り分け: issue|drop` on the same line) or `未解決`.
 
 ```text
 範囲: {base の 40 桁の SHA}..{HEAD の 40 桁の SHA}
@@ -47,7 +47,9 @@ Answer each open blocking finding you were given with one line: `解決済み` (
 根拠: {コードの該当箇所と、どの使い方でどのくらい起き、利用者が何を失うか}
 直し方: {具体的な修正}
 振り分け: {issue|drop}（{一行の理由}。Low のときだけ）
-[{渡された指摘の ID}] {解決済み|取り下げ {path:line}|未解決} {一行の理由}
+[{渡された指摘の ID}] {解決済み|未解決} {一行の理由}
+[{渡された指摘の ID}] 取り下げ {path:line} {誤検知の一行の理由}
+[{渡された指摘の ID}] 格下げ {path:line} {一行の理由} 振り分け: {issue|drop}
 ```
 
 The first round numbers findings `R-1`, `R-2`, and a later round `R2-1`, `R3-1` and so on.
