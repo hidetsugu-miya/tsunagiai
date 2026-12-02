@@ -4346,7 +4346,7 @@ describe("todo: tabs of task details (T-10)", () => {
       await openTodo();
       await rowOf("Write report").click();
       expect(await nameOfDetail()).toBe("Write report");
-      expect(await places()).toMatchObject({ below: true, under: true, splitHeight: 7, tools: true });
+      expect(await places()).toMatchObject({ below: true, under: true, splitHeight: 1, tools: true });
       const split = $("#todo-split");
       await expect(split).toHaveAttribute("aria-orientation", "horizontal");
       await expect(split).toHaveAttribute("aria-label", "詳細の高さ");

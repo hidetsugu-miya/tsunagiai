@@ -62,7 +62,7 @@ const SIDE_INITIAL = 0.5;
 const LYING_LEAST = 0.35;
 const LYING_MOST = 0.65;
 // The divider's width (`.split-bar`), which the right side leaves out of the tasks' column.
-const DIVIDER = 7;
+const DIVIDER = 1;
 let below = false;
 let split: SplitHandle | undefined;
 

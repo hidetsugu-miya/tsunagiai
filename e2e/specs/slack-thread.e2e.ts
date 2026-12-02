@@ -2018,8 +2018,8 @@ describe("slack thread: the pane under the thread", () => {
     await openDetail();
     const at = await places();
     expect(at).toMatchObject({ below: true, under: true });
-    // The divider is 7px high and lies down; the pane has a third of the height, the least (the divider is not in it).
-    expect(at.splitHeight).toBe(7);
+    // The divider is 1px high (with a transparent 7px hit area) and lies down; the pane has a third of the height, the least (the divider is not in it).
+    expect(at.splitHeight).toBe(1);
     expect(at.heightShare).toBeGreaterThan(0.31);
     expect(at.heightShare).toBeLessThan(0.35);
     const split = $("#reply-split");

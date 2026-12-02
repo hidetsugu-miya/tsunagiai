@@ -45,7 +45,7 @@ const SIDE_INITIAL = 0.55;
 const LYING_LEAST = 0.35;
 const LYING_MOST = 0.65;
 const LYING_INITIAL = 0.5;
-const DIVIDER = 7;
+const DIVIDER = 1;
 let below = false;
 let split: SplitHandle | undefined;
 
