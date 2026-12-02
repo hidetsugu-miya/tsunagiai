@@ -122,7 +122,7 @@ E2E (`footer.e2e.ts`) checks, for #1459, the sum of the four counts and its labe
 
 ## A-48 Resources in the development screen
 
-The bottom dock (`#orca-dock`) of the development screen's list pane (`#orca-list`) shows both the weekly usage of Claude and Antigravity (`#ai-usage`, #1810) and how much each machine is loaded (`#orca-resources`, #1811; moved from `#footer-stats` in the footer, #1454, #1455, #1456, #1700); pressing a row of `#orca-resources` opens `#resource-pane` with the details of each machine. The footer shows neither.
+The bottom dock (`#orca-dock`) of the development screen's list pane (`#orca-list`) shows both the weekly usage of Claude and Antigravity (`#ai-usage`, #1810) and how much each machine is loaded (`#orca-resources`, #1811; moved from `#footer-stats` in the footer, #1454, #1455, #1456, #1700), separated from `#orca-stopped` by a `--chip-line` top border and each rendered inside a `--surface` card with a `--chip-line` border and larger typography (#1815); pressing a row of `#orca-resources` opens `#resource-pane` with the details of each machine. The footer shows neither.
 
 Why. The owner wanted to see the load of this Mac and of the PCs that Orca is paired with from any screen, without opening Orca.
 
