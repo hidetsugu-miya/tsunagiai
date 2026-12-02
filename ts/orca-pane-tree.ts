@@ -123,10 +123,19 @@ function newPane(id: string): PaneEl {
   const editor = tag("div", "orca-edit-host");
   editor.hidden = true;
   el.append(tabbar, empty, host, editor);
-  // Pressing anywhere in a pane gives it the focus (capturing: the terminal and the tabs take the press themselves).
-  el.addEventListener("pointerdown", () => handlers.focus(id), true);
-  // Focus that moves into a pane by the keyboard gives it the focus too (the terminal that is shown takes the keyboard after a press, which is the same pane).
-  el.addEventListener("focusin", () => handlers.focus(id));
+  const inModes = (e: Event) => e.target instanceof Element && e.target.closest(".orca-tab-modes") !== null;
+  // Pressing anywhere in a pane gives it the focus (capturing: the terminal and the tabs take the press themselves), except the file-pane mode buttons in the corner pane's strip.
+  el.addEventListener(
+    "pointerdown",
+    (e) => {
+      if (!inModes(e)) handlers.focus(id);
+    },
+    true,
+  );
+  // Focus that moves into a pane by the keyboard gives it the focus too (the terminal that is shown takes the keyboard after a press, which is the same pane), except the file-pane mode buttons.
+  el.addEventListener("focusin", (e) => {
+    if (!inModes(e)) handlers.focus(id);
+  });
   strip.addEventListener("pointerdown", (e) => startDrag(e, id));
   strip.addEventListener("contextmenu", (e) => {
     const tab = (e.target as Element).closest<HTMLElement>("[data-tab]");

@@ -3,7 +3,7 @@
 import type { FormationOrchestrator } from "./bindings/FormationOrchestrator";
 import { $ } from "./dom.js";
 import { ensureConsent } from "./formation-consent.js";
-import { hideSession, leaderPaneHost, onTabChange, showChild, startFlow, startList, stopFlow, switchFormation } from "./formation-flow.js";
+import { forgetFormationView, hideSession, leaderPaneHost, onTabChange, showChild, startFlow, startList, stopFlow, switchFormation } from "./formation-flow.js";
 import { currentFormation, drawNotices, formationEnvironment, initFormationList } from "./formation-list.js";
 import { setNotice } from "./error-card.js";
 import { invoke } from "./ipc.js";
@@ -177,6 +177,7 @@ export function initFormation() {
     },
     // A formation was deleted: Rust has closed its orchestrator's terminal, so the screen drops it. The release hides the shown terminal of this owner too, so the shown formation's is shown again.
     (name) => {
+      forgetFormationView(name);
       dropLeader(name);
       ended.delete(name);
       failures.delete(name);

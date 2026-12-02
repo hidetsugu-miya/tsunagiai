@@ -538,6 +538,7 @@ pub fn run() {
             orca_files::orca_file_move,
             orca_files::orca_file_download,
             orca_preview::orca_file_open_in_browser,
+            orca_preview::orca_remote_html_open,
             orca_preview::orca_file_preview_url,
             orca_preview::orca_preview_check,
             orca_files::orca_file_diff,

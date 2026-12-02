@@ -339,6 +339,20 @@ describe("thread loading", () => {
     await expect($("#threads")).toBeDisplayed();
   });
 
+  it("retries loading the thread when the same row is clicked again after a load failure", async () => {
+    await mock("thread", rejects("Gmail に届きません"));
+    await rowOf("unread-threads", "First unread").$(".subject").click();
+    await waitForCard("Gmail に届きません");
+    await threadLoaded();
+    expect(await count("#messages article")).toBe(0);
+    const retry = await mock("thread", threadDetail("First unread", "Hello after retry", false));
+    await rowOf("unread-threads", "First unread").$(".subject").click();
+    await expect($("#messages .plain")).toHaveText("Hello after retry");
+    await threadLoaded();
+    expect(await waitForCalls(retry)).toEqual([{ account, id: "t1" }]);
+    for (const id of headerButtons) await expect($(id)).toBeEnabled();
+  });
+
   it("closes the tab while the thread loads, and does not draw the answer that arrives later", async () => {
     const open = await mock("thread", holds);
     await rowOf("unread-threads", "First unread").$(".subject").click();

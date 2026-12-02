@@ -45,6 +45,10 @@ const HIDDEN_PART: &str = "名前が . で始まるフォルダーやファイ�
 /// The place of the worktrees that Claude Code makes inside a project (A-31): a path that starts with it and a name is read from what follows the name.
 const WORKTREES: &str = ".claude/worktrees/";
 const NOT_OPENED: &str = "ブラウザで開けません";
+/// How many single remote HTML files (outside any worktree, #1795) are held in memory at once.
+const MAX_REMOTE_HTML: usize = 16;
+/// How long fetching a remote outside-worktree HTML file over `tsunagiai-mcp --serve` may take.
+const REMOTE_HTML_TIMEOUT: Duration = Duration::from_secs(30);
 
 // ---- the request ----
 
@@ -186,8 +190,23 @@ pub(crate) struct Wanted {
     pub(crate) head_only: bool,
 }
 
-/// What a request gets: a file, or the status that refuses it. A `Host` that is not this server's is 403 before anything else is looked at, a method other than GET and HEAD is 405, and a token no worktree has, or a path that is not one inside a worktree or has a part starting with `.`, is 404.
-fn decide(request: &Request, port: u16, tokens: &Tokens) -> Result<Wanted, u16> {
+/// What a request gets: a worktree file, a single remote HTML file fetched outside any worktree (#1795), or the status that refuses it.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Decision {
+    Worktree(Wanted),
+    RemoteHtml {
+        bytes: Arc<Vec<u8>>,
+        head_only: bool,
+    },
+}
+
+/// What a request gets: a file, or the status that refuses it. A `Host` that is not this server's is 403 before anything else is looked at, a method other than GET and HEAD is 405, and a token no worktree or remote HTML entry has, or a path that is not one inside a worktree or has a part starting with `.`, is 404.
+fn decide(
+    request: &Request,
+    port: u16,
+    tokens: &Tokens,
+    remote: &RemoteHtmlStore,
+) -> Result<Decision, u16> {
     if !host_matches(request.host.as_deref(), port) {
         return Err(403);
     }
@@ -197,13 +216,18 @@ fn decide(request: &Request, port: u16, tokens: &Tokens) -> Result<Wanted, u16> 
         _ => return Err(405),
     };
     let (token, relative) = split_target(&request.target).ok_or(404_u16)?;
-    let (environment, path) = tokens.worktree_of(token).ok_or(404_u16)?;
-    Ok(Wanted {
-        environment,
-        path,
-        relative,
-        head_only,
-    })
+    if let Some((environment, path)) = tokens.worktree_of(token) {
+        return Ok(Decision::Worktree(Wanted {
+            environment,
+            path,
+            relative,
+            head_only,
+        }));
+    }
+    if let Some(bytes) = remote.get(token, &relative) {
+        return Ok(Decision::RemoteHtml { bytes, head_only });
+    }
+    Err(404)
 }
 
 // ---- the answer ----
@@ -339,12 +363,61 @@ fn new_token() -> Result<String, String> {
     Ok(random.iter().map(|b| format!("{b:02x}")).collect())
 }
 
+/// A single HTML file fetched from a saved environment's PC outside any worktree (A-31, #1795),
+/// served only at `/{token}/{filename}` from memory.
+#[derive(Clone, Debug, PartialEq)]
+struct RemoteHtmlEntry {
+    filename: String,
+    bytes: Arc<Vec<u8>>,
+}
+
+#[derive(Default)]
+struct RemoteHtmlStore(Vec<(String, RemoteHtmlEntry)>);
+
+impl RemoteHtmlStore {
+    fn put(&mut self, token: String, filename: String, bytes: Vec<u8>) {
+        self.0.retain(|(held, _)| *held != token);
+        self.0.insert(
+            0,
+            (
+                token,
+                RemoteHtmlEntry {
+                    filename,
+                    bytes: Arc::new(bytes),
+                },
+            ),
+        );
+        self.0.truncate(MAX_REMOTE_HTML);
+    }
+
+    fn get(&self, token: &str, relative: &str) -> Option<Arc<Vec<u8>>> {
+        self.0
+            .iter()
+            .find(|(held, entry)| held == token && entry.filename == relative)
+            .map(|(_, entry)| Arc::clone(&entry.bytes))
+    }
+}
+
+/// Safe URL filename for a remote outside-worktree HTML path; falls back to `"page.html"` if the basename is hidden or fails `check_html`.
+fn remote_html_filename(path: &str) -> String {
+    let candidate = std::path::Path::new(path)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("page.html");
+    if check_html(candidate).is_ok() {
+        candidate.to_owned()
+    } else {
+        "page.html".to_owned()
+    }
+}
+
 // ---- the server ----
 
-/// The server that runs: the address its listener is bound to and the tokens it answers to.
+/// The server that runs: the address its listener is bound to, the tokens it answers to, and single remote HTML files.
 struct Preview {
     address: SocketAddr,
     tokens: Mutex<Tokens>,
+    remote_html: Mutex<RemoteHtmlStore>,
 }
 
 impl Preview {
@@ -354,6 +427,21 @@ impl Preview {
 
     fn tokens(&self) -> std::sync::MutexGuard<'_, Tokens> {
         self.tokens.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn remote_html(&self) -> std::sync::MutexGuard<'_, RemoteHtmlStore> {
+        self.remote_html
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Registers a single remote HTML file under a fresh random token and returns its `http://127.0.0.1:{port}/{token}/{filename}` URL.
+    fn register_remote_html(&self, path: &str, bytes: Vec<u8>) -> Result<String, String> {
+        let token = new_token()?;
+        let filename = remote_html_filename(path);
+        self.remote_html()
+            .put(token.clone(), filename.clone(), bytes);
+        Ok(self.url(&token, &filename))
     }
 
     /// The address of the file `relative` of the worktree `token` stands for.
@@ -430,11 +518,23 @@ async fn connection(mut stream: TcpStream, preview: Arc<Preview>, orca: Arc<impl
     let head = tokio::time::timeout(HEAD_TIMEOUT, read_head(&mut stream)).await;
     let request = head.ok().flatten().as_deref().and_then(parse_request);
     let decided = match &request {
-        Some(request) => decide(request, preview.port(), &preview.tokens()),
+        Some(request) => decide(
+            request,
+            preview.port(),
+            &preview.tokens(),
+            &preview.remote_html(),
+        ),
         None => Err(400),
     };
     match decided {
-        Ok(wanted) => orca.send(wanted, &mut stream).await,
+        Ok(Decision::Worktree(wanted)) => orca.send(wanted, &mut stream).await,
+        Ok(Decision::RemoteHtml { bytes, head_only }) => {
+            let headers = file_headers("text/html; charset=utf-8", bytes.len() as u64);
+            let _ = stream.write_all(headers.as_bytes()).await;
+            if !head_only {
+                let _ = stream.write_all(&bytes).await;
+            }
+        }
         Err(status) => {
             let _ = stream.write_all(refusal(status).as_bytes()).await;
         }
@@ -462,6 +562,7 @@ async fn start(orca: impl Orca) -> Result<Arc<Preview>, String> {
     let preview = Arc::new(Preview {
         address,
         tokens: Mutex::default(),
+        remote_html: Mutex::default(),
     });
     tokio::spawn(serve(listener, Arc::clone(&preview), Arc::new(orca)));
     Ok(preview)
@@ -524,6 +625,40 @@ pub async fn orca_file_open_in_browser(
     environment: Option<String>,
 ) -> Result<(), String> {
     let url = preview_url(&path, &relative, environment.as_deref()).await?;
+    app.opener()
+        .open_url(url, None::<&str>)
+        .map_err(|_| NOT_OPENED.to_owned())
+}
+
+/// Opens an HTML file outside any worktree in the default browser (A-31, #1795).
+/// Validates `path` first. If it exists on this Mac as a regular HTML file (also after symlink resolution), opens it locally via `open`;
+/// otherwise, for a saved environment, fetches it over `tsunagiai-mcp --serve` (`html.read`), registers the single HTML file in the local A-31 HTTP server under a fresh random token, and opens that URL in the browser.
+#[tauri::command]
+pub async fn orca_remote_html_open(
+    app: AppHandle,
+    path: String,
+    environment: Option<String>,
+) -> Result<(), String> {
+    crate::formation_server::check_html_path(&path)?;
+    let local_path = path.clone();
+    let local_real = crate::orca::blocking(move || crate::orca::html_file(&local_path)).await?;
+    if let Some(real) = local_real {
+        return crate::orca::blocking(move || crate::orca::open_local_html(&real)).await?;
+    }
+    let Some(env) = environment else {
+        return Err(NOT_FOUND.to_owned());
+    };
+    let config = crate::auth::config_dir(&app)?;
+    let bytes = tokio::time::timeout(REMOTE_HTML_TIMEOUT, async {
+        let mut client =
+            crate::formation_remote::connect_pinned_within(&config, &env, REMOTE_HTML_TIMEOUT)
+                .await?;
+        client.html_read(&path).await
+    })
+    .await
+    .unwrap_or_else(|_| Err("時間内に答えがありません".to_owned()))?;
+    let preview = server().await?;
+    let url = preview.register_remote_html(&path, bytes)?;
     app.opener()
         .open_url(url, None::<&str>)
         .map_err(|_| NOT_OPENED.to_owned())
@@ -832,37 +967,51 @@ mod tests {
     #[test]
     fn a_request_is_decided_by_host_then_method_then_token_and_path() {
         let tokens = tokens();
+        let remote = RemoteHtmlStore::default();
         let host = Some("127.0.0.1:4100");
         assert_eq!(
-            decide(&request("GET", "/tok/a.html", host), 4100, &tokens),
-            Ok(Wanted {
+            decide(&request("GET", "/tok/a.html", host), 4100, &tokens, &remote),
+            Ok(Decision::Worktree(Wanted {
                 environment: None,
                 path: "/w/app".into(),
                 relative: "a.html".into(),
                 head_only: false,
-            })
+            }))
         );
-        assert!(
-            decide(&request("HEAD", "/tok/img/a.png", host), 4100, &tokens)
-                .unwrap()
-                .head_only
-        );
+        assert!(matches!(
+            decide(
+                &request("HEAD", "/tok/img/a.png", host),
+                4100,
+                &tokens,
+                &remote
+            ),
+            Ok(Decision::Worktree(Wanted {
+                head_only: true,
+                ..
+            }))
+        ));
         // The host is looked at first, so a stranger learns nothing of a token or a method.
         assert_eq!(
             decide(
                 &request("POST", "/no/a.html", Some("evil:4100")),
                 4100,
-                &tokens
+                &tokens,
+                &remote
             ),
             Err(403)
         );
         assert_eq!(
-            decide(&request("GET", "/tok/a.html", None), 4100, &tokens),
+            decide(&request("GET", "/tok/a.html", None), 4100, &tokens, &remote),
             Err(403)
         );
         for method in ["POST", "PUT", "DELETE", "OPTIONS", "get"] {
             assert_eq!(
-                decide(&request(method, "/tok/a.html", host), 4100, &tokens),
+                decide(
+                    &request(method, "/tok/a.html", host),
+                    4100,
+                    &tokens,
+                    &remote
+                ),
                 Err(405),
                 "{method}"
             );
@@ -876,7 +1025,7 @@ mod tests {
             "/tok/.git/config",
         ] {
             assert_eq!(
-                decide(&request("GET", target, host), 4100, &tokens),
+                decide(&request("GET", target, host), 4100, &tokens, &remote),
                 Err(404),
                 "{target}"
             );
@@ -1087,6 +1236,7 @@ mod tests {
         let preview = Preview {
             address: SocketAddr::from((Ipv4Addr::LOCALHOST, 4100)),
             tokens: Mutex::default(),
+            remote_html: Mutex::default(),
         };
         assert_eq!(
             preview.url("tok", "docs/a b.html"),
@@ -1540,5 +1690,87 @@ mod tests {
         let preview = serving(orca()).await;
         assert_eq!(preview.address.ip(), Ipv4Addr::LOCALHOST);
         assert_ne!(preview.port(), 0);
+    }
+
+    #[test]
+    fn remote_html_filename_sanitizes_hidden_or_invalid_names() {
+        assert_eq!(
+            remote_html_filename("/Users/me/Desktop/report.html"),
+            "report.html"
+        );
+        assert_eq!(remote_html_filename("/tmp/PAGE.HTM"), "PAGE.HTM");
+        assert_eq!(remote_html_filename("/tmp/a b.html"), "a b.html");
+        assert_eq!(remote_html_filename("/tmp/.hidden.html"), "page.html");
+        assert_eq!(remote_html_filename("/tmp/not_html.txt"), "page.html");
+    }
+
+    #[test]
+    fn remote_html_store_evicts_oldest_and_matches_exact_filename() {
+        let mut store = RemoteHtmlStore::default();
+        for i in 0..=MAX_REMOTE_HTML {
+            store.put(format!("t{i}"), format!("p{i}.html"), vec![i as u8]);
+        }
+        // Oldest (`t0`) was evicted.
+        assert_eq!(store.get("t0", "p0.html"), None);
+        // Latest is present only under its exact filename.
+        assert_eq!(
+            store.get(
+                &format!("t{MAX_REMOTE_HTML}"),
+                &format!("p{MAX_REMOTE_HTML}.html")
+            ),
+            Some(Arc::new(vec![MAX_REMOTE_HTML as u8]))
+        );
+        assert_eq!(
+            store.get(&format!("t{MAX_REMOTE_HTML}"), "other.html"),
+            None
+        );
+    }
+
+    #[tokio::test]
+    async fn a_remote_html_entry_is_served_only_at_its_token_and_filename() {
+        let orca = orca();
+        let asked = Arc::clone(&orca.asked);
+        let preview = serving(orca).await;
+        let body_bytes = b"<!doctype html><h1>remote outside</h1>".to_vec();
+        let url = preview
+            .register_remote_html("/Users/me/Desktop/my report.html", body_bytes.clone())
+            .unwrap();
+        let target = url
+            .strip_prefix(&format!("http://127.0.0.1:{}", preview.port()))
+            .unwrap();
+        assert!(target.ends_with("/my%20report.html"), "{target}");
+
+        // GET returns 200 with HTML content-type and COMMON_HEADERS.
+        let (status, headers, body) = exchange(&preview, &get(target)).await;
+        assert_eq!(status, "HTTP/1.1 200 OK");
+        assert_eq!(body, body_bytes);
+        assert!(headers.contains("Content-Type: text/html; charset=utf-8\r\n"));
+        assert!(headers.contains(&format!("Content-Length: {}\r\n", body_bytes.len())));
+        assert!(headers.contains(COMMON_HEADERS));
+
+        // HEAD returns 200 with headers and empty body.
+        let head_req = format!("HEAD {target} HTTP/1.1\r\nHost: 127.0.0.1:{{port}}\r\n\r\n");
+        let (status, headers, body) = exchange(&preview, &head_req).await;
+        assert_eq!(status, "HTTP/1.1 200 OK");
+        assert!(headers.contains(&format!("Content-Length: {}\r\n", body_bytes.len())));
+        assert!(body.is_empty());
+
+        // Another filename under the same token is 404.
+        let token = target.strip_prefix('/').unwrap().split('/').next().unwrap();
+        let (status, _, body) = exchange(&preview, &get(&format!("/{token}/other.html"))).await;
+        assert_eq!(status, "HTTP/1.1 404 Not Found");
+        assert!(body.is_empty());
+
+        // Host check (403) and method check (405) still apply.
+        let bad_host = format!("GET {target} HTTP/1.1\r\nHost: evil.example:{{port}}\r\n\r\n");
+        let (status, _, _) = exchange(&preview, &bad_host).await;
+        assert_eq!(status, "HTTP/1.1 403 Forbidden");
+
+        let bad_method = format!("POST {target} HTTP/1.1\r\nHost: 127.0.0.1:{{port}}\r\n\r\n");
+        let (status, _, _) = exchange(&preview, &bad_method).await;
+        assert_eq!(status, "HTTP/1.1 405 Method Not Allowed");
+
+        // Orca was never asked for any of these requests.
+        assert!(asked.lock().unwrap().is_empty());
     }
 }

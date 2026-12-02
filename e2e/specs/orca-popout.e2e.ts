@@ -273,6 +273,13 @@ describe("orca: the window of a tab (A-46)", () => {
       await mouse("mousedown", at, init);
       await mouse("mouseup", at, init);
     }
+    async function clickPathOn(needle: string, init: MouseEventInit = {}) {
+      const at = await aim(needle);
+      await mouse("mousemove", at, init);
+      await browser.pause(250);
+      await mouse("mousedown", at, init);
+      await mouse("mouseup", at, init);
+    }
 
     it("opens an HTML file inside the worktree in the browser when its file: link is ⌘+clicked, without calling orca_open_url", async () => {
       const uri = `file://${WORKTREE}/tmp/page.html`;
@@ -330,6 +337,7 @@ describe("orca: the window of a tab (A-46)", () => {
       await browser.waitUntil(async () => (await screenText()).includes("hosts"), { timeoutMsg: "the screen never showed" });
       const relative = await mock("orca_link_relative", rejects("開けるのはワークツリーの中のファイルだけです"));
       const linkOpen = await mock("orca_link_open", null);
+      const remoteHtml = await mock("orca_remote_html_open", null);
       const browserOpen = await mock("orca_file_open_in_browser", null);
       const popoutOpen = await mock("orca_popout_open_file", null);
       const openUrl = await mock("orca_open_url", null);
@@ -337,9 +345,57 @@ describe("orca: the window of a tab (A-46)", () => {
       expect(await waitForCalls(relative)).toEqual([{ uri, path: WORKTREE }]);
       await expect($(CARD)).toHaveText("開けるのはワークツリーの中のファイルだけです");
       expect(await callsOf(linkOpen)).toEqual([]);
+      expect(await callsOf(remoteHtml)).toEqual([]);
       expect(await callsOf(browserOpen)).toEqual([]);
       expect(await callsOf(popoutOpen)).toEqual([]);
       expect(await callsOf(openUrl)).toEqual([]);
+    });
+
+    it("opens an outside-worktree HTML file: link in a saved environment via orca_remote_html_open", async () => {
+      const uri = "file:///Users/me/Desktop/report.html";
+      const streamed = popoutTab("orca:term_a", "term_a", "zsh", { environment: "Studio", content: { kind: "terminal", handle: "term_a", path: WORKTREE, stream: true, ended: false } });
+      await openWindow(streamed);
+      await waitForCalls("orca_stream_terminal");
+      await browser.pause(300);
+      await sendTerm({ kind: "snapshot", data: `$ handoff\r\n${osc8(uri, "reportlink")}`, cols: 80, rows: 24 });
+      await browser.waitUntil(async () => (await screenText()).includes("reportlink"), { timeoutMsg: "the screen never showed" });
+      const relative = await mock("orca_link_relative", rejects("開けるのはワークツリーの中のファイルだけです"));
+      const remoteHtml = await mock("orca_remote_html_open", null);
+      const linkOpen = await mock("orca_link_open", null);
+      const browserOpen = await mock("orca_file_open_in_browser", null);
+      const popoutOpen = await mock("orca_popout_open_file", null);
+      await clickOn("reportlink", { metaKey: true });
+      expect(await waitForCalls(remoteHtml)).toEqual([{ path: "/Users/me/Desktop/report.html", environment: "Studio" }]);
+      expect(await callsOf(relative)).toEqual([{ uri, path: WORKTREE }]);
+      expect(await callsOf(linkOpen)).toEqual([]);
+      expect(await callsOf(browserOpen)).toEqual([]);
+      expect(await callsOf(popoutOpen)).toEqual([]);
+    });
+
+    it("opens plain-text HTML paths in the browser on ⌘+left-click (inside via orca_file_open_in_browser, outside via orca_remote_html_open)", async () => {
+      const streamed = popoutTab("orca:term_a", "term_a", "zsh", { environment: "Studio", content: { kind: "terminal", handle: "term_a", path: WORKTREE, stream: true, ended: false } });
+      await openWindow(streamed);
+      await waitForCalls("orca_stream_terminal");
+      await browser.pause(300);
+      await sendTerm({ kind: "snapshot", data: "$ open\r\ntmp/page.html /Users/me/Desktop/report.html src/main.rs", cols: 80, rows: 24 });
+      await browser.waitUntil(async () => (await screenText()).includes("src/main.rs"), { timeoutMsg: "the screen never showed" });
+      await mock("orca_term_path", [
+        { kind: "inside", path: "tmp/page.html", html: true },
+        { kind: "outside", path: "/Users/me/Desktop/report.html", html: true },
+        { kind: "inside", path: "src/main.rs", html: false },
+      ]);
+      const browserOpen = await mock("orca_file_open_in_browser", null);
+      const remoteHtml = await mock("orca_remote_html_open", null);
+      const popoutOpen = await mock("orca_popout_open_file", null);
+      await clickPathOn("src/main.rs", { metaKey: true });
+      await browser.pause(200);
+      expect(await callsOf(browserOpen)).toEqual([]);
+      expect(await callsOf(remoteHtml)).toEqual([]);
+      expect(await callsOf(popoutOpen)).toEqual([]);
+      await clickPathOn("tmp/page.html", { metaKey: true });
+      expect(await waitForCalls(browserOpen)).toEqual([{ path: WORKTREE, relative: "tmp/page.html", environment: "Studio" }]);
+      await clickPathOn("report.html", { metaKey: true });
+      expect(await waitForCalls(remoteHtml)).toEqual([{ path: "/Users/me/Desktop/report.html", environment: "Studio" }]);
     });
   });
 

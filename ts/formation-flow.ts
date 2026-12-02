@@ -69,17 +69,30 @@ function drawNotices() {
 }
 // The children that have a terminal (the last read).
 let terms: FormationChild[] = [];
-// The pane layout of the middle area (in memory only, reset when another formation is shown).
+// Whether `children` has been read for the currently selected formation.
+let childrenLoaded = false;
+// Per-formation view state kept in memory so leaving a formation and returning preserves its pane splits and open tabs (A-37, #1797).
+interface FormationViewState {
+  layout: PaneLayout;
+  openTabs: Set<string>;
+  openPages: Set<string>;
+  lastAskedTabs: string;
+}
+const views = new Map<string, FormationViewState>();
+// The formation whose view state is currently loaded in `layout`, `openTabs`, `openPages`, `lastAskedTabs`.
+let activeFormation: string | null = null;
+// The pane layout of the middle area (in memory only, kept per formation).
 let layout: PaneLayout = initialLayout();
 let termHosts = new Map<string, HTMLElement>();
 let pageHosts = new Map<string, HTMLElement>();
 let paneChain: Promise<void> = Promise.resolve();
 let paneIssued = 0;
 let paneEpoch = 0;
+let paneSettled = true;
 let lastAskedTabs = JSON.stringify([LEADER_TAB]);
-// The tabs that the owner opened, by the child's name: the child's own and its decision page's (in memory only, forgotten when another formation is shown). A child's entry stays while the child is in the record (even if a poll drops its handle) and goes only when the child is closed, leaves the record, or is hidden by its ×; a page's goes when its mark is gone.
-const openTabs = new Set<string>();
-const openPages = new Set<string>();
+// The tabs that the owner opened, by the child's name: the child's own and its decision page's (in memory only, kept per formation). A child's entry stays while the child is in the record (even if a poll drops its handle) and goes only when the child is closed, leaves the record, or is hidden by its ×; a page's goes when its mark is gone.
+let openTabs = new Set<string>();
+let openPages = new Set<string>();
 // The formations whose done children's cards are shown (in memory only, kept apart from the list's, #1113); they are left out until the chip 「完了 N」 of the heading is pressed.
 const doneShown = new Set<string>();
 // The child whose row in the list of the formations was pressed (A-37): its tab is opened and selected by the next read that lists it with a terminal, and a read that does not drops it.
@@ -142,6 +155,7 @@ async function read() {
     }
     if (mine === epoch) {
       children = got;
+      childrenLoaded = true;
       instructed = told;
       messages = talked;
       failure = sideFailure;
@@ -188,20 +202,40 @@ function watch(next: "flow" | "list", ms: number) {
   timer = window.setInterval(() => void read(), ms);
 }
 
-// Another formation is selected: what the pane shows of the last one is dropped (the children, the selection, the terminals of their sessions), and the children of the new one are read at once.
+// Another formation (or none) is selected: the previous formation's pane layout and opened tabs are saved in memory, the new formation's saved view is restored (or initialized on first visit), and the children of the new one are read at once.
 export function switchFormation() {
+  if (activeFormation !== null) {
+    views.set(activeFormation, {
+      layout,
+      openTabs,
+      openPages,
+      lastAskedTabs: paneSettled ? lastAskedTabs : "",
+    });
+  }
+  const next = currentFormation();
+  activeFormation = next;
+  const saved = next !== null ? views.get(next) : undefined;
   epoch++;
   paneEpoch++;
+  paneSettled = true;
   children = [];
+  childrenLoaded = false;
   instructed = [];
   messages = [];
   failure = null;
   notice = null;
   terms = [];
-  openTabs.clear();
-  openPages.clear();
-  layout = initialLayout();
-  lastAskedTabs = JSON.stringify([LEADER_TAB]);
+  if (saved) {
+    layout = saved.layout;
+    openTabs = saved.openTabs;
+    openPages = saved.openPages;
+    lastAskedTabs = saved.lastAskedTabs;
+  } else {
+    layout = initialLayout();
+    openTabs = new Set();
+    openPages = new Set();
+    lastAskedTabs = JSON.stringify([LEADER_TAB]);
+  }
   wanted = null;
   for (const [, state] of pages) state.el?.remove();
   pages.clear();
@@ -216,6 +250,12 @@ export function switchFormation() {
   drawRoot();
   draw();
   if (watching === "flow") void read();
+}
+
+// A formation was deleted: its saved pane layout and opened tabs are forgotten.
+export function forgetFormationView(name: string) {
+  views.delete(name);
+  if (activeFormation === name) activeFormation = null;
 }
 
 // The leader's card of the tree has the name of the formation that is shown.
@@ -282,6 +322,7 @@ function applyLocalOp(op: PaneOp) {
 function syncPaneLayout(op: PaneOp | null, focus: boolean) {
   const myEpoch = paneEpoch;
   const mine = ++paneIssued;
+  paneSettled = false;
   const tabsNow = liveTabs();
   lastAskedTabs = JSON.stringify(tabsNow);
   if (op !== null && op.kind !== "move" && op.kind !== "placeRight") {
@@ -296,13 +337,19 @@ function syncPaneLayout(op: PaneOp | null, focus: boolean) {
       const answer = await invoke("formation_panes", { layout, tabs, op });
       if (myEpoch !== paneEpoch) return;
       layout = answer;
-      if (mine === paneIssued) draw(focus);
+      if (mine === paneIssued) {
+        paneSettled = true;
+        draw(focus);
+      }
     } catch (e) {
       if (myEpoch !== paneEpoch) return;
       const first = tabs[0] ?? LEADER_TAB;
       layout = { root: { kind: "pane", id: "p1", tabs, selected: first }, focus: "p1" };
       showFailure("formation-flow", e);
-      if (mine === paneIssued) draw(focus);
+      if (mine === paneIssued) {
+        paneSettled = true;
+        draw(focus);
+      }
     }
   });
 }
@@ -445,6 +492,7 @@ export function onTabChange(fn: (focus: boolean) => void) {
 
 // The children of a read: the terminals follow them, and the tabs of the children that are gone from the record, and of the pages whose mark is gone, are closed; a child that lost its handle in a poll stays in `openTabs` so its tab returns when its handle does.
 function syncSelection() {
+  if (!childrenLoaded) return;
   terms = children.filter((c) => c.handle !== null);
   for (const name of [...openTabs]) if (!children.some((c) => c.name === name)) openTabs.delete(name);
   for (const name of [...openPages]) if (!hasPage(name)) openPages.delete(name);

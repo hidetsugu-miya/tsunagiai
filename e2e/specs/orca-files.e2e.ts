@@ -1163,6 +1163,32 @@ describe("orca: files and editor (A-18)", () => {
     await expect($('.orca-pane[data-pane="p2"] .orca-tab-modes')).not.toBeDisplayed();
   });
 
+  it("keeps the focused split pane when opening and closing the file pane via the corner pane's mode icon (#1625)", async () => {
+    const two = orcaOverview(sample(), worktrees(), { terminals: [orcaTerminal("example-app", "zsh")] });
+    const side = layout({ kind: "split", direction: "row", children: [pane("p1", [claude]), pane("p2", [zsh])], sizes: [0.5, 0.5] }, "p1");
+    await openOrca(two, { orca_terminal_read: ["$"], orca_panes: side, orca_files_list: root(), orca_files_ignored: rootIgnored });
+    await project("example-app").click();
+    await waitForCount(".orca-pane", 2);
+    await expect($('.orca-pane[data-pane="p1"]')).toHaveAttribute("data-focused", "true");
+    await expect($('.orca-pane[data-pane="p2"]')).toHaveAttribute("data-focused", "false");
+    // Opening the file pane from the corner pane's mode icon keeps split-pane focus on p1.
+    await $('.orca-pane[data-pane="p2"] .orca-tab-mode[data-mode="files"]').click();
+    await expect($("#orca-files")).toBeDisplayed();
+    await expect($('.orca-pane[data-pane="p1"]')).toHaveAttribute("data-focused", "true");
+    await expect($('.orca-pane[data-pane="p2"]')).toHaveAttribute("data-focused", "false");
+    // Closing the file pane moves DOM focus to the corner pane's mode icon without switching split-pane focus to p2.
+    await $("#orca-files-mode-files").click();
+    await expect($("#orca-files")).not.toBeDisplayed();
+    const active = await browser.execute(() => {
+      const a = document.activeElement as HTMLElement | null;
+      return { pane: a?.closest<HTMLElement>(".orca-pane")?.dataset.pane ?? null, mode: a?.dataset.mode ?? null };
+    });
+    expect(active).toEqual({ pane: "p2", mode: "files" });
+    await expect($('.orca-pane[data-pane="p1"]')).toHaveAttribute("data-focused", "true");
+    await expect($('.orca-pane[data-pane="p2"]')).toHaveAttribute("data-focused", "false");
+    expect((await callsOf("orca_panes")).filter((c) => (c as { op?: { kind?: string } }).op?.kind === "focus")).toEqual([]);
+  });
+
   it("shows the heading of the selected session's worktree, reads its root, and draws the folders first, with the ignored ones in italics once git has answered", async () => {
     await openFiles({ orca_files_ignored: holds });
     await expect($("#orca-files-title")).toHaveText("example-app ・ feat/a");

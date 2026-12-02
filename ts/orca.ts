@@ -60,7 +60,7 @@ import { closePeek, drawPeek, initPeek, openPeek, peeking } from "./orca-peek.js
 import { awayFile, awayFileIn, awayIn, focusPopout, initPopout, initWorkTodoPopout, isAway, movePopoutFiles, popOut, syncPopouts } from "./orca-popout.js";
 import { databaseIcon, definitionIcon, diffIcon, fileIcon, lockIcon, STATUS_LABELS, statusIcon, ticketIcon, todoIcon } from "./orca-status.js";
 import { openScratchpad } from "./orca-scratchpad.js";
-import { hideTerminals, initOrcaTerminal, pathToFileUri, type Placement, pruneTerminals, showTerminals, type TermPathAction, type TermSource } from "./orca-terminal.js";
+import { fileUriToHtmlPath, hideTerminals, initOrcaTerminal, pathToFileUri, type Placement, pruneTerminals, showTerminals, type TermPathAction, type TermSource } from "./orca-terminal.js";
 import { activePluginTab, mountPluginWorkspace, onPluginTabsChange, restorePluginTabs, type RunningPlugin, type RunningPluginTab, runningPluginTabs, setPluginListToggle, unmountPluginWorkspace } from "./plugin-settings.js";
 import { type Fields, registerDraftTarget } from "./screen-bridge.js";
 import { initSplit } from "./split.js";
@@ -164,10 +164,11 @@ const AGENTS_TRUST_MS = 60_000;
 // The reads on their way, by place: the plus waits for the one of its place when that place was never read, and a read that is not in this map any more (its place left the lists, or a newer read took its turn) is dropped when it ends.
 const agentReads = new Map<string | null, Promise<void>>();
 // The streams of the lists, by place: the name of the saved environment that is the target, and null for this machine's Orca (once it is paired, whatever the target is). A place with none has its list read by the clock.
-// `channel` is the stream's own: an event of another channel is not taken. `down`: it could not connect or lost its connection, so its list is read by the clock and its terminals are mirrors until it sends a list again (a saved environment's is never down: it says so as a failed read).
+// `channel` is the stream's own: an event of another channel is not taken. `down`: it could not connect or lost its connection, so its list is read by the clock and its terminals are mirrors until it sends a list again (a saved environment's is never down: it says so as a failed read). `ready`: `orca_stream_open` has resolved and registered the stream in Rust, so terminals and file watches can subscribe on it.
 interface Stream {
   channel: { onmessage: (event: OrcaStreamEvent) => void };
   down: boolean;
+  ready: boolean;
 }
 const streams = new Map<string | null, Stream>();
 // Whether this machine's Orca is paired with the app (A-12), null before it was read; `pairingSeq` is the number of the latest read (0: none was asked for).
@@ -1323,15 +1324,19 @@ async function openCheckedPreview(path: string, relative: string, environment: s
   draw();
 }
 
-// A `file:` link ⌘+clicked in a terminal (A-8, #1304, #1350): Rust gives its path inside the worktree of the terminal (and refuses one outside it, which opens on this machine: an HTML file with `open`, any other file in Zed), then an HTML file (`.html` or `.htm`) opens in the default browser (A-31), of this machine and of a saved environment's PC alike, and any other file is a tab of the project in the editor (A-18).
+// A `file:` link ⌘+clicked in a terminal (A-8, #1304, #1350, #1796): Rust gives its path inside the worktree of the terminal; outside the worktree, this machine opens via `orca_link_open`, and a saved environment opens HTML links via `orca_remote_html_open` (local-first, then remote) while refusing non-HTML links. Inside the worktree, an HTML file (`.html` or `.htm`) opens in the default browser (A-31), and any other file is a tab of the project in the editor (A-18).
 async function openTerminalLink(source: TermSource, uri: string) {
   const { path, environment } = source;
   let relative: string;
   try {
     relative = await invoke("orca_link_relative", { uri, path });
   } catch (e) {
-    // A link that names no file inside the worktree: on this machine it opens with `open` for an HTML file and in Zed for any other (Rust checks the link again and refuses what names no file); a saved environment's file is not on this machine, so the refusal is shown as it is.
-    if (environment !== null) throw e;
+    if (environment !== null) {
+      const htmlPath = fileUriToHtmlPath(uri);
+      if (htmlPath === null) throw e;
+      await invoke("orca_remote_html_open", { path: htmlPath, environment });
+      return;
+    }
     await invoke("orca_link_open", { uri });
     return;
   }
@@ -1339,10 +1344,15 @@ async function openTerminalLink(source: TermSource, uri: string) {
   else await openCheckedPreview(path, relative, environment);
 }
 
-// A plain-text file path right-clicked in a terminal (A-8, #1759): an HTML file inside the worktree opens in a preview window (A-45) or as an editor tab (A-18), any other file inside the worktree opens as an editor tab, and a file outside the worktree on this machine opens via `orca_link_open`.
+// A plain-text file path in a terminal (A-8, #1759, #1796): ⌘+clicking an HTML path opens it in the browser (`orca_file_open_in_browser` inside the worktree, `orca_remote_html_open` outside); right-clicking opens a preview window (A-45) or editor tab (A-18) inside the worktree, and `orca_remote_html_open` (HTML) or `orca_link_open` (non-HTML, this machine only) outside the worktree.
 async function openTerminalPath(source: TermSource, target: OrcaTermPath, action: TermPathAction) {
-  if (action === "outside") {
-    await invoke("orca_link_open", { uri: pathToFileUri(target.path) });
+  if (target.kind === "outside") {
+    if (target.html) await invoke("orca_remote_html_open", { path: target.path, environment: source.environment });
+    else await invoke("orca_link_open", { uri: pathToFileUri(target.path) });
+    return;
+  }
+  if (action === "browser") {
+    await invoke("orca_file_open_in_browser", { path: source.path, relative: target.path, environment: source.environment });
     return;
   }
   await openCheckedPreview(source.path, target.path, source.environment, action === "preview");
@@ -1583,14 +1593,18 @@ function drawScreen() {
 
 // ---- the stream of the list ----
 
-// Whether this machine's Orca has a stream that is not down: its list and its terminals come by it, wherever the target is.
+// Whether this machine's Orca has a stream that is open and not down: its list and its terminals come by it, wherever the target is.
 const localStreaming = () => {
   const stream = streams.get(null);
-  return stream !== undefined && !stream.down;
+  return stream?.ready === true && !stream.down;
 };
 
-// Whether the list of the target held is streamed (this machine's, only while its stream is connected).
-const streaming = () => view !== null && (view.target === null ? localStreaming() : streams.has(view.target));
+// Whether the list of the target held is streamed (and open in Rust; this machine's, only while its stream is connected).
+const streaming = () => {
+  if (view === null) return false;
+  if (view.target === null) return localStreaming();
+  return streams.get(view.target)?.ready === true;
+};
 
 // Reads whether this machine's Orca is paired, and streams or stops streaming its list by it. The first read of the list asks for it, and the settings do after a pairing is saved or revoked (A-12).
 async function readPairing() {
@@ -1637,15 +1651,22 @@ function syncStream() {
 // Opens the stream of `place`: the name of a saved environment, null for this machine's Orca.
 function openStream(place: string | null) {
   const channel = new window.__TAURI__.core.Channel<OrcaStreamEvent>();
-  const stream: Stream = { channel, down: false };
+  const stream: Stream = { channel, down: false, ready: false };
   streams.set(place, stream);
   const current = () => streams.get(place) === stream && view !== null && (place === null || view.target === place);
   channel.onmessage = (event) => {
     if (current()) onStream(place, event);
   };
-  invoke("orca_stream_open", { environment: place, channel }).catch((e) => {
-    if (current()) onStream(place, { kind: "status", live: false, message: String(e) });
-  });
+  invoke("orca_stream_open", { environment: place, channel }).then(
+    () => {
+      if (streams.get(place)?.channel !== channel) return;
+      stream.ready = true;
+      draw();
+    },
+    (e) => {
+      if (current()) onStream(place, { kind: "status", live: false, message: String(e) });
+    },
+  );
 }
 
 // A list of the stream of the target is taken as a read that worked; a lost connection as one that failed (the rows stay, and the status says so until the list comes again).
@@ -1975,11 +1996,13 @@ function runPaneOp(op: PaneOp | null, key = projectKey) {
   syncPanes(place, key, tabs, op, () => draw(), (e) => showFailure("orca", e));
 }
 
-// Asks for the layout when the project's tabs are not the ones it was asked for with (the first time, and each time a tab came or went); only a read that worked says what the tabs are.
+// Asks for the layout when the project's tabs are not the ones it was asked for with (the first time, and each time a tab came or went); only a place whose list was read well, or a project still held in the list, says what the tabs are.
 function syncLayout(tabs: Tab[]) {
-  if (projectKey === null || view === null || view.state !== "ready") return;
+  if (projectKey === null || view === null || view.state === "missing") return;
+  const place = projectPlace(projectKey);
+  if (!listRead(place) && !mix.projects.some((p) => p.key === projectKey)) return;
   const ids = tabs.map((t) => t.id);
-  if (needsSync(projectPlace(projectKey), projectKey, ids, awayIn(projectKey, ids))) runPaneOp(null);
+  if (needsSync(place, projectKey, ids, awayIn(projectKey, ids))) runPaneOp(null);
 }
 
 // Selects the tab in its pane and gives the pane the focus, at once and then in Rust (nothing is asked when it is the selected tab already).
