@@ -735,6 +735,30 @@ describe("sidebar: AI usage tiles (A-48, #1763)", () => {
     expect(await drawn()).toHaveLength(3);
   });
 
+  it("keeps the open popup's nodes and focus across a periodic read with the same answer, so Escape returns focus to the tile", async () => {
+    const data = answer();
+    await start({ ai_usage_all: data, ...timers({ aiUsage: 300, machineResources: 600_000 }) });
+    await waitForCount(".ai-tile", 4);
+    await tileOf("claude:u1").click();
+    await expect($("#account-popup")).toBeDisplayed();
+    await browser.execute(() => {
+      const btn = document.querySelector<HTMLElement>("#account-popup button")!;
+      btn.dataset.same = "1";
+      btn.focus();
+    });
+    expect(await browser.execute(() => document.activeElement === document.querySelector("#account-popup button"))).toBe(true);
+    const polled = await mock("ai_usage_all", data);
+    // The second read can start only after the first has finished drawUsage().
+    await waitForCalls(polled, 2);
+    expect(await browser.execute(() => {
+      const btn = document.querySelector<HTMLElement>("#account-popup button");
+      return { same: btn?.dataset.same ?? null, focused: document.activeElement === btn };
+    })).toEqual({ same: "1", focused: true });
+    await browser.keys("Escape");
+    await expect($("#account-popup")).not.toBeDisplayed();
+    expect(await browser.execute(() => (document.activeElement as HTMLElement | null)?.dataset.key ?? null)).toBe("claude:u1");
+  });
+
   it("reads ai_usage_all one at a time, and reads nothing while the window is hidden", async () => {
     await start(timers({ aiUsage: 300, machineResources: 600_000 }));
     await waitForCount(".ai-tile", 4);

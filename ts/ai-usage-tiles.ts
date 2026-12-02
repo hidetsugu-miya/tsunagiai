@@ -22,6 +22,8 @@ let reading = false;
 let openKey: string | null = null;
 // What the tiles were last drawn from, so that a read with nothing new leaves the buttons (and the focus on one) alone.
 let drawnKey = "";
+// What the open popup was last drawn from, so that a read with nothing new leaves its nodes (and the focus in it) alone.
+let popupDrawnKey = "";
 
 const pad2 = (n: number) => String(n).padStart(2, "0");
 
@@ -153,15 +155,22 @@ function markOpen() {
 function drawPopup(shown: Shown[]) {
   const s = openKey === null ? undefined : shown.find((x) => x.key === openKey);
   // The account of an open popup left the answer: the popup goes with it.
-  if (!s) openKey = null;
+  if (!s) {
+    openKey = null;
+    popupDrawnKey = "";
+  }
   markOpen();
   $("account-popup").hidden = !s;
   if (!s) return;
-  $("account-popup").replaceChildren(...popupOf(s));
+  const key = JSON.stringify([s, isLoggedIn(s)]);
+  if (key !== popupDrawnKey) {
+    popupDrawnKey = key;
+    $("account-popup").replaceChildren(...popupOf(s));
+  }
   placePopup();
 }
 
-// Draws the tiles and the open popup from the last answer and the usable state of Claude. The tiles are drawn again only when what they show changed.
+// Draws the tiles and the open popup from the last answer and the usable state of Claude. Each is drawn again only when what it shows changed.
 export function drawUsage() {
   const shown = shownAll();
   const key = JSON.stringify([shown, loggedInEmail()]);
