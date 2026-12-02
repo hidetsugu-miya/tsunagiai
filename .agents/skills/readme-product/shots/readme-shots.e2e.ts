@@ -131,6 +131,7 @@ function week(): Week {
     summary,
     eventId: "",
     calendarId: "",
+    mine: true,
     editable: false,
     color: null,
     account: WORK,
