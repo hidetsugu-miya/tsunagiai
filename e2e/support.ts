@@ -1075,6 +1075,8 @@ export const sendTerm = (event: OrcaTermEvent, nth = -1) => deliver("orca_stream
 // A-46: what the owner did in a window of a tab (the channel of `orca_popout_main`, which the screen gives at the start), and the tab as the screen knows it now (the channel of `orca_popout_attach`, which the page of a window gives).
 export const sendPopout = (action: PopoutAction, nth = -1) => deliver("orca_popout_main", action, nth);
 export const sendPopoutTab = (tab: PopoutTab, nth = -1) => deliver("orca_popout_attach", { kind: "tab", tab } satisfies PopoutPage, nth);
+// T-11, A-49: the Todo screen has read the tasks, as Rust tells the page of a window that can show Todo (no tab comes with it).
+export const sendPopoutTodoRead = (nth = -1) => deliver("orca_popout_attach", { kind: "todoRead" } satisfies PopoutPage, nth);
 // A-46: the red button of a window whose page holds a file, as Rust tells the page.
 export const sendPopoutClose = (nth = -1) => deliver("orca_popout_attach", { kind: "close" } satisfies PopoutPage, nth);
 // A tab as `orca_popout_open` takes it, `orca_popout_main` answers it, and `orca_popout_attach` answers it to the page of its window: a plain terminal of the project `proj_example-app` that this machine mirrors; `extra` overrides any field.

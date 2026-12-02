@@ -34,7 +34,7 @@ import { databaseIcon, definitionIcon, diffIcon, fileIcon, lockIcon, mailIcon, s
 import { drawOrcaTodoList, initOrcaTodo, orcaTodoShown, syncOrcaTodo } from "./orca-todo.js";
 import { showMail } from "./mail-window.js";
 import { todoState } from "./todo-data.js";
-import { showTodo } from "./todo-window.js";
+import { rereadTodo, showTodo } from "./todo-window.js";
 import { applyTerminalFont, applyTerminalTheme, fileUriToHtmlPath, hideTerminals, initOrcaTerminal, pathToFileUri, showTerminals, type TermPathAction, type TermSource } from "./orca-terminal.js";
 
 const OWNER = "orca-popout";
@@ -473,12 +473,20 @@ async function init() {
   $("popout-restore").onclick = () => void restore();
   const channel = new window.__TAURI__.core.Channel<PopoutPage>();
   channel.onmessage = (page) => {
-    if (page.kind !== "tab") {
+    if (page.kind === "close") {
       void closeWindow();
       return;
     }
+    // The screen has read the tasks (T-11, A-49): the window of a task reads what that read kept, a right pane that shows Todo does so only while the window is seen (the visibilitychange below reads when it is seen again), and any other window does nothing.
+    if (page.kind === "todoRead") {
+      if (current?.content.kind === "todo") rereadTodo();
+      else if (!document.hidden && hasRightPane(current) && orcaTodoShown()) void loadPopoutTodo(true);
+      return;
+    }
+    // The same tab again is no news: nothing is drawn and no Todo is read.
+    if (JSON.stringify(page.tab) === JSON.stringify(current)) return;
     draw(page.tab);
-    if (hasRightPane(current) && orcaTodoShown()) void loadPopoutTodo(true);
+    if (!document.hidden && hasRightPane(current) && orcaTodoShown()) void loadPopoutTodo(true);
   };
   await invoke("side_menu_settings").then(
     (settings) => applyMenu(settings.items),
