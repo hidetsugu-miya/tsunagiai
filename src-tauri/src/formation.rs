@@ -881,7 +881,30 @@ fn write_additional_directories(folder: &Path, dirs: &[String]) -> Result<(), St
     };
     let text = merge_additional_directories(existing.as_deref(), dirs)
         .map_err(|e| format!("{}: {e}", file.display()))?;
-    accounts::write_atomic(&claude, "settings.local.json", &text)
+    write_new_then_rename(&claude, "settings.local.json", &text)
+}
+
+/// Writes `text` to `file` in `dir` (made when missing) through a temporary file of a random name that is opened with `create_new` (which never follows a link: a link that is committed under the fixed name `{file}.tmp` of `accounts::write_atomic` would carry the write to another file) and a rename, and removes the temporary file when a step fails.
+fn write_new_then_rename(dir: &Path, file: &str, text: &str) -> Result<(), String> {
+    use std::io::Write;
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let mut random = [0_u8; 8];
+    getrandom::fill(&mut random).map_err(|_| "乱数を作れません".to_owned())?;
+    let unique: String = random.iter().map(|b| format!("{b:02x}")).collect();
+    let (path, tmp) = (dir.join(file), dir.join(format!("{file}.{unique}.tmp")));
+    let written = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&tmp)
+        .and_then(|mut f| {
+            f.write_all(text.as_bytes())?;
+            f.sync_all()
+        })
+        .and_then(|()| std::fs::rename(&tmp, &path));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    written.map_err(|e| format!("{} を書けません: {e}", path.display()))
 }
 
 /// The folders of the repositories that `names` name in `repos` (by display name, id or path, as `resolve_repo` takes them). A name that is not one repository of the list is left out: an orchestrator start does not stop for it (#1739).
@@ -3934,6 +3957,8 @@ enum Closing {
     Remove {
         path: String,
         handle: String,
+        /// A folder of `formation_folder` (`Launch::folder_only`): it has no terminal and no Dispatch, whatever `handle` holds.
+        folder_only: bool,
         environment: String,
         forced: bool,
         delete_branch: bool,
@@ -3981,13 +4006,15 @@ fn locate_child(
     let Some(launch) = child.launch else {
         return Ok(Located::Planned);
     };
-    // A folder of `formation_folder` has no terminal, so it has no handle to check.
+    // A folder of `formation_folder` has no terminal, so it has no handle to check, and a record that gives it a handle or a pane is not one that the app wrote: the handle would be closed as a terminal.
     orca::check_path(&launch.path)
         .and_then(|()| {
-            if launch.folder_only {
+            if !launch.folder_only {
+                orca::check_handle(&launch.handle)
+            } else if launch.handle.is_empty() && launch.pane_key.is_empty() {
                 Ok(())
             } else {
-                orca::check_handle(&launch.handle)
+                Err("フォルダの記録にターミナルがあります".to_owned())
             }
         })
         .map_err(|e| {
@@ -4086,6 +4113,7 @@ fn inspect_child(
         return Ok(Closing::Remove {
             path: launch.path,
             handle: launch.handle,
+            folder_only: launch.folder_only,
             environment,
             forced: true,
             delete_branch: launch.branch_made,
@@ -4127,6 +4155,7 @@ fn inspect_child(
     Ok(Closing::Remove {
         path: launch.path,
         handle: launch.handle,
+        folder_only: launch.folder_only,
         environment,
         forced: false,
         delete_branch: launch.branch_made,
@@ -4213,6 +4242,7 @@ fn close_with(
         Closing::Remove {
             path,
             handle,
+            folder_only,
             environment,
             forced,
             delete_branch,
@@ -4226,7 +4256,7 @@ fn close_with(
                 .with("child", holder));
             }
             // The owner may have closed the tab already: the worktree is removed all the same. A folder of `formation_folder` has no terminal and no Dispatch, so none is asked for or closed.
-            let has_terminal = !handle.is_empty();
+            let has_terminal = !folder_only;
             let fenced = has_terminal
                 .then(|| stop_dispatch(config, formation, name, write))
                 .flatten();
@@ -6677,7 +6707,11 @@ mod tests {
             read(&plain),
             json!({"permissions": {"additionalDirectories": ["/r/web"]}})
         );
-        assert!(!plain.join(".claude/settings.local.json.tmp").exists());
+        assert!(std::fs::read_dir(plain.join(".claude")).unwrap().all(|e| !e
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .ends_with(".tmp")));
         // A second launch there keeps the first and adds the new ones.
         write_additional_directories(&plain, &strings(&["/r/web", "/w/a"])).unwrap();
         assert_eq!(
@@ -6730,6 +6764,31 @@ mod tests {
         let as_dir = base.join("as-dir");
         std::fs::create_dir_all(as_dir.join(".claude/settings.local.json")).unwrap();
         assert!(write_additional_directories(&as_dir, &strings(&["/w/a"])).is_err());
+        // The old fixed temporary name that is a link to a file outside is not followed: the write goes through a name of its own, and the outside file stays.
+        let tmp_linked = base.join("tmp-linked");
+        std::fs::create_dir_all(tmp_linked.join(".claude")).unwrap();
+        std::fs::write(outside.join("tmp-target.json"), "keep").unwrap();
+        std::os::unix::fs::symlink(
+            outside.join("tmp-target.json"),
+            tmp_linked.join(".claude/settings.local.json.tmp"),
+        )
+        .unwrap();
+        write_additional_directories(&tmp_linked, &strings(&["/w/a"])).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(outside.join("tmp-target.json")).unwrap(),
+            "keep"
+        );
+        assert_eq!(
+            read(&tmp_linked),
+            json!({"permissions": {"additionalDirectories": ["/w/a"]}})
+        );
+        // No temporary file of its own is left beside the file.
+        let left: Vec<String> = std::fs::read_dir(tmp_linked.join(".claude"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|n| n.ends_with(".tmp") && n != "settings.local.json.tmp")
+            .collect();
+        assert!(left.is_empty(), "{left:?}");
         // `.claude` that is a file is refused too.
         let as_file = base.join("as-file");
         std::fs::create_dir_all(&as_file).unwrap();
@@ -9054,6 +9113,42 @@ mod tests {
         assert!(orca.0.borrow().is_empty());
         assert_eq!(names(&read_children(&config, F)), ["p", "a"]);
         std::fs::remove_dir_all(&config).unwrap();
+    }
+
+    #[test]
+    fn a_folder_record_that_holds_a_handle_or_a_pane_is_refused_and_nothing_is_closed() {
+        let there = temp_dir("close-folder-terminal-there");
+        std::fs::create_dir_all(&there).unwrap();
+        let path = there.to_string_lossy().into_owned();
+        let ps = json!({"worktrees": [{"path": path, "agents": []}]});
+        for (handle, pane_key) in [("term_1", ""), ("", "tab:f"), ("term_1", "tab:f")] {
+            let config = temp_dir("close-folder-terminal");
+            let mut folder = folder_child("f", &path);
+            let launch = folder.launch.as_mut().unwrap();
+            launch.handle = handle.into();
+            launch.pane_key = pane_key.into();
+            write_children(&config, F, &[folder]).unwrap();
+            let orca = Calls::new();
+            for force in [None, forcing(true, "f", &path)] {
+                let err = close_with(
+                    &config,
+                    F,
+                    "f",
+                    force.as_deref(),
+                    &|_| Ok(ps.clone()),
+                    &|args| orca.run(args),
+                    &no_remote_git,
+                )
+                .unwrap_err();
+                assert!(err.error.contains("記録が正しくない"), "{}", err.error);
+            }
+            let stopped = stop_with(&config, F, "f", &|_| Ok(ps.clone()), &|args| orca.run(args));
+            assert!(stopped.is_err());
+            assert!(orca.0.borrow().is_empty(), "{handle} {pane_key}");
+            assert_eq!(names(&read_children(&config, F)), ["f"]);
+            std::fs::remove_dir_all(&config).unwrap();
+        }
+        std::fs::remove_dir_all(&there).unwrap();
     }
 
     #[test]

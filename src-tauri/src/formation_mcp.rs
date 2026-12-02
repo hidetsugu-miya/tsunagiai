@@ -193,7 +193,7 @@ pub fn answer(expected: &[PluginServer], output: Result<String, String>) -> Valu
     }
 }
 
-/// Runs `claude mcp list` in `folder` through the owner's login shell and answers what it printed. The environment is the app's without what the leader's session adds (`is_leader_variable`), stdin is closed, and the shell is the leader of a process group of its own, which is killed as a whole when the shell ends or after `LIMIT`. Blocks, for `LIMIT` at most.
+/// Runs `claude mcp list` in `folder` through the owner's login shell and answers what it printed. The environment is the app's without what the leader's session adds (`is_leader_variable`), stdin is closed, and the shell is the leader of a session of its own (so a process group of its own, and no controlling terminal), whose group is killed as a whole when the shell ends or after `LIMIT`. Blocks, for `LIMIT` at most.
 pub fn run(folder: &Path, plugins: &Path, settings: &Path) -> Result<String, String> {
     let shell = shell_of(std::env::var("SHELL").ok().as_deref());
     let mut command = Command::new(&shell);
@@ -208,7 +208,7 @@ pub fn run(folder: &Path, plugins: &Path, settings: &Path) -> Result<String, Str
     run_command(command, LIMIT)
 }
 
-/// Runs `command` with stdin closed and its output read, as the leader of a process group of its own, and answers what it printed when it succeeded. The process group is killed as a whole when the command has ended (a process that it started in the background and left running would hold the pipe open, and the read would not end), and after `limit` when it has not ended; the whole wait, the read included, is bound by `limit`.
+/// Runs `command` with stdin closed and its output read, as the leader of a session of its own (`setsid`), and answers what it printed when it succeeded. `process_group(0)` alone is not enough: the shell would keep the controlling terminal of `tsunagiai-mcp`, which the leader's session holds, and an interactive shell in a group that is not the terminal's foreground group is stopped by SIGTTIN or SIGTTOU until the limit. A session leader is a group leader too, so the group of `pid` stays what is killed: as a whole when the command has ended (a process that it started in the background and left running would hold the pipe open, and the read would not end), and after `limit` when it has not ended; the whole wait, the read included, is bound by `limit`.
 fn run_command(mut command: Command, limit: Duration) -> Result<String, String> {
     command
         .stdin(Stdio::null())
@@ -217,7 +217,15 @@ fn run_command(mut command: Command, limit: Duration) -> Result<String, String> 
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
-        command.process_group(0);
+        // SAFETY: `setsid` is async-signal-safe and touches no memory of ours; it runs in the child between `fork` and `exec`, where it cannot fail with EPERM because the child is not a group leader yet.
+        unsafe {
+            command.pre_exec(|| {
+                if libc::setsid() == -1 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
     }
     let program = command.get_program().to_string_lossy().into_owned();
     let mut child = command
@@ -552,6 +560,61 @@ mod tests {
             "{:?}",
             begun.elapsed()
         );
+    }
+
+    /// Whether the shell of `run_command` can open `/dev/tty`, which only a process with a controlling terminal can.
+    #[cfg(unix)]
+    const TTY_PROBE: &str = "if (exec 3</dev/tty) 2>/dev/null; then echo tty; else echo notty; fi";
+
+    #[cfg(unix)]
+    #[test]
+    fn the_shell_is_the_leader_of_its_process_group() {
+        // The shell is the leader of its process group, so that `kill_group` reaches what it started.
+        let got = run_command(sh("echo $$; ps -o pgid= -p $$"), Duration::from_secs(10)).unwrap();
+        let mut lines = got.lines().map(str::trim);
+        let pid = lines.next().unwrap();
+        assert_eq!(lines.next(), Some(pid), "{got}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_shell_has_no_controlling_terminal_when_the_caller_has_one() {
+        use portable_pty::{native_pty_system, CommandBuilder, PtySize};
+        const MARK: &str = "TSUNAGIAI_TEST_CTTY_CHILD";
+        let test =
+            "formation_mcp::tests::the_shell_has_no_controlling_terminal_when_the_caller_has_one";
+        if std::env::var_os(MARK).is_some() {
+            // The copy of this test that runs with a pseudo terminal as its controlling terminal.
+            let got = run_command(sh(TTY_PROBE), Duration::from_secs(20));
+            println!("PROBE:{}", got.unwrap_or_else(|e| e).trim());
+            return;
+        }
+        let pair = native_pty_system()
+            .openpty(PtySize {
+                rows: 24,
+                cols: 80,
+                pixel_width: 0,
+                pixel_height: 0,
+            })
+            .unwrap();
+        let mut builder = CommandBuilder::new(std::env::current_exe().unwrap());
+        builder.args([test, "--exact", "--nocapture", "--test-threads=1"]);
+        builder.env(MARK, "1");
+        let mut child = pair.slave.spawn_command(builder).unwrap();
+        drop(pair.slave);
+        let mut reader = pair.master.try_clone_reader().unwrap();
+        let mut out = Vec::new();
+        let mut buf = [0_u8; 4096];
+        // The read ends with an error or 0 when the copy has ended and the slave side is closed.
+        while let Ok(n) = reader.read(&mut buf) {
+            if n == 0 {
+                break;
+            }
+            out.extend_from_slice(&buf[..n]);
+        }
+        child.wait().unwrap();
+        let out = String::from_utf8_lossy(&out);
+        assert!(out.contains("PROBE:notty"), "{out}");
     }
 
     #[cfg(unix)]
