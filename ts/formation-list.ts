@@ -9,7 +9,7 @@ import type { OrcaStatus } from "./bindings/OrcaStatus";
 import { $, span, tag } from "./dom.js";
 import { openFormationDialog } from "./formation-new.js";
 import { confirmFormationDelete, confirmFormationForce } from "./hint.js";
-import { CHEVRON_SVG, DELETE_SVG, FOLDER_SVG, FORMATION_NEW_SVG } from "./icons.js";
+import { CHEVRON_SVG, DELETE_SVG, FOLDER_SVG, FORMATION_NEW_SVG, PERSON_SVG } from "./icons.js";
 import { invoke } from "./ipc.js";
 import { type MenuItem, openMenu } from "./menu.js";
 import { redrawOrca } from "./orca.js";
@@ -206,13 +206,14 @@ async function remove(name: string, force: boolean, shown: FormationShown[]) {
   void readList();
 }
 
-// The menu of a right press on a row: the projects of the formation at the top, as headings that are not pressed (the row shows none), and under a line 「削除」.
+// The menu of a right press on a row: the projects of the formation at the top, then its Claude Code profile (「既定」 for none), as headings that are not pressed (the row shows none), and under a line 「削除」.
 function openRowMenu(f: FormationEntry, anchor: Element, e: MouseEvent) {
   e.preventDefault();
   if (deleting.has(f.name)) return;
   const projects: MenuItem[] = f.projects.map((p) => ({ label: p.repo, color: "", icon: `<span class="formation-menu-mark">${FOLDER_SVG}</span>`, current: false, disabled: true, pick: () => {} }));
-  const del: MenuItem = { label: "削除", color: "", icon: DELETE_SVG, current: false, danger: true, divider: projects.length > 0, pick: () => confirmFormationDelete(anchor, f.name, () => void remove(f.name, false, [])) };
-  openMenu(anchor, [...projects, del], { at: { x: e.clientX, y: e.clientY } });
+  const profile: MenuItem = { label: f.profile ?? "既定", color: "", icon: `<span class="formation-menu-mark">${PERSON_SVG}</span>`, current: false, disabled: true, pick: () => {} };
+  const del: MenuItem = { label: "削除", color: "", icon: DELETE_SVG, current: false, danger: true, divider: true, pick: () => confirmFormationDelete(anchor, f.name, () => void remove(f.name, false, [])) };
+  openMenu(anchor, [...projects, profile, del], { at: { x: e.clientX, y: e.clientY } });
   // A heading cannot take the focus, so the keys start on 「削除」.
   document.querySelector<HTMLElement>('.menu button:not(:disabled)')?.focus();
 }

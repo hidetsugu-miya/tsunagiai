@@ -836,19 +836,36 @@ fn formation_start_arg(args: impl IntoIterator<Item = String>) -> Result<Option<
     formation_name_after(args, "--formation-start")
 }
 
-/// The repositories named by `--project {repo}`, as many as there are (none is fine): the projects of the formation that `--formation-start` starts, all of this machine. The flag with no value is an error. A value is taken as it is, even one that looks like a flag; `first_prompt` checks the names.
-fn project_args(args: impl IntoIterator<Item = String>) -> Result<Vec<String>, String> {
+/// What `--formation-start` is given besides the name: the repositories of `--project {repo}` and the Claude Code profile of `--profile {name}` (A-37).
+#[derive(Debug, Default, PartialEq)]
+struct StartOptions {
+    /// As many as there are (none is fine): the projects of the formation, all of this machine.
+    projects: Vec<String>,
+    /// None is `~/.claude`.
+    profile: Option<String>,
+}
+
+/// The `--project {repo}` and `--profile {name}` of `args`, read in one pass: a flag takes the next argument as its value whatever it looks like (`--project --profile` is a project named `--profile`), so a value is never read as a flag. A flag with no value is an error; a profile's name must pass `formation::check_profile_name` (the folder is looked for when the orchestrator starts), and `first_prompt` checks the names of the projects.
+fn start_options(args: impl IntoIterator<Item = String>) -> Result<StartOptions, String> {
     let mut args = args.into_iter();
-    let mut projects = Vec::new();
+    let mut options = StartOptions::default();
     while let Some(arg) = args.next() {
-        if arg == "--project" {
-            projects.push(
+        match arg.as_str() {
+            "--project" => options.projects.push(
                 args.next()
                     .ok_or_else(|| "--project にはリポジトリの名前が要ります".to_owned())?,
-            );
+            ),
+            "--profile" => {
+                let profile = args
+                    .next()
+                    .ok_or_else(|| "--profile にはプロファイルの名前が要ります".to_owned())?;
+                formation::check_profile_name(&profile)?;
+                options.profile = Some(profile);
+            }
+            _ => {}
         }
     }
-    Ok(projects)
+    Ok(options)
 }
 
 /// Writes the plugin of A-45 in the config folder of this machine, with this `tsunagiai-mcp` as its server, and answers its folder.
@@ -865,14 +882,22 @@ fn write_lsp_plugin() -> Result<std::path::PathBuf, String> {
     lsp_plugin::write_plugin(&identity::config_dir()?, &mcp, false)
 }
 
-/// Writes the files of the orchestrator of `name` in the config folder of this machine and runs its script in place of this process, with this `tsunagiai-mcp` as the server of its `mcp.json`, `projects` as its first instruction, and the folders of those repositories and of the worktrees that the formation already has on this machine as its added directories (`--add-dir`, #1734). It returns only when that failed, with the message.
-fn start_orchestrator(name: &str, projects: &[String]) -> String {
+/// Writes the files of the orchestrator of `name` in the config folder of this machine and runs its script in place of this process, with this `tsunagiai-mcp` as the server of its `mcp.json`, `options.projects` as its first instruction, `options.profile` as the Claude Code profile it runs with (A-37), and the folders of those repositories and of the worktrees that the formation already has on this machine as its added directories (`--add-dir`, #1734). It returns only when that failed, with the message.
+fn start_orchestrator(name: &str, options: &StartOptions) -> String {
     let start = std::env::current_exe()
         .map_err(|e| format!("tsunagiai-mcp の場所が分かりません: {e}"))
         .and_then(|mcp| {
             let config = identity::config_dir()?;
+            let projects = &options.projects;
             let add_dirs = formation::local_add_dirs(&config, name, projects)?;
-            claude_code::formation_start(&config, name, projects, &add_dirs, &mcp)
+            claude_code::formation_start(
+                &config,
+                name,
+                projects,
+                &add_dirs,
+                options.profile.as_deref(),
+                &mcp,
+            )
         });
     let start = match start {
         Ok(start) => start,
@@ -1857,8 +1882,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     match formation_start_arg(std::env::args().skip(1)) {
         Ok(Some(name)) => {
-            let message = project_args(std::env::args().skip(1))
-                .map_or_else(|e| e, |projects| start_orchestrator(&name, &projects));
+            let message = start_options(std::env::args().skip(1))
+                .map_or_else(|e| e, |options| start_orchestrator(&name, &options));
             eprintln!("{message}");
             std::process::exit(1);
         }
@@ -1917,15 +1942,15 @@ mod tests {
     use super::{
         calendar_answer, calendar_arg, calendar_router, db_remote_arg, db_test_answer,
         event_done_answer, form_opened, form_refused, formation_arg, formation_start_arg, lsp_arg,
-        lsp_environment, lsp_router, mail_relogin, preview_arg, preview_router, project_args,
-        relogin, relogin_icloud, router, screen_read_answer, screen_text_answer, todoist_answer,
-        CalendarDeleteEventArgs, CalendarEventArgs, CalendarSetShownArgs, CalendarShowSlotsArgs,
-        CalendarUpdateEventArgs, DbMaskColumnArgs, DbMaskSaveArgs, DbProfileSaveArgs, DbQueryArgs,
-        FormationAgent, FormationFilesArgs, FormationGitArgs, FormationLaunchArgs,
-        FormationPlanArgs, FormationReadArgs, FormationStatusArgs, FormationWorktreesArgs, LspMode,
-        LspServerArgs, LspServerSaveArgs, LspServerSettings, LspSshHostArgs, NewEvent,
-        PreviewOpenArgs, ScreenReadArgs, ScreenWriteArgs, TodoistAddTaskArgs, Tsunagiai,
-        LSP_SSH_HOST_TOOL, LSP_TOOLS,
+        lsp_environment, lsp_router, mail_relogin, preview_arg, preview_router, relogin,
+        relogin_icloud, router, screen_read_answer, screen_text_answer, start_options,
+        todoist_answer, CalendarDeleteEventArgs, CalendarEventArgs, CalendarSetShownArgs,
+        CalendarShowSlotsArgs, CalendarUpdateEventArgs, DbMaskColumnArgs, DbMaskSaveArgs,
+        DbProfileSaveArgs, DbQueryArgs, FormationAgent, FormationFilesArgs, FormationGitArgs,
+        FormationLaunchArgs, FormationPlanArgs, FormationReadArgs, FormationStatusArgs,
+        FormationWorktreesArgs, LspMode, LspServerArgs, LspServerSaveArgs, LspServerSettings,
+        LspSshHostArgs, NewEvent, PreviewOpenArgs, ScreenReadArgs, ScreenWriteArgs, StartOptions,
+        TodoistAddTaskArgs, Tsunagiai, LSP_SSH_HOST_TOOL, LSP_TOOLS,
     };
 
     #[test]
@@ -3597,15 +3622,19 @@ mod tests {
     }
 
     #[test]
-    fn the_projects_are_the_values_of_each_project_flag_in_order_and_none_is_fine() {
+    fn the_projects_and_the_profile_are_the_values_of_their_flags_and_none_is_fine() {
         let args = |list: &[&str]| list.iter().map(|a| (*a).to_owned()).collect::<Vec<_>>();
-        assert_eq!(project_args(args(&[])), Ok(vec![]));
+        let options = |projects: &[&str], profile: Option<&str>| StartOptions {
+            projects: projects.iter().map(|p| (*p).to_owned()).collect(),
+            profile: profile.map(str::to_owned),
+        };
+        assert_eq!(start_options(args(&[])), Ok(options(&[], None)));
         assert_eq!(
-            project_args(args(&["--formation-start", "api-work"])),
-            Ok(vec![])
+            start_options(args(&["--formation-start", "api-work"])),
+            Ok(options(&[], None))
         );
         assert_eq!(
-            project_args(args(&[
+            start_options(args(&[
                 "--formation-start",
                 "api-work",
                 "--project",
@@ -3613,15 +3642,39 @@ mod tests {
                 "--project",
                 "it's a repo",
             ])),
-            Ok(vec!["api".to_owned(), "it's a repo".to_owned()])
+            Ok(options(&["api", "it's a repo"], None))
         );
-        // A value is a value even when it reads as a flag.
         assert_eq!(
-            project_args(args(&["--project", "--project", "--project", "x"])),
-            Ok(vec!["--project".to_owned(), "x".to_owned()])
+            start_options(args(&[
+                "--formation-start",
+                "api-work",
+                "--project",
+                "api",
+                "--profile",
+                "gamma",
+            ])),
+            Ok(options(&["api"], Some("gamma")))
         );
-        // The flag with no value is an error and not "no project".
-        assert!(project_args(args(&["--formation-start", "a", "--project"])).is_err());
+        // A value is a value even when it reads as a flag, one pass over the arguments.
+        assert_eq!(
+            start_options(args(&["--project", "--project", "--project", "x"])),
+            Ok(options(&["--project", "x"], None))
+        );
+        assert_eq!(
+            start_options(args(&["--project", "--profile", "--project", "y"])),
+            Ok(options(&["--profile", "y"], None))
+        );
+        assert_eq!(
+            start_options(args(&["--profile", "--project", "--project", "z"])),
+            Ok(options(&["z"], Some("--project")))
+        );
+        // A flag with no value is an error and not "none".
+        assert!(start_options(args(&["--formation-start", "a", "--project"])).is_err());
+        assert!(start_options(args(&["--formation-start", "a", "--profile"])).is_err());
+        // The name of a profile is checked.
+        for bad in ["", ".hidden", "a/b", "a\\b", "a\nb"] {
+            assert!(start_options(args(&["--profile", bad])).is_err(), "{bad:?}");
+        }
     }
 
     #[test]

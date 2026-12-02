@@ -15,7 +15,11 @@ environment: string,
 /**
  * When it was created (epoch milliseconds); `None` for a formation that has no `formation.json`.
  */
-createdAt: number | null, counts: ChildCounts, 
+createdAt: number | null, 
+/**
+ * The Claude Code profile its leader and its children run with (the name of a folder of `~/.config/claude/profiles/` of its PC); `None` is the default, `~/.claude`.
+ */
+profile: string | null, counts: ChildCounts, 
 /**
  * The children that were launched, in the order of the record (`listed_children`): a planned child is not in it. The list draws them under the formation's row, and the number of them is the number it shows.
  */

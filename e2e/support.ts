@@ -913,6 +913,7 @@ export const formationEntry = (name: string, extra: Partial<FormationEntry> & { 
     projects: repos.map((repo) => ({ environment: "local", repo })),
     environment: "local",
     createdAt: minutes === undefined ? null : Date.now() - minutes * 60_000 - 5_000,
+    profile: null,
     counts: { planned: 0, waiting: 0, working: 0, done: 0 },
     children: [],
     folders: [],

@@ -1720,7 +1720,7 @@ describe("orchestration mode: the dialog that makes a formation", () => {
   it("opens under the plus with a field for the name, a field that narrows the projects, the environments with their repositories as unchecked boxes, and the two buttons", async () => {
     await ask();
     await expect(nameField()).toBeFocused();
-    expect(await textsOf(".formation-new-field > span")).toEqual(["名前", "プロジェクト"]);
+    expect(await textsOf(".formation-new-field > span")).toEqual(["名前", "プロジェクト", "プロファイル"]);
     expect(await textsOf(".formation-new-env")).toEqual(["この Mac", "dev-server"]);
     expect(await repos()).toEqual(["wonder-knowledge", "wonder-api", "tsunagiai", "wonder-api"]);
     expect(await checked()).toEqual([false, false, false, false]);
@@ -1798,7 +1798,7 @@ describe("orchestration mode: the dialog that makes a formation", () => {
     await pick(3);
     await pick(0);
     await makeButton().click();
-    expect(await waitForCalls(create)).toEqual([{ name: "mail-api", projects: [{ environment: "local", repo: "wonder-knowledge" }, { environment: "dev-server", repo: "wonder-api" }] }]);
+    expect(await waitForCalls(create)).toEqual([{ name: "mail-api", projects: [{ environment: "local", repo: "wonder-knowledge" }, { environment: "dev-server", repo: "wonder-api" }], profile: null }]);
     await expect(dialog()).not.toExist();
     await browser.waitUntil(async () => (await pressedRows()).join() === "mail-api");
     expect(await rowNames()).toContain("mail-api");
@@ -1818,7 +1818,7 @@ describe("orchestration mode: the dialog that makes a formation", () => {
     await browser.keys("mail-api");
     await pick(3);
     await makeButton().click();
-    expect(await waitForCalls(create)).toEqual([{ name: "mail-api", projects: [{ environment: "dev-server", repo: "wonder-api" }] }]);
+    expect(await waitForCalls(create)).toEqual([{ name: "mail-api", projects: [{ environment: "dev-server", repo: "wonder-api" }], profile: null }]);
     // Once for the dialog that makes the formation, and once when the new formation's orchestrator starts.
     expect(await callsOf("formation_consents")).toHaveLength(2);
     expect(await callsOf(consent)).toEqual([]);
@@ -1831,7 +1831,7 @@ describe("orchestration mode: the dialog that makes a formation", () => {
     await mock("formation_list", formationList([...listed().formations, formationEntry("solo", { minutes: 0 })]));
     await browser.keys("solo");
     await browser.keys("Enter");
-    expect(await waitForCalls(create)).toEqual([{ name: "solo", projects: [] }]);
+    expect(await waitForCalls(create)).toEqual([{ name: "solo", projects: [], profile: null }]);
     // This Mac needs no consent: it is not asked.
     expect(await callsOf("formation_consents")).toEqual([]);
     await expect(dialog()).not.toExist();
@@ -1916,7 +1916,7 @@ describe("orchestration mode: the dialog that makes a formation", () => {
     await pick(0);
     await pick(3);
     await makeButton().click();
-    expect(await waitForCalls(create)).toEqual([{ name: "mail-api", projects: [{ environment: "local", repo: "wonder-knowledge" }, { environment: "dev-server", repo: "wonder-api" }] }]);
+    expect(await waitForCalls(create)).toEqual([{ name: "mail-api", projects: [{ environment: "local", repo: "wonder-knowledge" }, { environment: "dev-server", repo: "wonder-api" }], profile: null }]);
     await expect($(CARD)).toHaveText(reason);
     await expect(dialog()).toBeDisplayed();
     expect(await rowNames()).toEqual(["formation", "won-2485", "mail-summary"]);
@@ -1963,7 +1963,7 @@ describe("orchestration mode: the dialog that makes a formation", () => {
     await mock("formation_consents", [formationConsent("dev-server")]);
     await agreeButton().click();
     expect(await waitForCalls(consent)).toEqual([{ environment: "dev-server" }]);
-    expect(await waitForCalls(create)).toEqual([{ name: "mail-api", projects: [{ environment: "dev-server", repo: "wonder-api" }] }]);
+    expect(await waitForCalls(create)).toEqual([{ name: "mail-api", projects: [{ environment: "dev-server", repo: "wonder-api" }], profile: null }]);
     await expect(consentDialog()).not.toExist();
     await browser.waitUntil(async () => (await pressedRows()).join() === "mail-api");
   });
@@ -2005,7 +2005,7 @@ describe("orchestration mode: the dialog that makes a formation", () => {
     await browser.pause(200);
     expect(await callsOf(create)).toEqual([]);
     await release(consent, formationConsent("dev-server"));
-    expect(await waitForCalls(create)).toEqual([{ name: "mail-api", projects: [{ environment: "dev-server", repo: "wonder-api" }] }]);
+    expect(await waitForCalls(create)).toEqual([{ name: "mail-api", projects: [{ environment: "dev-server", repo: "wonder-api" }], profile: null }]);
   });
 
   it("makes nothing and puts nothing on the PC when 「やめる」 is pressed", async () => {
@@ -2072,7 +2072,7 @@ describe("orchestration mode: the dialog that makes a formation", () => {
     expect(await callsOf(create)).toEqual([]);
     await mock("formation_consent", formationConsent("dev-server"));
     await agreeButton().click();
-    expect(await waitForCalls(create)).toEqual([{ name: "mail-api", projects: [{ environment: "dev-server", repo: "wonder-api" }] }]);
+    expect(await waitForCalls(create)).toEqual([{ name: "mail-api", projects: [{ environment: "dev-server", repo: "wonder-api" }], profile: null }]);
   });
 
   it("keeps the card of a failed placement when the owner agrees again", async () => {
@@ -2213,6 +2213,97 @@ describe("orchestration mode: the dialog that makes a formation", () => {
     await browser.waitUntil(async () => (await rowNames()).includes("late"));
     expect(await pressedRows()).toEqual(["late"]);
   });
+
+  const profileOptions = () => browser.execute(() => [...document.querySelectorAll<HTMLOptionElement>('.formation-new-pop select[aria-label="プロファイル"] option')].map((o) => [o.textContent, o.value]));
+  const profileValue = () => browser.execute(() => document.querySelector<HTMLSelectElement>('.formation-new-pop select[aria-label="プロファイル"]')!.value);
+  const pickProfile = (value: string) => browser.execute((v) => { const s = document.querySelector<HTMLSelectElement>('.formation-new-pop select[aria-label="プロファイル"]')!; s.value = v; s.dispatchEvent(new Event("change", { bubbles: true })); }, value);
+
+  it("has a select of the profiles under the projects: the default first and chosen, then the profiles of this Mac read when it opens", async () => {
+    await ask({ formation_profiles: ["private", "studio"] });
+    expect(await textsOf(".formation-new-field > span")).toEqual(["名前", "プロジェクト", "プロファイル"]);
+    expect(await profileOptions()).toEqual([["既定（~/.claude）", ""], ["private", "private"], ["studio", "studio"]]);
+    expect(await profileValue()).toBe("");
+    expect(await callsOf("formation_profiles")).toEqual([{ environment: "local" }]);
+    // Under the projects, above the buttons, in the form of the field beside it.
+    expect(await browser.execute(() => {
+      const [list, select, actions, name] = [".formation-new-list", 'select[aria-label="プロファイル"]', ".formation-new-actions", 'input[aria-label="名前"]'].map((s) => document.querySelector(`.formation-new-pop ${s}`)!.getBoundingClientRect());
+      return { below: select.top >= list.bottom, above: select.bottom <= actions.top, height: select.height, sameWidth: select.width === name.width };
+    })).toEqual({ below: true, above: true, height: 32, sameWidth: true });
+    expect(await browser.execute(() => getComputedStyle(document.querySelector('.formation-new-pop select[aria-label="プロファイル"]')!).borderRadius)).toBe("16px");
+    // No help text.
+    expect(await count(".formation-new-pop p:not(.formation-new-env)")).toBe(0);
+  });
+
+  it("makes the formation with the profile chosen, and with null for the default", async () => {
+    await ask({ formation_profiles: ["private", "studio"] });
+    const create = await mock("formation_create", formationEntry("mail-api", { minutes: 0, profile: "studio" }));
+    await mock("formation_list", formationList([...listed().formations, formationEntry("mail-api", { minutes: 0, profile: "studio" })]));
+    await browser.keys("mail-api");
+    await pickProfile("studio");
+    await makeButton().click();
+    expect(await waitForCalls(create)).toEqual([{ name: "mail-api", projects: [], profile: "studio" }]);
+    await expect(dialog()).not.toExist();
+  });
+
+  it("reads the profiles again for the environment of the first project that is checked, keeps the choice the new list has and takes back to the default one it lacks", async () => {
+    await ask({ formation_profiles: ["private", "studio"] });
+    await pickProfile("private");
+    await mock("formation_profiles", ["private", "zeta"]);
+    // The first box of the list that is checked decides: this Mac's stays the PC while it is checked, whatever else is.
+    await pick(0);
+    await pick(3);
+    await browser.pause(200);
+    expect(await callsOf("formation_profiles")).toEqual([]);
+    // Let go of it, and dev-server's is the first.
+    await pick(0);
+    await browser.waitUntil(async () => (await callsOf("formation_profiles")).length === 1);
+    expect(await callsOf("formation_profiles")).toEqual([{ environment: "dev-server" }]);
+    expect(await profileOptions()).toEqual([["既定（~/.claude）", ""], ["private", "private"], ["zeta", "zeta"]]);
+    expect(await profileValue()).toBe("private");
+    // Nothing is checked: this Mac's again, and the list that lacks the choice takes it back to the default.
+    await mock("formation_profiles", ["alpha"]);
+    await pick(3);
+    await browser.waitUntil(async () => (await callsOf("formation_profiles")).length === 1);
+    expect(await callsOf("formation_profiles")).toEqual([{ environment: "local" }]);
+    expect(await profileOptions()).toEqual([["既定（~/.claude）", ""], ["alpha", "alpha"]]);
+    expect(await profileValue()).toBe("");
+  });
+
+  it("makes nothing while the profiles are read, and drops an answer that comes late for an environment that is no longer the one", async () => {
+    await ask({ formation_profiles: ["private"] });
+    await mock("formation_profiles", holds);
+    await browser.keys("mail-api");
+    await expect(makeButton()).toBeEnabled();
+    await pick(3);
+    await browser.waitUntil(async () => (await callsOf("formation_profiles")).length === 1);
+    await expect(makeButton()).toBeDisabled();
+    await pick(3);
+    await browser.waitUntil(async () => (await callsOf("formation_profiles")).length === 2);
+    // The answer for dev-server comes first and is dropped; the one for this Mac is the one that counts.
+    await release("formation_profiles", ["stale"]);
+    await browser.pause(200);
+    expect(await profileOptions()).toEqual([["既定（~/.claude）", ""], ["private", "private"]]);
+    await expect(makeButton()).toBeDisabled();
+    await release("formation_profiles", ["fresh"]);
+    await browser.waitUntil(async () => (await profileOptions()).length === 2 && (await profileOptions())[1][0] === "fresh");
+    await expect(makeButton()).toBeEnabled();
+  });
+
+  it("falls back to the default alone and shows the failure when the profiles cannot be read, and the formation can still be made", async () => {
+    await ask({ formation_profiles: ["private"] });
+    await pickProfile("private");
+    await mock("formation_profiles", rejects("プロファイルを読めません"));
+    await pick(3);
+    await expect($(CARD)).toHaveText("プロファイルを読めません");
+    expect(await profileOptions()).toEqual([["既定（~/.claude）", ""]]);
+    expect(await profileValue()).toBe("");
+    await expect(dialog()).toBeDisplayed();
+    const create = await mock("formation_create", formationEntry("mail-api", { minutes: 0 }));
+    await browser.keys("mail-api");
+    await expect(makeButton()).toBeEnabled();
+    await makeButton().click();
+    expect(await waitForCalls(create)).toEqual([{ name: "mail-api", projects: [{ environment: "dev-server", repo: "wonder-api" }], profile: null }]);
+  });
 });
 
 describe("orchestration mode: delete a formation", () => {
@@ -2245,20 +2336,20 @@ describe("orchestration mode: delete a formation", () => {
     await expect(confirm()).toBeDisplayed();
   }
 
-  it("opens a menu with the projects of the formation above a line and 削除 under it on a right press of a row, and 削除 alone for a formation with no project", async () => {
+  it("opens a menu with the projects of the formation and its profile above a line and 削除 under it on a right press of a row, and the profile and 削除 for a formation with no project", async () => {
     await openList();
     await rightPress("won-2485");
     await expect($(".menu")).toBeDisplayed();
-    expect(await textsOf('.menu button[role="menuitem"]')).toEqual(["wonder-knowledge", "wonder-api", "削除"]);
-    // The projects are headings that cannot be pressed, in the monospace of the names; 削除 is the one with the danger color and the keys.
-    expect(await browser.execute(() => [...document.querySelectorAll<HTMLButtonElement>('.menu button[role="menuitem"]')].map((b) => b.disabled))).toEqual([true, true, false]);
-    expect(await count('.menu button[role="menuitem"] svg')).toBe(3);
+    expect(await textsOf('.menu button[role="menuitem"]')).toEqual(["wonder-knowledge", "wonder-api", "既定", "削除"]);
+    // The projects and the profile are headings that cannot be pressed, in the monospace of the names; 削除 is the one with the danger color and the keys.
+    expect(await browser.execute(() => [...document.querySelectorAll<HTMLButtonElement>('.menu button[role="menuitem"]')].map((b) => b.disabled))).toEqual([true, true, true, false]);
+    expect(await count('.menu button[role="menuitem"] svg')).toBe(4);
     expect(await browser.execute(() => getComputedStyle(document.querySelector<HTMLElement>('.menu button[role="menuitem"]')!).fontFamily)).toContain("monospace");
     expect(await browser.execute(() => getComputedStyle(document.querySelector<HTMLElement>('.menu button[role="menuitem"]')!).opacity)).toBe("1");
     await expect($('.menu button[role="menuitem"]:last-child')).toHaveElementClass("danger");
     expect(await browser.execute(() => (document.activeElement as HTMLElement).textContent)).toBe("削除");
-    // One line, between the projects and 削除.
-    expect(await browser.execute(() => [...document.querySelector(".menu")!.children].map((e) => e.getAttribute("role") ?? e.tagName))).toEqual(["menuitem", "menuitem", "separator", "menuitem"]);
+    // One line, between the profile and 削除.
+    expect(await browser.execute(() => [...document.querySelector(".menu")!.children].map((e) => e.getAttribute("role") ?? e.tagName))).toEqual(["menuitem", "menuitem", "menuitem", "separator", "menuitem"]);
     // A press on a project calls nothing and keeps the menu.
     await browser.execute(() => document.querySelector<HTMLElement>('.menu button[role="menuitem"]')!.click());
     await expect($(".menu")).toBeDisplayed();
@@ -2267,10 +2358,23 @@ describe("orchestration mode: delete a formation", () => {
     await expect($(".menu")).not.toExist();
     await rightPress("formation");
     await expect($(".menu")).toBeDisplayed();
-    expect(await textsOf('.menu button[role="menuitem"]')).toEqual(["削除"]);
-    await expect($('.menu button[role="menuitem"]')).toHaveElementClass("danger");
-    expect(await count('.menu button[role="menuitem"] svg')).toBe(1);
-    expect(await count(".menu [role=separator]")).toBe(0);
+    expect(await textsOf('.menu button[role="menuitem"]')).toEqual(["既定", "削除"]);
+    await expect($('.menu button[role="menuitem"]:last-child')).toHaveElementClass("danger");
+    expect(await count('.menu button[role="menuitem"] svg')).toBe(2);
+    expect(await count(".menu [role=separator]")).toBe(1);
+  });
+
+  it("names the profile of the formation in the menu, as a heading with the mark of a person after the projects", async () => {
+    await openList({ formation_list: formationList([formationEntry("formation"), formationEntry("won-2485", { minutes: 12, repos: ["wonder-api"], profile: "studio" })]) });
+    await rightPress("won-2485");
+    await expect($(".menu")).toBeDisplayed();
+    expect(await textsOf('.menu button[role="menuitem"]')).toEqual(["wonder-api", "studio", "削除"]);
+    expect(await browser.execute(() => [...document.querySelectorAll<HTMLButtonElement>('.menu button[role="menuitem"]')].map((b) => b.disabled))).toEqual([true, true, false]);
+    expect(await count('.menu button[role="menuitem"] svg')).toBe(3);
+    // A press on it calls nothing and keeps the menu.
+    await browser.execute(() => document.querySelectorAll<HTMLElement>('.menu button[role="menuitem"]')[1].click());
+    await expect($(".menu")).toBeDisplayed();
+    expect(await callsOf("formation_delete")).toEqual([]);
   });
 
   it("deletes `formation` as any other, and selects nothing when it is the shown one", async () => {
@@ -5536,7 +5640,7 @@ describe("A-37: splitting formation tabs into panes", () => {
     await mock("formation_delete", { deleted: true, kept: [], preserved: [] });
     await mock("formation_list", formationList([formationEntry("other")]));
     await browser.execute(() => document.querySelector<HTMLElement>('#formation-list-feed [data-formation="formation"]')!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 20, clientY: 20 })));
-    await $('.menu button[role="menuitem"]').click();
+    await $('.menu button.danger[role="menuitem"]').click();
     await $('.pop[role="alertdialog"] .text-btn.danger').click();
     await browser.waitUntil(async () => (await count(ROW("formation"))) === 0);
 
