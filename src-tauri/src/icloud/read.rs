@@ -10,7 +10,10 @@ use tokio::io::{AsyncRead, AsyncWrite};
 
 use super::{
     message::{node, parse, thread_detail, thread_item, Folder, Mail, Raw},
-    threading::{group, key_of, linked, made_up_parts, thread_id, valid_key, Group, Node},
+    threading::{
+        find_group, group, group_with_linked, key_of, made_up_parts, thread_id, valid_key, Group,
+        Node,
+    },
 };
 use crate::gmail::{ThreadDetail, ThreadItem};
 
@@ -232,6 +235,106 @@ pub async fn thread_mails<S: Io>(session: &mut Session<S>, key: &str) -> Result<
     thread_mails_in(session, key, &[Folder::Inbox, Folder::Sent], FULL).await
 }
 
+/// How many of the newest mails of `folder` are scanned when `UID SEARCH` finds no thread.
+fn scan_window(folder: Folder) -> u32 {
+    match folder {
+        Folder::Sent => SENT_WINDOW,
+        Folder::Inbox | Folder::Archive | Folder::Trash => INBOX_LIMIT,
+    }
+}
+
+/// Fallback when `UID SEARCH HEADER` found no matching thread for `key`: scans `HEADERS` of the newest window of each folder,
+/// matches the thread locally, and fetches `what` for the matched UIDs when `what != HEADERS`.
+async fn scan_thread_in<S: Io>(
+    session: &mut Session<S>,
+    key: &str,
+    folders: &[Folder],
+    what: &str,
+    mails: &mut Vec<Raw>,
+) -> Result<(), String> {
+    let mut scanned: Vec<Raw> = Vec::new();
+    let mut last_examined: Option<(Folder, u32)> = None;
+    for &folder in folders {
+        let Some(mailbox) = examine(session, folder).await?.filter(|m| m.exists > 0) else {
+            continue;
+        };
+        let validity = mailbox.uid_validity.unwrap_or(0);
+        last_examined = Some((folder, validity));
+        let first = mailbox
+            .exists
+            .saturating_sub(scan_window(folder) - 1)
+            .max(1);
+        let headers = fetch(
+            session,
+            folder,
+            validity,
+            &format!("{first}:{}", mailbox.exists),
+            false,
+            HEADERS,
+        )
+        .await?;
+        for raw in headers {
+            if !mails
+                .iter()
+                .chain(&scanned)
+                .any(|m| m.folder == raw.folder && m.uid == raw.uid)
+            {
+                scanned.push(raw);
+            }
+        }
+    }
+    if scanned.is_empty() {
+        return Ok(());
+    }
+    let combined: Vec<Raw> = mails
+        .iter()
+        .cloned()
+        .chain(scanned.iter().cloned())
+        .collect();
+    let Some(matched) = with_thread(key, &combined, |_, members| {
+        members
+            .iter()
+            .map(|m| (m.raw.folder, m.raw.uid))
+            .collect::<Vec<_>>()
+    }) else {
+        return Ok(());
+    };
+    if what == HEADERS {
+        for raw in scanned {
+            if matched.contains(&(raw.folder, raw.uid)) && mails.len() < MAX_THREAD_MAILS {
+                mails.push(raw);
+            }
+        }
+        return Ok(());
+    }
+    for &folder in folders {
+        let mut new: Vec<u32> = matched
+            .iter()
+            .filter(|&&(f, u)| f == folder && !mails.iter().any(|m| m.folder == f && m.uid == u))
+            .map(|&(_, u)| u)
+            .collect();
+        new.sort_unstable_by(|a, b| b.cmp(a));
+        new.dedup();
+        new.truncate(MAX_THREAD_MAILS.saturating_sub(mails.len()));
+        if new.is_empty() {
+            continue;
+        }
+        let validity = match last_examined {
+            Some((f, v)) if f == folder => v,
+            _ => {
+                let Some(mailbox) = examine(session, folder).await?.filter(|m| m.exists > 0) else {
+                    continue;
+                };
+                let v = mailbox.uid_validity.unwrap_or(0);
+                last_examined = Some((folder, v));
+                v
+            }
+        };
+        mails.extend(fetch(session, folder, validity, &uid_set(&new), true, what).await?);
+    }
+    Ok(())
+}
+
 /// `thread_mails` over the folders `folders`, asking for `what` (a FETCH item list) of each mail found (`HEADERS` is enough to know which mails a thread holds).
 pub(super) async fn thread_mails_in<S: Io>(
     session: &mut Session<S>,
@@ -290,11 +393,14 @@ pub(super) async fn thread_mails_in<S: Io>(
         }
         frontier = next;
     }
+    if with_thread(key, &mails, |_, _| ()).is_none() {
+        scan_thread_in(session, key, folders, what, &mut mails).await?;
+    }
     Ok(mails)
 }
 
-/// The mails read, their nodes with only the names that the subject let join (`linked`), and the threads they make.
-fn parsed_threads(mails: &[Raw]) -> (Vec<Mail<'_>>, Vec<Node>, Vec<Group>) {
+/// The mails read, their original nodes, their nodes with only the names that the subject let join (`linked`), and the threads they make.
+fn parsed_threads(mails: &[Raw]) -> (Vec<Mail<'_>>, Vec<Node>, Vec<Node>, Vec<Group>) {
     let parser = MessageParser::new();
     let parsed: Vec<Mail> = mails
         .iter()
@@ -303,27 +409,20 @@ fn parsed_threads(mails: &[Raw]) -> (Vec<Mail<'_>>, Vec<Node>, Vec<Group>) {
             msg: parse(&parser, raw),
         })
         .collect();
-    let nodes = linked(
-        &parsed
-            .iter()
-            .map(|m| node(m.raw, &m.msg))
-            .collect::<Vec<_>>(),
-    );
-    let groups = group(&nodes);
-    (parsed, nodes, groups)
+    let raw_nodes: Vec<Node> = parsed.iter().map(|m| node(m.raw, &m.msg)).collect();
+    let (nodes, groups) = group_with_linked(&raw_nodes);
+    (parsed, raw_nodes, nodes, groups)
 }
 
 /// The thread that `key` names among `mails` (from `thread_mails`), made into what the screen draws by `make`, which is given the thread's ID and its mails, oldest first.
-/// A mail that names `key` under another subject is not of it. `None` when none of the mails belongs to it.
+/// A mail that names `key` under another subject is not of it when a thread of `key` itself exists; when a subject mismatch cut the reference, falls back to the pre-`linked` reference. `None` when none of the mails belongs to it.
 pub(super) fn with_thread<T>(
     key: &str,
     mails: &[Raw],
     make: impl FnOnce(String, &[&Mail]) -> T,
 ) -> Option<T> {
-    let (parsed, nodes, groups) = parsed_threads(mails);
-    let found = groups
-        .into_iter()
-        .find(|g| g.members.iter().any(|&i| nodes[i].belongs_to(key)))?;
+    let (parsed, raw_nodes, nodes, groups) = parsed_threads(mails);
+    let found = find_group(&groups, &raw_nodes, &nodes, key)?;
     let members: Vec<&Mail> = found.members.iter().map(|&i| &parsed[i]).collect();
     Some(make(thread_id(&found.key), &members))
 }
@@ -334,7 +433,7 @@ pub(super) fn with_threads<T>(
     wanted: impl Fn(&Mail, &Node) -> bool,
     make: impl Fn(String, &[&Mail]) -> T,
 ) -> Vec<T> {
-    let (parsed, nodes, groups) = parsed_threads(mails);
+    let (parsed, _, nodes, groups) = parsed_threads(mails);
     groups
         .into_iter()
         .filter(|g| g.members.iter().any(|&i| wanted(&parsed[i], &nodes[i])))
@@ -433,6 +532,14 @@ mod tests {
 
     /// A server of one connection with the mailboxes `boxes`, that speaks the few commands the reading uses. What it was sent is the value of the join handle.
     async fn serve(boxes: Vec<Box>) -> (TcpStream, JoinHandle<Vec<String>>) {
+        serve_with(boxes, true).await
+    }
+
+    /// Like `serve`, with `search_enabled = false` making every `UID SEARCH` return 0 hits.
+    async fn serve_with(
+        boxes: Vec<Box>,
+        search_enabled: bool,
+    ) -> (TcpStream, JoinHandle<Vec<String>>) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let server = tokio::spawn(async move {
@@ -514,19 +621,22 @@ mod tests {
                         // UID SEARCH: iCloud only matches a Message-ID / References / In-Reply-To value when wrapped in `<...>` (checked on imap.mail.me.com:993).
                         let b = &boxes[open.unwrap()];
                         let needles = quoted(args);
-                        let hits: Vec<String> = b
-                            .mails
-                            .iter()
-                            .filter(|m| {
-                                let head = &m.raw[..m.raw.find("\r\n\r\n").unwrap()];
-                                needles.iter().any(|n| {
-                                    n.starts_with('<')
-                                        && n.ends_with('>')
-                                        && head.contains(n.as_str())
+                        let hits: Vec<String> = if search_enabled {
+                            b.mails
+                                .iter()
+                                .filter(|m| {
+                                    let head = &m.raw[..m.raw.find("\r\n\r\n").unwrap()];
+                                    needles.iter().any(|n| {
+                                        n.starts_with('<')
+                                            && n.ends_with('>')
+                                            && head.contains(n.as_str())
+                                    })
                                 })
-                            })
-                            .map(|m| m.uid.to_string())
-                            .collect();
+                                .map(|m| m.uid.to_string())
+                                .collect()
+                        } else {
+                            Vec::new()
+                        };
                         reply += &format!(
                             "* SEARCH {}\r\n{tag} OK Search completed\r\n",
                             hits.join(" ")
@@ -887,6 +997,93 @@ mod tests {
         assert!(thread_mails(&mut session, &stale).await.unwrap().is_empty());
         let _ = session.logout().await;
         assert_read_only(&server.await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn a_thread_is_still_found_by_scanning_recent_headers_when_uid_search_returns_nothing() {
+        let (stream, server) = serve_with(boxes(), false).await;
+        let mut session = login_session(stream, ME, "pw").await.unwrap();
+        let mails = thread_mails(&mut session, "root@x").await.unwrap();
+        let headers_only = thread_mails_in(&mut session, "root@x", &[Folder::Inbox], HEADERS)
+            .await
+            .unwrap();
+        let _ = session.logout().await;
+        let seen = server.await.unwrap();
+        assert_read_only(&seen);
+
+        let detail = thread(&thread_id("root@x"), ME, &mails, false).unwrap();
+        let bodies: Vec<&str> = detail.messages.iter().map(|m| m.body.trim()).collect();
+        assert_eq!(
+            bodies,
+            ["first", "my answer", "it's <b>fine</b> & done", "last word"]
+        );
+        // Fallback for `FULL` scanned headers by sequence number and then fetched only the matched UIDs with `BODY.PEEK[]`.
+        assert!(
+            seen.iter()
+                .any(|l| l.contains("FETCH 1:4 (UID INTERNALDATE BODY.PEEK[HEADER.FIELDS")),
+            "{seen:?}"
+        );
+        assert!(
+            seen.iter()
+                .any(|l| l.contains("UID FETCH 13,11,10 (UID FLAGS INTERNALDATE BODY.PEEK[])")),
+            "{seen:?}"
+        );
+        assert!(
+            seen.iter()
+                .any(|l| l.contains("UID FETCH 5 (UID FLAGS INTERNALDATE BODY.PEEK[])")),
+            "{seen:?}"
+        );
+        // Fallback for `HEADERS` reuses the scanned headers and does not issue a redundant `UID FETCH`.
+        let uid_fetches_for_headers = seen
+            .iter()
+            .filter(|l| l.contains("UID FETCH") && l.contains("HEADER.FIELDS"))
+            .count();
+        assert_eq!(uid_fetches_for_headers, 0, "{seen:?}");
+        assert_eq!(headers_only.len(), 3);
+    }
+
+    #[tokio::test]
+    async fn a_reply_with_a_different_subject_from_its_parent_still_resolves_its_thread() {
+        let inbox = vec![
+            Stored {
+                uid: 10,
+                flags: "\\Seen",
+                date: "27-Nov-2026 10:00:00 +0900",
+                raw: mail(Some("parent@x"), &[], ALICE, ME, "Old topic", "parent body"),
+            },
+            Stored {
+                uid: 11,
+                flags: "",
+                date: "27-Nov-2026 11:00:00 +0900",
+                raw: mail(
+                    Some("child@x"),
+                    &["parent@x"],
+                    ALICE,
+                    ME,
+                    "New topic",
+                    "child body",
+                ),
+            },
+        ];
+        let (stream, server) = serve(vec![Box {
+            name: "INBOX",
+            validity: 1700,
+            mails: inbox,
+        }])
+        .await;
+        let mut session = login_session(stream, ME, "pw").await.unwrap();
+        let mails = thread_mails(&mut session, "parent@x").await.unwrap();
+        let _ = session.logout().await;
+        server.await.unwrap();
+
+        // Opening by `parent@x` prefers the group whose own ID is `parent@x`.
+        let parent_detail = thread(&thread_id("parent@x"), ME, &mails, false).unwrap();
+        assert_eq!(parent_detail.subject, "Old topic");
+        assert_eq!(parent_detail.messages.len(), 1);
+        // Opening by `child@x` gets the child thread.
+        let child_detail = thread(&thread_id("child@x"), ME, &mails, false).unwrap();
+        assert_eq!(child_detail.subject, "New topic");
+        assert_eq!(child_detail.messages.len(), 1);
     }
 
     #[test]

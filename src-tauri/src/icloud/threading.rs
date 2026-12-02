@@ -130,16 +130,11 @@ fn link(nodes: &[Node]) -> (Sets<'_>, Vec<usize>, Vec<Node>) {
     (sets, owns, linked)
 }
 
-/// `nodes` with the References that name a mail of another subject taken out: the thread of a node is what its remaining names lead to.
-pub fn linked(nodes: &[Node]) -> Vec<Node> {
-    link(nodes).2
-}
-
-/// Joins the mails whose Message-IDs link up, in any chain, where the subjects agree. A mail that names no other and is named by none is a thread of its own.
+/// Joins the mails whose Message-IDs link up, in any chain, where the subjects agree, returning both the linked nodes and the groups.
 /// Two nodes with the same Message-ID (a mail kept in two folders) count once: the one that comes first in `nodes` stays.
 /// The groups come in the order of their first node.
-pub fn group(nodes: &[Node]) -> Vec<Group> {
-    let (mut sets, owns, nodes) = link(nodes);
+pub fn group_with_linked(nodes: &[Node]) -> (Vec<Node>, Vec<Group>) {
+    let (mut sets, owns, linked_nodes) = link(nodes);
     let mut order: Vec<usize> = Vec::new();
     let mut by_set: HashMap<usize, Vec<usize>> = HashMap::new();
     for (i, own) in owns.iter().enumerate() {
@@ -148,21 +143,49 @@ pub fn group(nodes: &[Node]) -> Vec<Group> {
         if members.is_empty() {
             order.push(set);
         }
-        if !members.iter().any(|&m| nodes[m].own == nodes[i].own) {
+        if !members
+            .iter()
+            .any(|&m| linked_nodes[m].own == linked_nodes[i].own)
+        {
             members.push(i);
         }
     }
-    order
+    let groups = order
         .into_iter()
         .map(|set| {
             let mut members = by_set.remove(&set).unwrap_or_default();
-            members.sort_by_key(|&i| (nodes[i].date_ms, i));
+            members.sort_by_key(|&i| (linked_nodes[i].date_ms, i));
             Group {
-                key: nodes[members[0]].root_key().to_owned(),
+                key: linked_nodes[members[0]].root_key().to_owned(),
                 members,
             }
         })
-        .collect()
+        .collect();
+    (linked_nodes, groups)
+}
+
+/// Joins the mails whose Message-IDs link up, in any chain, where the subjects agree. A mail that names no other and is named by none is a thread of its own.
+/// Two nodes with the same Message-ID (a mail kept in two folders) count once: the one that comes first in `nodes` stays.
+/// The groups come in the order of their first node.
+pub fn group(nodes: &[Node]) -> Vec<Group> {
+    group_with_linked(nodes).1
+}
+
+/// Finds the group for `key`: prefers a group whose linked nodes belong to `key`, and falls back to a group whose pre-`linked` nodes belong to `key` when a subject mismatch cut the reference.
+pub fn find_group<'a>(
+    groups: &'a [Group],
+    raw_nodes: &[Node],
+    nodes: &[Node],
+    key: &str,
+) -> Option<&'a Group> {
+    groups
+        .iter()
+        .find(|g| g.members.iter().any(|&i| nodes[i].belongs_to(key)))
+        .or_else(|| {
+            groups
+                .iter()
+                .find(|g| g.members.iter().any(|&i| raw_nodes[i].belongs_to(key)))
+        })
 }
 
 /// Whether `id` can be a key: printable ASCII with no space, and no longer than a line. Anything else is not used as a Message-ID,
@@ -347,7 +370,7 @@ mod tests {
         ];
         assert_eq!(group(&nodes).len(), 2);
         // What the References of each node come to: y's is empty, so a search that names a does not take y as belonging to it.
-        let kept = linked(&nodes);
+        let (kept, _) = group_with_linked(&nodes);
         assert!(kept[0].refs.is_empty() && !kept[0].belongs_to("a"));
     }
 
@@ -400,6 +423,27 @@ mod tests {
         assert_eq!(key_of(&thread_id("a b")), None);
         assert!(valid_key("a\"b\\c@x"));
         assert!(!valid_key("a\nb") && !valid_key("é@x") && !valid_key(""));
+    }
+
+    #[test]
+    fn find_group_prefers_linked_match_and_falls_back_to_original_reference() {
+        let raw = [
+            about("Old", node("root@x", &[], 10)),
+            about("New", node("reply@x", &["root@x"], 20)),
+            about("Re: New", node("reply2@x", &["reply@x"], 30)),
+        ];
+        let (linked_nodes, groups) = group_with_linked(&raw);
+        assert_eq!(groups.len(), 2);
+        // When the parent group that actually owns `root@x` is present, it is preferred.
+        let found = find_group(&groups, &raw, &linked_nodes, "root@x").unwrap();
+        assert_eq!(found.members, vec![0]);
+        // When only the child group whose reference was cut by a subject mismatch is considered,
+        // fallback still finds it through the pre-linked reference.
+        let child_only = &groups[1..];
+        let fallback = find_group(child_only, &raw, &linked_nodes, "root@x").unwrap();
+        assert_eq!(fallback.members, vec![1, 2]);
+        // An unrelated key still finds nothing.
+        assert!(find_group(&groups, &raw, &linked_nodes, "other@x").is_none());
     }
 
     #[test]

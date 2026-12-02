@@ -184,7 +184,12 @@ mod tests {
     }
 
     fn numbers(set: &str) -> Vec<u32> {
-        set.split(',').map(|n| n.parse().unwrap()).collect()
+        set.split(',')
+            .flat_map(|part| match part.split_once(':') {
+                Some((a, b)) => (a.parse().unwrap()..=b.parse().unwrap()).collect::<Vec<u32>>(),
+                None => vec![part.parse().unwrap()],
+            })
+            .collect()
     }
 
     /// The strings between double quotes of an IMAP command.
@@ -199,8 +204,14 @@ mod tests {
 
     /// A server of one connection with the mailboxes `boxes`, that speaks the commands the changes use and really moves, flags and expunges.
     /// SELECT opens a folder for writing and EXAMINE read-only, where STORE and EXPUNGE are refused. The value of the join handle is what it was sent and the mailboxes as they ended.
-    async fn serve(
+    async fn serve(boxes: Vec<Mailbox>) -> (TcpStream, JoinHandle<(Vec<String>, Vec<Mailbox>)>) {
+        serve_with(boxes, true).await
+    }
+
+    /// Like `serve`, with `search_enabled = false` making every `UID SEARCH` return 0 hits.
+    async fn serve_with(
         mut boxes: Vec<Mailbox>,
+        search_enabled: bool,
     ) -> (TcpStream, JoinHandle<(Vec<String>, Vec<Mailbox>)>) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
@@ -231,21 +242,42 @@ mod tests {
                             None => reply += &format!("{tag} NO no such mailbox\r\n"),
                         }
                     }
+                    "FETCH" => {
+                        let here = open.unwrap();
+                        let wanted = numbers(args.split_once(' ').unwrap().0);
+                        for (i, m) in boxes[here].mails.iter().enumerate() {
+                            if !wanted.contains(&(i as u32 + 1)) {
+                                continue;
+                            }
+                            let head = &m.raw[..m.raw.find("\r\n\r\n").unwrap() + 4];
+                            reply += &format!(
+                                "* {} FETCH (UID {} INTERNALDATE \"{DATE}\" BODY[HEADER.FIELDS (MESSAGE-ID IN-REPLY-TO REFERENCES SUBJECT)] {{{}}}\r\n{head})\r\n",
+                                i + 1,
+                                m.uid,
+                                head.len()
+                            );
+                        }
+                        reply += &format!("{tag} OK Fetch completed\r\n");
+                    }
                     "UID" => {
                         let (sub, args) = args.split_once(' ').unwrap();
                         let here = open.unwrap();
                         match sub {
                             "SEARCH" => {
                                 let needles = quoted(args);
-                                let hits: Vec<String> = boxes[here]
-                                    .mails
-                                    .iter()
-                                    .filter(|m| {
-                                        let head = &m.raw[..m.raw.find("\r\n\r\n").unwrap()];
-                                        needles.iter().any(|n| head.contains(n.as_str()))
-                                    })
-                                    .map(|m| m.uid.to_string())
-                                    .collect();
+                                let hits: Vec<String> = if search_enabled {
+                                    boxes[here]
+                                        .mails
+                                        .iter()
+                                        .filter(|m| {
+                                            let head = &m.raw[..m.raw.find("\r\n\r\n").unwrap()];
+                                            needles.iter().any(|n| head.contains(n.as_str()))
+                                        })
+                                        .map(|m| m.uid.to_string())
+                                        .collect()
+                                } else {
+                                    Vec::new()
+                                };
                                 reply += &format!(
                                     "* SEARCH {}\r\n{tag} OK Search completed\r\n",
                                     hits.join(" ")
@@ -259,7 +291,7 @@ mod tests {
                                     }
                                     let head = &m.raw[..m.raw.find("\r\n\r\n").unwrap() + 4];
                                     reply += &format!(
-                                        "* {} FETCH (UID {} INTERNALDATE \"{DATE}\" BODY[HEADER.FIELDS (MESSAGE-ID IN-REPLY-TO REFERENCES)] {{{}}}\r\n{head})\r\n",
+                                        "* {} FETCH (UID {} INTERNALDATE \"{DATE}\" BODY[HEADER.FIELDS (MESSAGE-ID IN-REPLY-TO REFERENCES SUBJECT)] {{{}}}\r\n{head})\r\n",
                                         i + 1,
                                         m.uid,
                                         head.len()
@@ -596,5 +628,31 @@ mod tests {
         let (done, seen, _) = run(boxes(), "old@x", Change::Read(true)).await;
         assert_eq!(done, Ok(()));
         none_sent(&seen, &["SELECT", "STORE"]);
+    }
+
+    #[tokio::test]
+    async fn archiving_and_deleting_still_succeed_by_header_scan_when_uid_search_returns_nothing() {
+        for (how, dest) in [
+            (Move::Archive, "Archive"),
+            (Move::Trash, "Deleted Messages"),
+        ] {
+            let (stream, server) = serve_with(boxes(), false).await;
+            let mut session = login_session(stream, ME, "pw").await.unwrap();
+            let done = apply(&mut session, "root@x", Change::Move(how)).await;
+            let _ = session.logout().await;
+            let (seen, after) = server.await.unwrap();
+
+            assert_eq!(done, Ok(()), "{how:?}");
+            assert_eq!(uids(&after, "INBOX"), [12], "{how:?}");
+            assert!(
+                ids(&after, dest).contains(&"root@x".to_owned())
+                    && ids(&after, dest).contains(&"a2@x".to_owned())
+                    && ids(&after, dest).contains(&"a3@x".to_owned()),
+                "{how:?}: {:?}",
+                ids(&after, dest)
+            );
+            at(&seen, "FETCH 1:4");
+            at(&seen, &format!("UID COPY 10,11,13 \"{dest}\""));
+        }
     }
 }
