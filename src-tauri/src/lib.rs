@@ -33,6 +33,7 @@ pub mod mail_address;
 pub mod mail_attach;
 pub mod mail_send;
 pub mod markdown_patch;
+pub mod mcp_auth;
 pub mod notion;
 pub mod orca;
 pub mod orca_attach;
