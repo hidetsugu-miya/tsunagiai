@@ -307,7 +307,7 @@ async function loadSelectedTab() {
 }
 
 function selectTab(key: string) {
-  if (key === selectedKey) return;
+  if (key === selectedKey && (opened.current !== null || loading.current !== null)) return;
   if (selectedKey !== null) saveReplyDraft();
   selectedKey = key;
   void loadSelectedTab();
