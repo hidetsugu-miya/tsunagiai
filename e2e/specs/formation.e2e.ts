@@ -1,4 +1,4 @@
-import { boot, callsOf, count, decisionCard, decisionOption, decisionPage, formationChild, formationConsent, formationEntry, formationEnvironments, formationList, formationMessage, holds, inbox, listedChild, mock, onceId, orcaOverview, orcaRow, orcaTerminal, orcaWorktree, rejects, release, sendStream, sendTerm, streamList, textsOf, timers, waitForCalls, waitForCard, waitForCount, CARDS, CARD, WARN_CARDS } from "../support";
+import { boot, callsOf, count, decisionCard, decisionOption, decisionPage, fire as fireFiles, formationChild, formationConsent, formationEntry, formationEnvironments, formationList, formationMessage, holds, image, inbox, listedChild, mock, note, onceId, orcaOverview, orcaRow, orcaTerminal, orcaWorktree, PNG, rejects, release, sendStream, sendTerm, streamList, textsOf, timers, waitForCalls, waitForCard, waitForCount, CARDS, CARD, WARN_CARDS } from "../support";
 import { pickItem } from "../orca-support";
 
 import type { DecisionPage } from "../../ts/bindings/DecisionPage";
@@ -5548,5 +5548,123 @@ describe("A-37: splitting formation tabs into panes", () => {
     expect(await count(".formation-pane")).toBe(1);
     expect(await count('[data-tab="child:req"]')).toBe(0);
     await expect($("#formation-tab-leader-main")).toHaveAttribute("aria-selected", "true");
+  });
+});
+
+
+// A-37, A-10: files pasted or dropped on the terminal of a child (in the folder the child works in, in its environment) and on the leader's (in its formation's own folder).
+describe("orchestration mode: files on the terminals of a formation", () => {
+  const TERM = ".formation-term";
+  const SHOWN = ".formation-term .orca-term-box:not([hidden]) .xterm-helper-textarea";
+  const typed = async (handle: string) => (await callsOf("orca_terminal_input")).filter((c) => (c as { handle: string }).handle === handle).map((c) => (c as { text: string }).text);
+  const osc8 = (uri: string, word: string) => "\x1b]8;;" + uri + "\x1b\\" + word + "\x1b]8;;\x1b\\";
+
+  it("puts a pasted image in the folder of a child of this Mac, with no environment, and types its path in that terminal", async () => {
+    await openSession([formationChild("api-update", "working")]);
+    await browser.waitUntil(async () => (await screenText()).includes("確認します"));
+    const attach = await mock("orca_attach_file", { text: "/work/api-update/.orca/drops/shot.png ", bracketed: true });
+    const input = await mock("orca_terminal_input", null);
+    expect(await fireFiles("paste", SHOWN, [image()])).toBe(true);
+    expect(await waitForCalls(attach)).toEqual([{ path: "/work/api-update", name: "shot.png", data: PNG, environment: null }]);
+    expect(await waitForCalls(input)).toEqual([{ handle: "term_api-update", text: "/work/api-update/.orca/drops/shot.png " }]);
+    expect(await callsOf("formation_attach_file")).toEqual([]);
+  });
+
+  it("puts a dropped file in the folder of a child of a saved environment, in that environment, and types its quoted path", async () => {
+    await openSession([formationChild("api-update", "working", { environment: "mac-studio", path: "/home/me/work/api-update" })]);
+    await browser.waitUntil(async () => (await screenText()).includes("確認します"));
+    const attach = await mock("orca_attach_file", { text: "'/home/me/work/api-update/.orca/drops/notes.txt' ", bracketed: false });
+    const input = await mock("orca_terminal_input", null);
+    expect(await fireFiles("dragover", TERM, [note])).toBe(true);
+    expect(await fireFiles("drop", TERM, [note])).toBe(true);
+    expect(await waitForCalls(attach)).toEqual([{ path: "/home/me/work/api-update", name: "notes.txt", data: btoa("hello"), environment: "mac-studio" }]);
+    await waitForCalls(input);
+    expect(await typed("term_api-update")).toEqual(["'/home/me/work/api-update/.orca/drops/notes.txt' "]);
+  });
+
+  it("shows the failure of a file that a child's folder refuses, and types nothing", async () => {
+    await openSession([formationChild("api-update", "working")]);
+    await browser.waitUntil(async () => (await screenText()).includes("確認します"));
+    const attach = await mock("orca_attach_file", rejects("SSH の接続先の worktree にはファイルを添付できません"));
+    const input = await mock("orca_terminal_input", null);
+    await fireFiles("paste", SHOWN, [image()]);
+    await waitForCalls(attach);
+    await expect($(CARD)).toHaveText("SSH の接続先の worktree にはファイルを添付できません");
+    expect(await callsOf(input)).toEqual([]);
+  });
+
+  it("puts a pasted image of the leader's terminal in the formation's own folder by formation_attach_file, not in a worktree, and types the path it answers", async () => {
+    await boot({ inbox: inbox(), orca_overview: ORCA_LIST(), orca_terminal_read: ["$ claude", "> orchestrator ready"] });
+    await openFormation();
+    await browser.waitUntil(async () => (await leaderText()).includes("orchestrator ready"));
+    const attach = await mock("formation_attach_file", { text: "/config/formations/formation/drops/shot.png ", bracketed: true });
+    const input = await mock("orca_terminal_input", null);
+    expect(await fireFiles("paste", SHOWN, [image()])).toBe(true);
+    expect(await waitForCalls(attach)).toEqual([{ name: "formation", file: "shot.png", data: PNG }]);
+    expect(await waitForCalls(input)).toEqual([{ handle: "term_leader_formation", text: "/config/formations/formation/drops/shot.png " }]);
+    expect(await callsOf("orca_attach_file")).toEqual([]);
+  });
+
+  it("puts a dropped file of the leader's terminal in the folder of its formation, and types its quoted path as it is", async () => {
+    await boot({ inbox: inbox(), orca_overview: ORCA_LIST(), orca_terminal_read: ["$ claude", "> orchestrator ready"] });
+    await openFormation();
+    await browser.waitUntil(async () => (await leaderText()).includes("orchestrator ready"));
+    const attach = await mock("formation_attach_file", { text: "'/config/formations/formation/drops/notes.txt' ", bracketed: false });
+    const input = await mock("orca_terminal_input", null);
+    expect(await fireFiles("drop", TERM, [note])).toBe(true);
+    expect(await waitForCalls(attach)).toEqual([{ name: "formation", file: "notes.txt", data: btoa("hello") }]);
+    await waitForCalls(input);
+    expect(await typed("term_leader_formation")).toEqual(["'/config/formations/formation/drops/notes.txt' "]);
+  });
+
+  it("shows the failure of a file that the leader's formation refuses, and types nothing", async () => {
+    await boot({ inbox: inbox(), orca_overview: ORCA_LIST(), orca_terminal_read: ["$ claude", "> orchestrator ready"] });
+    await openFormation();
+    await browser.waitUntil(async () => (await leaderText()).includes("orchestrator ready"));
+    const attach = await mock("formation_attach_file", rejects("リーダーがまだ起動していないので、ファイルを添付できません"));
+    const input = await mock("orca_terminal_input", null);
+    await fireFiles("paste", SHOWN, [image()]);
+    await waitForCalls(attach);
+    await expect($(CARD)).toHaveText("リーダーがまだ起動していないので、ファイルを添付できません");
+    expect(await callsOf(input)).toEqual([]);
+  });
+
+  it("refuses a file over 20 MiB on the leader's terminal before it is read, and calls nothing", async () => {
+    await boot({ inbox: inbox(), orca_overview: ORCA_LIST(), orca_terminal_read: ["$ claude", "> orchestrator ready"] });
+    await openFormation();
+    await browser.waitUntil(async () => (await leaderText()).includes("orchestrator ready"));
+    const attach = await mock("formation_attach_file", { text: "x ", bracketed: false });
+    await fireFiles("drop", TERM, [{ name: "big.bin", type: "application/octet-stream", base64: "", bytes: 20 * 1024 * 1024 + 1 }]);
+    await expect($(CARD)).toHaveText("ファイルは 20 MiB までです");
+    expect(await callsOf(attach)).toEqual([]);
+  });
+
+  // The child's folder is known now, but its links stay as they were: a ⌘+click on a file: link goes to the browser's route (orca_open_url, which refuses it), never to the editor of the development screen.
+  it("does not open a file: link of a child's terminal as a file of its folder", async () => {
+    const uri = "file:///work/api-update/src/main.rs";
+    await openSession([formationChild("api-update", "working")], { orca_terminal_read: ["$ open", osc8(uri, "mainlink")] });
+    await browser.waitUntil(async () => (await screenText()).includes("mainlink"));
+    const relative = await mock("orca_link_relative", "src/main.rs");
+    const open = await mock("orca_open_url", null);
+    const at = await browser.execute((text) => {
+      const walker = document.createTreeWalker(document.querySelector(".formation-term .orca-term-box:not([hidden]) .xterm-rows")!, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        const found = node.textContent!.indexOf(text);
+        if (found < 0) continue;
+        const range = document.createRange();
+        range.setStart(node, found);
+        range.setEnd(node, found + text.length);
+        const box = range.getBoundingClientRect();
+        return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+      }
+      throw new Error("no link on the screen");
+    }, "mainlink");
+    const mouse = (type: string) => browser.execute((t, point) => document.querySelector(".formation-term .orca-term-box:not([hidden]) .xterm-screen")!.dispatchEvent(new MouseEvent(t, { clientX: point.x, clientY: point.y, button: 0, metaKey: true, bubbles: true, cancelable: true })), type, at);
+    await mouse("mousemove");
+    await browser.pause(100);
+    await mouse("mousedown");
+    await mouse("mouseup");
+    expect(await waitForCalls(open)).toEqual([{ url: uri }]);
+    expect(await callsOf(relative)).toEqual([]);
   });
 });

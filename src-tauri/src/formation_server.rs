@@ -4,7 +4,7 @@
 //! The pieces, from the bottom up.
 //! - The frame: XSalsa20-Poly1305 under a key for each direction, with a nonce that is the direction and a counter, so that a replayed, reordered or reused frame does not open.
 //! - The handshake: each side sends an ephemeral public key, and the keys are derived from the DH of the ephemeral keys and the DH of the two pinned (static) keys together with the transcript, so that one who does not know its static key cannot derive them.
-//! - The API: JSON inside a frame (`version`, `children.read`, `children.drop`, `pages.read`, `messages.read`, `asked.read`, `asked.clear`, `page.read`, `image.read`, `html.read`, `page.answer`, `ai_usage.read`, `ai_usage.launchd_status`, `ai_usage.launchd_set`, `subscribe`, `stop`).
+//! - The API: JSON inside a frame (`version`, `children.read`, `children.drop`, `pages.read`, `messages.read`, `asked.read`, `asked.clear`, `page.read`, `image.read`, `html.read`, `page.answer`, `attach.begin`, `attach.write`, `attach.commit`, `ai_usage.read`, `ai_usage.launchd_status`, `ai_usage.launchd_set`, `subscribe`, `stop`).
 //! - The pushes (#983): `subscribe` turns the connection into one that the daemon pushes requests through, so the PC can ask something of the app without a port on the app's PC. `Hub` is the daemon's end (`Hub::push`, fed by `push.sock` of `remote/`, which a `tsunagiai-mcp` of that PC reaches with `push_to_daemon_result`), `Pushes` is the app's end.
 //! - The server (`serve`, the daemon of `--serve`) and the client (`Client`), which the app uses.
 //!
@@ -45,7 +45,7 @@ use x25519_dalek::{x25519, X25519_BASEPOINT_BYTES};
 
 use crate::{
     formation::{self, Child, CHILDREN_FILE},
-    formation_ask, formation_assets, formation_image, formation_message,
+    formation_ask, formation_assets, formation_drops, formation_image, formation_message,
     formation_page::{self, DecisionPage, PageRecord},
 };
 
@@ -640,6 +640,33 @@ struct PluginsBeginParams {
     files: Vec<formation_assets::PluginEntry>,
 }
 
+/// `attach.begin`: the send of one file dropped on the leader's terminal (A-37, A-10): the formation, the id of the send, the file's name and its size in bytes.
+#[derive(Deserialize)]
+struct AttachBeginParams {
+    formation: String,
+    id: String,
+    name: String,
+    size: u64,
+}
+
+/// `attach.write`: a piece of the file of the send, as base64, at its place in the file.
+#[derive(Deserialize)]
+struct AttachWriteParams {
+    formation: String,
+    id: String,
+    offset: u64,
+    data: String,
+}
+
+/// `attach.commit`: the end of the send, with the name and the size that `attach.begin` was given.
+#[derive(Deserialize)]
+struct AttachCommitParams {
+    formation: String,
+    id: String,
+    name: String,
+    size: u64,
+}
+
 /// `plugins.write`: pieces of files, each at its place in the file, as base64.
 #[derive(Deserialize)]
 struct PluginsWriteParams {
@@ -874,6 +901,52 @@ fn dispatch(
                 formation::now_ms(),
             ) {
                 Ok(()) => Reply::ok(json!({"answered": true})),
+                Err(e) => Reply::error(&e),
+            }
+        }
+        "attach.begin" => {
+            let Ok(params) = serde_json::from_value::<AttachBeginParams>(request.params) else {
+                return bad_params();
+            };
+            match formation_drops::begin(
+                config,
+                &params.formation,
+                &params.id,
+                &params.name,
+                params.size,
+                std::time::SystemTime::now(),
+            ) {
+                Ok(()) => Reply::ok(json!({"begun": true})),
+                Err(e) => Reply::error(&e),
+            }
+        }
+        "attach.write" => {
+            let Ok(params) = serde_json::from_value::<AttachWriteParams>(request.params) else {
+                return bad_params();
+            };
+            match formation_drops::write(
+                config,
+                &params.formation,
+                &params.id,
+                params.offset,
+                &params.data,
+            ) {
+                Ok(()) => Reply::ok(json!({"written": true})),
+                Err(e) => Reply::error(&e),
+            }
+        }
+        "attach.commit" => {
+            let Ok(params) = serde_json::from_value::<AttachCommitParams>(request.params) else {
+                return bad_params();
+            };
+            match formation_drops::commit(
+                config,
+                &params.formation,
+                &params.id,
+                &params.name,
+                params.size,
+            ) {
+                Ok((path, image)) => Reply::ok(json!({"path": path, "image": image})),
                 Err(e) => Reply::error(&e),
             }
         }
@@ -1766,6 +1839,47 @@ impl Client {
         )
         .await
         .map(|_| ())
+    }
+
+    /// Puts a file dropped on the leader's terminal in `drops/` of `formation` on that PC (A-37, A-10), and answers the absolute path it took there and whether it is an image. The bytes go in pieces of `formation_drops::PIECE`, one send of its own (a random id), so two drops at once do not share a staged file.
+    pub async fn attach_send(
+        &mut self,
+        formation: &str,
+        name: &str,
+        bytes: &[u8],
+    ) -> Result<(String, bool), String> {
+        let mut random = [0u8; 16];
+        getrandom::fill(&mut random).map_err(|_| "乱数を作れません".to_owned())?;
+        let id: String = random.iter().map(|b| format!("{b:02x}")).collect();
+        let size = bytes.len();
+        self.call(
+            "attach.begin",
+            json!({"formation": formation, "id": id, "name": name, "size": size}),
+        )
+        .await?;
+        for (n, piece) in bytes.chunks(formation_drops::PIECE).enumerate() {
+            self.call(
+                "attach.write",
+                json!({
+                    "formation": formation,
+                    "id": id,
+                    "offset": n * formation_drops::PIECE,
+                    "data": STANDARD.encode(piece),
+                }),
+            )
+            .await?;
+        }
+        let result = self
+            .call(
+                "attach.commit",
+                json!({"formation": formation, "id": id, "name": name, "size": size}),
+            )
+            .await?;
+        let bad = || "サーバーの答えの形式が正しくありません".to_owned();
+        Ok((
+            result["path"].as_str().ok_or_else(bad)?.to_owned(),
+            result["image"].as_bool().ok_or_else(bad)?,
+        ))
     }
 
     /// Stops the server.
@@ -3225,6 +3339,113 @@ mod tests {
         assert!(body["error"].as_str().unwrap().contains("ハッシュ"));
         assert!(!config.join("plugins").exists());
         let _ = std::fs::remove_dir_all(&config);
+    }
+
+    #[tokio::test]
+    async fn a_file_is_sent_over_the_socket_in_pieces_into_drops_of_the_formation_of_that_pc() {
+        let served = served("net-attach").await;
+        std::fs::create_dir_all(formation::dir(&served.config, "work")).unwrap();
+        let mut client = served.client().await;
+        let bytes: Vec<u8> = (0..formation_drops::PIECE * 2 + 9)
+            .map(|i| (i % 253) as u8)
+            .collect();
+        let (path, image) = client.attach_send("work", "big.bin", &bytes).await.unwrap();
+        let dir = served.config.join("formations/work/drops");
+        assert_eq!(path, dir.join("big.bin").to_str().unwrap());
+        assert!(!image);
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        // The same name again is a copy; an image is told by its bytes.
+        let (copy, _) = client.attach_send("work", "big.bin", b"x").await.unwrap();
+        assert_eq!(copy, dir.join("big copy.bin").to_str().unwrap());
+        let png = b"\x89PNG\r\n\x1a\n\0";
+        let (shot, image) = client.attach_send("work", "shot", png).await.unwrap();
+        assert!(image);
+        assert_eq!(shot, dir.join("shot.png").to_str().unwrap());
+        let staged: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with(".incoming-"))
+            .collect();
+        assert!(staged.is_empty());
+        // A formation of that PC that has no folder, and a bad name, are refused and make nothing.
+        assert!(client.attach_send("other", "a.txt", b"x").await.is_err());
+        assert!(client.attach_send("../work", "a.txt", b"x").await.is_err());
+        assert!(client.attach_send("work", "a/b", b"x").await.is_err());
+        assert!(client.attach_send("work", "a.txt", b"").await.is_err());
+        assert!(!formation::dir(&served.config, "other").exists());
+        served.task.abort();
+        std::fs::remove_dir_all(&served.config).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_file_for_the_leader_of_a_saved_environment_goes_to_its_pc_and_its_path_is_typed() {
+        let served = served("net-attach-screen").await;
+        std::fs::create_dir_all(formation::dir(&served.config, "work")).unwrap();
+        let app = temp_dir("net-attach-app");
+        let home = formation::dir(&app, "work");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(
+            home.join("formation.json"),
+            r#"{"projects":[{"environment":"studio","repo":"api"}],"orchestratorTerminal":"term_orch"}"#,
+        )
+        .unwrap();
+        let (port, secret, public) = (served.port, served.client_secret, served.server_public);
+        let (config, data) = (app.clone(), STANDARD.encode(b"hello"));
+        let typed = tokio::task::spawn_blocking(move || {
+            let open = async |environment: &str| {
+                assert_eq!(environment, "studio");
+                Client::connect("127.0.0.1", port, secret, public).await
+            };
+            formation_drops::attach_for_screen(&config, "work", "notes.txt", &data, &open)
+        })
+        .await
+        .unwrap()
+        .unwrap();
+        // The file is on the PC, not on this Mac, and the text names the PC's path.
+        let path = served.config.join("formations/work/drops/notes.txt");
+        assert_eq!(std::fs::read(&path).unwrap(), b"hello");
+        assert_eq!(typed.text, format!("'{}' ", path.display()));
+        assert!(!formation::dir(&app, "work").join("drops").exists());
+        served.task.abort();
+        std::fs::remove_dir_all(&served.config).unwrap();
+        std::fs::remove_dir_all(&app).unwrap();
+    }
+
+    #[test]
+    fn a_bad_attach_request_is_refused_and_a_good_one_begins() {
+        let config = temp_dir("api-attach");
+        std::fs::create_dir_all(formation::dir(&config, "work")).unwrap();
+        let call = |method: &str, params: Value| {
+            let request = serde_json::to_vec(&json!({"method": method, "params": params})).unwrap();
+            dispatch(&config, &Ok(config.join("plugins")), "1", &request).body
+        };
+        let id = "1".repeat(32);
+        for method in ["attach.begin", "attach.write", "attach.commit"] {
+            assert_eq!(
+                call(method, json!({"formation": "work"}))["error"],
+                "引数が正しくありません",
+                "{method}"
+            );
+        }
+        let begin = json!({"formation": "work", "id": id, "name": "a.txt", "size": 1});
+        assert_eq!(call("attach.begin", begin.clone())["ok"], true);
+        let bad_size = json!({"formation": "work", "id": id, "name": "a.txt", "size": -1});
+        assert_eq!(
+            call("attach.begin", bad_size)["error"],
+            "引数が正しくありません"
+        );
+        let piece = json!({"formation": "work", "id": id, "offset": 1, "data": "eA=="});
+        assert_eq!(call("attach.write", piece)["ok"], false);
+        let piece = json!({"formation": "work", "id": id, "offset": 0, "data": "eA=="});
+        assert_eq!(call("attach.write", piece)["ok"], true);
+        let end = json!({"formation": "work", "id": id, "name": "a.txt", "size": 1});
+        let done = call("attach.commit", end);
+        assert_eq!(done["result"]["image"], false);
+        assert!(done["result"]["path"]
+            .as_str()
+            .unwrap()
+            .ends_with("/formations/work/drops/a.txt"));
+        std::fs::remove_dir_all(&config).unwrap();
     }
 
     #[test]

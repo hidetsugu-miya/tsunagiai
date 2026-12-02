@@ -45,7 +45,9 @@ function leaderPlacement(name: string, got: FormationOrchestrator, host: HTMLEle
   // The terminal is read and typed into in the Orca of the formation's environment.
   const environment = got.environment === LOCAL ? null : got.environment;
   const kind = streamsEnvironment(environment) ? "stream" : "mirror";
-  return { id: got.handle, source: { kind, handle: got.handle, path: "", environment, onGone: () => gone(name, got.handle) } as const, host };
+  // The leader runs in no worktree (no `path`): a file dropped on its terminal goes to its formation's own folder (A-37, A-10).
+  const attach = (file: string, data: string) => invoke("formation_attach_file", { name, file, data });
+  return { id: got.handle, source: { kind, handle: got.handle, path: "", environment, attach, onGone: () => gone(name, got.handle) } as const, host };
 }
 
 function hideLeader() {

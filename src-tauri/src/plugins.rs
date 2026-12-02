@@ -631,7 +631,7 @@ pub async fn plugin_file_write(
 }
 
 /// Writes `bytes` to a new file in `dir` under the first free name of `orca_attach::numbered` (`name`, `{stem} copy{ext}`, ...), using `create_new` (mode 0600 on Unix) so nothing is overwritten and symlinks are never followed.
-fn write_unique(dir: &Path, name: &str, bytes: &[u8]) -> Result<PathBuf, String> {
+pub(crate) fn write_unique(dir: &Path, name: &str, bytes: &[u8]) -> Result<PathBuf, String> {
     use std::io::Write;
     for n in 0..=crate::orca_attach::COPIES {
         let candidate = crate::orca_attach::numbered(name, n)?;
@@ -659,7 +659,7 @@ fn write_unique(dir: &Path, name: &str, bytes: &[u8]) -> Result<PathBuf, String>
 }
 
 /// Creates one directory level (mode `0o700` on Unix, allowing `AlreadyExists`) and immediately verifies via `symlink_metadata` that it is a real directory, not a symlink.
-fn ensure_real_dir(dir: &Path) -> Result<(), String> {
+pub(crate) fn ensure_real_dir(dir: &Path) -> Result<(), String> {
     let mut builder = std::fs::DirBuilder::new();
     #[cfg(unix)]
     {

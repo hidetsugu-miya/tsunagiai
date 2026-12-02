@@ -4795,6 +4795,8 @@ pub struct FormationChild {
     pub repo: String,
     /// The branch of its worktree; empty for a planned child.
     pub branch: String,
+    /// The folder the launched child works in (the worktree, or the folder it was started in), on the PC of its `environment`: where a file dropped on its terminal is put (A-10, A-37). Empty for a planned child.
+    pub path: String,
     pub state: FormationState,
     /// When the state began for a working or waiting child, when it last changed for a done one (epoch milliseconds, as `OrcaRow`; 0 when unknown: a planned child, or one with no row in `orca worktree ps`).
     #[cfg_attr(test, ts(type = "number"))]
@@ -4867,6 +4869,7 @@ fn child_row(
         name: child.name.clone(),
         repo: child.repo.clone(),
         branch: String::new(),
+        path: String::new(),
         state: FormationState::Planned,
         at_ms: 0,
         reply: None,
@@ -4881,6 +4884,7 @@ fn child_row(
         return row;
     };
     row.branch = launch.branch.clone();
+    row.path = launch.path.clone();
     row.handle = Some(launch.handle.clone());
     if child.agent == FormationAgent::Codex {
         let Some(terminals) = terminals else {
@@ -10374,6 +10378,9 @@ mod tests {
         assert_eq!(rows[0].state, FormationState::Working);
         assert_eq!(rows[0].repo, "r2");
         assert_eq!(rows[0].branch, b.launch.as_ref().unwrap().branch);
+        assert_eq!(rows[0].path, b.launch.as_ref().unwrap().path);
+        assert!(!rows[0].path.is_empty());
+        assert_eq!(rows[1].path, "");
         assert_eq!(rows[0].handle.as_deref(), Some("term_b"));
         assert_eq!(rows[2].state, FormationState::Waiting);
         assert_eq!(rows[2].handle.as_deref(), Some("term_c"));
@@ -10391,6 +10398,7 @@ mod tests {
                 name: "a".into(),
                 repo: "r1".into(),
                 branch: String::new(),
+                path: String::new(),
                 state: FormationState::Planned,
                 at_ms: 0,
                 reply: None,

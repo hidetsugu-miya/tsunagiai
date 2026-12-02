@@ -369,7 +369,8 @@ function placementOf(child: FormationChild, host: HTMLElement): Placement {
   const environment = child.environment === LOCAL ? null : child.environment;
   // A saved environment that the Orca screen streams (A-12) streams the terminal, with its colors and the size of the pane; this Mac's Orca cannot stream, and a saved environment that is not streamed is mirrored, as the Orca screen's are.
   const kind = streamsEnvironment(environment) ? "stream" : "mirror";
-  return { id: handle, source: { kind, handle, path: "", environment }, host };
+  // `path` is the folder the child works in: a file dropped on its terminal is put there (A-10, A-37).
+  return { id: handle, source: { kind, handle, path: child.path, environment }, host };
 }
 
 // Shows the terminals of every pane that shows a child, and notifies formation.ts for the leader's pane. `focus` gives the focused pane's terminal the keyboard.

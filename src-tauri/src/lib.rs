@@ -12,6 +12,7 @@ pub mod fonts;
 pub mod formation;
 pub mod formation_ask;
 pub mod formation_assets;
+pub mod formation_drops;
 pub mod formation_image;
 pub mod formation_mcp;
 pub mod formation_message;
@@ -646,6 +647,7 @@ pub fn run() {
             formation_message::formation_instructed,
             formation_page::formation_page_read,
             formation_page::formation_page_image,
+            formation_drops::formation_attach_file,
             formation_reply::formation_page_answer,
             formation_remote::formation_consents,
             formation_remote::formation_consent,

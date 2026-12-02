@@ -4846,6 +4846,7 @@ mod tests {
             name: name.into(),
             repo: "repo".into(),
             branch: "b".into(),
+            path: "/w".into(),
             state: formation::FormationState::Working,
             at_ms: 0,
             reply: None,
