@@ -54,6 +54,8 @@ let childPlaces = new Map<string, ChildRef>();
 let childFolders = new Map<string, ChildRef>();
 // The terminals of the children that work in a folder that was there (`created` false): that folder is the owner's too, so only these sessions are children's, `{environment}\nhandle\n{handle}` and `{environment}\npane\n{paneKey}`.
 let childSessions = new Map<string, ChildRef>();
+// The worktrees of the folders that the leader made with `formation_folder`, `{environment}\n{path}` as `placeOf`: no child, so they are in none of the maps above, but the list draws no row for them and the choices of a worktree leave them out as they do a child's.
+let folderPlaces = new Set<string>();
 // Whether a read of the list has ended, with an answer or a failure: before it, the Orca list does not know which sessions are a child's.
 let settled = false;
 // How long a read stays fresh for the choices of a worktree; it is the period of the Orca list while the screen is shown.
@@ -80,7 +82,7 @@ const NOTICE_KEPT = "formation-list:kept";
 const placeKey = (environment: string | null | undefined, path: string) => `${environment ?? LOCAL}\n${path}`;
 
 // Whether the worktree at `path` on the PC `environment` (null or none: this Mac; else the saved environment's name) is one that tsunagiai made for a launched child, by the last read (A-37).
-export const isChildWorktree = (path: string, environment: string | null | undefined) => childPlaces.has(placeKey(environment, path));
+export const isChildWorktree = (path: string, environment: string | null | undefined) => childPlaces.has(placeKey(environment, path)) || folderPlaces.has(placeKey(environment, path));
 
 // The launched child that a row or a terminal of the Orca list is the session of, by the last read, or null when it is the owner's: it is in a worktree made for a child, or it is the terminal of a child that works in a folder that was there (A-8, A-37).
 export const childOfSession = (item: { path: string; environment?: string | null; handle?: string | null; paneKey?: string | null }): ChildRef | null =>
@@ -103,7 +105,9 @@ function holdChildren() {
   const next = new Map(children.filter(({ c }) => c.created).map(({ c, ref }): [string, ChildRef] => [placeKey(c.environment, c.path), ref]));
   const nextSessions = new Map(children.filter(({ c }) => !c.created).flatMap(({ c, ref }): [string, ChildRef][] => [[placeKey(c.environment, `handle\n${c.handle}`), ref], [placeKey(c.environment, `pane\n${c.paneKey}`), ref]]));
   const nextFolders = new Map(children.map(({ c, ref }): [string, ChildRef] => [placeKey(c.environment, c.path), ref]));
-  const changed = differs(next, childPlaces) || differs(nextSessions, childSessions) || differs(nextFolders, childFolders);
+  const nextFolderPlaces = new Set(formations.flatMap((f) => f.folders.map((x) => placeKey(x.environment, x.path))));
+  const changed = differs(next, childPlaces) || differs(nextSessions, childSessions) || differs(nextFolders, childFolders) || nextFolderPlaces.size !== folderPlaces.size || [...nextFolderPlaces].some((k) => !folderPlaces.has(k));
+  folderPlaces = nextFolderPlaces;
   childPlaces = next;
   childSessions = nextSessions;
   childFolders = nextFolders;

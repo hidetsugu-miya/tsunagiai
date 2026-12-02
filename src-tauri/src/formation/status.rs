@@ -20,6 +20,11 @@ fn launched_child<'a>(
     let child = children.iter().find(|c| c.name == name).ok_or_else(|| {
         format!("「{name}」という子はフォーメーション「{formation}」の記録にありません")
     })?;
+    if child.is_folder() {
+        return Err(format!(
+            "「{name}」は formation_folder で作ったフォルダで、子ではなく、見る端末がありません"
+        ));
+    }
     let launch = child.launch.as_ref().ok_or_else(|| {
         format!(
             "「{name}」はまだ起動していません。予定に入っているだけの子には、見る端末がありません"
@@ -250,6 +255,7 @@ mod tests {
                 launched_at: 1_700_000_000_000,
                 created: true,
                 branch_made: true,
+                folder_only: false,
             }),
             ..planned(name)
         }
@@ -312,6 +318,17 @@ mod tests {
         );
         let not_yet = launched_child(&children, F, "p").unwrap_err();
         assert!(not_yet.contains("まだ起動していません"), "{not_yet}");
+    }
+
+    #[test]
+    fn a_folder_of_formation_folder_is_no_child_to_look_at() {
+        let mut folder = launched("f");
+        let launch = folder.launch.as_mut().unwrap();
+        launch.handle = String::new();
+        launch.pane_key = String::new();
+        launch.folder_only = true;
+        let refused = launched_child(&[folder], F, "f").unwrap_err();
+        assert!(refused.contains("formation_folder"), "{refused}");
     }
 
     #[test]

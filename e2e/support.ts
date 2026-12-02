@@ -843,7 +843,7 @@ function projectsOf(rows: OrcaRow[], worktrees: OrcaWorktree[], terminals: OrcaT
 export const formationChild = (name: string, state: FormationState, extra: Partial<FormationChild> & { minutes?: number } = {}): FormationChild => {
   const { minutes = 2, ...rest } = extra;
   const planned = state === "planned";
-  return { name, repo: "example-api", branch: planned ? "" : `formation/${name}`, state, atMs: planned ? 0 : Date.now() - minutes * 60_000 - 5_000, reply: null, toolName: null, handle: planned ? null : `term_${name}`, environment: "local", agent: "claude", created: true, pendingPage: null, ...rest };
+  return { name, repo: "example-api", branch: planned ? "" : `formation/${name}`, path: planned ? "" : `/work/${name}`, state, atMs: planned ? 0 : Date.now() - minutes * 60_000 - 5_000, reply: null, toolName: null, handle: planned ? null : `term_${name}`, environment: "local", agent: "claude", created: true, pendingPage: null, ...rest };
 };
 
 // A message between the leader and a child as `formation_messages` answers it (A-37, #1085). `seconds` is how long ago it was sent.
@@ -915,6 +915,7 @@ export const formationEntry = (name: string, extra: Partial<FormationEntry> & { 
     createdAt: minutes === undefined ? null : Date.now() - minutes * 60_000 - 5_000,
     counts: { planned: 0, waiting: 0, working: 0, done: 0 },
     children: [],
+    folders: [],
     waiting: false,
     awaitingPage: false,
     ...rest,

@@ -535,6 +535,8 @@ export interface Commands {
   formation_page_read: { args: { name: string; child: string }; result: DecisionPage };
   // A-41 (#1153): an image of the page that waits on `child`, as a `data:` URI: the file `path` of the page's root `root` (an `image` block names it; a file over 3 MiB is made a smaller JPEG). The screen asks for each image when it draws it. A failure carries the reason.
   formation_page_image: { args: { name: string; child: string; root: string; path: string }; result: string };
+  // A-37, A-10: puts the file `data` (base64, up to 20 MiB) pasted or dropped on the leader's terminal in `formations/{name}/drops/` of the PC the formation belongs to, under `file`, and answers what to type for it, as `orca_attach_file` does.
+  formation_attach_file: { args: { name: string; file: string; data: string }; result: AttachedFile };
   // A-41 (#923): sends the owner's answers to the page that waits on `child` as the reply to the leader's terminal (the pane of this Mac, or the terminal of the formation's PC in its Orca) and takes the page off the waiting. `atMs` is the time of the mark the page was drawn for: a page that was replaced meanwhile is refused. The page is read again and the reply is made in Rust; a required card with no answer, a key the card does not offer and a leader that is not running are failures with the message, and the page stays waiting.
   formation_page_answer: { args: { name: string; child: string; atMs: number; answers: PageAnswer[]; verdict: PageVerdict | null; revision: string }; result: null };
   // A-37: the environments (this Mac first, then the saved ones) with the repositories of each, read from Orca; an environment that could not be read has `ok` false and its `error`, and the others are read.

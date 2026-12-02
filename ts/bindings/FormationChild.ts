@@ -10,7 +10,11 @@ export type FormationChild = { name: string, repo: string,
 /**
  * The branch of its worktree; empty for a planned child.
  */
-branch: string, state: FormationState, 
+branch: string, 
+/**
+ * The folder the launched child works in (the worktree, or the folder it was started in), on the PC of its `environment`: where a file dropped on its terminal is put (A-10, A-37). Empty for a planned child.
+ */
+path: string, state: FormationState, 
 /**
  * When the state began for a working or waiting child, when it last changed for a done one (epoch milliseconds, as `OrcaRow`; 0 when unknown: a planned child, or one with no row in `orca worktree ps`).
  */

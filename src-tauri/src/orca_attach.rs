@@ -18,7 +18,7 @@ use crate::{
 };
 
 /// The most a file may be, in bytes of the decoded file.
-const MAX_FILE: usize = 20 * 1024 * 1024;
+pub(crate) const MAX_FILE: usize = 20 * 1024 * 1024;
 /// The bytes of a file one `files.writeBase64Chunk` carries: a larger frame closes the host's socket.
 const CHUNK: usize = 384 * 1024;
 /// Where the files go, inside the worktree.
@@ -109,7 +109,7 @@ fn is_refused_char(c: char) -> bool {
 }
 
 /// The file name from the name the screen gave (a value from outside): kept as it is, but it must be one name in the folder: not empty, not `.` or `..`, with no `/`, `\`, control character (NUL included) or bidirectional formatting character, and at most 255 bytes.
-fn check_name(name: &str) -> Result<(), String> {
+pub(crate) fn check_name(name: &str) -> Result<(), String> {
     if name.is_empty() || name == "." || name == ".." {
         return Err("ファイル名に使えない名前です".into());
     }
@@ -455,8 +455,14 @@ fn random_hex() -> Result<String, String> {
 /// The file of `data` (base64) checked: the name it is put under, whether it is an image (by its magic bytes, whatever the name), and the bytes.
 pub(crate) fn prepare(name: &str, data: &str) -> Result<(String, bool, Vec<u8>), String> {
     let bytes = decode(data)?;
-    let ext = image_ext(&bytes);
-    Ok((placed_name(name, ext)?, ext.is_some(), bytes))
+    let (placed, image) = placed_of(name, &bytes)?;
+    Ok((placed, image, bytes))
+}
+
+/// The name the decoded file `bytes` is put under, and whether it is an image (`prepare` of a file that is already decoded: A-37's drops on the leader's PC).
+pub(crate) fn placed_of(name: &str, bytes: &[u8]) -> Result<(String, bool), String> {
+    let ext = image_ext(bytes);
+    Ok((placed_name(name, ext)?, ext.is_some()))
 }
 
 /// A-37 (#1586): writes `bytes` to `{dir}/{name}` of the worktree at `path` (making `dir` and any missing parent folders first, and overwriting an existing file) over `rpc`.

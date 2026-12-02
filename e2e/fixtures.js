@@ -146,6 +146,8 @@ const answers = {
   mail_attach_check: null,
   mail_attach_pick: [],
   orca_attach_file: { text: "/work/example/.orca/drops/image.png ", bracketed: true },
+  // A-37, A-10: a file dropped on the leader's terminal; specs mock `formation_attach_file` when asserting calls.
+  formation_attach_file: { text: "/config/formations/formation/drops/image.png ", bracketed: true },
   orca_files_ignored: [],
   // A-39: no entry differs from HEAD; a spec that checks the marks mocks `orca_files_changes`.
   orca_files_changes: [],
@@ -248,7 +250,7 @@ const answers = {
   formation_delete: { deleted: true, kept: [], preserved: [] },
   formation_close_child: { closed: true, reason: null, changed: [], untracked: [], unpushed: [], path: "", environment: "", preservedBranch: null },
   // A-37: one formation, `formation`, with no project and no child (no row is selected until one is pressed).
-  formation_list: { formations: [{ name: "formation", projects: [], environment: "local", createdAt: null, counts: { planned: 0, waiting: 0, working: 0, done: 0 }, children: [], waiting: false, awaitingPage: false }], readError: null },
+  formation_list: { formations: [{ name: "formation", projects: [], environment: "local", createdAt: null, counts: { planned: 0, waiting: 0, working: 0, done: 0 }, children: [], folders: [], waiting: false, awaitingPage: false }], readError: null },
   // A-41: the page that waits on a child (a spec that opens one gives its own with `decisionPage` of e2e/support.ts): an `open-questions` page with nothing on it.
   formation_page_read: {
     pageKind: "open-questions",

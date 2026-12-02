@@ -93,7 +93,7 @@ export function fileUriToHtmlPath(uri: string): string | null {
 }
 
 // Where a terminal comes from: the stream of a saved environment or of this machine's paired Orca, a mirror (of this machine, or of a saved environment that is not streamed), or a pseudo terminal that tsunagiai opened itself for Claude Code (`pty`, A-36: `handle` is the id of the pane).
-// `path` is the worktree the terminal runs in and `environment` where the terminal's row is (null: this machine), where a file dropped on it is put (A-10); a pty has neither ("" and null) and takes files only when `pty.builtinTools` is true and `pty.attach` is provided (A-51).
+// `path` is the worktree the terminal runs in and `environment` where the terminal's row is (null: this machine), where a file dropped on it is put (A-10); a pty has neither ("" and null) and takes files only when `pty.builtinTools` is true and `pty.attach` is provided (A-51). `attach` of a stream or a mirror saves a dropped or pasted file in the place of `orca_attach_file` (the leader of a formation has no worktree: its files go to its own folder, A-37); a source with neither `path` nor `attach` takes no file.
 // `pty` is what a pty is started with: whether Claude Code keeps its own tools, how it asks for a tool ("manual" asks for every tool that writes, "auto" is the calendar pane's, #1074), the saved skill it is given and its first instruction (`prompt`, null for none); `onEnd` is called when its process ends by itself with the exit code 0 (not when it could not start, and not when it ended with an exit code or a signal: the message stays drawn); `attach` saves a dropped or pasted file and returns `AttachedFile`, and `onError` reports attach failures.
 // `onGone` is called when a stream or a mirror finds that the terminal left the list of its Orca (the terminal ended): the stream's end, a read that says the terminal is not listed (which also stops the mirror's reads), or a send that Orca refuses as not writable. The last screen stays drawn.
 // `ended` is what the list says of a stream or a mirror (A-8): true makes the terminal end, with one line, its reads and its stream stopped and its keys dropped; false after true makes it start again; absent says nothing (a pty has its own).
@@ -102,6 +102,7 @@ export interface TermSource {
   handle: string;
   path: string;
   environment: string | null;
+  attach?: (name: string, data: string) => Promise<AttachedFile>;
   pty?: {
     builtinTools: boolean;
     permissionMode: ClaudeCodePermissionMode;
@@ -174,8 +175,8 @@ const shown = new Set<string>();
 // The owner of each terminal shown: the Orca screen, or a pane of A-9.
 const owners = new Map<string, string>();
 const ORCA_SCREEN = "orca";
-// The owners that show a terminal on the development screen (A-8) or in a popout window of one (A-46): the Orca screen, the modal of A-40 (`ts/orca-peek.ts`), the panes of the formations (A-37, `ts/formation.ts` and `ts/formation-flow.ts`), and the popout window (`ts/popout.ts`). A `file:` link opens a file there only, as the editor of that screen is where it goes.
-const DEVELOPMENT_OWNERS = new Set([ORCA_SCREEN, "orca-peek", "formation-screen", "formation-session", "orca-popout"]);
+// The owners that show a terminal on the development screen (A-8) or in a popout window of one (A-46): the Orca screen, the modal of A-40 (`ts/orca-peek.ts`) and the popout window (`ts/popout.ts`). A `file:` link opens a file there only, as the editor of that screen is where it goes. The panes of the formations (A-37, `ts/formation.ts` and `ts/formation-flow.ts`) are not among them: a child's terminal has its worktree's `path` for the files dropped on it (A-10), which must not make its links open files in the editor, as they never did.
+const DEVELOPMENT_OWNERS = new Set([ORCA_SCREEN, "orca-peek", "orca-popout"]);
 let focusedId: string | null = null;
 // The host elements that are watched for their size.
 const watched = new Set<HTMLElement>();
@@ -747,20 +748,22 @@ function runsOf(files: { text: string; bracketed: boolean }[]) {
   return runs;
 }
 
-// Puts the files pasted or dropped on the terminal shown (in its worktree for Orca, or via `pty.attach` for a plugin pane, A-10 / A-51) and types their paths in it. A file that cannot be read is refused with the message.
+// Puts the files pasted or dropped on the terminal shown (in its worktree for Orca, via `attach` of its source for the leader of a formation, or via `pty.attach` for a plugin pane, A-10 / A-37 / A-51) and types their paths in it. A file that cannot be read is refused with the message.
 async function attach(host: HTMLElement, files: File[]) {
   const instance = shownInstances().find((i) => i.host === host);
   if (!instance) return;
   const ptyAttach = instance.source.kind === "pty" && instance.source.pty?.builtinTools ? instance.source.pty.attach : undefined;
   if (instance.source.kind === "pty" && !ptyAttach) return;
+  const sourceAttach = instance.source.kind === "pty" ? undefined : instance.source.attach;
   const report = instance.source.kind === "pty" ? (instance.source.pty?.onError ?? onError) : onError;
   const read = await readFiles(files);
   if (read.message !== null) report(read.message);
   if (!read.files.length) return;
   try {
     const attached: AttachedFile[] = [];
-    if (ptyAttach) {
-      for (const a of read.files) attached.push(await ptyAttach(a.name, a.url.slice(a.url.indexOf(",") + 1)));
+    const put = ptyAttach ?? sourceAttach;
+    if (put) {
+      for (const a of read.files) attached.push(await put(a.name, a.url.slice(a.url.indexOf(",") + 1)));
     } else {
       attached.push(...(await uploadAttachments(read.files, instance.source.path, instance.source.environment)));
     }

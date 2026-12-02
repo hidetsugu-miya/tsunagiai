@@ -4,7 +4,7 @@
 //! The pieces, from the bottom up.
 //! - The frame: XSalsa20-Poly1305 under a key for each direction, with a nonce that is the direction and a counter, so that a replayed, reordered or reused frame does not open.
 //! - The handshake: each side sends an ephemeral public key, and the keys are derived from the DH of the ephemeral keys and the DH of the two pinned (static) keys together with the transcript, so that one who does not know its static key cannot derive them.
-//! - The API: JSON inside a frame (`version`, `children.read`, `children.drop`, `pages.read`, `messages.read`, `asked.read`, `asked.clear`, `page.read`, `image.read`, `html.read`, `page.answer`, `ai_usage.read`, `ai_usage.launchd_status`, `ai_usage.launchd_set`, `subscribe`, `stop`).
+//! - The API: JSON inside a frame (`version`, `children.read`, `children.drop`, `pages.read`, `messages.read`, `asked.read`, `asked.clear`, `page.read`, `image.read`, `html.read`, `page.answer`, `attach.begin`, `attach.write`, `attach.commit`, `ai_usage.read`, `ai_usage.launchd_status`, `ai_usage.launchd_set`, `subscribe`, `stop`).
 //! - The pushes (#983): `subscribe` turns the connection into one that the daemon pushes requests through, so the PC can ask something of the app without a port on the app's PC. `Hub` is the daemon's end (`Hub::push`, fed by `push.sock` of `remote/`, which a `tsunagiai-mcp` of that PC reaches with `push_to_daemon_result`), `Pushes` is the app's end.
 //! - The server (`serve`, the daemon of `--serve`) and the client (`Client`), which the app uses.
 //!
@@ -45,7 +45,7 @@ use x25519_dalek::{x25519, X25519_BASEPOINT_BYTES};
 
 use crate::{
     formation::{self, Child, CHILDREN_FILE},
-    formation_ask, formation_assets, formation_image, formation_message,
+    formation_ask, formation_assets, formation_drops, formation_image, formation_message,
     formation_page::{self, DecisionPage, PageRecord},
 };
 
@@ -640,6 +640,33 @@ struct PluginsBeginParams {
     files: Vec<formation_assets::PluginEntry>,
 }
 
+/// `attach.begin`: the send of one file dropped on the leader's terminal (A-37, A-10): the formation, the id of the send, the file's name and its size in bytes.
+#[derive(Deserialize)]
+struct AttachBeginParams {
+    formation: String,
+    id: String,
+    name: String,
+    size: u64,
+}
+
+/// `attach.write`: a piece of the file of the send, as base64, at its place in the file.
+#[derive(Deserialize)]
+struct AttachWriteParams {
+    formation: String,
+    id: String,
+    offset: u64,
+    data: String,
+}
+
+/// `attach.commit`: the end of the send, with the name and the size that `attach.begin` was given.
+#[derive(Deserialize)]
+struct AttachCommitParams {
+    formation: String,
+    id: String,
+    name: String,
+    size: u64,
+}
+
 /// `plugins.write`: pieces of files, each at its place in the file, as base64.
 #[derive(Deserialize)]
 struct PluginsWriteParams {
@@ -741,7 +768,6 @@ fn drop_children(config: &Path, formation: &str, names: &[String]) -> Result<usi
 fn dispatch(
     config: &Path,
     plugins: &Result<PathBuf, String>,
-    worktrees: &Result<String, String>,
     version: &str,
     request: &[u8],
 ) -> Reply {
@@ -878,6 +904,52 @@ fn dispatch(
                 Err(e) => Reply::error(&e),
             }
         }
+        "attach.begin" => {
+            let Ok(params) = serde_json::from_value::<AttachBeginParams>(request.params) else {
+                return bad_params();
+            };
+            match formation_drops::begin(
+                config,
+                &params.formation,
+                &params.id,
+                &params.name,
+                params.size,
+                std::time::SystemTime::now(),
+            ) {
+                Ok(()) => Reply::ok(json!({"begun": true})),
+                Err(e) => Reply::error(&e),
+            }
+        }
+        "attach.write" => {
+            let Ok(params) = serde_json::from_value::<AttachWriteParams>(request.params) else {
+                return bad_params();
+            };
+            match formation_drops::write(
+                config,
+                &params.formation,
+                &params.id,
+                params.offset,
+                &params.data,
+            ) {
+                Ok(()) => Reply::ok(json!({"written": true})),
+                Err(e) => Reply::error(&e),
+            }
+        }
+        "attach.commit" => {
+            let Ok(params) = serde_json::from_value::<AttachCommitParams>(request.params) else {
+                return bad_params();
+            };
+            match formation_drops::commit(
+                config,
+                &params.formation,
+                &params.id,
+                &params.name,
+                params.size,
+            ) {
+                Ok((path, image)) => Reply::ok(json!({"path": path, "image": image})),
+                Err(e) => Reply::error(&e),
+            }
+        }
         "plugins.begin" => {
             let Ok(params) = serde_json::from_value::<PluginsBeginParams>(request.params) else {
                 return bad_params();
@@ -929,8 +1001,11 @@ fn dispatch(
                 Err(e) => Reply::error(&e),
             }
         }
-        "worktrees.base" => match worktrees {
-            Ok(base) => Reply::ok(json!({"base": base})),
+        "plugins.dir" => match plugins {
+            Ok(dir) => match dir.to_str() {
+                Some(dir) => Reply::ok(json!({"dir": dir})),
+                None => Reply::error("プラグインのフォルダの場所が文字として読めません"),
+            },
             Err(e) => Reply::error(e),
         },
         "ai_usage.read" => match crate::ai_usage::read_ai_usage() {
@@ -1252,8 +1327,6 @@ pub struct Setup {
     pub version: String,
     /// The folder of the owner's plugins of this PC (`plugins::plugins_dir`) that `plugins.begin`, `plugins.write` and `plugins.commit` replace, or why it cannot be told.
     pub plugins: Result<PathBuf, String>,
-    /// The place of the worktrees of this PC (`formation::local_worktree_base`, `{home}/.local/share/tsunagiai/worktrees`) that `worktrees.base` tells the app, or why it cannot be told.
-    pub worktrees: Result<String, String>,
 }
 
 fn socket_config() -> WebSocketConfig {
@@ -1314,17 +1387,15 @@ where
         limit = IDLE_LIMIT;
         let request = channel.open(&frame)?;
         // `page.read` runs `orca` and `git`, so a request is served on a thread that may block.
-        let (config, version, plugins, worktrees) = (
+        let (config, version, plugins) = (
             setup.config.clone(),
             setup.version.clone(),
             setup.plugins.clone(),
-            setup.worktrees.clone(),
         );
-        let reply = tokio::task::spawn_blocking(move || {
-            dispatch(&config, &plugins, &worktrees, &version, &request)
-        })
-        .await
-        .ok()?;
+        let reply =
+            tokio::task::spawn_blocking(move || dispatch(&config, &plugins, &version, &request))
+                .await
+                .ok()?;
         // The connection is the one of the pushes from before the reply, so a push right after it is not lost.
         let deliveries = reply.subscribe.then(|| hub.attach());
         let sealed = sealed_reply(&mut channel, &reply.body)?;
@@ -1667,10 +1738,10 @@ impl Client {
         .map(|_| ())
     }
 
-    /// The place that the PC makes the worktrees of its children in (`{its home}/.local/share/tsunagiai/worktrees`, A-37, #1560), as it tells it: the app checks it before it uses it (`formation_remote::worktree_base_from_here`). A PC that cannot tell its home folder refuses.
-    pub async fn worktrees_base(&mut self) -> Result<String, String> {
-        let result = self.call("worktrees.base", Value::Null).await?;
-        result["base"]
+    /// The folder of the owner's plugins on that PC (`{its home}/.local/share/tsunagiai/plugins`, A-37), as it works it out from its own home folder (`plugins::plugins_dir`): the app checks it before it uses it (`formation_remote::plugins_dir_from_here`). A PC that cannot tell its home folder refuses.
+    pub async fn plugins_dir(&mut self) -> Result<String, String> {
+        let result = self.call("plugins.dir", Value::Null).await?;
+        result["dir"]
             .as_str()
             .map(str::to_owned)
             .ok_or_else(|| "サーバーの答えの形式が正しくありません".to_owned())
@@ -1768,6 +1839,47 @@ impl Client {
         )
         .await
         .map(|_| ())
+    }
+
+    /// Puts a file dropped on the leader's terminal in `drops/` of `formation` on that PC (A-37, A-10), and answers the absolute path it took there and whether it is an image. The bytes go in pieces of `formation_drops::PIECE`, one send of its own (a random id), so two drops at once do not share a staged file.
+    pub async fn attach_send(
+        &mut self,
+        formation: &str,
+        name: &str,
+        bytes: &[u8],
+    ) -> Result<(String, bool), String> {
+        let mut random = [0u8; 16];
+        getrandom::fill(&mut random).map_err(|_| "乱数を作れません".to_owned())?;
+        let id: String = random.iter().map(|b| format!("{b:02x}")).collect();
+        let size = bytes.len();
+        self.call(
+            "attach.begin",
+            json!({"formation": formation, "id": id, "name": name, "size": size}),
+        )
+        .await?;
+        for (n, piece) in bytes.chunks(formation_drops::PIECE).enumerate() {
+            self.call(
+                "attach.write",
+                json!({
+                    "formation": formation,
+                    "id": id,
+                    "offset": n * formation_drops::PIECE,
+                    "data": STANDARD.encode(piece),
+                }),
+            )
+            .await?;
+        }
+        let result = self
+            .call(
+                "attach.commit",
+                json!({"formation": formation, "id": id, "name": name, "size": size}),
+            )
+            .await?;
+        let bad = || "サーバーの答えの形式が正しくありません".to_owned();
+        Ok((
+            result["path"].as_str().ok_or_else(bad)?.to_owned(),
+            result["image"].as_bool().ok_or_else(bad)?,
+        ))
     }
 
     /// Stops the server.
@@ -2188,7 +2300,6 @@ pub async fn run_daemon(config: &Path, bind: &str) -> Result<(), String> {
             client_public,
             version,
             plugins: crate::plugins::plugins_dir(),
-            worktrees: formation::local_worktree_base(),
         },
         hub,
     )
@@ -2700,18 +2811,12 @@ mod tests {
 
     // ---- the API ----
 
-    /// The base of the server's PC in the tests: what `formation::local_worktree_base_in` gives for its home folder.
-    const PC_BASE: &str = "/home/pc/.local/share/tsunagiai/worktrees";
+    /// The plugins' folder of the server's PC in the tests.
+    const PC_PLUGINS: &str = "/home/pc/.local/share/tsunagiai/plugins";
 
     fn call(config: &Path, method: &str, params: Value) -> Reply {
         let request = serde_json::to_vec(&json!({"method": method, "params": params})).unwrap();
-        dispatch(
-            config,
-            &Ok(config.join("owner-plugins")),
-            &Ok(PC_BASE.to_owned()),
-            "1.2.3",
-            &request,
-        )
+        dispatch(config, &Ok(config.join("owner-plugins")), "1.2.3", &request)
     }
 
     #[test]
@@ -2728,14 +2833,7 @@ mod tests {
         assert_eq!(unknown.body["ok"], false);
         assert!(!unknown.stop);
         assert_eq!(
-            dispatch(
-                &config,
-                &Err("x".to_owned()),
-                &Err("x".to_owned()),
-                "1",
-                b"not json"
-            )
-            .body["ok"],
+            dispatch(&config, &Err("x".to_owned()), "1", b"not json").body["ok"],
             false
         );
         assert_eq!(
@@ -3104,7 +3202,6 @@ mod tests {
             client_public,
             version: "9.9.9".to_owned(),
             plugins: Ok(plugins.clone()),
-            worktrees: Ok(PC_BASE.to_owned()),
         };
         let hub = Hub::new();
         let task = tokio::spawn(serve_with(listener, setup, hub.clone()));
@@ -3206,7 +3303,7 @@ mod tests {
         let config = temp_dir("api-plugins");
         let call_with = |plugins: &Result<PathBuf, String>, method: &str, params: Value| {
             let request = serde_json::to_vec(&json!({"method": method, "params": params})).unwrap();
-            dispatch(&config, plugins, &Err("x".to_owned()), "1", &request).body
+            dispatch(&config, plugins, "1", &request).body
         };
         let none = Err("環境変数 HOME がありません".to_owned());
         let mark = "0".repeat(64);
@@ -3244,36 +3341,146 @@ mod tests {
         let _ = std::fs::remove_dir_all(&config);
     }
 
+    #[tokio::test]
+    async fn a_file_is_sent_over_the_socket_in_pieces_into_drops_of_the_formation_of_that_pc() {
+        let served = served("net-attach").await;
+        std::fs::create_dir_all(formation::dir(&served.config, "work")).unwrap();
+        let mut client = served.client().await;
+        let bytes: Vec<u8> = (0..formation_drops::PIECE * 2 + 9)
+            .map(|i| (i % 253) as u8)
+            .collect();
+        let (path, image) = client.attach_send("work", "big.bin", &bytes).await.unwrap();
+        let dir = served.config.join("formations/work/drops");
+        assert_eq!(path, dir.join("big.bin").to_str().unwrap());
+        assert!(!image);
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        // The same name again is a copy; an image is told by its bytes.
+        let (copy, _) = client.attach_send("work", "big.bin", b"x").await.unwrap();
+        assert_eq!(copy, dir.join("big copy.bin").to_str().unwrap());
+        let png = b"\x89PNG\r\n\x1a\n\0";
+        let (shot, image) = client.attach_send("work", "shot", png).await.unwrap();
+        assert!(image);
+        assert_eq!(shot, dir.join("shot.png").to_str().unwrap());
+        let staged: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with(".incoming-"))
+            .collect();
+        assert!(staged.is_empty());
+        // A formation of that PC that has no folder, and a bad name, are refused and make nothing.
+        assert!(client.attach_send("other", "a.txt", b"x").await.is_err());
+        assert!(client.attach_send("../work", "a.txt", b"x").await.is_err());
+        assert!(client.attach_send("work", "a/b", b"x").await.is_err());
+        assert!(client.attach_send("work", "a.txt", b"").await.is_err());
+        assert!(!formation::dir(&served.config, "other").exists());
+        served.task.abort();
+        std::fs::remove_dir_all(&served.config).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_file_for_the_leader_of_a_saved_environment_goes_to_its_pc_and_its_path_is_typed() {
+        let served = served("net-attach-screen").await;
+        std::fs::create_dir_all(formation::dir(&served.config, "work")).unwrap();
+        let app = temp_dir("net-attach-app");
+        let home = formation::dir(&app, "work");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(
+            home.join("formation.json"),
+            r#"{"projects":[{"environment":"studio","repo":"api"}],"orchestratorTerminal":"term_orch"}"#,
+        )
+        .unwrap();
+        let (port, secret, public) = (served.port, served.client_secret, served.server_public);
+        let (config, data) = (app.clone(), STANDARD.encode(b"hello"));
+        let typed = tokio::task::spawn_blocking(move || {
+            let open = async |environment: &str| {
+                assert_eq!(environment, "studio");
+                Client::connect("127.0.0.1", port, secret, public).await
+            };
+            formation_drops::attach_for_screen(&config, "work", "notes.txt", &data, &open)
+        })
+        .await
+        .unwrap()
+        .unwrap();
+        // The file is on the PC, not on this Mac, and the text names the PC's path.
+        let path = served.config.join("formations/work/drops/notes.txt");
+        assert_eq!(std::fs::read(&path).unwrap(), b"hello");
+        assert_eq!(typed.text, format!("'{}' ", path.display()));
+        assert!(!formation::dir(&app, "work").join("drops").exists());
+        served.task.abort();
+        std::fs::remove_dir_all(&served.config).unwrap();
+        std::fs::remove_dir_all(&app).unwrap();
+    }
+
     #[test]
-    fn the_place_of_the_worktrees_is_told_and_a_pc_with_no_home_folder_refuses() {
-        let config = temp_dir("api-worktrees");
-        let ask = |worktrees: &Result<String, String>, params: Value| {
-            let request =
-                serde_json::to_vec(&json!({"method": "worktrees.base", "params": params})).unwrap();
-            dispatch(&config, &Err("x".to_owned()), worktrees, "1", &request).body
+    fn a_bad_attach_request_is_refused_and_a_good_one_begins() {
+        let config = temp_dir("api-attach");
+        std::fs::create_dir_all(formation::dir(&config, "work")).unwrap();
+        let call = |method: &str, params: Value| {
+            let request = serde_json::to_vec(&json!({"method": method, "params": params})).unwrap();
+            dispatch(&config, &Ok(config.join("plugins")), "1", &request).body
         };
-        // The place is the PC's own, in any case of the parameters.
-        let place = Ok(PC_BASE.to_owned());
+        let id = "1".repeat(32);
+        for method in ["attach.begin", "attach.write", "attach.commit"] {
+            assert_eq!(
+                call(method, json!({"formation": "work"}))["error"],
+                "引数が正しくありません",
+                "{method}"
+            );
+        }
+        let begin = json!({"formation": "work", "id": id, "name": "a.txt", "size": 1});
+        assert_eq!(call("attach.begin", begin.clone())["ok"], true);
+        let bad_size = json!({"formation": "work", "id": id, "name": "a.txt", "size": -1});
+        assert_eq!(
+            call("attach.begin", bad_size)["error"],
+            "引数が正しくありません"
+        );
+        let piece = json!({"formation": "work", "id": id, "offset": 1, "data": "eA=="});
+        assert_eq!(call("attach.write", piece)["ok"], false);
+        let piece = json!({"formation": "work", "id": id, "offset": 0, "data": "eA=="});
+        assert_eq!(call("attach.write", piece)["ok"], true);
+        let end = json!({"formation": "work", "id": id, "name": "a.txt", "size": 1});
+        let done = call("attach.commit", end);
+        assert_eq!(done["result"]["image"], false);
+        assert!(done["result"]["path"]
+            .as_str()
+            .unwrap()
+            .ends_with("/formations/work/drops/a.txt"));
+        std::fs::remove_dir_all(&config).unwrap();
+    }
+
+    #[test]
+    fn the_plugins_folder_is_told_and_a_pc_with_no_home_folder_refuses() {
+        let config = temp_dir("api-plugins-dir");
+        let ask = |plugins: &Result<PathBuf, String>, params: Value| {
+            let request =
+                serde_json::to_vec(&json!({"method": "plugins.dir", "params": params})).unwrap();
+            dispatch(&config, plugins, "1", &request).body
+        };
+        // The folder is the PC's own, in any case of the parameters.
+        let place = Ok(PathBuf::from(PC_PLUGINS));
         assert_eq!(
             ask(&place, Value::Null),
-            json!({"ok": true, "result": {"base": PC_BASE}})
+            json!({"ok": true, "result": {"dir": PC_PLUGINS}})
         );
-        assert_eq!(ask(&place, json!({"x": 1}))["result"]["base"], PC_BASE);
-        // The place that this PC works out from its home folder is the one that is told.
-        let told = formation::local_worktree_base_in(Some(Path::new("/home/pc")));
-        assert_eq!(ask(&told, Value::Null)["result"]["base"], PC_BASE);
+        assert_eq!(ask(&place, json!({"x": 1}))["result"]["dir"], PC_PLUGINS);
+        // The folder that this PC works out from its home folder is the one that is told.
+        let told = crate::plugins::plugins_dir_in(Some(Path::new("/home/pc")));
+        assert_eq!(ask(&told, Value::Null)["result"]["dir"], PC_PLUGINS);
         // No home folder: the reason is the answer.
-        let none = formation::local_worktree_base_in(None);
+        let none = crate::plugins::plugins_dir_in(None);
         let body = ask(&none, Value::Null);
         assert_eq!(body["ok"], false);
         assert!(body["error"].as_str().unwrap().contains("HOME"));
     }
 
     #[tokio::test]
-    async fn the_place_of_the_worktrees_is_read_over_the_socket() {
-        let served = served("net-worktrees").await;
+    async fn the_plugins_folder_is_read_over_the_socket() {
+        let served = served("net-plugins-dir").await;
         let mut client = served.client().await;
-        assert_eq!(client.worktrees_base().await.unwrap(), PC_BASE);
+        assert_eq!(
+            client.plugins_dir().await.unwrap(),
+            served.plugins.to_str().unwrap()
+        );
         served.task.abort();
         std::fs::remove_dir_all(&served.config).unwrap();
     }
@@ -3488,7 +3695,6 @@ mod tests {
             client_public,
             version: "9.9.9".to_owned(),
             plugins: Err("プラグインのフォルダがありません".to_owned()),
-            worktrees: Err("worktree の置き場所がありません".to_owned()),
         };
         let (client_end, server_end) = tokio::io::duplex(64 * 1024);
         let server =
@@ -3875,7 +4081,6 @@ mod tests {
             client_public,
             version: "9.9.9".to_owned(),
             plugins: Err("プラグインのフォルダがありません".to_owned()),
-            worktrees: Err("worktree の置き場所がありません".to_owned()),
         };
         let server = tokio::spawn(serve_with(listener, setup, hub));
         let seen = Arc::new(Mutex::new(Vec::new()));
@@ -3962,7 +4167,6 @@ mod tests {
             client_public,
             version: "9.9.9".to_owned(),
             plugins: Err("プラグインのフォルダがありません".to_owned()),
-            worktrees: Err("worktree の置き場所がありません".to_owned()),
         };
         let server = tokio::spawn(serve(listener, setup));
         let mut client = Client::connect("127.0.0.1", port, client_secret, server_public)
@@ -3980,7 +4184,6 @@ mod tests {
 
         // ai_usage.launchd_set rejects invalid params without touching launchd.
         let plugins_err = Err("no plugins".to_owned());
-        let worktrees_err = Err("no worktrees".to_owned());
         for bad in [
             json!({"method": "ai_usage.launchd_set"}),
             json!({"method": "ai_usage.launchd_set", "params": {}}),
@@ -3990,7 +4193,6 @@ mod tests {
             let reply = dispatch(
                 &config,
                 &plugins_err,
-                &worktrees_err,
                 "9.9.9",
                 &serde_json::to_vec(&bad).unwrap(),
             );
@@ -4132,7 +4334,6 @@ mod tests {
             client_public,
             version: "9.9.9".to_owned(),
             plugins: Err("no plugins".to_owned()),
-            worktrees: Err("no worktrees".to_owned()),
         };
         let server = tokio::spawn(serve(listener, setup));
         let mut client = Client::connect("127.0.0.1", port, client_secret, server_public)

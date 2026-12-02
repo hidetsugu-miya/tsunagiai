@@ -2715,6 +2715,8 @@ mod tests {
             "formation_plan",
             "formation_close",
             "formation_stop",
+            "formation_folder",
+            "orca worktree create",
             "formation_environments",
             "formation_worktrees",
             "formation_files",
