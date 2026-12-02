@@ -696,7 +696,14 @@ fn update(
         layout = apply(layout, op);
     }
     if layout.root.is_none() {
-        if let Some(i) = at {
+        // Keep a saved split entry when an automatic sync (`op: None`) sees an empty list, so a transient empty read does not wipe out the split layout (#1808).
+        let keep_split = op.is_none()
+            && all.is_empty()
+            && matches!(
+                held.as_ref().and_then(|l| l.root.as_ref()),
+                Some(PaneNode::Split { .. })
+            );
+        if let Some(i) = at.filter(|_| !keep_split) {
             store.entries.remove(i);
             save(dir, &store)?;
         }
@@ -2276,5 +2283,45 @@ mod tests {
             Some(&resize("p1", "p2", 1.5)),
         )
         .is_err());
+    }
+
+    #[test]
+    fn transient_empty_sync_keeps_saved_split_layout_and_ratios() {
+        let no = Handles::default();
+        let dir = temp_dir("transient-empty-split");
+        let live = ids(&["a", "b"]);
+        update(&dir, None, "proj", &live, &[], &no, None).unwrap();
+        update(
+            &dir,
+            None,
+            "proj",
+            &live,
+            &[],
+            &no,
+            Some(&mv("b", "p1", Edge::Right)),
+        )
+        .unwrap();
+        let resized = update(
+            &dir,
+            None,
+            "proj",
+            &live,
+            &[],
+            &no,
+            Some(&resize("p1", "p2", 0.3)),
+        )
+        .unwrap();
+        assert!(close(&sizes_of(&resized), &[0.3, 0.7]));
+
+        // A transient empty list during automatic sync (`op: None`) returns an empty answer without deleting the saved split entry.
+        let empty = update(&dir, None, "proj", &[], &[], &no, None).unwrap();
+        assert_eq!(empty, PaneLayout::default());
+        assert_eq!(load(&dir).entries.len(), 1);
+        assert_eq!(load(&dir).entries[0].layout, resized);
+
+        // When the tabs return, the saved split layout and size ratios come back intact.
+        let restored = update(&dir, None, "proj", &live, &[], &no, None).unwrap();
+        assert_eq!(restored, resized);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -1421,20 +1421,23 @@ describe("orca: projects", () => {
         return { top, bottom, height };
       };
       const region = document.getElementById("orca-stopped-feed")!;
-      return { list: r("orca-list"), feed: r("orca-feed"), bar: r("orca-stopped-bar"), stopped: r("orca-stopped"), region: r("orca-stopped-feed"), scrolls: region.scrollHeight > region.clientHeight };
+      return { list: r("orca-list"), feed: r("orca-feed"), bar: r("orca-stopped-bar"), stopped: r("orca-stopped"), region: r("orca-stopped-feed"), dock: r("orca-dock"), scrolls: region.scrollHeight > region.clientHeight };
     });
 
   it("fixes the link at the bottom of the list, under the running projects, and opens the others under it while the running ones stay in view (A-8)", async () => {
     await openOrca(withTerminals());
     const closed = await boxes();
-    expect(closed.stopped.bottom).toBeLessThanOrEqual(closed.list.bottom);
-    expect(closed.stopped.bottom).toBeGreaterThan(closed.list.bottom - 12);
+    const closedBottom = closed.dock.height > 0 ? closed.dock.top : closed.list.bottom;
+    expect(closed.stopped.bottom).toBeLessThanOrEqual(closedBottom + 1);
+    expect(closed.stopped.bottom).toBeGreaterThan(closedBottom - 12);
     expect(closed.bar.top).toBeGreaterThanOrEqual(closed.feed.bottom - 1);
     await stoppedLink().click();
     await expect($("#orca-stopped-feed")).toBeDisplayed();
     const open = await boxes();
-    // The link stays at the bottom of the list, the opened projects are under it, and the running ones are still above.
-    expect(open.stopped.bottom).toBeGreaterThan(open.list.bottom - 12);
+    // The link stays at the bottom of the list (directly above the dock when shown), the opened projects are under it, and the running ones are still above.
+    const openBottom = open.dock.height > 0 ? open.dock.top : open.list.bottom;
+    expect(open.stopped.bottom).toBeLessThanOrEqual(openBottom + 1);
+    expect(open.stopped.bottom).toBeGreaterThan(openBottom - 12);
     expect(open.bar.top).toBeGreaterThanOrEqual(open.feed.bottom - 1);
     expect(open.region.top).toBeGreaterThanOrEqual(open.bar.bottom - 1);
     expect(await projectNames()).toEqual(["example-app", "example-web", "example-api", "example-lib", "example-idle"]);
@@ -4127,13 +4130,15 @@ describe("orca: split panes (A-17)", () => {
       expect(await callsOf(close)).toEqual([{ environment: "Studio", handle: "term_example-app", generation: expect.any(Number) }]);
     });
 
-    it("puts a new tab in one pane with all the tabs when a later call for the layout fails, and shows the message", async () => {
+    it("keeps the split layout and puts a new tab in the focused pane when a later call for the layout fails, and shows the message", async () => {
       await openStudioSplit();
       await mock("orca_panes", rejects("orca-panes.json を書けません"));
       await sendStream(streamList(sample(), worktrees(), [orcaTerminal("example-app", "zsh"), orcaTerminal("example-app", "bash"), orcaTerminal("example-app", "fish")]));
       await expect($(CARD)).toHaveText("orca-panes.json を書けません");
-      await waitForCount(".orca-pane", 1);
-      expect(await paneTabs("p1")).toEqual(["Write the docs", "zsh", "bash", "fish"]);
+      await browser.waitUntil(async () => (await paneTabs("p1")).includes("fish"), { timeoutMsg: "the new tab never joined the focused pane" });
+      expect(await count(".orca-pane")).toBe(2);
+      expect(await paneTabs("p1")).toEqual(["Write the docs", "bash", "fish"]);
+      expect(await paneTabs("p2")).toEqual(["zsh"]);
     });
 
     it("sends the new size of the pane whose width changed", async () => {
@@ -4146,6 +4151,46 @@ describe("orca: split panes (A-17)", () => {
       const sent = await waitForCalls(viewport, 2);
       expect(sent.map((c) => (c as { handle: string }).handle).sort()).toEqual(["term_example-app", "term_example-app_zsh"]);
       expect(viewportOf(sent[0]).cols).toBeGreaterThan(viewportOf(calls[0]).cols);
+    });
+
+    it("keeps split panes, tab placement and size ratios when returning from Todo or Mail even if orca_overview returns a partial or empty list (#1808)", async () => {
+      await openOrca(orcaOverview([], [], studioOnly), { todoist_tasks: todoData() });
+      await waitForCalls("orca_stream_open");
+      await mock("orca_panes", layout(split("row", [pane("p1", [claude, bash]), pane("p2", [zsh])], [0.3, 0.7]), "p1"));
+      await sendStream(streamList(sample(), worktrees(), [orcaTerminal("example-app", "zsh"), orcaTerminal("example-app", "bash")]));
+      await project("example-app").click();
+      await waitForCount(".orca-pane", 2);
+      const grows = () => browser.execute(() => [...document.querySelectorAll<HTMLElement>(".orca-pane")].map((p) => Number(p.style.flexGrow)));
+      expect(await grows()).toEqual([30, 70]);
+
+      const panes = await mock("orca_panes", saved());
+      const partial = await mock("orca_overview", orcaOverview(sample(), worktrees(), studioOnly));
+      await $("#nav-todo").click();
+      await expect($("#todo")).toBeDisplayed();
+      await $("#nav-orca").click();
+      await expect($("#orca")).toBeDisplayed();
+      await waitForCalls(partial);
+      await browser.pause(150);
+      expect(await callsOf(panes)).toEqual([]);
+      expect(await count(".orca-split-node")).toBe(1);
+      expect(await count(".orca-pane")).toBe(2);
+      expect(await paneTabs("p1")).toEqual(["Write the docs", "bash"]);
+      expect(await paneTabs("p2")).toEqual(["zsh"]);
+      expect(await grows()).toEqual([30, 70]);
+
+      const empty = await mock("orca_overview", orcaOverview([], [], studioOnly));
+      await $("#nav-mail").click();
+      await expect($("#orca")).not.toBeDisplayed();
+      await $("#nav-orca").click();
+      await expect($("#orca")).toBeDisplayed();
+      await waitForCalls(empty);
+      await browser.pause(150);
+      expect(await callsOf(panes)).toEqual([]);
+      expect(await count(".orca-split-node")).toBe(1);
+      expect(await count(".orca-pane")).toBe(2);
+      expect(await paneTabs("p1")).toEqual(["Write the docs", "bash"]);
+      expect(await paneTabs("p2")).toEqual(["zsh"]);
+      expect(await grows()).toEqual([30, 70]);
     });
   });
 });

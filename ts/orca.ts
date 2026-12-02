@@ -170,6 +170,7 @@ interface Stream {
   channel: { onmessage: (event: OrcaStreamEvent) => void };
   down: boolean;
   ready: boolean;
+  listed: boolean;
 }
 const streams = new Map<string | null, Stream>();
 // Whether this machine's Orca is paired with the app (A-12), null before it was read; `pairingSeq` is the number of the latest read (0: none was asked for).
@@ -1426,13 +1427,19 @@ function drawStarted() {
 }
 
 // Takes a read as the one shown. A read that did not learn the target and the environments (a poll, or a failed `environment list`) leaves the ones held;
+// while the target's stream has delivered its list, a CLI read for the same target (except `missing`) updates only `environments` and `known` so the streamed state and lists are not overwritten;
 // a failed read keeps the rows, worktrees, projects and terminals held while the target is the same; a missing command empties them.
-function adopt(read: OrcaOverview) {
+function adopt(read: OrcaOverview, fromStream = false) {
   const next = !read.known && view !== null ? { ...read, target: view.target, environments: view.environments } : read;
-  const keep = next.state === "failed" && view !== null && view.state !== "missing" && view.target === next.target;
+  const keepStream = !fromStream && streaming() && view !== null && streams.get(view.target)?.listed === true && next.target === view.target && next.state !== "missing";
+  const keep = !keepStream && next.state === "failed" && view !== null && view.state !== "missing" && view.target === next.target;
   // A target that changed (the saved one is gone, or the file was changed): the notices and the base of the old one are not the new one's.
   if (view !== null && next.target !== view.target) forgetNotices();
-  view = keep ? { ...next, rows: view!.rows, worktrees: view!.worktrees, projects: view!.projects, terminals: view!.terminals } : next;
+  view = keepStream
+    ? { ...view!, environments: next.environments, known: view!.known || next.known }
+    : keep
+      ? { ...next, rows: view!.rows, worktrees: view!.worktrees, projects: view!.projects, terminals: view!.terminals }
+      : next;
   // The count of the waiting ones and the notices are the target's alone (A-6): `view` holds the target's lists, and this machine's, beside them, are not tracked (only its working rows mark the icon, `hereWorking`).
   if (view.state === "ready") track(view.rows);
   else if (view.state === "missing") forgetNotices();
@@ -1652,7 +1659,7 @@ function syncStream() {
 // Opens the stream of `place`: the name of a saved environment, null for this machine's Orca.
 function openStream(place: string | null) {
   const channel = new window.__TAURI__.core.Channel<OrcaStreamEvent>();
-  const stream: Stream = { channel, down: false, ready: false };
+  const stream: Stream = { channel, down: false, ready: false, listed: false };
   streams.set(place, stream);
   const current = () => streams.get(place) === stream && view !== null && (place === null || view.target === place);
   channel.onmessage = (event) => {
@@ -1678,7 +1685,7 @@ function onStream(place: string | null, event: OrcaStreamEvent) {
   if (view === null || stream === undefined) return;
   if (event.kind === "status") {
     if (event.live) return;
-    if (place !== null) adopt({ ...view, state: "failed", message: event.message, known: false, local: null });
+    if (place !== null) adopt({ ...view, state: "failed", message: event.message, known: false, local: null }, true);
     else if (!stream.down) {
       stream.down = true;
       logError("orca", `このマシンの Orca のストリームが落ちました: ${event.message}`);
@@ -1687,11 +1694,13 @@ function onStream(place: string | null, event: OrcaStreamEvent) {
     }
   } else if (place === null && view.target !== null) {
     stream.down = false;
+    stream.listed = true;
     adoptHere({ state: "ready", message: "", rows: event.rows, worktrees: event.worktrees, projects: event.projects, terminals: event.terminals });
     settle();
   } else {
     stream.down = false;
-    adopt({ ...view, state: "ready", message: "", rows: event.rows, worktrees: event.worktrees, projects: event.projects, terminals: event.terminals, known: false, local: null });
+    stream.listed = true;
+    adopt({ ...view, state: "ready", message: "", rows: event.rows, worktrees: event.worktrees, projects: event.projects, terminals: event.terminals, known: false, local: null }, true);
   }
   draw();
 }
