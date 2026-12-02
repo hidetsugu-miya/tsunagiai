@@ -145,6 +145,7 @@ Claude Code の設定ファイル（`~/.claude/settings.json` など）の `perm
 `calendar_set_shown` は表示するカレンダーの選択を変え、`calendar_create_event`、`calendar_update_event`、`calendar_delete_event` は Google カレンダーの予定を作り、書き換え、削除して、ゲストには招待や変更や取り消しの知らせが届くので、4 つとも書き込みのツールの印を付けています（予定の 3 つには、外へ送る印も付けています）。
 `screen_write` は画面の欄を書き換え、`todoist_add_task` は Todoist にタスクを作るので、2 つとも書き込みのツールの印を付けています。
 `preview_open` は何も保存も送信もしません。ただ、開いたタブはページのスクリプトを動かすので、読み取りのツールの印は付けず、許可リストにも入れません。
+`mcp_auth` は外部の OAuth 認可画面を既定のブラウザで開くため、読み取りのツールの印は付けず、許可リストにも入れません。
 許可リストに入れなければ、書き込みのたびに確認が出ます。
 
 ### 4. つながったことを確かめる
@@ -154,7 +155,7 @@ claude mcp get tsunagiai
 ```
 
 `Status` が `✔ Connected` なら完了です。
-Claude Code の中では、`/mcp` で `tsunagiai` の 26 個のツールが見えます。
+Claude Code の中では、`/mcp` で `tsunagiai` の 30 個のツールが見えます。
 
 macOS では、最初にツールを呼んだとき、キーチェーンへのアクセスの許可を求められることがあります。
 「常に許可」を選びます。
@@ -205,6 +206,7 @@ macOS では、最初にツールを呼んだとき、キーチェーンへの�
 | `todoist_add_task` | `content`、`due`（`YYYY-MM-DD` か `YYYY-MM-DD HH:MM`。省ける）、`projectId`（省くとインボックス） | Todoist にタスクを 1 件足す。名前は 1 文字から 500 文字まで、プロジェクトは Todoist にあるものだけ。足すと、つなぎAIが動いていれば、Todo の一覧が読み直される | 書き込み |
 | `preview_open` | `worktree`（worktree の絶対パス）、`file`（worktree からのファイルのパス。`/` で区切る） | つなぎAIの開発の画面で、HTML のファイルをプレビューの別ウィンドウで開くよう頼む。作業ペインにタブは残らず、同じファイルのウィンドウがあれば、それを前に出す。開くのは worktree の中の `.html` のファイル（大文字と小文字は区別しない）で、パスのどこかが `.` で始まるものは断る。worktree は Orca の一覧にあるものだけで、ほかはアプリが断る。保存した環境の PC から呼んでも、ウィンドウはつなぎAIの側に開く。答えは、アプリが頼みを受けたことだけ。保存も送信もしない | 画面を開く |
 | `lsp_repo_ssh_host_set` | `environment`、`project`、`ssh_host` | プロジェクトの「ssh の接続先」を保存し、保存した設定を返す。`ssh_host` は、この Mac の `~/.ssh/config` の Host か、外すときの空の文字列。サーバーはそのまま残る | 書き込み |
+| `mcp_auth` | `server`（`claude mcp list` に出るサーバー名） | OAuth が必要な Claude Code の MCP サーバー（`~/.local/share/tsunagiai/plugins` 配下のプラグイン MCP サーバーを含む）を、この Mac の既定のブラウザで認証する。任意の URL は受け付けず、`tsunagiai-mcp` 自身が `claude mcp login --no-browser` を起動して `https://` の認可 URL とローカルの `redirect_uri` を検証し、最長 300 秒待つ。保存した環境の PC から呼ぶと、この Mac のアプリで一時的にコールバックを受け取り、リモート PC へ中継する | ブラウザ認証 |
 
 `account` と `id` には、`list_inbox` が返した値を使います（iCloud のアカウントの `account` は、そのアドレスです）。
 `db_profile_save` と `db_test` の `id` には、`db_profiles` か `db_profile_save` が返した値を使います。
