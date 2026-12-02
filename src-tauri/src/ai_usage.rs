@@ -1449,6 +1449,25 @@ pub fn launchd_status() -> Result<bool, String> {
     }
 }
 
+/// Writes the LaunchAgent plist of `program_path` and registers it through `register`. When
+/// `register` fails the plist is taken away again, so that `launchd_status_in`, which only looks for
+/// the file, does not report an agent that launchd never loaded. On success the legacy script goes.
+#[cfg(any(target_os = "macos", test))]
+fn install_plist_in(
+    home: &Path,
+    program_path: &Path,
+    register: impl FnOnce(&Path) -> Result<(), String>,
+) -> Result<(), String> {
+    let plist_path = plist_path_in(home);
+    let plist = render_plist(program_path)?;
+    write_atomic_file(&launch_agents_dir_in(home), PLIST_FILE, &plist, None)?;
+    if let Err(e) = register(&plist_path) {
+        let _ = remove_if_exists(&plist_path);
+        return Err(e);
+    }
+    remove_if_exists(&legacy_script_path_in(home))
+}
+
 /// A-48 (#1652, #1697, #1700): installs or removes the macOS `launchd` agent on this machine.
 pub fn set_launchd(enabled: bool) -> Result<bool, String> {
     #[cfg(target_os = "macos")]
@@ -1457,16 +1476,10 @@ pub fn set_launchd(enabled: bool) -> Result<bool, String> {
         let uid = unsafe { libc::geteuid() };
         if enabled {
             let program_path = resolve_mcp_program_path(&home)?;
-            let agents_dir = launch_agents_dir_in(&home);
-            let plist_path = plist_path_in(&home);
-            let plist = render_plist(&program_path)?;
-            write_atomic_file(&agents_dir, PLIST_FILE, &plist, None)?;
-            launchctl_bootout(uid);
-            if let Err(e) = launchctl_bootstrap(uid, &plist_path) {
-                let _ = remove_if_exists(&plist_path);
-                return Err(e);
-            }
-            remove_if_exists(&legacy_script_path_in(&home))?;
+            install_plist_in(&home, &program_path, |plist_path| {
+                launchctl_bootout(uid);
+                launchctl_bootstrap(uid, plist_path)
+            })?;
             Ok(true)
         } else {
             launchctl_bootout(uid);
@@ -1966,6 +1979,39 @@ mod tests {
         // Removing again ignores NotFound.
         remove_if_exists(&plist_path).unwrap();
         assert!(!launchd_status_in(&home));
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn install_plist_removes_the_plist_when_registering_fails() {
+        let home = temp_home("install-plist");
+        let data_dir = data_dir_in(&home);
+        let plist_path = plist_path_in(&home);
+        let legacy_script = legacy_script_path_in(&home);
+        let program = Path::new("/Applications/tsunagiai.app/Contents/MacOS/tsunagiai-mcp");
+        write_atomic_file(&data_dir, LEGACY_SCRIPT_FILE, "#!/bin/sh\n", Some(0o700)).unwrap();
+
+        // A failed registration leaves no plist, so the status stays off, and gives the error back.
+        let err = install_plist_in(&home, program, |p| {
+            assert_eq!(p, plist_path);
+            assert!(p.is_file());
+            Err("launchd の登録に失敗しました: test".to_owned())
+        })
+        .unwrap_err();
+        assert_eq!(err, "launchd の登録に失敗しました: test");
+        assert!(!plist_path.exists());
+        assert!(!launchd_status_in(&home));
+        assert!(legacy_script.exists());
+
+        // A successful registration keeps the plist and removes the legacy script.
+        install_plist_in(&home, program, |_| Ok(())).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&plist_path).unwrap(),
+            render_plist(program).unwrap()
+        );
+        assert!(launchd_status_in(&home));
+        assert!(!legacy_script.exists());
+
         let _ = std::fs::remove_dir_all(&home);
     }
 
