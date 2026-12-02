@@ -231,6 +231,28 @@ pub struct Launch {
     /// Whether tsunagiai made the branch of the worktree: a new branch, one that only `origin` had (Orca made the local branch from it), or one that Orca named. A worktree that opened a branch the repository had locally has `false`, and no close removes that branch (`worktree rm` runs without `--delete-branch`). A record written before the field was kept has none, and its branch is one tsunagiai made.
     #[serde(default = "made_by_default")]
     pub branch_made: bool,
+    /// Whether this is a folder that the leader asked for with `formation_folder` and not a child: a worktree that tsunagiai made, with no terminal, no agent and no Dispatch (`handle` and `pane_key` are empty). It is in the record so that `formation_close` and the deletion of the formation remove it as they remove a child's worktree, and it is left out of everything that lists, counts or reports children (`Child::teammate_launch`, `teammates`). A record written before the field was kept has none, and its child is a child.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub folder_only: bool,
+}
+
+impl Child {
+    /// The launch of a child that is a teammate: `None` for a child that is only planned and for a folder of `formation_folder` (`Launch::folder_only`), which no screen and no tool of a child treats as a child.
+    pub fn teammate_launch(&self) -> Option<&Launch> {
+        self.launch.as_ref().filter(|launch| !launch.folder_only)
+    }
+
+    /// Whether this is a folder of `formation_folder` (`Launch::folder_only`).
+    pub fn is_folder(&self) -> bool {
+        self.launch
+            .as_ref()
+            .is_some_and(|launch| launch.folder_only)
+    }
+}
+
+/// The children of a record without its folders of `formation_folder`: what the screens list and count, and what a child's tools work on.
+pub(crate) fn teammates(children: Vec<Child>) -> Vec<Child> {
+    children.into_iter().filter(|c| !c.is_folder()).collect()
 }
 
 fn made_by_default() -> bool {
@@ -2432,6 +2454,48 @@ fn make_worktree(
     })
 }
 
+/// What `new_worktree` made: the worktree's path and the branch Orca put it on, whether tsunagiai made that branch, and how many plain shells of Orca were closed.
+struct MadeWorktree {
+    path: String,
+    branch: String,
+    branch_made: bool,
+    closed: usize,
+}
+
+/// The worktree of a new child or of a folder of `formation_folder` (A-37): its name must not meet that of another formation's (`check_worktree_name`), it is made through Orca's RPC on `branch` (`create_worktree`), the branch Orca made must be the one asked for (a worktree on another is removed again at once, `unwanted_worktree`), and the plain shell that Orca opens in it is closed.
+fn new_worktree(
+    config: &Path,
+    formation: &str,
+    environment: &str,
+    repo: &Repo,
+    name: &str,
+    branch: &str,
+    base: Option<&str>,
+) -> Result<MadeWorktree, Refusal> {
+    check_worktree_name(config, formation, environment, &repo.name, name)?;
+    let (made, branch_made) = make_worktree(
+        environment,
+        repo,
+        &worktree_name(formation, name),
+        Some(branch),
+        base,
+    )?;
+    let path =
+        orca::created_worktree_path_of(&made).map_err(|e| Refusal::failed(STEP_WORKTREE, e))?;
+    let made_branch = created_branch_of(&made);
+    if let Err(message) = check_created_branch(branch, &made_branch) {
+        return Err(unwanted_worktree(&path, environment, message, branch_made));
+    }
+    // Orca opens a plain shell in a new worktree: it is closed, so that the child is the only terminal.
+    let closed = close_shells(&path, environment);
+    Ok(MadeWorktree {
+        path,
+        branch: made_branch,
+        branch_made,
+        closed,
+    })
+}
+
 /// Launches a child: a terminal with `claude -n {name}` and the folder of the owner's plugins (`--plugin-dir`, made first) in a worktree, the first instruction, and the record. Every command of Orca is run against that environment.
 /// With no `place.folder` the worktree is made here in the repository of the environment (`create_worktree`: Orca's RPC, not its CLI), where Orca makes it (tsunagiai sets no place), on `place.branch` (or on `formation/{formation}/{child}`, when there is none): a branch that the repository has is opened as it is, one that only `origin` has is taken from there, and a new one starts from `place.base`. A step that fails after the worktree was made says which, and leaves the worktree; a worktree whose branch is not the one asked for is removed again at once.
 /// With `place.folder` nothing is made: the folder must be the repository's own folder or a worktree of it that `orca worktree ps` lists (`folder_in`), and the child works there. The record says that tsunagiai did not make it (`Launch::created`), so that no close removes it.
@@ -2519,23 +2583,8 @@ pub fn launch(
             (folder.to_owned(), branch, false, false, 0)
         }
         Target::NewWorktree { branch, base } => {
-            check_worktree_name(config, formation, environment, &repo.name, name)?;
-            let (made, branch_made) = make_worktree(
-                environment,
-                repo,
-                &worktree_name(formation, name),
-                Some(branch),
-                base,
-            )?;
-            let path = orca::created_worktree_path_of(&made)
-                .map_err(|e| Refusal::failed(STEP_WORKTREE, e))?;
-            let made_branch = created_branch_of(&made);
-            if let Err(message) = check_created_branch(branch, &made_branch) {
-                return Err(unwanted_worktree(&path, environment, message, branch_made));
-            }
-            // Orca opens a plain shell in a new worktree: it is closed, so that the child is the only terminal.
-            let closed = close_shells(&path, environment);
-            (path, made_branch, true, branch_made, closed)
+            let made = new_worktree(config, formation, environment, repo, name, branch, base)?;
+            (made.path, made.branch, true, made.branch_made, made.closed)
         }
     };
     let kept = |step: &'static str, e: String| {
@@ -2596,6 +2645,7 @@ pub fn launch(
                 launched_at: now_ms(),
                 created,
                 branch_made,
+                folder_only: false,
             }),
         };
         update(config, formation, |old| with_launched(old, child)).map_err(|e| {
@@ -2662,6 +2712,7 @@ pub fn launch(
             launched_at: now_ms(),
             created,
             branch_made,
+            folder_only: false,
         }),
     };
     // Recorded before it is asked anything, so that a child that stays half-launched can be closed.
@@ -2725,6 +2776,158 @@ pub fn launch(
         "dispatchId": dispatched.as_ref().map(|d| d.dispatch_id.as_str()),
         "mcp": mcp,
     }))
+}
+
+/// What `folder` finds in the record under the name asked for.
+#[derive(Debug, PartialEq)]
+enum FolderEntry<'a> {
+    /// No entry of that name: a folder is made.
+    New,
+    /// A folder of `formation_folder` of this formation, in this environment and this repository: it is answered as it is, and nothing is made.
+    Reuse(&'a Launch),
+    /// Any other entry: the sentence that refuses the name.
+    Taken(String),
+}
+
+fn folder_entry<'a>(
+    record: &'a [Child],
+    name: &str,
+    environment: &str,
+    repo: &str,
+) -> FolderEntry<'a> {
+    let Some(entry) = record.iter().find(|c| c.name == name) else {
+        return FolderEntry::New;
+    };
+    match entry.launch.as_ref() {
+        Some(launch) if launch.folder_only => {
+            if entry.environment == environment && entry.repo == repo {
+                FolderEntry::Reuse(launch)
+            } else {
+                FolderEntry::Taken(format!(
+                    "「{name}」は、別の環境かリポジトリで formation_folder が作ったフォルダの名前です。formation_close で片付けるか、別の名前にしてください"
+                ))
+            }
+        }
+        Some(_) => FolderEntry::Taken(already_launched(name)),
+        None => FolderEntry::Taken(format!(
+            "「{name}」は予定の子の名前です。フォルダには別の名前を付けてください"
+        )),
+    }
+}
+
+/// What `formation_folder` answers: the folder's place, and whether this call made it.
+fn folder_answer(
+    name: &str,
+    environment: &str,
+    repo: &str,
+    path: &str,
+    branch: &str,
+    created: bool,
+) -> Value {
+    json!({
+        "name": name,
+        "environment": environment,
+        "repo": repo,
+        "path": path,
+        "branch": branch,
+        "created": created,
+    })
+}
+
+/// The answer for a folder that the record has already (`FolderEntry::Reuse`): only when `ps` (`orca worktree ps`, its `result`) still lists its worktree. A worktree that Orca no longer lists is refused, because it is gone and the record is stale.
+fn reused_folder(
+    launch: &Launch,
+    ps: &Value,
+    name: &str,
+    environment: &str,
+    repo: &str,
+) -> Result<Value, String> {
+    if !is_listed(ps, &launch.path) {
+        return Err(format!(
+            "「{name}」の worktree は、Orca の一覧にもうありません。先に formation_close で「{name}」を片付けてから、作り直してください"
+        ));
+    }
+    Ok(folder_answer(
+        name,
+        environment,
+        repo,
+        &launch.path,
+        &launch.branch,
+        false,
+    ))
+}
+
+/// Makes a folder for the leader (A-37, `formation_folder`): an Orca worktree made as `launch` makes a child's (the same checks of the names, `worktree_name`, the branch `formation/{formation}/{name}` unless `branch` is given, the same refusals, and the plain shells closed), with no terminal, no agent and no Dispatch, no plugin sent and no settings written. It is recorded in `children.json` as a child whose `Launch::folder_only` is true, so that `close` and the deletion of the formation remove it, and no list, count or tool of the children takes it for one.
+/// A folder of that name that this formation has already, in the same environment and repository, is answered as it is (`created` false) when `orca worktree ps` still lists its worktree; when it does not, the call is refused and says to close it first. Any other entry of that name is refused.
+pub fn folder(
+    config: &Path,
+    formation: &str,
+    environment: &str,
+    repo: &str,
+    name: &str,
+    branch: Option<&str>,
+    base: Option<&str>,
+) -> Result<Value, Refusal> {
+    check_name(formation)?;
+    check_child_name(config, formation, name)?;
+    let branch_of_name = default_branch(formation, name);
+    let place = Place {
+        branch,
+        base,
+        folder: None,
+    };
+    let Target::NewWorktree { branch, base } = target_of(place, &branch_of_name)? else {
+        return Err(
+            "folder は作れません。worktree の branch と base だけを渡してください"
+                .to_owned()
+                .into(),
+        );
+    };
+    let record = read_record(config, formation)?;
+    let environment = chosen_environment(&mut None, environment)?;
+    let environment = environment.as_str();
+    let list = repos(environment)?;
+    let repo = chosen_repo(&list, environment, repo)?;
+    match folder_entry(&record, name, environment, &repo.name) {
+        FolderEntry::Taken(sentence) => return Err(sentence.into()),
+        FolderEntry::Reuse(launch) => {
+            let ps = orca_read(&orca::ps_args(Some(environment)))
+                .map_err(|e| Refusal::failed(STEP_LISTED, e))?;
+            return reused_folder(launch, &ps, name, environment, &repo.name)
+                .map_err(Refusal::from);
+        }
+        FolderEntry::New => {}
+    }
+    let made = new_worktree(config, formation, environment, repo, name, branch, base)?;
+    let child = Child {
+        name: name.to_owned(),
+        repo: repo.name.clone(),
+        environment: environment.to_owned(),
+        agent: FormationAgent::default(),
+        launch: Some(Launch {
+            path: made.path.clone(),
+            branch: made.branch.clone(),
+            handle: String::new(),
+            pane_key: String::new(),
+            launched_at: now_ms(),
+            created: true,
+            branch_made: made.branch_made,
+            folder_only: true,
+        }),
+    };
+    update(config, formation, |old| with_launched(old, child)).map_err(|e| {
+        Refusal::failed(STEP_RECORD, e)
+            .keeping(&made.path)
+            .saying("記録にないので、formation_close では片付けられません")
+    })?;
+    Ok(folder_answer(
+        name,
+        environment,
+        &repo.name,
+        &made.path,
+        &made.branch,
+        true,
+    ))
 }
 
 /// The agent a launch runs: the one asked for, else the one the child was planned with, else Claude Code.
@@ -3209,6 +3412,10 @@ fn terminal_is_childs(
     ps: Option<&Value>,
     read: &dyn Fn(&[String]) -> Result<Value, String>,
 ) -> bool {
+    // A folder of `formation_folder` has no terminal: an empty handle names none, and no listed terminal is taken for it.
+    if launch.handle.is_empty() {
+        return false;
+    }
     let listed = || {
         read(&all_terminals_args(environment))
             .is_ok_and(|list| is_childs_terminal_listed(&list, &launch.handle, &launch.path))
@@ -3301,7 +3508,7 @@ fn remote_git_text(status: &Value, history: &Value) -> Result<(String, String), 
     Ok((changes, unpushed))
 }
 
-/// Closes a child: its terminal and its worktree with its branch, and its entry of the record. A child that works in a folder that tsunagiai did not make (`Launch::created` is false) has only its terminal closed and its entry dropped: its folder, worktree and branch are never removed, and git is not asked (the answer has `folderKept: true`); its handle and environment are checked as any child's. A worktree with a change, an untracked file or a commit no remote has is not removed, and so is nothing else. A child that is only planned is dropped from the record.
+/// Closes a child: its terminal and its worktree with its branch, and its entry of the record. A folder of `formation_folder` (`Launch::folder_only`) is closed the same way with no terminal: it has no handle, none is checked, asked about or closed, and its worktree goes under the same checks of git. A child that works in a folder that tsunagiai did not make (`Launch::created` is false) has only its terminal closed and its entry dropped: its folder, worktree and branch are never removed, and git is not asked (the answer has `folderKept: true`); its handle and environment are checked as any child's. A worktree with a change, an untracked file or a commit no remote has is not removed, and so is nothing else. A child that is only planned is dropped from the record.
 /// Every command of Orca goes to the child's environment. A child of a saved environment has its git read through that environment's Orca (`orca_git_of`, `remote_git_text`) and not through `git` on this Mac; what that cannot tell stops the close.
 /// A child whose saved environment is gone (`orca environment list` was read and has no environment of the recorded name or id) has only its entry dropped, with no command of Orca: there is nothing of it to ask. A list that cannot be read, or a value that fits two saved environments, refuses as below.
 /// A worktree that is gone (the owner removed it in Orca) has only its terminal closed, when `orca worktree ps` lists an agent of the recorded pane under the recorded path, and its entry dropped. This Mac's worktree is gone when the folder is not on the disk; a saved environment's, which this Mac cannot see, when its `orca worktree ps` was read whole and lists no worktree of that path.
@@ -3670,6 +3877,11 @@ fn stop_with(
                 "「{name}」はまだ起動していない予定の子で、止めるターミナルがありません"
             )))
         }
+        Located::Launched { launch, .. } if launch.folder_only => {
+            return Err(Refusal::from(format!(
+                "「{name}」は formation_folder で作ったフォルダで、子ではなく、止めるターミナルがありません。片付けるなら formation_close を使ってください"
+            )))
+        }
         Located::EnvironmentGone => {
             return Err(Refusal::from(format!(
                 "「{name}」の保存した環境が Orca の一覧になく、止めるターミナルを確かめられません"
@@ -3718,7 +3930,7 @@ enum Closing {
         environment: String,
         terminal: bool,
     },
-    /// Its worktree is whole and clean (no change, no untracked file, no commit no remote has), or the owner forced the close of exactly this child (`forced`: its name and path are the ones the owner was shown): its terminal and its worktree are removed, with `--force` when `forced` and with its branch when `delete_branch` (`Launch::branch_made`), and its entry is dropped.
+    /// Its worktree is whole and clean (no change, no untracked file, no commit no remote has; a folder of `formation_folder` has no terminal, so `handle` is empty and none is closed), or the owner forced the close of exactly this child (`forced`: its name and path are the ones the owner was shown): its terminal and its worktree are removed, with `--force` when `forced` and with its branch when `delete_branch` (`Launch::branch_made`), and its entry is dropped.
     Remove {
         path: String,
         handle: String,
@@ -3769,8 +3981,15 @@ fn locate_child(
     let Some(launch) = child.launch else {
         return Ok(Located::Planned);
     };
+    // A folder of `formation_folder` has no terminal, so it has no handle to check.
     orca::check_path(&launch.path)
-        .and_then(|()| orca::check_handle(&launch.handle))
+        .and_then(|()| {
+            if launch.folder_only {
+                Ok(())
+            } else {
+                orca::check_handle(&launch.handle)
+            }
+        })
         .map_err(|e| {
             Refusal::from(format!(
                 "{e}（children.json の記録が正しくないので、何も消していません）"
@@ -4006,12 +4225,15 @@ fn close_with(
                 .with("path", path.as_str())
                 .with("child", holder));
             }
-            // The owner may have closed the tab already: the worktree is removed all the same.
-            let fenced = stop_dispatch(config, formation, name, write);
+            // The owner may have closed the tab already: the worktree is removed all the same. A folder of `formation_folder` has no terminal and no Dispatch, so none is asked for or closed.
+            let has_terminal = !handle.is_empty();
+            let fenced = has_terminal
+                .then(|| stop_dispatch(config, formation, name, write))
+                .flatten();
             let terminal_closed = if fenced.is_some_and(|d| d.terminal_closed) {
                 true
             } else {
-                write(&terminal_close_args(&handle, &environment)).is_ok()
+                has_terminal && write(&terminal_close_args(&handle, &environment)).is_ok()
             };
             let removed = write(&worktree_rm_args(
                 &path,
@@ -5009,12 +5231,13 @@ fn children_view(
             .nth(at)
             .unwrap_or_else(|| Err("サーバーが記録を答えませんでした".to_owned()))
     };
-    let children = record_children(
+    // A folder of `formation_folder` is no teammate: it has no card, no state and no message.
+    let children = teammates(record_children(
         config,
         formation,
         &|args| screen_read(args, SAVED_PS_TIMEOUT),
         &pull,
-    )?;
+    )?);
     let mut rows = children_view_with(&children, &screen_read, None)?;
     if rows.iter().any(|row| row.state == FormationState::Working) {
         let messages =
@@ -5128,6 +5351,32 @@ fn listed_children(
         .collect()
 }
 
+/// A folder of `formation_folder` as the list of the formations needs it: where its worktree is, so that the Orca screen draws no row for it.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[cfg_attr(test, derive(TS))]
+#[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
+#[serde(rename_all = "camelCase")]
+pub struct FormationListFolder {
+    /// Where its worktree is, on its PC.
+    pub path: String,
+    /// The Orca it was made in, as `FormationListChild::environment` has it.
+    pub environment: String,
+}
+
+/// The folders of `formation_folder` among `records`, as the list needs them.
+fn listed_folders(records: &[Child]) -> Vec<FormationListFolder> {
+    records
+        .iter()
+        .filter(|child| child.is_folder())
+        .filter_map(|child| {
+            Some(FormationListFolder {
+                path: child.launch.as_ref()?.path.clone(),
+                environment: child.environment.clone(),
+            })
+        })
+        .collect()
+}
+
 /// One formation as the list draws it.
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
@@ -5144,6 +5393,8 @@ pub struct FormationEntry {
     pub counts: ChildCounts,
     /// The children that were launched, in the order of the record (`listed_children`): a planned child is not in it. The list draws them under the formation's row, and the number of them is the number it shows.
     pub children: Vec<FormationListChild>,
+    /// The folders that the leader made with `formation_folder` (`Launch::folder_only`): no child, so they are in no count and no row of the formation. They are listed so that the worktrees stay out of the project list of the Orca screen as a child's worktree does (A-8).
+    pub folders: Vec<FormationListFolder>,
     /// Whether the formation's leader waits for the owner's answer: it asked a question (the mark of `formation_ask_owner`) and its terminal's title says `✳` (`title_waits`, #915, #1105). `formation_list` fills it (`list_core` with the leaders); the list of `list_with` and the answer of `formation_create` have `false`.
     pub waiting: bool,
     /// Whether a child of the formation has a decision page that waits for the owner's reply (`FormationListChild::awaiting_page`, #1151): the list marks the row as it does for `waiting`.
@@ -5270,6 +5521,10 @@ fn list_core(
             }
         })
         .collect();
+    // The folders of `formation_folder` are told apart here: they are no child, so the counts, the rows and the reads of Orca below take the teammates only.
+    let folders: Vec<Vec<FormationListFolder>> =
+        records.iter().map(|r| listed_folders(r)).collect();
+    let records: Vec<Vec<Child>> = records.into_iter().map(teammates).collect();
     let all: Vec<Child> = records.iter().flatten().cloned().collect();
     // The list that a record read above took is used again; one that could not be read is read once more, as the screen's read does.
     let (mut rows, read_error, ps_ok) =
@@ -5285,7 +5540,7 @@ fn list_core(
         };
     let mut rows = rows.as_mut_slice();
     let mut formations = Vec::new();
-    for ((name, meta), children) in metas.into_iter().zip(&records) {
+    for (((name, meta), children), folders) in metas.into_iter().zip(&records).zip(folders) {
         let (own, rest) = rows.split_at_mut(children.len());
         rows = rest;
         let environment = formation_environment(&meta.projects);
@@ -5345,6 +5600,7 @@ fn list_core(
             counts: counts_of(own),
             awaiting_page: children.iter().any(|c| c.awaiting_page),
             children,
+            folders,
             waiting,
         });
     }
@@ -5557,6 +5813,7 @@ fn create_with(
         created_at: meta.created_at,
         counts: ChildCounts::default(),
         children: Vec::new(),
+        folders: Vec::new(),
         waiting: false,
         awaiting_page: false,
     })
@@ -6127,6 +6384,7 @@ mod tests {
                 launched_at: 1_700_000_000_000,
                 created: true,
                 branch_made: true,
+                folder_only: false,
             }),
             ..planned(name, repo)
         }
@@ -8524,6 +8782,318 @@ mod tests {
         assert!(done.deleted, "{:?}", done.kept);
         assert_eq!(orca.names(), ["terminal close"]);
         assert!(there.is_dir());
+        assert!(!dir(&config, F).exists());
+        std::fs::remove_dir_all(&config).ok();
+        std::fs::remove_dir_all(&there).unwrap();
+    }
+
+    /// The record of a folder of `formation_folder` (`folder_only`): no terminal, so no handle and no pane.
+    fn folder_child(name: &str, path: &str) -> Child {
+        let mut child = launched(name, "x");
+        let launch = child.launch.as_mut().unwrap();
+        launch.path = path.into();
+        launch.handle = String::new();
+        launch.pane_key = String::new();
+        launch.folder_only = true;
+        child
+    }
+
+    fn recorded_folder(config: &Path, path: &str) {
+        write_children(
+            config,
+            F,
+            &[
+                planned("p", "x"),
+                launched("a", "x"),
+                folder_child("f", path),
+            ],
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn a_record_from_before_the_folders_reads_as_children_and_a_folder_keeps_its_mark() {
+        let old = r#"{"children": [{"name": "a", "repo": "x", "path": "/w/a", "branch": "b", "handle": "h", "paneKey": "p", "launchedAt": 1}]}"#;
+        let record: Record = serde_json::from_str(old).unwrap();
+        let launch = record.children[0].launch.as_ref().unwrap();
+        assert!(!launch.folder_only);
+        assert!(!record.children[0].is_folder());
+        // A child's entry is written as it was: the field is left out when it is false.
+        let written = serde_json::to_string(&record.children[0]).unwrap();
+        assert!(!written.contains("folderOnly"), "{written}");
+        let folder = folder_child("f", "/w/f");
+        let written = serde_json::to_string(&folder).unwrap();
+        assert!(written.contains("\"folderOnly\":true"), "{written}");
+        let back: Child = serde_json::from_str(&written).unwrap();
+        assert_eq!(back, folder);
+        assert!(back.is_folder());
+        assert!(back.teammate_launch().is_none());
+    }
+
+    #[test]
+    fn a_folder_is_no_teammate_but_still_holds_its_name() {
+        let record = vec![
+            planned("p", "x"),
+            launched("a", "x"),
+            folder_child("f", "/w/f"),
+        ];
+        assert_eq!(names(&teammates(record.clone())), ["p", "a"]);
+        assert!(launched("a", "x").teammate_launch().is_some());
+        assert!(planned("p", "x").teammate_launch().is_none());
+        // A launch or a plan of that name is refused as it is for a child, and the name is in the worktree names and the add dirs.
+        assert!(is_launched(&record, "f"));
+        assert!(with_planned(record.clone(), &[wanted("f", "x")]).is_err());
+        assert!(with_launched(record.clone(), launched("f", "x")).is_err());
+        assert_eq!(
+            add_dirs(&[], &record, LOCAL),
+            ["/work/a".to_owned(), "/w/f".to_owned()]
+        );
+        let others = vec![("other".to_owned(), record)];
+        assert!(worktree_name_conflict("alpha", LOCAL, "x", "f", &others).is_ok());
+        assert!(worktree_name_conflict("other", LOCAL, "x", "f", &[]).is_ok());
+        assert!(name_conflict("f", &[], &others).is_err());
+    }
+
+    #[test]
+    fn a_folder_is_left_out_of_the_list_the_counts_and_the_rows_and_listed_apart() {
+        let config = temp_dir("list-folder");
+        std::fs::create_dir_all(dir(&config, F)).unwrap();
+        recorded_folder(&config, "/w/f");
+        let mut child = launched("a", "x");
+        child.launch.as_mut().unwrap().pane_key = "tab:a".into();
+        write_children(
+            &config,
+            F,
+            &[planned("p", "x"), child, folder_child("f", "/w/f")],
+        )
+        .unwrap();
+        let ps = ps_of(vec![agent("tab:a", "working", Some("working"))]);
+        let list = list_with(&config, &|_, _| Ok(ps.clone()), &|_, _| Vec::new().into()).unwrap();
+        let entry = &list.formations[0];
+        assert_eq!(
+            entry.counts,
+            ChildCounts {
+                planned: 1,
+                waiting: 0,
+                working: 1,
+                done: 0
+            }
+        );
+        assert_eq!(
+            entry
+                .children
+                .iter()
+                .map(|c| c.name.as_str())
+                .collect::<Vec<_>>(),
+            ["a"]
+        );
+        assert_eq!(
+            entry.folders,
+            [FormationListFolder {
+                path: "/w/f".into(),
+                environment: LOCAL.into()
+            }]
+        );
+        assert_eq!(list.read_error, None);
+        // The screen's rows and their marks of decision pages are those of the teammates.
+        let rows = children_view_with(
+            &teammates(read_children(&config, F)),
+            &|_, _| Ok(ps.clone()),
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            rows.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(),
+            ["p", "a"]
+        );
+        std::fs::remove_dir_all(&config).unwrap();
+    }
+
+    #[test]
+    fn what_the_leader_asks_of_a_child_is_refused_for_a_folder() {
+        let config = temp_dir("folder-refused");
+        std::fs::create_dir_all(dir(&config, F)).unwrap();
+        recorded_folder(&config, "/w/f");
+        let orca = Calls::new();
+        let err =
+            stop_with(&config, F, "f", &|_| Ok(json!({})), &|args| orca.run(args)).unwrap_err();
+        assert!(err.error.contains("formation_folder"), "{}", err.error);
+        assert!(orca.0.borrow().is_empty());
+        // No terminal is the folder's, whatever Orca lists.
+        let launch = folder_child("f", "/w/f").launch.unwrap();
+        let listed = json!({"terminals": [{"handle": "", "worktreePath": "/w/f"}]});
+        let ps = json!({"worktrees": [{"path": "/w/f", "agents": [{"paneKey": ""}]}]});
+        for agent in [FormationAgent::Claude, FormationAgent::Codex] {
+            assert!(!terminal_is_childs(
+                agent,
+                &launch,
+                LOCAL,
+                Some(&ps),
+                &|_| Ok(listed.clone())
+            ));
+        }
+        std::fs::remove_dir_all(&config).unwrap();
+    }
+
+    #[test]
+    fn a_folder_that_the_record_has_is_answered_again_only_while_orca_lists_its_worktree() {
+        let record = vec![
+            planned("p", "x"),
+            launched("a", "x"),
+            folder_child("f", "/w/f"),
+        ];
+        let launch = record[2].launch.as_ref().unwrap();
+        assert_eq!(folder_entry(&record, "new", LOCAL, "x"), FolderEntry::New);
+        assert_eq!(
+            folder_entry(&record, "f", LOCAL, "x"),
+            FolderEntry::Reuse(launch)
+        );
+        // The same name in another repository or environment, a launched child and a planned child of that name are refused.
+        for (name, environment, repo) in [
+            ("f", LOCAL, "y"),
+            ("f", "mac-studio", "x"),
+            ("a", LOCAL, "x"),
+            ("p", LOCAL, "x"),
+        ] {
+            assert!(
+                matches!(
+                    folder_entry(&record, name, environment, repo),
+                    FolderEntry::Taken(_)
+                ),
+                "{name}"
+            );
+        }
+        let listed = json!({"worktrees": [{"path": "/w/f", "branch": "refs/heads/user/f"}]});
+        let answer = reused_folder(launch, &listed, "f", LOCAL, "x").unwrap();
+        assert_eq!(
+            answer,
+            json!({"name": "f", "environment": "local", "repo": "x", "path": "/w/f", "branch": "user/f", "created": false})
+        );
+        for gone in [
+            json!({"worktrees": []}),
+            json!({"worktrees": [{"path": "/w/f", "isMainWorktree": true}]}),
+            Value::Null,
+        ] {
+            let err = reused_folder(launch, &gone, "f", LOCAL, "x").unwrap_err();
+            assert!(err.contains("formation_close"), "{err}");
+        }
+        assert_eq!(
+            folder_answer("f", LOCAL, "x", "/w/f", "b", true)["created"],
+            true
+        );
+    }
+
+    #[test]
+    fn a_folder_is_closed_by_its_worktree_alone_with_no_terminal_asked_or_closed() {
+        let config = temp_dir("close-folder-only");
+        let there = temp_dir("close-folder-only-there");
+        std::fs::create_dir_all(&there).unwrap();
+        let path = there.to_string_lossy().into_owned();
+        recorded_folder(&config, &path);
+        let ps = json!({"worktrees": [{"path": path, "agents": []}]});
+        let orca = Calls::new();
+        // The same look at git as a child's: the folder is no repository, so git cannot tell, and nothing is removed.
+        let err = close_with(
+            &config,
+            F,
+            "f",
+            None,
+            &|_| Ok(ps.clone()),
+            &|args| orca.run(args),
+            &no_remote_git,
+        )
+        .unwrap_err();
+        assert_eq!(err.step, Some(STEP_GIT));
+        assert!(orca.0.borrow().is_empty());
+        assert_eq!(names(&read_children(&config, F)), ["p", "a", "f"]);
+        // Forced as the owner was shown it: no terminal is closed (the handle is empty), the worktree goes with its branch, and the entry is dropped.
+        let done = close_with(
+            &config,
+            F,
+            "f",
+            forcing(true, "f", &path).as_deref(),
+            &|_| Ok(ps.clone()),
+            &|args| orca.run(args),
+            &no_remote_git,
+        )
+        .unwrap();
+        assert_eq!(orca.names(), ["worktree rm"]);
+        assert!(orca.0.borrow()[0].contains(&"--force".to_owned()));
+        assert!(orca.0.borrow()[0].contains(&"--delete-branch".to_owned()));
+        assert_eq!(done["terminalClosed"], false);
+        assert_eq!(names(&read_children(&config, F)), ["p", "a"]);
+        std::fs::remove_dir_all(&config).unwrap();
+        std::fs::remove_dir_all(&there).unwrap();
+    }
+
+    #[test]
+    fn a_folder_whose_worktree_is_gone_is_only_dropped_and_no_terminal_is_closed() {
+        let config = temp_dir("close-folder-gone");
+        let gone = temp_dir("close-folder-gone-not-there");
+        let path = gone.to_string_lossy().into_owned();
+        recorded_folder(&config, &path);
+        let orca = Calls::new();
+        // Orca lists a terminal of the empty handle under the path, and an agent of the empty pane: neither is the folder's.
+        let ps = json!({"worktrees": [{"path": path, "agents": [{"paneKey": ""}]}]});
+        let done = close_with(
+            &config,
+            F,
+            "f",
+            None,
+            &|_| Ok(ps.clone()),
+            &|args| orca.run(args),
+            &no_remote_git,
+        )
+        .unwrap();
+        assert_eq!(done["worktreeGone"], true);
+        assert_eq!(done["terminalClosed"], false);
+        assert!(orca.0.borrow().is_empty());
+        assert_eq!(names(&read_children(&config, F)), ["p", "a"]);
+        std::fs::remove_dir_all(&config).unwrap();
+    }
+
+    #[test]
+    fn the_deletion_of_a_formation_closes_a_folder_with_its_children_and_names_it_when_git_keeps_it(
+    ) {
+        let config = temp_dir("delete-folder-only");
+        let there = temp_dir("delete-folder-only-there");
+        std::fs::create_dir_all(&there).unwrap();
+        let path = there.to_string_lossy().into_owned();
+        write_children(&config, F, &[folder_child("f", &path)]).unwrap();
+        let ps = json!({"worktrees": [{"path": path, "agents": []}]});
+        let orca = Calls::new();
+        // The look at git keeps it (the folder is no repository): nothing is closed, and the answer names the folder.
+        let kept = delete_with(
+            &config,
+            F,
+            None,
+            &|_| Ok(ps.clone()),
+            &|args| orca.run(args),
+            &no_remote_git,
+        )
+        .unwrap();
+        assert!(!kept.deleted);
+        assert_eq!(
+            kept.kept
+                .iter()
+                .map(|k| k.name.as_str())
+                .collect::<Vec<_>>(),
+            ["f"]
+        );
+        assert_eq!(kept.kept[0].answer.path, path);
+        assert!(orca.0.borrow().is_empty());
+        // Forced as shown: the worktree is removed with no terminal command, and the formation goes.
+        let done = delete_with(
+            &config,
+            F,
+            forcing(true, "f", &path).as_deref(),
+            &|_| Ok(ps.clone()),
+            &|args| orca.run(args),
+            &no_remote_git,
+        )
+        .unwrap();
+        assert!(done.deleted);
+        assert_eq!(orca.names(), ["worktree rm"]);
         assert!(!dir(&config, F).exists());
         std::fs::remove_dir_all(&config).ok();
         std::fs::remove_dir_all(&there).unwrap();
@@ -13841,6 +14411,7 @@ mod tests {
                 launched_at: 1,
                 created: true,
                 branch_made: true,
+                folder_only: false,
             }),
             ..planned(name, "api")
         }

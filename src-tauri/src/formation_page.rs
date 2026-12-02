@@ -3069,7 +3069,7 @@ fn put_page(config: &Path, formation: &str, page: PageRecord) -> Result<(), Stri
 
 /// The page of `child` that waits for the owner: the record of the child's page, unless it is older than the child's launch (a child of the same name that was closed and launched again does not wait on the page of the one before) or the owner has answered it.
 fn pending_record<'a>(child: &Child, pages: &'a [PageRecord]) -> Option<&'a PageRecord> {
-    let launch = child.launch.as_ref()?;
+    let launch = child.teammate_launch()?;
     pages
         .iter()
         .find(|p| p.child == child.name && p.at >= launch.launched_at && p.answered_at.is_none())
@@ -3157,6 +3157,11 @@ fn record_with(
             "「{child}」という子は記録にありません。formation_launch で起動した子の名前にしてください"
         )));
     };
+    if entry.is_folder() {
+        return Err(Refusal::from(format!(
+            "「{child}」は formation_folder で作ったフォルダで、子ではありません。子のページだけ受けます"
+        )));
+    }
     let Some(launch) = &entry.launch else {
         return Err(Refusal::from(format!(
             "「{child}」はまだ起動していません。起動した子のページだけ受けます"
@@ -4543,6 +4548,7 @@ mod tests {
                 launched_at,
                 created: true,
                 branch_made: true,
+                folder_only: false,
             }),
         }
     }

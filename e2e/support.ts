@@ -915,6 +915,7 @@ export const formationEntry = (name: string, extra: Partial<FormationEntry> & { 
     createdAt: minutes === undefined ? null : Date.now() - minutes * 60_000 - 5_000,
     counts: { planned: 0, waiting: 0, working: 0, done: 0 },
     children: [],
+    folders: [],
     waiting: false,
     awaitingPage: false,
     ...rest,

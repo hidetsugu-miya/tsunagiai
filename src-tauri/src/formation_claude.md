@@ -53,6 +53,15 @@
 - 別の PC の子は、その PC の Orca が起動します。リポジトリは、その環境のものを渡します。
 - 別の PC の Claude Code の子も、この PC の子と同じ Dispatch です。`formation_launch` の答えに `runId` と `dispatchId` があり、指示の送信（`orca orchestration send --run {runId} --to dispatch:{dispatchId}`）も返事の受け取り（`orca orchestration check --run {runId} --wait`）も、この PC の子と同じです。
 
+## 調査用のフォルダ
+
+- 子を起動せず、自分で見たり、ビルドしたり、試したりするための worktree が要るときは、`formation_folder` で作ります。
+- `orca worktree create` と `git worktree add` は使いません。アプリがそのフォルダを知らず、オーナーの一覧に出て、フォーメーションを削除しても残ります。
+- 渡すのは、環境、リポジトリ、名前です。ブランチは `branch`、新しいブランチの起点は `base` で選べます。省けば、ブランチは `formation/{フォーメーション}/{名前}` です。
+- 答えの `path` がフォルダです。`formation_files`、`formation_read`、`formation_git` の `folder` にも、子の `add_dirs` にも渡せます。
+- 同じ名前のフォルダがもうあれば、作らずにそのフォルダを答えます（`created: false`）。
+- フォルダは子ではありません。画面のカードにも数にも出ず、`formation_status` と `formation_stop` は使えません。
+
 ## チームメイトを起動する
 
 - チームメイトは `formation_launch` で起動します。数と役割は自分で決めます。
@@ -132,7 +141,8 @@
 - 届いていなければ、計画を直して続けます。
 - 終わったら、オーナーに結果を報告します。何をしたか、どこにあるか（ブランチ、PR、ファイル）、残ったことを書きます。
 - チームメイトの仕事が終わっても、自分では閉じません。終わったチームメイトの worktree と画面は、オーナーが閉じるまで残ります。
-- `formation_close` を使うのは、オーナーがチームメイトを閉じるよう明示して頼んだときだけです。
+- `formation_close` で子を閉じるのは、オーナーがチームメイトを閉じるよう明示して頼んだときだけです。
+- `formation_folder` で作ったフォルダは子ではないので、ケースの終わりに、オーナーに頼まれなくても、自分で `formation_close` で閉じます。
 - 子が報告を終えても、止めません。報告を終えた子は、あとで相談できるように残します。
 - 全部の作業が終わり、オーナーが承認したら、片付けとして、子のターミナルをまとめて止めます。止めるのは `formation_stop` です。
 - `formation_stop` は、worktree、枝、記録を残します。カードは完了で残り、worktree を消すのはオーナーです。

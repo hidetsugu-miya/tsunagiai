@@ -193,63 +193,74 @@ pub fn answer(expected: &[PluginServer], output: Result<String, String>) -> Valu
     }
 }
 
-/// Runs `claude mcp list` in `folder` through the owner's login shell and answers what it printed. The environment is the app's without what the leader's session adds (`is_leader_variable`), stdin is closed, and the shell is the leader of a process group of its own, which is killed as a whole after `LIMIT`. Blocks.
+/// Runs `claude mcp list` in `folder` through the owner's login shell and answers what it printed. The environment is the app's without what the leader's session adds (`is_leader_variable`), stdin is closed, and the shell is the leader of a process group of its own, which is killed as a whole when the shell ends or after `LIMIT`. Blocks, for `LIMIT` at most.
 pub fn run(folder: &Path, plugins: &Path, settings: &Path) -> Result<String, String> {
     let shell = shell_of(std::env::var("SHELL").ok().as_deref());
     let mut command = Command::new(&shell);
     command
         .args(shell_args(&claude_args(plugins, settings)))
-        .current_dir(folder)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
+        .current_dir(folder);
     for (name, _) in std::env::vars_os() {
         if name.to_str().is_some_and(is_leader_variable) {
             command.env_remove(&name);
         }
     }
+    run_command(command, LIMIT)
+}
+
+/// Runs `command` with stdin closed and its output read, as the leader of a process group of its own, and answers what it printed when it succeeded. The process group is killed as a whole when the command has ended (a process that it started in the background and left running would hold the pipe open, and the read would not end), and after `limit` when it has not ended; the whole wait, the read included, is bound by `limit`.
+fn run_command(mut command: Command, limit: Duration) -> Result<String, String> {
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
         command.process_group(0);
     }
+    let program = command.get_program().to_string_lossy().into_owned();
     let mut child = command
         .spawn()
-        .map_err(|e| format!("{shell} を起動できませんでした: {e}"))?;
+        .map_err(|e| format!("{program} を起動できませんでした: {e}"))?;
     let pid = child.id();
     let Some(mut stdout) = child.stdout.take() else {
         let _ = child.kill();
         return Err("出力を読めませんでした".to_owned());
     };
-    // The output is read on a thread, so that a full pipe never stops the process before the limit.
-    let reader = std::thread::spawn(move || {
+    // The output is read on a thread, so that a full pipe never stops the process before the limit. The text is handed over a channel and the thread is never joined: a process that left its group still holds the pipe, and the wait for the text ends at the limit all the same.
+    let (sender, received) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
         let mut text = Vec::new();
         let _ = (&mut stdout).take(OUTPUT_CAP).read_to_end(&mut text);
+        let _ = sender.send(String::from_utf8_lossy(&text).into_owned());
         let _ = std::io::copy(&mut stdout, &mut std::io::sink());
-        String::from_utf8_lossy(&text).into_owned()
     });
     let begun = Instant::now();
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break Some(status),
-            Ok(None) if begun.elapsed() >= LIMIT => break None,
+            Ok(None) if begun.elapsed() >= limit => break None,
             Ok(None) => std::thread::sleep(Duration::from_millis(50)),
             Err(e) => {
                 kill_group(pid, &mut child);
-                let _ = reader.join();
                 return Err(format!("待てませんでした: {e}"));
             }
         }
     };
-    let Some(status) = status else {
-        kill_group(pid, &mut child);
-        let _ = reader.join();
-        return Err(format!(
+    kill_group(pid, &mut child);
+    let timed_out = || {
+        format!(
             "{} 秒たっても終わらなかったので、確かめていません",
-            LIMIT.as_secs()
-        ));
+            limit.as_secs()
+        )
     };
-    let text = reader.join().unwrap_or_default();
+    let Some(status) = status else {
+        return Err(timed_out());
+    };
+    let text = received
+        .recv_timeout(limit.saturating_sub(begun.elapsed()))
+        .map_err(|_| timed_out())?;
     if status.success() {
         Ok(text)
     } else {
@@ -506,6 +517,48 @@ mod tests {
         ] {
             assert!(!is_leader_variable(kept), "{kept}");
         }
+    }
+
+    /// A command of `/bin/sh` alone: no HOME, no `claude`.
+    #[cfg(unix)]
+    fn sh(script: &str) -> Command {
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", script]);
+        command
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_process_the_shell_left_in_the_background_does_not_hold_the_read_past_the_end_of_the_shell()
+    {
+        let begun = Instant::now();
+        let got = run_command(sh("sleep 30 & echo listed"), Duration::from_secs(20));
+        assert_eq!(got.as_deref(), Ok("listed\n"));
+        assert!(
+            begun.elapsed() < Duration::from_secs(10),
+            "{:?}",
+            begun.elapsed()
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_shell_that_does_not_end_is_stopped_at_the_limit_with_its_group() {
+        let begun = Instant::now();
+        let err = run_command(sh("sleep 30; echo late"), Duration::from_secs(1)).unwrap_err();
+        assert!(err.contains("1 秒たっても終わらなかった"), "{err}");
+        assert!(
+            begun.elapsed() < Duration::from_secs(10),
+            "{:?}",
+            begun.elapsed()
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_shell_that_fails_is_an_answer_with_its_exit_code() {
+        let err = run_command(sh("echo x; exit 3"), Duration::from_secs(5)).unwrap_err();
+        assert!(err.contains("終了コード 3"), "{err}");
     }
 
     #[test]

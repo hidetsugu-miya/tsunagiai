@@ -201,7 +201,7 @@ fn party_of<'a>(
     }
     children
         .iter()
-        .find(|child| child.launch.as_ref().is_some_and(|l| l.handle == address))
+        .find(|child| child.teammate_launch().is_some_and(|l| l.handle == address))
         .map(|child| Party::Child(&child.name))
 }
 
