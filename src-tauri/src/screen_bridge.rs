@@ -94,6 +94,8 @@ pub enum Request {
         database: String,
         sql: String,
     },
+    /// Opens a validated OAuth authorization URL in the default browser (A-54): no screen is asked, Rust validates the URL again and calls `tauri_plugin_opener`.
+    OpenAuthUrl { url: String },
 }
 
 /// The answer to a `Request`, and the screen's answer to an ask. `fields` is the answer of a read; `error` is Japanese text for the owner or the tool's caller.
@@ -199,6 +201,7 @@ pub fn check(request: &Request, rules: &Rules) -> Result<(), String> {
         Request::DbQuery { id, database, sql } => {
             crate::database::query::check_request(id, database, sql)
         }
+        Request::OpenAuthUrl { url } => crate::mcp_auth::validate_auth_url(url).map(|_| ()),
         Request::Write { target, fields } => {
             check_listed("画面", target, rules.targets)?;
             // Only the app names the environment of a request to open a preview: it knows it from the connection a push came through (A-45).
@@ -329,8 +332,10 @@ pub async fn handle(
         Request::Write { target, fields } => {
             ask(pending, &emit, rules.wait, ScreenOp::Write, target, fields).await
         }
-        // Rust answers it (`db_answer`), so no screen is asked here.
-        Request::DbQuery { .. } => ScreenAnswer::failed("この要求は画面に取り次げません"),
+        // Rust answers it (`db_answer` / `open_auth_url`), so no screen is asked here.
+        Request::DbQuery { .. } | Request::OpenAuthUrl { .. } => {
+            ScreenAnswer::failed("この要求は画面に取り次げません")
+        }
     }
 }
 
@@ -565,6 +570,17 @@ pub fn start(app: AppHandle, dir: PathBuf) {
                         )
                         .await,
                     );
+                }
+                if let Request::OpenAuthUrl { url } = &request {
+                    use tauri_plugin_opener::OpenerExt;
+                    let validated = match crate::mcp_auth::validate_auth_url(url) {
+                        Ok(v) => v,
+                        Err(e) => return ScreenAnswer::failed(e),
+                    };
+                    return match app.opener().open_url(&validated.url, None::<&str>) {
+                        Ok(()) => ScreenAnswer::done(),
+                        Err(e) => ScreenAnswer::failed(format!("ブラウザを開けません: {e}")),
+                    };
                 }
                 let pending = app.state::<Pending>();
                 handle(&pending, |event| emit_event(&app, event), &RULES, request).await
@@ -1204,6 +1220,21 @@ mod tests {
                 serde_json::from_slice(&read_line(reader).await.unwrap()).unwrap();
             assert!(!answer.ok);
             assert!(call(&dir, &read("a"), SECOND).await.is_ok());
+        }
+
+        #[test]
+        fn open_auth_url_request_validates_url() {
+            let valid = Request::OpenAuthUrl {
+                url: "https://example.com/oauth?redirect_uri=http%3A%2F%2Flocalhost%3A59138%2Fcallback".into(),
+            };
+            assert!(check(&valid, &LISTED).is_ok());
+            let json = serde_json::to_string(&valid).unwrap();
+            assert_eq!(serde_json::from_str::<Request>(&json).unwrap(), valid);
+
+            let invalid = Request::OpenAuthUrl {
+                url: "http://example.com/oauth?redirect_uri=http%3A%2F%2Flocalhost%3A59138%2Fcallback".into(),
+            };
+            assert!(check(&invalid, &LISTED).is_err());
         }
     }
 }

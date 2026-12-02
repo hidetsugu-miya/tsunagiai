@@ -21,7 +21,7 @@ use tsunagiai_lib::{
     formation_server::{self, PushRequest},
     gmail, identity,
     lsp::{self, LspServerSettings},
-    lsp_plugin, mail, orca_preview, preview_plugin, pty_daemon,
+    lsp_plugin, mail, mcp_auth, orca_preview, preview_plugin, pty_daemon,
     screen_bridge::{self, Request as ScreenRequest},
     todoist,
 };
@@ -592,6 +592,12 @@ struct PreviewOpenArgs {
     file: String,
 }
 
+#[derive(Deserialize, JsonSchema)]
+struct McpAuthArgs {
+    /// The MCP server name as shown by `claude mcp list` (for example `atlassian` or `plugin:acme:figma`). Must not be empty, start with `-`, contain control characters, or exceed 128 characters.
+    server: String,
+}
+
 /// What `preview_open` answers once the app took the request: the window is opened by the app, not by this server.
 const PREVIEW_ASKED: &str = "つなぎAIにプレビューを別ウィンドウで開くよう頼みました";
 
@@ -643,8 +649,14 @@ impl Tsunagiai {
     }
 }
 
-/// The tools the orchestrator keeps of the ones every client has: the reads of mail, calendar and the database connections only. It runs in the `auto` permission mode, so a tool that writes (trash, archive, set_read, a connection that runs a script, and the command of a language server, A-34) would run with no question to the owner, which the panes of A-36 ask each time (#722). The language server tools, `lsp_settings` too, are not kept.
-const FORMATION_KEPT_TOOLS: [&str; 4] = ["list_inbox", "get_thread", "list_events", "db_profiles"];
+/// The tools the orchestrator keeps of the ones every client has: the reads of mail, calendar and the database connections, plus browser-based OAuth login for MCP servers (A-54: `mcp_auth` never takes an arbitrary URL; it runs `claude mcp login --no-browser` itself and the owner approves in the browser). It runs in the `auto` permission mode, so a tool that writes (trash, archive, set_read, a connection that runs a script, and the command of a language server, A-34) would run with no question to the owner, which the panes of A-36 ask each time (#722). The language server tools, `lsp_settings` too, are not kept.
+const FORMATION_KEPT_TOOLS: [&str; 5] = [
+    "list_inbox",
+    "get_thread",
+    "list_events",
+    "db_profiles",
+    "mcp_auth",
+];
 
 /// The tools this server offers: the formation tools (A-37) only to the orchestrator, which starts it with `--formation {name}`, and to it only the read tools besides (`FORMATION_KEPT_TOOLS`). Launching a Claude Code in auto mode must not be offered to every MCP client (Claude Desktop, the database pane).
 fn router(formation: bool) -> ToolRouter<Tsunagiai> {
@@ -1394,6 +1406,18 @@ impl Tsunagiai {
             eprintln!("tsunagiai: todoist_add_task the app was not told: {e}");
         }
         Ok("タスクを追加しました".into())
+    }
+
+    #[tool(
+        description = "Authenticate an OAuth MCP server of Claude Code (including plugin MCP servers under ~/.local/share/tsunagiai/plugins) by opening its authorization URL in the owner's default browser through the つなぎAI app (A-54). Pass the server name shown by `claude mcp list`. Never accepts an arbitrary URL: this server runs `claude mcp login --no-browser` itself, validates the https authorization URL and loopback redirect_uri, and waits up to 300 seconds for the owner to approve in the browser (also works from a saved environment PC by relaying the loopback callback through the Mac app with no manual URL copy-paste). Fails in Japanese when the server name is invalid, `claude` fails to emit an authorization URL, the app is not connected, or authorization times out.",
+        annotations(open_world_hint = true)
+    )]
+    async fn mcp_auth(&self, Parameters(a): Parameters<McpAuthArgs>) -> Result<String, String> {
+        if formation_server::is_remote_pc(&self.dir) {
+            mcp_auth::run_remote(&self.dir, &a.server).await
+        } else {
+            mcp_auth::run_local(&self.dir, &a.server).await
+        }
     }
 }
 
@@ -3034,12 +3058,12 @@ mod tests {
         ];
         let without = tool_names(false);
         let with = tool_names(true);
-        assert_eq!(without.len(), 29);
+        assert_eq!(without.len(), 30);
         for name in formation {
             assert!(!without.iter().any(|n| n == name), "{name}");
             assert!(with.iter().any(|n| n == name), "{name}");
         }
-        // The orchestrator runs in auto mode: of the tools of every client it keeps the reads only, so nothing that writes runs without a question.
+        // The orchestrator runs in auto mode: of the tools of every client it keeps the reads and `mcp_auth` (owner approves in browser), so nothing that writes runs without a question.
         assert_eq!(
             with,
             [
@@ -3059,7 +3083,8 @@ mod tests {
                 "formation_worktrees",
                 "get_thread",
                 "list_events",
-                "list_inbox"
+                "list_inbox",
+                "mcp_auth"
             ]
         );
         for write in [

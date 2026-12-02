@@ -424,7 +424,7 @@ fn search_dirs() -> Vec<PathBuf> {
         .collect()
 }
 
-fn claude_path() -> Result<PathBuf, String> {
+pub(crate) fn claude_path() -> Result<PathBuf, String> {
     find_claude(
         &crate::claude::locations(dirs::home_dir(), cfg!(windows)),
         &search_dirs(),
