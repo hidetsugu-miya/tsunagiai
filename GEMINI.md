@@ -14,7 +14,7 @@
 - `.agents/agents/*.md` を起動するときの目安:
   - `release-watcher`（`haiku` 相当）・軽量な照合や監視: `Model: "flash"`（定型ポーリングのみなら `"flash_lite"`）
   - `release-preparer`（`sonnet` 相当）: `Model: "flash"`
-  - `code-reviewer`・`security-reviewer`・`performance-reviewer`・`release-verifier`・各種 scout（`opus` 相当）: `Model: "inherit"` または `"pro"`
+  - `code-reviewer`・`security-reviewer`・`performance-reviewer`・各種 scout（`opus` 相当）: `Model: "inherit"` または `"pro"`
 
 ## 実装時は必ず issue を作成する
 

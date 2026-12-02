@@ -19,7 +19,9 @@ Return fine-grained findings too, and give each a severity. Only High stops the 
 - High: slowness or a limit reached at the frequency and the item counts of ordinary use. Blocking that stops the UI, reaching an API rate limit or quota, work that grows with the item count at every sync period, unbounded memory growth, and the like. Do not include what happens only on a rare operation or with a very large item count.
 - Low: fine-grained improvements that are not High. An extra request on a rare operation, a small clone or linear search, existing behavior that this change does not make worse, and the like.
 
-From the second round on, look only for new blocking findings that the fixing diff created. Do not report again the blocking findings you were given. release-verifier confirms whether they are fixed.
+From the second round on, look only for new blocking findings that the fixing diff created, and number them with the round (`[P2-1]`).
+For each open blocking finding the launch prompt gives you, read the code at HEAD and answer it with one line (see the output format), not with a finding block.
+The caller may launch you again with an empty range (base and HEAD are the same commit) and its evidence against a finding. Judge it only from the code at HEAD, and withdraw the finding only when the code shows it was wrong.
 
 ## What to look for
 
@@ -41,12 +43,20 @@ From the second round on, look only for new blocking findings that the fixing di
 
 ## Output format
 
-Write one block per finding, as below. When there is no finding, return only 「指摘なし」.
 Write the text of each field in Japanese. Keep the labels as shown.
+Resolve the range of the launch prompt with `git rev-parse` and write it on a line of its own, once, even when there is no finding: the two 40-digit SHAs and nothing else on the line. A reply without this line is not used.
+Write one block per finding. When there is no new finding, write 「指摘なし」.
+Sort each Low: `issue` when it disagrees with a requirement or with the owner's instruction, or it can become a bug; `drop` otherwise (taste, an optimization with no effect, the form of a generated file).
+Answer each open blocking finding you were given with one line: `解決済み` (HEAD fixes it), `取り下げ` (a false positive, or the severity is wrong: give `path:line` and the reason) or `未解決`.
 
 ```text
+範囲: {base の 40 桁の SHA}..{HEAD の 40 桁の SHA}
 [P-{連番}] {High|Low} {path:line}
 問題: {何が遅い・重いか}
 根拠: {コードの該当箇所と、どの頻度・量で効くか}
 直し方: {具体的な修正}
+振り分け: {issue|drop}（{一行の理由}。Low のときだけ）
+[{渡された指摘の ID}] {解決済み|取り下げ {path:line}|未解決} {一行の理由}
 ```
+
+The first round numbers findings `P-1`, `P-2`, and a later round `P2-1`, `P3-1` and so on.

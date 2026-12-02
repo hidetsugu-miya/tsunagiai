@@ -39,7 +39,7 @@ commit() {
   jq -n --arg sha "$sha" '{sha: $sha, clean: true, passed: true, version: "0.0.0"}' > "$main/.claude/ci/$sha"
   jq -n --arg sha "$sha" '{sha: $sha, clean: true, passed: true, version: "0.0.0", tests: {passed: 1, total: 1}}' > "$main/.claude/e2e/$sha"
 }
-# pass_record <コミット>: そのコミットに合格記録を置く（release-verifier が書いたものの代わり）
+# pass_record <コミット>: そのコミットに合格記録を置く（review-pass.py が書いたものの代わり）
 pass_record() { echo pass > "$main/.claude/reviews/$(git -C "$work" rev-parse "$1")"; }
 # reset_to <コミット>: worktree をそのコミットに戻し、それより後の記録を捨てる
 reset_to() { git -C "$work" reset -q --hard "$1"; git -C "$work" clean -q -fd; }

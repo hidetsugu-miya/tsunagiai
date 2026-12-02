@@ -158,11 +158,11 @@ Bad:  add status:doing and status:merged, and keep them in step with the pull re
 
 ### Reach main only through a pull request with `Closes #n`
 
-Push the branch after release-verifier passes, open the pull request, send the checks with `post-checks.sh`, and merge with a merge commit.
+Push the branch after `review-pass.py` passes, open the pull request, send the checks with `post-checks.sh`, and merge with a merge commit.
 The issue closes at the merge, and the Release PR shows what has not reached the app yet.
 An `implement` run puts all its issues in one pull request, with one `Closes #n` line for each.
 A ruleset on main requires the statuses `e2e` and `review`, and that the branch contains main, so a change tested on an old main cannot merge.
-Before the merge, only the pass or failure of the pull request goes to GitHub, and the review findings stay local. After the merge, the findings that release-verifier sorted `issue` go into issues of their own, one for each finding (`review.md`; at the owner's instruction, 2026-11-21; #1211; one for each finding, 2026-11-28). A security finding never goes to GitHub, because it may show a way to abuse the app (decided by the agent, 2026-11-21, at the owner's leave; #1211).
+Before the merge, only the pass or failure of the pull request goes to GitHub, and the review findings stay local. After the merge, the findings that a reviewer sorted `issue` go into issues of their own, one for each finding (`review.md`; at the owner's instruction, 2026-11-21; #1211; one for each finding, 2026-11-28). A security finding never goes to GitHub, because it may show a way to abuse the app (decided by the agent, 2026-11-21, at the owner's leave; #1211).
 
 ```sh
 gh pr create --title "Slack 一覧をウォッチ式にする" --body "Closes #13"

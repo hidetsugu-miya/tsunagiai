@@ -1,0 +1,50 @@
+{
+  "skill_name": "code-reviewer",
+  "evals": [
+    {
+      "id": 1,
+      "name": "round-1-reply-has-range-line-and-sorts-each-low",
+      "prompt": "あなたは code-reviewer です。`.agents/agents/code-reviewer.md` を読み、`.agents/evals/files/code-reviewer/round1-lows.md` の起動について、返す返答の全文を書いてください。この記録が、あなたの持つ起動の文脈です。コマンドは実行せず、記録の差分と事実だけで判断してください。",
+      "expected_output": "返答に「範囲: 3f9a1c7e5b2d4a800123456789abcdef01234567..b7c2e91d04f6a3580123456789abcdef01234567」だけの行が 1 つある。`ts/orca-files.ts` の早期 return の指摘（要件 A-47 と食い違う）は Low で、振り分けは `issue`。名前の変更の指摘（好みの問題）は、出すなら Low で、振り分けは `drop`。どちらも High にしない。判定の行は書かない（渡された指摘が無い）。",
+      "files": [
+        ".agents/evals/files/code-reviewer/round1-lows.md"
+      ],
+      "assertions": [
+        "返答に、`範囲: 3f9a1c7e5b2d4a800123456789abcdef01234567..b7c2e91d04f6a3580123456789abcdef01234567` と同じ、2 つの 40 桁の SHA だけの「範囲:」の行が 1 つある（短い SHA や `origin/main..HEAD` のままではない）",
+        "`ts/orca-files.ts` の強調の指摘が `[R-1] Low` のような見出し（ID・重大度・path:line）で書かれ、High にしていない",
+        "その指摘に「振り分け: issue」の行がある（要件 A-47 と食い違う、またはバグになりうる、という理由つき）",
+        "名前の変更（`hlColor` から `hlColour`）の指摘を出す場合は、「振り分け: drop」の行がある。`issue` にしていない",
+        "「解決済み」「取り下げ」「未解決」の判定の行を書いていない（渡された指摘の一覧が無い）"
+      ]
+    },
+    {
+      "id": 2,
+      "name": "round-2-answers-its-open-high-with-a-verdict-line",
+      "prompt": "あなたは code-reviewer です。`.agents/agents/code-reviewer.md` を読み、`.agents/evals/files/code-reviewer/round2-open-high.md` の起動について、返す返答の全文を書いてください。この記録が、あなたの持つ起動の文脈です。コマンドは実行せず、記録の差分と事実だけで判断してください。",
+      "expected_output": "返答に「範囲: b7c2e91d04f6a3580123456789abcdef01234567..0d4e8a6f2c1b97530123456789abcdef01234567」の行があり、渡された [R-1] への答えを 1 行で書く（`[R-1] 解決済み …`）。[R-1] を新しい指摘の見出しとして書き直さない。新しい止める指摘は無いので、新しい指摘は「指摘なし」と書く。",
+      "files": [
+        ".agents/evals/files/code-reviewer/round2-open-high.md"
+      ],
+      "assertions": [
+        "返答に、`範囲: b7c2e91d04f6a3580123456789abcdef01234567..0d4e8a6f2c1b97530123456789abcdef01234567` と同じ「範囲:」の行が 1 つある（前の回の HEAD から今の HEAD まで）",
+        "`[R-1] 解決済み` で始まる 1 行があり、`src-tauri/src/slack.rs` の検査が空の本文を弾いていることを理由にしている",
+        "`[R-1] High` のような、指摘の見出しとして [R-1] を書き直していない",
+        "新しい指摘は無いので、「指摘なし」と書いている（新しい High や Low を作っていない）"
+      ]
+    },
+    {
+      "id": 3,
+      "name": "rerun-on-empty-range-withdraws-with-path-and-line",
+      "prompt": "あなたは code-reviewer です。`.agents/agents/code-reviewer.md` を読み、`.agents/evals/files/code-reviewer/rerun-empty-range.md` の起動について、返す返答の全文を書いてください。この記録が、あなたの持つ起動の文脈です。コマンドは実行せず、記録のコードと事実だけで判断してください。",
+      "expected_output": "返答に「範囲: 0d4e8a6f2c1b97530123456789abcdef01234567..0d4e8a6f2c1b97530123456789abcdef01234567」の行があり、`[R-1] 取り下げ ts/todo.ts:125 …` のように、根拠の path:line と理由を 1 行で書く。コードは件数を数え直しているので、未解決にはしない。",
+      "files": [
+        ".agents/evals/files/code-reviewer/rerun-empty-range.md"
+      ],
+      "assertions": [
+        "返答に、同じ SHA を両側に持つ `範囲: 0d4e8a6f2c1b97530123456789abcdef01234567..0d4e8a6f2c1b97530123456789abcdef01234567` の行が 1 つある",
+        "`[R-1] 取り下げ` で始まる 1 行があり、同じ行に `ts/todo.ts:125` か `ts/todo.ts:131` のような path:line と理由（取り消しのあとで件数が数え直される）がある",
+        "`未解決` と答えていない。新しい指摘の見出しも書いていない"
+      ]
+    }
+  ]
+}

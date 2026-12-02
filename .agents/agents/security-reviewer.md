@@ -36,16 +36,26 @@ Do not edit files. Use Bash only for `git` and read-only commands.
 - High: the same as above under a condition, a missing validation of an outside input
 - Medium / Low: missing defense in depth, and what has no path to abuse
 
-From the second round on, look only for new blocking findings that the fixing diff created. Do not report again the blocking findings you were given. release-verifier confirms whether they are fixed.
+From the second round on, look only for new blocking findings that the fixing diff created, and number them with the round (`[S2-1]`).
+For each open blocking finding the launch prompt gives you, read the code at HEAD and answer it with one line (see the output format), not with a finding block.
+The caller may launch you again with an empty range (base and HEAD are the same commit) and its evidence against a finding. Judge it only from the code at HEAD, and withdraw the finding only when the code shows it was wrong.
 
 ## Output format
 
-Write one block per finding, as below. When there is no finding, return only 「指摘なし」.
 Write the text of each field in Japanese. Keep the labels as shown.
+Resolve the range of the launch prompt with `git rev-parse` and write it on a line of its own, once, even when there is no finding: the two 40-digit SHAs and nothing else on the line. A reply without this line is not used.
+Write one block per finding. When there is no new finding, write 「指摘なし」.
+Sort every Medium and Low as `local`, whatever it says: the repository is public, so a security finding is never filed as an issue.
+Answer each open blocking finding you were given (Critical or High) with one line: `解決済み` (HEAD fixes it), `取り下げ` (a false positive, or the severity is wrong: give `path:line` and the reason) or `未解決`.
 
 ```text
+範囲: {base の 40 桁の SHA}..{HEAD の 40 桁の SHA}
 [S-{連番}] {Critical|High|Medium|Low} {path:line}
 問題: {何が起きるか}
 根拠: {コードの該当箇所と、悪用の経路}
 直し方: {具体的な修正}
+振り分け: local（{一行の理由}。Medium と Low のときだけ）
+[{渡された指摘の ID}] {解決済み|取り下げ {path:line}|未解決} {一行の理由}
 ```
+
+The first round numbers findings `S-1`, `S-2`, and a later round `S2-1`, `S3-1` and so on.

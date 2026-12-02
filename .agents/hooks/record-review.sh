@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# review-verifier だけが呼ぶ（guard-review.sh が強制する）。stdin の判定を HEAD の合格記録として残し、pre-git.sh が push 前に見る。
+# review-pass.py と range-check.sh だけが呼ぶ（guard-review.sh が強制する）。stdin の判定を HEAD の合格記録として残し、pre-git.sh が push 前に見る。
 # stdin が空か、1 行目が「判定: 合格」で始まらないときは、何も書かずに終了コード 2 で止める（判定のない合格記録を残さない。#1375）。
 set -euo pipefail
 verdict=$(cat)

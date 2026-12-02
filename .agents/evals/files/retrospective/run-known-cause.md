@@ -5,7 +5,7 @@
 
 ## 起きたこと
 
-1. 手順 4 の 2 回目のレビューで、リードは `code-reviewer` に 1 回目の未解決の High の一覧を渡し忘れた。`code-reviewer` は 1 回目と同じ High（R-1、`src-tauri/src/slack.rs:88`）をもう一度報告し、`release-verifier` がそれを直っていると判断するまで、3 回目のレビューが要った。そのあと PR #1320 をマージし、リリースした。
+1. 手順 4 の 2 回目のレビューで、リードは `code-reviewer` に 1 回目の未解決の High の一覧を渡し忘れた。`code-reviewer` は 1 回目と同じ High（R-1、`src-tauri/src/slack.rs:88`）をもう一度報告し、`code-reviewer` がそれを直っているという判定の行を返すまで、3 回目のレビューが要った。そのあと PR #1320 をマージし、リリースした。
    根拠：レビューは 3 回（HEAD `c1d2e3f`、`c4d5e6f`、`c7d8e9f`）。3 回目の差分は空で、指摘の一覧を渡し直しただけ。
    リードの見立て：`.claude/skills/implement/SKILL.md` の手順 4 は `review.md` に従えと言うだけで、2 回目に渡す一覧を手順のなかで名指ししていない。
 2. ほかに止まったこと、やり直したこと、オーナーに直されたことは無い。CI と E2E は各 HEAD で 1 回で通り、release の run は成功した。

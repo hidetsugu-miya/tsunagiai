@@ -179,6 +179,20 @@ git -C "$work2" commit -q -m "ts"
 check_gate "CI・E2E" "記録のあるコミットの上に ts/ を含むコミット（記録なし）" "$work2" "git push -u origin HEAD"
 git -C "$work2" reset -q --hard origin/main
 
+# review-pass.py の自己テスト: push の範囲が review-pass.py に触れると走り、失敗すれば exit 2 で止まる。通れば次のゲート（レビュー）に進み、自己テストのゲートの行が exit=0 で残る
+work3="$tmp/work3"
+git -C "$main" worktree add -q -b work3 "$work3" origin/main 2>/dev/null || { echo "FAIL work3 の準備"; fail=1; }
+mkdir -p "$work3/.agents/tools"
+printf '#!/usr/bin/env python3\nprint("boom")\nraise SystemExit(1)\n' > "$work3/.agents/tools/check-review-pass.py"
+echo review > "$work3/.agents/tools/review-pass.py"
+git -C "$work3" add -A
+git -C "$work3" commit -q -m "review-pass"
+check_gate "review-pass.py の自己テスト" "review-pass.py に触れる push で、自己テストが失敗すれば止まる" "$work3" "git push -u origin HEAD" "boom"
+printf '#!/usr/bin/env python3\n' > "$work3/.agents/tools/check-review-pass.py"
+git -C "$work3" commit -q -am "review-pass ok"
+check_gate "レビュー" "review-pass.py に触れる push で、自己テストが通れば次のゲートへ進む（合格記録なしでレビューで止まる）" "$work3" "git push -u origin HEAD"
+if cat "$tmp"/hook-logs/hooks-*.log 2>/dev/null | grep -q -E "gate=review-pass\.py の自己テスト"$'\t'"duration_ms=[0-9]+"$'\t'"exit=0"; then echo "ok   自己テストのゲートの行が exit=0 で残る"; else echo "FAIL 自己テストのゲートの行が exit=0 で残る"; fail=1; fi
+
 # release-only-diff.sh: 解決できない A は exit 2 になり、差分が空のまま通ることはない
 rod="$main/.agents/tools/release-only-diff.sh"
 for mode in "" "--untested"; do

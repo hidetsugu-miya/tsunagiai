@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # HEAD の e2e と review の合格を、GitHub の commit status で送る（.agents/rules/issues.md）。main の ruleset がこの 2 つを必須にしている。
-# 手元の CI と E2E の記録があるときだけ送るので、合格記録を書けるのは release-verifier と range-check.sh だけで、この役割は変わらない。指摘の中身は送らない。
+# 手元の CI と E2E の記録があるときだけ送るので、合格記録を書けるのは review-pass.py と range-check.sh だけで、この役割は変わらない。指摘の中身は送らない。
 # CI と E2E は check-records.sh で確かめる。HEAD の記録があるか、記録のあるコミット（無ければ origin/main）から HEAD までが検査の読まないファイルだけなら通る（#1502）。
 # 後者のとき、e2e の status は送り（ruleset が求める）、description で E2E 不要と分かるようにする。
 # review は、HEAD の合格記録か、origin/main から HEAD までがリリース作業だけ（Release PR）であることで満たす（#931）。
