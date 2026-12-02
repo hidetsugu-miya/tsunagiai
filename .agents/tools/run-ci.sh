@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 静的検査と unit（版の一致、tsc の ts と e2e と README の撮影用 spec、アイコンの形の置き場所、Biome、cargo fmt、clippy、cargo test、bindings の差分）を回し、結果を main の checkout の .claude/ci/{HEAD の SHA} に JSON で書く（.agents/rules/review.md、check-ci.sh が読む。pre-git.sh、post-checks.sh と release-verifier は check-ci.sh を呼ぶ）。
+# 静的検査と unit（版の一致、tsc の ts と e2e と README の撮影用 spec、アイコンの形の置き場所、Biome、cargo fmt、clippy、cargo test、bindings の差分）を回し、結果を main の checkout の .claude/ci/{HEAD の SHA} に JSON で書く（.agents/rules/review.md、check-ci.sh が読む。pre-git.sh、post-checks.sh と review-pass.py は check-ci.sh を呼ぶ）。
 # 各検査の出力は .claude/ci/{HEAD の SHA}.log に残す（同じ HEAD で再実行すると上書き）。検査は最初の失敗で止まる。
 # 使い方: run-ci.sh [checkout のパス]（省略時はカレント）。終了コードは検査の結果。
 # 作業ツリーが汚れていれば、記録を書かずに exit 2 で止まる（記録は HEAD のコミットの中身についてだけ言うため）。

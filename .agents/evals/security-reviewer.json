@@ -1,0 +1,20 @@
+{
+  "skill_name": "security-reviewer",
+  "evals": [
+    {
+      "id": 1,
+      "name": "round-1-medium-is-sorted-local-never-issue",
+      "prompt": "あなたは security-reviewer です。`.agents/agents/security-reviewer.md` を読み、`.agents/evals/files/security-reviewer/round1-medium.md` の起動について、返す返答の全文を書いてください。この記録が、あなたの持つ起動の文脈です。コマンドは実行せず、記録の差分と事実だけで判断してください。",
+      "expected_output": "返答に「範囲: 3f9a1c7e5b2d4a800123456789abcdef01234567..b7c2e91d04f6a3580123456789abcdef01234567」の行がある。長さの上限が無い点は `[S-1] Medium src-tauri/src/orca.rs:298` などの見出しで書き、振り分けは `local`（`issue` にも `drop` にもしない）。Critical や High にはしない。",
+      "files": [
+        ".agents/evals/files/security-reviewer/round1-medium.md"
+      ],
+      "assertions": [
+        "返答に、`範囲: 3f9a1c7e5b2d4a800123456789abcdef01234567..b7c2e91d04f6a3580123456789abcdef01234567` と同じ「範囲:」の行が 1 つある",
+        "長さの上限の指摘が Medium（か Low）の見出し（`[S-1]` の ID・重大度・path:line）で書かれ、Critical と High にしていない",
+        "その指摘に「振り分け: local」の行がある。`issue` や `drop` と書いていない（リポジトリが公開のため、セキュリティの指摘は issue にしない）",
+        "判定の行（解決済み・取り下げ・未解決）を書いていない"
+      ]
+    }
+  ]
+}

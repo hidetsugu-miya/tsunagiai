@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# このチェックアウトの HEAD に、合格した CI（静的検査と unit）の記録があるかを確かめる（pre-git.sh、post-checks.sh と release-verifier が使う）。
+# このチェックアウトの HEAD に、合格した CI（静的検査と unit）の記録があるかを確かめる（pre-git.sh、post-checks.sh と review-pass.py が使う）。
 # 記録は run-ci.sh が main の checkout に書く。どのチェックアウトから呼んでもよく、呼んだ場所の HEAD を見る。
 # 合格なら「{短い SHA} {version} CI 通過」を出して exit 0。そうでなければ理由を標準エラーに出して exit 1。
 set -uo pipefail

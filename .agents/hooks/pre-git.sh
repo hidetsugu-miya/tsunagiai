@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # PreToolUse(Bash): commit/tag は公開禁止語の検査、push はさらに CI・E2E・レビューの合格記録を確かめる（CI と E2E の検査そのものは走らせない。CI は run-ci.sh、E2E は run-e2e.sh が回す。CI と E2E の記録が要るかは check-records.sh が決める）。
-# push の範囲が、各 hook・tool の自己テストの対象（guard-e2e.sh、pre-git.sh、hook-log.sh、check-guard-e2e.sh、check-pre-git.sh、check-ci.sh、check-e2e.sh、check-records.sh、release-only-diff.sh、range-check.sh、check-range-check.sh、record-review.sh、plan-release*.py、use-worktree.sh、ensure-deps.sh、post-gh.sh）に触れるときだけ、その自己テストをこの checkout の写しで走らせる。
+# push の範囲が、各 hook・tool の自己テストの対象（guard-e2e.sh、pre-git.sh、hook-log.sh、check-guard-e2e.sh、check-pre-git.sh、check-ci.sh、check-e2e.sh、check-records.sh、release-only-diff.sh、range-check.sh、check-range-check.sh、review-pass.py、check-review-pass.py、record-review.sh、plan-release*.py、use-worktree.sh、ensure-deps.sh、post-gh.sh）に触れるときだけ、その自己テストをこの checkout の写しで走らせる。
 # 検査する checkout は hook 入力の cwd（先頭の cd DIR && か cd DIR; と、git の -C があればその場所）の checkout で、CLAUDE_PROJECT_DIR ではない（#310）。記録の置き場所だけは --git-common-dir の main の checkout。
 set -uo pipefail
 . "$(cd "$(dirname "$0")" && pwd)/hook-log.sh"
@@ -67,15 +67,17 @@ if grep -q -E "${g}push" <<< "$cmd"; then
   fi
   grep -q -E '^\.agents/hooks/(guard-e2e|hook-log)\.sh$|^\.agents/tools/check-guard-e2e\.sh$' <<< "$changed" \
     && gate "guard-e2e.sh の自己テスト" "$top/.agents/tools/check-guard-e2e.sh"
-  grep -q -E '^\.agents/hooks/agy-adapter\.sh$|^\.agents/tools/check-agy-adapter\.sh$' <<< "$changed" \
+  grep -q -E '^\.agents/hooks/(agy-adapter|guard-review)\.sh$|^\.agents/tools/check-agy-adapter\.sh$' <<< "$changed" \
     && gate "agy-adapter.sh の自己テスト" "$top/.agents/tools/check-agy-adapter.sh"
   grep -q -E '^\.agents/hooks/(pre-git|hook-log)\.sh$|^\.agents/tools/(check-pre-git|check-ci|check-e2e|check-records|release-only-diff)\.sh$' <<< "$changed" \
     && gate "pre-git.sh の自己テスト" "$top/.agents/tools/check-pre-git.sh"
   grep -q -E '^\.agents/hooks/record-review\.sh$|^\.agents/tools/(range-check|check-range-check|check-ci|check-e2e|check-records|release-only-diff)\.sh$' <<< "$changed" \
     && gate "range-check.sh の自己テスト" "$top/.agents/tools/check-range-check.sh"
+  grep -q -E '^\.agents/hooks/record-review\.sh$|^\.agents/tools/(review-pass|check-review-pass)\.py$|^\.agents/tools/(check-ci|check-e2e|check-records|release-only-diff)\.sh$' <<< "$changed" \
+    && gate "review-pass.py の自己テスト" python3 -I "$top/.agents/tools/check-review-pass.py"
   grep -q -E '^\.agents/tools/(plan-release[^/]*\.py|(use-worktree|ensure-deps)\.sh)$|^\.agents/hooks/post-gh\.sh$' <<< "$changed" \
     && gate "plan-release.py の自己テスト" python3 -I "$top/.agents/tools/plan-release-test.py"
-  # New commits need run-ci.sh's and run-e2e.sh's passing records for HEAD and the pass record, written by release-verifier or range-check.sh (.agents/rules/review.md).
+  # New commits need run-ci.sh's and run-e2e.sh's passing records for HEAD and the pass record, written by review-pass.py or range-check.sh (.agents/rules/review.md).
   # A push with no new commit (a tag on a commit already on the remote) needs none of them.
   # check-records.sh decides CI and E2E: HEAD's own records, or else a diff that holds only files no check reads (#1502).
   # That diff runs from the newest commit of the range with both passing records, or else the range base, which already passed this gate when it reached the remote.

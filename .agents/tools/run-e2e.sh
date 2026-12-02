@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# E2E を回し、結果を main の checkout の .claude/e2e/{HEAD の SHA} に JSON で書く（.agents/rules/review.md、check-e2e.sh が読む。pre-git.sh と release-verifier は check-e2e.sh を呼ぶ）。
+# E2E を回し、結果を main の checkout の .claude/e2e/{HEAD の SHA} に JSON で書く（.agents/rules/review.md、check-e2e.sh が読む。pre-git.sh と review-pass.py は check-e2e.sh を呼ぶ）。
 # ビルドと E2E の出力は .claude/e2e/{HEAD の SHA}.log に残す。後から回数や失敗を検証するため。
 #   同じ HEAD で回し直すとき、前の記録が不合格なら、そのログは上書きせず .claude/e2e/{HEAD の SHA}.{n}.log（n は 1 から）に名前を変えて残す（flaky の issue にログのパスを書けるように。#1349）。記録の場所（{HEAD の SHA}）は変えない。
 # e2e:build が終わったら、HEAD に合格した CI の記録（check-ci.sh）が無いときだけ、wdio の実行と同時に run-ci.sh を回す（記録は run-ci.sh が今までどおり書く。#420）。

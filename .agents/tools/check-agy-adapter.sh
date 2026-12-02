@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # agy-adapter.sh の自己確認: Antigravity 形式の入力 JSON を流し、PreToolUse / PostToolUse / SessionStart の変換と
-# guard-review.sh の release-verifier 判定（transcript の step 0）を確かめる。
+# guard-review.sh の判定（記録のスクリプトを走らせる呼び出しは、transcript の中身によらず拒否し、ワークツリーのフック編集は許可する）を確かめる。
 set -uo pipefail
 tools="$(cd "$(dirname "$0")" && pwd)"
 hooks="$(cd "$tools/../hooks" && pwd)"
@@ -25,27 +25,18 @@ check_decision allow "PreToolUse allow (guard-e2e)" guard-e2e.sh \
 check_decision deny "PreToolUse deny (guard-e2e write_file)" guard-e2e.sh \
   '{"hookEventName":"PreToolUse","cwd":"/repo","workspacePaths":["/repo"],"toolCall":{"id":"2","name":"write_file","args":{"Path":"/repo/.claude/e2e/abc","Content":"x"}}}'
 
-# 2. guard-review.sh: lead transcript -> deny, other subagent -> deny, release-verifier -> allow
+# 2. guard-review.sh: transcript なし、リード、サブエージェントのどれも記録のスクリプトの呼び出しは deny
 lead_tr="$tmp/lead.jsonl"
-printf '{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","content":"You are `release-verifier` please run record-review.sh"}\n' > "$lead_tr"
+printf '{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","content":"please run record-review.sh"}\n' > "$lead_tr"
 other_tr="$tmp/other.jsonl"
 printf '{"step_index":0,"source":"SYSTEM","type":"SYSTEM_MESSAGE","content":"[Message] timestamp=2026-11-28T00:00:00Z sender=parent priority=MESSAGE_PRIORITY_HIGH content=You are `code-reviewer` for tsunagiai."}\n' > "$other_tr"
-rv_tr="$tmp/rv.jsonl"
-printf '{"step_index":0,"source":"SYSTEM","type":"SYSTEM_MESSAGE","content":"[Message] timestamp=2026-11-28T00:00:00Z sender=parent priority=MESSAGE_PRIORITY_HIGH content=You are `release-verifier` for tsunagiai."}\n' > "$rv_tr"
-rv_ja_tr="$tmp/rv-ja.jsonl"
-printf '{"step_index":0,"source":"SYSTEM","type":"SYSTEM_MESSAGE","content":"[Message] timestamp=2026-11-28T00:00:00Z sender=parent priority=MESSAGE_PRIORITY_HIGH content=あなたは .agents/agents/release-verifier.md に従う release-verifier です。"}\n' > "$rv_ja_tr"
-other_ja_tr="$tmp/other-ja.jsonl"
-printf '{"step_index":0,"source":"SYSTEM","type":"SYSTEM_MESSAGE","content":"[Message] timestamp=2026-11-28T00:00:00Z sender=parent priority=MESSAGE_PRIORITY_HIGH content=あなたは code-reviewer です。\\n次の段階で release-verifier を呼びます。"}\n' > "$other_ja_tr"
 
 mk_review_payload() {
   jq -nc --arg tr "$1" '{hookEventName:"PreToolUse",cwd:"/repo",workspacePaths:["/repo"],transcriptPath:$tr,toolCall:{id:"3",name:"run_command",args:{CommandLine:".agents/hooks/record-review.sh < tmp/v.txt"}}}'
 }
 check_decision deny "guard-review: transcript なしは拒否" guard-review.sh "$(mk_review_payload "")"
 check_decision deny "guard-review: リードの transcript は拒否" guard-review.sh "$(mk_review_payload "$lead_tr")"
-check_decision deny "guard-review: 他サブエージェントは拒否" guard-review.sh "$(mk_review_payload "$other_tr")"
-check_decision deny "guard-review: 日本語の他サブエージェント（2行目に release-verifier）は拒否" guard-review.sh "$(mk_review_payload "$other_ja_tr")"
-check_decision allow "guard-review: release-verifier サブエージェントは許可" guard-review.sh "$(mk_review_payload "$rv_tr")"
-check_decision allow "guard-review: 日本語の release-verifier サブエージェントは許可" guard-review.sh "$(mk_review_payload "$rv_ja_tr")"
+check_decision deny "guard-review: サブエージェントの transcript も拒否" guard-review.sh "$(mk_review_payload "$other_tr")"
 check_decision allow "guard-review: worktree のフック編集は許可" guard-review.sh \
   '{"hookEventName":"PreToolUse","cwd":"/repo","workspacePaths":["/repo"],"toolCall":{"id":"4","name":"edit_file","args":{"Path":"/repo/.claude/worktrees/wt1/.agents/hooks/record-review.sh","Target":"a","Replacement":"b"}}}'
 
