@@ -3,6 +3,12 @@
 The newest version comes first.
 The project was named cookup until v0.14.6, and cookapps until v0.80.0.
 
+## v0.110.1
+
+A-37: フォーメーションのチームメイトの worktree を、つなぎAI が `~/.local/share/tsunagiai/worktrees` に決めるのをやめ、Orca がリポジトリの設定で決める場所に作るようにした。ブランチを渡さないときは `formation/{フォーメーション名}/{チームメイトの名前}` にする（#1826）。チームメイトが使えるフォルダは、リーダーが `formation_launch` の `add_dirs` で渡したものだけを、チームメイトのフォルダの `.claude/settings.local.json` に書くようにした（#1827）。プラグインと重なるチームメイトの MCP サーバーを使わない設定にし、起動の前に `claude mcp list` でつながりを確かめて、つながらないサーバーを警告としてリーダーに返すようにした（#1828）。リーダーが調べたり試したりするためのフォルダを、チームメイトを起動せずに作る `formation_folder` を足した（#1829）。
+
+A-37、A-10: フォーメーションのリーダーのターミナルにも、ファイルを貼り付けるかドロップできるようにした。ファイルは、そのフォーメーションの PC の設定フォルダの `formations/{フォーメーションの名前}/drops/` に置き、パスをターミナルに入力する（保存した環境の PC には、サーバーへ送って置く）（#1830）。
+
 ## v0.110.0
 
 A-54: `tsunagiai-mcp` に `mcp_auth` ツールを追加し、開発画面のリーダーや設定済みの Claude Code から OAuth が必要な MCP サーバーのブラウザ認証を行えるようにした（#1820、#1821）。任意の URL は受け付けず、`claude mcp login --no-browser` を起動して `https://` の認可 URL とローカルの `redirect_uri` を検証したうえでこの Mac の既定のブラウザを開き、保存した環境の PC では Mac 側でコールバック URL を受け取ってリモート PC へ中継する。
