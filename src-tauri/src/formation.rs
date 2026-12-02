@@ -715,36 +715,48 @@ fn child_add_dirs(
         .collect()
 }
 
-/// The folders of the repositories that `names` name in `repos` (by display name, id or path, as `resolve_repo` takes them). A name that is not one repository of the list is an error.
-fn repo_paths_of(repos: &[Repo], names: &[String]) -> Result<Vec<String>, String> {
+/// The folders of the repositories that `names` name in `repos` (by display name, id or path, as `resolve_repo` takes them). A name that is not one repository of the list is left out: an orchestrator start does not stop for it (#1739).
+fn repo_paths_of(repos: &[Repo], names: &[String]) -> Vec<String> {
     names
         .iter()
-        .map(|name| {
-            check_project_name(name)?;
-            resolve_repo(repos, name)
-                .map(|repo| repo.path.clone())
-                .map_err(|e| format!("{e}: {name}"))
-        })
+        .filter(|name| check_project_name(name).is_ok())
+        .filter_map(|name| resolve_repo(repos, name).ok())
+        .map(|repo| repo.path.clone())
         .collect()
 }
 
-/// The directories that the orchestrator of `formation` is started with on this PC (A-37, #1734): the folders of the repositories `projects` (read from this PC's `orca repo list`, so with no project Orca is not asked), and the worktrees of the children that this formation has launched on this PC by now.
-pub fn local_add_dirs(
+fn local_add_dirs_with<F>(
     config: &Path,
     formation: &str,
     projects: &[String],
-) -> Result<Vec<String>, String> {
+    repos: F,
+) -> Result<Vec<String>, String>
+where
+    F: FnOnce() -> Result<Vec<Repo>, String>,
+{
     check_name(formation)?;
     let repo_paths = if projects.is_empty() {
         Vec::new()
     } else {
-        repo_paths_of(&read_repos(LOCAL)?, projects)?
+        match repos() {
+            Ok(list) => repo_paths_of(&list, projects),
+            Err(_) => Vec::new(),
+        }
     };
     Ok(add_dirs(
         &repo_paths,
         &read_children(config, formation),
         LOCAL,
     ))
+}
+
+/// The directories that the orchestrator of `formation` is started with on this PC (A-37, #1734, #1739): the folders of the repositories `projects` (read from this PC's `orca repo list`, so with no project Orca is not asked; a project that cannot be resolved or a failed `orca repo list` is left out so the start still proceeds), and the worktrees of the children that this formation has launched on this PC by now.
+pub fn local_add_dirs(
+    config: &Path,
+    formation: &str,
+    projects: &[String],
+) -> Result<Vec<String>, String> {
+    local_add_dirs_with(config, formation, projects, || read_repos(LOCAL))
 }
 
 /// What `formations/{name}/formation.json` holds (`{"createdAt": ..., "projects": [...]}`, camelCase). A formation whose folder was made before this file existed has none: it has no project and no time.
@@ -6359,15 +6371,18 @@ mod tests {
         ];
         let names = |list: &[&str]| list.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>();
         assert_eq!(
-            repo_paths_of(&repos, &names(&["web", "id-api", "/r/dup2"])).unwrap(),
+            repo_paths_of(&repos, &names(&["web", "id-api", "/r/dup2"])),
             ["/r/web", "/r/api", "/r/dup2"]
         );
-        assert_eq!(repo_paths_of(&repos, &[]).unwrap(), Vec::<String>::new());
-        // A name that no repository has, one that two have, and one that cannot be shown are refused.
+        assert_eq!(repo_paths_of(&repos, &[]), Vec::<String>::new());
+        // A name that no repository has, one that two have, and one that cannot be shown are skipped (#1739).
         for bad in ["nothing", "dup", "", "a\nb"] {
-            assert!(repo_paths_of(&repos, &names(&[bad])).is_err(), "{bad:?}");
+            assert!(repo_paths_of(&repos, &names(&[bad])).is_empty(), "{bad:?}");
         }
-        assert!(repo_paths_of(&repos, &names(&["api", "nothing"])).is_err());
+        assert_eq!(
+            repo_paths_of(&repos, &names(&["api", "nothing", "dup", "web"])),
+            ["/r/api", "/r/web"]
+        );
     }
 
     #[test]
@@ -6386,6 +6401,32 @@ mod tests {
         );
         assert!(local_add_dirs(&config, "other", &[]).unwrap().is_empty());
         assert!(local_add_dirs(&config, "../x", &[]).is_err());
+
+        let repos = vec![
+            repo_at("api", "/r/api"),
+            repo_at("dup", "/r/dup1"),
+            repo_at("dup", "/r/dup2"),
+        ];
+        let names = |list: &[&str]| list.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>();
+        // Unresolvable project names (0 matches or >1 matches) are skipped while valid projects and child worktrees stay (#1739).
+        assert_eq!(
+            local_add_dirs_with(
+                &config,
+                "api-work",
+                &names(&["api", "missing", "dup"]),
+                || Ok(repos)
+            )
+            .unwrap(),
+            ["/r/api", "/work/a"]
+        );
+        // A failure of `read_repos` does not stop the start: existing child worktrees are still returned (#1739).
+        assert_eq!(
+            local_add_dirs_with(&config, "api-work", &names(&["api"]), || {
+                Err("orca failed".to_owned())
+            })
+            .unwrap(),
+            ["/work/a"]
+        );
         std::fs::remove_dir_all(config).unwrap();
     }
 
