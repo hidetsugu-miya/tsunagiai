@@ -20,7 +20,7 @@ use crate::orca_files::{
 };
 
 /// The folder of the plugins in the home folder, as names of folders.
-const FOLDERS: [&str; 4] = [".local", "share", "tsunagiai", "plugins"];
+pub(crate) const FOLDERS: [&str; 4] = [".local", "share", "tsunagiai", "plugins"];
 
 /// A-51 (#1644): folder inside `app_config_dir` where files attached to plugin panes are stored, outside the plugin folder so they never enter the file tree or remote sync.
 const DROPS_DIR: &str = "plugin-drops";
@@ -42,7 +42,7 @@ pub fn plugins_dir() -> Result<PathBuf, String> {
     plugins_dir_in(std::env::var_os("HOME").as_deref().map(Path::new))
 }
 
-fn plugins_dir_in(home: Option<&Path>) -> Result<PathBuf, String> {
+pub(crate) fn plugins_dir_in(home: Option<&Path>) -> Result<PathBuf, String> {
     let Some(home) = home.filter(|home| home.is_absolute()) else {
         return Err("環境変数 HOME がないので、プラグインのフォルダを決められません".to_owned());
     };
@@ -142,6 +142,130 @@ pub fn agent_permissions_for(plugins_dir: &Path, deny_dir: &Path) -> Result<Valu
         deny.push(Value::String(rule));
     }
     Ok(permissions)
+}
+
+// ---- the MCP servers of the plugins and of a child's folder (A-37) ----
+
+/// The largest `.mcp.json` that is read.
+const MCP_JSON_MAX: u64 = 1024 * 1024;
+
+/// A server of a plugin's `.mcp.json`: `name` is what Claude Code calls it (`plugin:{name in plugin.json, else the folder's}:{server}`), `url` the address of an HTTP server, as `normalize_url` writes it, and none for a server that is started by a command.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PluginServer {
+    pub name: String,
+    pub url: Option<String>,
+}
+
+/// An address as two `.mcp.json` are compared: the scheme and the host in lower case, and no `/` at the end.
+pub fn normalize_url(url: &str) -> String {
+    let url = url.trim();
+    match url::Url::parse(url) {
+        Ok(parsed) => parsed.as_str().trim_end_matches('/').to_owned(),
+        Err(_) => url.trim_end_matches('/').to_owned(),
+    }
+}
+
+/// The servers of the text of an `.mcp.json`, each with its `url` as written (none for one with no `url`): the ones under `mcpServers`, or, when the file has no such key, the entries of the file itself (a bare map of servers). A text that is not a JSON object has none. In order of name.
+pub fn mcp_servers(text: &str) -> Vec<(String, Option<String>)> {
+    let Ok(Value::Object(root)) = serde_json::from_str::<Value>(text) else {
+        return Vec::new();
+    };
+    let servers = match root.get("mcpServers") {
+        Some(Value::Object(servers)) => servers,
+        Some(_) => return Vec::new(),
+        None => &root,
+    };
+    servers
+        .iter()
+        .filter(|(_, server)| server.is_object())
+        .map(|(name, server)| {
+            let url = server["url"].as_str().map(str::to_owned);
+            (name.clone(), url)
+        })
+        .collect()
+}
+
+fn read_mcp_json(dir: &Path) -> Option<String> {
+    let path = dir.join(".mcp.json");
+    let meta = std::fs::metadata(&path).ok()?;
+    if !meta.is_file() || meta.len() > MCP_JSON_MAX {
+        return None;
+    }
+    std::fs::read_to_string(path).ok()
+}
+
+/// The servers of every plugin of `dir` (the folders that do not start with a dot, in order of folder name), named as Claude Code names them. A plugin whose `.mcp.json` is missing or is not JSON has none; a name that an earlier folder already holds is left out.
+pub fn plugin_servers(dir: &Path) -> Vec<PluginServer> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut folders: Vec<String> = entries
+        .flatten()
+        .filter(|entry| entry.path().is_dir())
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .filter(|name| !name.starts_with('.'))
+        .collect();
+    folders.sort();
+    let mut servers: Vec<PluginServer> = Vec::new();
+    for folder in folders {
+        let path = dir.join(&folder);
+        let plugin = manifest_name(&path).unwrap_or(folder);
+        let Some(text) = read_mcp_json(&path) else {
+            continue;
+        };
+        for (server, url) in mcp_servers(&text) {
+            let name = format!("plugin:{plugin}:{server}");
+            if !servers.iter().any(|s| s.name == name) {
+                servers.push(PluginServer {
+                    name,
+                    url: url.as_deref().map(normalize_url),
+                });
+            }
+        }
+    }
+    servers
+}
+
+/// The names of the servers of `project_texts` (the texts of `.mcp.json` files of a child's folder) whose address is the address of a server of a plugin (`plugin`), so that the child does not hold the same server twice: sorted, each once.
+pub fn overlapping_servers(project_texts: &[String], plugin: &[PluginServer]) -> Vec<String> {
+    let urls: HashSet<&str> = plugin.iter().filter_map(|s| s.url.as_deref()).collect();
+    let mut names: Vec<String> = Vec::new();
+    for text in project_texts {
+        for (name, url) in mcp_servers(text) {
+            if url.is_some_and(|url| urls.contains(normalize_url(&url).as_str())) {
+                names.push(name);
+            }
+        }
+    }
+    names.sort();
+    names.dedup();
+    names
+}
+
+/// The folders whose `.mcp.json` Claude Code reads for a child that works in `folder`: the folder, then each folder above it up to the home folder `home`, which is left out (Claude Code reads the `.mcp.json` of the parents of its folder too). A folder that is not under `home` (or a `home` that is not given) has itself only.
+pub fn mcp_json_dirs(folder: &Path, home: Option<&Path>) -> Vec<PathBuf> {
+    let mut dirs = vec![folder.to_path_buf()];
+    if let Some(home) =
+        home.filter(|home| home.is_absolute() && folder.starts_with(home) && folder != *home)
+    {
+        dirs.extend(
+            folder
+                .ancestors()
+                .skip(1)
+                .take_while(|dir| *dir != home)
+                .map(Path::to_path_buf),
+        );
+    }
+    dirs
+}
+
+/// The servers that a child of this PC works in `folder` would hold twice (`overlapping_servers` of the `.mcp.json` of `mcp_json_dirs` and the plugins of `plugins`). A file that cannot be read is left out.
+pub fn local_overlap(plugins: &Path, folder: &Path, home: Option<&Path>) -> Vec<String> {
+    let texts: Vec<String> = mcp_json_dirs(folder, home)
+        .iter()
+        .filter_map(|dir| read_mcp_json(dir))
+        .collect();
+    overlapping_servers(&texts, &plugin_servers(plugins))
 }
 
 /// One plugin of the folder (A-51): `folder` is its folder's name, `name` is the name Claude Code calls it by (`manifest_name`, else the folder's), `path` is where the folder is, for the head of the file tree (`~/.local/share/tsunagiai/plugins/{folder}`), and `skills` are the folders of `skills/` that hold a `SKILL.md`, by name.
@@ -2048,6 +2172,188 @@ mod tests {
         assert!(root.join("alpha/skills/link.md").symlink_metadata().is_ok());
         assert_eq!(std::fs::read_to_string(&victim).unwrap(), "keep");
 
+        std::fs::remove_dir_all(base).unwrap();
+    }
+    #[test]
+    fn the_servers_of_an_mcp_json_are_read_from_mcp_servers_or_from_a_bare_map() {
+        let both = [
+            r#"{"mcpServers": {"figma": {"type": "http", "url": "https://mcp.figma.com/mcp"}, "local": {"command": "x"}}}"#,
+            r#"{"figma": {"type": "http", "url": "https://mcp.figma.com/mcp"}, "local": {"command": "x"}}"#,
+        ];
+        for text in both {
+            assert_eq!(
+                mcp_servers(text),
+                [
+                    (
+                        "figma".to_owned(),
+                        Some("https://mcp.figma.com/mcp".to_owned())
+                    ),
+                    ("local".to_owned(), None)
+                ],
+                "{text}"
+            );
+        }
+        for bad in ["", "[]", "not json", r#"{"mcpServers": []}"#, r#"{"a": 1}"#] {
+            assert!(mcp_servers(bad).is_empty(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn an_address_is_compared_without_the_slash_at_its_end_and_with_a_host_in_lower_case() {
+        assert_eq!(
+            normalize_url(" HTTPS://MCP.Figma.com/mcp/ "),
+            "https://mcp.figma.com/mcp"
+        );
+        assert_eq!(normalize_url("https://a.test"), "https://a.test");
+        assert_eq!(
+            normalize_url("https://a.test/Path?x=1"),
+            "https://a.test/Path?x=1"
+        );
+        assert_eq!(normalize_url("not a url/"), "not a url");
+    }
+
+    #[test]
+    fn the_servers_of_the_plugins_are_named_as_claude_code_names_them() {
+        let dir = temp_dir("plugin-servers");
+        plugin(
+            &dir,
+            "b-plugin",
+            Some(
+                r#"{"mcpServers": {"figma": {"url": "https://MCP.figma.com/mcp/"}, "tool": {"command": "x"}}}"#,
+            ),
+        );
+        plugin(
+            &dir,
+            "a-plugin",
+            Some(r#"{"x": {"url": "https://x.test/mcp"}}"#),
+        );
+        plugin(&dir, "no-mcp", None);
+        // The name in plugin.json is the name, not the folder's.
+        std::fs::write(
+            dir.join("a-plugin/.claude-plugin/plugin.json"),
+            r#"{"name": "wonder-tech"}"#,
+        )
+        .unwrap();
+        std::fs::create_dir_all(dir.join(".hidden")).unwrap();
+        std::fs::write(
+            dir.join(".hidden/.mcp.json"),
+            r#"{"h": {"url": "https://h.test"}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            plugin_servers(&dir),
+            [
+                PluginServer {
+                    name: "plugin:wonder-tech:x".to_owned(),
+                    url: Some("https://x.test/mcp".to_owned())
+                },
+                PluginServer {
+                    name: "plugin:b-plugin:figma".to_owned(),
+                    url: Some("https://mcp.figma.com/mcp".to_owned())
+                },
+                PluginServer {
+                    name: "plugin:b-plugin:tool".to_owned(),
+                    url: None
+                },
+            ]
+        );
+        assert!(plugin_servers(&dir.join("missing")).is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_server_of_the_folder_with_the_address_of_a_plugins_server_is_named_once_and_sorted() {
+        let plugin = [
+            PluginServer {
+                name: "plugin:p:figma".to_owned(),
+                url: Some("https://mcp.figma.com/mcp".to_owned()),
+            },
+            PluginServer {
+                name: "plugin:p:atlassian".to_owned(),
+                url: Some("https://mcp.atlassian.com/v2/mcp".to_owned()),
+            },
+            PluginServer {
+                name: "plugin:p:tool".to_owned(),
+                url: None,
+            },
+        ];
+        let texts = [
+            r#"{"mcpServers": {"figma": {"url": "https://MCP.figma.com/mcp/"}, "mine": {"url": "https://mine.test/mcp"}, "cmd": {"command": "x"}}}"#.to_owned(),
+            r#"{"atlassian": {"url": "https://mcp.atlassian.com/v2/mcp"}, "figma": {"url": "https://mcp.figma.com/mcp"}}"#.to_owned(),
+            "not json".to_owned(),
+        ];
+        assert_eq!(overlapping_servers(&texts, &plugin), ["atlassian", "figma"]);
+        assert!(overlapping_servers(&texts, &[]).is_empty());
+        assert!(overlapping_servers(&[], &plugin).is_empty());
+    }
+
+    #[test]
+    fn the_folders_that_claude_code_reads_are_the_folder_and_its_parents_up_to_home() {
+        let home = Path::new("/Users/me");
+        assert_eq!(
+            mcp_json_dirs(Path::new("/Users/me/r/.claude/worktrees/r/f-a"), Some(home)),
+            [
+                "/Users/me/r/.claude/worktrees/r/f-a",
+                "/Users/me/r/.claude/worktrees/r",
+                "/Users/me/r/.claude/worktrees",
+                "/Users/me/r/.claude",
+                "/Users/me/r",
+            ]
+            .map(PathBuf::from)
+        );
+        // The home folder itself, a folder outside it, and no home: the folder only.
+        for (folder, home) in [
+            ("/Users/me", Some(home)),
+            ("/srv/r/f", Some(home)),
+            ("/Users/me/r", None),
+            ("/Users/me/r", Some(Path::new("relative"))),
+        ] {
+            assert_eq!(
+                mcp_json_dirs(Path::new(folder), home),
+                [PathBuf::from(folder)],
+                "{folder}"
+            );
+        }
+        assert!(mcp_json_dirs(Path::new("/Users/me/r"), Some(home)).len() == 1);
+    }
+
+    #[test]
+    fn the_overlap_of_a_local_child_reads_the_mcp_json_of_its_folder_and_of_the_folders_above() {
+        let base = temp_dir("local-overlap");
+        let plugins = base.join("plugins");
+        plugin(
+            &plugins,
+            "p",
+            Some(r#"{"mcpServers": {"figma": {"url": "https://mcp.figma.com/mcp"}}}"#),
+        );
+        let home = base.join("home");
+        let folder = home.join("repo/.claude/worktrees/repo/f-a");
+        std::fs::create_dir_all(&folder).unwrap();
+        // The repository's own file is above the worktree; one in the home folder is not read.
+        std::fs::write(
+            home.join("repo/.mcp.json"),
+            r#"{"mcpServers": {"figma": {"url": "https://mcp.figma.com/mcp/"}, "mine": {"url": "https://m.test"}}}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            home.join(".mcp.json"),
+            r#"{"mcpServers": {"home-one": {"url": "https://mcp.figma.com/mcp"}}}"#,
+        )
+        .unwrap();
+        assert_eq!(local_overlap(&plugins, &folder, Some(&home)), ["figma"]);
+        // The worktree's own file counts too, and a broken one or a directory in its place is left out.
+        std::fs::write(
+            folder.join(".mcp.json"),
+            r#"{"other": {"url": "https://mcp.figma.com/mcp"}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            local_overlap(&plugins, &folder, Some(&home)),
+            ["figma", "other"]
+        );
+        std::fs::remove_file(folder.join(".mcp.json")).unwrap();
+        std::fs::create_dir(folder.join(".mcp.json")).unwrap();
+        assert_eq!(local_overlap(&plugins, &folder, Some(&home)), ["figma"]);
         std::fs::remove_dir_all(base).unwrap();
     }
 }

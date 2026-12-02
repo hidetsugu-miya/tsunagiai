@@ -741,7 +741,6 @@ fn drop_children(config: &Path, formation: &str, names: &[String]) -> Result<usi
 fn dispatch(
     config: &Path,
     plugins: &Result<PathBuf, String>,
-    worktrees: &Result<String, String>,
     version: &str,
     request: &[u8],
 ) -> Reply {
@@ -929,8 +928,11 @@ fn dispatch(
                 Err(e) => Reply::error(&e),
             }
         }
-        "worktrees.base" => match worktrees {
-            Ok(base) => Reply::ok(json!({"base": base})),
+        "plugins.dir" => match plugins {
+            Ok(dir) => match dir.to_str() {
+                Some(dir) => Reply::ok(json!({"dir": dir})),
+                None => Reply::error("プラグインのフォルダの場所が文字として読めません"),
+            },
             Err(e) => Reply::error(e),
         },
         "ai_usage.read" => match crate::ai_usage::read_ai_usage() {
@@ -1252,8 +1254,6 @@ pub struct Setup {
     pub version: String,
     /// The folder of the owner's plugins of this PC (`plugins::plugins_dir`) that `plugins.begin`, `plugins.write` and `plugins.commit` replace, or why it cannot be told.
     pub plugins: Result<PathBuf, String>,
-    /// The place of the worktrees of this PC (`formation::local_worktree_base`, `{home}/.local/share/tsunagiai/worktrees`) that `worktrees.base` tells the app, or why it cannot be told.
-    pub worktrees: Result<String, String>,
 }
 
 fn socket_config() -> WebSocketConfig {
@@ -1314,17 +1314,15 @@ where
         limit = IDLE_LIMIT;
         let request = channel.open(&frame)?;
         // `page.read` runs `orca` and `git`, so a request is served on a thread that may block.
-        let (config, version, plugins, worktrees) = (
+        let (config, version, plugins) = (
             setup.config.clone(),
             setup.version.clone(),
             setup.plugins.clone(),
-            setup.worktrees.clone(),
         );
-        let reply = tokio::task::spawn_blocking(move || {
-            dispatch(&config, &plugins, &worktrees, &version, &request)
-        })
-        .await
-        .ok()?;
+        let reply =
+            tokio::task::spawn_blocking(move || dispatch(&config, &plugins, &version, &request))
+                .await
+                .ok()?;
         // The connection is the one of the pushes from before the reply, so a push right after it is not lost.
         let deliveries = reply.subscribe.then(|| hub.attach());
         let sealed = sealed_reply(&mut channel, &reply.body)?;
@@ -1667,10 +1665,10 @@ impl Client {
         .map(|_| ())
     }
 
-    /// The place that the PC makes the worktrees of its children in (`{its home}/.local/share/tsunagiai/worktrees`, A-37, #1560), as it tells it: the app checks it before it uses it (`formation_remote::worktree_base_from_here`). A PC that cannot tell its home folder refuses.
-    pub async fn worktrees_base(&mut self) -> Result<String, String> {
-        let result = self.call("worktrees.base", Value::Null).await?;
-        result["base"]
+    /// The folder of the owner's plugins on that PC (`{its home}/.local/share/tsunagiai/plugins`, A-37), as it works it out from its own home folder (`plugins::plugins_dir`): the app checks it before it uses it (`formation_remote::plugins_dir_from_here`). A PC that cannot tell its home folder refuses.
+    pub async fn plugins_dir(&mut self) -> Result<String, String> {
+        let result = self.call("plugins.dir", Value::Null).await?;
+        result["dir"]
             .as_str()
             .map(str::to_owned)
             .ok_or_else(|| "サーバーの答えの形式が正しくありません".to_owned())
@@ -2188,7 +2186,6 @@ pub async fn run_daemon(config: &Path, bind: &str) -> Result<(), String> {
             client_public,
             version,
             plugins: crate::plugins::plugins_dir(),
-            worktrees: formation::local_worktree_base(),
         },
         hub,
     )
@@ -2700,18 +2697,12 @@ mod tests {
 
     // ---- the API ----
 
-    /// The base of the server's PC in the tests: what `formation::local_worktree_base_in` gives for its home folder.
-    const PC_BASE: &str = "/home/pc/.local/share/tsunagiai/worktrees";
+    /// The plugins' folder of the server's PC in the tests.
+    const PC_PLUGINS: &str = "/home/pc/.local/share/tsunagiai/plugins";
 
     fn call(config: &Path, method: &str, params: Value) -> Reply {
         let request = serde_json::to_vec(&json!({"method": method, "params": params})).unwrap();
-        dispatch(
-            config,
-            &Ok(config.join("owner-plugins")),
-            &Ok(PC_BASE.to_owned()),
-            "1.2.3",
-            &request,
-        )
+        dispatch(config, &Ok(config.join("owner-plugins")), "1.2.3", &request)
     }
 
     #[test]
@@ -2728,14 +2719,7 @@ mod tests {
         assert_eq!(unknown.body["ok"], false);
         assert!(!unknown.stop);
         assert_eq!(
-            dispatch(
-                &config,
-                &Err("x".to_owned()),
-                &Err("x".to_owned()),
-                "1",
-                b"not json"
-            )
-            .body["ok"],
+            dispatch(&config, &Err("x".to_owned()), "1", b"not json").body["ok"],
             false
         );
         assert_eq!(
@@ -3104,7 +3088,6 @@ mod tests {
             client_public,
             version: "9.9.9".to_owned(),
             plugins: Ok(plugins.clone()),
-            worktrees: Ok(PC_BASE.to_owned()),
         };
         let hub = Hub::new();
         let task = tokio::spawn(serve_with(listener, setup, hub.clone()));
@@ -3206,7 +3189,7 @@ mod tests {
         let config = temp_dir("api-plugins");
         let call_with = |plugins: &Result<PathBuf, String>, method: &str, params: Value| {
             let request = serde_json::to_vec(&json!({"method": method, "params": params})).unwrap();
-            dispatch(&config, plugins, &Err("x".to_owned()), "1", &request).body
+            dispatch(&config, plugins, "1", &request).body
         };
         let none = Err("環境変数 HOME がありません".to_owned());
         let mark = "0".repeat(64);
@@ -3245,35 +3228,38 @@ mod tests {
     }
 
     #[test]
-    fn the_place_of_the_worktrees_is_told_and_a_pc_with_no_home_folder_refuses() {
-        let config = temp_dir("api-worktrees");
-        let ask = |worktrees: &Result<String, String>, params: Value| {
+    fn the_plugins_folder_is_told_and_a_pc_with_no_home_folder_refuses() {
+        let config = temp_dir("api-plugins-dir");
+        let ask = |plugins: &Result<PathBuf, String>, params: Value| {
             let request =
-                serde_json::to_vec(&json!({"method": "worktrees.base", "params": params})).unwrap();
-            dispatch(&config, &Err("x".to_owned()), worktrees, "1", &request).body
+                serde_json::to_vec(&json!({"method": "plugins.dir", "params": params})).unwrap();
+            dispatch(&config, plugins, "1", &request).body
         };
-        // The place is the PC's own, in any case of the parameters.
-        let place = Ok(PC_BASE.to_owned());
+        // The folder is the PC's own, in any case of the parameters.
+        let place = Ok(PathBuf::from(PC_PLUGINS));
         assert_eq!(
             ask(&place, Value::Null),
-            json!({"ok": true, "result": {"base": PC_BASE}})
+            json!({"ok": true, "result": {"dir": PC_PLUGINS}})
         );
-        assert_eq!(ask(&place, json!({"x": 1}))["result"]["base"], PC_BASE);
-        // The place that this PC works out from its home folder is the one that is told.
-        let told = formation::local_worktree_base_in(Some(Path::new("/home/pc")));
-        assert_eq!(ask(&told, Value::Null)["result"]["base"], PC_BASE);
+        assert_eq!(ask(&place, json!({"x": 1}))["result"]["dir"], PC_PLUGINS);
+        // The folder that this PC works out from its home folder is the one that is told.
+        let told = crate::plugins::plugins_dir_in(Some(Path::new("/home/pc")));
+        assert_eq!(ask(&told, Value::Null)["result"]["dir"], PC_PLUGINS);
         // No home folder: the reason is the answer.
-        let none = formation::local_worktree_base_in(None);
+        let none = crate::plugins::plugins_dir_in(None);
         let body = ask(&none, Value::Null);
         assert_eq!(body["ok"], false);
         assert!(body["error"].as_str().unwrap().contains("HOME"));
     }
 
     #[tokio::test]
-    async fn the_place_of_the_worktrees_is_read_over_the_socket() {
-        let served = served("net-worktrees").await;
+    async fn the_plugins_folder_is_read_over_the_socket() {
+        let served = served("net-plugins-dir").await;
         let mut client = served.client().await;
-        assert_eq!(client.worktrees_base().await.unwrap(), PC_BASE);
+        assert_eq!(
+            client.plugins_dir().await.unwrap(),
+            served.plugins.to_str().unwrap()
+        );
         served.task.abort();
         std::fs::remove_dir_all(&served.config).unwrap();
     }
@@ -3488,7 +3474,6 @@ mod tests {
             client_public,
             version: "9.9.9".to_owned(),
             plugins: Err("プラグインのフォルダがありません".to_owned()),
-            worktrees: Err("worktree の置き場所がありません".to_owned()),
         };
         let (client_end, server_end) = tokio::io::duplex(64 * 1024);
         let server =
@@ -3875,7 +3860,6 @@ mod tests {
             client_public,
             version: "9.9.9".to_owned(),
             plugins: Err("プラグインのフォルダがありません".to_owned()),
-            worktrees: Err("worktree の置き場所がありません".to_owned()),
         };
         let server = tokio::spawn(serve_with(listener, setup, hub));
         let seen = Arc::new(Mutex::new(Vec::new()));
@@ -3962,7 +3946,6 @@ mod tests {
             client_public,
             version: "9.9.9".to_owned(),
             plugins: Err("プラグインのフォルダがありません".to_owned()),
-            worktrees: Err("worktree の置き場所がありません".to_owned()),
         };
         let server = tokio::spawn(serve(listener, setup));
         let mut client = Client::connect("127.0.0.1", port, client_secret, server_public)
@@ -3980,7 +3963,6 @@ mod tests {
 
         // ai_usage.launchd_set rejects invalid params without touching launchd.
         let plugins_err = Err("no plugins".to_owned());
-        let worktrees_err = Err("no worktrees".to_owned());
         for bad in [
             json!({"method": "ai_usage.launchd_set"}),
             json!({"method": "ai_usage.launchd_set", "params": {}}),
@@ -3990,7 +3972,6 @@ mod tests {
             let reply = dispatch(
                 &config,
                 &plugins_err,
-                &worktrees_err,
                 "9.9.9",
                 &serde_json::to_vec(&bad).unwrap(),
             );
@@ -4132,7 +4113,6 @@ mod tests {
             client_public,
             version: "9.9.9".to_owned(),
             plugins: Err("no plugins".to_owned()),
-            worktrees: Err("no worktrees".to_owned()),
         };
         let server = tokio::spawn(serve(listener, setup));
         let mut client = Client::connect("127.0.0.1", port, client_secret, server_public)

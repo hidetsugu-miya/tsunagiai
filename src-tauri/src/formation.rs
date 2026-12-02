@@ -21,7 +21,7 @@ use crate::{
     accounts,
     auth::config_dir,
     formation_ask::{self, Verdict},
-    formation_message,
+    formation_mcp, formation_message,
     formation_page::{self, PageRecord, PendingPage},
     formation_remote,
     formation_server::{Client, RemoteChildren},
@@ -51,8 +51,6 @@ const LEGACY_FILES: [&str; 3] = ["CLAUDE.md", "mcp.json", "start.sh"];
 pub const LOCAL: &str = "local";
 /// How this Mac is named to the owner in the list of environments.
 const LOCAL_LABEL: &str = "この Mac";
-/// The folders under the home folder of a PC that make the place of its worktrees, `~/.local/share/tsunagiai/worktrees` (A-37), outside every repository: this Mac's, and the one that the server of a saved environment's PC tells (`formation_remote::worktree_base_from_here`). Orca adds the repository's folder name and the child's name under it.
-pub(crate) const LOCAL_WORKTREE_FOLDERS: [&str; 4] = [".local", "share", "tsunagiai", "worktrees"];
 const NAME_LIMIT: usize = 40;
 const PROMPT_LIMIT: usize = 20_000;
 /// How long Claude Code may take to start and wait for its first input (`--timeout-ms`), and how long the run of that command may take with Orca's own margin.
@@ -84,7 +82,7 @@ const STEP_REMOVE: &str = "worktree の削除";
 const STEP_STOP: &str = "ターミナルを閉じる";
 /// The file that carries the lock between processes while a formation's Run is made, so that children launched side by side share one Run.
 const RUN_LOCK: &str = "run.lock";
-const STEP_WORKTREE_BASE: &str = "worktree の場所の設定";
+const STEP_ADD_DIRS: &str = "追加するフォルダの確認";
 pub(crate) const STEP_LISTED: &str = "worktree の一覧の読み取り";
 const STEP_FILES: &str = "フォルダの一覧の読み取り";
 const STEP_FILE: &str = "ファイルの読み取り";
@@ -426,7 +424,7 @@ pub fn check_name(name: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Where a launched child works: a worktree that Orca makes (`branch` names its branch, or none and Orca names it; `base` is the ref a new branch starts from), or `folder`, a folder that is there already. A worktree or a folder, not both.
+/// Where a launched child works: a worktree that Orca makes (`branch` names its branch, or none and the branch is `formation/{formation}/{child}`; `base` is the ref a new branch starts from), or `folder`, a folder that is there already. A worktree or a folder, not both.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Place<'a> {
     pub branch: Option<&'a str>,
@@ -434,18 +432,18 @@ pub struct Place<'a> {
     pub folder: Option<&'a str>,
 }
 
-/// What a launch makes of `Place`, checked: a new worktree on the branch (`None`: Orca names it) that starts from `base` when the branch is a new one, or the folder.
+/// What a launch makes of `Place`, checked: a new worktree on the branch that starts from `base` when the branch is a new one, or the folder.
 #[derive(Debug, PartialEq)]
 enum Target<'a> {
     NewWorktree {
-        branch: Option<&'a str>,
+        branch: &'a str,
         base: Option<&'a str>,
     },
     Folder(&'a str),
 }
 
-/// The branch and the base are any name that `git check-ref-format` accepts and that is no option (`orca::check_ref`: a blank one is none), and the folder is an absolute path (`orca::check_path`; `folder_in` checks it against Orca's list). A folder has its branch already, so it is refused with a branch or a base, and a base is the start of a branch that is made, so it is refused with no branch.
-fn target_of<'a>(place: Place<'a>) -> Result<Target<'a>, String> {
+/// The branch and the base are any name that `git check-ref-format` accepts and that is no option (`orca::check_ref`: a blank one is none), and the folder is an absolute path (`orca::check_path`; `folder_in` checks it against Orca's list). A folder has its branch already, so it is refused with a branch or a base. A worktree with no branch takes `default_branch` (A-37), which is taken as any named branch is, so a `base` may come with it.
+fn target_of<'a>(place: Place<'a>, default_branch: &'a str) -> Result<Target<'a>, String> {
     let branch = orca::check_ref("branch", place.branch)?;
     let base = orca::check_ref("base", place.base)?;
     match (branch, place.folder) {
@@ -460,11 +458,10 @@ fn target_of<'a>(place: Place<'a>) -> Result<Target<'a>, String> {
         (_, Some(folder)) => orca::check_path(folder)
             .map(|()| Target::Folder(folder))
             .map_err(|_| "folder は絶対パスにしてください".to_owned()),
-        (None, None) if base.is_some() => Err(
-            "base は branch と一緒に渡してください。branch を渡さないときは、Orca が起点を決めます"
-                .into(),
-        ),
-        (branch, None) => Ok(Target::NewWorktree { branch, base }),
+        (branch, None) => Ok(Target::NewWorktree {
+            branch: branch.unwrap_or(default_branch),
+            base,
+        }),
     }
 }
 
@@ -604,7 +601,7 @@ const PROJECTS_LIMIT: usize = 50;
 const PROJECT_NAME_LIMIT: usize = 200;
 
 /// A character that is a control, hidden or a line separator.
-fn hidden_char(c: char) -> bool {
+pub(crate) fn hidden_char(c: char) -> bool {
     c.is_control()
         || matches!(c, '\u{2028}' | '\u{2029}')
         || crate::orca_handoff::without_hidden(&c.to_string()).is_empty()
@@ -663,7 +660,7 @@ pub fn local_first_prompt(repos: &[String]) -> Result<Option<String>, String> {
 
 // ---- the directories added to Claude Code ----
 
-/// Whether `path` may be given to Claude Code as an added directory (`--add-dir`, A-37): an absolute path with no control, hidden or line-separator character, so it stays one argument that no option can be taken from.
+/// Whether `path` may be given to Claude Code as an added directory (`--add-dir` of the leader, `permissions.additionalDirectories` of a child, A-37): an absolute path with no control, hidden or line-separator character, so it stays one argument that no option can be taken from.
 pub(crate) fn check_add_dir(path: &str) -> Result<(), String> {
     if !Path::new(path).is_absolute() || path.chars().any(hidden_char) {
         return Err(
@@ -674,7 +671,6 @@ pub(crate) fn check_add_dir(path: &str) -> Result<(), String> {
 }
 
 /// The directories to add for an agent that runs in `environment` (#1734): the folders of the repositories `repo_paths`, then the worktrees of the launched `children` of that environment, each once and in that order. A path that `check_add_dir` refuses is left out (a record's path is data).
-/// A caller that leaves a child out (one that must not add its own worktree) takes it out of `children` first.
 pub(crate) fn add_dirs(
     repo_paths: &[String],
     children: &[Child],
@@ -694,25 +690,176 @@ pub(crate) fn add_dirs(
     dirs
 }
 
-/// The directories that a Claude Code child of `environment` is started with (#1735): the folders of the formation's projects of that environment (`projects`, looked up in `repos`, that environment's `orca repo list`) and the worktrees of the children `record` already holds there, each once, without the child's own repository `own_repo` and its own folder `own_path`. A project that `repos` does not list is left out: a launch does not stop for it.
-fn child_add_dirs(
-    projects: &[FormationProject],
-    repos: &[Repo],
-    record: &[Child],
-    environment: &str,
-    own_repo: &str,
-    own_path: &str,
-) -> Vec<String> {
-    let repo_paths: Vec<String> = projects
-        .iter()
-        .filter(|project| project.environment == environment)
-        .filter_map(|project| resolve_repo(repos, &project.repo).ok())
-        .map(|repo| repo.path.clone())
-        .collect();
-    add_dirs(&repo_paths, record, environment)
+/// The refusal of a call whose `add_dirs` are wrong or cannot be given, before anything is made.
+fn add_dirs_refusal(message: String) -> Refusal {
+    Refusal {
+        error: message,
+        step: Some(STEP_ADD_DIRS),
+        data: None,
+    }
+}
+
+/// The text of the `.mcp.json` of the folder `path` of a saved environment (`files.read`, the way `formation_read` reads it); none when the file is missing or cannot be read.
+async fn mcp_json_text(rpc: &mut impl Rpc, path: &str) -> Option<String> {
+    read_text(rpc, path, ".mcp.json")
+        .await
+        .ok()
+        .map(|text| text.content)
+}
+
+/// The servers of the `.mcp.json` of a child's folder `path` in `environment` that the plugins of `plugins` have too (`plugins::overlapping_servers`), to be disabled in the child's settings. The folder above it are not read: only the child's own file is. A file that cannot be read gives none.
+fn remote_overlap(environment: &str, path: &str, plugins: &Path) -> Vec<String> {
+    let text = tokio::runtime::Handle::current().block_on(async {
+        let mut connection = Connection::open(orca_target(environment)).await.ok()?;
+        mcp_json_text(&mut connection, path).await
+    });
+    text.map_or_else(Vec::new, |text| {
+        crate::plugins::overlapping_servers(&[text], &crate::plugins::plugin_servers(plugins))
+    })
+}
+
+/// The most folders that the leader may give one child (`add_dirs` of `formation_launch`).
+const ADD_DIRS_LIMIT: usize = 20;
+
+/// The `add_dirs` of a launch, checked for their shape before Orca is asked: only a Claude Code child takes them (a Codex child has no settings file of Claude Code), at most `ADD_DIRS_LIMIT`, each passing `check_add_dir`. Each folder once, in order.
+fn check_add_dirs(dirs: &[String], agent: FormationAgent) -> Result<Vec<String>, String> {
+    if dirs.is_empty() {
+        return Ok(Vec::new());
+    }
+    if agent != FormationAgent::Claude {
+        return Err("add_dirs は、Claude Code の子にだけ渡せます".to_owned());
+    }
+    if dirs.len() > ADD_DIRS_LIMIT {
+        return Err(format!(
+            "add_dirs は {ADD_DIRS_LIMIT} 個までです（{} 個渡されました）",
+            dirs.len()
+        ));
+    }
+    let mut checked: Vec<String> = Vec::new();
+    for (n, dir) in dirs.iter().enumerate() {
+        check_add_dir(dir).map_err(|e| format!("add_dirs の {} 番目: {e}", n + 1))?;
+        if !checked.contains(dir) {
+            checked.push(dir.clone());
+        }
+    }
+    Ok(checked)
+}
+
+/// Whether each of `dirs` is exactly the folder of a repository of `repos` (`orca repo list`) or a worktree of `ps` (`orca worktree ps`) of the child's environment, so that a child is never given a folder that Orca does not know. A list that was cut (`truncated`) cannot say that a folder is not there.
+fn check_listed_dirs(dirs: &[String], repos: &[Repo], ps: &Value) -> Result<(), String> {
+    let worktrees: Vec<&str> = ps["worktrees"]
+        .as_array()
         .into_iter()
-        .filter(|dir| dir != own_repo && dir != own_path)
-        .collect()
+        .flatten()
+        .filter_map(|w| orca::text_of(w, "path"))
+        .collect();
+    for (n, dir) in dirs.iter().enumerate() {
+        if repos.iter().any(|r| &r.path == dir) || worktrees.contains(&dir.as_str()) {
+            continue;
+        }
+        return Err(if ps["truncated"] == true {
+            format!(
+                "Orca の worktree の一覧が途中までなので、add_dirs の {} 番目のフォルダがあるか確かめられません",
+                n + 1
+            )
+        } else {
+            format!(
+                "add_dirs の {} 番目は、Orca の repo の一覧にあるリポジトリのフォルダでも、worktree の一覧にある worktree でもありません。絶対パスを一字も変えずに渡してください",
+                n + 1
+            )
+        });
+    }
+    Ok(())
+}
+
+/// `dirs` without the child's own folder `own`: a child is not added its own folder.
+fn dirs_without(dirs: &[String], own: &str) -> Vec<String> {
+    dirs.iter().filter(|dir| *dir != own).cloned().collect()
+}
+
+/// The text of `.claude/settings.local.json` with `dirs` in `permissions.additionalDirectories`: every other key of `existing` kept, the folders it already lists first and then each of `dirs` that it lacks, in order. A text that is not a JSON object, a `permissions` that is not an object and an `additionalDirectories` that is not a list are refused, so nothing of the owner's is overwritten.
+fn merge_additional_directories(existing: Option<&str>, dirs: &[String]) -> Result<String, String> {
+    let mut root = match existing {
+        None => Value::Object(Map::new()),
+        Some(text) => match serde_json::from_str::<Value>(text) {
+            Ok(root @ Value::Object(_)) => root,
+            _ => {
+                return Err(
+                    "settings.local.json が JSON のオブジェクトではないので、書き換えません"
+                        .to_owned(),
+                )
+            }
+        },
+    };
+    let not_kept =
+        |key: &str| format!("settings.local.json の {key} の形が違うので、書き換えません");
+    let Some(permissions) = root
+        .as_object_mut()
+        .map(|root| root.entry("permissions").or_insert_with(|| json!({})))
+        .and_then(Value::as_object_mut)
+    else {
+        return Err(not_kept("permissions"));
+    };
+    let Some(list) = permissions
+        .entry("additionalDirectories")
+        .or_insert_with(|| json!([]))
+        .as_array_mut()
+    else {
+        return Err(not_kept("permissions.additionalDirectories"));
+    };
+    for dir in dirs {
+        if !list.iter().any(|kept| kept == dir) {
+            list.push(json!(dir));
+        }
+    }
+    serde_json::to_string_pretty(&root)
+        .map(|text| text + "\n")
+        .map_err(|e| e.to_string())
+}
+
+/// Writes `dirs` into `{folder}/.claude/settings.local.json` (`merge_additional_directories`), atomically, before the child's terminal is made: Claude Code reads `permissions.additionalDirectories` there, and an absolute path is what works. Nothing is written for no folder. A `.claude` or a `settings.local.json` that is a link, a `.claude` that resolves outside `folder` and a file that is not a regular file are refused: the write would land in another place.
+fn write_additional_directories(folder: &Path, dirs: &[String]) -> Result<(), String> {
+    if dirs.is_empty() {
+        return Ok(());
+    }
+    let claude = folder.join(".claude");
+    let file = claude.join("settings.local.json");
+    let outside = || {
+        format!(
+            "{} はリンクか、フォルダの外を指しているので、書きません",
+            claude.display()
+        )
+    };
+    match claude.symlink_metadata() {
+        Ok(meta) if meta.file_type().is_symlink() || !meta.is_dir() => return Err(outside()),
+        Ok(_) => {
+            let inside = claude
+                .canonicalize()
+                .and_then(|real| folder.canonicalize().map(|root| real.starts_with(root)));
+            if !inside.map_err(|e| format!("{} を調べられません: {e}", claude.display()))? {
+                return Err(outside());
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(format!("{} を調べられません: {e}", claude.display())),
+    }
+    let existing = match file.symlink_metadata() {
+        Ok(meta) if meta.is_file() => Some(
+            std::fs::read_to_string(&file)
+                .map_err(|e| format!("{} を読めません: {e}", file.display()))?,
+        ),
+        Ok(_) => {
+            return Err(format!(
+                "{} はリンクか通常のファイルでないので、書きません",
+                file.display()
+            ))
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(format!("{} を調べられません: {e}", file.display())),
+    };
+    let text = merge_additional_directories(existing.as_deref(), dirs)
+        .map_err(|e| format!("{}: {e}", file.display()))?;
+    accounts::write_atomic(&claude, "settings.local.json", &text)
 }
 
 /// The folders of the repositories that `names` name in `repos` (by display name, id or path, as `resolve_repo` takes them). A name that is not one repository of the list is left out: an orchestrator start does not stop for it (#1739).
@@ -892,8 +1039,6 @@ struct Repo {
     id: String,
     name: String,
     path: String,
-    /// `worktreeBasePath` of the repository: where Orca makes its worktrees; empty when it has none (Orca's own workspace folder is used).
-    worktree_base_path: String,
 }
 
 /// The repositories of `orca repo list` (its `result`): the ones with an id and a display name. A folder (`kind` `folder`) is no repository: it takes no worktree.
@@ -908,9 +1053,6 @@ fn repos_of(result: &Value) -> Vec<Repo> {
                 id: orca::text_of(r, "id")?.to_owned(),
                 name: orca::text_of(r, "displayName")?.to_owned(),
                 path: orca::text_of(r, "path").unwrap_or_default().to_owned(),
-                worktree_base_path: orca::text_of(r, "worktreeBasePath")
-                    .unwrap_or_default()
-                    .to_owned(),
             })
         })
         .collect()
@@ -988,148 +1130,16 @@ fn resolve_repo<'a>(repos: &'a [Repo], wanted: &str) -> Result<&'a Repo, String>
     }
 }
 
-// ---- where the worktrees are made ----
+// ---- the name of the worktrees ----
 
-/// The place of the worktrees of the PC this runs on: the absolute path `{home}/.local/share/tsunagiai/worktrees` (`home` is the home folder, which must be an absolute path).
-pub(crate) fn local_worktree_base_in(home: Option<&Path>) -> Result<String, String> {
-    let Some(home) = home.filter(|home| home.is_absolute()) else {
-        return Err("環境変数 HOME がないので、worktree の置き場所を決められません".to_owned());
-    };
-    let base = LOCAL_WORKTREE_FOLDERS
-        .iter()
-        .fold(home.to_path_buf(), |dir, name| dir.join(name));
-    base.to_str().map(str::to_owned).ok_or_else(|| {
-        format!(
-            "{} は文字として読めないので、worktree の置き場所にできません",
-            base.display()
-        )
-    })
-}
-
-/// The name Orca gives a child's worktree: `{formation}-{child}`, so that the children of two formations under one repository do not meet in its folder. The record keeps the child's own name.
+/// The name Orca gives a child's worktree: `{formation}-{child}`, so that the children of two formations under one repository do not meet in its folder. The record keeps the child's own name. Where Orca makes it is Orca's own setting of the repository (A-37): tsunagiai does not write it.
 fn worktree_name(formation: &str, child: &str) -> String {
     format!("{formation}-{child}")
 }
 
-/// `local_worktree_base_in` with the home folder of the environment variable `HOME`.
-pub(crate) fn local_worktree_base() -> Result<String, String> {
-    local_worktree_base_in(std::env::var_os("HOME").as_deref().map(Path::new))
-}
-
-/// The worktree base of `environment`: this Mac's own place, and for a saved environment the place its PC tells (`formation_remote::worktree_base_from_here`, which connects with the pinned key). A PC that cannot tell it (no pinned key, a server that does not run, an answer that is not the place) gives no place, and nothing is made. Run it on a thread that may block, inside the runtime.
-fn worktree_base(config: &Path, environment: &str) -> Result<String, String> {
-    if environment == LOCAL {
-        local_worktree_base()
-    } else {
-        crate::formation_remote::worktree_base_from_here(config, environment)
-    }
-}
-
-/// Whether the repository's worktree base is `base` already, the same path (a trailing slash does not matter). `base` is always absolute (`worktree_base`). A base that is empty or anything else is not, and the previous `.claude/worktrees` of a repository, relative or in the repository, is one of them, so it is set again.
-fn worktree_base_is_set(current: &str, base: &str) -> bool {
-    current.trim().trim_end_matches('/') == base.trim_end_matches('/')
-}
-
-/// Whether the worktree Orca made is under the worktree base and not that folder itself, with no `.` or `..` in its path.
-fn check_worktree_place(path: &str, base: &str) -> Result<(), String> {
-    let base = Path::new(base);
-    let made = Path::new(path);
-    // `Path::components` drops a `.` between two parts, so the text is read part by part.
-    let plain = path.split('/').all(|part| part != "." && part != "..");
-    if plain && made.starts_with(base) && made != base {
-        return Ok(());
-    }
-    Err(format!(
-        "Orca が作った worktree「{path}」は、worktree の置き場所 {} の下にありません",
-        base.display()
-    ))
-}
-
-/// Sets the worktree base of `repo` to `base` when it is not so yet (`write` runs the CLI); says whether it did.
-fn settle_worktree_base(
-    repo: &Repo,
-    base: &str,
-    environment: &str,
-    write: &dyn Fn(&[String]) -> Result<Value, String>,
-) -> Result<bool, String> {
-    if worktree_base_is_set(&repo.worktree_base_path, base) {
-        return Ok(false);
-    }
-    write(&worktree_base_args(&repo.id, base, environment)).map(|_| true)
-}
-
-/// Makes a repository ready for a child's worktree: its worktree base is `base`. Nothing else of Orca's settings is changed.
-fn prepare_repo(
-    repo: &Repo,
-    base: &str,
-    environment: &str,
-    write: &dyn Fn(&[String]) -> Result<Value, String>,
-) -> Result<(), Refusal> {
-    settle_worktree_base(repo, base, environment, write)
-        .map_err(|e| Refusal::failed(STEP_WORKTREE_BASE, e))?;
-    Ok(())
-}
-
-/// Sets the worktree base of each repository of `projects` (`formation_create`; `base_of` gives the base of an environment): the repositories of each environment are read once. A project whose repository the environment does not list is skipped, because `check_projects` has checked it against the same list a moment before.
-/// A failure says which repositories had their setting changed before it, and that it is not taken back: `formation_create` takes the formation back, and Orca's own settings stay as they were set.
-fn settle_projects(
-    projects: &[FormationProject],
-    base_of: &dyn Fn(&str) -> Result<String, String>,
-    read: &dyn Fn(&str) -> Result<Vec<Repo>, String>,
-    write: &dyn Fn(&[String]) -> Result<Value, String>,
-) -> Result<(), String> {
-    let mut lists: HashMap<&str, Vec<Repo>> = HashMap::new();
-    let mut changed: Vec<String> = Vec::new();
-    let failed = |message: String, changed: &[String]| {
-        if changed.is_empty() {
-            message
-        } else {
-            format!(
-                "{message}。先に設定を変えた repository は、そのままです（戻していません）: {}",
-                changed.join("、")
-            )
-        }
-    };
-    for project in projects {
-        let environment = project.environment.as_str();
-        if !lists.contains_key(environment) {
-            lists.insert(
-                environment,
-                read(environment).map_err(|e| {
-                    failed(format!("「{STEP_REPOS}」に失敗しました: {e}"), &changed)
-                })?,
-            );
-        }
-        let Ok(repo) = resolve_repo(&lists[environment], &project.repo) else {
-            continue;
-        };
-        let base = base_of(environment).map_err(|e| {
-            failed(
-                format!(
-                    "「{STEP_WORKTREE_BASE}」に失敗しました（{}）: {e}",
-                    repo.name
-                ),
-                &changed,
-            )
-        })?;
-        let did = settle_worktree_base(repo, &base, environment, write).map_err(|e| {
-            failed(
-                format!(
-                    "「{STEP_WORKTREE_BASE}」に失敗しました（{}）: {e}",
-                    repo.name
-                ),
-                &changed,
-            )
-        })?;
-        if did {
-            changed.push(if environment == LOCAL {
-                repo.name.clone()
-            } else {
-                format!("{}（{environment}）", repo.name)
-            });
-        }
-    }
-    Ok(())
+/// The branch of a child's new worktree when the leader names none: `formation/{formation}/{child}`, so that Orca never names it and the branch tells whose it is.
+fn default_branch(formation: &str, child: &str) -> String {
+    format!("formation/{formation}/{child}")
 }
 
 // ---- what Orca and git answer ----
@@ -1237,20 +1247,6 @@ fn repo_list_args(environment: &str) -> Vec<String> {
     on(orca::args_of(&["repo", "list", "--json"]), environment)
 }
 
-/// Sets the repository's `worktreeBasePath` to `base` (the setup of a repository has the repository's id). A relative path is joined to the repository's folder by Orca.
-fn worktree_base_args(repo_id: &str, base: &str, environment: &str) -> Vec<String> {
-    on(
-        vec![
-            "project".into(),
-            "setup-update".into(),
-            format!("--setup={repo_id}"),
-            format!("--worktree-base-path={base}"),
-            "--json".into(),
-        ],
-        environment,
-    )
-}
-
 fn terminal_list_args(path: &str, environment: &str) -> Vec<String> {
     let mut args = orca::args_of(&["terminal", "list", "--worktree"]);
     args.extend([format!("path:{path}"), "--json".into()]);
@@ -1267,24 +1263,29 @@ fn child_settings_file(name: &str) -> String {
     format!("settings-{name}.json")
 }
 
-/// The settings that a Claude Code child's `--settings` takes: the `permissions` for the Figma server of its plugins (A-41, #1162) and the rule that denies editing the plugins' folder (`plugins::edit_deny_rule`), because the child runs in the auto mode. No hook records its messages: they are read from the Run of Orca (#1238).
-fn child_settings(permissions: &Value) -> String {
-    serde_json::to_string_pretty(&json!({ "permissions": permissions })).unwrap_or_default()
+/// The settings that a Claude Code child's `--settings` takes: the `permissions` for the Figma server of its plugins (A-41, #1162) and the rule that denies editing the plugins' folder (`plugins::edit_deny_rule`), because the child runs in the auto mode, and `disabledMcpjsonServers` (left out when empty): the servers of the child's `.mcp.json` that the plugins have too (`plugins::local_overlap`). No hook records its messages: they are read from the Run of Orca (#1238).
+fn child_settings(permissions: &Value, disabled: &[String]) -> String {
+    let mut settings = json!({ "permissions": permissions });
+    if !disabled.is_empty() {
+        settings["disabledMcpjsonServers"] = json!(disabled);
+    }
+    serde_json::to_string_pretty(&settings).unwrap_or_default()
 }
 
-/// Writes the settings of a Claude Code child in the folder of its formation and answers its path: the Figma permissions of each plugin of `plugins` that has the server and the rule that denies editing `plugins` (`plugins::agent_permissions`), made at each launch. A Codex child has none.
+/// Writes the settings of a Claude Code child in the folder of its formation and answers its path: the Figma permissions of each plugin of `plugins` that has the server and the rule that denies editing `plugins` (`plugins::agent_permissions`), and the servers `disabled`, made at each launch (and again when the child's folder is known and has servers to disable). A Codex child has none.
 fn write_child_settings(
     config: &Path,
     formation: &str,
     name: &str,
     plugins: &Path,
+    disabled: &[String],
 ) -> Result<PathBuf, String> {
     let folder = dir(config, formation);
     let file = child_settings_file(name);
     accounts::write_atomic(
         &folder,
         &file,
-        &child_settings(&crate::plugins::agent_permissions(plugins)?),
+        &child_settings(&crate::plugins::agent_permissions(plugins)?, disabled),
     )?;
     Ok(folder.join(file))
 }
@@ -1298,52 +1299,30 @@ const CLAUDE_CHILD_EFFORT: &str = "medium";
 /// What a Claude Code child runs at: the auto mode (it never stops to ask) at the effort `medium` (#911).
 const CLAUDE_CHILD_MODE: &str = "--permission-mode auto --effort medium";
 
-/// The `.claude/settings.local.json` written into a remote Claude Code child's worktree before `worker-start --on` (#1586): the Figma permissions, the rule denying edits to that PC's synced plugins folder, `permissions.additionalDirectories` (#1735; the key is left out when there is none) and `effortLevel` (`--effort` on `worker-start` requires `--model`).
-fn remote_child_settings(permissions: &Value, add_dirs: &[String]) -> String {
+/// The `.claude/settings.local.json` written into a remote Claude Code child's worktree before `worker-start --on` (#1586): the Figma permissions, the rule denying edits to that PC's synced plugins folder, `permissions.additionalDirectories` (A-37; the key is left out when there is none), `disabledMcpjsonServers` (left out when empty) and `effortLevel` (`--effort` on `worker-start` requires `--model`).
+fn remote_child_settings(permissions: &Value, add_dirs: &[String], disabled: &[String]) -> String {
     let mut permissions = permissions.clone();
     if let (false, Some(object)) = (add_dirs.is_empty(), permissions.as_object_mut()) {
         object.insert("additionalDirectories".to_owned(), json!(add_dirs));
     }
-    serde_json::to_string_pretty(&json!({
+    let mut settings = json!({
         "permissions": permissions,
         "effortLevel": CLAUDE_CHILD_EFFORT,
-    }))
-    .unwrap_or_default()
+    });
+    if !disabled.is_empty() {
+        settings["disabledMcpjsonServers"] = json!(disabled);
+    }
+    serde_json::to_string_pretty(&settings).unwrap_or_default()
 }
 
-/// Derives the remote PC's plugins folder (`{home}/.local/share/tsunagiai/plugins`) from its validated worktree base (`{home}/.local/share/tsunagiai/worktrees`).
-fn remote_plugins_dir(worktree_base: &str) -> Result<PathBuf, String> {
-    let suffix = format!("/{}", LOCAL_WORKTREE_FOLDERS.join("/"));
-    let home = worktree_base
-        .strip_suffix(&suffix)
-        .filter(|h| h.starts_with('/'))
-        .ok_or_else(|| {
-            format!("worktree の場所「{worktree_base}」からプラグインのフォルダを決められません")
-        })?;
-    Ok(Path::new(home).join(".local/share/tsunagiai/plugins"))
-}
-
-/// The command of the child's terminal: for Claude Code, Claude Code in auto mode at the effort `medium` (#911) under its name (`claude -n`), with the folder of the owner's plugins (`--plugin-dir`, A-41, in single quotes: the path may hold a space) and its settings (`--settings {settings}`, the Figma permissions, #1162), then one `--add-dir {folder}` (in single quotes) for each of `add_dirs` (#1735). A Codex child gets none of it. The name was checked, so the rest of the command line holds nothing a shell would read.
-fn child_command(
-    agent: FormationAgent,
-    name: &str,
-    plugin_dir: &Path,
-    settings: &Path,
-    add_dirs: &[String],
-) -> String {
+/// The command of the child's terminal: for Claude Code, Claude Code in auto mode at the effort `medium` (#911) under its name (`claude -n`), with the folder of the owner's plugins (`--plugin-dir`, A-41, in single quotes: the path may hold a space) and its settings (`--settings {settings}`, the Figma permissions, #1162). The folders that the leader adds are no argument: they are in the child's `.claude/settings.local.json` (A-37). A Codex child gets none of it. The name was checked, so the rest of the command line holds nothing a shell would read.
+fn child_command(agent: FormationAgent, name: &str, plugin_dir: &Path, settings: &Path) -> String {
     match agent {
-        FormationAgent::Claude => {
-            let mut command = format!(
-                "claude -n {name} {CLAUDE_CHILD_MODE} --plugin-dir {} --settings {}",
-                crate::claude_code::sh_quote(&plugin_dir.to_string_lossy()),
-                crate::claude_code::sh_quote(&settings.to_string_lossy())
-            );
-            for dir in add_dirs {
-                command.push_str(" --add-dir ");
-                command.push_str(&crate::claude_code::sh_quote(dir));
-            }
-            command
-        }
+        FormationAgent::Claude => format!(
+            "claude -n {name} {CLAUDE_CHILD_MODE} --plugin-dir {} --settings {}",
+            crate::claude_code::sh_quote(&plugin_dir.to_string_lossy()),
+            crate::claude_code::sh_quote(&settings.to_string_lossy())
+        ),
         FormationAgent::Codex => CODEX_COMMAND.to_owned(),
     }
 }
@@ -1355,13 +1334,12 @@ fn terminal_create_args(
     name: &str,
     plugin_dir: &Path,
     settings: &Path,
-    add_dirs: &[String],
     environment: &str,
 ) -> Vec<String> {
     terminal_command_args(
         path,
         name,
-        &child_command(agent, name, plugin_dir, settings, add_dirs),
+        &child_command(agent, name, plugin_dir, settings),
         environment,
     )
 }
@@ -2455,8 +2433,10 @@ fn make_worktree(
 }
 
 /// Launches a child: a terminal with `claude -n {name}` and the folder of the owner's plugins (`--plugin-dir`, made first) in a worktree, the first instruction, and the record. Every command of Orca is run against that environment.
-/// With no `place.folder` the worktree is made here in the repository of the environment (`create_worktree`: Orca's RPC, not its CLI), on `place.branch` (or on the branch Orca names, when there is none): a branch that the repository has is opened as it is, one that only `origin` has is taken from there, and a new one starts from `place.base`. A step that fails after the worktree was made says which, and leaves the worktree; a worktree whose branch is not the one asked for is removed again at once.
+/// With no `place.folder` the worktree is made here in the repository of the environment (`create_worktree`: Orca's RPC, not its CLI), where Orca makes it (tsunagiai sets no place), on `place.branch` (or on `formation/{formation}/{child}`, when there is none): a branch that the repository has is opened as it is, one that only `origin` has is taken from there, and a new one starts from `place.base`. A step that fails after the worktree was made says which, and leaves the worktree; a worktree whose branch is not the one asked for is removed again at once.
 /// With `place.folder` nothing is made: the folder must be the repository's own folder or a worktree of it that `orca worktree ps` lists (`folder_in`), and the child works there. The record says that tsunagiai did not make it (`Launch::created`), so that no close removes it.
+/// `add_dirs` are the folders that a Claude Code child is given: each is exactly a repository folder of the environment or a worktree of its `orca worktree ps` (checked before anything is made), and they are written into `permissions.additionalDirectories` of `.claude/settings.local.json` of the child's folder before its terminal is made (A-37). A child whose folder is the repository's own folder is refused them, because the file would change the owner's own sessions.
+/// The answer's `mcp` says whether the servers of the owner's plugins are connected in a child of this PC (`formation_mcp::check`); it never stops a launch.
 #[allow(clippy::too_many_arguments)]
 pub fn launch(
     config: &Path,
@@ -2465,81 +2445,92 @@ pub fn launch(
     repo: &str,
     name: &str,
     place: Place<'_>,
+    add_dirs: &[String],
     agent: Option<FormationAgent>,
     prompt: &str,
 ) -> Result<Value, Refusal> {
     check_name(formation)?;
     check_child_name(config, formation, name)?;
-    let target = target_of(place)?;
+    let branch_of_name = default_branch(formation, name);
+    let target = target_of(place, &branch_of_name)?;
     let prompt = check_prompt(prompt)?;
     let record = read_record(config, formation)?;
     if is_launched(&record, name) {
         return Err(already_launched(name).into());
     }
     let agent = agent_for(agent, &record, name);
+    let wanted_dirs = check_add_dirs(add_dirs, agent).map_err(add_dirs_refusal)?;
     let environment = chosen_environment(&mut None, environment)?;
     let environment = environment.as_str();
+    let list = repos(environment)?;
+    let repo = chosen_repo(&list, environment, repo)?;
+    // `orca worktree ps` tells the folders that a child may work in and be added; it is read once, before anything is made.
+    let no_ps = Value::Null;
+    let ps = if wanted_dirs.is_empty() && !matches!(target, Target::Folder(_)) {
+        None
+    } else {
+        Some(
+            orca_read(&orca::ps_args(Some(environment)))
+                .map_err(|e| Refusal::failed(STEP_LISTED, e))?,
+        )
+    };
+    if let Some(ps) = &ps {
+        check_listed_dirs(&wanted_dirs, &list, ps).map_err(add_dirs_refusal)?;
+    }
+    if let Target::Folder(folder) = target {
+        if folder == repo.path && !dirs_without(&wanted_dirs, folder).is_empty() {
+            return Err(add_dirs_refusal(
+                "リポジトリ本体のフォルダで動く子には、add_dirs を渡せません（そのフォルダの .claude/settings.local.json を書くと、オーナー自身のセッションの設定が変わります）。folder を外して worktree を作るか、add_dirs を外してください".to_owned(),
+            ));
+        }
+    }
     // A Claude Code child of another PC is started as a Dispatch with `orca orchestration worker-start --on {environment}` (#1586):
-    // before anything is made, sync the owner's plugins to that PC and prepare the permissions of its `.claude/settings.local.json` (Figma permissions + deny rule for that PC's plugins folder; `remote_child_settings` adds the added directories and `effortLevel: "medium"` once the worktree is known).
+    // before anything is made, sync the owner's plugins to that PC and prepare the permissions of its `.claude/settings.local.json` (Figma permissions + deny rule for that PC's plugins folder, which that PC tells (`plugins.dir`); `remote_child_settings` adds the added directories, the servers to disable and `effortLevel: "medium"` once the worktree is known).
     let remote_claude = agent == FormationAgent::Claude && environment != LOCAL;
-    let (remote_worktree_base, remote_permissions) = if remote_claude {
+    let remote_permissions = if remote_claude {
         crate::formation_remote::send_plugins_from_here(config, environment)
             .map_err(|e| Refusal::failed(STEP_PLUGIN, e))?;
         let local_plugins =
             crate::plugins::prepared_dir().map_err(|e| Refusal::failed(STEP_PLUGIN, e))?;
-        let base = worktree_base(config, environment)
-            .map_err(|e| Refusal::failed(STEP_WORKTREE_BASE, e))?;
-        let remote_plugins =
-            remote_plugins_dir(&base).map_err(|e| Refusal::failed(STEP_SETTINGS, e))?;
-        let permissions = crate::plugins::agent_permissions_for(&local_plugins, &remote_plugins)
-            .map_err(|e| Refusal::failed(STEP_SETTINGS, e))?;
-        (Some(base), Some(permissions))
+        let remote_plugins = crate::formation_remote::plugins_dir_from_here(config, environment)
+            .map_err(|e| Refusal::failed(STEP_PLUGIN, e))?;
+        let permissions =
+            crate::plugins::agent_permissions_for(&local_plugins, Path::new(&remote_plugins))
+                .map_err(|e| Refusal::failed(STEP_SETTINGS, e))?;
+        Some((permissions, local_plugins))
     } else {
-        (None, None)
+        None
     };
-    // The folder of the owner's plugins is made when it is missing, and the settings are written, before anything is made, so that a failure leaves no worktree. A Codex child has none: it reads the prompt alone.
+    // The folder of the owner's plugins is made when it is missing, and the settings are written, before anything is made, so that a failure leaves no worktree (they are written again when the child's folder is known and has servers to disable). A Codex child has none: it reads the prompt alone.
     let (plugin_dir, settings) = match agent {
         FormationAgent::Claude if !remote_claude => {
             let plugins =
                 crate::plugins::prepared_dir().map_err(|e| Refusal::failed(STEP_PLUGIN, e))?;
-            let settings = write_child_settings(config, formation, name, &plugins)
+            let settings = write_child_settings(config, formation, name, &plugins, &[])
                 .map_err(|e| Refusal::failed(STEP_SETTINGS, e))?;
             (plugins, settings)
         }
         _ => (PathBuf::new(), PathBuf::new()),
     };
-    let list = repos(environment)?;
-    let repo = chosen_repo(&list, environment, repo)?;
     let (path, branch, created, branch_made, closed) = match target {
         Target::Folder(folder) => {
-            let ps = orca_read(&orca::ps_args(Some(environment)))
-                .map_err(|e| Refusal::failed(STEP_LISTED, e))?;
-            let branch = folder_in(&ps, repo, folder)
+            let branch = folder_in(ps.as_ref().unwrap_or(&no_ps), repo, folder)
                 .map_err(|message| not_that_folder(message, environment, repo))?;
             (folder.to_owned(), branch, false, false, 0)
         }
         Target::NewWorktree { branch, base } => {
             check_worktree_name(config, formation, environment, &repo.name, name)?;
-            let worktree_base = match remote_worktree_base {
-                Some(base) => base,
-                None => worktree_base(config, environment)
-                    .map_err(|e| Refusal::failed(STEP_WORKTREE_BASE, e))?,
-            };
-            prepare_repo(repo, &worktree_base, environment, &|args| orca::write(args))?;
             let (made, branch_made) = make_worktree(
                 environment,
                 repo,
                 &worktree_name(formation, name),
-                branch,
+                Some(branch),
                 base,
             )?;
             let path = orca::created_worktree_path_of(&made)
                 .map_err(|e| Refusal::failed(STEP_WORKTREE, e))?;
             let made_branch = created_branch_of(&made);
-            if let Err(message) = branch
-                .map_or(Ok(()), |asked| check_created_branch(asked, &made_branch))
-                .and_then(|()| check_worktree_place(&path, &worktree_base))
-            {
+            if let Err(message) = check_created_branch(branch, &made_branch) {
                 return Err(unwanted_worktree(&path, environment, message, branch_made));
             }
             // Orca opens a plain shell in a new worktree: it is closed, so that the child is the only terminal.
@@ -2557,17 +2548,11 @@ pub fn launch(
     };
     let from = leader_terminal(std::env::var("ORCA_TERMINAL_HANDLE").ok());
     let from = from.as_deref();
-    // The folders a Claude Code child is added (#1735): the other projects of the formation and the worktrees its other children already have in this environment. A Codex child has none.
-    let add_dirs = if agent == FormationAgent::Claude {
-        let projects = read_meta(config, formation)
-            .map(|meta| meta.projects)
-            .unwrap_or_default();
-        child_add_dirs(&projects, &list, &record, environment, &repo.path, &path)
-    } else {
-        Vec::new()
-    };
-    if let Some(permissions) = remote_permissions {
-        let remote_settings = remote_child_settings(&permissions, &add_dirs);
+    // The folders the leader gave this child, without the child's own (A-37): they go into its `.claude/settings.local.json` before its terminal is made.
+    let own_dirs = dirs_without(&wanted_dirs, &path);
+    if let Some((permissions, local_plugins)) = remote_permissions {
+        let disabled = remote_overlap(environment, &path, &local_plugins);
+        let remote_settings = remote_child_settings(&permissions, &own_dirs, &disabled);
         // Write `.claude/settings.local.json` into the remote worktree before `worker-start --on` starts Claude Code.
         let host_id =
             orca::worktree_host(&path, Some(environment)).map_err(|e| kept(STEP_SETTINGS, e))?;
@@ -2638,17 +2623,30 @@ pub fn launch(
             "closedShells": closed,
             "runId": run_id,
             "dispatchId": dispatch_id,
+            "mcp": formation_mcp::unchecked(
+                "保存した環境の子は、この PC から MCP のつながりを確かめられません"
+            ),
         }));
     }
-    let terminal = terminal_create_args(
-        &path,
-        agent,
-        name,
-        &plugin_dir,
-        &settings,
-        &add_dirs,
-        environment,
-    );
+    // A Claude Code child of this PC: the servers of its `.mcp.json` that the plugins have too are disabled, the folders the leader gave are written, and the plugins' servers are checked the way the child starts, all before its terminal is made. A Codex child has none of it.
+    let mcp = if agent == FormationAgent::Claude {
+        let home = std::env::var_os("HOME");
+        let disabled = crate::plugins::local_overlap(
+            &plugin_dir,
+            Path::new(&path),
+            home.as_deref().map(Path::new),
+        );
+        if !disabled.is_empty() {
+            write_child_settings(config, formation, name, &plugin_dir, &disabled)
+                .map_err(|e| kept(STEP_SETTINGS, e))?;
+        }
+        write_additional_directories(Path::new(&path), &own_dirs)
+            .map_err(|e| kept(STEP_SETTINGS, e))?;
+        formation_mcp::check(Path::new(&path), &plugin_dir, &settings)
+    } else {
+        Value::Null
+    };
+    let terminal = terminal_create_args(&path, agent, name, &plugin_dir, &settings, environment);
     let made = orca::write(&terminal).map_err(|e| kept(STEP_TERMINAL, e))?;
     let (handle, pane_key) = created_terminal_of(&made).map_err(|e| kept(STEP_TERMINAL, e))?;
     let child = Child {
@@ -2725,6 +2723,7 @@ pub fn launch(
         "closedShells": closed,
         "runId": run_id,
         "dispatchId": dispatched.as_ref().map(|d| d.dispatch_id.as_str()),
+        "mcp": mcp,
     }))
 }
 
@@ -3137,7 +3136,7 @@ pub fn git_state(
     tokio::runtime::Handle::current().block_on(git_report_of(&mut connection, &chosen, query))
 }
 
-/// A worktree that was just made on a branch other than the one asked for, or outside the worktree base (`check_worktree_place`): it holds nothing, so it is removed again, with its branch only when `branch_made` (a branch that was there before is kept), and the refusal says so; one that cannot be removed is left, and named.
+/// A worktree that was just made on a branch other than the one asked for: it holds nothing, so it is removed again, with its branch only when `branch_made` (a branch that was there before is kept), and the refusal says so; one that cannot be removed is left, and named.
 fn unwanted_worktree(path: &str, environment: &str, message: String, branch_made: bool) -> Refusal {
     close_shells(path, environment);
     let refusal = Refusal {
@@ -5563,28 +5562,6 @@ fn create_with(
     })
 }
 
-/// `create_with`, and then the worktree base of each repository of the projects is set (`settle_projects`), so that the children of this formation are made under their repositories. A setting that fails takes the formation back (its folder is deleted), so that the owner sees the failure and nothing half-made is left.
-#[allow(clippy::too_many_arguments)]
-fn create_and_settle(
-    config: &Path,
-    name: &str,
-    projects: &[FormationProject],
-    view: &EnvironmentsView,
-    created_at: u64,
-    base_of: &dyn Fn(&str) -> Result<String, String>,
-    read: &dyn Fn(&str) -> Result<Vec<Repo>, String>,
-    write: &dyn Fn(&[String]) -> Result<Value, String>,
-) -> Result<FormationEntry, String> {
-    let entry = create_with(config, name, projects, view, created_at)?;
-    if let Err(e) = settle_projects(&entry.projects, base_of, read, write) {
-        let _ = std::fs::remove_dir_all(dir(config, name));
-        return Err(format!(
-            "フォーメーション「{name}」は作らず、取り消しました。{e}"
-        ));
-    }
-    Ok(entry)
-}
-
 /// What the screen says of a refusal: its sentence and, when a step of Orca or git failed, the first line of what it printed (which is data, shown as text).
 pub(crate) fn refusal_text(refusal: &Refusal) -> String {
     let output = refusal
@@ -6005,7 +5982,7 @@ pub async fn formation_list(app: tauri::AppHandle) -> Result<FormationList, Stri
     .await?
 }
 
-/// Makes a formation named `name` of the `projects` (each an environment and a repository of `formation_environments`), sets the worktree base of each repository (`settle_projects`: `~/.local/share/tsunagiai/worktrees` on this Mac), and answers it as the list draws it. Its orchestrator, when it is started, takes the projects as its first instruction.
+/// Makes a formation named `name` of the `projects` (each an environment and a repository of `formation_environments`), and answers it as the list draws it. It changes no setting of Orca: the children's worktrees are made where Orca makes them (A-37). Its orchestrator, when it is started, takes the projects as its first instruction.
 #[tauri::command]
 pub async fn formation_create(
     app: tauri::AppHandle,
@@ -6022,16 +5999,7 @@ pub async fn formation_create(
         check_consent(&check_projects(&projects, &view)?, &|environment| {
             consents.contains_key(environment)
         })?;
-        create_and_settle(
-            &config,
-            &name,
-            &projects,
-            &view,
-            now_ms(),
-            &|environment| worktree_base(&config, environment),
-            &read_repos_raw,
-            &|args| orca::write(args),
-        )
+        create_with(&config, &name, &projects, &view, now_ms())
     })
     .await?
 }
@@ -6243,7 +6211,6 @@ mod tests {
             id: format!("id-{name}"),
             name: name.into(),
             path: path.into(),
-            worktree_base_path: String::new(),
         }
     }
 
@@ -6306,59 +6273,207 @@ mod tests {
         );
     }
 
+    fn strings(list: &[&str]) -> Vec<String> {
+        list.iter().map(|s| (*s).to_owned()).collect()
+    }
+
     #[test]
-    fn a_child_is_added_the_other_projects_and_the_worktrees_of_the_other_children_of_its_environment(
-    ) {
-        let project = |environment: &str, repo: &str| FormationProject {
-            environment: environment.into(),
-            repo: repo.into(),
-        };
-        let repos = [
-            repo_at("api", "/r/api"),
-            repo_at("web", "/r/web"),
-            repo_at("batch", "/r/batch"),
-        ];
-        let projects = [
-            project(LOCAL, "api"),
-            project(LOCAL, "web"),
-            // Another environment's repository is not a folder of this PC.
-            project("mac-studio", "batch"),
-            // A project that this PC's Orca does not list does not stop the launch.
-            project(LOCAL, "gone"),
-        ];
-        let at = |name: &str, path: &str, environment: &str| {
-            let mut child = in_environment(launched(name, "api"), environment);
-            child.launch.as_mut().unwrap().path = path.into();
-            child
-        };
-        let record = [
-            at("a", "/w/a", LOCAL),
-            at("b", "/w/b", "mac-studio"),
-            planned("c", "web"),
-            at("d", "/w/own", LOCAL),
-        ];
-        // Its own repository and its own folder are left out.
+    fn the_folders_the_leader_gives_are_checked_for_their_shape_before_orca_is_asked() {
+        // None are none, for any agent; each folder is kept once, in order.
+        assert!(check_add_dirs(&[], FormationAgent::Codex)
+            .unwrap()
+            .is_empty());
         assert_eq!(
-            child_add_dirs(&projects, &repos, &record, LOCAL, "/r/api", "/w/own"),
+            check_add_dirs(
+                &strings(&["/r/web", "/w/a", "/r/web"]),
+                FormationAgent::Claude
+            )
+            .unwrap(),
             ["/r/web", "/w/a"]
         );
+        // Only a Claude Code child has a settings file to put them in.
+        let err = check_add_dirs(&strings(&["/r/web"]), FormationAgent::Codex).unwrap_err();
+        assert!(err.contains("Claude Code"), "{err}");
+        // At most 20, counted before the duplicates are dropped.
+        let many = |n: usize| (0..n).map(|i| format!("/w/{i}")).collect::<Vec<_>>();
         assert_eq!(
-            child_add_dirs(&projects, &repos, &record, LOCAL, "/r/web", "/r/web"),
-            ["/r/api", "/w/a", "/w/own"]
+            check_add_dirs(&many(20), FormationAgent::Claude)
+                .unwrap()
+                .len(),
+            20
         );
-        // The remote PC: its own project list of that environment and the children there.
+        assert!(check_add_dirs(&many(21), FormationAgent::Claude)
+            .unwrap_err()
+            .contains("20"));
+        // Each must be an absolute path with no hidden character, and the refusal names which.
+        for bad in ["relative/dir", "", "/w/a\n/b", "/w/\u{200b}a"] {
+            let err =
+                check_add_dirs(&strings(&["/r/web", bad]), FormationAgent::Claude).unwrap_err();
+            assert!(err.contains("2 番目"), "{bad:?}: {err}");
+        }
+    }
+
+    #[test]
+    fn a_folder_is_given_only_when_it_is_exactly_a_repository_or_a_worktree_orca_lists() {
+        let repos = [repo_at("api", "/r/api"), repo_at("web", "/r/web")];
+        let ps = json!({"worktrees": [{"path": "/w/a"}, {"path": "/r/api"}, {"nopath": true}]});
+        assert!(check_listed_dirs(&[], &repos, &ps).is_ok());
+        assert!(check_listed_dirs(&strings(&["/r/web", "/w/a", "/r/api"]), &repos, &ps).is_ok());
+        // Not a prefix, a parent, a path with a slash at the end or a folder inside one.
+        for bad in ["/r", "/r/api/", "/r/api/src", "/w/a/sub", "/w", "/x/y"] {
+            let err = check_listed_dirs(&strings(&["/r/web", bad]), &repos, &ps).unwrap_err();
+            assert!(
+                err.contains("2 番目") && err.contains("一覧"),
+                "{bad}: {err}"
+            );
+        }
+        // A list that was cut cannot say that a folder is not there.
+        let cut = json!({"worktrees": [], "truncated": true});
+        let err = check_listed_dirs(&strings(&["/w/a"]), &repos, &cut).unwrap_err();
+        assert!(err.contains("途中まで"), "{err}");
+        assert!(check_listed_dirs(&strings(&["/r/api"]), &repos, &cut).is_ok());
+    }
+
+    #[test]
+    fn a_child_is_not_added_its_own_folder() {
         assert_eq!(
-            child_add_dirs(
-                &projects,
-                &[repo_at("batch", "/srv/batch"), repo_at("api", "/srv/api")],
-                &record,
-                "mac-studio",
-                "/srv/api",
-                "/srv/w/new"
+            dirs_without(&strings(&["/r/web", "/w/own", "/w/a"]), "/w/own"),
+            ["/r/web", "/w/a"]
+        );
+        assert!(dirs_without(&strings(&["/w/own"]), "/w/own").is_empty());
+        assert!(dirs_without(&[], "/w/own").is_empty());
+    }
+
+    #[test]
+    fn the_folders_are_merged_into_the_settings_that_are_there() {
+        let value = |text: &str| serde_json::from_str::<Value>(text).unwrap();
+        // No file: the key is made.
+        assert_eq!(
+            value(&merge_additional_directories(None, &strings(&["/r/web"])).unwrap()),
+            json!({"permissions": {"additionalDirectories": ["/r/web"]}})
+        );
+        // Every other key is kept, the folders it lists come first, and one that is there is not added again.
+        let existing = r#"{"model": "opus", "permissions": {"allow": ["Bash(ls)"], "additionalDirectories": ["/old", "/r/web"]}, "env": {"A": "1"}}"#;
+        assert_eq!(
+            value(
+                &merge_additional_directories(Some(existing), &strings(&["/r/web", "/w/a"]))
+                    .unwrap()
             ),
-            ["/srv/batch", "/w/b"]
+            json!({
+                "model": "opus",
+                "permissions": {"allow": ["Bash(ls)"], "additionalDirectories": ["/old", "/r/web", "/w/a"]},
+                "env": {"A": "1"}
+            })
         );
-        assert!(child_add_dirs(&[], &[], &[], LOCAL, "/r/api", "/w/own").is_empty());
+        // An object with no permissions, and a permissions with no list.
+        assert_eq!(
+            value(&merge_additional_directories(Some("{}"), &strings(&["/w/a"])).unwrap()),
+            json!({"permissions": {"additionalDirectories": ["/w/a"]}})
+        );
+        assert_eq!(
+            value(
+                &merge_additional_directories(
+                    Some(r#"{"permissions": {"deny": ["x"]}}"#),
+                    &strings(&["/w/a"])
+                )
+                .unwrap()
+            ),
+            json!({"permissions": {"deny": ["x"], "additionalDirectories": ["/w/a"]}})
+        );
+        // What is not what it should be is refused, never overwritten.
+        for bad in [
+            "",
+            "not json",
+            "[]",
+            "\"text\"",
+            "null",
+            r#"{"permissions": []}"#,
+            r#"{"permissions": {"additionalDirectories": "/x"}}"#,
+        ] {
+            let err = merge_additional_directories(Some(bad), &strings(&["/w/a"])).unwrap_err();
+            assert!(err.contains("書き換えません"), "{bad:?}: {err}");
+        }
+    }
+
+    #[test]
+    fn the_folders_are_written_atomically_into_the_settings_of_the_childs_folder() {
+        let base = temp_dir("additional-dirs");
+        let read = |folder: &Path| {
+            serde_json::from_str::<Value>(
+                &std::fs::read_to_string(folder.join(".claude/settings.local.json")).unwrap(),
+            )
+            .unwrap()
+        };
+        // No folder: nothing is written, not even `.claude`.
+        let plain = base.join("plain");
+        std::fs::create_dir_all(&plain).unwrap();
+        write_additional_directories(&plain, &[]).unwrap();
+        assert!(!plain.join(".claude").exists());
+        // A folder with no `.claude`: it is made, with the file.
+        write_additional_directories(&plain, &strings(&["/r/web"])).unwrap();
+        assert_eq!(
+            read(&plain),
+            json!({"permissions": {"additionalDirectories": ["/r/web"]}})
+        );
+        assert!(!plain.join(".claude/settings.local.json.tmp").exists());
+        // A second launch there keeps the first and adds the new ones.
+        write_additional_directories(&plain, &strings(&["/r/web", "/w/a"])).unwrap();
+        assert_eq!(
+            read(&plain),
+            json!({"permissions": {"additionalDirectories": ["/r/web", "/w/a"]}})
+        );
+        // A file with other settings keeps them.
+        let kept = base.join("kept");
+        std::fs::create_dir_all(kept.join(".claude")).unwrap();
+        std::fs::write(
+            kept.join(".claude/settings.local.json"),
+            r#"{"model": "sonnet"}"#,
+        )
+        .unwrap();
+        write_additional_directories(&kept, &strings(&["/w/a"])).unwrap();
+        assert_eq!(
+            read(&kept),
+            json!({"model": "sonnet", "permissions": {"additionalDirectories": ["/w/a"]}})
+        );
+        // A file that is not an object is refused and left as it is.
+        let broken = base.join("broken");
+        std::fs::create_dir_all(broken.join(".claude")).unwrap();
+        std::fs::write(broken.join(".claude/settings.local.json"), "[1]").unwrap();
+        assert!(write_additional_directories(&broken, &strings(&["/w/a"])).is_err());
+        assert_eq!(
+            std::fs::read_to_string(broken.join(".claude/settings.local.json")).unwrap(),
+            "[1]"
+        );
+        // A `.claude` that is a link, a settings file that is a link, and a file that is not a regular file are refused.
+        let outside = base.join("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        let linked_dir = base.join("linked-dir");
+        std::fs::create_dir_all(&linked_dir).unwrap();
+        std::os::unix::fs::symlink(&outside, linked_dir.join(".claude")).unwrap();
+        assert!(write_additional_directories(&linked_dir, &strings(&["/w/a"])).is_err());
+        assert!(!outside.join("settings.local.json").exists());
+        let linked_file = base.join("linked-file");
+        std::fs::create_dir_all(linked_file.join(".claude")).unwrap();
+        std::fs::write(outside.join("target.json"), "{}").unwrap();
+        std::os::unix::fs::symlink(
+            outside.join("target.json"),
+            linked_file.join(".claude/settings.local.json"),
+        )
+        .unwrap();
+        assert!(write_additional_directories(&linked_file, &strings(&["/w/a"])).is_err());
+        assert_eq!(
+            std::fs::read_to_string(outside.join("target.json")).unwrap(),
+            "{}"
+        );
+        let as_dir = base.join("as-dir");
+        std::fs::create_dir_all(as_dir.join(".claude/settings.local.json")).unwrap();
+        assert!(write_additional_directories(&as_dir, &strings(&["/w/a"])).is_err());
+        // `.claude` that is a file is refused too.
+        let as_file = base.join("as-file");
+        std::fs::create_dir_all(&as_file).unwrap();
+        std::fs::write(as_file.join(".claude"), "x").unwrap();
+        assert!(write_additional_directories(&as_file, &strings(&["/w/a"])).is_err());
+        std::fs::remove_dir_all(base).unwrap();
     }
 
     #[test]
@@ -6871,6 +6986,7 @@ mod tests {
                 "r",
                 taken,
                 on_branch("feature/a"),
+                &[],
                 None,
                 "go",
             )
@@ -6891,6 +7007,7 @@ mod tests {
                 "r",
                 "n",
                 on_branch("feature/a"),
+                &[],
                 None,
                 "go"
             )
@@ -7075,12 +7192,16 @@ mod tests {
         std::fs::remove_dir_all(&config).unwrap();
     }
 
+    const DEFAULT_BRANCH: &str = "formation/alpha/web-2";
+
     #[test]
     fn a_launch_takes_no_branch_any_branch_or_a_folder_and_not_a_branch_with_a_folder() {
         let new_on = |branch| Target::NewWorktree { branch, base: None };
-        assert_eq!(target_of(Place::default()), Ok(new_on(None)));
+        let target = |place| target_of(place, DEFAULT_BRANCH);
+        // With no branch the worktree is on the branch named by the formation and the child.
+        assert_eq!(target(Place::default()), Ok(new_on(DEFAULT_BRANCH)));
         // A blank branch is none; any name that git takes is the branch, with no kind or ticket in it.
-        assert_eq!(target_of(on_branch("  ")), Ok(new_on(None)));
+        assert_eq!(target(on_branch("  ")), Ok(new_on(DEFAULT_BRANCH)));
         for good in [
             "feature/WON-2482",
             "main",
@@ -7089,9 +7210,9 @@ mod tests {
             "あ/い",
             "feature/a_b.c",
         ] {
-            assert_eq!(target_of(on_branch(good)), Ok(new_on(Some(good))), "{good}");
+            assert_eq!(target(on_branch(good)), Ok(new_on(good)), "{good}");
         }
-        assert_eq!(target_of(on_branch(" fix/a ")), Ok(new_on(Some("fix/a"))));
+        assert_eq!(target(on_branch(" fix/a ")), Ok(new_on("fix/a")));
         // What git refuses, and what would be read as an option, stays refused.
         for bad in [
             "--feature/a",
@@ -7105,13 +7226,13 @@ mod tests {
             "a//b",
             "@",
         ] {
-            assert!(target_of(on_branch(bad)).is_err(), "{bad:?}");
+            assert!(target(on_branch(bad)).is_err(), "{bad:?}");
         }
-        assert_eq!(target_of(in_folder("/w/api")), Ok(Target::Folder("/w/api")));
+        assert_eq!(target(in_folder("/w/api")), Ok(Target::Folder("/w/api")));
         for bad in ["", "api", "./api", " "] {
-            assert!(target_of(in_folder(bad)).is_err(), "{bad:?}");
+            assert!(target(in_folder(bad)).is_err(), "{bad:?}");
         }
-        let both = target_of(Place {
+        let both = target(Place {
             branch: Some("feature/a"),
             folder: Some("/w/api"),
             ..Place::default()
@@ -7119,7 +7240,7 @@ mod tests {
         assert!(both.is_err(), "{both:?}");
         // A blank branch beside a folder is no branch.
         assert_eq!(
-            target_of(Place {
+            target(Place {
                 branch: Some(" "),
                 folder: Some("/w/api"),
                 ..Place::default()
@@ -7129,37 +7250,61 @@ mod tests {
     }
 
     #[test]
-    fn a_base_goes_with_a_branch_only_and_is_checked_as_a_ref() {
+    fn the_default_branch_names_the_formation_and_the_child_and_is_a_branch_git_takes() {
+        assert_eq!(default_branch("alpha", "web-2"), DEFAULT_BRANCH);
+        // Both names are at most 40 characters of lowercase letters, digits and hyphens (`check_name`), so the branch is a name that `check_ref` takes.
+        let longest = "a".repeat(NAME_LIMIT);
+        let long = default_branch(&longest, "9-z");
+        assert_eq!(
+            orca::check_ref("branch", Some(&long)),
+            Ok(Some(long.as_str()))
+        );
+        assert_eq!(
+            orca::check_ref("branch", Some(DEFAULT_BRANCH)),
+            Ok(Some(DEFAULT_BRANCH))
+        );
+    }
+
+    #[test]
+    fn a_base_goes_with_a_new_worktree_and_is_checked_as_a_ref() {
         let with_base = |branch, base| Place {
             branch,
             base: Some(base),
             ..Place::default()
         };
+        let target = |place| target_of(place, DEFAULT_BRANCH);
         assert_eq!(
-            target_of(with_base(Some("feature/a"), "origin/develop")),
+            target(with_base(Some("feature/a"), "origin/develop")),
             Ok(Target::NewWorktree {
-                branch: Some("feature/a"),
+                branch: "feature/a",
                 base: Some("origin/develop")
             })
         );
         // A blank base is none.
         assert_eq!(
-            target_of(with_base(Some("feature/a"), " ")),
+            target(with_base(Some("feature/a"), " ")),
             Ok(Target::NewWorktree {
-                branch: Some("feature/a"),
+                branch: "feature/a",
                 base: None
             })
         );
-        // A base is the start of a branch that is made: with no branch, or a folder, it is refused, and so is one that is no ref.
+        // With no branch the base is the start of the default branch (a branch that exists refuses it later, `intent_of`).
+        assert_eq!(
+            target(with_base(None, "origin/develop")),
+            Ok(Target::NewWorktree {
+                branch: DEFAULT_BRANCH,
+                base: Some("origin/develop")
+            })
+        );
+        // A base is the start of a branch that is made: with a folder it is refused, and so is one that is no ref.
         for bad in [
-            target_of(with_base(None, "origin/develop")),
-            target_of(Place {
+            target(Place {
                 folder: Some("/w/api"),
                 ..with_base(None, "origin/develop")
             }),
-            target_of(with_base(Some("feature/a"), "--x")),
-            target_of(with_base(Some("feature/a"), "a b")),
-            target_of(with_base(Some("feature/a"), "a..b")),
+            target(with_base(Some("feature/a"), "--x")),
+            target(with_base(Some("feature/a"), "a b")),
+            target(with_base(Some("feature/a"), "a..b")),
         ] {
             assert!(bad.is_err(), "{bad:?}");
         }
@@ -7170,7 +7315,6 @@ mod tests {
             id: id.into(),
             name: name.into(),
             path: format!("/w/{name}"),
-            worktree_base_path: String::new(),
         }
     }
 
@@ -7376,7 +7520,6 @@ mod tests {
                 "web-2",
                 Path::new("/c/plugins"),
                 Path::new("/c/formations/f/settings-web-2.json"),
-                &[],
                 "local"
             ),
             [
@@ -7471,7 +7614,7 @@ mod tests {
             r#"{"mcpServers": {"figma": {"type": "http", "url": "https://mcp.figma.com/mcp"}}}"#,
         )
         .unwrap();
-        let path = write_child_settings(&config, "api-work", "web-2", &plugins).unwrap();
+        let path = write_child_settings(&config, "api-work", "web-2", &plugins, &[]).unwrap();
         assert_eq!(path, dir(&config, "api-work").join("settings-web-2.json"));
         // Only the permissions for the Figma server of the plugin that has it: no hook records the messages (#1238).
         let settings: Value =
@@ -7484,6 +7627,20 @@ mod tests {
             settings["permissions"]["allow"][0],
             "mcp__plugin_client-a_figma__get_metadata"
         );
+        // The servers of the child's folder that the plugins have too are disabled by name, and the key is left out with none.
+        assert!(settings.get("disabledMcpjsonServers").is_none());
+        let disabled = strings(&["atlassian", "figma"]);
+        let path = write_child_settings(&config, "api-work", "web-2", &plugins, &disabled).unwrap();
+        let settings: Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(
+            settings["disabledMcpjsonServers"],
+            json!(["atlassian", "figma"])
+        );
+        assert_eq!(
+            settings["permissions"],
+            crate::plugins::agent_permissions(&plugins).unwrap()
+        );
         std::fs::remove_dir_all(&config).unwrap();
     }
 
@@ -7491,8 +7648,7 @@ mod tests {
     fn a_codex_child_is_started_with_its_sandbox_and_no_plugin_or_name_flag() {
         let plugin = Path::new("/c/plugins");
         let settings = Path::new("/c/formations/f/settings-web-2.json");
-        let added = ["/r/api".to_owned()];
-        let command = child_command(FormationAgent::Codex, "web-2", plugin, settings, &added);
+        let command = child_command(FormationAgent::Codex, "web-2", plugin, settings);
         assert_eq!(
             command,
             "codex --sandbox workspace-write --ask-for-approval never"
@@ -7508,7 +7664,6 @@ mod tests {
             "web-2",
             plugin,
             settings,
-            &added,
             "local",
         );
         // Its title is the child's name, and its command is the one above.
@@ -7579,34 +7734,24 @@ mod tests {
     #[test]
     fn the_command_of_a_child_passes_the_plugin_folder_and_the_settings_as_quoted_words() {
         let settings = Path::new("/c/formations/f/settings-web-2.json");
+        // The folders that the leader adds are no argument: they are in the child's settings file (A-37).
+        let command = child_command(
+            FormationAgent::Claude,
+            "web-2",
+            Path::new("/c/plugins"),
+            settings,
+        );
         assert_eq!(
-            child_command(
-                FormationAgent::Claude,
-                "web-2",
-                Path::new("/c/plugins"),
-                settings,
-                &[]
-            ),
+            command,
             "claude -n web-2 --permission-mode auto --effort medium --plugin-dir '/c/plugins' --settings '/c/formations/f/settings-web-2.json'"
         );
-        // The added directories follow, each in single quotes after its own `--add-dir` (#1735).
-        assert_eq!(
-            child_command(
-                FormationAgent::Claude,
-                "web-2",
-                Path::new("/c/plugins"),
-                settings,
-                &["/r/api".to_owned(), "/w/it's here".to_owned()]
-            ),
-            "claude -n web-2 --permission-mode auto --effort medium --plugin-dir '/c/plugins' --settings '/c/formations/f/settings-web-2.json' --add-dir '/r/api' --add-dir '/w/it'\\''s here'"
-        );
+        assert!(!command.contains("--add-dir"));
         // A folder with a space or a quote stays one word.
         assert!(child_command(
             FormationAgent::Claude,
             "web-2",
             Path::new("/c/it's here/plugins"),
-            Path::new("/c/it's here/settings.json"),
-            &[]
+            Path::new("/c/it's here/settings.json")
         )
         .ends_with(
             r"--plugin-dir '/c/it'\''s here/plugins' --settings '/c/it'\''s here/settings.json'"
@@ -7626,7 +7771,6 @@ mod tests {
                 "web-2",
                 Path::new("/c/plugins"),
                 Path::new("/c/settings.json"),
-                &["/r/api".to_owned()],
                 environment,
             ),
             terminal_wait_args("term_1", environment),
@@ -8032,6 +8176,7 @@ mod tests {
             "r",
             "Bad Name",
             on_branch("feature/a"),
+            &[],
             None,
             "go"
         )
@@ -8043,6 +8188,7 @@ mod tests {
             "r",
             "ok",
             on_branch("feature/a"),
+            &[],
             None,
             ""
         )
@@ -8063,7 +8209,7 @@ mod tests {
                 "一緒に",
             ),
         ] {
-            let err = launch(&config, F, "local", "r", "ok", place, None, "go").unwrap_err();
+            let err = launch(&config, F, "local", "r", "ok", place, &[], None, "go").unwrap_err();
             assert!(err.error.contains(word), "{place:?}: {}", err.error);
             assert!(err.step.is_none(), "{place:?}");
         }
@@ -8076,6 +8222,7 @@ mod tests {
             "r",
             "ok",
             on_branch("feature/a"),
+            &[],
             None,
             "go",
         )
@@ -9969,7 +10116,18 @@ mod tests {
         let mut child = wanted("a", "x");
         child.environment = String::new();
         assert!(plan(&config, F, &[child]).is_err());
-        assert!(launch(&config, F, "", "x", "a", on_branch("feature/a"), None, "go").is_err());
+        assert!(launch(
+            &config,
+            F,
+            "",
+            "x",
+            "a",
+            on_branch("feature/a"),
+            &[],
+            None,
+            "go"
+        )
+        .is_err());
         assert!(read_children(&config, F).is_empty());
     }
 
@@ -9982,7 +10140,6 @@ mod tests {
                     id: format!("id-{n}"),
                     name: (*n).into(),
                     path: format!("/w/{n}"),
-                    worktree_base_path: String::new(),
                 })
                 .collect()
         };
@@ -11062,7 +11219,6 @@ mod tests {
                 id: environment.into(),
                 name: environment.into(),
                 path: format!("/w/{environment}"),
-                worktree_base_path: String::new(),
             }])
         };
         let results = read_each_repos(&["local", "b", "a"], &read);
@@ -12231,407 +12387,12 @@ mod tests {
         assert_eq!(refusal_text(&Refusal::from("だめ".to_owned())), "だめ");
     }
 
-    // ---- the worktrees are made under the base: `~/.local/share/tsunagiai/worktrees` on this Mac (#1559) and on the PC of a saved environment, which tells it (#1560) ----
-
-    const MAC_BASE: &str = "/Users/me/.local/share/tsunagiai/worktrees";
-    /// The place that the PC of a saved environment tells.
-    const PC_BASE: &str = "/home/pc/.local/share/tsunagiai/worktrees";
-
-    /// `worktree_base` with the home folder `/Users/me` on this Mac, and the place `PC_BASE` as the PC of a saved environment tells it.
-    fn base_of(environment: &str) -> Result<String, String> {
-        if environment == LOCAL {
-            local_worktree_base_in(Some(Path::new("/Users/me")))
-        } else {
-            Ok(PC_BASE.to_owned())
-        }
-    }
-
-    fn repo_with_base(base: &str) -> Repo {
-        Repo {
-            id: "repo-1".into(),
-            name: "api".into(),
-            path: "/w/api".into(),
-            worktree_base_path: base.into(),
-        }
-    }
-
-    #[test]
-    fn the_worktree_base_of_a_pc_is_under_its_home_folder() {
-        assert_eq!(
-            local_worktree_base_in(Some(Path::new("/Users/me"))).as_deref(),
-            Ok(MAC_BASE)
-        );
-        assert_eq!(
-            local_worktree_base_in(Some(Path::new("/home/pc"))).as_deref(),
-            Ok(PC_BASE)
-        );
-        // No home folder, or one that is not absolute, gives no place.
-        for home in [None, Some(Path::new("")), Some(Path::new("me"))] {
-            let err = local_worktree_base_in(home).unwrap_err();
-            assert!(err.contains("HOME"), "{err}");
-        }
-    }
-
-    #[test]
-    fn a_saved_environment_with_no_pinned_server_gives_no_place() {
-        // No server of the environment is pinned in this folder: no place, and the reason is in Japanese.
-        let config = temp_dir("base-no-pin");
-        std::fs::create_dir_all(&config).unwrap();
-        let runtime = tokio::runtime::Runtime::new().unwrap();
-        let err = runtime
-            .block_on(async {
-                let config = config.clone();
-                tokio::task::spawn_blocking(move || worktree_base(&config, "mac-studio")).await
-            })
-            .unwrap()
-            .unwrap_err();
-        assert!(
-            err.contains("mac-studio") && err.contains("置き場所"),
-            "{err}"
-        );
-        std::fs::remove_dir_all(&config).unwrap();
-    }
-
     #[test]
     fn a_childs_worktree_is_named_by_its_formation_and_its_own_name() {
         assert_eq!(worktree_name("alpha", "web-2"), "alpha-web-2");
         // Both names are at most 40 characters (`check_name`), so the worktree's name has at most 81.
         let longest = "a".repeat(NAME_LIMIT);
         assert_eq!(worktree_name(&longest, &longest).len(), 2 * NAME_LIMIT + 1);
-    }
-
-    #[test]
-    fn the_worktree_base_is_set_when_it_is_the_base_asked_for() {
-        // On this Mac: the absolute base, with or without a trailing slash.
-        for current in [
-            MAC_BASE,
-            "/Users/me/.local/share/tsunagiai/worktrees/",
-            " /Users/me/.local/share/tsunagiai/worktrees ",
-        ] {
-            assert!(worktree_base_is_set(current, MAC_BASE), "{current:?}");
-        }
-        for current in [
-            "",
-            // The base before #1559, relative or absolute in the repository.
-            ".claude/worktrees",
-            "/w/api/.claude/worktrees",
-            "/home/me/orca/workspaces",
-            "/Users/me/.local/share/tsunagiai/worktrees-old",
-            "/Users/me/.local/share/tsunagiai",
-            "/Users/other/.local/share/tsunagiai/worktrees",
-        ] {
-            assert!(!worktree_base_is_set(current, MAC_BASE), "{current:?}");
-        }
-    }
-
-    #[test]
-    fn the_worktree_base_is_set_with_the_repository_id_and_in_its_environment() {
-        assert_eq!(
-            worktree_base_args("repo-1", MAC_BASE, LOCAL),
-            [
-                "project",
-                "setup-update",
-                "--setup=repo-1",
-                "--worktree-base-path=/Users/me/.local/share/tsunagiai/worktrees",
-                "--json",
-                "--environment=local",
-            ]
-        );
-        assert_eq!(
-            worktree_base_args("repo-2", PC_BASE, "mac-studio"),
-            [
-                "project",
-                "setup-update",
-                "--setup=repo-2",
-                "--worktree-base-path=/home/pc/.local/share/tsunagiai/worktrees",
-                "--json",
-                "--environment=mac-studio",
-            ]
-        );
-    }
-
-    #[test]
-    fn the_repository_list_carries_its_worktree_base() {
-        let list = repos_of(&json!({"repos": [
-            {"id": "a", "displayName": "a", "path": "/w/a", "worktreeBasePath": "/w/a/.claude/worktrees"},
-            {"id": "b", "displayName": "b", "path": "/w/b"},
-        ]}));
-        assert_eq!(list[0].worktree_base_path, "/w/a/.claude/worktrees");
-        assert_eq!(list[1].worktree_base_path, "");
-    }
-
-    #[test]
-    fn a_worktree_made_on_this_mac_must_be_under_its_worktree_base() {
-        for path in [
-            "/Users/me/.local/share/tsunagiai/worktrees/api/fm-a",
-            "/Users/me/.local/share/tsunagiai/worktrees/api",
-        ] {
-            assert!(check_worktree_place(path, MAC_BASE).is_ok(), "{path}");
-        }
-        for path in [
-            // The folder of the repository (the base before #1559), Orca's own workspace folder, the base itself, and look-alikes.
-            "/w/api/.claude/worktrees/api/a",
-            "/home/me/orca/workspaces/api/a",
-            "/Users/me/.local/share/tsunagiai/worktrees",
-            "/Users/me/.local/share/tsunagiai/worktrees/",
-            "/Users/me/.local/share/tsunagiai/worktrees-x/a",
-            "/Users/me/.local/share/tsunagiai",
-            "/Users/me/.local/share/tsunagiai/worktrees/../../a",
-            "/Users/me/.local/share/tsunagiai/worktrees/./a",
-            "/Users/other/.local/share/tsunagiai/worktrees/a",
-            "/w/api",
-        ] {
-            let err = check_worktree_place(path, MAC_BASE).unwrap_err();
-            assert!(err.contains(path) && err.contains(MAC_BASE), "{err}");
-        }
-    }
-
-    #[test]
-    fn a_worktree_made_in_a_saved_environment_must_be_under_its_pcs_worktree_base() {
-        for path in [
-            "/home/pc/.local/share/tsunagiai/worktrees/api/a",
-            "/home/pc/.local/share/tsunagiai/worktrees/a",
-        ] {
-            assert!(check_worktree_place(path, PC_BASE).is_ok(), "{path}");
-        }
-        for path in [
-            // Orca's own workspace folder, the repository itself, the base itself, this Mac's base, and look-alikes.
-            "/home/me/orca/workspaces/api/a",
-            "/w/api",
-            "/home/pc/.local/share/tsunagiai/worktrees",
-            "/home/pc/.local/share/tsunagiai/worktrees/",
-            "/home/pc/.local/share/tsunagiai/worktrees-x/a",
-            "/home/pc/.local/share/tsunagiai",
-            "/home/pc/.local/share/tsunagiai/worktrees/../../a",
-            "/home/pc/.local/share/tsunagiai/worktrees/./a",
-            "/home/other/.local/share/tsunagiai/worktrees/a",
-            "/w/api/.claude/worktrees/api/a",
-            "/Users/me/.local/share/tsunagiai/worktrees/api/a",
-        ] {
-            let err = check_worktree_place(path, PC_BASE).unwrap_err();
-            assert!(err.contains(path) && err.contains(PC_BASE), "{err}");
-        }
-    }
-
-    #[test]
-    fn the_worktree_base_is_written_only_when_it_is_not_set() {
-        const PREVIOUS: &str = ".claude/worktrees";
-        let orca = Calls::new();
-        // Already set: this Mac's base and a saved environment's base, as they are.
-        for (current, base, environment) in [
-            (MAC_BASE, MAC_BASE, LOCAL),
-            (PC_BASE, PC_BASE, "mac-studio"),
-        ] {
-            let set = settle_worktree_base(&repo_with_base(current), base, environment, &|a| {
-                orca.run(a)
-            });
-            assert_eq!(set, Ok(false), "{current:?}");
-        }
-        assert!(orca.0.borrow().is_empty());
-        // Not set: empty, somewhere else, and the previous base of this Mac, which is set again.
-        for current in ["", "/home/me/orca/workspaces", PREVIOUS] {
-            let set =
-                settle_worktree_base(&repo_with_base(current), MAC_BASE, LOCAL, &|a| orca.run(a));
-            assert_eq!(set, Ok(true), "{current:?}");
-        }
-        let set =
-            settle_worktree_base(&repo_with_base(""), PC_BASE, "mac-studio", &|a| orca.run(a));
-        assert_eq!(set, Ok(true));
-        let calls = orca.0.borrow();
-        assert_eq!(calls.len(), 4);
-        assert_eq!(calls[0], worktree_base_args("repo-1", MAC_BASE, LOCAL));
-        assert_eq!(
-            calls[3],
-            worktree_base_args("repo-1", PC_BASE, "mac-studio")
-        );
-        // A failure of Orca is the message, and the launch stops before the worktree.
-        let failed = settle_worktree_base(&repo_with_base(""), MAC_BASE, LOCAL, &|_| {
-            Err("だめ".to_owned())
-        });
-        assert_eq!(failed, Err("だめ".to_owned()));
-        let refusal = prepare_repo(&repo_with_base(""), MAC_BASE, LOCAL, &|_| {
-            Err("だめ".to_owned())
-        })
-        .unwrap_err();
-        assert_eq!(refusal.step, Some(STEP_WORKTREE_BASE));
-    }
-
-    #[test]
-    fn the_projects_of_a_formation_get_the_worktree_base_once_for_each_environments_list() {
-        let reads = std::cell::RefCell::new(Vec::new());
-        let read = |environment: &str| {
-            reads.borrow_mut().push(environment.to_owned());
-            Ok(vec![
-                repo_with_base(""),
-                Repo {
-                    id: "repo-2".into(),
-                    name: "web".into(),
-                    path: "/w/web".into(),
-                    worktree_base_path: MAC_BASE.into(),
-                },
-                Repo {
-                    id: "repo-3".into(),
-                    name: "old".into(),
-                    path: "/w/old".into(),
-                    worktree_base_path: ".claude/worktrees".into(),
-                },
-            ])
-        };
-        let orca = Calls::new();
-        settle_projects(
-            &[
-                project(LOCAL, "api"),
-                project(LOCAL, "web"),
-                // The previous base of this Mac is set again to the new place.
-                project(LOCAL, "old"),
-                project("mac-studio", "api"),
-                // The previous relative base of a saved environment is set again to the place its PC tells.
-                project("mac-studio", "old"),
-                // A repository the list lacks was checked before; it is skipped here.
-                project(LOCAL, "gone"),
-            ],
-            &base_of,
-            &read,
-            &|a| orca.run(a),
-        )
-        .unwrap();
-        assert_eq!(*reads.borrow(), ["local", "mac-studio"]);
-        assert_eq!(
-            *orca.0.borrow(),
-            [
-                worktree_base_args("repo-1", MAC_BASE, LOCAL),
-                worktree_base_args("repo-3", MAC_BASE, LOCAL),
-                worktree_base_args("repo-1", PC_BASE, "mac-studio"),
-                worktree_base_args("repo-3", PC_BASE, "mac-studio"),
-            ]
-        );
-        let err = settle_projects(
-            &[project(LOCAL, "api")],
-            &base_of,
-            &|_| Err("no orca".to_owned()),
-            &|a| orca.run(a),
-        )
-        .unwrap_err();
-        assert!(err.contains("no orca"), "{err}");
-        // A PC with no place to set (this Mac without a home folder, a saved environment whose PC does not tell its place) gets nothing written, and the repository is named.
-        let before = orca.0.borrow().len();
-        for (environment, said) in [(LOCAL, "HOME"), ("mac-studio", "答えません")] {
-            let err = settle_projects(
-                &[project(environment, "api")],
-                &|environment| {
-                    if environment == LOCAL {
-                        local_worktree_base_in(None)
-                    } else {
-                        Err("答えません".to_owned())
-                    }
-                },
-                &read,
-                &|a| orca.run(a),
-            )
-            .unwrap_err();
-            assert!(err.contains(said) && err.contains("api"), "{err}");
-        }
-        assert_eq!(orca.0.borrow().len(), before);
-    }
-
-    #[test]
-    fn a_setting_that_fails_names_the_repositories_that_were_changed_before_it() {
-        let other = |id: &str, name: &str| Repo {
-            id: id.into(),
-            name: name.into(),
-            path: format!("/w/{name}"),
-            worktree_base_path: String::new(),
-        };
-        let read = |_: &str| Ok(vec![other("repo-1", "api"), other("repo-2", "web")]);
-        // `api` is set, then Orca refuses `web`.
-        let write = |args: &[String]| {
-            if *args == worktree_base_args("repo-2", PC_BASE, "mac-studio") {
-                Err("拒みました".to_owned())
-            } else {
-                Ok(json!({}))
-            }
-        };
-        let err = settle_projects(
-            &[project("mac-studio", "api"), project("mac-studio", "web")],
-            &base_of,
-            &read,
-            &write,
-        )
-        .unwrap_err();
-        assert!(err.contains("web") && err.contains("拒みました"), "{err}");
-        assert!(err.contains("api（mac-studio）"), "{err}");
-        // The first one fails: nothing was changed, and nothing is said of it.
-        let err =
-            settle_projects(&[project("mac-studio", "web")], &base_of, &read, &write).unwrap_err();
-        assert!(!err.contains("戻していません"), "{err}");
-    }
-
-    #[test]
-    fn a_formation_whose_projects_cannot_be_set_up_is_not_made() {
-        let config = temp_dir("create-settle");
-        let read = |_: &str| Ok(vec![repo_with_base("")]);
-        let view = view_of(vec![EnvironmentView {
-            environment: LOCAL.into(),
-            id: None,
-            ok: true,
-            repos: Some(vec![RepoView {
-                name: "api".into(),
-                path: "/w/api".into(),
-            }]),
-            error: None,
-            label: None,
-        }]);
-        let orca = Calls::new();
-        let made = create_and_settle(
-            &config,
-            "alpha",
-            &[project(LOCAL, "api")],
-            &view,
-            1,
-            &base_of,
-            &read,
-            &|a| orca.run(a),
-        )
-        .unwrap();
-        assert_eq!(made.name, "alpha");
-        assert_eq!(
-            *orca.0.borrow(),
-            [worktree_base_args("repo-1", MAC_BASE, LOCAL)]
-        );
-        assert!(dir(&config, "alpha").is_dir());
-        // Orca refuses the setting: the folder of the formation is taken back, and the name is free again.
-        let err = create_and_settle(
-            &config,
-            "beta",
-            &[project(LOCAL, "api")],
-            &view,
-            1,
-            &base_of,
-            &read,
-            &|_| Err("setup が見つかりません".to_owned()),
-        )
-        .unwrap_err();
-        assert!(
-            err.contains("beta") && err.contains("setup が見つかりません"),
-            "{err}"
-        );
-        assert!(!dir(&config, "beta").exists());
-        assert!(create_with(&config, "beta", &[], &view, 2).is_ok());
-        // A name that is refused makes nothing and sets nothing.
-        let before = orca.0.borrow().len();
-        assert!(create_and_settle(
-            &config,
-            "alpha",
-            &[project(LOCAL, "api")],
-            &view,
-            1,
-            &base_of,
-            &read,
-            &|a| orca.run(a)
-        )
-        .is_err());
-        assert_eq!(orca.0.borrow().len(), before);
-        std::fs::remove_dir_all(&config).unwrap();
     }
 
     #[test]
@@ -13017,6 +12778,37 @@ mod tests {
                 run_blocking(file_content(&mut orca, &chosen(), "a.bin", None, None)).unwrap_err();
             assert_eq!(err.step, Some(STEP_FILE));
             assert!(err.data.unwrap()["output"].is_string());
+        }
+    }
+
+    #[test]
+    fn the_mcp_json_of_a_saved_environments_child_is_read_with_files_read_and_a_missing_one_is_none(
+    ) {
+        let mcp_json = r#"{"mcpServers": {"figma": {"url": "https://mcp.figma.com/mcp/"}, "mine": {"url": "https://m.test"}}}"#;
+        let mut orca = ReadRpc::with(vec![(
+            "files.read",
+            Ok(json!({"content": mcp_json, "truncated": false})),
+        )]);
+        let text = run_blocking(mcp_json_text(&mut orca, "/srv/w/a")).unwrap();
+        assert_eq!(text, mcp_json);
+        assert_eq!(orca.calls[0].1["worktree"], "path:/srv/w/a");
+        assert_eq!(orca.calls[0].1["relativePath"], ".mcp.json");
+        // Only the server with the address of a plugin's server is disabled.
+        let plugin = [crate::plugins::PluginServer {
+            name: "plugin:p:figma".to_owned(),
+            url: Some("https://mcp.figma.com/mcp".to_owned()),
+        }];
+        assert_eq!(
+            crate::plugins::overlapping_servers(&[text], &plugin),
+            ["figma"]
+        );
+        // A file that is not there, or that cannot be read, gives no text.
+        for answer in [
+            Err(orca_error("Orca がエラーを返しました", "not_found")),
+            Ok(json!({"content": "x", "truncated": true})),
+        ] {
+            let mut gone = ReadRpc::with(vec![("files.read", answer)]);
+            assert_eq!(run_blocking(mcp_json_text(&mut gone, "/srv/w/a")), None);
         }
     }
 
@@ -14083,7 +13875,6 @@ mod tests {
                 client_public: public_of(&CLIENT_SECRET),
                 version: "1.2.3".into(),
                 plugins: Err("プラグインのフォルダがありません".to_owned()),
-                worktrees: Err("worktree の置き場所がありません".to_owned()),
             };
             let task = tokio::spawn(async move {
                 serve(tokio::net::TcpListener::from_std(listener).unwrap(), setup).await;
@@ -15202,22 +14993,6 @@ mod tests {
     }
 
     #[test]
-    fn remote_plugins_dir_derives_plugins_folder_from_worktree_base() {
-        assert_eq!(
-            remote_plugins_dir("/Users/pc/.local/share/tsunagiai/worktrees").unwrap(),
-            PathBuf::from("/Users/pc/.local/share/tsunagiai/plugins")
-        );
-        for bad in [
-            "/.local/share/tsunagiai/worktrees",
-            "relative/.local/share/tsunagiai/worktrees",
-            "/Users/pc/other",
-            "",
-        ] {
-            assert!(remote_plugins_dir(bad).is_err(), "{bad}");
-        }
-    }
-
-    #[test]
     fn remote_child_settings_has_figma_permissions_remote_deny_and_medium_effort() {
         let config = temp_dir("remote-settings");
         let local_plugins = config.join("local-plugins");
@@ -15236,10 +15011,11 @@ mod tests {
         let permissions =
             crate::plugins::agent_permissions_for(&local_plugins, remote_plugins).unwrap();
         let parsed: Value =
-            serde_json::from_str(&remote_child_settings(&permissions, &[])).unwrap();
+            serde_json::from_str(&remote_child_settings(&permissions, &[], &[])).unwrap();
         assert_eq!(parsed["effortLevel"], "medium");
-        // With no added directory the key is left out.
+        // With no added directory and no server to disable the keys are left out.
         assert!(parsed["permissions"].get("additionalDirectories").is_none());
+        assert!(parsed.get("disabledMcpjsonServers").is_none());
         assert!(parsed["permissions"]["allow"][0]
             .as_str()
             .unwrap()
@@ -15251,7 +15027,7 @@ mod tests {
         // The added directories (#1735) go into `permissions` and leave the rest as it was.
         let added = ["/srv/api".to_owned(), "/srv/w/api-req".to_owned()];
         let with: Value =
-            serde_json::from_str(&remote_child_settings(&permissions, &added)).unwrap();
+            serde_json::from_str(&remote_child_settings(&permissions, &added, &[])).unwrap();
         assert_eq!(
             with["permissions"]["additionalDirectories"],
             json!(["/srv/api", "/srv/w/api-req"])
@@ -15259,6 +15035,12 @@ mod tests {
         assert_eq!(with["permissions"]["allow"], parsed["permissions"]["allow"]);
         assert_eq!(with["permissions"]["deny"], parsed["permissions"]["deny"]);
         assert_eq!(with["effortLevel"], "medium");
+        // The servers of the child's `.mcp.json` that the plugins have too are disabled by name, at the top of the file.
+        let disabled = ["atlassian".to_owned(), "figma".to_owned()];
+        let off: Value =
+            serde_json::from_str(&remote_child_settings(&permissions, &added, &disabled)).unwrap();
+        assert_eq!(off["disabledMcpjsonServers"], json!(["atlassian", "figma"]));
+        assert_eq!(off["permissions"], with["permissions"]);
         std::fs::remove_dir_all(&config).unwrap();
     }
 
@@ -16419,7 +16201,6 @@ mod tests {
             id: format!("id-{name}"),
             name: name.into(),
             path,
-            worktree_base_path: String::new(),
         };
         let repos = vec![
             mk("real", existing.to_string_lossy().into_owned()),
@@ -16471,7 +16252,6 @@ mod tests {
             id: format!("id-{name}"),
             name: name.into(),
             path: path.into(),
-            worktree_base_path: String::new(),
         };
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()

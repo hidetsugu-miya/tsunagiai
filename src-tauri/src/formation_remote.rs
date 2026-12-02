@@ -961,37 +961,37 @@ pub async fn connect_with_pin_within(
     Client::connect_within(&host, formation_server::PORT, secret, key, deadline).await
 }
 
-/// How long the ask for the place of a PC's worktrees may take, the connection included.
-const WORKTREE_BASE_WAIT: Duration = Duration::from_secs(30);
+/// How long the ask for the plugins' folder of a PC may take, the connection included.
+const PLUGINS_DIR_WAIT: Duration = Duration::from_secs(30);
 
-/// The place of the worktrees that the server of `environment` tells (`worktrees.base`, A-37), checked by `check_worktree_base`. It connects with the pinned key only and starts or places nothing, so an environment with no pinned key, a server that does not run and an answer that is not the place all give no place (the reason is in Japanese), and the caller makes nothing. Run it on a thread that may block, inside the runtime.
-pub fn worktree_base_from_here(config: &Path, environment: &str) -> Result<String, String> {
+/// The folder of the owner's plugins that the server of `environment` tells (`plugins.dir`, A-37), checked by `check_plugins_dir`: the PC works it out from its own home folder. It connects with the pinned key only and starts or places nothing, so an environment with no pinned key, a server that does not run and an answer that is not the folder all give no folder (the reason is in Japanese), and the caller makes nothing. Run it on a thread that may block, inside the runtime.
+pub fn plugins_dir_from_here(config: &Path, environment: &str) -> Result<String, String> {
     let work = async {
         let mut client = connect_pinned(config, environment).await?;
-        client.worktrees_base().await
+        client.plugins_dir().await
     };
     tokio::runtime::Handle::current()
-        .block_on(async { tokio::time::timeout(WORKTREE_BASE_WAIT, work).await })
+        .block_on(async { tokio::time::timeout(PLUGINS_DIR_WAIT, work).await })
         .unwrap_or_else(|_| Err("時間内に答えませんでした".to_owned()))
-        .and_then(|base| check_worktree_base(&base))
+        .and_then(|dir| check_plugins_dir(&dir))
         .map_err(|e| {
-            format!("環境「{environment}」の PC の worktree の置き場所を受け取れません: {e}")
+            format!("環境「{environment}」の PC のプラグインのフォルダを受け取れません: {e}")
         })
 }
 
-/// The place a PC told for its worktrees, when it is one that its server gives: an absolute path with no empty, `.` or `..` part and no control character, that ends with `/.local/share/tsunagiai/worktrees` (`formation::LOCAL_WORKTREE_FOLDERS` under the PC's home folder). The app sets it as Orca's worktree base and checks the worktrees against it, so anything else is refused.
-fn check_worktree_base(base: &str) -> Result<String, String> {
-    let suffix = format!("/{}", formation::LOCAL_WORKTREE_FOLDERS.join("/"));
-    let plain = base
+/// The folder a PC told for its plugins, when it is one that its server gives: an absolute path with no empty, `.` or `..` part and no control character, that ends with `/.local/share/tsunagiai/plugins` (`plugins::FOLDERS` under the PC's home folder). The app writes the rule that denies editing it into the child's settings, so anything else is refused.
+fn check_plugins_dir(dir: &str) -> Result<String, String> {
+    let suffix = format!("/{}", crate::plugins::FOLDERS.join("/"));
+    let plain = dir
         .strip_prefix('/')
         .is_some_and(|rest| rest.split('/').all(|part| !matches!(part, "" | "." | "..")));
-    if !plain || base.chars().any(char::is_control) || !base.ends_with(&suffix) {
+    if !plain || dir.chars().any(char::is_control) || !dir.ends_with(&suffix) {
         return Err(format!(
-            "PC が答えた置き場所「{}」は、絶対パスの {suffix} ではありません",
-            base.chars().take(200).collect::<String>()
+            "PC が答えたフォルダ「{}」は、絶対パスの {suffix} ではありません",
+            dir.chars().take(200).collect::<String>()
         ));
     }
-    Ok(base.to_owned())
+    Ok(dir.to_owned())
 }
 
 /// Reads the pinned server of `environment`: the owner must have allowed it.
@@ -1539,48 +1539,49 @@ mod tests {
     // ---- the pieces of a command ----
 
     #[test]
-    fn the_place_a_pc_tells_for_its_worktrees_is_its_own_absolute_folder_and_nothing_else() {
+    fn the_folder_a_pc_tells_for_its_plugins_is_its_own_absolute_folder_and_nothing_else() {
         for ok in [
-            "/home/pc/.local/share/tsunagiai/worktrees",
-            "/Users/me/.local/share/tsunagiai/worktrees",
-            "/.local/share/tsunagiai/worktrees",
-            "/home/a b/.local/share/tsunagiai/worktrees",
+            "/home/pc/.local/share/tsunagiai/plugins",
+            "/Users/me/.local/share/tsunagiai/plugins",
+            "/.local/share/tsunagiai/plugins",
+            "/home/a b/.local/share/tsunagiai/plugins",
         ] {
-            assert_eq!(check_worktree_base(ok).as_deref(), Ok(ok), "{ok}");
+            assert_eq!(check_plugins_dir(ok).as_deref(), Ok(ok), "{ok}");
         }
         for bad in [
             // Empty, relative, and the repository's own folder.
             "",
-            ".claude/worktrees",
-            ".local/share/tsunagiai/worktrees",
-            "home/pc/.local/share/tsunagiai/worktrees",
-            "/w/api/.claude/worktrees",
-            // Somewhere else, or only a part of the place.
+            ".claude/plugins",
+            ".local/share/tsunagiai/plugins",
+            "home/pc/.local/share/tsunagiai/plugins",
+            "/w/api/.claude/plugins",
+            // Somewhere else, or only a part of the folder.
             "/home/pc",
             "/home/pc/.local/share/tsunagiai",
-            "/home/pc/.local/share/tsunagiai/worktrees-x",
-            "/home/pc/.local/share/tsunagiai/worktrees/a",
-            "/home/pc/.local/share/tsunagiai/worktrees/",
-            "/home/pc/.local/share/other/worktrees",
-            "worktrees",
+            "/home/pc/.local/share/tsunagiai/worktrees",
+            "/home/pc/.local/share/tsunagiai/plugins-x",
+            "/home/pc/.local/share/tsunagiai/plugins/a",
+            "/home/pc/.local/share/tsunagiai/plugins/",
+            "/home/pc/.local/share/other/plugins",
+            "plugins",
             "/",
             // An empty, `.` or `..` part, and a control character.
-            "/home//pc/.local/share/tsunagiai/worktrees",
-            "/home/./pc/.local/share/tsunagiai/worktrees",
-            "/home/../etc/.local/share/tsunagiai/worktrees",
-            "/home/pc/.local/share/tsunagiai/worktrees/..",
-            "/home/pc\n/.local/share/tsunagiai/worktrees",
-            "/home/pc/.local/share/tsunagiai/worktrees\0",
+            "/home//pc/.local/share/tsunagiai/plugins",
+            "/home/./pc/.local/share/tsunagiai/plugins",
+            "/home/../etc/.local/share/tsunagiai/plugins",
+            "/home/pc/.local/share/tsunagiai/plugins/..",
+            "/home/pc\n/.local/share/tsunagiai/plugins",
+            "/home/pc/.local/share/tsunagiai/plugins\0",
         ] {
-            let err = check_worktree_base(bad).unwrap_err();
+            let err = check_plugins_dir(bad).unwrap_err();
             assert!(
-                err.contains("/.local/share/tsunagiai/worktrees"),
+                err.contains("/.local/share/tsunagiai/plugins"),
                 "{bad:?}: {err}"
             );
         }
         // A long answer is quoted in part only.
         let long = "/".to_owned() + &"a".repeat(5000);
-        assert!(check_worktree_base(&long).unwrap_err().len() < 600);
+        assert!(check_plugins_dir(&long).unwrap_err().len() < 600);
     }
 
     #[test]
@@ -2645,7 +2646,6 @@ mod tests {
             client_public,
             version: version.to_owned(),
             plugins: Err("プラグインのフォルダがありません".to_owned()),
-            worktrees: Err("worktree の置き場所がありません".to_owned()),
         };
         tokio::spawn(async move {
             serve(TcpListener::from_std(listener).unwrap(), setup).await;
@@ -3002,7 +3002,6 @@ mod tests {
             client_public,
             version: "1.2.3".to_owned(),
             plugins: Err("プラグインのフォルダがありません".to_owned()),
-            worktrees: Err("worktree の置き場所がありません".to_owned()),
         };
         let hub = Hub::new();
         let task = tokio::spawn(serve_with(
