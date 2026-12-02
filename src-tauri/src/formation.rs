@@ -24,7 +24,7 @@ use crate::{
     formation_mcp, formation_message,
     formation_page::{self, PageRecord, PendingPage},
     formation_remote,
-    formation_server::{Client, RemoteChildren},
+    formation_server::{Client, RemoteChildren, WorktreeGit},
     orca,
     orca_attach::{worktree_params, Rpc},
     orca_files::{
@@ -3490,7 +3490,7 @@ fn close_shells(path: &str, environment: &str) -> usize {
         .count()
 }
 
-fn git(args: &[String]) -> Result<String, String> {
+pub(crate) fn git(args: &[String]) -> Result<String, String> {
     let out = Command::new("git")
         .args(args)
         .env("GIT_OPTIONAL_LOCKS", "0")
@@ -3508,7 +3508,7 @@ fn git(args: &[String]) -> Result<String, String> {
 }
 
 /// Whether the worktree the record names is one of `orca worktree ps` (its `result`) and is not the repository's own folder. The branch is not compared: a child may switch it, and it is a part of the record that the orchestrator can write. The record is a file the orchestrator can write, so nothing is removed on its word alone.
-fn is_listed(ps: &Value, path: &str) -> bool {
+pub(crate) fn is_listed(ps: &Value, path: &str) -> bool {
     orca::worktrees_of(ps)
         .iter()
         .any(|w| w.path == path && !w.is_main)
@@ -3559,8 +3559,73 @@ fn has_remote(remotes: &str) -> bool {
     !remotes.trim().is_empty()
 }
 
+/// The git of a worktree at `path` as `close_refusal` takes it: the text of `git status --porcelain` and the text of `git rev-list HEAD --not --remotes`, which is not asked of a repository with no remote (`has_remote`). `run` is `git`. A child of this Mac and a child of a saved environment (the server of its PC answers `worktree.git` with this) are judged by the same three asks, so that they cannot differ.
+pub(crate) fn git_texts(
+    path: &str,
+    run: &dyn Fn(&[String]) -> Result<String, String>,
+) -> Result<(String, String), String> {
+    let status = run(&git_status_args(path))?;
+    let remotes = run(&git_remote_args(path))?;
+    let unpushed = if has_remote(&remotes) {
+        run(&git_unpushed_args(path))?
+    } else {
+        String::new()
+    };
+    Ok((status, unpushed))
+}
+
+/// `git_texts` run with the `git` of this machine.
+pub(crate) fn local_git_texts(path: &str) -> Result<(String, String), String> {
+    git_texts(path, &git)
+}
+
+/// The first lines of a text of git, as `close_refusal` quotes them (the rest is not shown, so the server of a PC sends no more).
+pub(crate) fn quoted_lines(text: &str) -> String {
+    first_lines(text).join("\n")
+}
+
 /// The answers of `git.status` and `git.history` (their `result`), or why they could not be had.
 type GitAnswers = Result<(Value, Value), String>;
+
+/// How the git of a worktree of a saved environment was read, for `inspect_child`.
+#[derive(Clone, Debug, PartialEq)]
+enum RemoteGit {
+    /// The server of that PC read it (`worktree.git`): the texts `close_refusal` takes, or the reason it could not (it refused, or its answer was not of the form). That is not read again through Orca: what the server says stops the close.
+    Server(Result<WorktreeGit, String>),
+    /// Orca's runtime read it (`orca_git_of`), because the server was not reached.
+    Orca(GitAnswers),
+}
+
+impl RemoteGit {
+    /// The texts of `close_refusal`, or what cannot be told.
+    fn texts(self) -> Result<(String, String), String> {
+        match self {
+            Self::Server(read) => read.map(|git| (git.status, git.unpushed)),
+            Self::Orca(read) => {
+                read.and_then(|(status, history)| remote_git_text(&status, &history))
+            }
+        }
+    }
+}
+
+/// `server` is what the server of the PC said (`formation_remote::worktree_git_from_here`; `None`: it was not reached, or does not know the method) and `orca` reads the git through Orca's runtime. Only a server that was not reached gives way to Orca: one that answered, or refused, decides.
+fn remote_git_by(
+    server: Option<Result<WorktreeGit, String>>,
+    orca: impl FnOnce() -> GitAnswers,
+) -> RemoteGit {
+    match server {
+        Some(read) => RemoteGit::Server(read),
+        None => RemoteGit::Orca(orca()),
+    }
+}
+
+/// The git of the worktree at `path` of the saved environment `environment`: from the server of its PC when the app is connected to it, else through its Orca (`orca_git_of`). From a thread of `spawn_blocking`.
+fn git_of_pc(config: &Path, environment: &str, path: &str) -> RemoteGit {
+    remote_git_by(
+        crate::formation_remote::worktree_git_from_here(config, environment, path),
+        || orca_git_of(environment, path),
+    )
+}
 
 /// What Orca's runtime says of the git of the worktree at `path` in a saved environment: `git.status` (the changed and untracked files, and the state of the upstream) and `git.history` (its `remoteRef`, the upstream as Orca names it), over one connection. The CLI of Orca has no read of them, and a worktree of another machine is out of reach of `git`. They are the calls of Orca's own window, as `orca_files.rs` makes them, and not a public interface. From a thread of `spawn_blocking`.
 fn orca_git_of(environment: &str, path: &str) -> GitAnswers {
@@ -3635,7 +3700,7 @@ fn remote_git_text(status: &Value, history: &Value) -> Result<(String, String), 
 }
 
 /// Closes a child: its terminal and its worktree with its branch, and its entry of the record. A folder of `formation_folder` (`Launch::folder_only`) is closed the same way with no terminal: it has no handle, none is checked, asked about or closed, and its worktree goes under the same checks of git. A child that works in a folder that tsunagiai did not make (`Launch::created` is false) has only its terminal closed and its entry dropped: its folder, worktree and branch are never removed, and git is not asked (the answer has `folderKept: true`); its handle and environment are checked as any child's. A worktree with a change, an untracked file or a commit no remote has is not removed, and so is nothing else. A child that is only planned is dropped from the record.
-/// Every command of Orca goes to the child's environment. A child of a saved environment has its git read through that environment's Orca (`orca_git_of`, `remote_git_text`) and not through `git` on this Mac; what that cannot tell stops the close.
+/// Every command of Orca goes to the child's environment. A child of a saved environment has its git read by the server of its PC when the app is connected to it (`worktree.git`, `git_of_pc`), else through that environment's Orca (`orca_git_of`, `remote_git_text`), and not through `git` on this Mac; what that cannot tell stops the close.
 /// A child whose saved environment is gone (`orca environment list` was read and has no environment of the recorded name or id) has only its entry dropped, with no command of Orca: there is nothing of it to ask. A list that cannot be read, or a value that fits two saved environments, refuses as below.
 /// A worktree that is gone (the owner removed it in Orca) has only its terminal closed, when `orca worktree ps` lists an agent of the recorded pane under the recorded path, and its entry dropped. This Mac's worktree is gone when the folder is not on the disk; a saved environment's, which this Mac cannot see, when its `orca worktree ps` was read whole and lists no worktree of that path.
 /// The record is not trusted: the path and the handle must be well formed, the environment must be this Mac or exactly one saved environment, and `orca worktree ps` of it must list a worktree of that path that is not the repository's own folder, or nothing is deleted.
@@ -3648,7 +3713,7 @@ pub fn close(config: &Path, formation: &str, name: &str) -> Result<Value, Refusa
         None,
         &orca_read,
         &|args| orca::write(args),
-        &orca_git_of,
+        &|environment, path| git_of_pc(config, environment, path),
     )
 }
 
@@ -4162,7 +4227,7 @@ fn inspect_child(
     name: &str,
     force: Option<&[FormationShown]>,
     read: &dyn Fn(&[String]) -> Result<Value, String>,
-    git_of: &dyn Fn(&str, &str) -> GitAnswers,
+    git_of: &dyn Fn(&str, &str) -> RemoteGit,
 ) -> Result<Closing, Refusal> {
     let (agent, launch, environment) = match locate_child(config, formation, name, read)? {
         Located::Planned => return Ok(Closing::Planned),
@@ -4225,17 +4290,10 @@ fn inspect_child(
     // What the owner is shown of a child that git keeps is where it is (`kept_answer`), so that a force can name it.
     let looked = (|| {
         let (status, unpushed) = if environment == LOCAL {
-            let status = git(&git_status_args(path)).map_err(|e| Refusal::failed(STEP_GIT, e))?;
-            let remotes = git(&git_remote_args(path)).map_err(|e| Refusal::failed(STEP_GIT, e))?;
-            let unpushed = if has_remote(&remotes) {
-                git(&git_unpushed_args(path)).map_err(|e| Refusal::failed(STEP_GIT, e))?
-            } else {
-                String::new()
-            };
-            (status, unpushed)
+            local_git_texts(path).map_err(|e| Refusal::failed(STEP_GIT, e))?
         } else {
             git_of(&environment, path)
-                .and_then(|(status, history)| remote_git_text(&status, &history))
+                .texts()
                 .map_err(|e| {
                     Refusal::failed(STEP_GIT, e)
                         .saying("確かめられないので、何も消していません。消してよいか、オーナーに確かめてください")
@@ -4274,7 +4332,7 @@ fn close_with(
     force: Option<&[FormationShown]>,
     read: &dyn Fn(&[String]) -> Result<Value, String>,
     write: &dyn Fn(&[String]) -> Result<Value, String>,
-    git_of: &dyn Fn(&str, &str) -> GitAnswers,
+    git_of: &dyn Fn(&str, &str) -> RemoteGit,
 ) -> Result<Value, Refusal> {
     let closing = inspect_child(config, formation, name, force, read, git_of)?;
     let dropped = || update(config, formation, |old| Ok(without(old, name))).map(|_| ());
@@ -4498,7 +4556,7 @@ fn close_child_with(
     force: Option<&[FormationShown]>,
     read: &dyn Fn(&[String]) -> Result<Value, String>,
     write: &dyn Fn(&[String]) -> Result<Value, String>,
-    git_of: &dyn Fn(&str, &str) -> GitAnswers,
+    git_of: &dyn Fn(&str, &str) -> RemoteGit,
 ) -> Result<FormationCloseAnswer, String> {
     check_name(formation)?;
     match close_with(config, formation, name, force, read, write, git_of) {
@@ -6014,7 +6072,7 @@ fn delete_with(
     force: Option<&[FormationShown]>,
     read: &dyn Fn(&[String]) -> Result<Value, String>,
     write: &dyn Fn(&[String]) -> Result<Value, String>,
-    git_of: &dyn Fn(&str, &str) -> GitAnswers,
+    git_of: &dyn Fn(&str, &str) -> RemoteGit,
 ) -> Result<FormationDeleteAnswer, String> {
     check_name(formation)?;
     migrate_legacy(config)?;
@@ -6092,7 +6150,7 @@ fn delete_formation(
     formation: &str,
     force: Option<&[FormationShown]>,
     write: &dyn Fn(&[String]) -> Result<Value, String>,
-    git_of: &dyn Fn(&str, &str) -> GitAnswers,
+    git_of: &dyn Fn(&str, &str) -> RemoteGit,
     access: &Access<'_>,
 ) -> Result<FormationDeleteAnswer, String> {
     check_name(formation)?;
@@ -6119,7 +6177,7 @@ fn close_child_formation(
     name: &str,
     force: Option<&[FormationShown]>,
     write: &dyn Fn(&[String]) -> Result<Value, String>,
-    git_of: &dyn Fn(&str, &str) -> GitAnswers,
+    git_of: &dyn Fn(&str, &str) -> RemoteGit,
     access: &Access<'_>,
 ) -> Result<FormationCloseAnswer, String> {
     check_name(formation)?;
@@ -6477,7 +6535,7 @@ pub async fn formation_delete(
                 &name,
                 force.then_some(shown.as_slice()),
                 &|args| orca::write(args),
-                &orca_git_of,
+                &|environment, path| git_of_pc(&dir, environment, path),
                 access,
             )
         })
@@ -6509,7 +6567,7 @@ pub async fn formation_close_child(
                 &name,
                 force.then_some(shown.as_slice()),
                 &|args| orca::write(args),
-                &orca_git_of,
+                &|environment, path| git_of_pc(&dir, environment, path),
                 access,
             )
         })
@@ -8843,7 +8901,7 @@ mod tests {
     }
 
     /// The git of a saved environment, which a child of this Mac never asks for.
-    fn no_remote_git(_: &str, _: &str) -> GitAnswers {
+    fn no_remote_git(_: &str, _: &str) -> RemoteGit {
         panic!("the git of a saved environment is read only for a child of a saved environment")
     }
 
@@ -11125,6 +11183,16 @@ mod tests {
         ps: Result<Value, String>,
         git: GitAnswers,
     ) -> Closed {
+        close_saved_by(config, force, ps, RemoteGit::Orca(git))
+    }
+
+    /// The same, with the git read as `git` says (the server of the PC, or Orca).
+    fn close_saved_by(
+        config: &Path,
+        force: bool,
+        ps: Result<Value, String>,
+        git: RemoteGit,
+    ) -> Closed {
         let saved = Saved::new(ps);
         let orca = Calls::new();
         let asked = std::cell::RefCell::new(Vec::new());
@@ -11540,7 +11608,7 @@ mod tests {
                 forcing(force, name, REMOTE_PATH).as_deref(),
                 &|args| saved.read(args),
                 &|args| orca.run(args),
-                &|_, _| git.clone(),
+                &|_, _| RemoteGit::Orca(git.clone()),
             )
         };
         recorded_saved(&config, "mac-studio");
@@ -11601,7 +11669,7 @@ mod tests {
                 shown.as_deref(),
                 &|args| saved.read(args),
                 &|args| orca.run(args),
-                &|_, _| Ok(git_answers(entries.clone(), 0)),
+                &|_, _| RemoteGit::Orca(Ok(git_answers(entries.clone(), 0))),
             )
             .unwrap();
             assert!(!kept.closed, "{shown:?}");
@@ -11698,6 +11766,150 @@ mod tests {
             assert_eq!(names(&read_children(&config, F)), ["p", "a"]);
         }
         std::fs::remove_dir_all(&config).unwrap();
+    }
+
+    /// What the server of the PC answers (`worktree.git`) for a worktree.
+    fn server_git(status: &str, unpushed: &str) -> RemoteGit {
+        RemoteGit::Server(Ok(WorktreeGit {
+            status: status.into(),
+            unpushed: unpushed.into(),
+        }))
+    }
+
+    #[test]
+    fn a_child_of_a_saved_environment_is_closed_on_what_the_server_of_its_pc_says_of_its_git() {
+        let config = temp_dir("close-saved-server-clean");
+        recorded_saved(&config, "mac-studio");
+        // The server says nothing is kept (the upstream may be gone: it counts only the commits no remote has), so Orca's runtime is not asked.
+        let closed = close_saved_by(
+            &config,
+            false,
+            Ok(ps_with(remote_child())),
+            server_git("", ""),
+        );
+        let done = closed.done.unwrap();
+        assert_eq!(done["terminalClosed"], true);
+        assert_eq!(
+            closed
+                .writes
+                .iter()
+                .map(|w| w[..2].join(" "))
+                .collect::<Vec<_>>(),
+            ["terminal close", "worktree rm"]
+        );
+        assert_eq!(closed.asked, [format!("mac-studio {REMOTE_PATH}")]);
+        assert_eq!(names(&read_children(&config, F)), ["p"]);
+        std::fs::remove_dir_all(&config).unwrap();
+    }
+
+    #[test]
+    fn a_child_of_a_saved_environment_is_kept_on_what_the_server_of_its_pc_says_of_its_git() {
+        let config = temp_dir("close-saved-server-kept");
+        let cases = [
+            (server_git(" M a.rs\n?? b.rs\n", ""), vec!["status"]),
+            (server_git("", "abc123\n"), vec!["unpushedCommits"]),
+            (
+                server_git("?? b.rs\n", "abc123\n"),
+                vec!["status", "unpushedCommits"],
+            ),
+        ];
+        for (git, keys) in cases {
+            recorded_saved(&config, "mac-studio");
+            let closed = close_saved_by(&config, false, Ok(ps_with(remote_child())), git);
+            let said: Value = serde_json::from_str(&answer(Err(closed.done.unwrap_err()))).unwrap();
+            assert_eq!(said["step"], STEP_GIT);
+            assert!(said["error"]
+                .as_str()
+                .unwrap()
+                .contains("消さずに残しました"));
+            for key in keys {
+                assert!(said["data"][key].is_array(), "{key}");
+            }
+            assert!(closed.writes.is_empty());
+            assert_eq!(names(&read_children(&config, F)), ["p", "a"]);
+        }
+        std::fs::remove_dir_all(&config).unwrap();
+    }
+
+    #[test]
+    fn a_server_that_refused_or_answered_wrongly_stops_the_close_and_is_not_read_through_orca() {
+        let config = temp_dir("close-saved-server-refused");
+        recorded_saved(&config, "mac-studio");
+        let refused = RemoteGit::Server(Err("git が失敗しました".into()));
+        let closed = close_saved_by(&config, false, Ok(ps_with(remote_child())), refused);
+        let err = closed.done.unwrap_err();
+        assert_eq!(err.step, Some(STEP_GIT));
+        let said = answer(Err(err));
+        assert!(said.contains("git が失敗しました"), "{said}");
+        assert!(said.contains("何も消していません"), "{said}");
+        assert!(closed.writes.is_empty());
+        assert_eq!(names(&read_children(&config, F)), ["p", "a"]);
+        std::fs::remove_dir_all(&config).unwrap();
+    }
+
+    #[test]
+    fn only_a_server_that_was_not_reached_gives_way_to_orca_and_orca_still_stops_a_branch_with_no_remote_ref(
+    ) {
+        let panics =
+            || -> GitAnswers { panic!("Orca is asked only when the server was not reached") };
+        let answered = WorktreeGit {
+            status: String::new(),
+            unpushed: String::new(),
+        };
+        assert_eq!(
+            remote_git_by(Some(Ok(answered.clone())), panics),
+            RemoteGit::Server(Ok(answered))
+        );
+        assert_eq!(
+            remote_git_by(Some(Err("x".into())), panics),
+            RemoteGit::Server(Err("x".into()))
+        );
+        // Not reached: what Orca says counts, as before. `ahead: 0` with no `remoteRef` is not read as clean.
+        let (status, history) = git_answers(json!([]), 0);
+        let by_orca = remote_git_by(None, || Ok((status.clone(), history.clone())));
+        assert_eq!(by_orca.texts(), Ok((String::new(), String::new())));
+        let no_ref = remote_git_by(None, || Ok((status.clone(), json!({}))));
+        assert!(no_ref.texts().unwrap_err().contains("確かめられません"));
+        let config = temp_dir("close-saved-fallback");
+        recorded_saved(&config, "mac-studio");
+        let closed = close_saved_by(
+            &config,
+            false,
+            Ok(ps_with(remote_child())),
+            remote_git_by(None, || Ok(git_answers(json!([]), 2))),
+        );
+        assert!(closed.done.is_err());
+        assert!(closed.writes.is_empty());
+        std::fs::remove_dir_all(&config).unwrap();
+    }
+
+    #[test]
+    fn the_git_of_a_worktree_asks_the_commits_no_remote_has_only_when_there_is_a_remote() {
+        let run = |remotes: &'static str| {
+            move |args: &[String]| -> Result<String, String> {
+                Ok(match args[2].as_str() {
+                    "status" => " M a.rs\n".to_owned(),
+                    "remote" => remotes.to_owned(),
+                    _ => "abc123\n".to_owned(),
+                })
+            }
+        };
+        assert_eq!(
+            git_texts("/w/a", &run("origin\n")),
+            Ok((" M a.rs\n".to_owned(), "abc123\n".to_owned()))
+        );
+        assert_eq!(
+            git_texts("/w/a", &run("")),
+            Ok((" M a.rs\n".to_owned(), String::new()))
+        );
+        let failing = |args: &[String]| -> Result<String, String> {
+            if args[2] == "remote" {
+                Err("fatal".into())
+            } else {
+                Ok(String::new())
+            }
+        };
+        assert_eq!(git_texts("/w/a", &failing), Err("fatal".into()));
     }
 
     #[test]
@@ -12924,9 +13136,9 @@ mod tests {
             &|_, _| {
                 asked.set(asked.get() + 1);
                 if asked.get() == 1 {
-                    Ok(git_answers(json!([]), 0))
+                    RemoteGit::Orca(Ok(git_answers(json!([]), 0)))
                 } else {
-                    Ok(git_answers(json!([{"status": "M", "path": "a.rs"}]), 0))
+                    RemoteGit::Orca(Ok(git_answers(json!([{"status": "M", "path": "a.rs"}]), 0)))
                 }
             },
         )
@@ -12955,8 +13167,8 @@ mod tests {
     }
 
     /// The git of the two children: `a` has a change and an untracked file, `b` a commit that no remote has.
-    fn kept_git(_: &str, path: &str) -> GitAnswers {
-        if path == REMOTE_PATH {
+    fn kept_git(_: &str, path: &str) -> RemoteGit {
+        RemoteGit::Orca(if path == REMOTE_PATH {
             Ok(git_answers(
                 json!([
                     {"path": "a.rs", "status": "modified", "area": "unstaged"},
@@ -12966,7 +13178,7 @@ mod tests {
             ))
         } else {
             Ok(git_answers(json!([]), 2))
-        }
+        })
     }
 
     #[test]
@@ -13128,7 +13340,7 @@ mod tests {
             &write,
             &|_, path| {
                 assert_eq!(path, "/srv/work/b", "the shown child is not asked");
-                Ok(git_answers(json!([]), 0))
+                RemoteGit::Orca(Ok(git_answers(json!([]), 0)))
             },
         )
         .unwrap();
@@ -13274,7 +13486,7 @@ mod tests {
                 forcing(force, "a", recorded_path).as_deref(),
                 &|args| saved.read(args),
                 &|args| orca.run(args),
-                &|_, _| Ok(git_answers(json!([]), 0)),
+                &|_, _| RemoteGit::Orca(Ok(git_answers(json!([]), 0))),
             );
             let writes = orca.0.borrow().clone();
             (done, writes)
@@ -15642,7 +15854,7 @@ mod tests {
             "api-work",
             None,
             &|args| flow.writes.run(args),
-            &|_, _| Ok(git_answers(json!([]), 0)),
+            &|_, _| RemoteGit::Orca(Ok(git_answers(json!([]), 0))),
             &access,
         )
         .unwrap();
@@ -15688,10 +15900,10 @@ mod tests {
             None,
             &|args| flow.writes.run(args),
             &|_, _| {
-                Ok(git_answers(
+                RemoteGit::Orca(Ok(git_answers(
                     json!([{"path": "a.rs", "status": "modified", "area": "unstaged"}]),
                     0,
-                ))
+                )))
             },
             &access,
         )
@@ -15747,7 +15959,7 @@ mod tests {
             &|args| flow.writes.run(args),
             &|environment, path| {
                 assert_eq!((environment, path), ("mac-studio", REMOTE_PATH));
-                Ok(git_answers(json!([]), 0))
+                RemoteGit::Orca(Ok(git_answers(json!([]), 0)))
             },
             &access,
         )
@@ -15763,10 +15975,10 @@ mod tests {
             None,
             &|args| flow.writes.run(args),
             &|_, _| {
-                Ok(git_answers(
+                RemoteGit::Orca(Ok(git_answers(
                     json!([{"path": "b.rs", "status": "modified", "area": "unstaged"}]),
                     0,
-                ))
+                )))
             },
             &access,
         )
@@ -16164,7 +16376,7 @@ mod tests {
                 name,
                 None,
                 &|args| flow.writes.run(args),
-                &|_, _| Ok(git_answers(json!([]), 0)),
+                &|_, _| RemoteGit::Orca(Ok(git_answers(json!([]), 0))),
                 &access,
             )
             .unwrap()
@@ -16198,7 +16410,7 @@ mod tests {
             "api-work",
             None,
             &|args| flow.writes.run(args),
-            &|_, _| Ok(git_answers(json!([]), 0)),
+            &|_, _| RemoteGit::Orca(Ok(git_answers(json!([]), 0))),
             &access,
         )
         .unwrap();
@@ -16234,7 +16446,7 @@ mod tests {
                 }
                 flow.writes.run(args)
             },
-            &|_, _| Ok(git_answers(json!([]), 0)),
+            &|_, _| RemoteGit::Orca(Ok(git_answers(json!([]), 0))),
             &access,
         )
         .unwrap_err();
