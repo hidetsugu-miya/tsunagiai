@@ -2798,7 +2798,7 @@ a.st-att-title, .st-att > .st-img, .st-att > .st-acc-img { align-self: flex-star
 .database-cell-input:focus { outline: 2px solid var(--accent); border-color: transparent; }
 /* D-1: the connection properties modal centered over a .scrim inside #database (leaving #database-pane visible behind it, #database-terminal usable at the right, and .pop / #error-cards above it). */
 #database-edit.database-edit-scrim { position: absolute; inset: 0; z-index: 9; align-items: center; justify-content: center; padding: 24px; box-sizing: border-box; }
-#database:has(> #database-terminal:not([hidden])) #database-edit.database-edit-scrim { right: calc(clamp(25%, var(--terminal-w, 35%), 50%) + 7px); }
+#database:has(> #database-terminal:not([hidden])) #database-edit.database-edit-scrim { right: calc(clamp(25%, var(--terminal-w, 35%), 50%) + 1px); }
 #database-form { width: 100%; max-width: 560px; max-height: 100%; display: flex; flex-direction: column; overflow: hidden; box-sizing: border-box; border: 1px solid var(--chip-line); border-radius: 12px; background: var(--surface); box-shadow: 0 16px 40px rgba(0, 0, 0, .22); }
 .database-edit-head { flex: none; display: flex; align-items: center; gap: 6px; box-sizing: border-box; min-height: 44px; padding: 0 12px 0 16px; background: var(--bar); border-bottom: 1px solid var(--line); }
 .database-edit-head h1 { margin: 0; min-width: 0; font-size: calc(14px * var(--fs)); font-weight: 600; }
