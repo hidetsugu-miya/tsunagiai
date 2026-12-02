@@ -6,7 +6,7 @@ import type { OrcaFileText } from "../../ts/bindings/OrcaFileText";
 import type { OrcaSaved } from "../../ts/bindings/OrcaSaved";
 import type { PopoutTab } from "../../ts/bindings/PopoutTab";
 import { charBoxes, CONTENT, typeIn, waitForText } from "../orca-support";
-import { account, boot, callsOf, claudeReady, copiedTexts, count, databaseCell, databaseColumn, databaseRecords, databaseSqlResult, databaseStructure, fire, image, jiraBoard, jiraIssue, jiraIssues, jiraSprint, mock, note, onceId, PNG, popoutTab, rejects, sendPopoutClose, sendPopoutTab, sendTerm, stubClipboard, textsOf, threadDetail, threadLoaded, timers, todoData, waitForCalls, waitForCount, CARD } from "../support";
+import { account, boot, callsOf, claudeReady, copiedTexts, count, databaseCell, databaseColumn, databaseRecords, databaseSqlResult, databaseStructure, fire, image, jiraBoard, jiraIssue, jiraIssues, jiraSprint, mock, note, onceId, PNG, popoutTab, rejects, sendPopoutClose, sendPopoutTab, sendPopoutTodoRead, sendTerm, stubClipboard, textsOf, threadDetail, threadLoaded, timers, todoData, waitForCalls, waitForCount, CARD } from "../support";
 
 type Bridge = { __TAURI_INTERNALS__: { invoke: (command: string, args: object) => Promise<unknown> }; __TAURI__: { core: { Channel: new () => object } } };
 type RealSlot = { done: boolean; value?: unknown };
@@ -787,12 +787,12 @@ describe("orca: the window of a tab (A-46)", () => {
       expect(await nameOfDetail()).toBe("Plan trip");
     });
 
-    it("reads what the screen's read kept when the screen gives the tab again, and draws what changed, with no call to Todoist", async () => {
+    it("reads what the screen's read kept when the screen has read the tasks, and draws what changed, with no call to Todoist", async () => {
       await openWindow(work, { todoist_load: todoData() });
       await later("Write report");
       const data = todoData();
       const kept = await mock("todoist_cached", { ...data, tasks: data.tasks.map((t) => (t.id === "k1" ? { ...t, content: "Write the report" } : t)) });
-      await sendPopoutTab(work);
+      await sendPopoutTodoRead();
       expect(await waitForCalls(kept)).toHaveLength(1);
       await later("Write the report");
       await expect($("#popout-name")).toHaveText("Write the report");
@@ -805,7 +805,7 @@ describe("orca: the window of a tab (A-46)", () => {
       await mock("orca_popout_close", null);
       const data = todoData();
       await mock("todoist_cached", { ...data, tasks: data.tasks.filter((t) => t.id !== "k1") });
-      await sendPopoutTab(work);
+      await sendPopoutTodoRead();
       expect(await waitForCalls("orca_popout_close")).toHaveLength(1);
       expect(await callsOf("todoist_load")).toHaveLength(1);
     });
@@ -1065,14 +1065,28 @@ describe("orca: the window of a tab (A-46)", () => {
       expect(await waitForCalls("todoist_cached")).toHaveLength(1);
       expect(await waitForCalls("todoist_load")).toEqual([{ withDone: false }]);
 
-      // Main window's Todoist sync notifies via orca_popout_update -> refreshes cache without calling todoist_load again.
-      await sendPopoutTab(shell);
+      // Main window's Todoist sync notifies the page (orca_popout_todo_read) -> refreshes cache without calling todoist_load again.
+      await sendPopoutTodoRead();
       expect(await waitForCalls("todoist_cached", 2)).toHaveLength(2);
       expect(await callsOf("todoist_load")).toHaveLength(1);
+      // The same tab given again is no news: nothing is read.
+      await sendPopoutTab(shell);
+      expect(await callsOf("todoist_cached")).toHaveLength(2);
 
       const openTodo = await mock("orca_popout_open_todo", null);
       await $('#orca-todo-list .orca-todo-row[data-id="k1"]').click();
       expect(await waitForCalls(openTodo)).toEqual([{ id: "k1" }]);
+    });
+
+    it("reads nothing at the notice of the Todo screen while the Todo mode is not shown (A-49)", async () => {
+      await openWindow(shell, {
+        orca_terminal_read: ["$"],
+        todoist_cached: todoData(),
+        todoist_load: todoData(),
+      });
+      await sendPopoutTodoRead();
+      expect(await callsOf("todoist_cached")).toEqual([]);
+      expect(await callsOf("todoist_load")).toEqual([]);
     });
 
     it("hides the Todo mode button when Todo is off in side_menu_settings (A-50)", async () => {

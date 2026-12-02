@@ -276,13 +276,14 @@ pub enum PopoutAction {
     },
 }
 
-/// What the page of a window is told: the tab as the screen knows it now, and the red button of a window whose page holds the tab's document (a file).
+/// What the page of a window is told: the tab as the screen knows it now, the read of the tasks that the Todo screen has made (the page reads what it kept), and the red button of a window whose page holds the tab's document (a file).
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum PopoutPage {
     Tab { tab: Box<PopoutTab> },
+    TodoRead,
     Close,
 }
 
@@ -571,6 +572,15 @@ impl Table {
     fn gone(&mut self, label: &str) -> Option<PopoutAction> {
         let slot = self.slots.remove(label)?;
         (!slot.ended).then_some(PopoutAction::Restore { tab: slot.tab.tab })
+    }
+
+    /// The channels of the pages that can show Todo: every window but a mail thread's (a task's window, T-11, and the right pane of a development-screen tab, A-49).
+    fn todo_pages(&self) -> Vec<Channel<PopoutPage>> {
+        self.slots
+            .values()
+            .filter(|slot| reads_todo(&slot.tab))
+            .filter_map(|slot| slot.page.clone())
+            .collect()
     }
 
     /// The windows' tabs, in the order the windows were made.
@@ -1006,6 +1016,22 @@ pub fn orca_popout_update(
     slot.tab = tab.clone();
     if let Some(page) = &slot.page {
         let _ = page.send(PopoutPage::Tab { tab: Box::new(tab) });
+    }
+    Ok(())
+}
+
+/// Whether the page of the window of `tab` can show Todo: a mail thread's window cannot.
+fn reads_todo(tab: &PopoutTab) -> bool {
+    !matches!(tab.content, PopoutContent::Mail(_))
+}
+
+/// Tells the page of each window that can show Todo that the screen has read the tasks, with no tab: a page that shows Todo reads what that read kept, and the others do nothing.
+#[tauri::command]
+pub fn orca_popout_todo_read(webview: Webview, state: State<'_, Popouts>) -> Result<(), String> {
+    from_main(&webview)?;
+    let pages = state.table().todo_pages();
+    for page in pages {
+        let _ = page.send(PopoutPage::TodoRead);
     }
     Ok(())
 }
@@ -1656,6 +1682,10 @@ mod tests {
             r#"{"kind":"close"}"#
         );
         assert_eq!(
+            serde_json::to_string(&PopoutPage::TodoRead).unwrap(),
+            r#"{"kind":"todoRead"}"#
+        );
+        assert_eq!(
             serde_json::to_string(&PopoutPage::Tab {
                 tab: Box::new(file_tab(None))
             })
@@ -1671,6 +1701,14 @@ mod tests {
         assert_eq!(action["tab"], "file:3");
         assert_eq!(action["query"]["relative"], "src/main.rs");
         assert_eq!(action["query"]["character"], 3);
+    }
+
+    #[test]
+    fn only_a_mail_threads_window_cannot_show_todo() {
+        assert!(reads_todo(&tab("orca:t1", "t1")));
+        assert!(reads_todo(&file_tab(None)));
+        assert!(reads_todo(&todo_tab("k1")));
+        assert!(!reads_todo(&mail_tab("a@example.com", "t1")));
     }
 
     #[test]

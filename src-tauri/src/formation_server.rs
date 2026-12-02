@@ -64,6 +64,8 @@ pub(crate) const HANDSHAKE_DEADLINE: Duration = Duration::from_secs(10);
 const IDLE_LIMIT: Duration = Duration::from_secs(60);
 /// One call of the client.
 const CALL_TIMEOUT: Duration = Duration::from_secs(15);
+/// One `worktree.git`: the server lists the worktrees of its Orca (15 seconds at most) and runs three `git`.
+const WORKTREE_GIT_TIMEOUT: Duration = Duration::from_secs(60);
 /// Connections served at once; more are closed at once.
 const MAX_CONNECTIONS: usize = 16;
 /// The most formations one `children.read` names.
@@ -765,6 +767,69 @@ fn drop_children(config: &Path, formation: &str, names: &[String]) -> Result<usi
     Ok(removed)
 }
 
+/// The git of one worktree of this PC as the app's close reads it (`worktree.git`, A-37): `status` is the first lines of `git status --porcelain` (a changed or an untracked file) and `unpushed` the first lines of `git rev-list HEAD --not --remotes` (a commit that no remote has; empty for a repository with no remote), both as `formation::close_refusal` takes them. Nothing of it is not empty only when git says so.
+/// `head` is `HEAD` as `git rev-parse HEAD` printed it, read before `unpushed` was asked (#1842), with which the app decides to delete the branch Orca kept: absent for a repository with no remote and when the read failed, and absent from the answer of a server of before it, which the app reads as "not told" (the branch is kept).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WorktreeGit {
+    pub status: String,
+    pub unpushed: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head: Option<String>,
+}
+
+/// The most bytes the app takes for each text of a `worktree.git` answer: the server sends the first lines of git only (`formation::quoted_lines`), so more is not its answer.
+const MAX_GIT_TEXT: usize = 256 * 1024;
+
+#[derive(Deserialize)]
+struct WorktreeGitParams {
+    path: String,
+}
+
+/// `worktree.git`: reads the git of the worktree at `path`, and only that. The path must be absolute, with no control character and not longer than a path of the file pane, and `ps` (`orca worktree ps`, its `result`, of this PC) must list a worktree at exactly that path that is not the repository's own folder (`formation::is_listed`), as the close of a child asks. The commands are fixed (`formation::git_texts`), and the path is their only argument. `run` is `git`.
+fn worktree_git(
+    path: &str,
+    ps: &dyn Fn() -> Result<Value, String>,
+    run: &dyn Fn(&[String]) -> Result<String, String>,
+) -> Result<WorktreeGit, String> {
+    crate::orca::check_path(path)?;
+    if path.len() > crate::orca_files::MAX_PATH || path.chars().any(char::is_control) {
+        return Err("worktree の場所が正しくありません".to_owned());
+    }
+    if !formation::is_listed(&ps()?, path) {
+        return Err(
+            "その worktree はこの PC の Orca の一覧になく、または repository 本体のフォルダです"
+                .to_owned(),
+        );
+    }
+    let git = formation::git_texts(path, run)?;
+    Ok(WorktreeGit {
+        status: formation::quoted_lines(&git.status),
+        unpushed: formation::quoted_lines(&git.unpushed),
+        head: git.head,
+    })
+}
+
+/// The answer of `worktree.git` if it is of the form: an object with the two texts, each within `MAX_GIT_TEXT`, and a `head` that is missing or null (a server of before #1842, or no remote) or the name of a commit (`formation::is_commit_name`). An answer of another form is not read as "no change": it is an error.
+fn checked_git(result: &Value) -> Result<WorktreeGit, String> {
+    let text = |key: &str| {
+        result[key]
+            .as_str()
+            .filter(|text| text.len() <= MAX_GIT_TEXT)
+            .map(str::to_owned)
+            .ok_or_else(|| "サーバーの答えの形式が正しくありません".to_owned())
+    };
+    let head = match &result["head"] {
+        Value::Null => None,
+        Value::String(head) if formation::is_commit_name(head) => Some(head.clone()),
+        _ => return Err("サーバーの答えの形式が正しくありません".to_owned()),
+    };
+    Ok(WorktreeGit {
+        status: text("status")?,
+        unpushed: text("unpushed")?,
+        head,
+    })
+}
+
 fn dispatch(
     config: &Path,
     plugins: &Result<PathBuf, String>,
@@ -1008,6 +1073,19 @@ fn dispatch(
             },
             Err(e) => Reply::error(e),
         },
+        "worktree.git" => {
+            let Ok(params) = serde_json::from_value::<WorktreeGitParams>(request.params) else {
+                return bad_params();
+            };
+            match worktree_git(
+                &params.path,
+                &|| formation::orca_read(&crate::orca::ps_args(None)),
+                &formation::git,
+            ) {
+                Ok(git) => Reply::ok(json!(git)),
+                Err(e) => Reply::error(&e),
+            }
+        }
         "ai_usage.read" => match crate::ai_usage::read_ai_usage() {
             Ok(usage) => match serde_json::to_value(&usage) {
                 Ok(val) => Reply::ok(val),
@@ -1498,10 +1576,19 @@ impl Client {
     }
 
     async fn call(&mut self, method: &str, params: Value) -> Result<Value, String> {
+        self.call_within(method, params, CALL_TIMEOUT).await
+    }
+
+    async fn call_within(
+        &mut self,
+        method: &str,
+        params: Value,
+        limit: Duration,
+    ) -> Result<Value, String> {
         let request = serde_json::to_vec(&json!({"method": method, "params": params}))
             .map_err(|e| e.to_string())?;
         let sealed = self.channel.seal(&request)?;
-        timeout(CALL_TIMEOUT, async {
+        timeout(limit, async {
             self.socket
                 .send(Message::Binary(sealed.into()))
                 .await
@@ -1745,6 +1832,18 @@ impl Client {
             .as_str()
             .map(str::to_owned)
             .ok_or_else(|| "サーバーの答えの形式が正しくありません".to_owned())
+    }
+
+    /// The git of the worktree at `path` on that PC (`worktree.git`, A-37): what the close of a child needs to know of it. `Ok(None)` when the server does not know the method (a `tsunagiai-mcp` of before it); an error when it refused (the worktree is not one of that PC's Orca, git failed) or its answer is not of the form, which is never taken for a clean worktree.
+    pub async fn worktree_git(&mut self, path: &str) -> Result<Option<WorktreeGit>, String> {
+        match self
+            .call_within("worktree.git", json!({"path": path}), WORKTREE_GIT_TIMEOUT)
+            .await
+        {
+            Ok(result) => checked_git(&result).map(Some),
+            Err(e) if e == UNKNOWN_METHOD => Ok(None),
+            Err(e) => Err(e),
+        }
     }
 
     /// Reads the PC's `~/.local/share/tsunagiai/ai-usage.json` snapshot (A-48, #1700).
@@ -3471,6 +3570,233 @@ mod tests {
         let body = ask(&none, Value::Null);
         assert_eq!(body["ok"], false);
         assert!(body["error"].as_str().unwrap().contains("HOME"));
+    }
+
+    /// Runs `git` in `dir` and answers what it printed.
+    fn git_in(dir: &Path, args: &[&str]) -> String {
+        let out = std::process::Command::new("git")
+            .args(args)
+            .current_dir(dir)
+            .env("GIT_AUTHOR_NAME", "test")
+            .env("GIT_AUTHOR_EMAIL", "test@example.com")
+            .env("GIT_COMMITTER_NAME", "test")
+            .env("GIT_COMMITTER_EMAIL", "test@example.com")
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap()
+    }
+
+    /// A clone whose branch `feature` was pushed, taken into `main` and deleted on the remote: its upstream is gone from the remote, and all its commits are on the remote.
+    fn clone_with_gone_upstream(dir: &Path) -> PathBuf {
+        std::fs::create_dir_all(dir).unwrap();
+        let origin = dir.join("origin.git");
+        std::fs::create_dir_all(&origin).unwrap();
+        git_in(&origin, &["init", "--bare", "--initial-branch=main"]);
+        let work = dir.join("work");
+        git_in(dir, &["clone", origin.to_str().unwrap(), "work"]);
+        git_in(&work, &["checkout", "-b", "feature"]);
+        std::fs::write(work.join("a.txt"), "a\n").unwrap();
+        git_in(&work, &["add", "."]);
+        git_in(&work, &["commit", "-m", "first"]);
+        git_in(&work, &["push", "-u", "origin", "feature"]);
+        git_in(&work, &["push", "origin", "feature:main"]);
+        git_in(&work, &["push", "origin", "--delete", "feature"]);
+        git_in(&work, &["fetch", "--prune"]);
+        work
+    }
+
+    fn listing(path: &Path, is_main: bool) -> Value {
+        json!({"worktrees": [{"path": path.to_str().unwrap(), "isMainWorktree": is_main}]})
+    }
+
+    fn read_git(path: &Path, ps: Value) -> Result<WorktreeGit, String> {
+        worktree_git(path.to_str().unwrap(), &|| Ok(ps.clone()), &formation::git)
+    }
+
+    #[test]
+    fn the_git_of_a_worktree_whose_upstream_is_gone_is_clean_when_every_commit_is_on_the_remote() {
+        let dir = temp_dir("git-gone-upstream");
+        let work = clone_with_gone_upstream(&dir);
+        // The branch's upstream is gone (Orca's `upstreamStatus` could not tell), and nothing is left to push.
+        assert!(git_in(&work, &["status", "-sb"]).contains("gone"));
+        // `head` is read for the deletion of the branch: it is the commit that was looked at.
+        let clean = WorktreeGit {
+            status: String::new(),
+            unpushed: String::new(),
+            head: Some(git_in(&work, &["rev-parse", "HEAD"]).trim().to_owned()),
+        };
+        assert_eq!(read_git(&work, listing(&work, false)), Ok(clean));
+        // A commit that no remote has.
+        std::fs::write(work.join("a.txt"), "b\n").unwrap();
+        git_in(&work, &["commit", "-am", "second"]);
+        let ahead = read_git(&work, listing(&work, false)).unwrap();
+        assert_eq!(ahead.status, "");
+        assert_eq!(
+            ahead.unpushed.trim(),
+            git_in(&work, &["rev-parse", "HEAD"]).trim()
+        );
+        // A change and an untracked file.
+        std::fs::write(work.join("a.txt"), "c\n").unwrap();
+        std::fs::write(work.join("new.txt"), "n\n").unwrap();
+        let dirty = read_git(&work, listing(&work, false)).unwrap();
+        assert_eq!(dirty.status, " M a.txt\n?? new.txt");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_git_of_a_repository_with_no_remote_asks_no_unpushed_commit() {
+        let dir = temp_dir("git-no-remote");
+        std::fs::create_dir_all(&dir).unwrap();
+        git_in(&dir, &["init"]);
+        std::fs::write(dir.join("a.txt"), "a\n").unwrap();
+        git_in(&dir, &["add", "."]);
+        git_in(&dir, &["commit", "-m", "first"]);
+        assert_eq!(
+            read_git(&dir, listing(&dir, false)),
+            Ok(WorktreeGit {
+                status: String::new(),
+                unpushed: String::new(),
+                // With no remote nothing proves that a commit is on one, so no head is given.
+                head: None,
+            })
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_git_of_a_worktree_is_read_only_for_a_worktree_that_orca_lists_and_that_is_not_the_main_one(
+    ) {
+        let never = |_: &[String]| -> Result<String, String> { panic!("git must not run") };
+        let ask =
+            |path: &str, ps: Result<Value, String>| worktree_git(path, &|| ps.clone(), &never);
+        let listed = json!({"worktrees": [
+            {"path": "/w/a", "isMainWorktree": false},
+            {"path": "/w/main", "isMainWorktree": true},
+        ]});
+        // A path that is not absolute, or holds a control character, or is too long.
+        for path in [
+            "w/a",
+            "",
+            "/w/a\n",
+            "/w/a\u{0}",
+            &format!("/{}", "a".repeat(crate::orca_files::MAX_PATH)),
+        ] {
+            assert!(ask(path, Ok(listed.clone())).is_err(), "{path:?}");
+        }
+        // Not in the list (a path that merely resembles one), the repository's own folder, and a list that could not be read.
+        for path in ["/w/b", "/w/a/", "/w/a/../a", "/w/main"] {
+            let err = ask(path, Ok(listed.clone())).unwrap_err();
+            assert!(err.contains("一覧になく"), "{path}: {err}");
+        }
+        assert_eq!(
+            ask("/w/a", Err("orca が答えません".into())),
+            Err("orca が答えません".into())
+        );
+    }
+
+    #[test]
+    fn the_git_of_a_worktree_is_cut_to_the_first_lines_that_close_refusal_quotes() {
+        let many = (0..100)
+            .map(|n| format!("?? file-{n}.txt\n"))
+            .collect::<String>();
+        let run = move |args: &[String]| -> Result<String, String> {
+            Ok(if args[2] == "status" {
+                many.clone()
+            } else {
+                String::new()
+            })
+        };
+        let ps = json!({"worktrees": [{"path": "/w/a"}]});
+        let git = worktree_git("/w/a", &|| Ok(ps.clone()), &run).unwrap();
+        assert_eq!(git.status.lines().count(), 20);
+        assert!(git.status.starts_with("?? file-0.txt\n"));
+        assert!(git.unpushed.is_empty());
+    }
+
+    #[test]
+    fn the_answer_of_worktree_git_is_read_only_when_it_is_of_the_form() {
+        let git = WorktreeGit {
+            status: " M a\n".into(),
+            unpushed: String::new(),
+            head: None,
+        };
+        assert_eq!(checked_git(&json!(git)), Ok(git.clone()));
+        // A server of before `head` says none, and `null` says none too.
+        assert_eq!(
+            checked_git(&json!({"status": " M a\n", "unpushed": ""})),
+            Ok(git.clone())
+        );
+        assert_eq!(
+            checked_git(&json!({"status": " M a\n", "unpushed": "", "head": null})),
+            Ok(git)
+        );
+        let head = "0123456789abcdef0123456789abcdef01234567";
+        let told = checked_git(&json!({"status": "", "unpushed": "", "head": head})).unwrap();
+        assert_eq!(told.head.as_deref(), Some(head));
+        assert_eq!(json!(told)["head"], head);
+        for bad in [
+            json!(1),
+            json!(""),
+            json!("abc"),
+            json!("-n"),
+            json!([head]),
+        ] {
+            assert!(
+                checked_git(&json!({"status": "", "unpushed": "", "head": bad})).is_err(),
+                "{bad}"
+            );
+        }
+        let big = "x".repeat(MAX_GIT_TEXT + 1);
+        let fit = "x".repeat(MAX_GIT_TEXT);
+        assert!(checked_git(&json!({"status": fit, "unpushed": ""})).is_ok());
+        for broken in [
+            json!(null),
+            json!([]),
+            json!({}),
+            json!({"status": ""}),
+            json!({"unpushed": ""}),
+            json!({"status": "", "unpushed": null}),
+            json!({"status": [], "unpushed": ""}),
+            json!({"status": 0, "unpushed": ""}),
+            json!({"status": "", "unpushed": big}),
+            json!({"status": big, "unpushed": ""}),
+        ] {
+            assert!(checked_git(&broken).is_err(), "{broken}");
+        }
+    }
+
+    #[test]
+    fn worktree_git_is_a_method_whose_bad_path_and_bad_arguments_are_refused_before_anything_runs()
+    {
+        let config = temp_dir("api-worktree-git");
+        for params in [json!({"path": "relative/a"}), json!({"path": "/w/a\n"})] {
+            let reply = call(&config, "worktree.git", params);
+            assert_eq!(reply.body["ok"], false);
+            assert_ne!(reply.body["error"], UNKNOWN_METHOD);
+        }
+        for params in [Value::Null, json!({}), json!({"path": 1})] {
+            let reply = call(&config, "worktree.git", params);
+            assert_eq!(
+                reply.body,
+                json!({"ok": false, "error": "引数が正しくありません"})
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_refusal_of_worktree_git_over_the_socket_is_an_error_and_not_a_server_that_lacks_it()
+    {
+        let served = served("net-worktree-git").await;
+        let mut client = served.client().await;
+        let err = client.worktree_git("relative/a").await.unwrap_err();
+        assert!(err.contains("worktree の場所が正しくありません"), "{err}");
+        served.task.abort();
+        std::fs::remove_dir_all(&served.config).unwrap();
     }
 
     #[tokio::test]

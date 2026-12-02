@@ -2,6 +2,6 @@
 import type { PopoutTab } from "./PopoutTab";
 
 /**
- * What the page of a window is told: the tab as the screen knows it now, and the red button of a window whose page holds the tab's document (a file).
+ * What the page of a window is told: the tab as the screen knows it now, the read of the tasks that the Todo screen has made (the page reads what it kept), and the red button of a window whose page holds the tab's document (a file).
  */
-export type PopoutPage = { "kind": "tab", tab: PopoutTab, } | { "kind": "close" };
+export type PopoutPage = { "kind": "tab", tab: PopoutTab, } | { "kind": "todoRead" } | { "kind": "close" };

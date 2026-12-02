@@ -1,6 +1,6 @@
 // The page of the window of a task (T-11; Rust: `orca_popout.rs`, the page: `ts/popout.ts`): the detail of one task of Todoist, drawn by `renderDetail` of the Todo screen into `#todo-detail`.
 // The page holds the Todo data as the screen does (`todoState`) and reads and writes through the same `todoist_*` commands (`todo-write.ts`); what the detail calls on the screen (draw, read again, open another task) is given to it here (`ownTodo`).
-// This page calls Todoist only when it is opened and after a change of its own (`todoist_load`); the periodic read is the Todo screen's, which tells each window after it (`orca_popout_update`), and the page then reads what that read kept (`todoist_cached`), so the calls to Todoist are once a period whatever the number of windows.
+// This page calls Todoist only when it is opened and after a change of its own (`todoist_load`); the periodic read is the Todo screen's, which tells the windows after it (`orca_popout_todo_read`), and the page then reads what that read kept (`todoist_cached`), so the calls to Todoist are once a period whatever the number of windows.
 // A change shows in the screen and in this window after the next such read, and not while a field is typed in or a change is on its way.
 // A task that Todoist no longer has (completed or deleted here or on the screen) ends the window: the page asks for the close, as its red button does.
 import { $ } from "./dom.js";
@@ -82,7 +82,12 @@ function start(shown: TodoWindowPage) {
   ownTodo({ render, load: (quiet, withDone) => load(quiet, withDone), open: () => {} });
 }
 
-// Shows the task `id`. The screen gives the tab again when its name changes and after each of its reads of the tasks: the page then reads what that read kept.
+// Reads what the screen's read kept, as the notice of the screen asks (T-11): nothing before the page shows a task.
+export function rereadTodo() {
+  if (page !== null && taskId !== null) void load(true, false, true);
+}
+
+// Shows the task `id`. The screen gives the tab again when its name changes, and tells the page after each of its reads of the tasks (`rereadTodo`): the page then reads what that read kept.
 export function showTodo(id: string, shown: TodoWindowPage) {
   if (page === null) start(shown);
   const first = taskId !== id;

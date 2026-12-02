@@ -926,6 +926,25 @@ pub fn send_plugins_from_here(config: &Path, environment: &str) -> Result<(), St
         .map_err(|e| format!("その PC にプラグインを送れません: {e}"))
 }
 
+/// The git of the worktree at `path` as the server of `environment` reads it (`worktree.git`, A-37), for the close of a child of a saved environment. `None` when the server was not reached: the environment has no pinned key (this process has no consent for it), it cannot be connected to, or it does not know the method. `Some` is what it answered or why it refused or failed (the answer's form is checked); that is not read again by another way. Nothing is started or placed. Run it on a thread that may block, inside the runtime.
+pub fn worktree_git_from_here(
+    config: &Path,
+    environment: &str,
+    path: &str,
+) -> Option<Result<formation_server::WorktreeGit, String>> {
+    if !pins(config).is_ok_and(|pins| pins.contains_key(environment)) {
+        return None;
+    }
+    let work = async {
+        let mut client = connect_pinned(config, environment).await.ok()?;
+        match client.worktree_git(path).await {
+            Ok(git) => git.map(Ok),
+            Err(e) => Some(Err(e)),
+        }
+    };
+    tokio::runtime::Handle::current().block_on(work)
+}
+
 /// Connects to the server of `environment` with the key the owner pinned, and starts or places nothing.
 async fn connect_pinned(config: &Path, environment: &str) -> Result<Client, String> {
     let pin = pin_of(config, environment)?;

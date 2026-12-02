@@ -4496,19 +4496,30 @@ describe("todo: a task's tab in a window of its own (T-11)", () => {
     const data = todoData();
     await mock("todoist_load", { ...data, tasks: data.tasks.map((t) => (t.id === "k1" ? { ...t, content: "Write the report" } : t)) });
     await browser.execute((id) => window.__e2e_once__(id) && document.dispatchEvent(new Event("visibilitychange")), onceId());
-    // The first call is the one the draw makes for the new name; the read's notice that follows gives the same tab again.
+    // The call is the one the draw makes for the new name; the read's notice that follows is another command (`orca_popout_todo_read`).
     expect((await waitForCalls(updated))[0]).toEqual({ was: "todo:k1", tab: windowOf("k1", "Write the report") });
   });
 
-  it("tells the window after each read of the tasks, with the tab it holds, so that the window reads what was kept and calls Todoist no more", async () => {
+  it("tells the windows once after each read of the tasks, with no tab, so that a window reads what was kept and calls Todoist no more", async () => {
     await openTabs();
     await popOut("k1");
     await waitForCalls("orca_popout_open");
     const updated = await mock("orca_popout_update", null);
+    const notice = await mock("orca_popout_todo_read", null);
     const loaded = await mock("todoist_load", todoData());
     await browser.execute((id) => window.__e2e_once__(id) && document.dispatchEvent(new Event("visibilitychange")), onceId());
     expect(await waitForCalls(loaded)).toHaveLength(1);
-    expect(await waitForCalls(updated)).toEqual([{ was: "todo:k1", tab: windowOf("k1", "Write report") }]);
+    expect(await waitForCalls(notice)).toHaveLength(1);
+    expect(await callsOf(updated)).toEqual([]);
+  });
+
+  it("does not tell the windows when no window of a task is open", async () => {
+    await openTabs();
+    const notice = await mock("orca_popout_todo_read", null);
+    const loaded = await mock("todoist_load", todoData());
+    await browser.execute((id) => window.__e2e_once__(id) && document.dispatchEvent(new Event("visibilitychange")), onceId());
+    expect(await waitForCalls(loaded)).toHaveLength(1);
+    expect(await callsOf(notice)).toEqual([]);
   });
 });
 

@@ -18,6 +18,6 @@ reason: string | null, changed: Array<string>, untracked: Array<string>, unpushe
  */
 path: string, environment: string, 
 /**
- * When `closed`: the branch that Orca kept because commits that no remote has are on it `None` when it kept none.
+ * When `closed`: the branch that was kept, because Orca could not prove it merged and the app could not show that every commit of it is on a remote (`close_with`); `None` when none was.
  */
 preservedBranch: string | null, };

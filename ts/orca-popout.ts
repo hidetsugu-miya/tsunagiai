@@ -259,12 +259,10 @@ export function movePopoutFiles(environment: string | null, project: string, pat
   }
 }
 
-// Tells each window (a task window for T-11, or an Orca tab window whose right pane may show Todo for A-49) that the screen has read the tasks, by giving it its tab again: the page reads what the read kept (`todoist_cached`) and asks Todoist nothing, so the calls to Todoist stay one a period whatever the number of windows.
+// Tells the windows (a task window for T-11, or an Orca tab window whose right pane may show Todo for A-49) that the screen has read the tasks, by one call that sends no tab and is made only when a window that can show Todo exists: a page that shows Todo reads what the read kept (`todoist_cached`) and asks Todoist nothing, so the calls to Todoist stay one a period whatever the number of windows.
 export function noticeTodoPopouts() {
-  for (const [id, entry] of windows) {
-    if (entry.content.kind === "mail") continue;
-    invoke("orca_popout_update", { was: id, tab: entry }).catch(entry.content.kind === "todo" ? todoHost.failed : host.failed);
-  }
+  if ([...windows.values()].every((entry) => entry.content.kind === "mail")) return;
+  invoke("orca_popout_todo_read").catch(todoHost.failed);
 }
 
 // Closes the popout window of a mail thread (when trashed or archived on the main screen, M-15).
