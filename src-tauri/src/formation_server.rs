@@ -768,10 +768,13 @@ fn drop_children(config: &Path, formation: &str, names: &[String]) -> Result<usi
 }
 
 /// The git of one worktree of this PC as the app's close reads it (`worktree.git`, A-37): `status` is the first lines of `git status --porcelain` (a changed or an untracked file) and `unpushed` the first lines of `git rev-list HEAD --not --remotes` (a commit that no remote has; empty for a repository with no remote), both as `formation::close_refusal` takes them. Nothing of it is not empty only when git says so.
+/// `head` is `HEAD` as `git rev-parse HEAD` printed it, read before `unpushed` was asked (#1842), with which the app decides to delete the branch Orca kept: absent for a repository with no remote and when the read failed, and absent from the answer of a server of before it, which the app reads as "not told" (the branch is kept).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WorktreeGit {
     pub status: String,
     pub unpushed: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head: Option<String>,
 }
 
 /// The most bytes the app takes for each text of a `worktree.git` answer: the server sends the first lines of git only (`formation::quoted_lines`), so more is not its answer.
@@ -798,14 +801,15 @@ fn worktree_git(
                 .to_owned(),
         );
     }
-    let (status, unpushed) = formation::git_texts(path, run)?;
+    let git = formation::git_texts(path, run)?;
     Ok(WorktreeGit {
-        status: formation::quoted_lines(&status),
-        unpushed: formation::quoted_lines(&unpushed),
+        status: formation::quoted_lines(&git.status),
+        unpushed: formation::quoted_lines(&git.unpushed),
+        head: git.head,
     })
 }
 
-/// The answer of `worktree.git` if it is of the form: an object with the two texts, each within `MAX_GIT_TEXT`. An answer of another form is not read as "no change": it is an error.
+/// The answer of `worktree.git` if it is of the form: an object with the two texts, each within `MAX_GIT_TEXT`, and a `head` that is missing or null (a server of before #1842, or no remote) or the name of a commit (`formation::is_commit_name`). An answer of another form is not read as "no change": it is an error.
 fn checked_git(result: &Value) -> Result<WorktreeGit, String> {
     let text = |key: &str| {
         result[key]
@@ -814,9 +818,15 @@ fn checked_git(result: &Value) -> Result<WorktreeGit, String> {
             .map(str::to_owned)
             .ok_or_else(|| "サーバーの答えの形式が正しくありません".to_owned())
     };
+    let head = match &result["head"] {
+        Value::Null => None,
+        Value::String(head) if formation::is_commit_name(head) => Some(head.clone()),
+        _ => return Err("サーバーの答えの形式が正しくありません".to_owned()),
+    };
     Ok(WorktreeGit {
         status: text("status")?,
         unpushed: text("unpushed")?,
+        head,
     })
 }
 
@@ -3614,9 +3624,11 @@ mod tests {
         let work = clone_with_gone_upstream(&dir);
         // The branch's upstream is gone (Orca's `upstreamStatus` could not tell), and nothing is left to push.
         assert!(git_in(&work, &["status", "-sb"]).contains("gone"));
+        // `head` is read for the deletion of the branch: it is the commit that was looked at.
         let clean = WorktreeGit {
             status: String::new(),
             unpushed: String::new(),
+            head: Some(git_in(&work, &["rev-parse", "HEAD"]).trim().to_owned()),
         };
         assert_eq!(read_git(&work, listing(&work, false)), Ok(clean));
         // A commit that no remote has.
@@ -3648,7 +3660,9 @@ mod tests {
             read_git(&dir, listing(&dir, false)),
             Ok(WorktreeGit {
                 status: String::new(),
-                unpushed: String::new()
+                unpushed: String::new(),
+                // With no remote nothing proves that a commit is on one, so no head is given.
+                head: None,
             })
         );
         std::fs::remove_dir_all(&dir).unwrap();
@@ -3709,8 +3723,34 @@ mod tests {
         let git = WorktreeGit {
             status: " M a\n".into(),
             unpushed: String::new(),
+            head: None,
         };
-        assert_eq!(checked_git(&json!(git)), Ok(git));
+        assert_eq!(checked_git(&json!(git)), Ok(git.clone()));
+        // A server of before `head` says none, and `null` says none too.
+        assert_eq!(
+            checked_git(&json!({"status": " M a\n", "unpushed": ""})),
+            Ok(git.clone())
+        );
+        assert_eq!(
+            checked_git(&json!({"status": " M a\n", "unpushed": "", "head": null})),
+            Ok(git)
+        );
+        let head = "0123456789abcdef0123456789abcdef01234567";
+        let told = checked_git(&json!({"status": "", "unpushed": "", "head": head})).unwrap();
+        assert_eq!(told.head.as_deref(), Some(head));
+        assert_eq!(json!(told)["head"], head);
+        for bad in [
+            json!(1),
+            json!(""),
+            json!("abc"),
+            json!("-n"),
+            json!([head]),
+        ] {
+            assert!(
+                checked_git(&json!({"status": "", "unpushed": "", "head": bad})).is_err(),
+                "{bad}"
+            );
+        }
         let big = "x".repeat(MAX_GIT_TEXT + 1);
         let fit = "x".repeat(MAX_GIT_TEXT);
         assert!(checked_git(&json!({"status": fit, "unpushed": ""})).is_ok());

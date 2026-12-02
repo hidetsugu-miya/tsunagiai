@@ -14,6 +14,6 @@ deleted: boolean,
  */
 kept: Array<FormationKeptChild>, 
 /**
- * When `deleted`: the children whose branch Orca kept because commits that no remote has are on it, each as `{name}: {branch}`.
+ * When `deleted`: the children whose branch was kept, because Orca could not prove it merged and the app could not show that every commit of it is on a remote, each as `{name}: {branch}`.
  */
 preserved: Array<string>, };
