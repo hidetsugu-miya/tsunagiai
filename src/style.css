@@ -32,25 +32,13 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 #nav-orca.working svg { stroke: var(--agent-working); animation: nav-working 2s ease-in-out infinite; }
 @keyframes nav-working { 50% { opacity: .55; } }
 @media (prefers-reduced-motion: reduce) { #nav-orca.working svg { animation: none; } }
-/* The bottom group (the AI usage tiles, settings) takes the free space above it, so settings stays last whatever is shown. */
+/* The bottom group (settings and the running version) takes the free space above it, so settings stays last. */
 #sidebar-bottom { margin-top: auto; width: 100%; min-height: 0; padding-bottom: 16px; display: flex; flex-direction: column; align-items: center; gap: 8px; }
 /* A-5: the running version under settings, small and quiet; it is empty until app_info answers (ts/update.ts), and keeps its height so that the group does not move. */
 #app-version { min-height: calc(14px * var(--fs)); font-size: calc(11px * var(--fs)); line-height: calc(14px * var(--fs)); color: var(--side-fg); opacity: .7; }
 /* A-5: a screen that the side menu has turned off takes its button out of the sidebar (ts/nav.ts). */
 .menu-off { display: none !important; }
 .av-img { display: block; width: 100%; height: 100%; border-radius: 50%; object-fit: cover; }
-/* A-48: the AI usage tiles of the sidebar (CLAUDE, then AG); a press opens the popup of the account in #account-popup. The group takes the room left above settings and scrolls when there are more tiles than it. */
-#ai-usage { display: flex; flex-direction: column; gap: 6px; width: 100%; min-height: 0; padding: 0 6px; box-sizing: border-box; overflow-y: auto; scrollbar-width: none; }
-.ai-group { font-size: calc(9px * var(--fs)); letter-spacing: .06em; color: var(--side-fg); opacity: .6; text-align: center; }
-.ai-tile { display: flex; flex-direction: column; flex: none; width: 100%; min-width: 0; padding: 4px 6px; border: 0; border-radius: 8px; background: var(--side-hover); color: var(--side-fg); font: inherit; text-align: left; cursor: pointer; font-variant-numeric: tabular-nums; }
-.ai-tile[aria-expanded="true"] { box-shadow: 0 0 0 2px var(--side-fg); }
-.ai-tile:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
-.ai-name { display: flex; align-items: center; gap: 4px; min-width: 0; font-size: calc(10px * var(--fs)); }
-.ai-name-text { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.ai-login { flex: none; width: 5px; height: 5px; margin-left: auto; border-radius: 50%; background: var(--agent-done); }
-.ai-pct { font-size: calc(15px * var(--fs)); font-weight: bold; line-height: 1.2; color: var(--on-accent); }
-.ai-pct.hot { color: var(--side-warn); }
-.ai-reset { font-size: calc(9.5px * var(--fs)); opacity: .85; }
 #account-popup, .pop { position: fixed; z-index: 10; box-sizing: border-box; padding: 16px; border: 1px solid var(--chip-line); border-radius: 12px; background: var(--surface); box-shadow: 0 8px 24px rgba(0, 0, 0, .18); }
 #account-popup { width: 280px; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
 #account-popup .avatar { width: 48px; height: 48px; font-size: calc(16px * var(--fs)); }
@@ -84,15 +72,9 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .footer-btn:hover { background: var(--soft); }
 .footer-btn svg { width: 20px; height: 20px; }
 #footer-bell { margin-left: auto; }
-/* A-48: the numbers of each machine (CPU and memory) at the left of the footer; pressed, opens the pane of the resources. */
-#footer-stats { min-width: 0; overflow: hidden; gap: 14px; font-size: calc(12px * var(--fs)); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.stat-machine { display: inline-flex; align-items: center; gap: 8px; }
-.dot-ai { display: inline-block; flex: none; width: 7px; height: 7px; border-radius: 50%; }
-.dot-claude { background: var(--claude); }
-.dot-ag { background: var(--google); }
+/* A-48: shared number styles for #orca-resources and #resource-pane. */
 .stat-num { font-weight: bold; }
 .stat-num.hot { color: var(--warn); }
-.stat-sep { width: 1px; height: 16px; background: var(--chip-line); }
 /* A-35: the pane of the unread opens from the right over the screen, down to the footer. */
 #unread-pane, #resource-pane { position: fixed; z-index: 11; top: 0; right: 0; bottom: var(--footer-h); box-sizing: border-box; width: 380px; max-width: 100%; display: flex; flex-direction: column; border-left: 1px solid var(--line); background: var(--surface); box-shadow: -8px 0 24px rgba(0, 0, 0, .12); }
 #unread-pane header, #resource-pane header { box-sizing: border-box; min-height: var(--header-h); padding: 0 12px 0 20px; background: var(--bar); border-bottom: 1px solid var(--line); }
@@ -101,7 +83,7 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 #resource-pane-list { flex: 1; min-height: 0; overflow-y: auto; }
 .res-machine { display: flex; flex-direction: column; gap: 8px; padding: 12px 20px; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; }
 .res-machine h3 { margin: 0; font-size: calc(14px * var(--fs)); }
-.res-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px; align-items: baseline; font-size: calc(13px * var(--fs)); }
+#resource-pane .res-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px; align-items: baseline; font-size: calc(13px * var(--fs)); }
 .res-key { display: inline-flex; align-items: center; gap: 6px; color: var(--ink-soft); }
 .res-sub { grid-column: 1 / 3; font-size: calc(11px * var(--fs)); color: var(--muted); }
 .unread-item { display: grid; grid-template-columns: 16px 32px minmax(0, 1fr); column-gap: 10px; align-items: start; padding: 10px 8px; border-radius: 12px; cursor: pointer; }
@@ -1550,6 +1532,36 @@ button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cur
 #orca-stopped { flex: none; display: flex; flex-direction: column; max-height: 50%; box-sizing: border-box; padding: 4px 8px 8px; border-top: 1px solid var(--line); }
 #orca-stopped-bar { flex: none; }
 #orca-stopped-feed { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+/* A-48 (#1810): compact bottom dock in #orca-list (AI usage, and machine resources). */
+#orca-dock { flex: none; display: flex; flex-direction: column; gap: 6px; max-height: 40%; box-sizing: border-box; padding: 6px 8px 8px; border-top: 1px solid var(--line); overflow-y: auto; }
+.orca-dock-head { flex: none; display: flex; align-items: center; gap: 6px; margin: 0; padding: 2px 10px 4px; color: var(--muted); font-size: calc(11px * var(--fs)); font-weight: 700; letter-spacing: .04em; }
+.orca-dock-head svg { flex: none; width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+#ai-usage { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.ai-tile { display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; min-height: 26px; box-sizing: border-box; padding: 2px 8px; border: 0; border-radius: 6px; background: transparent; color: inherit; font: inherit; font-size: calc(11.5px * var(--fs)); text-align: left; cursor: pointer; font-variant-numeric: tabular-nums; }
+.ai-tile:hover { background: var(--hover); }
+.ai-tile[aria-expanded="true"] { background: var(--soft); }
+.ai-tile:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.ai-icon { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 13px; height: 13px; }
+.ai-icon svg { width: 13px; height: 13px; }
+.ai-tile[data-kind="claude"] .ai-icon svg { color: var(--claude); }
+.ai-tile[data-kind="antigravity"] .ai-icon svg { color: var(--antigravity); }
+.ai-name { flex: 1; display: flex; align-items: center; gap: 4px; min-width: 0; }
+.ai-name-text { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.ai-login { flex: none; width: 5px; height: 5px; border-radius: 50%; background: var(--agent-done); }
+.ai-pct { flex: none; font-weight: 700; }
+.ai-pct.hot { color: var(--warn); }
+.ai-reset { flex: none; font-size: calc(10.5px * var(--fs)); color: var(--muted); white-space: nowrap; }
+#orca-resources { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+#orca-resources .res-row { display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; min-height: 26px; box-sizing: border-box; padding: 2px 8px; border: 0; border-radius: 6px; background: transparent; color: inherit; font: inherit; font-size: calc(11.5px * var(--fs)); text-align: left; cursor: pointer; font-variant-numeric: tabular-nums; white-space: nowrap; }
+#orca-resources .res-row:hover { background: var(--hover); }
+#orca-resources .res-row[aria-expanded="true"] { background: var(--soft); }
+#orca-resources .res-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+#orca-resources .res-icon { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 13px; height: 13px; color: var(--muted); }
+#orca-resources .res-icon svg { width: 13px; height: 13px; }
+#orca-resources .res-name { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#orca-resources .stat { flex: none; font-size: calc(10.5px * var(--fs)); color: var(--muted); }
+#orca-resources .stat-num { color: var(--ink); }
+#orca-resources .stat-num.hot { color: var(--warn); }
 /* The icons of a status (Orca's): the question mark, a ring that turns, the pulse, and dots. */
 .orca-ic { flex: none; width: 14px; height: 14px; display: inline-flex; align-items: center; justify-content: center; }
 .orca-ic svg { width: 13px; height: 13px; fill: none; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
@@ -2786,7 +2798,7 @@ a.st-att-title, .st-att > .st-img, .st-att > .st-acc-img { align-self: flex-star
 .database-cell-input:focus { outline: 2px solid var(--accent); border-color: transparent; }
 /* D-1: the connection properties modal centered over a .scrim inside #database (leaving #database-pane visible behind it, #database-terminal usable at the right, and .pop / #error-cards above it). */
 #database-edit.database-edit-scrim { position: absolute; inset: 0; z-index: 9; align-items: center; justify-content: center; padding: 24px; box-sizing: border-box; }
-#database:has(> #database-terminal:not([hidden])) #database-edit.database-edit-scrim { right: calc(clamp(25%, var(--terminal-w, 35%), 50%) + 7px); }
+#database:has(> #database-terminal:not([hidden])) #database-edit.database-edit-scrim { right: calc(clamp(25%, var(--terminal-w, 35%), 50%) + 1px); }
 #database-form { width: 100%; max-width: 560px; max-height: 100%; display: flex; flex-direction: column; overflow: hidden; box-sizing: border-box; border: 1px solid var(--chip-line); border-radius: 12px; background: var(--surface); box-shadow: 0 16px 40px rgba(0, 0, 0, .22); }
 .database-edit-head { flex: none; display: flex; align-items: center; gap: 6px; box-sizing: border-box; min-height: 44px; padding: 0 12px 0 16px; background: var(--bar); border-bottom: 1px solid var(--line); }
 .database-edit-head h1 { margin: 0; min-width: 0; font-size: calc(14px * var(--fs)); font-weight: 600; }

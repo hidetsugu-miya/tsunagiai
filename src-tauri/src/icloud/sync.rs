@@ -555,15 +555,16 @@ mod tests {
                     .to_owned(),
             ),
             (
-                "HEADER.FIELDS",
+                "UID FETCH 12",
                 done(&fetched(
                     3,
                     12,
-                    "BODY[HEADER.FIELDS (MESSAGE-ID IN-REPLY-TO REFERENCES)]",
+                    "BODY[HEADER.FIELDS (MESSAGE-ID IN-REPLY-TO REFERENCES SUBJECT)]",
                     "Message-ID: <m12@x>\r\n\r\n",
                 )),
             ),
             ("UID SEARCH", done("* SEARCH\r\n")),
+            ("FETCH 1:3", done("")),
         ]);
         let (result, _) = round(rules, "1700:100").await;
         assert_eq!(

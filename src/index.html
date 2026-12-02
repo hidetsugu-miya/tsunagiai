@@ -32,7 +32,6 @@
       <svg data-svg="database"></svg>
     </button>
     <div id="sidebar-bottom">
-      <div id="ai-usage" role="group" aria-label="AI 使用量" hidden></div>
       <button id="nav-settings" class="nav-item" aria-label="設定">
         <svg data-svg="settings"></svg>
         <span class="nav-dot" aria-hidden="true" hidden></span>
@@ -768,6 +767,10 @@
           <div id="orca-stopped-bar"></div>
           <div id="orca-stopped-feed" hidden></div>
         </div>
+        <div id="orca-dock" hidden>
+          <div id="ai-usage" role="group" aria-label="AI 使用量" hidden></div>
+          <div id="orca-resources" role="group" aria-label="リソース" hidden></div>
+        </div>
       </aside>
       <div id="orca-split" class="split-bar" role="separator" aria-orientation="vertical" aria-label="一覧の幅" aria-valuemin="15" aria-valuemax="50" aria-valuenow="19" tabindex="0"><span></span></div>
       <div id="orca-session">
@@ -877,7 +880,6 @@
       </div>
     </section>
     <footer id="footer">
-      <button id="footer-stats" class="footer-btn" type="button" aria-expanded="false" hidden></button>
       <button id="footer-bell" class="footer-btn" type="button" aria-label="通知" aria-expanded="false">
         <svg data-svg="bell"></svg>
         <span class="footer-count" aria-hidden="true" hidden></span>

@@ -399,7 +399,9 @@ fn check_commit(c: &PopoutCommit) -> Result<(), String> {
 
 /// Checks what the screen gave: every text is one line of a size that Orca's list can hold, and a tab that has a terminal names it.
 fn check(tab: &PopoutTab) -> Result<(), String> {
-    check_text("タブ", &tab.tab)?;
+    if !matches!(tab.content, PopoutContent::Mail(_)) {
+        check_text("タブ", &tab.tab)?;
+    }
     check_text("プロジェクト", &tab.project)?;
     // A title may hold what a session's first line held, and a status label is one of the app's own.
     if tab.title.len() > MAX_TEXT || tab.title.chars().any(char::is_control) {
@@ -2319,6 +2321,16 @@ mod tests {
         assert!(!has_document(&gmail.content));
         let icloud = mail_tab("alice@icloud.com", &"3c6162".repeat(40));
         assert!(check(&icloud).is_ok());
+        // A long iCloud hex thread id (up to MAX_MAIL_ID) produces a `mail:{account}/{id}` tab longer than MAX_TEXT (#1716).
+        let long_icloud = mail_tab("alice@icloud.com", &"a".repeat(MAX_MAIL_ID));
+        assert!(long_icloud.tab.len() > MAX_TEXT);
+        assert!(check(&long_icloud).is_ok());
+        let max_account = format!(
+            "{}@example.com",
+            "a".repeat(MAX_MAIL_ACCOUNT - "@example.com".len())
+        );
+        let max_both = mail_tab(&max_account, &"f".repeat(MAX_MAIL_ID));
+        assert!(check(&max_both).is_ok());
 
         // JSON roundtrip matches the frontend payload shape.
         let json = serde_json::json!({

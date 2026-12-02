@@ -20,6 +20,8 @@ describe("sidebar", () => {
   it("shows no AI usage tile and no Claude avatar with no usage, and the bottom group is settings then the version", async () => {
     await boot({ inbox: inbox(), claude_status: claudeReady });
     await waitForCalls("ai_usage_all");
+    await expect($("#sidebar-bottom #ai-usage")).not.toExist();
+    await expect($("#orca-dock")).not.toBeDisplayed();
     await expect($("#ai-usage")).not.toBeDisplayed();
     await expect($("#claude-btn")).not.toExist();
     expect(await bottomGroup()).toEqual(["nav-settings", "app-version"]);
@@ -50,8 +52,9 @@ describe("sidebar", () => {
   ] as const) {
     it(`puts the login dot on no tile when ${name}`, async () => {
       await boot({ inbox: inbox(), claude_status: status, ai_usage_all: usageAll([account()]) });
-      // The mock answers at once, so by the next script the sidebar has heard it.
+      // The mock answers at once, so by the next script the Orca dock has heard it.
       await waitForCalls("claude_status");
+      await $("#nav-orca").click();
       await expect($(".ai-tile")).toBeDisplayed();
       await expect($(".ai-tile .ai-login")).not.toExist();
     });
@@ -571,7 +574,7 @@ describe("sidebar: no account icons", () => {
   });
 });
 
-describe("sidebar: AI usage tiles (A-48, #1763)", () => {
+describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
   const r1 = later(3);
   const r2 = later(2);
   const r3 = later(5);
@@ -585,12 +588,16 @@ describe("sidebar: AI usage tiles (A-48, #1763)", () => {
       ],
       { usedPercent: 67, resetsAt: r4, machines: ["Studio"] },
     );
-  const start = (fixtures: Record<string, unknown> = {}) => boot({ inbox: inbox(), claude_status: claudeReady, ai_usage_all: answer(), ...fixtures });
-  // The group labels and the tiles in order: the name, Week and Limit of a tile, and a dot for the login.
+  const start = async (fixtures: Record<string, unknown> = {}) => {
+    await boot({ inbox: inbox(), claude_status: claudeReady, ai_usage_all: answer(), ...fixtures });
+    await $("#nav-orca").click();
+    await expect($("#orca")).toBeDisplayed();
+  };
+  // The section heading and the compact rows in order: the name, Week and Limit of a row, and a dot for the login.
   const drawn = () =>
     browser.execute(() =>
       [...document.querySelectorAll<HTMLElement>("#ai-usage > *")].map((e) => {
-        if (e.classList.contains("ai-group")) return e.textContent;
+        if (e.classList.contains("orca-dock-head")) return e.textContent;
         const text = (c: string) => e.querySelector(c)!.textContent;
         return [text(".ai-name-text"), text(".ai-pct"), text(".ai-reset"), e.querySelector(".ai-login") ? "●" : ""].join(" ").trim();
       }),
@@ -599,18 +606,22 @@ describe("sidebar: AI usage tiles (A-48, #1763)", () => {
   const popupRows = () =>
     browser.execute(() => [...document.querySelectorAll("#account-popup .popup-kv-row")].map((r) => [r.querySelector(".popup-kv-key")!.textContent, r.querySelector(".popup-kv-val")!.textContent]));
 
-  it("draws a tile for each Claude account, then one for Antigravity, each with its name, Week and Limit", async () => {
+  it("draws a compact row for each Claude account, then one for Antigravity, inside #orca-dock and not #sidebar-bottom", async () => {
     await start();
     await waitForCount(".ai-tile", 4);
+    await expect($("#sidebar-bottom #ai-usage")).not.toExist();
+    await expect($("#orca-dock")).toBeDisplayed();
+    await expect($("#ai-usage .orca-dock-head svg")).toExist();
+    expect(await browser.execute(() => document.querySelectorAll('#ai-usage .ai-tile[data-kind="claude"] .ai-icon svg').length)).toBe(3);
+    expect(await browser.execute(() => document.querySelectorAll('#ai-usage .ai-tile[data-kind="antigravity"] .ai-icon svg').length)).toBe(1);
     expect(await drawn()).toEqual([
-      "CLAUDE",
+      "AI 使用量",
       `work・side 42% ${formatLocal(r1)} ●`,
       `home 83% ${formatLocal(r2)}`,
       `only@example.com 10% ${formatLocal(r3)}`,
-      "AG",
       `Antigravity 67% ${formatLocal(r4)}`,
     ]);
-    expect(await bottomGroup()).toEqual(["ai-usage", "nav-settings", "app-version"]);
+    expect(await bottomGroup()).toEqual(["nav-settings", "app-version"]);
     await expect($("#claude-btn")).not.toExist();
   });
 
@@ -640,7 +651,7 @@ describe("sidebar: AI usage tiles (A-48, #1763)", () => {
     expect((await drawn()).filter((t) => t?.endsWith("●"))).toEqual([]);
   });
 
-  it("opens the popup of a Claude account beside the sidebar, with its address, plan, state and rows, and closes it on a second press", async () => {
+  it("opens the popup of a Claude account beside #orca-list (clamped inside the window), with its address, plan, state and rows, and closes it on a second press", async () => {
     await start();
     await waitForCount(".ai-tile", 4);
     const tile = tileOf("claude:u1");
@@ -653,14 +664,28 @@ describe("sidebar: AI usage tiles (A-48, #1763)", () => {
     await expect(popup.$(".status")).toHaveText("ログイン中");
     expect(await popupRows()).toEqual([["Week", "42%"], ["Limit", formatLocal(r1)], ["プロファイル", "work・side"], ["PC", "Studio、Laptop"]]);
     await expect(popup.$("button=設定を開く")).toBeDisplayed();
-    // The popup stands 8px right of the sidebar and is held inside the window.
-    const [top, bottom, left, sideRight, height] = await browser.execute(() => {
+    // The popup stands 8px right of #orca-list and is held inside the window.
+    const [top, bottom, left, right, listRight, width, height] = await browser.execute(() => {
       const box = document.getElementById("account-popup")!.getBoundingClientRect();
-      return [box.top, box.bottom, box.left, document.getElementById("sidebar")!.getBoundingClientRect().right, innerHeight];
+      return [box.top, box.bottom, box.left, box.right, document.getElementById("orca-list")!.getBoundingClientRect().right, innerWidth, innerHeight];
     });
     expect(top).toBeGreaterThanOrEqual(8);
     expect(bottom).toBeLessThanOrEqual(height - 8 + 1);
-    expect(Math.round(left - sideRight)).toBe(8);
+    expect(left).toBeGreaterThanOrEqual(8);
+    expect(right).toBeLessThanOrEqual(width - 8 + 1);
+    expect(Math.round(left - listRight)).toBe(8);
+    // When #orca-list would push the popup past the right edge, it clamps inside the window.
+    const clamped = await browser.execute(() => {
+      const list = document.getElementById("orca-list")!;
+      list.style.width = `${innerWidth - 100}px`;
+      window.dispatchEvent(new Event("resize"));
+      const box = document.getElementById("account-popup")!.getBoundingClientRect();
+      list.style.width = "";
+      window.dispatchEvent(new Event("resize"));
+      return { left: box.left, right: box.right, width: innerWidth };
+    });
+    expect(clamped.left).toBeGreaterThanOrEqual(8);
+    expect(clamped.right).toBeLessThanOrEqual(clamped.width - 8 + 1);
     // The tooltip would land on the popup, so the tile shows none while it is open (the tooltip waits 300 ms).
     await $("#nav-mail").moveTo();
     await tile.moveTo();
@@ -698,7 +723,7 @@ describe("sidebar: AI usage tiles (A-48, #1763)", () => {
     await expect(popup).not.toBeDisplayed();
   });
 
-  it("closes the popup with Escape, with a press outside it, and when the screen changes", async () => {
+  it("closes the popup with Escape, with a press outside it, when the Orca list pane closes, and when the screen changes", async () => {
     await start();
     await waitForCount(".ai-tile", 4);
     const popup = $("#account-popup");
@@ -713,13 +738,19 @@ describe("sidebar: AI usage tiles (A-48, #1763)", () => {
     await expect(popup).not.toBeDisplayed();
     await tileOf("claude:u1").click();
     await expect(popup).toBeDisplayed();
+    await $("#orca-list-toggle").click();
+    await expect(popup).not.toBeDisplayed();
+    await expect(tileOf("claude:u1")).toHaveAttribute("aria-expanded", "false");
+    await $(".orca-tabbar .list-toggle").click();
+    await tileOf("claude:u1").click();
+    await expect(popup).toBeDisplayed();
     await $("#nav-todo").click();
     await expect(popup).not.toBeDisplayed();
     await expect(tileOf("claude:u1")).toHaveAttribute("aria-expanded", "false");
   });
 
   it("reads ai_usage_all by the period, and draws the new answer in the tiles and in the open popup, until the account leaves it", async () => {
-    await start(timers({ aiUsage: 300, machineResources: 600_000 }));
+    await start({ machine_resources: [], ...timers({ aiUsage: 300, machineResources: 600_000 }) });
     await waitForCount(".ai-tile", 4);
     await tileOf("claude:u1").click();
     const next = answer();
@@ -731,8 +762,12 @@ describe("sidebar: AI usage tiles (A-48, #1763)", () => {
     await mock("ai_usage_all", usageAll(next.claudeAccounts.slice(1), null));
     await waitForCount(".ai-tile", 2);
     await expect($("#account-popup")).not.toBeDisplayed();
-    expect((await drawn())[0]).toBe("CLAUDE");
+    expect((await drawn())[0]).toBe("AI 使用量");
     expect(await drawn()).toHaveLength(3);
+    await mock("ai_usage_all", usageAll([], null));
+    await waitForCount(".ai-tile", 0);
+    await expect($("#ai-usage")).not.toBeDisplayed();
+    await expect($("#orca-dock")).not.toBeDisplayed();
   });
 
   it("keeps the open popup's nodes and focus across a periodic read with the same answer, so Escape returns focus to the tile", async () => {

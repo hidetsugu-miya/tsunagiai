@@ -92,8 +92,54 @@ export function applyLocal(environment: string | null, project: string, op: Pane
   layout.focus = pane.id;
 }
 
+// Reconciles the previous layout against `shown` when `orca_panes` fails: keeps the existing split structure and ratios (pruning tabs that left, collapsing empty panes, and appending new tabs to the focused pane), falling back to one pane `p1` only when there is no existing layout or none of its tabs remain.
+function reconcileFallback(prev: PaneLayout | undefined, shown: string[]): PaneLayout {
+  const first = shown[0];
+  if (first === undefined) return { root: null, focus: null };
+  const single = (): PaneLayout => ({ root: { kind: "pane", id: "p1", tabs: shown, selected: first }, focus: "p1" });
+  if (!prev?.root) return single();
+  const shownSet = new Set(shown);
+  const seen = new Set<string>();
+  const prune = (node: PaneNode): PaneNode | null => {
+    if (node.kind === "pane") {
+      const tabs = node.tabs.filter((t) => {
+        if (!shownSet.has(t) || seen.has(t)) return false;
+        seen.add(t);
+        return true;
+      });
+      if (tabs.length === 0) return null;
+      return { kind: "pane", id: node.id, tabs, selected: tabs.includes(node.selected) ? node.selected : tabs[0] };
+    }
+    const raw = node.sizes.length === node.children.length ? node.sizes : node.children.map(() => 1 / node.children.length);
+    const flat: PaneNode[] = [];
+    const flatSizes: number[] = [];
+    node.children.forEach((child, i) => {
+      const c = prune(child);
+      if (c === null) return;
+      if (c.kind === "split" && c.direction === node.direction) {
+        flatSizes.push(...c.sizes.map((s) => s * raw[i]));
+        flat.push(...c.children);
+      } else {
+        flat.push(c);
+        flatSizes.push(raw[i]);
+      }
+    });
+    if (flat.length === 0) return null;
+    if (flat.length === 1) return flat[0];
+    const sum = flatSizes.reduce((a, b) => a + b, 0);
+    return { kind: "split", direction: node.direction, children: flat, sizes: sum > 0 ? flatSizes.map((s) => s / sum) : flat.map(() => 1 / flat.length) };
+  };
+  const root = prune(prev.root);
+  if (root === null) return single();
+  const panes = panesOf(root);
+  const focus = panes.some((p) => p.id === prev.focus) ? prev.focus! : panes[0].id;
+  const missing = shown.filter((t) => !seen.has(t));
+  if (missing.length > 0) panes.find((p) => p.id === focus)?.tabs.push(...missing);
+  return { root, focus };
+}
+
 // Asks Rust for the layout of the project with the tabs that `tabs` gives when the call is made (null: the screen no longer shows that project's tabs, so nothing is asked), after `op` when there is one.
-// `done` runs once the layout held changed, and `fail` with the message of a call that failed (the project then has a layout of one pane until the next call that works).
+// `done` runs once the layout held changed, and `fail` with the message of a call that failed (keeping any existing split layout reconciled against the live tabs, else falling back to one pane until the next call that works).
 export function syncPanes(environment: string | null, project: string, tabs: () => PaneTabs | null, op: PaneOp | null, done: () => void, fail: (e: unknown) => void) {
   const key = keyOf(environment, project);
   const now = tabs();
@@ -116,8 +162,7 @@ export function syncPanes(environment: string | null, project: string, tabs: () 
     } catch (e) {
       if (latest.get(key) === mine) {
         const shown = ids.filter((id) => !away.includes(id));
-        const first = shown[0];
-        layouts.set(key, { root: first === undefined ? null : { kind: "pane", id: "p1", tabs: shown, selected: first }, focus: first === undefined ? null : "p1" });
+        layouts.set(key, reconcileFallback(layouts.get(key), shown));
         done();
       }
       fail(e);

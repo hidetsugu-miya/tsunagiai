@@ -9,7 +9,7 @@ type Tab = "google" | "icloud" | "calendar" | "todoist" | "slack" | "notion" | "
 // Presses a tab of the settings screen.
 const openTab = (tab: Tab) => $(`#settings-tab-${tab}`).click();
 
-// A-48 (#1763): the one Claude account that `claudeReady` names, so that its tile in the sidebar can show the login dot (`loginDot`).
+// A-48 (#1763, #1810): the one Claude account that `claudeReady` names, so that its row in the Orca list dock can show the login dot (`loginDot`).
 const usageOfClaude: AiUsageAll = {
   claudeAccounts: [{ accountUuid: "u1", email: "claude@example.com", plan: "Max", profiles: ["work"], usedPercent: 42, resetsAt: Math.floor(Date.now() / 1000) + 3 * 24 * 3600, machines: ["my-mac"] }],
   antigravity: null,
@@ -723,13 +723,18 @@ describe("settings: Claude", () => {
   });
 
   it("redraws the rows and the usable state with one claude_connection when the check ↻ is pressed", async () => {
-    await openSettings([], claudeReady, "claude", withUsage);
+    await boot({ inbox: inbox(), slack_load: slackLoad, slack_check: checked([]), claude_status: claudeReady, ...withUsage });
+    await $("#nav-orca").click();
     await expect(loginDot()).toBeDisplayed();
+    await $("#nav-settings").click();
+    await openTab("claude");
+    await waitForCalls("claude_connection");
     const status = await mock("claude_status", claudeReady);
     const card = await mock("claude_connection", connection("subscription", claudeLoggedOut, { state: "none" }));
     await $("#claude-recheck").click();
     await waitForCalls(card);
     await expect(row(1).$(".status")).toHaveText("未ログイン");
+    await $("#nav-orca").click();
     await expect(tile()).toBeDisplayed();
     await expect(loginDot()).not.toExist();
     expect(await callsOf(card)).toHaveLength(1);
@@ -756,6 +761,7 @@ describe("settings: Claude", () => {
 
   it("shows Claude as failed when claude_status fails at start", async () => {
     await boot({ inbox: inbox(), slack_load: slackLoad, slack_check: checked([]), claude_status: rejects("状態を読めません"), claude_connection: connection("subscription", claudeMissing, { state: "none" }), ...withUsage });
+    await $("#nav-orca").click();
     await expect(tile()).toBeDisplayed();
     await expect(loginDot()).not.toExist();
   });
@@ -793,6 +799,7 @@ describe("settings: Claude API key", () => {
     await expect(row(1).$('input[type="radio"]')).not.toBeSelected();
     await expect(row(1).$(".status")).toHaveText("ログイン中");
     // No address is logged in with a key: the tile stays, and carries no dot.
+    await $("#nav-orca").click();
     await expect(tile()).toBeDisplayed();
     await expect(loginDot()).not.toExist();
   });
@@ -893,16 +900,20 @@ describe("settings: Claude API key", () => {
     expect(await count('#claude-items input[type="radio"]')).toBe(0);
     await expect(row(1).$(".status")).toHaveText("確認できません");
     await expect(row(1).$(".item-meta")).toHaveText(expect.stringContaining("接続の確認に失敗しました"));
-    // The usable state could not be read either: Claude counts as failed.
-    await expect(tile()).toBeDisplayed();
-    await expect(loginDot()).not.toExist();
     await row(1).click();
     expect(await callsOf("claude_method_set")).toEqual([]);
+    // The usable state could not be read either: Claude counts as failed.
+    await $("#nav-orca").click();
+    await expect(tile()).toBeDisplayed();
+    await expect(loginDot()).not.toExist();
   });
 
   it("registers the key with claude_key_save, empties the field as soon as it is read, and shows the key in use after the states are asked again", async () => {
-    await openSettings([], claudeReady, "claude", withUsage);
+    await boot({ inbox: inbox(), slack_load: slackLoad, slack_check: checked([]), claude_status: claudeReady, ...withUsage });
+    await $("#nav-orca").click();
     await expect(loginDot()).toBeDisplayed();
+    await $("#nav-settings").click();
+    await openTab("claude");
     await radio(2).click();
     const save = await mock("claude_key_save", { logoutError: null });
     const card = await mock("claude_connection", connection("apiKey", claudeLoggedOut, keyReady));
@@ -916,6 +927,7 @@ describe("settings: Claude API key", () => {
     await expect(row(2).$(".status")).toHaveText("確認済み");
     await expect(row(1).$(".status")).toHaveText("未ログイン");
     // The key is in use: no address is logged in, so the tile loses its dot and stays.
+    await $("#nav-orca").click();
     await expect(tile()).toBeDisplayed();
     await expect(loginDot()).not.toExist();
   });
@@ -931,6 +943,7 @@ describe("settings: Claude API key", () => {
     await expect($("#claude-key")).toBeDisplayed();
     await expect(row(2).$(".status")).toHaveText("未登録");
     await expect(row(1).$('input[type="radio"]')).toBeSelected();
+    await $("#nav-orca").click();
     await expect(loginDot()).toBeDisplayed();
   });
 
@@ -1075,6 +1088,7 @@ describe("settings: Claude API key", () => {
     await expect(row(2).$(".status")).toHaveText("未登録");
     await expect(row(1).$('input[type="radio"]')).toBeSelected();
     await expect(row(1).$(".status")).toHaveText("未ログイン");
+    await $("#nav-orca").click();
     await expect(tile()).toBeDisplayed();
     await expect(loginDot()).not.toExist();
   });
@@ -1100,6 +1114,7 @@ describe("settings: Claude API key", () => {
 
   it("shows the account of the tile as not in use in its popup while the key is in use", async () => {
     await withKey("apiKey");
+    await $("#nav-orca").click();
     await tile().click();
     const popup = $("#account-popup");
     await expect(popup).toHaveText(expect.stringContaining("claude@example.com"));
@@ -1108,6 +1123,7 @@ describe("settings: Claude API key", () => {
 
   it("puts the login dot on no tile while the key is refused", async () => {
     await boot({ inbox: inbox(), slack_load: slackLoad, slack_check: checked([]), claude_status: { state: "failed", message: "キーが使えません" }, claude_connection: connection("apiKey", claudeReady, { state: "rejected", message: "キーが使えません" }), ...withUsage });
+    await $("#nav-orca").click();
     await expect(tile()).toBeDisplayed();
     await expect(loginDot()).not.toExist();
   });
@@ -2669,6 +2685,7 @@ describe("settings: tabs", () => {
 
   it("opens the Claude tab from 設定を開く in the popup of a Claude tile", async () => {
     await boot({ inbox: inbox(), slack_load: slackLoad, slack_check: checked([]), claude_status: claudeReady, ...withUsage });
+    await $("#nav-orca").click();
     await tile().click();
     await $("#account-popup").$("button=設定を開く").click();
     await expect($("#settings")).toBeDisplayed();

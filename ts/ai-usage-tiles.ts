@@ -1,5 +1,5 @@
-// The AI weekly usage tiles of the sidebar and the popup of an account (A-48, #1763).
-// Rust answers the usage merged by account across the machines (#1762); this module reads it every 60 seconds while the window is shown, draws a tile for each Claude account (CLAUDE) and for Antigravity (AG), and a press on a tile opens its popup. The popup stands in the frame of #account-popup.
+// The AI weekly usage list at the bottom of the Orca list pane (#orca-dock > #ai-usage) and the popup of an account (A-48, #1763, #1810).
+// Rust answers the usage merged by account across the machines (#1762); this module reads it every 60 seconds while the window is shown, draws a compact row for each Claude account and for Antigravity, and a press on a row opens its popup. The popup stands in the frame of #account-popup.
 import type { AiUsageAll } from "./bindings/AiUsageAll";
 import type { MergedAntigravity } from "./bindings/MergedAntigravity";
 import type { MergedClaudeAccount } from "./bindings/MergedClaudeAccount";
@@ -77,6 +77,12 @@ const isLoggedIn = (s: Shown) => s.kind === "claude" && loggedInEmail() !== "" &
 
 const hot = (s: Shown) => (s.usedPercent >= HOT ? " hot" : "");
 
+// Hides #orca-dock when every section inside it is hidden, and shows it as soon as one is shown.
+export function syncOrcaDock() {
+  const dock = $("orca-dock");
+  dock.hidden = ![...dock.children].some((child) => !(child as HTMLElement).hidden);
+}
+
 function tileOf(s: Shown) {
   const tile = tag("button", "ai-tile");
   const login = isLoggedIn(s);
@@ -87,10 +93,13 @@ function tileOf(s: Shown) {
   tile.setAttribute("aria-haspopup", "dialog");
   tile.setAttribute("aria-controls", "account-popup");
   tile.setAttribute("aria-expanded", String(s.key === openKey));
+  const icon = span("ai-icon", "");
+  icon.setAttribute("aria-hidden", "true");
+  icon.innerHTML = s.kind === "claude" ? CLAUDE_SVG : AGENT_SVG;
   const name = span("ai-name", "");
-  name.append(tag("i", `dot-ai ${s.kind === "claude" ? "dot-claude" : "dot-ag"}`), span("ai-name-text", s.name));
+  name.append(span("ai-name-text", s.name));
   if (login) name.append(tag("i", "ai-login"));
-  tile.append(name, span(`ai-pct${hot(s)}`, `${s.usedPercent}%`), span("ai-reset", formatReset(s.resetsAt)));
+  tile.append(icon, name, span(`ai-pct${hot(s)}`, `${s.usedPercent}%`), span("ai-reset", formatReset(s.resetsAt)));
   tile.onclick = () => (openKey === s.key ? closeUsagePopup() : openPopup(s.key));
   return tile;
 }
@@ -98,12 +107,16 @@ function tileOf(s: Shown) {
 function drawTiles(shown: Shown[]) {
   const box = $("ai-usage");
   box.hidden = shown.length === 0;
-  const nodes: Node[] = [];
-  for (const [kind, label] of [["claude", "CLAUDE"], ["antigravity", "AG"]] as const) {
-    const tiles = shown.filter((s) => s.kind === kind).map(tileOf);
-    if (tiles.length) nodes.push(el("ai-group", label), ...tiles);
+  if (shown.length === 0) {
+    box.replaceChildren();
+    syncOrcaDock();
+    return;
   }
-  box.replaceChildren(...nodes);
+  const head = tag("h2", "orca-dock-head");
+  head.innerHTML = AGENT_SVG;
+  head.append("AI 使用量");
+  box.replaceChildren(head, ...shown.map(tileOf));
+  syncOrcaDock();
 }
 
 // A row of the popup: the key and its value (as text).
@@ -138,12 +151,13 @@ function popupOf(s: Shown) {
   return [...head, rows, open];
 }
 
-// Puts the popup right of the sidebar at the tile's height, inside the window.
+// Puts the popup right of the Orca list pane at the tile's height, clamped inside the window.
 function placePopup() {
   const tile = document.querySelector<HTMLElement>('.ai-tile[aria-expanded="true"]');
   if (!tile) return;
   const popup = $("account-popup");
-  popup.style.left = `${$("sidebar").getBoundingClientRect().right + 8}px`;
+  const desiredLeft = $("orca-list").getBoundingClientRect().right + 8;
+  popup.style.left = `${Math.max(8, Math.min(desiredLeft, innerWidth - popup.offsetWidth - 8))}px`;
   popup.style.top = `${Math.max(8, Math.min(tile.getBoundingClientRect().top, innerHeight - popup.offsetHeight - 8))}px`;
 }
 
