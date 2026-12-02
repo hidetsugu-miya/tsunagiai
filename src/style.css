@@ -72,12 +72,9 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .footer-btn:hover { background: var(--soft); }
 .footer-btn svg { width: 20px; height: 20px; }
 #footer-bell { margin-left: auto; }
-/* A-48: the numbers of each machine (CPU and memory) at the left of the footer; pressed, opens the pane of the resources. */
-#footer-stats { min-width: 0; overflow: hidden; gap: 14px; font-size: calc(12px * var(--fs)); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.stat-machine { display: inline-flex; align-items: center; gap: 8px; }
+/* A-48: shared number styles for #orca-resources and #resource-pane. */
 .stat-num { font-weight: bold; }
 .stat-num.hot { color: var(--warn); }
-.stat-sep { width: 1px; height: 16px; background: var(--chip-line); }
 /* A-35: the pane of the unread opens from the right over the screen, down to the footer. */
 #unread-pane, #resource-pane { position: fixed; z-index: 11; top: 0; right: 0; bottom: var(--footer-h); box-sizing: border-box; width: 380px; max-width: 100%; display: flex; flex-direction: column; border-left: 1px solid var(--line); background: var(--surface); box-shadow: -8px 0 24px rgba(0, 0, 0, .12); }
 #unread-pane header, #resource-pane header { box-sizing: border-box; min-height: var(--header-h); padding: 0 12px 0 20px; background: var(--bar); border-bottom: 1px solid var(--line); }
@@ -86,7 +83,7 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 #resource-pane-list { flex: 1; min-height: 0; overflow-y: auto; }
 .res-machine { display: flex; flex-direction: column; gap: 8px; padding: 12px 20px; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; }
 .res-machine h3 { margin: 0; font-size: calc(14px * var(--fs)); }
-.res-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px; align-items: baseline; font-size: calc(13px * var(--fs)); }
+#resource-pane .res-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px; align-items: baseline; font-size: calc(13px * var(--fs)); }
 .res-key { display: inline-flex; align-items: center; gap: 6px; color: var(--ink-soft); }
 .res-sub { grid-column: 1 / 3; font-size: calc(11px * var(--fs)); color: var(--muted); }
 .unread-item { display: grid; grid-template-columns: 16px 32px minmax(0, 1fr); column-gap: 10px; align-items: start; padding: 10px 8px; border-radius: 12px; cursor: pointer; }
@@ -1554,6 +1551,17 @@ button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cur
 .ai-pct { flex: none; font-weight: 700; }
 .ai-pct.hot { color: var(--warn); }
 .ai-reset { flex: none; font-size: calc(10.5px * var(--fs)); color: var(--muted); white-space: nowrap; }
+#orca-resources { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+#orca-resources .res-row { display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; min-height: 26px; box-sizing: border-box; padding: 2px 8px; border: 0; border-radius: 6px; background: transparent; color: inherit; font: inherit; font-size: calc(11.5px * var(--fs)); text-align: left; cursor: pointer; font-variant-numeric: tabular-nums; white-space: nowrap; }
+#orca-resources .res-row:hover { background: var(--hover); }
+#orca-resources .res-row[aria-expanded="true"] { background: var(--soft); }
+#orca-resources .res-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+#orca-resources .res-icon { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 13px; height: 13px; color: var(--muted); }
+#orca-resources .res-icon svg { width: 13px; height: 13px; }
+#orca-resources .res-name { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#orca-resources .stat { flex: none; font-size: calc(10.5px * var(--fs)); color: var(--muted); }
+#orca-resources .stat-num { color: var(--ink); }
+#orca-resources .stat-num.hot { color: var(--warn); }
 /* The icons of a status (Orca's): the question mark, a ring that turns, the pulse, and dots. */
 .orca-ic { flex: none; width: 14px; height: 14px; display: inline-flex; align-items: center; justify-content: center; }
 .orca-ic svg { width: 13px; height: 13px; fill: none; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
