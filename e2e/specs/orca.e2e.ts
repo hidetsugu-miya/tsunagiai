@@ -161,17 +161,26 @@ describe("orca", () => {
 
   it("has no footer, no label of the target and no menu of it at the bottom of the list pane, whatever the read says", async () => {
     await openOrca(orcaOverview(sample(), worktrees(), studio));
-    const absent = () => browser.execute(() => ({ gone: ["orca-foot", "orca-status", "orca-target"].filter((id) => document.getElementById(id) !== null), last: document.getElementById("orca-list")!.lastElementChild!.id }));
-    // The last child is the region of the projects that are not running, pinned at the bottom (A-8): it is no footer, label or menu.
-    expect(await absent()).toEqual({ gone: [], last: "orca-stopped" });
+    const absent = () =>
+      browser.execute(() => {
+        const list = document.getElementById("orca-list")!;
+        const last = list.lastElementChild!;
+        return {
+          gone: ["orca-foot", "orca-status", "orca-target"].filter((id) => document.getElementById(id) !== null),
+          prev: last.previousElementSibling?.id ?? null,
+          last: last.id,
+        };
+      });
+    // The last two children are the region of the projects that are not running (A-8) and the dock (A-48), pinned at the bottom: none is a footer, label or menu.
+    expect(await absent()).toEqual({ gone: [], prev: "orca-stopped", last: "orca-dock" });
     await mock("orca_overview", orcaOverview([], [], { state: "failed", message: "Orca is not running", ...studio }));
     await showAgain();
     await expect($(CARD)).toHaveText("Studio を読み込めませんでした: Orca is not running");
-    expect(await absent()).toEqual({ gone: [], last: "orca-stopped" });
+    expect(await absent()).toEqual({ gone: [], prev: "orca-stopped", last: "orca-dock" });
     await mock("orca_overview", orcaOverview([], [], { state: "missing" }));
     await showAgain();
     await expect($(CARD)).toHaveText(expect.stringContaining("orca コマンドが見つかりません"));
-    expect(await absent()).toEqual({ gone: [], last: "orca-stopped" });
+    expect(await absent()).toEqual({ gone: [], prev: "orca-stopped", last: "orca-dock" });
   });
 
   it("makes the header of the list, the bar of a pane and the bar of the file pane a place to drag the window by", async () => {

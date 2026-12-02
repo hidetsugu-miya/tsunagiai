@@ -29,6 +29,7 @@ import type { PaneNode } from "./bindings/PaneNode";
 import type { PaneOp } from "./bindings/PaneOp";
 import type { PopoutFiles } from "./bindings/PopoutFiles";
 import type { PopoutTab } from "./bindings/PopoutTab";
+import { closeUsagePopup } from "./ai-usage-tiles.js";
 import { $, composing, isMac, partMatcher, tag } from "./dom.js";
 import { periodMs } from "./e2e-timers.js";
 import { shownChildren } from "./formation-flow.js";
@@ -2468,6 +2469,7 @@ function drawPluginToggle() {
 function toggleList() {
   const focused = document.activeElement?.classList.contains("list-toggle") ?? false;
   listOpen = !listOpen;
+  if (!listOpen) closeUsagePopup();
   $("orca-list").hidden = !listOpen;
   $("orca-split").hidden = !listOpen;
   drawListToggle($("orca-list-toggle"), listOpen);
