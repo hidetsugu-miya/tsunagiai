@@ -165,12 +165,12 @@ export function drawDueChip(chip: HTMLButtonElement, label: string, due: string,
   };
 }
 
-// The card that asks the user to confirm Claude's summary in the Slack thread: name, description, due date and project can be changed, the link cannot (it ends the description).
+// The card that asks the user to confirm Claude's summary in the Slack thread: name, description (starting with the message link at its end), due date and project can be changed.
 export function reviewCard(job: ReviewJob, summary: Summary, hooks: ReviewHooks) {
   const name = tag("input", "review-name");
   name.value = summary.content;
   const description = tag("textarea", "review-desc");
-  description.value = summary.description;
+  description.value = [summary.description.trim(), job.url].filter(Boolean).join("\n\n");
   // The due date is text Todoist reads (or empty); the chip opens the same popover as a task's detail, which changes only this text.
   let dueText = summary.due ?? "";
   const dueChip = tag("button", "review-chip review-due");
@@ -207,7 +207,7 @@ export function reviewCard(job: ReviewJob, summary: Summary, hooks: ReviewHooks)
   const source = tag("div", "review-src");
   source.title = job.url;
   source.insertAdjacentHTML("beforeend", SLACK_SVG);
-  source.append(`${team} の Slack のメッセージ（リンクは説明の末尾に付きます）`);
+  source.append(`${team} の Slack のメッセージ`);
   // Only when the summary leaves out some of the thread's messages (a long thread, or a part that Claude could not summarise).
   const omitted = summary.omitted > 0 ? [tag("div", "review-omitted", `${summary.omitted} 件のメッセージは要約に含まれていません`)] : [];
   // Only when the linked message was long enough to be cut before it was summarised.

@@ -3,6 +3,7 @@
 import type { OrcaDiffRow } from "../../ts/bindings/OrcaDiffRow";
 import type { OrcaFileDiff } from "../../ts/bindings/OrcaFileDiff";
 import type { OrcaFileText } from "../../ts/bindings/OrcaFileText";
+import type { OrcaGitChange } from "../../ts/bindings/OrcaGitChange";
 import type { OrcaSaved } from "../../ts/bindings/OrcaSaved";
 import type { PopoutTab } from "../../ts/bindings/PopoutTab";
 import { charBoxes, CONTENT, typeIn, waitForText } from "../orca-support";
@@ -985,6 +986,47 @@ describe("orca: the window of a tab (A-46)", () => {
       await expect($('.orca-lsp-card[data-name="rust"] .orca-lsp-state')).toHaveText("動作中");
     });
 
+    it("notifies the main window when language server settings change or Claude setup starts (A-46, A-34)", async () => {
+      const rustServer = { language: "rust", name: "rust-analyzer", autoStart: true, command: null, mount: null, service: null };
+      const rubyServer = { language: "ruby", name: "ruby-lsp", autoStart: true, command: null, mount: null, service: null };
+      await openWindow(shell, {
+        orca_terminal_read: ["$"],
+        lsp_settings: {
+          environment: null,
+          project: "proj_example-app",
+          sshHost: null,
+          servers: [rustServer],
+        },
+        lsp_language_looks: [
+          { language: "rust", title: "Rust", icon: "rust" },
+          { language: "ruby", title: "Ruby", icon: "ruby" },
+        ],
+        lsp_status: { state: "running", reason: null, message: null },
+        lsp_detect: [
+          { language: "ruby", name: "ruby-lsp", command: "bundle exec ruby-lsp", place: { kind: "host" }, mount: "/work/example-app", state: "found" },
+        ],
+        lsp_launches: [{ method: "host", service: null, command: "rust-analyzer", mount: null, candidates: [] }],
+        lsp_settings_set: {
+          environment: null,
+          project: "proj_example-app",
+          sshHost: null,
+          servers: [rustServer, rubyServer],
+        },
+        lsp_claude_start: { paneKey: "p9:l9", handle: "term_lsp" },
+      });
+
+      await $('#popout-modes .orca-tab-mode[data-mode="server"]').click();
+      await waitForCount('.orca-lsp-card[data-name="ruby"] .orca-lsp-use', 1);
+
+      const lspChanged = await mock("orca_popout_lsp_changed", null);
+      await $('.orca-lsp-card[data-name="ruby"] .orca-lsp-use').click();
+      expect(await waitForCalls(lspChanged)).toEqual([{ target: null, project: "proj_example-app" }]);
+
+      const lspStarted = await mock("orca_popout_lsp_started", null);
+      await $("#orca-lsp-ask").click();
+      expect(await waitForCalls(lspStarted)).toEqual([{ paneKey: "p9:l9", handle: "term_lsp", target: null }]);
+    });
+
     it("loads database connections and favorites, and opens table/SQL or notifies disconnect in main (A-43, A-52)", async () => {
       const profile = { id: "p1", name: "Local MySQL", kind: "mysql", host: "127.0.0.1", port: 3306, user: "root", database: "shop", ssl: false, script: null };
       await openWindow(shell, {
@@ -1112,6 +1154,32 @@ describe("orca: the window of a tab (A-46)", () => {
       await expect($("#orca-files-mode-todo")).not.toBeDisplayed();
       expect(await callsOf("todoist_cached")).toEqual([]);
       expect(await callsOf("todoist_load")).toEqual([]);
+    });
+
+    it("refreshes git change marks without re-listing folders on the 10s clock in files mode, and re-lists on focus (#1684)", async () => {
+      await openWindow(shell, {
+        orca_terminal_read: ["$"],
+        orca_files_list: rootDir,
+        orca_files_ignored: [],
+        orca_files_changes: [],
+        ...timers({ orcaClock: 500 }),
+      });
+
+      await $('#popout-modes .orca-tab-mode[data-mode="files"]').click();
+      await waitForCount('#orca-files-tree .orca-file[data-path="README.md"]', 1);
+      await waitForCalls("orca_files_changes");
+
+      const list = await mock("orca_files_list", rootDir);
+      const changes = await mock("orca_files_changes", [{ path: "README.md", mark: "changed" }] satisfies OrcaGitChange[]);
+      await waitForCalls(changes);
+      await browser.waitUntil(
+        async () => (await browser.execute(() => document.querySelector<HTMLElement>('#orca-files-tree .orca-file[data-path="README.md"]')?.dataset.change ?? null)) === "changed",
+        { timeoutMsg: "the clock never updated the change mark" },
+      );
+      expect(await callsOf(list)).toEqual([]);
+
+      await browser.execute(() => window.dispatchEvent(new Event("focus")));
+      expect(await waitForCalls(list)).toEqual([{ path: "/work/example-app", dir: "", ignored: false, environment: null }]);
     });
   });
 

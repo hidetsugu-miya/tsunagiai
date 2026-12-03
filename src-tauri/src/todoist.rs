@@ -1078,11 +1078,10 @@ fn with_plain_due(mut summary: Summary) -> Summary {
 }
 
 /// The body of `POST /tasks` for a task made from a Slack message, from what the user confirmed. The name is cut at Todoist's limit and must not be empty.
-/// `due` is the user's own text for Todoist to read; when it is empty the task is due today if `today`.
+/// `description` is sent trimmed as given (omitted when blank). `due` is the user's own text for Todoist to read; when it is empty the task is due today if `today`.
 fn slack_task_body(
     content: &str,
     description: &str,
-    slack_url: &str,
     due: &str,
     project_id: Option<&str>,
     today: bool,
@@ -1091,16 +1090,13 @@ fn slack_task_body(
     if content.is_empty() {
         return Err("タスクの名前が空です".into());
     }
-    let description = [description.trim(), slack_url]
-        .iter()
-        .filter(|s| !s.is_empty())
-        .copied()
-        .collect::<Vec<_>>()
-        .join("\n\n");
     let mut body = json!({
         "content": content.chars().take(CONTENT_LIMIT).collect::<String>(),
-        "description": description,
     });
+    let description = description.trim();
+    if !description.is_empty() {
+        body["description"] = description.into();
+    }
     let due = due.trim();
     if let Some(due) = Some(due)
         .filter(|d| !d.is_empty())
@@ -2097,7 +2093,7 @@ pub async fn todoist_summarize_slack(
     Ok(Some(with_plain_due(summary)))
 }
 
-/// Adds the task the user confirmed after `todoist_summarize_slack`: `content` is its name, `description` its text, and the message's URL is put at the end of that text.
+/// Adds the task the user confirmed after `todoist_summarize_slack`: `content` is its name, `description` its text as confirmed by the user (the message's URL starts in the field, and `url` is validated).
 /// It goes to `project_id` (the inbox for `None`); `due` is Todoist's date text, and when it is empty a task is due today if `today`.
 /// Returns the task's name; `None` means a token is needed and nothing was created.
 #[tauri::command]
@@ -2118,15 +2114,8 @@ pub async fn todoist_add_from_slack(
     }
     let url = url.trim();
     slack::check_message_url(url).map_err(|e| log_failure(command, TOKEN_USER, e))?;
-    let body = slack_task_body(
-        &content,
-        &description,
-        url,
-        &due,
-        project_id.as_deref(),
-        today,
-    )
-    .map_err(|e| log_failure(command, TOKEN_USER, e))?;
+    let body = slack_task_body(&content, &description, &due, project_id.as_deref(), today)
+        .map_err(|e| log_failure(command, TOKEN_USER, e))?;
     let created = request(&auth, &state, command, Method::POST, "/tasks", Some(body)).await?;
     Ok(created.map(|_| content.trim().to_owned()))
 }
@@ -4829,8 +4818,6 @@ mod tests {
         }
     }
 
-    const SLACK_URL: &str = "https://example.slack.com/archives/C0123ABC/p1761785520123456";
-
     /// `slack_task_body` with the confirmed values of the common case; each test changes the one it is about.
     fn body(
         content: &str,
@@ -4839,26 +4826,37 @@ mod tests {
         project: Option<&str>,
         today: bool,
     ) -> Result<Value, String> {
-        slack_task_body(content, description, SLACK_URL, due, project, today)
+        slack_task_body(content, description, due, project, today)
     }
 
     #[test]
-    fn a_slack_task_ends_its_description_with_the_message_url() {
+    fn a_slack_task_sends_its_trimmed_description_as_given() {
         assert_eq!(
-            body("PR #482 のレビュー", "- 認証まわりの変更", "", None, false),
+            body(
+                "PR #482 のレビュー",
+                "  - 認証まわりの変更  ",
+                "",
+                None,
+                false
+            ),
             Ok(json!({
                 "content": "PR #482 のレビュー",
-                "description": format!("- 認証まわりの変更\n\n{SLACK_URL}"),
+                "description": "- 認証まわりの変更",
             }))
         );
     }
 
     #[test]
-    fn a_slack_task_with_no_key_points_has_only_the_url() {
-        assert_eq!(
-            body("a", "  ", "", None, false).unwrap()["description"],
-            SLACK_URL
-        );
+    fn a_slack_task_with_a_blank_description_omits_it() {
+        for empty in ["", "  ", "\n"] {
+            assert!(
+                body("a", empty, "", None, false)
+                    .unwrap()
+                    .get("description")
+                    .is_none(),
+                "{empty:?}"
+            );
+        }
     }
 
     #[test]

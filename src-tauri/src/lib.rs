@@ -529,6 +529,8 @@ pub fn run() {
             orca_popout::orca_popout_open_jira,
             orca_popout::orca_popout_open_jira_new,
             orca_popout::orca_popout_open_todo,
+            orca_popout::orca_popout_lsp_changed,
+            orca_popout::orca_popout_lsp_started,
             orca_popout::orca_popout_close,
             orca_files::orca_files_list,
             orca_files::orca_files_ignored,

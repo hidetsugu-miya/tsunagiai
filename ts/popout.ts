@@ -27,7 +27,7 @@ import { initOrcaDatabase, syncOrcaDatabase, syncOrcaDatabasePlace } from "./orc
 import { closeDatabaseTab, initDatabaseTabs, restoreDatabaseTab, showDatabaseTabs } from "./orca-database-tabs.js";
 import { closeDefinition, initDefinition, openDefinition, showDefinitions } from "./orca-definition.js";
 import { closeDiff, openDiff, refreshDiffs, showDiffs } from "./orca-diff.js";
-import { type FilesContext, type FilesMode, filesShown, initOrcaFiles, openFilesAs, refreshFiles, syncFiles, toggleFiles } from "./orca-files.js";
+import { type FilesContext, type FilesMode, filesShown, initOrcaFiles, openFilesAs, refreshFiles, rereadChanges, syncFiles, toggleFiles, treeWatch } from "./orca-files.js";
 import { initOrcaJira, refreshOrcaJira, syncOrcaJira } from "./orca-jira.js";
 import { initLsp } from "./orca-lsp.js";
 import { databaseIcon, definitionIcon, diffIcon, fileIcon, lockIcon, mailIcon, statusIcon, todoIcon } from "./orca-status.js";
@@ -359,7 +359,10 @@ async function init() {
     serve: () => {},
     mayAsk: () => true,
   });
-  initLsp({ changed: () => {}, started: () => {} });
+  initLsp({
+    changed: ({ target, project }) => void invoke("orca_popout_lsp_changed", { target, project }).catch(fail),
+    started: (launched, target) => void invoke("orca_popout_lsp_started", { paneKey: launched.paneKey, handle: launched.handle, target }).catch(fail),
+  });
   initOrcaDatabase({
     table: (profile, database, table) => void invoke("orca_popout_open_database_table", { connection: profile.id, name: profile.name, database, table }).catch(fail),
     query: (profile, database) => void invoke("orca_popout_open_database_query", { connection: profile.id, name: profile.name, database }).catch(fail),
@@ -448,12 +451,13 @@ async function init() {
       fail(e);
     }
   });
-  // The files, the diffs and the right pane are read again by the clock while the window is seen, and once when it is seen again (the main screen does the same, A-18).
+  // The files, the diffs and the right pane are read again by the clock while the window is seen, and once when it is seen again (the main screen does the same, A-18). In files mode, the clock refreshes only git change marks (`rereadChanges`) instead of re-listing every open folder; focus return reloads the tree.
   const reread = () => {
     if (document.hidden) return;
     refreshEditors();
     refreshDiffs();
-    refreshFiles(true);
+    if (treeWatch() !== null) rereadChanges();
+    else refreshFiles(true);
   };
   window.setInterval(reread, periodMs("orcaClock", 10_000));
   document.addEventListener("visibilitychange", () => {

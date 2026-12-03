@@ -22,7 +22,10 @@ use tauri::{
 #[cfg(test)]
 use ts_rs::TS;
 
-use crate::{orca::OrcaStatus, orca_files::OrcaDeleteEntry};
+use crate::{
+    orca::{OrcaStarted, OrcaStatus},
+    orca_files::OrcaDeleteEntry,
+};
 
 /// The label of a window made here is this and a number: `tab-1`, `tab-2`. The capabilities name them `tab-*`.
 const PREFIX: &str = "tab-";
@@ -273,6 +276,16 @@ pub enum PopoutAction {
     OpenTodo {
         tab: String,
         id: String,
+    },
+    LspChanged {
+        tab: String,
+        target: Option<String>,
+        project: String,
+    },
+    LspStarted {
+        tab: String,
+        launched: OrcaStarted,
+        target: Option<String>,
     },
 }
 
@@ -866,6 +879,48 @@ impl Table {
         })
     }
 
+    fn lsp_changed_of(
+        &self,
+        label: &str,
+        target: Option<String>,
+        project: String,
+    ) -> Result<PopoutAction, String> {
+        let slot = self.files_slot(label)?;
+        if let Some(t) = &target {
+            check_text("接続先", t)?;
+        }
+        check_text("プロジェクト", &project)?;
+        Ok(PopoutAction::LspChanged {
+            tab: slot.tab.tab.clone(),
+            target,
+            project,
+        })
+    }
+
+    fn lsp_started_of(
+        &self,
+        label: &str,
+        pane_key: Option<String>,
+        handle: Option<String>,
+        target: Option<String>,
+    ) -> Result<PopoutAction, String> {
+        let slot = self.files_slot(label)?;
+        if let Some(p) = &pane_key {
+            check_text("ペイン", p)?;
+        }
+        if let Some(h) = &handle {
+            check_text("ハンドル", h)?;
+        }
+        if let Some(t) = &target {
+            check_text("接続先", t)?;
+        }
+        Ok(PopoutAction::LspStarted {
+            tab: slot.tab.tab.clone(),
+            launched: OrcaStarted { pane_key, handle },
+            target,
+        })
+    }
+
     /// What the owner did in the window `label`, as the screen is told; none for a window that holds no tab.
     fn action_of(&self, label: &str, restore: bool) -> Option<PopoutAction> {
         let tab = self.slots.get(label)?.tab.tab.clone();
@@ -1317,6 +1372,41 @@ pub fn orca_popout_open_todo(
         return Err("このウィンドウは開けません".into());
     }
     let action = state.table().open_todo_of(window.label(), id);
+    tell_screen(&state, action)
+}
+
+/// The right pane of a window changed the repository's language server settings (A-46, A-34): the screen re-resolves servers for open editor tabs.
+#[tauri::command]
+pub fn orca_popout_lsp_changed(
+    window: WebviewWindow,
+    state: State<'_, Popouts>,
+    target: Option<String>,
+    project: String,
+) -> Result<(), String> {
+    if !is_popout(window.label()) {
+        return Err("このウィンドウは知らせられません".into());
+    }
+    let action = state
+        .table()
+        .lsp_changed_of(window.label(), target, project);
+    tell_screen(&state, action)
+}
+
+/// The right pane of a window started a Claude tab for language server setup (A-46, A-34): the screen follows that tab in its work pane.
+#[tauri::command]
+pub fn orca_popout_lsp_started(
+    window: WebviewWindow,
+    state: State<'_, Popouts>,
+    pane_key: Option<String>,
+    handle: Option<String>,
+    target: Option<String>,
+) -> Result<(), String> {
+    if !is_popout(window.label()) {
+        return Err("このウィンドウは知らせられません".into());
+    }
+    let action = state
+        .table()
+        .lsp_started_of(window.label(), pane_key, handle, target);
     tell_screen(&state, action)
 }
 
@@ -2456,6 +2546,123 @@ mod tests {
                 "shop".into(),
                 "orders".into()
             )
+            .is_err());
+        assert!(table.lsp_changed_of(&label, None, "proj_a".into()).is_err());
+        assert!(table
+            .lsp_started_of(&label, Some("t:l".into()), Some("h1".into()), None)
+            .is_err());
+    }
+
+    #[test]
+    fn right_pane_lsp_actions_validate_inputs_and_refuse_todo_and_no_files_windows() {
+        let mut table = Table::default();
+        table.open(tab("orca:t1", "t1")).unwrap();
+        let mut no_files = tab("orca:t2", "t2");
+        no_files.files = None;
+        table.open(no_files).unwrap();
+        let todo_tab = PopoutTab {
+            tab: "todo:k1".into(),
+            project: TODO_PROJECT.into(),
+            title: "task".into(),
+            status: OrcaStatus::Done,
+            label: "".into(),
+            environment: None,
+            files: None,
+            content: PopoutContent::Todo(PopoutTodo { id: "k1".into() }),
+        };
+        table.open(todo_tab).unwrap();
+
+        let changed = table
+            .lsp_changed_of("tab-1", Some("Studio".into()), "proj_a".into())
+            .unwrap();
+        assert_eq!(
+            serde_json::to_value(&changed).unwrap(),
+            serde_json::json!({
+                "kind": "lspChanged",
+                "tab": "orca:t1",
+                "target": "Studio",
+                "project": "proj_a",
+            })
+        );
+        let changed_local = table
+            .lsp_changed_of("tab-1", None, "proj_a".into())
+            .unwrap();
+        assert_eq!(
+            serde_json::to_value(&changed_local).unwrap(),
+            serde_json::json!({
+                "kind": "lspChanged",
+                "tab": "orca:t1",
+                "target": null,
+                "project": "proj_a",
+            })
+        );
+        // Unknown window, no-files window, and Todo window are refused.
+        for bad_label in ["tab-99", "tab-2", "tab-3"] {
+            assert!(table
+                .lsp_changed_of(bad_label, None, "proj_a".into())
+                .is_err());
+            assert!(table
+                .lsp_started_of(bad_label, Some("t1:l1".into()), Some("h1".into()), None)
+                .is_err());
+        }
+        // Invalid inputs for lsp_changed_of.
+        assert!(table.lsp_changed_of("tab-1", None, "".into()).is_err());
+        assert!(table.lsp_changed_of("tab-1", None, "a\nb".into()).is_err());
+        assert!(table
+            .lsp_changed_of("tab-1", None, "x".repeat(MAX_TEXT + 1))
+            .is_err());
+        assert!(table
+            .lsp_changed_of("tab-1", Some("".into()), "proj_a".into())
+            .is_err());
+        assert!(table
+            .lsp_changed_of("tab-1", Some("a\tb".into()), "proj_a".into())
+            .is_err());
+
+        let started = table
+            .lsp_started_of(
+                "tab-1",
+                Some("pane:1".into()),
+                Some("term_1".into()),
+                Some("Studio".into()),
+            )
+            .unwrap();
+        assert_eq!(
+            serde_json::to_value(&started).unwrap(),
+            serde_json::json!({
+                "kind": "lspStarted",
+                "tab": "orca:t1",
+                "launched": { "paneKey": "pane:1", "handle": "term_1" },
+                "target": "Studio",
+            })
+        );
+        let started_empty = table.lsp_started_of("tab-1", None, None, None).unwrap();
+        assert_eq!(
+            serde_json::to_value(&started_empty).unwrap(),
+            serde_json::json!({
+                "kind": "lspStarted",
+                "tab": "orca:t1",
+                "launched": { "paneKey": null, "handle": null },
+                "target": null,
+            })
+        );
+        // Invalid inputs for lsp_started_of.
+        assert!(table
+            .lsp_started_of("tab-1", Some("".into()), None, None)
+            .is_err());
+        assert!(table
+            .lsp_started_of("tab-1", Some("a\nb".into()), None, None)
+            .is_err());
+        assert!(table
+            .lsp_started_of("tab-1", None, Some("".into()), None)
+            .is_err());
+        assert!(table
+            .lsp_started_of("tab-1", None, Some("a\rb".into()), None)
+            .is_err());
+        assert!(table
+            .lsp_started_of("tab-1", None, None, Some("".into()))
+            .is_err());
+        assert!(table
+            .lsp_started_of("tab-1", None, None, Some("a\0b".into()))
             .is_err());
     }
 }

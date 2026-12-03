@@ -656,8 +656,8 @@ fn add_page(
     }
 }
 
-/// The longest headline of a linked message the draft page shows: a line of the header cuts what does not fit, so this only bounds what is sent.
-const HEADLINE_LIMIT: usize = 200;
+/// The longest headline of a linked message the draft page shows: the header clamps what does not fit, so this only bounds what is sent.
+const HEADLINE_LIMIT: usize = 300;
 
 /// The linked message's text as one line for the header of the draft page: mrkdwn as plain text (a mention `name_of` cannot name is the unknown name), every run of white space
 /// (line breaks included) as one space, and at most `HEADLINE_LIMIT` characters.
@@ -7435,6 +7435,7 @@ mod tests {
 
     #[test]
     fn the_headline_is_cut_at_the_limit_in_characters() {
+        assert_eq!(HEADLINE_LIMIT, 300);
         let long = "あ".repeat(HEADLINE_LIMIT + 50);
         assert_eq!(headline(&long, &|_| None).chars().count(), HEADLINE_LIMIT);
         let exact = "a".repeat(HEADLINE_LIMIT);

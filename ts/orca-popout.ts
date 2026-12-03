@@ -9,6 +9,7 @@
 // The tab of a task of the Todo screen (T-11) is held here the same way, by its id `todo:{id}`, with a second owner: the Todo screen (`TodoPopoutHost`). The Orca screen never sees it (`syncPopouts` leaves it out), and the Todo screen sees only its own.
 // A task's tab of the Orca work pane (A-49) can be put in the same window; the window then goes back to where it came from (`home`): the button at the right end opens the tab in the work pane again, in the Todo screen's own windows the strip of the Todo screen.
 import type { OrcaDeleteEntry } from "./bindings/OrcaDeleteEntry";
+import type { OrcaStarted } from "./bindings/OrcaStarted";
 import type { PopoutAction } from "./bindings/PopoutAction";
 import type { PopoutTab } from "./bindings/PopoutTab";
 import { invoke } from "./ipc.js";
@@ -37,6 +38,8 @@ export interface PopoutHost {
   openJira: (entry: PopoutTab, key: string, boardId: number) => void;
   openJiraNew: (entry: PopoutTab, boardId: number, sprintId: number | null) => void;
   openTodo: (entry: PopoutTab, id: string) => void;
+  lspChanged: (place: { target: string | null; project: string }) => void;
+  lspStarted: (launched: OrcaStarted, target: string | null) => void;
   failed: (e: unknown) => void;
 }
 
@@ -74,6 +77,8 @@ let host: PopoutHost = {
   openJira: () => {},
   openJiraNew: () => {},
   openTodo: () => {},
+  lspChanged: () => {},
+  lspStarted: () => {},
   failed: () => {},
 };
 
@@ -220,6 +225,14 @@ async function act(action: PopoutAction) {
   }
   if (action.kind === "openTodo") {
     if (entry !== undefined) host.openTodo(entry, action.id);
+    return;
+  }
+  if (action.kind === "lspChanged") {
+    if (entry !== undefined) host.lspChanged({ target: action.target, project: action.project });
+    return;
+  }
+  if (action.kind === "lspStarted") {
+    if (entry !== undefined) host.lspStarted(action.launched, action.target);
     return;
   }
   if (entry !== undefined && action.kind === "close" && entry.content.kind !== "file" && !(await host.close(entry.project, entry.tab))) return;
