@@ -3960,7 +3960,7 @@ mod tests {
                 "default",
                 (false, None, false, false, false),
                 SkillMode::Default,
-                vec!["db-query"],
+                vec!["db-query", "db-connect"],
             ),
             (
                 "--db-remote",

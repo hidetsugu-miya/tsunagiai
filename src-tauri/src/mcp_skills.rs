@@ -1,8 +1,9 @@
 //! Embedded MCP skills (SEP-2640) served by `tsunagiai-mcp` (D-12).
 //!
 //! Each skill's files are embedded with `include_str!` and keyed by `skill://tsunagiai/{name}/…` URIs.
-//! The launch mode decides which skills are offered: default (no flag) and `--db-remote` carry `db-query`,
-//! while `--formation`, `--calendar`, `--preview`, `--lsp` and `--lsp-local` offer none and declare no skills/resources capability.
+//! The launch mode decides which skills are offered: default (no flag) carries `db-query` and `db-connect`,
+//! `--db-remote` carries `db-query` only, while `--formation`, `--calendar`, `--preview`, `--lsp` and `--lsp-local`
+//! offer none and declare no skills/resources capability.
 
 use rmcp::{
     model::{
@@ -53,13 +54,28 @@ const DB_QUERY_FILES: &[EmbeddedFile] = &[
     },
 ];
 
-const SKILLS: &[EmbeddedSkill] = &[EmbeddedSkill {
-    uri: "skill://tsunagiai/db-query/SKILL.md",
-    name: "db-query",
-    description: "Reads a database of the owner's app with tsunagiai-mcp. Use it when a question needs rows, counts or the schema of a saved connection.",
-    modes: &[SkillMode::Default, SkillMode::DbRemote],
-    files: DB_QUERY_FILES,
+const DB_CONNECT_FILES: &[EmbeddedFile] = &[EmbeddedFile {
+    uri: "skill://tsunagiai/db-connect/SKILL.md",
+    mime_type: MARKDOWN_MIME_TYPE,
+    content: include_str!("../skills/db-connect/SKILL.md"),
 }];
+
+const SKILLS: &[EmbeddedSkill] = &[
+    EmbeddedSkill {
+        uri: "skill://tsunagiai/db-query/SKILL.md",
+        name: "db-query",
+        description: "Reads a database of the owner's app with tsunagiai-mcp. Use it when a question needs rows, counts or the schema of a saved connection.",
+        modes: &[SkillMode::Default, SkillMode::DbRemote],
+        files: DB_QUERY_FILES,
+    },
+    EmbeddedSkill {
+        uri: "skill://tsunagiai/db-connect/SKILL.md",
+        name: "db-connect",
+        description: "Prepares a connection of the database screen of the owner's app. Use it when the owner asks to add or mend a connection, or to choose its hidden columns.",
+        modes: &[SkillMode::Default],
+        files: DB_CONNECT_FILES,
+    },
+];
 
 fn skills_for(mode: SkillMode) -> impl Iterator<Item = &'static EmbeddedSkill> {
     SKILLS.iter().filter(move |s| s.modes.contains(&mode))
@@ -174,14 +190,17 @@ mod tests {
 
     #[test]
     fn modes_expose_expected_skills() {
-        for mode in [SkillMode::Default, SkillMode::DbRemote] {
+        for (mode, expected) in [
+            (SkillMode::Default, vec!["db-query", "db-connect"]),
+            (SkillMode::DbRemote, vec!["db-query"]),
+        ] {
             assert!(has_skills(mode), "{mode:?}");
             let names: Vec<String> = list_skills(mode)
                 .skills
                 .into_iter()
                 .map(|s| s.frontmatter.name)
                 .collect();
-            assert_eq!(names, ["db-query"], "{mode:?}");
+            assert_eq!(names, expected, "{mode:?}");
         }
         assert!(!has_skills(SkillMode::None));
         assert!(list_skills(SkillMode::None).skills.is_empty());
@@ -219,10 +238,12 @@ mod tests {
                 let SkillResources::Files(files) = &skill.resources else {
                     panic!("expected static file list for {}", skill.uri);
                 };
-                assert!(
-                    files.len() >= 2,
-                    "expected SKILL.md and references/limits.md"
-                );
+                let expected_len = match skill.frontmatter.name.as_str() {
+                    "db-query" => 2,
+                    "db-connect" => 1,
+                    other => panic!("unexpected skill {other}"),
+                };
+                assert_eq!(files.len(), expected_len, "{}", skill.uri);
                 for entry in files {
                     let read = read_resource(mode, &entry.uri).unwrap();
                     assert_eq!(read.contents.len(), 1);
@@ -245,17 +266,40 @@ mod tests {
 
     #[test]
     fn list_resources_lists_skill_md_with_matching_metadata() {
-        for mode in [SkillMode::Default, SkillMode::DbRemote] {
+        let cases = [
+            (
+                SkillMode::Default,
+                vec![
+                    (
+                        "skill://tsunagiai/db-query/SKILL.md",
+                        "db-query",
+                        include_str!("../skills/db-query/SKILL.md").len() as u64,
+                    ),
+                    (
+                        "skill://tsunagiai/db-connect/SKILL.md",
+                        "db-connect",
+                        include_str!("../skills/db-connect/SKILL.md").len() as u64,
+                    ),
+                ],
+            ),
+            (
+                SkillMode::DbRemote,
+                vec![(
+                    "skill://tsunagiai/db-query/SKILL.md",
+                    "db-query",
+                    include_str!("../skills/db-query/SKILL.md").len() as u64,
+                )],
+            ),
+        ];
+        for (mode, expected) in cases {
             let res = list_resources(mode);
-            assert_eq!(res.resources.len(), 1);
-            let r = &res.resources[0];
-            assert_eq!(r.uri, "skill://tsunagiai/db-query/SKILL.md");
-            assert_eq!(r.name, "db-query");
-            assert_eq!(r.mime_type.as_deref(), Some("text/markdown"));
-            assert_eq!(
-                r.size,
-                Some(include_str!("../skills/db-query/SKILL.md").len() as u64)
-            );
+            assert_eq!(res.resources.len(), expected.len(), "{mode:?}");
+            for (r, (uri, name, size)) in res.resources.iter().zip(expected) {
+                assert_eq!(r.uri, uri, "{mode:?}");
+                assert_eq!(r.name, name, "{mode:?}");
+                assert_eq!(r.mime_type.as_deref(), Some("text/markdown"), "{mode:?}");
+                assert_eq!(r.size, Some(size), "{mode:?}");
+            }
         }
     }
 
@@ -266,6 +310,13 @@ mod tests {
             assert_eq!(skill_err.code, ErrorCode::INVALID_PARAMS, "{mode:?}");
             let res_err = read_resource(mode, "skill://tsunagiai/unknown/file.md").unwrap_err();
             assert_eq!(res_err.code, ErrorCode::INVALID_PARAMS, "{mode:?}");
+        }
+        // In SkillMode::DbRemote and SkillMode::None, db-connect is unknown.
+        for mode in [SkillMode::DbRemote, SkillMode::None] {
+            let err = get_skill(mode, "skill://tsunagiai/db-connect/SKILL.md").unwrap_err();
+            assert_eq!(err.code, ErrorCode::INVALID_PARAMS, "{mode:?}");
+            let err = read_resource(mode, "skill://tsunagiai/db-connect/SKILL.md").unwrap_err();
+            assert_eq!(err.code, ErrorCode::INVALID_PARAMS, "{mode:?}");
         }
         // In SkillMode::None, even db-query is unknown.
         let err = get_skill(SkillMode::None, "skill://tsunagiai/db-query/SKILL.md").unwrap_err();

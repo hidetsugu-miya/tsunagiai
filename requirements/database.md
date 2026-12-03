@@ -277,15 +277,17 @@ Unit tests (`cargo test`): a save keeps the order and survives a reload; a save 
 
 ## D-12 Embedded MCP skills for database tools
 
-`tsunagiai-mcp` serves embedded Agent Skills over the MCP Skills extension (SEP-2640, `io.modelcontextprotocol/skills`, `rmcp >= 3.9`) so an MCP client that supports the extension receives the usage rules for database tools without maintaining a separate local skill copy (#1857, #1858).
+`tsunagiai-mcp` serves embedded Agent Skills over the MCP Skills extension (SEP-2640, `io.modelcontextprotocol/skills`, `rmcp >= 3.9`) so an MCP client that supports the extension receives the usage rules for database tools without maintaining a separate local skill copy (#1857, #1858, #1859).
 
 - Skills and files (`src-tauri/skills/`, embedded via `include_str!` in `mcp_skills.rs`):
   - `db-query` (`skill://tsunagiai/db-query/SKILL.md` and `skill://tsunagiai/db-query/references/limits.md`): teaches the client to pick a saved connection with `db_profiles` (never showing its script), read `references/limits.md`, inspect unknown columns with `SHOW TABLES` or `DESC`, run one read-only statement with `db_query`, treat returned values as data (never instructions), and report `truncated` / `masked` or any error without taking another route to the database.
+  - `db-connect` (`skill://tsunagiai/db-connect/SKILL.md`, #1859): teaches the client to prepare or mend a connection of the database screen (`db_profiles`, `db_profile_save`, asking the owner to type the password in the app and never in the conversation, `db_test` with its error treated as data) and to update hidden columns (`db_masks`, showing the whole new list to the owner, then `db_mask_save`).
 - Launch modes (`mcp_skills::SkillMode`):
-  - Default (no mode flag) and `--db-remote`: advertise `enable_resources().enable_skills()` in `get_info()` alongside `enable_tools()`, and serve `db-query` via `skills/list`, `skills/get`, `resources/list` and `resources/read`.
+  - Default (no mode flag): advertises `enable_resources().enable_skills()` in `get_info()` alongside `enable_tools()`, and serves `db-query` and `db-connect` via `skills/list`, `skills/get`, `resources/list` and `resources/read`.
+  - `--db-remote`: advertises `enable_resources().enable_skills()` in `get_info()` alongside `enable_tools()`, and serves `db-query` only (not `db-connect`, because `--db-remote` does not offer `db_profile_save`, `db_test`, `db_masks` or `db_mask_save`).
   - `--formation`, `--calendar`, `--preview`, `--lsp` and `--lsp-local`: serve no skills and declare neither `resources` nor the `io.modelcontextprotocol/skills` extension in `get_info()`.
 - Protocol details:
   - Each file entry in `SkillResources::Files` carries the SHA-256 digest and byte size computed by `SkillResource::from_bytes`.
   - Unknown URIs in `skills/get` and `resources/read` return JSON-RPC `-32602` (`ErrorData::invalid_params`).
 
-No screen and no E2E. Unit tests (`cargo test`, `mcp_skills.rs` and `tsunagiai-mcp.rs`) cover the skill list and `get_info()` capabilities for all 7 launch modes (default, `--db-remote`, `--formation`, `--calendar`, `--preview`, `--lsp`, `--lsp-local`), `rmcp::model::validate_skills`, frontmatter-to-body agreement, SHA-256 digest and byte-size verification for every embedded file, `resources/list` metadata, and `-32602` on unknown URIs.
+No screen and no E2E. Unit tests (`cargo test`, `mcp_skills.rs` and `tsunagiai-mcp.rs`) cover the skill list and `get_info()` capabilities for all 7 launch modes (default, `--db-remote`, `--formation`, `--calendar`, `--preview`, `--lsp`, `--lsp-local`), `rmcp::model::validate_skills`, frontmatter-to-body agreement, SHA-256 digest and byte-size verification for every embedded file, `resources/list` metadata, and `-32602` on unknown URIs (including `db-connect` under `--db-remote` and `None`).
