@@ -946,11 +946,10 @@ mod tests {
 
     #[tokio::test]
     async fn callback_listener_checks_host_and_state_and_captures_redirect() {
-        let probe = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let port = probe.local_addr().unwrap().port();
-        drop(probe);
-
-        let listener = CallbackListener::bind(port).await.unwrap();
+        // Bind port 0 and read the port back from the held v4 listener, so no probe port is released
+        // and rebound (another test or process could take it in between).
+        let listener = CallbackListener::bind(0).await.unwrap();
+        let port = listener.v4.local_addr().unwrap().port();
         let expected = ValidatedAuthUrl {
             url: format!(
                 "https://example.com/oauth?redirect_uri=http%3A%2F%2Flocalhost%3A{port}%2Fcallback&state=s1"
