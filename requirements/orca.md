@@ -1170,3 +1170,14 @@ Reply to the calling terminal (`formation_reply.rs`, `decision_page_answer(id, a
 - Immediately before pasting, re-reads Orca's terminal list (`orca::terminal_listed`) and pastes only when the recorded `terminal` handle is present in that list; otherwise refuses and leaves `answered_at` unset.
 - Uses the `deliver` guard so that if marking `answered_at` fails after the paste succeeded, a retry only marks `answered_at` and never pastes a second time.
 
+Screen and popout window (#1863):
+- Pending list in the Orca sidebar (`#orca-decision-pages` at the top of `#orca-list`, above `#orca-formations`):
+  - Hidden when `decision_pages_list` returns 0 records; when 1 or more, shows heading 「判断待ち {N}」 and one row per record (`title`, worktree basename, and saved environment name when `environment !== "local"`, all written as `textContent`).
+  - Read when the Orca screen loads, on periodic refresh, and when a decision page popout window closes, so unanswered pages persist across app restarts and disappear immediately once answered.
+  - Clicking a row focuses an already-open popout window for that `id` (`dpage:{id}`), or opens one via `orca_popout_open` (`PopoutContent::DecisionPage`).
+- Popout window (`popout.html`, `ts/popout.ts`, `orca_popout.rs`):
+  - `PopoutContent::DecisionPage { id }` validates `id` with `decision_pages::check_id`, requires `tab == "dpage:{id}"`, `project == "dpage"`, `environment == None`, `files == None`, and has no right pane (`dev_slot` / `files_slot` refused), no Todo broadcast (`reads_todo` false), and no restore button (`#popout-restore` hidden).
+  - Loads the page via `decision_page_read(id)`, draws it into `#popout-decision-page.formation-page` with `drawPage` (`decision_page_image` for images, button label 「送る」, no child label), and sends answers via `decision_page_answer(id, answers, verdict, revision)`.
+  - On send success, closes the popout window via `orca_popout_close` so the main window ends the window and refreshes 「判断待ち」. On failure, shows an error card and keeps the entered answers.
+
+

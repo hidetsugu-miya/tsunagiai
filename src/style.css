@@ -1117,6 +1117,17 @@ button.status:hover { filter: brightness(.95); }
 #orca-session, #orca-plugin, #formation { display: contents; }
 /* The formations at the top of the list (A-37): the heading, and a row with the name and the number of its children, in the shape of a project's row (the arrow at its left is the project's, `.orca-arrow`); the selected row has the ground of the selected project. */
 .orca-list-head { flex: none; display: flex; align-items: center; gap: 6px; margin: 0; padding: 10px 18px 4px; color: var(--muted); font-size: calc(11px * var(--fs)); font-weight: 700; letter-spacing: .04em; }
+/* A-55: pending standalone decision pages at the top of `#orca-list`. */
+#orca-decision-pages { flex: none; display: flex; flex-direction: column; max-height: 30vh; min-height: 0; border-bottom: 1px solid var(--line); padding-bottom: 4px; }
+#orca-decision-pages-head { flex: none; display: flex; align-items: center; height: 32px; }
+#orca-decision-pages-title { flex: 1; min-width: 0; padding: 0 18px; color: var(--agent-question); }
+#orca-decision-pages-feed { min-height: 0; overflow-y: auto; padding: 0 8px; }
+.orca-decision-row { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 36px; box-sizing: border-box; margin-bottom: 1px; padding: 4px 10px 4px 14px; border: 0; border-radius: 8px; background: transparent; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.orca-decision-row:hover { background: var(--hover); }
+.orca-decision-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.orca-decision-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.orca-decision-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: calc(13px * var(--fs)); font-weight: 600; }
+.orca-decision-sub { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: calc(11px * var(--fs)); color: var(--muted); }
 #orca-formations { flex: none; display: flex; flex-direction: column; max-height: 40vh; min-height: 0; }
 #formation-list-feed { min-height: 0; overflow-y: auto; padding: 0 8px; }
 .formation-item { position: relative; }

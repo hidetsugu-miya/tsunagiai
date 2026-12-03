@@ -72,8 +72,16 @@ type Send = (answers: PageAnswer[], verdict: PageVerdict | null, revision: strin
 // The key that the ids of the sections of the page being drawn start with, so that the pages held in the pane never share an id.
 let pageKey = "";
 
-export function drawPage(page: DecisionPage, formation: string, child: string, atMs: number, send: Send): HTMLElement {
-  useImages((root, path) => invoke("formation_page_image", { name: formation, child, root, path }));
+export interface DrawPageOptions {
+  imageLoader?: (root: string, path: string) => Promise<string>;
+  onError?: (e: unknown) => void;
+  fromLabel?: string;
+  sendLabel?: string;
+}
+
+export function drawPage(page: DecisionPage, formation: string, child: string, atMs: number, send: Send, options: DrawPageOptions = {}): HTMLElement {
+  const onError = options.onError ?? ((e: unknown) => showFailure("formation-page", e));
+  useImages(options.imageLoader ?? ((root, path) => invoke("formation_page_image", { name: formation, child, root, path })), onError);
   useTerms(page.terms);
   const drawer = createDrawer();
   useDrawer(drawer);
@@ -84,7 +92,9 @@ export function drawPage(page: DecisionPage, formation: string, child: string, a
   shell.dataset.kind = page.pageKind;
   const root = tag("article", "fp");
   const top = tag("header", "fp-top");
-  top.append(tag("h2", "fp-title", page.title), tag("span", "fp-from", `${child} から`));
+  top.append(tag("h2", "fp-title", page.title));
+  const from = options.fromLabel ?? `${child} から`;
+  if (from !== "") top.append(tag("span", "fp-from", from));
   root.append(top);
   if (page.pageKind === "approval") root.append(changes(page));
   if (page.overview !== null) root.append(overview(page.overview));
@@ -122,7 +132,7 @@ export function drawPage(page: DecisionPage, formation: string, child: string, a
     if (open) verdict.node.scrollIntoView({ block: "start" });
     else shell.querySelector<HTMLElement>(".fp-send-btn")?.focus();
   };
-  const bars = drawBars(scroll, root, page.contextLabel, sender(root, send, verdict, () => store.forget()), toReply);
+  const bars = drawBars(scroll, root, page.contextLabel, sender(root, send, verdict, () => store.forget(), options.sendLabel ?? "リーダーに送る", onError), toReply);
   shell.append(bars.top, scroll, bars.bottom, drawer.el);
   linkRefs(shell, drawer);
   return shell;
@@ -256,9 +266,9 @@ function verdictBox(root: HTMLElement, page: DecisionPage): Verdict {
 }
 
 // 「リーダーに送る」 in the bottom bar; the reason a send failed is a failure card (A-28). The button waits while the send is on its way, so that a second press sends nothing, and while a page that asks for a verdict has none chosen; after a send that went through the page is closed by its owner (and what was kept in the browser is forgotten, `sent`), and after one that failed the answers stay and the button can be pressed again.
-function sender(root: HTMLElement, send: Send, verdict: Verdict | null, sent: () => void): HTMLElement {
+function sender(root: HTMLElement, send: Send, verdict: Verdict | null, sent: () => void, label: string, onError: (e: unknown) => void): HTMLElement {
   const row = tag("div", "fp-send");
-  const button = tag("button", "text-btn primary fp-send-btn", "リーダーに送る");
+  const button = tag("button", "text-btn primary fp-send-btn", label);
   button.type = "button";
   let busy = false;
   const sync = () => {
@@ -276,7 +286,7 @@ function sender(root: HTMLElement, send: Send, verdict: Verdict | null, sent: ()
       await send(answersOf(root), chosen.verdict, chosen.revision);
       sent();
     } catch (e) {
-      showFailure("formation-page", e);
+      onError(e);
       busy = false;
       sync();
       button.removeAttribute("aria-busy");

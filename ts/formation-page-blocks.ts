@@ -122,15 +122,19 @@ export function drawTable(header: string[], rows: { text: string; changed: boole
 
 // How the images of the page being drawn are read: `drawPage` sets it before it draws, and every image takes it when it is drawn.
 type ImageLoader = (root: string, path: string) => Promise<string>;
+type ErrorHandler = (e: unknown) => void;
 let imageLoader: ImageLoader | null = null;
+let imageErrorHandler: ErrorHandler = (e) => showFailure("formation-page", e);
 
-export function useImages(load: ImageLoader) {
+export function useImages(load: ImageLoader, onError?: ErrorHandler) {
   imageLoader = load;
+  imageErrorHandler = onError ?? ((e) => showFailure("formation-page", e));
 }
 
 // An image of the page (an `image` block, and later the images of the cards and their options): the file is read when the image is drawn, or, inside a fold that is closed, when the fold is first opened. It is shown 400px wide at most, with its caption and a button that widens it to the width of the body and back. A file that cannot be read or shown leaves its box empty, and the reason is a card (A-28).
 export function drawImage(image: ImageRef, lazy: boolean): HTMLElement {
   const load = imageLoader;
+  const reportError = imageErrorHandler;
   const figure = tag("figure", "fp-image");
   const box = tag("div", "fp-image-box");
   const zoom = tag("button", "fp-image-zoom", "拡大する");
@@ -145,7 +149,7 @@ export function drawImage(image: ImageRef, lazy: boolean): HTMLElement {
   const fail = (reason: string) => {
     zoom.hidden = true;
     box.replaceChildren();
-    showFailure("formation-page", `画像を読めません（${image.root}/${image.path}）: ${reason}`);
+    reportError(`画像を読めません（${image.root}/${image.path}）: ${reason}`);
   };
   const paint = async () => {
     try {

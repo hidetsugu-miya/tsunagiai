@@ -21,6 +21,7 @@ import type { DatabaseSchemaTable } from "../ts/bindings/DatabaseSchemaTable";
 import type { DatabaseStructure } from "../ts/bindings/DatabaseStructure";
 import type { DatabaseTable } from "../ts/bindings/DatabaseTable";
 import type { DecisionPage } from "../ts/bindings/DecisionPage";
+import type { DecisionPageRecord } from "../ts/bindings/DecisionPageRecord";
 import type { EmojiCatalog } from "../ts/bindings/EmojiCatalog";
 import type { EnvironmentsView } from "../ts/bindings/EnvironmentsView";
 import type { FontSettings } from "../ts/bindings/FontSettings";
@@ -852,6 +853,19 @@ export const formationChild = (name: string, state: FormationState, extra: Parti
 
 // A message between the leader and a child as `formation_messages` answers it (A-37, #1085). `seconds` is how long ago it was sent.
 export const formationMessage = (from: string, to: string, seconds: number, line = "続けてください"): FormationMessage => ({ from, to, atMs: Date.now() - seconds * 1000, line });
+
+// A standalone decision page record as `decision_pages_list` answers it (A-55).
+export const decisionPageRecord = (id: string, title: string, extra: Partial<DecisionPageRecord> = {}): DecisionPageRecord => ({
+  id,
+  environment: "local",
+  terminal: "term_a",
+  worktree: "/work/example-app",
+  file: "/work/example-app/page.json",
+  title,
+  at: Date.now() - 60_000,
+  answered_at: null,
+  ...extra,
+});
 
 // A decision page as `formation_page_read` answers it (A-41): an `open-questions` page with nothing on it, which `extra` fills in.
 export const decisionPage = (extra: Partial<DecisionPage> = {}): DecisionPage => ({
