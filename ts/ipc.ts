@@ -25,6 +25,7 @@ import type { DatabaseRecords } from "./bindings/DatabaseRecords";
 import type { DatabaseCsvSaved } from "./bindings/DatabaseCsvSaved";
 import type { DatabaseSqlRun } from "./bindings/DatabaseSqlRun";
 import type { DatabaseFavorite } from "./bindings/DatabaseFavorite";
+import type { ProjectLabel } from "./bindings/ProjectLabel";
 import type { DatabaseSchema } from "./bindings/DatabaseSchema";
 import type { DatabaseStructure } from "./bindings/DatabaseStructure";
 import type { DatabaseTable } from "./bindings/DatabaseTable";
@@ -781,6 +782,10 @@ export interface Commands {
   database_favorite_set: { args: { environment: string | null; project: string; connection: string; database: string; table: string; on: boolean }; result: DatabaseFavorite[] };
   // D-3: the ids of the connections that are open now.
   database_connections: { args: undefined; result: string[] };
+  // A-56 (#1899, #1900): the labels of the projects of the development screen, of this machine and of every saved environment (read from this Mac's settings only, never from Orca).
+  project_labels: { args: undefined; result: ProjectLabel[] };
+  // A-56: gives a project a label (`text` with the white space at its ends cut, 20 characters at most, and `color`, one of `green`, `blue`, `orange`, `purple`, `red` and `gray`), or takes it away when `text` is empty, and answers all the labels as saved.
+  project_label_set: { args: { environment: string | null; project: string; text: string; color: string }; result: ProjectLabel[] };
 }
 
 // The commands that take JSON arguments; `todoist_upload` takes raw bytes (`invokeRaw`).

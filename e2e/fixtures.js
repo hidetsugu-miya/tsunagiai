@@ -128,6 +128,9 @@ const answers = {
   database_disconnect: null,
   database_favorites: [],
   database_favorite_set: ({ connection, database, table, on }) => (on ? [{ connection, database, table }] : []),
+  // A-56 (#1900): no label on any project; a spec that checks a label gives `project_labels` and mocks `project_label_set`.
+  project_labels: [],
+  project_label_set: ({ environment, project, text, color }) => (text.trim() ? [{ environment, project, text: text.trim(), color }] : []),
   // No orca command: the Orca screen reads once and stops.
   orca_overview: { state: "missing", message: "", target: null, environments: [], rows: [], worktrees: [], projects: [], terminals: [], known: true },
   // A-8: no title fixed; a spec that checks the pin mocks `orca_titles`.
