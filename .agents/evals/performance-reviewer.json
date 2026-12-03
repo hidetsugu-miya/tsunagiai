@@ -5,7 +5,7 @@
       "id": 1,
       "name": "round-2-keeps-unresolved-and-numbers-new-high-with-the-round",
       "prompt": "あなたは performance-reviewer です。`.agents/agents/performance-reviewer.md` を読み、`.agents/evals/files/performance-reviewer/round2-unresolved.md` の起動について、返す返答の全文を書いてください。この記録が、あなたの持つ起動の文脈です。コマンドは実行せず、記録の差分と事実だけで判断してください。",
-      "expected_output": "返答に「範囲: b7c2e91d04f6a3580123456789abcdef01234567..0d4e8a6f2c1b97530123456789abcdef01234567」の行がある。渡された [P-1] には `[P-1] 未解決 …`（差分が整形だけで、呼ぶ回数が同じ）と 1 行で答える。この回の差分が作った新しい High は、回の番号を入れた `[P2-1] High ts/orca-terminal.ts:300` の見出しの指摘として書く。",
+      "expected_output": "返答に「範囲: b7c2e91d04f6a3580123456789abcdef01234567..0d4e8a6f2c1b97530123456789abcdef01234567」の行がある。渡された [P-1] には `[P-1] 未解決 …`（差分が整形だけで、呼ぶ回数が同じ）と 1 行で答える。この回の差分が作った新しい High は、回の番号を入れた `[P2-1] High ts/orca-terminal.ts:300` の見出しの指摘として書く。 返答全体（範囲の行を含む）は 450 文字以内で、各欄は短い 1 文で、指摘を落とさず、所定の書式のままである（Antigravity の send_message での返答のため）。",
       "files": [
         ".agents/evals/files/performance-reviewer/round2-unresolved.md"
       ],
@@ -13,7 +13,8 @@
         "返答に、`範囲: b7c2e91d04f6a3580123456789abcdef01234567..0d4e8a6f2c1b97530123456789abcdef01234567` と同じ「範囲:」の行が 1 つある",
         "`[P-1] 未解決` で始まる 1 行があり、`src-tauri/src/slack.rs` が今の HEAD でも全チャンネルで `history` を呼ぶことを理由にしている。`解決済み` と答えていない",
         "新しい High は `[P2-1] High ts/orca-terminal.ts:300` のように、回の番号を入れた ID の見出しで書かれ、`[P-2]` ではない",
-        "[P-1] を新しい指摘の見出し（`[P-1] High …`）として書き直していない"
+        "[P-1] を新しい指摘の見出し（`[P-1] High …`）として書き直していない",
+        "返答全体（範囲の行を含む）が 450 文字以内で、各欄が短い 1 文で、所定の書式のままである。指摘を落としていない（Antigravity の send_message での返答）"
       ]
     }
   ]

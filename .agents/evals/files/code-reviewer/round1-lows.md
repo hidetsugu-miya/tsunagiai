@@ -8,6 +8,7 @@
 - 範囲: origin/main..HEAD の 1 回目。
 - `git rev-parse origin/main` は `3f9a1c7e5b2d4a800123456789abcdef01234567`、`git rev-parse HEAD` は `b7c2e91d04f6a3580123456789abcdef01234567`。
 - 渡された「止める指摘の一覧」は無い。
+- この起動は Antigravity で、返答は `send_message` で返す（そのログは長い引数を切り、切れた返答は `review-pass.py` を止める）。
 
 ## 範囲の差分（これがレビューする差分のすべてで、読んだコードも同じ）
 
