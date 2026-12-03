@@ -15,6 +15,7 @@ import { type Attachment, drawStrip, listenForFiles, readFiles, uploadAttachment
 import type { HandoffCard } from "./orca-handoff-cards.js";
 import { openBranchList, type BranchSource, type PickedBranch } from "./orca-branch.js";
 import { openMenu } from "./menu.js";
+import { labelKeyOf, labelNode, labelOf, onProjectLabelsChange } from "./project-labels.js";
 import { childrenFresh, isChildWorktree, readForChoice, readList } from "./formation-list.js";
 import { elapsed, heldOrca, noticeOf, openInOrca, readDestination, refreshOrca, THIS_MACHINE, worktreeLabel } from "./orca.js";
 import { STATUS_LABELS } from "./orca-status.js";
@@ -153,6 +154,7 @@ export class HandoffPane {
     card?: { title: HTMLElement; meta: HTMLElement };
     destChip?: HTMLButtonElement;
     projectChip?: HTMLButtonElement;
+    projectLabel?: HTMLElement;
     name?: HTMLInputElement;
     freshBox?: HTMLElement;
     base?: HTMLButtonElement;
@@ -168,6 +170,8 @@ export class HandoffPane {
     this.host = host;
     listenForFiles(this.formMain, (files) => this.addFiles(files));
     panes.add(this);
+    // The label of the chosen project (A-56) follows a change of the labels.
+    onProjectLabelsChange(() => this.update());
     if (!ticking) {
       ticking = true;
       window.setInterval(() => {
@@ -402,16 +406,22 @@ export class HandoffPane {
     projectChip.onclick = () =>
       openMenu(
         projectChip,
-        (this.overview?.projects ?? []).map((p) => ({
-          label: p.name,
-          color: "var(--accent)",
-          current: p.key === chosenProject,
-          pick: () => {
-            chosenProject = p.key;
-            this.update();
-            this.el?.input.focus();
-          },
-        })),
+        (this.overview?.projects ?? []).map((p) => {
+          // The label of the project (A-56) at the right end of its row; the search matches the name only.
+          const mark = labelOf(this.destination(), p.key);
+          return {
+            label: p.name,
+            color: "var(--accent)",
+            current: p.key === chosenProject,
+            tag: mark?.text,
+            tagColor: mark?.color,
+            pick: () => {
+              chosenProject = p.key;
+              this.update();
+              this.el?.input.focus();
+            },
+          };
+        }),
         { search: { label: "プロジェクトを検索", empty: "一致するプロジェクトがありません" } },
       );
     const chip = tag("button", "review-chip ho-chip ho-worktree");
@@ -538,7 +548,9 @@ export class HandoffPane {
     const freshBox = tag("div", "ho-fresh");
     freshBox.append(field("名前", name), field("作成元", base), field("ブランチ", seg, branchName, existingChip));
     freshBox.hidden = true;
-    fresh.append(destChip, projectChip, chip);
+    // The label of the chosen project (A-56): after the chip, a sibling of it, so that the chip's own text stays the project's name.
+    const projectLabel = tag("span", "ho-project-label");
+    fresh.append(destChip, projectChip, projectLabel, chip);
     // The note while Claude cannot be used and the card is there (as the Slack thread's conversation).
     const claudeNote = tag("p", "chat-note", "設定の Claude タブで接続すると、Claude に要約してもらえます");
     const parts = this.parts();
@@ -552,7 +564,7 @@ export class HandoffPane {
     parts.form.append(fresh, freshBox, claudeNote, parts.cardBox, parts.strip, parts.frame);
     this.formMain.replaceChildren(head, parts.form);
     this.sess = null;
-    this.el = { chip, claudeNote, destChip, projectChip, name, freshBox, base, modeNew, modeExisting, branchName, existingChip, cardBox: parts.cardBox, strip: parts.strip, input: parts.input, send: parts.send };
+    this.el = { chip, claudeNote, destChip, projectChip, projectLabel, name, freshBox, base, modeNew, modeExisting, branchName, existingChip, cardBox: parts.cardBox, strip: parts.strip, input: parts.input, send: parts.send };
     // The content is taken when the form is drawn, that is when the pane opens.
     this.card = this.item?.card() ?? null;
     this.host.root.replaceChildren(this.formMain);
@@ -616,7 +628,7 @@ export class HandoffPane {
     this.part("notice", [this.overview?.state, this.overview?.message], () => this.drawNotice());
     const form = this.form();
     this.settle(form);
-    this.part("dest", [chosenProject, form.fresh, form.name, form.worktree, form.base, form.branchMode, form.branch, form.existing, this.destination(), this.environments(), this.overview?.projects, this.overview?.worktrees], () => this.drawDest());
+    this.part("dest", [chosenProject, form.fresh, form.name, form.worktree, form.base, form.branchMode, form.branch, form.existing, this.destination(), this.environments(), this.overview?.projects, this.overview?.worktrees, chosenProject === null ? null : labelKeyOf(this.destination(), chosenProject)], () => this.drawDest());
     this.drawCard();
     const key = this.itemKey;
     const files = key === null ? [] : (attached.get(key) ?? []);
@@ -688,7 +700,7 @@ export class HandoffPane {
 
   // The chips with the destination (this machine, or the saved environment), the project and the worktree chosen, and the frame of a new worktree.
   private drawDest() {
-    const { chip, destChip, projectChip, name, freshBox, base, modeNew, modeExisting, branchName, existingChip } = this.el!;
+    const { chip, destChip, projectChip, projectLabel, name, freshBox, base, modeNew, modeExisting, branchName, existingChip } = this.el!;
     const form = this.form();
     const destination = this.destination();
     destChip!.textContent = destination ?? THIS_MACHINE;
@@ -700,6 +712,8 @@ export class HandoffPane {
     const chosen = projects.find((p) => p.key === chosenProject);
     projectChip!.textContent = chosen ? chosen.name : projects.length ? "プロジェクトを選ぶ" : "プロジェクトがありません";
     projectChip!.disabled = projects.length === 0;
+    const mark = chosen ? labelNode(destination, chosen.key) : null;
+    projectLabel!.replaceChildren(...(mark === null ? [] : [mark]));
     chip!.textContent = form.fresh ? NEW_WORKTREE : this.worktreeChip();
     chip!.disabled = chosen === undefined;
     if (name!.value !== form.name) name!.value = form.name;

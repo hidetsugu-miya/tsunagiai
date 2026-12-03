@@ -1473,6 +1473,11 @@ button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cur
 .project-label-swatch[aria-pressed="true"] { outline: 2px solid var(--accent); outline-offset: 2px; }
 .project-label-swatch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .project-label-actions { display: flex; justify-content: space-between; }
+/* A-56 (#1902): the label in the other two places. A session's row of the work draws it after the project's name, a row of the menu of the projects when handing over to Orca at its right end (the plain tag's place), and the pane after the chip of the chosen project. */
+.orca-active-foot .project-label { font-size: calc(11px * var(--fs)); line-height: 16px; max-width: 6em; }
+.menu .tag.project-label { padding: 0 6px; border-radius: 8px; font-size: calc(11px * var(--fs)); line-height: calc(16px * var(--fs)); }
+.ho-project-label { display: contents; }
+.ho-new .project-label { font-size: calc(12px * var(--fs)); line-height: 18px; }
 /* A-8, A-51: the Plugin chip on a running plugin row in the project list and on its cards in the active list. */
 .orca-plugin-chip { flex: none; margin-left: auto; padding: 0 5px; border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--chip-line)); border-radius: 4px; background: var(--soft); color: var(--accent-text); font-size: calc(10px * var(--fs)); font-weight: 600; line-height: 16px; }
 .orca-active-foot .orca-plugin-chip { margin-left: 0; }

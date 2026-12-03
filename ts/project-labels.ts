@@ -1,7 +1,7 @@
 // The labels of the projects (A-56, #1899, #1901): a short text and one of six colors that the owner puts next to a project's name in the development screen's list, so that projects with the same folder name can be told apart.
 // A project is told by its place (the name of the saved environment, null for this machine) and its key in Orca's list, as `project-labels.json` keys it (`project_labels.rs`). The labels of a saved environment's projects are saved on this machine and edited here; nothing is read from or written to the environment.
 // Only the main window reads them (`loadProjectLabels`, at the start of the Orca screen); a window of a tab of its own draws none.
-// The list of the projects draws `labelNode` after the name and `labelEditButton` beside the row. The rows of the work and the choice of the project when handing over to Orca (#1902) take `labelNode` and `onProjectLabelsChange` as they are, and put `labelKeyOf` into what decides that a row is drawn again.
+// The list of the projects draws `labelNode` after the name and `labelEditButton` beside the row. The rows of the work and the choice of the project when handing over to Orca (#1902) take `labelNode` (the menu: `labelOf`) and `onProjectLabelsChange` as they are, and put `labelKeyOf` into what decides that a row is drawn again.
 import type { ProjectLabel } from "./bindings/ProjectLabel";
 import { composing, onEnter, tag } from "./dom.js";
 import { logError, showFailure } from "./error-card.js";
@@ -46,12 +46,18 @@ export function labelKeyOf(environment: string | null, project: string): [string
   return label === undefined ? null : [label.text, label.color];
 }
 
+// The text and the color (one of the six) of a project's label, or null when it has none: for a place that draws the tag in another form (the tag of a row of a menu).
+export function labelOf(environment: string | null, project: string): { text: string; color: string } | null {
+  const label = find(environment, project);
+  return label === undefined ? null : { text: label.text, color: colorOf(label.color) };
+}
+
 // The label of a project as a tag (text only, never markup), or null when it has none.
 export function labelNode(environment: string | null, project: string) {
-  const label = find(environment, project);
-  if (label === undefined) return null;
+  const label = labelOf(environment, project);
+  if (label === null) return null;
   const node = tag("span", "project-label", label.text);
-  node.dataset.color = colorOf(label.color);
+  node.dataset.color = label.color;
   node.title = label.text;
   return node;
 }

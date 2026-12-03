@@ -5823,6 +5823,49 @@ describe("orca: the label of a project (A-56)", () => {
   });
 });
 
+// A-56 (#1902): the label of a project in the rows of the work. Rust keeps the labels; the screen is checked here: the tag after the name of the project and before the branch, its color, none for a project with none, and the name left as it is.
+describe("orca: the label of a project in the work (A-56)", () => {
+  const labelOf = (repo: string, environment: string | null = null) => ({ environment, project: `proj_${repo}`, text: "本番", color: "orange" });
+  const work = () => orcaOverview([orcaRow("example-app", "main", "Write the docs", { minutes: 3 }), orcaRow("example-api", "feat/x", "Fix the parser", { group: "waiting", minutes: 8 })], [orcaWorktree("example-app", "main"), orcaWorktree("example-api", "feat/x")]);
+  // The rows of the work: the project's name, the label (text and color; null for none) and the classes of the foot's children in order.
+  const foots = () =>
+    browser.execute(() =>
+      [...document.querySelectorAll<HTMLElement>("#orca-feed .orca-active")].map((r) => {
+        const mark = r.querySelector<HTMLElement>(".orca-active-foot .project-label");
+        return [r.querySelector(".orca-active-project")!.textContent, mark?.textContent ?? null, mark?.dataset.color ?? null, [...r.querySelector(".orca-active-foot")!.children].map((c) => c.className.split(" ")[0])];
+      }),
+    );
+
+  it("draws the label after the name of the project, before the branch, and nothing for a project with none", async () => {
+    await openOrca(work(), { project_labels: [labelOf("example-app")] });
+    await $("#orca-bell").click();
+    await waitForCount("#orca-feed .orca-active", 2);
+    const rows = await foots();
+    expect(rows.find((r) => r[0] === "example-app")).toEqual(["example-app", "本番", "orange", ["orca-worktree-agent", "orca-active-project", "project-label", "orca-active-branch"]]);
+    expect(rows.find((r) => r[0] === "example-api")).toEqual(["example-api", null, null, ["orca-worktree-agent", "orca-active-project", "orca-active-branch"]]);
+  });
+
+  it("draws no label of another place or of another project key", async () => {
+    await openOrca(work(), { project_labels: [labelOf("example-app", "Studio"), labelOf("other")] });
+    await $("#orca-bell").click();
+    await waitForCount("#orca-feed .orca-active", 2);
+    expect((await foots()).map((r) => r[1])).toEqual([null, null]);
+  });
+
+  it("draws the label that a save made when the list is switched to the work", async () => {
+    await openOrca(work());
+    await waitForCount("#orca-feed .orca-project", 2);
+    await mock("project_label_set", [labelOf("example-api")]);
+    await browser.execute(() => document.querySelector<HTMLElement>('#orca-feed .orca-label-edit[data-label-project="proj_example-api"]')!.click());
+    await $(".project-label-pop input").setValue("本番");
+    await $(".project-label-pop .text-btn.primary").click();
+    await waitForCount(".project-label-pop", 0);
+    await $("#orca-bell").click();
+    await waitForCount("#orca-feed .orca-active", 2);
+    expect((await foots()).find((r) => r[0] === "example-api")?.slice(0, 3)).toEqual(["example-api", "本番", "orange"]);
+  });
+});
+
 // A-38: the button of the list's header that adds a project. Rust opens the folder dialog and adds the folder (`orca_project_add_here`, unit tests); here the screen is checked: the button, the popup and its select, what it asks of Rust, and the list read again, and for a saved environment the dialog that picks its folder (`orca_browse_dir`, `orca_project_add`).
 describe("orca: add a project (A-38)", () => {
   const HERE = "orca_project_add_here";

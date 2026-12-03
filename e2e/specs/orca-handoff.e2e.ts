@@ -1549,3 +1549,61 @@ describe("orca handoff: attached files (A-10)", () => {
     expect(await browser.execute((p) => [...document.querySelectorAll(`${p} .attachment img`)].map((i) => (i as HTMLImageElement).alt), SLACK.pane)).toEqual(["second.png"]);
   });
 });
+
+// A-56 (#1902): the label of a project in the choice of the project: the tag at the right end of its row in the menu, and after the chip of the project chosen. Rust keeps the labels (`project_labels.rs`); the screen is checked here.
+describe("orca handoff: the label of a project (A-56)", () => {
+  const labelOf = (repo: string, environment: string | null = null) => ({ environment, project: `proj_${repo}`, text: "本番", color: "orange" });
+  // The rows of the open menu: the name (the row's own text), and the tag at its right end (text and color; null for none).
+  const menuMarks = () =>
+    browser.execute(() =>
+      [...document.querySelectorAll<HTMLElement>(".menu [role=menuitem]")].map((b) => {
+        const mark = b.querySelector<HTMLElement>(".tag");
+        return [[...b.childNodes].filter((n) => n.nodeType === Node.TEXT_NODE).map((n) => n.textContent).join("").trim(), mark?.textContent ?? null, mark?.dataset.color ?? null, mark?.classList.contains("project-label") ?? false];
+      }),
+    );
+
+  it("draws the label of each project at the right end of its row in the menu, and nothing on a project with none", async () => {
+    await openSlack({ project_labels: [labelOf("example-app")] });
+    await openPane(SLACK);
+    await $(`${SLACK.pane} .ho-project`).click();
+    const marks = await menuMarks();
+    expect(marks.filter((m) => m[1] !== null)).toEqual([["example-app", "本番", "orange", true]]);
+    // Every other project of the list is drawn with its name alone.
+    expect(marks.map((m) => m[0]).sort()).toEqual(["example-api", "example-app", "example-lib", "example-web"]);
+  });
+
+  it("matches the name only when the menu is searched", async () => {
+    await openSlack({ project_labels: [labelOf("example-app")] });
+    await openPane(SLACK);
+    await $(`${SLACK.pane} .ho-project`).click();
+    await $(".menu-search").setValue("本番");
+    await expect($(".menu-empty")).toBeDisplayed();
+    await $(".menu-search").setValue("app");
+    expect(await browser.execute(() => [...document.querySelectorAll<HTMLElement>(".menu [role=menuitem]")].filter((b) => !b.hidden).length)).toBe(1);
+  });
+
+  it("draws the label after the chip of the chosen project, a sibling of it, and the chip keeps the name alone", async () => {
+    await openSlack({ project_labels: [labelOf("example-app")] });
+    await openPane(SLACK);
+    await $(`${SLACK.pane} .ho-project`).click();
+    await $('//div[@role="menu"]//button[contains(normalize-space(.), "example-app")]').click();
+    expect(await textsOf(`${SLACK.pane} .ho-project`)).toEqual(["example-app"]);
+    expect(await browser.execute(() => {
+      const mark = document.querySelector<HTMLElement>("#st-orca .ho-project + .ho-project-label .project-label");
+      return mark === null ? null : [mark.textContent, mark.dataset.color];
+    })).toEqual(["本番", "orange"]);
+    // Another project, with no label, takes it off.
+    await chooseProject(SLACK, "example-api");
+    expect(await textsOf(`${SLACK.pane} .ho-project`)).toEqual(["example-api"]);
+    expect(await count(`${SLACK.pane} .project-label`)).toBe(0);
+  });
+
+  it("draws no label of another place or of another project key", async () => {
+    await openSlack({ project_labels: [labelOf("example-app", "Studio"), labelOf("other")] });
+    await openPane(SLACK);
+    await $(`${SLACK.pane} .ho-project`).click();
+    const marks = await menuMarks();
+    expect(marks).toHaveLength(4);
+    expect(marks.map((m) => m[1])).toEqual([null, null, null, null]);
+  });
+});

@@ -681,7 +681,11 @@ function activeNode({ row: r, tab: t }: Active, now: number) {
   row.append(head);
   if (r.latest) row.append(tag("span", "orca-active-latest", r.latest));
   const foot = tag("span", "orca-active-foot");
-  foot.append(agentIcon(r.agent), tag("span", "orca-active-project", projectNameOf(r)), tag("span", "orca-active-branch", branchOf(r)));
+  foot.append(agentIcon(r.agent), tag("span", "orca-active-project", projectNameOf(r)));
+  // The label of the project (A-56): after its name, a sibling of it, so that the name's own text stays the name.
+  const mark = labelNode(placeOf(r), key);
+  if (mark !== null) foot.append(mark);
+  foot.append(tag("span", "orca-active-branch", branchOf(r)));
   row.append(foot);
   row.onclick = () => selectSession(key, t.id);
   row.oncontextmenu = (e) => {
@@ -1040,7 +1044,7 @@ function drawFeedNow() {
   const now = Date.now();
   const sessions = activeShown() ? activeSessions() : [];
   const pluginTabs = activeShown() ? activePluginTabs() : [];
-  const sessionOf = ({ row: r, tab: t }: Active) => [t.id, t.status, t.label, t.title, t.fixed ?? false, r.latest, activeTime(r, now), r.agent ?? null, projectNameOf(r), branchOf(r), r.projectKey];
+  const sessionOf = ({ row: r, tab: t }: Active) => [t.id, t.status, t.label, t.title, t.fixed ?? false, r.latest, activeTime(r, now), r.agent ?? null, projectNameOf(r), branchOf(r), r.projectKey, labelKeyOf(placeOf(r), r.projectKey)];
   const pluginOf = (p: RunningPlugin) => [p.folder, p.name, p.tabs.map((t) => [t.id, t.label, t.agent, t.startedAt])];
   const key = JSON.stringify([view?.state ?? null, mix.projects.map(rowOf), mix.worktrees.map(worktreeOf), runningPluginTabs().map(pluginOf), selectedPluginFolder, selectedPluginFolder === null ? null : activePluginTab(selectedPluginFolder), needle(), on, pickedProject(), pickedAt, stoppedOpen, activeShown(), sessions.map(sessionOf), selectedTab(), editing?.id ?? null]);
   if (key === feedKey) return;
