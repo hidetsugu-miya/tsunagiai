@@ -58,6 +58,11 @@ export interface MailPopoutHost {
 }
 
 const windows = new Map<string, PopoutTab>();
+// The answer of the first `orca_popout_main` (the windows Rust made again at the start, #1895) is not here yet while `answering`. Until it comes the screen holds none of them, so what it would do to them waits: the layout is not asked for (`popoutsAnswered`, else a restored window would be left out of the saved layout's `away`),
+// and the end of a mail window is kept in `afterAnswer` and done when the windows are taken (else the window of an account that was removed in between stays).
+let answered: Promise<void> = Promise.resolve();
+let answering = false;
+const afterAnswer: (() => void)[] = [];
 let host: PopoutHost = {
   changed: () => {},
   close: async () => false,
@@ -81,6 +86,9 @@ let host: PopoutHost = {
   lspStarted: () => {},
   failed: () => {},
 };
+
+// Resolves when the windows that Rust holds were taken (also when the call failed), at once when the screen asks for none.
+export const popoutsAnswered = () => answered;
 
 // Whether the tab `tab` is in a window.
 export const isAway = (tab: string) => windows.has(tab);
@@ -290,6 +298,10 @@ export function noticeTodoPopouts() {
 
 // Closes the popout window of a mail thread (when trashed or archived on the main screen, M-15).
 export function endMailPopout(account: string, id: string) {
+  if (answering) {
+    afterAnswer.push(() => endMailPopout(account, id));
+    return;
+  }
   const tab = `mail:${account}/${id}`;
   if (!windows.delete(tab)) return;
   invoke("orca_popout_end", { tab }).catch(mailHost.failed);
@@ -297,6 +309,10 @@ export function endMailPopout(account: string, id: string) {
 
 // Closes every mail popout window belonging to `account` (when the account is unlinked or needs login, M-15).
 export function endAccountMailPopouts(account: string) {
+  if (answering) {
+    afterAnswer.push(() => endAccountMailPopouts(account));
+    return;
+  }
   for (const [tab, entry] of [...windows]) {
     if (entry.content.kind !== "mail" || entry.content.account !== account) continue;
     windows.delete(tab);
@@ -339,12 +355,26 @@ export function initPopout(screen: PopoutHost) {
   host = screen;
   const channel = new window.__TAURI__.core.Channel<PopoutAction>();
   channel.onmessage = (action) => void act(action);
-  invoke("orca_popout_main", { channel }).then((tabs) => {
-    for (const tab of tabs) {
-      windows.set(tab.tab, tab);
-      // The counter of the file ids passes a file that a window holds, so no file opened now takes its id.
-      if (tab.content.kind === "file") reserveId(tab.tab);
-    }
-    if (tabs.length > 0) host.changed();
-  }, screen.failed);
+  answering = true;
+  answered = new Promise<void>((done) => {
+    invoke("orca_popout_main", { channel }).then(
+      (tabs) => {
+        for (const tab of tabs) {
+          windows.set(tab.tab, tab);
+          // The counter of the file ids passes a file that a window holds, so no file opened now takes its id.
+          if (tab.content.kind === "file") reserveId(tab.tab);
+        }
+        answering = false;
+        for (const end of afterAnswer.splice(0)) end();
+        done();
+        if (tabs.length > 0) host.changed();
+      },
+      (e) => {
+        answering = false;
+        afterAnswer.length = 0;
+        done();
+        screen.failed(e);
+      },
+    );
+  });
 }

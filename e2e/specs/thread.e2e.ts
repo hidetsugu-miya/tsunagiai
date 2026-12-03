@@ -1508,6 +1508,23 @@ describe("mail popout (M-15)", () => {
     expect(await tabTitles()).toEqual(["Second unread", "First unread"]);
   });
 
+  it("ends the window of an account that was removed before Rust answered which windows it made again (#1895)", async () => {
+    await boot({ inbox: inbox(), orca_popout_main: holds });
+    await waitForCount("#unread-threads li", 2);
+    await waitForCalls("orca_popout_main");
+    const ended = await mock("orca_popout_end", null);
+    await mock("remove_account", null);
+    await mock("inbox", { accounts: [], threads: [], needsLogin: [], failed: {}, historyIds: {} });
+    await $("#nav-settings").click();
+    await $(`button[aria-label="${account} の接続を解除"]`).click();
+    await $('[role="alertdialog"]').$("button=解除").click();
+    await waitForCalls("remove_account");
+    await browser.pause(300);
+    expect(await callsOf(ended)).toEqual([]);
+    await release("orca_popout_main", [windowOf("t1", "First unread")]);
+    expect(await waitForCalls(ended)).toEqual([{ tab: `mail:${account}/t1` }]);
+  });
+
   it("ends the mail popout window when the thread is trashed, archived, or its account is removed", async () => {
     await openTwoTabs();
     await mock("orca_popout_open", "tab-1");

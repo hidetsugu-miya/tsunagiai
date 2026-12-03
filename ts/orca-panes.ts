@@ -7,6 +7,7 @@ import type { PaneLayout } from "./bindings/PaneLayout";
 import type { PaneNode } from "./bindings/PaneNode";
 import type { PaneOp } from "./bindings/PaneOp";
 import { invoke } from "./ipc.js";
+import { popoutsAnswered } from "./orca-popout.js";
 
 // A pane with its tabs in order and the one selected, as the layout holds it.
 export type PaneInfo = Extract<PaneNode, { kind: "pane" }>;
@@ -148,6 +149,8 @@ export function syncPanes(environment: string | null, project: string, tabs: () 
   latest.set(key, mine);
   asked.set(key, askedWith(now.ids, now.away));
   chain = chain.then(async () => {
+    // The windows that Rust made again at the start are taken first, so the call says which tabs are away (`popoutsAnswered`).
+    await popoutsAnswered();
     const next = tabs();
     if (next === null) return;
     const { ids, away, handles } = next;

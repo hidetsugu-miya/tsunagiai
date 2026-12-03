@@ -3,7 +3,7 @@
 //! The list is kept in `orca-popouts.json` in the app config directory (`write_atomic`), one row for each window: the tab, the frame (logical coordinates) and whether the window is pinned.
 //! It is read once, at the start of the app, so a write before the windows are made again can never replace it with an empty list.
 //! A diff, a definition and a database tab are never in it (their conditions live in the memory of the screen), and a row that is unreadable, does not pass `check`, repeats a tab or is over the limit is dropped.
-//! A change is written 500 ms after the last one (not at each move of a window). The app's end (the main window's Destroyed, `RunEvent::ExitRequested` and `RunEvent::Exit`) freezes the list and writes what is left,
+//! A change is written 500 ms after the first one that no write has taken yet (not at each move of a window). The app's end (the main window's Destroyed, `RunEvent::ExitRequested` and `RunEvent::Exit`) freezes the list and writes what is left,
 //! so the windows that the end destroys are not taken out of it. A window leaves the list only by `orca_popout_end` (the screen did what the owner asked: the tab was closed or put back).
 
 use std::{
@@ -32,7 +32,7 @@ const DEFAULT_HEIGHT: f64 = 640.0;
 const HEADER: f64 = 40.0;
 const GRAB_WIDTH: f64 = 100.0;
 const GRAB_HEIGHT: f64 = 20.0;
-/// A change waits this long for the next one before it is written.
+/// A change is written this long after the first one that no write has taken yet.
 const SETTLE: Duration = Duration::from_millis(500);
 
 /// A window's place and size in logical coordinates: the outer position, and the inner size.
