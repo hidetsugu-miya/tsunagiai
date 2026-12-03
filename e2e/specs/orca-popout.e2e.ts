@@ -986,6 +986,47 @@ describe("orca: the window of a tab (A-46)", () => {
       await expect($('.orca-lsp-card[data-name="rust"] .orca-lsp-state')).toHaveText("動作中");
     });
 
+    it("notifies the main window when language server settings change or Claude setup starts (A-46, A-34)", async () => {
+      const rustServer = { language: "rust", name: "rust-analyzer", autoStart: true, command: null, mount: null, service: null };
+      const rubyServer = { language: "ruby", name: "ruby-lsp", autoStart: true, command: null, mount: null, service: null };
+      await openWindow(shell, {
+        orca_terminal_read: ["$"],
+        lsp_settings: {
+          environment: null,
+          project: "proj_example-app",
+          sshHost: null,
+          servers: [rustServer],
+        },
+        lsp_language_looks: [
+          { language: "rust", title: "Rust", icon: "rust" },
+          { language: "ruby", title: "Ruby", icon: "ruby" },
+        ],
+        lsp_status: { state: "running", reason: null, message: null },
+        lsp_detect: [
+          { language: "ruby", name: "ruby-lsp", command: "bundle exec ruby-lsp", place: { kind: "host" }, mount: "/work/example-app", state: "found" },
+        ],
+        lsp_launches: [{ method: "host", service: null, command: "rust-analyzer", mount: null, candidates: [] }],
+        lsp_settings_set: {
+          environment: null,
+          project: "proj_example-app",
+          sshHost: null,
+          servers: [rustServer, rubyServer],
+        },
+        lsp_claude_start: { paneKey: "p9:l9", handle: "term_lsp" },
+      });
+
+      await $('#popout-modes .orca-tab-mode[data-mode="server"]').click();
+      await waitForCount('.orca-lsp-card[data-name="ruby"] .orca-lsp-use', 1);
+
+      const lspChanged = await mock("orca_popout_lsp_changed", null);
+      await $('.orca-lsp-card[data-name="ruby"] .orca-lsp-use').click();
+      expect(await waitForCalls(lspChanged)).toEqual([{ target: null, project: "proj_example-app" }]);
+
+      const lspStarted = await mock("orca_popout_lsp_started", null);
+      await $("#orca-lsp-ask").click();
+      expect(await waitForCalls(lspStarted)).toEqual([{ paneKey: "p9:l9", handle: "term_lsp", target: null }]);
+    });
+
     it("loads database connections and favorites, and opens table/SQL or notifies disconnect in main (A-43, A-52)", async () => {
       const profile = { id: "p1", name: "Local MySQL", kind: "mysql", host: "127.0.0.1", port: 3306, user: "root", database: "shop", ssl: false, script: null };
       await openWindow(shell, {

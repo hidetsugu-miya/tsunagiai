@@ -359,7 +359,10 @@ async function init() {
     serve: () => {},
     mayAsk: () => true,
   });
-  initLsp({ changed: () => {}, started: () => {} });
+  initLsp({
+    changed: ({ target, project }) => void invoke("orca_popout_lsp_changed", { target, project }).catch(fail),
+    started: (launched, target) => void invoke("orca_popout_lsp_started", { paneKey: launched.paneKey, handle: launched.handle, target }).catch(fail),
+  });
   initOrcaDatabase({
     table: (profile, database, table) => void invoke("orca_popout_open_database_table", { connection: profile.id, name: profile.name, database, table }).catch(fail),
     query: (profile, database) => void invoke("orca_popout_open_database_query", { connection: profile.id, name: profile.name, database }).catch(fail),

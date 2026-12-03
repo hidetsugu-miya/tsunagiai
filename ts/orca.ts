@@ -2626,6 +2626,8 @@ export function initOrca() {
     openJira: openPopoutJira,
     openJiraNew: openPopoutJiraNew,
     openTodo: openPopoutTodo,
+    lspChanged: ({ target, project }) => resolveServers(target, project),
+    lspStarted: followLsp,
     failed: (e) => showFailure("orca", e),
   });
   initSplit($("orca"), $("orca-split"), { side: "left", min: 0.15, max: 0.5, initial: 0.19, property: "--list-w" });

@@ -591,6 +591,8 @@ export interface Commands {
   orca_popout_open_jira: { args: { key: string; boardId: number }; result: null };
   orca_popout_open_jira_new: { args: { boardId: number; sprintId: number | null }; result: null };
   orca_popout_open_todo: { args: { id: string }; result: null };
+  orca_popout_lsp_changed: { args: { target: string | null; project: string }; result: null };
+  orca_popout_lsp_started: { args: { paneKey: string | null; handle: string | null; target: string | null }; result: null };
   // A-18: the entries of the folder `dir` (relative to the worktree; "" is its own folder) of the worktree at `path` of the target `environment`: the folders first, each with whether git ignores it. Not tried again: a failure carries its message.
   orca_files_list: { args: { path: string; dir: string; ignored: boolean; environment: string | null }; result: OrcaDir };
   orca_files_ignored: { args: { path: string; paths: string[]; environment: string | null }; result: string[] };

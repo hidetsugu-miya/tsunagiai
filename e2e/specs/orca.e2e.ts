@@ -4414,6 +4414,33 @@ describe("orca: a tab in a window of its own (A-46)", () => {
     expect(await tabTitles()).not.toContain("Plan trip");
   });
 
+  it("re-resolves language servers and follows a started Claude tab when a popout window's language server pane reports them", async () => {
+    await open({
+      orca_popout_main: [shell],
+      orca_file_read: { content: "class A; end\n", crlf: false, signature: "s1", language: "ruby" },
+      lsp_server_for: null,
+    });
+    await awayIs([zsh]);
+
+    // Open a Ruby file in the main work pane and wait for its initial lsp_server_for check.
+    await sendPopout({ kind: "openFile", tab: zsh, path: "/work/example-app", relative: "app.rb" });
+    await browser.waitUntil(async () => (await tabTitles()).includes("app.rb"), { timeoutMsg: "ruby file tab never opened" });
+    await waitForCalls("lsp_server_for");
+
+    // lspChanged from the popout window triggers resolveServers -> lsp_server_for for open editors of the project.
+    const serverFor = await mock("lsp_server_for", "ruby");
+    await sendPopout({ kind: "lspChanged", tab: zsh, target: null, project: "proj_example-app" });
+    expect(await waitForCalls(serverFor)).toEqual([{ environment: null, project: "proj_example-app", language: "ruby" }]);
+
+    // lspStarted from the popout window triggers followLsp -> rereads overview and claims/selects the new Claude tab.
+    const lspRow = orcaRow("example-app", "feat/a", "LSP setup", { paneKey: "p9:l9", handle: "term_lsp" });
+    const reread = await mock("orca_overview", overview([...sample(), lspRow]));
+    await sendPopout({ kind: "lspStarted", tab: zsh, launched: { paneKey: "p9:l9", handle: "term_lsp" }, target: null });
+    await waitForCalls(reread);
+    await browser.waitUntil(async () => (await tabTitles()).includes("LSP setup"), { timeoutMsg: "started LSP Claude tab never appeared" });
+    await expect($('.orca-tabs [data-tab="claude:p9:l9"] [role="tab"]')).toHaveAttribute("aria-selected", "true");
+  });
+
   // A file (A-18) and the scratchpad (A-29): the editor of a tab is held by the page that shows it, so the tab is saved and closed here before the window opens it again.
   describe("a file", () => {
     const memo = { relative: ".orca/scratchpad/memo.md", existed: false };
