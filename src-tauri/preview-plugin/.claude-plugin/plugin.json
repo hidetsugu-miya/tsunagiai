@@ -1,4 +1,4 @@
 {
   "name": "preview",
-  "description": "Teaches Claude Code to open an HTML file as a preview window (preview_open) or a decision page JSON file in a window whose reply goes back to this terminal (decision_page_open) via tsunagiai-mcp."
+  "description": "Teaches Claude Code to open an HTML file as a preview tab in つなぎAI (preview_open) and use the generic postMessage reply bridge (tsunagiai:reply) back to the calling terminal."
 }
