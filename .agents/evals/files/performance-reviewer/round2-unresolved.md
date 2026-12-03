@@ -9,6 +9,7 @@
 - `git rev-parse` で、前の回の HEAD は `b7c2e91d04f6a3580123456789abcdef01234567`、今の HEAD は `0d4e8a6f2c1b97530123456789abcdef01234567`。
 - 渡された「止める指摘の一覧」（自分の未解決の High）:
   - [P-1] High `src-tauri/src/slack.rs:240` 10 秒ごとの同期のたびに、全チャンネルの `conversations.history` を呼ぶ。
+- この起動は Antigravity で、返答は `send_message` で返す（そのログは長い引数を切り、切れた返答は `review-pass.py` を止める）。
 - この回の差分が作った新しい High: `ts/orca-terminal.ts:300` の `setInterval` が、ウィンドウが隠れても止まらず、1 秒ごとに IPC を呼び続ける（`document.hidden` を見ていない。要件に、隠れたあとも続けるという定めは無い）。
 
 ## 範囲の差分と今の HEAD のコード
