@@ -62,6 +62,11 @@ const START_INTERVAL_SECS: u32 = 600;
 pub struct AiUsageEntry {
     pub used_percent: u32,
     pub resets_at: i64,
+    /// Unix seconds at which a CLI really answered this value (#1877). A value that was not
+    /// fetched, and one kept after a failed fetch, keep their earlier time; `0` when the file
+    /// holds none (written by a `tsunagiai-mcp` of before #1877).
+    #[serde(default)]
+    pub updated_at: i64,
 }
 
 /// Weekly usage of one Claude account (A-48, #1761), from the config folders whose
@@ -77,6 +82,9 @@ pub struct ClaudeAccountUsage {
     pub profiles: Vec<String>,
     pub used_percent: u32,
     pub resets_at: i64,
+    /// As `AiUsageEntry::updated_at`: when this account's usage was really fetched (#1877).
+    #[serde(default)]
+    pub updated_at: i64,
 }
 
 /// Snapshot of AI weekly usage read from `~/.local/share/tsunagiai/ai-usage.json`.
@@ -103,7 +111,8 @@ pub struct MachineAiUsage {
 }
 
 /// One Claude account across the machines that hold it (A-48, #1762): the usage, address and plan
-/// come from the machine whose `updated_at` is the newest (the first one listed on a tie), `profiles`
+/// come from the machine whose value of the account was fetched last (`ClaudeAccountUsage::updated_at`;
+/// on a tie the machine with the newer file `updated_at`, then the first one listed), `profiles`
 /// are the profile names of all machines without repeats (sorted), and `machines` are the names of the
 /// machines that hold the account, in the order they were merged (this Mac first).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -121,8 +130,9 @@ pub struct MergedClaudeAccount {
     pub machines: Vec<String>,
 }
 
-/// Antigravity usage across machines (A-48, #1762): the entry of the machine whose `updated_at` is the
-/// newest (the first one listed on a tie), and the names of the machines that hold an entry.
+/// Antigravity usage across machines (A-48, #1762): the entry that was fetched last
+/// (`AiUsageEntry::updated_at`; on a tie the machine with the newer file `updated_at`, then the first
+/// one listed), and the names of the machines that hold an entry.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -208,9 +218,15 @@ fn parse_usage_entry(value: &Value, now_secs: i64) -> Option<AiUsageEntry> {
     if resets_at <= now_secs {
         return None;
     }
+    // A missing, negative or non-integer time is "not known": `0`.
+    let updated_at = obj
+        .get("updatedAt")
+        .and_then(Value::as_i64)
+        .map_or(0, |t| t.max(0));
     Some(AiUsageEntry {
         used_percent,
         resets_at,
+        updated_at,
     })
 }
 
@@ -236,6 +252,7 @@ fn parse_claude_account(value: &Value, now_secs: i64) -> Option<ClaudeAccountUsa
         profiles,
         used_percent: entry.used_percent,
         resets_at: entry.resets_at,
+        updated_at: entry.updated_at,
     })
 }
 
@@ -830,6 +847,7 @@ fn parse_claude_usage(raw_json: &str, now_utc: DateTime<Utc>) -> Option<AiUsageE
     Some(AiUsageEntry {
         used_percent,
         resets_at,
+        updated_at: now_utc.timestamp(),
     })
 }
 
@@ -855,7 +873,7 @@ fn parse_iso_timestamp(reset_str: &str) -> Option<i64> {
     None
 }
 
-fn parse_antigravity_usage(raw_json: &str) -> Option<AiUsageEntry> {
+fn parse_antigravity_usage(raw_json: &str, now_secs: i64) -> Option<AiUsageEntry> {
     let payload: Value = serde_json::from_str(raw_json).ok()?;
     let groups = payload
         .as_object()?
@@ -887,6 +905,7 @@ fn parse_antigravity_usage(raw_json: &str) -> Option<AiUsageEntry> {
     Some(AiUsageEntry {
         used_percent,
         resets_at,
+        updated_at: now_secs,
     })
 }
 
@@ -1042,7 +1061,8 @@ fn account_queries_in(home: &Path) -> Vec<AccountQuery> {
 }
 
 /// The accounts to write: each query with its fresh usage, or the usage the file held for the
-/// same account when its run failed (an account with neither is left out). Accounts no longer
+/// same account, with the time it was fetched, when its run failed (an account with neither is left
+/// out). Accounts no longer
 /// found in any config folder are dropped.
 fn merge_claude_accounts(
     queries: &[AccountQuery],
@@ -1060,6 +1080,7 @@ fn merge_claude_accounts(
                     .map(|p| AiUsageEntry {
                         used_percent: p.used_percent,
                         resets_at: p.resets_at,
+                        updated_at: p.updated_at,
                     })
             })?;
             Some(ClaudeAccountUsage {
@@ -1069,6 +1090,7 @@ fn merge_claude_accounts(
                 profiles: query.profiles.clone(),
                 used_percent: entry.used_percent,
                 resets_at: entry.resets_at,
+                updated_at: entry.updated_at,
             })
         })
         .collect()
@@ -1231,7 +1253,7 @@ fn run_fetch_in(home: &Path, path_env: &OsStr, now_utc: DateTime<Utc>) -> Result
                     path_env,
                     &[],
                 )
-                .and_then(|out| parse_antigravity_usage(&out))
+                .and_then(|out| parse_antigravity_usage(&out, now_utc.timestamp()))
             })
         });
         let fetched: Vec<Option<AiUsageEntry>> = claude_handles
@@ -1501,16 +1523,21 @@ fn pinned_environments_in(config: &Path) -> Vec<(String, crate::formation_remote
         .unwrap_or_default()
 }
 
-/// A-48 (#1762): merges the usage of the machines by `accountUuid`. An account is listed in the
+/// A-48 (#1762, #1877): merges the usage of the machines by `accountUuid`. An account is listed in the
 /// order it first appears (this Mac first); a machine that gave nothing holds no account, so it adds none.
+/// The value of an account (and Antigravity's) comes from the machine that fetched it last: the values are
+/// compared by (the value's `updated_at`, the file's `updated_at`) in that order, and only a strictly
+/// greater pair replaces the one held, so on a full tie the first machine listed stays. A value with no
+/// time (`0`, from a file of before #1877) loses to any value with one, whatever the file's time is.
 pub fn merge_ai_usage(machines: Vec<MachineAiUsage>) -> AiUsageAll {
     let mut accounts: Vec<MergedClaudeAccount> = Vec::new();
-    // `updated_at` of the machine that the usage of each account (and of Antigravity) comes from.
-    let mut account_stamps: Vec<i64> = Vec::new();
-    let mut antigravity: Option<(i64, MergedAntigravity)> = None;
+    // The (value's, file's) `updated_at` that the usage of each account (and of Antigravity) comes from.
+    let mut account_stamps: Vec<(i64, i64)> = Vec::new();
+    let mut antigravity: Option<((i64, i64), MergedAntigravity)> = None;
     for machine in &machines {
-        let stamp = machine.usage.updated_at;
+        let file_stamp = machine.usage.updated_at;
         for a in &machine.usage.claude_accounts {
+            let stamp = (a.updated_at, file_stamp);
             let i = match accounts
                 .iter()
                 .position(|m| m.account_uuid == a.account_uuid)
@@ -1548,6 +1575,7 @@ pub fn merge_ai_usage(machines: Vec<MachineAiUsage>) -> AiUsageAll {
             }
         }
         if let Some(ag) = &machine.usage.antigravity {
+            let stamp = (ag.updated_at, file_stamp);
             let merged = antigravity.get_or_insert_with(|| {
                 (
                     stamp,
@@ -1764,6 +1792,7 @@ mod tests {
             profiles: profiles.iter().map(|p| (*p).to_owned()).collect(),
             used_percent,
             resets_at: 1_796_349_600,
+            updated_at: 0,
         }
     }
 
@@ -1836,6 +1865,7 @@ mod tests {
                 antigravity: Some(AiUsageEntry {
                     used_percent: 45,
                     resets_at: 1_796_349_600,
+                    updated_at: 0,
                 }),
             }
         );
@@ -1856,6 +1886,7 @@ mod tests {
                 antigravity: Some(AiUsageEntry {
                     used_percent: 35,
                     resets_at: 1_796_349_700,
+                    updated_at: 0,
                 }),
             }
         );
@@ -2091,6 +2122,7 @@ mod tests {
         assert_eq!(entry.used_percent, 20);
         // 2026-12-04 11:00:00 +09:00 == 2026-12-04 02:00:00 UTC == 1796349600
         assert_eq!(entry.resets_at, 1_796_349_600);
+        assert_eq!(entry.updated_at, now.timestamp());
 
         // Multi-line fallback with "at", fractional percent, no year, year rollover (Dec -> Jan)
         let dec_now = DateTime::parse_from_rfc3339("2026-12-28T10:00:00Z")
@@ -2124,31 +2156,32 @@ mod tests {
     #[test]
     fn parses_antigravity_usage_and_rejects_invalid_values() {
         let valid = r#"{"num_turns":0,"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-daily","remaining_fraction":0.9,"reset_time":"2026-12-01T00:00:00Z"},{"id":"gemini-weekly","remaining_fraction":0.35,"reset_time":"2026-12-05T03:30:00Z"}]}]}}}"#;
-        let entry = parse_antigravity_usage(valid).unwrap();
+        let entry = parse_antigravity_usage(valid, 1_795_933_000).unwrap();
         assert_eq!(entry.used_percent, 65);
         assert_eq!(entry.resets_at, 1_796_441_400);
+        assert_eq!(entry.updated_at, 1_795_933_000);
 
         // Naive ISO timestamp treated as UTC
         let naive_iso = r#"{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-weekly","remaining_fraction":0.0,"reset_time":"2026-12-05T03:30:00.123456"}]}]}}}"#;
-        let entry_naive = parse_antigravity_usage(naive_iso).unwrap();
+        let entry_naive = parse_antigravity_usage(naive_iso, 1_795_933_000).unwrap();
         assert_eq!(entry_naive.used_percent, 100);
         assert_eq!(entry_naive.resets_at, 1_796_441_400);
 
         // Out-of-range remaining_fraction -> None
         let out_of_range = r#"{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-weekly","remaining_fraction":1.5,"reset_time":"2026-12-06T00:00:00Z"}]}]}}}"#;
-        assert!(parse_antigravity_usage(out_of_range).is_none());
+        assert!(parse_antigravity_usage(out_of_range, 1_795_933_000).is_none());
 
         // Weekly entry directly under groups[] (no buckets) -> None
         let flat = r#"{"command":{"data":{"groups":[{"id":"gemini-weekly","remaining_fraction":0.35,"reset_time":"2026-12-05T03:30:00Z"}]}}}"#;
-        assert!(parse_antigravity_usage(flat).is_none());
+        assert!(parse_antigravity_usage(flat, 1_795_933_000).is_none());
 
         // Negative remaining_fraction -> None
         let negative = r#"{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-weekly","remaining_fraction":-0.1,"reset_time":"2026-12-06T00:00:00Z"}]}]}}}"#;
-        assert!(parse_antigravity_usage(negative).is_none());
+        assert!(parse_antigravity_usage(negative, 1_795_933_000).is_none());
 
         // Boolean remaining_fraction -> None
         let bool_rem = r#"{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-weekly","remaining_fraction":true,"reset_time":"2026-12-06T00:00:00Z"}]}]}}}"#;
-        assert!(parse_antigravity_usage(bool_rem).is_none());
+        assert!(parse_antigravity_usage(bool_rem, 1_795_933_000).is_none());
     }
 
     #[test]
@@ -2334,29 +2367,29 @@ mod tests {
             query("b2", &[]),
             query("c3", &[]),
         ];
-        let previous = vec![
-            account("b2", "old@example.com", None, &["old"], 40),
-            account("gone", "gone@example.com", None, &[], 90),
-        ];
+        let mut kept = account("b2", "old@example.com", None, &["old"], 40);
+        kept.updated_at = 1_795_000_000;
+        let previous = vec![kept, account("gone", "gone@example.com", None, &[], 90)];
         let got = merge_claude_accounts(
             &queries,
             vec![
                 Some(AiUsageEntry {
                     used_percent: 12,
                     resets_at: 1_796_349_600,
+                    updated_at: 1_795_933_000,
                 }),
                 None,
                 None,
             ],
             &previous,
         );
-        assert_eq!(
-            got,
-            vec![
-                account("a1", "a1@example.com", Some("Max"), &["private"], 12),
-                account("b2", "b2@example.com", Some("Max"), &[], 40),
-            ]
-        );
+        // The fetched account takes the time of its fetch; the one kept after a failed run keeps the
+        // time it had (#1877).
+        let mut fresh = account("a1", "a1@example.com", Some("Max"), &["private"], 12);
+        fresh.updated_at = 1_795_933_000;
+        let mut old = account("b2", "b2@example.com", Some("Max"), &[], 40);
+        old.updated_at = 1_795_000_000;
+        assert_eq!(got, vec![fresh, old]);
     }
 
     #[cfg(unix)]
@@ -2464,8 +2497,8 @@ mod tests {
         assert_eq!(
             v["claudeAccounts"],
             serde_json::json!([
-                {"accountUuid": "a1", "email": "me@example.com", "plan": "Max", "profiles": ["private"], "usedPercent": 20, "resetsAt": 1_796_349_600},
-                {"accountUuid": "b2", "email": "work@example.com", "plan": "Team", "profiles": ["work"], "usedPercent": 55, "resetsAt": 1_796_349_600}
+                {"accountUuid": "a1", "email": "me@example.com", "plan": "Max", "profiles": ["private"], "usedPercent": 20, "resetsAt": 1_796_349_600, "updatedAt": now.timestamp()},
+                {"accountUuid": "b2", "email": "work@example.com", "plan": "Team", "profiles": ["work"], "usedPercent": 55, "resetsAt": 1_796_349_600, "updatedAt": now.timestamp()}
             ])
         );
         assert_eq!(v["updatedAt"], now.timestamp());
@@ -2476,14 +2509,18 @@ mod tests {
             & 0o777;
         assert_eq!(mode, 0o600);
 
-        // 3. An account whose query fails keeps the usage it had.
+        // 3. An account whose query fails keeps the usage it had, and the time it was fetched at (#1877).
         write_exe("claude", &fake_claude("fail"));
-        run_fetch_in(&home, &path_env, now).unwrap();
+        let later = now + chrono::Duration::seconds(100);
+        run_fetch_in(&home, &path_env, later).unwrap();
         assert_eq!(read_calls().len(), 2);
         let v = read_json();
         assert_eq!(v["claudeAccounts"][0]["usedPercent"], 20);
+        assert_eq!(v["claudeAccounts"][0]["updatedAt"], later.timestamp());
         assert_eq!(v["claudeAccounts"][1]["accountUuid"], "b2");
         assert_eq!(v["claudeAccounts"][1]["usedPercent"], 55);
+        assert_eq!(v["claudeAccounts"][1]["updatedAt"], now.timestamp());
+        assert_eq!(v["updatedAt"], later.timestamp());
 
         // 4. When only agy is running, antigravity is updated and the accounts are preserved.
         write_exe("pgrep", "#!/bin/sh\n[ \"$2\" = \"agy\" ]\n");
@@ -2499,8 +2536,11 @@ printf '%s' '{"num_turns":0,"command":{"data":{"groups":[{"name":"Gemini Models"
         let v = read_json();
         assert_eq!(v["claudeAccounts"][0]["usedPercent"], 20);
         assert_eq!(v["claudeAccounts"][1]["usedPercent"], 55);
+        assert_eq!(v["claudeAccounts"][0]["updatedAt"], later.timestamp());
+        assert_eq!(v["claudeAccounts"][1]["updatedAt"], now.timestamp());
         assert_eq!(v["antigravity"]["usedPercent"], 65);
         assert_eq!(v["antigravity"]["resetsAt"], 1_796_441_400);
+        assert_eq!(v["antigravity"]["updatedAt"], now.timestamp());
 
         // 5. Out-of-range remaining_fraction from agy does not overwrite existing entries.
         write_exe(
@@ -2515,6 +2555,7 @@ printf '%s' '{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"
         assert_eq!(v["claudeAccounts"][0]["usedPercent"], 20);
         assert_eq!(v["antigravity"]["usedPercent"], 65);
         assert_eq!(v["antigravity"]["resetsAt"], 1_796_441_400);
+        assert_eq!(v["antigravity"]["updatedAt"], now.timestamp());
 
         let _ = std::fs::remove_dir_all(&home);
     }
@@ -2582,6 +2623,7 @@ printf '%s' '{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"
                 antigravity: ag.map(|used_percent| AiUsageEntry {
                     used_percent,
                     resets_at: 1_796_349_600 + i64::from(used_percent),
+                    updated_at: 0,
                 }),
             },
         }
@@ -2666,6 +2708,247 @@ printf '%s' '{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"
                 machines: vec!["my-mac".to_owned(), "PC 1".to_owned(), "PC 3".to_owned()],
             })
         );
+    }
+
+    #[test]
+    fn the_time_of_a_value_is_read_and_an_unreadable_one_is_zero() {
+        let json = r#"{
+            "updatedAt": 1795933000,
+            "claudeAccounts": [
+                {"accountUuid": "a1", "email": "a@example.com", "profiles": [], "usedPercent": 1, "resetsAt": 1796349600, "updatedAt": 1795933500},
+                {"accountUuid": "b2", "email": "b@example.com", "profiles": [], "usedPercent": 2, "resetsAt": 1796349600, "updatedAt": -5},
+                {"accountUuid": "c3", "email": "c@example.com", "profiles": [], "usedPercent": 3, "resetsAt": 1796349600, "updatedAt": 1.5},
+                {"accountUuid": "d4", "email": "d@example.com", "profiles": [], "usedPercent": 4, "resetsAt": 1796349600, "updatedAt": "1795933500"},
+                {"accountUuid": "e5", "email": "e@example.com", "profiles": [], "usedPercent": 5, "resetsAt": 1796349600}
+            ],
+            "antigravity": {"usedPercent": 45, "resetsAt": 1796349600, "updatedAt": 18446744073709551615}
+        }"#;
+        let got = parse_ai_usage(json, 1_795_933_100);
+        let times: Vec<i64> = got.claude_accounts.iter().map(|a| a.updated_at).collect();
+        assert_eq!(times, [1_795_933_500, 0, 0, 0, 0]);
+        assert_eq!(got.antigravity.unwrap().updated_at, 0);
+        assert_eq!(got.updated_at, 1_795_933_000);
+    }
+
+    #[test]
+    fn merge_takes_each_value_from_the_machine_that_fetched_it_last_whatever_its_file_time() {
+        let mut mine = account("a1", "me@example.com", None, &[], 10);
+        mine.updated_at = 100;
+        let mut theirs = account("a1", "me@example.com", None, &[], 40);
+        theirs.updated_at = 250;
+        let mut a = machine("my-mac", 300, vec![mine], Some(20));
+        a.usage.antigravity.as_mut().unwrap().updated_at = 100;
+        let mut b = machine("PC 1", 200, vec![theirs], Some(80));
+        b.usage.antigravity.as_mut().unwrap().updated_at = 250;
+        let merged = merge_ai_usage(vec![a, b]);
+        assert_eq!(merged.claude_accounts[0].used_percent, 40);
+        assert_eq!(merged.claude_accounts[0].machines, ["my-mac", "PC 1"]);
+        let ag = merged.antigravity.unwrap();
+        assert_eq!(ag.used_percent, 80);
+        assert_eq!(ag.machines, ["my-mac", "PC 1"]);
+    }
+
+    #[test]
+    fn merge_lets_a_value_with_a_time_beat_one_without_and_decides_two_without_by_the_file() {
+        let timed = |percent: u32, t: i64| {
+            let mut a = account("a1", "me@example.com", None, &[], percent);
+            a.updated_at = t;
+            a
+        };
+        let pick = |machines: Vec<MachineAiUsage>| {
+            merge_ai_usage(machines).claude_accounts[0].used_percent
+        };
+        // A value with a time beats one with none, whatever the file's times are.
+        assert_eq!(
+            pick(vec![
+                machine("my-mac", 500, vec![timed(10, 0)], None),
+                machine("PC 1", 50, vec![timed(40, 100)], None),
+            ]),
+            40
+        );
+        assert_eq!(
+            pick(vec![
+                machine("my-mac", 50, vec![timed(10, 100)], None),
+                machine("PC 1", 500, vec![timed(40, 0)], None),
+            ]),
+            10
+        );
+        // With no time on either, the file's time decides, and the first machine on a tie.
+        assert_eq!(
+            pick(vec![
+                machine("my-mac", 100, vec![timed(10, 0)], None),
+                machine("PC 1", 200, vec![timed(40, 0)], None),
+            ]),
+            40
+        );
+        assert_eq!(
+            pick(vec![
+                machine("my-mac", 300, vec![timed(10, 0)], None),
+                machine("PC 1", 200, vec![timed(40, 0)], None),
+            ]),
+            10
+        );
+        // The same value time: the newer file wins, then the first machine.
+        assert_eq!(
+            pick(vec![
+                machine("my-mac", 100, vec![timed(10, 70)], None),
+                machine("PC 1", 200, vec![timed(40, 70)], None),
+            ]),
+            40
+        );
+        assert_eq!(
+            pick(vec![
+                machine("my-mac", 100, vec![timed(10, 70)], None),
+                machine("PC 1", 100, vec![timed(40, 70)], None),
+            ]),
+            10
+        );
+
+        // Antigravity is compared the same way.
+        let ag = |file: i64, t: i64, percent: u32| {
+            let mut m = machine("m", file, vec![], Some(percent));
+            m.usage.antigravity.as_mut().unwrap().updated_at = t;
+            m
+        };
+        let ag_pick = |machines: Vec<MachineAiUsage>| {
+            merge_ai_usage(machines).antigravity.unwrap().used_percent
+        };
+        assert_eq!(ag_pick(vec![ag(500, 0, 10), ag(50, 100, 40)]), 40);
+        assert_eq!(ag_pick(vec![ag(100, 0, 10), ag(200, 0, 40)]), 40);
+        assert_eq!(ag_pick(vec![ag(300, 0, 10), ag(200, 0, 40)]), 10);
+        assert_eq!(ag_pick(vec![ag(100, 70, 10), ag(100, 70, 40)]), 10);
+    }
+
+    // #1877: this Mac refetched only Claude (no `agy` runs here), so its file is newer, but its
+    // Antigravity value is the older one. The pass through the file and `merge_ai_usage` must still
+    // answer the value that was fetched last.
+    #[test]
+    fn a_machine_that_refetched_only_claude_does_not_beat_the_antigravity_of_another() {
+        let here = temp_home("stale-ag-here");
+        let there = temp_home("stale-ag-there");
+        let resets = 1_796_700_000;
+        let claude = |t: i64, percent: u32| {
+            let mut a = account("a1", "me@example.com", Some("Max"), &[], percent);
+            a.resets_at = resets;
+            a.updated_at = t;
+            vec![a]
+        };
+        let ag = |t: i64, percent: u32| AiUsageEntry {
+            used_percent: percent,
+            resets_at: resets,
+            updated_at: t,
+        };
+        // The other PC fetched both at 1796299953.
+        merge_and_write_usage_in(
+            &there,
+            1_796_299_953,
+            Some(claude(1_796_299_953, 30)),
+            Some(ag(1_796_299_953, 46)),
+        )
+        .unwrap();
+        // This Mac fetched both earlier, then only Claude later.
+        merge_and_write_usage_in(
+            &here,
+            1_796_290_000,
+            Some(claude(1_796_290_000, 20)),
+            Some(ag(1_796_290_000, 29)),
+        )
+        .unwrap();
+        merge_and_write_usage_in(&here, 1_796_300_954, Some(claude(1_796_300_954, 25)), None)
+            .unwrap();
+
+        let now = 1_796_301_000;
+        let local = read_ai_usage_in(&here, now);
+        let remote = read_ai_usage_in(&there, now);
+        assert_eq!(local.updated_at, 1_796_300_954);
+        assert_eq!(
+            local.antigravity.as_ref().unwrap().updated_at,
+            1_796_290_000
+        );
+        let merged = merge_ai_usage(vec![
+            MachineAiUsage {
+                environment: None,
+                name: "my-mac".to_owned(),
+                usage: local,
+            },
+            MachineAiUsage {
+                environment: Some("PC 1".to_owned()),
+                name: "PC 1".to_owned(),
+                usage: remote,
+            },
+        ]);
+        let merged_ag = merged.antigravity.unwrap();
+        assert_eq!(merged_ag.used_percent, 46);
+        assert_eq!(merged_ag.machines, ["my-mac", "PC 1"]);
+        // Claude was fetched last on this Mac.
+        assert_eq!(merged.claude_accounts[0].used_percent, 25);
+
+        let _ = std::fs::remove_dir_all(&here);
+        let _ = std::fs::remove_dir_all(&there);
+    }
+
+    // #1877: the same for a Claude account whose run failed while another account's run made the file new.
+    #[test]
+    fn a_claude_account_kept_after_a_failed_run_does_not_beat_a_fresh_value_of_another_machine() {
+        let query = |uuid: &str| AccountQuery {
+            account: ClaudeAccount {
+                uuid: uuid.to_owned(),
+                email: format!("{uuid}@example.com"),
+                plan: None,
+            },
+            profiles: Vec::new(),
+            config_dir: None,
+        };
+        let entry = |percent: u32, t: i64| AiUsageEntry {
+            used_percent: percent,
+            resets_at: 1_796_700_000,
+            updated_at: t,
+        };
+        let here = temp_home("stale-claude-here");
+        // This Mac had both accounts at 1796290000.
+        let mut first = merge_claude_accounts(
+            &[query("a1"), query("b2")],
+            vec![
+                Some(entry(29, 1_796_290_000)),
+                Some(entry(5, 1_796_290_000)),
+            ],
+            &[],
+        );
+        assert_eq!(first[0].updated_at, 1_796_290_000);
+        merge_and_write_usage_in(&here, 1_796_290_000, Some(std::mem::take(&mut first)), None)
+            .unwrap();
+        // Later only b2 answers; a1 is kept with the time it had.
+        let previous = read_ai_usage_in(&here, 1_796_300_000).claude_accounts;
+        let second = merge_claude_accounts(
+            &[query("a1"), query("b2")],
+            vec![None, Some(entry(6, 1_796_300_954))],
+            &previous,
+        );
+        merge_and_write_usage_in(&here, 1_796_300_954, Some(second), None).unwrap();
+        let local = read_ai_usage_in(&here, 1_796_301_000);
+        assert_eq!(local.updated_at, 1_796_300_954);
+
+        let mut theirs = account("a1", "a1@example.com", None, &[], 46);
+        theirs.resets_at = 1_796_700_000;
+        theirs.updated_at = 1_796_299_953;
+        let merged = merge_ai_usage(vec![
+            MachineAiUsage {
+                environment: None,
+                name: "my-mac".to_owned(),
+                usage: local,
+            },
+            machine("PC 1", 1_796_299_953, vec![theirs], None),
+        ]);
+        let by_uuid = |u: &str| {
+            merged
+                .claude_accounts
+                .iter()
+                .find(|a| a.account_uuid == u)
+                .unwrap()
+        };
+        assert_eq!(by_uuid("a1").used_percent, 46);
+        assert_eq!(by_uuid("b2").used_percent, 6);
+        let _ = std::fs::remove_dir_all(&here);
     }
 
     #[test]
