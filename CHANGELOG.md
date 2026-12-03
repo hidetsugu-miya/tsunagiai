@@ -3,6 +3,10 @@
 The newest version comes first.
 The project was named cookup until v0.14.6, and cookapps until v0.80.0.
 
+## v0.111.3
+
+A-9、T-1、T-10: Todo の詳細から「Orca に渡す」のボタンと、詳細の下のペインを外した（Orca に渡せるのは Slack のスレッドだけ。#1884）。あわせて、詳細の右上の「編集」ボタンを、点 3 つと「操作」の名前にした（開くメニューの中身は同じ。#1885）。
+
 ## v0.111.2
 
 A-36、A-51: Finder や Dock から起動したつなぎAI のプラグインなどのターミナルで、Claude Code と Antigravity が `LANG` を持たず、日本語を含む文字列を選んでもクリップボードが空になる不具合を直した。環境にロケールが無いときは `LANG=en_US.UTF-8` を渡す（PTY デーモンで動くペインも同じ、#1878）。すでに動いているターミナルは、アップデート後に開き直すと反映される。
