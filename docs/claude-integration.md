@@ -144,10 +144,10 @@ worktree を読み、言語サーバーの設定を `tsunagiai-mcp` の `lsp_set
 ## 開発の画面の「Claude を起動」で Claude Code を動かす
 
 開発の画面の作業ペインの＋の「Claude を起動」と、「Orca に渡す」は、Orca のターミナルで `claude` を起動します（画面は [Orca](orca.md#セッション)）。
-アプリは、`--plugin-dir` で、HTML のプレビューを開くプラグインを付けます。
+アプリは、`--plugin-dir` で、HTML のプレビューと判断ページを開くプラグインを付けます。
 
-- プラグインのスキルは、HTML のファイルを書いたあとや頼まれたときに、そのファイルを開発の画面のプレビューの別ウィンドウで開くことを教えます（[Orca](orca.md#claude-code-が開くプレビュー)）。
-- MCP サーバーは `tsunagiai-mcp --preview` で、ツールは `preview_open` だけです。メール、Slack、Todo の内容を最初の指示にして始めることがあるので、メールを読む、消す、投稿するといったツールは渡しません。
+- プラグインのスキルは、HTML のファイルを書いたあとや頼まれたときに別ウィンドウでプレビューを開くこと（`preview_open`）と、判断ページ JSON を書いてオーナーに判断を求めるときに別ウィンドウで開いてこの端末へ返信を返すこと（`decision_page_open`）を教えます（[Orca](orca.md#claude-code-が開くプレビュー)）。
+- MCP サーバーは `tsunagiai-mcp --preview` で、ツールは `preview_open` と `decision_page_open` の 2 つだけです。メール、Slack、Todo の内容を最初の指示にして始めることがあるので、メールを読む、消す、投稿するといったツールは渡しません。
 - このマシンでは、アプリが設定フォルダの `preview-plugin/` にプラグインを書きます。Orca に保存した接続先では、つなぎAIがその PC に置いた `tsunagiai-mcp` が `--preview-plugin` で書きます。置いていない PC では、プラグインを付けずに起動します。
 - 「Orca に渡す」の最初の指示は、起動のコマンドに載せず、worktree の `.orca/drops/` に置いたファイルで渡します。起動のコマンドがファイルを読み、すぐに消します。
 - Orca の「Chat | CLI」の設定には従わず、いつもターミナルで起動します。

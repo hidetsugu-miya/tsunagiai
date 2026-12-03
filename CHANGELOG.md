@@ -3,6 +3,14 @@
 The newest version comes first.
 The project was named cookup until v0.14.6, and cookapps until v0.80.0.
 
+## v0.111.0
+
+T-1: Todo 詳細の右ペイン（プロジェクト・日付・優先度・ラベル・リマインダー）を上から下まで背景色つきのフルハイト（ペイン幅 556px 未満では下に全幅で折り返し）にし、優先度（P1〜P4）の表示と Todoist API 連携による変更を追加した（#1854）。また、Todo 詳細と Slack からの Todo 案の日付ピッカーで日付と時刻の選択を分離して下部の時刻欄（`<select>`）から「時刻なし」や 30 分刻みの時刻を選べるようにし（#1855）、Todo 詳細の右ペインにリマインダーの一覧表示・追加（相対プリセットおよび絶対日時）・削除（Todoist Sync API 連携）を追加した（#1856）。
+
+D-12: `tsunagiai-mcp` が MCP Skills 拡張（`io.modelcontextprotocol/skills`）に対応し、埋め込みスキル `db-query`（`SKILL.md` と `references/limits.md`）と `db-connect`（`SKILL.md`）を配信するようにした（#1858、#1859）。引数なしの起動では両方、`--db-remote` では `db-query` のみを配信し、`--formation`、`--calendar`、`--preview`、`--lsp`、`--lsp-local` ではスキルも `resources` も宣言しない。
+
+A-41、A-55: 判断ページの契約に `pr-code-review`（`subject` は `code` または `design-doc`）を追加した（#1861）。あわせて、フォーメーション外の Orca 端末で動く Claude Code から判断ページを開き、オーナーの回答をその呼び出し元の端末へ返信できる仕組みを追加した（#1862、#1863、#1864）。`tsunagiai-mcp` の標準起動と `--preview` 起動に `decision_page_open(worktree, file)` を追加し（端末ハンドルは `ORCA_TERMINAL_HANDLE` 環境変数から自動で読み取る）、受け付けたページを設定フォルダの `decision-pages.json` に記録して開発画面の左ペイン上部に「判断待ち N」の一覧を出し、別ウィンドウで回答して「送る」を押すと呼び出し元の端末へ返信する。
+
 ## v0.110.4
 
 S-2: Slack のメッセージから作る Todo の案（ドラフト）の見た目と説明の扱いを刷新した（#1847）。ヘッダーを 2 段にし、1 段目にワークスペースと「Slack で開く」、2 段目に元のメッセージの引用を最大 3 行（最大 300 文字）まで表示する。Slack の URL は最初から説明欄の末尾に入れておき、編集・削除できるようにした。フッターのボタンは右寄せの「破棄」「追加」に揃えた。
