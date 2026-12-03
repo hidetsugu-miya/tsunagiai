@@ -244,7 +244,7 @@ export interface Commands {
   todoist_add_task: { args: { content: string; due?: string | null; projectId?: string | null }; result: boolean | null };
   todoist_set_done: { args: { id: string; done: boolean }; result: boolean | null };
   todoist_update: {
-    args: { id: string; content?: string; description?: string; dueString?: string; labels?: string[] };
+    args: { id: string; content?: string; description?: string; dueString?: string; labels?: string[]; priority?: number };
     result: boolean | null;
   };
   // The due a text makes on a task (a day picked in the calendar, or empty for none), to put on it at once; null for other text, which Todoist reads.

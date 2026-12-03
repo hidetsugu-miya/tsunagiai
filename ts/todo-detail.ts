@@ -2,7 +2,7 @@
 import type { TaskItem } from "./bindings/TaskItem";
 import { composing, onEnter, tag } from "./dom.js";
 import { addDays, isoDate, WEEKDAYS } from "./format.js";
-import { CLOSE_SVG, COMMENT_SVG, COPY_SVG, DATE_SVG, FOLDER_SVG, MAIL_SVG, OUTDENT_SVG, PLUS_SVG, RETURN_SVG, SUB_SVG, TAG_SVG } from "./icons.js";
+import { CLOSE_SVG, COMMENT_SVG, COPY_SVG, DATE_SVG, FLAG_SVG, FOLDER_SVG, MAIL_SVG, OUTDENT_SVG, PLUS_SVG, RETURN_SVG, SUB_SVG, TAG_SVG, withClass } from "./icons.js";
 import { rowButton } from "./inbox-rows.js";
 import { closeMenu, openMenu, showMenu } from "./menu.js";
 import { commentsSection, fitCommentInput } from "./todo-comments.js";
@@ -199,6 +199,26 @@ function dueField(t: TaskItem) {
     row.append(clear);
   }
   return field("日付", row);
+}
+
+const PRIORITIES = [1, 2, 3, 4] as const;
+
+function priorityField(t: TaskItem) {
+  const b = tag("button", "field-value");
+  b.insertAdjacentHTML("beforeend", withClass(FLAG_SVG, `priority-flag p${t.priority}`));
+  b.append(`P${t.priority}`);
+  b.onclick = () =>
+    openMenu(
+      b,
+      PRIORITIES.map((p) => ({
+        label: `P${p}`,
+        color: PRIORITY_COLORS[p],
+        icon: withClass(FLAG_SVG, `priority-flag p${p}`),
+        current: p === t.priority,
+        pick: () => p !== t.priority && saveTask(t.id, { priority: p }),
+      })),
+    );
+  return field("優先度", b);
 }
 
 // The color of the label `name` among the labels to pick from.
@@ -673,7 +693,7 @@ export function renderDetail(box: HTMLElement, id: string, at: DetailHost = SCRE
   const main = tag("div", "detail-main");
   main.append(...parts);
   const side = tag("aside", "detail-side");
-  side.append(projectField(t), dueField(t), labelsField(t));
+  side.append(projectField(t), dueField(t), priorityField(t), labelsField(t));
   box.replaceChildren(main, side);
   box.dataset.task = t.id;
   const area = box.querySelector<HTMLTextAreaElement>(".desc-edit");

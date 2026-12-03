@@ -150,3 +150,4 @@ export const POPOUT_RESTORE_SVG = icon("popout-restore", '<rect x="8" y="4" widt
 // D-6: the toolbar of the SQL editor (run and format).
 export const PLAY_SVG = icon("play", '<path d="M7 5l12 7-12 7z"/>');
 export const FORMAT_SVG = icon("format", '<path d="M4 6h16M8 12h12M4 18h14"/>');
+export const FLAG_SVG = icon("flag", '<path d="M5 4v17"/><path d="M5 5h12l-2.5 4.5L17 14H5"/>');

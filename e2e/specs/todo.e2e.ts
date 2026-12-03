@@ -1348,35 +1348,72 @@ describe("todo: moving a task by its grip", () => {
 });
 
 describe("todo detail", () => {
-  it("has the project and the date in a side pane, and no priority", async () => {
+  it("has the project, the date, the priority and the labels in a side pane", async () => {
     await openTodo();
     await $(ROWS).click();
     await expect($("#todo-detail .detail-side")).toBeDisplayed();
-    expect(await textsOf("#todo-detail .detail-side .field-label")).toEqual(["プロジェクト", "日付", "ラベル"]);
-    expect(await textsOf("#todo-detail .detail-side .field-value")).toEqual(["Work", "今日"]);
+    expect(await textsOf("#todo-detail .detail-side .field-label")).toEqual(["プロジェクト", "日付", "優先度", "ラベル"]);
+    expect(await textsOf("#todo-detail .detail-side .field-value")).toEqual(["Work", "今日", "P4"]);
     await expect($("#todo-detail .chip")).not.toExist();
-    await expect($("#todo-detail")).not.toHaveText(expect.stringContaining("優先度"));
+    expect(await browser.execute(() => getComputedStyle(document.querySelector("#todo-detail .field:nth-child(3) .priority-flag")!).color)).toBe("rgb(180, 185, 194)");
   });
 
-  it("puts the side pane under the body when the body column would be narrower than 320px", async () => {
+  it("fills the pane height in wide view and wraps the side pane at full width under 556px", async () => {
     // In a window of 1600px the side (50% of the screen, T-10) leaves the detail 556px at least with two columns; the side pane goes under the body in a narrower window only.
     await openTodo();
     await $(ROWS).click();
     const place = (selector: string) => browser.execute((s) => document.querySelector(s)!.getBoundingClientRect().toJSON(), selector);
+    const sideStyle = () =>
+      browser.execute(() => {
+        const s = getComputedStyle(document.querySelector("#todo-detail .detail-side")!);
+        return { borderLeftWidth: s.borderLeftWidth, borderTopWidth: s.borderTopWidth, borderRadius: s.borderRadius };
+      });
     await inWindow(1600, async () => {
       await browser.waitUntil(async () => (await place("#todo-detail")).width >= 556, { timeoutMsg: "the detail did not widen with the window" });
-      const [main, side] = [await place("#todo-detail .detail-main"), await place("#todo-detail .detail-side")];
+      const [pane, main, side] = [await place("#todo-pane"), await place("#todo-detail .detail-main"), await place("#todo-detail .detail-side")];
       expect(side.top).toBeLessThan(main.bottom);
+      expect(side.width).toBe(220);
+      expect(side.height).toBeGreaterThanOrEqual(pane.height - 1);
+      expect(await sideStyle()).toEqual({ borderLeftWidth: "1px", borderTopWidth: "0px", borderRadius: "0px" });
     });
-    // A window of 800px with the project list open puts the side under the tasks (T-10) and leaves the detail less than 556px (320 + 16 + 220).
+    // A window of 800px with the project list open puts the side under the tasks (T-10) and leaves the detail less than 556px.
     await inWindow(800, async () => {
       await browser.waitUntil(async () => ((await $("#todo").getAttribute("class")) ?? "").includes("below") && (await place("#todo-detail")).width < 556, { timeoutMsg: "the detail did not narrow with the window" });
       const [detail, main, side] = [await place("#todo-detail"), await place("#todo-detail .detail-main"), await place("#todo-detail .detail-side")];
       expect(detail.width).toBeLessThan(556);
       expect(main.width).toBeGreaterThanOrEqual(320);
       expect(side.top).toBeGreaterThanOrEqual(main.bottom);
-      expect(side.width).toBe(220);
+      expect(Math.abs(side.width - detail.width)).toBeLessThanOrEqual(1);
+      expect(await sideStyle()).toEqual({ borderLeftWidth: "0px", borderTopWidth: "1px", borderRadius: "0px" });
     });
+  });
+
+  it("changes the priority from the side pane, updating the checkboxes immediately and rolling back on failure", async () => {
+    await openTodo();
+    const update = await mock("todoist_update", true);
+    const updated = todoData();
+    updated.tasks[0].priority = 1;
+    await mock("todoist_load", updated);
+    await $(ROWS).click();
+    await $("#todo-detail .field:nth-child(3) .field-value").click();
+    expect(await textsOf(".menu button")).toEqual(["P1", "P2", "P3", "P4"]);
+    await expect($('.menu button[role="menuitem"]:nth-child(4)')).toHaveAttribute("aria-current", "true");
+    await $('.menu button[role="menuitem"]:nth-child(1)').click();
+    expect(await waitForCalls(update)).toEqual([{ id: "k1", priority: 1 }]);
+    await expect($("#todo-detail .field:nth-child(3) .field-value")).toHaveText("P1");
+    expect(
+      await browser.execute(() => [
+        (document.querySelector("#todo-detail .head .check") as HTMLElement).style.getPropertyValue("--p"),
+        (document.querySelector('#todo-list li[data-id="k1"] .check') as HTMLElement).style.getPropertyValue("--p"),
+      ]),
+    ).toEqual(["var(--priority-1)", "var(--priority-1)"]);
+
+    // Failure rolls back to the reloaded value.
+    await mock("todoist_update", rejects("更新できませんでした"));
+    await $("#todo-detail .field:nth-child(3) .field-value").click();
+    await $('.menu button[role="menuitem"]:nth-child(2)').click();
+    await expect($(CARD)).toHaveText(expect.stringContaining("更新できませんでした"));
+    await browser.waitUntil(async () => (await $("#todo-detail .field:nth-child(3) .field-value").getText()) === "P1", { timeoutMsg: "priority did not roll back" });
   });
 
   it("moves the open task to another project from the side pane, the menu showing the nesting", async () => {
@@ -3310,12 +3347,12 @@ describe("todo detail labels", () => {
     await mock("todoist_load", dataWith(after, afterMore));
   }
 
-  it("has a ラベル field after the date with a + button, and nothing under it while the task has no labels", async () => {
+  it("has a ラベル field after the priority with a + button, and nothing under it while the task has no labels", async () => {
     await openReport([]);
-    await expect($("#todo-detail .field:nth-child(3) .field-label")).toHaveText("ラベル");
+    await expect($("#todo-detail .field:nth-child(4) .field-label")).toHaveText("ラベル");
     await expect($(add)).toBeDisplayed();
     expect(await count(chips)).toBe(0);
-    expect(await browser.execute(() => document.querySelector("#todo-detail .field:nth-child(3)")!.children.length)).toBe(1);
+    expect(await browser.execute(() => document.querySelector("#todo-detail .field:nth-child(4)")!.children.length)).toBe(1);
   });
 
   it("shows each label as a chip with its color dot and its name as text, never as markup", async () => {
@@ -3341,7 +3378,7 @@ describe("todo detail labels", () => {
     await removeButton("Errand").click();
     expect(await waitForCalls(update)).toEqual([{ id: "k1", labels: [] }]);
     await waitForCount(chips, 0);
-    expect(await browser.execute(() => document.querySelector("#todo-detail .field:nth-child(3)")!.children.length)).toBe(1);
+    expect(await browser.execute(() => document.querySelector("#todo-detail .field:nth-child(4)")!.children.length)).toBe(1);
   });
 
   it("opens a popover with a search field and every label, marks those on the task, and a pressed row puts its label on the task and closes it", async () => {

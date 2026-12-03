@@ -85,6 +85,8 @@ export interface TaskFields {
   dueString?: string;
   // The task's whole list of label names.
   labels?: string[];
+  // 1 (most urgent, P1) to 4 (natural, P4).
+  priority?: number;
 }
 
 // Draft tab IDs in `todoState.tabs` start with this prefix (S-2); Todoist task IDs never do.

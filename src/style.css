@@ -539,7 +539,7 @@ h1, h2 { flex: 1; font-size: calc(15px * var(--fs)); margin: 0; overflow: hidden
 #todo-orca-open[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); }
 #todo-handoff .ho-head { box-sizing: border-box; height: 48px; }
 #todo-main { flex: 1; overflow-y: auto; padding: 8px 24px 32px 32px; }
-#todo-pane { flex: 1; min-height: 0; overflow-y: auto; padding: 8px 16px 32px; }
+#todo-pane { flex: 1; min-height: 0; overflow-y: auto; padding: 0; container-type: inline-size; }
 #todo-add { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
 #todo-add input, #todo-token input { flex: 1; height: 36px; padding: 0 14px; border: 1px solid var(--chip-line); border-radius: 18px; font: inherit; }
 #todo-add input:focus, #todo-token input:focus { outline: 2px solid var(--accent); border-color: transparent; }
@@ -595,7 +595,7 @@ button.review-chip:hover { background: var(--hover); }
 .text-btn.primary .spin { border-color: var(--accent-dim); border-top-color: #fff; }
 .review-add { display: inline-flex; align-items: center; gap: 6px; }
 /* The draft of a Todo from a Slack message (ts/todo-draft.ts), in a tab of #todo-pane: two columns while the body column keeps 320px, and narrower the side column wraps under it, matching #todo-detail. */
-#todo-pane:has(#todo-draft) { display: flex; flex-direction: column; overflow: hidden; padding-bottom: 16px; }
+#todo-pane:has(#todo-draft) { display: flex; flex-direction: column; overflow: hidden; padding: 8px 16px 16px; }
 .draft { flex: 1; min-height: 0; display: flex; overflow: hidden; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
 .draft:focus { outline: none; }
 .draft-todo { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
@@ -612,7 +612,7 @@ button.review-chip:hover { background: var(--hover); }
 .draft-desc { flex: 1; min-height: 120px; box-sizing: border-box; width: 100%; padding: 8px; border: 1px solid var(--line); border-radius: 8px; font: inherit; color: #333; line-height: 1.6; resize: none; }
 .draft-desc:focus { outline: 2px solid var(--accent); border-color: transparent; }
 .draft-omitted, .draft-target-cut { font-size: calc(12px * var(--fs)); color: var(--warn); }
-.draft-body > .detail-side { flex: 0 0 220px; max-width: 100%; box-sizing: border-box; }
+.draft-body > .detail-side { flex: 0 0 220px; max-width: 100%; box-sizing: border-box; align-self: start; padding: 4px 16px; border-radius: 12px; }
 .draft-foot { flex: none; display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 12px 20px; border-top: 1px solid var(--line); }
 .draft-foot .text-btn { font-size: calc(13px * var(--fs)); }
 .draft-foot .text-btn:disabled { opacity: .6; cursor: default; }
@@ -681,11 +681,21 @@ body.dragging-task, body.dragging-task * { cursor: grabbing !important; user-sel
 .drag-ghost { position: fixed; left: 0; top: 0; z-index: 30; max-width: 280px; padding: 6px 12px; border-radius: 8px; background: var(--surface); box-shadow: 0 4px 16px rgba(0, 0, 0, .25); font-size: calc(13px * var(--fs)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; pointer-events: none; }
 .task.tall .chips .parent { display: block; flex: 0 1 auto; min-width: 0; max-width: 12em; overflow: hidden; text-overflow: ellipsis; }
 
-/* Two columns while the body column keeps 320px; narrower, the side column wraps under it. Wrapping by width alone (no container query, whose containment would move the fixed .pop and .menu). */
-:is(#todo-detail, .orca-todo-detail) { display: flex; flex-wrap: wrap; gap: 16px; max-width: 980px; }
-:is(#todo-detail, .orca-todo-detail) > .detail-main { flex: 1 1 320px; min-width: 0; }
-:is(#todo-detail, .orca-todo-detail) > .detail-side { flex: 0 0 220px; box-sizing: border-box; }
-.detail-side { align-self: start; padding: 4px 16px; border-radius: 12px; background: var(--bar); }
+/* Two columns while the detail container is at least 556px wide; narrower, the side column wraps under the body at full width. */
+:is(#todo-detail, .orca-todo-detail) { display: flex; flex-wrap: nowrap; min-height: 100%; box-sizing: border-box; }
+:is(#todo-detail, .orca-todo-detail) > .detail-main { flex: 1 1 320px; min-width: 0; padding: 8px 16px 32px; box-sizing: border-box; }
+:is(#todo-detail, .orca-todo-detail) > .detail-side { flex: 0 0 220px; box-sizing: border-box; padding: 4px 16px 32px; border-left: 1px solid var(--line); }
+.detail-side { background: var(--bar); }
+@container (max-width: 555.99px) {
+  :is(#todo-detail, .orca-todo-detail) { flex-direction: column; }
+  :is(#todo-detail, .orca-todo-detail) > .detail-main { flex: 0 0 auto; }
+  :is(#todo-detail, .orca-todo-detail) > .detail-side { flex: 1 0 auto; width: 100%; border-left: 0; border-top: 1px solid var(--line); }
+}
+.priority-flag { color: var(--p, var(--priority-4)); }
+.priority-flag.p1 { --p: var(--priority-1); }
+.priority-flag.p2 { --p: var(--priority-2); }
+.priority-flag.p3 { --p: var(--priority-3); }
+.priority-flag.p4 { --p: var(--priority-4); }
 .field { padding: 12px 0; border-bottom: 1px solid var(--line); }
 .field-label { margin-bottom: 4px; font-size: calc(12px * var(--fs)); font-weight: bold; color: #666; }
 .field-value { display: flex; align-items: center; gap: 8px; width: calc(100% + 12px); margin: 0 -6px; padding: 4px 6px; border: 0; border-radius: 8px; background: transparent; font: inherit; color: #333; text-align: left; cursor: pointer; }
@@ -1895,7 +1905,7 @@ button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cur
 .orca-todo-desc { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: calc(11.5px * var(--fs)); }
 .orca-todo-due { color: var(--muted); font-size: calc(11.5px * var(--fs)); }
 .orca-todo-due.over { color: #b00020; }
-.orca-todo-tab { flex: 1; min-height: 0; overflow-y: auto; box-sizing: border-box; padding: 8px 16px 32px; background: var(--surface); }
+.orca-todo-tab { flex: 1; min-height: 0; overflow-y: auto; box-sizing: border-box; padding: 0; background: var(--surface); container-type: inline-size; }
 .orca-todo-tab ul { list-style: none; margin: 0; padding: 0; }
 .orca-definition { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .orca-definition-head { gap: 6px; font-size: calc(13px * var(--fs)); }
@@ -2109,7 +2119,7 @@ body#popout #orca-files-bar { min-height: 40px; }
 #popout-term { position: relative; flex: 1; min-height: 0; background: var(--term-bg); }
 #popout-file { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--surface); }
 /* T-11: the window of a task holds the detail of the Todo screen (#todo-detail, whose rules apply), scrolled as #todo-pane is. */
-#popout-todo { flex: 1; min-height: 0; overflow-y: auto; padding: 8px 16px 32px; background: var(--surface); }
+#popout-todo { flex: 1; min-height: 0; overflow-y: auto; padding: 0; background: var(--surface); container-type: inline-size; }
 #popout-todo ul { list-style: none; margin: 0; padding: 0; }
 /* M-15: the window of a mail thread holds the detail of the Mail screen (#thread, whose rules apply), scrolled as #mail-pane is. */
 #popout-mail { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; padding: 0 24px 0 32px; container-type: size; background: var(--surface); }
@@ -2246,7 +2256,7 @@ body.orca-dragging .orca-edit-preview iframe, #orca-panes[data-resizing] .orca-e
 #todo.below #todo-split::before { inset: -3px 0; }
 #todo.below #todo-work.dragging { cursor: row-resize; }
 /* A-9: on the Todo screen the pane follows the detail of the selected tab, under the comments, in the scroll of #todo-pane: it is as high as its content. */
-#todo-handoff { flex: none; max-width: 980px; margin-top: 16px; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+#todo-handoff { flex: none; max-width: 980px; margin: 16px 16px 32px; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
 #todo-handoff .ho-main, #todo-handoff .ho-form.ho-fill { flex: none; }
 #slack-thread.assist-orca { grid-template-columns: minmax(0, 1fr) auto max(400px, clamp(33.3333%, var(--chat-w, 33.3333%), 50%)); }
 .ho-pane.ho-slack { display: contents; }

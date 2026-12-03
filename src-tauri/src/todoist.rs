@@ -1011,12 +1011,13 @@ fn task_web_url(id: &str) -> Result<String, String> {
     Ok(format!("{WEB_TASK_URL}/{id}"))
 }
 
-/// The body of a task update holding only the fields given; an empty `due_string` clears the due date, and an empty `labels` removes every label.
+/// The body of a task update holding only the fields given; an empty `due_string` clears the due date, an empty `labels` removes every label, and `priority` is the UI numbering (1 is most urgent, 4 natural; flipped for Todoist's API).
 fn update_body(
     content: Option<&str>,
     description: Option<&str>,
     due_string: Option<&str>,
     labels: Option<&[String]>,
+    priority: Option<u8>,
 ) -> Result<Value, String> {
     let mut body = serde_json::Map::new();
     if let Some(c) = content {
@@ -1039,6 +1040,12 @@ fn update_body(
     }
     if let Some(l) = labels {
         body.insert("labels".into(), l.into());
+    }
+    if let Some(p) = priority {
+        if !(1..=4).contains(&p) {
+            return Err("優先度は 1〜4 で指定してください".into());
+        }
+        body.insert("priority".into(), flip_priority(p).into());
     }
     if body.is_empty() {
         return Err("変更する項目がありません".into());
@@ -1985,7 +1992,7 @@ async fn set_due_today(
     id: &str,
 ) -> Result<Option<bool>, String> {
     let url = task_api_url(id, None).map_err(|e| log_failure(command, TOKEN_USER, e))?;
-    let body = update_body(None, None, Some("today"), None)
+    let body = update_body(None, None, Some("today"), None, None)
         .map_err(|e| log_failure(command, TOKEN_USER, e))?;
     let done = request(auth, state, command, Method::POST, &url, Some(body)).await?;
     Ok(done.map(|_| true))
@@ -2287,8 +2294,9 @@ pub async fn todoist_set_done(
     Ok(sent.map(|_| true))
 }
 
-/// Changes the fields given; an empty `due_string` clears the due date, and `labels` is the task's whole list of label names (empty removes them all).
+/// Changes the fields given; an empty `due_string` clears the due date, `labels` is the task's whole list of label names (empty removes them all), and `priority` is the UI numbering (1 to 4).
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn todoist_update(
     auth: State<'_, Auth>,
     state: State<'_, TodoistState>,
@@ -2297,6 +2305,7 @@ pub async fn todoist_update(
     description: Option<String>,
     due_string: Option<String>,
     labels: Option<Vec<String>>,
+    priority: Option<u8>,
 ) -> Result<Option<bool>, String> {
     let command = "todoist_update";
     let url = task_api_url(&id, None).map_err(|e| log_failure(command, TOKEN_USER, e))?;
@@ -2305,6 +2314,7 @@ pub async fn todoist_update(
         description.as_deref(),
         due_string.as_deref(),
         labels.as_deref(),
+        priority,
     )
     .map_err(|e| log_failure(command, TOKEN_USER, e))?;
     let done = request(&auth, &state, command, Method::POST, &url, Some(body)).await?;
@@ -2346,7 +2356,7 @@ pub async fn todoist_create_label(
     let command = "todoist_create_label";
     let url = task_api_url(&id, None).map_err(|e| log_failure(command, TOKEN_USER, e))?;
     let name = label_name(&name).map_err(|e| log_failure(command, TOKEN_USER, e))?;
-    let body = update_body(None, None, None, Some(&labels))
+    let body = update_body(None, None, None, Some(&labels), None)
         .map_err(|e| log_failure(command, TOKEN_USER, e))?;
     let created = request(
         &auth,
@@ -3869,11 +3879,11 @@ mod tests {
     #[test]
     fn update_body_holds_only_the_given_fields() {
         assert_eq!(
-            update_body(Some("a"), None, None, None).unwrap(),
+            update_body(Some("a"), None, None, None, None).unwrap(),
             json!({"content": "a"})
         );
         assert_eq!(
-            update_body(None, Some("memo"), Some("明日"), None).unwrap(),
+            update_body(None, Some("memo"), Some("明日"), None, None).unwrap(),
             json!({"description": "memo", "due_string": "明日"})
         );
     }
@@ -3881,7 +3891,7 @@ mod tests {
     #[test]
     fn update_body_clears_the_due_date_with_an_empty_string() {
         assert_eq!(
-            update_body(None, None, Some("  "), None).unwrap(),
+            update_body(None, None, Some("  "), None, None).unwrap(),
             json!({"due_string": "no date"})
         );
     }
@@ -3889,31 +3899,63 @@ mod tests {
     #[test]
     fn update_body_keeps_an_empty_description() {
         assert_eq!(
-            update_body(None, Some(""), None, None).unwrap(),
+            update_body(None, Some(""), None, None, None).unwrap(),
             json!({"description": ""})
         );
     }
 
     #[test]
     fn update_body_refuses_an_empty_name_and_no_fields() {
-        assert!(update_body(Some(" "), None, None, None).is_err());
-        assert!(update_body(None, None, None, None).is_err());
+        assert!(update_body(Some(" "), None, None, None, None).is_err());
+        assert!(update_body(None, None, None, None, None).is_err());
     }
 
     #[test]
     fn update_body_sends_the_labels_and_an_empty_list_removes_them_all() {
         let two = ["a".to_owned(), "b c".to_owned()];
         assert_eq!(
-            update_body(None, None, None, Some(&two)).unwrap(),
+            update_body(None, None, None, Some(&two), None).unwrap(),
             json!({"labels": ["a", "b c"]})
         );
         assert_eq!(
-            update_body(None, None, None, Some(&[])).unwrap(),
+            update_body(None, None, None, Some(&[]), None).unwrap(),
             json!({"labels": []})
         );
         assert_eq!(
-            update_body(Some("x"), None, None, Some(&two[..1])).unwrap(),
+            update_body(Some("x"), None, None, Some(&two[..1]), None).unwrap(),
             json!({"content": "x", "labels": ["a"]})
+        );
+    }
+
+    #[test]
+    fn update_body_flips_priority_and_refuses_out_of_range() {
+        assert_eq!(
+            update_body(None, None, None, None, Some(1)).unwrap(),
+            json!({"priority": 4})
+        );
+        assert_eq!(
+            update_body(None, None, None, None, Some(2)).unwrap(),
+            json!({"priority": 3})
+        );
+        assert_eq!(
+            update_body(None, None, None, None, Some(3)).unwrap(),
+            json!({"priority": 2})
+        );
+        assert_eq!(
+            update_body(None, None, None, None, Some(4)).unwrap(),
+            json!({"priority": 1})
+        );
+        assert_eq!(
+            update_body(None, None, None, None, Some(0)).unwrap_err(),
+            "優先度は 1〜4 で指定してください"
+        );
+        assert_eq!(
+            update_body(None, None, None, None, Some(5)).unwrap_err(),
+            "優先度は 1〜4 で指定してください"
+        );
+        assert_eq!(
+            update_body(Some("x"), None, Some("明日"), None, Some(2)).unwrap(),
+            json!({"content": "x", "due_string": "明日", "priority": 3})
         );
     }
 
