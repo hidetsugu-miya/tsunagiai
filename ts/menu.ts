@@ -49,6 +49,8 @@ export interface MenuItem {
   divider?: boolean;
   // A small label at the right end of the row.
   tag?: string;
+  // The color of the tag (one of the six of `project-labels.ts`): the tag is drawn as the label of a project, in that color. None: the plain tag.
+  tagColor?: string;
   // A second line under the label (A-9: the branch under the name of a worktree); the search matches it too.
   sub?: string;
   pick: () => unknown;
@@ -120,7 +122,11 @@ export function openMenu(anchor: Element, items: MenuItem[], options: MenuOption
       text.append(tag("span", "menu-main", item.label), tag("span", "menu-sub", item.sub));
       b.append(text);
     } else b.append(item.label);
-    if (item.tag) b.append(tag("span", "tag", item.tag));
+    if (item.tag) {
+      const mark = tag("span", item.tagColor === undefined ? "tag" : "tag project-label", item.tag);
+      if (item.tagColor !== undefined) mark.dataset.color = item.tagColor;
+      b.append(mark);
+    }
     b.onclick = () => {
       closeMenu();
       item.pick();
