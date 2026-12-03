@@ -1565,6 +1565,8 @@ describe("slack thread: Todo", () => {
     expect(await waitForCalls(summary)).toEqual([{ url: permalinkOf(root) }]);
     await expect(cardOf()).toBeDisplayed();
     await expect($("#st-card .review-name")).toHaveValue(slackSummary.content);
+    await expect($("#st-card .review-desc")).toHaveValue(`${slackSummary.description}\n\n${permalinkOf(root)}`);
+    await expect($("#st-card .review-src")).toHaveText("Example Team の Slack のメッセージ");
     // The card sits above the reply field and has no link to the prompt screen.
     expect(await browser.execute(() => document.getElementById("st-card")!.compareDocumentPosition(document.getElementById("st-reply")!) & Node.DOCUMENT_POSITION_FOLLOWING)).toBeTruthy();
     expect(await count("#st-card .link-btn")).toBe(0);
@@ -1614,7 +1616,7 @@ describe("slack thread: Todo", () => {
     await expect(cardOf()).toBeDisplayed();
     await $("#st-card .review-add").click();
     expect(await waitForCalls(add)).toEqual([
-      { url: permalinkOf(root), content: slackSummary.content, description: slackSummary.description, due: "2026-11-06", projectId: null, today: false },
+      { url: permalinkOf(root), content: slackSummary.content, description: `${slackSummary.description}\n\n${permalinkOf(root)}`, due: "2026-11-06", projectId: null, today: false },
     ]);
     await expect($("#st-note")).toHaveText("Todo に追加しました");
     expect(await count("#st-card .review")).toBe(0);

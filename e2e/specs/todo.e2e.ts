@@ -120,7 +120,8 @@ describe("todo", () => {
     // The page replaces the card and the busy row.
     expect(await count(".review, #todo-pending .pending")).toBe(0);
     await expect($("#todo-draft .draft-name")).toHaveValue("Reply to the vendor");
-    await expect($("#todo-draft .draft-desc")).toHaveValue(slackSummary.description);
+    await expect($("#todo-draft .draft-desc")).toHaveValue(`${slackSummary.description}\n\n${slackMessageUrl}`);
+    expect(await count("#todo-draft .draft-link")).toBe(0);
     await expect($("#todo-draft .draft-due")).toHaveText("2026-11-06");
     await expect($("#todo-draft .draft-project")).toHaveText("インボックス");
     await expect($("#todo-draft .draft-src")).toHaveText(expect.stringContaining("Example Team"));
@@ -159,22 +160,23 @@ describe("todo", () => {
     expect(await browser.execute(() => document.querySelector("#todo-draft .detail-side")!.getBoundingClientRect().width)).toBe(220);
   });
 
-  it("shows the workspace and the first line of the linked message in the header row, and opens the message from 'Slack で開く'", async () => {
+  it("shows the workspace and 'Slack で開く' on the top row of the header and the linked message below it", async () => {
     await openSummaryCard();
-    await expect($("#todo-draft .draft-team")).toHaveText("Example Team");
-    await expect($("#todo-draft .draft-quote")).toHaveText(slackSummary.targetText);
+    await expect($("#todo-draft .draft-head-top .draft-team")).toHaveText("Example Team");
+    await expect($("#todo-draft .draft-head .draft-quote")).toHaveText(slackSummary.targetText);
     await expect($("#todo-draft .draft-src")).toHaveAttribute("title", slackMessageUrl);
-    const open = $("#todo-draft .draft-head a.draft-open");
+    const open = $("#todo-draft .draft-head-top a.draft-open");
     await expect(open).toHaveText("Slack で開く");
     await expect(open).toHaveAttribute("href", slackMessageUrl);
-    // The link is at the right end of the row, after the message.
+    // The link is at the right end of the top row, and the message sits below it.
     const place = (selector: string) => browser.execute((s) => document.querySelector(s)!.getBoundingClientRect().toJSON(), selector);
-    const [src, link, head] = [await place("#todo-draft .draft-src"), await place("#todo-draft .draft-open"), await place("#todo-draft .draft-head")];
+    const [src, link, top, quote] = [await place("#todo-draft .draft-src"), await place("#todo-draft .draft-open"), await place("#todo-draft .draft-head-top"), await place("#todo-draft .draft-quote")];
     expect(src.right).toBeLessThanOrEqual(link.left);
-    expect(link.right).toBeLessThanOrEqual(head.right);
+    expect(link.right).toBeLessThanOrEqual(top.right);
+    expect(quote.top).toBeGreaterThanOrEqual(top.bottom);
   });
 
-  it("draws the message as text and cuts what does not fit the row with an ellipsis, keeping the link in the row", async () => {
+  it("draws the message as text and clamps what does not fit in three lines, keeping the link in the header", async () => {
     await openTodo();
     const long = `<b>bold</b> ${"very long ".repeat(60)}`.trim();
     await mock("todoist_summarize_slack", { ...slackSummary, targetText: long });
@@ -187,9 +189,16 @@ describe("todo", () => {
       const q = document.querySelector<HTMLElement>("#todo-draft .draft-quote")!;
       const head = document.querySelector<HTMLElement>("#todo-draft .draft-head")!;
       const open = document.querySelector<HTMLElement>("#todo-draft .draft-open")!;
-      return { cut: q.scrollWidth > q.clientWidth, ellipsis: getComputedStyle(q).textOverflow, one: getComputedStyle(q).whiteSpace, inside: open.getBoundingClientRect().right <= head.getBoundingClientRect().right, wide: head.scrollWidth <= head.clientWidth };
+      const style = getComputedStyle(q);
+      return {
+        cut: q.scrollHeight > q.clientHeight,
+        clamp: style.getPropertyValue("-webkit-line-clamp").trim(),
+        overflow: style.overflow,
+        inside: open.getBoundingClientRect().right <= head.getBoundingClientRect().right,
+        wide: head.scrollWidth <= head.clientWidth,
+      };
     });
-    expect(row).toEqual({ cut: true, ellipsis: "ellipsis", one: "nowrap", inside: true, wide: true });
+    expect(row).toEqual({ cut: true, clamp: "3", overflow: "hidden", inside: true, wide: true });
   });
 
   it("shows only the workspace when the linked message has no text", async () => {
@@ -222,16 +231,17 @@ describe("todo", () => {
     await expect($("#todo-draft .draft-name")).toHaveValue("My own name");
   });
 
-  it("puts the project, date and labels beside the body when wide and under it when narrow, with 破棄 at the left and the + at the right of the foot", async () => {
+  it("puts the project, date and labels beside the body when wide and under it when narrow, with 破棄 and 追加 right-aligned in the foot", async () => {
     await openSummaryCard();
     const place = (selector: string) => browser.execute((s) => document.querySelector(s)!.getBoundingClientRect().toJSON(), selector);
     // In the default 1200px window the right pane is narrow enough that the side column wraps under .draft-main, keeping the inputs editable.
-    const [main, name, side, drop, add] = [await place("#todo-draft .draft-main"), await place("#todo-draft .draft-name"), await place("#todo-draft .detail-side"), await place("#todo-draft .draft-drop"), await place("#todo-draft .draft-add")];
+    const [main, name, side, foot, drop, add] = [await place("#todo-draft .draft-main"), await place("#todo-draft .draft-name"), await place("#todo-draft .detail-side"), await place("#todo-draft .draft-foot"), await place("#todo-draft .draft-drop"), await place("#todo-draft .draft-add")];
     expect(main.width).toBeGreaterThanOrEqual(200);
     expect(name.width).toBeGreaterThanOrEqual(200);
     expect(side.top).toBeGreaterThanOrEqual(main.bottom);
     expect(side.width).toBe(220);
     expect(drop.right).toBeLessThan(add.left);
+    expect(drop.left).toBeGreaterThan(foot.left + foot.width / 2);
     expect(drop.top).toBeGreaterThan(name.bottom);
     // In a wide window the side column sits beside .draft-main.
     await inWindow(1600, async () => {
@@ -244,8 +254,9 @@ describe("todo", () => {
     await expect($("#todo-draft .detail-side")).toHaveText(expect.stringContaining("日付"));
     await expect($("#todo-draft .detail-side")).toHaveText(expect.stringContaining("ラベル"));
     await expect($("#todo-draft .draft-drop")).toHaveText("破棄");
+    await expect($("#todo-draft .draft-add")).toHaveText("追加");
     await expect($("#todo-draft .draft-add")).toHaveAttribute("aria-label", "インボックスに追加");
-    await expect($("#todo-draft .draft-add svg")).toExist();
+    expect(await count("#todo-draft .draft-add svg")).toBe(0);
   });
 
   it("keeps the draft open on Escape and discards it with the tab's × without calling the add command", async () => {
@@ -329,7 +340,7 @@ describe("todo", () => {
     const { addFromSlack } = await openSummaryCard();
     await $("#todo-draft .draft-add").click();
     expect(await waitForCalls(addFromSlack)).toEqual([
-      { url: slackMessageUrl, content: "Reply to the vendor", description: slackSummary.description, due: "2026-11-06", projectId: null, today: true },
+      { url: slackMessageUrl, content: "Reply to the vendor", description: `${slackSummary.description}\n\n${slackMessageUrl}`, due: "2026-11-06", projectId: null, today: true },
     ]);
     await $("#todo-draft").waitForExist({ reverse: true });
     await expect($(".toast")).toHaveText(expect.stringContaining("Reply to the vendor"));
@@ -607,8 +618,9 @@ describe("todo", () => {
     await $("#todo-draft .draft-add").click();
     await waitForCard("追加できませんでした: Todoist に接続できません");
     await expect($("#todo-draft .draft-name")).toHaveValue("My own name");
-    await expect($("#todo-draft .draft-desc")).toHaveValue(slackSummary.description);
+    await expect($("#todo-draft .draft-desc")).toHaveValue(`${slackSummary.description}\n\n${slackMessageUrl}`);
     await expect($("#todo-draft .draft-add")).toBeEnabled();
+    await expect($("#todo-draft .draft-add")).toHaveText("追加");
     await expect($("#todo-draft .draft-add")).toHaveAttribute("aria-label", "インボックスに追加");
     await expect($("#todo-draft .draft-add .spin")).not.toExist();
     expect(await callsOf(addFromSlack)).toHaveLength(1);
@@ -662,6 +674,7 @@ describe("todo", () => {
     await mock("todoist_add_from_slack", holds);
     await $("#todo-draft .draft-add").click();
     await waitForCalls(addFromSlack);
+    await expect($("#todo-draft .draft-add")).toHaveText("追加中");
     await expect($("#todo-draft .draft-add")).toHaveAttribute("aria-label", "追加中");
     await expect($("#todo-draft .draft-add .spin")).toExist();
     await expect($("#todo-draft .draft-add")).toBeDisabled();

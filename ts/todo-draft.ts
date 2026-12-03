@@ -1,11 +1,11 @@
 // The draft tab that opens when Claude has summarised a Slack message (S-2), in `#todo-pane` beside the Todo list (T-10): the draft of the Todo shaped like the task detail (the name and the description, and beside them the project, the date and the labels),
-// 破棄 at the bottom left and the add button at the bottom right. Nothing is created until the add button is pressed.
+// 破棄 and 追加 at the bottom right. Nothing is created until 追加 is pressed.
 // The tab's × and 破棄 discard it; Escape does not, so a draft is never lost by accident.
 import type { Summary } from "./bindings/Summary";
 import { composing, isMac, tag } from "./dom.js";
 import { showFailure } from "./error-card.js";
 import { hostOf } from "./format.js";
-import { PLUS_SVG, SLACK_SVG } from "./icons.js";
+import { SLACK_SVG } from "./icons.js";
 import { currentScreen } from "./nav.js";
 import { getSlackWorkspaces } from "./slack-workspaces.js";
 import { addSlackTodo, drawDueChip, type ReviewJob } from "./todo-add.js";
@@ -71,7 +71,7 @@ export function openDraft(job: ReviewJob, summary: Summary, hooks: DraftHooks) {
     if (title) title.textContent = `案: ${name.value}`;
   };
   const description = tag("textarea", "draft-desc");
-  description.value = summary.description;
+  description.value = [summary.description.trim(), job.url].filter(Boolean).join("\n\n");
   description.setAttribute("aria-label", "説明");
 
   // The due date is text Todoist reads (or empty); the field opens the same popover as a task's detail, which changes only this text.
@@ -85,7 +85,7 @@ export function openDraft(job: ReviewJob, summary: Summary, hooks: DraftHooks) {
     });
   showDue();
 
-  const add = tag("button", "draft-add");
+  const add = tag("button", "text-btn primary draft-add", "追加");
   add.type = "button";
   const projectButton = tag("button", "field-value draft-project");
   projectButton.type = "button";
@@ -123,25 +123,25 @@ export function openDraft(job: ReviewJob, summary: Summary, hooks: DraftHooks) {
   labels.append(tag("div", "field-label", "ラベル"));
 
   const team = getSlackWorkspaces()?.find((w) => hostOf(w.url) === job.host)?.team ?? job.host ?? "";
-  // The workspace and the first line of the linked message (Rust cuts and flattens it); the line the header cannot hold is cut by the CSS.
+  // Two-tier header: workspace and "Slack で開く" on the first row, and the linked message below in full width (clamped to 3 lines by CSS).
   const source = tag("div", "draft-src");
   source.title = job.url;
   source.insertAdjacentHTML("beforeend", SLACK_SVG);
   source.append(tag("span", "draft-team", team));
-  if (summary.targetText) source.append(tag("span", "draft-quote", summary.targetText));
   const openLink = tag("a", "link-btn draft-open", "Slack で開く");
   if (job.url.startsWith("https://")) openLink.setAttribute("href", job.url);
+  const headTop = tag("div", "draft-head-top");
+  headTop.append(source, openLink);
   const head = tag("div", "draft-head");
-  head.append(source, openLink);
+  head.append(headTop);
+  if (summary.targetText) head.append(tag("div", "draft-quote", summary.targetText));
 
-  // The link of the message is put at the end of the description by Rust; it is shown here as it will be, and cannot be edited.
-  const link = tag("div", "draft-link", job.url);
   // Only when the summary leaves out some of the thread's messages (a long thread, or a part that Claude could not summarise).
   const omitted = summary.omitted > 0 ? [tag("div", "draft-omitted", `${summary.omitted} 件のメッセージは要約に含まれていません`)] : [];
   // Only when the linked message was long enough to be cut before it was summarised.
   const targetCut = summary.targetCut ? [tag("div", "draft-target-cut", "対象のメッセージは長いため、先頭だけを要約しました")] : [];
   const main = tag("div", "draft-main");
-  main.append(name, description, link, ...omitted, ...targetCut);
+  main.append(name, description, ...omitted, ...targetCut);
   const side = tag("aside", "detail-side");
   side.append(field("プロジェクト", projectButton), field("日付", dueButton), labels);
   const body = tag("div", "draft-body");
@@ -149,9 +149,8 @@ export function openDraft(job: ReviewJob, summary: Summary, hooks: DraftHooks) {
 
   const drop = tag("button", "text-btn danger draft-drop", "破棄");
   drop.type = "button";
-  add.innerHTML = PLUS_SVG;
   const foot = tag("div", "draft-foot");
-  foot.append(drop, tag("span", "draft-grow"), add);
+  foot.append(drop, add);
   const todo = tag("section", "draft-todo");
   todo.append(head, body, foot);
 
@@ -180,7 +179,7 @@ export function openDraft(job: ReviewJob, summary: Summary, hooks: DraftHooks) {
     saving = true;
     drop.disabled = add.disabled = true;
     setTabCloseDisabled(true);
-    add.replaceChildren(tag("span", "spin"));
+    add.replaceChildren(tag("span", "spin"), "追加中");
     add.setAttribute("aria-label", "追加中");
     try {
       const added = await addSlackTodo(job, name.value, description.value, dueText);
@@ -192,7 +191,7 @@ export function openDraft(job: ReviewJob, summary: Summary, hooks: DraftHooks) {
       saving = false;
       drop.disabled = add.disabled = false;
       setTabCloseDisabled(false);
-      add.innerHTML = PLUS_SVG;
+      add.textContent = "追加";
       showProject();
     }
   };
