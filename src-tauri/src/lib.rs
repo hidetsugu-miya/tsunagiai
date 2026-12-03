@@ -265,6 +265,7 @@ pub fn run() {
         .manage(orca::OrcaMirror::default())
         .manage(orca_stream::OrcaStream::default())
         .manage(orca_popout::Popouts::default())
+        .manage(orca_popout::saved::Saved::default())
         .manage(database::script::Scripts::default())
         .manage(database::session::Sessions::default())
         .manage(claude_code::ClaudeCode::default())
@@ -294,6 +295,11 @@ pub fn run() {
                             gmail::log_failure("jira_legacy_remove", "-", e);
                         }
                     });
+                    // The windows that were open when the app ended are made again by the first `orca_popout_main` (A-46, #1895); the E2E build reads and writes nothing.
+                    #[cfg(not(feature = "e2e"))]
+                    if let Some(e) = app.state::<orca_popout::saved::Saved>().load(&dir) {
+                        gmail::log_failure("orca_popout_load", "-", e);
+                    }
                     // The socket through which `tsunagiai-mcp` reads and writes the fields of the screens (A-36, #731).
                     screen_bridge::start(app.handle().clone(), dir);
                 }
@@ -515,6 +521,7 @@ pub fn run() {
             orca_popout::orca_popout_todo_read,
             orca_popout::orca_popout_attach,
             orca_popout::orca_popout_pin,
+            orca_popout::orca_popout_pinned,
             orca_popout::orca_popout_restore,
             orca_popout::orca_popout_definition,
             orca_popout::orca_popout_place,
@@ -661,6 +668,13 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("failed to build tauri application")
         .run(|app, event| {
+            // The windows of A-46 stay in the list of the windows to be made again from the first sign of the end (#1895); what is not written yet is written now.
+            if matches!(
+                event,
+                tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit
+            ) {
+                app.state::<orca_popout::saved::Saved>().freeze();
+            }
             // The open connections of the database screen, and their scripts (a process group each), and the language servers of the Orca editor (A-34): close them with the app.
             if let tauri::RunEvent::Exit = event {
                 app.state::<claude_code::ClaudeCode>().close_all();

@@ -216,6 +216,23 @@ describe("orca: the window of a tab (A-46)", () => {
     expect(await waitForCalls(pin, 2)).toEqual([{ pinned: true }, { pinned: false }]);
   });
 
+  it("draws the pin as pressed in a window that was pinned when the app ended, and as not pressed in one that was not (#1895)", async () => {
+    await openWindow(shell, { orca_terminal_read: ["$"], orca_popout_pinned: true });
+    await expect($("#popout-pin")).toHaveAttribute("aria-pressed", "true");
+    const pin = await mock("orca_popout_pin", null);
+    await $("#popout-pin").click();
+    await expect($("#popout-pin")).toHaveAttribute("aria-pressed", "false");
+    expect(await waitForCalls(pin)).toEqual([{ pinned: false }]);
+    await openWindow(popoutTab("orca:term_b", "term_b", "bash"), { orca_terminal_read: ["$"], orca_popout_pinned: false });
+    await expect($("#popout-pin")).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("shows the message and leaves the pin as it is when the state of the pin cannot be read", async () => {
+    await openWindow(shell, { orca_terminal_read: ["$"], orca_popout_pinned: rejects("読めませんでした") });
+    await expect($(CARD)).toHaveText("読めませんでした");
+    await expect($("#popout-pin")).toHaveAttribute("aria-pressed", "false");
+  });
+
   it("goes back to the button's old state, and shows the message, when the pin fails", async () => {
     await openWindow(shell, { orca_terminal_read: ["$"] });
     const pin = await mock("orca_popout_pin", rejects("固定できませんでした"));
@@ -1192,8 +1209,11 @@ describe("orca: the window of a tab (A-46)", () => {
     const label = await openWindow(shell, { orca_terminal_read: ["$"] });
     const attached = await real("orca_popout_attach", {}, true);
     expect(attached).toEqual(shell);
+    expect(await real("orca_popout_pinned", {})).toBe(false);
     expect(await real("orca_popout_pin", { pinned: true })).toBeNull();
+    expect(await real("orca_popout_pinned", {})).toBe(true);
     expect(await real("orca_popout_pin", { pinned: false })).toBeNull();
+    expect(await real("orca_popout_pinned", {})).toBe(false);
     // The commands of the screen are refused to a window made here: it cannot end, bring up, give or take the windows of the others.
     const refused = { refused: "本体の画面だけが使えます" };
     expect(await real("orca_popout_end", { tab: shell.tab })).toEqual(refused);

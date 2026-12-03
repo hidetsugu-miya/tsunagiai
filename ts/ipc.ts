@@ -573,6 +573,7 @@ export interface Commands {
   orca_popout_todo_read: { args: undefined; result: null };
   orca_popout_attach: { args: { channel: unknown }; result: PopoutTab };
   orca_popout_pin: { args: { pinned: boolean }; result: null };
+  orca_popout_pinned: { args: undefined; result: boolean };
   orca_popout_restore: { args: undefined; result: null };
   orca_popout_close: { args: undefined; result: null };
   orca_popout_definition: { args: { query: PopoutDefinition }; result: null };

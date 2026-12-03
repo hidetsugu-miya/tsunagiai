@@ -477,6 +477,12 @@ async function init() {
       fail(e);
     });
   };
+  // A window made again when the app started may be pinned already (A-46, #1895).
+  try {
+    pin.setAttribute("aria-pressed", String(await invoke("orca_popout_pinned")));
+  } catch (e) {
+    fail(e);
+  }
   $("popout-restore").onclick = () => void restore();
   const channel = new window.__TAURI__.core.Channel<PopoutPage>();
   channel.onmessage = (page) => {

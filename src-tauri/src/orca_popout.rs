@@ -10,7 +10,8 @@
 //! A place that the definition tab of a window asks to open (`orca_popout_place`) is shown by the screen in its own pane, and a connection that a database tab of a window found lost (`orca_popout_lost`) is told to the screen, which closes its tabs as it does for its own.
 //! A file is held by the page of its window (its text, its save): the red button is left to that page, which closes the file and then tells `orca_popout_close`, which asks the screen as the red button of a terminal does.
 //! A window that the screen cannot be asked about (no channel, or a send that failed) is destroyed. The window ends with `orca_popout_end`, when the screen has done what the owner asked, and with the main window.
-//! The table is held in memory only (a window is not restored when the app starts).
+//! The table is held in memory only. The windows that are open when the app ends are kept apart, in `orca-popouts.json` (`saved.rs`, #1895): the first `orca_popout_main` of a run makes them again, in the place and size they had, pinned as they were and with no focus taken,
+//! and the table holds them as it holds the windows made by `orca_popout_open`. A diff, a definition and a database tab are not kept, because their conditions live in the memory of the screen.
 
 use std::{collections::HashMap, sync::Mutex};
 
@@ -21,6 +22,10 @@ use tauri::{
 };
 #[cfg(test)]
 use ts_rs::TS;
+
+pub mod saved;
+
+use saved::{Frame, Saved};
 
 use crate::{
     orca::{OrcaStarted, OrcaStatus},
@@ -564,6 +569,11 @@ impl Table {
             .map(|(label, _)| label.clone())
     }
 
+    /// The id of the tab that the window `label` shows.
+    fn tab_of(&self, label: &str) -> Option<String> {
+        self.slots.get(label).map(|s| s.tab.tab.clone())
+    }
+
     /// Takes a label for the tab and holds it; the tab that has a window already keeps it (`false` says the window exists).
     fn open(&mut self, tab: PopoutTab) -> Result<(String, bool), String> {
         if let Some(label) = self.label_of(&tab.tab) {
@@ -965,13 +975,54 @@ fn ask(app: &AppHandle, label: &str, restore: bool) {
     }
 }
 
-fn build_window(app: &AppHandle, label: &str, title: &str) -> tauri::Result<()> {
-    let builder = WebviewWindowBuilder::new(app, label, WebviewUrl::App(PAGE.into()))
+/// What a window that is made again has from the list: its frame, whether it is pinned, and the frames of the monitors (a saved position that is on none of them is dropped).
+struct Restore<'a> {
+    frame: Option<Frame>,
+    pinned: bool,
+    monitors: &'a [Frame],
+}
+
+/// The frames of the monitors, in logical coordinates (empty while the display sleeps).
+fn monitor_frames(app: &AppHandle) -> Vec<Frame> {
+    app.available_monitors()
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|m| {
+            let (p, s) = (m.position(), m.size());
+            Frame::from_physical((p.x, p.y), (s.width, s.height), m.scale_factor())
+        })
+        .collect()
+}
+
+/// The frame of a window now, in logical coordinates; none when the OS cannot say.
+fn frame_of(window: &tauri::Window) -> Option<Frame> {
+    let (p, s) = (window.outer_position().ok()?, window.inner_size().ok()?);
+    Frame::from_physical((p.x, p.y), (s.width, s.height), window.scale_factor().ok()?)?.sane()
+}
+
+fn build_window(
+    app: &AppHandle,
+    label: &str,
+    title: &str,
+    restore: Option<&Restore>,
+) -> tauri::Result<()> {
+    let place = saved::place(
+        restore.and_then(|r| r.frame),
+        restore.map_or(&[][..], |r| r.monitors),
+    );
+    let mut builder = WebviewWindowBuilder::new(app, label, WebviewUrl::App(PAGE.into()))
         .title(title)
-        .inner_size(960.0, 640.0)
+        .inner_size(place.size.0, place.size.1)
         .min_inner_size(360.0, 240.0)
         // A-10: let the page receive HTML5 file drops (as `dragDropEnabled: false` does for the main window); `initFileDrops` cancels drops outside the terminal.
         .disable_drag_drop_handler();
+    if let Some((x, y)) = place.position {
+        builder = builder.position(x, y);
+    }
+    // A window made again does not take the focus from what the owner is working in.
+    if let Some(restore) = restore {
+        builder = builder.focused(false).always_on_top(restore.pinned);
+    }
     // The header of the page is the title bar (A-23): the traffic lights sit on it, as on the main window.
     // `#popout-head` is 40px tall; `tao` sets `title_bar_frame_height = button_height (14pt) + y`, so `y = 26.0` centers the buttons vertically in the 40px header.
     #[cfg(target_os = "macos")]
@@ -991,19 +1042,29 @@ pub async fn orca_popout_open(
     app: AppHandle,
     webview: Webview,
     state: State<'_, Popouts>,
+    saved: State<'_, Saved>,
     tab: PopoutTab,
 ) -> Result<String, String> {
     from_main(&webview)?;
     check(&tab)?;
-    let title = tab.title.clone();
-    let (label, made) = state.table().open(tab)?;
+    let (title, id) = (tab.title.clone(), tab.tab.clone());
+    let (label, made) = state.table().open(tab.clone())?;
     if !made {
         focus(&app, &label);
         return Ok(label);
     }
-    if let Err(e) = build_window(&app, &label, &title) {
+    saved.apply(&app, |b| b.upsert(tab, None, false));
+    if let Err(e) = build_window(&app, &label, &title, None) {
         state.table().slots.remove(&label);
+        saved.apply(&app, |b| b.remove(&id));
         return Err(format!("別ウィンドウを開けませんでした: {e}"));
+    }
+    // The place the OS gave the window is kept too, before the owner moves it.
+    if let Some(frame) = app
+        .get_webview_window(&label)
+        .and_then(|w| frame_of(&w.as_ref().window()))
+    {
+        saved.apply(&app, |b| b.set_frame(&id, frame));
     }
     Ok(label)
 }
@@ -1032,15 +1093,17 @@ pub fn orca_popout_focus(
     Ok(())
 }
 
-/// Ends the window of the tab `tab` (the screen did what the owner asked in it, or the tab is gone). A tab with no window changes nothing.
+/// Ends the window of the tab `tab` (the screen did what the owner asked in it, or the tab is gone). The tab leaves the list of the windows to be made again, whether it has a window or not.
 #[tauri::command]
 pub fn orca_popout_end(
     app: AppHandle,
     webview: Webview,
     state: State<'_, Popouts>,
+    saved: State<'_, Saved>,
     tab: String,
 ) -> Result<(), String> {
     from_main(&webview)?;
+    saved.apply(&app, |b| b.remove(&tab));
     let label = state.table().end(&tab);
     if let Some(label) = label {
         destroy(&app, &label);
@@ -1048,29 +1111,70 @@ pub fn orca_popout_end(
     Ok(())
 }
 
-/// Gives the screen's channel, and answers the tabs that are in a window now (a page that was loaded again has lost what it held).
+/// Makes again the windows of the list of the last run (the first call of a run only), in the order of the list. The table has a slot for each before its window is built, as `orca_popout_open` has, so the page of a window that attaches first finds it.
+/// A window that cannot be made is dropped from the list, and the failure goes to the app's log.
+fn restore(app: &AppHandle, state: &Popouts, saved: &Saved) {
+    if !saved.begin_restore() {
+        return;
+    }
+    let monitors = monitor_frames(app);
+    for entry in saved.entries() {
+        let id = entry.tab.tab.clone();
+        let title = entry.tab.title.clone();
+        let opened = state.table().open(entry.tab);
+        let failure = match opened {
+            Ok((_, false)) => continue,
+            Ok((label, true)) => {
+                let restore = Restore {
+                    frame: entry.frame,
+                    pinned: entry.pinned,
+                    monitors: &monitors,
+                };
+                match build_window(app, &label, &title, Some(&restore)) {
+                    Ok(()) => continue,
+                    Err(e) => {
+                        state.table().slots.remove(&label);
+                        format!("別ウィンドウを開けませんでした: {e}")
+                    }
+                }
+            }
+            Err(e) => e,
+        };
+        saved.apply(app, |b| b.remove(&id));
+        crate::gmail::log_failure("orca_popout_restore", "-", failure);
+    }
+}
+
+/// Gives the screen's channel, and answers the tabs that are in a window now (a page that was loaded again has lost what it held). The first call of a run makes the windows of the last run again first.
+/// It is async because a window is built here, which a command of the main thread cannot do.
 #[tauri::command]
-pub fn orca_popout_main(
+pub async fn orca_popout_main(
+    app: AppHandle,
     webview: Webview,
     state: State<'_, Popouts>,
+    saved: State<'_, Saved>,
     channel: Channel<PopoutAction>,
 ) -> Result<Vec<PopoutTab>, String> {
     from_main(&webview)?;
-    let mut table = state.table();
-    table.screen = Some(channel);
-    Ok(table.tabs())
+    state.table().screen = Some(channel);
+    restore(&app, &state, &saved);
+    Ok(state.table().tabs())
 }
 
 /// Gives what the screen knows of a tab in a window now (its name, its status, where its terminal comes from); the page of the window draws it. The id of the tab it was held under is `was` (a plain terminal where Claude starts has a new id and the same window).
 #[tauri::command]
 pub fn orca_popout_update(
+    app: AppHandle,
     webview: Webview,
     state: State<'_, Popouts>,
+    saved: State<'_, Saved>,
     was: String,
     tab: PopoutTab,
 ) -> Result<(), String> {
     from_main(&webview)?;
     check(&tab)?;
+    // The list is looked up by the id, so a row follows the tab to its new id whether or not a slot holds it.
+    saved.apply(&app, |b| b.rename(&was, tab.clone()));
     let mut table = state.table();
     let Some(label) = table.label_of(&was) else {
         return Ok(());
@@ -1089,8 +1193,10 @@ pub fn orca_popout_update(
 /// Updates the preview reply terminal of a popped-out file tab and tells its window to reload the preview (A-45, A-46).
 #[tauri::command]
 pub fn orca_popout_reload_preview(
+    app: AppHandle,
     webview: Webview,
     state: State<'_, Popouts>,
+    saved: State<'_, Saved>,
     tab: String,
     reply_terminal: Option<String>,
 ) -> Result<(), String> {
@@ -1111,6 +1217,9 @@ pub fn orca_popout_reload_preview(
         if let Some(page) = &slot.page {
             let _ = page.send(PopoutPage::ReloadPreview { reply_terminal });
         }
+        let now = slot.tab.clone();
+        drop(table);
+        saved.apply(&app, |b| b.rename(&tab, now));
     }
     Ok(())
 }
@@ -1147,13 +1256,34 @@ pub fn orca_popout_attach(
     Ok(slot.tab.clone())
 }
 
-/// Keeps the window that calls on top of the others, or lets it go (the pin of its header).
+/// Keeps the window that calls on top of the others, or lets it go (the pin of its header). The pin is kept in the list of the windows to be made again.
 #[tauri::command]
-pub fn orca_popout_pin(window: WebviewWindow, pinned: bool) -> Result<(), String> {
+pub fn orca_popout_pin(
+    window: WebviewWindow,
+    state: State<'_, Popouts>,
+    saved: State<'_, Saved>,
+    pinned: bool,
+) -> Result<(), String> {
     if !is_popout(window.label()) {
         return Err("このウィンドウは固定できません".into());
     }
-    window.set_always_on_top(pinned).map_err(|e| e.to_string())
+    window
+        .set_always_on_top(pinned)
+        .map_err(|e| e.to_string())?;
+    let tab = state.table().tab_of(window.label());
+    if let Some(tab) = tab {
+        saved.apply(window.app_handle(), |b| b.set_pinned(&tab, pinned));
+    }
+    Ok(())
+}
+
+/// Whether the window that calls is on top now: the page draws its pin from this when it starts (a window made again may be pinned).
+#[tauri::command]
+pub fn orca_popout_pinned(window: WebviewWindow) -> Result<bool, String> {
+    if !is_popout(window.label()) {
+        return Err("このウィンドウは固定できません".into());
+    }
+    window.is_always_on_top().map_err(|e| e.to_string())
 }
 
 /// The button of the header that puts the tab back in its pane: the screen is told, and ends the window when it has done so.
@@ -1527,8 +1657,25 @@ pub fn on_window_event(window: &tauri::Window, event: &WindowEvent) {
                 let _ = screen.send(action);
             }
         }
+        // The place and the size are kept in the list of the windows to be made again; a window that is shut away (minimized) or fills the screen is not.
+        WindowEvent::Moved(_) | WindowEvent::Resized(_) if is_popout(label) => {
+            if window.is_minimized().unwrap_or(false) || window.is_fullscreen().unwrap_or(false) {
+                return;
+            }
+            let Some(frame) = frame_of(window) else {
+                return;
+            };
+            let app = window.app_handle();
+            let tab = app.state::<Popouts>().table().tab_of(label);
+            if let Some(tab) = tab {
+                app.state::<Saved>()
+                    .apply(app, |b| b.set_frame(&tab, frame));
+            }
+        }
         WindowEvent::Destroyed if is_main(label) => {
             let app = window.app_handle();
+            // The app is ending: the windows that end with the screen stay in the list of the windows to be made again.
+            app.state::<Saved>().freeze();
             // The screen is going too: the windows that end with it tell it nothing.
             let labels: Vec<String> = {
                 let state = app.state::<Popouts>();
