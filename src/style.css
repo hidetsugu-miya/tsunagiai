@@ -509,7 +509,7 @@ h1, h2 { flex: 1; font-size: calc(15px * var(--fs)); margin: 0; overflow: hidden
 #todo-body > header, #todo-tools { box-sizing: border-box; min-height: var(--header-h); background: var(--soft); border-bottom: 2px solid var(--accent); }
 #todo-body > header { padding-top: 0; padding-bottom: 0; }
 #todo-body > header .icon-btn:hover:not(:disabled) { background: var(--hover); }
-/* T-1: "編集" is a text button in the header band: as high as the header buttons (--header-btn), with the pencil of the same icon size. */
+/* T-1: "操作" is a text button in the header band: as high as the header buttons (--header-btn), with the three dots of the same icon size, drawn thick enough for the dots to show. */
 /* T-9: the search field right of the title, as high as the header buttons; the title takes the width the field leaves. */
 #todo-search { flex: 0 1 260px; display: flex; align-items: center; gap: 6px; min-width: 120px; height: var(--header-btn); box-sizing: border-box; padding: 0 4px 0 12px; border: 1px solid var(--chip-line); border-radius: calc(var(--header-btn) / 2); background: var(--surface); color: var(--muted); }
 #todo-search:focus-within { border-color: var(--accent); }
@@ -520,7 +520,7 @@ h1, h2 { flex: 1; font-size: calc(15px * var(--fs)); margin: 0; overflow: hidden
 /* T-9: the words a search hit, in the rows of its results. */
 #todo-list mark { background: transparent; color: var(--accent); font-weight: bold; }
 #todo-more { flex: none; margin-left: auto; display: inline-flex; align-items: center; gap: 4px; height: var(--header-btn); padding: 0 10px 0 8px; border-radius: calc(var(--header-btn) / 2); background: transparent; border-color: transparent; color: var(--ink-soft); }
-#todo-more svg { width: var(--header-ic); height: var(--header-ic); flex: none; }
+#todo-more svg { width: var(--header-ic); height: var(--header-ic); flex: none; stroke-width: 3; }
 #todo-more:hover:not(:disabled), #todo-more[aria-expanded="true"] { background: var(--hover); }
 #todo-more:focus-visible { outline: 2px solid var(--accent); }
 /* T-10: the row of the side over the detail is the strip of the tabs of the open tasks (made as the tabs of the Orca work pane are) and, at its right end, the buttons of the selected one. */

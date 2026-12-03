@@ -1774,17 +1774,17 @@ describe("todo detail menu", () => {
   // Runs the timed refresh now: the page's visibilitychange makes it load again.
   const refreshNow = () => browser.execute((id) => window.__e2e_once__(id) && document.dispatchEvent(new Event("visibilitychange")), onceId());
 
-  it("shows the 編集 button (a pencil and the word) only in a task's detail, and the screen has no reload, disconnect or trash button", async () => {
+  it("shows the 操作 button (three dots and the word) only in a task's detail, and the screen has no reload, disconnect or trash button", async () => {
     await openTodo();
     await expect($(more)).not.toBeDisplayed();
-    await expect($(more)).toHaveAttribute("aria-label", "編集");
+    await expect($(more)).toHaveAttribute("aria-label", "操作");
     await expect($(more)).toHaveAttribute("aria-haspopup", "menu");
     expect(await count("#todo-reload, #todo-disconnect, #todo-delete")).toBe(0);
     await $(ROWS).click();
     await expect($(more)).toBeDisplayed();
-    await expect($(more)).toHaveText("編集");
+    await expect($(more)).toHaveText("操作");
     expect(await count(`${more} svg`)).toBe(1);
-    expect(await count(`${more} svg path`)).toBe(2);
+    expect(await count(`${more} svg path`)).toBe(1);
     // The band of the tabs is as high as the header of the tasks.
     const sizes = await browser.execute(() => {
       const h = (q: string) => document.querySelector(q)!.getBoundingClientRect().height;
