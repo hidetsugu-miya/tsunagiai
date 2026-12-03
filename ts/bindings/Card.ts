@@ -28,4 +28,8 @@ conditions: Array<Condition>,
 /**
  * The trade-offs of a fixed choice, by its key.
  */
-choiceDetails: { [key in string]: string }, };
+choiceDetails: { [key in string]: string }, 
+/**
+ * `post-candidate`: whether only the free reviews filed the finding.
+ */
+freeOnly: boolean, };

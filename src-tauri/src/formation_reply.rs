@@ -63,6 +63,7 @@ fn fixed(kind: CardKind, hold: bool) -> Vec<(&'static str, &'static str)> {
         CardKind::StructuralProposal => {
             vec![("approve", "承認"), ("reject", "却下"), ("hold", "保留")]
         }
+        CardKind::PostCandidate => vec![("post", "投稿する"), ("skip", "投稿しない")],
     }
 }
 
@@ -93,6 +94,7 @@ fn asking_cards(page: &DecisionPage) -> Vec<&Card> {
             .chain(&page.residual_must_fix)
             .chain(&page.structural_proposals)
             .collect(),
+        PageKind::PrCodeReview => page.must_fix.iter().chain(&page.recommendations).collect(),
     };
     groups
 }
@@ -124,6 +126,9 @@ fn verdict(kind: PageKind, subject: Subject, chosen: PageVerdict) -> Result<&'st
         }
         (PageKind::Approval, Subject::Design) => {
             ("基本設計を承認します", "基本設計の修正を依頼します")
+        }
+        (PageKind::PrCodeReview, Subject::Code | Subject::DesignDoc) => {
+            ("選んだ指摘を投稿します", "投稿しません")
         }
         _ => return Err("この判断ページには、返信の形式がありません".to_owned()),
     };
@@ -279,6 +284,9 @@ pub fn build_reply(
         if chosen == PageVerdict::Approve && !revision.is_empty() {
             return Err("承認の答えに、修正してほしいことは付けられません".to_owned());
         }
+        if page.page_kind == PageKind::PrCodeReview && !revision.is_empty() {
+            return Err("この判断ページには、修正してほしいことは付けられません".to_owned());
+        }
         parts.push(verdict(page.page_kind, page.subject, chosen)?.to_owned());
         if !revision.is_empty() {
             parts.push(format!("{REVISION_HEADING}\n{revision}"));
@@ -300,6 +308,8 @@ fn all_cards(page: &DecisionPage) -> impl Iterator<Item = &Card> {
         .chain(&page.needs_user_decision)
         .chain(&page.residual_must_fix)
         .chain(&page.structural_proposals)
+        .chain(&page.must_fix)
+        .chain(&page.recommendations)
 }
 
 /// The number without its trailing digits (`論点` of `論点1`, `MF-` of `MF-1`); none when nothing is left.
@@ -362,6 +372,9 @@ pub fn restore(page: &DecisionPage) -> Vec<PageAnswer> {
         }
         (PageKind::Approval, Subject::Design) => {
             vec!["基本設計を承認します", "基本設計の修正を依頼します"]
+        }
+        (PageKind::PrCodeReview, Subject::Code | Subject::DesignDoc) => {
+            vec!["選んだ指摘を投稿します", "投稿しません"]
         }
         _ => Vec::new(),
     };
@@ -609,6 +622,7 @@ mod tests {
             occurrence: None,
             conditions: Vec::new(),
             choice_details: Default::default(),
+            free_only: false,
         }
     }
 
@@ -638,6 +652,12 @@ mod tests {
             withdrawn_needs_user_decision: Vec::new(),
             noticed: Vec::new(),
             quality_loop: None,
+            pr: None,
+            overview: None,
+            assessment: None,
+            must_fix: Vec::new(),
+            recommendations: Vec::new(),
+            not_posted: None,
         }
     }
 
@@ -1199,5 +1219,79 @@ mod tests {
     #[test]
     fn a_page_with_no_previous_reply_restores_nothing() {
         assert!(restore(&questions()).is_empty());
+    }
+
+    fn pr_review_page(subject: Subject) -> DecisionPage {
+        let mut page = page(PageKind::PrCodeReview, subject);
+        page.must_fix = vec![card(
+            CardKind::PostCandidate,
+            "MF-1",
+            "検索語が空のとき全件を読む",
+        )];
+        page.recommendations = vec![card(
+            CardKind::PostCandidate,
+            "RC-1",
+            "並び順の指定が二重になっている",
+        )];
+        page
+    }
+
+    #[test]
+    fn pr_code_review_verdict_and_two_choices_only() {
+        let code = pr_review_page(Subject::Code);
+        let reply = build_reply(
+            &code,
+            &[
+                answer("MF-1", Some("post"), "表現を少し柔らかく"),
+                answer("RC-1", Some("skip"), ""),
+            ],
+            Some(PageVerdict::Approve),
+            "",
+        )
+        .unwrap();
+        assert_eq!(
+            reply,
+            "選んだ指摘を投稿します\n\nMF-1 検索語が空のとき全件を読む\n投稿する\n補足: 表現を少し柔らかく\n\nRC-1 並び順の指定が二重になっている\n投稿しない"
+        );
+
+        let doc = pr_review_page(Subject::DesignDoc);
+        let reply = build_reply(&doc, &[], Some(PageVerdict::Revise), "").unwrap();
+        assert_eq!(reply, "投稿しません");
+
+        // `verify` is not a choice of `post-candidate`.
+        let err = build_reply(
+            &code,
+            &[answer("MF-1", Some("verify"), "")],
+            Some(PageVerdict::Approve),
+            "",
+        )
+        .unwrap_err();
+        assert_eq!(err, "カード「MF-1」に選択肢「verify」はありません");
+
+        // `revision` is refused on `pr-code-review`.
+        let err = build_reply(&code, &[], Some(PageVerdict::Revise), "メモ").unwrap_err();
+        assert_eq!(
+            err,
+            "この判断ページには、修正してほしいことは付けられません"
+        );
+    }
+
+    #[test]
+    fn pr_code_review_restores_known_choices_and_leaves_unknown_choices_unanswered() {
+        let reply = "選んだ指摘を投稿します\n\nMF-1 検索語が空のとき全件を読む\n検証してから投稿する\n\nRC-1 並び順の指定が二重になっている\n投稿する\n補足: そのまま";
+        assert_eq!(
+            replied(pr_review_page(Subject::Code), reply),
+            vec![restored("RC-1", Some("post"), "そのまま", false)]
+        );
+
+        // An unknown choice with a note restores the note alone (choice stays None).
+        let reply = "MF-1 検索語が空のとき全件を読む\n検証してから投稿する\n補足: 確認してから\n\nRC-1 並び順の指定が二重になっている\n投稿しない";
+        assert_eq!(
+            replied(pr_review_page(Subject::DesignDoc), reply),
+            vec![
+                restored("MF-1", None, "確認してから", false),
+                restored("RC-1", Some("skip"), "", false),
+            ]
+        );
     }
 }

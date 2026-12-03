@@ -4326,6 +4326,107 @@ describe("orchestration mode: the decision page of a child", () => {
     for (const control of ["button", "a", "summary", "input", "textarea", '[role="link"]', '[role="tab"]']) expect(rule!.selector).toContain(control);
   });
 
+  it("draws a pr-code-review page for code with two post-candidate choices, literal block as text, reference sections, and sends the chosen verdict", async () => {
+    const literalText = "空の検索語で全件を読み込みます。\n<script>alert(1)</script>";
+    await openPage(
+      decisionPage({
+        pageKind: "pr-code-review",
+        subject: "code",
+        contextLabel: "変更の確認 ・ PR #12",
+        title: "予約一覧の検索を速くする変更のレビュー",
+        what: "PR #12 の差分をレビューしました。",
+        pr: { url: "https://github.com/example/app/pull/12" },
+        mustFix: [
+          decisionCard("MF-1", {
+            kind: "post-candidate",
+            title: "検索語が空のとき全件を読む",
+            summary: "空の検索語で全件を読み込みます。",
+            recommendation: "post",
+            recommendationReason: "投稿方針に沿って候補にしました。",
+            blocks: [{ type: "literal", text: literalText }],
+            freeOnly: true,
+          }),
+        ],
+        recommendations: [
+          decisionCard("RC-1", {
+            kind: "post-candidate",
+            title: "並び順の指定が二重になっている",
+            summary: "呼び出し元で指定済みです。",
+            recommendation: "skip",
+            recommendationReason: "軽微なため任意です。",
+            blocks: [{ type: "literal", text: "ここの指定は消せます。" }],
+          }),
+        ],
+        notPosted: { testMustFix: 1, needsUserDecision: 2 },
+      }),
+    );
+    expect(await textsOf(".formation-page .fp-group .fp-sec")).toEqual(["必ず直す指摘 1 件", "提案 1 件"]);
+    expect(await count(".formation-page .fp-overview")).toBe(0);
+    expect(await count(".formation-page .fp-assessment")).toBe(0);
+    expect(await textsOf('.formation-page [data-card="MF-1"] .fp-free-only')).toEqual(["free のみ・要精査"]);
+    // `literal` is drawn open in the card as textContent (HTML stays text).
+    expect(await rawTextsOf('.formation-page [data-card="MF-1"] .fp-literal')).toEqual([literalText]);
+    expect(await count('.formation-page [data-card="MF-1"] .fp-literal script')).toBe(0);
+    // Only two choices: 投稿する / 投稿しない.
+    expect(await textsOf('.formation-page [data-card="MF-1"] .fp-choice-label span:first-of-type')).toEqual(["投稿する", "投稿しない"]);
+    expect(await browser.execute(() => [...document.querySelectorAll('.formation-page [data-card="MF-1"] input[type="radio"]')].map((i) => (i as HTMLInputElement).value))).toEqual(["post", "skip"]);
+    // Reference sections: 何をレビューしたか, 投稿しない指摘, PR.
+    expect(await textsOf(".formation-page .fp-ref > summary .fp-h")).toEqual(["何をレビューしたか", "投稿しない指摘", "PR"]);
+    await $(".formation-page .fp-not-posted > summary").click();
+    expect(await textsOf(".formation-page .fp-not-posted p")).toEqual(["テストの観点の必ず直す指摘: 1 件", "判断が必要な指摘: 2 件", "これらは投稿しません。"]);
+    await $(".formation-page .fp-pr > summary").click();
+    expect(await textsOf(".formation-page .fp-pr a")).toEqual(["https://github.com/example/app/pull/12"]);
+    // Verdict choices are 「選んだ指摘を投稿します」 and 「投稿しません」, with no revision textarea.
+    expect(await textsOf(`${VERDICT} .fp-choice-label`)).toEqual(["選んだ指摘を投稿します", "投稿しません"]);
+    await verdictRadio("revise").click();
+    await expect($(`${VERDICT} .fp-revision`)).not.toBeDisplayed();
+    await $('.formation-page [data-card="MF-1"] input[value="post"]').click();
+    await $('.formation-page [data-card="MF-1"] textarea[data-for="note"]').setValue("語尾を直す");
+    await verdictRadio("approve").click();
+    await $(SEND).click();
+    expect(await waitForCalls("formation_page_answer", 1)).toEqual([
+      {
+        name: "formation",
+        child: "req-login",
+        atMs: MARK_AT,
+        answers: [
+          { card: "MF-1", choice: "post", note: "語尾を直す", provisional: false },
+          { card: "RC-1", choice: null, note: "", provisional: false },
+        ],
+        verdict: "approve",
+        revision: "",
+      },
+    ]);
+  });
+
+  it("draws overview and assessment on a pr-code-review page for design-doc", async () => {
+    await openPage(
+      decisionPage({
+        pageKind: "pr-code-review",
+        subject: "design-doc",
+        title: "通知の設計書のレビュー",
+        what: "通知の設計書をレビューしました。",
+        pr: { url: "https://github.com/example/docs/pull/3" },
+        overview: { lines: ["通知の設計書です。", "メールと Slack の送信をまとめます。"] },
+        assessment: {
+          verdict: "要修正が 1 件あります。",
+          approvals: [{ number: "1", text: "送信先の統一", findings: ["MF-1"] }],
+          perspectives: [
+            { name: "照合", findings: ["MF-1"], text: null, unchecked: [] },
+            { name: "D1 方針の選び方", findings: [], text: "問題ありません。", unchecked: ["本番データ量"] },
+          ],
+        },
+        mustFix: [decisionCard("MF-1", { kind: "post-candidate", title: "送信先が未定義", summary: "未定義です。", recommendation: "post", recommendationReason: "根拠を確認済み。" })],
+      }),
+    );
+    expect(await textsOf(".formation-page .fp-overview .fp-sec")).toEqual(["この設計書について"]);
+    expect(await textsOf(".formation-page .fp-overview li")).toEqual(["通知の設計書です。", "メールと Slack の送信をまとめます。"]);
+    expect(await textsOf(".formation-page .fp-assessment .fp-sec")).toEqual(["レビュー結果"]);
+    expect(await textsOf(".formation-page .fp-assessment-verdict")).toEqual(["要修正が 1 件あります。"]);
+    expect(await textsOf(".formation-page .fp-assessment .fp-finding-link")).toEqual(["MF-1", "MF-1"]);
+    expect(await textsOf(".formation-page .fp-group .fp-sec")).toEqual(["要修正・確認の指摘 1 件"]);
+  });
+
 });
 
 // A-37: the launched children under the row of their formation in the list.

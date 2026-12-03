@@ -879,6 +879,12 @@ export const decisionPage = (extra: Partial<DecisionPage> = {}): DecisionPage =>
   withdrawnNeedsUserDecision: [],
   noticed: [],
   qualityLoop: null,
+  pr: null,
+  overview: null,
+  assessment: null,
+  mustFix: [],
+  recommendations: [],
+  notPosted: null,
   ...extra,
 });
 
@@ -900,6 +906,7 @@ export const decisionCard = (number: string, extra: Partial<Card> = {}): Card =>
   occurrence: null,
   conditions: [],
   choiceDetails: {},
+  freeOnly: false,
   ...extra,
 });
 

@@ -69,6 +69,8 @@ function drawBlock(block: Block, lazy: boolean): HTMLElement {
     }
     case "callout":
       return termed("div", "fp-callout", block.text);
+    case "literal":
+      return tag("pre", "fp-literal", block.text);
     case "table":
       return drawTable(block.header, block.rows);
     case "before-after": {
