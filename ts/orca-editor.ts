@@ -961,8 +961,7 @@ function confirmPreviewReply(f: EditorFile, terminal: string, environment: strin
     pop.setAttribute("role", "alertdialog");
     pop.setAttribute("aria-label", "ターミナルへの返信確認");
     const targetLine = tag("p", "preview-reply-target", `送信先: ${environment ? `${environment} / ` : ""}${terminal}`);
-    const bodyText = text.length > 2000 ? `${text.slice(0, 2000)}\n…（全 ${text.length} 文字）` : text;
-    const pre = tag("pre", "preview-reply-text", bodyText);
+    const pre = tag("pre", "preview-reply-text", text);
     const yes = tag("button", "text-btn primary preview-reply-send", "送る");
     const no = tag("button", "text-btn preview-reply-cancel", "キャンセル");
     yes.type = no.type = "button";
