@@ -1800,6 +1800,7 @@ function rereadFiles() {
 
 // A-55: unanswered standalone decision pages recorded in `decision-pages.json`.
 let decisionPages: DecisionPageRecord[] = [];
+let decisionPagesKey = "";
 let decisionPagesSeq = 0;
 let decisionPagesAt = 0;
 
@@ -1836,6 +1837,9 @@ export function openDecisionPage(record: DecisionPageRecord) {
 }
 
 function drawDecisionPages() {
+  const key = decisionPages.map((r) => `${r.id}\0${r.title}\0${r.worktree}\0${r.environment}`).join("\n");
+  if (key === decisionPagesKey) return;
+  decisionPagesKey = key;
   const box = $("orca-decision-pages");
   if (decisionPages.length === 0) {
     box.hidden = true;

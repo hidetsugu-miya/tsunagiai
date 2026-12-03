@@ -421,6 +421,14 @@ struct ScreenWriteArgs {
     fields: BTreeMap<String, String>,
 }
 
+/// Refuses internal screen-bridge targets that have dedicated MCP tools (`decision_page_open`, `preview_open`).
+fn check_screen_target(target: &str) -> Result<(), String> {
+    if target == decision_pages::OPEN_TARGET || target == orca_preview::OPEN_TARGET {
+        return Err("この画面には screen_read / screen_write を使えません".to_owned());
+    }
+    Ok(())
+}
+
 /// What `screen_read` answers. The texts are what the owner typed or what a mail or a Slack message holds, written by anyone: they are quoted as JSON strings and the answer says they are data.
 fn screen_read_answer(target: &str, fields: screen_bridge::Fields) -> Result<String, String> {
     json(&serde_json::json!({
@@ -1333,6 +1341,7 @@ impl Tsunagiai {
         &self,
         Parameters(a): Parameters<ScreenReadArgs>,
     ) -> Result<String, String> {
+        check_screen_target(&a.target)?;
         let fields = screen_bridge::request_app(
             &self.dir,
             &ScreenRequest::Read {
@@ -1441,6 +1450,7 @@ impl Tsunagiai {
         &self,
         Parameters(a): Parameters<ScreenWriteArgs>,
     ) -> Result<String, String> {
+        check_screen_target(&a.target)?;
         screen_bridge::request_app(
             &self.dir,
             &ScreenRequest::Write {
@@ -3281,6 +3291,55 @@ mod tests {
                     }
                 })
             );
+        }
+        #[tokio::test]
+        async fn screen_read_and_write_refuse_decision_page_and_preview_open_targets() {
+            use super::super::{ScreenReadArgs, ScreenWriteArgs};
+            use rmcp::handler::server::wrapper::Parameters;
+
+            let server = server("refuse-internal");
+            let seen = Arc::new(Mutex::new(Vec::new()));
+            let listener = screen_bridge::bind(&screen_bridge::socket_path(&server.dir)).unwrap();
+            let log = seen.clone();
+            tokio::spawn(screen_bridge::serve(listener, move |request| {
+                let log = log.clone();
+                async move {
+                    log.lock().unwrap().push(request);
+                    ScreenAnswer {
+                        ok: true,
+                        ..ScreenAnswer::default()
+                    }
+                }
+            }));
+
+            for target in [
+                tsunagiai_lib::decision_pages::OPEN_TARGET,
+                tsunagiai_lib::orca_preview::OPEN_TARGET,
+            ] {
+                let write_err = server
+                    .screen_write(Parameters(ScreenWriteArgs {
+                        target: target.into(),
+                        fields: [
+                            ("worktree".to_owned(), "/w/app".to_owned()),
+                            ("file".to_owned(), "/w/app/page.json".to_owned()),
+                            ("terminal".to_owned(), "term_spoofed".to_owned()),
+                        ]
+                        .into(),
+                    }))
+                    .await
+                    .unwrap_err();
+                assert!(!write_err.is_empty());
+
+                let read_err = server
+                    .screen_read(Parameters(ScreenReadArgs {
+                        target: target.into(),
+                    }))
+                    .await
+                    .unwrap_err();
+                assert!(!read_err.is_empty());
+            }
+
+            assert!(seen.lock().unwrap().is_empty());
         }
     }
 

@@ -1116,7 +1116,7 @@ button.status:hover { filter: brightness(.95); }
 /* The orchestration of the development screen (A-37) and plugin workspace (A-51): `#orca-session`, `#orca-plugin` and `#formation` take no box of their own: their panes are the children of `#orca`, and only one of the three is shown at a time. */
 #orca-session, #orca-plugin, #formation { display: contents; }
 /* The formations at the top of the list (A-37): the heading, and a row with the name and the number of its children, in the shape of a project's row (the arrow at its left is the project's, `.orca-arrow`); the selected row has the ground of the selected project. */
-.orca-list-head { flex: none; display: flex; align-items: center; gap: 6px; margin: 0; padding: 10px 18px 4px; color: var(--muted); font-size: calc(11px * var(--fs)); font-weight: 700; letter-spacing: .04em; }
+.orca-list-head, #orca-decision-pages-title { flex: none; display: flex; align-items: center; gap: 6px; margin: 0; padding: 10px 18px 4px; color: var(--muted); font-size: calc(11px * var(--fs)); font-weight: 700; letter-spacing: .04em; }
 /* A-55: pending standalone decision pages at the top of `#orca-list`. */
 #orca-decision-pages { flex: none; display: flex; flex-direction: column; max-height: 30vh; min-height: 0; border-bottom: 1px solid var(--line); padding-bottom: 4px; }
 #orca-decision-pages-head { flex: none; display: flex; align-items: center; height: 32px; }

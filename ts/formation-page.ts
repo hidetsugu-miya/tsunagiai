@@ -783,8 +783,6 @@ function prRef(pr: PrRef | null): HTMLElement | null {
   if (/^https?:\/\//.test(pr.url)) {
     const link = tag("a", "fp-finding-link", pr.url);
     link.href = pr.url;
-    link.target = "_blank";
-    link.rel = "noopener noreferrer";
     node.append(link);
   } else {
     node.append(tag("code", "fp-ev-path", pr.url));

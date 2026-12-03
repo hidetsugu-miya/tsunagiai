@@ -29,6 +29,7 @@ use crate::{
 /// `decision-pages.json` in the app's config directory.
 const DECISION_PAGES_FILE: &str = "decision-pages.json";
 const MAX_ID_LEN: usize = 64;
+const MAX_ANSWERED_RECORDS: usize = 200;
 
 /// Push method sent by `tsunagiai-mcp` on a saved environment's PC to open a standalone decision page (A-55).
 pub const OPEN_METHOD: &str = "decision_page.open";
@@ -261,6 +262,34 @@ pub fn find(config: &Path, id: &str) -> Result<DecisionPageRecord, String> {
         .ok_or_else(|| "指定された判断ページが見つかりません".to_owned())
 }
 
+/// Keeps all unanswered records and at most `MAX_ANSWERED_RECORDS` most recently answered records, preserving order.
+fn prune_answered(pages: &mut Vec<DecisionPageRecord>) {
+    let mut answered: Vec<(u64, usize)> = pages
+        .iter()
+        .enumerate()
+        .filter_map(|(i, p)| p.answered_at.map(|ts| (ts, i)))
+        .collect();
+    if answered.len() <= MAX_ANSWERED_RECORDS {
+        return;
+    }
+    answered.sort_unstable_by(|a, b| b.cmp(a));
+    let mut keep = vec![false; pages.len()];
+    for (i, p) in pages.iter().enumerate() {
+        if p.answered_at.is_none() {
+            keep[i] = true;
+        }
+    }
+    for &(_, i) in answered.iter().take(MAX_ANSWERED_RECORDS) {
+        keep[i] = true;
+    }
+    let mut idx = 0;
+    pages.retain(|_| {
+        let k = keep[idx];
+        idx += 1;
+        k
+    });
+}
+
 /// Records a standalone decision page with an explicit `id` and timestamp `at`.
 #[allow(clippy::too_many_arguments)]
 pub fn record_at(
@@ -274,10 +303,8 @@ pub fn record_at(
     at: u64,
 ) -> Result<DecisionPageRecord, String> {
     check_id(&id)?;
-    if environment.trim().is_empty() || environment.chars().any(char::is_control) {
-        return Err("環境の名前が正しくありません".to_owned());
-    }
-    orca::check_handle(terminal)?;
+    check_environment(environment)?;
+    check_terminal_handle(terminal)?;
     check_worktree_and_file(worktree, file)?;
     let record = DecisionPageRecord {
         id,
@@ -294,6 +321,7 @@ pub fn record_at(
         .unwrap_or_else(PoisonError::into_inner);
     let mut pages = read_records_strict(config)?;
     pages.push(record.clone());
+    prune_answered(&mut pages);
     let text =
         serde_json::to_string_pretty(&DecisionPagesFile { pages }).map_err(|e| e.to_string())?;
     accounts::write_atomic(config, DECISION_PAGES_FILE, &text)?;
@@ -337,6 +365,7 @@ pub fn mark_answered(config: &Path, id: &str, answered_at: u64) -> Result<(), St
         return Err("この判断ページには、もう答えています".to_owned());
     }
     page.answered_at = Some(answered_at);
+    prune_answered(&mut pages);
     let text =
         serde_json::to_string_pretty(&DecisionPagesFile { pages }).map_err(|e| e.to_string())?;
     accounts::write_atomic(config, DECISION_PAGES_FILE, &text)
@@ -801,5 +830,112 @@ mod tests {
         assert!(open_push("/w/app", "page.json", "term_1").is_err());
         assert!(open_push("/w/app", "/w/app/../secret.json", "term_1").is_err());
         assert!(open_push("/w/app", "/w/app/page.json", "bad_1").is_err());
+    }
+
+    #[test]
+    fn record_at_refuses_ssh_environment_and_non_term_handle() {
+        let config = temp_dir("record-validate");
+        let ssh_err = record_at(
+            &config,
+            "page-ssh".into(),
+            "ssh:lab",
+            "term_abc",
+            "/tmp/wt",
+            "/tmp/wt/page.json",
+            "題",
+            1000,
+        )
+        .unwrap_err();
+        assert!(ssh_err.contains("SSH"), "{ssh_err}");
+
+        for bad_term in ["", "term_", "run_abc", "-term_abc", "term_a b"] {
+            assert!(
+                record_at(
+                    &config,
+                    "page-bad-term".into(),
+                    LOCAL,
+                    bad_term,
+                    "/tmp/wt",
+                    "/tmp/wt/page.json",
+                    "題",
+                    1000,
+                )
+                .is_err(),
+                "expected error for terminal {bad_term:?}"
+            );
+        }
+
+        let _ = std::fs::remove_dir_all(&config);
+    }
+
+    #[test]
+    fn prune_keeps_all_unanswered_and_caps_answered_to_most_recent() {
+        let config = temp_dir("prune");
+        let mut initial = Vec::new();
+        for i in 0..3 {
+            initial.push(DecisionPageRecord {
+                id: format!("pending-{i}"),
+                environment: LOCAL.into(),
+                terminal: "term_abc".into(),
+                worktree: "/tmp/wt".into(),
+                file: "/tmp/wt/p.json".into(),
+                title: format!("未回答 {i}"),
+                at: 100 + i as u64,
+                answered_at: None,
+            });
+        }
+        for i in 0..(MAX_ANSWERED_RECORDS + 5) {
+            initial.push(DecisionPageRecord {
+                id: format!("done-{i}"),
+                environment: LOCAL.into(),
+                terminal: "term_abc".into(),
+                worktree: "/tmp/wt".into(),
+                file: "/tmp/wt/p.json".into(),
+                title: format!("回答済 {i}"),
+                at: 1000 + i as u64,
+                answered_at: Some(2000 + i as u64),
+            });
+        }
+        let text = serde_json::to_string_pretty(&DecisionPagesFile { pages: initial }).unwrap();
+        accounts::write_atomic(&config, DECISION_PAGES_FILE, &text).unwrap();
+
+        // `record_at` triggers pruning: all 4 unanswered stay, oldest 5 answered are dropped.
+        record_at(
+            &config,
+            "pending-new".into(),
+            LOCAL,
+            "term_abc",
+            "/tmp/wt",
+            "/tmp/wt/p.json",
+            "新規未回答",
+            5000,
+        )
+        .unwrap();
+        let after_record = read_records(&config);
+        assert_eq!(after_record.len(), 4 + MAX_ANSWERED_RECORDS);
+        assert_eq!(
+            after_record
+                .iter()
+                .filter(|r| r.answered_at.is_none())
+                .count(),
+            4
+        );
+        for old in 0..5 {
+            assert!(!after_record.iter().any(|r| r.id == format!("done-{old}")));
+        }
+        assert!(after_record.iter().any(|r| r.id == "done-5"));
+        assert!(after_record
+            .iter()
+            .any(|r| r.id == format!("done-{}", MAX_ANSWERED_RECORDS + 4)));
+
+        // `mark_answered` triggers pruning too: marking `pending-0` answered drops `done-5`.
+        mark_answered(&config, "pending-0", 9000).unwrap();
+        let after_answer = read_records(&config);
+        assert_eq!(after_answer.len(), 3 + MAX_ANSWERED_RECORDS);
+        assert!(!after_answer.iter().any(|r| r.id == "done-5"));
+        assert!(after_answer.iter().any(|r| r.id == "pending-0"));
+        assert_eq!(pending(&config).len(), 3);
+
+        let _ = std::fs::remove_dir_all(&config);
     }
 }

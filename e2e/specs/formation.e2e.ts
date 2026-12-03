@@ -4376,6 +4376,7 @@ describe("orchestration mode: the decision page of a child", () => {
     expect(await textsOf(".formation-page .fp-not-posted p")).toEqual(["テストの観点の必ず直す指摘: 1 件", "判断が必要な指摘: 2 件", "これらは投稿しません。"]);
     await $(".formation-page .fp-pr > summary").click();
     expect(await textsOf(".formation-page .fp-pr a")).toEqual(["https://github.com/example/app/pull/12"]);
+    expect(await browser.execute(() => document.querySelector(".formation-page .fp-pr a")!.getAttribute("target"))).toBeNull();
     // Verdict choices are 「選んだ指摘を投稿します」 and 「投稿しません」, with no revision textarea.
     expect(await textsOf(`${VERDICT} .fp-choice-label`)).toEqual(["選んだ指摘を投稿します", "投稿しません"]);
     await verdictRadio("revise").click();
