@@ -1,8 +1,8 @@
 // The detail of one task, drawn into a box (T-1; the Todo screen draws the selected tab, T-10): its name, description, linked mail and subtasks, and beside them its project and due date.
 import type { TaskItem } from "./bindings/TaskItem";
 import { composing, onEnter, tag } from "./dom.js";
-import { addDays, isoDate, WEEKDAYS } from "./format.js";
-import { CLOSE_SVG, COMMENT_SVG, COPY_SVG, DATE_SVG, FLAG_SVG, FOLDER_SVG, MAIL_SVG, OUTDENT_SVG, PLUS_SVG, RETURN_SVG, SUB_SVG, TAG_SVG, withClass } from "./icons.js";
+import { addDays, isoDate, pad2, WEEKDAYS } from "./format.js";
+import { CLOCK_SVG, CLOSE_SVG, COMMENT_SVG, COPY_SVG, DATE_SVG, FLAG_SVG, FOLDER_SVG, MAIL_SVG, OUTDENT_SVG, PLUS_SVG, RETURN_SVG, SUB_SVG, TAG_SVG, withClass } from "./icons.js";
 import { rowButton } from "./inbox-rows.js";
 import { closeMenu, openMenu, showMenu } from "./menu.js";
 import { commentsSection, fitCommentInput } from "./todo-comments.js";
@@ -76,16 +76,66 @@ export interface DueEdit {
   commit: (dueString: string, outside?: boolean) => void;
 }
 
-// The due popover opens a text field taking Todoist's natural language ("明日 15時", "毎週月曜"; empty clears the due date) over a month to pick a day from.
-// A one-off due date is written "2026-11-02 12:00", which Todoist reads back as is; a repeat keeps Todoist's text, which a date cannot hold.
+// Half-hour time choices ("00:00" to "23:30") for the due popover's time select.
+const TIME_SLOTS: readonly string[] = Array.from({ length: 48 }, (_, i) => `${pad2(Math.floor(i / 2))}:${i % 2 ? "30" : "00"}`);
+
+// Builds the quick-pick rows (today, tomorrow, weekend, no date) for the due popover.
+function dueQuickRows(todayIso: string, pickDate: (iso: string) => void, clear: () => void) {
+  const today = addDays(todayIso, 0);
+  const tomorrow = addDays(todayIso, 1);
+  // Next Saturday (1–7 days ahead; on Saturday itself, next week's Saturday so it differs from 今日).
+  const weekend = addDays(todayIso, (6 - today.getDay() + 7) % 7 || 7);
+  const rows: { key: string; label: string; wd?: string; pick: () => void }[] = [
+    { key: "today", label: "今日", wd: WEEKDAYS[today.getDay()], pick: () => pickDate(todayIso) },
+    { key: "tomorrow", label: "明日", wd: WEEKDAYS[tomorrow.getDay()], pick: () => pickDate(isoDate(tomorrow)) },
+    { key: "weekend", label: "今週末", wd: WEEKDAYS[weekend.getDay()], pick: () => pickDate(isoDate(weekend)) },
+    { key: "none", label: "日付なし", pick: clear },
+  ];
+  const box = tag("div", "due-quick");
+  for (const r of rows) {
+    const b = tag("button", "due-quick-btn");
+    b.type = "button";
+    b.dataset.quick = r.key;
+    b.append(tag("span", "due-quick-label", r.label));
+    if (r.wd) b.append(tag("span", "due-quick-wd", r.wd));
+    b.onclick = r.pick;
+    box.append(b);
+  }
+  return box;
+}
+
+// Builds the time row (clock icon + select) for the due popover.
+// Includes 30-minute steps ("00:00"–"23:30"); if `current` is off-step (e.g. "15:15"), inserts it in ascending order.
+function dueTimeRow(current: string | null, onChange: (time: string) => void) {
+  const row = tag("div", "due-time");
+  row.insertAdjacentHTML("beforeend", CLOCK_SVG);
+  const select = tag("select", "due-time-select");
+  select.setAttribute("aria-label", "時刻");
+  const none = tag("option", "", "時刻なし");
+  none.value = "";
+  select.append(none);
+  const times = current && !TIME_SLOTS.includes(current) ? [...TIME_SLOTS, current].sort() : TIME_SLOTS;
+  for (const t of times) {
+    const opt = tag("option", "", t);
+    opt.value = t;
+    select.append(opt);
+  }
+  select.value = current ?? "";
+  select.onchange = () => onChange(select.value);
+  row.append(select);
+  return { row, select };
+}
+
+// The due popover opens a text field taking Todoist's natural language ("明日 15時", "毎週月曜"; empty clears the due date) over quick-pick rows (今日, 明日, 今週末, 日付なし), a month calendar, and a time select.
+// A one-off due date is written "2026-11-02 12:00", which Todoist reads back as is; a repeat keeps Todoist's text and shows the text field only.
 // The text in the field is confirmed by Enter or by a click elsewhere that closes the popover (what was typed is not lost); Escape cancels it.
-// A picked day keeps the time typed in the field ("15:00", "15時", "明日 午後3時", "2026-11-06 15:00"; `typedTime`), else the time the due date had.
+// A picked day (quick pick or calendar) keeps the time typed in the field ("15:00", "15時", "明日 午後3時", "2026-11-06 15:00"; `typedTime`), else the time selected in the time select.
+// Changing the time select confirms the task's date (or today when unset) with the chosen time, or the date alone when "時刻なし" is chosen.
 // The task's detail, the Slack summary card and the draft page all open it; what is done with the new text is theirs.
 export function openDueEditor(anchor: Element, e: DueEdit) {
   const pop = tag("div", "menu due-pop");
   const input = tag("input", "chip-input");
   input.value = e.text;
-  input.placeholder = "例: 明日 15時";
   input.setAttribute("aria-label", "期限（空欄で期限なし）");
   const confirmText = () => {
     if (input.value.trim() !== e.text) e.commit(input.value);
@@ -96,17 +146,33 @@ export function openDueEditor(anchor: Element, e: DueEdit) {
     closeMenu();
     confirmText();
   };
-  const month = e.date ? addDays(e.date, 0) : new Date();
   pop.append(input);
-  if (!e.recurring)
+  if (!e.recurring) {
+    const todayIso = isoDate(new Date());
+    const month = e.date ? addDays(e.date, 0) : addDays(todayIso, 0);
+    const { row: timeRow, select: timeSelect } = dueTimeRow(e.time, (time) => {
+      closeMenu();
+      const date = e.date ?? (time ? todayIso : null);
+      if (!date) return;
+      const value = time ? `${date} ${time}` : date;
+      if (value !== e.text) e.commit(value);
+    });
+    const pickDate = (iso: string) => {
+      const time = typedTime(input.value) ?? (timeSelect.value || null);
+      closeMenu();
+      const value = time ? `${iso} ${time}` : iso;
+      if (value !== e.text) e.commit(value);
+    };
+    const clearDate = () => {
+      closeMenu();
+      if (e.text !== "") e.commit("");
+    };
     pop.append(
-      monthPicker(new Date(month.getFullYear(), month.getMonth(), 1), e.date, (iso) => {
-        const time = typedTime(input.value) ?? e.time;
-        closeMenu();
-        const value = time ? `${iso} ${time}` : iso;
-        if (value !== e.text) e.commit(value);
-      }),
+      dueQuickRows(todayIso, pickDate, clearDate),
+      monthPicker(new Date(month.getFullYear(), month.getMonth(), 1), e.date, pickDate),
+      timeRow,
     );
+  }
   // A click elsewhere is not a decision to lose a repeat, which clearing the date takes two presses for; Enter on the empty field still is.
   showMenu(anchor, pop, () => {
     if (e.recurring && !input.value.trim()) return;

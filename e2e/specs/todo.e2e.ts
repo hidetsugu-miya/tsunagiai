@@ -1506,7 +1506,7 @@ describe("todo detail", () => {
     await $(ROWS).click();
     await $("#todo-detail .field:nth-child(2) .field-value").click();
     await $(".due-pop .chip-input").setValue("2026-11-06 15:00");
-    await press($("#todo-detail .detail-side .field:nth-child(1) .field-label"));
+    await press($("#todo-title"));
     expect(await waitForCalls(update)).toEqual([{ id: "k1", dueString: "2026-11-06 15:00" }]);
   });
 
@@ -1569,6 +1569,147 @@ describe("todo detail", () => {
     await boot({ inbox: inbox(), todoist_load: data, slack_load: slackLoad, claude_status: claudeReady });
     await $("#nav-todo").click();
     await expect($(`${ROWS} .due`)).toHaveText("12:00");
+  });
+
+  // Changes the due popover's time select via DOM event (WKWebView native <select> popup does not take WebDriver clicks).
+  const chooseDueTime = (value: string) =>
+    browser.execute(
+      (once, v) => {
+        if (!window.__e2e_once__(once)) return;
+        const select = document.querySelector<HTMLSelectElement>(".due-pop .due-time-select")!;
+        select.value = v;
+        select.dispatchEvent(new Event("change", { bubbles: true }));
+      },
+      onceId(),
+      value,
+    );
+
+  it("shows quick-pick rows with weekdays and a time select in the due popover, and hides them for a repeating task", async () => {
+    const data = todoData();
+    data.tasks[0].due = { date: "2026-12-03", time: null, string: "2026-12-03", recurring: false };
+    await boot({ inbox: inbox(), todoist_load: data, slack_load: slackLoad, claude_status: claudeReady });
+    await setClock("2026-12-03T10:00:00");
+    await $("#nav-todo").click();
+    await $(ROWS).click();
+    await $("#todo-detail .field:nth-child(2) .field-value").click();
+    await expect($(".due-pop .chip-input")).not.toHaveAttribute("placeholder");
+    expect(await textsOf(".due-pop .due-quick-label")).toEqual(["今日", "明日", "今週末", "日付なし"]);
+    await expect($('.due-pop .due-quick-btn[data-quick="today"] .due-quick-wd')).toHaveText("木");
+    await expect($('.due-pop .due-quick-btn[data-quick="tomorrow"] .due-quick-wd')).toHaveText("金");
+    await expect($('.due-pop .due-quick-btn[data-quick="weekend"] .due-quick-wd')).toHaveText("土");
+    expect(await count('.due-pop .due-quick-btn[data-quick="none"] .due-quick-wd')).toBe(0);
+    await expect($(".due-pop .due-time svg")).toExist();
+    await expect($(".due-pop .due-time-select")).toHaveAttribute("aria-label", "時刻");
+    await expect($(".due-pop .due-time-select")).toHaveValue("");
+    const options = await browser.execute(() => [...document.querySelectorAll<HTMLOptionElement>(".due-pop .due-time-select option")].map((o) => [o.value, o.textContent]));
+    expect(options).toHaveLength(49);
+    expect(options[0]).toEqual(["", "時刻なし"]);
+    expect(options[1]).toEqual(["00:00", "00:00"]);
+    expect(options[48]).toEqual(["23:30", "23:30"]);
+    // On a repeating task only the text input is shown.
+    data.tasks[0].due = { date: "2026-12-03", time: null, string: "every day", recurring: true };
+    await boot({ inbox: inbox(), todoist_load: data, slack_load: slackLoad, claude_status: claudeReady });
+    await $("#nav-todo").click();
+    await $(ROWS).click();
+    await $("#todo-detail .field:nth-child(2) .field-value").click();
+    await expect($(".due-pop .chip-input")).toExist();
+    expect(await count(".due-pop .due-quick, .due-pop .dp, .due-pop .due-time")).toBe(0);
+  });
+
+  it("picks 今日, 明日, 今週末 and 日付なし from the quick-pick rows, preserving any set time", async () => {
+    const data = todoData();
+    data.tasks[0].due = { date: "2026-12-03", time: "15:00", string: "2026-12-03 15:00", recurring: false };
+    await boot({ inbox: inbox(), todoist_load: data, slack_load: slackLoad, claude_status: claudeReady });
+    await setClock("2026-12-03T10:00:00");
+    await $("#nav-todo").click();
+    await $(ROWS).click();
+    const update = await mock("todoist_update", true);
+    await $("#todo-detail .field:nth-child(2) .field-value").click();
+    await $('.due-pop .due-quick-btn[data-quick="tomorrow"]').click();
+    await expect($(".due-pop")).not.toExist();
+    expect(await waitForCalls(update, 1)).toEqual([{ id: "k1", dueString: "2026-12-04 15:00" }]);
+    await $("#todo-detail .field:nth-child(2) .field-value").click();
+    await $('.due-pop .due-quick-btn[data-quick="weekend"]').click();
+    expect((await waitForCalls(update, 2))[1]).toEqual({ id: "k1", dueString: "2026-12-05 15:00" });
+    // On Saturday itself, 今週末 picks next week's Saturday.
+    await setClock("2026-12-05T10:00:00");
+    await $("#todo-detail .field:nth-child(2) .field-value").click();
+    await $('.due-pop .due-quick-btn[data-quick="weekend"]').click();
+    expect((await waitForCalls(update, 3))[2]).toEqual({ id: "k1", dueString: "2026-12-12 15:00" });
+    await $("#todo-detail .field:nth-child(2) .field-value").click();
+    await $('.due-pop .due-quick-btn[data-quick="none"]').click();
+    expect((await waitForCalls(update, 4))[3]).toEqual({ id: "k1", dueString: "" });
+    // Without a set time, 今日 confirms the date only.
+    const noDue = todoData();
+    noDue.tasks[0].due = null;
+    noDue.tasks[0].bucket = "none";
+    noDue.tasks[0].dueAt = null;
+    await boot({ inbox: inbox(), todoist_load: noDue, slack_load: slackLoad, claude_status: claudeReady });
+    await setClock("2026-12-03T10:00:00");
+    await $("#nav-todo").click();
+    await $('#projects .proj[data-view="p1"]').click();
+    await $(`${ROWS}[data-id="k1"]`).click();
+    const update2 = await mock("todoist_update", true);
+    await $("#todo-detail .field:nth-child(2) .field-value").click();
+    await $('.due-pop .due-quick-btn[data-quick="today"]').click();
+    expect(await waitForCalls(update2, 1)).toEqual([{ id: "k1", dueString: "2026-12-03" }]);
+  });
+
+  it("sets and clears the time with the time select, uses today when no date is set, and keeps an off-step time", async () => {
+    const data = todoData();
+    data.tasks[0].due = { date: "2026-12-07", time: null, string: "2026-12-07", recurring: false };
+    await boot({ inbox: inbox(), todoist_load: data, slack_load: slackLoad, claude_status: claudeReady });
+    await setClock("2026-12-03T10:00:00");
+    await $("#nav-todo").click();
+    await $('#projects .proj[data-view="p1"]').click();
+    await $(`${ROWS}[data-id="k1"]`).click();
+    const update = await mock("todoist_update", true);
+    await $("#todo-detail .field:nth-child(2) .field-value").click();
+    await chooseDueTime("14:30");
+    await expect($(".due-pop")).not.toExist();
+    expect(await waitForCalls(update, 1)).toEqual([{ id: "k1", dueString: "2026-12-07 14:30" }]);
+    // An off-step time (15:15) is inserted in ascending order, selected, preserved on calendar pick, and clearable.
+    const offStep = todoData();
+    offStep.tasks[0].due = { date: "2026-12-07", time: "15:15", string: "2026-12-07 15:15", recurring: false };
+    await boot({ inbox: inbox(), todoist_load: offStep, slack_load: slackLoad, claude_status: claudeReady });
+    await setClock("2026-12-03T10:00:00");
+    await $("#nav-todo").click();
+    await $('#projects .proj[data-view="p1"]').click();
+    await $(`${ROWS}[data-id="k1"]`).click();
+    const update2 = await mock("todoist_update", true);
+    await $("#todo-detail .field:nth-child(2) .field-value").click();
+    await expect($(".due-pop .due-time-select")).toHaveValue("15:15");
+    const vals = await browser.execute(() => [...document.querySelectorAll<HTMLOptionElement>(".due-pop .due-time-select option")].map((o) => o.value));
+    const idx = vals.indexOf("15:15");
+    expect(idx).toBeGreaterThan(0);
+    expect(vals[idx - 1]).toBe("15:00");
+    expect(vals[idx + 1]).toBe("15:30");
+    await $('//div[contains(@class,"due-pop")]//button[contains(@class,"dp-day") and not(contains(@class,"other")) and text()="10"]').click();
+    expect(await waitForCalls(update2, 1)).toEqual([{ id: "k1", dueString: "2026-12-10 15:15" }]);
+    // Clearing the time back to 時刻なし keeps the date alone.
+    await boot({ inbox: inbox(), todoist_load: offStep, slack_load: slackLoad, claude_status: claudeReady });
+    await setClock("2026-12-03T10:00:00");
+    await $("#nav-todo").click();
+    await $('#projects .proj[data-view="p1"]').click();
+    await $(`${ROWS}[data-id="k1"]`).click();
+    const update3 = await mock("todoist_update", true);
+    await $("#todo-detail .field:nth-child(2) .field-value").click();
+    await chooseDueTime("");
+    expect(await waitForCalls(update3, 1)).toEqual([{ id: "k1", dueString: "2026-12-07" }]);
+    // When no date is set, choosing a time confirms today + that time.
+    const noDue = todoData();
+    noDue.tasks[0].due = null;
+    noDue.tasks[0].bucket = "none";
+    noDue.tasks[0].dueAt = null;
+    await boot({ inbox: inbox(), todoist_load: noDue, slack_load: slackLoad, claude_status: claudeReady });
+    await setClock("2026-12-03T10:00:00");
+    await $("#nav-todo").click();
+    await $('#projects .proj[data-view="p1"]').click();
+    await $(`${ROWS}[data-id="k1"]`).click();
+    const update4 = await mock("todoist_update", true);
+    await $("#todo-detail .field:nth-child(2) .field-value").click();
+    await chooseDueTime("09:30");
+    expect(await waitForCalls(update4, 1)).toEqual([{ id: "k1", dueString: "2026-12-03 09:30" }]);
   });
 });
 
