@@ -1500,7 +1500,7 @@ fn terminal_send_args(handle: &str, prompt: &str, environment: &str) -> Vec<Stri
 // A formation has one Run, and each child is a Dispatch of it: the terminal is made as before (`terminal create`), and `orchestration dispatch --to {handle}` assigns it a task. Every value joined to its flag (`--spec=...`), so that a text that looks like an option stays one argument.
 
 /// Whether `id` is an id that Orca's orchestration gave (`run_...`, `task_...`, `ctx_...`): a letter or a digit first, then letters, digits, `_` and `-`, at most 64. The ids come back from the CLI and are kept in files the orchestrator can write, so they are checked again before they go into an argument.
-fn check_orca_id(id: &str) -> Result<(), String> {
+pub(crate) fn check_orca_id(id: &str) -> Result<(), String> {
     if id.starts_with(|c: char| c.is_ascii_alphanumeric())
         && id.len() <= 64
         && id

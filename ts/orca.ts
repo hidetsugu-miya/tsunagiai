@@ -12,6 +12,7 @@
 // While the screen is shown and the window is not hidden, the clock also reads again, every 10 seconds, the files and differences that the panes show, and, while the file pane is shown, what the file pane shows (`rereadFiles`; A-18, A-24, A-27), without a word; the files and the tree of a worktree whose disk is watched and ready (`orca-watch.ts`, A-18) are read when the watch tells a change, not by the clock, which asks only the marks of the tree (A-39).
 // A read in the background swaps the rows in place: the selection and the scroll position stay, and `show()` is never called by it.
 import type { DatabaseProfileView } from "./bindings/DatabaseProfileView";
+import type { DecisionPageRecord } from "./bindings/DecisionPageRecord";
 import type { OrcaAgent } from "./bindings/OrcaAgent";
 import type { OrcaDeleteEntry } from "./bindings/OrcaDeleteEntry";
 import type { OrcaLocal } from "./bindings/OrcaLocal";
@@ -1368,6 +1369,22 @@ registerDraftTarget("preview-open", {
   write: openPreview,
 });
 
+// A request to open a standalone decision page (A-55, #1864), from an Orca terminal session through the app (a push of a saved environment's PC, or the screen bridge of this PC).
+async function openStandaloneDecisionPage(fields: Fields) {
+  const [worktree, file, terminal, environment] = [fields.worktree ?? "", fields.file ?? "", fields.terminal ?? "", fields.environment || null];
+  if (!screenOn("orca")) throw new Error("開発の画面がメニューで OFF になっています");
+  const record = await invoke("decision_page_open", { worktree, file, terminal, environment });
+  void loadDecisionPages();
+  openDecisionPage(record);
+}
+
+registerDraftTarget("decision-page-open", {
+  names: ["worktree", "file", "terminal", "environment"],
+  isOpen: () => true,
+  read: () => ({ worktree: "", file: "", terminal: "", environment: "" }),
+  write: openStandaloneDecisionPage,
+});
+
 // A table of the database part of the file pane was pressed (A-43): it opens as a tab in the focused pane and is selected, with the first page of its records; one that is open already is selected and read again.
 function openDatabaseTable(profile: DatabaseProfileView, database: string, table: string) {
   if (projectKey === null || view === null) return;
@@ -1781,12 +1798,95 @@ function rereadFiles() {
   refreshDiffs();
 }
 
+// A-55: unanswered standalone decision pages recorded in `decision-pages.json`.
+let decisionPages: DecisionPageRecord[] = [];
+let decisionPagesKey = "";
+let decisionPagesSeq = 0;
+let decisionPagesAt = 0;
+
+function worktreeBasename(worktree: string): string {
+  const trimmed = worktree.replace(/\/+$/, "");
+  const slash = trimmed.lastIndexOf("/");
+  return slash >= 0 ? trimmed.slice(slash + 1) : trimmed;
+}
+
+// Opens the standalone decision page `record` in a popout window, or focuses its existing window (A-55).
+export function openDecisionPage(record: DecisionPageRecord) {
+  const tabId = `dpage:${record.id}`;
+  if (focusPopout(tabId)) return;
+  const title =
+    [...record.title]
+      .map((c) => {
+        const code = c.charCodeAt(0);
+        return code < 0x20 || code === 0x7f ? " " : c;
+      })
+      .join("")
+      .trim()
+      .slice(0, 200) || "判断ページ";
+  const tab: PopoutTab = {
+    tab: tabId,
+    project: "dpage",
+    title,
+    status: "question",
+    label: "判断待ち",
+    environment: null,
+    files: null,
+    content: { kind: "decisionPage", id: record.id },
+  };
+  void popOut(tab);
+}
+
+function drawDecisionPages() {
+  const key = decisionPages.map((r) => `${r.id}\0${r.title}\0${r.worktree}\0${r.environment}`).join("\n");
+  if (key === decisionPagesKey) return;
+  decisionPagesKey = key;
+  const box = $("orca-decision-pages");
+  if (decisionPages.length === 0) {
+    box.hidden = true;
+    $("orca-decision-pages-feed").replaceChildren();
+    return;
+  }
+  box.hidden = false;
+  $("orca-decision-pages-title").textContent = `判断待ち ${decisionPages.length}`;
+  const rows = decisionPages.map((record) => {
+    const row = tag("button", "orca-decision-row");
+    row.type = "button";
+    row.dataset.id = record.id;
+    const text = tag("span", "orca-decision-text");
+    text.append(tag("span", "orca-decision-title", record.title || "判断ページ"));
+    const subParts: string[] = [];
+    const base = worktreeBasename(record.worktree);
+    if (base) subParts.push(base);
+    if (record.environment !== "local") subParts.push(record.environment);
+    if (subParts.length > 0) text.append(tag("span", "orca-decision-sub", subParts.join(" ・ ")));
+    row.append(statusIcon("question", "判断待ち"), text);
+    row.onclick = () => openDecisionPage(record);
+    return row;
+  });
+  $("orca-decision-pages-feed").replaceChildren(...rows);
+}
+
+// Reads unanswered standalone decision pages from Rust and updates the 「判断待ち」 section (A-55).
+export async function loadDecisionPages() {
+  const seq = ++decisionPagesSeq;
+  decisionPagesAt = Date.now();
+  try {
+    const list = await invoke("decision_pages_list");
+    if (seq !== decisionPagesSeq) return;
+    decisionPages = list;
+    drawDecisionPages();
+  } catch (e) {
+    if (seq === decisionPagesSeq) logError("orca", e);
+  }
+}
+
 function refresh() {
   // The terminals are shown only while the screen is shown.
   if (!shown()) syncTerminal();
   syncPeek();
   // The time of the rows of the work moves by the minute, with no read of the list (a streamed list is read by no clock).
   if (listShown() && activeShown() && !document.hidden) drawFeed();
+  if (listShown() && !document.hidden && Date.now() - decisionPagesAt >= shownMs()) void loadDecisionPages();
   // The files are read again every period while the screen and the window are shown, whatever the file pane and the list do (streamed or being read).
   if (!shown() || document.hidden) filesAt = Date.now();
   else if (Date.now() - filesAt >= shownMs()) {
@@ -1867,6 +1967,7 @@ export function showOrca() {
   feedKey = "";
   draw();
   void maybeRestoreSelection();
+  void loadDecisionPages();
   // The environments are read when the screen is shown, whatever read is on its way.
   load("full", true);
 }
@@ -2628,6 +2729,7 @@ export function initOrca() {
     openTodo: openPopoutTodo,
     lspChanged: ({ target, project }) => resolveServers(target, project),
     lspStarted: followLsp,
+    decisionPageClosed: () => void loadDecisionPages(),
     failed: (e) => showFailure("orca", e),
   });
   initSplit($("orca"), $("orca-split"), { side: "left", min: 0.15, max: 0.5, initial: 0.19, property: "--list-w" });
@@ -2708,6 +2810,7 @@ export function initOrca() {
       clock = window.setInterval(refresh, (1000 * shownMs()) / SHOWN_MS);
       document.addEventListener("visibilitychange", onVisible);
       drawBadge();
+      void loadDecisionPages();
       load("full");
     },
     () => {
@@ -2717,6 +2820,9 @@ export function initOrca() {
       // The read on its way is dropped, the connections of the streams are closed, and the count goes.
       loadSeq++;
       loading = false;
+      decisionPagesSeq++;
+      decisionPages = [];
+      drawDecisionPages();
       syncStream();
       workingCount = 0;
       hereWorking = 0;

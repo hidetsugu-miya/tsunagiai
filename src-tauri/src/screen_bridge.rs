@@ -54,6 +54,7 @@ pub const RULES: Rules = Rules {
         "slack-thread",
         "mail-draft",
         "preview-open",
+        "decision-page-open",
     ],
     changes: &["todo", "calendar", "calendar-shown"],
     wait: Duration::from_secs(5),
@@ -204,9 +205,11 @@ pub fn check(request: &Request, rules: &Rules) -> Result<(), String> {
         Request::OpenAuthUrl { url } => crate::mcp_auth::validate_auth_url(url).map(|_| ()),
         Request::Write { target, fields } => {
             check_listed("画面", target, rules.targets)?;
-            // Only the app names the environment of a request to open a preview: it knows it from the connection a push came through (A-45).
-            if target == crate::orca_preview::OPEN_TARGET
-                && fields.contains_key(crate::orca_preview::OPEN_ENVIRONMENT)
+            // Only the app names the environment of a request to open a preview or a standalone decision page: it knows it from the connection a push came through (A-45, A-55).
+            if (target == crate::orca_preview::OPEN_TARGET
+                && fields.contains_key(crate::orca_preview::OPEN_ENVIRONMENT))
+                || (target == crate::decision_pages::OPEN_TARGET
+                    && fields.contains_key(crate::decision_pages::OPEN_ENVIRONMENT))
             {
                 return Err(format!(
                     "欄 {} は書き込めません",
@@ -695,7 +698,8 @@ mod tests {
                 "todo-prompt",
                 "slack-thread",
                 "mail-draft",
-                "preview-open"
+                "preview-open",
+                "decision-page-open"
             ]
         );
         // The preview that Claude Code asks for (A-45, #984): a write of the worktree and the file.
@@ -711,6 +715,32 @@ mod tests {
                 &[
                     ("path", "/w"),
                     ("relative", "a.html"),
+                    ("environment", "pc")
+                ]
+            ),
+            &RULES
+        )
+        .is_err());
+        // Standalone decision page opened from an Orca terminal (A-55, #1864): worktree, file and terminal only; environment is refused from a local client.
+        assert!(check(
+            &write(
+                "decision-page-open",
+                &[
+                    ("worktree", "/w"),
+                    ("file", "/w/page.json"),
+                    ("terminal", "term_abc")
+                ]
+            ),
+            &RULES
+        )
+        .is_ok());
+        assert!(check(
+            &write(
+                "decision-page-open",
+                &[
+                    ("worktree", "/w"),
+                    ("file", "/w/page.json"),
+                    ("terminal", "term_abc"),
                     ("environment", "pc")
                 ]
             ),

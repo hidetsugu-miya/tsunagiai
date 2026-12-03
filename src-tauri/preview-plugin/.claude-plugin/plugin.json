@@ -1,4 +1,4 @@
 {
   "name": "preview",
-  "description": "Teaches Claude Code to open an HTML file it wrote as a preview tab in the development screen of the app (the tool preview_open of tsunagiai-mcp)."
+  "description": "Teaches Claude Code to open an HTML file as a preview window (preview_open) or a decision page JSON file in a window whose reply goes back to this terminal (decision_page_open) via tsunagiai-mcp."
 }

@@ -38,8 +38,8 @@ const CONTENT_LIMIT: usize = 500;
 const PAGE_LIMIT: &str = "200";
 // shortcut: past these many pages (200 items each) the rest is dropped, upgrade if the list ever grows that long.
 const MAX_DONE_PAGES: usize = 5;
-/// The Sync API's `resource_types`: the active tasks, the projects and the personal labels.
-const SYNC_RESOURCES: &str = r#"["items","projects","labels"]"#;
+/// The Sync API's `resource_types`: the active tasks, the projects, the personal labels and the reminders.
+const SYNC_RESOURCES: &str = r#"["items","projects","labels","reminders"]"#;
 /// The completed-tasks endpoint takes a range of up to 3 months; completed subtasks older than that are not counted.
 const DONE_DAYS: i64 = 90;
 /// Todoist's `charcoal`, which a client shows for a color name it does not know.
@@ -149,6 +149,21 @@ struct ApiLabel {
     is_deleted: bool,
 }
 
+/// A reminder on a task. Location reminders (`type == "location"`) are skipped when building `Todo`.
+#[derive(Deserialize, Clone)]
+struct ApiReminder {
+    id: String,
+    #[serde(default)]
+    item_id: String,
+    #[serde(default, rename = "type")]
+    kind: String,
+    #[serde(default)]
+    minute_offset: Option<i64>,
+    due: Option<ApiDue>,
+    #[serde(default)]
+    is_deleted: bool,
+}
+
 /// The Sync API's answer: with `full_sync` everything active, otherwise only what changed since the `sync_token` that was sent.
 #[derive(Deserialize)]
 struct SyncResponse {
@@ -161,19 +176,22 @@ struct SyncResponse {
     projects: Vec<ApiProject>,
     #[serde(default)]
     labels: Vec<ApiLabel>,
+    #[serde(default)]
+    reminders: Vec<ApiReminder>,
 }
 
 impl SyncResponse {
-    /// Whether the answer reports no change: applying it leaves the tasks, projects and labels as they were.
+    /// Whether the answer reports no change: applying it leaves the tasks, projects, labels and reminders as they were.
     fn is_unchanged(&self) -> bool {
         !self.full_sync
             && self.items.is_empty()
             && self.projects.is_empty()
             && self.labels.is_empty()
+            && self.reminders.is_empty()
     }
 }
 
-/// The active tasks, the projects and the personal labels as the last sync left them.
+/// The active tasks, the projects, the personal labels and the reminders as the last sync left them.
 #[derive(Default)]
 struct SyncData {
     /// The token the data was fetched with: another one means another account, whose data this is not.
@@ -183,6 +201,7 @@ struct SyncData {
     tasks: Vec<ApiTask>,
     projects: Vec<ApiProject>,
     labels: Vec<ApiLabel>,
+    reminders: Vec<ApiReminder>,
 }
 
 /// Puts `changed` into `list` by id: a known one is replaced in place (so the order stays), an unknown one is added, and one that is `gone` is removed.
@@ -211,6 +230,7 @@ fn apply_sync(data: &mut SyncData, done: &mut Vec<ApiTask>, res: SyncResponse) {
     let task_gone = |t: &ApiTask| t.checked || t.is_deleted;
     let project_gone = |p: &ApiProject| p.is_archived || p.is_deleted;
     let label_gone = |l: &ApiLabel| l.is_deleted;
+    let reminder_gone = |r: &ApiReminder| r.is_deleted;
     let changed: HashSet<&str> = res.items.iter().map(|t| t.id.as_str()).collect();
     done.retain(|d| !changed.contains(d.id.as_str()));
     // build_todo reads only the subtasks.
@@ -228,6 +248,11 @@ fn apply_sync(data: &mut SyncData, done: &mut Vec<ApiTask>, res: SyncResponse) {
             .filter(|p| !project_gone(p))
             .collect();
         data.labels = res.labels.into_iter().filter(|l| !label_gone(l)).collect();
+        data.reminders = res
+            .reminders
+            .into_iter()
+            .filter(|r| !reminder_gone(r))
+            .collect();
     } else {
         upsert(&mut data.tasks, res.items, |t| &t.id, task_gone);
         // The tasks of a project that is gone are not reported again.
@@ -240,6 +265,7 @@ fn apply_sync(data: &mut SyncData, done: &mut Vec<ApiTask>, res: SyncResponse) {
         data.tasks.retain(|t| !gone.contains(t.project_id.as_str()));
         upsert(&mut data.projects, res.projects, |p| &p.id, project_gone);
         upsert(&mut data.labels, res.labels, |l| &l.id, label_gone);
+        upsert(&mut data.reminders, res.reminders, |r| &r.id, reminder_gone);
     }
     data.sync_token = Some(res.sync_token);
 }
@@ -321,6 +347,20 @@ pub struct ParentRef {
     content: String,
 }
 
+/// A reminder on a task (T-1): `"relative"` (`minute_offset` minutes before the task's due time) or `"absolute"` (`due_date`, with optional `due_time`).
+#[derive(Serialize, Deserialize, Debug, PartialEq, Clone)]
+#[cfg_attr(test, derive(TS))]
+#[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
+#[serde(rename_all = "camelCase")]
+pub struct ReminderItem {
+    id: String,
+    kind: String,
+    #[cfg_attr(test, ts(type = "number | null"))]
+    minute_offset: Option<i64>,
+    due_date: Option<String>,
+    due_time: Option<String>,
+}
+
 #[derive(Serialize, Deserialize, Debug, PartialEq, Clone)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -352,6 +392,9 @@ pub struct TaskItem {
     /// The names of its labels. Empty in a cache written before this field existed.
     #[serde(default)]
     labels: Vec<String>,
+    /// The task's reminders (relative and absolute; location reminders are skipped). Empty in a cache written before this field existed.
+    #[serde(default)]
+    reminders: Vec<ReminderItem>,
 }
 
 #[derive(Serialize, Deserialize, Debug, PartialEq, Clone)]
@@ -967,6 +1010,88 @@ fn project_move_commands(id: &str, parent_id: Option<&str>, uuid: &str) -> Resul
     .to_string())
 }
 
+/// Maximum relative reminder offset: 365 days in minutes.
+const MAX_REMINDER_OFFSET: i64 = 365 * 24 * 60;
+
+/// Normalizes an absolute reminder's due date text (`YYYY-MM-DD`, `YYYY-MM-DD HH:MM`, `YYYY-MM-DDTHH:MM`, or `YYYY-MM-DDTHH:MM:SS`) into Todoist's Sync API form (`YYYY-MM-DD` or `YYYY-MM-DDTHH:MM:SS`).
+fn normalize_reminder_due(raw: &str) -> Result<String, String> {
+    let raw = raw.trim();
+    if raw.len() == 10 && NaiveDate::parse_from_str(raw, "%Y-%m-%d").is_ok() {
+        return Ok(raw.to_owned());
+    }
+    if raw.len() == 16 {
+        if let Ok(dt) = NaiveDateTime::parse_from_str(raw, "%Y-%m-%d %H:%M")
+            .or_else(|_| NaiveDateTime::parse_from_str(raw, "%Y-%m-%dT%H:%M"))
+        {
+            return Ok(dt.format("%Y-%m-%dT%H:%M:%S").to_string());
+        }
+    }
+    if raw.len() == 19 && NaiveDateTime::parse_from_str(raw, "%Y-%m-%dT%H:%M:%S").is_ok() {
+        return Ok(raw.to_owned());
+    }
+    Err(
+        "リマインダーの日時は YYYY-MM-DD または YYYY-MM-DDTHH:MM:SS の形式で指定してください"
+            .into(),
+    )
+}
+
+/// The `commands` of the Sync API that add a relative or absolute reminder on `item_id` (`reminder_add`).
+fn reminder_add_commands(
+    item_id: &str,
+    kind: &str,
+    minute_offset: Option<i64>,
+    due_date: Option<&str>,
+    uuid: &str,
+    temp_id: &str,
+) -> Result<String, String> {
+    valid_id(item_id, "タスク ID")?;
+    let args = match kind {
+        "relative" => {
+            let Some(offset) = minute_offset else {
+                return Err("リマインダーのオフセットを指定してください".into());
+            };
+            if !(0..=MAX_REMINDER_OFFSET).contains(&offset) {
+                return Err("リマインダーのオフセットが範囲外です".into());
+            }
+            json!({
+                "item_id": item_id,
+                "type": "relative",
+                "minute_offset": offset,
+            })
+        }
+        "absolute" => {
+            let Some(raw) = due_date.map(str::trim).filter(|s| !s.is_empty()) else {
+                return Err("リマインダーの日時を指定してください".into());
+            };
+            let date = normalize_reminder_due(raw)?;
+            json!({
+                "item_id": item_id,
+                "type": "absolute",
+                "due": { "date": date },
+            })
+        }
+        _ => return Err("リマインダーの種類が不正です".into()),
+    };
+    Ok(json!([{
+        "type": "reminder_add",
+        "temp_id": temp_id,
+        "uuid": uuid,
+        "args": args,
+    }])
+    .to_string())
+}
+
+/// The `commands` of the Sync API that delete reminder `id` (`reminder_delete`).
+fn reminder_delete_commands(id: &str, uuid: &str) -> Result<String, String> {
+    valid_id(id, "リマインダー ID")?;
+    Ok(json!([{
+        "type": "reminder_delete",
+        "uuid": uuid,
+        "args": { "id": id },
+    }])
+    .to_string())
+}
+
 /// A version 4 UUID in text from 16 random bytes: the Sync API names a command by it and answers under it.
 fn uuid_v4(mut b: [u8; 16]) -> String {
     b[6] = (b[6] & 0x0f) | 0x40;
@@ -1011,12 +1136,13 @@ fn task_web_url(id: &str) -> Result<String, String> {
     Ok(format!("{WEB_TASK_URL}/{id}"))
 }
 
-/// The body of a task update holding only the fields given; an empty `due_string` clears the due date, and an empty `labels` removes every label.
+/// The body of a task update holding only the fields given; an empty `due_string` clears the due date, an empty `labels` removes every label, and `priority` is the UI numbering (1 is most urgent, 4 natural; flipped for Todoist's API).
 fn update_body(
     content: Option<&str>,
     description: Option<&str>,
     due_string: Option<&str>,
     labels: Option<&[String]>,
+    priority: Option<u8>,
 ) -> Result<Value, String> {
     let mut body = serde_json::Map::new();
     if let Some(c) = content {
@@ -1039,6 +1165,12 @@ fn update_body(
     }
     if let Some(l) = labels {
         body.insert("labels".into(), l.into());
+    }
+    if let Some(p) = priority {
+        if !(1..=4).contains(&p) {
+            return Err("優先度は 1〜4 で指定してください".into());
+        }
+        body.insert("priority".into(), flip_priority(p).into());
     }
     if body.is_empty() {
         return Err("変更する項目がありません".into());
@@ -1154,6 +1286,30 @@ fn due_of<Tz: TimeZone>(tz: &Tz, due: &Option<ApiDue>) -> Option<Due> {
     })
 }
 
+/// Converts a Sync API reminder into a `ReminderItem`. Location reminders (and unknown kinds) are skipped.
+fn reminder_of<Tz: TimeZone>(tz: &Tz, r: &ApiReminder) -> Option<ReminderItem> {
+    match r.kind.as_str() {
+        "relative" => Some(ReminderItem {
+            id: r.id.clone(),
+            kind: "relative".to_owned(),
+            minute_offset: Some(r.minute_offset?),
+            due_date: None,
+            due_time: None,
+        }),
+        "absolute" => {
+            let due = due_of(tz, &r.due)?;
+            Some(ReminderItem {
+                id: r.id.clone(),
+                kind: "absolute".to_owned(),
+                minute_offset: None,
+                due_date: Some(due.date),
+                due_time: due.time,
+            })
+        }
+        _ => None,
+    }
+}
+
 /// Projects in tree order with their depth: each one is followed by its descendants, siblings by `child_order`. A project whose parent
 /// is not among `projects` (archived or deleted) is at the top, with its `parent_id` cleared.
 fn order_projects(mut projects: Vec<ApiProject>) -> Vec<(ApiProject, u32)> {
@@ -1214,11 +1370,21 @@ fn build_todo<Tz: TimeZone>(
     labels: Vec<ApiLabel>,
     tasks: Vec<ApiTask>,
     completed: &[ApiTask],
+    reminders: &[ApiReminder],
     today: NaiveDate,
     tz: &Tz,
 ) -> Todo {
     let projects = order_projects(projects);
     let by_id: HashMap<&str, &ApiTask> = tasks.iter().map(|t| (t.id.as_str(), t)).collect();
+    let mut by_task_reminders: HashMap<&str, Vec<ReminderItem>> = HashMap::new();
+    for r in reminders {
+        if let Some(item) = reminder_of(tz, r) {
+            by_task_reminders
+                .entry(r.item_id.as_str())
+                .or_default()
+                .push(item);
+        }
+    }
     // Subtasks by parent: the active ones, then the completed ones (a recurring one is in both; the active one stands).
     let mut subs: HashMap<&str, Vec<(&ApiTask, bool)>> = HashMap::new();
     for (list, done) in [(&tasks[..], false), (completed, true)] {
@@ -1276,6 +1442,10 @@ fn build_todo<Tz: TimeZone>(
             parent,
             url: task_web_url(&t.id).unwrap_or_default(),
             labels: t.labels.clone(),
+            reminders: by_task_reminders
+                .get(t.id.as_str())
+                .cloned()
+                .unwrap_or_default(),
         }
     };
     let mut items: Vec<_> = tasks
@@ -1804,6 +1974,7 @@ pub async fn todoist_load(
         sync.labels.clone(),
         sync.tasks.clone(),
         &done,
+        &sync.reminders,
         Local::now().date_naive(),
         &Local,
     );
@@ -1985,7 +2156,7 @@ async fn set_due_today(
     id: &str,
 ) -> Result<Option<bool>, String> {
     let url = task_api_url(id, None).map_err(|e| log_failure(command, TOKEN_USER, e))?;
-    let body = update_body(None, None, Some("today"), None)
+    let body = update_body(None, None, Some("today"), None, None)
         .map_err(|e| log_failure(command, TOKEN_USER, e))?;
     let done = request(auth, state, command, Method::POST, &url, Some(body)).await?;
     Ok(done.map(|_| true))
@@ -2199,6 +2370,7 @@ async fn read_with(
         sync.labels,
         sync.tasks,
         &[],
+        &sync.reminders,
         Local::now().date_naive(),
         &Local,
     )))
@@ -2287,8 +2459,9 @@ pub async fn todoist_set_done(
     Ok(sent.map(|_| true))
 }
 
-/// Changes the fields given; an empty `due_string` clears the due date, and `labels` is the task's whole list of label names (empty removes them all).
+/// Changes the fields given; an empty `due_string` clears the due date, `labels` is the task's whole list of label names (empty removes them all), and `priority` is the UI numbering (1 to 4).
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn todoist_update(
     auth: State<'_, Auth>,
     state: State<'_, TodoistState>,
@@ -2297,6 +2470,7 @@ pub async fn todoist_update(
     description: Option<String>,
     due_string: Option<String>,
     labels: Option<Vec<String>>,
+    priority: Option<u8>,
 ) -> Result<Option<bool>, String> {
     let command = "todoist_update";
     let url = task_api_url(&id, None).map_err(|e| log_failure(command, TOKEN_USER, e))?;
@@ -2305,6 +2479,7 @@ pub async fn todoist_update(
         description.as_deref(),
         due_string.as_deref(),
         labels.as_deref(),
+        priority,
     )
     .map_err(|e| log_failure(command, TOKEN_USER, e))?;
     let done = request(&auth, &state, command, Method::POST, &url, Some(body)).await?;
@@ -2346,7 +2521,7 @@ pub async fn todoist_create_label(
     let command = "todoist_create_label";
     let url = task_api_url(&id, None).map_err(|e| log_failure(command, TOKEN_USER, e))?;
     let name = label_name(&name).map_err(|e| log_failure(command, TOKEN_USER, e))?;
-    let body = update_body(None, None, None, Some(&labels))
+    let body = update_body(None, None, None, Some(&labels), None)
         .map_err(|e| log_failure(command, TOKEN_USER, e))?;
     let created = request(
         &auth,
@@ -2493,6 +2668,47 @@ pub async fn todoist_move_project(
     let command = "todoist_move_project";
     sync_command(&auth, &state, command, |uuid| {
         project_move_commands(&id, parent_id.as_deref(), uuid)
+    })
+    .await
+}
+
+/// Adds a relative or absolute reminder on a task via the Sync API (`reminder_add`, T-1).
+#[tauri::command]
+pub async fn todoist_add_reminder(
+    auth: State<'_, Auth>,
+    state: State<'_, TodoistState>,
+    item_id: String,
+    kind: String,
+    minute_offset: Option<i64>,
+    due_date: Option<String>,
+) -> Result<Option<bool>, String> {
+    let command = "todoist_add_reminder";
+    let mut random = [0_u8; 16];
+    getrandom::fill(&mut random).map_err(|e| log_failure(command, TOKEN_USER, e.to_string()))?;
+    let temp_id = uuid_v4(random);
+    sync_command(&auth, &state, command, |uuid| {
+        reminder_add_commands(
+            &item_id,
+            &kind,
+            minute_offset,
+            due_date.as_deref(),
+            uuid,
+            &temp_id,
+        )
+    })
+    .await
+}
+
+/// Deletes a reminder via the Sync API (`reminder_delete`, T-1).
+#[tauri::command]
+pub async fn todoist_delete_reminder(
+    auth: State<'_, Auth>,
+    state: State<'_, TodoistState>,
+    id: String,
+) -> Result<Option<bool>, String> {
+    let command = "todoist_delete_reminder";
+    sync_command(&auth, &state, command, |uuid| {
+        reminder_delete_commands(&id, uuid)
     })
     .await
 }
@@ -3107,6 +3323,7 @@ mod tests {
             vec![],
             tasks,
             &completed,
+            &[],
             date("2026-10-29"),
             &jst(),
         )
@@ -3869,11 +4086,11 @@ mod tests {
     #[test]
     fn update_body_holds_only_the_given_fields() {
         assert_eq!(
-            update_body(Some("a"), None, None, None).unwrap(),
+            update_body(Some("a"), None, None, None, None).unwrap(),
             json!({"content": "a"})
         );
         assert_eq!(
-            update_body(None, Some("memo"), Some("明日"), None).unwrap(),
+            update_body(None, Some("memo"), Some("明日"), None, None).unwrap(),
             json!({"description": "memo", "due_string": "明日"})
         );
     }
@@ -3881,7 +4098,7 @@ mod tests {
     #[test]
     fn update_body_clears_the_due_date_with_an_empty_string() {
         assert_eq!(
-            update_body(None, None, Some("  "), None).unwrap(),
+            update_body(None, None, Some("  "), None, None).unwrap(),
             json!({"due_string": "no date"})
         );
     }
@@ -3889,31 +4106,63 @@ mod tests {
     #[test]
     fn update_body_keeps_an_empty_description() {
         assert_eq!(
-            update_body(None, Some(""), None, None).unwrap(),
+            update_body(None, Some(""), None, None, None).unwrap(),
             json!({"description": ""})
         );
     }
 
     #[test]
     fn update_body_refuses_an_empty_name_and_no_fields() {
-        assert!(update_body(Some(" "), None, None, None).is_err());
-        assert!(update_body(None, None, None, None).is_err());
+        assert!(update_body(Some(" "), None, None, None, None).is_err());
+        assert!(update_body(None, None, None, None, None).is_err());
     }
 
     #[test]
     fn update_body_sends_the_labels_and_an_empty_list_removes_them_all() {
         let two = ["a".to_owned(), "b c".to_owned()];
         assert_eq!(
-            update_body(None, None, None, Some(&two)).unwrap(),
+            update_body(None, None, None, Some(&two), None).unwrap(),
             json!({"labels": ["a", "b c"]})
         );
         assert_eq!(
-            update_body(None, None, None, Some(&[])).unwrap(),
+            update_body(None, None, None, Some(&[]), None).unwrap(),
             json!({"labels": []})
         );
         assert_eq!(
-            update_body(Some("x"), None, None, Some(&two[..1])).unwrap(),
+            update_body(Some("x"), None, None, Some(&two[..1]), None).unwrap(),
             json!({"content": "x", "labels": ["a"]})
+        );
+    }
+
+    #[test]
+    fn update_body_flips_priority_and_refuses_out_of_range() {
+        assert_eq!(
+            update_body(None, None, None, None, Some(1)).unwrap(),
+            json!({"priority": 4})
+        );
+        assert_eq!(
+            update_body(None, None, None, None, Some(2)).unwrap(),
+            json!({"priority": 3})
+        );
+        assert_eq!(
+            update_body(None, None, None, None, Some(3)).unwrap(),
+            json!({"priority": 2})
+        );
+        assert_eq!(
+            update_body(None, None, None, None, Some(4)).unwrap(),
+            json!({"priority": 1})
+        );
+        assert_eq!(
+            update_body(None, None, None, None, Some(0)).unwrap_err(),
+            "優先度は 1〜4 で指定してください"
+        );
+        assert_eq!(
+            update_body(None, None, None, None, Some(5)).unwrap_err(),
+            "優先度は 1〜4 で指定してください"
+        );
+        assert_eq!(
+            update_body(Some("x"), None, Some("明日"), None, Some(2)).unwrap(),
+            json!({"content": "x", "due_string": "明日", "priority": 3})
         );
     }
 
@@ -4001,7 +4250,15 @@ mod tests {
             api_label("L1", "仕事", "berry_red", 1),
             api_label("L3", "未使用", "nope", 3),
         ];
-        let t = build_todo(vec![], personal, tasks, &[], date("2026-10-29"), &jst());
+        let t = build_todo(
+            vec![],
+            personal,
+            tasks,
+            &[],
+            &[],
+            date("2026-10-29"),
+            &jst(),
+        );
         let got: Vec<_> = t
             .labels
             .iter()
@@ -4364,6 +4621,7 @@ mod tests {
             vec![],
             vec![],
             &[],
+            &[],
             date("2026-10-29"),
             &jst(),
         );
@@ -4419,6 +4677,7 @@ mod tests {
             vec![project("a", "A", "", false, 1), child("a", "c", 1)],
             vec![],
             vec![],
+            &[],
             &[],
             date("2026-10-29"),
             &jst(),
@@ -4646,6 +4905,7 @@ mod tests {
             vec![],
             data.tasks,
             &done,
+            &[],
             date("2026-10-29"),
             &jst(),
         );
@@ -4665,7 +4925,15 @@ mod tests {
         let tasks = vec![task(
             json!({"id": "t1", "content": "a", "project_id": "p1", "priority": 4, "due": {"date": "2026-10-29", "string": "today"}}),
         )];
-        build_todo(projects, vec![], tasks, &[], date("2026-10-29"), &jst())
+        build_todo(
+            projects,
+            vec![],
+            tasks,
+            &[],
+            &[],
+            date("2026-10-29"),
+            &jst(),
+        )
     }
 
     #[test]
@@ -5534,6 +5802,7 @@ mod tests {
                 ),
             ],
             &[],
+            &[],
             date("2026-10-29"),
             &jst(),
         )
@@ -5602,6 +5871,7 @@ mod tests {
             ],
             vec![],
             tasks,
+            &[],
             &[],
             date("2026-10-29"),
             &jst(),
@@ -5701,6 +5971,7 @@ mod tests {
                 vec![],
                 vec![parent, sub],
                 &[done],
+                &[],
                 date("2026-10-29"),
                 &jst(),
             )
@@ -5708,5 +5979,208 @@ mod tests {
         let hits = search_todo(&todo, "手続き");
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].task_id, "s");
+    }
+
+    #[test]
+    fn reminders_sync_full_incremental_and_unchanged() {
+        let mut data = SyncData::default();
+        let mut done = Vec::new();
+        let full = sync_res(json!({
+            "sync_token": "t1",
+            "full_sync": true,
+            "items": [{"id": "k1", "content": "task"}],
+            "reminders": [
+                {"id": "r1", "item_id": "k1", "type": "relative", "minute_offset": 30},
+                {"id": "r2", "item_id": "k1", "type": "absolute", "due": {"date": "2026-11-05T15:00:00"}},
+                {"id": "r3", "item_id": "k1", "type": "relative", "minute_offset": 10, "is_deleted": true},
+            ],
+        }));
+        assert!(!full.is_unchanged());
+        apply_sync(&mut data, &mut done, full);
+        let ids: Vec<_> = data.reminders.iter().map(|r| r.id.as_str()).collect();
+        assert_eq!(ids, ["r1", "r2"]);
+
+        let empty = sync_res(json!({"sync_token": "t2", "full_sync": false}));
+        assert!(empty.is_unchanged());
+
+        let inc = sync_res(json!({
+            "sync_token": "t3",
+            "full_sync": false,
+            "reminders": [
+                {"id": "r1", "item_id": "k1", "type": "relative", "minute_offset": 60},
+                {"id": "r2", "item_id": "k1", "type": "absolute", "is_deleted": true},
+                {"id": "r4", "item_id": "k1", "type": "relative", "minute_offset": 0},
+            ],
+        }));
+        assert!(!inc.is_unchanged());
+        apply_sync(&mut data, &mut done, inc);
+        let got: Vec<_> = data
+            .reminders
+            .iter()
+            .map(|r| (r.id.as_str(), r.minute_offset))
+            .collect();
+        assert_eq!(got, [("r1", Some(60)), ("r4", Some(0))]);
+    }
+
+    #[test]
+    fn build_todo_attaches_relative_and_absolute_reminders_and_skips_location() {
+        let reminders: Vec<ApiReminder> = serde_json::from_value(json!([
+            {"id": "r1", "item_id": "k1", "type": "relative", "minute_offset": 30},
+            {"id": "r2", "item_id": "k1", "type": "absolute", "due": {"date": "2026-11-05T15:30:00"}},
+            {"id": "r3", "item_id": "k1", "type": "location"},
+            {"id": "r4", "item_id": "k2", "type": "absolute", "due": {"date": "2026-11-06"}},
+        ]))
+        .unwrap();
+        let todo = build_todo(
+            vec![],
+            vec![],
+            vec![
+                task(json!({"id": "k1", "content": "A"})),
+                task(json!({"id": "k2", "content": "B"})),
+            ],
+            &[],
+            &reminders,
+            date("2026-10-29"),
+            &jst(),
+        );
+        assert_eq!(
+            todo.tasks[0].reminders,
+            vec![
+                ReminderItem {
+                    id: "r1".into(),
+                    kind: "relative".into(),
+                    minute_offset: Some(30),
+                    due_date: None,
+                    due_time: None,
+                },
+                ReminderItem {
+                    id: "r2".into(),
+                    kind: "absolute".into(),
+                    minute_offset: None,
+                    due_date: Some("2026-11-05".into()),
+                    due_time: Some("15:30".into()),
+                },
+            ]
+        );
+        assert_eq!(
+            todo.tasks[1].reminders,
+            vec![ReminderItem {
+                id: "r4".into(),
+                kind: "absolute".into(),
+                minute_offset: None,
+                due_date: Some("2026-11-06".into()),
+                due_time: None,
+            }]
+        );
+    }
+
+    #[test]
+    fn old_cache_without_reminders_reads_as_empty() {
+        let raw = json!({
+            "fetched_at": "2026-10-29T00:00:00Z",
+            "todo": {
+                "projects": [],
+                "tasks": [{
+                    "id": "k1",
+                    "content": "old",
+                    "description": "",
+                    "projectId": "p1",
+                    "priority": 4,
+                    "due": null,
+                    "bucket": "none",
+                    "subtasks": [],
+                    "subDone": 0,
+                    "subTotal": 0,
+                    "mail": null,
+                    "parent": null,
+                }]
+            }
+        });
+        let cached: CacheFile = serde_json::from_value(raw).unwrap();
+        assert!(cached.todo.tasks[0].reminders.is_empty());
+    }
+
+    #[test]
+    fn reminder_add_commands_builds_relative_and_absolute_payloads() {
+        let rel = reminder_add_commands("k1", "relative", Some(30), None, "u1", "t1").unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&rel).unwrap(),
+            json!([{
+                "type": "reminder_add",
+                "temp_id": "t1",
+                "uuid": "u1",
+                "args": { "item_id": "k1", "type": "relative", "minute_offset": 30 },
+            }])
+        );
+
+        let abs_dt = reminder_add_commands(
+            "k1",
+            "absolute",
+            None,
+            Some("2026-12-05T15:00:00"),
+            "u2",
+            "t2",
+        )
+        .unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&abs_dt).unwrap(),
+            json!([{
+                "type": "reminder_add",
+                "temp_id": "t2",
+                "uuid": "u2",
+                "args": { "item_id": "k1", "type": "absolute", "due": { "date": "2026-12-05T15:00:00" } },
+            }])
+        );
+
+        let abs_hm =
+            reminder_add_commands("k1", "absolute", None, Some("2026-12-05 09:30"), "u3", "t3")
+                .unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&abs_hm).unwrap()[0]["args"]["due"]["date"],
+            "2026-12-05T09:30:00"
+        );
+
+        let abs_d =
+            reminder_add_commands("k1", "absolute", None, Some("2026-12-05"), "u4", "t4").unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&abs_d).unwrap()[0]["args"]["due"]["date"],
+            "2026-12-05"
+        );
+    }
+
+    #[test]
+    fn reminder_commands_reject_invalid_ids_and_values() {
+        for bad in ["", "../x", "a b"] {
+            assert!(reminder_add_commands(bad, "relative", Some(10), None, "u", "t").is_err());
+            assert!(reminder_delete_commands(bad, "u").is_err());
+        }
+        assert!(reminder_add_commands("k1", "location", Some(10), None, "u", "t").is_err());
+        assert!(reminder_add_commands("k1", "relative", None, None, "u", "t").is_err());
+        assert!(reminder_add_commands("k1", "relative", Some(-1), None, "u", "t").is_err());
+        assert!(reminder_add_commands(
+            "k1",
+            "relative",
+            Some(MAX_REMINDER_OFFSET + 1),
+            None,
+            "u",
+            "t"
+        )
+        .is_err());
+        assert!(reminder_add_commands("k1", "absolute", None, None, "u", "t").is_err());
+        assert!(reminder_add_commands("k1", "absolute", None, Some(""), "u", "t").is_err());
+        assert!(reminder_add_commands("k1", "absolute", None, Some("tomorrow"), "u", "t").is_err());
+        assert!(
+            reminder_add_commands("k1", "absolute", None, Some("2026-13-40"), "u", "t").is_err()
+        );
+
+        let del = reminder_delete_commands("r123", "u5").unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&del).unwrap(),
+            json!([{
+                "type": "reminder_delete",
+                "uuid": "u5",
+                "args": { "id": "r123" },
+            }])
+        );
     }
 }

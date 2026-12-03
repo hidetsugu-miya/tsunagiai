@@ -7,6 +7,7 @@ pub mod claude;
 pub mod claude_auth;
 pub mod claude_code;
 pub mod database;
+pub mod decision_pages;
 mod disk_cache;
 pub mod fonts;
 pub mod formation;
@@ -36,6 +37,7 @@ pub mod mail_attach;
 pub mod mail_send;
 pub mod markdown_patch;
 pub mod mcp_auth;
+pub mod mcp_skills;
 pub mod notion;
 pub mod orca;
 pub mod orca_attach;
@@ -404,6 +406,8 @@ pub fn run() {
             todoist::todoist_archive_project,
             todoist::todoist_delete_project,
             todoist::todoist_move_project,
+            todoist::todoist_add_reminder,
+            todoist::todoist_delete_reminder,
             todoist::todoist_comments,
             todoist::todoist_upload,
             todoist::todoist_add_comment,
@@ -651,6 +655,11 @@ pub fn run() {
             formation_message::formation_instructed,
             formation_page::formation_page_read,
             formation_page::formation_page_image,
+            decision_pages::decision_pages_list,
+            decision_pages::decision_page_open,
+            decision_pages::decision_page_read,
+            decision_pages::decision_page_image,
+            decision_pages::decision_page_answer,
             formation_drops::formation_attach_file,
             formation_reply::formation_page_answer,
             formation_remote::formation_consents,

@@ -21,6 +21,7 @@ import type { DatabaseSchemaTable } from "../ts/bindings/DatabaseSchemaTable";
 import type { DatabaseStructure } from "../ts/bindings/DatabaseStructure";
 import type { DatabaseTable } from "../ts/bindings/DatabaseTable";
 import type { DecisionPage } from "../ts/bindings/DecisionPage";
+import type { DecisionPageRecord } from "../ts/bindings/DecisionPageRecord";
 import type { EmojiCatalog } from "../ts/bindings/EmojiCatalog";
 import type { EnvironmentsView } from "../ts/bindings/EnvironmentsView";
 import type { FontSettings } from "../ts/bindings/FontSettings";
@@ -57,6 +58,7 @@ import type { PopoutPage } from "../ts/bindings/PopoutPage";
 import type { PopoutTab } from "../ts/bindings/PopoutTab";
 import type { ScreenAnswer } from "../ts/bindings/ScreenAnswer";
 import type { Reaction } from "../ts/bindings/Reaction";
+import type { ReminderItem } from "../ts/bindings/ReminderItem";
 import type { ResponseStatus } from "../ts/bindings/ResponseStatus";
 import type { Skill } from "../ts/bindings/Skill";
 import type { SlackLoad } from "../ts/bindings/SlackLoad";
@@ -449,7 +451,10 @@ export const task = (id: string, content: string, projectId: string, bucket: "ov
   parent: null,
   url: `https://app.todoist.com/app/task/${id}`,
   labels: [],
+  reminders: [],
 });
+
+export type { ReminderItem };
 
 // What `todoist_search` answers for `t` (T-9): `parts` says where the words hit; none hit anywhere by default. Only the ID of the task goes; the screen has the task.
 export const taskHit = (t: TaskItem, projectName: string, parts: Partial<Pick<TaskHit, "name" | "description" | "labels">> = {}): TaskHit => ({
@@ -849,6 +854,19 @@ export const formationChild = (name: string, state: FormationState, extra: Parti
 // A message between the leader and a child as `formation_messages` answers it (A-37, #1085). `seconds` is how long ago it was sent.
 export const formationMessage = (from: string, to: string, seconds: number, line = "続けてください"): FormationMessage => ({ from, to, atMs: Date.now() - seconds * 1000, line });
 
+// A standalone decision page record as `decision_pages_list` answers it (A-55).
+export const decisionPageRecord = (id: string, title: string, extra: Partial<DecisionPageRecord> = {}): DecisionPageRecord => ({
+  id,
+  environment: "local",
+  terminal: "term_a",
+  worktree: "/work/example-app",
+  file: "/work/example-app/page.json",
+  title,
+  at: Date.now() - 60_000,
+  answered_at: null,
+  ...extra,
+});
+
 // A decision page as `formation_page_read` answers it (A-41): an `open-questions` page with nothing on it, which `extra` fills in.
 export const decisionPage = (extra: Partial<DecisionPage> = {}): DecisionPage => ({
   pageKind: "open-questions",
@@ -875,6 +893,12 @@ export const decisionPage = (extra: Partial<DecisionPage> = {}): DecisionPage =>
   withdrawnNeedsUserDecision: [],
   noticed: [],
   qualityLoop: null,
+  pr: null,
+  overview: null,
+  assessment: null,
+  mustFix: [],
+  recommendations: [],
+  notPosted: null,
   ...extra,
 });
 
@@ -896,6 +920,7 @@ export const decisionCard = (number: string, extra: Partial<Card> = {}): Card =>
   occurrence: null,
   conditions: [],
   choiceDetails: {},
+  freeOnly: false,
   ...extra,
 });
 

@@ -4,7 +4,7 @@ import type { OrcaSaved } from "../../ts/bindings/OrcaSaved";
 import type { OrcaStarted } from "../../ts/bindings/OrcaStarted";
 import type { PaneLayout } from "../../ts/bindings/PaneLayout";
 import type { PaneNode } from "../../ts/bindings/PaneNode";
-import { askScreen, boot, callsOf, claudeReady, chooseAppearance, chooseOption, chooseTheme, copiedTexts, count, databaseRecords, fire, formationEntry, formationList, fontSettings, holds, huge, image, inbox, isoDate, jiraDetail, jiraProject, listedChild, logged, mock, note, onceId, orcaRow, orcaTerminal, orcaWorktree, PNG, popoutTab, rejects, release, sendClaudeCode, sendClaudeCodeAttach, sendPopout, sendStream, sendTerm, setClock, slackLoad, setDark, stubClipboard, terminalThemes, textsOf, timers, todoData, waitForCalls, waitForCard, waitForCount, WARN_CARDS, CARD, CARDS } from "../support";
+import { askScreen, boot, callsOf, claudeReady, chooseAppearance, chooseOption, chooseTheme, copiedTexts, count, databaseRecords, decisionPageRecord, fire, formationEntry, formationList, fontSettings, holds, huge, image, inbox, isoDate, jiraDetail, jiraProject, listedChild, logged, mock, note, onceId, orcaRow, orcaTerminal, orcaWorktree, PNG, popoutTab, rejects, release, sendClaudeCode, sendClaudeCodeAttach, sendPopout, sendStream, sendTerm, setClock, slackLoad, setDark, stubClipboard, terminalThemes, textsOf, timers, todoData, waitForCalls, waitForCard, waitForCount, WARN_CARDS, CARD, CARDS } from "../support";
 import { beside, claudeTab, CONTENT, filesToggle, onThisMachine, openOrca, orcaOverview, pickItem, project, sample, selectedTab, showAgain, streamList, studio, tabOf, tabTitles, typeIn, waitForText, worktrees } from "../orca-support";
 
 // example-app with a second worktree, so that the plus asks which one (A-16); example-api keeps its one.
@@ -6475,5 +6475,135 @@ describe("orca: running plugin tabs (A-8, A-51)", () => {
     await $("#nav-orca").click();
     await waitForCount("#orca-feed .orca-project", 2);
     expect(await count('#orca-feed .orca-project[aria-pressed="true"]')).toBe(0);
+  });
+});
+
+describe("orca: pending decision pages (A-55)", () => {
+  it("hides the pending section when empty, lists local and saved-environment pages above formations, opens/focuses popout on click, and removes on close after answer", async () => {
+    await openOrca(orcaOverview(sample(), worktrees()), { decision_pages_list: [] });
+    await expect($("#orca-decision-pages")).not.toBeDisplayed();
+
+    const localRec = decisionPageRecord("page-local", "ローカルのレビュー", { worktree: "/work/example-app" });
+    const remoteRec = decisionPageRecord("page-remote", "リモートのレビュー", { environment: "Studio", worktree: "/home/dev/workspace/api" });
+    await openOrca(orcaOverview(sample(), worktrees()), { decision_pages_list: [localRec, remoteRec] });
+
+    await expect($("#orca-decision-pages")).toBeDisplayed();
+    await expect($("#orca-decision-pages-title")).toHaveText("判断待ち 2");
+    await waitForCount("#orca-decision-pages-feed .orca-decision-row", 2);
+    expect(await textsOf("#orca-decision-pages-feed .orca-decision-title")).toEqual(["ローカルのレビュー", "リモートのレビュー"]);
+    expect(await textsOf("#orca-decision-pages-feed .orca-decision-sub")).toEqual(["example-app", "api ・ Studio"]);
+    const aboveFormations = await browser.execute(() => {
+      const dp = document.getElementById("orca-decision-pages")!.getBoundingClientRect();
+      const fm = document.getElementById("orca-formations")!.getBoundingClientRect();
+      return dp.bottom <= fm.top + 1;
+    });
+    expect(aboveFormations).toBe(true);
+
+    // Click opens a popout window; clicking again focuses the open window instead of opening a second.
+    const opened = await mock("orca_popout_open", "tab-1");
+    const focused = await mock("orca_popout_focus", null);
+    await $('#orca-decision-pages-feed .orca-decision-row[data-id="page-local"]').click();
+    expect(await waitForCalls(opened)).toEqual([
+      {
+        tab: {
+          tab: "dpage:page-local",
+          project: "dpage",
+          title: "ローカルのレビュー",
+          status: "question",
+          label: "判断待ち",
+          environment: null,
+          files: null,
+          content: { kind: "decisionPage", id: "page-local" },
+        },
+      },
+    ]);
+    await $('#orca-decision-pages-feed .orca-decision-row[data-id="page-local"]').click();
+    expect(await waitForCalls(focused)).toEqual([{ tab: "dpage:page-local" }]);
+    expect(await callsOf(opened)).toHaveLength(1);
+
+    // When the popout closes after answering, the main window ends it and refreshes the pending list.
+    await mock("decision_pages_list", [remoteRec]);
+    const ended = await mock("orca_popout_end", null);
+    await sendPopout({ kind: "close", tab: "dpage:page-local" });
+    expect(await waitForCalls(ended)).toEqual([{ tab: "dpage:page-local" }]);
+    await waitForCount("#orca-decision-pages-feed .orca-decision-row", 1);
+    await expect($("#orca-decision-pages-title")).toHaveText("判断待ち 1");
+    expect(await textsOf("#orca-decision-pages-feed .orca-decision-title")).toEqual(["リモートのレビュー"]);
+  });
+
+  it("handles decision-page-open screen bridge writes, forwards environment, refreshes pending list, and opens a popout window", async () => {
+    await openOrca(orcaOverview(sample(), worktrees()), { decision_pages_list: [] });
+    await expect($("#orca-decision-pages")).not.toBeDisplayed();
+
+    const localRec = decisionPageRecord("page-mcp-1", "MCP のレビュー", { worktree: "/work/example-app", file: "/work/example-app/review.json", terminal: "term_caller" });
+    const openCall = await mock("decision_page_open", localRec);
+    await mock("decision_pages_list", [localRec]);
+    const popout = await mock("orca_popout_open", "tab-1");
+
+    expect(
+      await askScreen("write", "decision-page-open", {
+        worktree: "/work/example-app",
+        file: "/work/example-app/review.json",
+        terminal: "term_caller",
+      }),
+    ).toEqual({ ok: true });
+
+    expect(await callsOf(openCall)).toEqual([
+      {
+        worktree: "/work/example-app",
+        file: "/work/example-app/review.json",
+        terminal: "term_caller",
+        environment: null,
+      },
+    ]);
+    expect(await waitForCalls(popout)).toEqual([
+      {
+        tab: {
+          tab: "dpage:page-mcp-1",
+          project: "dpage",
+          title: "MCP のレビュー",
+          status: "question",
+          label: "判断待ち",
+          environment: null,
+          files: null,
+          content: { kind: "decisionPage", id: "page-mcp-1" },
+        },
+      },
+    ]);
+    await waitForCount("#orca-decision-pages-feed .orca-decision-row", 1);
+    expect(await textsOf("#orca-decision-pages-feed .orca-decision-title")).toEqual(["MCP のレビュー"]);
+
+    // Propagates saved environment from a push to decision_page_open.
+    const remoteRec = decisionPageRecord("page-mcp-2", "リモートの判断", { environment: "Studio", worktree: "/home/dev/api", file: "/home/dev/api/page.json", terminal: "term_remote" });
+    const remoteCall = await mock("decision_page_open", remoteRec);
+    await mock("decision_pages_list", [localRec, remoteRec]);
+    expect(
+      await askScreen("write", "decision-page-open", {
+        worktree: "/home/dev/api",
+        file: "/home/dev/api/page.json",
+        terminal: "term_remote",
+        environment: "Studio",
+      }),
+    ).toEqual({ ok: true });
+    expect(await callsOf(remoteCall)).toEqual([
+      {
+        worktree: "/home/dev/api",
+        file: "/home/dev/api/page.json",
+        terminal: "term_remote",
+        environment: "Studio",
+      },
+    ]);
+
+    // Refuses when Rust rejects, and opens no window.
+    await mock("decision_page_open", rejects("呼び出し元のターミナル ID が正しくありません"));
+    const popoutAfter = await mock("orca_popout_open", "tab-3");
+    expect(
+      await askScreen("write", "decision-page-open", {
+        worktree: "/work/example-app",
+        file: "/work/example-app/review.json",
+        terminal: "bad",
+      }),
+    ).toEqual({ ok: false, error: "呼び出し元のターミナル ID が正しくありません" });
+    expect(await callsOf(popoutAfter)).toEqual([]);
   });
 });

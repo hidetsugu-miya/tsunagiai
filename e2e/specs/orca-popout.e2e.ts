@@ -7,7 +7,7 @@ import type { OrcaGitChange } from "../../ts/bindings/OrcaGitChange";
 import type { OrcaSaved } from "../../ts/bindings/OrcaSaved";
 import type { PopoutTab } from "../../ts/bindings/PopoutTab";
 import { charBoxes, CONTENT, typeIn, waitForText } from "../orca-support";
-import { account, boot, callsOf, claudeReady, copiedTexts, count, databaseCell, databaseColumn, databaseRecords, databaseSqlResult, databaseStructure, fire, image, jiraBoard, jiraIssue, jiraIssues, jiraSprint, mock, note, onceId, PNG, popoutTab, rejects, sendPopoutClose, sendPopoutTab, sendPopoutTodoRead, sendTerm, stubClipboard, textsOf, threadDetail, threadLoaded, timers, todoData, waitForCalls, waitForCount, CARD } from "../support";
+import { account, boot, callsOf, claudeReady, copiedTexts, count, databaseCell, databaseColumn, databaseRecords, databaseSqlResult, databaseStructure, decisionCard, decisionPage, fire, image, jiraBoard, jiraIssue, jiraIssues, jiraSprint, mock, note, onceId, PNG, popoutTab, rejects, sendPopoutClose, sendPopoutTab, sendPopoutTodoRead, sendTerm, stubClipboard, textsOf, threadDetail, threadLoaded, timers, todoData, waitForCalls, waitForCount, CARD } from "../support";
 
 type Bridge = { __TAURI_INTERNALS__: { invoke: (command: string, args: object) => Promise<unknown> }; __TAURI__: { core: { Channel: new () => object } } };
 type RealSlot = { done: boolean; value?: unknown };
@@ -763,8 +763,8 @@ describe("orca: the window of a tab (A-46)", () => {
       await expect($("#popout-term")).not.toBeDisplayed();
       await expect($("#popout-file")).not.toBeDisplayed();
       expect(await count(".orca-term, .orca-diff")).toBe(0);
-      // The detail of the screen, with what the window leaves out: no linked mail, and the project, the date and the labels beside it.
-      expect(await textsOf("#todo-detail .field-label")).toEqual(["プロジェクト", "日付", "ラベル"]);
+      // The detail of the screen, with what the window leaves out: no linked mail, and the project, the date, the priority, the labels and the reminders beside it.
+      expect(await textsOf("#todo-detail .field-label")).toEqual(["プロジェクト", "日付", "優先度", "ラベル", "リマインダー"]);
       expect(await count("#todo-detail .mail-link")).toBe(0);
       expect(await count("#popout-head button")).toBe(2);
     });
@@ -1298,6 +1298,105 @@ describe("orca: the window of a tab (A-46)", () => {
       expect(await real("orca_popout_open", { tab: { ...mailTab("../t1"), content: { kind: "mail", account, id: "../t1" }, tab: `mail:${account}/../t1` } })).toEqual({ refused: "メールが正しくありません" });
       expect(await real("orca_popout_open", { tab: { ...mailTab("t1"), environment: "env1" } })).toEqual({ refused: "メールのタブが正しくありません" });
       expect(await real("orca_popout_open", { tab: { ...mailTab("t1"), files: { path: "/work/a", label: "a", branch: null } } })).toEqual({ refused: "メールのタブが正しくありません" });
+    });
+  });
+
+  describe("a standalone decision page (A-55)", () => {
+    const dpageTab = (id = "page-1", title = "検索の修正レビュー"): PopoutTab => ({
+      tab: `dpage:${id}`,
+      project: "dpage",
+      title,
+      status: "question",
+      label: "判断待ち",
+      environment: null,
+      files: null,
+      content: { kind: "decisionPage", id },
+    });
+
+    const reviewPage = () =>
+      decisionPage({
+        pageKind: "pr-code-review",
+        subject: "code",
+        contextLabel: "PR コードレビュー",
+        title: "検索の修正レビュー",
+        what: "空の検索語での全件読み込みを防ぎます。",
+        pr: { url: "https://github.com/example/repo/pull/12" },
+        mustFix: [
+          decisionCard("MF-1", {
+            kind: "post-candidate",
+            title: "空の検索語",
+            summary: "空の検索語で全件を読み込みます。",
+            recommendation: "post",
+            recommendationReason: "本番で負荷が高くなります。",
+            blocks: [{ type: "literal", text: "空のときは検索しないでください。" }],
+          }),
+        ],
+      });
+
+    it("draws decision_page_read without right pane or restore button, and sends answers via decision_page_answer", async () => {
+      await openWindow(dpageTab("page-1"), {
+        decision_page_read: reviewPage(),
+      });
+      await expect($("#popout-decision-page")).toBeDisplayed();
+      await expect($("#popout-term")).not.toBeDisplayed();
+      await expect($("#popout-file")).not.toBeDisplayed();
+      await expect($("#popout-todo")).not.toBeDisplayed();
+      await expect($("#popout-mail")).not.toBeDisplayed();
+      await expect($("#popout-modes")).not.toBeDisplayed();
+      await expect($("#popout-restore")).not.toBeDisplayed();
+      await expect($("#orca-files")).not.toBeDisplayed();
+      await expect($("#popout-name")).toHaveText("検索の修正レビュー");
+      expect(await waitForCalls("decision_page_read")).toEqual([{ id: "page-1" }]);
+
+      await expect($("#popout-decision-page .fp-title")).toHaveText("検索の修正レビュー");
+      expect(await count("#popout-decision-page .fp-from")).toBe(0);
+      await expect($("#popout-decision-page .fp-send-btn")).toHaveText("送る");
+
+      const answer = await mock("decision_page_answer", null);
+      const closed = await mock("orca_popout_close", null);
+      await $('#popout-decision-page .fp-card[data-card="MF-1"] input[value="post"]').click();
+      await $('#popout-decision-page .fp-verdict input[value="approve"]').click();
+      await $("#popout-decision-page .fp-send-btn").click();
+
+      expect(await waitForCalls(answer)).toEqual([
+        {
+          id: "page-1",
+          answers: [{ card: "MF-1", choice: "post", note: "", provisional: false }],
+          verdict: "approve",
+          revision: "",
+        },
+      ]);
+      expect(await waitForCalls(closed)).toHaveLength(1);
+    });
+
+    it("shows an error card and keeps answers when decision_page_answer fails", async () => {
+      await openWindow(dpageTab("page-2"), {
+        decision_page_read: reviewPage(),
+      });
+      await waitForCalls("decision_page_read");
+      await expect($("#popout-decision-page .fp-title")).toHaveText("検索の修正レビュー");
+
+      const answer = await mock("decision_page_answer", rejects("呼び出し元のターミナルが見つかりません"));
+      const closed = await mock("orca_popout_close", null);
+      await $('#popout-decision-page .fp-card[data-card="MF-1"] input[value="post"]').click();
+      await $('#popout-decision-page .fp-verdict input[value="approve"]').click();
+      await $("#popout-decision-page .fp-send-btn").click();
+
+      await waitForCalls(answer);
+      await expect($(CARD)).toHaveText("呼び出し元のターミナルが見つかりません");
+      expect(await callsOf(closed)).toEqual([]);
+      expect(await $('#popout-decision-page .fp-card[data-card="MF-1"] input[value="post"]').isSelected()).toBe(true);
+      expect(await $('#popout-decision-page .fp-verdict input[value="approve"]').isSelected()).toBe(true);
+      await expect($("#popout-decision-page .fp-send-btn")).toBeEnabled();
+    });
+
+    it("rejects invalid decision page popout inputs in Rust", async () => {
+      await browser.switchToWindow("main");
+      expect(await real("orca_popout_open", { tab: { ...dpageTab("../bad"), tab: "dpage:../bad" } })).toEqual({ refused: "判断ページの ID が正しくありません" });
+      expect(await real("orca_popout_open", { tab: { ...dpageTab("page-1"), tab: "dpage:other" } })).toEqual({ refused: "判断ページのタブが正しくありません" });
+      expect(await real("orca_popout_open", { tab: { ...dpageTab("page-1"), project: "proj_a" } })).toEqual({ refused: "判断ページのタブが正しくありません" });
+      expect(await real("orca_popout_open", { tab: { ...dpageTab("page-1"), environment: "Studio" } })).toEqual({ refused: "判断ページのタブが正しくありません" });
+      expect(await real("orca_popout_open", { tab: { ...dpageTab("page-1"), files: { path: "/work/a", label: "a", branch: null } } })).toEqual({ refused: "判断ページのタブが正しくありません" });
     });
   });
 });

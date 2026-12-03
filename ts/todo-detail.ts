@@ -1,14 +1,14 @@
 // The detail of one task, drawn into a box (T-1; the Todo screen draws the selected tab, T-10): its name, description, linked mail and subtasks, and beside them its project and due date.
 import type { TaskItem } from "./bindings/TaskItem";
 import { composing, onEnter, tag } from "./dom.js";
-import { addDays, isoDate, WEEKDAYS } from "./format.js";
-import { CLOSE_SVG, COMMENT_SVG, COPY_SVG, DATE_SVG, FOLDER_SVG, MAIL_SVG, OUTDENT_SVG, PLUS_SVG, RETURN_SVG, SUB_SVG, TAG_SVG } from "./icons.js";
+import { addDays, isoDate, pad2, WEEKDAYS } from "./format.js";
+import { BELL_SVG, CLOCK_SVG, CLOSE_SVG, COMMENT_SVG, COPY_SVG, DATE_SVG, FLAG_SVG, FOLDER_SVG, MAIL_SVG, OUTDENT_SVG, PLUS_SVG, RETURN_SVG, SUB_SVG, TAG_SVG, withClass } from "./icons.js";
 import { rowButton } from "./inbox-rows.js";
 import { closeMenu, openMenu, showMenu } from "./menu.js";
 import { commentsSection, fitCommentInput } from "./todo-comments.js";
-import { accountSet, dueLabel, isTaskWindow, linkedMail, markdownHtml, PRIORITY_COLORS, projectName, projectOf, todoState } from "./todo-data.js";
+import { accountSet, dueLabel, isTaskWindow, linkedMail, markdownHtml, PRIORITY_COLORS, projectName, projectOf, reminderLabel, todoState } from "./todo-data.js";
 import { checkBox, descLine, gripOf, metaChip, openMailFromTodo } from "./todo-list.js";
-import { createLabel, moveTask, saveTask, setTaskDone, todoCall } from "./todo-write.js";
+import { addReminder, createLabel, deleteReminder, moveTask, saveTask, setTaskDone, todoCall } from "./todo-write.js";
 import { openTodoTab } from "./todo.js";
 import { copyText } from "./view.js";
 
@@ -76,16 +76,66 @@ export interface DueEdit {
   commit: (dueString: string, outside?: boolean) => void;
 }
 
-// The due popover opens a text field taking Todoist's natural language ("明日 15時", "毎週月曜"; empty clears the due date) over a month to pick a day from.
-// A one-off due date is written "2026-11-02 12:00", which Todoist reads back as is; a repeat keeps Todoist's text, which a date cannot hold.
+// Half-hour time choices ("00:00" to "23:30") for the due popover's time select.
+const TIME_SLOTS: readonly string[] = Array.from({ length: 48 }, (_, i) => `${pad2(Math.floor(i / 2))}:${i % 2 ? "30" : "00"}`);
+
+// Builds the quick-pick rows (today, tomorrow, weekend, no date) for the due popover.
+function dueQuickRows(todayIso: string, pickDate: (iso: string) => void, clear: () => void) {
+  const today = addDays(todayIso, 0);
+  const tomorrow = addDays(todayIso, 1);
+  // Next Saturday (1–7 days ahead; on Saturday itself, next week's Saturday so it differs from 今日).
+  const weekend = addDays(todayIso, (6 - today.getDay() + 7) % 7 || 7);
+  const rows: { key: string; label: string; wd?: string; pick: () => void }[] = [
+    { key: "today", label: "今日", wd: WEEKDAYS[today.getDay()], pick: () => pickDate(todayIso) },
+    { key: "tomorrow", label: "明日", wd: WEEKDAYS[tomorrow.getDay()], pick: () => pickDate(isoDate(tomorrow)) },
+    { key: "weekend", label: "今週末", wd: WEEKDAYS[weekend.getDay()], pick: () => pickDate(isoDate(weekend)) },
+    { key: "none", label: "日付なし", pick: clear },
+  ];
+  const box = tag("div", "due-quick");
+  for (const r of rows) {
+    const b = tag("button", "due-quick-btn");
+    b.type = "button";
+    b.dataset.quick = r.key;
+    b.append(tag("span", "due-quick-label", r.label));
+    if (r.wd) b.append(tag("span", "due-quick-wd", r.wd));
+    b.onclick = r.pick;
+    box.append(b);
+  }
+  return box;
+}
+
+// Builds the time row (clock icon + select) for the due popover.
+// Includes 30-minute steps ("00:00"–"23:30"); if `current` is off-step (e.g. "15:15"), inserts it in ascending order.
+function dueTimeRow(current: string | null, onChange: (time: string) => void) {
+  const row = tag("div", "due-time");
+  row.insertAdjacentHTML("beforeend", CLOCK_SVG);
+  const select = tag("select", "due-time-select");
+  select.setAttribute("aria-label", "時刻");
+  const none = tag("option", "", "時刻なし");
+  none.value = "";
+  select.append(none);
+  const times = current && !TIME_SLOTS.includes(current) ? [...TIME_SLOTS, current].sort() : TIME_SLOTS;
+  for (const t of times) {
+    const opt = tag("option", "", t);
+    opt.value = t;
+    select.append(opt);
+  }
+  select.value = current ?? "";
+  select.onchange = () => onChange(select.value);
+  row.append(select);
+  return { row, select };
+}
+
+// The due popover opens a text field taking Todoist's natural language ("明日 15時", "毎週月曜"; empty clears the due date) over quick-pick rows (今日, 明日, 今週末, 日付なし), a month calendar, and a time select.
+// A one-off due date is written "2026-11-02 12:00", which Todoist reads back as is; a repeat keeps Todoist's text and shows the text field only.
 // The text in the field is confirmed by Enter or by a click elsewhere that closes the popover (what was typed is not lost); Escape cancels it.
-// A picked day keeps the time typed in the field ("15:00", "15時", "明日 午後3時", "2026-11-06 15:00"; `typedTime`), else the time the due date had.
+// A picked day (quick pick or calendar) keeps the time typed in the field ("15:00", "15時", "明日 午後3時", "2026-11-06 15:00"; `typedTime`), else the time selected in the time select.
+// Changing the time select confirms the task's date (or today when unset) with the chosen time, or the date alone when "時刻なし" is chosen.
 // The task's detail, the Slack summary card and the draft page all open it; what is done with the new text is theirs.
 export function openDueEditor(anchor: Element, e: DueEdit) {
   const pop = tag("div", "menu due-pop");
   const input = tag("input", "chip-input");
   input.value = e.text;
-  input.placeholder = "例: 明日 15時";
   input.setAttribute("aria-label", "期限（空欄で期限なし）");
   const confirmText = () => {
     if (input.value.trim() !== e.text) e.commit(input.value);
@@ -96,17 +146,33 @@ export function openDueEditor(anchor: Element, e: DueEdit) {
     closeMenu();
     confirmText();
   };
-  const month = e.date ? addDays(e.date, 0) : new Date();
   pop.append(input);
-  if (!e.recurring)
+  if (!e.recurring) {
+    const todayIso = isoDate(new Date());
+    const month = e.date ? addDays(e.date, 0) : addDays(todayIso, 0);
+    const { row: timeRow, select: timeSelect } = dueTimeRow(e.time, (time) => {
+      closeMenu();
+      const date = e.date ?? (time ? todayIso : null);
+      if (!date) return;
+      const value = time ? `${date} ${time}` : date;
+      if (value !== e.text) e.commit(value);
+    });
+    const pickDate = (iso: string) => {
+      const time = typedTime(input.value) ?? (timeSelect.value || null);
+      closeMenu();
+      const value = time ? `${iso} ${time}` : iso;
+      if (value !== e.text) e.commit(value);
+    };
+    const clearDate = () => {
+      closeMenu();
+      if (e.text !== "") e.commit("");
+    };
     pop.append(
-      monthPicker(new Date(month.getFullYear(), month.getMonth(), 1), e.date, (iso) => {
-        const time = typedTime(input.value) ?? e.time;
-        closeMenu();
-        const value = time ? `${iso} ${time}` : iso;
-        if (value !== e.text) e.commit(value);
-      }),
+      dueQuickRows(todayIso, pickDate, clearDate),
+      monthPicker(new Date(month.getFullYear(), month.getMonth(), 1), e.date, pickDate),
+      timeRow,
     );
+  }
   // A click elsewhere is not a decision to lose a repeat, which clearing the date takes two presses for; Enter on the empty field still is.
   showMenu(anchor, pop, () => {
     if (e.recurring && !input.value.trim()) return;
@@ -201,6 +267,26 @@ function dueField(t: TaskItem) {
   return field("日付", row);
 }
 
+const PRIORITIES = [1, 2, 3, 4] as const;
+
+function priorityField(t: TaskItem) {
+  const b = tag("button", "field-value");
+  b.insertAdjacentHTML("beforeend", withClass(FLAG_SVG, `priority-flag p${t.priority}`));
+  b.append(`P${t.priority}`);
+  b.onclick = () =>
+    openMenu(
+      b,
+      PRIORITIES.map((p) => ({
+        label: `P${p}`,
+        color: PRIORITY_COLORS[p],
+        icon: withClass(FLAG_SVG, `priority-flag p${p}`),
+        current: p === t.priority,
+        pick: () => p !== t.priority && saveTask(t.id, { priority: p }),
+      })),
+    );
+  return field("優先度", b);
+}
+
 // The color of the label `name` among the labels to pick from.
 const labelColor = (name: string) => todoState.todo!.labels.find((l) => l.name === name)?.color ?? "var(--muted)";
 
@@ -291,6 +377,91 @@ function labelsField(t: TaskItem) {
       chips.append(chip);
     }
     f.append(chips);
+  }
+  return f;
+}
+
+// Relative reminder presets offered when the task has a timed due date (T-1).
+const RELATIVE_PRESETS: readonly [number, string][] = [
+  [0, "予定時刻"],
+  [10, "10分前"],
+  [30, "30分前"],
+  [60, "1時間前"],
+  [1440, "1日前"],
+];
+
+// The popover that adds a reminder to task `t` (T-1): relative presets when `t` has a timed due date, and an absolute date + time form.
+function openReminderPicker(anchor: Element, t: TaskItem) {
+  const pop = tag("div", "menu reminder-pop");
+  if (t.due?.time) {
+    const presets = tag("div", "reminder-presets");
+    for (const [offset, label] of RELATIVE_PRESETS) {
+      const b = tag("button", "reminder-preset");
+      b.type = "button";
+      b.dataset.offset = String(offset);
+      b.insertAdjacentHTML("beforeend", BELL_SVG);
+      b.append(label);
+      b.onclick = () => {
+        closeMenu();
+        addReminder(t.id, { kind: "relative", minuteOffset: offset });
+      };
+      presets.append(b);
+    }
+    pop.append(presets);
+  }
+  const abs = tag("div", "reminder-abs");
+  const dateInput = tag("input", "reminder-date");
+  dateInput.type = "date";
+  dateInput.value = t.due?.date ?? isoDate(new Date());
+  dateInput.setAttribute("aria-label", "リマインダーの日付");
+  const timeSelect = tag("select", "due-time-select reminder-time");
+  timeSelect.setAttribute("aria-label", "リマインダーの時刻");
+  const initialTime = t.due?.time ?? "09:00";
+  const times = !TIME_SLOTS.includes(initialTime) ? [...TIME_SLOTS, initialTime].sort() : TIME_SLOTS;
+  for (const slot of times) {
+    const opt = tag("option", "", slot);
+    opt.value = slot;
+    timeSelect.append(opt);
+  }
+  timeSelect.value = initialTime;
+  const submit = tag("button", "text-btn reminder-add-btn", "追加");
+  submit.type = "button";
+  submit.onclick = () => {
+    const dueDate = dateInput.value.trim();
+    if (!dueDate) return;
+    const dueTime = timeSelect.value || null;
+    closeMenu();
+    addReminder(t.id, { kind: "absolute", dueDate, dueTime });
+  };
+  abs.append(dateInput, timeSelect, submit);
+  pop.append(abs);
+  showMenu(anchor, pop);
+}
+
+// The reminders of `t` (T-1): a header with a + button that opens the picker, and under it each reminder with a × button that deletes it.
+function remindersField(t: TaskItem) {
+  const add = tag("button", "icon-btn field-add");
+  add.insertAdjacentHTML("beforeend", PLUS_SVG);
+  add.setAttribute("aria-label", "リマインダーを追加");
+  add.onclick = () => openReminderPicker(add, t);
+  const head = tag("div", "field-head");
+  head.append(tag("div", "field-label", "リマインダー"), add);
+  const f = tag("div", "field");
+  f.append(head);
+  if (t.reminders.length) {
+    const list = tag("div", "reminder-list");
+    for (const r of t.reminders) {
+      const label = reminderLabel(r);
+      const row = tag("div", "reminder-item");
+      row.insertAdjacentHTML("beforeend", BELL_SVG);
+      const x = tag("button", "icon-btn");
+      x.insertAdjacentHTML("beforeend", CLOSE_SVG);
+      x.setAttribute("aria-label", `リマインダー「${label}」を削除`);
+      x.onclick = () => deleteReminder(t.id, r.id);
+      row.append(tag("span", "reminder-text", label), x);
+      list.append(row);
+    }
+    f.append(list);
   }
   return f;
 }
@@ -673,7 +844,7 @@ export function renderDetail(box: HTMLElement, id: string, at: DetailHost = SCRE
   const main = tag("div", "detail-main");
   main.append(...parts);
   const side = tag("aside", "detail-side");
-  side.append(projectField(t), dueField(t), labelsField(t));
+  side.append(projectField(t), dueField(t), priorityField(t), labelsField(t), remindersField(t));
   box.replaceChildren(main, side);
   box.dataset.task = t.id;
   const area = box.querySelector<HTMLTextAreaElement>(".desc-edit");

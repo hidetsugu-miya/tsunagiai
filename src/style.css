@@ -539,7 +539,7 @@ h1, h2 { flex: 1; font-size: calc(15px * var(--fs)); margin: 0; overflow: hidden
 #todo-orca-open[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); }
 #todo-handoff .ho-head { box-sizing: border-box; height: 48px; }
 #todo-main { flex: 1; overflow-y: auto; padding: 8px 24px 32px 32px; }
-#todo-pane { flex: 1; min-height: 0; overflow-y: auto; padding: 8px 16px 32px; }
+#todo-pane { flex: 1; min-height: 0; overflow-y: auto; padding: 0; container-type: inline-size; }
 #todo-add { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
 #todo-add input, #todo-token input { flex: 1; height: 36px; padding: 0 14px; border: 1px solid var(--chip-line); border-radius: 18px; font: inherit; }
 #todo-add input:focus, #todo-token input:focus { outline: 2px solid var(--accent); border-color: transparent; }
@@ -595,7 +595,7 @@ button.review-chip:hover { background: var(--hover); }
 .text-btn.primary .spin { border-color: var(--accent-dim); border-top-color: #fff; }
 .review-add { display: inline-flex; align-items: center; gap: 6px; }
 /* The draft of a Todo from a Slack message (ts/todo-draft.ts), in a tab of #todo-pane: two columns while the body column keeps 320px, and narrower the side column wraps under it, matching #todo-detail. */
-#todo-pane:has(#todo-draft) { display: flex; flex-direction: column; overflow: hidden; padding-bottom: 16px; }
+#todo-pane:has(#todo-draft) { display: flex; flex-direction: column; overflow: hidden; padding: 8px 16px 16px; }
 .draft { flex: 1; min-height: 0; display: flex; overflow: hidden; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
 .draft:focus { outline: none; }
 .draft-todo { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
@@ -612,7 +612,7 @@ button.review-chip:hover { background: var(--hover); }
 .draft-desc { flex: 1; min-height: 120px; box-sizing: border-box; width: 100%; padding: 8px; border: 1px solid var(--line); border-radius: 8px; font: inherit; color: #333; line-height: 1.6; resize: none; }
 .draft-desc:focus { outline: 2px solid var(--accent); border-color: transparent; }
 .draft-omitted, .draft-target-cut { font-size: calc(12px * var(--fs)); color: var(--warn); }
-.draft-body > .detail-side { flex: 0 0 220px; max-width: 100%; box-sizing: border-box; }
+.draft-body > .detail-side { flex: 0 0 220px; max-width: 100%; box-sizing: border-box; align-self: start; padding: 4px 16px; border-radius: 12px; }
 .draft-foot { flex: none; display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 12px 20px; border-top: 1px solid var(--line); }
 .draft-foot .text-btn { font-size: calc(13px * var(--fs)); }
 .draft-foot .text-btn:disabled { opacity: .6; cursor: default; }
@@ -681,11 +681,21 @@ body.dragging-task, body.dragging-task * { cursor: grabbing !important; user-sel
 .drag-ghost { position: fixed; left: 0; top: 0; z-index: 30; max-width: 280px; padding: 6px 12px; border-radius: 8px; background: var(--surface); box-shadow: 0 4px 16px rgba(0, 0, 0, .25); font-size: calc(13px * var(--fs)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; pointer-events: none; }
 .task.tall .chips .parent { display: block; flex: 0 1 auto; min-width: 0; max-width: 12em; overflow: hidden; text-overflow: ellipsis; }
 
-/* Two columns while the body column keeps 320px; narrower, the side column wraps under it. Wrapping by width alone (no container query, whose containment would move the fixed .pop and .menu). */
-:is(#todo-detail, .orca-todo-detail) { display: flex; flex-wrap: wrap; gap: 16px; max-width: 980px; }
-:is(#todo-detail, .orca-todo-detail) > .detail-main { flex: 1 1 320px; min-width: 0; }
-:is(#todo-detail, .orca-todo-detail) > .detail-side { flex: 0 0 220px; box-sizing: border-box; }
-.detail-side { align-self: start; padding: 4px 16px; border-radius: 12px; background: var(--bar); }
+/* Two columns while the detail container is at least 556px wide; narrower, the side column wraps under the body at full width. */
+:is(#todo-detail, .orca-todo-detail) { display: flex; flex-wrap: nowrap; min-height: 100%; box-sizing: border-box; }
+:is(#todo-detail, .orca-todo-detail) > .detail-main { flex: 1 1 320px; min-width: 0; padding: 8px 16px 32px; box-sizing: border-box; }
+:is(#todo-detail, .orca-todo-detail) > .detail-side { flex: 0 0 220px; box-sizing: border-box; padding: 4px 16px 32px; border-left: 1px solid var(--line); }
+.detail-side { background: var(--bar); }
+@container (max-width: 555.99px) {
+  :is(#todo-detail, .orca-todo-detail) { flex-direction: column; }
+  :is(#todo-detail, .orca-todo-detail) > .detail-main { flex: 0 0 auto; }
+  :is(#todo-detail, .orca-todo-detail) > .detail-side { flex: 1 0 auto; width: 100%; border-left: 0; border-top: 1px solid var(--line); }
+}
+.priority-flag { color: var(--p, var(--priority-4)); }
+.priority-flag.p1 { --p: var(--priority-1); }
+.priority-flag.p2 { --p: var(--priority-2); }
+.priority-flag.p3 { --p: var(--priority-3); }
+.priority-flag.p4 { --p: var(--priority-4); }
 .field { padding: 12px 0; border-bottom: 1px solid var(--line); }
 .field-label { margin-bottom: 4px; font-size: calc(12px * var(--fs)); font-weight: bold; color: #666; }
 .field-value { display: flex; align-items: center; gap: 8px; width: calc(100% + 12px); margin: 0 -6px; padding: 4px 6px; border: 0; border-radius: 8px; background: transparent; font: inherit; color: #333; text-align: left; cursor: pointer; }
@@ -715,6 +725,22 @@ body.dragging-task, body.dragging-task * { cursor: grabbing !important; user-sel
 .label-list { display: flex; flex-direction: column; max-height: 240px; overflow-y: auto; }
 .label-pop button svg { width: 16px; height: 16px; flex: none; }
 .label-pop button { flex: none; }
+/* The reminders field (T-1): each reminder sits in a row with a bell icon and a delete button; its popover offers relative presets and an absolute date/time form. */
+.reminder-list { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; }
+.reminder-item { display: flex; align-items: center; gap: 6px; padding: 2px 2px 2px 6px; border: 1px solid var(--chip-line); border-radius: 8px; background: var(--surface); font-size: calc(12px * var(--fs)); }
+.reminder-item > svg { width: 14px; height: 14px; flex: none; color: var(--muted); }
+.reminder-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.reminder-item .icon-btn { width: 20px; height: 20px; border-radius: 10px; flex: none; }
+.reminder-item .icon-btn svg { width: 12px; height: 12px; }
+.reminder-pop { gap: 8px; padding: 8px; width: 232px; }
+.reminder-presets { display: flex; flex-direction: column; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+.reminder-pop button.reminder-preset { width: 100%; height: 30px; padding: 0 8px; gap: 8px; font-size: calc(13px * var(--fs)); color: var(--ink); }
+.reminder-pop button.reminder-preset svg { width: 14px; height: 14px; flex: none; color: var(--muted); }
+.reminder-abs { display: flex; flex-direction: column; gap: 6px; }
+.reminder-date { box-sizing: border-box; width: 100%; height: 30px; padding: 0 10px; border: 1px solid var(--chip-line); border-radius: 15px; background: var(--surface); color: var(--ink); font: inherit; font-size: calc(13px * var(--fs)); }
+.reminder-date:focus-visible { outline: 2px solid var(--accent); border-color: transparent; }
+.reminder-pop button.reminder-add-btn { width: 100%; height: 30px; justify-content: center; border-radius: 15px; background: var(--accent); color: var(--on-accent); font-size: calc(13px * var(--fs)); }
+.reminder-pop button.reminder-add-btn:hover { opacity: 0.9; background: var(--accent); }
 /* The parent chip: a checkbox that completes the parent, beside the button that opens it (a button may hold no checkbox). */
 :is(#todo-detail, .orca-todo-detail) .parent-chip { display: flex; align-items: center; gap: 6px; width: fit-content; max-width: calc(100% - 32px); margin: 0 0 4px 16px; padding: 3px 6px; border-radius: 8px; background: var(--hover); }
 :is(#todo-detail, .orca-todo-detail) .parent-chip:hover { background: var(--soft); }
@@ -737,6 +763,9 @@ body.dragging-task, body.dragging-task * { cursor: grabbing !important; user-sel
 .chip-input { box-sizing: border-box; height: 28px; padding: 0 12px; border: 1px solid var(--accent); border-radius: 14px; font: inherit; font-size: calc(12px * var(--fs)); }
 .due-pop { gap: 8px; padding: 10px; width: 280px; }
 .due-pop .chip-input { width: 100%; height: 34px; border-radius: 17px; font-size: calc(14px * var(--fs)); }
+.due-quick { display: flex; flex-direction: column; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+.due-pop button.due-quick-btn { width: 100%; height: 30px; padding: 0 8px; justify-content: space-between; font-size: calc(13px * var(--fs)); color: var(--ink); }
+.due-quick-wd { color: var(--muted); font-size: calc(12px * var(--fs)); }
 .dp-head { display: flex; align-items: center; justify-content: space-between; font-weight: bold; font-size: calc(14px * var(--fs)); }
 .due-pop button.dp-nav { width: 34px; height: 34px; padding: 0; justify-content: center; }
 .dp-grid { display: grid; grid-template-columns: repeat(7, 1fr); text-align: center; font-size: calc(14px * var(--fs)); }
@@ -746,6 +775,10 @@ body.dragging-task, body.dragging-task * { cursor: grabbing !important; user-sel
 .dp-day.today { color: var(--accent); font-weight: bold; box-shadow: inset 0 0 0 2px var(--accent); }
 .due-pop button.dp-day.current { background: var(--accent); color: var(--on-accent); }
 .due-pop button.dp-day.today.current { box-shadow: inset 0 0 0 2px var(--accent), inset 0 0 0 4px var(--on-accent); }
+.due-time { display: flex; align-items: center; gap: 8px; padding-top: 8px; border-top: 1px solid var(--line); color: var(--muted); }
+.due-time svg { width: 16px; height: 16px; flex: none; }
+.due-time-select { flex: 1; min-width: 0; height: 30px; padding: 0 10px; border: 1px solid var(--chip-line); border-radius: 15px; background: var(--surface); color: var(--ink); font: inherit; font-size: calc(13px * var(--fs)); cursor: pointer; }
+.due-time-select:focus-visible { outline: 2px solid var(--accent); border-color: transparent; }
 .chip-input:focus { outline: none; }
 /* The description: Markdown shown in full, or a textarea that grows with its text. */
 :is(#todo-detail, .orca-todo-detail) .desc-wrap { position: relative; width: calc(100% - 66px); margin: 8px 16px 0 46px; }
@@ -1083,7 +1116,18 @@ button.status:hover { filter: brightness(.95); }
 /* The orchestration of the development screen (A-37) and plugin workspace (A-51): `#orca-session`, `#orca-plugin` and `#formation` take no box of their own: their panes are the children of `#orca`, and only one of the three is shown at a time. */
 #orca-session, #orca-plugin, #formation { display: contents; }
 /* The formations at the top of the list (A-37): the heading, and a row with the name and the number of its children, in the shape of a project's row (the arrow at its left is the project's, `.orca-arrow`); the selected row has the ground of the selected project. */
-.orca-list-head { flex: none; display: flex; align-items: center; gap: 6px; margin: 0; padding: 10px 18px 4px; color: var(--muted); font-size: calc(11px * var(--fs)); font-weight: 700; letter-spacing: .04em; }
+.orca-list-head, #orca-decision-pages-title { flex: none; display: flex; align-items: center; gap: 6px; margin: 0; padding: 10px 18px 4px; color: var(--muted); font-size: calc(11px * var(--fs)); font-weight: 700; letter-spacing: .04em; }
+/* A-55: pending standalone decision pages at the top of `#orca-list`. */
+#orca-decision-pages { flex: none; display: flex; flex-direction: column; max-height: 30vh; min-height: 0; border-bottom: 1px solid var(--line); padding-bottom: 4px; }
+#orca-decision-pages-head { flex: none; display: flex; align-items: center; height: 32px; }
+#orca-decision-pages-title { flex: 1; min-width: 0; padding: 0 18px; color: var(--agent-question); }
+#orca-decision-pages-feed { min-height: 0; overflow-y: auto; padding: 0 8px; }
+.orca-decision-row { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 36px; box-sizing: border-box; margin-bottom: 1px; padding: 4px 10px 4px 14px; border: 0; border-radius: 8px; background: transparent; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.orca-decision-row:hover { background: var(--hover); }
+.orca-decision-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.orca-decision-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.orca-decision-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: calc(13px * var(--fs)); font-weight: 600; }
+.orca-decision-sub { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: calc(11px * var(--fs)); color: var(--muted); }
 #orca-formations { flex: none; display: flex; flex-direction: column; max-height: 40vh; min-height: 0; }
 #formation-list-feed { min-height: 0; overflow-y: auto; padding: 0 8px; }
 .formation-item { position: relative; }
@@ -1225,7 +1269,7 @@ button.formation-tab-main:focus-visible { outline: 2px solid var(--accent); outl
 .fp-image figcaption { color: var(--muted); font-size: calc(13px * var(--fs)); }
 .fp-image-zoom { align-self: flex-start; padding: 2px 10px; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: var(--accent-text); font: inherit; font-size: calc(13px * var(--fs)); cursor: pointer; }
 .fp-image-zoom:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.fp-diagram-source, .fp-pre { margin: 0; padding: 8px 10px; border: 1px solid var(--code-line); border-radius: 8px; background: var(--code); font-family: ui-monospace, Menlo, monospace; font-size: calc(13px * var(--fs)); white-space: pre-wrap; }
+.fp-diagram-source, .fp-pre, .fp-literal { margin: 0; padding: 8px 10px; border: 1px solid var(--code-line); border-radius: 8px; background: var(--code); font-family: ui-monospace, Menlo, monospace; font-size: calc(13px * var(--fs)); white-space: pre-wrap; overflow-wrap: anywhere; }
 .fp-diagram-box[data-drawn="true"] .fp-diagram-source { display: none; }
 .fp-evidence { display: flex; flex-direction: column; gap: 10px; }
 .fp-ev { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
@@ -1355,6 +1399,8 @@ button.formation-tab-main:focus-visible { outline: 2px solid var(--accent); outl
 .fp-card[data-answered] { border-left: 4px solid var(--accent); }
 /* 「次の未回答へ」 gives the card the focus, and the ring shows where it went. */
 .fp-card:focus { outline: 2px solid var(--accent); outline-offset: 2px; }
+.fp-assessment-verdict { font-weight: 700; }
+.fp-finding-link { color: var(--accent-text); text-decoration: underline; text-underline-offset: 3px; }
 .fp-md a { color: var(--accent-text); text-decoration: underline; text-underline-offset: 3px; }
 /* The right pane, "流れ", is 260px wide, with the leader's card on top and the children's cards under it, a line at their left joining them to it. Its compact view (`data-compact="true"`) is 78px wide, as the sidebar is: see below. */
 :root { --codex-bg: #e6edfb; --codex-fg: #1d3f8a; --codex-hot: #2554b4; }
@@ -1895,7 +1941,7 @@ button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cur
 .orca-todo-desc { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: calc(11.5px * var(--fs)); }
 .orca-todo-due { color: var(--muted); font-size: calc(11.5px * var(--fs)); }
 .orca-todo-due.over { color: #b00020; }
-.orca-todo-tab { flex: 1; min-height: 0; overflow-y: auto; box-sizing: border-box; padding: 8px 16px 32px; background: var(--surface); }
+.orca-todo-tab { flex: 1; min-height: 0; overflow-y: auto; box-sizing: border-box; padding: 0; background: var(--surface); container-type: inline-size; }
 .orca-todo-tab ul { list-style: none; margin: 0; padding: 0; }
 .orca-definition { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .orca-definition-head { gap: 6px; font-size: calc(13px * var(--fs)); }
@@ -2109,7 +2155,7 @@ body#popout #orca-files-bar { min-height: 40px; }
 #popout-term { position: relative; flex: 1; min-height: 0; background: var(--term-bg); }
 #popout-file { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--surface); }
 /* T-11: the window of a task holds the detail of the Todo screen (#todo-detail, whose rules apply), scrolled as #todo-pane is. */
-#popout-todo { flex: 1; min-height: 0; overflow-y: auto; padding: 8px 16px 32px; background: var(--surface); }
+#popout-todo { flex: 1; min-height: 0; overflow-y: auto; padding: 0; background: var(--surface); container-type: inline-size; }
 #popout-todo ul { list-style: none; margin: 0; padding: 0; }
 /* M-15: the window of a mail thread holds the detail of the Mail screen (#thread, whose rules apply), scrolled as #mail-pane is. */
 #popout-mail { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; padding: 0 24px 0 32px; container-type: size; background: var(--surface); }
@@ -2246,7 +2292,7 @@ body.orca-dragging .orca-edit-preview iframe, #orca-panes[data-resizing] .orca-e
 #todo.below #todo-split::before { inset: -3px 0; }
 #todo.below #todo-work.dragging { cursor: row-resize; }
 /* A-9: on the Todo screen the pane follows the detail of the selected tab, under the comments, in the scroll of #todo-pane: it is as high as its content. */
-#todo-handoff { flex: none; max-width: 980px; margin-top: 16px; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+#todo-handoff { flex: none; max-width: 980px; margin: 16px 16px 32px; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
 #todo-handoff .ho-main, #todo-handoff .ho-form.ho-fill { flex: none; }
 #slack-thread.assist-orca { grid-template-columns: minmax(0, 1fr) auto max(400px, clamp(33.3333%, var(--chat-w, 33.3333%), 50%)); }
 .ho-pane.ho-slack { display: contents; }

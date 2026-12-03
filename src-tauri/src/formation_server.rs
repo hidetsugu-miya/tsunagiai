@@ -4,7 +4,7 @@
 //! The pieces, from the bottom up.
 //! - The frame: XSalsa20-Poly1305 under a key for each direction, with a nonce that is the direction and a counter, so that a replayed, reordered or reused frame does not open.
 //! - The handshake: each side sends an ephemeral public key, and the keys are derived from the DH of the ephemeral keys and the DH of the two pinned (static) keys together with the transcript, so that one who does not know its static key cannot derive them.
-//! - The API: JSON inside a frame (`version`, `children.read`, `children.drop`, `pages.read`, `messages.read`, `asked.read`, `asked.clear`, `page.read`, `image.read`, `html.read`, `page.answer`, `attach.begin`, `attach.write`, `attach.commit`, `ai_usage.read`, `ai_usage.launchd_status`, `ai_usage.launchd_set`, `subscribe`, `stop`).
+//! - The API: JSON inside a frame (`version`, `children.read`, `children.drop`, `pages.read`, `messages.read`, `asked.read`, `asked.clear`, `page.read`, `image.read`, `dpage.read`, `dpage.image`, `html.read`, `page.answer`, `attach.begin`, `attach.write`, `attach.commit`, `ai_usage.read`, `ai_usage.launchd_status`, `ai_usage.launchd_set`, `subscribe`, `stop`).
 //! - The pushes (#983): `subscribe` turns the connection into one that the daemon pushes requests through, so the PC can ask something of the app without a port on the app's PC. `Hub` is the daemon's end (`Hub::push`, fed by `push.sock` of `remote/`, which a `tsunagiai-mcp` of that PC reaches with `push_to_daemon_result`), `Pushes` is the app's end.
 //! - The server (`serve`, the daemon of `--serve`) and the client (`Client`), which the app uses.
 //!
@@ -454,6 +454,56 @@ fn same_image(first: &mut Option<(&'static str, u64)>, mime: &'static str, total
 }
 
 static SERVED: Mutex<HeldImages> = Mutex::new(HeldImages(Vec::new()));
+static SERVED_DPAGE: Mutex<HeldImages> = Mutex::new(HeldImages(Vec::new()));
+
+/// `dpage.read`: reads and validates a standalone decision page (A-55) on this PC.
+#[derive(Deserialize)]
+struct DpageReadParams {
+    worktree: String,
+    file: String,
+    #[serde(default)]
+    light: bool,
+}
+
+/// `dpage.image`: reads an image of a standalone decision page (A-55) on this PC in chunks.
+#[derive(Deserialize)]
+struct DpageImageParams {
+    worktree: String,
+    file: String,
+    root: String,
+    path: String,
+    #[serde(default)]
+    offset: usize,
+}
+
+fn served_dpage_image(params: &DpageImageParams) -> Result<Arc<formation_image::Prepared>, String> {
+    let place = (
+        params.worktree.clone(),
+        params.file.clone(),
+        params.root.clone(),
+        params.path.clone(),
+    );
+    if params.offset > 0 {
+        if let Some(image) = SERVED_DPAGE
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&place)
+        {
+            return Ok(image);
+        }
+    }
+    let image = crate::decision_pages::image_standalone_here(
+        &params.worktree,
+        &params.file,
+        &params.root,
+        &params.path,
+    )?;
+    SERVED_DPAGE
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .put(place, image.clone());
+    Ok(image)
+}
 
 /// The image of `image.read`: checked against the page and prepared at the first chunk (offset 0), and taken from what that left for the chunks after it. A chunk that finds nothing held (the daemon started in between, or other images pushed it out) is checked in full, as the first one is.
 fn served_image(
@@ -930,6 +980,32 @@ fn dispatch(
                 return bad_params();
             };
             match served_image(config, &params) {
+                Ok(image) => Reply::ok(json!({
+                    "mime": image.mime,
+                    "total": image.bytes.len(),
+                    "data": STANDARD.encode(formation_image::chunk(&image, params.offset)),
+                })),
+                Err(e) => Reply::error(&e),
+            }
+        }
+        "dpage.read" => {
+            let Ok(params) = serde_json::from_value::<DpageReadParams>(request.params) else {
+                return bad_params();
+            };
+            match crate::decision_pages::read_standalone_here(
+                &params.worktree,
+                &params.file,
+                !params.light,
+            ) {
+                Ok(page) => Reply::ok(json!({"page": page})),
+                Err(e) => Reply::error(&e),
+            }
+        }
+        "dpage.image" => {
+            let Ok(params) = serde_json::from_value::<DpageImageParams>(request.params) else {
+                return bad_params();
+            };
+            match served_dpage_image(&params) {
                 Ok(image) => Reply::ok(json!({
                     "mime": image.mime,
                     "total": image.bytes.len(),
@@ -1744,6 +1820,70 @@ impl Client {
                 .call(
                     "image.read",
                     json!({"formation": formation, "child": child, "root": root, "path": path, "offset": bytes.len()}),
+                )
+                .await?;
+            let mime = result["mime"]
+                .as_str()
+                .and_then(|mime| {
+                    formation_image::MIMES
+                        .iter()
+                        .copied()
+                        .find(|known| *known == mime)
+                })
+                .ok_or_else(bad)?;
+            let total = result["total"].as_u64().ok_or_else(bad)?;
+            if total > formation_image::IMAGE_LIMIT as u64 {
+                return Err(bad());
+            }
+            if !same_image(&mut first, mime, total) {
+                return Err("画像が読んでいる間に差し替わりました".to_owned());
+            }
+            let part = STANDARD
+                .decode(result["data"].as_str().ok_or_else(bad)?)
+                .map_err(|_| bad())?;
+            bytes.extend_from_slice(&part);
+            if bytes.len() as u64 >= total {
+                return Ok(formation_image::data_uri(mime, &bytes));
+            }
+            if part.is_empty() {
+                return Err(bad());
+            }
+        }
+    }
+
+    /// Reads a standalone decision page (`dpage.read`, A-55) on that PC, checking `worktree` and `file` against its Orca repositories and resolving evidence (unless `light` is true).
+    pub async fn dpage_read(
+        &mut self,
+        worktree: &str,
+        file: &str,
+        light: bool,
+    ) -> Result<DecisionPage, String> {
+        let result = self
+            .call(
+                "dpage.read",
+                json!({"worktree": worktree, "file": file, "light": light}),
+            )
+            .await?;
+        serde_json::from_value(result["page"].clone())
+            .map_err(|_| "サーバーの答えの形式が正しくありません".to_owned())
+    }
+
+    /// Reads an image of a standalone decision page (`dpage.image`, A-55) on that PC chunk by chunk as a `data:` URI.
+    pub async fn dpage_image(
+        &mut self,
+        worktree: &str,
+        file: &str,
+        root: &str,
+        path: &str,
+    ) -> Result<String, String> {
+        let bad = || "サーバーの答えの形式が正しくありません".to_owned();
+        let mut bytes: Vec<u8> = Vec::new();
+        let mut first = None;
+        loop {
+            let result = self
+                .call(
+                    "dpage.image",
+                    json!({"worktree": worktree, "file": file, "root": root, "path": path, "offset": bytes.len()}),
                 )
                 .await?;
             let mime = result["mime"]
@@ -4681,6 +4821,100 @@ mod tests {
                 .await,
             Err("ファイルが見つかりません".to_owned())
         );
+
+        client.stop().await.unwrap();
+        server.await.unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn dpage_read_refuses_bad_params_and_outside_paths_and_dpage_answer_does_not_exist() {
+        let config = temp_dir("dpage-dispatch");
+        std::fs::create_dir_all(&config).unwrap();
+
+        // Missing params.
+        assert_eq!(
+            call(&config, "dpage.read", json!({"worktree": "/tmp/wt"})).body["ok"],
+            false
+        );
+        // Relative worktree or file.
+        assert_eq!(
+            call(
+                &config,
+                "dpage.read",
+                json!({"worktree": "relative/wt", "file": "/tmp/wt/page.json"})
+            )
+            .body["ok"],
+            false
+        );
+        assert_eq!(
+            call(
+                &config,
+                "dpage.read",
+                json!({"worktree": "/tmp/wt", "file": "page.json"})
+            )
+            .body["ok"],
+            false
+        );
+        // `..` traversal in file or worktree.
+        assert_eq!(
+            call(
+                &config,
+                "dpage.read",
+                json!({"worktree": "/tmp/wt", "file": "/tmp/wt/../secret.json"})
+            )
+            .body["ok"],
+            false
+        );
+        assert_eq!(
+            call(
+                &config,
+                "dpage.read",
+                json!({"worktree": "/tmp/../wt", "file": "/tmp/wt/page.json"})
+            )
+            .body["ok"],
+            false
+        );
+        // `dpage.answer` must not exist (answered_at is recorded only on the app).
+        let answer_reply = call(&config, "dpage.answer", json!({"id": "page-1"}));
+        assert_eq!(answer_reply.body["ok"], false);
+        assert_eq!(answer_reply.body["error"], UNKNOWN_METHOD);
+
+        let _ = std::fs::remove_dir_all(&config);
+    }
+
+    #[tokio::test]
+    async fn dpage_read_rpc_refuses_traversal_over_encrypted_channel() {
+        let dir = temp_dir("dpage-rpc");
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let (client_secret, client_public) = pair(31);
+        let (server_secret, server_public) = pair(32);
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let setup = Setup {
+            config: dir.clone(),
+            secret: server_secret,
+            client_public,
+            version: "9.9.9".to_owned(),
+            plugins: Err("no plugins".to_owned()),
+        };
+        let server = tokio::spawn(serve(listener, setup));
+        let mut client = Client::connect("127.0.0.1", port, client_secret, server_public)
+            .await
+            .unwrap();
+
+        let err = client
+            .dpage_read("/tmp/wt", "/tmp/wt/../etc/passwd", false)
+            .await
+            .unwrap_err();
+        assert!(err.contains(".."), "unexpected err: {err}");
+
+        let img_err = client
+            .dpage_image("/tmp/wt", "/tmp/wt/../page.json", "repo", "a.png")
+            .await
+            .unwrap_err();
+        assert!(img_err.contains(".."), "unexpected err: {img_err}");
 
         client.stop().await.unwrap();
         server.await.unwrap();

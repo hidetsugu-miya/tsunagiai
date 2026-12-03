@@ -1179,13 +1179,18 @@ impl Subscriptions {
 /// The reason a push is refused that no request of the app is.
 const REFUSED_PUSH: &str = "アプリはこの依頼を受けられません";
 
-/// What the app asks a screen for a push that came through the connection of `environment`: the fields of the screen that takes it, or the reason it is refused (with a reason that quotes nothing of the request: what the PC sent is data). The one request taken is to open an HTML preview (A-45).
+/// What the app asks a screen for a push that came through the connection of `environment`: the target and fields of the screen that takes it, or the reason it is refused (with a reason that quotes nothing of the request: what the PC sent is data). The requests taken are to open an HTML preview (A-45) and to open a standalone decision page (A-55).
 fn screen_of_push(
     request: &PushRequest,
     environment: &str,
-) -> Result<crate::screen_bridge::Fields, String> {
-    orca_preview::open_fields_of_push(request, environment)
-        .unwrap_or_else(|| Err(REFUSED_PUSH.to_owned()))
+) -> Result<(&'static str, crate::screen_bridge::Fields), String> {
+    if let Some(result) = orca_preview::open_fields_of_push(request, environment) {
+        return result.map(|fields| (orca_preview::OPEN_TARGET, fields));
+    }
+    if let Some(result) = crate::decision_pages::open_fields_of_push(request, environment) {
+        return result.map(|fields| (crate::decision_pages::OPEN_TARGET, fields));
+    }
+    Err(REFUSED_PUSH.to_owned())
 }
 
 /// The project keys of the repositories in Orca's list of the saved environment `environment` (read just now): what a save or a delete of the language servers must name.
@@ -1292,8 +1297,8 @@ fn push_handler(app: tauri::AppHandle, config: PathBuf, environment: String) -> 
                 .unwrap_or_else(|| Err(REFUSED_PUSH.to_owned()))
                 .map(Some);
             }
-            let fields = screen_of_push(&request, &environment)?;
-            crate::screen_bridge::write_screen(&app, orca_preview::OPEN_TARGET, fields)
+            let (target, fields) = screen_of_push(&request, &environment)?;
+            crate::screen_bridge::write_screen(&app, target, fields)
                 .await
                 .map(|()| None)
         })
@@ -3188,12 +3193,61 @@ mod tests {
         };
         assert_eq!(
             screen_of_push(&open, "pc-a").unwrap(),
-            BTreeMap::from([
-                ("environment".to_owned(), "pc-a".to_owned()),
-                ("path".to_owned(), "/w/app".to_owned()),
-                ("relative".to_owned(), "a.html".to_owned()),
-            ])
+            (
+                "preview-open",
+                BTreeMap::from([
+                    ("environment".to_owned(), "pc-a".to_owned()),
+                    ("path".to_owned(), "/w/app".to_owned()),
+                    ("relative".to_owned(), "a.html".to_owned()),
+                ])
+            )
         );
+    }
+
+    #[test]
+    fn a_push_of_decision_page_open_uses_connection_environment_refuses_ssh_and_quotes_nothing() {
+        let open = PushRequest {
+            method: "decision_page.open".to_owned(),
+            params: serde_json::json!({
+                "worktree": "/w/app",
+                "file": "/w/app/page.json",
+                "terminal": "term_abc123",
+                "environment": "spoofed-env"
+            }),
+        };
+        assert_eq!(
+            screen_of_push(&open, "pc-a").unwrap(),
+            (
+                "decision-page-open",
+                BTreeMap::from([
+                    ("environment".to_owned(), "pc-a".to_owned()),
+                    ("file".to_owned(), "/w/app/page.json".to_owned()),
+                    ("terminal".to_owned(), "term_abc123".to_owned()),
+                    ("worktree".to_owned(), "/w/app".to_owned()),
+                ])
+            )
+        );
+        // SSH host environment is refused.
+        let ssh_err = screen_of_push(&open, "ssh:lab").unwrap_err();
+        assert!(ssh_err.contains("SSH"), "{ssh_err}");
+        // Unreadable or invalid params quote nothing of the request.
+        let bad_terminal = PushRequest {
+            method: "decision_page.open".to_owned(),
+            params: serde_json::json!({
+                "worktree": "/w/app",
+                "file": "/w/app/page.json",
+                "terminal": "SECRET_TOKEN_999"
+            }),
+        };
+        let err = screen_of_push(&bad_terminal, "pc-a").unwrap_err();
+        assert!(!err.contains("SECRET_TOKEN_999"), "{err}");
+        let bad_shape = PushRequest {
+            method: "decision_page.open".to_owned(),
+            params: serde_json::json!({"worktree": "SECRET_PATH"}),
+        };
+        let err = screen_of_push(&bad_shape, "pc-a").unwrap_err();
+        assert_eq!(err, "依頼を読めませんでした");
+        assert!(!err.contains("SECRET_PATH"), "{err}");
     }
 
     #[test]

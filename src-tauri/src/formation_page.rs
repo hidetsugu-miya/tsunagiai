@@ -116,15 +116,18 @@ const PELE_TYPES: &[&str] = &[
 pub enum PageKind {
     OpenQuestions,
     Approval,
+    PrCodeReview,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "kebab-case")]
 pub enum Subject {
     Requirement,
     Design,
+    Code,
+    DesignDoc,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -136,6 +139,7 @@ pub enum CardKind {
     Nr,
     MustFix,
     StructuralProposal,
+    PostCandidate,
 }
 
 impl CardKind {
@@ -145,6 +149,7 @@ impl CardKind {
             Self::Nr => "nr",
             Self::MustFix => "must-fix",
             Self::StructuralProposal => "structural-proposal",
+            Self::PostCandidate => "post-candidate",
         }
     }
 
@@ -160,6 +165,7 @@ impl CardKind {
             Self::Nr => &["other"],
             Self::MustFix => &["fix", "skip"],
             Self::StructuralProposal => &["approve", "reject", "hold"],
+            Self::PostCandidate => &["post", "skip"],
         }
     }
 
@@ -169,6 +175,7 @@ impl CardKind {
             Self::Question | Self::Nr => &["A"],
             Self::MustFix => &["fix", "skip"],
             Self::StructuralProposal => &["approve", "reject", "hold"],
+            Self::PostCandidate => &["post", "skip"],
         }
     }
 }
@@ -216,6 +223,75 @@ pub struct DecisionPage {
     /// `approval`: what the child noticed outside the request and did not reflect.
     pub noticed: Vec<Noticed>,
     pub quality_loop: Option<QualityLoop>,
+    /// `pr-code-review`: the PR under review.
+    pub pr: Option<PrRef>,
+    /// `pr-code-review` (`design-doc`): what the design document is.
+    pub overview: Option<Overview>,
+    /// `pr-code-review` (`design-doc`): the review result.
+    pub assessment: Option<Assessment>,
+    /// `post-candidate` cards on `pr-code-review` (MustFix / CF).
+    pub must_fix: Vec<Card>,
+    /// `post-candidate` cards on `pr-code-review` (Recommendation).
+    pub recommendations: Vec<Card>,
+    /// `pr-code-review`: counts of findings that are not posted.
+    pub not_posted: Option<NotPosted>,
+}
+
+/// The PR under review on a `pr-code-review` page.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(test, derive(TS))]
+#[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
+pub struct PrRef {
+    pub url: String,
+}
+
+/// What the design document is, on a `pr-code-review` page of a design document.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(test, derive(TS))]
+#[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
+pub struct Overview {
+    pub lines: Vec<String>,
+}
+
+/// The review result on a `pr-code-review` page of a design document.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(test, derive(TS))]
+#[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
+pub struct Assessment {
+    pub verdict: String,
+    pub approvals: Vec<AssessmentApproval>,
+    pub perspectives: Vec<AssessmentPerspective>,
+}
+
+/// One approval item in `Assessment`.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(test, derive(TS))]
+#[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
+pub struct AssessmentApproval {
+    pub number: String,
+    pub text: String,
+    pub findings: Vec<String>,
+}
+
+/// One reviewed perspective in `Assessment`.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(test, derive(TS))]
+#[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
+pub struct AssessmentPerspective {
+    pub name: String,
+    pub findings: Vec<String>,
+    pub text: Option<String>,
+    pub unchecked: Vec<String>,
+}
+
+/// Findings that are not posted on a `pr-code-review` page.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(test, derive(TS))]
+#[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
+#[serde(rename_all = "camelCase")]
+pub struct NotPosted {
+    pub test_must_fix: u32,
+    pub needs_user_decision: u32,
 }
 
 /// A word of the page and what it means: the screen shows `description` as a tooltip on `word` in the body text.
@@ -289,6 +365,8 @@ pub struct Card {
     pub conditions: Vec<Condition>,
     /// The trade-offs of a fixed choice, by its key.
     pub choice_details: BTreeMap<String, String>,
+    /// `post-candidate`: whether only the free reviews filed the finding.
+    pub free_only: bool,
 }
 
 /// When a matter arises and how much it matters.
@@ -441,6 +519,9 @@ pub enum Block {
         items: Vec<String>,
     },
     Callout {
+        text: String,
+    },
+    Literal {
         text: String,
     },
     Table {
@@ -1171,6 +1252,8 @@ struct Walk<'a> {
     resolve: bool,
     /// The page's subject, once the page has been read far enough to know it (`nr` asks for an occurrence on a design page).
     subject: Option<Subject>,
+    /// Whether the blocks currently being walked belong to a `post-candidate` card (`literal` is allowed only there).
+    in_post_candidate: bool,
 }
 
 type Object = Map<String, Value>;
@@ -1188,6 +1271,7 @@ impl<'a> Walk<'a> {
             numbers: BTreeSet::new(),
             docs: BTreeMap::new(),
             subject: None,
+            in_post_candidate: false,
         }
     }
 
@@ -1775,6 +1859,18 @@ impl<'a> Walk<'a> {
                     _ => Block::Callout { text },
                 })
             }
+            "literal" => {
+                if !self.in_post_candidate {
+                    self.bad(
+                        &format!("{path}.type"),
+                        "literal は post-candidate のカードだけに付けられます",
+                    );
+                    return None;
+                }
+                let map = self.keys(value, path, &["type", "text"])?;
+                let text = self.text(map, "text", path, true)?;
+                Some(Block::Literal { text })
+            }
             "list" => {
                 let map = self.keys(value, path, &["type", "items"])?;
                 self.some(map, "items", path)?;
@@ -1838,7 +1934,7 @@ impl<'a> Walk<'a> {
             _ => {
                 self.bad(
                     &format!("{path}.type"),
-                    "paragraph、heading、list、callout、table、before-after、folded、diagram、image、evidence のどれかにしてください",
+                    "paragraph、heading、list、callout、literal、table、before-after、folded、diagram、image、evidence のどれかにしてください",
                 );
                 None
             }
@@ -1938,6 +2034,7 @@ impl<'a> Walk<'a> {
             "occurrence",
             "conditions",
             "choice_details",
+            "free_only",
         ];
         let map = self.keys(value, path, &keys)?;
         match map.get("kind").and_then(Value::as_str) {
@@ -1967,8 +2064,22 @@ impl<'a> Walk<'a> {
         let (recommendation, recommendation_reason) = self.recommendation(map, path, expected);
         let background = self.text(map, "background", path, false);
         let facts = self.facts(map, path);
+        let prev = self.in_post_candidate;
+        self.in_post_candidate = expected == CardKind::PostCandidate;
         let blocks = self.blocks_of(map, "blocks", path, 0);
+        self.in_post_candidate = prev;
         let evidence = self.evidence_of(map, "evidence", path);
+        let free_only = if expected == CardKind::PostCandidate {
+            self.flag(map, "free_only", path)
+        } else {
+            if map.get("free_only").is_some_and(|v| !v.is_null()) {
+                self.bad(
+                    &format!("{path}.free_only"),
+                    "post-candidate のカードだけに付けられます",
+                );
+            }
+            false
+        };
         Some(Card {
             kind: expected,
             number: number?,
@@ -1986,6 +2097,7 @@ impl<'a> Walk<'a> {
             occurrence,
             conditions,
             choice_details,
+            free_only,
         })
     }
 
@@ -2720,6 +2832,137 @@ impl<'a> Walk<'a> {
             .unwrap_or_default()
     }
 
+    fn pr(&mut self, top: &Object) -> Option<PrRef> {
+        let Some(value) = top.get("pr").filter(|v| !v.is_null()) else {
+            self.bad("$.pr", "必須です");
+            return None;
+        };
+        let map = self.keys(value, "$.pr", &["url"])?;
+        let url = self.text(map, "url", "$.pr", true)?;
+        Some(PrRef { url })
+    }
+
+    fn overview(&mut self, top: &Object, subject: Subject) -> Option<Overview> {
+        let value = top.get("overview").filter(|v| !v.is_null());
+        if subject != Subject::DesignDoc {
+            if value.is_some() {
+                self.bad("$.overview", "design-doc のページだけに付けられます");
+            }
+            return None;
+        }
+        let Some(value) = value else {
+            self.bad("$.overview", "必須です");
+            return None;
+        };
+        let map = self.keys(value, "$.overview", &["lines"])?;
+        self.some(map, "lines", "$.overview")?;
+        let lines = self.strings(map, "lines", "$.overview", true);
+        for (at, line) in lines.iter().enumerate() {
+            if line.trim().is_empty() {
+                self.bad(&format!("$.overview.lines[{at}]"), "空にできません");
+            }
+        }
+        Some(Overview { lines })
+    }
+
+    fn assessment(&mut self, top: &Object, subject: Subject) -> Option<Assessment> {
+        let value = top.get("assessment").filter(|v| !v.is_null());
+        if subject != Subject::DesignDoc {
+            if value.is_some() {
+                self.bad("$.assessment", "design-doc のページだけに付けられます");
+            }
+            return None;
+        }
+        let Some(value) = value else {
+            self.bad("$.assessment", "必須です");
+            return None;
+        };
+        let map = self.keys(
+            value,
+            "$.assessment",
+            &["verdict", "approvals", "perspectives"],
+        )?;
+        let verdict = self.text(map, "verdict", "$.assessment", true);
+        let mut approvals = Vec::new();
+        if let Some(items) = self.array(map, "approvals", "$.assessment", false) {
+            for (at, item) in items.iter().enumerate() {
+                let here = format!("$.assessment.approvals[{at}]");
+                let Some(entry) = self.keys(item, &here, &["number", "text", "findings"]) else {
+                    continue;
+                };
+                let number = self.text(entry, "number", &here, true);
+                let text = self.text(entry, "text", &here, true);
+                let findings = self.strings(entry, "findings", &here, false);
+                if let (Some(number), Some(text)) = (number, text) {
+                    approvals.push(AssessmentApproval {
+                        number,
+                        text,
+                        findings,
+                    });
+                }
+            }
+        }
+        let mut perspectives = Vec::new();
+        if let Some(items) = self.some(map, "perspectives", "$.assessment") {
+            for (at, item) in items.iter().enumerate() {
+                let here = format!("$.assessment.perspectives[{at}]");
+                let Some(entry) =
+                    self.keys(item, &here, &["name", "findings", "text", "unchecked"])
+                else {
+                    continue;
+                };
+                let name = self.text(entry, "name", &here, true);
+                let findings = self.strings(entry, "findings", &here, false);
+                let text = match entry.get("text") {
+                    None | Some(Value::Null) => None,
+                    Some(Value::String(s)) if s.trim().is_empty() => None,
+                    Some(Value::String(s)) => Some(s.clone()),
+                    Some(_) => {
+                        self.bad(&format!("{here}.text"), "文字列にしてください");
+                        None
+                    }
+                };
+                let unchecked = self.strings(entry, "unchecked", &here, false);
+                if let Some(name) = name {
+                    perspectives.push(AssessmentPerspective {
+                        name,
+                        findings,
+                        text,
+                        unchecked,
+                    });
+                }
+            }
+        }
+        Some(Assessment {
+            verdict: verdict?,
+            approvals,
+            perspectives,
+        })
+    }
+
+    fn not_posted(&mut self, top: &Object) -> Option<NotPosted> {
+        let value = top.get("not_posted").filter(|v| !v.is_null())?;
+        let map = self.keys(
+            value,
+            "$.not_posted",
+            &["test_must_fix", "needs_user_decision"],
+        )?;
+        let test_must_fix = self.uint(map, "test_must_fix", "$.not_posted", true);
+        let needs_user_decision = self.uint(map, "needs_user_decision", "$.not_posted", true);
+        let (test_must_fix, needs_user_decision) = (test_must_fix?, needs_user_decision?);
+        if test_must_fix == 0 && needs_user_decision == 0 {
+            self.bad(
+                "$.not_posted",
+                "test_must_fix か needs_user_decision のどちらかは 1 以上にしてください",
+            );
+            return None;
+        }
+        Some(NotPosted {
+            test_must_fix,
+            needs_user_decision,
+        })
+    }
+
     // -- the page --
 
     fn page(&mut self, value: &Value) -> Option<DecisionPage> {
@@ -2730,16 +2973,30 @@ impl<'a> Walk<'a> {
         let kind = match top.get("page_kind").and_then(Value::as_str) {
             Some("open-questions") => Some(PageKind::OpenQuestions),
             Some("approval") => Some(PageKind::Approval),
+            Some("pr-code-review") => Some(PageKind::PrCodeReview),
             _ => {
-                self.bad("$.page_kind", "open-questions か approval にしてください");
+                self.bad(
+                    "$.page_kind",
+                    "open-questions、approval、pr-code-review のどれかにしてください",
+                );
                 None
             }
         };
         let subject = match (kind, top.get("subject").and_then(Value::as_str)) {
-            (Some(_), Some("requirement")) => Some(Subject::Requirement),
-            (Some(_), Some("design")) => Some(Subject::Design),
-            (Some(_), _) => {
+            (Some(PageKind::OpenQuestions | PageKind::Approval), Some("requirement")) => {
+                Some(Subject::Requirement)
+            }
+            (Some(PageKind::OpenQuestions | PageKind::Approval), Some("design")) => {
+                Some(Subject::Design)
+            }
+            (Some(PageKind::OpenQuestions | PageKind::Approval), _) => {
                 self.bad("$.subject", "requirement か design にしてください");
+                None
+            }
+            (Some(PageKind::PrCodeReview), Some("code")) => Some(Subject::Code),
+            (Some(PageKind::PrCodeReview), Some("design-doc")) => Some(Subject::DesignDoc),
+            (Some(PageKind::PrCodeReview), _) => {
+                self.bad("$.subject", "code か design-doc にしてください");
                 None
             }
             (None, _) => None,
@@ -2772,6 +3029,15 @@ impl<'a> Walk<'a> {
                 "settled_decisions",
                 "withdrawn_needs_user_decision",
                 "noticed",
+            ],
+            PageKind::PrCodeReview => vec![
+                "pr",
+                "overview",
+                "assessment",
+                "changes",
+                "must_fix",
+                "recommendations",
+                "not_posted",
             ],
         });
         let top = self.keys(value, "$", &keys)?;
@@ -2831,6 +3097,12 @@ impl<'a> Walk<'a> {
             withdrawn_needs_user_decision: Vec::new(),
             noticed: Vec::new(),
             quality_loop: None,
+            pr: None,
+            overview: None,
+            assessment: None,
+            must_fix: Vec::new(),
+            recommendations: Vec::new(),
+            not_posted: None,
         };
         match kind {
             PageKind::OpenQuestions => {
@@ -2862,6 +3134,16 @@ impl<'a> Walk<'a> {
                 page.settled_decisions = self.settled(top);
                 page.withdrawn_needs_user_decision = self.withdrawn(top);
                 page.noticed = self.noticed(top);
+            }
+            PageKind::PrCodeReview => {
+                page.pr = self.pr(top);
+                page.overview = self.overview(top, subject);
+                page.assessment = self.assessment(top, subject);
+                page.changes = self.changes(top);
+                page.must_fix = self.cards(top, "must_fix", CardKind::PostCandidate, false);
+                page.recommendations =
+                    self.cards(top, "recommendations", CardKind::PostCandidate, false);
+                page.not_posted = self.not_posted(top);
             }
         }
         if page.context_label.is_empty() || page.title.is_empty() {
@@ -2982,7 +3264,7 @@ pub fn load(
 }
 
 /// `load` for a reader that needs the cards alone (`read_value`, then `build_input`).
-fn load_input(
+pub(crate) fn load_input(
     given: &str,
     worktree: &str,
     allowed: &Allowed,
@@ -3191,7 +3473,7 @@ fn record_with(
 }
 
 /// This PC's repository folders and their worktrees (Orca's lists), as what a page may point into.
-fn allowed_here() -> Result<Allowed, Refusal> {
+pub(crate) fn allowed_here() -> Result<Allowed, Refusal> {
     formation::repo_folders().map(Allowed::new)
 }
 
@@ -5425,6 +5707,7 @@ mod tests {
             CardKind::Nr,
             CardKind::MustFix,
             CardKind::StructuralProposal,
+            CardKind::PostCandidate,
         ]
         .into_iter()
         .map(|kind| {
@@ -5433,7 +5716,7 @@ mod tests {
             kind.name()
         })
         .collect();
-        assert_eq!(set.len(), 4);
+        assert_eq!(set.len(), 5);
     }
 
     // -- the items of the page that the earlier decision pages had (#1156) --
@@ -5686,5 +5969,155 @@ mod tests {
         assert!(page.implementation_order.is_empty());
         assert_eq!(page.design_items.len(), 2);
         assert!(page.design_items[0].text.is_none());
+    }
+
+    fn pr_review(repo: &Repo, subject: &str) -> Value {
+        let mut value = json!({
+            "schema_version": 1,
+            "page_kind": "pr-code-review",
+            "subject": subject,
+            "context_label": "変更の確認 ・ PR #12",
+            "title": "予約一覧の検索を速くする変更のレビュー",
+            "what": "PR #12 の差分をレビューしました。",
+            "roots": { "app": repo.root() },
+            "pr": { "url": "https://github.com/example/app/pull/12" },
+            "must_fix": [{
+                "kind": "post-candidate",
+                "number": "MF-1",
+                "title": "検索語が空のとき全件を読む",
+                "summary": "空の検索語で全件を読み込みます。",
+                "recommendation": "post",
+                "recommendation_reason": "投稿方針に沿って候補にしました。",
+                "blocks": [{ "type": "literal", "text": "空のときは検索を実行しない条件を足してください。" }],
+                "free_only": true,
+            }],
+            "recommendations": [{
+                "kind": "post-candidate",
+                "number": "RC-1",
+                "title": "並び順の指定が二重になっている",
+                "summary": "呼び出し元で指定済みです。",
+                "recommendation": "skip",
+                "recommendation_reason": "軽微なため任意です。",
+                "blocks": [{ "type": "literal", "text": "ここの指定は消せます。" }],
+            }],
+            "not_posted": {
+                "test_must_fix": 1,
+                "needs_user_decision": 0,
+            }
+        });
+        if subject == "design-doc" {
+            value["overview"] = json!({
+                "lines": ["通知の設計書です。", "メールと Slack の送信をまとめます。"]
+            });
+            value["assessment"] = json!({
+                "verdict": "要修正が 1 件あります。",
+                "approvals": [{ "number": "1", "text": "送信先の統一", "findings": ["MF-1"] }],
+                "perspectives": [
+                    { "name": "照合", "findings": ["MF-1"], "text": "", "unchecked": [] },
+                    { "name": "D1 方針の選び方", "findings": [], "text": "問題ありません。", "unchecked": ["本番データ量"] }
+                ]
+            });
+        }
+        value
+    }
+
+    #[test]
+    fn pr_code_review_code_and_design_doc_are_checked_and_resolved() {
+        let repo = repo("page-pr-review");
+        let code_page = build(&pr_review(&repo, "code"), &repo.allowed()).unwrap();
+        assert_eq!(code_page.page_kind, PageKind::PrCodeReview);
+        assert_eq!(code_page.subject, Subject::Code);
+        assert_eq!(
+            code_page.pr,
+            Some(PrRef {
+                url: "https://github.com/example/app/pull/12".into()
+            })
+        );
+        assert!(code_page.overview.is_none());
+        assert!(code_page.assessment.is_none());
+        assert_eq!(code_page.must_fix.len(), 1);
+        assert!(code_page.must_fix[0].free_only);
+        assert_eq!(
+            code_page.must_fix[0].blocks,
+            vec![Block::Literal {
+                text: "空のときは検索を実行しない条件を足してください。".into()
+            }]
+        );
+        assert_eq!(code_page.recommendations.len(), 1);
+        assert!(!code_page.recommendations[0].free_only);
+        assert_eq!(
+            code_page.not_posted,
+            Some(NotPosted {
+                test_must_fix: 1,
+                needs_user_decision: 0
+            })
+        );
+
+        let doc_page = build(&pr_review(&repo, "design-doc"), &repo.allowed()).unwrap();
+        assert_eq!(doc_page.subject, Subject::DesignDoc);
+        assert_eq!(doc_page.overview.as_ref().unwrap().lines.len(), 2);
+        let assessment = doc_page.assessment.as_ref().unwrap();
+        assert_eq!(assessment.verdict, "要修正が 1 件あります。");
+        assert_eq!(assessment.approvals.len(), 1);
+        assert_eq!(assessment.perspectives.len(), 2);
+        assert_eq!(assessment.perspectives[0].text, None);
+        assert_eq!(
+            assessment.perspectives[1].text.as_deref(),
+            Some("問題ありません。")
+        );
+        assert_eq!(assessment.perspectives[1].unchecked, vec!["本番データ量"]);
+    }
+
+    #[test]
+    fn pr_code_review_requires_overview_and_assessment_only_on_design_doc() {
+        let repo = repo("page-pr-doc-req");
+        let mut missing = pr_review(&repo, "design-doc");
+        missing.as_object_mut().unwrap().remove("overview");
+        missing.as_object_mut().unwrap().remove("assessment");
+        let errors = build(&missing, &repo.allowed()).unwrap_err();
+        let paths: Vec<&str> = errors.iter().map(|v| v.path.as_str()).collect();
+        assert_eq!(paths, vec!["$.overview", "$.assessment"]);
+
+        let mut on_code = pr_review(&repo, "code");
+        on_code["overview"] = json!({ "lines": ["不要"] });
+        on_code["assessment"] = json!({
+            "verdict": "不要",
+            "perspectives": [{ "name": "照合", "findings": [], "text": "なし", "unchecked": [] }]
+        });
+        let errors = build(&on_code, &repo.allowed()).unwrap_err();
+        let paths: Vec<&str> = errors.iter().map(|v| v.path.as_str()).collect();
+        assert_eq!(paths, vec!["$.overview", "$.assessment"]);
+    }
+
+    #[test]
+    fn post_candidate_allows_only_post_and_skip_and_checks_subject_literal_and_not_posted() {
+        let repo = repo("page-pr-invalid");
+        // `verify` is not a choice of `post-candidate` (only `post` and `skip`).
+        let mut bad_choice = pr_review(&repo, "code");
+        bad_choice["must_fix"][0]["recommendation"] = json!("verify");
+        bad_choice["must_fix"][0]["choice_details"] = json!({ "verify": "不可" });
+        bad_choice["not_posted"] = json!({ "test_must_fix": 0, "needs_user_decision": 0 });
+        bad_choice["changes"] = json!([{
+            "heading": "変更",
+            "blocks": [{ "type": "literal", "text": "ここには置けない" }]
+        }]);
+        let errors = build(&bad_choice, &repo.allowed()).unwrap_err();
+        let paths: Vec<&str> = errors.iter().map(|v| v.path.as_str()).collect();
+        assert!(paths.contains(&"$.changes[0].blocks[0].type"), "{paths:?}");
+        assert!(
+            paths.contains(&"$.must_fix[0].choice_details.verify"),
+            "{paths:?}"
+        );
+        assert!(paths.contains(&"$.must_fix[0].recommendation"), "{paths:?}");
+        assert!(paths.contains(&"$.not_posted"), "{paths:?}");
+
+        // Subject mismatch: `requirement` on `pr-code-review`, `code` on `approval`.
+        let mut wrong_sub = pr_review(&repo, "requirement");
+        let errors = build(&wrong_sub, &repo.allowed()).unwrap_err();
+        assert_eq!(errors[0].path, "$.subject");
+        wrong_sub["page_kind"] = json!("approval");
+        wrong_sub["subject"] = json!("code");
+        let errors = build(&wrong_sub, &repo.allowed()).unwrap_err();
+        assert_eq!(errors[0].path, "$.subject");
     }
 }

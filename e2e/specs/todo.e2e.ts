@@ -1,5 +1,6 @@
 import { askScreen, boot, callsOf, claudeKeyReady, claudeMissing, claudeReady, comment, copiedTexts, count, dueToday, holds, icloudAccount, icloudInbox, inbox, mock, onceId, pickFile, rejects, release, sendPopout, setClock, slackLoad, slackMessageUrl, slackSummary, stubClipboard, task, textsOf, today, todoData, waitForCalls, waitForCount, waitForText, openTodo, taskHit, threadDetail, threadLoaded, CARD, CARDS, WARN_CARDS, waitForCard } from "../support";
 import { pickItem } from "../orca-support";
+import type { ReminderItem } from "../../ts/bindings/ReminderItem";
 import type { Subtask } from "../../ts/bindings/Subtask";
 
 // A press as a mouse makes it. WebDriver's element click sends no pointerdown, which is what closes a popover (as in calendar.e2e.ts).
@@ -1348,35 +1349,72 @@ describe("todo: moving a task by its grip", () => {
 });
 
 describe("todo detail", () => {
-  it("has the project and the date in a side pane, and no priority", async () => {
+  it("has the project, the date, the priority and the labels in a side pane", async () => {
     await openTodo();
     await $(ROWS).click();
     await expect($("#todo-detail .detail-side")).toBeDisplayed();
-    expect(await textsOf("#todo-detail .detail-side .field-label")).toEqual(["プロジェクト", "日付", "ラベル"]);
-    expect(await textsOf("#todo-detail .detail-side .field-value")).toEqual(["Work", "今日"]);
+    expect(await textsOf("#todo-detail .detail-side .field-label")).toEqual(["プロジェクト", "日付", "優先度", "ラベル", "リマインダー"]);
+    expect(await textsOf("#todo-detail .detail-side .field-value")).toEqual(["Work", "今日", "P4"]);
     await expect($("#todo-detail .chip")).not.toExist();
-    await expect($("#todo-detail")).not.toHaveText(expect.stringContaining("優先度"));
+    expect(await browser.execute(() => getComputedStyle(document.querySelector("#todo-detail .field:nth-child(3) .priority-flag")!).color)).toBe("rgb(180, 185, 194)");
   });
 
-  it("puts the side pane under the body when the body column would be narrower than 320px", async () => {
+  it("fills the pane height in wide view and wraps the side pane at full width under 556px", async () => {
     // In a window of 1600px the side (50% of the screen, T-10) leaves the detail 556px at least with two columns; the side pane goes under the body in a narrower window only.
     await openTodo();
     await $(ROWS).click();
     const place = (selector: string) => browser.execute((s) => document.querySelector(s)!.getBoundingClientRect().toJSON(), selector);
+    const sideStyle = () =>
+      browser.execute(() => {
+        const s = getComputedStyle(document.querySelector("#todo-detail .detail-side")!);
+        return { borderLeftWidth: s.borderLeftWidth, borderTopWidth: s.borderTopWidth, borderRadius: s.borderRadius };
+      });
     await inWindow(1600, async () => {
       await browser.waitUntil(async () => (await place("#todo-detail")).width >= 556, { timeoutMsg: "the detail did not widen with the window" });
-      const [main, side] = [await place("#todo-detail .detail-main"), await place("#todo-detail .detail-side")];
+      const [pane, main, side] = [await place("#todo-pane"), await place("#todo-detail .detail-main"), await place("#todo-detail .detail-side")];
       expect(side.top).toBeLessThan(main.bottom);
+      expect(side.width).toBe(220);
+      expect(side.height).toBeGreaterThanOrEqual(pane.height - 1);
+      expect(await sideStyle()).toEqual({ borderLeftWidth: "1px", borderTopWidth: "0px", borderRadius: "0px" });
     });
-    // A window of 800px with the project list open puts the side under the tasks (T-10) and leaves the detail less than 556px (320 + 16 + 220).
+    // A window of 800px with the project list open puts the side under the tasks (T-10) and leaves the detail less than 556px.
     await inWindow(800, async () => {
       await browser.waitUntil(async () => ((await $("#todo").getAttribute("class")) ?? "").includes("below") && (await place("#todo-detail")).width < 556, { timeoutMsg: "the detail did not narrow with the window" });
       const [detail, main, side] = [await place("#todo-detail"), await place("#todo-detail .detail-main"), await place("#todo-detail .detail-side")];
       expect(detail.width).toBeLessThan(556);
       expect(main.width).toBeGreaterThanOrEqual(320);
       expect(side.top).toBeGreaterThanOrEqual(main.bottom);
-      expect(side.width).toBe(220);
+      expect(Math.abs(side.width - detail.width)).toBeLessThanOrEqual(1);
+      expect(await sideStyle()).toEqual({ borderLeftWidth: "0px", borderTopWidth: "1px", borderRadius: "0px" });
     });
+  });
+
+  it("changes the priority from the side pane, updating the checkboxes immediately and rolling back on failure", async () => {
+    await openTodo();
+    const update = await mock("todoist_update", true);
+    const updated = todoData();
+    updated.tasks[0].priority = 1;
+    await mock("todoist_load", updated);
+    await $(ROWS).click();
+    await $("#todo-detail .field:nth-child(3) .field-value").click();
+    expect(await textsOf(".menu button")).toEqual(["P1", "P2", "P3", "P4"]);
+    await expect($('.menu button[role="menuitem"]:nth-child(4)')).toHaveAttribute("aria-current", "true");
+    await $('.menu button[role="menuitem"]:nth-child(1)').click();
+    expect(await waitForCalls(update)).toEqual([{ id: "k1", priority: 1 }]);
+    await expect($("#todo-detail .field:nth-child(3) .field-value")).toHaveText("P1");
+    expect(
+      await browser.execute(() => [
+        (document.querySelector("#todo-detail .head .check") as HTMLElement).style.getPropertyValue("--p"),
+        (document.querySelector('#todo-list li[data-id="k1"] .check') as HTMLElement).style.getPropertyValue("--p"),
+      ]),
+    ).toEqual(["var(--priority-1)", "var(--priority-1)"]);
+
+    // Failure rolls back to the reloaded value.
+    await mock("todoist_update", rejects("更新できませんでした"));
+    await $("#todo-detail .field:nth-child(3) .field-value").click();
+    await $('.menu button[role="menuitem"]:nth-child(2)').click();
+    await expect($(CARD)).toHaveText(expect.stringContaining("更新できませんでした"));
+    await browser.waitUntil(async () => (await $("#todo-detail .field:nth-child(3) .field-value").getText()) === "P1", { timeoutMsg: "priority did not roll back" });
   });
 
   it("moves the open task to another project from the side pane, the menu showing the nesting", async () => {
@@ -1469,7 +1507,7 @@ describe("todo detail", () => {
     await $(ROWS).click();
     await $("#todo-detail .field:nth-child(2) .field-value").click();
     await $(".due-pop .chip-input").setValue("2026-11-06 15:00");
-    await press($("#todo-detail .detail-side .field:nth-child(1) .field-label"));
+    await press($("#todo-title"));
     expect(await waitForCalls(update)).toEqual([{ id: "k1", dueString: "2026-11-06 15:00" }]);
   });
 
@@ -1532,6 +1570,147 @@ describe("todo detail", () => {
     await boot({ inbox: inbox(), todoist_load: data, slack_load: slackLoad, claude_status: claudeReady });
     await $("#nav-todo").click();
     await expect($(`${ROWS} .due`)).toHaveText("12:00");
+  });
+
+  // Changes the due popover's time select via DOM event (WKWebView native <select> popup does not take WebDriver clicks).
+  const chooseDueTime = (value: string) =>
+    browser.execute(
+      (once, v) => {
+        if (!window.__e2e_once__(once)) return;
+        const select = document.querySelector<HTMLSelectElement>(".due-pop .due-time-select")!;
+        select.value = v;
+        select.dispatchEvent(new Event("change", { bubbles: true }));
+      },
+      onceId(),
+      value,
+    );
+
+  it("shows quick-pick rows with weekdays and a time select in the due popover, and hides them for a repeating task", async () => {
+    const data = todoData();
+    data.tasks[0].due = { date: "2026-12-03", time: null, string: "2026-12-03", recurring: false };
+    await boot({ inbox: inbox(), todoist_load: data, slack_load: slackLoad, claude_status: claudeReady });
+    await setClock("2026-12-03T10:00:00");
+    await $("#nav-todo").click();
+    await $(ROWS).click();
+    await $("#todo-detail .field:nth-child(2) .field-value").click();
+    await expect($(".due-pop .chip-input")).not.toHaveAttribute("placeholder");
+    expect(await textsOf(".due-pop .due-quick-label")).toEqual(["今日", "明日", "今週末", "日付なし"]);
+    await expect($('.due-pop .due-quick-btn[data-quick="today"] .due-quick-wd')).toHaveText("木");
+    await expect($('.due-pop .due-quick-btn[data-quick="tomorrow"] .due-quick-wd')).toHaveText("金");
+    await expect($('.due-pop .due-quick-btn[data-quick="weekend"] .due-quick-wd')).toHaveText("土");
+    expect(await count('.due-pop .due-quick-btn[data-quick="none"] .due-quick-wd')).toBe(0);
+    await expect($(".due-pop .due-time svg")).toExist();
+    await expect($(".due-pop .due-time-select")).toHaveAttribute("aria-label", "時刻");
+    await expect($(".due-pop .due-time-select")).toHaveValue("");
+    const options = await browser.execute(() => [...document.querySelectorAll<HTMLOptionElement>(".due-pop .due-time-select option")].map((o) => [o.value, o.textContent]));
+    expect(options).toHaveLength(49);
+    expect(options[0]).toEqual(["", "時刻なし"]);
+    expect(options[1]).toEqual(["00:00", "00:00"]);
+    expect(options[48]).toEqual(["23:30", "23:30"]);
+    // On a repeating task only the text input is shown.
+    data.tasks[0].due = { date: "2026-12-03", time: null, string: "every day", recurring: true };
+    await boot({ inbox: inbox(), todoist_load: data, slack_load: slackLoad, claude_status: claudeReady });
+    await $("#nav-todo").click();
+    await $(ROWS).click();
+    await $("#todo-detail .field:nth-child(2) .field-value").click();
+    await expect($(".due-pop .chip-input")).toExist();
+    expect(await count(".due-pop .due-quick, .due-pop .dp, .due-pop .due-time")).toBe(0);
+  });
+
+  it("picks 今日, 明日, 今週末 and 日付なし from the quick-pick rows, preserving any set time", async () => {
+    const data = todoData();
+    data.tasks[0].due = { date: "2026-12-03", time: "15:00", string: "2026-12-03 15:00", recurring: false };
+    await boot({ inbox: inbox(), todoist_load: data, slack_load: slackLoad, claude_status: claudeReady });
+    await setClock("2026-12-03T10:00:00");
+    await $("#nav-todo").click();
+    await $(ROWS).click();
+    const update = await mock("todoist_update", true);
+    await $("#todo-detail .field:nth-child(2) .field-value").click();
+    await $('.due-pop .due-quick-btn[data-quick="tomorrow"]').click();
+    await expect($(".due-pop")).not.toExist();
+    expect(await waitForCalls(update, 1)).toEqual([{ id: "k1", dueString: "2026-12-04 15:00" }]);
+    await $("#todo-detail .field:nth-child(2) .field-value").click();
+    await $('.due-pop .due-quick-btn[data-quick="weekend"]').click();
+    expect((await waitForCalls(update, 2))[1]).toEqual({ id: "k1", dueString: "2026-12-05 15:00" });
+    // On Saturday itself, 今週末 picks next week's Saturday.
+    await setClock("2026-12-05T10:00:00");
+    await $("#todo-detail .field:nth-child(2) .field-value").click();
+    await $('.due-pop .due-quick-btn[data-quick="weekend"]').click();
+    expect((await waitForCalls(update, 3))[2]).toEqual({ id: "k1", dueString: "2026-12-12 15:00" });
+    await $("#todo-detail .field:nth-child(2) .field-value").click();
+    await $('.due-pop .due-quick-btn[data-quick="none"]').click();
+    expect((await waitForCalls(update, 4))[3]).toEqual({ id: "k1", dueString: "" });
+    // Without a set time, 今日 confirms the date only.
+    const noDue = todoData();
+    noDue.tasks[0].due = null;
+    noDue.tasks[0].bucket = "none";
+    noDue.tasks[0].dueAt = null;
+    await boot({ inbox: inbox(), todoist_load: noDue, slack_load: slackLoad, claude_status: claudeReady });
+    await setClock("2026-12-03T10:00:00");
+    await $("#nav-todo").click();
+    await $('#projects .proj[data-view="p1"]').click();
+    await $(`${ROWS}[data-id="k1"]`).click();
+    const update2 = await mock("todoist_update", true);
+    await $("#todo-detail .field:nth-child(2) .field-value").click();
+    await $('.due-pop .due-quick-btn[data-quick="today"]').click();
+    expect(await waitForCalls(update2, 1)).toEqual([{ id: "k1", dueString: "2026-12-03" }]);
+  });
+
+  it("sets and clears the time with the time select, uses today when no date is set, and keeps an off-step time", async () => {
+    const data = todoData();
+    data.tasks[0].due = { date: "2026-12-07", time: null, string: "2026-12-07", recurring: false };
+    await boot({ inbox: inbox(), todoist_load: data, slack_load: slackLoad, claude_status: claudeReady });
+    await setClock("2026-12-03T10:00:00");
+    await $("#nav-todo").click();
+    await $('#projects .proj[data-view="p1"]').click();
+    await $(`${ROWS}[data-id="k1"]`).click();
+    const update = await mock("todoist_update", true);
+    await $("#todo-detail .field:nth-child(2) .field-value").click();
+    await chooseDueTime("14:30");
+    await expect($(".due-pop")).not.toExist();
+    expect(await waitForCalls(update, 1)).toEqual([{ id: "k1", dueString: "2026-12-07 14:30" }]);
+    // An off-step time (15:15) is inserted in ascending order, selected, preserved on calendar pick, and clearable.
+    const offStep = todoData();
+    offStep.tasks[0].due = { date: "2026-12-07", time: "15:15", string: "2026-12-07 15:15", recurring: false };
+    await boot({ inbox: inbox(), todoist_load: offStep, slack_load: slackLoad, claude_status: claudeReady });
+    await setClock("2026-12-03T10:00:00");
+    await $("#nav-todo").click();
+    await $('#projects .proj[data-view="p1"]').click();
+    await $(`${ROWS}[data-id="k1"]`).click();
+    const update2 = await mock("todoist_update", true);
+    await $("#todo-detail .field:nth-child(2) .field-value").click();
+    await expect($(".due-pop .due-time-select")).toHaveValue("15:15");
+    const vals = await browser.execute(() => [...document.querySelectorAll<HTMLOptionElement>(".due-pop .due-time-select option")].map((o) => o.value));
+    const idx = vals.indexOf("15:15");
+    expect(idx).toBeGreaterThan(0);
+    expect(vals[idx - 1]).toBe("15:00");
+    expect(vals[idx + 1]).toBe("15:30");
+    await $('//div[contains(@class,"due-pop")]//button[contains(@class,"dp-day") and not(contains(@class,"other")) and text()="10"]').click();
+    expect(await waitForCalls(update2, 1)).toEqual([{ id: "k1", dueString: "2026-12-10 15:15" }]);
+    // Clearing the time back to 時刻なし keeps the date alone.
+    await boot({ inbox: inbox(), todoist_load: offStep, slack_load: slackLoad, claude_status: claudeReady });
+    await setClock("2026-12-03T10:00:00");
+    await $("#nav-todo").click();
+    await $('#projects .proj[data-view="p1"]').click();
+    await $(`${ROWS}[data-id="k1"]`).click();
+    const update3 = await mock("todoist_update", true);
+    await $("#todo-detail .field:nth-child(2) .field-value").click();
+    await chooseDueTime("");
+    expect(await waitForCalls(update3, 1)).toEqual([{ id: "k1", dueString: "2026-12-07" }]);
+    // When no date is set, choosing a time confirms today + that time.
+    const noDue = todoData();
+    noDue.tasks[0].due = null;
+    noDue.tasks[0].bucket = "none";
+    noDue.tasks[0].dueAt = null;
+    await boot({ inbox: inbox(), todoist_load: noDue, slack_load: slackLoad, claude_status: claudeReady });
+    await setClock("2026-12-03T10:00:00");
+    await $("#nav-todo").click();
+    await $('#projects .proj[data-view="p1"]').click();
+    await $(`${ROWS}[data-id="k1"]`).click();
+    const update4 = await mock("todoist_update", true);
+    await $("#todo-detail .field:nth-child(2) .field-value").click();
+    await chooseDueTime("09:30");
+    expect(await waitForCalls(update4, 1)).toEqual([{ id: "k1", dueString: "2026-12-03 09:30" }]);
   });
 });
 
@@ -3310,12 +3489,12 @@ describe("todo detail labels", () => {
     await mock("todoist_load", dataWith(after, afterMore));
   }
 
-  it("has a ラベル field after the date with a + button, and nothing under it while the task has no labels", async () => {
+  it("has a ラベル field after the priority with a + button, and nothing under it while the task has no labels", async () => {
     await openReport([]);
-    await expect($("#todo-detail .field:nth-child(3) .field-label")).toHaveText("ラベル");
+    await expect($("#todo-detail .field:nth-child(4) .field-label")).toHaveText("ラベル");
     await expect($(add)).toBeDisplayed();
     expect(await count(chips)).toBe(0);
-    expect(await browser.execute(() => document.querySelector("#todo-detail .field:nth-child(3)")!.children.length)).toBe(1);
+    expect(await browser.execute(() => document.querySelector("#todo-detail .field:nth-child(4)")!.children.length)).toBe(1);
   });
 
   it("shows each label as a chip with its color dot and its name as text, never as markup", async () => {
@@ -3341,7 +3520,7 @@ describe("todo detail labels", () => {
     await removeButton("Errand").click();
     expect(await waitForCalls(update)).toEqual([{ id: "k1", labels: [] }]);
     await waitForCount(chips, 0);
-    expect(await browser.execute(() => document.querySelector("#todo-detail .field:nth-child(3)")!.children.length)).toBe(1);
+    expect(await browser.execute(() => document.querySelector("#todo-detail .field:nth-child(4)")!.children.length)).toBe(1);
   });
 
   it("opens a popover with a search field and every label, marks those on the task, and a pressed row puts its label on the task and closes it", async () => {
@@ -4644,5 +4823,96 @@ describe("todo detail: the subtasks in three lines (T-1)", () => {
     await expect($(`${done} .t`)).toHaveText("Book hotel");
     expect(await count(`${done} .sub-desc`)).toBe(0);
     expect(await count(`${done} .meta`)).toBe(0);
+  });
+});
+
+describe("todo detail: reminders (T-1)", () => {
+  const add = '#todo-detail .field-add[aria-label="リマインダーを追加"]';
+  const items = "#todo-detail .reminder-item";
+  const texts = "#todo-detail .reminder-text";
+
+  function dataWith(reminders: ReminderItem[], dueTime: string | null = "15:00") {
+    const data = todoData();
+    data.tasks[0] = { ...dueToday(data.tasks[0], dueTime), reminders };
+    return data;
+  }
+
+  async function openReport(
+    reminders: ReminderItem[],
+    after: ReminderItem[] = reminders,
+    dueTime: string | null = "15:00",
+  ) {
+    await boot({ inbox: inbox(), todoist_load: dataWith(reminders, dueTime), slack_load: slackLoad, claude_status: claudeReady });
+    await $("#nav-todo").click();
+    await $(ROWS).click();
+    await expect($("#todo-detail .name")).toHaveValue("Write report");
+    await mock("todoist_load", dataWith(after, dueTime));
+  }
+
+  it("shows existing relative and absolute reminders and leaves the list out when empty", async () => {
+    await openReport([]);
+    await expect($("#todo-detail .field:nth-child(5) .field-label")).toHaveText("リマインダー");
+    await expect($(add)).toBeDisplayed();
+    expect(await count(items)).toBe(0);
+    expect(await browser.execute(() => document.querySelector("#todo-detail .field:nth-child(5)")!.children.length)).toBe(1);
+
+    await openReport([
+      { id: "r1", kind: "relative", minuteOffset: 0, dueDate: null, dueTime: null },
+      { id: "r2", kind: "relative", minuteOffset: 30, dueDate: null, dueTime: null },
+      { id: "r3", kind: "relative", minuteOffset: 60, dueDate: null, dueTime: null },
+      { id: "r4", kind: "relative", minuteOffset: 1440, dueDate: null, dueTime: null },
+      { id: "r5", kind: "absolute", minuteOffset: null, dueDate: "2026-12-20", dueTime: "09:30" },
+    ]);
+    await waitForCount(items, 5);
+    expect(await textsOf(texts)).toEqual(["予定時刻", "30分前", "1時間前", "1日前", "12月20日 09:30"]);
+  });
+
+  it("adds a relative reminder from the popover when the task has a timed due date", async () => {
+    const added = { id: "r1", kind: "relative", minuteOffset: 30, dueDate: null, dueTime: null };
+    await openReport([], [added], "15:00");
+    const addCmd = await mock("todoist_add_reminder", true);
+    await $(add).click();
+    await expect($(".reminder-pop")).toBeDisplayed();
+    expect(await textsOf(".reminder-pop .reminder-preset")).toEqual(["予定時刻", "10分前", "30分前", "1時間前", "1日前"]);
+    await $('.reminder-pop .reminder-preset[data-offset="30"]').click();
+    await expect($(".reminder-pop")).not.toExist();
+    expect(await waitForCalls(addCmd)).toEqual([{ itemId: "k1", kind: "relative", minuteOffset: 30, dueDate: null }]);
+    expect(await textsOf(texts)).toEqual(["30分前"]);
+  });
+
+  it("adds an absolute reminder and omits relative presets when the task has no due time", async () => {
+    const added = { id: "r2", kind: "absolute", minuteOffset: null, dueDate: "2026-12-25", dueTime: "10:30" };
+    await openReport([], [added], null);
+    const addCmd = await mock("todoist_add_reminder", true);
+    await $(add).click();
+    await expect($(".reminder-pop")).toBeDisplayed();
+    expect(await count(".reminder-pop .reminder-preset")).toBe(0);
+    await browser.execute(() => {
+      const dateInput = document.querySelector<HTMLInputElement>(".reminder-pop .reminder-date")!;
+      dateInput.value = "2026-12-25";
+      const timeSelect = document.querySelector<HTMLSelectElement>(".reminder-pop .reminder-time")!;
+      timeSelect.value = "10:30";
+    });
+    await $(".reminder-pop .reminder-add-btn").click();
+    await expect($(".reminder-pop")).not.toExist();
+    expect(await waitForCalls(addCmd)).toEqual([{ itemId: "k1", kind: "absolute", minuteOffset: null, dueDate: "2026-12-25T10:30:00" }]);
+    expect(await textsOf(texts)).toEqual(["12月25日 10:30"]);
+  });
+
+  it("deletes a reminder with its × button and shows a failure card with rollback on API error", async () => {
+    const r1 = { id: "r1", kind: "relative", minuteOffset: 10, dueDate: null, dueTime: null };
+    await openReport([r1], [], "15:00");
+    const delCmd = await mock("todoist_delete_reminder", true);
+    await $('#todo-detail .reminder-item button[aria-label="リマインダー「10分前」を削除"]').click();
+    expect(await waitForCalls(delCmd)).toEqual([{ id: "r1" }]);
+    await waitForCount(items, 0);
+
+    // API error (e.g. free plan): shows failure card and rolls back via reload.
+    await openReport([], [], "15:00");
+    await mock("todoist_add_reminder", rejects("Todoist が拒否しました: Reminders require Pro"));
+    await $(add).click();
+    await $('.reminder-pop .reminder-preset[data-offset="10"]').click();
+    await expect($(CARD)).toHaveText(expect.stringContaining("Reminders require Pro"));
+    await waitForCount(items, 0);
   });
 });

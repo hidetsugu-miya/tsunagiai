@@ -1,6 +1,7 @@
 // The decision page of a child (A-41): what `formation_page_read` gives, drawn in the middle pane under the tab 「判断: {title}」 (formation-flow.ts). The page is the child's text, so everything goes in as `textContent` (formation-page-blocks.ts); nothing is read as HTML.
 // The page has a top bar with its sections and a bottom bar with the count of answers and the button that sends (formation-page-bars.ts), and a drawer on the right (formation-page-drawer.ts) that shows what a card, a change section or an entry folds and the file that a code name points at. What was entered is kept in the browser as it is entered and put back (formation-page-store.ts).
 // A card that asks has its choices as radios and a box for free text; an approval ends with 「あなたの判定」, the owner's choice between approving and asking for a revision, and 「リーダーに送る」 hands what was chosen to `send` (the reply is made and sent in Rust, #923). The answers of the earlier reply (`previous_reply`) are read in Rust (`restored`), and the page starts from them. The screen keeps the verdict and a `fix` from contradicting each other and shows what an unanswered card will be sent as; what the answers mean is Rust's.
+import type { Assessment } from "./bindings/Assessment";
 import type { Card } from "./bindings/Card";
 import type { CardKind } from "./bindings/CardKind";
 import type { CardOption } from "./bindings/CardOption";
@@ -8,9 +9,12 @@ import type { Condition } from "./bindings/Condition";
 import type { DecisionPage } from "./bindings/DecisionPage";
 import type { DesignItem } from "./bindings/DesignItem";
 import type { FactContent } from "./bindings/FactContent";
+import type { NotPosted } from "./bindings/NotPosted";
 import type { Occurrence } from "./bindings/Occurrence";
+import type { Overview } from "./bindings/Overview";
 import type { PageAnswer } from "./bindings/PageAnswer";
 import type { PageVerdict } from "./bindings/PageVerdict";
+import type { PrRef } from "./bindings/PrRef";
 import type { Sample } from "./bindings/Sample";
 import type { SettledDecision } from "./bindings/SettledDecision";
 import { tag } from "./dom.js";
@@ -42,12 +46,19 @@ const FIXED: Record<CardKind, Choice[]> = {
     { key: "reject", label: "却下" },
     { key: "hold", label: "保留" },
   ],
+  "post-candidate": [
+    { key: "post", label: "投稿する" },
+    { key: "skip", label: "投稿しない" },
+  ],
 };
 // The kinds whose free text sits in the row of `その他`; the others have a field of their own under the choices.
 const LETTERED = new Set<CardKind>(["question", "nr"]);
 // The kinds that cannot be sent without an answer (Rust refuses a page that has one of them unanswered).
 const REQUIRED = new Set<CardKind>(["question", "must-fix"]);
-const NOTE_LABEL: Partial<Record<CardKind, string>> = { "structural-proposal": "理由（却下・保留のとき）" };
+const NOTE_LABEL: Partial<Record<CardKind, string>> = {
+  "structural-proposal": "理由（却下・保留のとき）",
+  "post-candidate": "投稿前に本文を直す指示（任意）",
+};
 
 // The row that a page with `hold` adds to its `question` cards.
 const HOLD: Choice = { key: "hold", label: "ビジネス側に確認する" };
@@ -61,8 +72,16 @@ type Send = (answers: PageAnswer[], verdict: PageVerdict | null, revision: strin
 // The key that the ids of the sections of the page being drawn start with, so that the pages held in the pane never share an id.
 let pageKey = "";
 
-export function drawPage(page: DecisionPage, formation: string, child: string, atMs: number, send: Send): HTMLElement {
-  useImages((root, path) => invoke("formation_page_image", { name: formation, child, root, path }));
+export interface DrawPageOptions {
+  imageLoader?: (root: string, path: string) => Promise<string>;
+  onError?: (e: unknown) => void;
+  fromLabel?: string;
+  sendLabel?: string;
+}
+
+export function drawPage(page: DecisionPage, formation: string, child: string, atMs: number, send: Send, options: DrawPageOptions = {}): HTMLElement {
+  const onError = options.onError ?? ((e: unknown) => showFailure("formation-page", e));
+  useImages(options.imageLoader ?? ((root, path) => invoke("formation_page_image", { name: formation, child, root, path })), onError);
   useTerms(page.terms);
   const drawer = createDrawer();
   useDrawer(drawer);
@@ -73,9 +92,13 @@ export function drawPage(page: DecisionPage, formation: string, child: string, a
   shell.dataset.kind = page.pageKind;
   const root = tag("article", "fp");
   const top = tag("header", "fp-top");
-  top.append(tag("h2", "fp-title", page.title), tag("span", "fp-from", `${child} から`));
+  top.append(tag("h2", "fp-title", page.title));
+  const from = options.fromLabel ?? `${child} から`;
+  if (from !== "") top.append(tag("span", "fp-from", from));
   root.append(top);
-  if (page.pageKind !== "open-questions") root.append(changes(page));
+  if (page.pageKind === "approval") root.append(changes(page));
+  if (page.overview !== null) root.append(overview(page.overview));
+  if (page.assessment !== null) root.append(assessment(page.assessment));
   if (page.risks !== null) root.append(risks(page.risks.items, page.risks.evidence));
   if (page.designItems.length > 0) root.append(designItems(page.designItems));
   if (page.implementationOrder.length > 0) root.append(implementationOrder(page.implementationOrder));
@@ -109,7 +132,7 @@ export function drawPage(page: DecisionPage, formation: string, child: string, a
     if (open) verdict.node.scrollIntoView({ block: "start" });
     else shell.querySelector<HTMLElement>(".fp-send-btn")?.focus();
   };
-  const bars = drawBars(scroll, root, page.contextLabel, sender(root, send, verdict, () => store.forget()), toReply);
+  const bars = drawBars(scroll, root, page.contextLabel, sender(root, send, verdict, () => store.forget(), options.sendLabel ?? "リーダーに送る", onError), toReply);
   shell.append(bars.top, scroll, bars.bottom, drawer.el);
   linkRefs(shell, drawer);
   return shell;
@@ -161,6 +184,8 @@ interface Verdict {
 const VERDICT_LABELS: Record<DecisionPage["subject"], [string, string]> = {
   requirement: ["要件定義を承認する", "要件定義の修正を依頼する"],
   design: ["基本設計を承認する", "基本設計の修正を依頼する"],
+  code: ["選んだ指摘を投稿します", "投稿しません"],
+  "design-doc": ["選んだ指摘を投稿します", "投稿しません"],
 };
 // The kinds whose `fix` is a request for a revision, and the kinds that are sent as a choice of their own when they have no answer: what the child reads for a card with no block (decision-page.md, "Reading the reply").
 const FIXING = new Set<CardKind>(["must-fix"]);
@@ -170,13 +195,15 @@ const UNANSWERED_AS: Partial<Record<CardKind, (card: Card) => string | null>> = 
     return option ? `${option.key}. ${option.label}` : null;
   },
   "structural-proposal": (card) => FIXED["structural-proposal"].find((c) => c.key === card.recommendation)?.label ?? null,
+  "post-candidate": () => "投稿しない",
 };
 
 function verdictBox(root: HTMLElement, page: DecisionPage): Verdict {
   const group = `fp-verdict-${++cards}`;
   const cardOf = new Map<string, Card>(
-    [...page.needsUserDecision, ...page.residualMustFix, ...page.structuralProposals].map((c) => [c.number, c]),
+    [...page.needsUserDecision, ...page.residualMustFix, ...page.structuralProposals, ...page.mustFix, ...page.recommendations].map((c) => [c.number, c]),
   );
+  const allowRevision = page.pageKind === "approval";
   const node = section("あなたの判定", "fp-verdict", "verdict");
   const unit = approvalUnit(page);
   if (unit !== null) node.append(tag("p", "fp-p fp-unit", unit));
@@ -212,7 +239,7 @@ function verdictBox(root: HTMLElement, page: DecisionPage): Verdict {
     if (fixing.length > 0 && approve.checked) revise.checked = true;
     reason.hidden = fixing.length === 0;
     reason.textContent = fixing.length === 0 ? "" : `修正を選んだカード（${fixing.join("、")}）があるので、承認は選べません`;
-    revision.hidden = !revise.checked;
+    revision.hidden = !allowRevision || !revise.checked;
     const left = cardsOf.flatMap((c) => {
       const card = cardOf.get(c.dataset.card ?? "");
       const as = card ? UNANSWERED_AS[card.kind]?.(card) : undefined;
@@ -227,7 +254,7 @@ function verdictBox(root: HTMLElement, page: DecisionPage): Verdict {
     node,
     read: () => {
       const verdict = approve.checked ? "approve" : revise.checked ? "revise" : null;
-      return { verdict, revision: verdict === "revise" ? revision.value : "" };
+      return { verdict, revision: allowRevision && verdict === "revise" ? revision.value : "" };
     },
     write: (verdict, text) => {
       approve.checked = verdict === "approve";
@@ -239,9 +266,9 @@ function verdictBox(root: HTMLElement, page: DecisionPage): Verdict {
 }
 
 // 「リーダーに送る」 in the bottom bar; the reason a send failed is a failure card (A-28). The button waits while the send is on its way, so that a second press sends nothing, and while a page that asks for a verdict has none chosen; after a send that went through the page is closed by its owner (and what was kept in the browser is forgotten, `sent`), and after one that failed the answers stay and the button can be pressed again.
-function sender(root: HTMLElement, send: Send, verdict: Verdict | null, sent: () => void): HTMLElement {
+function sender(root: HTMLElement, send: Send, verdict: Verdict | null, sent: () => void, label: string, onError: (e: unknown) => void): HTMLElement {
   const row = tag("div", "fp-send");
-  const button = tag("button", "text-btn primary fp-send-btn", "リーダーに送る");
+  const button = tag("button", "text-btn primary fp-send-btn", label);
   button.type = "button";
   let busy = false;
   const sync = () => {
@@ -259,7 +286,7 @@ function sender(root: HTMLElement, send: Send, verdict: Verdict | null, sent: ()
       await send(answersOf(root), chosen.verdict, chosen.revision);
       sent();
     } catch (e) {
-      showFailure("formation-page", e);
+      onError(e);
       busy = false;
       sync();
       button.removeAttribute("aria-busy");
@@ -364,16 +391,109 @@ function implementationOrder(order: string[]): HTMLElement {
   return node;
 }
 
+// 「この設計書について」: `overview.lines` as a list, on `pr-code-review` (`design-doc`).
+function overview(data: Overview): HTMLElement {
+  const node = section("この設計書について", "fp-overview", "overview");
+  const list = tag("ul", "fp-list");
+  for (const line of data.lines) list.append(termed("li", "", line));
+  node.append(list);
+  return node;
+}
+
+// Links to the cards named in `assessment` (`#{pageKey}-card-{number}`).
+function findingLinks(numbers: string[]): (string | HTMLElement)[] {
+  const nodes: (string | HTMLElement)[] = [];
+  numbers.forEach((num, i) => {
+    if (i > 0) nodes.push("、");
+    const link = tag("a", "fp-finding-link", num);
+    link.href = `#${pageKey}-card-${num.replace(/[^\w-]/g, "_")}`;
+    nodes.push(link);
+  });
+  return nodes;
+}
+
+// 「レビュー結果」: `assessment`, on `pr-code-review` (`design-doc`).
+function assessment(data: Assessment): HTMLElement {
+  const node = section("レビュー結果", "fp-assessment", "assessment");
+  node.append(termed("p", "fp-p fp-assessment-verdict", data.verdict));
+  if (data.approvals.length > 0) {
+    node.append(tag("h4", "fp-h", "了承を求める判断"));
+    const wrap = tag("div", "fp-table-wrap");
+    const table = tag("table", "fp-table");
+    const head = tag("tr");
+    for (const h of ["#", "判断", "レビューの結果"]) head.append(tag("th", "", h));
+    const thead = tag("thead");
+    thead.append(head);
+    table.append(thead);
+    const body = tag("tbody");
+    for (const item of data.approvals) {
+      const tr = tag("tr");
+      tr.append(tag("td", "", item.number), tag("td", "", item.text));
+      const res = tag("td");
+      if (item.findings.length === 0) res.textContent = "指摘なし";
+      else res.append("指摘あり（", ...findingLinks(item.findings), "）");
+      tr.append(res);
+      body.append(tr);
+    }
+    table.append(body);
+    wrap.append(table);
+    node.append(wrap);
+  }
+  if (data.perspectives.length > 0) {
+    node.append(tag("h4", "fp-h", "確かめた観点"));
+    const wrap = tag("div", "fp-table-wrap");
+    const table = tag("table", "fp-table");
+    const head = tag("tr");
+    for (const h of ["観点", "結果"]) head.append(tag("th", "", h));
+    const thead = tag("thead");
+    thead.append(head);
+    table.append(thead);
+    const body = tag("tbody");
+    for (const item of data.perspectives) {
+      const tr = tag("tr");
+      tr.append(tag("td", "", item.name));
+      const res = tag("td");
+      if (item.findings.length > 0) {
+        res.append("指摘あり（", ...findingLinks(item.findings), "）");
+      } else {
+        res.append("問題なし");
+        if (item.text !== null) res.append(termed("p", "fp-muted", item.text));
+      }
+      if (item.unchecked.length > 0) {
+        const list = tag("ul", "fp-list");
+        for (const u of item.unchecked) list.append(termed("li", "", u));
+        res.append(tag("p", "fp-muted", "確かめられなかったこと:"), list);
+      }
+      tr.append(res);
+      body.append(tr);
+    }
+    table.append(body);
+    wrap.append(table);
+    node.append(wrap);
+  }
+  return node;
+}
+
 // 「確認する項目」: the cards, grouped by kind in the order of the page, a group with no card left out.
 function groups(page: DecisionPage): HTMLElement[] {
   const list: [string, Card[]][] =
     page.pageKind === "open-questions"
       ? [["論点", page.questions]]
-      : [
-          ["判断が必要", page.needsUserDecision],
-          ["未解消の必ず直す指摘", page.residualMustFix],
-          ["構造改善の提案", page.structuralProposals],
-        ];
+      : page.pageKind === "pr-code-review"
+        ? page.subject === "design-doc"
+          ? [
+              ["要修正・確認の指摘", page.mustFix],
+              ["軽微な指摘", page.recommendations],
+            ]
+          : [
+              ["必ず直す指摘", page.mustFix],
+              ["提案", page.recommendations],
+            ]
+        : [
+            ["判断が必要", page.needsUserDecision],
+            ["未解消の必ず直す指摘", page.residualMustFix],
+            ["構造改善の提案", page.structuralProposals],
+          ];
   return list
     .filter(([, cardsOf]) => cardsOf.length > 0)
     .map(([heading, cardsOf], i) => {
@@ -386,6 +506,7 @@ function groups(page: DecisionPage): HTMLElement[] {
 // A card. One that asks (`question`, `nr`) opens its title with the tag 「聞きたいこと」 and shows no summary: 「具体的な場面」, the image of the screen, the first diagram as wide as the card and 「あなたの回答」, then 「詳しく見る」. Any other card shows its summary and its background, then its answer and 「詳しく見る」.
 function drawCard(card: Card, page: DecisionPage): HTMLElement {
   const node = tag("article", "fp-card");
+  node.id = `${pageKey}-card-${card.number.replace(/[^\w-]/g, "_")}`;
   node.dataset.card = card.number;
   node.dataset.kind = card.kind;
   const asks = LETTERED.has(card.kind);
@@ -399,6 +520,7 @@ function drawCard(card: Card, page: DecisionPage): HTMLElement {
   head.append(tag("span", "fp-number", card.number));
   if (asks) head.append(tag("span", "fp-asks", "聞きたいこと"));
   head.append(tag("h4", "fp-card-title", card.title));
+  if (card.freeOnly) head.append(tag("span", "fp-badge fp-free-only", "free のみ・要精査"));
   node.append(head);
   if (!asks) node.append(tag("p", "fp-p", card.summary));
   const blocks = [...card.blocks];
@@ -413,6 +535,11 @@ function drawCard(card: Card, page: DecisionPage): HTMLElement {
       node.append(diagram);
     }
   } else if (card.background !== null) node.append(tag("h4", "fp-h", "背景"), termed("p", "fp-p", card.background));
+  if (card.kind === "post-candidate") {
+    const literals = blocks.filter((b) => b.type === "literal");
+    for (let i = blocks.length - 1; i >= 0; i--) if (blocks[i].type === "literal") blocks.splice(i, 1);
+    if (literals.length > 0) node.append(tag("h4", "fp-h", "投稿される本文"), ...drawBlocks(literals));
+  }
   if (asks) node.append(tag("h4", "fp-h", "あなたの回答"));
   node.append(answer(card, page));
   const more = ownedBy(`${card.number} ${card.title}`, () => detail(card, blocks, asks));
@@ -614,11 +741,52 @@ function referenceOf(page: DecisionPage): HTMLElement | null {
   const parts: (HTMLElement | null)[] = [];
   if (page.pageKind === "approval") {
     parts.push(awaiting(page), settled(page), withdrawn(page.withdrawnNeedsUserDecision), noticed(page.noticed), qualityLoop(page));
+  } else if (page.pageKind === "pr-code-review") {
+    parts.push(reviewed(page), notPosted(page.notPosted), prRef(page.pr));
   }
   const drawn = parts.filter((part): part is HTMLElement => part !== null);
   if (drawn.length === 0) return null;
   const node = section("参考", "fp-reference", "reference");
   node.append(...drawn);
+  return node;
+}
+
+// 「何をレビューしたか」: `what` and `changes`, on `pr-code-review`.
+function reviewed(page: DecisionPage): HTMLElement | null {
+  if (page.what === null && page.changes.length === 0) return null;
+  const node = reference("何をレビューしたか", "fp-reviewed", "reviewed");
+  if (page.what !== null) node.append(termed("p", "fp-p", page.what));
+  for (const change of page.changes) {
+    const body = fold(change.heading, "fp-change");
+    ownedBy(change.heading, () => body.append(...drawBlocks(change.blocks, !body.open)));
+    node.append(body);
+  }
+  return node;
+}
+
+// 「投稿しない指摘」: `not_posted`, on `pr-code-review`.
+function notPosted(np: NotPosted | null): HTMLElement | null {
+  if (np === null) return null;
+  const node = reference("投稿しない指摘", "fp-not-posted", "not-posted");
+  node.append(
+    tag("p", "fp-p", `テストの観点の必ず直す指摘: ${np.testMustFix} 件`),
+    tag("p", "fp-p", `判断が必要な指摘: ${np.needsUserDecision} 件`),
+    tag("p", "fp-muted", "これらは投稿しません。"),
+  );
+  return node;
+}
+
+// 「PR」: `pr.url`, on `pr-code-review`.
+function prRef(pr: PrRef | null): HTMLElement | null {
+  if (pr === null) return null;
+  const node = reference("PR", "fp-pr", "pr");
+  if (/^https?:\/\//.test(pr.url)) {
+    const link = tag("a", "fp-finding-link", pr.url);
+    link.href = pr.url;
+    node.append(link);
+  } else {
+    node.append(tag("code", "fp-ev-path", pr.url));
+  }
   return node;
 }
 
