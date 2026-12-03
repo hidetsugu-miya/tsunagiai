@@ -52,7 +52,7 @@ import { closeJiraTab, hasJiraDraft, initJiraTab, jiraTabsOf, jiraTitleOf, openJ
 import { closeConnectionTabs, closeDatabaseTab, conditionOf, databaseTabsOf, initDatabaseTabs, openQuery, openTable, showDatabaseTabs } from "./orca-database-tabs.js";
 import { initOrcaDatabase, lostConnection, syncOrcaDatabase, syncOrcaDatabasePlace } from "./orca-database.js";
 import { closeDiff, type DiffCommit, diffsOf, hasDiffIn, openDiff as openDiffTab, refreshDiffs, showDiffs } from "./orca-diff.js";
-import { closeFile, dirtyIds, discardFiles, filesOf, goTo, hasFileIn, holdFiles, initOrcaEditor, nameOf, openedIn, openFile as openFileHere, refreshEditors, resolveServers, saveFile, showEditors } from "./orca-editor.js";
+import { closeFile, dirtyIds, discardFiles, filesOf, goTo, hasFileIn, holdFiles, initOrcaEditor, nameOf, openedIn, openFile as openFileHere, refreshEditors, reloadPreview, resolveServers, saveFile, setPreviewReplyTarget, showEditors } from "./orca-editor.js";
 import { ensureServer, initLsp, mayAsk, pauseLsp, syncServers } from "./orca-lsp.js";
 import { type FilesMode, filesShown, initOrcaFiles, openFilesAs, openFolders, refreshFiles, rereadChanges, rereadScratchpad, syncFiles, toggleFiles, treeWatch } from "./orca-files.js";
 import { syncFileWatches, unwatched, watchReady } from "./orca-watch.js";
@@ -1298,18 +1298,16 @@ function openPlace(place: DefinitionOpen) {
   goTo(id, line, character);
 }
 
-// A request to open an HTML preview (A-45, #985, #1541), from a Claude Code through the app (a push of a saved environment's PC, or the screen bridge of this PC): the file is opened in the preview (A-42) in a window of its own (A-46), never as a tab left in a pane. The request is data from outside, so Rust checks it again (`orca_preview_check`: the file A-31 opens, a worktree of the list read just now), and the list held here must have the worktree (it is read again once when it lacks it, for a worktree that was made a moment ago). The screen is not switched and no project is selected for it: another project, or a formation selected, gets no tab of its own; a screen that is not shown opens the window all the same.
-// A file that a window holds already comes to the front (`focusPopout`). Any other is opened as a tab of the project that has the worktree, then put in a window as the menu of the tab does (`popOutTab`: a file that is open in a pane is saved and leaves it); when the save fails or is refused, or the window cannot be made, the tab stays in its pane.
-// The screen answers once the check has passed, and opens the tab after the answer: the read of the list may take longer than the wait of the bridge (5 seconds), and a tool that failed on the wait would leave a tab that opens later. A refusal after the answer is a card (A-28).
+// A request to open an HTML preview tab (A-45, #985, #1868), from a Claude Code or formation session through the app (a push of a saved environment's PC, or the screen bridge of this PC): the file is opened in the preview (A-42) as a tab in the project's work pane, optionally linked to the calling terminal handle (`ORCA_TERMINAL_HANDLE`). The request is data from outside, so Rust checks it again (`orca_preview_check`), and the list held here must have the worktree (it is read again once when it lacks it). The screen is not switched and no other project is selected for it.
 async function openPreview(fields: Fields) {
-  const [path, relative, environment] = [fields.path ?? "", fields.relative ?? "", fields.environment || null];
+  const [path, relative, environment, terminal] = [fields.path ?? "", fields.relative ?? "", fields.environment || null, fields.terminal || null];
   if (!screenOn("orca")) throw new Error("開発の画面がメニューで OFF になっています");
   if (view === null) throw new Error("開発の画面の一覧をまだ読めていません");
   await invoke("orca_preview_check", { path, relative, environment });
-  void openCheckedPreview(path, relative, environment, true).catch((e) => showFailure("orca", e instanceof Error ? e.message : e));
+  void openCheckedPreview(path, relative, environment, false, terminal).catch((e) => showFailure("orca", e instanceof Error ? e.message : e));
 }
 
-async function openCheckedPreview(path: string, relative: string, environment: string | null, popout = false) {
+async function openCheckedPreview(path: string, relative: string, environment: string | null, popout = false, terminal?: string | null) {
   const find = () => mix.worktrees.find((w) => w.path === path && placeOf(w) === environment);
   let worktree = find();
   if (worktree === undefined) {
@@ -1318,8 +1316,11 @@ async function openCheckedPreview(path: string, relative: string, environment: s
   }
   if (worktree === undefined) throw new Error("そのフォルダは、一覧のプロジェクトにありません");
   const { projectKey: key } = worktree;
+  const alreadyOpen = filesOf(environment, key).some((f) => !f.outside && f.path === path && f.relative === relative);
   const id = openEditorFile(environment, key, path, relative);
-  if (popout && focusPopout(id)) return;
+  if (terminal !== undefined) setPreviewReplyTarget(id, terminal);
+  if (focusPopout(id)) return;
+  if (alreadyOpen && !popout) reloadPreview(id);
   const tab = popout ? tabsOf(key).find((t) => t.id === id) : undefined;
   const entry = tab === undefined ? null : popoutTab(tab, key);
   if (tab !== undefined && entry !== null) await popOutTab(entry, tab);
@@ -1362,10 +1363,10 @@ async function openTerminalPath(source: TermSource, target: OrcaTermPath, action
 }
 
 registerDraftTarget("preview-open", {
-  names: ["path", "relative", "environment"],
+  names: ["path", "relative", "terminal", "environment"],
   isOpen: () => true,
   // The target only takes a request: a read holds nothing.
-  read: () => ({ path: "", relative: "", environment: "" }),
+  read: () => ({ path: "", relative: "", terminal: "", environment: "" }),
   write: openPreview,
 });
 

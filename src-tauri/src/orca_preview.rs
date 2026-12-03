@@ -681,12 +681,23 @@ pub const OPEN_METHOD: &str = "preview.open";
 pub const OPEN_TARGET: &str = "preview-open";
 const NOT_HTML_PREVIEW: &str = "HTML のファイルだけをプレビューで開けます";
 const NOT_WORKTREE: &str = "worktree のパスは、制御文字のない / から始まる絶対パスにしてください";
+const BAD_TERMINAL: &str = "呼出元ターミナルのハンドルが正しくありません";
 
-/// What a request to open a preview names: the worktree and the file in it. The environment is not in it: the app knows it from the connection a push came through (a saved environment), and a request of this PC's own is this machine's.
+/// Validates a calling terminal handle (`ORCA_TERMINAL_HANDLE`): must start with `term_` followed by at least one character and pass `formation::check_orca_id`.
+pub fn check_terminal(terminal: &str) -> Result<(), String> {
+    if !terminal.starts_with("term_") || terminal.len() <= "term_".len() {
+        return Err(BAD_TERMINAL.to_owned());
+    }
+    crate::formation::check_orca_id(terminal).map_err(|_| BAD_TERMINAL.to_owned())
+}
+
+/// What a request to open a preview names: the worktree, the file in it, and optionally the calling terminal handle (`ORCA_TERMINAL_HANDLE`). The environment is not in it: the app knows it from the connection a push came through (a saved environment), and a request of this PC's own is this machine's.
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 pub struct OpenParams {
     pub path: String,
     pub relative: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terminal: Option<String>,
 }
 
 /// The checks of the tool before anything is sent: the worktree is an absolute path with no control character (the app checks it against the list of the target, as for A-31), and the file is the one A-31 opens (`check_html`: inside the worktree, `.html` or `.htm`, no part that starts with `.` but for a worktree under `.claude/worktrees/`) that the editor shows as a preview (A-42), which is a `.html` name alone.
@@ -714,33 +725,50 @@ fn check_open(path: &str, relative: &str) -> Result<(), String> {
         })
 }
 
-/// The push for a saved environment's PC: `preview.open` with the worktree and the file.
-pub fn open_push(path: &str, relative: &str) -> Result<PushRequest, String> {
+/// The push for a saved environment's PC: `preview.open` with the worktree, the file, and optional calling terminal handle.
+pub fn open_push(
+    path: &str,
+    relative: &str,
+    terminal: Option<&str>,
+) -> Result<PushRequest, String> {
     check_open(path, relative)?;
+    let terminal = match terminal.filter(|v| !v.is_empty()) {
+        Some(t) => {
+            check_terminal(t)?;
+            Some(t.to_owned())
+        }
+        None => None,
+    };
     Ok(PushRequest {
         method: OPEN_METHOD.into(),
         params: serde_json::to_value(OpenParams {
             path: path.into(),
             relative: relative.into(),
+            terminal,
         })
         .map_err(|e| e.to_string())?,
     })
 }
 
-/// The fields of the target `preview-open` for the app of this PC: the same two values.
-pub fn open_fields(path: &str, relative: &str) -> Result<Fields, String> {
+/// The fields of the target `preview-open` for the app of this PC: the path, relative file, and optional terminal handle.
+pub fn open_fields(path: &str, relative: &str, terminal: Option<&str>) -> Result<Fields, String> {
     check_open(path, relative)?;
-    Ok(Fields::from([
+    let mut fields = Fields::from([
         ("path".to_owned(), path.to_owned()),
         ("relative".to_owned(), relative.to_owned()),
-    ]))
+    ]);
+    if let Some(t) = terminal.filter(|v| !v.is_empty()) {
+        check_terminal(t)?;
+        fields.insert("terminal".to_owned(), t.to_owned());
+    }
+    Ok(fields)
 }
 
 /// The field that carries the environment to the screen that takes the request. Only the app puts it there (a push's connection tells the environment); a client of the screen bridge may not write it, so that a request of this PC's own is this machine's.
 pub const OPEN_ENVIRONMENT: &str = "environment";
 const UNREADABLE_REQUEST: &str = "依頼を読めませんでした";
 
-/// What the app asks the screen when a push comes through the connection of the saved environment `environment` (#985): `None` when the push is not a request to open a preview, else the fields of the target `preview-open` (the same two values, checked again, and the environment), or the reason it is refused. The reason quotes nothing of the request: what the PC sent is data.
+/// What the app asks the screen when a push comes through the connection of the saved environment `environment` (#985): `None` when the push is not a request to open a preview, else the fields of the target `preview-open` (the values, checked again, and the environment), or the reason it is refused. The reason quotes nothing of the request: what the PC sent is data.
 pub fn open_fields_of_push(
     request: &PushRequest,
     environment: &str,
@@ -751,7 +779,7 @@ pub fn open_fields_of_push(
     Some(
         serde_json::from_value::<OpenParams>(request.params.clone())
             .map_err(|_| UNREADABLE_REQUEST.to_owned())
-            .and_then(|p| open_fields(&p.path, &p.relative))
+            .and_then(|p| open_fields(&p.path, &p.relative, p.terminal.as_deref()))
             .map(|mut fields| {
                 fields.insert(OPEN_ENVIRONMENT.to_owned(), environment.to_owned());
                 fields
@@ -1128,26 +1156,53 @@ mod tests {
     }
 
     #[test]
-    fn a_request_to_open_a_preview_holds_the_worktree_and_the_file_and_nothing_else() {
+    fn a_request_to_open_a_preview_holds_the_worktree_and_the_file_and_optional_terminal() {
         let wanted = json!({"path": "/w/app", "relative": "docs/a.html"});
-        let push = open_push("/w/app", "docs/a.html").unwrap();
+        let push = open_push("/w/app", "docs/a.html", None).unwrap();
         assert_eq!(push.method, "preview.open");
         assert_eq!(push.params, wanted);
         assert_eq!(
             serde_json::from_value::<OpenParams>(push.params).unwrap(),
             OpenParams {
                 path: "/w/app".into(),
-                relative: "docs/a.html".into()
+                relative: "docs/a.html".into(),
+                terminal: None,
             }
         );
         // The same two values go to the app of this PC through the screen bridge.
         assert_eq!(
-            open_fields("/w/app", "docs/a.html").unwrap(),
+            open_fields("/w/app", "docs/a.html", None).unwrap(),
             std::collections::BTreeMap::from([
                 ("path".to_owned(), "/w/app".to_owned()),
                 ("relative".to_owned(), "docs/a.html".to_owned())
             ])
         );
+        // With a calling terminal handle, both carry `terminal`.
+        let push_t = open_push("/w/app", "docs/a.html", Some("term_abc")).unwrap();
+        assert_eq!(
+            push_t.params,
+            json!({"path": "/w/app", "relative": "docs/a.html", "terminal": "term_abc"})
+        );
+        assert_eq!(
+            open_fields("/w/app", "docs/a.html", Some("term_abc")).unwrap(),
+            std::collections::BTreeMap::from([
+                ("path".to_owned(), "/w/app".to_owned()),
+                ("relative".to_owned(), "docs/a.html".to_owned()),
+                ("terminal".to_owned(), "term_abc".to_owned()),
+            ])
+        );
+        for bad in ["term_", "other_1", "term_a b", "term_a\nb", "term_../x"] {
+            assert_eq!(
+                open_push("/w/app", "docs/a.html", Some(bad)).unwrap_err(),
+                BAD_TERMINAL,
+                "{bad:?}"
+            );
+            assert_eq!(
+                open_fields("/w/app", "docs/a.html", Some(bad)).unwrap_err(),
+                BAD_TERMINAL,
+                "{bad:?}"
+            );
+        }
         assert_eq!(OPEN_TARGET, "preview-open");
     }
 
@@ -1160,8 +1215,8 @@ mod tests {
             "a b/あ.Html",
             ".claude/worktrees/x/tmp/a.html",
         ] {
-            assert!(open_push(good, relative).is_ok(), "{relative}");
-            assert!(open_fields(good, relative).is_ok(), "{relative}");
+            assert!(open_push(good, relative, None).is_ok(), "{relative}");
+            assert!(open_fields(good, relative, None).is_ok(), "{relative}");
         }
         // A part that starts with `.` has its own message, the one of the browser.
         for relative in [
@@ -1172,12 +1227,12 @@ mod tests {
             ".claude/worktrees/x/.env.html",
         ] {
             assert_eq!(
-                open_push(good, relative).unwrap_err(),
+                open_push(good, relative, None).unwrap_err(),
                 HIDDEN_PART,
                 "{relative}"
             );
             assert_eq!(
-                open_fields(good, relative).unwrap_err(),
+                open_fields(good, relative, None).unwrap_err(),
                 HIDDEN_PART,
                 "{relative}"
             );
@@ -1185,12 +1240,12 @@ mod tests {
         // Not an HTML file: the message says preview, not browser.
         for relative in ["a.htm", "a.md"] {
             assert_eq!(
-                open_push(good, relative).unwrap_err(),
+                open_push(good, relative, None).unwrap_err(),
                 NOT_HTML_PREVIEW,
                 "{relative}"
             );
             assert_eq!(
-                open_fields(good, relative).unwrap_err(),
+                open_fields(good, relative, None).unwrap_err(),
                 NOT_HTML_PREVIEW,
                 "{relative}"
             );
@@ -1198,27 +1253,27 @@ mod tests {
         // A path out of the worktree is refused as A-18 refuses it.
         for relative in ["", "../a.html", "/a.html", "a//b.html", "a/./b.html"] {
             assert!(
-                open_push(good, relative).is_err_and(|e| e != NOT_HTML_PREVIEW),
+                open_push(good, relative, None).is_err_and(|e| e != NOT_HTML_PREVIEW),
                 "{relative:?}"
             );
         }
         // The worktree is an absolute path with no control character, of 4096 bytes at most.
         for path in ["", "w/app", "relative", "/w/a\nb", "/w/a\0b"] {
             assert_eq!(
-                open_push(path, "a.html").unwrap_err(),
+                open_push(path, "a.html", None).unwrap_err(),
                 NOT_WORKTREE,
                 "{path:?}"
             );
             assert_eq!(
-                open_fields(path, "a.html").unwrap_err(),
+                open_fields(path, "a.html", None).unwrap_err(),
                 NOT_WORKTREE,
                 "{path:?}"
             );
         }
         let long = format!("/{}", "a".repeat(crate::orca_files::MAX_PATH - 1));
-        assert!(open_push(&long, "a.html").is_ok());
+        assert!(open_push(&long, "a.html", None).is_ok());
         assert_eq!(
-            open_push(&format!("{long}a"), "a.html").unwrap_err(),
+            open_push(&format!("{long}a"), "a.html", None).unwrap_err(),
             NOT_WORKTREE
         );
     }

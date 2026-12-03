@@ -93,6 +93,10 @@ interface EditorFile {
   reloadButton: HTMLButtonElement;
   preview: HTMLElement;
   previewTurn: number;
+  previewFrame: HTMLIFrameElement | null;
+  previewOrigin: string | null;
+  // Calling Orca terminal handle attached by `preview_open` (A-45), used by the generic reply bridge.
+  replyTerminal: string | null;
   body: HTMLElement;
   rich: HTMLElement;
   view: MilkdownView | null;
@@ -353,6 +357,8 @@ async function drawRich(f: EditorFile) {
 // Takes the frame out of the preview, which stops its load, and drops a drawing of the frame that waits.
 function clearPreview(f: EditorFile) {
   f.previewTurn++;
+  f.previewFrame = null;
+  f.previewOrigin = null;
   f.preview.replaceChildren();
 }
 
@@ -372,6 +378,12 @@ async function drawPreview(f: EditorFile) {
     const frame = tag("iframe");
     frame.setAttribute("sandbox", "allow-scripts allow-same-origin");
     frame.src = address;
+    f.previewFrame = frame;
+    try {
+      f.previewOrigin = new URL(address).origin;
+    } catch {
+      f.previewOrigin = null;
+    }
     f.preview.replaceChildren(frame);
   } catch (e) {
     if (turn !== f.previewTurn) return;
@@ -714,7 +726,7 @@ function create(id: string, target: string | null, project: string, path: string
   const html = !outside && /\.html$/i.test(nameOf(relative));
   const image = !outside && IMAGE_NAME.test(nameOf(relative));
   body.hidden = image;
-  const f: EditorFile = { id, target, project, path, relative, outside, language: "", server, jump: null, signature: "", crlf: false, read: "loading", save: "idle", dirty: false, blocked: false, timer: null, writing: null, held: false, rereading: false, again: false, placed: false, out: false, wantFocus: true, richBand, richFrame: null, markdown: false, mode: html ? "preview" : "rich", modes, sourceButton, richButton, html, image, picture, previewButton, reloadButton, preview, previewTurn: 0, body, rich, view: null, richTurn: 0, richBase: "", richBefore: "", richPending: false, richTimer: null, richSync: null, richFirst: true, el, cm: null, edits: 0, state, where, link, hover: null, linkTimer: null, linkSeq: 0, linkBox: null, known: new Map(), knownEdits: 0 };
+  const f: EditorFile = { id, target, project, path, relative, outside, language: "", server, jump: null, signature: "", crlf: false, read: "loading", save: "idle", dirty: false, blocked: false, timer: null, writing: null, held: false, rereading: false, again: false, placed: false, out: false, wantFocus: true, richBand, richFrame: null, markdown: false, mode: html ? "preview" : "rich", modes, sourceButton, richButton, html, image, picture, previewButton, reloadButton, preview, previewTurn: 0, previewFrame: null, previewOrigin: null, replyTerminal: null, body, rich, view: null, richTurn: 0, richBase: "", richBefore: "", richPending: false, richTimer: null, richSync: null, richFirst: true, el, cm: null, edits: 0, state, where, link, hover: null, linkTimer: null, linkSeq: 0, linkBox: null, known: new Map(), knownEdits: 0 };
   rich.addEventListener("focusin", () => placeRichBand(f));
   rich.addEventListener("focusout", () => placeRichBand(f));
   sourceButton.onclick = async () => {
@@ -776,7 +788,21 @@ export function openFile(target: string | null, project: string, path: string, r
   return f.id;
 }
 
-// Makes the counter of the ids pass the id of a tab that is held somewhere else (a window of its own, A-46), so a file opened later does not take it.
+// Attaches or updates the calling Orca terminal handle on an open preview tab (A-45).
+export function setPreviewReplyTarget(id: string, terminal: string | null) {
+  const f = files.get(id);
+  if (f) f.replyTerminal = terminal;
+}
+
+// Reloads an already-open HTML preview tab (or switches it back to preview mode).
+export function reloadPreview(id: string) {
+  const f = files.get(id);
+  if (!f || !f.html) return;
+  if (f.mode !== "preview") setMode(f, "preview");
+  else void drawPreview(f);
+}
+
+// Makes the counter of the ids pass the id of a tab that is held somewhere else (A-46), so a file opened later does not take it.
 export function reserveId(id: string) {
   lastId = Math.max(lastId, Number(id.slice("file:".length)) || 0);
 }

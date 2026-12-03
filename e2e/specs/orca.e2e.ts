@@ -5965,70 +5965,32 @@ describe("orca: Claude Code opens an HTML preview (A-45)", () => {
   // The screen open with the answers of the file that is opened and of the check that Rust makes again.
   const ready = () => openOrca(orcaOverview(sample(), worktrees()), { orca_files_list: { entries: [], total: 0 }, orca_files_ignored: [], orca_file_read: page, orca_file_preview_url: PREVIEW_URL, orca_preview_check: null });
   const read = () => callsOf("orca_file_read");
-  // The layouts that `orca_panes` answers: the screen is checked for what it asks of it, and a tab that no pane holds draws no frame.
-  const claude = claudeTab("example-app");
   const tab = "file:1";
-  const pane = (id: string, tabs: string[], selected = tabs[0]): PaneNode => ({ kind: "pane", id, tabs, selected });
-  const row = (...children: PaneNode[]): PaneNode => ({ kind: "split", direction: "row", children, sizes: children.map(() => 1 / children.length) });
-  const layout = (root: PaneNode, focus: string): PaneLayout => ({ root, focus });
-  const callsWith = async (kind: string) => (await callsOf("orca_panes")).filter((c) => (c as { op: { kind: string } | null }).op?.kind === kind);
-  // The tab as `orca_popout_open` takes it: the file in a window of its own (A-46).
-  const inWindow = (path = request.path, relative = request.relative, branch = "feat/a") => popoutTab(tab, "", "page.html", { label: "", files: { path, label: `example-app ・ ${branch}`, branch }, content: { kind: "file", path, relative, server: null } });
-  // The tabs the latest call of `orca_panes` says are in a window.
-  const awayIs = (want: string[]) => browser.waitUntil(async () => JSON.stringify(((await callsOf("orca_panes")).at(-1) as { away: string[] }).away) === JSON.stringify(want), { timeoutMsg: `the tabs in a window never became ${want.join()}` });
-  const inPane = () => browser.waitUntil(async () => (await tabTitles()).includes("page.html"), { timeoutMsg: "the tab never stayed in its pane" });
+  const inPane = () => browser.waitUntil(async () => (await tabTitles()).includes("page.html"), { timeoutMsg: "the preview tab never appeared in its pane" });
 
-  it("opens the file in a window of its own, after the check of Rust again, and puts no tab in a pane", async () => {
+  it("opens the file as a preview tab in the project's work pane, after the check of Rust again, with no popout window", async () => {
     await ready();
     await pickProject("example-app");
-    expect(await askScreen("write", "preview-open", request)).toEqual({ ok: true });
+    expect(await askScreen("write", "preview-open", { ...request, terminal: "term_abc" })).toEqual({ ok: true });
     expect(await callsOf("orca_preview_check")).toEqual([checkArgs]);
-    expect(await waitForCalls("orca_popout_open")).toEqual([{ tab: inWindow() }]);
-    await awayIs([tab]);
+    await inPane();
+    expect(await callsOf("orca_popout_open")).toEqual([]);
     expect(await callsOf("orca_file_read")).toHaveLength(1);
-    expect(await callsWith("placeRight")).toEqual([]);
-    expect(await tabTitles()).not.toContain("page.html");
-    await expect($(".orca-edit-preview")).not.toExist();
+    await expect($(".orca-edit-preview iframe")).toBeDisplayed();
+    expect(await $(".orca-edit-preview iframe").getAttribute("src")).toBe(PREVIEW_URL);
   });
 
-  it("brings the window to the front, and opens no second window or editor, when the same file is asked again", async () => {
+  it("reloads the preview tab, and opens no second tab, when the same file is asked again", async () => {
     await ready();
     await pickProject("example-app");
-    expect(await askScreen("write", "preview-open", request)).toEqual({ ok: true });
-    await awayIs([tab]);
-    const focused = await mock("orca_popout_focus", null);
-    const opened = await mock("orca_popout_open", "tab-2");
-    const reads = await mock("orca_file_read", page);
-    expect(await askScreen("write", "preview-open", request)).toEqual({ ok: true });
-    expect(await waitForCalls(focused)).toEqual([{ tab }]);
-    expect(await callsOf(opened)).toEqual([]);
-    expect(await callsOf(reads)).toEqual([]);
-  });
-
-  it("keeps the tab in its pane, and shows the message, when the window cannot be made", async () => {
-    await ready();
-    await pickProject("example-app");
-    await mock("orca_panes", layout(row(pane("p1", [claude]), pane("p2", [tab])), "p1"));
-    const opened = await mock("orca_popout_open", rejects("別ウィンドウを開けませんでした: test"));
-    expect(await askScreen("write", "preview-open", request)).toEqual({ ok: true });
-    await waitForCalls(opened);
-    await expect($(CARD)).toHaveText("別ウィンドウを開けませんでした: test");
-    await inPane();
-    await awayIs([]);
-  });
-
-  it("puts a file that is open in a pane in a window, and does not make its tab again", async () => {
-    await ready();
-    await pickProject("example-app");
-    await mock("orca_panes", layout(row(pane("p1", [claude]), pane("p2", [tab])), "p1"));
-    await mock("orca_popout_open", rejects("別ウィンドウを開けませんでした: test"));
     expect(await askScreen("write", "preview-open", request)).toEqual({ ok: true });
     await inPane();
-    const opened = await mock("orca_popout_open", "tab-1");
-    expect(await askScreen("write", "preview-open", request)).toEqual({ ok: true });
-    expect(await waitForCalls(opened)).toEqual([{ tab: inWindow() }]);
-    await awayIs([tab]);
-    expect(await callsOf("orca_file_read")).toHaveLength(2);
+    await waitForCalls("orca_file_preview_url", 1);
+    const urls = await mock("orca_file_preview_url", `${PREVIEW_URL}?v=2`);
+    expect(await askScreen("write", "preview-open", { ...request, terminal: "term_next" })).toEqual({ ok: true });
+    await waitForCalls(urls, 1);
+    expect((await tabTitles()).filter((t) => t === "page.html")).toHaveLength(1);
+    expect(await $(".orca-edit-preview iframe").getAttribute("src")).toBe(`${PREVIEW_URL}?v=2`);
   });
 
   it("takes the environment of a request as it is for the check, and does not open a worktree that the list lacks", async () => {
@@ -6055,7 +6017,7 @@ describe("orca: Claude Code opens an HTML preview (A-45)", () => {
     expect(await read()).toEqual([]);
   });
 
-  it("answers once the check has passed, while the read of the list for a worktree it lacks is still waiting, and opens the window after it", async () => {
+  it("answers once the check has passed, while the read of the list for a worktree it lacks is still waiting, and opens the tab after it", async () => {
     await ready();
     await pickProject("example-app");
     const made = orcaWorktree("example-app", "feat/b", { path: "/work/example-app-b" });
@@ -6065,7 +6027,8 @@ describe("orca: Claude Code opens an HTML preview (A-45)", () => {
     expect(await callsOf(overview)).toHaveLength(1);
     expect(await callsOf("orca_file_read")).toEqual([]);
     await release(overview, orcaOverview(sample(), [...worktrees(), made]));
-    expect(await waitForCalls("orca_popout_open")).toEqual([{ tab: inWindow("/work/example-app-b", "page.html", "feat/b") }]);
+    await inPane();
+    expect(await callsOf("orca_popout_open")).toEqual([]);
   });
 
   it("opens nothing when the check of Rust refuses, and the answer holds its reason", async () => {
@@ -6079,24 +6042,26 @@ describe("orca: Claude Code opens an HTML preview (A-45)", () => {
     expect(await callsOf("orca_file_preview_url")).toEqual([]);
   });
 
-  it("opens the window of a project that is not selected, and does not select the project or a tab", async () => {
+  it("opens the tab in a project that is not selected, without switching the selected project", async () => {
     await ready();
     await pickProject("example-api");
     expect(await askScreen("write", "preview-open", request)).toEqual({ ok: true });
-    expect(await waitForCalls("orca_popout_open")).toEqual([{ tab: inWindow() }]);
-    expect(await callsWith("placeRight")).toEqual([]);
+    await waitForCalls("orca_file_read", 1);
+    expect(await callsOf("orca_popout_open")).toEqual([]);
     await expect($('#orca-feed .orca-project[data-key="proj_example-api"]')).toHaveAttribute("aria-pressed", "true");
     await pickProject("example-app");
-    expect(await tabTitles()).not.toContain("page.html");
+    await inPane();
+    expect(tab).toBe("file:1");
   });
 
-  it("opens the window while the screen is not shown", async () => {
+  it("opens the tab while the screen is not shown, without switching the screen", async () => {
     await ready();
     await pickProject("example-app");
     await $("#nav-mail").click();
     await expect($("#orca")).not.toBeDisplayed();
     expect(await askScreen("write", "preview-open", request)).toEqual({ ok: true });
-    expect(await waitForCalls("orca_popout_open")).toEqual([{ tab: inWindow() }]);
+    await waitForCalls("orca_file_read", 1);
+    expect(await callsOf("orca_popout_open")).toEqual([]);
     await expect($("#orca")).not.toBeDisplayed();
   });
 
