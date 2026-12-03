@@ -1805,6 +1805,10 @@ button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cur
 .orca-edit-picture img { display: block; max-width: 100%; height: auto; margin: 0 auto; }
 .orca-edit-preview { position: relative; flex: 1; min-height: 0; background: #fff; }
 .orca-edit-preview iframe { display: block; width: 100%; height: 100%; border: 0; background: #fff; }
+.preview-reply-modal { position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; padding: 24px; background: rgba(0, 0, 0, .35); }
+.preview-reply-dialog { position: static; width: min(520px, 100%); max-height: min(70vh, 560px); display: flex; flex-direction: column; gap: 10px; }
+.preview-reply-target { margin: 0; color: var(--muted); font-family: ui-monospace, Menlo, monospace; font-size: calc(12px * var(--fs)); overflow-wrap: anywhere; }
+.preview-reply-text { margin: 0; padding: 8px 10px; max-height: 280px; overflow: auto; border: 1px solid var(--code-line); border-radius: 8px; background: var(--code); font-family: ui-monospace, Menlo, monospace; font-size: calc(12.5px * var(--fs)); white-space: pre-wrap; overflow-wrap: anywhere; }
 .orca-edit-rich { position: relative; flex: 1; min-height: 0; overflow: auto; background: var(--surface); }
 .orca-edit-rich .ProseMirror { position: relative; z-index: 1; box-sizing: border-box; min-height: 100%; max-width: 860px; margin: 0 auto; padding: 16px 24px 48px; outline: none; white-space: pre-wrap; word-wrap: break-word; font-family: var(--ff-base); line-height: 1.7; user-select: text; -webkit-user-select: text; }
 /* A-26: the band of the paragraph of the caret, in the box of the rich view and under the text of the editor; the script sets its box. */

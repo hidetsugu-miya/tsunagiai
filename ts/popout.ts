@@ -21,7 +21,7 @@ import { initSplit } from "./split.js";
 import { initToast, toast } from "./toast.js";
 import { initTooltip } from "./tooltip.js";
 import { setCopy, setCsvReport } from "./database-work.js";
-import { closeFile, discardFiles, holdFiles, initOrcaEditor, openFile, refreshEditors, renameFile, saveFile, setAutosaveMs, showEditors } from "./orca-editor.js";
+import { closeFile, discardFiles, holdFiles, initOrcaEditor, openFile, refreshEditors, reloadPreview, renameFile, saveFile, setAutosaveMs, setPreviewReplyTarget, showEditors } from "./orca-editor.js";
 import { initFileDrops } from "./orca-attach.js";
 import { initOrcaDatabase, syncOrcaDatabase, syncOrcaDatabasePlace } from "./orca-database.js";
 import { closeDatabaseTab, initDatabaseTabs, restoreDatabaseTab, showDatabaseTabs } from "./orca-database-tabs.js";
@@ -132,9 +132,10 @@ function showBody(shown: "term" | "file" | "todo" | "mail") {
 }
 
 function showFile(tab: PopoutTab & { content: { kind: "file" } }) {
-  const { path, relative, server } = tab.content;
+  const { path, relative, server, replyTerminal } = tab.content;
   showBody("file");
   const id = renameFile(tab.tab, relative) ? tab.tab : openFile(tab.environment, tab.project, path, relative, server, tab.tab);
+  setPreviewReplyTarget(id, replyTerminal ?? null);
   showEditors([{ id, host: $("popout-file") }]);
 }
 
@@ -359,6 +360,7 @@ async function init() {
     definition: ({ tab: _tab, ...query }) => void invoke("orca_popout_definition", { query }).catch(fail),
     serve: () => {},
     mayAsk: () => true,
+    closePreviewTab: () => void closeWindow(),
   });
   initLsp({
     changed: ({ target, project }) => void invoke("orca_popout_lsp_changed", { target, project }).catch(fail),
@@ -480,6 +482,14 @@ async function init() {
   channel.onmessage = (page) => {
     if (page.kind === "close") {
       void closeWindow();
+      return;
+    }
+    if (page.kind === "reloadPreview") {
+      if (current?.content.kind === "file") {
+        current = { ...current, content: { ...current.content, replyTerminal: page.replyTerminal ?? undefined } };
+        setPreviewReplyTarget(current.tab, page.replyTerminal);
+        reloadPreview(current.tab);
+      }
       return;
     }
     // The screen has read the tasks (T-11, A-49): the window of a task reads what that read kept, a right pane that shows Todo does so only while the window is seen (the visibilitychange below reads when it is seen again), and any other window does nothing.

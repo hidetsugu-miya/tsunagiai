@@ -3378,7 +3378,7 @@ describe("orca: files and editor (A-18)", () => {
 
   it("opens an HTML file in the preview, with the source and preview buttons and the frame of the address, its sandbox letting no top navigation through (A-42)", async () => {
     const url = await openPage();
-    expect(await frameOf()).toEqual({ src: PREVIEW_URL, sandbox: "allow-scripts allow-same-origin" });
+    expect(await frameOf()).toEqual({ src: PREVIEW_URL, sandbox: "allow-scripts" });
     expect(await callsOf(url)).toEqual([previewArgs]);
     await expect($(".orca-edit-preview")).toBeDisplayed();
     await expect($(".orca-edit-body")).not.toBeDisplayed();
@@ -3423,7 +3423,7 @@ describe("orca: files and editor (A-18)", () => {
     await waitForCalls(url, 2);
     await browser.waitUntil(() => browser.execute(() => (document.querySelector(".orca-edit-preview iframe") as HTMLIFrameElement & { old?: boolean }).old !== true), { timeoutMsg: "the frame was not made again" });
     expect(await count(".orca-edit-preview iframe")).toBe(1);
-    expect(await frameOf()).toEqual({ src: PREVIEW_URL, sandbox: "allow-scripts allow-same-origin" });
+    expect(await frameOf()).toEqual({ src: PREVIEW_URL, sandbox: "allow-scripts" });
   });
 
   it("saves the typing that waits before it asks for the address of the preview (A-42)", async () => {

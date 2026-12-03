@@ -1365,7 +1365,7 @@ impl Tsunagiai {
         a: PreviewOpenArgs,
         terminal: Option<String>,
     ) -> Result<String, String> {
-        let terminal = terminal.filter(|v| !v.is_empty());
+        let terminal = terminal.filter(|v| orca_preview::check_terminal(v).is_ok());
         let push = orca_preview::open_push(&a.worktree, &a.file, terminal.as_deref())?;
         let fields = orca_preview::open_fields(&a.worktree, &a.file, terminal.as_deref())?;
         // On the PC of a saved environment the daemon of `--serve` carries the request to the app through the connection the app keeps open; on the app's own PC there is no such daemon (or no app connected to it), and the request goes through the app's socket.
@@ -3019,6 +3019,43 @@ mod tests {
                         ("path".to_owned(), "/w/app".to_owned()),
                         ("relative".to_owned(), "docs/a.html".to_owned()),
                         ("terminal".to_owned(), "term_local1".to_owned()),
+                    ]
+                    .into(),
+                }]
+            );
+        }
+
+        #[tokio::test]
+        async fn invalid_terminal_handle_falls_back_to_view_only() {
+            let server = server("app-bad-term");
+            let seen = Arc::new(Mutex::new(Vec::new()));
+            let listener = screen_bridge::bind(&screen_bridge::socket_path(&server.dir)).unwrap();
+            let log = seen.clone();
+            tokio::spawn(screen_bridge::serve(listener, move |request| {
+                let log = log.clone();
+                async move {
+                    log.lock().unwrap().push(request);
+                    ScreenAnswer {
+                        ok: true,
+                        ..ScreenAnswer::default()
+                    }
+                }
+            }));
+            let answer = server
+                .preview_open_with_terminal(
+                    raw_args("/w/app", "docs/a.html"),
+                    Some("not-a-term-handle".into()),
+                )
+                .await
+                .unwrap();
+            assert_eq!(answer, PREVIEW_ASKED);
+            assert_eq!(
+                *seen.lock().unwrap(),
+                [ScreenRequest::Write {
+                    target: "preview-open".into(),
+                    fields: [
+                        ("path".to_owned(), "/w/app".to_owned()),
+                        ("relative".to_owned(), "docs/a.html".to_owned()),
                     ]
                     .into(),
                 }]

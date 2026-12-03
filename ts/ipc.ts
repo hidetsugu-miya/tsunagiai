@@ -568,6 +568,7 @@ export interface Commands {
   orca_popout_end: { args: { tab: string }; result: null };
   orca_popout_main: { args: { channel: unknown }; result: PopoutTab[] };
   orca_popout_update: { args: { was: string; tab: PopoutTab }; result: null };
+  orca_popout_reload_preview: { args: { tab: string; replyTerminal: string | null }; result: null };
   // A-49, T-11: the Todo screen has read the tasks; Rust tells the page of every window but a mail thread's (`PopoutPage` `todoRead`), which reads what that read kept.
   orca_popout_todo_read: { args: undefined; result: null };
   orca_popout_attach: { args: { channel: unknown }; result: PopoutTab };

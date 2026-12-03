@@ -138,6 +138,16 @@ export function focusPopout(tab: string) {
   return true;
 }
 
+// Updates a popped-out file tab's reply terminal, reloads its preview and focuses its window; false when no window holds it (A-45, A-46).
+export function reloadPopoutPreview(tab: string, replyTerminal: string | null) {
+  const entry = windows.get(tab);
+  if (entry?.content.kind !== "file") return false;
+  windows.set(tab, { ...entry, content: { ...entry.content, replyTerminal } });
+  invoke("orca_popout_reload_preview", { tab, replyTerminal }).catch(host.failed);
+  invoke("orca_popout_focus", { tab }).catch(host.failed);
+  return true;
+}
+
 // Carries out what the owner did in a window. A close that did not close the tab keeps the window; the tab that is not held any more only has its window ended.
 // The page of a file window closed the file before it asked for the close or the restore, so only the restore has something to do for it: the file opens again in its pane. A diff, a definition and a database tab are kept by the screen, so the restore only shows them again.
 async function act(action: PopoutAction) {

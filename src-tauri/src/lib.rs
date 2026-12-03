@@ -511,6 +511,7 @@ pub fn run() {
             orca_popout::orca_popout_end,
             orca_popout::orca_popout_main,
             orca_popout::orca_popout_update,
+            orca_popout::orca_popout_reload_preview,
             orca_popout::orca_popout_todo_read,
             orca_popout::orca_popout_attach,
             orca_popout::orca_popout_pin,

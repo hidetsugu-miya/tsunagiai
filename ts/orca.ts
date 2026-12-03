@@ -51,14 +51,14 @@ import { closeJiraTab, hasJiraDraft, initJiraTab, jiraTabsOf, jiraTitleOf, openJ
 import { closeConnectionTabs, closeDatabaseTab, conditionOf, databaseTabsOf, initDatabaseTabs, openQuery, openTable, showDatabaseTabs } from "./orca-database-tabs.js";
 import { initOrcaDatabase, lostConnection, syncOrcaDatabase, syncOrcaDatabasePlace } from "./orca-database.js";
 import { closeDiff, type DiffCommit, diffsOf, hasDiffIn, openDiff as openDiffTab, refreshDiffs, showDiffs } from "./orca-diff.js";
-import { closeFile, dirtyIds, discardFiles, filesOf, goTo, hasFileIn, holdFiles, initOrcaEditor, nameOf, openedIn, openFile as openFileHere, refreshEditors, reloadPreview, resolveServers, saveFile, setPreviewReplyTarget, showEditors } from "./orca-editor.js";
+import { closeFile, dirtyIds, discardFiles, filesOf, goTo, hasFileIn, holdFiles, initOrcaEditor, nameOf, openedIn, openFile as openFileHere, previewReplyTarget, refreshEditors, reloadPreview, resolveServers, saveFile, setPreviewReplyTarget, showEditors } from "./orca-editor.js";
 import { ensureServer, initLsp, mayAsk, pauseLsp, syncServers } from "./orca-lsp.js";
 import { type FilesMode, filesShown, initOrcaFiles, openFilesAs, openFolders, refreshFiles, rereadChanges, rereadScratchpad, syncFiles, toggleFiles, treeWatch } from "./orca-files.js";
 import { syncFileWatches, unwatched, watchReady } from "./orca-watch.js";
 import { type PaneModel, drawTree, editorHostOf, initPaneTree, type TreeModel } from "./orca-pane-tree.js";
 import { applyLocal, findTab, focusedTab, layoutOf, needsSync, type PaneTabs, panesOf, syncPanes } from "./orca-panes.js";
 import { closePeek, drawPeek, initPeek, openPeek, peeking } from "./orca-peek.js";
-import { awayFile, awayFileIn, awayIn, focusPopout, initPopout, initWorkTodoPopout, isAway, movePopoutFiles, popOut, syncPopouts } from "./orca-popout.js";
+import { awayFile, awayFileIn, awayIn, focusPopout, initPopout, initWorkTodoPopout, isAway, movePopoutFiles, popOut, reloadPopoutPreview, syncPopouts } from "./orca-popout.js";
 import { databaseIcon, definitionIcon, diffIcon, fileIcon, lockIcon, STATUS_LABELS, statusIcon, ticketIcon, todoIcon } from "./orca-status.js";
 import { openScratchpad } from "./orca-scratchpad.js";
 import { fileUriToHtmlPath, hideTerminals, initOrcaTerminal, pathToFileUri, type Placement, pruneTerminals, showTerminals, type TermPathAction, type TermSource } from "./orca-terminal.js";
@@ -1317,8 +1317,11 @@ async function openCheckedPreview(path: string, relative: string, environment: s
   const { projectKey: key } = worktree;
   const alreadyOpen = filesOf(environment, key).some((f) => !f.outside && f.path === path && f.relative === relative);
   const id = openEditorFile(environment, key, path, relative);
+  if (isAway(id)) {
+    reloadPopoutPreview(id, terminal ?? null);
+    return;
+  }
   if (terminal !== undefined) setPreviewReplyTarget(id, terminal);
-  if (focusPopout(id)) return;
   if (alreadyOpen && !popout) reloadPreview(id);
   const tab = popout ? tabsOf(key).find((t) => t.id === id) : undefined;
   const entry = tab === undefined ? null : popoutTab(tab, key);
@@ -2139,7 +2142,8 @@ function popoutTab(t: Tab, project: string): PopoutTab | null {
   if (t.kind === "file") {
     const f = filesOf(projectPlace(project), project).find((x) => x.id === t.id);
     if (f === undefined || (f.outside && f.server === null)) return null;
-    return { tab: t.id, project, title: t.title, status: "done", label: "", environment: t.environment, files, content: { kind: "file", path: f.path, relative: f.relative, server: f.outside ? f.server : null } };
+    const replyTerminal = previewReplyTarget(t.id);
+    return { tab: t.id, project, title: t.title, status: "done", label: "", environment: t.environment, files, content: { kind: "file", path: f.path, relative: f.relative, server: f.outside ? f.server : null, ...(replyTerminal !== null ? { replyTerminal } : {}) } };
   }
   if ((t.kind !== "claude" && t.kind !== "plain") || t.handle === null) return null;
   const terminal = { handle: t.handle, path: t.path, stream: streamsEnvironment(t.environment), ended: isEnded(t) };
@@ -2312,7 +2316,10 @@ function openPopoutTodo(entry: PopoutTab, taskId: string) {
 
 // A file whose window was put back, or could not be made, is opened again in its pane with the id it had, so the layout gives it its place.
 function reopenFile(entry: PopoutTab) {
-  if (entry.content.kind === "file") openEditorFile(entry.environment, entry.project, entry.content.path, entry.content.relative, entry.content.server, entry.tab);
+  if (entry.content.kind === "file") {
+    const id = openEditorFile(entry.environment, entry.project, entry.content.path, entry.content.relative, entry.content.server, entry.tab);
+    setPreviewReplyTarget(id, entry.content.replyTerminal ?? null);
+  }
 }
 
 // The red button of a window closes its tab as the × of its pane does; a tab that the list no longer has is closed already.

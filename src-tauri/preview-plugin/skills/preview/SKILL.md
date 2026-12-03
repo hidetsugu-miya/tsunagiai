@@ -23,7 +23,7 @@ Show the owner an HTML file you wrote as a preview tab in the development screen
 When `ORCA_TERMINAL_HANDLE` was set at the `preview_open` call, the preview tab (`iframe`) can send any reply text back to this terminal without the app knowing the page's schema:
 
 - **Check capability**: Send `window.parent.postMessage({ type: "tsunagiai:ping" }, "*")` (the app also sends `tsunagiai:ready` on iframe load). The app replies `{ type: "tsunagiai:ready", canReply: boolean }`. When `canReply` is `false` (for example in a normal browser), fall back to copying the reply text.
-- **Send reply**: Send `window.parent.postMessage({ type: "tsunagiai:reply", text, keepOpen?: boolean }, "*")`. The app verifies the iframe source and origin, validates that the calling terminal is still listed in Orca, strips control characters, and delivers `text` as a bracketed paste followed by Enter (up to 100,000 characters).
+- **Send reply**: Send `window.parent.postMessage({ type: "tsunagiai:reply", text, keepOpen?: boolean }, "*")`. The app verifies the sandboxed iframe source, shows a host-side confirmation dialog displaying the target terminal and reply text, and only after explicit owner confirmation validates that the calling terminal is still listed in Orca, strips control characters, and delivers `text` as a bracketed paste followed by Enter (up to 100,000 characters).
 - **Result**: The app replies `{ type: "tsunagiai:reply-result", ok: true }` or `{ type: "tsunagiai:reply-result", ok: false, error: "..." }`. On success, the preview tab closes automatically unless `keepOpen: true` is passed.
 
 ## Rules

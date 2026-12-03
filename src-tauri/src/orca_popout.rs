@@ -55,6 +55,8 @@ pub struct PopoutFile {
     pub path: String,
     pub relative: String,
     pub server: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_terminal: Option<String>,
 }
 
 /// The commit that a diff tab shows a file of (A-27): its full id and short one, its first parent (null for the first commit) and the path the file had at the parent when it was renamed.
@@ -295,7 +297,13 @@ pub enum PopoutAction {
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum PopoutPage {
-    Tab { tab: Box<PopoutTab> },
+    Tab {
+        tab: Box<PopoutTab>,
+    },
+    ReloadPreview {
+        #[serde(rename = "replyTerminal")]
+        reply_terminal: Option<String>,
+    },
     TodoRead,
     Close,
 }
@@ -448,6 +456,9 @@ fn check(tab: &PopoutTab) -> Result<(), String> {
             check_text("ファイル", &f.relative)?;
             if let Some(server) = &f.server {
                 check_text("サーバー", server)?;
+            }
+            if let Some(terminal) = &f.reply_terminal {
+                crate::orca_preview::check_terminal(terminal)?;
             }
         }
         PopoutContent::Diff(d) => {
@@ -1075,6 +1086,35 @@ pub fn orca_popout_update(
     Ok(())
 }
 
+/// Updates the preview reply terminal of a popped-out file tab and tells its window to reload the preview (A-45, A-46).
+#[tauri::command]
+pub fn orca_popout_reload_preview(
+    webview: Webview,
+    state: State<'_, Popouts>,
+    tab: String,
+    reply_terminal: Option<String>,
+) -> Result<(), String> {
+    from_main(&webview)?;
+    if let Some(terminal) = &reply_terminal {
+        crate::orca_preview::check_terminal(terminal)?;
+    }
+    let mut table = state.table();
+    let Some(label) = table.label_of(&tab) else {
+        return Ok(());
+    };
+    let slot = table
+        .slots
+        .get_mut(&label)
+        .ok_or("ウィンドウがありません")?;
+    if let PopoutContent::File(file) = &mut slot.tab.content {
+        file.reply_terminal = reply_terminal.clone();
+        if let Some(page) = &slot.page {
+            let _ = page.send(PopoutPage::ReloadPreview { reply_terminal });
+        }
+    }
+    Ok(())
+}
+
 /// Whether the page of the window of `tab` can show Todo: a mail thread's window cannot.
 fn reads_todo(tab: &PopoutTab) -> bool {
     !matches!(tab.content, PopoutContent::Mail(_))
@@ -1687,6 +1727,7 @@ mod tests {
                 path: "/work/a".into(),
                 relative: "src/main.rs".into(),
                 server: server.map(str::to_owned),
+                reply_terminal: None,
             }),
         }
     }
@@ -1709,21 +1750,40 @@ mod tests {
     fn a_file_tab_is_checked_like_the_others_and_the_page_holds_its_document() {
         assert!(check(&file_tab(None)).is_ok());
         assert!(check(&file_tab(Some("ruby"))).is_ok());
+        assert!(check(&PopoutTab {
+            content: PopoutContent::File(PopoutFile {
+                path: "/work/a".into(),
+                relative: "a.html".into(),
+                server: None,
+                reply_terminal: Some("term_ok1".into()),
+            }),
+            ..file_tab(None)
+        })
+        .is_ok());
         for bad in [
             PopoutFile {
                 path: String::new(),
                 relative: "a".into(),
                 server: None,
+                reply_terminal: None,
             },
             PopoutFile {
                 path: "/w".into(),
                 relative: "a\nb".into(),
                 server: None,
+                reply_terminal: None,
             },
             PopoutFile {
                 path: "/w".into(),
                 relative: "a".into(),
                 server: Some(String::new()),
+                reply_terminal: None,
+            },
+            PopoutFile {
+                path: "/w".into(),
+                relative: "a.html".into(),
+                server: None,
+                reply_terminal: Some("bad-handle".into()),
             },
         ] {
             let tab = PopoutTab {

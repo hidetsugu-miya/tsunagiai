@@ -6070,7 +6070,7 @@ describe("orca: Claude Code opens an HTML preview (A-45)", () => {
     expect(await askScreen("write", "preview-open", { path: "/work/example-app", relative: "page.html", other: "x" })).toMatchObject({ ok: false });
   });
 
-  it("delivers tsunagiai:reply from the preview iframe to orca_preview_reply and auto-closes the tab unless keepOpen is true", async () => {
+  it("confirms tsunagiai:reply on the host before invoking orca_preview_reply and auto-closes the tab unless keepOpen is true", async () => {
     await ready();
     await pickProject("example-app");
     const replyMock = await mock("orca_preview_reply", null);
@@ -6078,26 +6078,42 @@ describe("orca: Claude Code opens an HTML preview (A-45)", () => {
     await inPane();
     await waitForCalls("orca_file_preview_url", 1);
 
-    // Wrong origin is ignored.
+    // Non-opaque origin is ignored (iframe runs with sandbox="allow-scripts", opaque "null" origin).
     await browser.execute(() => {
       const iframe = document.querySelector<HTMLIFrameElement>(".orca-edit-preview iframe");
-      window.dispatchEvent(new MessageEvent("message", { data: { type: "tsunagiai:reply", text: "ignored" }, origin: "http://127.0.0.1:9999", source: iframe?.contentWindow ?? null }));
+      window.dispatchEvent(new MessageEvent("message", { data: { type: "tsunagiai:reply", text: "ignored" }, origin: "http://127.0.0.1:12345", source: iframe?.contentWindow ?? null }));
     });
+    expect(await count(".preview-reply-dialog")).toBe(0);
     expect(await callsOf(replyMock)).toEqual([]);
 
-    // Valid origin with keepOpen: true sends reply and keeps the tab open.
+    // Valid opaque origin shows host confirmation dialog; canceling sends nothing.
     await browser.execute(() => {
       const iframe = document.querySelector<HTMLIFrameElement>(".orca-edit-preview iframe");
-      window.dispatchEvent(new MessageEvent("message", { data: { type: "tsunagiai:reply", text: "keep reply", keepOpen: true }, origin: "http://127.0.0.1:12345", source: iframe?.contentWindow ?? null }));
+      window.dispatchEvent(new MessageEvent("message", { data: { type: "tsunagiai:reply", text: "cancel me" }, origin: "null", source: iframe?.contentWindow ?? null }));
     });
+    await expect($(".preview-reply-dialog")).toBeDisplayed();
+    expect(await $(".preview-reply-text").getText()).toBe("cancel me");
+    await $(".preview-reply-cancel").click();
+    await expect($(".preview-reply-dialog")).not.toExist();
+    expect(await callsOf(replyMock)).toEqual([]);
+
+    // Confirming with keepOpen: true sends reply and keeps the tab open.
+    await browser.execute(() => {
+      const iframe = document.querySelector<HTMLIFrameElement>(".orca-edit-preview iframe");
+      window.dispatchEvent(new MessageEvent("message", { data: { type: "tsunagiai:reply", text: "keep reply", keepOpen: true }, origin: "null", source: iframe?.contentWindow ?? null }));
+    });
+    await expect($(".preview-reply-dialog")).toBeDisplayed();
+    await $(".preview-reply-send").click();
     expect(await waitForCalls(replyMock, 1)).toEqual([{ environment: null, terminal: "term_bridge1", text: "keep reply" }]);
     expect(await tabTitles()).toContain("page.html");
 
-    // Valid origin without keepOpen sends reply and auto-closes the tab.
+    // Confirming without keepOpen sends reply and auto-closes the tab.
     await browser.execute(() => {
       const iframe = document.querySelector<HTMLIFrameElement>(".orca-edit-preview iframe");
-      window.dispatchEvent(new MessageEvent("message", { data: { type: "tsunagiai:reply", text: "final reply" }, origin: "http://127.0.0.1:12345", source: iframe?.contentWindow ?? null }));
+      window.dispatchEvent(new MessageEvent("message", { data: { type: "tsunagiai:reply", text: "final reply" }, origin: "null", source: iframe?.contentWindow ?? null }));
     });
+    await expect($(".preview-reply-dialog")).toBeDisplayed();
+    await $(".preview-reply-send").click();
     expect(await waitForCalls(replyMock, 2)).toEqual([
       { environment: null, terminal: "term_bridge1", text: "keep reply" },
       { environment: null, terminal: "term_bridge1", text: "final reply" },

@@ -94,9 +94,11 @@ interface EditorFile {
   preview: HTMLElement;
   previewTurn: number;
   previewFrame: HTMLIFrameElement | null;
-  previewOrigin: string | null;
   // Calling Orca terminal handle attached by `preview_open` (A-45), used by the generic reply bridge.
   replyTerminal: string | null;
+  // Active host-side confirmation or in-flight reply for this preview tab (prevents auto-send or concurrent dialogs).
+  replyPending: boolean;
+  cancelReplyConfirm: (() => void) | null;
   body: HTMLElement;
   rich: HTMLElement;
   view: MilkdownView | null;
@@ -359,7 +361,8 @@ async function drawRich(f: EditorFile) {
 function clearPreview(f: EditorFile) {
   f.previewTurn++;
   f.previewFrame = null;
-  f.previewOrigin = null;
+  f.cancelReplyConfirm?.();
+  f.cancelReplyConfirm = null;
   f.preview.replaceChildren();
 }
 
@@ -376,19 +379,15 @@ async function drawPreview(f: EditorFile) {
     }
     const address = await invoke("orca_file_preview_url", { path: f.path, relative: f.relative, environment: f.target });
     if (turn !== f.previewTurn) return;
+    f.cancelReplyConfirm?.();
+    f.cancelReplyConfirm = null;
     const frame = tag("iframe");
-    frame.setAttribute("sandbox", "allow-scripts allow-same-origin");
-    let origin: string | null = null;
-    try {
-      origin = new URL(address).origin;
-    } catch {
-      origin = null;
-    }
+    // Opaque origin (`"null"`): isolates each preview iframe from other open preview tabs and prevents cross-frame token theft or `event.source` spoofing (A-45).
+    frame.setAttribute("sandbox", "allow-scripts");
     f.previewFrame = frame;
-    f.previewOrigin = origin;
     frame.onload = () => {
-      if (f.previewFrame !== frame || origin === null) return;
-      frame.contentWindow?.postMessage({ type: "tsunagiai:ready", canReply: f.replyTerminal !== null }, origin);
+      if (f.previewFrame !== frame) return;
+      frame.contentWindow?.postMessage({ type: "tsunagiai:ready", canReply: f.replyTerminal !== null }, "*");
     };
     frame.src = address;
     f.preview.replaceChildren(frame);
@@ -733,7 +732,7 @@ function create(id: string, target: string | null, project: string, path: string
   const html = !outside && /\.html$/i.test(nameOf(relative));
   const image = !outside && IMAGE_NAME.test(nameOf(relative));
   body.hidden = image;
-  const f: EditorFile = { id, target, project, path, relative, outside, language: "", server, jump: null, signature: "", crlf: false, read: "loading", save: "idle", dirty: false, blocked: false, timer: null, writing: null, held: false, rereading: false, again: false, placed: false, out: false, wantFocus: true, richBand, richFrame: null, markdown: false, mode: html ? "preview" : "rich", modes, sourceButton, richButton, html, image, picture, previewButton, reloadButton, preview, previewTurn: 0, previewFrame: null, previewOrigin: null, replyTerminal: null, body, rich, view: null, richTurn: 0, richBase: "", richBefore: "", richPending: false, richTimer: null, richSync: null, richFirst: true, el, cm: null, edits: 0, state, where, link, hover: null, linkTimer: null, linkSeq: 0, linkBox: null, known: new Map(), knownEdits: 0 };
+  const f: EditorFile = { id, target, project, path, relative, outside, language: "", server, jump: null, signature: "", crlf: false, read: "loading", save: "idle", dirty: false, blocked: false, timer: null, writing: null, held: false, rereading: false, again: false, placed: false, out: false, wantFocus: true, richBand, richFrame: null, markdown: false, mode: html ? "preview" : "rich", modes, sourceButton, richButton, html, image, picture, previewButton, reloadButton, preview, previewTurn: 0, previewFrame: null, replyTerminal: null, replyPending: false, cancelReplyConfirm: null, body, rich, view: null, richTurn: 0, richBase: "", richBefore: "", richPending: false, richTimer: null, richSync: null, richFirst: true, el, cm: null, edits: 0, state, where, link, hover: null, linkTimer: null, linkSeq: 0, linkBox: null, known: new Map(), knownEdits: 0 };
   rich.addEventListener("focusin", () => placeRichBand(f));
   rich.addEventListener("focusout", () => placeRichBand(f));
   sourceButton.onclick = async () => {
@@ -799,6 +798,11 @@ export function openFile(target: string | null, project: string, path: string, r
 export function setPreviewReplyTarget(id: string, terminal: string | null) {
   const f = files.get(id);
   if (f) f.replyTerminal = terminal;
+}
+
+// Returns the calling Orca terminal handle attached to an open preview tab (A-45, A-46).
+export function previewReplyTarget(id: string): string | null {
+  return files.get(id)?.replyTerminal ?? null;
 }
 
 // Reloads an already-open HTML preview tab (or switches it back to preview mode).
@@ -948,50 +952,116 @@ export function showEditors(placements: { id: string; host: HTMLElement }[]) {
   }
 }
 
-// Handles generic preview-tab bridge messages (`tsunagiai:ping` and `tsunagiai:reply`, A-45) strictly verifying both `event.source` and `event.origin` against an active preview iframe.
+// Host-side confirmation dialog shown before pasting a preview iframe's reply into an Orca terminal (A-45).
+// Prevents untrusted or prompt-injected HTML from auto-sending commands or repeatedly posting without explicit owner approval.
+function confirmPreviewReply(f: EditorFile, terminal: string, environment: string | null, text: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    const backdrop = tag("div", "preview-reply-modal");
+    const pop = tag("div", "pop pop-confirm preview-reply-dialog");
+    pop.setAttribute("role", "alertdialog");
+    pop.setAttribute("aria-label", "ターミナルへの返信確認");
+    const targetLine = tag("p", "preview-reply-target", `送信先: ${environment ? `${environment} / ` : ""}${terminal}`);
+    const bodyText = text.length > 2000 ? `${text.slice(0, 2000)}\n…（全 ${text.length} 文字）` : text;
+    const pre = tag("pre", "preview-reply-text", bodyText);
+    const yes = tag("button", "text-btn primary preview-reply-send", "送る");
+    const no = tag("button", "text-btn preview-reply-cancel", "キャンセル");
+    yes.type = no.type = "button";
+    const actions = tag("div", "popup-actions");
+    actions.append(yes, no);
+    pop.append(tag("h3", "", "ターミナルに返信を送りますか？"), targetLine, pre, actions);
+    backdrop.append(pop);
+
+    let done = false;
+    const finish = (ok: boolean) => {
+      if (done) return;
+      done = true;
+      document.removeEventListener("keydown", onKey, true);
+      backdrop.remove();
+      if (f.cancelReplyConfirm === cancel) f.cancelReplyConfirm = null;
+      resolve(ok);
+    };
+    const cancel = () => finish(false);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        finish(false);
+      }
+    };
+    yes.onclick = () => finish(true);
+    no.onclick = cancel;
+    backdrop.onclick = (e) => {
+      if (e.target === backdrop) cancel();
+    };
+    f.cancelReplyConfirm = cancel;
+    document.addEventListener("keydown", onKey, true);
+    document.body.append(backdrop);
+    no.focus();
+  });
+}
+
+// Handles generic preview-tab bridge messages (`tsunagiai:ping` and `tsunagiai:reply`, A-45) strictly verifying `event.source` against an active opaque-origin (`"null"`) preview iframe.
 function handlePreviewMessage(event: MessageEvent) {
+  if (event.origin !== "null") return;
   let target: EditorFile | null = null;
   for (const f of files.values()) {
-    if (f.previewFrame !== null && f.previewFrame.contentWindow === event.source && f.previewOrigin !== null && event.origin === f.previewOrigin) {
+    if (f.previewFrame !== null && f.previewFrame.contentWindow === event.source) {
       target = f;
       break;
     }
   }
-  if (target === null || target.previewFrame === null || target.previewOrigin === null) return;
+  if (target === null || target.previewFrame === null) return;
   const data = event.data;
   if (typeof data !== "object" || data === null || typeof (data as { type?: unknown }).type !== "string") return;
   const frame = target.previewFrame;
-  const origin = target.previewOrigin;
   const type = (data as { type: string }).type;
   if (type === "tsunagiai:ping") {
-    frame.contentWindow?.postMessage({ type: "tsunagiai:ready", canReply: target.replyTerminal !== null }, origin);
+    frame.contentWindow?.postMessage({ type: "tsunagiai:ready", canReply: target.replyTerminal !== null }, "*");
     return;
   }
   if (type !== "tsunagiai:reply") return;
   const terminal = target.replyTerminal;
   if (terminal === null) {
-    frame.contentWindow?.postMessage({ type: "tsunagiai:reply-result", ok: false, error: "返信先のターミナルが紐づいていません" }, origin);
+    frame.contentWindow?.postMessage({ type: "tsunagiai:reply-result", ok: false, error: "返信先のターミナルが紐づいていません" }, "*");
     return;
   }
   const text = (data as { text?: unknown }).text;
   if (typeof text !== "string") {
-    frame.contentWindow?.postMessage({ type: "tsunagiai:reply-result", ok: false, error: "返信テキストが正しくありません" }, origin);
+    frame.contentWindow?.postMessage({ type: "tsunagiai:reply-result", ok: false, error: "返信テキストが正しくありません" }, "*");
+    return;
+  }
+  if (target.replyPending) {
+    frame.contentWindow?.postMessage({ type: "tsunagiai:reply-result", ok: false, error: "送信確認中です" }, "*");
     return;
   }
   const keepOpen = (data as { keepOpen?: unknown }).keepOpen === true;
   const id = target.id;
   const environment = target.target;
-  void invoke("orca_preview_reply", { environment, terminal, text }).then(
-    () => {
-      if (target.previewFrame === frame) frame.contentWindow?.postMessage({ type: "tsunagiai:reply-result", ok: true }, origin);
-      if (!keepOpen) closePreviewTab(id);
-    },
-    (e) => {
+  target.replyPending = true;
+  void (async () => {
+    try {
+      const confirmed = await confirmPreviewReply(target, terminal, environment, text);
+      if (!confirmed || target.previewFrame !== frame) {
+        if (target.previewFrame === frame) {
+          frame.contentWindow?.postMessage({ type: "tsunagiai:reply-result", ok: false, error: "キャンセルしました" }, "*");
+        }
+        return;
+      }
+      await invoke("orca_preview_reply", { environment, terminal, text });
+      if (target.previewFrame === frame) {
+        frame.contentWindow?.postMessage({ type: "tsunagiai:reply-result", ok: true }, "*");
+        if (!keepOpen) closePreviewTab(id);
+      }
+    } catch (e) {
       const error = e instanceof Error ? e.message : String(e);
-      if (target.previewFrame === frame) frame.contentWindow?.postMessage({ type: "tsunagiai:reply-result", ok: false, error }, origin);
+      if (target.previewFrame === frame) {
+        frame.contentWindow?.postMessage({ type: "tsunagiai:reply-result", ok: false, error }, "*");
+      }
       fail(e);
-    },
-  );
+    } finally {
+      target.replyPending = false;
+    }
+  })();
 }
 
 export function initOrcaEditor(on: { changed: () => void; error: (e: unknown) => void; definition: (query: DefinitionQuery) => void; serve: (target: string | null, project: string, path: string, server: string) => void; mayAsk: (target: string | null, path: string, server: string) => boolean; closePreviewTab?: (id: string) => void }) {
