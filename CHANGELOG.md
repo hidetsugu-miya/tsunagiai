@@ -3,6 +3,12 @@
 The newest version comes first.
 The project was named cookup until v0.14.6, and cookapps until v0.80.0.
 
+## v0.111.2
+
+A-36、A-51: Finder や Dock から起動したつなぎAI のプラグインなどのターミナルで、Claude Code と Antigravity が `LANG` を持たず、日本語を含む文字列を選んでもクリップボードが空になる不具合を直した。環境にロケールが無いときは `LANG=en_US.UTF-8` を渡す（PTY デーモンで動くペインも同じ、#1878）。すでに動いているターミナルは、アップデート後に開き直すと反映される。
+
+A-48: 開発画面の「AI 使用量」で、複数の PC に値があるとき、取り直していない PC の古い値（Antigravity が 29% と出ていたが実際は 46%）が選ばれる不具合を直した。値ごとに実際に取得できた時刻を持たせ、その値を最後に取得できた PC のものを出す（#1877）。
+
 ## v0.111.1
 
 A-45: Claude Code から `preview_open` を呼んだとき、別ウィンドウではなく開発画面の作業ペインのプレビュータブとして開き、環境変数 `ORCA_TERMINAL_HANDLE` から呼び出し元の端末を自動で紐づけるようにした（`--formation` で起動するリーダーの MCP ツールにも `preview_open` を追加、#1868）。タブ内の HTML（`sandbox="allow-scripts"` の `iframe`）からは `postMessage` の汎用返信ブリッジ（`tsunagiai:ping` / `tsunagiai:ready` / `tsunagiai:reply` / `tsunagiai:reply-result`）で、送信先の端末と本文を出す確認ダイアログを経て呼び出し元の端末へ返信テキストを送れる（送信成功時は `keepOpen: true` でない限りタブを自動で閉じ、別ウィンドウへの移動・復元でも返信先の紐づけを引き継ぐ、#1869）。あわせて内蔵プレビュープラグインとフォーメーションリーダーへの指示をこの汎用プレビュータブと返信ブリッジの契約に更新した（#1870）。
