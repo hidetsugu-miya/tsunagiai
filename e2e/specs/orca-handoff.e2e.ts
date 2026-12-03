@@ -1,7 +1,7 @@
 import type { HandoffSummary } from "../../ts/bindings/HandoffSummary";
 import type { OrcaStarted } from "../../ts/bindings/OrcaStarted";
 import { streamList as streamedList } from "../orca-support";
-import { boot, callsOf, claudeReady, claudeSettings, composerLayout, count, fire, formationEntry, formationList, handoffSummary, heightOf, holds, huge, image, inbox, listedChild, mock, note, onceId, orcaOverview, orcaRow, orcaWorktree, PNG, rejects, release, slackLoad, sendStream, slackThread, slackTs, streamList, textsOf, threadMessage, timeline, timelineMessage, todoData, waitForCalls, waitForCard, waitForCount, CARDS, WARN_CARDS } from "../support";
+import { boot, callsOf, claudeReady, claudeSettings, composerLayout, count, fire, formationEntry, formationList, handoffSummary, heightOf, holds, huge, image, inbox, listedChild, mock, note, onceId, orcaOverview, orcaRow, orcaWorktree, PNG, rejects, release, slackLoad, sendStream, slackThread, slackTs, streamList, textsOf, threadMessage, timeline, timelineMessage, waitForCalls, waitForCard, waitForCount, CARDS, WARN_CARDS } from "../support";
 
 // A finished agent has one stop time that every read of it repeats, as Orca's `updatedAt` does (A-6: a stopped row with a newer time is a new notice).
 const DONE_AT = Date.now() - 18 * 60_000 - 5_000;
@@ -20,11 +20,10 @@ const newRow = () => orcaRow("example-app", "feat/a", "Fix the invoice", { minut
 const bootOrca = (fixtures: Record<string, unknown> = {}) =>
   boot({ inbox: inbox(), orca_overview: orcaOverview(sample(), worktrees()), claude_status: claudeReady, ...fixtures });
 
-// ---- the three screens ----
+// ---- the screen ----
 
-const TODO = { pane: "#todo-handoff", button: "#todo-orca-open" };
 const SLACK = { pane: "#st-orca", button: "#reply-tab-orca" };
-type Screen = typeof TODO;
+type Screen = typeof SLACK;
 
 const rootTs = slackTs(60, 1);
 const replyTs = slackTs(50, 2);
@@ -47,36 +46,19 @@ async function openThread(row: 0 | 1) {
   await waitForCount("#st-msgs .st-msg", 2);
 }
 
-async function openTodo(fixtures: Record<string, unknown> = {}) {
-  await bootOrca({ todoist_load: todoData(), slack_load: slackLoad, claude_status: claudeReady, ...fixtures });
-  await $("#nav-todo").click();
-  await waitForCount("#todo-list li.task", 1);
-  await $("#todo-list li.task").click();
-  await expect($("#todo-detail")).toBeDisplayed();
-}
-
 // A hand-over moves to the Orca screen (A-9): this goes back to the screen of the item, where the pane shows the session.
-async function backTo(screen: Screen) {
+async function backTo() {
   await expect($("#orca")).toBeDisplayed();
-  if (screen === SLACK) {
-    // The thread stays open while another screen is shown, so the pane keeps its session.
-    await $("#nav-slack").click();
-    if (!(await $("#slack-thread").isDisplayed())) await openThread(1);
-    await expect($("#slack-thread")).toBeDisplayed();
-    return;
-  }
-  await $("#nav-todo").click();
-  if (!(await $("#todo-detail").isDisplayed())) {
-    await waitForCount("#todo-list li.task", 1);
-    await $("#todo-list li.task").click();
-  }
-  await expect($("#todo-detail")).toBeDisplayed();
+  // The thread stays open while another screen is shown, so the pane keeps its session.
+  await $("#nav-slack").click();
+  if (!(await $("#slack-thread").isDisplayed())) await openThread(1);
+  await expect($("#slack-thread")).toBeDisplayed();
 }
 
 // The list of Orca is read when the pane opens: the project chip is enabled once the projects are in.
 const listRead = (screen: Screen) => expect($(`${screen.pane} .ho-project`)).toBeEnabled();
 
-// Opens the pane of the screen shown: the header button of the Todo, the Orca tab of the Slack thread. The list of Orca is read when it opens.
+// Opens the pane of the screen shown: the Orca tab of the Slack thread. The list of Orca is read when it opens.
 async function openPane(screen: Screen) {
   await $(screen.button).click();
   await expect($(screen.pane)).toBeDisplayed();
@@ -233,20 +215,6 @@ describe("orca handoff", () => {
     expect(call.instruction).toBe("請求書を直して");
     expect(call.summary).toEqual(POINTS);
     expect(((await waitForCalls(ask)) as Asked[])[0].instruction).toBe("請求書を直して");
-  });
-
-  it("draws the model and effort in the frame of every pane that is open, the Slack thread's and the Todo's alike", async () => {
-    await openSlack({ todoist_load: todoData() });
-    await openPane(SLACK);
-    await $("#nav-todo").click();
-    await waitForCount("#todo-list li.task", 1);
-    await $("#todo-list li.task").click();
-    await $(TODO.button).click();
-    await listRead(TODO);
-    for (const screen of [SLACK, TODO]) {
-      await expect(selectOf(screen, "model")).toHaveValue("sonnet");
-      await expect(selectOf(screen, "effort")).toHaveValue("medium");
-    }
   });
 
   it("hands over with Cmd+Enter (Ctrl+Enter off macOS) as the arrow does, and not while the instruction is blank", async () => {
@@ -827,7 +795,7 @@ describe("orca handoff", () => {
     expect(call.environment).toBeNull();
     expect(await callsOf(create)).toHaveLength(1);
     expect(await callsOf(handoff)).toHaveLength(1);
-    await backTo(SLACK);
+    await backTo();
     await expect($(`${SLACK.pane} .ho-session-name`)).toBeDisplayed();
   });
 
@@ -904,7 +872,7 @@ describe("orca handoff", () => {
     await write(SLACK, "この方針でお願い");
     await sendButton(SLACK).click();
     await waitForCalls(handoff);
-    await backTo(SLACK);
+    await backTo();
     // The close icon of the session forgets it, and the form of the next item shows the worktree again.
     await $(`${SLACK.pane} [aria-label="閉じる"]`).click();
     await openThread(0);
@@ -986,7 +954,7 @@ describe("orca handoff", () => {
     await mock("orca_overview", orcaOverview([...sample(), newRow()], worktrees()));
     await sendButton(SLACK).click();
     await waitForCalls(handoff);
-    await backTo(SLACK);
+    await backTo();
     await expect($(`${SLACK.pane} .ho-session-name`)).toHaveText("example-app ・ feat/a");
     await browser.waitUntil(async () => (await textsOf(`${SLACK.pane} .ho-session-state`))[0] === "作業中 ・ 1 分", { timeoutMsg: "the state of the session was not shown" });
     expect(await textsOf(`${SLACK.pane} .ho-session-open`)).toEqual(["開発画面で開く"]);
@@ -1006,7 +974,7 @@ describe("orca handoff", () => {
     await mock("orca_overview", orcaOverview([...sample(), newRow()], worktrees()));
     await sendButton(SLACK).click();
     await waitForCalls(handoff);
-    await backTo(SLACK);
+    await backTo();
     await browser.waitUntil(async () => (await textsOf(`${SLACK.pane} .ho-session-state`))[0] === "作業中 ・ 1 分", { timeoutMsg: "the state of the session was not shown" });
     // The terminal is gone from Orca: the next read of the list lacks the row.
     await mock("orca_overview", orcaOverview(sample(), worktrees()));
@@ -1027,7 +995,7 @@ describe("orca handoff", () => {
     await sendButton(SLACK).click();
     const [call] = (await waitForCalls(handoff)) as { environment: string | null }[];
     expect(call.environment).toBe("Studio");
-    await backTo(SLACK);
+    await backTo();
     await expect($(`${SLACK.pane} .ho-session-name`)).toBeDisplayed();
     await expect(sessionOpen(SLACK)).toBeDisplayed();
     expect(await terminalParts(SLACK)).toBe(0);
@@ -1041,7 +1009,7 @@ describe("orca handoff", () => {
     await write(SLACK, "始めて");
     await sendButton(SLACK).click();
     // Nothing names the session, so the Orca screen is shown with no tab selected.
-    await backTo(SLACK);
+    await backTo();
     await expect($(`${SLACK.pane} .ho-session-name`)).toBeDisplayed();
     expect(await textsOf(`${SLACK.pane} .ho-session-state`)).toEqual(["確認中"]);
     await expect(sessionOpen(SLACK)).toBeDisplayed();
@@ -1056,7 +1024,7 @@ describe("orca handoff", () => {
     await write(SLACK, "原因を調べて");
     await mock("orca_overview", orcaOverview([...sample(), newRow()], worktrees()));
     await sendButton(SLACK).click();
-    await backTo(SLACK);
+    await backTo();
     await expect($(`${SLACK.pane} .ho-session-name`)).toHaveText("example-app ・ feat/a");
     // The waiting agent of the sample is the one in the count.
     await expect($("#nav-orca .nav-count")).toHaveText("1");
@@ -1076,7 +1044,7 @@ describe("orca handoff", () => {
     await write(SLACK, "原因を調べて");
     await mock("orca_overview", orcaOverview([...sample(), newRow()], worktrees()));
     await sendButton(SLACK).click();
-    await backTo(SLACK);
+    await backTo();
     await expect($(`${SLACK.pane} .ho-session-name`)).toHaveText("example-app ・ feat/a");
     // Back to the list: the pane is gone.
     await $("#st-back").click();
@@ -1112,7 +1080,7 @@ describe("orca handoff", () => {
     await expect($('.orca-tabs [data-tab="claude:tab_new:leaf_9"] [role="tab"]')).toHaveAttribute("aria-selected", "true");
     await browser.waitUntil(async () => (await $(".orca-term .orca-term-box:not([hidden]) .xterm-rows").getText()).includes("claude"), { timeoutMsg: "the screen of the session never showed on the Orca screen" });
     // The thread is open again: the pane is the card of the session, with no terminal of its own.
-    await backTo(SLACK);
+    await backTo();
     await expect($(`${SLACK.pane} .ho-session-name`)).toHaveText("example-app ・ feat/a");
     expect(await terminalParts(SLACK)).toBe(0);
     // The button of the card opens the session on the Orca screen again.
@@ -1157,62 +1125,6 @@ describe("orca handoff", () => {
     expect(await count('.orca-tabs [data-tab="claude:tab_new:leaf_9"] [role="tab"][aria-selected="true"]')).toBe(0);
   });
 
-  it("opens from the icon in the row of tabs of a Todo, under the detail in the same scroll, with its content as the card", async () => {
-    await openTodo();
-    await expect($(TODO.button)).toHaveAttribute("aria-label", "Orca に渡す");
-    await expect($(TODO.button)).toHaveAttribute("aria-pressed", "false");
-    await expect($(TODO.pane)).not.toBeDisplayed();
-    const handoff = await mock("orca_handoff", started);
-    await openPane(TODO);
-    await expect($(TODO.button)).toHaveAttribute("aria-pressed", "true");
-    // The button is in the row of tabs at the left of 編集, the pane follows the detail of the selected tab inside #todo-pane of the right side, in view (T-10).
-    const place = await browser.execute(() => {
-      const rect = (s: string) => document.querySelector(s)!.getBoundingClientRect();
-      const main = rect("#todo-pane");
-      const pane = rect("#todo-handoff");
-      return {
-        inTools: document.querySelector("#todo-tools > #todo-orca-open") !== null,
-        leftOfEdit: rect("#todo-orca-open").right <= rect("#todo-more").left,
-        inPane: document.querySelector("#todo-side > #todo-pane > #todo-handoff") !== null,
-        underDetail: pane.top >= rect("#todo-detail").bottom - 1,
-        inView: pane.top >= main.top - 1 && pane.top < main.bottom,
-      };
-    });
-    expect(place).toEqual({ inTools: true, leftOfEdit: true, inPane: true, underDetail: true, inView: true });
-    expect(await count("#todo-claude, #todo-tool-claude")).toBe(0);
-    // The pane goes with the task, so it has no close icon before a send; its title is its first row.
-    expect(await textsOf(`${TODO.pane} .ho-title`)).toEqual(["Orca に渡す"]);
-    await expect($(`${TODO.pane} .ho-head [aria-label="閉じる"]`)).not.toBeDisplayed();
-    expect(await textsOf(`${TODO.pane} .ho-card-title`)).toEqual(["Write report"]);
-    expect(await textsOf(`${TODO.pane} .ho-card-meta`)).toEqual(["説明なし ・ 今日"]);
-    await chooseProject(TODO, "example-app");
-    await write(TODO, "実装して");
-    await mock("orca_overview", orcaOverview([...sample(), newRow()], worktrees()));
-    await sendButton(TODO).click();
-    const [call] = (await waitForCalls(handoff)) as Handed[];
-    expect(call.destination).toEqual({ kind: "new", path: "/work/example-app" });
-    expect(call.context!.kind).toBe("todo");
-    expect(call.context!.title).toBe("Write report");
-    expect(call.context!.body).toContain("タスク: Write report");
-    expect(call.context!.body).toContain("プロジェクト: Work");
-    // The Orca screen is shown, with the tab of the session selected.
-    await expect($("#orca")).toBeDisplayed();
-    await expect($('.orca-tabs [data-tab="claude:tab_new:leaf_9"] [role="tab"]')).toHaveAttribute("aria-selected", "true");
-    await backTo(TODO);
-    // After the send the pane is the card of the session: no terminal, and as high as its content.
-    await expect($(`${TODO.pane} .ho-session-name`)).toBeDisplayed();
-    expect(await terminalParts(TODO)).toBe(0);
-    expect(await heightOf(TODO.pane)).toBeLessThan(200);
-    // The tab is closed: the pane and the button are gone.
-    await $("#todo-tabs .orca-tab-close").click();
-    await expect($(TODO.pane)).not.toBeDisplayed();
-    await expect($(TODO.button)).not.toBeDisplayed();
-    // The same task again shows its session, with the button pressed.
-    await $("#todo-list li.task").click();
-    await expect($(`${TODO.pane} .ho-session-name`)).toBeDisplayed();
-    await expect($(TODO.button)).toHaveAttribute("aria-pressed", "true");
-  });
-
   it("makes the right pane of the Slack thread tabs, Claude first and selected, and Orca hands the thread over", async () => {
     await openSlack();
     const tabs = $("#reply-tabs");
@@ -1247,7 +1159,7 @@ describe("orca handoff", () => {
     expect(call.context.body).toContain("Please review the deploy notes.");
     expect(call.context.body).toContain("Bob Example  ");
     expect(call.context.body).toContain("Looks fine to me.");
-    await backTo(SLACK);
+    await backTo();
     await expect($(`${SLACK.pane} .ho-session-card`)).toBeDisplayed();
     // Back to Claude: its pane is as it was, closed.
     await $("#reply-tab-claude").click();
@@ -1304,7 +1216,7 @@ describe("orca handoff", () => {
     expect(call.destination).toEqual({ kind: "new", path: "/work/example-lab" });
     expect(call.environment).toBe("Lab");
     // The session is read at its own destination, and the choice is kept for the next handoff.
-    await backTo(SLACK);
+    await backTo();
     await expect(sessionOpen(SLACK)).toBeDisplayed();
     expect((await callsOf(destination)).length).toBeGreaterThan(1);
     // The Orca screen streams no list of Lab, so no terminal of the session is streamed.
@@ -1407,24 +1319,6 @@ describe("orca handoff", () => {
     expect(call.context.body).not.toContain("Please review the deploy notes.");
   });
 
-  it("hands over the new content when the Todo detail is drawn again", async () => {
-    await openTodo();
-    await openPane(TODO);
-    const data = todoData();
-    data.tasks[0].content = "Write report v2";
-    data.tasks[0].description = "Check the totals twice.";
-    await mock("todoist_load", data);
-    await browser.execute((id) => window.__e2e_once__(id) && document.dispatchEvent(new Event("visibilitychange")), onceId());
-    await browser.waitUntil(async () => (await textsOf(`${TODO.pane} .ho-card-title`))[0] === "Write report v2", { timeoutMsg: "the card did not take the new task" });
-    const handoff = await mock("orca_handoff", started);
-    await chooseProject(TODO, "example-app");
-    await write(TODO, "直して");
-    await sendButton(TODO).click();
-    const [call] = (await waitForCalls(handoff)) as { context: { title: string; body: string } }[];
-    expect(call.context.title).toBe("Write report v2");
-    expect(call.context.body).toContain("タスク: Write report v2");
-    expect(call.context.body).toContain("Check the totals twice.");
-  });
 });
 
 describe("orca handoff: attached files (A-10)", () => {
@@ -1647,7 +1541,7 @@ describe("orca handoff: attached files (A-10)", () => {
     await waitForCalls(handoff);
     await release(handoff, started);
     await expect($(`${SLACK.pane} .ho-session-name`)).toExist();
-    await backTo(SLACK);
+    await backTo();
     // The session shows no strip: the image waits with the item, and the form brings it back once the session is closed.
     expect(await count(`${SLACK.pane} .attachment`)).toBe(0);
     await $(`${SLACK.pane} [aria-label="閉じる"]`).click();

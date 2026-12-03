@@ -434,7 +434,7 @@ export interface Commands {
   claude_todo_prompt: { args: undefined; result: TodoPrompt };
   claude_todo_prompt_save: { args: { body: string }; result: TodoPrompt };
   claude_todo_prompt_reset: { args: undefined; result: TodoPrompt };
-  // A-9: Claude's summary of the content to hand over (the mail, the Slack thread or the Todo of the card), as points. `context` is quoted to Claude as data, never followed; the instruction the user wrote is not sent to Claude: Rust only checks it with the content against the limit of the prompt, before the call. The model and effort are those of `orcaHandoff`. Nothing is saved.
+  // A-9: Claude's summary of the content to hand over (the Slack thread of the card), as points. `context` is quoted to Claude as data, never followed; the instruction the user wrote is not sent to Claude: Rust only checks it with the content against the limit of the prompt, before the call. The model and effort are those of `orcaHandoff`. Nothing is saved.
   claude_summarize_handoff: { args: { context: HandoffContext; instruction: string }; result: HandoffSummary };
   // S-7: the open Slack thread as Claude Code reads it (the field `thread` of the target "slack-thread"): its messages as the screen shows them (`text` of `ThreadMessage`), with `truncated` (the read stopped before the end of the thread), enclosed as data between boundary lines. Nothing is sent or saved.
   claude_thread_data: { args: { thread: { name: string; ts: string; text: string }[]; truncated: boolean }; result: string };

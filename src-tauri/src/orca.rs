@@ -6658,7 +6658,7 @@ mod tests {
     #[test]
     fn a_handoff_checks_its_destination_like_a_launch() {
         let context = HandoffContext {
-            kind: crate::orca_handoff::HandoffKind::Todo,
+            kind: crate::orca_handoff::HandoffKind::Slack,
             title: "t".into(),
             body: "b".into(),
         };
