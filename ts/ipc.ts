@@ -549,6 +549,8 @@ export interface Commands {
   formation_page_answer: { args: { name: string; child: string; atMs: number; answers: PageAnswer[]; verdict: PageVerdict | null; revision: string }; result: null };
   // A-55 (#1862): unanswered standalone decision pages recorded in `decision-pages.json`.
   decision_pages_list: { args: undefined; result: DecisionPageRecord[] };
+  // A-55 (#1864): validates, reads the title of, and records a standalone decision page opened from an Orca terminal via MCP.
+  decision_page_open: { args: { worktree: string; file: string; terminal: string; environment: string | null }; result: DecisionPageRecord };
   // A-55 (#1862): reads and validates the standalone decision page `id` with its evidence resolved.
   decision_page_read: { args: { id: string }; result: DecisionPage };
   // A-55 (#1862): reads an image of the standalone decision page `id` as a `data:` URI.

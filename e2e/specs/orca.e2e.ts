@@ -6530,4 +6530,80 @@ describe("orca: pending decision pages (A-55)", () => {
     await expect($("#orca-decision-pages-title")).toHaveText("判断待ち 1");
     expect(await textsOf("#orca-decision-pages-feed .orca-decision-title")).toEqual(["リモートのレビュー"]);
   });
+
+  it("handles decision-page-open screen bridge writes, forwards environment, refreshes pending list, and opens a popout window", async () => {
+    await openOrca(orcaOverview(sample(), worktrees()), { decision_pages_list: [] });
+    await expect($("#orca-decision-pages")).not.toBeDisplayed();
+
+    const localRec = decisionPageRecord("page-mcp-1", "MCP のレビュー", { worktree: "/work/example-app", file: "/work/example-app/review.json", terminal: "term_caller" });
+    const openCall = await mock("decision_page_open", localRec);
+    await mock("decision_pages_list", [localRec]);
+    const popout = await mock("orca_popout_open", "tab-1");
+
+    expect(
+      await askScreen("write", "decision-page-open", {
+        worktree: "/work/example-app",
+        file: "/work/example-app/review.json",
+        terminal: "term_caller",
+      }),
+    ).toEqual({ ok: true });
+
+    expect(await callsOf(openCall)).toEqual([
+      {
+        worktree: "/work/example-app",
+        file: "/work/example-app/review.json",
+        terminal: "term_caller",
+        environment: null,
+      },
+    ]);
+    expect(await waitForCalls(popout)).toEqual([
+      {
+        tab: {
+          tab: "dpage:page-mcp-1",
+          project: "dpage",
+          title: "MCP のレビュー",
+          status: "question",
+          label: "判断待ち",
+          environment: null,
+          files: null,
+          content: { kind: "decisionPage", id: "page-mcp-1" },
+        },
+      },
+    ]);
+    await waitForCount("#orca-decision-pages-feed .orca-decision-row", 1);
+    expect(await textsOf("#orca-decision-pages-feed .orca-decision-title")).toEqual(["MCP のレビュー"]);
+
+    // Propagates saved environment from a push to decision_page_open.
+    const remoteRec = decisionPageRecord("page-mcp-2", "リモートの判断", { environment: "Studio", worktree: "/home/dev/api", file: "/home/dev/api/page.json", terminal: "term_remote" });
+    const remoteCall = await mock("decision_page_open", remoteRec);
+    await mock("decision_pages_list", [localRec, remoteRec]);
+    expect(
+      await askScreen("write", "decision-page-open", {
+        worktree: "/home/dev/api",
+        file: "/home/dev/api/page.json",
+        terminal: "term_remote",
+        environment: "Studio",
+      }),
+    ).toEqual({ ok: true });
+    expect(await callsOf(remoteCall)).toEqual([
+      {
+        worktree: "/home/dev/api",
+        file: "/home/dev/api/page.json",
+        terminal: "term_remote",
+        environment: "Studio",
+      },
+    ]);
+
+    // Refuses when Rust rejects, and opens no window.
+    await mock("decision_page_open", rejects("呼び出し元のターミナル ID が正しくありません"));
+    const popoutAfter = await mock("orca_popout_open", "tab-3");
+    expect(
+      await askScreen("write", "decision-page-open", {
+        worktree: "/work/example-app",
+        file: "/work/example-app/review.json",
+        terminal: "bad",
+      }),
+    ).toEqual({ ok: false, error: "呼び出し元のターミナル ID が正しくありません" });
+    expect(await callsOf(popoutAfter)).toEqual([]);
+  });
 });

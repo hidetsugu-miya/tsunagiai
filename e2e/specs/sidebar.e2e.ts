@@ -504,6 +504,19 @@ describe("sidebar: the reads of a screen that is off (A-50)", () => {
     expect(await callsOf("orca_preview_check")).toEqual([]);
   });
 
+  it("refuses a request to open a decision page (A-55) while the development screen is off, and calls nothing in Rust", async () => {
+    await boot(data({ side_menu_settings: list([]) }));
+    await waitForCalls("inbox");
+    expect(
+      await askScreen("write", "decision-page-open", {
+        worktree: "/work/example-app",
+        file: "/work/example-app/page.json",
+        terminal: "term_1",
+      }),
+    ).toEqual({ ok: false, error: "開発の画面がメニューで OFF になっています" });
+    expect(await callsOf("decision_page_open")).toEqual([]);
+  });
+
   it("closes the connections of the development screen's streams when it is turned off", async () => {
     await boot(data({ side_menu_settings: list(SCREENS) }));
     await waitForCalls("orca_stream_open");

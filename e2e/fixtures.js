@@ -285,8 +285,18 @@ const answers = {
   formation_page_answer: null,
   // A-41 (#1153): an image of a page as a `data:` URI: a picture 600 pixels wide, wider than the 400 pixels the page shows it at.
   formation_page_image: `data:image/svg+xml,${encodeURIComponent("<svg xmlns='http://www.w3.org/2000/svg' width='600' height='300'><rect width='600' height='300' fill='#99cccc'/></svg>")}`,
-  // A-55 (#1862, #1863): standalone decision pages (unanswered list, page read, image, answer).
+  // A-55 (#1862, #1863, #1864): standalone decision pages (unanswered list, open, page read, image, answer).
   decision_pages_list: [],
+  decision_page_open: {
+    id: "page-1",
+    environment: "local",
+    terminal: "term_1",
+    worktree: "/work/example-app",
+    file: "/work/example-app/page.json",
+    title: "判断ページ",
+    at: 1700000000000,
+    answered_at: null,
+  },
   decision_page_read: {
     pageKind: "open-questions",
     subject: "requirement",

@@ -21,12 +21,31 @@ use crate::{
     formation_page::{self, Allowed, DecisionPage},
     formation_remote,
     formation_reply::{self, PageAnswer, PageVerdict},
-    formation_server, orca,
+    formation_server::{self, PushRequest},
+    orca,
+    screen_bridge::Fields,
 };
 
 /// `decision-pages.json` in the app's config directory.
 const DECISION_PAGES_FILE: &str = "decision-pages.json";
 const MAX_ID_LEN: usize = 64;
+
+/// Push method sent by `tsunagiai-mcp` on a saved environment's PC to open a standalone decision page (A-55).
+pub const OPEN_METHOD: &str = "decision_page.open";
+/// Screen bridge target on the app's PC for opening a standalone decision page (A-55).
+pub const OPEN_TARGET: &str = "decision-page-open";
+/// Field carrying the environment to the screen; only the app sets it from the push connection.
+pub const OPEN_ENVIRONMENT: &str = "environment";
+const UNREADABLE_REQUEST: &str = "依頼を読めませんでした";
+const SSH_REFUSED: &str = "SSH ホストの判断ページは開けません";
+
+/// Payload of a `decision_page.open` push (A-55). The environment is never taken from here; the app takes it from the push connection.
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+pub struct OpenParams {
+    pub worktree: String,
+    pub file: String,
+    pub terminal: String,
+}
 
 /// One standalone decision page recorded by the app (A-55).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
@@ -95,6 +114,82 @@ pub(crate) fn check_worktree_and_file(worktree: &str, file: &str) -> Result<(), 
         return Err("ページのファイルは絶対パスで、`..` を含められません".to_owned());
     }
     Ok(())
+}
+
+/// Validates a calling terminal handle: must pass `formation::check_orca_id` and start with `term_` followed by at least one character.
+/// The error text quotes nothing of `terminal`.
+pub fn check_terminal_handle(terminal: &str) -> Result<(), String> {
+    if formation::check_orca_id(terminal).is_ok()
+        && terminal
+            .strip_prefix("term_")
+            .is_some_and(|rest| !rest.is_empty())
+    {
+        Ok(())
+    } else {
+        Err("呼び出し元のターミナル ID が正しくありません".to_owned())
+    }
+}
+
+/// Validates an environment name for a standalone decision page: non-empty, no control characters, and not an SSH host (`ssh:`).
+pub(crate) fn check_environment(environment: &str) -> Result<(), String> {
+    if environment.trim().is_empty() || environment.chars().any(char::is_control) {
+        return Err("環境の名前が正しくありません".to_owned());
+    }
+    if environment.starts_with("ssh:") {
+        return Err(SSH_REFUSED.to_owned());
+    }
+    Ok(())
+}
+
+/// Builds the `decision_page.open` push for a saved environment's PC (A-55).
+pub fn open_push(worktree: &str, file: &str, terminal: &str) -> Result<PushRequest, String> {
+    check_worktree_and_file(worktree, file)?;
+    check_terminal_handle(terminal)?;
+    Ok(PushRequest {
+        method: OPEN_METHOD.into(),
+        params: serde_json::to_value(OpenParams {
+            worktree: worktree.into(),
+            file: file.into(),
+            terminal: terminal.into(),
+        })
+        .map_err(|e| e.to_string())?,
+    })
+}
+
+/// Builds the screen-bridge fields for `decision-page-open` on this PC (A-55).
+pub fn open_fields(worktree: &str, file: &str, terminal: &str) -> Result<Fields, String> {
+    check_worktree_and_file(worktree, file)?;
+    check_terminal_handle(terminal)?;
+    Ok(Fields::from([
+        ("worktree".to_owned(), worktree.to_owned()),
+        ("file".to_owned(), file.to_owned()),
+        ("terminal".to_owned(), terminal.to_owned()),
+    ]))
+}
+
+/// Converts a `decision_page.open` push arriving on the connection for `environment` into `decision-page-open` fields, always using `environment` from the connection and refusing SSH hosts.
+/// Error text quotes nothing of the request.
+pub fn open_fields_of_push(
+    request: &PushRequest,
+    environment: &str,
+) -> Option<Result<Fields, String>> {
+    if request.method != OPEN_METHOD {
+        return None;
+    }
+    Some(check_environment(environment).and_then(|()| {
+        let params = serde_json::from_value::<OpenParams>(request.params.clone())
+            .map_err(|_| UNREADABLE_REQUEST.to_owned())?;
+        let mut fields = open_fields(&params.worktree, &params.file, &params.terminal)?;
+        fields.insert(OPEN_ENVIRONMENT.to_owned(), environment.to_owned());
+        Ok(fields)
+    }))
+}
+
+/// Error returned by `decision_page_open` MCP tool when both daemon push and local screen bridge fail.
+pub fn open_failed(pushed: &str, local: &str) -> String {
+    format!(
+        "判断ページを開けませんでした。保存した環境の PC のサーバー: {pushed}。この PC のつなぎAI: {local}"
+    )
 }
 
 /// Refuses a saved environment that has no pinned key in `formation-remote.json`.
@@ -334,6 +429,48 @@ pub(crate) async fn read_record(
 }
 
 // ---- Tauri commands ----
+
+/// Validates, reads the title of, and records a standalone decision page opened from an Orca terminal via MCP (A-55).
+#[tauri::command]
+pub async fn decision_page_open(
+    app: tauri::AppHandle,
+    worktree: String,
+    file: String,
+    terminal: String,
+    environment: Option<String>,
+) -> Result<DecisionPageRecord, String> {
+    let dir = config_dir(&app)?;
+    let env = match environment.as_deref().filter(|s| !s.is_empty()) {
+        None | Some(LOCAL) => LOCAL.to_owned(),
+        Some(name) => name.to_owned(),
+    };
+    check_environment(&env)?;
+    check_terminal_handle(&terminal)?;
+    check_worktree_and_file(&worktree, &file)?;
+
+    let page = if env == LOCAL {
+        let (wt, fp) = (worktree.clone(), file.clone());
+        orca::blocking(move || read_standalone_here(&wt, &fp, false)).await??
+    } else {
+        check_pinned(&dir, &env)?;
+        let (config, environment, wt, fp) =
+            (dir.clone(), env.clone(), worktree.clone(), file.clone());
+        tokio::time::timeout(formation::PC_RECORD_WAIT, async {
+            let mut client = formation_remote::connect_pinned_within(
+                &config,
+                &environment,
+                formation_server::HANDSHAKE_DEADLINE,
+            )
+            .await?;
+            client.dpage_read(&wt, &fp, true).await
+        })
+        .await
+        .unwrap_or_else(|_| Err("時間内に答えませんでした".to_owned()))?
+    };
+
+    let title = page.title;
+    orca::blocking(move || record(&dir, &env, &terminal, &worktree, &file, &title)).await?
+}
 
 /// Returns the unanswered standalone decision pages recorded in `decision-pages.json` (A-55).
 #[tauri::command]
@@ -610,5 +747,59 @@ mod tests {
         assert!(check_pinned(&config, "remote-pc").is_ok());
 
         let _ = std::fs::remove_dir_all(&config);
+    }
+
+    #[test]
+    fn check_terminal_handle_and_environment_rules() {
+        assert!(check_terminal_handle("term_1").is_ok());
+        assert!(check_terminal_handle("term_abc-123_XYZ").is_ok());
+        for bad in [
+            "",
+            "term_",
+            "run_abc",
+            "-term_abc",
+            "term_a b",
+            "term_a/b",
+            &format!("term_{}", "a".repeat(60)),
+        ] {
+            let err = check_terminal_handle(bad).unwrap_err();
+            assert!(!err.contains(bad) || bad.is_empty(), "{bad}: {err}");
+        }
+
+        assert!(check_environment(LOCAL).is_ok());
+        assert!(check_environment("Studio").is_ok());
+        assert!(check_environment("").is_err());
+        assert!(check_environment("  ").is_err());
+        assert!(check_environment("a\nb").is_err());
+        let ssh_err = check_environment("ssh:lab").unwrap_err();
+        assert!(ssh_err.contains("SSH"), "{ssh_err}");
+    }
+
+    #[test]
+    fn open_push_and_fields_build_expected_shapes() {
+        let push = open_push("/w/app", "/w/app/page.json", "term_1").unwrap();
+        assert_eq!(push.method, "decision_page.open");
+        assert_eq!(
+            push.params,
+            json!({
+                "worktree": "/w/app",
+                "file": "/w/app/page.json",
+                "terminal": "term_1"
+            })
+        );
+        let fields = open_fields("/w/app", "/w/app/page.json", "term_1").unwrap();
+        assert_eq!(
+            fields,
+            Fields::from([
+                ("worktree".to_owned(), "/w/app".to_owned()),
+                ("file".to_owned(), "/w/app/page.json".to_owned()),
+                ("terminal".to_owned(), "term_1".to_owned()),
+            ])
+        );
+        // Invalid inputs are refused before sending.
+        assert!(open_push("rel/wt", "/w/app/page.json", "term_1").is_err());
+        assert!(open_push("/w/app", "page.json", "term_1").is_err());
+        assert!(open_push("/w/app", "/w/app/../secret.json", "term_1").is_err());
+        assert!(open_push("/w/app", "/w/app/page.json", "bad_1").is_err());
     }
 }

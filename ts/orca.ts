@@ -1369,6 +1369,22 @@ registerDraftTarget("preview-open", {
   write: openPreview,
 });
 
+// A request to open a standalone decision page (A-55, #1864), from an Orca terminal session through the app (a push of a saved environment's PC, or the screen bridge of this PC).
+async function openStandaloneDecisionPage(fields: Fields) {
+  const [worktree, file, terminal, environment] = [fields.worktree ?? "", fields.file ?? "", fields.terminal ?? "", fields.environment || null];
+  if (!screenOn("orca")) throw new Error("開発の画面がメニューで OFF になっています");
+  const record = await invoke("decision_page_open", { worktree, file, terminal, environment });
+  void loadDecisionPages();
+  openDecisionPage(record);
+}
+
+registerDraftTarget("decision-page-open", {
+  names: ["worktree", "file", "terminal", "environment"],
+  isOpen: () => true,
+  read: () => ({ worktree: "", file: "", terminal: "", environment: "" }),
+  write: openStandaloneDecisionPage,
+});
+
 // A table of the database part of the file pane was pressed (A-43): it opens as a tab in the focused pane and is selected, with the first page of its records; one that is open already is selected and read again.
 function openDatabaseTable(profile: DatabaseProfileView, database: string, table: string) {
   if (projectKey === null || view === null) return;

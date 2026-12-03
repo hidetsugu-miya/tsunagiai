@@ -656,6 +656,7 @@ pub fn run() {
             formation_page::formation_page_read,
             formation_page::formation_page_image,
             decision_pages::decision_pages_list,
+            decision_pages::decision_page_open,
             decision_pages::decision_page_read,
             decision_pages::decision_page_image,
             decision_pages::decision_page_answer,
