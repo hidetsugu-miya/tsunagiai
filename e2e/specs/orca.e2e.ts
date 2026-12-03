@@ -4337,6 +4337,26 @@ describe("orca: a tab in a window of its own (A-46)", () => {
     await expect($("#nav-orca")).toHaveAttribute("aria-label", "開発（確認待ち 1 件、作業中 1 件）");
   });
 
+  it("asks for the layout only after Rust answered which windows it holds, so the first call already says the restored window is away (#1895)", async () => {
+    await openOrca(overview(), { orca_terminal_read: ["$"], orca_popout_main: holds });
+    await waitForCalls("orca_popout_main");
+    await project("example-app").click();
+    await browser.pause(300);
+    expect(await callsOf("orca_panes")).toEqual([]);
+    await release("orca_popout_main", [shell]);
+    await waitForCalls("orca_panes");
+    expect(((await callsOf("orca_panes"))[0] as { away: string[] }).away).toEqual([zsh]);
+    await awayIs([zsh]);
+  });
+
+  it("lays the layout out again with no window when Rust could not answer which windows it holds", async () => {
+    await openOrca(overview(), { orca_terminal_read: ["$"], orca_popout_main: rejects("窓を読めませんでした") });
+    await project("example-app").click();
+    await waitForCalls("orca_panes");
+    await expect($(CARD)).toHaveText("窓を読めませんでした");
+    expect(((await callsOf("orca_panes"))[0] as { away: string[] }).away).toEqual([]);
+  });
+
   it("takes the windows that are open back from Rust when the page is loaded again: their tabs stay out of the panes", async () => {
     await open({ orca_popout_main: [shell] });
     await awayIs([zsh]);
@@ -5415,6 +5435,19 @@ describe("orca: this machine and a saved environment in one list (A-33)", () => 
     const [call] = await waitForCalls("orca_panes");
     expect(call).toMatchObject({ environment: null, project: "proj_mac-1" });
     await waitForCount("#orca-panes .orca-tab", 1);
+  });
+
+  it("keeps the window of this machine's tab while the first read of this machine failed and Studio's was read well (#1895)", async () => {
+    const macShell = popoutTab("orca:term_mac-1_zsh", "term_mac-1_zsh", "zsh", {
+      project: "proj_mac-1",
+      files: null,
+      content: { kind: "terminal", handle: "term_mac-1_zsh", path: "/work/mac-1", stream: false, ended: false },
+    });
+    await openOrca(mixed({ local: { ...beside([], []), state: "failed", message: "Orca is busy" } }), { orca_popout_main: [macShell] });
+    await waitForCount("#orca-feed .orca-project", 2);
+    await waitForCalls("orca_stream_open");
+    await browser.pause(300);
+    expect(await callsOf("orca_popout_end")).toEqual([]);
   });
 
   it("shows Studio's projects alone when the first read of this machine fails", async () => {

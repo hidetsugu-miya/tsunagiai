@@ -2159,8 +2159,9 @@ function lookPopout(entry: PopoutTab): PopoutTab | null | undefined {
     return files !== null && files.label === entry.files.label && files.branch === entry.files.branch ? entry : { ...entry, files };
   }
   const documents = entry.content.kind === "diff" || entry.content.kind === "definition" || entry.content.kind === "database";
-  // A diff, a definition and a database tab are kept by this screen (not read from the list): the window follows the tab, which a new question of the definition tab changes.
-  if (!documents && !listRead(projectPlace(entry.project))) return undefined;
+  // The list that can say is the one of the window's own place (`entry.environment`), not of the place of its project: a project that its list does not hold yet (the first read of this machine failed beside a saved environment's) is taken for the screen's target by `projectPlace`, and that list would end a window of the other place.
+  // A diff, a definition and a database tab are kept by this screen (not read from the list): the window follows the tab, which a new question of the definition tab changes; it is found by the place of its project, so it waits too while neither its place's list nor its project is read.
+  if (documents ? !listRead(entry.environment) && !mix.projects.some((p) => p.key === entry.project) : !listRead(entry.environment)) return undefined;
   const tabs = tabsOf(entry.project);
   const handle = entry.content.kind === "claude" || entry.content.kind === "terminal" ? entry.content.handle : null;
   const found = tabs.find((t) => t.id === entry.tab) ?? (handle === null ? undefined : tabs.find((t) => t.handle === handle));
