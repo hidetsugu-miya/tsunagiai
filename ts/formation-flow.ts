@@ -9,8 +9,6 @@ import type { FormationChild } from "./bindings/FormationChild";
 import type { FormationCloseAnswer } from "./bindings/FormationCloseAnswer";
 import type { FormationMessage } from "./bindings/FormationMessage";
 import type { FormationState } from "./bindings/FormationState";
-import type { PageAnswer } from "./bindings/PageAnswer";
-import type { PageVerdict } from "./bindings/PageVerdict";
 import type { PaneLayout } from "./bindings/PaneLayout";
 import type { PaneNode } from "./bindings/PaneNode";
 import type { PaneOp } from "./bindings/PaneOp";
@@ -18,7 +16,6 @@ import { $, span, tag } from "./dom.js";
 import { periodMs } from "./e2e-timers.js";
 import { setNotice, showFailure } from "./error-card.js";
 import { currentFormation, leaderWaiting, readList, STANDBY_LABEL, STATE_LABELS } from "./formation-list.js";
-import { drawPage } from "./formation-page.js";
 import { drawFormationTree, type FormationTreeModel, initFormationPaneTree } from "./formation-pane-tree.js";
 import { pad2 } from "./format.js";
 import { confirmChildDelete, confirmChildForce } from "./hint.js";
@@ -43,9 +40,7 @@ const LOCAL = "local";
 // Tab ids in the formation pane layout (A-37).
 const LEADER_TAB = "leader";
 const childTabId = (name: string) => `child:${name}`;
-const pageTabId = (name: string) => `page:${name}`;
 const childOfTab = (id: string) => (id.startsWith("child:") ? id.slice("child:".length) : null);
-const pageOfTab = (id: string) => (id.startsWith("page:") ? id.slice("page:".length) : null);
 const initialLayout = (): PaneLayout => ({ root: { kind: "pane", id: "p1", tabs: [LEADER_TAB], selected: LEADER_TAB }, focus: "p1" });
 
 // The last read; a read that failed keeps it and says why in `failure`, which is a card while a formation is shown (A-28).
@@ -75,35 +70,25 @@ let childrenLoaded = false;
 interface FormationViewState {
   layout: PaneLayout;
   openTabs: Set<string>;
-  openPages: Set<string>;
   lastAskedTabs: string;
 }
 const views = new Map<string, FormationViewState>();
-// The formation whose view state is currently loaded in `layout`, `openTabs`, `openPages`, `lastAskedTabs`.
+// The formation whose view state is currently loaded in `layout`, `openTabs`, `lastAskedTabs`.
 let activeFormation: string | null = null;
 // The pane layout of the middle area (in memory only, kept per formation).
 let layout: PaneLayout = initialLayout();
 let termHosts = new Map<string, HTMLElement>();
-let pageHosts = new Map<string, HTMLElement>();
 let paneChain: Promise<void> = Promise.resolve();
 let paneIssued = 0;
 let paneEpoch = 0;
 let paneSettled = true;
 let lastAskedTabs = JSON.stringify([LEADER_TAB]);
-// The tabs that the owner opened, by the child's name: the child's own and its decision page's (in memory only, kept per formation). A child's entry stays while the child is in the record (even if a poll drops its handle) and goes only when the child is closed, leaves the record, or is hidden by its ×; a page's goes when its mark is gone.
+// The tabs that the owner opened, by the child's name (in memory only, kept per formation). A child's entry stays while the child is in the record (even if a poll drops its handle) and goes only when the child is closed, leaves the record, or is hidden by its ×.
 let openTabs = new Set<string>();
-let openPages = new Set<string>();
 // The formations whose done children's cards are shown (in memory only, kept apart from the list's, #1113); they are left out until the chip 「完了 N」 of the heading is pressed.
 const doneShown = new Set<string>();
 // The child whose row in the list of the formations was pressed (A-37): its tab is opened and selected by the next read that lists it with a terminal, and a read that does not drops it.
 let wanted: string | null = null;
-// The pages that were read, by the child: the mark's time they were read for, and their element (null while the read is on its way, and after a read that failed, which says why in `error`). A page is read only while its tab is shown in a pane.
-interface PageState {
-  atMs: number;
-  el: HTMLElement | null;
-  error: string | null;
-}
-const pages = new Map<string, PageState>();
 // What the middle pane does when the leader's pane visibility or focus may have changed: formation.ts shows or hides the leader's terminal.
 let onTab: (focus: boolean) => void = () => {};
 // The host element where the leader's terminal was last shown (null: hidden, undefined: not yet notified), so periodic reads do not re-trigger `onTab`.
@@ -208,7 +193,6 @@ export function switchFormation() {
     views.set(activeFormation, {
       layout,
       openTabs,
-      openPages,
       lastAskedTabs: paneSettled ? lastAskedTabs : "",
     });
   }
@@ -228,17 +212,13 @@ export function switchFormation() {
   if (saved) {
     layout = saved.layout;
     openTabs = saved.openTabs;
-    openPages = saved.openPages;
     lastAskedTabs = saved.lastAskedTabs;
   } else {
     layout = initialLayout();
     openTabs = new Set();
-    openPages = new Set();
     lastAskedTabs = JSON.stringify([LEADER_TAB]);
   }
   wanted = null;
-  for (const [, state] of pages) state.el?.remove();
-  pages.clear();
   shownLeaderHost = undefined;
   shownChildKey = "";
   treeKey = "";
@@ -280,14 +260,8 @@ export function stopFlow() {
 // ---- pane layout ----
 
 function liveTabs(): string[] {
-  const shown = flowOrder(children.filter((c) => (openTabs.has(c.name) && c.handle !== null) || (openPages.has(c.name) && c.pendingPage !== null)));
-  return [
-    LEADER_TAB,
-    ...shown.flatMap((c) => [
-      ...(openTabs.has(c.name) && c.handle !== null ? [childTabId(c.name)] : []),
-      ...(openPages.has(c.name) && c.pendingPage !== null ? [pageTabId(c.name)] : []),
-    ]),
-  ];
+  const shown = flowOrder(children.filter((c) => openTabs.has(c.name) && c.handle !== null));
+  return [LEADER_TAB, ...shown.map((c) => childTabId(c.name))];
 }
 
 function resizeLocal(node: PaneNode | null, before: string, after: string, share: number) {
@@ -408,63 +382,6 @@ function showVisibleTerminals(focus: boolean) {
   if (leaderHost !== null && (leaderChanged || (focus && leader?.focused))) onTab(focus || leaderChanged);
 }
 
-const hasPage = (name: string) => children.some((c) => c.name === name && c.pendingPage !== null);
-
-// Reads the page of `name` for the mark of the time `atMs` and places it in its pane when drawn (`syncPages`); a read that failed shows the violations or the reason as a failure card (A-28).
-async function loadPage(formation: string, name: string, atMs: number) {
-  const state: PageState = { atMs, el: null, error: null };
-  pages.set(name, state);
-  try {
-    const page = await invoke("formation_page_read", { name: formation, child: name });
-    if (pages.get(name) !== state) return;
-    state.el = drawPage(page, formation, name, atMs, (answers, verdict, revision) => answerPage(formation, name, atMs, answers, verdict, revision));
-  } catch (e) {
-    if (pages.get(name) !== state) return;
-    state.error = String(e);
-    showFailure("formation-flow", e);
-  }
-  draw();
-}
-
-// Sends the answers of the page of `name` (drawn for the mark's time `atMs`) to the leader (#923). A failure goes back to the page, which stays. After a send that went through the mark is gone from the child at once (the tab closes, the card is as it was), and a read that began before the send, which still has the mark, is dropped.
-async function answerPage(formation: string, name: string, atMs: number, answers: PageAnswer[], verdict: PageVerdict | null, revision: string) {
-  await invoke("formation_page_answer", { name: formation, child: name, atMs, answers, verdict, revision });
-  // Another formation is shown now: its children are read when it is shown again.
-  if (currentFormation() !== formation) return;
-  children = children.map((c) => (c.name === name ? { ...c, pendingPage: null } : c));
-  epoch++;
-  draw();
-  if (watching === "flow") void read();
-}
-
-// The pages follow the marks: a page whose mark is gone or whose time changed is forgotten, and each page shown in a pane is read when it is not held and placed in that pane's page host.
-function syncPages() {
-  for (const [name, state] of [...pages]) {
-    if (state.atMs !== children.find((c) => c.name === name)?.pendingPage?.atMs) dropPage(name);
-  }
-  const shown = new Map<string, HTMLElement>();
-  const formation = currentFormation();
-  for (const pane of panesOf(layout.root)) {
-    const name = pageOfTab(pane.selected);
-    if (name === null) continue;
-    const host = pageHosts.get(pane.id);
-    if (!host) continue;
-    const mark = children.find((c) => c.name === name)?.pendingPage ?? null;
-    if (mark !== null && formation !== null && !pages.has(name)) void loadPage(formation, name, mark.atMs);
-    shown.set(name, host);
-  }
-  for (const [name, state] of pages) {
-    if (!state.el) continue;
-    const host = shown.get(name);
-    if (host) {
-      if (state.el.parentElement !== host) host.append(state.el);
-      state.el.hidden = false;
-    } else {
-      state.el.hidden = true;
-    }
-  }
-}
-
 // The children whose terminals are shown in any pane now, with the PC each runs in (null: this Mac). The Orca list finds each child's row by them, so that a notice of its stop goes while it is shown (A-6).
 export function shownChildren(): { handle: string; environment: string | null }[] {
   if (watching !== "flow") return [];
@@ -496,7 +413,6 @@ function syncSelection() {
   if (!childrenLoaded) return;
   terms = children.filter((c) => c.handle !== null);
   for (const name of [...openTabs]) if (!children.some((c) => c.name === name)) openTabs.delete(name);
-  for (const name of [...openPages]) if (!hasPage(name)) openPages.delete(name);
   const handles = new Set(terms.map((c) => c.handle));
   for (const handle of held) {
     if (handles.has(handle)) continue;
@@ -568,30 +484,10 @@ function selectChild(name: string) {
   syncPaneLayout({ kind: "select", tab: childTabId(name) }, true);
 }
 
-// A press of the user on a page's tab or card: its tab is opened, and the page of that child is shown in its pane. A page whose read failed is read again.
-function selectPage(name: string) {
-  if (!children.some((c) => c.name === name && c.pendingPage !== null)) return;
-  if (pages.get(name)?.error) dropPage(name);
-  openPages.add(name);
-  syncPaneLayout({ kind: "select", tab: pageTabId(name) }, true);
-}
-
 // The × of a child's tab: the tab is hidden, and nothing else is touched (the child, its worktree and its card stay).
 function hideTab(name: string) {
   openTabs.delete(name);
   syncPaneLayout(null, false);
-}
-
-// The × of a page's tab: the tab is hidden, and the page's mark and card stay.
-function hidePage(name: string) {
-  openPages.delete(name);
-  syncPaneLayout(null, false);
-}
-
-// What a page held is forgotten: its element goes out of the pane.
-function dropPage(name: string) {
-  pages.get(name)?.el?.remove();
-  pages.delete(name);
 }
 
 // A press of the user on the leader's tab or card: the leader's terminal is shown (and takes the keyboard).
@@ -606,15 +502,12 @@ export function hideSession() {
   shownChildKey = "";
 }
 
-// What the heading of the cards of the decision pages that wait says, with their number (the list words it the same, formation-list.ts).
-const PAGE_LABEL = "判断待ち";
-// Whether the focused pane shows the child's terminal or its decision page.
+// Whether the focused pane shows the child's terminal.
 const viewing = (name: string) => focusedTab(layout) === childTabId(name);
-const viewingPage = (name: string) => focusedTab(layout) === pageTabId(name);
 
 // The attribute selector of the control that has the focus, to give it the focus again after a redraw.
 function focusSelector(el: HTMLElement | null): string | undefined {
-  for (const key of ["child", "page", "pageCard", "pageOrb", "hide", "hidePage", "orb"]) {
+  for (const key of ["child", "hide", "orb"]) {
     const value = el?.dataset[key];
     if (value) return `[data-${key}="${CSS.escape(value)}"]`;
   }
@@ -717,32 +610,6 @@ function card(c: FormationChild, now: number): HTMLLIElement {
   return li;
 }
 
-// The rows of the card of a decision page that waits (A-41): 「判断: {title}」, and under it the child's name and 「開く」. The tip of its orb says the same, without 「開く」.
-function pageRows(c: FormationChild, open: boolean) {
-  const row = span("formation-card-row", "");
-  row.append(span("formation-card-title", `判断: ${c.pendingPage!.title}`));
-  const line = span("formation-card-row", "");
-  line.append(span("formation-card-name", c.name));
-  if (open) line.append(span("formation-card-open", "開く"));
-  return { row, line };
-}
-
-// The card of a decision page that waits: a button; pressing it opens the page's tab and shows the page.
-function pageCard(c: FormationChild): HTMLLIElement {
-  const li = tag("li");
-  li.dataset.pageOf = c.name;
-  const node = tag("button", "formation-card");
-  node.type = "button";
-  node.dataset.state = "waiting";
-  node.dataset.pageCard = c.name;
-  node.setAttribute("aria-pressed", String(viewingPage(c.name)));
-  node.onclick = () => selectPage(c.name);
-  const { row, line } = pageRows(c, true);
-  node.append(row, line);
-  li.append(node);
-  return li;
-}
-
 // The children that are told something and have not answered (and are not done): the orbs that are colored and that go up.
 const isInstructed = (c: FormationChild) => c.state !== "done" && instructed.includes(c.name);
 
@@ -782,25 +649,6 @@ function orb(c: FormationChild): HTMLLIElement {
   return li;
 }
 
-// The orb of a decision page that waits in the compact view: a circle with the mark 「判」 framed in the color of a child that waits, and the child's name under it. It opens the page as its card does, and the card's content is its tip.
-function pageOrb(c: FormationChild): HTMLLIElement {
-  const li = tag("li");
-  const node = tag("button", "formation-orb");
-  node.type = "button";
-  node.dataset.state = "waiting";
-  node.dataset.pageOrb = c.name;
-  node.setAttribute("aria-label", `判断: ${c.pendingPage!.title}`);
-  node.setAttribute("aria-pressed", String(viewingPage(c.name)));
-  node.append(span("formation-orb-dot", "判"), span("formation-orb-name", c.name));
-  node.onclick = () => selectPage(c.name);
-  node.onmouseenter = () => showPageTip(c, node);
-  node.onmouseleave = hideTip;
-  node.onfocus = () => showPageTip(c, node);
-  node.onblur = hideTip;
-  li.append(node);
-  return li;
-}
-
 // The tip of an orb: the card's two rows in a card, beside the orb. It is one element outside the scrolling body, so that the body does not cut it.
 function showTip(content: HTMLElement, anchor: Element) {
   const tip = $("formation-flow-tip");
@@ -822,15 +670,6 @@ function showChildTip(c: FormationChild, anchor: Element) {
   const shown = tag("div", "formation-card");
   shown.dataset.state = viewState(c);
   const { row, line } = cardRows(c, Date.now());
-  shown.append(row, line);
-  showTip(shown, anchor);
-}
-
-// The tip of the orb of a page: the rows of its card.
-function showPageTip(c: FormationChild, anchor: Element) {
-  const shown = tag("div", "formation-card");
-  shown.dataset.state = "waiting";
-  const { row, line } = pageRows(c, false);
   shown.append(row, line);
   showTip(shown, anchor);
 }
@@ -908,36 +747,12 @@ function tab(c: FormationChild, isSelected: boolean): HTMLSpanElement {
   return wrap;
 }
 
-// The tab of the decision page of a child: the mark that waits and 「判断: {title}」, and a × that hides the tab.
-function pageTab(c: FormationChild, isSelected: boolean): HTMLSpanElement {
-  const wrap = tag("span", "formation-tab formation-tab-page");
-  wrap.dataset.tab = pageTabId(c.name);
-  wrap.dataset.state = "waiting";
-  wrap.dataset.pageOf = c.name;
-  const main = tag("button", "formation-tab-main");
-  main.type = "button";
-  main.setAttribute("role", "tab");
-  main.setAttribute("aria-selected", String(isSelected));
-  main.dataset.page = c.name;
-  main.onclick = () => selectPage(c.name);
-  const mark = span("formation-tab-mark", MARKS.waiting);
-  mark.setAttribute("aria-hidden", "true");
-  main.append(mark, span("formation-tab-name", `判断: ${c.pendingPage!.title}`));
-  wrap.append(main, hideButton(`判断: ${c.pendingPage!.title} のタブを閉じる`, "hidePage", c.name, () => hidePage(c.name)));
-  return wrap;
-}
-
 function tabEl(id: string, isSelected: boolean): HTMLElement | null {
   if (id === LEADER_TAB) return leaderTab(isSelected);
   const childName = childOfTab(id);
   if (childName !== null) {
     const c = children.find((x) => x.name === childName);
     return c ? tab(c, isSelected) : null;
-  }
-  const pageName = pageOfTab(id);
-  if (pageName !== null) {
-    const c = children.find((x) => x.name === pageName && x.pendingPage !== null);
-    return c ? pageTab(c, isSelected) : null;
   }
   return null;
 }
@@ -949,11 +764,6 @@ function tabKey(id: string, isSelected: boolean): unknown {
     const c = children.find((x) => x.name === childName);
     return [id, isSelected, c ? viewState(c) : null, c?.agent ?? null, closing.has(closingKey(currentFormation() ?? "", childName))];
   }
-  const pageName = pageOfTab(id);
-  if (pageName !== null) {
-    const c = children.find((x) => x.name === pageName);
-    return [id, isSelected, c?.pendingPage?.title ?? null];
-  }
   return [id, isSelected];
 }
 
@@ -961,7 +771,6 @@ function buildTreeModel(node: PaneNode): FormationTreeModel {
   if (node.kind === "split") {
     return { kind: "split", direction: node.direction, children: node.children.map(buildTreeModel), sizes: node.sizes };
   }
-  const isPage = pageOfTab(node.selected) !== null;
   return {
     kind: "pane",
     pane: {
@@ -969,8 +778,7 @@ function buildTreeModel(node: PaneNode): FormationTreeModel {
       key: JSON.stringify(node.tabs.map((id) => tabKey(id, id === node.selected))),
       tabs: () => node.tabs.flatMap((id) => tabEl(id, id === node.selected) ?? []),
       focused: node.id === layout.focus,
-      terminal: !isPage,
-      page: isPage,
+      terminal: true,
     },
   };
 }
@@ -979,7 +787,6 @@ function drawPanes() {
   const rootNode = layout.root ?? { kind: "pane" as const, id: "p1", tabs: [LEADER_TAB], selected: LEADER_TAB };
   const drawn = drawFormationTree(buildTreeModel(rootNode));
   termHosts = drawn.termHosts;
-  pageHosts = drawn.pageHosts;
 }
 
 const showDone = () => doneShown.has(currentFormation() ?? "");
@@ -1018,7 +825,6 @@ function draw(focus = false) {
   // The selection first: a read may close a tab and so move it, and the tabs and the cards mark it.
   if (watching === "flow") syncSelection();
   drawPanes();
-  syncPages();
   if (watching === "flow") showVisibleTerminals(focus);
   // The tab that is shown may be a child's: the count of the sidebar button follows it.
   drawBadge();
@@ -1028,13 +834,11 @@ function draw(focus = false) {
   $("formation-flow-leader").setAttribute("aria-pressed", String(isLeader));
   $("formation-flow").dataset.compact = String(compact);
   $("formation-flow-size").setAttribute("aria-pressed", String(compact));
-  const waiting = children.filter((c) => c.pendingPage !== null);
   $("formation-flow-root").hidden = compact;
   $("formation-flow-list").hidden = compact;
-  $("formation-flow-pages").hidden = compact || waiting.length === 0;
   $("formation-flow-compact").hidden = !compact;
   drawDoneChip();
-  const key = JSON.stringify([compact, active, [...closing], showDone(), children.map((c) => [c.name, viewState(c), c.state === "planned" ? "" : elapsed(c.atMs, now, c.state === "done"), c.reply, c.pendingPage?.title ?? null, ...talkKey(c, now)]), instructed]);
+  const key = JSON.stringify([compact, active, [...closing], showDone(), children.map((c) => [c.name, viewState(c), c.state === "planned" ? "" : elapsed(c.atMs, now, c.state === "done"), c.reply, ...talkKey(c, now)]), instructed]);
   if (key === treeKey) return;
   treeKey = key;
   // The cards are drawn again in place: the scroll and the focus stay where they were.
@@ -1043,31 +847,25 @@ function draw(focus = false) {
   const list = $("formation-flow-list");
   const orbs = $("formation-flow-orbs");
   const box = compact ? orbs : list;
-  const pageBox = $(compact ? "formation-flow-page-orbs" : "formation-flow-page-list");
   const focused = focusSelector(body.contains(document.activeElement) ? (document.activeElement as HTMLElement) : null);
   const shown = children.filter(isShown);
   const before = compact ? orbTops() : new Map<string, number>();
   hideTip();
   if (compact) {
     list.replaceChildren();
-    $("formation-flow-page-list").replaceChildren();
-    pageBox.replaceChildren(...waiting.map(pageOrb));
     orbs.replaceChildren(...compactOrder(shown).map(orb));
   } else {
     orbs.replaceChildren();
-    pageBox.replaceChildren(...waiting.map(pageCard));
-    $("formation-flow-page-orbs").replaceChildren();
-    $("formation-flow-pages-title").textContent = `${PAGE_LABEL} ${waiting.length}`;
     list.replaceChildren(...flowOrder(shown).map((c) => card(c, now)));
   }
   $("formation-flow-arrow").toggleAttribute("hidden", shown.length === 0);
   body.scrollTop = top;
   if (compact) glide(before);
-  if (focused) (box.querySelector<HTMLElement>(focused) ?? pageBox.querySelector<HTMLElement>(focused))?.focus({ preventScroll: true });
+  if (focused) box.querySelector<HTMLElement>(focused)?.focus({ preventScroll: true });
   // A selection that moved is brought into the view of the cards and the tabs; the focus stays where it was.
   if (active !== scrolledTo) {
     scrolledTo = active;
-    (pageOfTab(active) === null ? box : pageBox).querySelector<HTMLElement>('[aria-pressed="true"]')?.scrollIntoView({ block: "nearest" });
+    box.querySelector<HTMLElement>('[aria-pressed="true"]')?.scrollIntoView({ block: "nearest" });
     $("formation-panes").querySelector<HTMLElement>(`.formation-pane[data-focused="true"] [aria-selected="true"]`)?.scrollIntoView({ inline: "nearest", block: "nearest" });
   }
 }

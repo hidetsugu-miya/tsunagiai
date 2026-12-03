@@ -12,7 +12,6 @@ import type { PopoutTab } from "./bindings/PopoutTab";
 import type { Todo } from "./bindings/Todo";
 import { $, tag } from "./dom.js";
 import { periodMs } from "./e2e-timers.js";
-import { drawPage } from "./formation-page.js";
 import { initHint } from "./hint.js";
 import { BRANCH_SVG, CLOSE_SVG, DATABASE_SVG, fillIcons, FOLDER_SVG, SERVER_SVG, TICKET_SVG, TODO_SVG } from "./icons.js";
 import { invoke } from "./ipc.js";
@@ -109,53 +108,7 @@ const shows: { [K in PopoutTab["content"]["kind"]]: (tab: PopoutTab & { content:
       gone: () => void invoke("orca_popout_close").catch(fail),
     });
   },
-  decisionPage: (tab) => showDecisionPage(tab),
 };
-
-let decisionPageId: string | null = null;
-let decisionPageSeq = 0;
-
-function showDecisionPage(tab: PopoutTab & { content: { kind: "decisionPage" } }) {
-  showBody("decisionPage");
-  const { id } = tab.content;
-  if (decisionPageId === id) return;
-  decisionPageId = id;
-  const seq = ++decisionPageSeq;
-  const host = $("popout-decision-page");
-  host.replaceChildren();
-  void (async () => {
-    try {
-      const page = await invoke("decision_page_read", { id });
-      if (seq !== decisionPageSeq) return;
-      if (page.title) {
-        $("popout-name").textContent = page.title;
-        document.title = page.title;
-      }
-      host.replaceChildren(
-        drawPage(
-          page,
-          "dpage",
-          id,
-          0,
-          async (answers, verdict, revision) => {
-            await invoke("decision_page_answer", { id, answers, verdict, revision });
-            void invoke("orca_popout_close").catch(fail);
-          },
-          {
-            imageLoader: (root, path) => invoke("decision_page_image", { id, root, path }),
-            onError: fail,
-            fromLabel: "",
-            sendLabel: "送る",
-          },
-        ),
-      );
-    } catch (e) {
-      if (seq !== decisionPageSeq) return;
-      decisionPageId = null;
-      fail(e);
-    }
-  })();
-}
 
 // The diff, the definition or the database tab that this page opened from the conditions of its tab: it is opened again only when the tab's conditions are other than the ones it was opened with (the screen gives the tab at each change of its name or status too).
 let opened: { key: string; id: string; close: (id: string) => void } | null = null;
@@ -170,13 +123,12 @@ function showDocument(tab: PopoutTab, open: () => string, close: (id: string) =>
   show([{ id: opened.id, host: $("popout-file") }]);
 }
 
-// The body is the terminal, the editor (a file, a diff, a definition, a database), the detail of a task, the detail of a mail thread, or a standalone decision page (a window shows one tab).
-function showBody(shown: "term" | "file" | "todo" | "mail" | "decisionPage") {
+// The body is the terminal, the editor (a file, a diff, a definition, a database), the detail of a task, or the detail of a mail thread (a window shows one tab).
+function showBody(shown: "term" | "file" | "todo" | "mail") {
   $("popout-term").hidden = shown !== "term";
   $("popout-file").hidden = shown !== "file";
   $("popout-todo").hidden = shown !== "todo";
   $("popout-mail").hidden = shown !== "mail";
-  $("popout-decision-page").hidden = shown !== "decisionPage";
 }
 
 function showFile(tab: PopoutTab & { content: { kind: "file" } }) {
@@ -239,7 +191,7 @@ function iconOf(tab: PopoutTab) {
   return statusIcon(tab.status, tab.label);
 }
 
-const hasRightPane = (tab: PopoutTab | null) => tab !== null && tab.content.kind !== "todo" && tab.content.kind !== "mail" && tab.content.kind !== "decisionPage";
+const hasRightPane = (tab: PopoutTab | null) => tab !== null && tab.content.kind !== "todo" && tab.content.kind !== "mail";
 
 function filesContextOf(tab: PopoutTab | null): FilesContext | null {
   if (!hasRightPane(tab)) return null;
@@ -337,7 +289,7 @@ function draw(tab: PopoutTab) {
   $("popout-icon").replaceChildren(iconOf(tab));
   $("popout-name").textContent = tab.title;
   document.title = tab.title;
-  $("popout-restore").hidden = tab.content.kind === "decisionPage";
+  $("popout-restore").hidden = false;
   (shows[tab.content.kind] as (tab: PopoutTab) => void)(tab);
   syncRightPane();
 }

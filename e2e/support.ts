@@ -8,8 +8,6 @@ import type { Claude } from "../ts/bindings/Claude";
 import type { ClaudeConnection } from "../ts/bindings/ClaudeConnection";
 import type { ClaudeSettings } from "../ts/bindings/ClaudeSettings";
 import type { Comment } from "../ts/bindings/Comment";
-import type { Card } from "../ts/bindings/Card";
-import type { CardOption } from "../ts/bindings/CardOption";
 import type { DatabaseProfileView } from "../ts/bindings/DatabaseProfileView";
 import type { DatabaseCell } from "../ts/bindings/DatabaseCell";
 import type { DatabaseColumn } from "../ts/bindings/DatabaseColumn";
@@ -20,8 +18,6 @@ import type { DatabaseSchema } from "../ts/bindings/DatabaseSchema";
 import type { DatabaseSchemaTable } from "../ts/bindings/DatabaseSchemaTable";
 import type { DatabaseStructure } from "../ts/bindings/DatabaseStructure";
 import type { DatabaseTable } from "../ts/bindings/DatabaseTable";
-import type { DecisionPage } from "../ts/bindings/DecisionPage";
-import type { DecisionPageRecord } from "../ts/bindings/DecisionPageRecord";
 import type { EmojiCatalog } from "../ts/bindings/EmojiCatalog";
 import type { EnvironmentsView } from "../ts/bindings/EnvironmentsView";
 import type { FontSettings } from "../ts/bindings/FontSettings";
@@ -848,89 +844,16 @@ function projectsOf(rows: OrcaRow[], worktrees: OrcaWorktree[], terminals: OrcaT
 export const formationChild = (name: string, state: FormationState, extra: Partial<FormationChild> & { minutes?: number } = {}): FormationChild => {
   const { minutes = 2, ...rest } = extra;
   const planned = state === "planned";
-  return { name, repo: "example-api", branch: planned ? "" : `formation/${name}`, path: planned ? "" : `/work/${name}`, state, atMs: planned ? 0 : Date.now() - minutes * 60_000 - 5_000, reply: null, toolName: null, handle: planned ? null : `term_${name}`, environment: "local", agent: "claude", created: true, pendingPage: null, ...rest };
+  return { name, repo: "example-api", branch: planned ? "" : `formation/${name}`, path: planned ? "" : `/work/${name}`, state, atMs: planned ? 0 : Date.now() - minutes * 60_000 - 5_000, reply: null, toolName: null, handle: planned ? null : `term_${name}`, environment: "local", agent: "claude", created: true, ...rest };
 };
 
 // A message between the leader and a child as `formation_messages` answers it (A-37, #1085). `seconds` is how long ago it was sent.
 export const formationMessage = (from: string, to: string, seconds: number, line = "続けてください"): FormationMessage => ({ from, to, atMs: Date.now() - seconds * 1000, line });
 
-// A standalone decision page record as `decision_pages_list` answers it (A-55).
-export const decisionPageRecord = (id: string, title: string, extra: Partial<DecisionPageRecord> = {}): DecisionPageRecord => ({
-  id,
-  environment: "local",
-  terminal: "term_a",
-  worktree: "/work/example-app",
-  file: "/work/example-app/page.json",
-  title,
-  at: Date.now() - 60_000,
-  answered_at: null,
-  ...extra,
-});
-
-// A decision page as `formation_page_read` answers it (A-41): an `open-questions` page with nothing on it, which `extra` fills in.
-export const decisionPage = (extra: Partial<DecisionPage> = {}): DecisionPage => ({
-  pageKind: "open-questions",
-  subject: "requirement",
-  contextLabel: "要件定義 · 未決事項",
-  title: "要件の未決事項",
-  what: null,
-  roots: {},
-  previousReply: null,
-  restored: [],
-  terms: [],
-  hold: false,
-  clarifiedNumbers: [],
-  questions: [],
-  approvalScope: [],
-  designItems: [],
-  implementationOrder: [],
-  changes: [],
-  needsUserDecision: [],
-  residualMustFix: [],
-  structuralProposals: [],
-  risks: null,
-  settledDecisions: [],
-  withdrawnNeedsUserDecision: [],
-  noticed: [],
-  qualityLoop: null,
-  pr: null,
-  overview: null,
-  assessment: null,
-  mustFix: [],
-  recommendations: [],
-  notPosted: null,
-  ...extra,
-});
-
-// A card of a decision page: a `question` with no option, which `extra` fills in.
-export const decisionCard = (number: string, extra: Partial<Card> = {}): Card => ({
-  kind: "question",
-  number,
-  title: `質問 ${number}`,
-  summary: "",
-  options: [],
-  recommendation: null,
-  recommendationReason: null,
-  background: null,
-  facts: [],
-  blocks: [],
-  evidence: [],
-  scene: null,
-  sceneImage: null,
-  occurrence: null,
-  conditions: [],
-  choiceDetails: {},
-  freeOnly: false,
-  ...extra,
-});
-
-// An option of a card of a decision page: a letter and a label, which `extra` fills in (the unmet conditions, the image, the sample and the diagram).
-export const decisionOption = (key: string, label: string, detail: string | null = null, extra: Partial<CardOption> = {}): CardOption => ({ key, label, detail, unmet: [], image: null, sample: null, diagram: null, ...extra });
-
 // A launched child of a formation as `formation_list` lists it (A-37): its project (`repo`), the branch and the worktree it has under `/work/`, which tsunagiai made (`created`), and its terminal and agent (`handle`, `paneKey`, as the Orca rows of `orcaRow` name them).
-export const listedChild = (name: string, state: Exclude<FormationState, "planned">, extra: Partial<FormationListChild> = {}): FormationListChild => ({ name, repo: "example-api", branch: `formation/${name}`, path: `/work/${name}`, environment: "local", state, created: true, handle: `term_${name}`, paneKey: `tab_${name}:leaf_1`, terminal: true, awaitingPage: false, ...extra });
+export const listedChild = (name: string, state: Exclude<FormationState, "planned">, extra: Partial<FormationListChild> = {}): FormationListChild => ({ name, repo: "example-api", branch: `formation/${name}`, path: `/work/${name}`, environment: "local", state, created: true, handle: `term_${name}`, paneKey: `tab_${name}:leaf_1`, terminal: true, ...extra });
 
-// A formation as `formation_list` answers it (A-37): its projects (by repository name, in this Mac's Orca; `extra` gives those of a saved environment, with its `environment`), the time it was made (`minutes` ago; none for one with no `formation.json`) and the number of its children in each state; `waiting: true` in `extra` is a leader that waits for input (#915), and `awaitingPage: true` a child that a decision page waits for (#1151).
+// A formation as `formation_list` answers it (A-37): its projects (by repository name, in this Mac's Orca; `extra` gives those of a saved environment, with its `environment`), the time it was made (`minutes` ago; none for one with no `formation.json`) and the number of its children in each state; `waiting: true` in `extra` is a leader that waits for input (#915).
 export const formationEntry = (name: string, extra: Partial<FormationEntry> & { minutes?: number; repos?: string[] } = {}): FormationEntry => {
   const { minutes, repos = [], ...rest } = extra;
   return {
@@ -943,7 +866,6 @@ export const formationEntry = (name: string, extra: Partial<FormationEntry> & { 
     children: [],
     folders: [],
     waiting: false,
-    awaitingPage: false,
     ...rest,
   };
 };

@@ -40,7 +40,6 @@ export interface PopoutHost {
   openTodo: (entry: PopoutTab, id: string) => void;
   lspChanged: (place: { target: string | null; project: string }) => void;
   lspStarted: (launched: OrcaStarted, target: string | null) => void;
-  decisionPageClosed: (id: string) => void;
   failed: (e: unknown) => void;
 }
 
@@ -80,7 +79,6 @@ let host: PopoutHost = {
   openTodo: () => {},
   lspChanged: () => {},
   lspStarted: () => {},
-  decisionPageClosed: () => {},
   failed: () => {},
 };
 
@@ -110,8 +108,7 @@ export async function popOut(tab: PopoutTab, fromWork = false) {
   if (fromWork) workHomes.add(tab.tab);
   const task = tab.content.kind === "todo" ? tab.content.id : null;
   const mail = tab.content.kind === "mail" ? tab.content : null;
-  const decisionPage = tab.content.kind === "decisionPage" ? tab.content.id : null;
-  if (task === null && mail === null && decisionPage === null) host.changed();
+  if (task === null && mail === null) host.changed();
   try {
     await invoke("orca_popout_open", { tab });
   } catch (e) {
@@ -122,7 +119,7 @@ export async function popOut(tab: PopoutTab, fromWork = false) {
         home(task);
       } else if (mail !== null) {
         mailHost.restore(mail.account, mail.id, tab.title);
-      } else if (decisionPage === null) {
+      } else {
         // A file left the editor of this page to be saved and opened in the window: it is opened here again.
         host.reopen(tab);
         host.changed();
@@ -164,15 +161,6 @@ async function act(action: PopoutAction) {
     await invoke("orca_popout_end", { tab: action.tab }).catch(mailHost.failed);
     if (action.kind === "restore") mailHost.restore(account, id, entry.title);
     else mailHost.closed(account, id);
-    return;
-  }
-  // The window of a standalone decision page (A-55): closing or answering ends the window and refreshes the pending list.
-  if (entry?.content.kind === "decisionPage") {
-    if (action.kind !== "close" && action.kind !== "restore") return;
-    const { id } = entry.content;
-    windows.delete(action.tab);
-    await invoke("orca_popout_end", { tab: action.tab }).catch(host.failed);
-    host.decisionPageClosed(id);
     return;
   }
   if (action.kind === "definition") {
@@ -286,7 +274,7 @@ export function movePopoutFiles(environment: string | null, project: string, pat
 
 // Tells the windows (a task window for T-11, or an Orca tab window whose right pane may show Todo for A-49) that the screen has read the tasks, by one call that sends no tab and is made only when a window that can show Todo exists: a page that shows Todo reads what the read kept (`todoist_cached`) and asks Todoist nothing, so the calls to Todoist stay one a period whatever the number of windows.
 export function noticeTodoPopouts() {
-  if ([...windows.values()].every((entry) => entry.content.kind === "mail" || entry.content.kind === "decisionPage")) return;
+  if ([...windows.values()].every((entry) => entry.content.kind === "mail")) return;
   invoke("orca_popout_todo_read").catch(todoHost.failed);
 }
 
@@ -308,7 +296,7 @@ export function endAccountMailPopouts(account: string) {
 
 function sync(todo: boolean, look: (entry: PopoutTab) => PopoutTab | null | undefined) {
   for (const [id, entry] of [...windows]) {
-    if (entry.content.kind === "mail" || entry.content.kind === "decisionPage") continue;
+    if (entry.content.kind === "mail") continue;
     if ((entry.content.kind === "todo") !== todo) continue;
     const now = look(entry);
     if (now === undefined) continue;

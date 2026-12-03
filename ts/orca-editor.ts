@@ -804,7 +804,7 @@ export function setPreviewReplyTarget(id: string, terminal: string | null) {
 // Reloads an already-open HTML preview tab (or switches it back to preview mode).
 export function reloadPreview(id: string) {
   const f = files.get(id);
-  if (!f || !f.html) return;
+  if (!f?.html) return;
   if (f.mode !== "preview") setMode(f, "preview");
   else void drawPreview(f);
 }

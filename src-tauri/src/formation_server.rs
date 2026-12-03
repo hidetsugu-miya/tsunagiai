@@ -45,8 +45,7 @@ use x25519_dalek::{x25519, X25519_BASEPOINT_BYTES};
 
 use crate::{
     formation::{self, Child, CHILDREN_FILE},
-    formation_ask, formation_assets, formation_drops, formation_image, formation_message,
-    formation_page::{self, DecisionPage, PageRecord},
+    formation_ask, formation_assets, formation_drops, formation_message,
 };
 
 /// The one port the server listens on, at the address `--bind` names.
@@ -400,144 +399,12 @@ struct PagesParams {
     formation: String,
 }
 
-#[derive(Deserialize)]
-struct PageParams {
-    formation: String,
-    child: String,
-    /// The cards alone: the evidence is checked for its shape and not read (`formation_page::build_input`). A client that does not send it gets the page with its evidence.
-    #[serde(default)]
-    light: bool,
-}
-
-/// `image.read`: the chunk of an image of the page of `child` from `offset` (bytes), `CHUNK` at most; the reply says the whole size, so that the client asks again until it has it.
-#[derive(Deserialize)]
-struct ImageParams {
-    formation: String,
-    child: String,
-    root: String,
-    path: String,
-    offset: usize,
-}
-
-/// Where an image of a page is: the formation, the child, the root and the path.
-type Place = (String, String, String, String);
-
-/// How many images that `image.read` has checked are held for their next chunks.
+/// How many served remote HTML files are held in memory for subsequent chunks.
 const SERVED_MAX: usize = 4;
 
 /// How many bytes of files one `plugins.write` carries at most (a request holds them as base64, a third more, and the frame is 1 MiB), and how many pieces: a file of no byte is a piece too.
 const PLUGINS_PIECE: usize = 256 * 1024;
 const PLUGINS_BATCH: usize = 200;
-
-/// The images that the first chunk (offset 0) of `image.read` checked and prepared, the newest first, so that the chunks that follow are cut from them and do not ask Orca, check the page and make the image again for each chunk.
-#[derive(Default)]
-struct HeldImages(Vec<(Place, Arc<formation_image::Prepared>)>);
-
-impl HeldImages {
-    fn get(&self, place: &Place) -> Option<Arc<formation_image::Prepared>> {
-        self.0
-            .iter()
-            .find(|(held, _)| held == place)
-            .map(|(_, image)| image.clone())
-    }
-
-    fn put(&mut self, place: Place, image: Arc<formation_image::Prepared>) {
-        self.0.retain(|(held, _)| *held != place);
-        self.0.insert(0, (place, image));
-        self.0.truncate(SERVED_MAX);
-    }
-}
-
-/// Whether a chunk's type and whole size are those of the first chunk, which `first` holds (it takes them when it is empty).
-fn same_image(first: &mut Option<(&'static str, u64)>, mime: &'static str, total: u64) -> bool {
-    *first.get_or_insert((mime, total)) == (mime, total)
-}
-
-static SERVED: Mutex<HeldImages> = Mutex::new(HeldImages(Vec::new()));
-static SERVED_DPAGE: Mutex<HeldImages> = Mutex::new(HeldImages(Vec::new()));
-
-/// `dpage.read`: reads and validates a standalone decision page (A-55) on this PC.
-#[derive(Deserialize)]
-struct DpageReadParams {
-    worktree: String,
-    file: String,
-    #[serde(default)]
-    light: bool,
-}
-
-/// `dpage.image`: reads an image of a standalone decision page (A-55) on this PC in chunks.
-#[derive(Deserialize)]
-struct DpageImageParams {
-    worktree: String,
-    file: String,
-    root: String,
-    path: String,
-    #[serde(default)]
-    offset: usize,
-}
-
-fn served_dpage_image(params: &DpageImageParams) -> Result<Arc<formation_image::Prepared>, String> {
-    let place = (
-        params.worktree.clone(),
-        params.file.clone(),
-        params.root.clone(),
-        params.path.clone(),
-    );
-    if params.offset > 0 {
-        if let Some(image) = SERVED_DPAGE
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(&place)
-        {
-            return Ok(image);
-        }
-    }
-    let image = crate::decision_pages::image_standalone_here(
-        &params.worktree,
-        &params.file,
-        &params.root,
-        &params.path,
-    )?;
-    SERVED_DPAGE
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .put(place, image.clone());
-    Ok(image)
-}
-
-/// The image of `image.read`: checked against the page and prepared at the first chunk (offset 0), and taken from what that left for the chunks after it. A chunk that finds nothing held (the daemon started in between, or other images pushed it out) is checked in full, as the first one is.
-fn served_image(
-    config: &Path,
-    params: &ImageParams,
-) -> Result<Arc<formation_image::Prepared>, String> {
-    let place = (
-        params.formation.clone(),
-        params.child.clone(),
-        params.root.clone(),
-        params.path.clone(),
-    );
-    if params.offset > 0 {
-        if let Some(image) = SERVED
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(&place)
-        {
-            return Ok(image);
-        }
-    }
-    let image = formation_page::image_here(
-        config,
-        &params.formation,
-        &params.child,
-        &params.root,
-        &params.path,
-    )?;
-    SERVED
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .put(place, image.clone());
-    Ok(image)
-}
 
 /// `html.read`: reads a regular HTML file (`.html` / `.htm`, also after symlink resolution) on this PC in chunks of `HTML_CHUNK` bytes (A-31, #1795).
 #[derive(Deserialize)]
@@ -658,13 +525,6 @@ fn map_html_read_error(error: String) -> String {
     } else {
         error
     }
-}
-
-#[derive(Deserialize)]
-struct AnswerParams {
-    formation: String,
-    child: String,
-    at: u64,
 }
 
 #[derive(Deserialize)]
@@ -923,15 +783,6 @@ fn dispatch(
                 Err(e) => Reply::error(&e),
             }
         }
-        "pages.read" => {
-            let Ok(params) = serde_json::from_value::<PagesParams>(request.params) else {
-                return bad_params();
-            };
-            if let Err(e) = formation::check_name(&params.formation) {
-                return Reply::error(&e);
-            }
-            Reply::ok(json!({"pages": formation_page::read_pages(config, &params.formation)}))
-        }
         "messages.read" => {
             let Ok(params) = serde_json::from_value::<PagesParams>(request.params) else {
                 return bad_params();
@@ -961,59 +812,6 @@ fn dispatch(
                 Err(e) => Reply::error(&e),
             }
         }
-        "page.read" => {
-            let Ok(params) = serde_json::from_value::<PageParams>(request.params) else {
-                return bad_params();
-            };
-            match formation_page::read_here_at(
-                config,
-                &params.formation,
-                &params.child,
-                !params.light,
-            ) {
-                Ok((page, at)) => Reply::ok(json!({"page": page, "at": at})),
-                Err(e) => Reply::error(&e),
-            }
-        }
-        "image.read" => {
-            let Ok(params) = serde_json::from_value::<ImageParams>(request.params) else {
-                return bad_params();
-            };
-            match served_image(config, &params) {
-                Ok(image) => Reply::ok(json!({
-                    "mime": image.mime,
-                    "total": image.bytes.len(),
-                    "data": STANDARD.encode(formation_image::chunk(&image, params.offset)),
-                })),
-                Err(e) => Reply::error(&e),
-            }
-        }
-        "dpage.read" => {
-            let Ok(params) = serde_json::from_value::<DpageReadParams>(request.params) else {
-                return bad_params();
-            };
-            match crate::decision_pages::read_standalone_here(
-                &params.worktree,
-                &params.file,
-                !params.light,
-            ) {
-                Ok(page) => Reply::ok(json!({"page": page})),
-                Err(e) => Reply::error(&e),
-            }
-        }
-        "dpage.image" => {
-            let Ok(params) = serde_json::from_value::<DpageImageParams>(request.params) else {
-                return bad_params();
-            };
-            match served_dpage_image(&params) {
-                Ok(image) => Reply::ok(json!({
-                    "mime": image.mime,
-                    "total": image.bytes.len(),
-                    "data": STANDARD.encode(formation_image::chunk(&image, params.offset)),
-                })),
-                Err(e) => Reply::error(&e),
-            }
-        }
         "html.read" => {
             let Ok(params) = serde_json::from_value::<HtmlParams>(request.params) else {
                 return bad_params();
@@ -1027,21 +825,6 @@ fn dispatch(
                         "data": STANDARD.encode(&bytes[start..end]),
                     }))
                 }
-                Err(e) => Reply::error(&e),
-            }
-        }
-        "page.answer" => {
-            let Ok(params) = serde_json::from_value::<AnswerParams>(request.params) else {
-                return bad_params();
-            };
-            match formation_page::mark_answered(
-                config,
-                &params.formation,
-                &params.child,
-                params.at,
-                formation::now_ms(),
-            ) {
-                Ok(()) => Reply::ok(json!({"answered": true})),
                 Err(e) => Reply::error(&e),
             }
         }
@@ -1729,15 +1512,6 @@ impl Client {
             .ok_or_else(|| "サーバーの答えの形式が正しくありません".to_owned())
     }
 
-    /// The decision pages that the PC records for `formation` (A-41, `pages.json`).
-    pub async fn pages_read(&mut self, formation: &str) -> Result<Vec<PageRecord>, String> {
-        let result = self
-            .call("pages.read", json!({"formation": formation}))
-            .await?;
-        serde_json::from_value(result["pages"].clone())
-            .map_err(|_| "サーバーの答えの形式が正しくありません".to_owned())
-    }
-
     /// The messages that the leader and the children of `formation` sent each other, as the PC records them (#1084, `messages.jsonl`).
     pub async fn messages_read(
         &mut self,
@@ -1774,147 +1548,6 @@ impl Client {
             .ok_or_else(|| "サーバーの答えの形式が正しくありません".to_owned())
     }
 
-    /// The page that waits on `child`, checked and with its evidence resolved on that PC (A-41). A refusal is the violations, one on each line.
-    pub async fn page_read(
-        &mut self,
-        formation: &str,
-        child: &str,
-    ) -> Result<DecisionPage, String> {
-        self.page_read_at(formation, child, false)
-            .await
-            .map(|(page, _)| page)
-    }
-
-    /// `page_read`, and the time the PC recorded the page at (#923). `light` asks for the cards alone, with the evidence's shape and none of its content (the reply of the owner's answers needs no more).
-    pub async fn page_read_at(
-        &mut self,
-        formation: &str,
-        child: &str,
-        light: bool,
-    ) -> Result<(DecisionPage, u64), String> {
-        let result = self
-            .call(
-                "page.read",
-                json!({"formation": formation, "child": child, "light": light}),
-            )
-            .await?;
-        let bad = || "サーバーの答えの形式が正しくありません".to_owned();
-        let page = serde_json::from_value(result["page"].clone()).map_err(|_| bad())?;
-        Ok((page, result["at"].as_u64().ok_or_else(bad)?))
-    }
-
-    /// An image of the page of `child` as a `data:` URI (A-41, #1153): the file `path` of the page's root `root` on that PC, asked for chunk by chunk (a frame is 1 MiB) until the whole of it is here. A type that is no image type is refused, so the URI can be nothing else.
-    pub async fn image_read(
-        &mut self,
-        formation: &str,
-        child: &str,
-        root: &str,
-        path: &str,
-    ) -> Result<String, String> {
-        let bad = || "サーバーの答えの形式が正しくありません".to_owned();
-        let mut bytes: Vec<u8> = Vec::new();
-        // The type and the size the first chunk told: a file that is replaced while it is read gives other ones.
-        let mut first = None;
-        loop {
-            let result = self
-                .call(
-                    "image.read",
-                    json!({"formation": formation, "child": child, "root": root, "path": path, "offset": bytes.len()}),
-                )
-                .await?;
-            let mime = result["mime"]
-                .as_str()
-                .and_then(|mime| {
-                    formation_image::MIMES
-                        .iter()
-                        .copied()
-                        .find(|known| *known == mime)
-                })
-                .ok_or_else(bad)?;
-            let total = result["total"].as_u64().ok_or_else(bad)?;
-            if total > formation_image::IMAGE_LIMIT as u64 {
-                return Err(bad());
-            }
-            if !same_image(&mut first, mime, total) {
-                return Err("画像が読んでいる間に差し替わりました".to_owned());
-            }
-            let part = STANDARD
-                .decode(result["data"].as_str().ok_or_else(bad)?)
-                .map_err(|_| bad())?;
-            bytes.extend_from_slice(&part);
-            if bytes.len() as u64 >= total {
-                return Ok(formation_image::data_uri(mime, &bytes));
-            }
-            if part.is_empty() {
-                return Err(bad());
-            }
-        }
-    }
-
-    /// Reads a standalone decision page (`dpage.read`, A-55) on that PC, checking `worktree` and `file` against its Orca repositories and resolving evidence (unless `light` is true).
-    pub async fn dpage_read(
-        &mut self,
-        worktree: &str,
-        file: &str,
-        light: bool,
-    ) -> Result<DecisionPage, String> {
-        let result = self
-            .call(
-                "dpage.read",
-                json!({"worktree": worktree, "file": file, "light": light}),
-            )
-            .await?;
-        serde_json::from_value(result["page"].clone())
-            .map_err(|_| "サーバーの答えの形式が正しくありません".to_owned())
-    }
-
-    /// Reads an image of a standalone decision page (`dpage.image`, A-55) on that PC chunk by chunk as a `data:` URI.
-    pub async fn dpage_image(
-        &mut self,
-        worktree: &str,
-        file: &str,
-        root: &str,
-        path: &str,
-    ) -> Result<String, String> {
-        let bad = || "サーバーの答えの形式が正しくありません".to_owned();
-        let mut bytes: Vec<u8> = Vec::new();
-        let mut first = None;
-        loop {
-            let result = self
-                .call(
-                    "dpage.image",
-                    json!({"worktree": worktree, "file": file, "root": root, "path": path, "offset": bytes.len()}),
-                )
-                .await?;
-            let mime = result["mime"]
-                .as_str()
-                .and_then(|mime| {
-                    formation_image::MIMES
-                        .iter()
-                        .copied()
-                        .find(|known| *known == mime)
-                })
-                .ok_or_else(bad)?;
-            let total = result["total"].as_u64().ok_or_else(bad)?;
-            if total > formation_image::IMAGE_LIMIT as u64 {
-                return Err(bad());
-            }
-            if !same_image(&mut first, mime, total) {
-                return Err("画像が読んでいる間に差し替わりました".to_owned());
-            }
-            let part = STANDARD
-                .decode(result["data"].as_str().ok_or_else(bad)?)
-                .map_err(|_| bad())?;
-            bytes.extend_from_slice(&part);
-            if bytes.len() as u64 >= total {
-                return Ok(formation_image::data_uri(mime, &bytes));
-            }
-            if part.is_empty() {
-                return Err(bad());
-            }
-        }
-    }
-
     /// Reads a regular HTML file (`.html` / `.htm`) at `path` on that PC chunk by chunk (A-31, #1795).
     /// When the remote `tsunagiai-mcp` does not support `html.read` yet, returns a Japanese error prompting an update.
     pub async fn html_read(&mut self, path: &str) -> Result<Vec<u8>, String> {
@@ -1948,21 +1581,6 @@ impl Client {
                 return Err(bad());
             }
         }
-    }
-
-    /// Marks the page of `child` recorded at `at` as answered on that PC, so that it no longer waits (#923). A page that was replaced or is answered already is refused with the reason.
-    pub async fn page_answered(
-        &mut self,
-        formation: &str,
-        child: &str,
-        at: u64,
-    ) -> Result<(), String> {
-        self.call(
-            "page.answer",
-            json!({"formation": formation, "child": child, "at": at}),
-        )
-        .await
-        .map(|_| ())
     }
 
     /// The folder of the owner's plugins on that PC (`{its home}/.local/share/tsunagiai/plugins`, A-37), as it works it out from its own home folder (`plugins::plugins_dir`): the app checks it before it uses it (`formation_remote::plugins_dir_from_here`). A PC that cannot tell its home folder refuses.
@@ -3154,145 +2772,6 @@ mod tests {
     }
 
     #[test]
-    fn the_pages_of_a_formation_are_read_by_name_and_a_page_that_is_not_there_is_refused() {
-        let config = temp_dir("api-pages");
-        write_record(&config, "api-work", &["one"]);
-        let none = call(&config, "pages.read", json!({"formation": "api-work"}));
-        assert_eq!(none.body, json!({"ok": true, "result": {"pages": []}}));
-        let page = json!({"child": "one", "path": "/p.json", "title": "t", "page_kind": "approval", "subject": "design", "at": 5});
-        std::fs::write(
-            formation::dir(&config, "api-work").join("pages.json"),
-            json!({"pages": [page]}).to_string(),
-        )
-        .unwrap();
-        let read = call(&config, "pages.read", json!({"formation": "api-work"}));
-        assert_eq!(read.body["result"]["pages"], json!([page]));
-        // A name that leaves the folder, and arguments that do not fit, are refused and nothing is read.
-        assert_eq!(
-            call(&config, "pages.read", json!({"formation": "../x"})).body["ok"],
-            false
-        );
-        assert_eq!(call(&config, "pages.read", json!({})).body["ok"], false);
-        assert_eq!(
-            call(&config, "page.read", json!({"formation": "api-work"})).body["ok"],
-            false
-        );
-        // A child with no page waiting (its launch is after the page, or it has none) is refused before Orca is asked.
-        let missing = call(
-            &config,
-            "page.read",
-            json!({"formation": "api-work", "child": "two"}),
-        );
-        assert_eq!(missing.body["ok"], false);
-        assert!(missing.body["error"].as_str().unwrap().contains("two"));
-        let bad = call(
-            &config,
-            "page.read",
-            json!({"formation": "api-work", "child": "../x"}),
-        );
-        assert_eq!(bad.body["ok"], false);
-        // An image of a page is asked for by its place and the offset; with no offset, or for a child with no page waiting, it is refused before Orca is asked.
-        let image = |params: Value| call(&config, "image.read", params);
-        let place = json!({"formation": "api-work", "child": "two", "root": "deliverables", "path": "a.png"});
-        assert_eq!(image(place.clone()).body["ok"], false);
-        let mut with_offset = place;
-        with_offset["offset"] = json!(0);
-        let missing = image(with_offset.clone());
-        assert_eq!(missing.body["ok"], false);
-        assert!(missing.body["error"].as_str().unwrap().contains("two"));
-        with_offset["child"] = json!("../x");
-        assert_eq!(image(with_offset).body["ok"], false);
-        std::fs::remove_dir_all(&config).unwrap();
-    }
-
-    #[test]
-    fn the_chunks_of_an_image_are_served_from_the_one_that_the_first_prepared() {
-        let place = |n: &str| ("f".to_owned(), "c".to_owned(), "r".to_owned(), n.to_owned());
-        let image = |b: u8| {
-            Arc::new(formation_image::Prepared {
-                mime: "image/png",
-                bytes: vec![b],
-            })
-        };
-        let mut served = HeldImages::default();
-        assert!(served.get(&place("a")).is_none());
-        for n in 0..SERVED_MAX {
-            served.put(place(&n.to_string()), image(n as u8));
-        }
-        // The first chunk of an image read again takes the place of what was held.
-        served.put(place("0"), image(9));
-        assert_eq!(served.get(&place("0")).unwrap().bytes, [9]);
-        assert_eq!(served.0.len(), SERVED_MAX);
-        // One more image lets the oldest go.
-        served.put(place("new"), image(7));
-        assert!(served.get(&place("1")).is_none());
-        assert_eq!(served.get(&place("new")).unwrap().bytes, [7]);
-        assert_eq!(served.0.len(), SERVED_MAX);
-    }
-
-    #[test]
-    fn a_chunk_of_another_type_or_size_than_the_first_is_another_file() {
-        let mut first = None;
-        assert!(same_image(&mut first, "image/png", 100));
-        assert!(same_image(&mut first, "image/png", 100));
-        assert!(!same_image(&mut first, "image/png", 101));
-        assert!(!same_image(&mut first, "image/jpeg", 100));
-    }
-
-    #[test]
-    fn a_page_read_is_for_the_whole_page_unless_it_asks_for_the_cards_alone() {
-        let params: PageParams =
-            serde_json::from_value(json!({"formation": "f", "child": "c"})).unwrap();
-        assert!(!params.light);
-        let params: PageParams =
-            serde_json::from_value(json!({"formation": "f", "child": "c", "light": true})).unwrap();
-        assert!(params.light);
-    }
-
-    #[test]
-    fn a_page_is_marked_answered_by_the_time_it_was_recorded_at_and_by_no_other() {
-        let config = temp_dir("api-answer");
-        write_record(&config, "api-work", &["one"]);
-        let page = json!({"child": "one", "path": "/p.json", "title": "t", "page_kind": "approval", "subject": "design", "at": 5});
-        std::fs::write(
-            formation::dir(&config, "api-work").join("pages.json"),
-            json!({"pages": [page]}).to_string(),
-        )
-        .unwrap();
-        let ask = |at: u64| {
-            call(
-                &config,
-                "page.answer",
-                json!({"formation": "api-work", "child": "one", "at": at}),
-            )
-        };
-        // A page that was replaced (another time) is refused and the record stays as it was.
-        assert_eq!(ask(4).body["ok"], false);
-        let pages = call(&config, "pages.read", json!({"formation": "api-work"}));
-        assert_eq!(pages.body["result"]["pages"], json!([page]));
-        assert_eq!(
-            ask(5).body,
-            json!({"ok": true, "result": {"answered": true}})
-        );
-        let pages = call(&config, "pages.read", json!({"formation": "api-work"}));
-        assert!(pages.body["result"]["pages"][0]["answered_at"].is_u64());
-        // The second answer of the same page is refused.
-        assert_eq!(ask(5).body["ok"], false);
-        // A name that leaves the folder, and arguments that do not fit, are refused.
-        let bad = call(
-            &config,
-            "page.answer",
-            json!({"formation": "../x", "child": "one", "at": 5}),
-        );
-        assert_eq!(bad.body["ok"], false);
-        assert_eq!(
-            call(&config, "page.answer", json!({"formation": "api-work"})).body["ok"],
-            false
-        );
-        std::fs::remove_dir_all(&config).unwrap();
-    }
-
-    #[test]
     fn the_records_are_read_by_name_and_a_missing_one_is_none() {
         let config = temp_dir("api-read");
         write_record(&config, "api-work", &["one", "two"]);
@@ -3980,48 +3459,6 @@ mod tests {
         assert!(client.asked_clear("api-work", 7).await.unwrap());
         assert_eq!(client.asked_read("api-work").await.unwrap(), None);
         assert!(client.asked_read("../x").await.is_err());
-        served.task.abort();
-        std::fs::remove_dir_all(&served.config).unwrap();
-    }
-
-    #[tokio::test]
-    async fn the_pages_and_the_page_of_a_child_are_read_over_the_socket() {
-        let served = served("net-pages").await;
-        write_record(&served.config, "api-work", &["one"]);
-        let mut client = served.client().await;
-        assert_eq!(client.pages_read("api-work").await.unwrap(), []);
-        let page = json!({"child": "one", "path": "/p.json", "title": "t", "page_kind": "approval", "subject": "design", "at": 5});
-        std::fs::write(
-            formation::dir(&served.config, "api-work").join("pages.json"),
-            json!({"pages": [page]}).to_string(),
-        )
-        .unwrap();
-        let pages = client.pages_read("api-work").await.unwrap();
-        assert_eq!((pages[0].child.as_str(), pages[0].at), ("one", 5));
-        assert!(client.pages_read("../x").await.is_err());
-        // The page of a child whose record has no launch is refused with the reason, before Orca is asked.
-        let error = client.page_read("api-work", "one").await.unwrap_err();
-        assert!(error.contains("one"), "{error}");
-        served.task.abort();
-        std::fs::remove_dir_all(&served.config).unwrap();
-    }
-
-    #[tokio::test]
-    async fn a_page_is_marked_answered_over_the_socket_and_a_replaced_one_is_refused() {
-        let served = served("net-answer").await;
-        write_record(&served.config, "api-work", &["one"]);
-        let page = json!({"child": "one", "path": "/p.json", "title": "t", "page_kind": "approval", "subject": "design", "at": 5});
-        std::fs::write(
-            formation::dir(&served.config, "api-work").join("pages.json"),
-            json!({"pages": [page]}).to_string(),
-        )
-        .unwrap();
-        let mut client = served.client().await;
-        assert!(client.page_answered("api-work", "one", 4).await.is_err());
-        client.page_answered("api-work", "one", 5).await.unwrap();
-        let pages = client.pages_read("api-work").await.unwrap();
-        assert!(pages[0].answered_at.is_some());
-        assert!(client.page_answered("api-work", "one", 5).await.is_err());
         served.task.abort();
         std::fs::remove_dir_all(&served.config).unwrap();
     }
@@ -4821,100 +4258,6 @@ mod tests {
                 .await,
             Err("ファイルが見つかりません".to_owned())
         );
-
-        client.stop().await.unwrap();
-        server.await.unwrap();
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn dpage_read_refuses_bad_params_and_outside_paths_and_dpage_answer_does_not_exist() {
-        let config = temp_dir("dpage-dispatch");
-        std::fs::create_dir_all(&config).unwrap();
-
-        // Missing params.
-        assert_eq!(
-            call(&config, "dpage.read", json!({"worktree": "/tmp/wt"})).body["ok"],
-            false
-        );
-        // Relative worktree or file.
-        assert_eq!(
-            call(
-                &config,
-                "dpage.read",
-                json!({"worktree": "relative/wt", "file": "/tmp/wt/page.json"})
-            )
-            .body["ok"],
-            false
-        );
-        assert_eq!(
-            call(
-                &config,
-                "dpage.read",
-                json!({"worktree": "/tmp/wt", "file": "page.json"})
-            )
-            .body["ok"],
-            false
-        );
-        // `..` traversal in file or worktree.
-        assert_eq!(
-            call(
-                &config,
-                "dpage.read",
-                json!({"worktree": "/tmp/wt", "file": "/tmp/wt/../secret.json"})
-            )
-            .body["ok"],
-            false
-        );
-        assert_eq!(
-            call(
-                &config,
-                "dpage.read",
-                json!({"worktree": "/tmp/../wt", "file": "/tmp/wt/page.json"})
-            )
-            .body["ok"],
-            false
-        );
-        // `dpage.answer` must not exist (answered_at is recorded only on the app).
-        let answer_reply = call(&config, "dpage.answer", json!({"id": "page-1"}));
-        assert_eq!(answer_reply.body["ok"], false);
-        assert_eq!(answer_reply.body["error"], UNKNOWN_METHOD);
-
-        let _ = std::fs::remove_dir_all(&config);
-    }
-
-    #[tokio::test]
-    async fn dpage_read_rpc_refuses_traversal_over_encrypted_channel() {
-        let dir = temp_dir("dpage-rpc");
-        std::fs::create_dir_all(&dir).unwrap();
-
-        let (client_secret, client_public) = pair(31);
-        let (server_secret, server_public) = pair(32);
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let setup = Setup {
-            config: dir.clone(),
-            secret: server_secret,
-            client_public,
-            version: "9.9.9".to_owned(),
-            plugins: Err("no plugins".to_owned()),
-        };
-        let server = tokio::spawn(serve(listener, setup));
-        let mut client = Client::connect("127.0.0.1", port, client_secret, server_public)
-            .await
-            .unwrap();
-
-        let err = client
-            .dpage_read("/tmp/wt", "/tmp/wt/../etc/passwd", false)
-            .await
-            .unwrap_err();
-        assert!(err.contains(".."), "unexpected err: {err}");
-
-        let img_err = client
-            .dpage_image("/tmp/wt", "/tmp/wt/../page.json", "repo", "a.png")
-            .await
-            .unwrap_err();
-        assert!(img_err.contains(".."), "unexpected err: {img_err}");
 
         client.stop().await.unwrap();
         server.await.unwrap();

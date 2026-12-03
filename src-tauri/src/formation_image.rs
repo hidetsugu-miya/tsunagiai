@@ -2,19 +2,12 @@
 //!
 //! A file over `IMAGE_LIMIT` is made smaller as the earlier feature-dev did: re-encoded as a JPEG of quality 85 at the widths 2400, 1600, 1200 and 800 pixels in turn, the first that fits being kept. One that fits none, and an SVG over the limit (it cannot be made smaller), is refused. The prepared images are kept for the next read: the last `KEPT_MAX` of them (the server sends one in chunks of `CHUNK` bytes, one frame each, and reads of several images run at once).
 
-use std::{
-    io::Cursor,
-    path::{Path, PathBuf},
-    sync::{Arc, Mutex, PoisonError},
-    time::SystemTime,
-};
+use std::io::Cursor;
 
 use base64::{engine::general_purpose::STANDARD, Engine};
 use image::{
     codecs::jpeg::JpegEncoder, imageops::FilterType, DynamicImage, ImageReader, Limits, RgbImage,
 };
-
-use crate::formation_page::{locate, read_bounded};
 
 /// An image the screen gets, at most (bytes): a larger file is made smaller or refused.
 pub const IMAGE_LIMIT: usize = 3 * 1024 * 1024;
@@ -172,88 +165,6 @@ pub fn data_uri(mime: &str, bytes: &[u8]) -> String {
     format!("data:{mime};base64,{}", STANDARD.encode(bytes))
 }
 
-/// A prepared image and the file it was made from.
-struct Kept {
-    real: PathBuf,
-    size: u64,
-    modified: Option<SystemTime>,
-    image: Arc<Prepared>,
-}
-
-/// How many prepared images are kept: at most 4 of `IMAGE_LIMIT` each, so 12 MiB.
-const KEPT_MAX: usize = 4;
-const _: () = assert!(KEPT_MAX * IMAGE_LIMIT <= 12 * 1024 * 1024);
-
-/// The prepared images of the files read last, the newest first: the next chunk of a file, and an image that is read again, are not made again, and reads of several files at once do not push each other out.
-struct Cache(Vec<Kept>);
-
-impl Cache {
-    /// The image of the file `real` of that size and time of change, which becomes the newest.
-    fn get(
-        &mut self,
-        real: &Path,
-        size: u64,
-        modified: Option<SystemTime>,
-    ) -> Option<Arc<Prepared>> {
-        let at = self
-            .0
-            .iter()
-            .position(|k| k.real == real && k.size == size && k.modified == modified)?;
-        let kept = self.0.remove(at);
-        let image = kept.image.clone();
-        self.0.insert(0, kept);
-        Some(image)
-    }
-
-    /// Keeps `kept` as the newest, in place of any earlier image of the same file, and lets the oldest go beyond `KEPT_MAX`.
-    fn put(&mut self, kept: Kept) {
-        self.0.retain(|k| k.real != kept.real);
-        self.0.insert(0, kept);
-        self.0.truncate(KEPT_MAX);
-    }
-}
-
-static KEPT: Mutex<Cache> = Mutex::new(Cache(Vec::new()));
-
-/// The file `relative` of `root` (a real path) as the screen gets it. The path is checked as every path of a page is: clean, inside `root` whatever links lie on the way, no `.git` and no `.env`.
-pub fn file(root: &Path, relative: &str) -> Result<Arc<Prepared>, String> {
-    let mime = require_mime(relative)?;
-    let real = locate(root, relative)?;
-    let meta = std::fs::metadata(&real).map_err(|_| "ファイルを読めません")?;
-    let (size, modified) = (meta.len(), meta.modified().ok());
-    if let Some(image) = KEPT
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .get(&real, size, modified)
-    {
-        return Ok(image);
-    }
-    let image = Arc::new(prepare(read_bounded(&real, FILE_LIMIT)?, mime)?);
-    KEPT.lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .put(Kept {
-            real,
-            size,
-            modified,
-            image: image.clone(),
-        });
-    Ok(image)
-}
-
-/// Whether the screen can be given the file `relative` of `root`: it is there and fits `IMAGE_LIMIT`, or can be made to. A file that fits is not read.
-pub fn check(root: &Path, relative: &str) -> Result<(), String> {
-    require_mime(relative)?;
-    let real = locate(root, relative)?;
-    let meta = std::fs::metadata(&real).map_err(|_| "ファイルを読めません")?;
-    if !meta.is_file() {
-        return Err("ファイルではありません".into());
-    }
-    if meta.len() <= IMAGE_LIMIT as u64 {
-        return Ok(());
-    }
-    file(root, relative).map(|_| ())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -375,46 +286,6 @@ mod tests {
         }
         assert_eq!(joined, image.bytes);
         assert!(chunk(&image, usize::MAX).is_empty());
-    }
-
-    fn kept(name: &str, size: u64) -> Kept {
-        Kept {
-            real: PathBuf::from(name),
-            size,
-            modified: None,
-            image: Arc::new(Prepared {
-                mime: MIMES[0],
-                bytes: vec![],
-            }),
-        }
-    }
-
-    #[test]
-    fn the_cache_keeps_the_last_images_and_lets_the_oldest_go() {
-        let mut cache = Cache(Vec::new());
-        for n in 0..KEPT_MAX {
-            cache.put(kept(&format!("/{n}"), 1));
-        }
-        // Reading "/0" makes it the newest, so the next one in goes past "/1".
-        assert!(cache.get(Path::new("/0"), 1, None).is_some());
-        cache.put(kept("/new", 1));
-        assert!(cache.get(Path::new("/1"), 1, None).is_none());
-        for name in ["/0", "/2", "/3", "/new"] {
-            assert!(cache.get(Path::new(name), 1, None).is_some(), "{name}");
-        }
-        // A file that changed (another size or time) is not the image that was kept.
-        assert!(cache.get(Path::new("/0"), 2, None).is_none());
-        assert!(cache
-            .get(Path::new("/0"), 1, Some(SystemTime::UNIX_EPOCH))
-            .is_none());
-        // The new state of a file takes the place of the old one.
-        cache.put(kept("/0", 2));
-        assert_eq!(
-            cache.0.iter().filter(|k| k.real == Path::new("/0")).count(),
-            1
-        );
-        assert!(cache.get(Path::new("/0"), 1, None).is_none());
-        assert_eq!(cache.0.len(), KEPT_MAX);
     }
 
     #[test]
