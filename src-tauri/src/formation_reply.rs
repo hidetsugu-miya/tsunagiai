@@ -3,7 +3,7 @@
 //! The reply text follows the reply format of the decision pages: a verdict line on an `approval` page, then one block for each card that has an answer, the blocks and the verdict separated by one blank line. A block is `{number} {title}`, the answer line (`{key}. {label}` for a lettered option, the reply text of a fixed choice, and on a `question` of a requirement the mark of 仮置き when the owner put the answer in for now), and `補足: {text}`. The same format read the other way is `restore`: the answers that the reply of an earlier page carries (`previous_reply`) become the answers a page starts from.
 //! Everything in the reply is the child's text or the owner's, so it goes into the terminal as one bracketed paste with its control characters taken out (a paste end that the text carries cannot close the paste early, and an Enter in the middle of a line cannot send half of it), and Enter follows only after the paste has ended.
 
-use std::{collections::HashSet, time::Duration};
+use std::{collections::HashSet, path::Path, time::Duration};
 
 use serde::{Deserialize, Serialize};
 #[cfg(test)]
@@ -11,7 +11,8 @@ use ts_rs::TS;
 
 use crate::{
     auth::config_dir,
-    formation,
+    decision_pages::{self, DecisionPageRecord},
+    formation::{self, LOCAL},
     formation_page::{self, Card, CardKind, DecisionPage, PageKind, Subject},
     orca,
 };
@@ -467,9 +468,16 @@ async fn send_orca(environment: &str, handle: &str, paste: String) -> Result<(),
     orca::type_in_steps(environment, handle, &[paste, ENTER.to_owned()], ENTER_PAUSE).await
 }
 
-/// The pages whose reply is on its way, by formation and child: a second press while the first is not done sends nothing.
-fn sending() -> &'static std::sync::Mutex<HashSet<(String, String)>> {
-    static SENDING: std::sync::OnceLock<std::sync::Mutex<HashSet<(String, String)>>> =
+/// Key for in-flight reply locks: a formation child or a standalone decision page id.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum ReplyKey {
+    Formation(String, String),
+    Standalone(String),
+}
+
+/// The pages whose reply is on its way: a second press while the first is not done sends nothing.
+fn sending() -> &'static std::sync::Mutex<HashSet<ReplyKey>> {
+    static SENDING: std::sync::OnceLock<std::sync::Mutex<HashSet<ReplyKey>>> =
         std::sync::OnceLock::new();
     SENDING.get_or_init(Default::default)
 }
@@ -477,21 +485,27 @@ fn sending() -> &'static std::sync::Mutex<HashSet<(String, String)>> {
 /// A page whose reply was put into the leader's terminal and not yet marked as answered: its formation, its child and the time it was recorded at (`at`). The press that finds the page here marks it and sends nothing, so that a failed mark does not make the reply go twice.
 type SentPage = (String, String, u64);
 
-fn sent() -> &'static std::sync::Mutex<HashSet<SentPage>> {
-    static SENT: std::sync::OnceLock<std::sync::Mutex<HashSet<SentPage>>> =
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum SentKey {
+    Formation(SentPage),
+    Standalone(String, u64),
+}
+
+fn sent() -> &'static std::sync::Mutex<HashSet<SentKey>> {
+    static SENT: std::sync::OnceLock<std::sync::Mutex<HashSet<SentKey>>> =
         std::sync::OnceLock::new();
     SENT.get_or_init(Default::default)
 }
 
-fn sent_pages() -> std::sync::MutexGuard<'static, HashSet<SentPage>> {
+fn sent_pages() -> std::sync::MutexGuard<'static, HashSet<SentKey>> {
     sent()
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// Sends the reply with `send` unless it was sent already, then marks the page as answered with `mark`. The reply counts as sent from the moment `send` succeeds until `mark` does, so a press that follows a failed mark only marks.
-async fn deliver(
-    page: SentPage,
+async fn deliver_key(
+    page: SentKey,
     send: impl AsyncFnOnce() -> Result<(), String>,
     mark: impl AsyncFnOnce() -> Result<(), String>,
 ) -> Result<(), String> {
@@ -506,12 +520,19 @@ async fn deliver(
     Ok(())
 }
 
+async fn deliver(
+    page: SentPage,
+    send: impl AsyncFnOnce() -> Result<(), String>,
+    mark: impl AsyncFnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    deliver_key(SentKey::Formation(page), send, mark).await
+}
+
 /// Frees the place of a reply that is on its way when the send ends, whatever way it ends.
-struct Sending((String, String));
+struct Sending(ReplyKey);
 
 impl Sending {
-    fn take(formation: &str, child: &str) -> Result<Self, String> {
-        let key = (formation.to_owned(), child.to_owned());
+    fn take_key(key: ReplyKey) -> Result<Self, String> {
         let mut held = sending()
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -519,6 +540,14 @@ impl Sending {
             return Err("この返信は送っているところです".to_owned());
         }
         Ok(Self(key))
+    }
+
+    fn take(formation: &str, child: &str) -> Result<Self, String> {
+        Self::take_key(ReplyKey::Formation(formation.to_owned(), child.to_owned()))
+    }
+
+    fn take_standalone(id: &str) -> Result<Self, String> {
+        Self::take_key(ReplyKey::Standalone(id.to_owned()))
     }
 }
 
@@ -576,6 +605,87 @@ pub async fn formation_page_answer(
             orca::blocking(move || {
                 let open = formation::pc_connect(&dir, &version, true);
                 formation_page::mark_page_answered(&dir, &name, &child, at, &open)
+            })
+            .await?
+        },
+    )
+    .await
+}
+
+/// Core implementation of standalone decision page reply (A-55):
+/// - refuses if already answered or concurrently sending
+/// - refuses a saved environment without a pinned key
+/// - re-reads the Orca terminal list right before pasting, and pastes only if the recorded handle is listed
+/// - records `answered_at` only in `decision-pages.json` via `deliver_key` (never resends if marking fails)
+#[allow(clippy::too_many_arguments)]
+async fn answer_standalone_with(
+    config: &Path,
+    id: &str,
+    answers: &[PageAnswer],
+    verdict: Option<PageVerdict>,
+    revision: &str,
+    load_page: impl AsyncFnOnce(&DecisionPageRecord) -> Result<DecisionPage, String>,
+    is_terminal_listed: impl AsyncFnOnce(&str, &str) -> Result<bool, String>,
+    send: impl AsyncFnOnce(&str, &str, String) -> Result<(), String>,
+    mark: impl AsyncFnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    decision_pages::check_id(id)?;
+    let _sending = Sending::take_standalone(id)?;
+    let record = decision_pages::find(config, id)?;
+    if record.answered_at.is_some() {
+        return Err("この判断ページには、もう答えています".to_owned());
+    }
+    decision_pages::check_pinned(config, &record.environment)?;
+    let page = load_page(&record).await?;
+    let reply = build_reply(&page, answers, verdict, revision)?;
+    let label = if page.context_label.is_empty() {
+        &page.title
+    } else {
+        &page.context_label
+    };
+    let paste = paste_of(&terminal_text(label, &reply))?;
+    let environment = record.environment.clone();
+    let terminal = record.terminal.clone();
+    deliver_key(
+        SentKey::Standalone(id.to_owned(), record.at),
+        async move || {
+            if !is_terminal_listed(&environment, &terminal).await? {
+                return Err("呼び出し元の端末が Orca の一覧に見つかりません".to_owned());
+            }
+            send(&environment, &terminal, paste).await
+        },
+        mark,
+    )
+    .await
+}
+
+/// Sends the owner's reply for the standalone decision page `id` to its calling terminal and marks `answered_at` in `decision-pages.json` (A-55).
+pub async fn answer_standalone(
+    config: &Path,
+    id: &str,
+    answers: &[PageAnswer],
+    verdict: Option<PageVerdict>,
+    revision: &str,
+) -> Result<(), String> {
+    let config_load = config.to_path_buf();
+    let config_mark = config.to_path_buf();
+    let id_mark = id.to_owned();
+    answer_standalone_with(
+        config,
+        id,
+        answers,
+        verdict,
+        revision,
+        async move |record| decision_pages::read_record(&config_load, record, false).await,
+        async |environment, terminal| {
+            let env_opt = (environment != LOCAL).then_some(environment.to_owned());
+            let handle = terminal.to_owned();
+            orca::blocking(move || orca::terminal_listed(&handle, env_opt.as_deref())).await
+        },
+        async |environment, terminal, paste| send_orca(environment, terminal, paste).await,
+        async move || {
+            orca::blocking(move || {
+                decision_pages::mark_answered(&config_mark, &id_mark, formation::now_ms())
             })
             .await?
         },
@@ -964,7 +1074,7 @@ mod tests {
         .unwrap_err();
         assert_eq!(error, "terminal");
         assert!(!marked.get());
-        assert!(!sent_pages().contains(&page));
+        assert!(!sent_pages().contains(&SentKey::Formation(page)));
     }
 
     #[test]
@@ -1293,5 +1403,243 @@ mod tests {
                 restored("RC-1", Some("skip"), "", false),
             ]
         );
+    }
+
+    fn temp_reply_dir(label: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "tsunagiai-reply-{label}-{}-{}",
+            std::process::id(),
+            formation::now_ms()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[tokio::test]
+    async fn standalone_reply_refuses_unlisted_terminal_and_does_not_paste_or_mark() {
+        let config = temp_reply_dir("unlisted");
+        decision_pages::record_at(
+            &config,
+            "st-unlisted".into(),
+            LOCAL,
+            "term_gone",
+            "/tmp/wt",
+            "/tmp/wt/p.json",
+            "レビュー",
+            1000,
+        )
+        .unwrap();
+        let pasted = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let pasted_flag = pasted.clone();
+        let err = answer_standalone_with(
+            &config,
+            "st-unlisted",
+            &[answer("MF-1", Some("post"), "")],
+            Some(PageVerdict::Approve),
+            "",
+            async |_| Ok(pr_review_page(Subject::Code)),
+            async |_, _| Ok(false),
+            async move |_, _, _| {
+                pasted_flag.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Ok(())
+            },
+            async || Ok(()),
+        )
+        .await
+        .unwrap_err();
+        assert!(err.contains("Orca の一覧に見つかりません"), "err: {err}");
+        assert_eq!(pasted.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert_eq!(
+            decision_pages::find(&config, "st-unlisted")
+                .unwrap()
+                .answered_at,
+            None
+        );
+        let _ = std::fs::remove_dir_all(&config);
+    }
+
+    #[tokio::test]
+    async fn standalone_reply_refuses_already_answered_and_concurrent_send() {
+        let config = temp_reply_dir("double");
+        decision_pages::record_at(
+            &config,
+            "st-double".into(),
+            LOCAL,
+            "term_ok",
+            "/tmp/wt",
+            "/tmp/wt/p.json",
+            "レビュー",
+            1000,
+        )
+        .unwrap();
+
+        // Concurrent send lock refuses a second call.
+        let _lock = Sending::take_standalone("st-double").unwrap();
+        let err = answer_standalone_with(
+            &config,
+            "st-double",
+            &[answer("MF-1", Some("post"), "")],
+            Some(PageVerdict::Approve),
+            "",
+            async |_| Ok(pr_review_page(Subject::Code)),
+            async |_, _| Ok(true),
+            async |_, _, _| Ok(()),
+            async || Ok(()),
+        )
+        .await
+        .unwrap_err();
+        assert!(err.contains("送っているところ"), "err: {err}");
+        drop(_lock);
+
+        // First send succeeds and marks answered_at.
+        let sent_text = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+        let sent_text_in = sent_text.clone();
+        let config_mark = config.clone();
+        let mut p = pr_review_page(Subject::Code);
+        p.context_label = "レビューの確認".to_owned();
+        answer_standalone_with(
+            &config,
+            "st-double",
+            &[answer("MF-1", Some("post"), "")],
+            Some(PageVerdict::Approve),
+            "",
+            async move |_| Ok(p),
+            async |env, handle| {
+                assert_eq!(env, LOCAL);
+                assert_eq!(handle, "term_ok");
+                Ok(true)
+            },
+            async move |_, _, paste| {
+                *sent_text_in.lock().unwrap() = paste;
+                Ok(())
+            },
+            async move || decision_pages::mark_answered(&config_mark, "st-double", 2000),
+        )
+        .await
+        .unwrap();
+        let pasted = sent_text.lock().unwrap().clone();
+        assert!(pasted.starts_with(PASTE_START));
+        assert!(pasted.ends_with(PASTE_END));
+        assert!(pasted.contains("判断ページの返信（レビューの確認）\n選んだ指摘を投稿します"));
+        assert_eq!(
+            decision_pages::find(&config, "st-double")
+                .unwrap()
+                .answered_at,
+            Some(2000)
+        );
+
+        // Already answered refuses a second send.
+        let err = answer_standalone_with(
+            &config,
+            "st-double",
+            &[answer("MF-1", Some("post"), "")],
+            Some(PageVerdict::Approve),
+            "",
+            async |_| Ok(pr_review_page(Subject::Code)),
+            async |_, _| Ok(true),
+            async |_, _, _| Ok(()),
+            async || Ok(()),
+        )
+        .await
+        .unwrap_err();
+        assert!(err.contains("もう答えています"), "err: {err}");
+
+        let _ = std::fs::remove_dir_all(&config);
+    }
+
+    #[tokio::test]
+    async fn standalone_reply_refuses_unpinned_remote_environment() {
+        let config = temp_reply_dir("unpinned-reply");
+        decision_pages::record_at(
+            &config,
+            "st-remote".into(),
+            "remote-pc",
+            "term_remote",
+            "/tmp/wt",
+            "/tmp/wt/p.json",
+            "レビュー",
+            1000,
+        )
+        .unwrap();
+        let err = answer_standalone_with(
+            &config,
+            "st-remote",
+            &[answer("MF-1", Some("post"), "")],
+            Some(PageVerdict::Approve),
+            "",
+            async |_| panic!("must not load page when unpinned"),
+            async |_, _| panic!("must not check terminal when unpinned"),
+            async |_, _, _| panic!("must not send when unpinned"),
+            async || panic!("must not mark when unpinned"),
+        )
+        .await
+        .unwrap_err();
+        assert!(err.contains("許可していません"), "err: {err}");
+        let _ = std::fs::remove_dir_all(&config);
+    }
+
+    #[tokio::test]
+    async fn standalone_reply_does_not_resend_when_mark_fails_then_succeeds() {
+        let config = temp_reply_dir("mark-retry");
+        decision_pages::record_at(
+            &config,
+            "st-retry".into(),
+            LOCAL,
+            "term_ok",
+            "/tmp/wt",
+            "/tmp/wt/p.json",
+            "レビュー",
+            3000,
+        )
+        .unwrap();
+        let sends = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let sends_1 = sends.clone();
+        let err = answer_standalone_with(
+            &config,
+            "st-retry",
+            &[answer("MF-1", Some("post"), "")],
+            Some(PageVerdict::Approve),
+            "",
+            async |_| Ok(pr_review_page(Subject::Code)),
+            async |_, _| Ok(true),
+            async move |_, _, _| {
+                sends_1.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Ok(())
+            },
+            async || Err("disk".to_owned()),
+        )
+        .await
+        .unwrap_err();
+        assert!(err.contains("答えた印を付けられません"), "err: {err}");
+        assert_eq!(sends.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+        // Retry marks without sending again.
+        let sends_2 = sends.clone();
+        let config_mark = config.clone();
+        answer_standalone_with(
+            &config,
+            "st-retry",
+            &[answer("MF-1", Some("post"), "")],
+            Some(PageVerdict::Approve),
+            "",
+            async |_| Ok(pr_review_page(Subject::Code)),
+            async |_, _| Ok(true),
+            async move |_, _, _| {
+                sends_2.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Ok(())
+            },
+            async move || decision_pages::mark_answered(&config_mark, "st-retry", 3500),
+        )
+        .await
+        .unwrap();
+        assert_eq!(sends.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(
+            decision_pages::find(&config, "st-retry")
+                .unwrap()
+                .answered_at,
+            Some(3500)
+        );
+        let _ = std::fs::remove_dir_all(&config);
     }
 }

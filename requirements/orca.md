@@ -1150,3 +1150,23 @@ The tree. A table row of the tree that is a favorite has a star (`.database-star
 - A pick calls `database_favorite_set` with `environment`, `project`, `connection` (the id), `database`, `table` and `on` (true to add, false to take off), and the section and the stars are drawn from the list that it answers (the order Rust keeps). A refusal of Rust (an over-long text, the hundred and first favorite, a file that cannot be read) is a card (A-28) and the section stays as it was. An answer of an older change, or of another project, is dropped.
 
 Unit tests: those of #1539 (`database/favorites.rs`: add, remove, order, the projects apart, a refused value writes nothing, a broken file). The E2E spec `orca-files.e2e.ts` covers the section (its rows, the database and the connection at the right, the favorite of a connection that is gone left out, the section above the tree), no section for a project with no favorite and while no project is selected (and no read), the read when a project is selected and the new read when another is selected (with no read of the connections), the press (the connection opened first with `database_connect`, the tab and the call of the records, an open connection not opened again, a second favorite of another connection, the failure of the connection as its card with no tab), the menu of a table row (the add, the star, the take off, with the arguments of `database_favorite_set`), the menu of a row of the section, and the card of a refused change.
+
+## A-55 Decision pages opened by MCP and replied to the calling terminal
+
+A Claude Code session running in an Orca terminal can open a decision page (the contract of A-41, including `pr-code-review`, #1861) outside a formation and receive the owner's reply in that same calling terminal (#1860, #1862).
+
+Record and commands (`decision_pages.rs`):
+- The app records each opened standalone decision page in `decision-pages.json` in the app's config directory as `{"pages": [{id, environment, terminal, worktree, file, title, at, answered_at}]}` (written atomically under one process lock; a corrupt file is refused and never overwritten).
+- `answered_at` is recorded only in the app's `decision-pages.json`; there is no `dpage.answer` RPC on a saved environment's PC, so the two sides cannot disagree.
+- `decision_pages_list` returns the unanswered records (`answered_at` is `null`).
+- `decision_page_read(id)` and `decision_page_image(id, root, path)` look up the record by `id` and read the page or image:
+  - On this Mac (`environment == "local"`): `worktree` and `file` are checked against the boundary of A-41 (`formation_page::Allowed`: absolute paths, no `..`, no control characters, real paths inside Orca's listed repositories/worktrees, no `.git` or `.env*`), and evidence or image files are resolved locally.
+  - On a saved environment's PC (`environment != "local"`): refused unless the owner has pinned a key for that PC in `formation-remote.json`; when pinned, the app calls `dpage.read` (or `dpage.image`) on that PC's `tsunagiai-mcp --serve`, which re-checks `worktree` and `file` against that PC's own Orca repositories and resolves evidence there.
+
+Reply to the calling terminal (`formation_reply.rs`, `decision_page_answer(id, answers, verdict, revision)`):
+- Refuses if `answered_at` is already set or if a send for the same `id` is already in flight (`Sending` lock).
+- Refuses a saved environment without a pinned key before touching Orca.
+- Re-reads the page input (`resolve = false` / `light = true`) and builds the reply with `build_reply`, `terminal_text` (using `context_label`, or `title` when empty), and `paste_of` (control characters stripped, one bracketed paste, 250 ms pause, Enter, 100,000-character limit).
+- Immediately before pasting, re-reads Orca's terminal list (`orca::terminal_listed`) and pastes only when the recorded `terminal` handle is present in that list; otherwise refuses and leaves `answered_at` unset.
+- Uses the `deliver` guard so that if marking `answered_at` fails after the paste succeeded, a retry only marks `answered_at` and never pastes a second time.
+

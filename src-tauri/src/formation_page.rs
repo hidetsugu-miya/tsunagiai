@@ -3264,7 +3264,7 @@ pub fn load(
 }
 
 /// `load` for a reader that needs the cards alone (`read_value`, then `build_input`).
-fn load_input(
+pub(crate) fn load_input(
     given: &str,
     worktree: &str,
     allowed: &Allowed,
@@ -3473,7 +3473,7 @@ fn record_with(
 }
 
 /// This PC's repository folders and their worktrees (Orca's lists), as what a page may point into.
-fn allowed_here() -> Result<Allowed, Refusal> {
+pub(crate) fn allowed_here() -> Result<Allowed, Refusal> {
     formation::repo_folders().map(Allowed::new)
 }
 

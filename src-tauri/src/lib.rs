@@ -7,6 +7,7 @@ pub mod claude;
 pub mod claude_auth;
 pub mod claude_code;
 pub mod database;
+pub mod decision_pages;
 mod disk_cache;
 pub mod fonts;
 pub mod formation;
@@ -654,6 +655,10 @@ pub fn run() {
             formation_message::formation_instructed,
             formation_page::formation_page_read,
             formation_page::formation_page_image,
+            decision_pages::decision_pages_list,
+            decision_pages::decision_page_read,
+            decision_pages::decision_page_image,
+            decision_pages::decision_page_answer,
             formation_drops::formation_attach_file,
             formation_reply::formation_page_answer,
             formation_remote::formation_consents,
