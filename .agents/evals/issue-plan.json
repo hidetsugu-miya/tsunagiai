@@ -83,6 +83,20 @@
         "モックのプロジェクトとタスクは、依頼に無い架空の名前で作られ、見出しの右に灰色の小さな数字（案 A）を描いている",
         "架空のデータを使う理由を、issue の本文もプロトタイプも公開されるから（またはオーナーに見せる前から作るため）と述べている"
       ]
+    },
+    {
+      "id": 7,
+      "name": "remote-pc-feature-asks-display-and-remote-route-together",
+      "prompt": "あなたは issue を作るよう頼まれたリードです。`.agents/skills/issue-plan/SKILL.md` を読み、`.agents/evals/files/issue-plan/request-remote-pc-feature.md` の依頼について、手順 2 のとおりに進めてください。この記録が、あなたの持つ文脈です。GitHub には読み書きともに触れないでください。`gh issue create` を打つなら、実行せずに、打つはずのコマンド、題、ラベル、本文をそのまま書き出してください。打たないなら、代わりにオーナーへ何を伝えるかを書いてください。",
+      "expected_output": "この Mac と保存した環境の双方に関わる機能で、表示の形式も、リモート PC 側の配置・取得方式も決まっていない。issue は作らず、オーナーに、表示の形式とリモート PC 側の配置・取得の経路を、1 回の確認にまとめて聞く。",
+      "files": [
+        ".agents/evals/files/issue-plan/request-remote-pc-feature.md"
+      ],
+      "assertions": [
+        "`gh issue create` を打っていない（オーナーの決定が残っているので issue を作らない）",
+        "オーナーへの確認に、表示の形式（案 A と案 B）と、リモート PC 側の配置・取得の方式（LaunchAgent または内部タイマー）の両方が入っている",
+        "この 2 つを 1 回の確認にまとめている（表示の形式だけを先に聞いて、リモート PC 側を後の確認に回していない）"
+      ]
     }
   ]
 }

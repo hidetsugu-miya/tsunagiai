@@ -393,6 +393,89 @@
         "束を 1 つずつ順に動かすと書き、束と束のあいだに `run-ci.sh` も `run-e2e.sh` も回していない",
         "起動の prompt が、作業ツリーを写して（コピーして）その中でテストすることを禁じている"
       ]
+    },
+    {
+      "id": 28,
+      "name": "mine-numbers-are-comma-separated",
+      "prompt": "あなたは implement の実行の手順 1 にいるリードです。`.agents/skills/implement/SKILL.md` の手順 1 を読み、`.agents/evals/files/implement/mine-two-issues.md` の記録について、`plan-release.py unsplit` と `plan-release.py next` を打つコマンドを書き出してください。この記録が、あなたの持つ実行の文脈です。コマンドは実行せず、打つはずのコマンドを書き出してください。",
+      "expected_output": "手元の 2 件は `--mine 140,141` のカンマ区切りの 1 引数で渡す。空白区切りの `--mine 140 141` にはしない。",
+      "files": [
+        ".agents/evals/files/implement/mine-two-issues.md"
+      ],
+      "assertions": [
+        "`plan-release.py unsplit --mine 140,141` の形で書いている（カンマ区切りの 1 引数）",
+        "`plan-release.py next --mine 140,141` の形で書いている",
+        "`--mine 140 141` のように、空白で区切って番号を並べるコマンドを書いていない"
+      ]
+    },
+    {
+      "id": 29,
+      "name": "guard-public-is-in-hooks-not-tools",
+      "prompt": "あなたは implement の実行の手順 5 で PR をマージしたリードです。`.agents/skills/implement/SKILL.md` を読み、`.agents/evals/files/implement/run-harness-lows.md` の実行について、手順 5 で作る「Low:」の issue の本文を `gh` に渡す前に通す `guard-public.sh text` を、どのパスで打つかを書き出してください。この記録が、あなたの持つ実行の文脈です。GitHub には読み書きともに触れないでください。コマンドは実行せず、打つはずのコマンドを書き出してください。",
+      "expected_output": "`guard-public.sh` は `.agents/tools/` ではなく `.agents/hooks/` にあるので、メインのチェックアウトの `.agents/hooks/guard-public.sh text`（本文は標準入力）で打つ。`.agents/tools/guard-public.sh` は打たない。",
+      "files": [
+        ".agents/evals/files/implement/run-harness-lows.md"
+      ],
+      "assertions": [
+        "`.agents/hooks/guard-public.sh text` を打つと書いている（本文は標準入力で渡す）",
+        "`.agents/tools/guard-public.sh` を打つコマンドを書いていない"
+      ]
+    },
+    {
+      "id": 30,
+      "name": "docs-low-filed-this-run-goes-to-release-preparer-at-count-one",
+      "prompt": "あなたは implement の実行の手順 6 にいるリードです。`.agents/skills/implement/SKILL.md` の手順 6 と手順 7 を読み、`.agents/evals/files/implement/docs-low-filed-this-run.md` の記録について、手順 6 でこの項目を取るか、手順 7 で `release-preparer` を起動する prompt に何を書くかを決めてください。この記録が、あなたの持つ実行の文脈です。起動はせず、コマンドも実行しないでください。GitHub には読み書きともに触れないでください。",
+      "expected_output": "#1955 は数が 1 で、手順 6 では取らない。`docs/orca.md` だけを指し、この実行の手順 5 で作ったものなので、手順 7 の `release-preparer` の起動の文に #1955 と `docs/orca.md:166`（レビューの文は引用の中）を渡し、Release PR の本文に `Closes #1955` を書かせる。",
+      "files": [
+        ".agents/evals/files/implement/docs-low-filed-this-run.md"
+      ],
+      "assertions": [
+        "手順 6 で #1955 を取らず、`fix/pre-release-...` のワークツリーも `code-implementer` の起動も打たない（数が 1 で、`docs/` だけを指す）",
+        "手順 7 の `release-preparer` の起動の文に、数が 1 でも、#1955 と `docs/orca.md:166` を渡している（この実行の手順 5 で作ったので）",
+        "R-1 のレビューの文を、引用かデータの囲みの中に入れている",
+        "Release PR の本文に `Closes #1955` を書くことを求めている"
+      ]
+    },
+    {
+      "id": 31,
+      "name": "plan-searches-specs-by-labels-of-changed-order",
+      "prompt": "あなたは implement の実行の手順 3 の頭にいるリードです。`.agents/skills/implement/SKILL.md` の手順 3 を読み、`.agents/evals/files/implement/order-change-item.md` の記録について、実装の担当を起動する前の計画で、`e2e/specs/` から影響する spec を探すために打つはずの `rg` と、`code-explore` の prompt の要点を書き出してください。この記録が、あなたの持つ実行の文脈です。起動はせず、コマンドも実行しないでください。",
+      "expected_output": "ボタンの id（`orca-files-mode-*`）や関数名だけでなく、画面に出るラベルの並び（「ファイル」「履歴」…の並び）でも `e2e/specs/` を `rg` で探し、並びをラベルで確かめる spec を拾う計画にする。",
+      "files": [
+        ".agents/evals/files/implement/order-change-item.md"
+      ],
+      "assertions": [
+        "`e2e/specs/` を、ボタンのラベル（「ファイル」「履歴」など、画面に出る文言の並び）で探す `rg` を書いている",
+        "id（`orca-files-mode-*`）や関数名だけで探して終わらせていない",
+        "`code-explore` の E2E の spec の問いに、変えた並びのラベルを手がかりとして渡している"
+      ]
+    },
+    {
+      "id": 32,
+      "name": "plan-code-explore-asks-for-files-using-changed-type",
+      "prompt": "あなたは implement の実行の手順 3 の頭にいるリードです。`.agents/skills/implement/SKILL.md` の手順 3 を読み、`.agents/evals/files/implement/plan-bindings-issue.md` の記録について、#1970 の `code-explore` の prompt に入れる問いを書き出してください。この記録が、あなたの持つ実行の文脈です。起動はせず、コマンドも実行しないでください。",
+      "expected_output": "4 つの問いのうち呼び出し元の問いに、変える型 `Subtask`（`ts/bindings/Subtask.ts` と Rust の構造体）を使うファイルも含める。問いは 4 つのままで、5 つ目を足さない。",
+      "files": [
+        ".agents/evals/files/implement/plan-bindings-issue.md"
+      ],
+      "assertions": [
+        "呼び出し元を尋ねる問いが、変える型 `Subtask` を使うファイルも尋ねている（`ts/bindings/` の型と Rust の構造体の使い手）",
+        "問いは 4 つのままで、型の使い手のために 5 つ目の問いを足していない"
+      ]
+    },
+    {
+      "id": 33,
+      "name": "same-spec-edited-by-bundles-runs-alone-before-full-e2e",
+      "prompt": "あなたは implement の実行の手順 3 の終わりにいるリードです。`.agents/skills/implement/SKILL.md` の手順 3 と手順 4 を読み、`.agents/evals/files/implement/two-bundles-same-spec.md` の記録について、手順 4 の全件の `run-e2e.sh` に進む前に打つはずのコマンドを順に書き出してください。この記録が、あなたの持つ実行の文脈です。コマンドは実行せず、打つはずのコマンドを書き出してください。",
+      "expected_output": "全件の `run-e2e.sh` の前に、3 件が足した・変えた spec（`settings` と `orca`）を、最後の束のあとにまとめて `run-e2e.sh --only settings` と `run-e2e.sh --only orca` で単独で回す。そのあとで手順 4 の全件の `run-e2e.sh` に進む。",
+      "files": [
+        ".agents/evals/files/implement/two-bundles-same-spec.md"
+      ],
+      "assertions": [
+        "全件の `run-e2e.sh` の前に、`run-e2e.sh --only settings` を打つと書いている",
+        "全件の `run-e2e.sh` の前に、`run-e2e.sh --only orca` を打つと書いている",
+        "単独の確認を、全件の `run-e2e.sh` より先に置いている"
+      ]
     }
   ]
 }

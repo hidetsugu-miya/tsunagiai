@@ -10,16 +10,14 @@ import { invoke } from "./ipc.js";
 import { closeMenu, openMenu, showMenu } from "./menu.js";
 import { whileOn } from "./menu-state.js";
 import { currentScreen, setScreen } from "./nav.js";
-import { HandoffPane } from "./orca-handoff.js";
 import { focusPopout, hasTodoPopouts, initTodoPopout, noticeTodoPopouts, popOut, syncTodoPopouts } from "./orca-popout.js";
-import { todoCard } from "./orca-handoff-cards.js";
 import { drawListToggle, listToggle } from "./list-toggle.js";
 import { onScreenChanged } from "./screen-bridge.js";
 import { initSplit, type SplitHandle } from "./split.js";
 import { renderDetail } from "./todo-detail.js";
 import { clearDrafts, discardDraft, draftSaving, draftTitle, mountDraft, unmountDraft } from "./todo-draft.js";
-import { clearCommentNotices, loadedComments } from "./todo-comments.js";
-import { closeTab, drawOrcaTodo, editingField, isDraftTab, openTab, orcaTodoWanted, projectName, projectOf, pruneTabs, recountTodo, searching, setTodoCount, settleLocal, todoState } from "./todo-data.js";
+import { clearCommentNotices } from "./todo-comments.js";
+import { closeTab, drawOrcaTodo, editingField, isDraftTab, openTab, orcaTodoWanted, projectOf, pruneTabs, recountTodo, searching, setTodoCount, settleLocal, todoState } from "./todo-data.js";
 import { renderList, renderProjects } from "./todo-list.js";
 import { clearSearch, initTodoSearch, searchTodo } from "./todo-search.js";
 import { cancelTodoReload, scheduleTodoReload, todoCall } from "./todo-write.js";
@@ -27,9 +25,6 @@ import { logError, setNotice, showFailure } from "./error-card.js";
 import { copyText } from "./view.js";
 
 const TODO_REFRESH_MS = 10 * 1000;
-
-// The pane that hands the open task to Orca (A-9).
-let handoff: HandoffPane;
 
 // The page that holds the detail of one task and not the screen (the window of a task, T-11) gives these three, and then the modules of the detail (`todo-detail.ts`, `todo-write.ts`, `todo-comments.ts`) call them in place of the screen's:
 // draw what the data says, read the data again (true when a token is needed), and open another task (a window has no strip, so it opens none).
@@ -109,12 +104,6 @@ function layoutPanes() {
   $("todo").classList.toggle("side-off", !show);
 }
 
-// Follows the selected tab: another task, or none, changes what the pane under the detail shows, and the card takes the task as it is now.
-export function syncTodoHandoff() {
-  handoff.sync();
-  handoff.refreshCard();
-}
-
 // Which part the left of the Todo screen shows: the token form or the task list. The side, with the tabs, is shown with the list only.
 export function todoMode(mode: "token" | "list") {
   $("todo-token").hidden = mode !== "token";
@@ -132,7 +121,6 @@ export function todoMode(mode: "token" | "list") {
     $("todo-detail").hidden = true;
     unmountDraft();
     clearCommentNotices();
-    handoff.sync();
   }
   // A redraw of the same task keeps its menu open; another task or another part closes it.
   if (moreMenu && (mode !== "list" || todoState.selected !== moreMenu.id)) closeMoreMenu();
@@ -220,7 +208,7 @@ function drawTabs() {
   $("todo-tabs").querySelector<HTMLElement>('[aria-selected="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
 }
 
-// The side (T-10): shown while at least one tab is open; holds the strip of tabs, the detail or draft of the selected one and, for a task tab, the pane that hands it to Orca (A-9).
+// The side (T-10): shown while at least one tab is open; holds the strip of tabs and the detail or draft of the selected one.
 function renderSide() {
   layoutPanes();
   const id = todoState.selected;
@@ -228,7 +216,6 @@ function renderSide() {
   const isTask = id !== null && !draft;
   drawTabs();
   $("todo-more").hidden = !isTask;
-  $("todo-orca-open").hidden = !isTask;
   const detail = $("todo-detail");
   if (isTask) {
     unmountDraft();
@@ -241,7 +228,6 @@ function renderSide() {
     if (draft) mountDraft($("todo-pane"), id);
     else unmountDraft();
   }
-  syncTodoHandoff();
 }
 
 // The tab of the task `id` as a window of its own (T-11): the window shows the task as Todoist has it now, with the name of the tab as its title.
@@ -510,31 +496,6 @@ export function initTodo() {
   inHeader.hidden = true;
   $("todo-title").before(inHeader);
   layoutList();
-  handoff = new HandoffPane({
-    root: $("todo-handoff"),
-    current: () => {
-      const id = todoState.selected;
-      return $("todo").hidden || $("todo-side").hidden || id === null || !todoState.taskById.has(id)
-        ? null
-        : {
-            key: `todo:${id}`,
-            card: () => {
-              const task = todoState.taskById.get(id);
-              return task ? todoCard(task, projectName(projectOf(task.projectId)), loadedComments(id)) : null;
-            },
-          };
-    },
-    stays: true,
-    onOpen: (open) => {
-      $("todo-handoff").hidden = !open;
-      $("todo-orca-open").setAttribute("aria-pressed", String(open));
-    },
-  });
-  $("todo-orca-open").onclick = () => {
-    handoff.show();
-    // The pane is under the comments, in the scroll of the detail: it is brought into view.
-    $("todo-handoff").scrollIntoView({ block: "start" });
-  };
   initTodoSearch();
   // A task that Claude Code adds through the tools of tsunagiai-mcp (A-36): the list is read again as after any change of a task.
   onScreenChanged("todo", () => scheduleTodoReload(false));

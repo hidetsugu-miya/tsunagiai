@@ -144,7 +144,6 @@ describe("todo", () => {
     await expect($("#todo-title")).toHaveText("今日");
     await expect($("#todo-tabs .orca-tab.todo-tab-draft .orca-tab-title")).toHaveText("案: Reply to the vendor");
     await expect($("#todo-tabs .orca-tab.todo-tab-draft .orca-tab-btn")).toHaveAttribute("aria-selected", "true");
-    await expect($("#todo-orca-open")).not.toBeDisplayed();
     await expect($("#todo-more")).not.toBeDisplayed();
     expect(await browser.execute(() => document.getElementById("sidebar")!.inert || document.getElementById("content")!.inert || document.getElementById("projects")!.inert)).toBe(false);
     // Right-clicking a draft tab does not open the popout menu.
@@ -291,13 +290,11 @@ describe("todo", () => {
     await expect($("#todo-side")).toBeDisplayed();
     await expect($("#todo-list")).toBeDisplayed();
     expect(await textsOf("#todo-tabs .orca-tab-title")).toEqual(["Write report", "案: Reply to the vendor"]);
-    await expect($("#todo-orca-open")).not.toBeDisplayed();
     await expect($("#todo-more")).not.toBeDisplayed();
     await $("#todo-tabs .orca-tab.todo-tab-draft .orca-tab-close").click();
     await $("#todo-draft").waitForExist({ reverse: true });
     await expect($("#todo-side")).toBeDisplayed();
     await expect($("#todo-detail .name")).toHaveValue("Write report");
-    await expect($("#todo-orca-open")).toBeDisplayed();
     await expect($("#todo-more")).toBeDisplayed();
     expect(await count("#todo-tabs .orca-tab")).toBe(1);
   });
@@ -1777,25 +1774,24 @@ describe("todo detail menu", () => {
   // Runs the timed refresh now: the page's visibilitychange makes it load again.
   const refreshNow = () => browser.execute((id) => window.__e2e_once__(id) && document.dispatchEvent(new Event("visibilitychange")), onceId());
 
-  it("shows the 編集 button (a pencil and the word) only in a task's detail, and the screen has no reload, disconnect or trash button", async () => {
+  it("shows the 操作 button (three dots and the word) only in a task's detail, and the screen has no reload, disconnect or trash button", async () => {
     await openTodo();
     await expect($(more)).not.toBeDisplayed();
-    await expect($(more)).toHaveAttribute("aria-label", "編集");
+    await expect($(more)).toHaveAttribute("aria-label", "操作");
     await expect($(more)).toHaveAttribute("aria-haspopup", "menu");
     expect(await count("#todo-reload, #todo-disconnect, #todo-delete")).toBe(0);
     await $(ROWS).click();
     await expect($(more)).toBeDisplayed();
-    await expect($(more)).toHaveText("編集");
+    await expect($(more)).toHaveText("操作");
     expect(await count(`${more} svg`)).toBe(1);
-    expect(await count(`${more} svg path`)).toBe(2);
-    // As high as the other buttons of the header, which keep their size: the band does not grow.
+    expect(await count(`${more} svg path`)).toBe(1);
+    // The band of the tabs is as high as the header of the tasks.
     const sizes = await browser.execute(() => {
       const h = (q: string) => document.querySelector(q)!.getBoundingClientRect().height;
-      return [h("#todo-more"), h("#todo-orca-open"), h("#todo-body > header"), h("#todo-tools")];
+      return [h("#todo-body > header"), h("#todo-tools")];
     });
-    expect(sizes[0]).toBe(sizes[1]);
-    expect(sizes[2]).toBeLessThanOrEqual(46);
-    expect(sizes[3]).toBe(sizes[2]);
+    expect(sizes[0]).toBeLessThanOrEqual(46);
+    expect(sizes[1]).toBe(sizes[0]);
     await $(more).click();
     await waitForCount(items, 2);
     await expect($(more)).toHaveAttribute("aria-expanded", "true");
@@ -4225,7 +4221,6 @@ describe("todo: tabs of task details (T-10)", () => {
     expect(await count(tabs)).toBe(0);
     await expect($("#todo-detail")).not.toBeDisplayed();
     await expect($("#todo-more")).not.toBeDisplayed();
-    await expect($("#todo-orca-open")).not.toBeDisplayed();
     expect(await count("#todo-tool-claude, #todo-claude, #todo-back")).toBe(0);
     await rowOf("Write report").click();
     await expect($("#todo-side")).toBeDisplayed();
@@ -4306,17 +4301,16 @@ describe("todo: tabs of task details (T-10)", () => {
     expect(await selectedTitle()).toBe("Write report");
     expect(await nameOfDetail()).toBe("Write report");
     await expect($("#todo-more")).toBeDisplayed();
-    await expect($("#todo-orca-open")).toBeDisplayed();
   });
 
-  it("puts the buttons of the selected tab at the right end of the row of tabs", async () => {
+  it("puts the button of the selected tab at the right end of the row of tabs, and the detail has no way to hand the task to Orca", async () => {
     await openWork();
     await rowOf("Write report").click();
-    const [tools, strip, orca, more] = await Promise.all(["#todo-tools", "#todo-tabs", "#todo-orca-open", "#todo-more"].map(rect));
-    expect(strip.right).toBeLessThanOrEqual(orca.left);
-    expect(orca.right).toBeLessThanOrEqual(more.left);
+    const [tools, strip, more] = await Promise.all(["#todo-tools", "#todo-tabs", "#todo-more"].map(rect));
+    expect(strip.right).toBeLessThanOrEqual(more.left);
     expect(more.right).toBeLessThanOrEqual(tools.right);
-    expect(await browser.execute(() => document.querySelector("#todo-tools > #todo-orca-open") !== null && document.querySelector("#todo-tools > #todo-more") !== null)).toBe(true);
+    expect(await browser.execute(() => document.querySelector("#todo-tools > #todo-more") !== null)).toBe(true);
+    expect(await count('#todo-orca-open, #todo-handoff, #todo-side [aria-label="Orca に渡す"]')).toBe(0);
   });
 
   it("selects a tab when it is pressed, and draws its detail", async () => {
@@ -4375,7 +4369,6 @@ describe("todo: tabs of task details (T-10)", () => {
     await expect($("#todo")).toHaveElementClass("side-off");
     await expect($("#todo-detail")).not.toBeDisplayed();
     await expect($("#todo-more")).not.toBeDisplayed();
-    await expect($("#todo-orca-open")).not.toBeDisplayed();
     expect(await count(ROWS)).toBe(2);
   });
 

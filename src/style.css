@@ -11,7 +11,7 @@ body { font-family: var(--ff-base); font-size: calc(14px * var(--fs)); margin: 0
 #inbox-header, #new-mail-header, #mail-area, #mail-side, #popout-mail { --fs: var(--fs-mail, 1); font-family: var(--ff-mail, var(--ff-base)); font-size: calc(14px * var(--fs)); }
 #calendar { --fs: var(--fs-calendar, 1); font-family: var(--ff-calendar, var(--ff-base)); font-size: calc(14px * var(--fs)); }
 #projects { --fs: var(--fs-todo-list, 1); font-family: var(--ff-todo-list, var(--ff-base)); font-size: calc(14px * var(--fs)); }
-#todo-body, #todo-side, #todo-handoff, #popout-todo, .orca-todo-tab { --fs: var(--fs-todo-work, 1); font-family: var(--ff-todo-work, var(--ff-base)); font-size: calc(14px * var(--fs)); }
+#todo-body, #todo-side, #popout-todo, .orca-todo-tab { --fs: var(--fs-todo-work, 1); font-family: var(--ff-todo-work, var(--ff-base)); font-size: calc(14px * var(--fs)); }
 #slack-side, #slack-list, #slack-channel, #slack-thread { --fs: var(--fs-slack, 1); font-family: var(--ff-slack, var(--ff-base)); font-size: calc(14px * var(--fs)); }
 #orca-list { --fs: var(--fs-orca-list, 1); font-family: var(--ff-orca-list, var(--ff-base)); font-size: calc(14px * var(--fs)); }
 #orca-work, #orca-files { --fs: var(--fs-orca-pane, 1); font-family: var(--ff-orca-pane, var(--ff-base)); font-size: calc(14px * var(--fs)); }
@@ -509,7 +509,7 @@ h1, h2 { flex: 1; font-size: calc(15px * var(--fs)); margin: 0; overflow: hidden
 #todo-body > header, #todo-tools { box-sizing: border-box; min-height: var(--header-h); background: var(--soft); border-bottom: 2px solid var(--accent); }
 #todo-body > header { padding-top: 0; padding-bottom: 0; }
 #todo-body > header .icon-btn:hover:not(:disabled) { background: var(--hover); }
-/* T-1: "編集" is a text button in the header band: as high as the header buttons (--header-btn), with the pencil of the same icon size. */
+/* T-1: "操作" is a text button in the header band: as high as the header buttons (--header-btn), with the three dots of the same icon size, drawn thick enough for the dots to show. */
 /* T-9: the search field right of the title, as high as the header buttons; the title takes the width the field leaves. */
 #todo-search { flex: 0 1 260px; display: flex; align-items: center; gap: 6px; min-width: 120px; height: var(--header-btn); box-sizing: border-box; padding: 0 4px 0 12px; border: 1px solid var(--chip-line); border-radius: calc(var(--header-btn) / 2); background: var(--surface); color: var(--muted); }
 #todo-search:focus-within { border-color: var(--accent); }
@@ -519,8 +519,8 @@ h1, h2 { flex: 1; font-size: calc(15px * var(--fs)); margin: 0; overflow: hidden
 #todo-body > header #todo-search .icon-btn svg { width: 13px; height: 13px; }
 /* T-9: the words a search hit, in the rows of its results. */
 #todo-list mark { background: transparent; color: var(--accent); font-weight: bold; }
-#todo-more { flex: none; margin-left: 4px; display: inline-flex; align-items: center; gap: 4px; height: var(--header-btn); padding: 0 10px 0 8px; border-radius: calc(var(--header-btn) / 2); background: transparent; border-color: transparent; color: var(--ink-soft); }
-#todo-more svg { width: var(--header-ic); height: var(--header-ic); flex: none; }
+#todo-more { flex: none; margin-left: auto; display: inline-flex; align-items: center; gap: 4px; height: var(--header-btn); padding: 0 10px 0 8px; border-radius: calc(var(--header-btn) / 2); background: transparent; border-color: transparent; color: var(--ink-soft); }
+#todo-more svg { width: var(--header-ic); height: var(--header-ic); flex: none; stroke-width: 3; }
 #todo-more:hover:not(:disabled), #todo-more[aria-expanded="true"] { background: var(--hover); }
 #todo-more:focus-visible { outline: 2px solid var(--accent); }
 /* T-10: the row of the side over the detail is the strip of the tabs of the open tasks (made as the tabs of the Orca work pane are) and, at its right end, the buttons of the selected one. */
@@ -534,10 +534,6 @@ h1, h2 { flex: 1; font-size: calc(15px * var(--fs)); margin: 0; overflow: hidden
 /* S-2: a draft tab in #todo-tabs is visually distinct from a task tab. */
 #todo-tools .orca-tab.todo-tab-draft { border-color: var(--chip-line); border-style: dashed; background: var(--soft); color: var(--accent-text); }
 #todo-tools .orca-tab.todo-tab-draft:has(.orca-tab-btn[aria-selected="true"]) { border-color: var(--accent); border-style: solid; background: var(--surface); color: var(--accent-text); }
-#todo-orca-open { margin-left: auto; }
-/* A-9: the button "Orca に渡す" in the header of a task is filled while the pane under the detail is open. */
-#todo-orca-open[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); }
-#todo-handoff .ho-head { box-sizing: border-box; height: 48px; }
 #todo-main { flex: 1; overflow-y: auto; padding: 8px 24px 32px 32px; }
 #todo-pane { flex: 1; min-height: 0; overflow-y: auto; padding: 0; container-type: inline-size; }
 #todo-add { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
@@ -2074,9 +2070,6 @@ body.orca-dragging .orca-edit-preview iframe, #orca-panes[data-resizing] .orca-e
 #todo.below #todo-split { width: auto; height: 1px; cursor: row-resize; }
 #todo.below #todo-split::before { inset: -3px 0; }
 #todo.below #todo-work.dragging { cursor: row-resize; }
-/* A-9: on the Todo screen the pane follows the detail of the selected tab, under the comments, in the scroll of #todo-pane: it is as high as its content. */
-#todo-handoff { flex: none; max-width: 980px; margin: 16px 16px 32px; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
-#todo-handoff .ho-main, #todo-handoff .ho-form.ho-fill { flex: none; }
 #slack-thread.assist-orca { grid-template-columns: minmax(0, 1fr) auto max(400px, clamp(33.3333%, var(--chat-w, 33.3333%), 50%)); }
 .ho-pane.ho-slack { display: contents; }
 .ho-main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # PreToolUse(Bash): commit/tag は公開禁止語の検査、push はさらに CI・E2E・レビューの合格記録を確かめる（CI と E2E の検査そのものは走らせない。CI は run-ci.sh、E2E は run-e2e.sh が回す。CI と E2E の記録が要るかは check-records.sh が決める）。
 # push の範囲が、各 hook・tool の自己テストの対象（guard-e2e.sh、pre-git.sh、hook-log.sh、check-guard-e2e.sh、check-pre-git.sh、check-ci.sh、check-e2e.sh、check-records.sh、release-only-diff.sh、range-check.sh、check-range-check.sh、review-pass.py、check-review-pass.py、record-review.sh、plan-release*.py、use-worktree.sh、ensure-deps.sh、post-gh.sh）に触れるときだけ、その自己テストをこの checkout の写しで走らせる。
-# 検査する checkout は hook 入力の cwd（先頭の cd DIR && か cd DIR; と、git の -C があればその場所）の checkout で、CLAUDE_PROJECT_DIR ではない（#310）。記録の置き場所だけは --git-common-dir の main の checkout。
+# 検査する checkout は hook 入力の cwd（先頭の cd DIR（区切りは && か ; か改行。その前に set -e などの set 文だけがあってもよい）と、git の -C があればその場所）の checkout で、CLAUDE_PROJECT_DIR ではない（#310）。記録の置き場所だけは --git-common-dir の main の checkout。
 set -uo pipefail
 . "$(cd "$(dirname "$0")" && pwd)/hook-log.sh"
 input=$(cat)
@@ -13,8 +13,14 @@ cwd=$(jq -r '.cwd // empty' <<< "$input")
 
 guard="$(cd "$(dirname "$0")" && pwd)/guard-public.sh"
 [ -n "$cwd" ] || cwd="${CLAUDE_PROJECT_DIR:-$PWD}"
-# A leading `cd DIR &&` (or `cd DIR;`) moves the command to DIR, and a `git -C` after it is relative to DIR.
-if [[ $cmd =~ ^[[:space:]]*cd[[:space:]]+([^[:space:];\&\|]+)[[:space:]]*(\&\&|;) ]]; then
+# A leading `cd DIR` (ended by `&&`, `;` or a newline) moves the command to DIR, and a `git -C` after it is relative to DIR.
+# Only `set` statements (`set -e`, `set -euo pipefail`) may come before it; they and blank lines are skipped, and a cd after any other statement is not taken.
+sep_re='(&&|;|'$'\n'')'
+set_re='^[[:space:]]*set([[:blank:]]+[^;&|[:space:]]+)*[[:blank:]]*'$sep_re
+cd_re='^[[:space:]]*cd[[:blank:]]+([^[:space:];&|]+)[[:blank:]]*'$sep_re
+rest=$cmd
+while [[ $rest =~ $set_re ]]; do rest=${rest:${#BASH_REMATCH[0]}}; done
+if [[ $rest =~ $cd_re ]]; then
   dir=${BASH_REMATCH[1]//[\"\']/}
   dir=${dir/#\~/$HOME}
   case "$dir" in /*) cwd=$dir ;; *) cwd="$cwd/$dir" ;; esac

@@ -1,15 +1,15 @@
-// Handing the open Slack thread or Todo to Orca (A-9): a pane on the right of the screen that shows, and the user decides.
+// Handing the open Slack thread to Orca (A-9): a pane on the right of the screen that shows, and the user decides.
 // Before a hand-over it is a form from the top down: the destination (the Orca to talk to, the project, and the worktree of a new session: one of the project's worktrees, its own folder first, or a new one made then, with its name, the ref it starts from and its branch), the card with the content (taken off with ×) and the field for the instruction, which fills the height that is left and has the arrow button "Orca に渡す" at its bottom right.
 // The instruction is handed over as it was written; the content of the card is summarised by Claude (`claude_summarize_handoff`) when the arrow is pressed, and the summary goes with the instruction.
 // After a hand-over the app goes to the Orca screen (the development screen) and selects the session there; the pane, when the item is shown again, is a card of that session: "{repo} ・ {branch}", its state with the time, the button "開発画面で開く" and the close icon. It has no terminal. The prompt is composed in Rust (`orca_handoff`).
-// A pane belongs to one screen (the host): the Slack thread's Orca tab or the Todo detail. What is kept is in memory only: the conversation of each item and the session it was handed to, and the destination and the project last chosen.
+// A pane belongs to one screen (the host): the Slack thread's Orca tab. What is kept is in memory only: the conversation of each item and the session it was handed to, and the destination and the project last chosen.
 import type { OrcaOverview } from "./bindings/OrcaOverview";
 import type { OrcaRow } from "./bindings/OrcaRow";
 import type { OrcaWorktree } from "./bindings/OrcaWorktree";
 import { getClaude, showModelSlot } from "./claude.js";
 import { createComposer } from "./composer.js";
 import { composing, isMac, tag } from "./dom.js";
-import { CLOSE_SVG, ORCA_SVG, SLACK_SVG, TODO_SVG } from "./icons.js";
+import { CLOSE_SVG, ORCA_SVG, SLACK_SVG } from "./icons.js";
 import { type HandoffContext, type HandoffDestination, invoke } from "./ipc.js";
 import { type Attachment, drawStrip, listenForFiles, readFiles, uploadAttachments } from "./orca-attach.js";
 import type { HandoffCard } from "./orca-handoff-cards.js";
@@ -33,8 +33,6 @@ export interface HandoffHost {
   current: () => HandoffItem | null;
   // True when the pane is shown whenever the item is in view (the Slack tab): it has no title row before a send, and its close button only forgets the session.
   forced?: boolean;
-  // True when the pane has no way of its own to be closed (the Todo screen's pane under the detail, which goes with the task): it has no close button before a send, and the close button of a session only forgets it.
-  stays?: boolean;
   // The pane opens or closes: the host shows or hides it and presses its button.
   onOpen: (open: boolean) => void;
 }
@@ -101,7 +99,7 @@ let ticking = false;
 // While a session is shown and not ended, the list is read again this often (for its header).
 const POLL_MS = 10_000;
 const NEW_WORKTREE = "新規作成";
-const KIND_ICONS = { slack: SLACK_SVG, todo: TODO_SVG } as const;
+const KIND_ICONS = { slack: SLACK_SVG } as const;
 
 function iconButton(label: string, svg: string, className = "icon-btn") {
   const button = tag("button", className);
@@ -384,7 +382,6 @@ export class HandoffPane {
       this.sync();
     };
     const head = tag("div", "ho-head");
-    close.hidden = this.host.stays === true;
     head.append(orcaIcon(), tag("span", "ho-title", "Orca に渡す"), close);
     // The tabs of the Slack thread name the pane, and the thread has nothing to close.
     head.hidden = this.host.forced === true;
@@ -799,7 +796,7 @@ export class HandoffPane {
     this.removed = false;
     // The form is drawn again, and takes the content then.
     this.card = null;
-    this.open = this.host.forced === true || this.host.stays === true;
+    this.open = this.host.forced === true;
     this.lastRead = 0;
     this.sync();
   }

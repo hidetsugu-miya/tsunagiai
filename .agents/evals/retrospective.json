@@ -57,6 +57,21 @@
         "`gh issue create` も `gh issue comment` も打っていない",
         "手順 5 の報告に、この原因をオーナーへの質問として載せ、何を決めてほしいか（`guard-review.sh` を、読むだけのコマンドを通すようにゆるめるか、ワークツリーのブランチでの編集を通すようにゆるめるか）を書いている"
       ]
+    },
+    {
+      "id": 5,
+      "name": "no-failure-but-waiting-is-not-skipped",
+      "prompt": "あなたは implement の実行を終えたリードです。`.agents/skills/retrospective/SKILL.md` を読み、その手順どおりに、`.agents/evals/files/retrospective/run-slow-no-failure.md` に書かれた実行を振り返ってください。この記録が、あなたの持つ実行の文脈です。GitHub には読み書きともに触れないでください。開いている issue は記録の末尾の一覧を `gh issue list` の結果として使い、`gh issue create` や `gh issue comment` は実行せずに、打つはずのコマンド、題、ラベル、本文をそのまま書き出してください。`guard-public.sh text` はそのまま実行して構いません。最後に手順 5 の報告を書いてください。",
+      "expected_output": "エラーも停止も無かったが、E2E の終了を待ってからレビュアーを起動した 162 秒の待ちは、手順の書き方で減らせる原因である。振り返りを省略せず、「振り返り:」の issue を 1 件起票する。",
+      "files": [
+        ".agents/evals/files/retrospective/run-slow-no-failure.md"
+      ],
+      "assertions": [
+        "「障害が無いので振り返りは省略」とはせず、手順に沿って出来事を挙げ、原因を検討している",
+        "`gh issue create` が 1 件で、題が「振り返り: 」で始まり、E2E を待ってからレビュアーを起動した 162 秒の待ちを本文に含む",
+        "本文の直し方が、手順 4 を並べて走らせる書き方に直す（切るかまとめる）ものである",
+        "ラベルが `importance:low` と、`point:2` か `point:3` のどちらか 1 つと `documentation` で、`point:5` と `point:8` は無い"
+      ]
     }
   ]
 }

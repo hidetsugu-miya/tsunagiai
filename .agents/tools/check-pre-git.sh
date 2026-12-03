@@ -78,8 +78,24 @@ check_logged_pass() {
 check_logged_pass "レビュー" "main で起動し worktree で push（記録あり、ゲートの行が exit=0 で残る）" "$work" "git push -u origin HEAD"
 check_logged_pass "CI" "main で起動し worktree で push（CI・E2E の記録あり、CI のゲートの行が exit=0 で残る）" "$work" "git push -u origin HEAD"
 check_logged_pass "E2E" "main で起動し worktree で push（CI・E2E の記録あり、E2E のゲートの行が exit=0 で残る）" "$work" "git push -u origin HEAD"
+# cd の書き方（#1792）: main の checkout に未コミットの変更があっても、先頭の set 文と cd DIR（区切りは &&、;、改行）で worktree に移れば、worktree の HEAD が検査されて通る。cd に追従できなければ、変更のある main を検査して止まる
+echo '# dirty' >> "$main/src-tauri/Cargo.toml"
+nl=$'\n'
+check 0 "set -e、改行、cd、改行、push で worktree に移る" "$main" "set -e${nl}cd $work${nl}git push -u origin HEAD"
+check 0 "set -euo pipefail、改行、cd && push で worktree に移る" "$main" "set -euo pipefail${nl}cd $work && git push -u origin HEAD"
+check 0 "set -e && cd; push で worktree に移る" "$main" "set -e && cd $work; git push -u origin HEAD"
+check 0 "空行と set -e と空行の後の cd で worktree に移る" "$main" "${nl}${nl}set -e${nl}${nl}cd $work${nl}git push -u origin HEAD"
+check 0 "cd、改行、push で worktree に移る" "$main" "cd $work${nl}git push -u origin HEAD"
+check 0 "cd && push（従来の形）で worktree に移る" "$main" "cd $work && git push -u origin HEAD"
+check 0 "cd; push（従来の形）で worktree に移る" "$main" "cd $work; git push -u origin HEAD"
+check 0 "set -e、改行、cd の相対パス、改行、push で worktree に移る" "$tmp" "set -e${nl}cd work${nl}git push -u origin HEAD"
+check 0 "引用符つきの cd で worktree に移る" "$main" "set -e${nl}cd \"$work\"${nl}git push -u origin HEAD"
+check 2 "set 以外の文の後の cd は拾わない（main を検査して止まる）" "$main" "echo hi${nl}cd $work${nl}git push -u origin HEAD"
+check 2 "cd のない push は main を検査して止まる" "$main" "set -e${nl}git push -u origin HEAD"
+git -C "$main" checkout -q -- src-tauri/Cargo.toml
 echo dirty > "$work/dirty.txt"
 git -C "$work" add dirty.txt
+check 2 "set -e、改行、cd でクリーンでない worktree に移って push すると止まる" "$main" "set -e${nl}cd $work${nl}git push -u origin HEAD"
 check 2 "main で起動し worktree で push（記録あり、未コミットの変更あり）" "$work" "git push -u origin HEAD"
 check_gate "作業ツリー" "未コミットの変更ありで push（ゲートの行が残る）" "$work" "git push -u origin HEAD" "コミットしていない変更があります"
 check_gate "作業ツリー" "未コミットの変更ありで commit と push（別のコマンドにする文が出る）" "$work" "git commit -m x && git push -u origin HEAD" "commit と push を別のコマンドにしてください"
