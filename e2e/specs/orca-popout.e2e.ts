@@ -3,6 +3,7 @@
 import type { OrcaDiffRow } from "../../ts/bindings/OrcaDiffRow";
 import type { OrcaFileDiff } from "../../ts/bindings/OrcaFileDiff";
 import type { OrcaFileText } from "../../ts/bindings/OrcaFileText";
+import type { OrcaGitChange } from "../../ts/bindings/OrcaGitChange";
 import type { OrcaSaved } from "../../ts/bindings/OrcaSaved";
 import type { PopoutTab } from "../../ts/bindings/PopoutTab";
 import { charBoxes, CONTENT, typeIn, waitForText } from "../orca-support";
@@ -1112,6 +1113,32 @@ describe("orca: the window of a tab (A-46)", () => {
       await expect($("#orca-files-mode-todo")).not.toBeDisplayed();
       expect(await callsOf("todoist_cached")).toEqual([]);
       expect(await callsOf("todoist_load")).toEqual([]);
+    });
+
+    it("refreshes git change marks without re-listing folders on the 10s clock in files mode, and re-lists on focus (#1684)", async () => {
+      await openWindow(shell, {
+        orca_terminal_read: ["$"],
+        orca_files_list: rootDir,
+        orca_files_ignored: [],
+        orca_files_changes: [],
+        ...timers({ orcaClock: 500 }),
+      });
+
+      await $('#popout-modes .orca-tab-mode[data-mode="files"]').click();
+      await waitForCount('#orca-files-tree .orca-file[data-path="README.md"]', 1);
+      await waitForCalls("orca_files_changes");
+
+      const list = await mock("orca_files_list", rootDir);
+      const changes = await mock("orca_files_changes", [{ path: "README.md", mark: "changed" }] satisfies OrcaGitChange[]);
+      await waitForCalls(changes);
+      await browser.waitUntil(
+        async () => (await browser.execute(() => document.querySelector<HTMLElement>('#orca-files-tree .orca-file[data-path="README.md"]')?.dataset.change ?? null)) === "changed",
+        { timeoutMsg: "the clock never updated the change mark" },
+      );
+      expect(await callsOf(list)).toEqual([]);
+
+      await browser.execute(() => window.dispatchEvent(new Event("focus")));
+      expect(await waitForCalls(list)).toEqual([{ path: "/work/example-app", dir: "", ignored: false, environment: null }]);
     });
   });
 
