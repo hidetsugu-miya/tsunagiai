@@ -135,6 +135,7 @@ let fail: (e: unknown) => void = () => {};
 let definition: (query: DefinitionQuery) => void = () => {};
 let serve: (target: string | null, project: string, path: string, server: string) => void = () => {};
 let mayAsk: (target: string | null, path: string, server: string) => boolean = () => true;
+let closePreviewTab: (id: string) => void = () => {};
 
 export const nameOf = (relative: string) => relative.slice(relative.lastIndexOf("/") + 1);
 
@@ -377,13 +378,19 @@ async function drawPreview(f: EditorFile) {
     if (turn !== f.previewTurn) return;
     const frame = tag("iframe");
     frame.setAttribute("sandbox", "allow-scripts allow-same-origin");
-    frame.src = address;
-    f.previewFrame = frame;
+    let origin: string | null = null;
     try {
-      f.previewOrigin = new URL(address).origin;
+      origin = new URL(address).origin;
     } catch {
-      f.previewOrigin = null;
+      origin = null;
     }
+    f.previewFrame = frame;
+    f.previewOrigin = origin;
+    frame.onload = () => {
+      if (f.previewFrame !== frame || origin === null) return;
+      frame.contentWindow?.postMessage({ type: "tsunagiai:ready", canReply: f.replyTerminal !== null }, origin);
+    };
+    frame.src = address;
     f.preview.replaceChildren(frame);
   } catch (e) {
     if (turn !== f.previewTurn) return;
@@ -941,12 +948,60 @@ export function showEditors(placements: { id: string; host: HTMLElement }[]) {
   }
 }
 
-export function initOrcaEditor(on: { changed: () => void; error: (e: unknown) => void; definition: (query: DefinitionQuery) => void; serve: (target: string | null, project: string, path: string, server: string) => void; mayAsk: (target: string | null, path: string, server: string) => boolean }) {
+// Handles generic preview-tab bridge messages (`tsunagiai:ping` and `tsunagiai:reply`, A-45) strictly verifying both `event.source` and `event.origin` against an active preview iframe.
+function handlePreviewMessage(event: MessageEvent) {
+  let target: EditorFile | null = null;
+  for (const f of files.values()) {
+    if (f.previewFrame !== null && f.previewFrame.contentWindow === event.source && f.previewOrigin !== null && event.origin === f.previewOrigin) {
+      target = f;
+      break;
+    }
+  }
+  if (target === null || target.previewFrame === null || target.previewOrigin === null) return;
+  const data = event.data;
+  if (typeof data !== "object" || data === null || typeof (data as { type?: unknown }).type !== "string") return;
+  const frame = target.previewFrame;
+  const origin = target.previewOrigin;
+  const type = (data as { type: string }).type;
+  if (type === "tsunagiai:ping") {
+    frame.contentWindow?.postMessage({ type: "tsunagiai:ready", canReply: target.replyTerminal !== null }, origin);
+    return;
+  }
+  if (type !== "tsunagiai:reply") return;
+  const terminal = target.replyTerminal;
+  if (terminal === null) {
+    frame.contentWindow?.postMessage({ type: "tsunagiai:reply-result", ok: false, error: "返信先のターミナルが紐づいていません" }, origin);
+    return;
+  }
+  const text = (data as { text?: unknown }).text;
+  if (typeof text !== "string") {
+    frame.contentWindow?.postMessage({ type: "tsunagiai:reply-result", ok: false, error: "返信テキストが正しくありません" }, origin);
+    return;
+  }
+  const keepOpen = (data as { keepOpen?: unknown }).keepOpen === true;
+  const id = target.id;
+  const environment = target.target;
+  void invoke("orca_preview_reply", { environment, terminal, text }).then(
+    () => {
+      if (target.previewFrame === frame) frame.contentWindow?.postMessage({ type: "tsunagiai:reply-result", ok: true }, origin);
+      if (!keepOpen) closePreviewTab(id);
+    },
+    (e) => {
+      const error = e instanceof Error ? e.message : String(e);
+      if (target.previewFrame === frame) frame.contentWindow?.postMessage({ type: "tsunagiai:reply-result", ok: false, error }, origin);
+      fail(e);
+    },
+  );
+}
+
+export function initOrcaEditor(on: { changed: () => void; error: (e: unknown) => void; definition: (query: DefinitionQuery) => void; serve: (target: string | null, project: string, path: string, server: string) => void; mayAsk: (target: string | null, path: string, server: string) => boolean; closePreviewTab?: (id: string) => void }) {
   changed = on.changed;
   fail = on.error;
   definition = on.definition;
   serve = on.serve;
   mayAsk = on.mayAsk;
+  closePreviewTab = on.closePreviewTab ?? (() => {});
+  window.addEventListener("message", handlePreviewMessage);
   document.addEventListener("selectionchange", placeRichBands);
   // The Command key pressed over a name that the mouse is on starts the wait; its release, and the window losing the focus, take every underline away.
   document.addEventListener("keydown", (e) => {

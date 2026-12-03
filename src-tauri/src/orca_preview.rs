@@ -5,10 +5,10 @@
 //! The bytes of a file, a path and a token are in no log line and no file of the app.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     future::Future,
     net::SocketAddr,
-    sync::{Arc, Mutex, PoisonError},
+    sync::{Arc, Mutex, OnceLock, PoisonError},
     time::Duration,
 };
 
@@ -798,6 +798,134 @@ pub async fn orca_preview_check(
     host_of(&path, environment.as_deref()).await.map(|_| ())
 }
 
+const ENTER: &str = "\r";
+const ENTER_PAUSE: Duration = Duration::from_millis(250);
+const PASTE_START: &str = "\x1b[200~";
+const PASTE_END: &str = "\x1b[201~";
+
+/// Strips control characters (including ESC paste-end sequences and C1 controls) while normalizing line endings to `\n` and tabs to spaces.
+fn clean_reply(text: &str) -> String {
+    text.replace("\r\n", "\n")
+        .replace('\r', "\n")
+        .chars()
+        .filter_map(|c| match c {
+            '\n' => Some('\n'),
+            '\t' => Some(' '),
+            c if c.is_control() => None,
+            c => Some(c),
+        })
+        .collect()
+}
+
+/// Wraps `text` as a single bracketed paste after stripping control characters, enforcing non-empty content and `orca::TEXT_LIMIT`.
+pub fn paste_of_reply(text: &str) -> Result<String, String> {
+    let cleaned = clean_reply(text);
+    if cleaned.trim().is_empty() {
+        return Err("返信が空です".to_owned());
+    }
+    let paste = format!("{PASTE_START}{cleaned}{PASTE_END}");
+    if paste.chars().count() > crate::orca::TEXT_LIMIT {
+        return Err(format!(
+            "返信が長すぎます（印を入れて {} 文字までです）",
+            crate::orca::TEXT_LIMIT
+        ));
+    }
+    Ok(paste)
+}
+
+fn sending_replies() -> &'static Mutex<HashSet<(String, String)>> {
+    static SENDING: OnceLock<Mutex<HashSet<(String, String)>>> = OnceLock::new();
+    SENDING.get_or_init(Default::default)
+}
+
+struct ReplyGuard {
+    key: (String, String),
+}
+
+impl ReplyGuard {
+    fn acquire(environment: &str, terminal: &str) -> Result<Self, String> {
+        let key = (environment.to_owned(), terminal.to_owned());
+        let mut set = sending_replies()
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if !set.insert(key.clone()) {
+            return Err("この端末への返信を送信中です".to_owned());
+        }
+        Ok(Self { key })
+    }
+}
+
+impl Drop for ReplyGuard {
+    fn drop(&mut self) {
+        sending_replies()
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&self.key);
+    }
+}
+
+/// Validates and delivers a generic preview reply into the calling Orca terminal (A-45).
+async fn deliver_preview_reply(
+    environment: Option<&str>,
+    terminal: &str,
+    text: &str,
+    check_pin: impl FnOnce(&str) -> Result<(), String>,
+    is_terminal_listed: impl AsyncFnOnce(&str, &str) -> Result<bool, String>,
+    send: impl AsyncFnOnce(&str, &str, String) -> Result<(), String>,
+) -> Result<(), String> {
+    check_terminal(terminal)?;
+    let env_name = environment
+        .filter(|e| !e.is_empty())
+        .unwrap_or(crate::formation::LOCAL);
+    if env_name.starts_with("ssh:") {
+        return Err("SSH ホストの端末には返信できません".to_owned());
+    }
+    if env_name != crate::formation::LOCAL {
+        check_pin(env_name)?;
+    }
+    let paste = paste_of_reply(text)?;
+    let _guard = ReplyGuard::acquire(env_name, terminal)?;
+    if !is_terminal_listed(env_name, terminal).await? {
+        return Err("呼び出し元の端末が Orca の一覧に見つかりません".to_owned());
+    }
+    send(env_name, terminal, paste).await
+}
+
+/// Sends a generic text reply from a preview tab back to the calling Orca terminal (A-45).
+#[tauri::command]
+pub async fn orca_preview_reply(
+    app: AppHandle,
+    environment: Option<String>,
+    terminal: String,
+    text: String,
+) -> Result<(), String> {
+    let config = crate::auth::config_dir(&app)?;
+    deliver_preview_reply(
+        environment.as_deref(),
+        &terminal,
+        &text,
+        |env_name| {
+            let pins = crate::formation_remote::pins(&config)?;
+            if pins.contains_key(env_name) {
+                Ok(())
+            } else {
+                Err("保存した環境の鍵がまだ確認されていません".to_owned())
+            }
+        },
+        async |env_name, handle| {
+            let env_opt = (env_name != crate::formation::LOCAL).then_some(env_name.to_owned());
+            let h = handle.to_owned();
+            crate::orca::blocking(move || crate::orca::terminal_listed(&h, env_opt.as_deref()))
+                .await
+        },
+        async |env_name, handle, paste| {
+            crate::orca::type_in_steps(env_name, handle, &[paste, ENTER.to_owned()], ENTER_PAUSE)
+                .await
+        },
+    )
+    .await
+}
+
 /// The error of the tool when neither way worked: what the daemon of a saved environment's PC answered, and what the app of this PC answered. Both are fixed words of ours, never what a file or a request held.
 pub fn open_failed(pushed: &str, local: &str) -> String {
     format!(
@@ -1276,6 +1404,101 @@ mod tests {
             open_push(&format!("{long}a"), "a.html", None).unwrap_err(),
             NOT_WORKTREE
         );
+    }
+
+    #[test]
+    fn paste_of_reply_strips_control_chars_and_enforces_non_empty_and_limit() {
+        assert_eq!(paste_of_reply("  \n\t ").unwrap_err(), "返信が空です");
+        let pasted = paste_of_reply("line1\r\n\t\x1b[201~line2\x00").unwrap();
+        assert_eq!(
+            pasted,
+            format!("{PASTE_START}line1\n [201~line2{PASTE_END}")
+        );
+        let max_body =
+            crate::orca::TEXT_LIMIT - PASTE_START.chars().count() - PASTE_END.chars().count();
+        assert!(paste_of_reply(&"a".repeat(max_body)).is_ok());
+        assert!(paste_of_reply(&"a".repeat(max_body + 1)).is_err());
+    }
+
+    #[tokio::test]
+    async fn deliver_preview_reply_checks_terminal_ssh_pin_listing_and_sends_paste() {
+        let err = deliver_preview_reply(
+            None,
+            "bad",
+            "ok",
+            |_| Ok(()),
+            async |_, _| Ok(true),
+            async |_, _, _| Ok(()),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err, BAD_TERMINAL);
+
+        let err = deliver_preview_reply(
+            Some("ssh:host"),
+            "term_1",
+            "ok",
+            |_| Ok(()),
+            async |_, _| Ok(true),
+            async |_, _, _| Ok(()),
+        )
+        .await
+        .unwrap_err();
+        assert!(err.contains("SSH"), "{err}");
+
+        let err = deliver_preview_reply(
+            Some("Studio"),
+            "term_1",
+            "ok",
+            |_| Err("未ピン".into()),
+            async |_, _| Ok(true),
+            async |_, _, _| Ok(()),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err, "未ピン");
+
+        let err = deliver_preview_reply(
+            None,
+            "term_1",
+            "ok",
+            |_| Ok(()),
+            async |_, _| Ok(false),
+            async |_, _, _| Ok(()),
+        )
+        .await
+        .unwrap_err();
+        assert!(err.contains("見つかりません"), "{err}");
+
+        let sent = Arc::new(Mutex::new(None));
+        let sent_ref = sent.clone();
+        deliver_preview_reply(
+            Some("Studio"),
+            "term_ok",
+            "hello",
+            |_| Ok(()),
+            async |_, _| Ok(true),
+            async move |env, handle, paste| {
+                *sent_ref.lock().unwrap() = Some((env.to_owned(), handle.to_owned(), paste));
+                Ok(())
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            *sent.lock().unwrap(),
+            Some((
+                "Studio".to_owned(),
+                "term_ok".to_owned(),
+                format!("{PASTE_START}hello{PASTE_END}")
+            ))
+        );
+
+        // Concurrent send to the same terminal is refused while a guard is held.
+        let _guard = ReplyGuard::acquire("local", "term_busy").unwrap();
+        assert!(ReplyGuard::acquire("local", "term_busy").is_err());
+        drop(_guard);
+        assert!(ReplyGuard::acquire("local", "term_busy").is_ok());
     }
 
     #[test]

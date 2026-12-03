@@ -2735,7 +2735,16 @@ export function initOrca() {
   });
   initSplit($("orca"), $("orca-split"), { side: "left", min: 0.15, max: 0.5, initial: 0.19, property: "--list-w" });
   initSplit($("orca"), $("orca-files-split"), { side: "right", min: 0.15, max: 0.4, initial: 0.22, property: "--files-w" });
-  initOrcaEditor({ changed: draw, error: (e) => showFailure("orca", e), definition: askDefinition, serve: (target, project, path, server) => void ensureServer({ target, project, path }, server), mayAsk });
+  initOrcaEditor({
+    changed: draw,
+    error: (e) => showFailure("orca", e),
+    definition: askDefinition,
+    serve: (target, project, path, server) => void ensureServer({ target, project, path }, server),
+    mayAsk,
+    closePreviewTab: (id) => {
+      void closeFile(id).then(() => draw());
+    },
+  });
   initLsp({ changed: ({ target, project }) => resolveServers(target, project), started: followLsp });
   initDefinition({ open: openPlace });
   initDatabaseTabs({ lost: (id, error) => void lostConnection(id, error) });

@@ -331,6 +331,7 @@ const answers = {
   },
   decision_page_image: `data:image/svg+xml,${encodeURIComponent("<svg xmlns='http://www.w3.org/2000/svg' width='600' height='300'><rect width='600' height='300' fill='#99cccc'/></svg>")}`,
   decision_page_answer: null,
+  orca_preview_reply: null,
   // A-37 (#893): no PC has the owner's consent yet; a spec that needs one gives `formationConsent` of e2e/support.ts, and one that presses 「同意する」 or 「取り消す」 mocks `formation_consent` or `formation_consent_revoke`.
   formation_consents: [],
   // A-37: the Claude Code profiles of a PC; a spec that wants some mocks `formation_profiles`.
