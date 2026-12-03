@@ -2,13 +2,13 @@
 import type { TaskItem } from "./bindings/TaskItem";
 import { composing, onEnter, tag } from "./dom.js";
 import { addDays, isoDate, pad2, WEEKDAYS } from "./format.js";
-import { CLOCK_SVG, CLOSE_SVG, COMMENT_SVG, COPY_SVG, DATE_SVG, FLAG_SVG, FOLDER_SVG, MAIL_SVG, OUTDENT_SVG, PLUS_SVG, RETURN_SVG, SUB_SVG, TAG_SVG, withClass } from "./icons.js";
+import { BELL_SVG, CLOCK_SVG, CLOSE_SVG, COMMENT_SVG, COPY_SVG, DATE_SVG, FLAG_SVG, FOLDER_SVG, MAIL_SVG, OUTDENT_SVG, PLUS_SVG, RETURN_SVG, SUB_SVG, TAG_SVG, withClass } from "./icons.js";
 import { rowButton } from "./inbox-rows.js";
 import { closeMenu, openMenu, showMenu } from "./menu.js";
 import { commentsSection, fitCommentInput } from "./todo-comments.js";
-import { accountSet, dueLabel, isTaskWindow, linkedMail, markdownHtml, PRIORITY_COLORS, projectName, projectOf, todoState } from "./todo-data.js";
+import { accountSet, dueLabel, isTaskWindow, linkedMail, markdownHtml, PRIORITY_COLORS, projectName, projectOf, reminderLabel, todoState } from "./todo-data.js";
 import { checkBox, descLine, gripOf, metaChip, openMailFromTodo } from "./todo-list.js";
-import { createLabel, moveTask, saveTask, setTaskDone, todoCall } from "./todo-write.js";
+import { addReminder, createLabel, deleteReminder, moveTask, saveTask, setTaskDone, todoCall } from "./todo-write.js";
 import { openTodoTab } from "./todo.js";
 import { copyText } from "./view.js";
 
@@ -377,6 +377,91 @@ function labelsField(t: TaskItem) {
       chips.append(chip);
     }
     f.append(chips);
+  }
+  return f;
+}
+
+// Relative reminder presets offered when the task has a timed due date (T-1).
+const RELATIVE_PRESETS: readonly [number, string][] = [
+  [0, "予定時刻"],
+  [10, "10分前"],
+  [30, "30分前"],
+  [60, "1時間前"],
+  [1440, "1日前"],
+];
+
+// The popover that adds a reminder to task `t` (T-1): relative presets when `t` has a timed due date, and an absolute date + time form.
+function openReminderPicker(anchor: Element, t: TaskItem) {
+  const pop = tag("div", "menu reminder-pop");
+  if (t.due?.time) {
+    const presets = tag("div", "reminder-presets");
+    for (const [offset, label] of RELATIVE_PRESETS) {
+      const b = tag("button", "reminder-preset");
+      b.type = "button";
+      b.dataset.offset = String(offset);
+      b.insertAdjacentHTML("beforeend", BELL_SVG);
+      b.append(label);
+      b.onclick = () => {
+        closeMenu();
+        addReminder(t.id, { kind: "relative", minuteOffset: offset });
+      };
+      presets.append(b);
+    }
+    pop.append(presets);
+  }
+  const abs = tag("div", "reminder-abs");
+  const dateInput = tag("input", "reminder-date");
+  dateInput.type = "date";
+  dateInput.value = t.due?.date ?? isoDate(new Date());
+  dateInput.setAttribute("aria-label", "リマインダーの日付");
+  const timeSelect = tag("select", "due-time-select reminder-time");
+  timeSelect.setAttribute("aria-label", "リマインダーの時刻");
+  const initialTime = t.due?.time ?? "09:00";
+  const times = !TIME_SLOTS.includes(initialTime) ? [...TIME_SLOTS, initialTime].sort() : TIME_SLOTS;
+  for (const slot of times) {
+    const opt = tag("option", "", slot);
+    opt.value = slot;
+    timeSelect.append(opt);
+  }
+  timeSelect.value = initialTime;
+  const submit = tag("button", "text-btn reminder-add-btn", "追加");
+  submit.type = "button";
+  submit.onclick = () => {
+    const dueDate = dateInput.value.trim();
+    if (!dueDate) return;
+    const dueTime = timeSelect.value || null;
+    closeMenu();
+    addReminder(t.id, { kind: "absolute", dueDate, dueTime });
+  };
+  abs.append(dateInput, timeSelect, submit);
+  pop.append(abs);
+  showMenu(anchor, pop);
+}
+
+// The reminders of `t` (T-1): a header with a + button that opens the picker, and under it each reminder with a × button that deletes it.
+function remindersField(t: TaskItem) {
+  const add = tag("button", "icon-btn field-add");
+  add.insertAdjacentHTML("beforeend", PLUS_SVG);
+  add.setAttribute("aria-label", "リマインダーを追加");
+  add.onclick = () => openReminderPicker(add, t);
+  const head = tag("div", "field-head");
+  head.append(tag("div", "field-label", "リマインダー"), add);
+  const f = tag("div", "field");
+  f.append(head);
+  if (t.reminders.length) {
+    const list = tag("div", "reminder-list");
+    for (const r of t.reminders) {
+      const label = reminderLabel(r);
+      const row = tag("div", "reminder-item");
+      row.insertAdjacentHTML("beforeend", BELL_SVG);
+      const x = tag("button", "icon-btn");
+      x.insertAdjacentHTML("beforeend", CLOSE_SVG);
+      x.setAttribute("aria-label", `リマインダー「${label}」を削除`);
+      x.onclick = () => deleteReminder(t.id, r.id);
+      row.append(tag("span", "reminder-text", label), x);
+      list.append(row);
+    }
+    f.append(list);
   }
   return f;
 }
@@ -759,7 +844,7 @@ export function renderDetail(box: HTMLElement, id: string, at: DetailHost = SCRE
   const main = tag("div", "detail-main");
   main.append(...parts);
   const side = tag("aside", "detail-side");
-  side.append(projectField(t), dueField(t), priorityField(t), labelsField(t));
+  side.append(projectField(t), dueField(t), priorityField(t), labelsField(t), remindersField(t));
   box.replaceChildren(main, side);
   box.dataset.task = t.id;
   const area = box.querySelector<HTMLTextAreaElement>(".desc-edit");

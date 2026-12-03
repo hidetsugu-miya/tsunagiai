@@ -725,6 +725,22 @@ body.dragging-task, body.dragging-task * { cursor: grabbing !important; user-sel
 .label-list { display: flex; flex-direction: column; max-height: 240px; overflow-y: auto; }
 .label-pop button svg { width: 16px; height: 16px; flex: none; }
 .label-pop button { flex: none; }
+/* The reminders field (T-1): each reminder sits in a row with a bell icon and a delete button; its popover offers relative presets and an absolute date/time form. */
+.reminder-list { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; }
+.reminder-item { display: flex; align-items: center; gap: 6px; padding: 2px 2px 2px 6px; border: 1px solid var(--chip-line); border-radius: 8px; background: var(--surface); font-size: calc(12px * var(--fs)); }
+.reminder-item > svg { width: 14px; height: 14px; flex: none; color: var(--muted); }
+.reminder-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.reminder-item .icon-btn { width: 20px; height: 20px; border-radius: 10px; flex: none; }
+.reminder-item .icon-btn svg { width: 12px; height: 12px; }
+.reminder-pop { gap: 8px; padding: 8px; width: 232px; }
+.reminder-presets { display: flex; flex-direction: column; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+.reminder-pop button.reminder-preset { width: 100%; height: 30px; padding: 0 8px; gap: 8px; font-size: calc(13px * var(--fs)); color: var(--ink); }
+.reminder-pop button.reminder-preset svg { width: 14px; height: 14px; flex: none; color: var(--muted); }
+.reminder-abs { display: flex; flex-direction: column; gap: 6px; }
+.reminder-date { box-sizing: border-box; width: 100%; height: 30px; padding: 0 10px; border: 1px solid var(--chip-line); border-radius: 15px; background: var(--surface); color: var(--ink); font: inherit; font-size: calc(13px * var(--fs)); }
+.reminder-date:focus-visible { outline: 2px solid var(--accent); border-color: transparent; }
+.reminder-pop button.reminder-add-btn { width: 100%; height: 30px; justify-content: center; border-radius: 15px; background: var(--accent); color: var(--on-accent); font-size: calc(13px * var(--fs)); }
+.reminder-pop button.reminder-add-btn:hover { opacity: 0.9; background: var(--accent); }
 /* The parent chip: a checkbox that completes the parent, beside the button that opens it (a button may hold no checkbox). */
 :is(#todo-detail, .orca-todo-detail) .parent-chip { display: flex; align-items: center; gap: 6px; width: fit-content; max-width: calc(100% - 32px); margin: 0 0 4px 16px; padding: 3px 6px; border-radius: 8px; background: var(--hover); }
 :is(#todo-detail, .orca-todo-detail) .parent-chip:hover { background: var(--soft); }

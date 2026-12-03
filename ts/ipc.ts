@@ -265,6 +265,13 @@ export interface Commands {
   todoist_delete_project: { args: { id: string }; result: boolean | null };
   // T-8: moves the project under `parentId` as its last sub-project, or to the top when `parentId` is null (its sub-projects go with it). null: a token is needed.
   todoist_move_project: { args: { id: string; parentId: string | null }; result: boolean | null };
+  // T-1: adds a relative or absolute reminder on a task via Sync API. null: a token is needed.
+  todoist_add_reminder: {
+    args: { itemId: string; kind: "relative" | "absolute"; minuteOffset: number | null; dueDate: string | null };
+    result: boolean | null;
+  };
+  // T-1: deletes a reminder via Sync API. null: a token is needed.
+  todoist_delete_reminder: { args: { id: string }; result: boolean | null };
   todoist_open: { args: { id: string }; result: null };
   // A task's comments, oldest first. `projectId` is the task's project, whose collaborators name the authors. null: a token is needed.
   todoist_comments: { args: { taskId: string; projectId: string }; result: Comment[] | null };

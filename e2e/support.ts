@@ -57,6 +57,7 @@ import type { PopoutPage } from "../ts/bindings/PopoutPage";
 import type { PopoutTab } from "../ts/bindings/PopoutTab";
 import type { ScreenAnswer } from "../ts/bindings/ScreenAnswer";
 import type { Reaction } from "../ts/bindings/Reaction";
+import type { ReminderItem } from "../ts/bindings/ReminderItem";
 import type { ResponseStatus } from "../ts/bindings/ResponseStatus";
 import type { Skill } from "../ts/bindings/Skill";
 import type { SlackLoad } from "../ts/bindings/SlackLoad";
@@ -449,7 +450,10 @@ export const task = (id: string, content: string, projectId: string, bucket: "ov
   parent: null,
   url: `https://app.todoist.com/app/task/${id}`,
   labels: [],
+  reminders: [],
 });
+
+export type { ReminderItem };
 
 // What `todoist_search` answers for `t` (T-9): `parts` says where the words hit; none hit anywhere by default. Only the ID of the task goes; the screen has the task.
 export const taskHit = (t: TaskItem, projectName: string, parts: Partial<Pick<TaskHit, "name" | "description" | "labels">> = {}): TaskHit => ({

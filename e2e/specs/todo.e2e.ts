@@ -1,5 +1,6 @@
 import { askScreen, boot, callsOf, claudeKeyReady, claudeMissing, claudeReady, comment, copiedTexts, count, dueToday, holds, icloudAccount, icloudInbox, inbox, mock, onceId, pickFile, rejects, release, sendPopout, setClock, slackLoad, slackMessageUrl, slackSummary, stubClipboard, task, textsOf, today, todoData, waitForCalls, waitForCount, waitForText, openTodo, taskHit, threadDetail, threadLoaded, CARD, CARDS, WARN_CARDS, waitForCard } from "../support";
 import { pickItem } from "../orca-support";
+import type { ReminderItem } from "../../ts/bindings/ReminderItem";
 import type { Subtask } from "../../ts/bindings/Subtask";
 
 // A press as a mouse makes it. WebDriver's element click sends no pointerdown, which is what closes a popover (as in calendar.e2e.ts).
@@ -1352,7 +1353,7 @@ describe("todo detail", () => {
     await openTodo();
     await $(ROWS).click();
     await expect($("#todo-detail .detail-side")).toBeDisplayed();
-    expect(await textsOf("#todo-detail .detail-side .field-label")).toEqual(["プロジェクト", "日付", "優先度", "ラベル"]);
+    expect(await textsOf("#todo-detail .detail-side .field-label")).toEqual(["プロジェクト", "日付", "優先度", "ラベル", "リマインダー"]);
     expect(await textsOf("#todo-detail .detail-side .field-value")).toEqual(["Work", "今日", "P4"]);
     await expect($("#todo-detail .chip")).not.toExist();
     expect(await browser.execute(() => getComputedStyle(document.querySelector("#todo-detail .field:nth-child(3) .priority-flag")!).color)).toBe("rgb(180, 185, 194)");
@@ -4822,5 +4823,96 @@ describe("todo detail: the subtasks in three lines (T-1)", () => {
     await expect($(`${done} .t`)).toHaveText("Book hotel");
     expect(await count(`${done} .sub-desc`)).toBe(0);
     expect(await count(`${done} .meta`)).toBe(0);
+  });
+});
+
+describe("todo detail: reminders (T-1)", () => {
+  const add = '#todo-detail .field-add[aria-label="リマインダーを追加"]';
+  const items = "#todo-detail .reminder-item";
+  const texts = "#todo-detail .reminder-text";
+
+  function dataWith(reminders: ReminderItem[], dueTime: string | null = "15:00") {
+    const data = todoData();
+    data.tasks[0] = { ...dueToday(data.tasks[0], dueTime), reminders };
+    return data;
+  }
+
+  async function openReport(
+    reminders: ReminderItem[],
+    after: ReminderItem[] = reminders,
+    dueTime: string | null = "15:00",
+  ) {
+    await boot({ inbox: inbox(), todoist_load: dataWith(reminders, dueTime), slack_load: slackLoad, claude_status: claudeReady });
+    await $("#nav-todo").click();
+    await $(ROWS).click();
+    await expect($("#todo-detail .name")).toHaveValue("Write report");
+    await mock("todoist_load", dataWith(after, dueTime));
+  }
+
+  it("shows existing relative and absolute reminders and leaves the list out when empty", async () => {
+    await openReport([]);
+    await expect($("#todo-detail .field:nth-child(5) .field-label")).toHaveText("リマインダー");
+    await expect($(add)).toBeDisplayed();
+    expect(await count(items)).toBe(0);
+    expect(await browser.execute(() => document.querySelector("#todo-detail .field:nth-child(5)")!.children.length)).toBe(1);
+
+    await openReport([
+      { id: "r1", kind: "relative", minuteOffset: 0, dueDate: null, dueTime: null },
+      { id: "r2", kind: "relative", minuteOffset: 30, dueDate: null, dueTime: null },
+      { id: "r3", kind: "relative", minuteOffset: 60, dueDate: null, dueTime: null },
+      { id: "r4", kind: "relative", minuteOffset: 1440, dueDate: null, dueTime: null },
+      { id: "r5", kind: "absolute", minuteOffset: null, dueDate: "2026-12-20", dueTime: "09:30" },
+    ]);
+    await waitForCount(items, 5);
+    expect(await textsOf(texts)).toEqual(["予定時刻", "30分前", "1時間前", "1日前", "12月20日 09:30"]);
+  });
+
+  it("adds a relative reminder from the popover when the task has a timed due date", async () => {
+    const added = { id: "r1", kind: "relative", minuteOffset: 30, dueDate: null, dueTime: null };
+    await openReport([], [added], "15:00");
+    const addCmd = await mock("todoist_add_reminder", true);
+    await $(add).click();
+    await expect($(".reminder-pop")).toBeDisplayed();
+    expect(await textsOf(".reminder-pop .reminder-preset")).toEqual(["予定時刻", "10分前", "30分前", "1時間前", "1日前"]);
+    await $('.reminder-pop .reminder-preset[data-offset="30"]').click();
+    await expect($(".reminder-pop")).not.toExist();
+    expect(await waitForCalls(addCmd)).toEqual([{ itemId: "k1", kind: "relative", minuteOffset: 30, dueDate: null }]);
+    expect(await textsOf(texts)).toEqual(["30分前"]);
+  });
+
+  it("adds an absolute reminder and omits relative presets when the task has no due time", async () => {
+    const added = { id: "r2", kind: "absolute", minuteOffset: null, dueDate: "2026-12-25", dueTime: "10:30" };
+    await openReport([], [added], null);
+    const addCmd = await mock("todoist_add_reminder", true);
+    await $(add).click();
+    await expect($(".reminder-pop")).toBeDisplayed();
+    expect(await count(".reminder-pop .reminder-preset")).toBe(0);
+    await browser.execute(() => {
+      const dateInput = document.querySelector<HTMLInputElement>(".reminder-pop .reminder-date")!;
+      dateInput.value = "2026-12-25";
+      const timeSelect = document.querySelector<HTMLSelectElement>(".reminder-pop .reminder-time")!;
+      timeSelect.value = "10:30";
+    });
+    await $(".reminder-pop .reminder-add-btn").click();
+    await expect($(".reminder-pop")).not.toExist();
+    expect(await waitForCalls(addCmd)).toEqual([{ itemId: "k1", kind: "absolute", minuteOffset: null, dueDate: "2026-12-25T10:30:00" }]);
+    expect(await textsOf(texts)).toEqual(["12月25日 10:30"]);
+  });
+
+  it("deletes a reminder with its × button and shows a failure card with rollback on API error", async () => {
+    const r1 = { id: "r1", kind: "relative", minuteOffset: 10, dueDate: null, dueTime: null };
+    await openReport([r1], [], "15:00");
+    const delCmd = await mock("todoist_delete_reminder", true);
+    await $('#todo-detail .reminder-item button[aria-label="リマインダー「10分前」を削除"]').click();
+    expect(await waitForCalls(delCmd)).toEqual([{ id: "r1" }]);
+    await waitForCount(items, 0);
+
+    // API error (e.g. free plan): shows failure card and rolls back via reload.
+    await openReport([], [], "15:00");
+    await mock("todoist_add_reminder", rejects("Todoist が拒否しました: Reminders require Pro"));
+    await $(add).click();
+    await $('.reminder-pop .reminder-preset[data-offset="10"]').click();
+    await expect($(CARD)).toHaveText(expect.stringContaining("Reminders require Pro"));
+    await waitForCount(items, 0);
   });
 });

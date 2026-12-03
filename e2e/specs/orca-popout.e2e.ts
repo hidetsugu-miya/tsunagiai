@@ -763,8 +763,8 @@ describe("orca: the window of a tab (A-46)", () => {
       await expect($("#popout-term")).not.toBeDisplayed();
       await expect($("#popout-file")).not.toBeDisplayed();
       expect(await count(".orca-term, .orca-diff")).toBe(0);
-      // The detail of the screen, with what the window leaves out: no linked mail, and the project, the date and the labels beside it.
-      expect(await textsOf("#todo-detail .field-label")).toEqual(["プロジェクト", "日付", "優先度", "ラベル"]);
+      // The detail of the screen, with what the window leaves out: no linked mail, and the project, the date, the priority, the labels and the reminders beside it.
+      expect(await textsOf("#todo-detail .field-label")).toEqual(["プロジェクト", "日付", "優先度", "ラベル", "リマインダー"]);
       expect(await count("#todo-detail .mail-link")).toBe(0);
       expect(await count("#popout-head button")).toBe(2);
     });

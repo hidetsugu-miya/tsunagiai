@@ -1,7 +1,7 @@
 // Changing a task: the screen is changed first, then Todoist, and the reload brings back what Todoist has.
 import { invoke, type Commands } from "./ipc.js";
 import { loadTodo, renderTodo } from "./todo.js";
-import { addLabelLocal, closedChain, dropProjectLocal, editingField, moveLocal, moveProjectLocal, moveUnderLocal, patchTask, placeLocal, setTodoCount, settleLocal, todoState, type TaskFields } from "./todo-data.js";
+import { addLabelLocal, addReminderLocal, closedChain, deleteReminderLocal, dropProjectLocal, editingField, moveLocal, moveProjectLocal, moveUnderLocal, patchTask, placeLocal, setTodoCount, settleLocal, todoState, type TaskFields } from "./todo-data.js";
 import { showFailure } from "./error-card.js";
 
 // Reloads shortly after the last call, so a run of changes costs one load. Completed tasks are fetched again only when asked for by one of them.
@@ -25,7 +25,7 @@ export function scheduleTodoReload(withDone: boolean) {
 }
 
 // The commands todoCall sends: they answer true or false, or null when a token is needed.
-type Write = "todoist_add" | "todoist_add_task" | "todoist_add_subtask" | "todoist_set_done" | "todoist_update" | "todoist_create_label" | "todoist_move" | "todoist_move_under" | "todoist_place" | "todoist_delete" | "todoist_archive_project" | "todoist_delete_project" | "todoist_move_project";
+type Write = "todoist_add" | "todoist_add_task" | "todoist_add_subtask" | "todoist_set_done" | "todoist_update" | "todoist_create_label" | "todoist_move" | "todoist_move_under" | "todoist_place" | "todoist_delete" | "todoist_archive_project" | "todoist_delete_project" | "todoist_move_project" | "todoist_add_reminder" | "todoist_delete_reminder";
 const send = invoke as (command: Write, args: unknown) => Promise<boolean | null>;
 
 // Runs a change, then reloads whether it worked or not, so the screen shows what Todoist has.
@@ -106,3 +106,27 @@ export async function moveProject(id: string, parentId: string | null) {
 }
 export const setTaskDone = (id: string, done: boolean, box: HTMLInputElement) =>
   todoCall("todoist_set_done", { id, done }, box, () => settleLocal(id, done));
+// T-1: adds a relative or absolute reminder optimistically; a failure is undone by the reload.
+export function addReminder(
+  itemId: string,
+  params: { kind: "relative"; minuteOffset: number } | { kind: "absolute"; dueDate: string; dueTime: string | null },
+) {
+  const tempId = `tmp-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  if (params.kind === "relative") {
+    return todoCall(
+      "todoist_add_reminder",
+      { itemId, kind: "relative", minuteOffset: params.minuteOffset, dueDate: null },
+      null,
+      () => addReminderLocal(itemId, { id: tempId, kind: "relative", minuteOffset: params.minuteOffset, dueDate: null, dueTime: null }),
+    );
+  }
+  const dueDate = params.dueTime ? `${params.dueDate}T${params.dueTime}:00` : params.dueDate;
+  return todoCall(
+    "todoist_add_reminder",
+    { itemId, kind: "absolute", minuteOffset: null, dueDate },
+    null,
+    () => addReminderLocal(itemId, { id: tempId, kind: "absolute", minuteOffset: null, dueDate: params.dueDate, dueTime: params.dueTime }),
+  );
+}
+export const deleteReminder = (itemId: string, id: string) =>
+  todoCall("todoist_delete_reminder", { id }, null, () => deleteReminderLocal(itemId, id));

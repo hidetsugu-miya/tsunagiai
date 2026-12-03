@@ -3,6 +3,7 @@ import type { Bucket } from "./Bucket";
 import type { Due } from "./Due";
 import type { MailRef } from "./MailRef";
 import type { ParentRef } from "./ParentRef";
+import type { ReminderItem } from "./ReminderItem";
 import type { Subtask } from "./Subtask";
 
 export type TaskItem = { id: string, content: string, description: string, projectId: string, 
@@ -30,4 +31,8 @@ url: string,
 /**
  * The names of its labels. Empty in a cache written before this field existed.
  */
-labels: Array<string>, };
+labels: Array<string>, 
+/**
+ * The task's reminders (relative and absolute; location reminders are skipped). Empty in a cache written before this field existed.
+ */
+reminders: Array<ReminderItem>, };

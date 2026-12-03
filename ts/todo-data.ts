@@ -2,6 +2,7 @@
 import type { ParentRef } from "./bindings/ParentRef";
 import type { PickedDue } from "./bindings/PickedDue";
 import type { ProjectItem } from "./bindings/ProjectItem";
+import type { ReminderItem } from "./bindings/ReminderItem";
 import type { TaskItem } from "./bindings/TaskItem";
 import type { TaskHit } from "./bindings/TaskHit";
 import type { Todo } from "./bindings/Todo";
@@ -193,6 +194,18 @@ export function dueLabel(due: { date: string; time: string | null }) {
   return due.time ? `${date} ${due.time}` : date;
 }
 
+// Human-readable label for a task reminder (T-1): relative offset ("予定時刻", "10分前", "1時間前", "1日前") or absolute date/time.
+export function reminderLabel(r: ReminderItem) {
+  if (r.kind === "relative" && r.minuteOffset !== null) {
+    if (r.minuteOffset === 0) return "予定時刻";
+    if (r.minuteOffset % 1440 === 0) return `${r.minuteOffset / 1440}日前`;
+    if (r.minuteOffset % 60 === 0) return `${r.minuteOffset / 60}時間前`;
+    return `${r.minuteOffset}分前`;
+  }
+  if (r.dueDate) return dueLabel({ date: r.dueDate, time: r.dueTime });
+  return "";
+}
+
 // The thread a task links to, only when it is of an account tsunagiai has: a description can name any address.
 export const linkedMail = (t: TaskItem, accounts: Set<string | undefined>) => (t.mail && accounts.has(t.mail.account) ? t.mail : null);
 export const accountSet = () => mailAccountSet();
@@ -228,6 +241,18 @@ export function addLabelLocal(id: string, name: string) {
   if (t && !t.labels.includes(name)) t.labels = [...t.labels, name];
   const { labels } = todoState.todo!;
   if (!labels.some((l) => l.name === name)) labels.push({ name, color: NEW_LABEL_COLOR });
+}
+
+// Optimistically adds a reminder to task `itemId` until the reload brings Todoist's copy.
+export function addReminderLocal(itemId: string, reminder: ReminderItem) {
+  const t = todoState.taskById.get(itemId);
+  if (t) t.reminders = [...t.reminders, reminder];
+}
+
+// Optimistically removes reminder `reminderId` from task `itemId` until the reload brings Todoist's copy.
+export function deleteReminderLocal(itemId: string, reminderId: string) {
+  const t = todoState.taskById.get(itemId);
+  if (t) t.reminders = t.reminders.filter((r) => r.id !== reminderId);
 }
 
 // `picked` is what Rust made of the due text (`todoist_picked_due`): the due, its bucket and its moment, put on the task as they are. null for other text, which Todoist reads, so the task stays as it is until the reload.
