@@ -5678,21 +5678,37 @@ describe("orca: the label of a project (A-56)", () => {
       return found.join(" | ");
     });
     for (const part of [".orca-project:is(:hover, :focus-visible) + .orca-label-edit", ".orca-label-edit:is(:hover, :focus-visible)", '.orca-label-edit[aria-expanded="true"]']) expect(shown).toContain(part);
+    // The room of the button is kept by the same three conditions: the row's right padding widens only while the button shows.
+    const roomed = await browser.execute(() => {
+      const found: string[] = [];
+      for (const sheet of document.styleSheets)
+        for (const rule of sheet.cssRules) if (rule instanceof CSSStyleRule && rule.selectorText.includes(".orca-label-edit") && rule.style.paddingRight === "34px") found.push(rule.selectorText);
+      return found.join(" | ");
+    });
+    for (const part of [":hover", ":focus-visible", 'aria-expanded="true"']) expect(roomed).toContain(part);
     await expect(editButton("example-app")).toHaveAttribute("aria-label", "ラベルを編集");
     await openEdit("example-app");
     await expect(project("example-app")).toHaveAttribute("aria-pressed", "false");
   });
 
-  it("keeps the room of the button at the right end of the row, so that it lies on neither the chip of the environment nor the mark of the formations", async () => {
+  it("keeps the chip at the right end of the row while the button is hidden, and clear of the button while it is shown", async () => {
     const studioRows = [orcaRow("studio-1", "main", "Done", { group: "done" })];
     await openOrca(orcaOverview(studioRows, [orcaWorktree("studio-1", "main")], { target: "Studio", environments: ["Studio"], local: beside([], []) }));
     await waitForCount("#orca-feed .orca-project", 1);
     await project("studio-1").click();
-    const box = await browser.execute(() => {
-      const r = (e: Element) => e.getBoundingClientRect();
-      return { chipRight: r(document.querySelector("#orca-feed .orca-env")!).right, buttonLeft: r(document.querySelector("#orca-feed .orca-label-edit")!).left };
-    });
-    expect(box.chipRight).toBeLessThanOrEqual(box.buttonLeft);
+    const box = () =>
+      browser.execute(() => {
+        const r = (e: Element) => e.getBoundingClientRect();
+        return { rowRight: r(document.querySelector("#orca-feed .orca-project")!).right, chipRight: r(document.querySelector("#orca-feed .orca-env")!).right, buttonLeft: r(document.querySelector("#orca-feed .orca-label-edit")!).left };
+      });
+    // Hidden (the E2E app has no pointer): the chip is at the right end of the row, where the button would be.
+    const hidden = await box();
+    expect(hidden.rowRight - hidden.chipRight).toBeLessThan(16);
+    expect(hidden.chipRight).toBeGreaterThan(hidden.buttonLeft);
+    // Shown (the popup is open): the row keeps the room, and the chip is clear of the button.
+    await openEdit("studio-1");
+    const shown = await box();
+    expect(shown.chipRight).toBeLessThanOrEqual(shown.buttonLeft);
   });
 
   it("saves the text and the color with the project's place and key, draws the label and closes the popup", async () => {
