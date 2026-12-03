@@ -5,7 +5,7 @@
 //! The query runs on a connection of its own to the same host and port (`execute`), never on the session of the screen: `USE`, `max_execution_time` and `START TRANSACTION READ ONLY` in one round trip, then the statement as a prepared statement (so that it is one statement, and its columns are known with their origin before a row comes), then `ROLLBACK` and the close.
 //! A result that was cut (the rows, or the size) leaves the rest of it unread, so the connection is dropped and not drained: the server rolls the read only transaction back when it goes.
 //! Each column of the result is looked up by its origin (`Column::origin`, the table and the column as MySQL gives them, whatever the alias): a column of a hidden table column shows `HIDDEN`; when the connection has any hidden column, a column that is no table column (an expression, or an origin that is not known) shows it too, because it can carry the value of one.
-//! The origin tells the truth only for a column read straight from a base table: through a view, a derived table or a CTE it names the table the value came from under another name. So, when the connection has any hidden column, `trusted` keeps the origin of a column only in a statement that has no WITH and no second SELECT (`is_compound`), and only when it is a column of one of the tables of `information_schema` that SHOW and DESC answer from (`SHOWN_METADATA`; every other table of `information_schema`, `performance_schema`, `mysql` and `sys` is hidden, because a list of those that hold statements cannot be complete), or a column of a base table (`information_schema.TABLES`, asked in one statement in the same read only transaction); every other column is hidden. On such a connection an error of MySQL goes back as its number and fixed words only (`sql::masked_failure`).
+//! The origin tells the truth only for a column read straight from a base table: through a view, a derived table or a CTE it names the table the value came from under another name. So, when the connection has any hidden column, `trusted` keeps the origin of a column only in a statement that has no WITH, no second SELECT and no UNION, EXCEPT or INTERSECT (`is_compound`), and only when it is a column of one of the tables of `information_schema` that SHOW and DESC answer from (`SHOWN_METADATA`; every other table of `information_schema`, `performance_schema`, `mysql` and `sys` is hidden, because a list of those that hold statements cannot be complete), or a column of a base table (`information_schema.TABLES`, asked in one statement in the same read only transaction); every other column is hidden, except the one column of a plain count (`SELECT COUNT(*) FROM …`, `is_plain_count`, `show_lone_count`), which is a number of rows and no value of a column. On such a connection an error of MySQL goes back as its number and fixed words only (`sql::masked_failure`).
 //! A statement whose prepare gives no column (SHOW CREATE TABLE, EXPLAIN and SHOW PROCESSLIST answer rows all the same) takes the columns, with their origin, from its first row (`read_only`), and they are looked up in the same way, except that no base table is asked about then (a stream is open), so a column of a base table is hidden there.
 //! A binary value that is valid UTF-8 is given as text (`answer_cell`): MySQL 8 answers the names of SHOW as binary.
 //! The answer is the JSON of `DbAnswer`. The rows and the size are held to `ROWS_MAX` and `ANSWER_MAX` as the rows come (`Builder`), the size counted as it goes on the line of the screen bridge, and a text of a cell is cut as the records tab cuts it (`records::cut_text`).
@@ -78,10 +78,22 @@ pub struct DbAnswer {
     pub truncated: Option<&'static str>,
 }
 
+/// Whether a byte is part of a bare word.
+fn is_word(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_' || b == b'$' || b >= 0x80
+}
+
+/// The index after the bare word that starts at `from`.
+fn word_end(bytes: &[u8], mut from: usize) -> usize {
+    while from < bytes.len() && is_word(bytes[from]) {
+        from += 1;
+    }
+    from
+}
+
 /// The bare words (upper case) of `sql` outside quotes and comments, and whether a comment that MySQL runs (`/*!`, `/*M!`) is in it.
 fn scan(sql: &str) -> (Vec<String>, bool) {
     let bytes = sql.as_bytes();
-    let word = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b == b'$' || b >= 0x80;
     let (mut words, mut executable, mut i) = (Vec::new(), false, 0);
     while i < bytes.len() {
         let b = bytes[i];
@@ -100,11 +112,9 @@ fn scan(sql: &str) -> (Vec<String>, bool) {
                     || (bytes.get(i + 2) == Some(&b'M') && bytes.get(i + 3) == Some(&b'!'));
                 i = skip_block(bytes, i);
             }
-            _ if word(b) => {
+            _ if is_word(b) => {
                 let start = i;
-                while i < bytes.len() && word(bytes[i]) {
-                    i += 1;
-                }
+                i = word_end(bytes, i);
                 words.push(sql[start..i].to_ascii_uppercase());
             }
             _ => i += 1,
@@ -160,6 +170,8 @@ pub enum Source {
     Table { table: String, column: String },
     /// An expression, or an origin that is not known.
     Other,
+    /// The one column of a plain count (`show_lone_count`): a number of rows, shown on a connection that hides a column.
+    Count,
 }
 
 pub fn source(origin: &ColumnOrigin) -> Source {
@@ -176,11 +188,14 @@ pub fn source(origin: &ColumnOrigin) -> Source {
 const METADATA_SCHEMAS: [&str; 4] = ["information_schema", "performance_schema", "mysql", "sys"];
 const BASE_TABLE: &[u8] = b"BASE TABLE";
 
-/// Whether the statement reads through a derived table or a CTE (or a subquery, or a UNION), where the origin of a column is not the column it came from: it begins with WITH, or has a second SELECT outside the quotes and the comments.
+/// Whether the statement reads through a derived table or a CTE (or a subquery, or a set operation), where the origin of a column is not the column it came from: it begins with WITH, has a second SELECT, or has UNION, EXCEPT or INTERSECT, outside the quotes and the comments (a set operation is a word of its own because its other side may be TABLE or VALUES, which is no SELECT).
 pub fn is_compound(statement: &str) -> bool {
     let (words, _) = scan(statement);
     words.first().is_some_and(|w| w == "WITH")
         || words.iter().filter(|w| *w == "SELECT").count() > 1
+        || words
+            .iter()
+            .any(|w| matches!(w.as_str(), "UNION" | "EXCEPT" | "INTERSECT"))
 }
 
 /// `table` of an origin as `schema.table` in lower case: an origin with no schema is a table of `database`.
@@ -277,6 +292,91 @@ fn trust_columns(
         .collect()
 }
 
+/// The index after the white space and the comments that `scan` skips, from `from`.
+fn skip_trivia(bytes: &[u8], mut from: usize) -> usize {
+    loop {
+        match bytes.get(from) {
+            Some(b) if b.is_ascii_whitespace() => from += 1,
+            Some(b'#') => from = skip_line(bytes, from),
+            Some(b'-')
+                if bytes.get(from + 1) == Some(&b'-')
+                    && bytes
+                        .get(from + 2)
+                        .is_none_or(|c| c.is_ascii_whitespace() || c.is_ascii_control()) =>
+            {
+                from = skip_line(bytes, from);
+            }
+            Some(b'/') if bytes.get(from + 1) == Some(&b'*') => from = skip_block(bytes, from),
+            _ => return from,
+        }
+    }
+}
+
+/// The index after the bare word `expected` (upper case) that starts at `from`; none when another word, or no word, is there.
+fn word_at(sql: &str, from: usize, expected: &str) -> Option<usize> {
+    let end = word_end(sql.as_bytes(), from);
+    sql[from..end].eq_ignore_ascii_case(expected).then_some(end)
+}
+
+/// Whether the statement is a count of rows and nothing else: it begins (after white space and comments) with `SELECT COUNT(*)` (white space is allowed inside the parentheses only), then an alias that is a word, a backtick name or a string (`AS` before it is optional), then `FROM`; it is not compound (`is_compound`) and has no `PROCEDURE` (`PROCEDURE ANALYSE()` of MySQL 5.7 adds columns). When it is in doubt it is not one, and the column stays hidden.
+pub fn is_plain_count(statement: &str) -> bool {
+    if is_compound(statement) {
+        return false;
+    }
+    let (words, _) = scan(statement);
+    if words.iter().any(|w| w == "PROCEDURE") {
+        return false;
+    }
+    let bytes = statement.as_bytes();
+    let skip_space = |mut from: usize| {
+        while bytes.get(from).is_some_and(u8::is_ascii_whitespace) {
+            from += 1;
+        }
+        from
+    };
+    let Some(i) = word_at(statement, skip_trivia(bytes, 0), "SELECT") else {
+        return false;
+    };
+    let Some(i) = word_at(statement, skip_trivia(bytes, i), "COUNT") else {
+        return false;
+    };
+    if bytes.get(i) != Some(&b'(') {
+        return false;
+    }
+    let i = skip_space(i + 1);
+    if bytes.get(i) != Some(&b'*') {
+        return false;
+    }
+    let i = skip_space(i + 1);
+    if bytes.get(i) != Some(&b')') {
+        return false;
+    }
+    let mut i = skip_trivia(bytes, i + 1);
+    if word_at(statement, i, "FROM").is_some() {
+        return true;
+    }
+    if let Some(end) = word_at(statement, i, "AS") {
+        i = skip_trivia(bytes, end);
+    }
+    let after_alias = match bytes.get(i) {
+        Some(b'\'' | b'"' | b'\x60') => skip_quoted(bytes, i),
+        Some(&b) if is_word(b) => word_end(bytes, i),
+        _ => return false,
+    };
+    word_at(statement, skip_trivia(bytes, after_alias), "FROM").is_some()
+}
+
+/// `columns` of a statement on a connection that hides a column, with the one column of a plain count (`is_plain_count`) shown: it is a number of rows, not a table column. It is shown only when MySQL prepared exactly that one column, and it was no table column; `PROCEDURE ANALYSE()` and the like make rows with more columns than the prepare tells, and those stay as they are.
+fn show_lone_count(columns: Vec<(String, Source)>, plain_count: bool) -> Vec<(String, Source)> {
+    match columns.as_slice() {
+        [(_, Source::Other)] if plain_count => columns
+            .into_iter()
+            .map(|(name, _)| (name, Source::Count))
+            .collect(),
+        _ => columns,
+    }
+}
+
 /// The name and the source of each column of `row`: the columns of a statement whose prepare gave none.
 fn row_columns(row: &MySqlRow) -> Vec<(String, Source)> {
     row.columns()
@@ -365,6 +465,7 @@ pub fn is_hidden(source: &Source, masks: &[MaskedColumn]) -> bool {
     match source {
         Source::Table { table, column } => masks.iter().any(|m| same_column(m, table, column)),
         Source::Other => true,
+        Source::Count => false,
     }
 }
 
@@ -486,6 +587,7 @@ async fn read_only(
         .map(|c| (c.name().to_owned(), source(&c.origin())))
         .collect();
     let compound = is_compound(statement);
+    let plain_count = is_plain_count(statement);
     // Only a connection that hides a column needs to know what the origins are worth.
     let columns = if masks.is_empty() {
         columns
@@ -496,7 +598,10 @@ async fn read_only(
         } else {
             base_tables(&mut *connection, &tables_to_check(&columns, database)).await?
         };
-        trust_columns(columns, masks, compound, &bases, database)
+        show_lone_count(
+            trust_columns(columns, masks, compound, &bases, database),
+            plain_count,
+        )
     };
     // SHOW CREATE TABLE, EXPLAIN and SHOW PROCESSLIST are prepared with no column but answer rows that have some: their columns come from the first row, and no base table is asked about while the rows stream.
     let mut builder = (!columns.is_empty()).then(|| Builder::new(&columns, masks, max));
@@ -992,6 +1097,10 @@ mod tests {
             "SELECT id FROM t WHERE id IN (SELECT id FROM u)",
             "SELECT (SELECT 1)",
             "EXPLAIN SELECT * FROM (SELECT 1) t",
+            "SELECT email FROM customers UNION ALL TABLE customers",
+            "SELECT 1 UNION VALUES ROW(2)",
+            "select 1 except table t",
+            "SELECT id FROM t INTERSECT TABLE u",
         ] {
             assert!(is_compound(sql), "{sql}");
         }
@@ -1002,13 +1111,135 @@ mod tests {
             "SELECT 1 -- SELECT\n",
             "SELECT \x60select\x60 FROM t",
             "SELECT selected, select_x FROM t",
+            "SELECT 'union', 'except' AS \x60intersect\x60 FROM t -- union\n",
+            "SELECT unions, excepted, intersection FROM t",
             "SHOW TABLES",
+            "SHOW CREATE TABLE customers",
             "SHOW COLUMNS FROM customers",
             "EXPLAIN SELECT * FROM customers",
             "DESC customers",
         ] {
             assert!(!is_compound(sql), "{sql}");
         }
+    }
+
+    #[test]
+    fn a_select_of_count_star_alone_is_a_plain_count() {
+        for sql in [
+            "SELECT COUNT(*) FROM customers",
+            "select count(*) from customers",
+            "  \n\tSelect Count( * ) From customers",
+            "SELECT COUNT(*) AS n FROM customers",
+            "SELECT COUNT(*) n FROM customers",
+            "SELECT COUNT(*) AS \x60total count\x60 FROM customers",
+            "SELECT COUNT(*) \x60n\x60 FROM customers",
+            "SELECT COUNT(*) AS 'n' FROM customers",
+            "SELECT COUNT(*) AS \"n\" FROM customers",
+            "SELECT COUNT(*)\nFROM customers WHERE id > 1",
+            "SELECT COUNT(*) FROM customers c JOIN orders o ON o.customer_id = c.id",
+            "SELECT COUNT(*) FROM customers GROUP BY name",
+            "SELECT COUNT(*) FROM customers GROUP BY name HAVING COUNT(*) > 1",
+            "/* count */ SELECT COUNT(*) FROM customers",
+            "-- count\nSELECT /* all */ COUNT(*) /* of */ FROM customers",
+            "# count\nSELECT COUNT(*) FROM customers",
+            "SELECT COUNT(*) FROM customers WHERE name = 'UNION' AND note = 'PROCEDURE'",
+        ] {
+            assert!(is_plain_count(sql), "{sql}");
+        }
+    }
+
+    #[test]
+    fn anything_else_than_a_count_of_rows_is_not_a_plain_count() {
+        for sql in [
+            "SELECT COUNT(email) FROM customers",
+            "SELECT COUNT(DISTINCT email) FROM customers",
+            "SELECT COUNT(DISTINCT *) FROM customers",
+            "SELECT COUNT(*) + LENGTH(MAX(email)) FROM customers",
+            "SELECT COUNT(*) + 1 FROM customers",
+            "SELECT COUNT(*), MAX(email) FROM customers",
+            "SELECT id, COUNT(*) FROM customers GROUP BY id",
+            "SELECT MAX(email), COUNT(*) FROM customers",
+            "SELECT COUNT(*) OVER () FROM customers",
+            "SELECT COUNT(*) OVER w FROM customers WINDOW w AS ()",
+            "SELECT COUNT (*) FROM customers",
+            "SELECT COUNT/**/(*) FROM customers",
+            "SELECT MAX(email) AS \x60COUNT(*)\x60 FROM customers",
+            "SELECT MAX(email) AS 'COUNT(*)' FROM customers",
+            "SELECT MAX(email) FROM customers WHERE 'COUNT(*)' = 'a'",
+            "SELECT 1 AS \x60COUNT(*)\x60, COUNT(*) FROM customers",
+            "SELECT DISTINCT COUNT(*) FROM customers",
+            "SELECT SQL_NO_CACHE COUNT(*) FROM customers",
+            "SELECT COUNT(*)",
+            "SELECT COUNT(*) AS n",
+            "SELECT COUNT(*) AS n, email FROM customers",
+            "SELECT COUNT(*) AS n m FROM customers",
+            "SELECT COUNT(*) 'a' 'b' FROM customers",
+            "SELECT COUNT(*) AS 'n FROM customers",
+            "SELECT COUNT(*) AS FROM customers",
+            "WITH c AS (SELECT email FROM customers) SELECT COUNT(*) FROM c",
+            "SELECT COUNT(*) FROM (SELECT email FROM customers) t",
+            "SELECT COUNT(*) FROM customers WHERE id IN (SELECT id FROM orders)",
+            "SELECT COUNT(*) FROM customers UNION ALL TABLE customers",
+            "SELECT COUNT(*) FROM customers UNION VALUES ROW(1)",
+            "SELECT COUNT(*) FROM customers UNION SELECT email FROM customers",
+            "SELECT COUNT(*) FROM customers EXCEPT TABLE customers",
+            "SELECT COUNT(*) FROM customers INTERSECT TABLE customers",
+            "SELECT COUNT(*) FROM customers PROCEDURE ANALYSE()",
+            "SELECT COUNT(*) FROM customers procedure analyse(1, 2)",
+            "(SELECT COUNT(*) FROM customers)",
+            "SELECT db.COUNT(*) FROM customers",
+            "SELECT COUNT$(*) FROM customers",
+            "SHOW TABLES",
+            "SHOW CREATE TABLE customers",
+            "EXPLAIN SELECT COUNT(*) FROM customers",
+            "",
+        ] {
+            assert!(!is_plain_count(sql), "{sql}");
+        }
+    }
+
+    #[test]
+    fn the_one_column_of_a_plain_count_is_shown_and_no_other_column_is() {
+        let one = columns(&[("COUNT(*)", Source::Other)]);
+        let shown = show_lone_count(one.clone(), true);
+        assert_eq!(shown, columns(&[("COUNT(*)", Source::Count)]));
+        // Not a plain count: the column stays hidden.
+        assert_eq!(show_lone_count(one.clone(), false), one);
+        // More than one column, or none, even when the text of the statement reads as a count.
+        let two = columns(&[("a", Source::Other), ("b", Source::Other)]);
+        assert_eq!(show_lone_count(two.clone(), true), two);
+        assert_eq!(show_lone_count(Vec::new(), true), Vec::new());
+        // A table column is judged by its table, never turned into a count.
+        let table_column = columns(&[("e", table("shop.customers", "email"))]);
+        assert_eq!(show_lone_count(table_column.clone(), true), table_column);
+    }
+
+    #[test]
+    fn a_plain_count_shows_its_number_on_a_connection_that_hides_a_column() {
+        let masks = [mask("shop", "customers", "email")];
+        assert!(!is_hidden(&Source::Count, &masks));
+        assert!(!is_hidden(&Source::Count, &[]));
+        let cols = show_lone_count(columns(&[("COUNT(*)", Source::Other)]), true);
+        let mut builder = Builder::new(&cols, &masks, ANSWER_MAX);
+        builder.push(vec![text("1234")]);
+        let answer = builder.finish();
+        assert!(answer.masked.is_empty());
+        assert_eq!(answer.rows, vec![vec![Some("1234".into())]]);
+        // The same column of a statement that is not a plain count is hidden.
+        let cols = show_lone_count(columns(&[("COUNT(*)", Source::Other)]), false);
+        let mut builder = Builder::new(&cols, &masks, ANSWER_MAX);
+        builder.push(vec![text("1234")]);
+        let answer = builder.finish();
+        assert_eq!(answer.masked, ["COUNT(*)"]);
+        assert_eq!(answer.rows, vec![vec![Some(HIDDEN.into())]]);
+        // A cell that the prepare did not announce (a row with more columns) is hidden.
+        let cols = show_lone_count(columns(&[("COUNT(*)", Source::Other)]), true);
+        let mut builder = Builder::new(&cols, &masks, ANSWER_MAX);
+        builder.push(vec![text("1234"), text("a@example.com")]);
+        assert_eq!(
+            builder.finish().rows,
+            vec![vec![Some("1234".into()), Some(HIDDEN.into())]]
+        );
     }
 
     #[test]
