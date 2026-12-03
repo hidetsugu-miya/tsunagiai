@@ -20,7 +20,6 @@ export interface FormationPaneModel {
   tabs: () => HTMLElement[];
   focused: boolean;
   terminal: boolean;
-  page: boolean;
 }
 
 export type FormationTreeModel = { kind: "pane"; pane: FormationPaneModel } | { kind: "split"; direction: Direction; children: FormationTreeModel[]; sizes: number[] };
@@ -37,7 +36,6 @@ interface PaneEl {
   head: HTMLElement;
   strip: HTMLElement;
   term: HTMLElement;
-  page: HTMLElement;
   key: string | null;
   tabCount: number;
 }
@@ -58,9 +56,9 @@ const shapeOf = (tree: FormationTreeModel): unknown => (tree.kind === "pane" ? t
 function focusSelector(el: HTMLElement | null): string | undefined {
   if (!el) return undefined;
   if (el.id === "formation-tab-leader-main") return "#formation-tab-leader-main";
-  for (const key of ["child", "page", "hide", "hidePage"]) {
+  for (const key of ["child", "hide"]) {
     const value = el.dataset[key];
-    if (value) return `[data-${key === "hidePage" ? "hide-page" : key}="${CSS.escape(value)}"]`;
+    if (value) return `[data-${key}="${CSS.escape(value)}"]`;
   }
   return undefined;
 }
@@ -75,9 +73,7 @@ function newPane(id: string): PaneEl {
   head.append(strip);
   const term = tag("div", "formation-term");
   term.hidden = true;
-  const page = tag("div", "formation-page");
-  page.hidden = true;
-  el.append(head, term, page);
+  el.append(head, term);
   // Pressing anywhere in a pane gives it the focus (capturing: the terminal and the tabs take the press themselves).
   el.addEventListener("pointerdown", () => handlers.focus(id), true);
   // Focus that moves into a pane by the keyboard gives it the focus too.
@@ -89,7 +85,7 @@ function newPane(id: string): PaneEl {
     e.preventDefault();
     handlers.menu(tab, tab.dataset.tab!, id);
   });
-  return { el, head, strip, term, page, key: null, tabCount: 0 };
+  return { el, head, strip, term, key: null, tabCount: 0 };
 }
 
 function drawPane(p: PaneEl, m: FormationPaneModel, edge: boolean) {
@@ -104,7 +100,6 @@ function drawPane(p: PaneEl, m: FormationPaneModel, edge: boolean) {
     if (focused) p.strip.querySelector<HTMLElement>(focused)?.focus({ preventScroll: true });
   }
   p.term.hidden = !m.terminal;
-  p.page.hidden = !m.page;
 }
 
 function build(tree: FormationTreeModel): HTMLElement {
@@ -135,7 +130,7 @@ function leftEdge(tree: FormationTreeModel): FormationPaneModel {
   return tree.kind === "pane" ? tree.pane : leftEdge(tree.children[0]);
 }
 
-export function drawFormationTree(tree: FormationTreeModel): { termHosts: Map<string, HTMLElement>; pageHosts: Map<string, HTMLElement> } {
+export function drawFormationTree(tree: FormationTreeModel): { termHosts: Map<string, HTMLElement> } {
   const models = paneModels(tree);
   const ids = new Set(models.map((m) => m.id));
   for (const id of [...paneEls.keys()]) if (!ids.has(id)) paneEls.delete(id);
@@ -156,7 +151,6 @@ export function drawFormationTree(tree: FormationTreeModel): { termHosts: Map<st
   for (const m of models) drawPane(paneEls.get(m.id)!, m, m === left);
   return {
     termHosts: new Map(models.map((m) => [m.id, paneEls.get(m.id)!.term])),
-    pageHosts: new Map(models.map((m) => [m.id, paneEls.get(m.id)!.page])),
   };
 }
 

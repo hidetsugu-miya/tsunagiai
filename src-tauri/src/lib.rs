@@ -7,7 +7,6 @@ pub mod claude;
 pub mod claude_auth;
 pub mod claude_code;
 pub mod database;
-pub mod decision_pages;
 mod disk_cache;
 pub mod fonts;
 pub mod formation;
@@ -17,9 +16,7 @@ pub mod formation_drops;
 pub mod formation_image;
 pub mod formation_mcp;
 pub mod formation_message;
-pub mod formation_page;
 pub mod formation_remote;
-pub mod formation_reply;
 pub mod formation_server;
 pub mod gmail;
 pub mod icloud;
@@ -514,6 +511,7 @@ pub fn run() {
             orca_popout::orca_popout_end,
             orca_popout::orca_popout_main,
             orca_popout::orca_popout_update,
+            orca_popout::orca_popout_reload_preview,
             orca_popout::orca_popout_todo_read,
             orca_popout::orca_popout_attach,
             orca_popout::orca_popout_pin,
@@ -551,6 +549,7 @@ pub fn run() {
             orca_preview::orca_remote_html_open,
             orca_preview::orca_file_preview_url,
             orca_preview::orca_preview_check,
+            orca_preview::orca_preview_reply,
             orca_files::orca_file_diff,
             orca_files::orca_local_branches,
             orca_files::orca_remote_branches,
@@ -653,15 +652,7 @@ pub fn run() {
             formation::formation_close_child,
             formation_message::formation_messages,
             formation_message::formation_instructed,
-            formation_page::formation_page_read,
-            formation_page::formation_page_image,
-            decision_pages::decision_pages_list,
-            decision_pages::decision_page_open,
-            decision_pages::decision_page_read,
-            decision_pages::decision_page_image,
-            decision_pages::decision_page_answer,
             formation_drops::formation_attach_file,
-            formation_reply::formation_page_answer,
             formation_remote::formation_consents,
             formation_remote::formation_consent,
             formation_remote::formation_consent_revoke,

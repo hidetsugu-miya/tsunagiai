@@ -28,11 +28,7 @@ import type { DatabaseFavorite } from "./bindings/DatabaseFavorite";
 import type { DatabaseSchema } from "./bindings/DatabaseSchema";
 import type { DatabaseStructure } from "./bindings/DatabaseStructure";
 import type { DatabaseTable } from "./bindings/DatabaseTable";
-import type { DecisionPage } from "./bindings/DecisionPage";
-import type { DecisionPageRecord } from "./bindings/DecisionPageRecord";
 import type { DirectoryPeople } from "./bindings/DirectoryPeople";
-import type { PageAnswer } from "./bindings/PageAnswer";
-import type { PageVerdict } from "./bindings/PageVerdict";
 import type { Effort } from "./bindings/Effort";
 import type { EditorSettings } from "./bindings/EditorSettings";
 import type { EmojiCatalog } from "./bindings/EmojiCatalog";
@@ -539,24 +535,8 @@ export interface Commands {
   // A-37 (#1084): the messages that the leader of the formation `name` and its children sent each other with Orca's orchestration, oldest first, the last 500 at most: who sent it (`from`), to whom (`to`), when (`atMs`, epoch milliseconds) and the first line of the text (`line`, data from the sender, at most 200 characters). A formation of a saved environment is read from its PC. One that has none yet answers an empty list.
   formation_messages: { args: { name: string }; result: FormationMessage[] };
   formation_instructed: { args: { name: string }; result: string[] };
-  // A-41: the decision page that waits on the child `child` of the formation `name` (the child's `pendingPage` is set), checked again and with its evidence resolved now: a formation of a saved environment has its PC's server do it. A failure carries the message: the violations of the page, one on each line, or why it could not be read.
-  formation_page_read: { args: { name: string; child: string }; result: DecisionPage };
-  // A-41 (#1153): an image of the page that waits on `child`, as a `data:` URI: the file `path` of the page's root `root` (an `image` block names it; a file over 3 MiB is made a smaller JPEG). The screen asks for each image when it draws it. A failure carries the reason.
-  formation_page_image: { args: { name: string; child: string; root: string; path: string }; result: string };
   // A-37, A-10: puts the file `data` (base64, up to 20 MiB) pasted or dropped on the leader's terminal in `formations/{name}/drops/` of the PC the formation belongs to, under `file`, and answers what to type for it, as `orca_attach_file` does.
   formation_attach_file: { args: { name: string; file: string; data: string }; result: AttachedFile };
-  // A-41 (#923): sends the owner's answers to the page that waits on `child` as the reply to the leader's terminal (the pane of this Mac, or the terminal of the formation's PC in its Orca) and takes the page off the waiting. `atMs` is the time of the mark the page was drawn for: a page that was replaced meanwhile is refused. The page is read again and the reply is made in Rust; a required card with no answer, a key the card does not offer and a leader that is not running are failures with the message, and the page stays waiting.
-  formation_page_answer: { args: { name: string; child: string; atMs: number; answers: PageAnswer[]; verdict: PageVerdict | null; revision: string }; result: null };
-  // A-55 (#1862): unanswered standalone decision pages recorded in `decision-pages.json`.
-  decision_pages_list: { args: undefined; result: DecisionPageRecord[] };
-  // A-55 (#1864): validates, reads the title of, and records a standalone decision page opened from an Orca terminal via MCP.
-  decision_page_open: { args: { worktree: string; file: string; terminal: string; environment: string | null }; result: DecisionPageRecord };
-  // A-55 (#1862): reads and validates the standalone decision page `id` with its evidence resolved.
-  decision_page_read: { args: { id: string }; result: DecisionPage };
-  // A-55 (#1862): reads an image of the standalone decision page `id` as a `data:` URI.
-  decision_page_image: { args: { id: string; root: string; path: string }; result: string };
-  // A-55 (#1862): sends the owner's reply to the calling terminal of the standalone decision page `id` and marks `answered_at`.
-  decision_page_answer: { args: { id: string; answers: PageAnswer[]; verdict: PageVerdict | null; revision: string }; result: null };
   // A-37: the environments (this Mac first, then the saved ones) with the repositories of each, read from Orca; an environment that could not be read has `ok` false and its `error`, and the others are read.
   formation_environments: { args: undefined; result: EnvironmentsView };
   // A-37: the terminal of the orchestrator of the formation `name`, which belongs to a saved environment (its `environment` in `formation_list` is not `local`): the one `formation.json` records while that Orca lists it, else a new one that Rust makes in the first project's repository there, waits for and gives the projects as its first instruction. `restart` closes the recorded one first. A failure carries the message the pane shows.
@@ -588,6 +568,7 @@ export interface Commands {
   orca_popout_end: { args: { tab: string }; result: null };
   orca_popout_main: { args: { channel: unknown }; result: PopoutTab[] };
   orca_popout_update: { args: { was: string; tab: PopoutTab }; result: null };
+  orca_popout_reload_preview: { args: { tab: string; replyTerminal: string | null }; result: null };
   // A-49, T-11: the Todo screen has read the tasks; Rust tells the page of every window but a mail thread's (`PopoutPage` `todoRead`), which reads what that read kept.
   orca_popout_todo_read: { args: undefined; result: null };
   orca_popout_attach: { args: { channel: unknown }; result: PopoutTab };
@@ -712,6 +693,7 @@ export interface Commands {
   orca_file_preview_url: { args: { path: string; relative: string; environment: string | null }; result: string };
   // A-45: the checks of A-31 again for a request to open a preview that came from outside the app: the file is an HTML file inside the worktree, and the worktree is one of the target's list read just now. It starts no server.
   orca_preview_check: { args: { path: string; relative: string; environment: string | null }; result: null };
+  orca_preview_reply: { args: { environment: string | null; terminal: string; text: string }; result: null };
   // A-18: the settings of the editor: how long after the typing stops the file is saved.
   editor_settings: { args: undefined; result: EditorSettings };
   // A-18: saves the time of the automatic save, brought into 100 to 3000 ms in steps of 100, and answers the settings saved.

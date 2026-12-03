@@ -1,4 +1,4 @@
-//! A-45 (#986) / A-55 (#1864): the plugin that gives a Claude Code started by "Claude を起動" (A-16) the tools `preview_open` and `decision_page_open` of `tsunagiai-mcp`: its skill and plugin.json are the files of `src-tauri/preview-plugin/` that `build.rs` embeds (`formation_assets::PREVIEW_PLUGIN`), and its `.mcp.json` names the `tsunagiai-mcp` of this PC with the argument `--preview` (which offers `preview_open` and `decision_page_open` and no other tool, A-45/A-55: the Claude Code of a launch can start from the text of a mail or a message, A-9).
+//! A-45 (#986, #1870): the plugin that gives a Claude Code started by "Claude を起動" (A-16) the tool `preview_open` of `tsunagiai-mcp` and documents the generic `postMessage` reply bridge (`tsunagiai:reply`): its skill and plugin.json are the files of `src-tauri/preview-plugin/` that `build.rs` embeds (`formation_assets::PREVIEW_PLUGIN`), and its `.mcp.json` names the `tsunagiai-mcp` of this PC with the argument `--preview` (which offers `preview_open` and no other tool, A-45: the Claude Code of a launch can start from the text of a mail or a message, A-9).
 //! The plugin is written into `preview-plugin/` of the config folder of the PC the Claude Code runs on, whole and only when the folder does not hold this very plugin (`formation_assets::ensure_plugin`): by the app for its own PC, and by `tsunagiai-mcp --preview-plugin` for the PC of a saved environment, which the command of the launch runs there. It is given to `claude` with `--plugin-dir`, and is not published.
 
 use std::path::{Path, PathBuf};
@@ -7,7 +7,7 @@ use crate::formation_assets::{ensure_plugin, PREVIEW_PLUGIN};
 
 /// The folder of the plugin in the config folder.
 const FOLDER: &str = "preview-plugin";
-/// The argument that `.mcp.json` gives `tsunagiai-mcp`: it offers `preview_open` and `decision_page_open` only.
+/// The argument that `.mcp.json` gives `tsunagiai-mcp`: it offers `preview_open` only.
 const SERVER_ARGS: [&str; 1] = ["--preview"];
 /// The argument of `tsunagiai-mcp` that writes the plugin and prints the folder's path (one line on stdout), and serves nothing.
 pub const FLAG: &str = "--preview-plugin";
@@ -58,19 +58,24 @@ mod tests {
         assert!(manifest["description"]
             .as_str()
             .is_some_and(|d| !d.is_empty()));
-        // The skill tells when to call both tools and how to give their arguments.
+        // The skill tells when to call `preview_open` and how to use the generic reply bridge.
         let skill = PREVIEW_PLUGIN[1].1;
         assert!(skill.starts_with("---\nname: preview\ndescription: "));
         for word in [
             "preview_open",
-            "decision_page_open",
             "ORCA_TERMINAL_HANDLE",
+            "tsunagiai:ping",
+            "tsunagiai:ready",
+            "tsunagiai:reply",
+            "tsunagiai:reply-result",
+            "keepOpen",
             "worktree",
             "file",
             ".html",
         ] {
             assert!(skill.contains(word), "{word}");
         }
+        assert!(!skill.contains("decision_page_open"));
     }
 
     #[test]

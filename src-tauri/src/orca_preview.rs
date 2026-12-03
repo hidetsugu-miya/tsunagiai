@@ -5,10 +5,10 @@
 //! The bytes of a file, a path and a token are in no log line and no file of the app.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     future::Future,
     net::SocketAddr,
-    sync::{Arc, Mutex, PoisonError},
+    sync::{Arc, Mutex, OnceLock, PoisonError},
     time::Duration,
 };
 
@@ -681,12 +681,23 @@ pub const OPEN_METHOD: &str = "preview.open";
 pub const OPEN_TARGET: &str = "preview-open";
 const NOT_HTML_PREVIEW: &str = "HTML のファイルだけをプレビューで開けます";
 const NOT_WORKTREE: &str = "worktree のパスは、制御文字のない / から始まる絶対パスにしてください";
+const BAD_TERMINAL: &str = "呼出元ターミナルのハンドルが正しくありません";
 
-/// What a request to open a preview names: the worktree and the file in it. The environment is not in it: the app knows it from the connection a push came through (a saved environment), and a request of this PC's own is this machine's.
+/// Validates a calling terminal handle (`ORCA_TERMINAL_HANDLE`): must start with `term_` followed by at least one character and pass `formation::check_orca_id`.
+pub fn check_terminal(terminal: &str) -> Result<(), String> {
+    if !terminal.starts_with("term_") || terminal.len() <= "term_".len() {
+        return Err(BAD_TERMINAL.to_owned());
+    }
+    crate::formation::check_orca_id(terminal).map_err(|_| BAD_TERMINAL.to_owned())
+}
+
+/// What a request to open a preview names: the worktree, the file in it, and optionally the calling terminal handle (`ORCA_TERMINAL_HANDLE`). The environment is not in it: the app knows it from the connection a push came through (a saved environment), and a request of this PC's own is this machine's.
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 pub struct OpenParams {
     pub path: String,
     pub relative: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terminal: Option<String>,
 }
 
 /// The checks of the tool before anything is sent: the worktree is an absolute path with no control character (the app checks it against the list of the target, as for A-31), and the file is the one A-31 opens (`check_html`: inside the worktree, `.html` or `.htm`, no part that starts with `.` but for a worktree under `.claude/worktrees/`) that the editor shows as a preview (A-42), which is a `.html` name alone.
@@ -714,33 +725,50 @@ fn check_open(path: &str, relative: &str) -> Result<(), String> {
         })
 }
 
-/// The push for a saved environment's PC: `preview.open` with the worktree and the file.
-pub fn open_push(path: &str, relative: &str) -> Result<PushRequest, String> {
+/// The push for a saved environment's PC: `preview.open` with the worktree, the file, and optional calling terminal handle.
+pub fn open_push(
+    path: &str,
+    relative: &str,
+    terminal: Option<&str>,
+) -> Result<PushRequest, String> {
     check_open(path, relative)?;
+    let terminal = match terminal.filter(|v| !v.is_empty()) {
+        Some(t) => {
+            check_terminal(t)?;
+            Some(t.to_owned())
+        }
+        None => None,
+    };
     Ok(PushRequest {
         method: OPEN_METHOD.into(),
         params: serde_json::to_value(OpenParams {
             path: path.into(),
             relative: relative.into(),
+            terminal,
         })
         .map_err(|e| e.to_string())?,
     })
 }
 
-/// The fields of the target `preview-open` for the app of this PC: the same two values.
-pub fn open_fields(path: &str, relative: &str) -> Result<Fields, String> {
+/// The fields of the target `preview-open` for the app of this PC: the path, relative file, and optional terminal handle.
+pub fn open_fields(path: &str, relative: &str, terminal: Option<&str>) -> Result<Fields, String> {
     check_open(path, relative)?;
-    Ok(Fields::from([
+    let mut fields = Fields::from([
         ("path".to_owned(), path.to_owned()),
         ("relative".to_owned(), relative.to_owned()),
-    ]))
+    ]);
+    if let Some(t) = terminal.filter(|v| !v.is_empty()) {
+        check_terminal(t)?;
+        fields.insert("terminal".to_owned(), t.to_owned());
+    }
+    Ok(fields)
 }
 
 /// The field that carries the environment to the screen that takes the request. Only the app puts it there (a push's connection tells the environment); a client of the screen bridge may not write it, so that a request of this PC's own is this machine's.
 pub const OPEN_ENVIRONMENT: &str = "environment";
 const UNREADABLE_REQUEST: &str = "依頼を読めませんでした";
 
-/// What the app asks the screen when a push comes through the connection of the saved environment `environment` (#985): `None` when the push is not a request to open a preview, else the fields of the target `preview-open` (the same two values, checked again, and the environment), or the reason it is refused. The reason quotes nothing of the request: what the PC sent is data.
+/// What the app asks the screen when a push comes through the connection of the saved environment `environment` (#985): `None` when the push is not a request to open a preview, else the fields of the target `preview-open` (the values, checked again, and the environment), or the reason it is refused. The reason quotes nothing of the request: what the PC sent is data.
 pub fn open_fields_of_push(
     request: &PushRequest,
     environment: &str,
@@ -751,7 +779,7 @@ pub fn open_fields_of_push(
     Some(
         serde_json::from_value::<OpenParams>(request.params.clone())
             .map_err(|_| UNREADABLE_REQUEST.to_owned())
-            .and_then(|p| open_fields(&p.path, &p.relative))
+            .and_then(|p| open_fields(&p.path, &p.relative, p.terminal.as_deref()))
             .map(|mut fields| {
                 fields.insert(OPEN_ENVIRONMENT.to_owned(), environment.to_owned());
                 fields
@@ -768,6 +796,134 @@ pub async fn orca_preview_check(
 ) -> Result<(), String> {
     check_open(&path, &relative)?;
     host_of(&path, environment.as_deref()).await.map(|_| ())
+}
+
+const ENTER: &str = "\r";
+const ENTER_PAUSE: Duration = Duration::from_millis(250);
+const PASTE_START: &str = "\x1b[200~";
+const PASTE_END: &str = "\x1b[201~";
+
+/// Strips control characters (including ESC paste-end sequences and C1 controls) while normalizing line endings to `\n` and tabs to spaces.
+fn clean_reply(text: &str) -> String {
+    text.replace("\r\n", "\n")
+        .replace('\r', "\n")
+        .chars()
+        .filter_map(|c| match c {
+            '\n' => Some('\n'),
+            '\t' => Some(' '),
+            c if c.is_control() => None,
+            c => Some(c),
+        })
+        .collect()
+}
+
+/// Wraps `text` as a single bracketed paste after stripping control characters, enforcing non-empty content and `orca::TEXT_LIMIT`.
+pub fn paste_of_reply(text: &str) -> Result<String, String> {
+    let cleaned = clean_reply(text);
+    if cleaned.trim().is_empty() {
+        return Err("返信が空です".to_owned());
+    }
+    let paste = format!("{PASTE_START}{cleaned}{PASTE_END}");
+    if paste.chars().count() > crate::orca::TEXT_LIMIT {
+        return Err(format!(
+            "返信が長すぎます（印を入れて {} 文字までです）",
+            crate::orca::TEXT_LIMIT
+        ));
+    }
+    Ok(paste)
+}
+
+fn sending_replies() -> &'static Mutex<HashSet<(String, String)>> {
+    static SENDING: OnceLock<Mutex<HashSet<(String, String)>>> = OnceLock::new();
+    SENDING.get_or_init(Default::default)
+}
+
+struct ReplyGuard {
+    key: (String, String),
+}
+
+impl ReplyGuard {
+    fn acquire(environment: &str, terminal: &str) -> Result<Self, String> {
+        let key = (environment.to_owned(), terminal.to_owned());
+        let mut set = sending_replies()
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if !set.insert(key.clone()) {
+            return Err("この端末への返信を送信中です".to_owned());
+        }
+        Ok(Self { key })
+    }
+}
+
+impl Drop for ReplyGuard {
+    fn drop(&mut self) {
+        sending_replies()
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&self.key);
+    }
+}
+
+/// Validates and delivers a generic preview reply into the calling Orca terminal (A-45).
+async fn deliver_preview_reply(
+    environment: Option<&str>,
+    terminal: &str,
+    text: &str,
+    check_pin: impl FnOnce(&str) -> Result<(), String>,
+    is_terminal_listed: impl AsyncFnOnce(&str, &str) -> Result<bool, String>,
+    send: impl AsyncFnOnce(&str, &str, String) -> Result<(), String>,
+) -> Result<(), String> {
+    check_terminal(terminal)?;
+    let env_name = environment
+        .filter(|e| !e.is_empty())
+        .unwrap_or(crate::formation::LOCAL);
+    if env_name.starts_with("ssh:") {
+        return Err("SSH ホストの端末には返信できません".to_owned());
+    }
+    if env_name != crate::formation::LOCAL {
+        check_pin(env_name)?;
+    }
+    let paste = paste_of_reply(text)?;
+    let _guard = ReplyGuard::acquire(env_name, terminal)?;
+    if !is_terminal_listed(env_name, terminal).await? {
+        return Err("呼び出し元の端末が Orca の一覧に見つかりません".to_owned());
+    }
+    send(env_name, terminal, paste).await
+}
+
+/// Sends a generic text reply from a preview tab back to the calling Orca terminal (A-45).
+#[tauri::command]
+pub async fn orca_preview_reply(
+    app: AppHandle,
+    environment: Option<String>,
+    terminal: String,
+    text: String,
+) -> Result<(), String> {
+    let config = crate::auth::config_dir(&app)?;
+    deliver_preview_reply(
+        environment.as_deref(),
+        &terminal,
+        &text,
+        |env_name| {
+            let pins = crate::formation_remote::pins(&config)?;
+            if pins.contains_key(env_name) {
+                Ok(())
+            } else {
+                Err("保存した環境の鍵がまだ確認されていません".to_owned())
+            }
+        },
+        async |env_name, handle| {
+            let env_opt = (env_name != crate::formation::LOCAL).then_some(env_name.to_owned());
+            let h = handle.to_owned();
+            crate::orca::blocking(move || crate::orca::terminal_listed(&h, env_opt.as_deref()))
+                .await
+        },
+        async |env_name, handle, paste| {
+            crate::orca::type_in_steps(env_name, handle, &[paste, ENTER.to_owned()], ENTER_PAUSE)
+                .await
+        },
+    )
+    .await
 }
 
 /// The error of the tool when neither way worked: what the daemon of a saved environment's PC answered, and what the app of this PC answered. Both are fixed words of ours, never what a file or a request held.
@@ -1128,26 +1284,53 @@ mod tests {
     }
 
     #[test]
-    fn a_request_to_open_a_preview_holds_the_worktree_and_the_file_and_nothing_else() {
+    fn a_request_to_open_a_preview_holds_the_worktree_and_the_file_and_optional_terminal() {
         let wanted = json!({"path": "/w/app", "relative": "docs/a.html"});
-        let push = open_push("/w/app", "docs/a.html").unwrap();
+        let push = open_push("/w/app", "docs/a.html", None).unwrap();
         assert_eq!(push.method, "preview.open");
         assert_eq!(push.params, wanted);
         assert_eq!(
             serde_json::from_value::<OpenParams>(push.params).unwrap(),
             OpenParams {
                 path: "/w/app".into(),
-                relative: "docs/a.html".into()
+                relative: "docs/a.html".into(),
+                terminal: None,
             }
         );
         // The same two values go to the app of this PC through the screen bridge.
         assert_eq!(
-            open_fields("/w/app", "docs/a.html").unwrap(),
+            open_fields("/w/app", "docs/a.html", None).unwrap(),
             std::collections::BTreeMap::from([
                 ("path".to_owned(), "/w/app".to_owned()),
                 ("relative".to_owned(), "docs/a.html".to_owned())
             ])
         );
+        // With a calling terminal handle, both carry `terminal`.
+        let push_t = open_push("/w/app", "docs/a.html", Some("term_abc")).unwrap();
+        assert_eq!(
+            push_t.params,
+            json!({"path": "/w/app", "relative": "docs/a.html", "terminal": "term_abc"})
+        );
+        assert_eq!(
+            open_fields("/w/app", "docs/a.html", Some("term_abc")).unwrap(),
+            std::collections::BTreeMap::from([
+                ("path".to_owned(), "/w/app".to_owned()),
+                ("relative".to_owned(), "docs/a.html".to_owned()),
+                ("terminal".to_owned(), "term_abc".to_owned()),
+            ])
+        );
+        for bad in ["term_", "other_1", "term_a b", "term_a\nb", "term_../x"] {
+            assert_eq!(
+                open_push("/w/app", "docs/a.html", Some(bad)).unwrap_err(),
+                BAD_TERMINAL,
+                "{bad:?}"
+            );
+            assert_eq!(
+                open_fields("/w/app", "docs/a.html", Some(bad)).unwrap_err(),
+                BAD_TERMINAL,
+                "{bad:?}"
+            );
+        }
         assert_eq!(OPEN_TARGET, "preview-open");
     }
 
@@ -1160,8 +1343,8 @@ mod tests {
             "a b/あ.Html",
             ".claude/worktrees/x/tmp/a.html",
         ] {
-            assert!(open_push(good, relative).is_ok(), "{relative}");
-            assert!(open_fields(good, relative).is_ok(), "{relative}");
+            assert!(open_push(good, relative, None).is_ok(), "{relative}");
+            assert!(open_fields(good, relative, None).is_ok(), "{relative}");
         }
         // A part that starts with `.` has its own message, the one of the browser.
         for relative in [
@@ -1172,12 +1355,12 @@ mod tests {
             ".claude/worktrees/x/.env.html",
         ] {
             assert_eq!(
-                open_push(good, relative).unwrap_err(),
+                open_push(good, relative, None).unwrap_err(),
                 HIDDEN_PART,
                 "{relative}"
             );
             assert_eq!(
-                open_fields(good, relative).unwrap_err(),
+                open_fields(good, relative, None).unwrap_err(),
                 HIDDEN_PART,
                 "{relative}"
             );
@@ -1185,12 +1368,12 @@ mod tests {
         // Not an HTML file: the message says preview, not browser.
         for relative in ["a.htm", "a.md"] {
             assert_eq!(
-                open_push(good, relative).unwrap_err(),
+                open_push(good, relative, None).unwrap_err(),
                 NOT_HTML_PREVIEW,
                 "{relative}"
             );
             assert_eq!(
-                open_fields(good, relative).unwrap_err(),
+                open_fields(good, relative, None).unwrap_err(),
                 NOT_HTML_PREVIEW,
                 "{relative}"
             );
@@ -1198,29 +1381,124 @@ mod tests {
         // A path out of the worktree is refused as A-18 refuses it.
         for relative in ["", "../a.html", "/a.html", "a//b.html", "a/./b.html"] {
             assert!(
-                open_push(good, relative).is_err_and(|e| e != NOT_HTML_PREVIEW),
+                open_push(good, relative, None).is_err_and(|e| e != NOT_HTML_PREVIEW),
                 "{relative:?}"
             );
         }
         // The worktree is an absolute path with no control character, of 4096 bytes at most.
         for path in ["", "w/app", "relative", "/w/a\nb", "/w/a\0b"] {
             assert_eq!(
-                open_push(path, "a.html").unwrap_err(),
+                open_push(path, "a.html", None).unwrap_err(),
                 NOT_WORKTREE,
                 "{path:?}"
             );
             assert_eq!(
-                open_fields(path, "a.html").unwrap_err(),
+                open_fields(path, "a.html", None).unwrap_err(),
                 NOT_WORKTREE,
                 "{path:?}"
             );
         }
         let long = format!("/{}", "a".repeat(crate::orca_files::MAX_PATH - 1));
-        assert!(open_push(&long, "a.html").is_ok());
+        assert!(open_push(&long, "a.html", None).is_ok());
         assert_eq!(
-            open_push(&format!("{long}a"), "a.html").unwrap_err(),
+            open_push(&format!("{long}a"), "a.html", None).unwrap_err(),
             NOT_WORKTREE
         );
+    }
+
+    #[test]
+    fn paste_of_reply_strips_control_chars_and_enforces_non_empty_and_limit() {
+        assert_eq!(paste_of_reply("  \n\t ").unwrap_err(), "返信が空です");
+        let pasted = paste_of_reply("line1\r\n\t\x1b[201~line2\x00").unwrap();
+        assert_eq!(
+            pasted,
+            format!("{PASTE_START}line1\n [201~line2{PASTE_END}")
+        );
+        let max_body =
+            crate::orca::TEXT_LIMIT - PASTE_START.chars().count() - PASTE_END.chars().count();
+        assert!(paste_of_reply(&"a".repeat(max_body)).is_ok());
+        assert!(paste_of_reply(&"a".repeat(max_body + 1)).is_err());
+    }
+
+    #[tokio::test]
+    async fn deliver_preview_reply_checks_terminal_ssh_pin_listing_and_sends_paste() {
+        let err = deliver_preview_reply(
+            None,
+            "bad",
+            "ok",
+            |_| Ok(()),
+            async |_, _| Ok(true),
+            async |_, _, _| Ok(()),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err, BAD_TERMINAL);
+
+        let err = deliver_preview_reply(
+            Some("ssh:host"),
+            "term_1",
+            "ok",
+            |_| Ok(()),
+            async |_, _| Ok(true),
+            async |_, _, _| Ok(()),
+        )
+        .await
+        .unwrap_err();
+        assert!(err.contains("SSH"), "{err}");
+
+        let err = deliver_preview_reply(
+            Some("Studio"),
+            "term_1",
+            "ok",
+            |_| Err("未ピン".into()),
+            async |_, _| Ok(true),
+            async |_, _, _| Ok(()),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err, "未ピン");
+
+        let err = deliver_preview_reply(
+            None,
+            "term_1",
+            "ok",
+            |_| Ok(()),
+            async |_, _| Ok(false),
+            async |_, _, _| Ok(()),
+        )
+        .await
+        .unwrap_err();
+        assert!(err.contains("見つかりません"), "{err}");
+
+        let sent = Arc::new(Mutex::new(None));
+        let sent_ref = sent.clone();
+        deliver_preview_reply(
+            Some("Studio"),
+            "term_ok",
+            "hello",
+            |_| Ok(()),
+            async |_, _| Ok(true),
+            async move |env, handle, paste| {
+                *sent_ref.lock().unwrap() = Some((env.to_owned(), handle.to_owned(), paste));
+                Ok(())
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            *sent.lock().unwrap(),
+            Some((
+                "Studio".to_owned(),
+                "term_ok".to_owned(),
+                format!("{PASTE_START}hello{PASTE_END}")
+            ))
+        );
+
+        // Concurrent send to the same terminal is refused while a guard is held.
+        let _guard = ReplyGuard::acquire("local", "term_busy").unwrap();
+        assert!(ReplyGuard::acquire("local", "term_busy").is_err());
+        drop(_guard);
+        assert!(ReplyGuard::acquire("local", "term_busy").is_ok());
     }
 
     #[test]

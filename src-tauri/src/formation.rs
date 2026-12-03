@@ -3,7 +3,7 @@
 //! Every command of Orca and of git is run with an argument list, never through a shell, and what they print is data: it is quoted in the answer and never read as an instruction.
 
 use std::{
-    cell::{OnceCell, RefCell},
+    cell::OnceCell,
     collections::{BTreeMap, HashMap},
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -21,9 +21,7 @@ use crate::{
     accounts,
     auth::config_dir,
     formation_ask::{self, Verdict},
-    formation_mcp, formation_message,
-    formation_page::{self, PageRecord, PendingPage},
-    formation_remote,
+    formation_mcp, formation_message, formation_remote,
     formation_server::{Client, RemoteChildren, WorktreeGit},
     orca,
     orca_attach::{worktree_params, Rpc},
@@ -1105,15 +1103,6 @@ pub(crate) fn formation_home(config: &Path, formation: &str) -> (String, bool) {
     (
         formation_environment(&meta.projects),
         meta.orchestrator_terminal.is_some(),
-    )
-}
-
-/// The PC a formation belongs to and the handle of its orchestrator's terminal in that PC's Orca (`Meta::orchestrator_terminal`): where a reply to a decision page goes (A-41). A formation whose orchestrator was never started has no handle.
-pub(crate) fn orchestrator_home(config: &Path, formation: &str) -> (String, Option<String>) {
-    let meta = read_meta(config, formation).unwrap_or_default();
-    (
-        formation_environment(&meta.projects),
-        meta.orchestrator_terminal,
     )
 }
 
@@ -4795,15 +4784,14 @@ fn pull_env_from_pc(
     .unwrap_or_else(|e| items.iter().map(|_| Err(e.clone())).collect())
 }
 
-/// What the screen's read of the PC of a saved environment answers: the records of the formations (`PulledRecords`) and, for each formation in the same order, the decision pages that its PC records (A-41, `pages.json`; none for a formation whose record could not be read) and the time of the mark that its leader asked the owner a question (#1105, `asked-owner.json`; none for no mark, and for a formation whose record could not be read).
+/// What the screen's read of the PC of a saved environment answers: the records of the formations (`PulledRecords`) and, for each formation in the same order, the time of the mark that its leader asked the owner a question (#1105, `asked-owner.json`; none for no mark, and for a formation whose record could not be read).
 #[derive(Clone)]
 struct PulledEnv {
     records: Vec<Result<Vec<Child>, String>>,
-    pages: Vec<Vec<PageRecord>>,
     asked: Vec<Option<u64>>,
 }
 
-/// `pull_env_from_pc`, and the pages and the mark of a question of each formation whose record was read, asked on the same connection (A-41, #1105): the screen's poll opens one connection for the environment, not one more for them. A page or a mark that cannot be read is none, and the records are still answered.
+/// `pull_env_from_pc`, and the mark of a question of each formation whose record was read, asked on the same connection (#1105): the screen's poll opens one connection for the environment, not one more for them. A mark that cannot be read is none, and the records are still answered.
 fn pull_env_with_pages_from_pc(
     environment: &str,
     open: &impl AsyncFn(&str) -> Result<Client, String>,
@@ -4815,26 +4803,18 @@ fn pull_env_with_pages_from_pc(
             .children_read(items)
             .await
             .map(|answer| records_of(items, answer))?;
-        let mut pages = Vec::with_capacity(items.len());
         let mut asked = Vec::with_capacity(items.len());
         for (formation, record) in items.iter().zip(&records) {
             if record.is_ok() {
-                pages.push(client.pages_read(formation).await.unwrap_or_default());
                 asked.push(client.asked_read(formation).await.unwrap_or_default());
             } else {
-                pages.push(Vec::new());
                 asked.push(None);
             }
         }
-        Ok(PulledEnv {
-            records,
-            pages,
-            asked,
-        })
+        Ok(PulledEnv { records, asked })
     })
     .unwrap_or_else(|e| PulledEnv {
         records: items.iter().map(|_| Err(e.clone())).collect(),
-        pages: items.iter().map(|_| Vec::new()).collect(),
         asked: items.iter().map(|_| None).collect(),
     })
 }
@@ -5149,8 +5129,6 @@ pub struct FormationChild {
     pub agent: FormationAgent,
     /// Whether tsunagiai made the child's worktree. A child that works in a folder that was there (`formation_launch` with `folder`) has `false`: closing it removes nothing but its terminal and its entry. A planned child has `true`.
     pub created: bool,
-    /// The decision page that waits for the owner (A-41, `formation_page`): its title and the time it was recorded; `None` when the child has none. `child_row` leaves it `None`, and `children_view` fills it from `pages.json`.
-    pub pending_page: Option<PendingPage>,
 }
 
 /// Whether `programStatus` shows the child kept working after Orca recorded a waiting state: `state` is `waiting`, `blocked` or `permission`, `programStatus.state` is `working`, and `programStatus.observedAt` is newer than `stateStartedAt` (both present).
@@ -5214,7 +5192,6 @@ fn child_row(
         environment: environment.to_owned(),
         agent: child.agent,
         created: child.launch.as_ref().is_none_or(|launch| launch.created),
-        pending_page: None,
     };
     let Some(launch) = &child.launch else {
         return row;
@@ -5492,23 +5469,17 @@ type PullEnv<'a> = dyn Fn(&str, &[String]) -> ListPull + Sync + 'a;
 /// What such a read answers: for each formation, the children of its record, or why they could not be read.
 type PulledRecords = Vec<Result<Vec<Child>, String>>;
 
-/// What the list takes from the read of one saved environment: the records, for each formation the time of the mark of a question of its leader (#1105) and the decision pages that its PC records (A-41, #1151).
+/// What the list takes from the read of one saved environment: the records and, for each formation, the time of the mark of a question of its leader (#1105).
 struct ListPull {
     records: PulledRecords,
     asked: Vec<Option<u64>>,
-    pages: Vec<Vec<PageRecord>>,
 }
 
 impl From<PulledRecords> for ListPull {
-    /// Records with no mark of a question and no page.
+    /// Records with no mark of a question.
     fn from(records: PulledRecords) -> Self {
         let asked = records.iter().map(|_| None).collect();
-        let pages = records.iter().map(|_| Vec::new()).collect();
-        Self {
-            records,
-            asked,
-            pages,
-        }
+        Self { records, asked }
     }
 }
 
@@ -5552,8 +5523,6 @@ fn children_view(
     open: &impl AsyncFn(&str) -> Result<Client, String>,
 ) -> Result<Vec<FormationChild>, String> {
     check_name(formation)?;
-    // The record of the formation is read with those of the formations of its environment, the same call as `formation_list` makes, and its decision pages come on the same connection.
-    let pc_pages: RefCell<Option<Vec<PageRecord>>> = RefCell::new(None);
     let pull = |environment: &str, formation: &str| {
         let metas = read_metas(config, &formation_names(config, None));
         let items = pc_groups(&metas).remove(environment).unwrap_or_default();
@@ -5561,10 +5530,7 @@ fn children_view(
             Some(at) => (items, at),
             None => (vec![formation.to_owned()], 0),
         };
-        let mut pulled = screen_pull_env(environment, &items, open);
-        if at < pulled.pages.len() {
-            *pc_pages.borrow_mut() = Some(pulled.pages.swap_remove(at));
-        }
+        let pulled = screen_pull_env(environment, &items, open);
         pulled
             .records
             .into_iter()
@@ -5585,15 +5551,6 @@ fn children_view(
         let reported = formation_message::reported(&messages, formation);
         apply_reported(&mut rows, &reported);
     }
-    // A formation of this Mac has its pages here, one of a saved environment on its PC (read above with its record), and one whose orchestrator never started there has none.
-    let pages = match pc_pages.into_inner() {
-        Some(pages) => pages,
-        None if formation_home(config, formation).0 == LOCAL => {
-            formation_page::read_pages(config, formation)
-        }
-        None => Vec::new(),
-    };
-    formation_page::mark_pending(&mut rows, &children, &pages);
     Ok(rows)
 }
 
@@ -5657,22 +5614,14 @@ pub struct FormationListChild {
     pub pane_key: String,
     /// Whether the child has a terminal now (`FormationChild::handle` is not `None`). A done child without one is a child that was stopped (`formation_stop`) or that Orca lists no more: the list leaves it out and counts it in 「完了 N」; a done child with one is drawn as waiting for the next instruction.
     pub terminal: bool,
-    /// Whether a decision page of the child waits for the owner's reply (`formation_page::pending_pages`, A-41): the list draws it as 判断待ち, as the card of the flow does (#1151).
-    pub awaiting_page: bool,
 }
 
-/// The launched children among `records`, with the rows `children_view_with` made of them (the same order): a planned child has no worktree and is not listed. `pages` are the decision pages recorded for the formation.
-fn listed_children(
-    records: &[Child],
-    rows: &[FormationChild],
-    pages: &[PageRecord],
-) -> Vec<FormationListChild> {
-    let pending = formation_page::pending_pages(records, pages);
+/// The launched children among `records`, with the rows `children_view_with` made of them (the same order): a planned child has no worktree and is not listed.
+fn listed_children(records: &[Child], rows: &[FormationChild]) -> Vec<FormationListChild> {
     records
         .iter()
         .zip(rows)
-        .zip(pending)
-        .filter_map(|((child, row), pending)| {
+        .filter_map(|(child, row)| {
             let launch = child.launch.as_ref()?;
             Some(FormationListChild {
                 name: row.name.clone(),
@@ -5685,7 +5634,6 @@ fn listed_children(
                 handle: launch.handle.clone(),
                 pane_key: launch.pane_key.clone(),
                 terminal: row.handle.is_some(),
-                awaiting_page: pending.is_some(),
             })
         })
         .collect()
@@ -5739,8 +5687,6 @@ pub struct FormationEntry {
     pub folders: Vec<FormationListFolder>,
     /// Whether the formation's leader waits for the owner's answer: it asked a question (the mark of `formation_ask_owner`) and its terminal's title says `✳` (`title_waits`, #915, #1105). `formation_list` fills it (`list_core` with the leaders); the list of `list_with` and the answer of `formation_create` have `false`.
     pub waiting: bool,
-    /// Whether a child of the formation has a decision page that waits for the owner's reply (`FormationListChild::awaiting_page`, #1151): the list marks the row as it does for `waiting`.
-    pub awaiting_page: bool,
 }
 
 /// The answer of `formation_list`.
@@ -5920,20 +5866,7 @@ fn list_core(
                 Verdict::NoMark | Verdict::Keep => false,
             }
         });
-        // The decision pages of a formation of this Mac are in its folder, those of a saved environment's on its PC (read with its record); one whose orchestrator never started there has none.
-        let pages = if environment == LOCAL {
-            formation_page::read_pages(config, &name)
-        } else {
-            groups
-                .get(&environment)
-                .and_then(|items| items.iter().position(|f| *f == name))
-                .and_then(|at| {
-                    let (_, pulled) = pulled.iter().find(|(e, _)| **e == environment)?;
-                    pulled.pages.get(at).cloned()
-                })
-                .unwrap_or_default()
-        };
-        let children = listed_children(children, own, &pages);
+        let children = listed_children(children, own);
         formations.push(FormationEntry {
             name,
             environment,
@@ -5941,7 +5874,6 @@ fn list_core(
             created_at: meta.created_at,
             profile: meta.profile,
             counts: counts_of(own),
-            awaiting_page: children.iter().any(|c| c.awaiting_page),
             children,
             folders,
             waiting,
@@ -6164,7 +6096,6 @@ fn create_with(
         children: Vec::new(),
         folders: Vec::new(),
         waiting: false,
-        awaiting_page: false,
     })
 }
 
@@ -6597,7 +6528,6 @@ pub async fn formation_list(app: tauri::AppHandle) -> Result<FormationList, Stri
             ListPull {
                 records: pulled.records,
                 asked: pulled.asked,
-                pages: pulled.pages,
             }
         };
         // A mark of a saved environment is taken away on its PC, over a connection of its own: it happens once for a question.
@@ -10940,7 +10870,6 @@ mod tests {
                 environment: LOCAL.into(),
                 agent: FormationAgent::Claude,
                 created: true,
-                pending_page: None,
             }]
         );
     }
@@ -13370,7 +13299,7 @@ mod tests {
         let made = launched("m", "x");
         let records = [planned("p", "x"), kept, made];
         let rows = rows_of(&records, &ps_of(Vec::new()));
-        let listed = listed_children(&records, &rows, &[]);
+        let listed = listed_children(&records, &rows);
         // A planned child has no worktree: it is not listed.
         assert_eq!(listed.len(), 2);
         assert_eq!(listed[0].name, "k");
@@ -13389,113 +13318,7 @@ mod tests {
         let alive = ps_of(vec![agent("tab-k:leaf", "done", None)]);
         let rows = rows_of(&records, &alive);
         assert_eq!(rows[1].state, FormationState::Done);
-        assert!(listed_children(&records, &rows, &[])[0].terminal);
-    }
-
-    fn page_of(child: &str, at: u64, answered_at: Option<u64>) -> PageRecord {
-        PageRecord {
-            child: child.into(),
-            path: "/p.json".into(),
-            title: format!("{child} のページ"),
-            page_kind: formation_page::PageKind::Approval,
-            subject: formation_page::Subject::Design,
-            at,
-            answered_at,
-        }
-    }
-
-    #[test]
-    fn a_listed_child_awaits_its_page_only_while_the_owner_has_not_answered_a_page_of_this_launch()
-    {
-        let records = [
-            launched("a", "x"),
-            launched("b", "x"),
-            launched("c", "x"),
-            launched("d", "x"),
-        ];
-        let rows = rows_of(&records, &ps_of(Vec::new()));
-        let launched_at = records[0].launch.as_ref().unwrap().launched_at;
-        let pages = [
-            page_of("a", launched_at + 1, None),
-            // Answered: it no longer waits.
-            page_of("b", launched_at + 1, Some(launched_at + 2)),
-            // Older than the launch: a child of the same name before it.
-            page_of("c", launched_at - 1, None),
-        ];
-        let listed = listed_children(&records, &rows, &pages);
-        assert_eq!(
-            listed
-                .iter()
-                .map(|c| (c.name.as_str(), c.awaiting_page))
-                .collect::<Vec<_>>(),
-            [("a", true), ("b", false), ("c", false), ("d", false)]
-        );
-    }
-
-    #[test]
-    fn the_list_marks_the_formation_and_the_child_that_a_page_waits_on_from_this_macs_record() {
-        let config = temp_dir("list-page-local");
-        formation_of_children(
-            &config,
-            "waits",
-            &[launched("a", "api"), launched("b", "api")],
-        );
-        formation_of_children(&config, "quiet", &[launched("c", "api")]);
-        let at = launched("a", "api").launch.unwrap().launched_at + 5;
-        std::fs::write(
-            dir(&config, "waits").join("pages.json"),
-            serde_json::to_string(&json!({"pages": [page_of("b", at, None)]})).unwrap(),
-        )
-        .unwrap();
-        let fake = FakeOrca::new(vec![(
-            "--environment=local",
-            Ok(ps_of(vec![
-                agent("tab-a:leaf", "working", None),
-                agent("tab-b:leaf", "done", None),
-                agent("tab-c:leaf", "working", None),
-            ])),
-        )]);
-        let list = list_with(&config, &|args, limit| fake.read(args, limit), &no_pull_env).unwrap();
-        let waits = list.formations.iter().find(|f| f.name == "waits").unwrap();
-        assert!(waits.awaiting_page);
-        assert_eq!(
-            waits
-                .children
-                .iter()
-                .map(|c| c.awaiting_page)
-                .collect::<Vec<_>>(),
-            [false, true]
-        );
-        let quiet = list.formations.iter().find(|f| f.name == "quiet").unwrap();
-        assert!(!quiet.awaiting_page);
-        assert!(!quiet.children[0].awaiting_page);
-        std::fs::remove_dir_all(&config).unwrap();
-    }
-
-    #[test]
-    fn the_list_marks_the_child_that_a_page_waits_on_from_the_pages_a_saved_environments_pc_answers(
-    ) {
-        let config = temp_dir("list-page-pc");
-        remote_formation(&config, "api-work");
-        let pc = Pc::with(vec![launched("a", "api"), launched("b", "api")]);
-        let at = launched("a", "api").launch.unwrap().launched_at + 5;
-        let list = list_with(&config, &|args, _| pc.read(args), &|environment, items| {
-            let mut pulled = pc.pull_env(environment, items);
-            pulled.pages = items.iter().map(|_| vec![page_of("a", at, None)]).collect();
-            pulled
-        })
-        .unwrap();
-        let entry = &list.formations[0];
-        assert!(entry.awaiting_page);
-        assert_eq!(
-            entry
-                .children
-                .iter()
-                .map(|c| c.awaiting_page)
-                .collect::<Vec<_>>(),
-            [true, false]
-        );
-        std::fs::remove_dir_all(&config).unwrap();
+        assert!(listed_children(&records, &rows)[0].terminal);
     }
 
     #[test]
@@ -15965,15 +15788,6 @@ mod tests {
             "the records and the pages share one connection"
         );
         assert_eq!(pulled.records.len(), 3);
-        assert_eq!(pulled.pages.len(), 3);
-        assert_eq!(pulled.pages[0].len(), 1);
-        assert_eq!(
-            (pulled.pages[0][0].child.as_str(), pulled.pages[0][0].at),
-            ("a", 5)
-        );
-        // A formation with no pages, and one that the PC has no record of, have none.
-        assert!(pulled.pages[1].is_empty());
-        assert!(pulled.pages[2].is_empty());
         // The mark of a question comes on the same connection: only `docs-work` has one.
         assert_eq!(pulled.asked, [None, Some(8), None]);
     }
@@ -15987,7 +15801,6 @@ mod tests {
         })
         .await;
         assert!(pulled.records.iter().all(|r| r.is_err()));
-        assert_eq!(pulled.pages, [Vec::<PageRecord>::new(), Vec::new()]);
         assert_eq!(pulled.asked, [None, None]);
     }
 
@@ -17687,7 +17500,6 @@ mod tests {
                 .iter()
                 .map(|name| (name != "quiet").then_some(5))
                 .collect(),
-            pages: items.iter().map(|_| Vec::new()).collect(),
         };
         let panes = Panes::new();
         let list = panes.list(&config, &read, &pull);
@@ -17729,7 +17541,6 @@ mod tests {
         let pull = |_: &str, items: &[String]| ListPull {
             records: items.iter().map(|_| Ok(Vec::new())).collect(),
             asked: items.iter().map(|_| Some(9)).collect(),
-            pages: items.iter().map(|_| Vec::new()).collect(),
         };
         let panes = Panes::new();
         assert!(panes.list(&config, &read, &pull).formations[0].waiting);
@@ -17755,7 +17566,6 @@ mod tests {
             ListPull {
                 records: items.iter().map(|_| Ok(Vec::new())).collect(),
                 asked: items.iter().map(|_| Some(5)).collect(),
-                pages: items.iter().map(|_| Vec::new()).collect(),
             }
         });
         assert!(!list.formations[0].waiting);

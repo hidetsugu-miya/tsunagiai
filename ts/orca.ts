@@ -12,7 +12,6 @@
 // While the screen is shown and the window is not hidden, the clock also reads again, every 10 seconds, the files and differences that the panes show, and, while the file pane is shown, what the file pane shows (`rereadFiles`; A-18, A-24, A-27), without a word; the files and the tree of a worktree whose disk is watched and ready (`orca-watch.ts`, A-18) are read when the watch tells a change, not by the clock, which asks only the marks of the tree (A-39).
 // A read in the background swaps the rows in place: the selection and the scroll position stay, and `show()` is never called by it.
 import type { DatabaseProfileView } from "./bindings/DatabaseProfileView";
-import type { DecisionPageRecord } from "./bindings/DecisionPageRecord";
 import type { OrcaAgent } from "./bindings/OrcaAgent";
 import type { OrcaDeleteEntry } from "./bindings/OrcaDeleteEntry";
 import type { OrcaLocal } from "./bindings/OrcaLocal";
@@ -52,14 +51,14 @@ import { closeJiraTab, hasJiraDraft, initJiraTab, jiraTabsOf, jiraTitleOf, openJ
 import { closeConnectionTabs, closeDatabaseTab, conditionOf, databaseTabsOf, initDatabaseTabs, openQuery, openTable, showDatabaseTabs } from "./orca-database-tabs.js";
 import { initOrcaDatabase, lostConnection, syncOrcaDatabase, syncOrcaDatabasePlace } from "./orca-database.js";
 import { closeDiff, type DiffCommit, diffsOf, hasDiffIn, openDiff as openDiffTab, refreshDiffs, showDiffs } from "./orca-diff.js";
-import { closeFile, dirtyIds, discardFiles, filesOf, goTo, hasFileIn, holdFiles, initOrcaEditor, nameOf, openedIn, openFile as openFileHere, refreshEditors, resolveServers, saveFile, showEditors } from "./orca-editor.js";
+import { closeFile, dirtyIds, discardFiles, filesOf, goTo, hasFileIn, holdFiles, initOrcaEditor, nameOf, openedIn, openFile as openFileHere, previewReplyTarget, refreshEditors, reloadPreview, resolveServers, saveFile, setPreviewReplyTarget, showEditors } from "./orca-editor.js";
 import { ensureServer, initLsp, mayAsk, pauseLsp, syncServers } from "./orca-lsp.js";
 import { type FilesMode, filesShown, initOrcaFiles, openFilesAs, openFolders, refreshFiles, rereadChanges, rereadScratchpad, syncFiles, toggleFiles, treeWatch } from "./orca-files.js";
 import { syncFileWatches, unwatched, watchReady } from "./orca-watch.js";
 import { type PaneModel, drawTree, editorHostOf, initPaneTree, type TreeModel } from "./orca-pane-tree.js";
 import { applyLocal, findTab, focusedTab, layoutOf, needsSync, type PaneTabs, panesOf, syncPanes } from "./orca-panes.js";
 import { closePeek, drawPeek, initPeek, openPeek, peeking } from "./orca-peek.js";
-import { awayFile, awayFileIn, awayIn, focusPopout, initPopout, initWorkTodoPopout, isAway, movePopoutFiles, popOut, syncPopouts } from "./orca-popout.js";
+import { awayFile, awayFileIn, awayIn, focusPopout, initPopout, initWorkTodoPopout, isAway, movePopoutFiles, popOut, reloadPopoutPreview, syncPopouts } from "./orca-popout.js";
 import { databaseIcon, definitionIcon, diffIcon, fileIcon, lockIcon, STATUS_LABELS, statusIcon, ticketIcon, todoIcon } from "./orca-status.js";
 import { openScratchpad } from "./orca-scratchpad.js";
 import { fileUriToHtmlPath, hideTerminals, initOrcaTerminal, pathToFileUri, type Placement, pruneTerminals, showTerminals, type TermPathAction, type TermSource } from "./orca-terminal.js";
@@ -1298,18 +1297,16 @@ function openPlace(place: DefinitionOpen) {
   goTo(id, line, character);
 }
 
-// A request to open an HTML preview (A-45, #985, #1541), from a Claude Code through the app (a push of a saved environment's PC, or the screen bridge of this PC): the file is opened in the preview (A-42) in a window of its own (A-46), never as a tab left in a pane. The request is data from outside, so Rust checks it again (`orca_preview_check`: the file A-31 opens, a worktree of the list read just now), and the list held here must have the worktree (it is read again once when it lacks it, for a worktree that was made a moment ago). The screen is not switched and no project is selected for it: another project, or a formation selected, gets no tab of its own; a screen that is not shown opens the window all the same.
-// A file that a window holds already comes to the front (`focusPopout`). Any other is opened as a tab of the project that has the worktree, then put in a window as the menu of the tab does (`popOutTab`: a file that is open in a pane is saved and leaves it); when the save fails or is refused, or the window cannot be made, the tab stays in its pane.
-// The screen answers once the check has passed, and opens the tab after the answer: the read of the list may take longer than the wait of the bridge (5 seconds), and a tool that failed on the wait would leave a tab that opens later. A refusal after the answer is a card (A-28).
+// A request to open an HTML preview tab (A-45, #985, #1868), from a Claude Code or formation session through the app (a push of a saved environment's PC, or the screen bridge of this PC): the file is opened in the preview (A-42) as a tab in the project's work pane, optionally linked to the calling terminal handle (`ORCA_TERMINAL_HANDLE`). The request is data from outside, so Rust checks it again (`orca_preview_check`), and the list held here must have the worktree (it is read again once when it lacks it). The screen is not switched and no other project is selected for it.
 async function openPreview(fields: Fields) {
-  const [path, relative, environment] = [fields.path ?? "", fields.relative ?? "", fields.environment || null];
+  const [path, relative, environment, terminal] = [fields.path ?? "", fields.relative ?? "", fields.environment || null, fields.terminal || null];
   if (!screenOn("orca")) throw new Error("開発の画面がメニューで OFF になっています");
   if (view === null) throw new Error("開発の画面の一覧をまだ読めていません");
   await invoke("orca_preview_check", { path, relative, environment });
-  void openCheckedPreview(path, relative, environment, true).catch((e) => showFailure("orca", e instanceof Error ? e.message : e));
+  void openCheckedPreview(path, relative, environment, false, terminal).catch((e) => showFailure("orca", e instanceof Error ? e.message : e));
 }
 
-async function openCheckedPreview(path: string, relative: string, environment: string | null, popout = false) {
+async function openCheckedPreview(path: string, relative: string, environment: string | null, popout = false, terminal?: string | null) {
   const find = () => mix.worktrees.find((w) => w.path === path && placeOf(w) === environment);
   let worktree = find();
   if (worktree === undefined) {
@@ -1318,8 +1315,14 @@ async function openCheckedPreview(path: string, relative: string, environment: s
   }
   if (worktree === undefined) throw new Error("そのフォルダは、一覧のプロジェクトにありません");
   const { projectKey: key } = worktree;
+  const alreadyOpen = filesOf(environment, key).some((f) => !f.outside && f.path === path && f.relative === relative);
   const id = openEditorFile(environment, key, path, relative);
-  if (popout && focusPopout(id)) return;
+  if (isAway(id)) {
+    reloadPopoutPreview(id, terminal ?? null);
+    return;
+  }
+  if (terminal !== undefined) setPreviewReplyTarget(id, terminal);
+  if (alreadyOpen && !popout) reloadPreview(id);
   const tab = popout ? tabsOf(key).find((t) => t.id === id) : undefined;
   const entry = tab === undefined ? null : popoutTab(tab, key);
   if (tab !== undefined && entry !== null) await popOutTab(entry, tab);
@@ -1362,27 +1365,11 @@ async function openTerminalPath(source: TermSource, target: OrcaTermPath, action
 }
 
 registerDraftTarget("preview-open", {
-  names: ["path", "relative", "environment"],
+  names: ["path", "relative", "terminal", "environment"],
   isOpen: () => true,
   // The target only takes a request: a read holds nothing.
-  read: () => ({ path: "", relative: "", environment: "" }),
+  read: () => ({ path: "", relative: "", terminal: "", environment: "" }),
   write: openPreview,
-});
-
-// A request to open a standalone decision page (A-55, #1864), from an Orca terminal session through the app (a push of a saved environment's PC, or the screen bridge of this PC).
-async function openStandaloneDecisionPage(fields: Fields) {
-  const [worktree, file, terminal, environment] = [fields.worktree ?? "", fields.file ?? "", fields.terminal ?? "", fields.environment || null];
-  if (!screenOn("orca")) throw new Error("開発の画面がメニューで OFF になっています");
-  const record = await invoke("decision_page_open", { worktree, file, terminal, environment });
-  void loadDecisionPages();
-  openDecisionPage(record);
-}
-
-registerDraftTarget("decision-page-open", {
-  names: ["worktree", "file", "terminal", "environment"],
-  isOpen: () => true,
-  read: () => ({ worktree: "", file: "", terminal: "", environment: "" }),
-  write: openStandaloneDecisionPage,
 });
 
 // A table of the database part of the file pane was pressed (A-43): it opens as a tab in the focused pane and is selected, with the first page of its records; one that is open already is selected and read again.
@@ -1798,95 +1785,12 @@ function rereadFiles() {
   refreshDiffs();
 }
 
-// A-55: unanswered standalone decision pages recorded in `decision-pages.json`.
-let decisionPages: DecisionPageRecord[] = [];
-let decisionPagesKey = "";
-let decisionPagesSeq = 0;
-let decisionPagesAt = 0;
-
-function worktreeBasename(worktree: string): string {
-  const trimmed = worktree.replace(/\/+$/, "");
-  const slash = trimmed.lastIndexOf("/");
-  return slash >= 0 ? trimmed.slice(slash + 1) : trimmed;
-}
-
-// Opens the standalone decision page `record` in a popout window, or focuses its existing window (A-55).
-export function openDecisionPage(record: DecisionPageRecord) {
-  const tabId = `dpage:${record.id}`;
-  if (focusPopout(tabId)) return;
-  const title =
-    [...record.title]
-      .map((c) => {
-        const code = c.charCodeAt(0);
-        return code < 0x20 || code === 0x7f ? " " : c;
-      })
-      .join("")
-      .trim()
-      .slice(0, 200) || "判断ページ";
-  const tab: PopoutTab = {
-    tab: tabId,
-    project: "dpage",
-    title,
-    status: "question",
-    label: "判断待ち",
-    environment: null,
-    files: null,
-    content: { kind: "decisionPage", id: record.id },
-  };
-  void popOut(tab);
-}
-
-function drawDecisionPages() {
-  const key = decisionPages.map((r) => `${r.id}\0${r.title}\0${r.worktree}\0${r.environment}`).join("\n");
-  if (key === decisionPagesKey) return;
-  decisionPagesKey = key;
-  const box = $("orca-decision-pages");
-  if (decisionPages.length === 0) {
-    box.hidden = true;
-    $("orca-decision-pages-feed").replaceChildren();
-    return;
-  }
-  box.hidden = false;
-  $("orca-decision-pages-title").textContent = `判断待ち ${decisionPages.length}`;
-  const rows = decisionPages.map((record) => {
-    const row = tag("button", "orca-decision-row");
-    row.type = "button";
-    row.dataset.id = record.id;
-    const text = tag("span", "orca-decision-text");
-    text.append(tag("span", "orca-decision-title", record.title || "判断ページ"));
-    const subParts: string[] = [];
-    const base = worktreeBasename(record.worktree);
-    if (base) subParts.push(base);
-    if (record.environment !== "local") subParts.push(record.environment);
-    if (subParts.length > 0) text.append(tag("span", "orca-decision-sub", subParts.join(" ・ ")));
-    row.append(statusIcon("question", "判断待ち"), text);
-    row.onclick = () => openDecisionPage(record);
-    return row;
-  });
-  $("orca-decision-pages-feed").replaceChildren(...rows);
-}
-
-// Reads unanswered standalone decision pages from Rust and updates the 「判断待ち」 section (A-55).
-export async function loadDecisionPages() {
-  const seq = ++decisionPagesSeq;
-  decisionPagesAt = Date.now();
-  try {
-    const list = await invoke("decision_pages_list");
-    if (seq !== decisionPagesSeq) return;
-    decisionPages = list;
-    drawDecisionPages();
-  } catch (e) {
-    if (seq === decisionPagesSeq) logError("orca", e);
-  }
-}
-
 function refresh() {
   // The terminals are shown only while the screen is shown.
   if (!shown()) syncTerminal();
   syncPeek();
   // The time of the rows of the work moves by the minute, with no read of the list (a streamed list is read by no clock).
   if (listShown() && activeShown() && !document.hidden) drawFeed();
-  if (listShown() && !document.hidden && Date.now() - decisionPagesAt >= shownMs()) void loadDecisionPages();
   // The files are read again every period while the screen and the window are shown, whatever the file pane and the list do (streamed or being read).
   if (!shown() || document.hidden) filesAt = Date.now();
   else if (Date.now() - filesAt >= shownMs()) {
@@ -1967,7 +1871,6 @@ export function showOrca() {
   feedKey = "";
   draw();
   void maybeRestoreSelection();
-  void loadDecisionPages();
   // The environments are read when the screen is shown, whatever read is on its way.
   load("full", true);
 }
@@ -2239,7 +2142,8 @@ function popoutTab(t: Tab, project: string): PopoutTab | null {
   if (t.kind === "file") {
     const f = filesOf(projectPlace(project), project).find((x) => x.id === t.id);
     if (f === undefined || (f.outside && f.server === null)) return null;
-    return { tab: t.id, project, title: t.title, status: "done", label: "", environment: t.environment, files, content: { kind: "file", path: f.path, relative: f.relative, server: f.outside ? f.server : null } };
+    const replyTerminal = previewReplyTarget(t.id);
+    return { tab: t.id, project, title: t.title, status: "done", label: "", environment: t.environment, files, content: { kind: "file", path: f.path, relative: f.relative, server: f.outside ? f.server : null, ...(replyTerminal !== null ? { replyTerminal } : {}) } };
   }
   if ((t.kind !== "claude" && t.kind !== "plain") || t.handle === null) return null;
   const terminal = { handle: t.handle, path: t.path, stream: streamsEnvironment(t.environment), ended: isEnded(t) };
@@ -2412,7 +2316,10 @@ function openPopoutTodo(entry: PopoutTab, taskId: string) {
 
 // A file whose window was put back, or could not be made, is opened again in its pane with the id it had, so the layout gives it its place.
 function reopenFile(entry: PopoutTab) {
-  if (entry.content.kind === "file") openEditorFile(entry.environment, entry.project, entry.content.path, entry.content.relative, entry.content.server, entry.tab);
+  if (entry.content.kind === "file") {
+    const id = openEditorFile(entry.environment, entry.project, entry.content.path, entry.content.relative, entry.content.server, entry.tab);
+    setPreviewReplyTarget(id, entry.content.replyTerminal ?? null);
+  }
 }
 
 // The red button of a window closes its tab as the × of its pane does; a tab that the list no longer has is closed already.
@@ -2729,12 +2636,20 @@ export function initOrca() {
     openTodo: openPopoutTodo,
     lspChanged: ({ target, project }) => resolveServers(target, project),
     lspStarted: followLsp,
-    decisionPageClosed: () => void loadDecisionPages(),
     failed: (e) => showFailure("orca", e),
   });
   initSplit($("orca"), $("orca-split"), { side: "left", min: 0.15, max: 0.5, initial: 0.19, property: "--list-w" });
   initSplit($("orca"), $("orca-files-split"), { side: "right", min: 0.15, max: 0.4, initial: 0.22, property: "--files-w" });
-  initOrcaEditor({ changed: draw, error: (e) => showFailure("orca", e), definition: askDefinition, serve: (target, project, path, server) => void ensureServer({ target, project, path }, server), mayAsk });
+  initOrcaEditor({
+    changed: draw,
+    error: (e) => showFailure("orca", e),
+    definition: askDefinition,
+    serve: (target, project, path, server) => void ensureServer({ target, project, path }, server),
+    mayAsk,
+    closePreviewTab: (id) => {
+      void closeFile(id).then(() => draw());
+    },
+  });
   initLsp({ changed: ({ target, project }) => resolveServers(target, project), started: followLsp });
   initDefinition({ open: openPlace });
   initDatabaseTabs({ lost: (id, error) => void lostConnection(id, error) });
@@ -2810,8 +2725,7 @@ export function initOrca() {
       clock = window.setInterval(refresh, (1000 * shownMs()) / SHOWN_MS);
       document.addEventListener("visibilitychange", onVisible);
       drawBadge();
-      void loadDecisionPages();
-      load("full");
+      void load("full");
     },
     () => {
       if (clock !== null) window.clearInterval(clock);
@@ -2820,9 +2734,6 @@ export function initOrca() {
       // The read on its way is dropped, the connections of the streams are closed, and the count goes.
       loadSeq++;
       loading = false;
-      decisionPagesSeq++;
-      decisionPages = [];
-      drawDecisionPages();
       syncStream();
       workingCount = 0;
       hereWorking = 0;

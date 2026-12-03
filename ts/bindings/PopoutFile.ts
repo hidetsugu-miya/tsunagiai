@@ -3,4 +3,4 @@
 /**
  * The file that a file tab (an editor tab, A-18, and a scratchpad, A-29) shows: the worktree, the file in it (`relative`) and, for a file outside the worktree that a definition named (A-34), the server that gave it (`relative` is then its absolute path on the server's side, and the file is read only).
  */
-export type PopoutFile = { path: string, relative: string, server: string | null, };
+export type PopoutFile = { path: string, relative: string, server: string | null, replyTerminal?: string | null, };

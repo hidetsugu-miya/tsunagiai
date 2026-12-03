@@ -55,6 +55,8 @@ pub struct PopoutFile {
     pub path: String,
     pub relative: String,
     pub server: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_terminal: Option<String>,
 }
 
 /// The commit that a diff tab shows a file of (A-27): its full id and short one, its first parent (null for the first commit) and the path the file had at the parent when it was renamed.
@@ -114,16 +116,6 @@ pub struct PopoutMail {
     pub id: String,
 }
 
-/// The standalone decision page (A-55) that a window shows: its id in `decision-pages.json` (`check_id` of `decision_pages.rs`).
-/// The tab's id is `dpage:{id}`, its project is `dpage` and it has no environment or right pane.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
-#[cfg_attr(test, derive(TS))]
-#[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
-#[serde(rename_all = "camelCase")]
-pub struct PopoutDecisionPage {
-    pub id: String,
-}
-
 /// What a window shows, by the kind of the tab.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
@@ -138,7 +130,6 @@ pub enum PopoutContent {
     Database(PopoutDatabase),
     Todo(PopoutTodo),
     Mail(PopoutMail),
-    DecisionPage(PopoutDecisionPage),
 }
 
 /// The worktree that the right pane of a window (A-46, A-18) shows: its path, the heading (`{repo} ・ {branch}`), and its git branch (null when the branch is no button of A-25).
@@ -306,7 +297,13 @@ pub enum PopoutAction {
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum PopoutPage {
-    Tab { tab: Box<PopoutTab> },
+    Tab {
+        tab: Box<PopoutTab>,
+    },
+    ReloadPreview {
+        #[serde(rename = "replyTerminal")]
+        reply_terminal: Option<String>,
+    },
     TodoRead,
     Close,
 }
@@ -406,9 +403,6 @@ fn check_mail_id(id: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// The project of the tab of a standalone decision page (A-55): it is no Orca project, so the key is a fixed one that no Orca project has.
-const DPAGE_PROJECT: &str = "dpage";
-
 fn check_connection_name(name: &str) -> Result<(), String> {
     if name.len() > MAX_TEXT || name.chars().any(char::is_control) {
         return Err("接続の名前が正しくありません".into());
@@ -463,6 +457,9 @@ fn check(tab: &PopoutTab) -> Result<(), String> {
             if let Some(server) = &f.server {
                 check_text("サーバー", server)?;
             }
+            if let Some(terminal) = &f.reply_terminal {
+                crate::orca_preview::check_terminal(terminal)?;
+            }
         }
         PopoutContent::Diff(d) => {
             check_text("パス", &d.path)?;
@@ -505,17 +502,6 @@ fn check(tab: &PopoutTab) -> Result<(), String> {
                 || tab.files.is_some()
             {
                 return Err("メールのタブが正しくありません".into());
-            }
-        }
-        PopoutContent::DecisionPage(d) => {
-            // The tab is the decision page's own (`dpage:{id}`): no Orca project, no place and no right pane of its own.
-            crate::decision_pages::check_id(&d.id)?;
-            if tab.tab != format!("dpage:{}", d.id)
-                || tab.project != DPAGE_PROJECT
-                || tab.environment.is_some()
-                || tab.files.is_some()
-            {
-                return Err("判断ページのタブが正しくありません".into());
             }
         }
         PopoutContent::Database(d) => {
@@ -671,7 +657,7 @@ impl Table {
         }
     }
 
-    /// The slot of a window of a development-screen tab (any tab but a Todo window T-11, a Mail window M-15, or a DecisionPage window A-55).
+    /// The slot of a window of a development-screen tab (any tab but a Todo window T-11 or a Mail window M-15).
     fn dev_slot(&self, label: &str) -> Result<&Slot, String> {
         let slot = self
             .slots
@@ -679,14 +665,14 @@ impl Table {
             .ok_or("このウィンドウにタブがありません")?;
         if matches!(
             slot.tab.content,
-            PopoutContent::Todo(_) | PopoutContent::Mail(_) | PopoutContent::DecisionPage(_)
+            PopoutContent::Todo(_) | PopoutContent::Mail(_)
         ) {
             return Err("このウィンドウには右ペインがありません".into());
         }
         Ok(slot)
     }
 
-    /// The slot of a window that has a right pane of its own (any development-screen tab with a worktree; Todo, Mail and DecisionPage tabs have none).
+    /// The slot of a window that has a right pane of its own (any development-screen tab with a worktree; Todo and Mail tabs have none).
     fn files_slot(&self, label: &str) -> Result<&Slot, String> {
         let slot = self
             .slots
@@ -694,7 +680,7 @@ impl Table {
             .ok_or("このウィンドウにタブがありません")?;
         if matches!(
             slot.tab.content,
-            PopoutContent::Todo(_) | PopoutContent::Mail(_) | PopoutContent::DecisionPage(_)
+            PopoutContent::Todo(_) | PopoutContent::Mail(_)
         ) || slot.tab.files.is_none()
         {
             return Err("このウィンドウにはファイル欄がありません".into());
@@ -1100,12 +1086,38 @@ pub fn orca_popout_update(
     Ok(())
 }
 
-/// Whether the page of the window of `tab` can show Todo: a mail thread's or decision page's window cannot.
+/// Updates the preview reply terminal of a popped-out file tab and tells its window to reload the preview (A-45, A-46).
+#[tauri::command]
+pub fn orca_popout_reload_preview(
+    webview: Webview,
+    state: State<'_, Popouts>,
+    tab: String,
+    reply_terminal: Option<String>,
+) -> Result<(), String> {
+    from_main(&webview)?;
+    if let Some(terminal) = &reply_terminal {
+        crate::orca_preview::check_terminal(terminal)?;
+    }
+    let mut table = state.table();
+    let Some(label) = table.label_of(&tab) else {
+        return Ok(());
+    };
+    let slot = table
+        .slots
+        .get_mut(&label)
+        .ok_or("ウィンドウがありません")?;
+    if let PopoutContent::File(file) = &mut slot.tab.content {
+        file.reply_terminal = reply_terminal.clone();
+        if let Some(page) = &slot.page {
+            let _ = page.send(PopoutPage::ReloadPreview { reply_terminal });
+        }
+    }
+    Ok(())
+}
+
+/// Whether the page of the window of `tab` can show Todo: a mail thread's window cannot.
 fn reads_todo(tab: &PopoutTab) -> bool {
-    !matches!(
-        tab.content,
-        PopoutContent::Mail(_) | PopoutContent::DecisionPage(_)
-    )
+    !matches!(tab.content, PopoutContent::Mail(_))
 }
 
 /// Tells the page of each window that can show Todo that the screen has read the tasks, with no tab: a page that shows Todo reads what that read kept, and the others do nothing.
@@ -1715,6 +1727,7 @@ mod tests {
                 path: "/work/a".into(),
                 relative: "src/main.rs".into(),
                 server: server.map(str::to_owned),
+                reply_terminal: None,
             }),
         }
     }
@@ -1737,21 +1750,40 @@ mod tests {
     fn a_file_tab_is_checked_like_the_others_and_the_page_holds_its_document() {
         assert!(check(&file_tab(None)).is_ok());
         assert!(check(&file_tab(Some("ruby"))).is_ok());
+        assert!(check(&PopoutTab {
+            content: PopoutContent::File(PopoutFile {
+                path: "/work/a".into(),
+                relative: "a.html".into(),
+                server: None,
+                reply_terminal: Some("term_ok1".into()),
+            }),
+            ..file_tab(None)
+        })
+        .is_ok());
         for bad in [
             PopoutFile {
                 path: String::new(),
                 relative: "a".into(),
                 server: None,
+                reply_terminal: None,
             },
             PopoutFile {
                 path: "/w".into(),
                 relative: "a\nb".into(),
                 server: None,
+                reply_terminal: None,
             },
             PopoutFile {
                 path: "/w".into(),
                 relative: "a".into(),
                 server: Some(String::new()),
+                reply_terminal: None,
+            },
+            PopoutFile {
+                path: "/w".into(),
+                relative: "a.html".into(),
+                server: None,
+                reply_terminal: Some("bad-handle".into()),
             },
         ] {
             let tab = PopoutTab {
@@ -2692,57 +2724,5 @@ mod tests {
         assert!(table
             .lsp_started_of("tab-1", None, None, Some("a\0b".into()))
             .is_err());
-    }
-
-    fn decision_page_tab(id: &str) -> PopoutTab {
-        PopoutTab {
-            tab: format!("dpage:{id}"),
-            project: DPAGE_PROJECT.into(),
-            title: "レビューの確認".into(),
-            status: OrcaStatus::Question,
-            label: "判断待ち".into(),
-            environment: None,
-            files: None,
-            content: PopoutContent::DecisionPage(PopoutDecisionPage { id: id.into() }),
-        }
-    }
-
-    #[test]
-    fn decision_page_tab_validates_id_and_refuses_right_pane_and_todo_broadcast() {
-        assert!(check(&decision_page_tab("page-1_a")).is_ok());
-        for bad in ["", "a/b", "a b", "../x", "あ", &"a".repeat(65)] {
-            assert!(check(&decision_page_tab(bad)).is_err(), "{bad:?}");
-        }
-        let mut wrong_tab = decision_page_tab("page-1");
-        wrong_tab.tab = "dpage:other".into();
-        assert!(check(&wrong_tab).is_err());
-        let mut wrong_project = decision_page_tab("page-1");
-        wrong_project.project = "proj_a".into();
-        assert!(check(&wrong_project).is_err());
-        let mut with_env = decision_page_tab("page-1");
-        with_env.environment = Some("Studio".into());
-        assert!(check(&with_env).is_err());
-        let mut with_files = decision_page_tab("page-1");
-        with_files.files = Some(files());
-        assert!(check(&with_files).is_err());
-
-        let tab = decision_page_tab("page-1");
-        assert!(!has_document(&tab.content));
-        assert!(!reads_todo(&tab));
-
-        let text = serde_json::to_string(&tab).unwrap();
-        let read: PopoutTab = serde_json::from_str(&text).unwrap();
-        assert_eq!(read, tab);
-        assert_eq!(
-            serde_json::to_value(&tab).unwrap()["content"],
-            serde_json::json!({ "kind": "decisionPage", "id": "page-1" })
-        );
-
-        let mut table = Table::default();
-        let (label, made) = table.open(tab.clone()).unwrap();
-        assert!(made);
-        assert_eq!(table.open(tab), Ok((label.clone(), false)));
-        assert!(table.dev_slot(&label).is_err());
-        assert!(table.files_slot(&label).is_err());
     }
 }
