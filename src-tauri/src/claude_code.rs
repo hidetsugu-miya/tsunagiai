@@ -886,6 +886,83 @@ fn remove_orca_env(command: &mut CommandBuilder) {
     }
 }
 
+/// The locale a child gets when the app has none (A-36). An app started from Finder or the Dock has no `LANG`, and without one macOS `pbcopy` (which Claude Code runs on a selection) leaves the clipboard empty for text that is not ASCII.
+const DEFAULT_LANG: &str = "en_US.UTF-8";
+
+/// `LANG=en_US.UTF-8` when none of `LC_ALL`, `LC_CTYPE` and `LANG` of the app's environment has a value, else nothing, so a locale that is there is never changed. An empty value is no value, and a value that is not UTF-8 is one.
+fn default_locale_env(
+    lc_all: Option<std::ffi::OsString>,
+    lc_ctype: Option<std::ffi::OsString>,
+    lang: Option<std::ffi::OsString>,
+) -> Option<EnvChange> {
+    let has_value =
+        |value: &Option<std::ffi::OsString>| value.as_ref().is_some_and(|v| !v.is_empty());
+    if has_value(&lc_all) || has_value(&lc_ctype) || has_value(&lang) {
+        None
+    } else {
+        Some(EnvChange::Set("LANG", DEFAULT_LANG.to_owned()))
+    }
+}
+
+/// `default_locale_env` for the environment of this app.
+fn app_default_locale_env() -> Option<EnvChange> {
+    default_locale_env(
+        std::env::var_os("LC_ALL"),
+        std::env::var_os("LC_CTYPE"),
+        std::env::var_os("LANG"),
+    )
+}
+
+/// The command of a local pane's child: `TERM` and `COLORTERM`, then `locale` (the default of `default_locale_env`), then the changes of `spec`, which win over the locale.
+fn child_command(spec: &Spec, locale: Option<EnvChange>) -> CommandBuilder {
+    let mut command = CommandBuilder::new(&spec.program);
+    command.args(&spec.args);
+    command.cwd(&spec.cwd);
+    remove_orca_env(&mut command);
+    command.env("TERM", "xterm-256color");
+    command.env("COLORTERM", "truecolor");
+    for change in locale.iter().chain(&spec.env) {
+        match change {
+            EnvChange::Set(name, value) => command.env(name, value),
+            EnvChange::Remove(name) => command.env_remove(name),
+        }
+    }
+    command
+}
+
+/// The request that starts a pane's child in the PTY daemon. The default locale is the first of `env`, and is left out when `spec` takes that variable out, so the changes of `spec` win over it as they do in `child_command`.
+fn daemon_start_request(id: &str, spec: &Spec, locale: Option<EnvChange>) -> pty_daemon::Request {
+    let mut env = Vec::new();
+    let mut remove_env = Vec::new();
+    if let Some(EnvChange::Set(name, value)) = locale {
+        let removed = spec
+            .env
+            .iter()
+            .any(|change| matches!(change, EnvChange::Remove(removed) if *removed == name));
+        if !removed {
+            env.push((name.to_owned(), value));
+        }
+    }
+    for change in &spec.env {
+        match change {
+            EnvChange::Set(name, value) => env.push(((*name).to_owned(), value.clone())),
+            EnvChange::Remove(name) => remove_env.push((*name).to_owned()),
+        }
+    }
+    pty_daemon::Request::Start {
+        id: id.to_owned(),
+        agent: spec.agent.as_str().to_owned(),
+        program: spec.program.clone(),
+        args: spec.args.clone(),
+        cwd: spec.cwd.to_string_lossy().into_owned(),
+        env,
+        remove_env,
+        remove_orca_env: true,
+        rows: spec.rows,
+        cols: spec.cols,
+    }
+}
+
 /// Opens the pseudo terminal and starts the process in it.
 fn open(
     spec: &Spec,
@@ -902,18 +979,7 @@ fn open(
     let pair = native_pty_system()
         .openpty(size)
         .map_err(|e| format!("疑似端末を開けません: {e}"))?;
-    let mut command = CommandBuilder::new(&spec.program);
-    command.args(&spec.args);
-    command.cwd(&spec.cwd);
-    remove_orca_env(&mut command);
-    command.env("TERM", "xterm-256color");
-    command.env("COLORTERM", "truecolor");
-    for change in &spec.env {
-        match change {
-            EnvChange::Set(name, value) => command.env(name, value),
-            EnvChange::Remove(name) => command.env_remove(name),
-        }
-    }
+    let command = child_command(spec, app_default_locale_env());
     let child = pair
         .slave
         .spawn_command(command)
@@ -1216,26 +1282,7 @@ impl ClaudeCode {
     ) -> Result<u64, String> {
         let stream =
             self.connect_or_spawn(sock, spawn, DAEMON_CONNECT_POLL, DAEMON_CONNECT_ATTEMPTS)?;
-        let mut env = Vec::new();
-        let mut remove_env = Vec::new();
-        for change in &spec.env {
-            match change {
-                EnvChange::Set(name, value) => env.push(((*name).to_owned(), value.clone())),
-                EnvChange::Remove(name) => remove_env.push((*name).to_owned()),
-            }
-        }
-        let req = pty_daemon::Request::Start {
-            id: id.to_owned(),
-            agent: spec.agent.as_str().to_owned(),
-            program: spec.program.clone(),
-            args: spec.args.clone(),
-            cwd: spec.cwd.to_string_lossy().into_owned(),
-            env,
-            remove_env,
-            remove_orca_env: true,
-            rows: spec.rows,
-            cols: spec.cols,
-        };
+        let req = daemon_start_request(id, spec, app_default_locale_env());
         let resp = daemon_rpc_on(stream, &req)?;
         let launch = resp
             .launch
@@ -3158,6 +3205,92 @@ mod tests {
         let (text, _) = until(&rx, &format!("xterm-256color|set|unset|{name}"));
         assert!(text.contains("xterm-256color|set|unset|"), "{text:?}");
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    fn os(value: &str) -> Option<std::ffi::OsString> {
+        Some(std::ffi::OsString::from(value))
+    }
+
+    #[test]
+    fn the_default_locale_is_added_only_when_the_app_has_none() {
+        let utf8 = Some(EnvChange::Set("LANG", "en_US.UTF-8".to_owned()));
+        assert_eq!(default_locale_env(None, None, None), utf8);
+        assert_eq!(default_locale_env(os(""), os(""), os("")), utf8);
+        assert_eq!(default_locale_env(os("C"), None, None), None);
+        assert_eq!(default_locale_env(None, os("ja_JP.UTF-8"), None), None);
+        assert_eq!(default_locale_env(None, None, os("ja_JP.UTF-8")), None);
+        assert_eq!(default_locale_env(os(""), None, os("C")), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_value_that_is_not_utf8_counts_as_a_locale() {
+        use std::os::unix::ffi::OsStringExt;
+        let bytes = Some(std::ffi::OsString::from_vec(vec![0x66, 0xff]));
+        assert_eq!(default_locale_env(None, None, bytes), None);
+    }
+
+    #[test]
+    fn the_child_of_a_local_pane_gets_the_default_locale_but_the_spec_wins() {
+        let locale = || Some(EnvChange::Set("LANG", "en_US.UTF-8".to_owned()));
+        let command = child_command(&spec("true"), locale());
+        assert_eq!(
+            command.get_env("LANG"),
+            Some(std::ffi::OsStr::new("en_US.UTF-8"))
+        );
+        assert_eq!(
+            command.get_env("TERM"),
+            Some(std::ffi::OsStr::new("xterm-256color"))
+        );
+        assert_eq!(
+            command.get_env("COLORTERM"),
+            Some(std::ffi::OsStr::new("truecolor"))
+        );
+
+        let mut set = spec("true");
+        set.env = vec![EnvChange::Set("LANG", "ja_JP.UTF-8".to_owned())];
+        let command = child_command(&set, locale());
+        assert_eq!(
+            command.get_env("LANG"),
+            Some(std::ffi::OsStr::new("ja_JP.UTF-8"))
+        );
+
+        let mut removed = spec("true");
+        removed.env = vec![EnvChange::Remove("LANG")];
+        assert_eq!(child_command(&removed, locale()).get_env("LANG"), None);
+    }
+
+    #[test]
+    fn the_request_to_the_daemon_carries_the_default_locale_first_and_the_spec_wins() {
+        let locale = || Some(EnvChange::Set("LANG", "en_US.UTF-8".to_owned()));
+        let env_of = |request: pty_daemon::Request| match request {
+            pty_daemon::Request::Start {
+                env, remove_env, ..
+            } => (env, remove_env),
+            other => panic!("not a start: {other:?}"),
+        };
+        let lang = ("LANG".to_owned(), "en_US.UTF-8".to_owned());
+
+        let (env, remove_env) = env_of(daemon_start_request("a", &spec("true"), locale()));
+        assert_eq!(env, vec![lang.clone()]);
+        assert!(remove_env.is_empty());
+
+        let (env, _) = env_of(daemon_start_request("a", &spec("true"), None));
+        assert!(env.is_empty());
+
+        let mut set = spec("true");
+        set.env = vec![EnvChange::Set("LANG", "ja_JP.UTF-8".to_owned())];
+        let (env, _) = env_of(daemon_start_request("a", &set, locale()));
+        assert_eq!(
+            env,
+            vec![lang, ("LANG".to_owned(), "ja_JP.UTF-8".to_owned())]
+        );
+
+        let mut removed = spec("true");
+        removed.env = vec![EnvChange::Remove("LANG")];
+        let (env, remove_env) = env_of(daemon_start_request("a", &removed, locale()));
+        assert!(env.is_empty());
+        assert_eq!(remove_env, vec!["LANG".to_owned()]);
     }
 
     #[test]

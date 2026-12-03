@@ -2,7 +2,8 @@
 
 /**
  * One Claude account across the machines that hold it (A-48, #1762): the usage, address and plan
- * come from the machine whose `updated_at` is the newest (the first one listed on a tie), `profiles`
+ * come from the machine whose value of the account was fetched last (`ClaudeAccountUsage::updated_at`;
+ * on a tie the machine with the newer file `updated_at`, then the first one listed), `profiles`
  * are the profile names of all machines without repeats (sorted), and `machines` are the names of the
  * machines that hold the account, in the order they were merged (this Mac first).
  */
