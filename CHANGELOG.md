@@ -3,6 +3,12 @@
 The newest version comes first.
 The project was named cookup until v0.14.6, and cookapps until v0.80.0.
 
+## v0.111.1
+
+A-45: Claude Code から `preview_open` を呼んだとき、別ウィンドウではなく開発画面の作業ペインのプレビュータブとして開き、環境変数 `ORCA_TERMINAL_HANDLE` から呼び出し元の端末を自動で紐づけるようにした（`--formation` で起動するリーダーの MCP ツールにも `preview_open` を追加、#1868）。タブ内の HTML（`sandbox="allow-scripts"` の `iframe`）からは `postMessage` の汎用返信ブリッジ（`tsunagiai:ping` / `tsunagiai:ready` / `tsunagiai:reply` / `tsunagiai:reply-result`）で、送信先の端末と本文を出す確認ダイアログを経て呼び出し元の端末へ返信テキストを送れる（送信成功時は `keepOpen: true` でない限りタブを自動で閉じ、別ウィンドウへの移動・復元でも返信先の紐づけを引き継ぐ、#1869）。あわせて内蔵プレビュープラグインとフォーメーションリーダーへの指示をこの汎用プレビュータブと返信ブリッジの契約に更新した（#1870）。
+
+A-41、A-55: 汎用プレビュータブと汎用返信ブリッジへの置き換えに伴い、既存の判断ページ専用実装（`formation_page`、`decision_page_open`、サイドバーの「判断待ち」、判断ページタブ・別ウィンドウ）を廃止して削除した（#1871）。
+
 ## v0.111.0
 
 T-1: Todo 詳細の右ペイン（プロジェクト・日付・優先度・ラベル・リマインダー）を上から下まで背景色つきのフルハイト（ペイン幅 556px 未満では下に全幅で折り返し）にし、優先度（P1〜P4）の表示と Todoist API 連携による変更を追加した（#1854）。また、Todo 詳細と Slack からの Todo 案の日付ピッカーで日付と時刻の選択を分離して下部の時刻欄（`<select>`）から「時刻なし」や 30 分刻みの時刻を選べるようにし（#1855）、Todo 詳細の右ペインにリマインダーの一覧表示・追加（相対プリセットおよび絶対日時）・削除（Todoist Sync API 連携）を追加した（#1856）。
