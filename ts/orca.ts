@@ -44,6 +44,7 @@ import { confirmCloseDraft } from "./hint.js";
 import { currentScreen, setScreen } from "./nav.js";
 import { closeDefinition, type DefinitionOpen, type DefinitionQuery, definitionsOf, hasDefinitionIn, initDefinition, openDefinition, showDefinitions } from "./orca-definition.js";
 import { openAddProject } from "./orca-add.js";
+import { labelEditButton, labelKeyOf, labelNode, loadProjectLabels, onProjectLabelsChange, syncLabelEdit } from "./project-labels.js";
 import { closeTodoTab, initOrcaTodo, openTodoTab as openTaskTab, showTodoTabs, syncOrcaTodo, todoTabsOf, todoTitleOf } from "./orca-todo.js";
 import { todoState } from "./todo-data.js";
 import { loadTodo } from "./todo.js";
@@ -813,6 +814,9 @@ function projectNode(key: string, name: string, environment: string | null, onCu
   const label = tag("span", "orca-project-name");
   label.append(...nameNodes(name, re));
   row.append(label);
+  // The label of the project (A-56): after the name, a sibling of it, so that the name's own text stays the name.
+  const mark = labelNode(environment, key);
+  if (mark !== null) row.append(mark);
   if (environment !== null) row.append(environmentChip(environment));
   // The worktrees of the launched children of the formations, which the list draws no row for: the mark of a formation and their number, at the right end (none when there is none).
   const children = childFolderCount(key);
@@ -827,7 +831,8 @@ function projectNode(key: string, name: string, environment: string | null, onCu
     openPeek(key, first.id, key);
     syncPeek();
   };
-  wrap.append(row, ...worktreesOf(key, environment).map((w) => worktreeNode(key, w)));
+  // The button of the label (A-56) is beside the row, not in it: a press on it selects nothing.
+  wrap.append(row, labelEditButton(environment, key), ...worktreesOf(key, environment).map((w) => worktreeNode(key, w)));
   return wrap;
 }
 
@@ -1024,7 +1029,7 @@ function drawFeedNow() {
   trackChildOnly();
   findPickedAt();
   // Only what is drawn: a project's time of activity moves with the work and would redraw the list (and restart the working mark) for nothing.
-  const rowOf = (p: OrcaProject) => [p.key, p.name, p.status, p.sessions, placeOf(p), childFolderCount(p.key), childOnly.has(p.key)];
+  const rowOf = (p: OrcaProject) => [p.key, p.name, p.status, p.sessions, placeOf(p), childFolderCount(p.key), childOnly.has(p.key), labelKeyOf(placeOf(p), p.key)];
   // The rows of the worktrees: their status, their branch and the AI of their newest session.
   const worktreeOf = (w: OrcaWorktree) => [w.path, w.projectKey, placeOf(w), w.branch, w.gitBranch, w.status, w.archived, w.isMain, inChildWorktree(w), newestOf(w)?.agent ?? null, newestOf(w) !== undefined];
   // The rows of the projects (and running plugins), the search expression and the row the keys are on: found once for this drawing.
@@ -1056,6 +1061,8 @@ function drawFeedNow() {
   }
   if (focused) $("orca-list").querySelector<HTMLElement>(`[data-key="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
   if (selected !== null && field?.isConnected) field.setSelectionRange(selected.start, selected.end, selected.direction ?? undefined);
+  // The popup of a label stays under its project's new button, and goes with its row (A-56).
+  syncLabelEdit();
 }
 
 function tabNode(t: Tab, selected: boolean) {
@@ -2788,6 +2795,10 @@ export function initOrca() {
     }
     if (listShown()) drawFeed();
   });
+  onProjectLabelsChange(() => {
+    if (listShown()) drawFeed();
+  });
+  void loadProjectLabels();
   void loadTitles();
   void maybeRestoreSelection();
 }

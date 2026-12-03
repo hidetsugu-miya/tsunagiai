@@ -1450,6 +1450,29 @@ button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cur
 .orca-project-formation svg { flex: none; width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 /* A-33: the name of the saved environment a project of the list is in (not a session), at the right end of its row. */
 .orca-env { flex: none; margin-left: auto; max-width: 9em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; box-sizing: border-box; padding: 0 7px; border: 1px solid var(--chip-line); border-radius: 9px; background: var(--surface); color: var(--muted); font-size: calc(11px * var(--fs)); font-weight: 400; line-height: 16px; }
+/* A-56: the label of a project, a colored tag after its name (the six colors of `project_labels.rs`), and the button of its popup beside the row. The row keeps room at its right end for the button, so that the button never lies on the chip of the environment or the mark of the formations; the button shows while the pointer is on the row or the focus is on the row or the button, and `visibility` keeps it from taking a click while hidden. */
+:root { --label-green: #bfe5cf; --label-green-ink: #14573a; --label-blue: #dfeafc; --label-blue-ink: #174ea6; --label-orange: #ffe8d1; --label-orange-ink: #8a4200; --label-purple: #ece2f8; --label-purple-ink: #4a2a85; --label-red: #fdecea; --label-red-ink: #8c1d18; --label-gray: #e4e8e6; --label-gray-ink: #3d4a43; }
+.project-label[data-color="green"], .project-label-swatch[data-color="green"] { background: var(--label-green); color: var(--label-green-ink); }
+.project-label[data-color="blue"], .project-label-swatch[data-color="blue"] { background: var(--label-blue); color: var(--label-blue-ink); }
+.project-label[data-color="orange"], .project-label-swatch[data-color="orange"] { background: var(--label-orange); color: var(--label-orange-ink); }
+.project-label[data-color="purple"], .project-label-swatch[data-color="purple"] { background: var(--label-purple); color: var(--label-purple-ink); }
+.project-label[data-color="red"], .project-label-swatch[data-color="red"] { background: var(--label-red); color: var(--label-red-ink); }
+.project-label[data-color="gray"], .project-label-swatch[data-color="gray"] { background: var(--label-gray); color: var(--label-gray-ink); }
+.project-label { flex: none; max-width: 8em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; box-sizing: border-box; padding: 0 7px; border-radius: 9px; font-size: calc(13px * var(--fs)); font-weight: 600; line-height: 19px; }
+.orca-project-name:has(+ .project-label) { min-width: 3em; }
+.orca-proj { position: relative; }
+.orca-project:has(+ .orca-label-edit) { padding-right: 34px; }
+.orca-label-edit { position: absolute; top: 6px; right: 6px; width: 24px; height: 24px; border-radius: 6px; visibility: hidden; }
+.orca-label-edit svg { width: 15px; height: 15px; }
+.orca-project:is(:hover, :focus-visible) + .orca-label-edit, .orca-label-edit:is(:hover, :focus-visible), .orca-label-edit[aria-expanded="true"] { visibility: visible; }
+.orca-label-edit:focus-visible { outline: 2px solid var(--accent); }
+.pop.project-label-pop { display: flex; flex-direction: column; gap: 10px; width: 220px; padding: 12px; }
+.project-label-input { box-sizing: border-box; width: 100%; height: 32px; padding: 0 12px; border: 1px solid var(--accent); border-radius: 16px; background: var(--surface); font: inherit; color: inherit; outline: 0; }
+.project-label-colors { display: flex; gap: 8px; }
+.project-label-swatch { flex: none; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 50%; box-shadow: inset 0 0 0 1px currentColor; cursor: pointer; }
+.project-label-swatch[aria-pressed="true"] { outline: 2px solid var(--accent); outline-offset: 2px; }
+.project-label-swatch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.project-label-actions { display: flex; justify-content: space-between; }
 /* A-8, A-51: the Plugin chip on a running plugin row in the project list and on its cards in the active list. */
 .orca-plugin-chip { flex: none; margin-left: auto; padding: 0 5px; border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--chip-line)); border-radius: 4px; background: var(--soft); color: var(--accent-text); font-size: calc(10px * var(--fs)); font-weight: 600; line-height: 16px; }
 .orca-active-foot .orca-plugin-chip { margin-left: 0; }
