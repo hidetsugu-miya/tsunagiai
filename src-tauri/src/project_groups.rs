@@ -149,7 +149,7 @@ fn check_color(color: &str) -> Result<(), String> {
 }
 
 /// An absolute path as it is kept: it starts with `/`, has no control character, no `.` or `..` part and is not too long, and the `/` at its end is cut (the path `/` stays).
-fn clean_path(path: &str) -> Result<String, String> {
+pub(crate) fn clean_path(path: &str) -> Result<String, String> {
     check_text("プロジェクトのパス", path, MAX_PATH)?;
     if !path.starts_with('/') {
         return Err("プロジェクトのパスは絶対パスにしてください".to_owned());

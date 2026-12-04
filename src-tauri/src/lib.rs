@@ -65,6 +65,7 @@ mod slack_emoji;
 mod slack_markdown;
 mod slack_mrkdwn;
 pub mod ssh;
+pub mod teammate;
 pub mod todoist;
 pub mod update;
 
