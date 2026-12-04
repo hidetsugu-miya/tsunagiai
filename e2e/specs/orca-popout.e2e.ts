@@ -1341,7 +1341,7 @@ describe("orca: the window of a tab (A-46)", () => {
 
     it("renders the group work-pane tree with tabs, Row 3 pane tools, header DB/Jira/Todo tools, pin, and restore", async () => {
       const ov = orcaOverview(
-        [orcaRow("example-app", "working", { title: "Build feature", paneKey: "pane_1", terminalHandle: "term_1" })],
+        [orcaRow("example-app", "main", "Build feature", { paneKey: "pane_1", handle: "term_1" })],
         [orcaWorktree("example-app", "main")],
         { terminals: [orcaTerminal("example-app", "zsh", { handle: "term_2" })] },
       );

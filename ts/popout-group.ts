@@ -137,17 +137,18 @@ function workTabs(): WorkTab[] {
 
     for (const r of rows) {
       if (r.projectKey !== ref.projectKey || placeOf(r) !== ref.environment || r.paneKey === null) continue;
-      const id = r.agent === "claude" || r.terminalHandle === null ? `claude:${r.paneKey}` : `orca:${r.terminalHandle}`;
+      const isClaude = r.agent === "claude" || r.handle === null;
+      const id = isClaude ? `claude:${r.paneKey}` : `orca:${r.handle}`;
       if (byId.has(id)) continue;
       byId.add(id);
-      if (r.terminalHandle !== null) usedHandles.add(`${ref.environment ?? ""}:${r.terminalHandle}`);
+      if (r.handle !== null) usedHandles.add(`${ref.environment ?? ""}:${r.handle}`);
       result.push({
         id,
-        kind: "claude",
+        kind: isClaude ? "claude" : "plain",
         status: r.status,
         label: STATUS_LABELS[r.status] ?? "",
-        title: r.title || r.repo || pName,
-        handle: r.terminalHandle,
+        title: r.line || r.repo || pName,
+        handle: r.handle,
         path: r.path,
         where: worktreeLabel(r),
         environment: ref.environment,
@@ -162,16 +163,17 @@ function workTabs(): WorkTab[] {
       const id = `orca:${t.handle}`;
       if (byId.has(id)) continue;
       byId.add(id);
+      const repo = worktrees.find((w) => w.path === t.path && placeOf(w) === placeOf(t))?.repo ?? pName;
       result.push({
         id,
         kind: "plain",
         status: t.ended ? "interrupted" : "done",
         label: t.ended ? "終了" : "起動中",
-        title: t.title || t.repo || pName,
+        title: t.title || repo,
         handle: t.handle,
         ended: t.ended,
         path: t.path,
-        where: worktreeLabel(t),
+        where: worktreeLabel({ repo, branch: t.branch }),
         environment: ref.environment,
         projectKey: ref.projectKey,
         projectName: pName,

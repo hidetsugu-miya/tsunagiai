@@ -450,7 +450,7 @@ function activeGroupTabId(): string | null {
   if (projectKey === null) return null;
   const place = projectPlace(projectKey);
   const group = groupOfProject(place, projectKey);
-  return group !== null ? `group:${group.name}` : `solo:${groupKey(place, projectKey)}`;
+  return groupTabIdOf(group?.name ?? null, place, projectKey);
 }
 
 // The persisted group of the selected project, or null when ungrouped or nothing is selected.
@@ -2092,7 +2092,7 @@ function setProject(key: string | null, persist = true, syncGroup = true) {
     const place = projectPlace(key);
     if (!openProjects.some((p) => sameProject(p, key, place))) openProjects = [...openProjects, { environment: place, projectKey: key }];
     const group = groupOfProject(place, key);
-    const gtId = group !== null ? `group:${group.name}` : `solo:${groupKey(place, key)}`;
+    const gtId = groupTabIdOf(group?.name ?? null, place, key);
     if (group !== null) lastProjectInGroup.set(gtId, { environment: place, projectKey: key });
     if (syncGroup && groupLayout()?.root && groupPanesOf(groupLayout()!.root).some((p) => p.tabs.includes(gtId)) && focusedGroupTab() !== gtId) {
       applyGroupLocal({ kind: "select", tab: gtId });
@@ -2122,14 +2122,9 @@ function projectPathOf(environment: string | null, key: string): string | null {
   return main?.path ?? mix.worktrees.find((w) => w.projectKey === key && placeOf(w) === environment)?.path ?? null;
 }
 
-// Canonical popout id for a group tab (no control chars, unlike `groupKey` which joins with `\n`).
-function groupPopoutIdOf(groupName: string | null, environment: string | null, key: string): string {
+// Canonical id for a group tab and its popout window (no control chars, unlike `groupKey` which joins with `\n`).
+function groupTabIdOf(groupName: string | null, environment: string | null, key: string): string {
   return groupName !== null ? `group:${groupName}` : `solo:${environment ?? ""}/${key}`;
-}
-
-function groupPopoutId(gt: GroupTab): string {
-  const first = gt.projects[0];
-  return groupPopoutIdOf(gt.groupName, first?.environment ?? null, first?.key ?? "");
 }
 
 // The group tabs of the upper row (A-57, A-58): persisted groups merge their open projects into one tab at the place of the first open project of the group, and each ungrouped open project is a single-project group tab of its own.
@@ -2143,7 +2138,7 @@ function groupTabs(): GroupTab[] {
     const on = projectKey !== null && sameProject(ref, projectKey, selected);
     if (project === undefined && !on) continue;
     const group = map.get(groupKey(ref.environment, ref.projectKey)) ?? null;
-    const id = group !== null ? `group:${group.name}` : `solo:${groupKey(ref.environment, ref.projectKey)}`;
+    const id = groupTabIdOf(group?.name ?? null, ref.environment, ref.projectKey);
     const member: GroupTabProject = {
       key: ref.projectKey,
       environment: ref.environment,
@@ -2173,7 +2168,7 @@ function groupTabs(): GroupTab[] {
     byId.set(id, tab);
     tabs.push(tab);
   }
-  return tabs.filter((t) => !isGroupAway(groupPopoutId(t)));
+  return tabs.filter((t) => !isGroupAway(t.id));
 }
 
 // Drops the tabs of projects that a list read well no longer holds (not the one selected), and saves the change.
@@ -2449,7 +2444,7 @@ function dropTabToGroupBar(gpaneId: string, tabId: string, x: number, y: number)
   const srcGroup = groupOfProject(srcEnv, srcKey);
   const srcPath = srcGroup?.path ?? projectPathOf(srcEnv, srcKey) ?? (dragged.path !== "" ? dragged.path : null);
   if (srcPath === null) return null;
-  const srcTabId = srcGroup !== null ? `group:${srcGroup.name}` : `solo:${groupKey(srcEnv, srcKey)}`;
+  const srcTabId = groupTabIdOf(srcGroup?.name ?? null, srcEnv, srcKey);
   const shownTabs = groupTabs();
   const tabEls = [...hitBar.strip.querySelectorAll<HTMLElement>(".orca-ptab")];
   for (const el of tabEls) {
@@ -2495,7 +2490,7 @@ function openProjectMenu(anchor: Element) {
 function focusAwayGroup(key: string): boolean {
   const place = projectPlace(key);
   const grp = groupOfProject(place, key);
-  const id = groupPopoutIdOf(grp?.name ?? null, place, key);
+  const id = groupTabIdOf(grp?.name ?? null, place, key);
   if (focusPopout(id)) return true;
   const byProj = awayGroupForProject(place, key);
   return byProj !== null && focusPopout(byProj);
@@ -2770,7 +2765,7 @@ function groupPopoutTab(gt: GroupTab): PopoutTab | null {
     projectKey: p.key,
   }));
   if (refs.length === 0) return null;
-  const groupId = groupPopoutId(gt);
+  const groupId = gt.id;
   const first = refs[0];
   const environment = gt.groupName !== null ? null : first.environment;
   const project = gt.groupName !== null ? `group:${gt.groupName}` : first.projectKey;
