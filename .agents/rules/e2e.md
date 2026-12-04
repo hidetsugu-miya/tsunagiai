@@ -14,7 +14,7 @@ paths:
 A spec checks how a screen behaves through clicks and typing: the E2E app has no pointer and no focus (`moveTo()` sets no `:hover`, and `document.hasFocus()` is false), so a part that `:hover` or `:focus-within` shows is made visible by the attribute that the same CSS rule also matches (for example `aria-expanded`), and a part whose rule matches no attribute is checked by its computed style while hidden and by the selectors of the rule that shows it, read from the stylesheet, never by `moveTo()` or `focus()` (the `moveTo()` calls that older specs still make before a click are leftovers, not models) and never by an attribute added only for the test. One `it` checks one operation and its result (what is drawn, and the arguments of the commands called).
 It does not check the processing inside Rust (`testing.md`).
 With one spec per screen, the spec for the screen you are fixing is easy to find.
-A screen whose spec runs much longer than the others is split by its parts, each part a spec named `{screen}-{part}.e2e.ts`, so that the parts run in different apps (#613): the Orca screen is `orca.e2e.ts` and `orca-files.e2e.ts` (the file pane and the editor, A-18 and the requirements built on it).
+A screen whose spec runs much longer than the others is split by its parts, each part a spec named `{screen}-{part}.e2e.ts`, so that the parts run in different apps (#613, #1961): the Orca screen is `orca.e2e.ts`, `orca-panes.e2e.ts`, `orca-files.e2e.ts` and `orca-files-views.e2e.ts`.
 What the specs of one screen share is in `e2e/{screen}-support.ts` (`e2e/orca-support.ts`), which builds on `support.ts`; a helper that one spec uses stays in that spec.
 
 ```ts
@@ -134,7 +134,7 @@ After `e2e:build`, `run-e2e.sh` starts `run-ci.sh` of its own checkout in the ba
 
 ### Let runs overlap, because each app takes its own port
 
-One run starts six apps, one per capability, and `onPrepare` in `wdio.conf.ts` gives each app a free WebDriver port.
+One run starts ten apps, one per capability, and `onPrepare` in `wdio.conf.ts` gives each app a free WebDriver port.
 Each checkout has its own E2E binary and `e2e/dist`.
 So runs from the main checkout and from any worktree can overlap, and there is no need to wait for the other.
 Do not set a fixed port: the service waits for any WebDriver server on its port, so a second run on the same port drives the first run's app and reports on the wrong code.
@@ -144,7 +144,7 @@ Good: two worktrees (two sessions) run run-e2e.sh at the same time
 Bad:  set embeddedPort to the fixed value 4445 in wdio.conf.ts
 ```
 
-### Split the specs among the six apps in `wdio.conf.ts`, and do not pass `--spec`
+### Split the specs among the ten apps in `wdio.conf.ts`, and do not pass `--spec`
 
 The capabilities name their specs, and a spec named nowhere runs in the last app, so a new spec needs no change there.
 `--spec` overrides the specs of the capabilities, so the same spec runs in several apps and the passing count grows.

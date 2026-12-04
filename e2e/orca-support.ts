@@ -1,3 +1,11 @@
+import type { MarkdownParts } from "../ts/bindings/MarkdownParts";
+import type { MarkdownPatchResult } from "../ts/bindings/MarkdownPatchResult";
+import type { OrcaCommit } from "../ts/bindings/OrcaCommit";
+import type { OrcaCommitFile } from "../ts/bindings/OrcaCommitFile";
+import type { OrcaCommitFiles } from "../ts/bindings/OrcaCommitFiles";
+import type { OrcaCommitList } from "../ts/bindings/OrcaCommitList";
+import type { OrcaDiffRow } from "../ts/bindings/OrcaDiffRow";
+import type { OrcaFileDiff } from "../ts/bindings/OrcaFileDiff";
 // What the two specs of the Orca screen share (`specs/orca.e2e.ts` and `specs/orca-files.e2e.ts`): the sample list, how the screen is opened, and how its tabs, projects and menus are found.
 // A helper that only one of them uses stays in that spec. The mocks stay in `support.ts`; `orcaOverview` and `streamList` here put each item where the list was read from, on top of those of `support.ts`.
 import type { OrcaLocal } from "../ts/bindings/OrcaLocal";
@@ -6,7 +14,15 @@ import type { OrcaRow } from "../ts/bindings/OrcaRow";
 import type { OrcaStreamEvent } from "../ts/bindings/OrcaStreamEvent";
 import type { OrcaTerminal } from "../ts/bindings/OrcaTerminal";
 import type { OrcaWorktree } from "../ts/bindings/OrcaWorktree";
-import { boot, inbox, onceId, orcaOverview as readOf, orcaRow, orcaWorktree, streamList as streamOf, textsOf } from "./support";
+import type { OrcaDir } from "../ts/bindings/OrcaDir";
+import type { OrcaFileText } from "../ts/bindings/OrcaFileText";
+import type { OrcaGitChange } from "../ts/bindings/OrcaGitChange";
+import type { OrcaGitMark } from "../ts/bindings/OrcaGitMark";
+import type { OrcaSaved } from "../ts/bindings/OrcaSaved";
+import type { OrcaStarted } from "../ts/bindings/OrcaStarted";
+import type { PaneLayout } from "../ts/bindings/PaneLayout";
+import type { PaneNode } from "../ts/bindings/PaneNode";
+import { boot, count, inbox, mock, onceId, orcaOverview as readOf, orcaRow, orcaWorktree, streamList as streamOf, textsOf, waitForCalls, waitForCount } from "./support";
 
 // A finished agent has one stop time that every read of it repeats, as Orca's `updatedAt` does (A-6: a stopped row with a newer time is a new notice), so the done row of `sample` keeps its time.
 const DONE_AT = Date.now() - 18 * 60_000 - 5_000;
@@ -299,3 +315,212 @@ export const pressUnfold = () => browser.keys([ALT, META, "]"]);
 // The key Tab and Enter at the caret, with nothing typed before them.
 export const pressTab = () => browser.keys(TAB);
 export const pressEnter = () => browser.keys(ENTER);
+
+// --- Shared helpers for orca.e2e.ts and orca-panes.e2e.ts ---
+
+export const twoWorktrees = () => [orcaWorktree("example-app", "feat/a"), orcaWorktree("example-app", "feat/b", { path: "/work/example-app-b" }), orcaWorktree("example-api", "main")];
+export const reply: OrcaStarted = { paneKey: "tab_new:leaf_1", handle: "term_new" };
+export const noPane: OrcaStarted = { paneKey: null, handle: null };
+export const created: OrcaStarted = { paneKey: null, handle: "term_new_sh" };
+export const CLAUDE = "Claude を起動";
+export const TERMINAL = "ターミナルを開く";
+export const SCRATCHPAD = "スクラッチパッド";
+export const claudeAgent = { id: "claude", name: "Claude", default: true };
+export const antigravity = { id: "antigravity", name: "Antigravity", default: false };
+export const ANTIGRAVITY = "Antigravity を起動";
+export const menuItems = () => browser.execute(() => [...document.querySelectorAll('.menu[role="menu"] button:not(.orca-start-project)')].map((b) => b.getAttribute("aria-label") ?? b.textContent));
+export const marked = () => browser.execute(() => document.getElementById("nav-orca")!.classList.contains("working"));
+export const sessionRow = (repo: string) => $(`#orca-feed .orca-active[data-session="${claudeTab(repo)}"]`);
+export const pressed = (repo: string) => sessionRow(repo).getAttribute("aria-pressed");
+export const PANE = { cols: expect.any(Number), rows: expect.any(Number) };
+export const focusWindow = () =>
+  browser.execute(() => {
+    document.hasFocus = () => true;
+  });
+export const screenText = () => $(".orca-term .orca-term-box:not([hidden]) .xterm-rows").getText();
+export const projectTab = (repo: string) => $(`#orca-ptabs .orca-ptab[data-project="proj_${repo}"] .orca-ptab-btn`);
+
+export async function pickProject(repo: string) {
+  await selectProject(repo);
+  await expect(projectTab(repo)).toHaveAttribute("aria-selected", "true");
+}
+
+export async function pressPlus(selector = ".orca-plus") {
+  await browser.execute(
+    (id, plus) => {
+      if (window.__e2e_once__(id)) document.querySelector<HTMLElement>(plus)!.click();
+    },
+    onceId(),
+    selector,
+  );
+  await expect($('.menu[role="menu"]')).toBeDisplayed();
+}
+
+export async function plus(repo: string, label: string) {
+  await pickProject(repo);
+  await pressPlus();
+  await pickItem(label);
+}
+
+export async function plusIn(repo: string, label: string, path: string) {
+  await plus(repo, label);
+  await expect($(".orca-dest-pop")).toBeDisplayed();
+  await $(`.orca-dest-pop button[data-path="${path}"]`).click();
+}
+
+export async function select(repo: string) {
+  await sessionRow(repo).click();
+  await expect(sessionRow(repo)).toHaveAttribute("aria-pressed", "true");
+}
+
+export type OrcaTestRow = ReturnType<typeof orcaRow>;
+export const expectCount = (n: number) => (n === 0 ? expect($("#nav-orca .nav-count")).not.toBeDisplayed() : expect($("#nav-orca .nav-count")).toHaveText(String(n)));
+
+export async function reread(rows: OrcaTestRow[], extra: Partial<Parameters<typeof orcaOverview>[2]> = {}) {
+  const read = orcaOverview(rows, worktrees(), extra);
+  const overview = await mock("orca_overview", read);
+  await showAgain();
+  await waitForCalls(overview);
+  const drawn = read.rows
+    .flatMap((r) => (r.paneKey === null ? [] : r.agent === "claude" ? [`claude:${r.paneKey}`] : r.handle === null ? [] : [`orca:${r.handle}`]))
+    .sort();
+  await browser.waitUntil(
+    async () => JSON.stringify((await browser.execute(() => [...document.querySelectorAll<HTMLElement>("#orca-feed .orca-active")].map((r) => r.dataset.session))).sort()) === JSON.stringify(drawn),
+    { timeoutMsg: "the list of active sessions did not draw the read" },
+  );
+}
+
+export const working = (repo: string, extra: Partial<OrcaTestRow> = {}) => orcaRow(repo, "main", `Task of ${repo}`, extra);
+export const STOPPED_AT = Date.now() - 125_000;
+export const finished = (repo: string, extra: Partial<OrcaTestRow> = {}) => working(repo, { group: "done", atMs: STOPPED_AT, ...extra });
+export const stopped = (repo: string) => finished(repo, { status: "interrupted" });
+
+export const dragDivider = (fraction: number) =>
+  browser.execute((f) => {
+    const box = document.getElementById("orca")!.getBoundingClientRect();
+    const at = (x: number): PointerEventInit => ({ bubbles: true, cancelable: true, pointerId: 7, button: 0, clientX: box.left + box.width * x, clientY: box.top + 80 });
+    document.getElementById("orca-split")!.dispatchEvent(new PointerEvent("pointerdown", at(0.3)));
+    document.dispatchEvent(new PointerEvent("pointermove", at(f)));
+    document.dispatchEvent(new PointerEvent("pointerup", at(f)));
+  }, fraction);
+
+// --- Shared helpers for orca-files.e2e.ts and orca-files-views.e2e.ts ---
+
+export const filePaneNode = (id: string, tabs: string[], selected = tabs[0]): PaneNode => ({ kind: "pane", id, tabs, selected });
+export const filePaneLayout = (root: PaneNode, focus: string): PaneLayout => ({ root, focus });
+export const dirOf = (dir: string, entries: [string, boolean, boolean?, string?][]): OrcaDir => ({
+  entries: entries.map(([name, isDirectory, ignored = false, icon = null]) => ({ name, path: dir === "" ? name : `${dir}/${name}`, isDirectory, ignored, icon })),
+  total: entries.length,
+});
+export const fileRoot = () =>
+  dirOf("", [
+    ["src", true],
+    ["target", true],
+    ["a.rs", false],
+    ["b.log", false],
+  ]);
+export const fileRootIgnored = ["target", "b.log"];
+export const fileChange = (path: string, mark: OrcaGitMark): OrcaGitChange => ({ path, mark });
+export const fileText = (content: string, signature = "sig-1", language = "plaintext"): OrcaFileText => ({ content, crlf: false, signature, language });
+export const fileSaved = (signature: string): OrcaSaved => ({ state: "saved", signature });
+export const fileNames = () => textsOf("#orca-files-tree .orca-file-name");
+export const fileRow = (path: string) => $(`#orca-files-tree .orca-file[data-path="${path}"]`);
+export const fileStateText = () => $(".orca-edit-state");
+export const fileDirtyMarks = () => count(".orca-tab-dirty");
+
+export async function openOrcaFiles(fixtures: Record<string, unknown> = {}, value = orcaOverview(sample(), worktrees())) {
+  await openOrca(value, { orca_terminal_read: ["$"], orca_files_list: fileRoot(), orca_files_ignored: fileRootIgnored, editor_settings: { autosaveMs: 100 }, ...fixtures });
+  await selectProject("example-app");
+  await expect(selectedTab()).toBeDisplayed();
+  await filesToggle().click();
+  await expect($("#orca-files")).toBeDisplayed();
+}
+
+export const focusBack = () => browser.execute(() => window.dispatchEvent(new Event("focus")));
+
+export const doublePress = (path: string) =>
+  browser.execute(
+    (p, once) => {
+      if (!window.__e2e_once__(once)) return;
+      document.querySelector(`.orca-file[data-path="${p}"]`)!.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true }));
+    },
+    path,
+    onceId(),
+  );
+
+export async function openOrcaFileWith(read: OrcaFileText, rows = 4) {
+  await mock("orca_file_read", read);
+  await browser.waitUntil(async () => (await count("#orca-files-tree .orca-file")) === rows, { timeoutMsg: `expected ${rows} of #orca-files-tree .orca-file` });
+  await doublePress("a.rs");
+  await waitForText(read.content);
+}
+
+export const openOrcaA = (content = "fn main() {}\n", signature = "sig-1", rows = 4) => openOrcaFileWith(fileText(content, signature), rows);
+
+export const rightClickTab = (tab: string) =>
+  browser.execute(
+    (id, once) => {
+      if (!window.__e2e_once__(once)) return;
+      document.querySelector(`[data-tab="${id}"]`)!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 }));
+    },
+    tab,
+    onceId(),
+  );
+
+export const rightClickRow = (path: string) =>
+  browser.execute(
+    (p, once) => {
+      if (!window.__e2e_once__(once)) return false;
+      const event = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 });
+      document.querySelector(`.orca-file[data-path="${p}"]`)!.dispatchEvent(event);
+      return event.defaultPrevented;
+    },
+    path,
+    onceId(),
+  );
+
+export const HERE = "/work/example-app";
+
+export const markdown = (content: string) => fileText(content, "sig-1", "markdown");
+export const parts = (body: string, front = ""): MarkdownParts => ({ front, body });
+export const patched = (text: string): MarkdownPatchResult => ({ kind: "patched", text });
+export const modeButton = (label: string) => $(`.orca-edit-mode[aria-label="${label}"]`);
+export const rich = (selector: string) => textsOf(`.orca-edit-rich .ProseMirror ${selector}`);
+export async function startMarkdown(content: string, body: string, front: string, patch: MarkdownPatchResult) {
+  await mock("markdown_split", parts(body, front));
+  await mock("markdown_patch", patch);
+  await mock("orca_file_read", markdown(content));
+  await waitForCount("#orca-files-tree .orca-file", 4);
+  await doublePress("a.rs");
+}
+export async function openMarkdown(content: string, body = content, front = "") {
+  await startMarkdown(content, body, front, patched(content));
+  await waitForCount(".orca-edit-rich .ProseMirror", 1);
+  await $('.orca-edit-rich .ProseMirror[contenteditable="true"]').waitForExist({ timeoutMsg: "the rich view was never editable" });
+}
+
+export const diffRow = (kind: OrcaDiffRow["kind"], old: number | null, nw: number | null): OrcaDiffRow => ({ kind, old, new: nw });
+export const diffOfA = (): OrcaFileDiff => ({
+  oldLines: ["fn main() {", "    old();", "}", "/* a", "b */"],
+  newLines: ["fn main() {", "    new();", "    more();", "}", "/* a", "b */", "// tail"],
+  side: [diffRow("same", 1, 1), diffRow("changed", 2, 2), diffRow("added", null, 3), diffRow("same", 3, 4), diffRow("same", 4, 5), diffRow("same", 5, 6), diffRow("added", null, 7)],
+  inline: [diffRow("same", 1, 1), diffRow("removed", 2, null), diffRow("added", null, 2), diffRow("added", null, 3), diffRow("same", 3, 4), diffRow("same", 4, 5), diffRow("same", 5, 6), diffRow("added", null, 7)],
+  changes: [
+    { side: 1, inline: 1 },
+    { side: 6, inline: 7 },
+  ],
+  language: "rust",
+  highlight: "rust",
+});
+export const commitId = (n: number) => `${n.toString(16).padStart(7, "0")}${"b".repeat(33)}`;
+export const commitOf = (n: number, subject = `Commit ${n}`): OrcaCommit => ({ id: commitId(n), shortId: commitId(n).slice(0, 7), subject, author: "Alice Example", timeMs: Date.UTC(2024, 9, 17, 12, 0), parents: n > 1 ? [commitId(n - 1)] : [] });
+export const historyPage = (from: number, to: number, hasMore: boolean): OrcaCommitList => ({ commits: Array.from({ length: from - to + 1 }, (_, i) => commitOf(from - i)), hasMore, historyToken: "tok-1", historyChanged: false });
+export const historyFileOf = (path: string, extra: Partial<OrcaCommitFile> = {}): OrcaCommitFile => ({ status: "modified", path, oldPath: null, added: 3, removed: 1, ...extra });
+export const changedFiles = (files: OrcaCommitFile[], extra: Partial<OrcaCommitFiles> = {}): OrcaCommitFiles => ({ files, total: files.length, parentId: commitId(2), ...extra });
+export const paneMode = (label: string) => $(`#orca-files-bar [aria-label="${label}"]`);
+export const historyFixtures = (extra: Record<string, unknown> = {}) => ({
+  orca_git_history: historyPage(3, 1, false),
+  orca_commit_files: changedFiles([historyFileOf("src/a.rs"), historyFileOf("b.md", { status: "added", added: 10, removed: 0 })]),
+  orca_commit_file_diff: diffOfA(),
+  ...extra,
+});
