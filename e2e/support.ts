@@ -52,7 +52,6 @@ import type { ScreenAnswer } from "../ts/bindings/ScreenAnswer";
 import type { Reaction } from "../ts/bindings/Reaction";
 import type { ReminderItem } from "../ts/bindings/ReminderItem";
 import type { ResponseStatus } from "../ts/bindings/ResponseStatus";
-import type { Skill } from "../ts/bindings/Skill";
 import type { SlackLoad } from "../ts/bindings/SlackLoad";
 import type { RichBlock } from "../ts/bindings/RichBlock";
 import type { SlackThread } from "../ts/bindings/SlackThread";
@@ -607,9 +606,6 @@ export const claudeSettings: ClaudeSettings = {
   orcaHandoff: { model: "sonnet", effort: "medium" },
 };
 
-// A saved skill (A-32, #1698) as `skills_list` answers it.
-export const skill = (folder: string, name = folder): Skill => ({ folder, name, path: `~/.local/share/tsunagiai/skills/${folder}` });
-
 // A line of the log (A-28) as `log_read` answers it.
 export const logLine = (time: string, level: LogEntry["level"], source: string, message: string): LogEntry => ({ time, level, source, message });
 
@@ -1016,9 +1012,8 @@ export const popoutTab = (tab: string, handle: string, title: string, extra: Par
 
 // A-12, A-18: an event of the watch of the files of a worktree (`orca_stream_files`).
 export const sendFiles = (event: OrcaFilesEvent, nth = -1) => deliver("orca_stream_files", event, nth);
-// A-36: an event of the process of a Claude Code pane (`claude_code_start`), or of a reattached persistent workspace PTY (`claude_code_attach`, #1786).
+// A-36: an event of the process of a Claude Code pane (`claude_code_start`).
 export const sendClaudeCode = (event: ClaudeCodeEvent, nth = -1) => deliver("claude_code_start", event, nth);
-export const sendClaudeCodeAttach = (event: ClaudeCodeEvent, nth = -1) => deliver("claude_code_attach", event, nth);
 
 // ---- files pasted or dropped (A-10) ----
 

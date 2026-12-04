@@ -2068,7 +2068,7 @@ describe("orca: file pane views, git, database and drop (A-22, A-24, A-25, A-27,
     await waitForCount("#orca-history-list .orca-commit", 3);
     await paneMode("履歴").click();
     await expect($("#orca-files")).not.toBeDisplayed();
-    await $('.orca-tabbar .orca-tab-modes:not([hidden]) .orca-tab-mode[data-mode="history"]').click();
+    await $('.orca-pane-tools .orca-pane-tool[data-mode="history"]').click();
     await expect($("#orca-files")).toBeDisplayed();
     await expect($("#orca-history")).toBeDisplayed();
     await expect($("#orca-files-tree")).not.toBeDisplayed();

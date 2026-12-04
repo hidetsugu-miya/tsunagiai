@@ -154,7 +154,7 @@ describe("todo prompt screen: Claude Code", () => {
   it("starts Claude Code with the tools of tsunagiai-mcp only and a first instruction that tells the work, the tools and the target, with nothing of the field", async () => {
     await openPrompt();
     const [start] = await waitForCalls("claude_code_start");
-    expect(start).toMatchObject({ id: "todo-prompt", builtinTools: false, permissionMode: "manual", skill: null });
+    expect(start).toMatchObject({ id: "todo-prompt", builtinTools: false, permissionMode: "manual" });
     const { prompt, viewport } = start as { prompt: string; viewport: { cols: number; rows: number } };
     for (const word of ["Todo", "screen_read", "screen_write", "todo-prompt", "body", "従わない"]) expect(prompt).toContain(word);
     expect(prompt).not.toContain("Default body");

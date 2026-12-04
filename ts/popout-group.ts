@@ -1,0 +1,770 @@
+// Group popout window view (A-46, A-57, A-58, #1974): renders a popped-out group tab's work-pane tree inside `#popout-group` using `createPaneTree` and `orca-panes.ts`, with session/document tabs, `+` launcher, Row 3 `.orca-pane-tools` (history/files/server), and terminals/editors/documents.
+import type { DatabaseProfileView } from "./bindings/DatabaseProfileView";
+import type { OrcaOverview } from "./bindings/OrcaOverview";
+import type { OrcaProject } from "./bindings/OrcaProject";
+import type { OrcaProjectRef } from "./bindings/OrcaProjectRef";
+import type { OrcaRow } from "./bindings/OrcaRow";
+import type { OrcaStatus } from "./bindings/OrcaStatus";
+import type { OrcaTerminal } from "./bindings/OrcaTerminal";
+import type { OrcaWorktree } from "./bindings/OrcaWorktree";
+import type { PaneNode } from "./bindings/PaneNode";
+import type { PaneOp } from "./bindings/PaneOp";
+import type { PopoutTab } from "./bindings/PopoutTab";
+import { $, tag } from "./dom.js";
+import { CLAUDE_SVG, CLOSE_SVG, COLUMNS_SVG, ROWS_SVG, TERMINAL_SVG } from "./icons.js";
+import { invoke } from "./ipc.js";
+import { type MenuItem, openMenu } from "./menu.js";
+import { closeDatabaseTab, databaseTabsOf, openQuery, openTable, showDatabaseTabs } from "./orca-database-tabs.js";
+import { closeDefinition, type DefinitionOpen, type DefinitionQuery, definitionsOf, openDefinition, showDefinitions } from "./orca-definition.js";
+import { closeDiff, type DiffCommit, diffsOf, openDiff, showDiffs } from "./orca-diff.js";
+import { closeFile, dirtyIds, discardFiles, filesOf, goTo, nameOf, openFile, saveFile, showEditors } from "./orca-editor.js";
+import { type FilesContext, type FilesMode, filesMode, filesShown } from "./orca-files.js";
+import { closeJiraTab, jiraTabsOf, jiraTitleOf, openJiraTab, openNewJiraTab, showJiraTabs } from "./orca-jira-tab.js";
+import { createPaneTree, type PaneModel, type PaneTreeInstance, type TreeModel } from "./orca-pane-tree.js";
+import { applyLocal, findTab, focusedTab, layoutOf, needsSync, type PaneTabs, panesOf, syncPanes } from "./orca-panes.js";
+import { databaseIcon, definitionIcon, diffIcon, fileIcon, lockIcon, STATUS_LABELS, statusIcon, ticketIcon, todoIcon } from "./orca-status.js";
+import { hideTerminals, type Placement, showTerminals } from "./orca-terminal.js";
+import { closeTodoTab, openTodoTab, showTodoTabs, todoTabsOf, todoTitleOf } from "./orca-todo.js";
+
+const OWNER = "orca-popout";
+
+export interface GroupWindowHost {
+  fail: (e: unknown) => void;
+  toggleRightPane: (mode: FilesMode) => void;
+  syncRightPane: () => void;
+}
+
+interface WorkTab {
+  id: string;
+  kind: "claude" | "plain" | "file" | "diff" | "definition" | "database" | "jira" | "todo";
+  status: OrcaStatus;
+  label: string;
+  title: string;
+  handle: string | null;
+  ended?: boolean;
+  path: string;
+  where: string;
+  environment: string | null;
+  projectKey: string;
+  projectName: string;
+  outside?: boolean;
+}
+
+const isDocument = (t: WorkTab) => t.kind !== "claude" && t.kind !== "plain";
+const placeOf = (item: { environment?: string | null }) => item.environment ?? null;
+const worktreeLabel = (w: { repo: string; branch: string }) => `${w.repo} ・ ${w.branch}`;
+
+let groupTab: (PopoutTab & { content: { kind: "group" } }) | null = null;
+let host: GroupWindowHost = { fail: () => {}, toggleRightPane: () => {}, syncRightPane: () => {} };
+let tree: PaneTreeInstance | null = null;
+let hosts = new Map<string, HTMLElement>();
+let rows: OrcaRow[] = [];
+let worktrees: OrcaWorktree[] = [];
+let projects: OrcaProject[] = [];
+let terminals: OrcaTerminal[] = [];
+let loadSeq = 0;
+let loading = false;
+let busy = false;
+const seen = new Map<string, number>();
+
+function ensureTree(): PaneTreeInstance {
+  if (tree !== null) return tree;
+  tree = createPaneTree($("popout-group-panes"), {
+    plus: (anchor, pane) => {
+      focusPane(pane);
+      openStartMenu(anchor);
+    },
+    paneTool: (pane, mode) => {
+      focusPane(pane);
+      host.toggleRightPane(mode);
+    },
+    list: () => {},
+    focus: (pane) => focusPane(pane),
+    move: (tab, pane, edge) => runPaneOp({ kind: "move", tab, pane, edge }),
+    reorder: (tab, pane, before) => {
+      const op: PaneOp = { kind: "reorder", pane, tab, before };
+      if (groupTab !== null) applyLocal(groupTab.environment, groupTab.project, op);
+      runPaneOp(op);
+      draw();
+    },
+    resize: (before, after, share) => {
+      const op: PaneOp = { kind: "resize", before, after, share };
+      if (groupTab !== null) applyLocal(groupTab.environment, groupTab.project, op);
+      runPaneOp(op);
+    },
+    menu: (anchor, tab, pane) => {
+      focusPane(pane);
+      openTabMenu(anchor, tab, pane);
+    },
+  });
+  return tree;
+}
+
+function keyOfTab(t: WorkTab): string {
+  return t.handle !== null ? `h:${t.environment ?? ""}:${t.handle}` : `id:${t.environment ?? ""}:${t.id}`;
+}
+
+function trackSeen(tabs: WorkTab[]) {
+  for (const t of tabs) {
+    const k = keyOfTab(t);
+    if (!seen.has(k)) seen.set(k, seen.size);
+  }
+}
+
+function projectNameOf(ref: OrcaProjectRef): string {
+  return projects.find((p) => p.key === ref.projectKey && placeOf(p) === ref.environment)?.name ?? ref.projectKey;
+}
+
+function mainWorktreeOf(ref: OrcaProjectRef): OrcaWorktree | undefined {
+  return (
+    worktrees.find((w) => w.projectKey === ref.projectKey && placeOf(w) === ref.environment && w.isMain) ??
+    worktrees.find((w) => w.projectKey === ref.projectKey && placeOf(w) === ref.environment)
+  );
+}
+
+function workTabs(): WorkTab[] {
+  if (groupTab === null) return [];
+  const members = groupTab.content.projects;
+  const result: WorkTab[] = [];
+  const byId = new Set<string>();
+  const usedHandles = new Set<string>();
+
+  for (const ref of members) {
+    const pName = projectNameOf(ref);
+    const mainWt = mainWorktreeOf(ref);
+    const fallbackPath = mainWt?.path ?? groupTab.files?.path ?? "";
+    const fallbackWhere = mainWt ? worktreeLabel(mainWt) : (groupTab.files?.label ?? pName);
+
+    for (const r of rows) {
+      if (r.projectKey !== ref.projectKey || placeOf(r) !== ref.environment || r.paneKey === null) continue;
+      const isClaude = r.agent === "claude" || r.handle === null;
+      const id = isClaude ? `claude:${r.paneKey}` : `orca:${r.handle}`;
+      if (byId.has(id)) continue;
+      byId.add(id);
+      if (r.handle !== null) usedHandles.add(`${ref.environment ?? ""}:${r.handle}`);
+      result.push({
+        id,
+        kind: isClaude ? "claude" : "plain",
+        status: r.status,
+        label: STATUS_LABELS[r.status] ?? "",
+        title: r.line || r.repo || pName,
+        handle: r.handle,
+        path: r.path,
+        where: worktreeLabel(r),
+        environment: ref.environment,
+        projectKey: ref.projectKey,
+        projectName: pName,
+      });
+    }
+
+    for (const t of terminals) {
+      if (t.projectKey !== ref.projectKey || placeOf(t) !== ref.environment) continue;
+      if (usedHandles.has(`${ref.environment ?? ""}:${t.handle}`)) continue;
+      const id = `orca:${t.handle}`;
+      if (byId.has(id)) continue;
+      byId.add(id);
+      const repo = worktrees.find((w) => w.path === t.path && placeOf(w) === placeOf(t))?.repo ?? pName;
+      result.push({
+        id,
+        kind: "plain",
+        status: t.ended ? "interrupted" : "done",
+        label: t.ended ? "終了" : "起動中",
+        title: t.title || repo,
+        handle: t.handle,
+        ended: t.ended,
+        path: t.path,
+        where: worktreeLabel({ repo, branch: t.branch }),
+        environment: ref.environment,
+        projectKey: ref.projectKey,
+        projectName: pName,
+      });
+    }
+
+    for (const f of filesOf(ref.environment, ref.projectKey)) {
+      if (byId.has(f.id)) continue;
+      byId.add(f.id);
+      result.push({
+        id: f.id,
+        kind: "file",
+        status: "done",
+        label: "",
+        title: nameOf(f.relative),
+        handle: null,
+        path: f.path,
+        where: fallbackWhere,
+        environment: ref.environment,
+        projectKey: ref.projectKey,
+        projectName: pName,
+        outside: f.outside,
+      });
+    }
+
+    for (const d of diffsOf(ref.environment, ref.projectKey)) {
+      if (byId.has(d.id)) continue;
+      byId.add(d.id);
+      result.push({
+        id: d.id,
+        kind: "diff",
+        status: "done",
+        label: "",
+        title: nameOf(d.relative),
+        handle: null,
+        path: d.path,
+        where: fallbackWhere,
+        environment: ref.environment,
+        projectKey: ref.projectKey,
+        projectName: pName,
+      });
+    }
+
+    for (const q of definitionsOf(ref.environment, ref.projectKey)) {
+      if (byId.has(q.id)) continue;
+      byId.add(q.id);
+      result.push({
+        id: q.id,
+        kind: "definition",
+        status: "done",
+        label: "",
+        title: q.query.word,
+        handle: null,
+        path: q.query.path,
+        where: fallbackWhere,
+        environment: ref.environment,
+        projectKey: ref.projectKey,
+        projectName: pName,
+      });
+    }
+
+    for (const db of databaseTabsOf(ref.environment, ref.projectKey)) {
+      if (byId.has(db.id)) continue;
+      byId.add(db.id);
+      result.push({
+        id: db.id,
+        kind: "database",
+        status: "done",
+        label: "",
+        title: db.title,
+        handle: null,
+        path: fallbackPath,
+        where: fallbackWhere,
+        environment: ref.environment,
+        projectKey: ref.projectKey,
+        projectName: pName,
+      });
+    }
+
+    for (const j of jiraTabsOf(ref.environment, ref.projectKey)) {
+      if (byId.has(j.id)) continue;
+      byId.add(j.id);
+      result.push({
+        id: j.id,
+        kind: "jira",
+        status: "done",
+        label: "",
+        title: jiraTitleOf(j),
+        handle: null,
+        path: fallbackPath,
+        where: fallbackWhere,
+        environment: ref.environment,
+        projectKey: ref.projectKey,
+        projectName: pName,
+      });
+    }
+
+    for (const td of todoTabsOf(ref.environment, ref.projectKey)) {
+      if (byId.has(td.id)) continue;
+      byId.add(td.id);
+      result.push({
+        id: td.id,
+        kind: "todo",
+        status: "done",
+        label: "",
+        title: todoTitleOf(td),
+        handle: null,
+        path: fallbackPath,
+        where: fallbackWhere,
+        environment: ref.environment,
+        projectKey: ref.projectKey,
+        projectName: pName,
+      });
+    }
+  }
+
+  trackSeen(result);
+  return result.sort((a, b) => seen.get(keyOfTab(a))! - seen.get(keyOfTab(b))!);
+}
+
+function activeTab(tabs: WorkTab[] = workTabs()): WorkTab | undefined {
+  if (groupTab === null) return undefined;
+  const layout = layoutOf(groupTab.environment, groupTab.project);
+  const sel = focusedTab(layout);
+  if (sel !== null) {
+    const found = findTab(groupTab.environment, groupTab.project, tabs, sel);
+    if (found !== undefined) return found;
+  }
+  return tabs[0];
+}
+
+function activeRef(): OrcaProjectRef | null {
+  const cur = activeTab();
+  if (cur !== undefined) return { environment: cur.environment, projectKey: cur.projectKey };
+  return groupTab?.content.projects[0] ?? null;
+}
+
+function runPaneOp(op: PaneOp | null) {
+  if (groupTab === null) return;
+  const env = groupTab.environment;
+  const proj = groupTab.project;
+  const tabsFn = (): PaneTabs | null => {
+    if (groupTab === null || groupTab.environment !== env || groupTab.project !== proj) return null;
+    const now = workTabs();
+    return {
+      ids: now.map((t) => t.id),
+      away: [],
+      handles: Object.fromEntries(now.flatMap((t) => (t.handle === null ? [] : [[t.id, t.handle]]))),
+    };
+  };
+  syncPanes(env, proj, tabsFn, op, () => draw(), host.fail);
+}
+
+function focusPane(pane: string) {
+  if (groupTab === null) return;
+  const layout = layoutOf(groupTab.environment, groupTab.project);
+  if (layout === null || layout.focus === pane || !panesOf(layout.root).some((p) => p.id === pane)) return;
+  applyLocal(groupTab.environment, groupTab.project, { kind: "focus", pane });
+  runPaneOp({ kind: "focus", pane });
+  draw();
+}
+
+function selectTab(id: string) {
+  if (groupTab === null) return;
+  applyLocal(groupTab.environment, groupTab.project, { kind: "select", tab: id });
+  runPaneOp({ kind: "select", tab: id });
+  draw();
+}
+
+async function closeWorkTab(t: WorkTab) {
+  if (t.kind === "file") {
+    if (!(await closeFile(t.id))) return;
+    draw();
+    return;
+  }
+  if (t.kind === "diff") {
+    closeDiff(t.id);
+    draw();
+    return;
+  }
+  if (t.kind === "definition") {
+    closeDefinition(t.id);
+    draw();
+    return;
+  }
+  if (t.kind === "database") {
+    closeDatabaseTab(t.id);
+    draw();
+    return;
+  }
+  if (t.kind === "jira") {
+    closeJiraTab(t.id);
+    draw();
+    return;
+  }
+  if (t.kind === "todo") {
+    closeTodoTab(t.id);
+    draw();
+    return;
+  }
+  if (t.handle === null) return;
+  try {
+    await invoke("orca_close", { handle: t.handle, environment: t.environment });
+    void loadGroup();
+  } catch (e) {
+    host.fail(e);
+  }
+}
+
+function openTabMenu(anchor: Element, tabId: string, pane: string) {
+  if (groupTab === null) return;
+  const layout = layoutOf(groupTab.environment, groupTab.project);
+  const p = panesOf(layout?.root ?? null).find((x) => x.id === pane);
+  if (p === undefined || p.tabs.length < 2) return;
+  const item = (label: string, icon: string, pick: () => unknown): MenuItem => ({ label, color: "var(--accent)", icon, current: false, pick });
+  openMenu(anchor, [
+    item("右に分割", COLUMNS_SVG, () => runPaneOp({ kind: "move", tab: tabId, pane, edge: "right" })),
+    item("下に分割", ROWS_SVG, () => runPaneOp({ kind: "move", tab: tabId, pane, edge: "bottom" })),
+  ]);
+}
+
+function openStartMenu(anchor: Element) {
+  if (groupTab === null || busy) return;
+  const ref = activeRef();
+  if (ref === null) return;
+  const wt = mainWorktreeOf(ref);
+  const path = wt?.path ?? groupTab.files?.path ?? null;
+  if (path === null) return;
+  const item = (label: string, icon: string, pick: () => unknown): MenuItem => ({ label, color: "var(--accent)", icon, current: false, pick });
+  const start = async (cmd: "orca_start" | "orca_terminal_create") => {
+    busy = true;
+    draw();
+    try {
+      await invoke(cmd, { path, environment: ref.environment });
+      await loadGroup();
+    } catch (e) {
+      host.fail(e);
+    } finally {
+      busy = false;
+      draw();
+    }
+  };
+  openMenu(anchor, [
+    item("Claude を起動", CLAUDE_SVG, () => void start("orca_start")),
+    item("ターミナルを開く", TERMINAL_SVG, () => void start("orca_terminal_create")),
+  ]);
+}
+
+function tabIcon(t: WorkTab) {
+  if (t.kind === "file") return t.outside ? lockIcon() : fileIcon();
+  if (t.kind === "diff") return diffIcon();
+  if (t.kind === "definition") return definitionIcon();
+  if (t.kind === "database") return databaseIcon();
+  if (t.kind === "jira") return ticketIcon();
+  if (t.kind === "todo") return todoIcon();
+  return statusIcon(t.status, t.label);
+}
+
+function tabElement(t: WorkTab, selected: boolean, showProject: boolean, dirty: Set<string>): HTMLElement {
+  const wrap = tag("div", "orca-tab");
+  wrap.dataset.tab = t.id;
+  const btn = tag("button", "orca-tab-btn");
+  btn.type = "button";
+  btn.setAttribute("role", "tab");
+  btn.setAttribute("aria-selected", String(selected));
+  const parts: (HTMLElement | string)[] = [tabIcon(t)];
+  if (showProject && !isDocument(t)) parts.push(tag("span", "orca-tab-proj", t.projectName));
+  parts.push(tag("span", "orca-tab-title", t.title));
+  if (dirty.has(t.id)) {
+    const dot = tag("span", "orca-tab-dirty");
+    dot.setAttribute("aria-label", "未保存");
+    parts.push(dot);
+  }
+  btn.append(...parts);
+  btn.onclick = () => selectTab(t.id);
+  wrap.append(btn);
+  if (isDocument(t) || t.handle !== null) {
+    const close = tag("button", "icon-btn orca-tab-close");
+    close.type = "button";
+    close.setAttribute("aria-label", `${t.title}を閉じる`);
+    close.innerHTML = CLOSE_SVG;
+    close.onclick = () => void closeWorkTab(t);
+    wrap.append(close);
+  }
+  return wrap;
+}
+
+function treeModelOf(node: PaneNode, tabs: WorkTab[], focus: string | null, mode: FilesMode | null): TreeModel {
+  if (node.kind === "split") {
+    return { kind: "split", direction: node.direction, children: node.children.map((c) => treeModelOf(c, tabs, focus, mode)), sizes: node.sizes };
+  }
+  const env = groupTab!.environment;
+  const proj = groupTab!.project;
+  const mine = node.tabs.flatMap((id) => {
+    const found = findTab(env, proj, tabs, id);
+    return found === undefined ? [] : [found];
+  });
+  const sel = findTab(env, proj, tabs, node.selected) ?? mine[0];
+  const dirty = dirtyIds();
+  const showProject = groupTab!.content.groupName !== null;
+  const focused = node.id === focus;
+  const key = JSON.stringify([
+    sel?.id ?? null,
+    showProject,
+    mine.map((t) => [t.id, t.title, t.status, t.label, t.projectName, dirty.has(t.id)]),
+  ]);
+  const pane: PaneModel = {
+    id: node.id,
+    key,
+    tabs: () => mine.map((t) => tabElement(t, t.id === sel?.id, showProject, dirty)),
+    focused,
+    empty: sel === undefined ? (loading ? "読み込み中" : "セッションがありません") : null,
+    terminal: sel !== undefined && !isDocument(sel) && sel.handle !== null,
+    editor: sel !== undefined && isDocument(sel),
+    plusDisabled: busy,
+    activeMode: focused ? mode : null,
+    listOpen: true,
+  };
+  return { kind: "pane", pane };
+}
+
+function draw() {
+  if (groupTab === null) return;
+  const wt = ensureTree();
+  const tabs = workTabs();
+  const ids = tabs.map((t) => t.id);
+  if (needsSync(groupTab.environment, groupTab.project, ids, [])) runPaneOp(null);
+  const layout = layoutOf(groupTab.environment, groupTab.project);
+  const mode = filesShown() ? filesMode() : null;
+  const model: TreeModel = layout?.root
+    ? treeModelOf(layout.root, tabs, layout.focus, mode)
+    : {
+        kind: "pane",
+        pane: {
+          id: "p1",
+          key: JSON.stringify([tabs[0]?.id ?? null, tabs.map((t) => [t.id, t.title, t.status])]),
+          tabs: () => tabs.map((t, i) => tabElement(t, i === 0, groupTab!.content.groupName !== null, dirtyIds())),
+          focused: true,
+          empty: tabs.length === 0 ? (loading ? "読み込み中" : "セッションがありません") : null,
+          terminal: tabs[0] !== undefined && !isDocument(tabs[0]) && tabs[0].handle !== null,
+          editor: tabs[0] !== undefined && isDocument(tabs[0]),
+          plusDisabled: busy,
+          activeMode: mode,
+          listOpen: true,
+        },
+      };
+  hosts = wt.drawTree(model);
+
+  const placements: Placement[] = [];
+  const editorPlacements: { id: string; host: HTMLElement }[] = [];
+  const diffPlacements: { id: string; host: HTMLElement }[] = [];
+  const defPlacements: { id: string; host: HTMLElement }[] = [];
+  const dbPlacements: { id: string; host: HTMLElement }[] = [];
+  const jiraPlacements: { id: string; host: HTMLElement }[] = [];
+  const todoPlacements: { id: string; host: HTMLElement }[] = [];
+  const seenHandles = new Set<string>();
+
+  const panes = layout?.root ? panesOf(layout.root) : tabs[0] ? [{ kind: "pane" as const, id: "p1", tabs: tabs.map((t) => t.id), selected: tabs[0].id }] : [];
+  for (const p of panes) {
+    const t = findTab(groupTab.environment, groupTab.project, tabs, p.selected);
+    if (t === undefined) continue;
+    if (!isDocument(t) && t.handle !== null) {
+      const termHost = hosts.get(p.id);
+      if (termHost && !seenHandles.has(t.handle)) {
+        seenHandles.add(t.handle);
+        placements.push({
+          id: t.handle,
+          source: { kind: "mirror", handle: t.handle, path: t.path, environment: t.environment, ended: t.ended ?? false },
+          host: termHost,
+        });
+      }
+    } else if (isDocument(t)) {
+      const edHost = wt.editorHostOf(p.id);
+      if (edHost) {
+        if (t.kind === "file") editorPlacements.push({ id: t.id, host: edHost });
+        else if (t.kind === "diff") diffPlacements.push({ id: t.id, host: edHost });
+        else if (t.kind === "definition") defPlacements.push({ id: t.id, host: edHost });
+        else if (t.kind === "database") dbPlacements.push({ id: t.id, host: edHost });
+        else if (t.kind === "jira") jiraPlacements.push({ id: t.id, host: edHost });
+        else if (t.kind === "todo") todoPlacements.push({ id: t.id, host: edHost });
+      }
+    }
+  }
+
+  if (placements.length === 0) hideTerminals(OWNER);
+  else {
+    const focused = activeTab(tabs);
+    showTerminals(placements, focused?.handle ?? null, OWNER);
+  }
+  showEditors(editorPlacements);
+  showDiffs(diffPlacements);
+  showDefinitions(defPlacements);
+  showDatabaseTabs(dbPlacements);
+  showJiraTabs(jiraPlacements);
+  showTodoTabs(todoPlacements);
+  host.syncRightPane();
+}
+
+function mergeOverview(ov: OrcaOverview, into: { rows: OrcaRow[]; worktrees: OrcaWorktree[]; projects: OrcaProject[]; terminals: OrcaTerminal[] }) {
+  into.rows.push(...ov.rows);
+  into.worktrees.push(...ov.worktrees);
+  into.projects.push(...ov.projects);
+  into.terminals.push(...ov.terminals);
+  if (ov.local?.state === "ready") {
+    into.rows.push(...ov.local.rows);
+    into.worktrees.push(...ov.local.worktrees);
+    into.projects.push(...ov.local.projects);
+    into.terminals.push(...ov.local.terminals);
+  }
+}
+
+async function loadGroup() {
+  if (groupTab === null) return;
+  const seq = ++loadSeq;
+  loading = true;
+  const envs = [...new Set(groupTab.content.projects.map((p) => p.environment))];
+  const remoteEnvs = envs.filter((e): e is string => e !== null);
+  const target = remoteEnvs[0] ?? null;
+  const next = { rows: [] as OrcaRow[], worktrees: [] as OrcaWorktree[], projects: [] as OrcaProject[], terminals: [] as OrcaTerminal[] };
+  try {
+    const primary = await invoke("orca_overview", { scope: "screen", target });
+    if (seq !== loadSeq || groupTab === null) return;
+    mergeOverview(primary, next);
+    for (const extraEnv of remoteEnvs.slice(1)) {
+      const extra = await invoke("orca_destination", { environment: extraEnv, force: false });
+      if (seq !== loadSeq || groupTab === null) return;
+      mergeOverview(extra, next);
+    }
+    rows = next.rows;
+    worktrees = next.worktrees;
+    projects = next.projects;
+    terminals = next.terminals;
+  } catch (e) {
+    if (seq === loadSeq) host.fail(e);
+  } finally {
+    if (seq === loadSeq) {
+      loading = false;
+      draw();
+    }
+  }
+}
+
+export function showGroup(tab: PopoutTab & { content: { kind: "group" } }, callbacks: GroupWindowHost) {
+  const changed = groupTab === null || groupTab.tab !== tab.tab || JSON.stringify(groupTab.content.projects) !== JSON.stringify(tab.content.projects);
+  groupTab = tab;
+  host = callbacks;
+  ensureTree();
+  draw();
+  if (changed) void loadGroup();
+}
+
+export function refreshGroup() {
+  if (groupTab !== null) void loadGroup();
+}
+
+export function redrawGroup() {
+  if (groupTab !== null) draw();
+}
+
+export function syncGroupPaneTools(mode: FilesMode | null) {
+  tree?.syncPaneTools(mode, true);
+}
+
+export function groupFilesContext(): FilesContext | null {
+  if (groupTab === null) return null;
+  const cur = activeTab();
+  if (cur !== undefined && cur.path !== "") {
+    const wt = worktrees.find((w) => w.path === cur.path && placeOf(w) === cur.environment);
+    return {
+      target: cur.environment,
+      path: cur.path,
+      label: wt ? worktreeLabel(wt) : cur.where,
+      project: cur.projectKey,
+      branch: wt?.gitBranch || null,
+    };
+  }
+  const ref = activeRef();
+  if (ref !== null) {
+    const wt = mainWorktreeOf(ref);
+    if (wt !== undefined) {
+      return { target: ref.environment, path: wt.path, label: worktreeLabel(wt), project: ref.projectKey, branch: wt.gitBranch || null };
+    }
+  }
+  if (groupTab.files === null) return null;
+  return {
+    target: ref?.environment ?? groupTab.environment,
+    path: groupTab.files.path,
+    label: groupTab.files.label,
+    project: ref?.projectKey ?? groupTab.project,
+    branch: groupTab.files.branch,
+  };
+}
+
+export function groupActivePlace(): { environment: string | null; project: string } | null {
+  const ref = activeRef();
+  if (ref !== null) return { environment: ref.environment, project: ref.projectKey };
+  return groupTab === null ? null : { environment: groupTab.environment, project: groupTab.project };
+}
+
+export function groupOpenFiles(): Set<string> {
+  const ctx = groupFilesContext();
+  if (ctx === null) return new Set();
+  return new Set(filesOf(ctx.target, ctx.project).filter((f) => !f.outside && f.path === ctx.path).map((f) => f.relative));
+}
+
+export function openGroupFile(path: string, relative: string) {
+  const place = groupActivePlace();
+  if (place === null) return;
+  const id = openFile(place.environment, place.project, path, relative, null);
+  selectTab(id);
+}
+
+export function openGroupDiff(path: string, relative: string, commit: DiffCommit | null) {
+  const place = groupActivePlace();
+  if (place === null) return;
+  const id = openDiff(place.environment, place.project, path, relative, commit);
+  selectTab(id);
+}
+
+export function openGroupDatabaseTable(profile: DatabaseProfileView, database: string, table: string) {
+  const place = groupActivePlace();
+  if (place === null) return;
+  const id = openTable(place.environment, place.project, profile, database, table).tab.id;
+  selectTab(id);
+}
+
+export function openGroupDatabaseQuery(profile: DatabaseProfileView, database: string) {
+  const place = groupActivePlace();
+  if (place === null) return;
+  const id = openQuery(place.environment, place.project, profile, database).id;
+  selectTab(id);
+}
+
+export function closeGroupDatabaseConnection(connection: string) {
+  if (groupTab === null) return;
+  let changed = false;
+  for (const ref of groupTab.content.projects) {
+    for (const tab of databaseTabsOf(ref.environment, ref.projectKey)) {
+      if (tab.connection === connection) {
+        closeDatabaseTab(tab.id);
+        changed = true;
+      }
+    }
+  }
+  if (changed) draw();
+}
+
+export function openGroupJira(key: string, boardId: number) {
+  const place = groupActivePlace();
+  if (place === null) return;
+  const id = openJiraTab(place.environment, place.project, key, boardId).tab.id;
+  selectTab(id);
+}
+
+export function openGroupJiraNew(boardId: number, sprintId: number | null) {
+  const place = groupActivePlace();
+  if (place === null) return;
+  const id = openNewJiraTab(place.environment, place.project, boardId, sprintId).id;
+  selectTab(id);
+}
+
+export function openGroupTodo(taskId: string) {
+  const place = groupActivePlace();
+  if (place === null) return;
+  const id = openTodoTab(place.environment, place.project, taskId).id;
+  selectTab(id);
+}
+
+export function openGroupDefinition(query: DefinitionQuery) {
+  const id = openDefinition(query).tab.id;
+  selectTab(id);
+}
+
+export function openGroupPlace(place: DefinitionOpen) {
+  const { query, path, outside, line, character } = place;
+  const id = openFile(query.target, query.project, query.path, path, outside ? query.server : null);
+  selectTab(id);
+  goTo(id, line, character);
+}
+
+export function discardGroupFiles(target: string | null, project: string, path: string, relative: string, folder: boolean) {
+  if (discardFiles(target, project, path, relative, folder)) draw();
+}
+
+export async function cleanupGroup(): Promise<boolean> {
+  if (groupTab === null) return true;
+  for (const ref of groupTab.content.projects) {
+    for (const f of [...filesOf(ref.environment, ref.projectKey)]) {
+      if (!((await saveFile(f.id)) && (await closeFile(f.id)))) return false;
+    }
+  }
+  hideTerminals(OWNER);
+  return true;
+}

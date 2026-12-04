@@ -20,7 +20,7 @@ use std::time::Instant;
 
 use chrono::{
     DateTime, Datelike, Duration, FixedOffset, Local, NaiveDate, NaiveDateTime, NaiveTime,
-    TimeZone, Utc,
+    TimeZone, Timelike, Utc,
 };
 use futures_util::future::join_all;
 use serde::{Deserialize, Serialize};
@@ -124,6 +124,45 @@ pub struct MachineAiUsage {
     pub usage: AiUsage,
 }
 
+/// Remaining level of today's Claude weekly budget allocation (A-48, #1931).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(TS))]
+#[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
+#[serde(rename_all = "camelCase")]
+pub enum TodayLevel {
+    Intact,
+    Cutting,
+    Low,
+    Out,
+}
+
+/// Remaining level of the 16% reserve pool of Claude weekly usage (A-48, #1931).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(TS))]
+#[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
+#[serde(rename_all = "camelCase")]
+pub enum ReserveLevel {
+    Low,
+    Out,
+}
+
+/// Today's remaining budget and optional reserve pool computed from a Claude account's weekly usage
+/// (A-48, #1931).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(TS))]
+#[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
+#[serde(rename_all = "camelCase")]
+pub struct DayBudget {
+    pub today: u32,
+    pub today_level: TodayLevel,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional = nullable))]
+    pub reserve: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional = nullable))]
+    pub reserve_level: Option<ReserveLevel>,
+}
+
 /// One Claude account across the machines that hold it (A-48, #1762): the usage, address and plan
 /// come from the machine whose value of the account was fetched last (`ClaudeAccountUsage::updated_at`;
 /// on a tie the machine with the newer file `updated_at`, then the first one listed), `profiles`
@@ -145,6 +184,9 @@ pub struct MergedClaudeAccount {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional = nullable))]
     pub session: Option<SessionUsage>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional = nullable))]
+    pub day_budget: Option<DayBudget>,
 }
 
 /// Antigravity usage across machines (A-48, #1762): the entry that was fetched last
@@ -1609,6 +1651,83 @@ fn pinned_environments_in(config: &Path) -> Vec<(String, crate::formation_remote
         .unwrap_or_default()
 }
 
+/// Weekly reserve pool percentage (100% − 84% across the 8 slots).
+const WEEKLY_RESERVE_PERCENT: i64 = 16;
+
+/// A-48 (#1931): computes today's remaining budget and optional reserve pool for one Claude
+/// account from its weekly usage (`used_percent`, `resets_at`) at `now` in the local timezone
+/// `tz_offset_secs` (seconds east of UTC).
+///
+/// The 7-day cycle is split into 8 local-calendar-day slots (slots 2..=7 are 10% each; slot 8
+/// before reset gets the reset hour rounded up `0..=24`, slot 1 after reset gets `24 - slot 8`,
+/// and the remaining 16% is the reserve). Returns `None` if `resets_at <= 0` or any timestamp /
+/// timezone offset is out of range.
+pub fn day_budget(
+    used_percent: u32,
+    resets_at: i64,
+    now: i64,
+    tz_offset_secs: i32,
+) -> Option<DayBudget> {
+    if resets_at <= 0 {
+        return None;
+    }
+    let offset = FixedOffset::east_opt(tz_offset_secs)?;
+    let reset_local = DateTime::<Utc>::from_timestamp(resets_at, 0)?.with_timezone(&offset);
+    let now_local = DateTime::<Utc>::from_timestamp(now, 0)?.with_timezone(&offset);
+
+    let trailing = (reset_local.hour()
+        + u32::from(reset_local.minute() > 0 || reset_local.second() > 0))
+    .min(24);
+    let leading = 24 - trailing;
+
+    let start_date = reset_local
+        .date_naive()
+        .checked_sub_signed(Duration::days(7))?;
+    let slot = ((now_local.date_naive() - start_date).num_days() + 1).clamp(1, 8) as usize;
+
+    let slots: [u32; 8] = [leading, 10, 10, 10, 10, 10, 10, trailing];
+    let current_slot_alloc = slots[slot - 1];
+    let cumulative: u32 = slots[..slot].iter().sum();
+
+    let today = cumulative.saturating_sub(used_percent);
+    let excess = i64::from(used_percent) - i64::from(cumulative);
+    let reserve = (excess >= 1).then(|| {
+        (WEEKLY_RESERVE_PERCENT - excess).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
+    });
+
+    let today_level = if today == 0 {
+        TodayLevel::Out
+    } else if today >= current_slot_alloc {
+        TodayLevel::Intact
+    } else if u64::from(today) * 10 < u64::from(current_slot_alloc) * 3 {
+        TodayLevel::Low
+    } else {
+        TodayLevel::Cutting
+    };
+
+    let reserve_level = reserve.map(|r| {
+        if r >= 5 {
+            ReserveLevel::Low
+        } else {
+            ReserveLevel::Out
+        }
+    });
+
+    Some(DayBudget {
+        today,
+        today_level,
+        reserve,
+        reserve_level,
+    })
+}
+
+fn attach_day_budgets(accounts: &mut [MergedClaudeAccount], now: i64, tz_offset_secs: i32) {
+    for account in accounts {
+        account.day_budget =
+            day_budget(account.used_percent, account.resets_at, now, tz_offset_secs);
+    }
+}
+
 /// A-48 (#1762, #1877): merges the usage of the machines by `accountUuid`. An account is listed in the
 /// order it first appears (this Mac first); a machine that gave nothing holds no account, so it adds none.
 /// The value of an account (and Antigravity's) comes from the machine that fetched it last: the values are
@@ -1639,6 +1758,7 @@ pub fn merge_ai_usage(machines: Vec<MachineAiUsage>) -> AiUsageAll {
                         resets_at: a.resets_at,
                         machines: Vec::new(),
                         session: a.session.clone(),
+                        day_budget: None,
                     });
                     account_stamps.push(stamp);
                     accounts.len() - 1
@@ -1745,7 +1865,14 @@ pub async fn ai_usage_all(app: tauri::AppHandle) -> AiUsageAll {
     let mut all = Vec::with_capacity(1 + remotes.len());
     all.push(local);
     all.extend(remotes);
-    merge_ai_usage(all)
+    let mut merged = merge_ai_usage(all);
+    let now = Local::now();
+    attach_day_budgets(
+        &mut merged.claude_accounts,
+        now.timestamp(),
+        now.offset().local_minus_utc(),
+    );
+    merged
 }
 
 /// A-48 (#1652, #1700): reads the `launchd` periodic fetcher status for this Mac
@@ -1899,7 +2026,7 @@ mod tests {
             "--fetch-ai-usage".to_owned()
         ]));
         assert!(!requested(Vec::<String>::new()));
-        assert!(!requested(["--preview".to_owned()]));
+        assert!(!requested(["--calendar".to_owned()]));
     }
 
     #[test]
@@ -2782,6 +2909,7 @@ printf '%s' '{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"
                 resets_at: fresh.resets_at,
                 machines: vec!["my-mac".to_owned(), "PC 1".to_owned()],
                 session: None,
+                day_budget: None,
             }]
         );
     }
@@ -3244,5 +3372,225 @@ printf '%s' '{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"
         assert_eq!(v_some["session"]["resetsAt"], 1_796_010_000);
         let v_none = serde_json::to_value(&merged_none.claude_accounts[0]).unwrap();
         assert!(v_none.get("session").is_none());
+    }
+
+    fn local_ts(y: i32, m: u32, d: u32, h: u32, min: u32, s: u32, offset_secs: i32) -> i64 {
+        let offset = FixedOffset::east_opt(offset_secs).unwrap();
+        offset
+            .with_ymd_and_hms(y, m, d, h, min, s)
+            .single()
+            .unwrap()
+            .timestamp()
+    }
+
+    #[test]
+    fn day_budget_slots_one_through_eight_and_clamping() {
+        const JST: i32 = 9 * 3600;
+        // Resets 2026-12-11 11:00:00 JST -> trailing = 11, leading = 13.
+        // Slots: [13, 10, 10, 10, 10, 10, 10, 11], cumulative: [13, 23, 33, 43, 53, 63, 73, 84].
+        let resets_at = local_ts(2026, 12, 11, 11, 0, 0, JST);
+        let expected_cumulative = [
+            (3, 13),  // 8 days before reset -> clamped to slot 1
+            (4, 13),  // slot 1 (7 days before reset)
+            (5, 23),  // slot 2
+            (6, 33),  // slot 3
+            (7, 43),  // slot 4
+            (8, 53),  // slot 5
+            (9, 63),  // slot 6
+            (10, 73), // slot 7
+            (11, 84), // slot 8 (reset day)
+            (12, 84), // day after reset -> clamped to slot 8
+        ];
+        for (day, expected) in expected_cumulative {
+            let now = local_ts(2026, 12, day, 12, 0, 0, JST);
+            let b = day_budget(0, resets_at, now, JST).unwrap();
+            assert_eq!(b.today, expected, "day 12/{day:02}");
+            assert_eq!(b.today_level, TodayLevel::Intact, "day 12/{day:02}");
+            assert_eq!(b.reserve, None);
+            assert_eq!(b.reserve_level, None);
+        }
+    }
+
+    #[test]
+    fn day_budget_reset_hour_ceiling_and_zero_slot_edges() {
+        const JST: i32 = 9 * 3600;
+        let slot1_now = local_ts(2026, 12, 4, 15, 0, 0, JST);
+        let slot8_now = local_ts(2026, 12, 11, 9, 0, 0, JST);
+
+        // 11:00:00 -> trailing 11, leading 13
+        let r_exact = local_ts(2026, 12, 11, 11, 0, 0, JST);
+        assert_eq!(day_budget(0, r_exact, slot1_now, JST).unwrap().today, 13);
+
+        // 11:00:01 -> trailing 12, leading 12
+        let r_plus_sec = local_ts(2026, 12, 11, 11, 0, 1, JST);
+        assert_eq!(day_budget(0, r_plus_sec, slot1_now, JST).unwrap().today, 12);
+
+        // 11:01:00 -> trailing 12, leading 12
+        let r_plus_min = local_ts(2026, 12, 11, 11, 1, 0, JST);
+        assert_eq!(day_budget(0, r_plus_min, slot1_now, JST).unwrap().today, 12);
+
+        // 00:00:00 -> trailing 0, leading 24
+        let r_midnight = local_ts(2026, 12, 11, 0, 0, 0, JST);
+        assert_eq!(day_budget(0, r_midnight, slot1_now, JST).unwrap().today, 24);
+        // Slot 8 has allocation 0: with carryover (today > 0) -> Intact, with today == 0 -> Out.
+        let b_carry = day_budget(80, r_midnight, slot8_now, JST).unwrap();
+        assert_eq!(b_carry.today, 4);
+        assert_eq!(b_carry.today_level, TodayLevel::Intact);
+        let b_zero = day_budget(84, r_midnight, slot8_now, JST).unwrap();
+        assert_eq!(b_zero.today, 0);
+        assert_eq!(b_zero.today_level, TodayLevel::Out);
+
+        // 23:00:00 -> trailing 23, leading 1
+        let r_2300 = local_ts(2026, 12, 11, 23, 0, 0, JST);
+        assert_eq!(day_budget(0, r_2300, slot1_now, JST).unwrap().today, 1);
+
+        // 23:01:00 -> trailing 24, leading 0 (slot 1 alloc is 0 -> today == 0 is Out)
+        let r_2301 = local_ts(2026, 12, 11, 23, 1, 0, JST);
+        let b_lead_zero = day_budget(0, r_2301, slot1_now, JST).unwrap();
+        assert_eq!(b_lead_zero.today, 0);
+        assert_eq!(b_lead_zero.today_level, TodayLevel::Out);
+        assert_eq!(b_lead_zero.reserve, None);
+    }
+
+    #[test]
+    fn day_budget_today_level_thresholds() {
+        const JST: i32 = 9 * 3600;
+        // Resets 2026-12-11 11:00 JST -> slot 1 = 13, slot 2 = 10 (cumulative = 23).
+        let resets_at = local_ts(2026, 12, 11, 11, 0, 0, JST);
+        let slot2_now = local_ts(2026, 12, 5, 12, 0, 0, JST);
+        let cases = [
+            (8, 15, TodayLevel::Intact),  // carryover > 10
+            (13, 10, TodayLevel::Intact), // exact full slot (10)
+            (14, 9, TodayLevel::Cutting), // started cutting
+            (20, 3, TodayLevel::Cutting), // exact 30% of 10 (3 >= 3.0)
+            (21, 2, TodayLevel::Low),     // < 30% of 10
+            (22, 1, TodayLevel::Low),     // > 0 and < 30%
+            (23, 0, TodayLevel::Out),     // 0 remaining
+        ];
+        for (used, expected_today, expected_level) in cases {
+            let b = day_budget(used, resets_at, slot2_now, JST).unwrap();
+            assert_eq!(b.today, expected_today, "used={used}");
+            assert_eq!(b.today_level, expected_level, "used={used}");
+            assert_eq!(b.reserve, None, "used={used}");
+        }
+
+        // Non-10 slot allocation: slot 8 = 11 (30% = 3.3 -> 3 is Low, 4 is Cutting).
+        let slot8_now = local_ts(2026, 12, 11, 9, 0, 0, JST);
+        assert_eq!(
+            day_budget(80, resets_at, slot8_now, JST)
+                .unwrap()
+                .today_level,
+            TodayLevel::Cutting
+        );
+        assert_eq!(
+            day_budget(81, resets_at, slot8_now, JST)
+                .unwrap()
+                .today_level,
+            TodayLevel::Low
+        );
+    }
+
+    #[test]
+    fn day_budget_reserve_boundaries_and_negative() {
+        const JST: i32 = 9 * 3600;
+        // Resets 2026-12-09 16:59 JST -> trailing = 17, leading = 7; slot 2 cumulative = 17.
+        let resets_at = local_ts(2026, 12, 9, 16, 59, 0, JST);
+        let slot2_now = local_ts(2026, 12, 3, 12, 0, 0, JST);
+
+        // Excess = 0 -> reserve not shown.
+        let b_exact = day_budget(17, resets_at, slot2_now, JST).unwrap();
+        assert_eq!(b_exact.today, 0);
+        assert_eq!(b_exact.today_level, TodayLevel::Out);
+        assert_eq!(b_exact.reserve, None);
+        assert_eq!(b_exact.reserve_level, None);
+
+        // Excess = 1 -> reserve 15 (Low).
+        let b_one = day_budget(18, resets_at, slot2_now, JST).unwrap();
+        assert_eq!(b_one.reserve, Some(15));
+        assert_eq!(b_one.reserve_level, Some(ReserveLevel::Low));
+
+        // Excess = 7 -> reserve 9 (Low), matching #1930 example.
+        let b_mid = day_budget(24, resets_at, slot2_now, JST).unwrap();
+        assert_eq!(b_mid.reserve, Some(9));
+        assert_eq!(b_mid.reserve_level, Some(ReserveLevel::Low));
+
+        // Reserve = 5 (boundary) -> Low; reserve = 4 -> Out.
+        let b_five = day_budget(28, resets_at, slot2_now, JST).unwrap();
+        assert_eq!(b_five.reserve, Some(5));
+        assert_eq!(b_five.reserve_level, Some(ReserveLevel::Low));
+        let b_four = day_budget(29, resets_at, slot2_now, JST).unwrap();
+        assert_eq!(b_four.reserve, Some(4));
+        assert_eq!(b_four.reserve_level, Some(ReserveLevel::Out));
+
+        // Reserve = 0 -> Out; negative reserve -> kept negative and Out.
+        let b_zero = day_budget(33, resets_at, slot2_now, JST).unwrap();
+        assert_eq!(b_zero.reserve, Some(0));
+        assert_eq!(b_zero.reserve_level, Some(ReserveLevel::Out));
+        let b_neg = day_budget(37, resets_at, slot2_now, JST).unwrap();
+        assert_eq!(b_neg.reserve, Some(-4));
+        assert_eq!(b_neg.reserve_level, Some(ReserveLevel::Out));
+    }
+
+    #[test]
+    fn day_budget_respects_timezone_offset() {
+        // 2026-12-10 18:00:00 UTC:
+        // - In UTC (+0): 12/10 18:00 -> trailing 18, leading 6, reset date 12/10, start 12/03.
+        // - In JST (+9): 12/11 03:00 -> trailing 3, leading 21, reset date 12/11, start 12/04.
+        // - In EST (-5): 12/10 13:00 -> trailing 13, leading 11, reset date 12/10, start 12/03.
+        let resets_at = local_ts(2026, 12, 10, 18, 0, 0, 0);
+        // 2026-12-03 20:00:00 UTC:
+        // - In UTC (+0): 12/03 -> slot 1 -> cumulative = 6.
+        // - In JST (+9): 12/04 -> slot 1 -> cumulative = 21.
+        // - In EST (-5): 12/03 -> slot 1 -> cumulative = 11.
+        let now = local_ts(2026, 12, 3, 20, 0, 0, 0);
+
+        assert_eq!(day_budget(0, resets_at, now, 0).unwrap().today, 6);
+        assert_eq!(day_budget(0, resets_at, now, 9 * 3600).unwrap().today, 21);
+        assert_eq!(day_budget(0, resets_at, now, -5 * 3600).unwrap().today, 11);
+    }
+
+    #[test]
+    fn day_budget_returns_none_for_missing_or_invalid_inputs() {
+        let valid_now = local_ts(2026, 12, 4, 12, 0, 0, 0);
+        let valid_reset = local_ts(2026, 12, 11, 11, 0, 0, 0);
+        assert_eq!(day_budget(10, 0, valid_now, 0), None);
+        assert_eq!(day_budget(10, -100, valid_now, 0), None);
+        assert_eq!(day_budget(10, i64::MAX, valid_now, 0), None);
+        assert_eq!(day_budget(10, valid_reset, i64::MAX, 0), None);
+        assert_eq!(day_budget(10, valid_reset, valid_now, 86_400), None);
+        assert_eq!(day_budget(10, valid_reset, valid_now, -86_400), None);
+    }
+
+    #[test]
+    fn attach_day_budgets_and_serialization() {
+        const JST: i32 = 9 * 3600;
+        let resets_at = local_ts(2026, 12, 9, 16, 59, 0, JST);
+        let now = local_ts(2026, 12, 3, 12, 0, 0, JST);
+
+        let mut a1 = account("a1", "work@example.com", Some("Max"), &["work"], 24);
+        a1.resets_at = resets_at;
+        let mut a2 = account("a2", "main@example.com", Some("Pro"), &[], 1);
+        a2.resets_at = local_ts(2026, 12, 10, 10, 59, 0, JST);
+
+        let mut merged = merge_ai_usage(vec![machine("my-mac", 100, vec![a1, a2], None)]);
+        // Before attach_day_budgets, day_budget is None and omitted from JSON.
+        assert!(serde_json::to_value(&merged.claude_accounts[0])
+            .unwrap()
+            .get("dayBudget")
+            .is_none());
+
+        attach_day_budgets(&mut merged.claude_accounts, now, JST);
+
+        let v0 = serde_json::to_value(&merged.claude_accounts[0]).unwrap();
+        assert_eq!(v0["dayBudget"]["today"], 0);
+        assert_eq!(v0["dayBudget"]["todayLevel"], "out");
+        assert_eq!(v0["dayBudget"]["reserve"], 9);
+        assert_eq!(v0["dayBudget"]["reserveLevel"], "low");
+
+        let v1 = serde_json::to_value(&merged.claude_accounts[1]).unwrap();
+        assert_eq!(v1["dayBudget"]["today"], 12);
+        assert_eq!(v1["dayBudget"]["todayLevel"], "cutting");
+        assert!(v1["dayBudget"].get("reserve").is_none());
+        assert!(v1["dayBudget"].get("reserveLevel").is_none());
     }
 }

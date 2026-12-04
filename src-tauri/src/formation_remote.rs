@@ -1133,7 +1133,7 @@ fn push_handler(app: tauri::AppHandle, config: PathBuf, environment: String) -> 
                 return push?.answer(&config, &sessions, &scripts).await.map(Some);
             }
             if let Some(push) = crate::teammate::StartPush::of_push(&request) {
-                return crate::teammate::answer_push(environment, push?)
+                return crate::teammate::answer_push(&app, environment, push?)
                     .await
                     .map(Some);
             }

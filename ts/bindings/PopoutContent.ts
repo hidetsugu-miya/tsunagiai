@@ -3,6 +3,7 @@ import type { PopoutDatabase } from "./PopoutDatabase";
 import type { PopoutDefinition } from "./PopoutDefinition";
 import type { PopoutDiff } from "./PopoutDiff";
 import type { PopoutFile } from "./PopoutFile";
+import type { PopoutGroup } from "./PopoutGroup";
 import type { PopoutMail } from "./PopoutMail";
 import type { PopoutTerminal } from "./PopoutTerminal";
 import type { PopoutTodo } from "./PopoutTodo";
@@ -10,4 +11,4 @@ import type { PopoutTodo } from "./PopoutTodo";
 /**
  * What a window shows, by the kind of the tab.
  */
-export type PopoutContent = { "kind": "claude" } & PopoutTerminal | { "kind": "terminal" } & PopoutTerminal | { "kind": "file" } & PopoutFile | { "kind": "diff" } & PopoutDiff | { "kind": "definition" } & PopoutDefinition | { "kind": "database" } & PopoutDatabase | { "kind": "todo" } & PopoutTodo | { "kind": "mail" } & PopoutMail;
+export type PopoutContent = { "kind": "claude" } & PopoutTerminal | { "kind": "terminal" } & PopoutTerminal | { "kind": "file" } & PopoutFile | { "kind": "diff" } & PopoutDiff | { "kind": "definition" } & PopoutDefinition | { "kind": "database" } & PopoutDatabase | { "kind": "todo" } & PopoutTodo | { "kind": "mail" } & PopoutMail | { "kind": "group" } & PopoutGroup;

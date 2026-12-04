@@ -4,11 +4,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// The folders of `src-tauri/` that are embedded in the binary (A-45 and #1242), and the constant of each in the generated `formation_assets.rs`.
-const EMBEDDED: [(&str, &str); 2] = [
-    ("preview-plugin", "PREVIEW_PLUGIN"),
-    ("lsp-plugin", "LSP_PLUGIN"),
-];
+/// The folders of `src-tauri/` that are embedded in the binary (#1242), and the constant of each in the generated `formation_assets.rs`.
+const EMBEDDED: [(&str, &str); 1] = [("lsp-plugin", "LSP_PLUGIN")];
 
 fn main() {
     tauri_build::build();

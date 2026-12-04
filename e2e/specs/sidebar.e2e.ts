@@ -884,4 +884,192 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
       ["PC", "my-mac"],
     ]);
   });
+
+  it("draws the today budget and optional reserve in the tile and popup with level classes (#1932)", async () => {
+    const s1 = Math.floor(Date.now() / 1000) + 2 * 3600;
+    await start({
+      ai_usage_all: usageAll(
+        [
+          account({
+            accountUuid: "u1",
+            profiles: ["intact"],
+            usedPercent: 12,
+            resetsAt: r1,
+            session: { usedPercent: 30, resetsAt: s1 },
+            dayBudget: { today: 12, todayLevel: "intact", reserve: null, reserveLevel: null },
+          }),
+          account({
+            accountUuid: "u2",
+            profiles: ["cutting"],
+            usedPercent: 38,
+            resetsAt: r2,
+            session: null,
+            dayBudget: { today: 8, todayLevel: "cutting", reserve: 16, reserveLevel: "low" },
+          }),
+          account({
+            accountUuid: "u3",
+            profiles: ["low"],
+            usedPercent: 55,
+            resetsAt: r3,
+            session: null,
+            dayBudget: { today: 2, todayLevel: "low", reserve: 5, reserveLevel: "low" },
+          }),
+          account({
+            accountUuid: "u4",
+            profiles: ["out"],
+            usedPercent: 100,
+            resetsAt: r3,
+            session: null,
+            dayBudget: { today: 0, todayLevel: "out", reserve: -4, reserveLevel: "out" },
+          }),
+          account({
+            accountUuid: "u5",
+            profiles: ["none"],
+            usedPercent: 10,
+            resetsAt: r3,
+            session: null,
+            dayBudget: null,
+          }),
+        ],
+        { usedPercent: 46, resetsAt: r4, machines: ["Studio"] },
+      ),
+    });
+    await waitForCount(".ai-tile", 6);
+    const tileSubs = await browser.execute(() =>
+      [...document.querySelectorAll<HTMLElement>(".ai-tile")].map((tile) => [
+        tile.dataset.key,
+        [...tile.querySelectorAll<HTMLElement>(".ai-sub")].map((sub) => {
+          const pct = sub.querySelector<HTMLElement>(".ai-pct")!;
+          const reserve = sub.querySelector<HTMLElement>(".ai-reserve");
+          return {
+            label: sub.querySelector(".ai-sub-label")!.textContent,
+            pct: pct.textContent,
+            pctClasses: [...pct.classList],
+            reset: sub.querySelector(".ai-reset")!.textContent,
+            reserve: reserve ? { text: reserve.textContent, classes: [...reserve.classList] } : null,
+          };
+        }),
+      ]),
+    );
+    expect(tileSubs).toEqual([
+      [
+        "claude:u1",
+        [
+          { label: "5時間", pct: "30%", pctClasses: ["ai-pct"], reset: formatLocalTime(s1), reserve: null },
+          { label: "今日", pct: "12%", pctClasses: ["ai-pct", "ai-level-intact"], reset: "", reserve: null },
+        ],
+      ],
+      [
+        "claude:u2",
+        [
+          {
+            label: "今日",
+            pct: "8%",
+            pctClasses: ["ai-pct", "ai-level-cutting"],
+            reset: "予備 16%",
+            reserve: { text: "16%", classes: ["ai-reserve", "ai-level-low"] },
+          },
+        ],
+      ],
+      [
+        "claude:u3",
+        [
+          {
+            label: "今日",
+            pct: "2%",
+            pctClasses: ["ai-pct", "ai-level-low"],
+            reset: "予備 5%",
+            reserve: { text: "5%", classes: ["ai-reserve", "ai-level-low"] },
+          },
+        ],
+      ],
+      [
+        "claude:u4",
+        [
+          {
+            label: "今日",
+            pct: "0%",
+            pctClasses: ["ai-pct", "ai-level-out"],
+            reset: "予備 -4%",
+            reserve: { text: "-4%", classes: ["ai-reserve", "ai-level-out"] },
+          },
+        ],
+      ],
+      ["claude:u5", []],
+      ["antigravity", []],
+    ]);
+
+    const popupLevelVals = () =>
+      browser.execute(() =>
+        [...document.querySelectorAll<HTMLElement>("#account-popup .popup-kv-row")].flatMap((row) => {
+          const b = row.querySelector<HTMLElement>(".popup-kv-val b");
+          return b ? [[row.querySelector(".popup-kv-key")!.textContent, b.textContent, [...b.classList]]] : [];
+        }),
+      );
+
+    // With session and dayBudget (no reserve): "今日" sits after "5時間" and above "Week", with no "予備" row.
+    await tileOf("claude:u1").click();
+    expect(await popupRows()).toEqual([
+      ["5時間", `30%${formatLocalTime(s1)} まで`],
+      ["今日", "12%"],
+      ["Week", "12%"],
+      ["Limit", formatLocal(r1)],
+      ["プロファイル", "intact"],
+      ["PC", "my-mac"],
+    ]);
+    expect(await popupLevelVals()).toEqual([
+      ["5時間", "30%", []],
+      ["今日", "12%", ["ai-level-intact"]],
+      ["Week", "12%", []],
+    ]);
+
+    // With dayBudget and reserve (cutting / low): "今日" then "予備" above "Week".
+    await tileOf("claude:u2").click();
+    expect(await popupRows()).toEqual([
+      ["今日", "8%"],
+      ["予備", "16%"],
+      ["Week", "38%"],
+      ["Limit", formatLocal(r2)],
+      ["プロファイル", "cutting"],
+      ["PC", "my-mac"],
+    ]);
+    expect(await popupLevelVals()).toEqual([
+      ["今日", "8%", ["ai-level-cutting"]],
+      ["予備", "16%", ["ai-level-low"]],
+      ["Week", "38%", []],
+    ]);
+
+    // With low today and low reserve.
+    await tileOf("claude:u3").click();
+    expect(await popupLevelVals()).toEqual([
+      ["今日", "2%", ["ai-level-low"]],
+      ["予備", "5%", ["ai-level-low"]],
+      ["Week", "55%", []],
+    ]);
+
+    // With out today and negative out reserve.
+    await tileOf("claude:u4").click();
+    expect(await popupRows()).toEqual([
+      ["今日", "0%"],
+      ["予備", "-4%"],
+      ["Week", "100%"],
+      ["Limit", formatLocal(r3)],
+      ["プロファイル", "out"],
+      ["PC", "my-mac"],
+    ]);
+    expect(await popupLevelVals()).toEqual([
+      ["今日", "0%", ["ai-level-out"]],
+      ["予備", "-4%", ["ai-level-out"]],
+      ["Week", "100%", ["hot"]],
+    ]);
+
+    // Without dayBudget: neither "今日" nor "予備" appears.
+    await tileOf("claude:u5").click();
+    expect(await popupRows()).toEqual([
+      ["Week", "10%"],
+      ["Limit", formatLocal(r3)],
+      ["プロファイル", "none"],
+      ["PC", "my-mac"],
+    ]);
+  });
 });

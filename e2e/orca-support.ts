@@ -100,7 +100,10 @@ export async function pickItem(label: string) {
 }
 
 // The button that opens or closes the file pane: the "ファイル" mode icon in the corner pane's strip while hidden, or the active mode icon in the pane's top row while shown.
-export const filesToggle = () => $('.orca-tabbar .orca-tab-modes:not([hidden]) .orca-tab-mode[data-mode="files"], #orca-files:not([hidden]) .orca-files-mode[aria-pressed="true"]');
+export const filesToggle = () =>
+  $(
+    '#orca-body:has(#orca-files[hidden]) .orca-pane[data-focused="true"] .orca-pane-tool[data-mode="files"], #orca-body:has(#orca-files[hidden]):not(:has(.orca-pane[data-focused="true"])) .orca-pane .orca-pane-tool[data-mode="files"], #orca-files:not([hidden]) .orca-files-mode[aria-pressed="true"]',
+  );
 
 export const project = (name: string) => $(`//*[@id="orca-list"]//button[contains(@class,"orca-project")][.//span[@class="orca-project-name"][. = "${name}"]]`);
 
@@ -286,7 +289,7 @@ async function typeKeys(text: string) {
   }
 }
 
-// Types `add` at the end of the text of the editor, as the owner does (the keys go to the editor, which has the focus); the page says its window has the focus until the keys are typed. `body` is the selector of the editor's body: the Plugins tab of the settings has its own (`.plugin-edit-body`).
+// Types `add` at the end of the text of the editor, as the owner does (the keys go to the editor, which has the focus); the page says its window has the focus until the keys are typed. `body` is the selector of the editor's body.
 export async function typeIn(add: string, body = ".orca-edit-body") {
   await focusEditor(body);
   await browser.keys([META, ARROW_DOWN]);

@@ -1,6 +1,7 @@
 // The AI weekly usage list at the bottom of the Orca list pane (#orca-dock > #ai-usage) and the popup of an account (A-48, #1763, #1810).
 // Rust answers the usage merged by account across the machines (#1762); this module reads it every 60 seconds while the window is shown, draws a compact row for each Claude account and for Antigravity, and a press on a row opens its popup. The popup stands in the frame of #account-popup.
 import type { AiUsageAll } from "./bindings/AiUsageAll";
+import type { DayBudget } from "./bindings/DayBudget";
 import type { MergedAntigravity } from "./bindings/MergedAntigravity";
 import type { MergedClaudeAccount } from "./bindings/MergedClaudeAccount";
 import type { SessionUsage } from "./bindings/SessionUsage";
@@ -67,6 +68,7 @@ interface Shown {
   usedPercent: number;
   resetsAt: number;
   session: SessionUsage | null;
+  dayBudget: DayBudget | null;
 }
 
 const claudeShown = (a: MergedClaudeAccount): Shown => ({
@@ -75,6 +77,7 @@ const claudeShown = (a: MergedClaudeAccount): Shown => ({
   kind: "claude",
   name: a.profiles.length ? a.profiles.join("・") : a.email,
   session: a.session ?? null,
+  dayBudget: a.dayBudget ?? null,
 });
 const antigravityShown = (a: MergedAntigravity): Shown => ({
   ...a,
@@ -85,6 +88,7 @@ const antigravityShown = (a: MergedAntigravity): Shown => ({
   plan: null,
   profiles: [],
   session: null,
+  dayBudget: null,
 });
 
 // The tiles in order: every Claude account, then Antigravity. An account that is gone (or expired, which Rust leaves out) has no tile.
@@ -134,6 +138,22 @@ function tileOf(s: Shown) {
     );
     tile.append(sub);
   }
+  if (s.dayBudget) {
+    const sub = el("ai-sub");
+    const reset = span("ai-reset", "");
+    if (s.dayBudget.reserve != null) {
+      reset.append(
+        "予備 ",
+        span(s.dayBudget.reserveLevel ? `ai-reserve ai-level-${s.dayBudget.reserveLevel}` : "ai-reserve", `${s.dayBudget.reserve}%`),
+      );
+    }
+    sub.append(
+      span("ai-sub-label", "今日"),
+      span(`ai-pct ai-level-${s.dayBudget.todayLevel}`, `${s.dayBudget.today}%`),
+      reset,
+    );
+    tile.append(sub);
+  }
   tile.onclick = () => (openKey === s.key ? closeUsagePopup() : openPopup(s.key));
   return tile;
 }
@@ -175,11 +195,25 @@ function popupOf(s: Shown) {
         return [kv("5時間", val)];
       })()
     : [];
+  const dayBudgetRows = s.dayBudget
+    ? (() => {
+        const todayVal = span("popup-kv-val", "");
+        todayVal.append(tag("b", `ai-level-${s.dayBudget.todayLevel}`, `${s.dayBudget.today}%`));
+        const list = [kv("今日", todayVal)];
+        if (s.dayBudget.reserve != null) {
+          const reserveVal = span("popup-kv-val", "");
+          reserveVal.append(tag("b", s.dayBudget.reserveLevel ? `ai-level-${s.dayBudget.reserveLevel}` : "", `${s.dayBudget.reserve}%`));
+          list.push(kv("予備", reserveVal));
+        }
+        return list;
+      })()
+    : [];
   const week = span("popup-kv-val", "");
   week.append(tag("b", hot(s.usedPercent).trim(), `${s.usedPercent}%`));
   const rows = el("popup-kv");
   rows.append(
     ...sessionRow,
+    ...dayBudgetRows,
     kv("Week", week),
     kv("Limit", formatReset(s.resetsAt)),
     ...(s.kind === "claude" ? [kv("プロファイル", s.profiles.length ? s.profiles.join("・") : NONE)] : []),

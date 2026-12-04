@@ -1,6 +1,6 @@
 //! A-59 (#1939): a Claude Code starts a teammate in a project of this Mac (`teammate_start` of `tsunagiai-mcp`).
 //!
-//! The tool asks the app through `screen-bridge.sock` (`Request::TeammateStart`), and the app checks the request here (`check`) and starts Claude in the project with `orca::launch_teammate`: the same launch as the plus of the work pane (A-16), with the plugin of A-45, the first instruction `prompt` and the session name `name` (`claude -n`), so that the session shows as a tab of the development screen and the Claude Codes of this Mac find it with `ListAgents` and `SendMessage` (A-59).
+//! The tool asks the app through `screen-bridge.sock` (`Request::TeammateStart`), and the app checks the request here (`check`) and starts Claude in the project with `orca::launch_teammate`: the same launch as the plus of the work pane (A-16), with the first instruction `prompt` and the session name `name` (`claude -n`), so that the session shows as a tab of the development screen and the Claude Codes of this Mac find it with `ListAgents` and `SendMessage` (A-59).
 //! The talk between the sessions is Claude Code's own; the app only starts the session. `check` and `start` are apart so that the launch of a saved environment's project (#1940) and of a group (#1941) call them too.
 //!
 //! A group (#1941): `project_group_start` starts a teammate in each project of a group (A-58) where no Claude session runs in the list of Orca (`start_group`); the choice of the projects and their names are pure functions (`start_projects`, `unique_names`), the same request goes through `screen-bridge.sock` (`Request::ProjectGroupStart`) or, from a saved environment's PC, the push `project_group.start` (`GroupStartPush`).
@@ -15,6 +15,8 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+#[cfg(test)]
+use ts_rs::TS;
 
 use crate::{
     formation,
@@ -33,6 +35,19 @@ pub const PROJECT_FIELD: &str = "project";
 pub const ENVIRONMENT_FIELD: &str = "environment";
 /// The method of the push that carries a start from the PC of a saved environment to the app.
 pub const PUSH_METHOD: &str = "teammate.start";
+/// The Tauri event emitted after a teammate starts with a valid calling terminal handle (A-59, #1979).
+pub const STARTED_EVENT: &str = "teammate-started";
+
+/// What `STARTED_EVENT` carries to the development screen so it can put the started teammate into the caller's project group.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(TS))]
+#[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
+pub struct TeammateStarted {
+    pub caller_terminal: String,
+    pub project: String,
+    pub environment: Option<String>,
+}
 
 /// A request that passed `check`: the project as kept (no `/` at its end), the first instruction as it is sent (`formation::check_prompt`) and the name of the session.
 #[derive(Debug, Clone, PartialEq)]
@@ -86,7 +101,7 @@ impl Teammate {
     }
 }
 
-/// What the PC of a saved environment asks of the app (`teammate.start`): the same three values as the tool, and no environment, which is the one of the connection the push comes through (a request that names one is refused).
+/// What the PC of a saved environment asks of the app (`teammate.start`): the same three values as the tool, plus the optional calling terminal handle (`ORCA_TERMINAL_HANDLE`), and no environment, which is the one of the connection the push comes through (a request that names one is refused).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StartPush {
@@ -94,6 +109,8 @@ pub struct StartPush {
     pub prompt: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caller_terminal: Option<String>,
 }
 
 impl StartPush {
@@ -179,16 +196,41 @@ pub fn start(checked: &Checked, environment: Option<&str>) -> Result<Teammate, S
     })
 }
 
+/// Builds the `teammate-started` event payload when `caller_terminal` is a valid terminal handle; missing or invalid handles are ignored so the launch never fails.
+pub fn started_event(
+    teammate: &Teammate,
+    caller_terminal: Option<&str>,
+) -> Option<TeammateStarted> {
+    let caller_terminal = caller_terminal
+        .filter(|h| crate::orca_preview::check_terminal(h).is_ok())?
+        .to_owned();
+    Some(TeammateStarted {
+        caller_terminal,
+        project: teammate.project.clone(),
+        environment: teammate.environment.clone(),
+    })
+}
+
+fn emit_started(app: &tauri::AppHandle, teammate: &Teammate, caller_terminal: Option<&str>) {
+    if let Some(payload) = started_event(teammate, caller_terminal) {
+        let _ = tauri::Emitter::emit(app, STARTED_EVENT, payload);
+    }
+}
+
 /// What the app does with a request of the socket: the checks, then the start in a project of this Mac, or of the saved environment `environment` (A-33).
 pub async fn start_here(
+    app: &tauri::AppHandle,
     project: &str,
     prompt: &str,
     name: Option<&str>,
     environment: Option<&str>,
+    caller_terminal: Option<&str>,
 ) -> Result<Teammate, String> {
     let checked = check(project, prompt, name)?;
     let environment = environment.map(str::to_owned);
-    orca::blocking(move || start(&checked, environment.as_deref())).await?
+    let teammate = orca::blocking(move || start(&checked, environment.as_deref())).await??;
+    emit_started(app, &teammate, caller_terminal);
+    Ok(teammate)
 }
 
 /// What the app answers a push of `teammate.start` that came through the connection of `environment`: the checks of the tool again, then `start` in that environment, and the teammate as the value. Nothing is started when a check refuses it.
@@ -196,14 +238,29 @@ fn answer_with(
     environment: &str,
     push: &StartPush,
     start: impl FnOnce(&Checked, Option<&str>) -> Result<Teammate, String>,
+    emit: impl FnOnce(TeammateStarted),
 ) -> Result<Value, String> {
     let checked = push.check()?;
-    start(&checked, Some(environment)).map(|teammate| json!(teammate))
+    let teammate = start(&checked, Some(environment))?;
+    if let Some(payload) = started_event(&teammate, push.caller_terminal.as_deref()) {
+        emit(payload);
+    }
+    Ok(json!(teammate))
 }
 
 /// What the app answers a push of `teammate.start` that came through the connection of `environment` (the project must be one that Orca lists in that environment, which `start` checks).
-pub async fn answer_push(environment: String, push: StartPush) -> Result<Value, String> {
-    orca::blocking(move || answer_with(&environment, &push, start)).await?
+pub async fn answer_push(
+    app: &tauri::AppHandle,
+    environment: String,
+    push: StartPush,
+) -> Result<Value, String> {
+    let app = app.clone();
+    orca::blocking(move || {
+        answer_with(&environment, &push, start, |payload| {
+            let _ = tauri::Emitter::emit(&app, STARTED_EVENT, payload);
+        })
+    })
+    .await?
 }
 
 // ---- a group (#1941) ----
@@ -468,12 +525,21 @@ mod tests {
             project: project.into(),
             prompt: prompt.into(),
             name: name.map(str::to_owned),
+            caller_terminal: None,
         }
     }
 
     #[test]
     fn a_start_is_one_push_that_names_no_environment_and_reads_back_the_same() {
-        for request in [push("/w/a", "p", Some("n")), push("/w/a", "p", None)] {
+        let with_caller = StartPush {
+            caller_terminal: Some("term_abc".into()),
+            ..push("/w/a", "p", Some("n"))
+        };
+        for request in [
+            push("/w/a", "p", Some("n")),
+            push("/w/a", "p", None),
+            with_caller.clone(),
+        ] {
             let carried = request.to_push();
             assert_eq!(carried.method, PUSH_METHOD);
             assert_eq!(StartPush::of_push(&carried), Some(Ok(request)));
@@ -485,6 +551,10 @@ mod tests {
         assert_eq!(
             push("/w/a", "p", None).to_push().params,
             json!({"project": "/w/a", "prompt": "p"})
+        );
+        assert_eq!(
+            with_caller.to_push().params,
+            json!({"project": "/w/a", "prompt": "p", "name": "n", "caller_terminal": "term_abc"})
         );
     }
 
@@ -516,29 +586,60 @@ mod tests {
     #[test]
     fn a_push_is_checked_like_the_tool_and_started_only_in_the_environment_of_its_connection() {
         let started = std::cell::RefCell::new(Vec::new());
+        let emitted = std::cell::RefCell::new(Vec::new());
         let run = |request: StartPush| {
-            answer_with("pc-a", &request, |checked, environment| {
-                started
-                    .borrow_mut()
-                    .push((checked.clone(), environment.map(str::to_owned)));
-                Ok(Teammate {
-                    name: checked.name.clone(),
-                    project: checked.project.clone(),
-                    environment: environment.map(str::to_owned),
-                })
-            })
+            answer_with(
+                "pc-a",
+                &request,
+                |checked, environment| {
+                    started
+                        .borrow_mut()
+                        .push((checked.clone(), environment.map(str::to_owned)));
+                    Ok(Teammate {
+                        name: checked.name.clone(),
+                        project: checked.project.clone(),
+                        environment: environment.map(str::to_owned),
+                    })
+                },
+                |payload| emitted.borrow_mut().push(payload),
+            )
         };
         let value = run(push("/srv/app/", "do it", None)).unwrap();
         assert_eq!(
             value,
             json!({"name": "app", "project": "/srv/app", "environment": "pc-a"})
         );
-        let [(checked, environment)] = &started.borrow()[..] else {
-            panic!("one start");
+        assert!(emitted.borrow().is_empty());
+        {
+            let borrowed = started.borrow();
+            let [(checked, environment)] = &borrowed[..] else {
+                panic!("one start");
+            };
+            assert_eq!(checked.prompt, "do it");
+            assert_eq!(environment.as_deref(), Some("pc-a"));
+        }
+        // Valid caller_terminal emits teammate-started; invalid handle is ignored without failing the launch.
+        let with_valid = StartPush {
+            caller_terminal: Some("term_123".into()),
+            ..push("/srv/app", "do it", None)
         };
-        assert_eq!(checked.prompt, "do it");
-        assert_eq!(environment.as_deref(), Some("pc-a"));
+        assert!(run(with_valid).is_ok());
+        assert_eq!(
+            *emitted.borrow(),
+            [TeammateStarted {
+                caller_terminal: "term_123".into(),
+                project: "/srv/app".into(),
+                environment: Some("pc-a".into()),
+            }]
+        );
+        let with_invalid = StartPush {
+            caller_terminal: Some("not-a-handle".into()),
+            ..push("/srv/app", "do it", None)
+        };
+        assert!(run(with_invalid).is_ok());
+        assert_eq!(emitted.borrow().len(), 1);
         // Each rule of the tool refuses, and nothing is started.
+        let count_before_bad = started.borrow().len();
         for bad in [
             push("app", "p", None),
             push("/w/../app", "p", None),
@@ -548,12 +649,40 @@ mod tests {
         ] {
             assert!(run(bad.clone()).is_err(), "{bad:?}");
         }
-        assert_eq!(started.borrow().len(), 1);
-        // A refusal of the start is the answer's reason.
-        let refused = answer_with("pc-a", &push("/srv/app", "p", None), |_, _| {
-            Err("起動先の worktree が見つかりません".to_owned())
-        });
+        assert_eq!(started.borrow().len(), count_before_bad);
+        // A refusal of the start is the answer's reason and emits nothing.
+        let mut refused_emitted = false;
+        let refused = answer_with(
+            "pc-a",
+            &StartPush {
+                caller_terminal: Some("term_123".into()),
+                ..push("/srv/app", "p", None)
+            },
+            |_, _| Err("起動先の worktree が見つかりません".to_owned()),
+            |_| refused_emitted = true,
+        );
         assert_eq!(refused.unwrap_err(), "起動先の worktree が見つかりません");
+        assert!(!refused_emitted);
+    }
+
+    #[test]
+    fn started_event_requires_a_valid_terminal_handle_and_ignores_invalid_ones() {
+        let teammate = Teammate {
+            name: "mate".into(),
+            project: "/w/app".into(),
+            environment: None,
+        };
+        assert_eq!(
+            started_event(&teammate, Some("term_abc-1")),
+            Some(TeammateStarted {
+                caller_terminal: "term_abc-1".into(),
+                project: "/w/app".into(),
+                environment: None,
+            })
+        );
+        for ignored in [None, Some(""), Some("term_"), Some("bad"), Some("term_a b")] {
+            assert_eq!(started_event(&teammate, ignored), None, "{ignored:?}");
+        }
     }
 
     #[test]

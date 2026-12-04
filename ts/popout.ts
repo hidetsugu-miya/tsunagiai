@@ -27,12 +27,13 @@ import { initOrcaDatabase, syncOrcaDatabase, syncOrcaDatabasePlace } from "./orc
 import { closeDatabaseTab, initDatabaseTabs, restoreDatabaseTab, showDatabaseTabs } from "./orca-database-tabs.js";
 import { closeDefinition, initDefinition, openDefinition, showDefinitions } from "./orca-definition.js";
 import { closeDiff, openDiff, refreshDiffs, showDiffs } from "./orca-diff.js";
-import { type FilesContext, type FilesMode, filesShown, initOrcaFiles, openFilesAs, refreshFiles, rereadChanges, syncFiles, toggleFiles, treeWatch } from "./orca-files.js";
+import { type FilesContext, type FilesMode, filesMode, filesShown, initOrcaFiles, openFilesAs, refreshFiles, rereadChanges, syncFiles, toggleFiles, treeWatch } from "./orca-files.js";
 import { initOrcaJira, refreshOrcaJira, syncOrcaJira } from "./orca-jira.js";
 import { initLsp } from "./orca-lsp.js";
 import { databaseIcon, definitionIcon, diffIcon, fileIcon, lockIcon, mailIcon, statusIcon, todoIcon } from "./orca-status.js";
 import { drawOrcaTodoList, initOrcaTodo, orcaTodoShown, syncOrcaTodo } from "./orca-todo.js";
 import { showMail } from "./mail-window.js";
+import { cleanupGroup, closeGroupDatabaseConnection, discardGroupFiles, groupActivePlace, groupFilesContext, groupOpenFiles, openGroupDatabaseQuery, openGroupDatabaseTable, openGroupDefinition, openGroupDiff, openGroupFile, openGroupJira, openGroupJiraNew, openGroupPlace, openGroupTodo, redrawGroup, refreshGroup, showGroup, syncGroupPaneTools } from "./popout-group.js";
 import { todoState } from "./todo-data.js";
 import { rereadTodo, showTodo } from "./todo-window.js";
 import { applyTerminalFont, applyTerminalTheme, fileUriToHtmlPath, hideTerminals, initOrcaTerminal, pathToFileUri, showTerminals, type TermPathAction, type TermSource } from "./orca-terminal.js";
@@ -45,6 +46,12 @@ const MODES: readonly [FilesMode, string, string][] = [
   ["jira", "Jira", TICKET_SVG],
   ["todo", "Todo", TODO_SVG],
   ["files", "ファイル", FOLDER_SVG],
+];
+
+const GROUP_MODES: readonly [FilesMode, string, string][] = [
+  ["database", "データベース", DATABASE_SVG],
+  ["jira", "Jira", TICKET_SVG],
+  ["todo", "Todo", TODO_SVG],
 ];
 
 // The tab the window shows now, as the screen last said it.
@@ -108,6 +115,17 @@ const shows: { [K in PopoutTab["content"]["kind"]]: (tab: PopoutTab & { content:
       gone: () => void invoke("orca_popout_close").catch(fail),
     });
   },
+  group: (tab) => {
+    showBody("group");
+    showGroup(tab, {
+      fail,
+      toggleRightPane: (mode) => {
+        if (filesShown() && filesMode() === mode) closeRightPane(mode);
+        else openRightPane(mode);
+      },
+      syncRightPane: () => syncRightPane(),
+    });
+  },
 };
 
 // The diff, the definition or the database tab that this page opened from the conditions of its tab: it is opened again only when the tab's conditions are other than the ones it was opened with (the screen gives the tab at each change of its name or status too).
@@ -123,12 +141,13 @@ function showDocument(tab: PopoutTab, open: () => string, close: (id: string) =>
   show([{ id: opened.id, host: $("popout-file") }]);
 }
 
-// The body is the terminal, the editor (a file, a diff, a definition, a database), the detail of a task, or the detail of a mail thread (a window shows one tab).
-function showBody(shown: "term" | "file" | "todo" | "mail") {
+// The body is the terminal, the editor (a file, a diff, a definition, a database), the detail of a task, the detail of a mail thread, or a group's work-pane tree.
+function showBody(shown: "term" | "file" | "todo" | "mail" | "group") {
   $("popout-term").hidden = shown !== "term";
   $("popout-file").hidden = shown !== "file";
   $("popout-todo").hidden = shown !== "todo";
   $("popout-mail").hidden = shown !== "mail";
+  $("popout-group").hidden = shown !== "group";
 }
 
 function showFile(tab: PopoutTab & { content: { kind: "file" } }) {
@@ -196,37 +215,63 @@ const hasRightPane = (tab: PopoutTab | null) => tab !== null && tab.content.kind
 
 function filesContextOf(tab: PopoutTab | null): FilesContext | null {
   if (!hasRightPane(tab)) return null;
+  if (tab!.content.kind === "group") {
+    const ctx = groupFilesContext();
+    if (pickedWorktree !== null && ctx !== null && pickedWorktree.project === ctx.project && pickedWorktree.target === ctx.target) return pickedWorktree;
+    pickedWorktree = null;
+    return ctx;
+  }
   if (pickedWorktree !== null && pickedWorktree.project === tab!.project && pickedWorktree.target === tab!.environment) return pickedWorktree;
   pickedWorktree = null;
   if (tab!.files === null) return null;
   return { target: tab!.environment, path: tab!.files.path, label: tab!.files.label, project: tab!.project, branch: tab!.files.branch };
 }
 
+let modeSetKind: "all" | "group" | null = null;
+
 function drawModeButtons() {
   const box = $("popout-modes");
   const sep = $("popout-sep");
   if (!hasRightPane(current)) {
     box.replaceChildren();
+    modeSetKind = null;
     box.hidden = true;
     sep.hidden = true;
     if (filesShown()) toggleFiles();
     return;
   }
-  if (box.childElementCount === 0) {
-    for (const [mode, label, svg] of MODES) {
+  const isGroup = current!.content.kind === "group";
+  const wantKind = isGroup ? "group" : "all";
+  if (modeSetKind !== wantKind || box.childElementCount === 0) {
+    modeSetKind = wantKind;
+    box.replaceChildren();
+    for (const [mode, label, svg] of isGroup ? GROUP_MODES : MODES) {
       const button = tag("button", "icon-btn orca-tab-mode");
       button.type = "button";
       button.dataset.mode = mode;
       button.setAttribute("aria-label", label);
       button.setAttribute("aria-pressed", "false");
       button.innerHTML = svg;
-      button.onclick = () => openRightPane(mode);
+      button.onclick = () => {
+        if (isGroup && filesShown() && filesMode() === mode) closeRightPane(mode);
+        else openRightPane(mode);
+      };
       box.append(button);
     }
   }
   const open = filesShown();
-  box.hidden = open;
-  sep.hidden = open;
+  const activeMode = open ? filesMode() : null;
+  if (isGroup) {
+    box.hidden = false;
+    sep.hidden = false;
+    for (const button of box.querySelectorAll<HTMLButtonElement>(".orca-tab-mode")) {
+      button.setAttribute("aria-pressed", String(button.dataset.mode === activeMode));
+    }
+    syncGroupPaneTools(activeMode);
+  } else {
+    box.hidden = open;
+    sep.hidden = open;
+  }
 }
 
 // The newest Todo list load in this window's right pane: an older answer is dropped.
@@ -266,9 +311,20 @@ async function loadPopoutTodo(cachedOnly: boolean) {
 function syncRightPane() {
   drawModeButtons();
   const ctx = filesContextOf(current);
-  const open = current?.content.kind === "file" && current.content.server === null && ctx !== null && current.content.path === ctx.path ? new Set([current.content.relative]) : new Set<string>();
+  const open =
+    current?.content.kind === "group"
+      ? groupOpenFiles()
+      : current?.content.kind === "file" && current.content.server === null && ctx !== null && current.content.path === ctx.path
+        ? new Set([current.content.relative])
+        : new Set<string>();
   syncFiles(ctx, open);
-  syncOrcaDatabasePlace(hasRightPane(current) ? { environment: current!.environment, project: current!.project } : null);
+  const place =
+    current?.content.kind === "group"
+      ? groupActivePlace()
+      : hasRightPane(current)
+        ? { environment: current!.environment, project: current!.project }
+        : null;
+  syncOrcaDatabasePlace(place);
 }
 
 function openRightPane(next: FilesMode) {
@@ -315,15 +371,21 @@ async function drawLook() {
   applyTerminalFont({ family: pick.family, size: pick.size });
 }
 
-// The red button: a file is closed here as the × of a pane closes it (its typing saved first), and a save that fails keeps the window, with its message.
+// The red button: a file (or group window with open editors) is closed here as the × of a pane closes it (its typing saved first), and a save that fails keeps the window, with its message.
 async function closeWindow() {
   if (current?.content.kind === "file" && !(await closeFile(current.tab))) return;
+  if (current?.content.kind === "group" && !(await cleanupGroup())) return;
   invoke("orca_popout_close").catch(fail);
 }
 
 // The button at the right end. A file is saved first and closed here, and a save that failed or was refused keeps it in the window; the screen then opens it again in its pane. When the screen cannot be asked, the file is opened here again.
 async function restore() {
   const tab = current;
+  if (tab?.content.kind === "group") {
+    if (!(await cleanupGroup())) return;
+    invoke("orca_popout_restore").catch(fail);
+    return;
+  }
   if (tab?.content.kind !== "file") {
     // The terminal stops here first, so the keys not sent yet go before the screen shows it again.
     hideTerminals(OWNER);
@@ -355,47 +417,93 @@ async function init() {
   initOrcaEditor({
     changed: () => {
       if (current?.content.kind === "file") showFile(current as PopoutTab & { content: { kind: "file" } });
+      else if (current?.content.kind === "group") redrawGroup();
     },
     error: fail,
-    definition: ({ tab: _tab, ...query }) => void invoke("orca_popout_definition", { query }).catch(fail),
+    definition: (query) => {
+      if (current?.content.kind === "group") return openGroupDefinition(query);
+      const { tab: _tab, ...rest } = query;
+      void invoke("orca_popout_definition", { query: rest }).catch(fail);
+    },
     serve: () => {},
     mayAsk: () => true,
-    closePreviewTab: () => void closeWindow(),
+    closePreviewTab: (id) => {
+      if (current?.content.kind === "group") {
+        void closeFile(id).then(() => redrawGroup());
+        return;
+      }
+      void closeWindow();
+    },
   });
   initLsp({
     changed: ({ target, project }) => void invoke("orca_popout_lsp_changed", { target, project }).catch(fail),
     started: (launched, target) => void invoke("orca_popout_lsp_started", { paneKey: launched.paneKey, handle: launched.handle, target }).catch(fail),
   });
   initOrcaDatabase({
-    table: (profile, database, table) => void invoke("orca_popout_open_database_table", { connection: profile.id, name: profile.name, database, table }).catch(fail),
-    query: (profile, database) => void invoke("orca_popout_open_database_query", { connection: profile.id, name: profile.name, database }).catch(fail),
-    gone: (connection) => void invoke("orca_popout_database_gone", { connection }).catch(fail),
+    table: (profile, database, table) => {
+      if (current?.content.kind === "group") return openGroupDatabaseTable(profile, database, table);
+      void invoke("orca_popout_open_database_table", { connection: profile.id, name: profile.name, database, table }).catch(fail);
+    },
+    query: (profile, database) => {
+      if (current?.content.kind === "group") return openGroupDatabaseQuery(profile, database);
+      void invoke("orca_popout_open_database_query", { connection: profile.id, name: profile.name, database }).catch(fail);
+    },
+    gone: (connection) => {
+      if (current?.content.kind === "group") closeGroupDatabaseConnection(connection);
+      void invoke("orca_popout_database_gone", { connection }).catch(fail);
+    },
   });
   initOrcaJira({
-    open: (key, boardId) => void invoke("orca_popout_open_jira", { key, boardId }).catch(fail),
-    create: (boardId, sprintId) => void invoke("orca_popout_open_jira_new", { boardId, sprintId }).catch(fail),
+    open: (key, boardId) => {
+      if (current?.content.kind === "group") return openGroupJira(key, boardId);
+      void invoke("orca_popout_open_jira", { key, boardId }).catch(fail);
+    },
+    create: (boardId, sprintId) => {
+      if (current?.content.kind === "group") return openGroupJiraNew(boardId, sprintId);
+      void invoke("orca_popout_open_jira_new", { boardId, sprintId }).catch(fail);
+    },
   });
   initOrcaTodo({
-    open: (id) => void invoke("orca_popout_open_todo", { id }).catch(fail),
-    changed: () => {},
+    open: (id) => {
+      if (current?.content.kind === "group") return openGroupTodo(id);
+      void invoke("orca_popout_open_todo", { id }).catch(fail);
+    },
+    changed: () => {
+      if (current?.content.kind === "group") redrawGroup();
+    },
     load: () => void loadPopoutTodo(false),
   });
   initOrcaFiles({
     open: (relative) => {
       const ctx = filesContextOf(current);
-      if (ctx !== null) void invoke("orca_popout_open_file", { path: ctx.path, relative }).catch(fail);
+      if (ctx === null) return;
+      if (current?.content.kind === "group") return openGroupFile(ctx.path, relative);
+      void invoke("orca_popout_open_file", { path: ctx.path, relative }).catch(fail);
     },
     diff: (relative) => {
       const ctx = filesContextOf(current);
-      if (ctx !== null) void invoke("orca_popout_open_diff", { path: ctx.path, relative, commit: null }).catch(fail);
+      if (ctx === null) return;
+      if (current?.content.kind === "group") return openGroupDiff(ctx.path, relative, null);
+      void invoke("orca_popout_open_diff", { path: ctx.path, relative, commit: null }).catch(fail);
     },
     commitDiff: (relative, commit) => {
       const ctx = filesContextOf(current);
-      if (ctx !== null) void invoke("orca_popout_open_diff", { path: ctx.path, relative, commit }).catch(fail);
+      if (ctx === null) return;
+      if (current?.content.kind === "group") return openGroupDiff(ctx.path, relative, commit);
+      void invoke("orca_popout_open_diff", { path: ctx.path, relative, commit }).catch(fail);
     },
     close: closeRightPane,
     syncDatabase: syncOrcaDatabase,
-    syncJira: (visible, place) => syncOrcaJira(visible, place ?? (hasRightPane(current) ? { environment: current!.environment, project: current!.project } : null)),
+    syncJira: (visible, place) =>
+      syncOrcaJira(
+        visible,
+        place ??
+          (current?.content.kind === "group"
+            ? groupActivePlace()
+            : hasRightPane(current)
+              ? { environment: current!.environment, project: current!.project }
+              : null),
+      ),
     refreshJira: refreshOrcaJira,
     syncTodo: syncOrcaTodo,
     switched: (here, branch) => {
@@ -417,11 +525,16 @@ async function init() {
     },
     read: () => {},
     moved: () => {
-      if (current?.content.kind === "file") refreshEditors();
-      if (current?.content.kind === "diff") refreshDiffs();
+      if (current?.content.kind === "file" || current?.content.kind === "group") refreshEditors();
+      if (current?.content.kind === "diff" || current?.content.kind === "group") refreshDiffs();
     },
     watching: () => {},
     deleted: (here, deleted) => {
+      if (current?.content.kind === "group") {
+        for (const { relative, folder } of deleted) discardGroupFiles(here.target, here.project, here.path, relative, folder);
+        if (deleted.length > 0) void invoke("orca_popout_files_deleted", { path: here.path, deleted }).catch(fail);
+        return;
+      }
       let closed = false;
       for (const { relative, folder } of deleted) closed = discardFiles(here.target, here.project, here.path, relative, folder) || closed;
       if (deleted.length > 0) void invoke("orca_popout_files_deleted", { path: here.path, deleted }).catch(fail);
@@ -438,13 +551,20 @@ async function init() {
           $("popout-name").textContent = title;
           document.title = title;
           syncRightPane();
+        } else if (changed && current?.content.kind === "group") {
+          redrawGroup();
         }
         if (to !== null) void invoke("orca_popout_file_moved", { path: here.path, from, to }).catch(fail);
       };
     },
   });
-  // What a definition tab opens, and a connection that a database tab found lost, are the screen's to show (A-46): the window tells it.
-  initDefinition({ open: (place) => void invoke("orca_popout_place", { path: place.path, outside: place.outside, line: place.line, character: place.character }).catch(fail) });
+  // What a definition tab opens, and a connection that a database tab found lost, are the screen's to show (A-46): the window tells it (or opens locally in a group window).
+  initDefinition({
+    open: (place) => {
+      if (current?.content.kind === "group") return openGroupPlace(place);
+      void invoke("orca_popout_place", { path: place.path, outside: place.outside, line: place.line, character: place.character }).catch(fail);
+    },
+  });
   initDatabaseTabs({ lost: (connection, error) => void invoke("orca_popout_lost", { connection, error }).catch(fail) });
   setCsvReport({ saved: (text) => toast(text), failed: fail });
   setCopy(async (text) => {
@@ -459,6 +579,7 @@ async function init() {
     if (document.hidden) return;
     refreshEditors();
     refreshDiffs();
+    if (current?.content.kind === "group") refreshGroup();
     if (treeWatch() !== null) rereadChanges();
     else refreshFiles(true);
   };

@@ -1,5 +1,5 @@
-//! A-45 and #1242: the files of `src-tauri/preview-plugin/` and `src-tauri/lsp-plugin/` that are embedded in the binary at build time (`build.rs`), and how a folder is written whole (`replace_dir`, `ensure_plugin`).
-//! `PREVIEW_PLUGIN` (A-45) is the plugin of `src-tauri/preview-plugin/`, which `preview_plugin` writes with `ensure_plugin`.
+//! #1242: the files of `src-tauri/lsp-plugin/` that are embedded in the binary at build time (`build.rs`), and how a folder is written whole (`replace_dir`, `ensure_plugin`).
+//! `LSP_PLUGIN` (#1242) is the plugin of `src-tauri/lsp-plugin/`, which `lsp_plugin` writes with `ensure_plugin`.
 //! Each list is `(path relative to its folder with "/", contents)`.
 
 use std::{

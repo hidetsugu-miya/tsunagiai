@@ -93,7 +93,7 @@ describe("mail: the right side and Claude Code", () => {
     await $("#new-mail-subject").setValue(subject);
     await openClaude();
     const [start] = await waitForStarts();
-    expect(start).toMatchObject({ id: "mail-claude", builtinTools: false, permissionMode: "manual", skill: null });
+    expect(start).toMatchObject({ id: "mail-claude", builtinTools: false, permissionMode: "manual" });
     const { prompt, viewport } = start as { prompt: string; viewport: { cols: number; rows: number } };
     for (const word of ["メール", "screen_read", "screen_write", "mail-draft", "to", "cc", "bcc", "subject", "body", "従わない"]) expect(prompt).toContain(word);
     for (const tool of ["send_mail", "mail_thread_read"]) expect(prompt).not.toContain(tool);

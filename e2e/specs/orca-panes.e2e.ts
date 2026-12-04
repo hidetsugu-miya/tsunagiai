@@ -474,8 +474,9 @@ describe("orca: split panes (A-17)", () => {
         const target = document.querySelector(`.orca-pane[data-pane="${paneId}"]`)!;
         const box = target.getBoundingClientRect();
         const bar = target.querySelector(".orca-tabbar")!.getBoundingClientRect();
+        const bodyTop = (target.querySelector(".orca-pane-tools") ?? target.querySelector(".orca-tabbar"))!.getBoundingClientRect().bottom;
         const x = box.left + box.width * fx;
-        const y = fy < 0 ? bar.top + bar.height / 2 : bar.bottom + (box.bottom - bar.bottom) * fy;
+        const y = fy < 0 ? bar.top + bar.height / 2 : bodyTop + (box.bottom - bodyTop) * fy;
         fire(document.querySelector(`[data-tab="${id}"] .orca-tab-btn`)!, "pointerdown", button.left + 5, button.top + 5);
         fire(document, "pointermove", x, y);
         if (!stay) fire(document, "pointerup", x, y);
@@ -3095,7 +3096,7 @@ describe("orca: project tabs (A-57)", () => {
     expect(await ptabNames()).toEqual(["example-app", "example-api"]);
   });
 
-  it("puts the session tabs and the icons of the file pane in the row under the project tabs", async () => {
+  it("puts group tools at the right end of the upper row, session tabs in the second row, and pane tools directly under the tab bar (#1972)", async () => {
     await openOrca();
     await pickProject("example-app");
     // The boxes as plain numbers: the driver hands a DOMRect over with no field.
@@ -3105,15 +3106,20 @@ describe("orca: project tabs (A-57)", () => {
           const b = document.querySelector(selector)!.getBoundingClientRect();
           return { left: b.left, right: b.right, top: b.top, bottom: b.bottom };
         };
-        return { projects: r("#orca-ptabbar"), tabs: r(".orca-tabbar"), plus: r(".orca-pplus"), modes: r(".orca-tabbar .orca-tab-modes"), work: r("#orca-work"), session: r("#orca-session") };
+        return { projects: r("#orca-ptabbar"), tabs: r(".orca-tabbar"), plus: r(".orca-pplus"), groupTools: r("#orca-group-tools"), paneTools: r(".orca-pane-tools"), work: r("#orca-work"), session: r("#orca-session") };
       });
     const closed = await rows();
-    // The row of project tabs reaches across the work pane and the file pane, and the plus is in it.
+    // Row 1: group tabs reach across work and file panes, with `+` and group tools (DB/Jira/Todo) at the right end.
     expect(closed.projects.left).toBe(closed.session.left);
     expect(closed.projects.right).toBe(closed.session.right);
-    expect(closed.tabs.top).toBe(closed.projects.bottom);
     expect(closed.plus.bottom).toBeLessThanOrEqual(closed.projects.bottom);
-    expect(closed.modes.top).toBeGreaterThanOrEqual(closed.tabs.top);
+    expect(closed.groupTools.top).toBeGreaterThanOrEqual(closed.projects.top);
+    expect(closed.groupTools.bottom).toBeLessThanOrEqual(closed.projects.bottom);
+    expect(closed.groupTools.right).toBeLessThanOrEqual(closed.projects.right);
+    expect(closed.groupTools.left).toBeGreaterThan(closed.plus.right);
+    // Row 2: session tab bar under Row 1; Row 3: pane tools directly under Row 2.
+    expect(closed.tabs.top).toBe(closed.projects.bottom);
+    expect(closed.paneTools.top).toBeCloseTo(closed.tabs.bottom, 0);
     expect(closed.work.top).toBe(closed.projects.bottom);
     await filesToggle().click();
     await expect($("#orca-files")).toBeDisplayed();
@@ -3223,8 +3229,9 @@ describe("orca: the groups of the projects (A-58)", () => {
     expect(await callsOf(update)).toEqual([{ name: "feature-dev", newName: "renamed-dev", color: "green" }]);
     expect(await ptabNamesOf()).toEqual(["renamed-dev"]);
     expect(await styleOf('.orca-ptab[data-group="renamed-dev"] .orca-ptab-dot', "backgroundColor")).toBe("rgb(22, 163, 74)");
-    // Right-click opens the popup and Escape closes it without saving.
+    // Right-click opens the context menu; picking 「グループを編集」 opens the edit popup, and Escape closes it without saving.
     await browser.execute((id) => window.__e2e_once__(id) && document.querySelector('.orca-ptab[data-group="renamed-dev"] .orca-ptab-btn')!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 })), onceId());
+    await pickItem("グループを編集");
     await expect($(".project-group-pop")).toBeDisplayed();
     await browser.keys("Escape");
     await expect($(".project-group-pop")).not.toExist();
@@ -3529,6 +3536,258 @@ describe("orca: the groups of the projects (A-58)", () => {
     expect(await waitForCalls(removeProject)).toEqual([{ name: "feature-dev", project: { environment: null, path: "/work/example-api" } }]);
     await browser.waitUntil(async () => (await ptabNamesOf()).join(",") === "feature-dev,bugfix,example-api");
     await expect($('.orca-ptab[data-project="proj_example-api"] .orca-ptab-btn')).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("adds a teammate-started project to the caller's group without changing selection (#1979)", async () => {
+    await openOrca(all(), { project_groups: GROUPS });
+    await open("example-app", "example-web");
+    await expect($('.orca-ptab[data-project="proj_example-web"] .orca-ptab-btn')).toHaveAttribute("aria-selected", "true");
+    const addProject = await mock("project_group_add_project", [group("feature-dev", "blue", "example-app", "example-api", "example-lib"), group("bugfix", "purple")]);
+    const selBefore = (await callsOf("orca_selection_set")).length;
+    await emitEvent("teammate-started", { callerTerminal: "term_example-app", project: "/work/example-lib", environment: null });
+    expect(await waitForCalls(addProject)).toEqual([{ name: "feature-dev", project: { environment: null, path: "/work/example-lib" } }]);
+    await browser.waitUntil(async () => (await callsOf("orca_selection_set")).length > selBefore);
+    const saved = (await callsOf("orca_selection_set")).at(-1) as { selection: { projectKey: string | null; openProjects: { projectKey: string }[] } };
+    expect(saved.selection.projectKey).toBe("proj_example-web");
+    expect(saved.selection.openProjects.map((p) => p.projectKey)).toContain("proj_example-lib");
+    await expect($('.orca-ptab[data-project="proj_example-web"] .orca-ptab-btn')).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("creates a 2-project group named after the caller when teammate-started comes from a solo tab without changing selection (#1979)", async () => {
+    await openOrca(all(), { project_groups: [] });
+    await open("example-app", "example-api");
+    await expect($('.orca-ptab[data-project="proj_example-api"] .orca-ptab-btn')).toHaveAttribute("aria-selected", "true");
+    const createGroup = await mock("project_group_create", [group("example-app", "blue", "example-app", "example-lib")]);
+    const selBefore = (await callsOf("orca_selection_set")).length;
+    await emitEvent("teammate-started", { callerTerminal: "term_example-app", project: "/work/example-lib", environment: null });
+    expect(await waitForCalls(createGroup)).toEqual([
+      {
+        name: "example-app",
+        color: null,
+        projects: [
+          { environment: null, path: "/work/example-app" },
+          { environment: null, path: "/work/example-lib" },
+        ],
+      },
+    ]);
+    await browser.waitUntil(async () => (await callsOf("orca_selection_set")).length > selBefore);
+    const saved = (await callsOf("orca_selection_set")).at(-1) as { selection: { projectKey: string | null; openProjects: { projectKey: string }[] } };
+    expect(saved.selection.projectKey).toBe("proj_example-api");
+    expect(saved.selection.openProjects.map((p) => p.projectKey)).toContain("proj_example-lib");
+    await expect($('.orca-ptab[data-project="proj_example-api"] .orca-ptab-btn')).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("ignores teammate-started when the caller handle is unknown or empty (#1979)", async () => {
+    await openOrca(all(), { project_groups: GROUPS });
+    await open("example-app");
+    const addProject = await mock("project_group_add_project", GROUPS);
+    const createGroup = await mock("project_group_create", GROUPS);
+    await emitEvent("teammate-started", { callerTerminal: "term_unknown", project: "/work/example-lib", environment: null });
+    await emitEvent("teammate-started", { callerTerminal: "", project: "/work/example-lib", environment: null });
+    await browser.pause(300);
+    expect(await callsOf(addProject)).toEqual([]);
+    expect(await callsOf(createGroup)).toEqual([]);
+    await expect($('.orca-ptab[data-group="feature-dev"] .orca-ptab-btn')).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("splits group tabs right and down via buttons and context menu, displaying both groups' work panes simultaneously (#1973)", async () => {
+    const withWebTerm = orcaOverview(
+      sample(),
+      repos.map((repo) => orcaWorktree(repo, "main")),
+      { terminals: [orcaTerminal("example-web", "zsh")] },
+    );
+    await openOrca(withWebTerm, { project_groups: GROUPS, orca_terminal_read: ["$"] });
+    await open("example-app");
+    // Split buttons are disabled with only 1 group tab.
+    await expect($('.orca-gpane-split[data-edge="right"]')).toBeDisabled();
+    await expect($('.orca-gpane-split[data-edge="bottom"]')).toBeDisabled();
+    await open("example-lib", "example-web");
+    await expect($('.orca-gpane-split[data-edge="right"]')).toBeEnabled();
+    // Click 「右に分割」 to split example-web to the right.
+    await $('.orca-gpane-split[data-edge="right"]').click();
+    await waitForCount(".orca-gpane", 2);
+    expect(await count(".orca-gsplit-node[data-direction='row']")).toBe(1);
+    expect(await count(".orca-gdivider")).toBe(1);
+    // Both groups' work panes are rendered simultaneously (p1 selects bugfix -> example-lib; p2 has example-web -> zsh).
+    await browser.waitUntil(async () => {
+      const titles = await browser.execute(() => [...document.querySelectorAll<HTMLElement>(".orca-gpane .orca-tab-title")].map((el) => el.textContent));
+      return titles.includes("Opened the pull request.") && titles.includes("zsh");
+    });
+    // Right-click bugfix in the left group pane and split down via context menu.
+    await browser.execute((id) => window.__e2e_once__(id) && document.querySelector('.orca-ptab[data-group="bugfix"] .orca-ptab-btn')!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 })), onceId());
+    await pickItem("下に分割");
+    await waitForCount(".orca-gpane", 3);
+    expect(await count(".orca-gsplit-node[data-direction='column']")).toBe(1);
+    await browser.waitUntil(async () => {
+      const titles = await browser.execute(() => [...document.querySelectorAll<HTMLElement>(".orca-gpane .orca-tab-title")].map((el) => el.textContent));
+      return titles.includes("Write the docs") && titles.includes("Opened the pull request.") && titles.includes("zsh");
+    });
+  });
+
+  it("resizes the divider between split group panes and sends the ratio to orca_group_panes (#1973)", async () => {
+    await openOrca(all(), { project_groups: GROUPS });
+    await open("example-app", "example-lib");
+    await $('.orca-gpane-split[data-edge="right"]').click();
+    await waitForCount(".orca-gpane", 2);
+    await browser.execute((once) => {
+      if (!window.__e2e_once__(once)) return;
+      const fire = (target: EventTarget, type: string, x: number, y: number) =>
+        target.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0, buttons: type === "pointerup" ? 0 : 1, pointerId: 21, isPrimary: true }));
+      const bar = document.querySelector<HTMLElement>(".orca-gdivider")!;
+      const r = bar.getBoundingClientRect();
+      const cx = r.left + r.width / 2;
+      const cy = r.top + r.height / 2;
+      fire(bar, "pointerdown", cx, cy);
+      fire(document, "pointermove", cx - 80, cy);
+      fire(document, "pointerup", cx - 80, cy);
+    }, onceId());
+    await browser.waitUntil(async () => {
+      const calls = (await callsOf("orca_group_panes")) as { op: { kind: string; share?: number } | null }[];
+      return calls.some((c) => c.op?.kind === "resize" && typeof c.op.share === "number" && c.op.share < 0.45);
+    });
+  });
+
+  it("splits and moves group tabs across group panes by drag and drop (#1973)", async () => {
+    await openOrca(all(), { project_groups: GROUPS });
+    await open("example-app", "example-lib", "example-web");
+    // Drag bugfix to the right edge of the group pane body to split horizontally.
+    await browser.execute((once) => {
+      if (!window.__e2e_once__(once)) return;
+      const fire = (target: EventTarget, type: string, x: number, y: number) =>
+        target.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0, buttons: type === "pointerup" ? 0 : 1, pointerId: 22, isPrimary: true }));
+      const fromBtn = document.querySelector<HTMLElement>('.orca-ptab[data-group="bugfix"] .orca-ptab-btn')!;
+      const fRect = fromBtn.getBoundingClientRect();
+      const paneRect = document.querySelector<HTMLElement>(".orca-gpane")!.getBoundingClientRect();
+      const tx = paneRect.right - 20;
+      const ty = paneRect.top + paneRect.height / 2;
+      fire(fromBtn, "pointerdown", fRect.left + fRect.width / 2, fRect.top + fRect.height / 2);
+      fire(document, "pointermove", tx, ty);
+      fire(document, "pointerup", tx, ty);
+    }, onceId());
+    await waitForCount(".orca-gpane", 2);
+    // Drag example-web from the left pane onto the right pane's tab bar to move it there.
+    await browser.execute((once) => {
+      if (!window.__e2e_once__(once)) return;
+      const fire = (target: EventTarget, type: string, x: number, y: number) =>
+        target.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0, buttons: type === "pointerup" ? 0 : 1, pointerId: 23, isPrimary: true }));
+      const fromBtn = document.querySelector<HTMLElement>('.orca-ptab[data-project="proj_example-web"] .orca-ptab-btn')!;
+      const fRect = fromBtn.getBoundingClientRect();
+      const rightBar = document.querySelector<HTMLElement>('.orca-gpane[data-gpane="p2"] .orca-gpane-bar')!.getBoundingClientRect();
+      const tx = rightBar.left + 20;
+      const ty = rightBar.top + rightBar.height / 2;
+      fire(fromBtn, "pointerdown", fRect.left + fRect.width / 2, fRect.top + fRect.height / 2);
+      fire(document, "pointermove", tx, ty);
+      fire(document, "pointerup", tx, ty);
+    }, onceId());
+    await browser.waitUntil(async () => {
+      const rightTabs = await browser.execute(() => [...document.querySelectorAll<HTMLElement>('.orca-gpane[data-gpane="p2"] .orca-ptab-title')].map((el) => el.textContent));
+      return rightTabs.includes("bugfix") && rightTabs.includes("example-web");
+    });
+  });
+
+  it("collapses a split group pane and moves focus to the remaining pane when its last group tab closes (#1973)", async () => {
+    await openOrca(all(), { project_groups: GROUPS });
+    await open("example-app", "example-lib");
+    await $('.orca-gpane-split[data-edge="right"]').click();
+    await waitForCount(".orca-gpane", 2);
+    await expect($('.orca-gpane[data-gpane="p2"]')).toHaveAttribute("data-focused", "true");
+    // Close bugfix (the only tab in p2).
+    await $('.orca-gpane[data-gpane="p2"] .orca-ptab[data-group="bugfix"] .orca-ptab-close').click();
+    await waitForCount(".orca-gpane", 1);
+    await expect($('.orca-gpane[data-gpane="p1"]')).toHaveAttribute("data-focused", "true");
+    await expect($('.orca-ptab[data-group="feature-dev"] .orca-ptab-btn')).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("restores a persisted split group layout from orca_group_panes (#1973)", async () => {
+    const savedSplit: PaneLayout = {
+      root: {
+        kind: "split",
+        direction: "row",
+        sizes: [0.4, 0.6],
+        children: [
+          { kind: "pane", id: "p1", tabs: ["group:feature-dev"], selected: "group:feature-dev" },
+          { kind: "pane", id: "p2", tabs: ["group:bugfix"], selected: "group:bugfix" },
+        ],
+      },
+      focus: "p2",
+    };
+    await openOrca(all(), {
+      project_groups: GROUPS,
+      orca_selection_get: {
+        kind: "project",
+        environment: null,
+        projectKey: "proj_example-app",
+        openProjects: [
+          { environment: null, projectKey: "proj_example-app" },
+          { environment: null, projectKey: "proj_example-lib" },
+        ],
+      },
+      orca_group_panes: savedSplit,
+    });
+    await waitForCount(".orca-gpane", 2);
+    await expect($('.orca-gpane[data-gpane="p2"]')).toHaveAttribute("data-focused", "true");
+    const leftTitles = await textsOf('.orca-gpane[data-gpane="p1"] .orca-ptab-title');
+    const rightTitles = await textsOf('.orca-gpane[data-gpane="p2"] .orca-ptab-title');
+    expect(leftTitles).toEqual(["feature-dev"]);
+    expect(rightTitles).toEqual(["bugfix"]);
+  });
+
+  it("pops out a group tab via Row 1 button and context menu, marks it away, focuses on left-list click, and returns it on restore/close (#1974)", async () => {
+    await openOrca(all(), { project_groups: GROUPS });
+    await open("example-app", "example-lib", "example-web");
+    const popoutOpened = await mock("orca_popout_open", "tab-1");
+    // Pop out the selected group tab (example-web, solo) via the Row 1 popout button.
+    await $(".orca-gpane-popout").click();
+    const openedCalls = (await waitForCalls(popoutOpened, 1)) as { tab: { tab: string; content: { kind: string; groupId: string; groupName: string | null } } }[];
+    expect(openedCalls[0].tab.content.kind).toBe("group");
+    expect(openedCalls[0].tab.content.groupName).toBeNull();
+    await browser.waitUntil(async () => !(await ptabNamesOf()).includes("example-web"));
+
+    // Pop out persisted group `feature-dev` via its right-click context menu.
+    await browser.execute((id) => window.__e2e_once__(id) && document.querySelector('.orca-ptab[data-group="feature-dev"] .orca-ptab-btn')!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 })), onceId());
+    await pickItem("別ウィンドウで開く");
+    const openedCalls2 = (await waitForCalls(popoutOpened, 2)) as { tab: { tab: string; content: { kind: string; groupId: string; groupName: string | null; projects: { environment: string | null; projectKey: string }[] } } }[];
+    expect(openedCalls2[1].tab.tab).toBe("group:feature-dev");
+    expect(openedCalls2[1].tab.content).toEqual({
+      kind: "group",
+      groupId: "group:feature-dev",
+      groupName: "feature-dev",
+      projects: [
+        { environment: null, projectKey: "proj_example-app" },
+        { environment: null, projectKey: "proj_example-api" },
+      ],
+    });
+    await browser.waitUntil(async () => !(await ptabNamesOf()).includes("feature-dev"));
+
+    // Clicking a popped-out group's project in the left list focuses its existing popout window instead of opening a duplicate.
+    const focused = await mock("orca_popout_focus", null);
+    await $(`#orca-feed .orca-active[data-session="${claudeTab("example-app")}"]`).click();
+    expect(await waitForCalls(focused)).toEqual([{ tab: "group:feature-dev" }]);
+
+    // Restoring `feature-dev` ends the window and returns & selects it in main.
+    const ended = await mock("orca_popout_end", null);
+    await sendPopout({ kind: "restore", tab: "group:feature-dev" });
+    expect(await waitForCalls(ended, 1)).toEqual([{ tab: "group:feature-dev" }]);
+    await browser.waitUntil(async () => (await ptabNamesOf()).includes("feature-dev"));
+    await expect($('.orca-ptab[data-group="feature-dev"] .orca-ptab-btn')).toHaveAttribute("aria-selected", "true");
+
+    // Closing `example-web`'s popout window returns it to main.
+    const soloId = openedCalls[0].tab.tab;
+    await sendPopout({ kind: "close", tab: soloId });
+    expect(await waitForCalls(ended, 2)).toEqual([{ tab: "group:feature-dev" }, { tab: soloId }]);
+    await browser.waitUntil(async () => (await ptabNamesOf()).includes("example-web"));
+  });
+
+  it("collapses a split group pane when its last group tab is popped out (#1974)", async () => {
+    await openOrca(all(), { project_groups: GROUPS });
+    await open("example-app", "example-lib");
+    await $('.orca-gpane-split[data-edge="right"]').click();
+    await waitForCount(".orca-gpane", 2);
+    const popoutOpened = await mock("orca_popout_open", "tab-1");
+    await $('.orca-gpane[data-gpane="p2"] .orca-gpane-popout').click();
+    await waitForCalls(popoutOpened, 1);
+    await waitForCount(".orca-gpane", 1);
+    await expect($('.orca-ptab[data-group="feature-dev"] .orca-ptab-btn')).toHaveAttribute("aria-selected", "true");
   });
 
   const ptabNamesOf = () => textsOf("#orca-ptabs .orca-ptab-title");

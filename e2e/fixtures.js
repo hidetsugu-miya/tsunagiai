@@ -238,17 +238,11 @@ const answers = {
   orca_stream_input: null,
   // A-36: a Claude Code pane's process; a spec that checks the calls reads them with `callsOf`.
   claude_code_start: 1,
-  claude_code_list: [],
-  claude_code_attach: 1,
   claude_code_input: null,
   claude_code_resize: null,
   claude_code_close: null,
-  plugin_agents_available: { claude: true, agy: true },
   // A-53 (#1701): Antigravity CLI status for the Antigravity settings tab.
   antigravity_status: { installed: false, path: null, version: null },
-  // A-32 (#1698): no skill yet; a spec of the Skills tab gives its own.
-  skills_list: [],
-  skill_attach_file: { text: "/Users/example/Library/Application\\ Support/jp.mysis.tsunagiai/skill-drops/alpha/shot.png ", bracketed: true },
   orca_preview_reply: null,
   // A-33 (#893): no PC has the owner's consent yet; a spec that needs one gives `formationConsent` of e2e/support.ts, and one that presses 「取り消す」 mocks `formation_consent_revoke`.
   formation_consents: [],
@@ -327,6 +321,164 @@ const browseTree = {
 // a spec that splits mocks it with the layout it wants.
 const selectedIn = {};
 const orderIn = {};
+let groupLayoutState = { root: null, focus: null };
+
+// Helper mirroring Rust `orca_panes` tree operations for `orca_group_panes` in E2E.
+function groupPanesList(node) {
+  if (!node) return [];
+  return node.kind === "pane" ? [node] : node.children.flatMap(groupPanesList);
+}
+function groupNormalize(node) {
+  if (!node) return null;
+  if (node.kind === "pane") {
+    if (node.tabs.length === 0) return null;
+    const selected = node.tabs.includes(node.selected) ? node.selected : node.tabs[0];
+    return { kind: "pane", id: node.id, tabs: [...node.tabs], selected };
+  }
+  const raw = node.sizes?.length === node.children.length ? node.sizes : node.children.map(() => 1 / node.children.length);
+  const flat = [];
+  const flatSizes = [];
+  node.children.forEach((child, i) => {
+    const c = groupNormalize(child);
+    if (!c) return;
+    if (c.kind === "split" && c.direction === node.direction) {
+      flatSizes.push(...c.sizes.map((s) => s * raw[i]));
+      flat.push(...c.children);
+    } else {
+      flat.push(c);
+      flatSizes.push(raw[i]);
+    }
+  });
+  if (flat.length === 0) return null;
+  if (flat.length === 1) return flat[0];
+  const sum = flatSizes.reduce((a, b) => a + b, 0);
+  return { kind: "split", direction: node.direction, children: flat, sizes: sum > 0 ? flatSizes.map((s) => s / sum) : flat.map(() => 1 / flat.length) };
+}
+function groupReconcile(layout, live) {
+  const liveSet = new Set(live);
+  const seen = new Set();
+  const prune = (node) => {
+    if (!node) return null;
+    if (node.kind === "pane") {
+      const tabs = node.tabs.filter((t) => liveSet.has(t) && !seen.has(t) && (seen.add(t), true));
+      return { kind: "pane", id: node.id, tabs, selected: node.selected };
+    }
+    return { kind: "split", direction: node.direction, children: node.children.map(prune), sizes: [...node.sizes] };
+  };
+  let root = layout.root ? groupNormalize(prune(layout.root)) : null;
+  const held = new Set(groupPanesList(root).flatMap((p) => p.tabs));
+  const missing = [...new Set(live.filter((t) => !held.has(t)))];
+  let focus = layout.focus;
+  if (missing.length > 0) {
+    if (!root) {
+      focus = "p1";
+      root = { kind: "pane", id: "p1", tabs: missing, selected: missing[0] };
+    } else {
+      const panes = groupPanesList(root);
+      const target = panes.find((p) => p.id === focus) ?? panes[0];
+      target.tabs.push(...missing);
+    }
+  }
+  const panes = groupPanesList(root);
+  focus = panes.some((p) => p.id === focus) ? focus : (panes[0]?.id ?? null);
+  return { root, focus };
+}
+function groupApply(layout, op) {
+  if (!layout.root || !op) return layout;
+  const clone = structuredClone(layout);
+  const panes = () => groupPanesList(clone.root);
+  const freshId = () => {
+    const used = new Set(panes().map((p) => p.id));
+    for (let n = 1; ; n++) if (!used.has(`p${n}`)) return `p${n}`;
+  };
+  const takeTab = (tab) => {
+    for (const p of panes()) {
+      const at = p.tabs.indexOf(tab);
+      if (at >= 0) {
+        p.tabs.splice(at, 1);
+        if (p.selected === tab) p.selected = p.tabs[at] ?? p.tabs[p.tabs.length - 1] ?? "";
+      }
+    }
+  };
+  const insertBeside = (node, targetId, nextPane, direction, after) => {
+    if (node.kind === "pane" && node.id === targetId) {
+      return { kind: "split", direction, children: after ? [node, nextPane] : [nextPane, node], sizes: [0.5, 0.5] };
+    }
+    if (node.kind !== "split") return node;
+    const at = node.children.findIndex((c) => c.kind === "pane" && c.id === targetId);
+    if (at >= 0 && node.direction === direction) {
+      const sizes = [...node.sizes];
+      sizes[at] /= 2;
+      sizes.splice(at, 0, sizes[at]);
+      const children = [...node.children];
+      children.splice(after ? at + 1 : at, 0, nextPane);
+      return { kind: "split", direction, children, sizes };
+    }
+    return { ...node, children: node.children.map((c) => (groupPanesList(c).some((p) => p.id === targetId) ? insertBeside(c, targetId, nextPane, direction, after) : c)) };
+  };
+  const resizeNode = (node, before, after, share) => {
+    if (!node || node.kind !== "split") return;
+    const holds = (id) => node.children.findIndex((c) => groupPanesList(c).some((p) => p.id === id));
+    const i = holds(before);
+    const j = holds(after);
+    if (i < 0 || j < 0) return;
+    if (i === j) return resizeNode(node.children[i], before, after, share);
+    if (j === i + 1 && Number.isFinite(share)) {
+      const both = node.sizes[i] + node.sizes[j];
+      const least = Math.min(0.1, both / 2);
+      node.sizes[i] = Math.min(both - least, Math.max(least, share * both));
+      node.sizes[j] = both - node.sizes[i];
+    }
+  };
+  if (op.kind === "focus") {
+    if (panes().some((p) => p.id === op.pane)) clone.focus = op.pane;
+  } else if (op.kind === "select") {
+    const p = panes().find((x) => x.tabs.includes(op.tab));
+    if (p) {
+      p.selected = op.tab;
+      clone.focus = p.id;
+    }
+  } else if (op.kind === "reorder") {
+    const p = panes().find((x) => x.id === op.pane);
+    if (p && op.before !== op.tab && p.tabs.includes(op.tab)) {
+      const from = p.tabs.indexOf(op.tab);
+      if (op.before === null) {
+        p.tabs.splice(from, 1);
+        p.tabs.push(op.tab);
+      } else if (p.tabs.includes(op.before)) {
+        p.tabs.splice(from, 1);
+        p.tabs.splice(p.tabs.indexOf(op.before), 0, op.tab);
+      }
+    }
+  } else if (op.kind === "resize") {
+    resizeNode(clone.root, op.before, op.after, op.share);
+  } else if (op.kind === "move") {
+    const src = panes().find((x) => x.tabs.includes(op.tab));
+    const dst = panes().find((x) => x.id === op.pane);
+    if (src && dst) {
+      if (op.edge === "center") {
+        if (src.id !== dst.id) {
+          takeTab(op.tab);
+          dst.tabs.push(op.tab);
+        }
+        dst.selected = op.tab;
+        clone.focus = dst.id;
+      } else if (src.id !== dst.id || dst.tabs.length > 1) {
+        takeTab(op.tab);
+        const id = freshId();
+        const nextPane = { kind: "pane", id, tabs: [op.tab], selected: op.tab };
+        const dir = op.edge === "left" || op.edge === "right" ? "row" : "column";
+        const after = op.edge === "right" || op.edge === "bottom";
+        clone.root = insertBeside(clone.root, dst.id, nextPane, dir, after);
+        clone.focus = id;
+      }
+    }
+  }
+  clone.root = groupNormalize(clone.root);
+  const left = panes();
+  clone.focus = left.some((p) => p.id === clone.focus) ? clone.focus : (left[0]?.id ?? null);
+  return clone;
+}
 const computed = {
   // A-48 (#1652): enables or disables the launchd periodic fetcher for AI usage; answers the requested state unless a spec mocks it.
   ai_usage_launchd_set: (args) => Boolean(args?.enabled),
@@ -368,8 +520,6 @@ const computed = {
     if (held === undefined) throw `Jira が 404 を返しました: no project ${projectId}`;
     return held;
   },
-  // A-32: the entries of a folder of a skill for its file tree, from the fixture `skill_dirs` ({ "{dir}": the answer of `skill_files` }, "" is the skill's own folder); a folder it does not hold is empty. A spec that wants one answer for every folder mocks `skill_files`; the file's text is `skill_file_read`, which a spec mocks.
-  skill_files: ({ dir }) => fixtures.skill_dirs?.[dir] ?? [],
   // A-8: the titles as Rust answers a save of one title alone (the one saved, or none for an empty title); a spec that holds more mocks `orca_title_set`.
   orca_title_set: ({ target, key, title }) => (title.trim() === "" ? {} : { [target]: { [key]: title.trim() } }),
   // A-8: the titles left once the keys are taken out, as Rust answers when it held no other title.
@@ -399,6 +549,13 @@ const computed = {
     const first = tabs[0] ?? null;
     const selected = tabs.includes(selectedIn[key]) ? selectedIn[key] : first;
     return { root: first === null ? null : { kind: "pane", id: "p1", tabs, selected }, focus: first === null ? null : "p1" };
+  },
+  orca_group_panes: ({ tabs: live = [], op = null }) => {
+    const next = groupApply(groupReconcile(groupLayoutState, live), op);
+    if (!(next.root === null && op === null && live.length === 0 && groupLayoutState.root?.kind === "split")) {
+      groupLayoutState = next;
+    }
+    return next;
   },
 };
 const answerOf = (cmd, args) => computed[cmd](args);
