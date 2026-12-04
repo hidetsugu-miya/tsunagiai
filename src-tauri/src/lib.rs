@@ -235,12 +235,46 @@ fn use_mock_keyring() {
     keyring_core::set_default_store(keyring_core::mock::Store::new().expect("mock keyring store"));
 }
 
+/// Signals E2E `boot()` whenever the main webview finishes a page load (`PageLoadEvent::Finished`)
+/// so specs can wait for reload completion without sending JS during navigation teardown (#1965).
+#[cfg(feature = "e2e")]
+fn e2e_load_plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    let port = std::env::var("TAURI_WEBDRIVER_PORT")
+        .ok()
+        .and_then(|s| s.parse::<u16>().ok())
+        .unwrap_or(4445);
+    let pid = std::process::id();
+    let path = std::env::temp_dir().join(format!("tsunagiai-e2e-load-{port}"));
+    let tmp = std::env::temp_dir().join(format!("tsunagiai-e2e-load-{port}.{pid}.tmp"));
+    let drop_path = path.clone();
+    let drop_tmp = tmp.clone();
+    let counter = AtomicU64::new(0);
+    tauri::plugin::Builder::new("e2e-load")
+        .on_page_load(move |webview, payload| {
+            if webview.label() == "main"
+                && matches!(payload.event(), tauri::webview::PageLoadEvent::Finished)
+            {
+                let gen = counter.fetch_add(1, Ordering::Relaxed) + 1;
+                if std::fs::write(&tmp, format!("{pid}:{gen}")).is_ok() {
+                    let _ = std::fs::rename(&tmp, &path);
+                }
+            }
+        })
+        .on_drop(move |_| {
+            let _ = std::fs::remove_file(&drop_path);
+            let _ = std::fs::remove_file(&drop_tmp);
+        })
+        .build()
+}
+
 pub fn run() {
     let builder = tauri::Builder::default();
     #[cfg(feature = "e2e")]
     let builder = builder
         .plugin(tauri_plugin_wdio::init())
-        .plugin(tauri_plugin_wdio_webdriver::init());
+        .plugin(tauri_plugin_wdio_webdriver::init())
+        .plugin(e2e_load_plugin());
     #[cfg(feature = "e2e")]
     use_mock_keyring();
     builder
