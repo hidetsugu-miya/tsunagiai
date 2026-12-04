@@ -52,6 +52,7 @@ pub mod orca_theme;
 pub mod orca_titles;
 pub mod plugins;
 pub mod preview_plugin;
+pub mod project_groups;
 pub mod project_labels;
 pub mod pty_daemon;
 pub mod screen_bridge;
@@ -608,6 +609,7 @@ pub fn run() {
             database::database_connections,
             database::favorites::database_favorites,
             database::favorites::database_favorite_set,
+            project_groups::project_groups,
             project_labels::project_labels,
             project_labels::project_label_set,
             markdown_patch::markdown_split,

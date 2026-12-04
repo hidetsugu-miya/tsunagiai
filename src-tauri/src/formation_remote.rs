@@ -1132,6 +1132,11 @@ fn push_handler(app: tauri::AppHandle, config: PathBuf, environment: String) -> 
                 let scripts = tauri::Manager::state::<database::script::Scripts>(&app);
                 return push?.answer(&config, &sessions, &scripts).await.map(Some);
             }
+            if let Some(op) = crate::project_groups::GroupOp::of_push(&request) {
+                return crate::project_groups::answer_push(&app, config, environment, op?)
+                    .await
+                    .map(Some);
+            }
             if lsp_plugin::LspPush::of(&request).is_some() {
                 return orca::blocking(move || {
                     lsp_answer(&config, &environment, &request, || {

@@ -4,7 +4,7 @@ import type { OrcaSaved } from "../../ts/bindings/OrcaSaved";
 import type { OrcaStarted } from "../../ts/bindings/OrcaStarted";
 import type { PaneLayout } from "../../ts/bindings/PaneLayout";
 import type { PaneNode } from "../../ts/bindings/PaneNode";
-import { askScreen, boot, callsOf, claudeReady, chooseAppearance, chooseOption, chooseTheme, copiedTexts, count, databaseRecords, fire, fontSettings, holds, huge, image, inbox, isoDate, jiraDetail, jiraProject, logged, mock, note, onceId, orcaRow, orcaTerminal, orcaWorktree, PNG, popoutTab, rejects, release, sendPopout, sendStream, sendTerm, setClock, slackLoad, slackThread, slackTs, setDark, stubClipboard, terminalThemes, textsOf, threadMessage, timeline, timelineMessage, timers, todoData, waitForCalls, waitForCard, waitForCount, WARN_CARDS, CARD, CARDS } from "../support";
+import { askScreen, boot, callsOf, claudeReady, chooseAppearance, chooseOption, chooseTheme, copiedTexts, count, databaseRecords, emitEvent, fire, fontSettings, holds, huge, image, inbox, isoDate, jiraDetail, jiraProject, logged, mock, note, onceId, orcaRow, orcaTerminal, orcaWorktree, PNG, popoutTab, rejects, release, sendPopout, sendStream, sendTerm, setClock, slackLoad, slackThread, slackTs, setDark, stubClipboard, terminalThemes, textsOf, threadMessage, timeline, timelineMessage, timers, todoData, waitForCalls, waitForCard, waitForCount, WARN_CARDS, CARD, CARDS } from "../support";
 import { beside, claudeTab, CONTENT, filesToggle, onThisMachine, openOrca, orcaOverview, pickItem, project, sample, selectedTab, showAgain, streamList, studio, tabOf, tabTitles, typeIn, waitForText, worktrees } from "../orca-support";
 
 // example-app with a second worktree, so that the plus asks which one (A-16); example-api keeps its one.
@@ -6634,4 +6634,156 @@ describe("orca: project tabs (A-57)", () => {
     expect(open.files.top).toBe(open.tabs.top);
     expect(open.files.top).toBe(open.projects.bottom);
   });
+});
+
+// A-58: the groups of the projects (#1928). Rust keeps them and Claude Code makes them through `tsunagiai-mcp` (`project_groups.rs`, unit tests); here the screen is checked: the tabs of a group in the upper row (the label, the color, the fold), the dot and the chip in the list of projects, the boxes of the list of the work, and the groups read again when Rust says they changed.
+describe("orca: the groups of the projects (A-58)", () => {
+  const repos = ["example-app", "example-api", "example-web", "example-lib"];
+  const all = () => orcaOverview(sample(), repos.map((repo) => orcaWorktree(repo, "main")));
+  const group = (name: string, color: string, ...members: string[]) => ({ name, color, projects: members.map((repo) => ({ environment: null, path: `/work/${repo}` })) });
+  const GROUPS = [group("feature-dev", "blue", "example-app", "example-api"), group("bugfix", "purple", "example-lib")];
+  const open = async (...order: string[]) => {
+    for (const repo of order) {
+      await $(`#orca-list .orca-project[data-key="proj_${repo}"]`).click();
+      await expect($(`#orca-list .orca-project[data-key="proj_${repo}"]`)).toHaveAttribute("aria-pressed", "true");
+    }
+  };
+  // The strip of the upper row: each child in order, a group as its name and the names of its tabs.
+  const strip = () =>
+    browser.execute(() =>
+      [...document.querySelectorAll<HTMLElement>("#orca-ptabs > *")].map((n) =>
+        n.classList.contains("orca-ptab-group")
+          ? { group: n.dataset.group, color: n.dataset.groupColor, pill: n.querySelector(".orca-ptab-pill-name")!.textContent, count: n.querySelector(".orca-ptab-pill-count")?.textContent ?? null, expanded: n.querySelector(".orca-ptab-pill")!.getAttribute("aria-expanded"), tabs: [...n.querySelectorAll(".orca-ptab-title")].map((t) => t.textContent) }
+          : { tab: n.querySelector(".orca-ptab-title")!.textContent },
+      ),
+    );
+  const pill = (name: string) => $(`#orca-ptabs .orca-ptab-group[data-group="${name}"] .orca-ptab-pill`);
+  const styleOf = (selector: string, property: string, pseudo?: string) => browser.execute((s, p, q) => (getComputedStyle(document.querySelector(s)!, q ?? null) as unknown as Record<string, string>)[p], selector, property, pseudo);
+
+  it("draws the tabs of a group together after its label, at the place of its first tab, and the others as they are", async () => {
+    await openOrca(all(), { project_groups: GROUPS });
+    await open("example-app", "example-web", "example-api", "example-lib");
+    expect(await strip()).toEqual([
+      { group: "feature-dev", color: "blue", pill: "feature-dev", count: null, expanded: "true", tabs: ["example-app", "example-api"] },
+      { tab: "example-web" },
+      { group: "bugfix", color: "purple", pill: "bugfix", count: null, expanded: "true", tabs: ["example-lib"] },
+    ]);
+    // Every tab is still one of the tablist, and the one selected is marked.
+    await expect($('#orca-ptabs [role="tab"][aria-selected="true"]')).toHaveText("example-lib");
+    expect(await count("#orca-ptabs .orca-ptab")).toBe(4);
+  });
+
+  it("colors the label, the line under the group and its tabs in the color of the group, and leaves the others plain", async () => {
+    await openOrca(all(), { project_groups: GROUPS });
+    await open("example-app", "example-web", "example-lib");
+    expect(await styleOf('.orca-ptab-group[data-group="feature-dev"] .orca-ptab-pill', "backgroundColor")).toBe("rgb(37, 99, 235)");
+    expect(await styleOf('.orca-ptab-group[data-group="feature-dev"]', "backgroundColor", "::after")).toBe("rgb(37, 99, 235)");
+    expect(await styleOf('.orca-ptab-group[data-group="bugfix"] .orca-ptab-pill', "backgroundColor")).toBe("rgb(124, 58, 237)");
+    // A tab of the group that is not selected has the text of the group's color, and the one selected the pale fill of it; a tab of no group has neither.
+    expect(await styleOf('.orca-ptab[data-project="proj_example-app"]', "color")).toBe("rgb(29, 78, 216)");
+    expect(await styleOf('.orca-ptab[data-project="proj_example-lib"]', "backgroundColor")).toBe("rgb(245, 243, 255)");
+    expect(await styleOf('.orca-ptab[data-project="proj_example-web"]', "color")).not.toBe("rgb(29, 78, 216)");
+    expect(await count("#orca-ptabs > .orca-ptab .orca-ptab-pill")).toBe(0);
+  });
+
+  it("folds the tabs of a group into its label with their number, and opens them by a press on the label again", async () => {
+    await openOrca(all(), { project_groups: GROUPS });
+    await open("example-app", "example-api", "example-web");
+    await pill("feature-dev").click();
+    expect(await strip()).toEqual([{ group: "feature-dev", color: "blue", pill: "feature-dev", count: "2", expanded: "false", tabs: [] }, { tab: "example-web" }]);
+    // The tab selected stays selected: the project is the same, only its tab is folded.
+    await expect($("#orca-list .orca-project[data-key=\"proj_example-web\"]")).toHaveAttribute("aria-pressed", "true");
+    await pill("feature-dev").click();
+    expect((await strip())[0]).toMatchObject({ expanded: "true", count: null, tabs: ["example-app", "example-api"] });
+  });
+
+  it("opens a folded group when a project of it is selected from the list", async () => {
+    await openOrca(all(), { project_groups: GROUPS });
+    await open("example-app", "example-web");
+    await pill("feature-dev").click();
+    await expect(pill("feature-dev")).toHaveAttribute("aria-expanded", "false");
+    await open("example-app");
+    await expect(pill("feature-dev")).toHaveAttribute("aria-expanded", "true");
+    expect((await strip())[0]).toMatchObject({ tabs: ["example-app"] });
+    // A project that is not in the group leaves a folded group folded.
+    await pill("feature-dev").click();
+    await open("example-web");
+    await expect(pill("feature-dev")).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("draws the dot before the name and the name of the group after it in the list of projects, and nothing on a project of no group", async () => {
+    await openOrca(all(), { project_groups: GROUPS });
+    await waitForCount("#orca-feed .orca-project", 4);
+    const rows = await browser.execute(() =>
+      [...document.querySelectorAll<HTMLElement>("#orca-feed .orca-project")].map((row) => [row.querySelector(".orca-project-name")!.textContent, [...row.children].map((c) => c.className.split(" ")[0]), row.querySelector<HTMLElement>(".orca-group-chip")?.textContent ?? null, row.querySelector<HTMLElement>(".orca-group-dot")?.dataset.groupColor ?? null]),
+    );
+    expect(rows.find((r) => r[0] === "example-app")).toEqual(["example-app", ["orca-group-dot", "orca-project-name", "orca-group-chip"], "feature-dev", "blue"]);
+    expect(rows.find((r) => r[0] === "example-lib")).toEqual(["example-lib", ["orca-group-dot", "orca-project-name", "orca-group-chip"], "bugfix", "purple"]);
+    expect(rows.find((r) => r[0] === "example-web")).toEqual(["example-web", ["orca-project-name"], null, null]);
+  });
+
+  it("puts the sessions of the work in a box for each group and the others under グループなし", async () => {
+    await openOrca(all(), { project_groups: [group("feature-dev", "blue", "example-app"), group("bugfix", "purple", "example-api")] });
+    await $("#orca-bell").click();
+    await waitForCount("#orca-feed .orca-active", 3);
+    const parts = await browser.execute(() =>
+      [...document.querySelectorAll<HTMLElement>("#orca-feed .orca-actives > *")].map((n) =>
+        n.classList.contains("orca-active-group")
+          ? { group: n.querySelector(".orca-active-group-name")!.textContent, color: n.dataset.groupColor, projects: [...n.querySelectorAll(".orca-active-project")].map((p) => p.textContent) }
+          : { other: n.classList.contains("orca-active-solo-head") ? n.textContent : n.querySelector(".orca-active-project")?.textContent },
+      ),
+    );
+    expect(parts).toEqual([
+      { group: "bugfix", color: "purple", projects: ["example-api"] },
+      { group: "feature-dev", color: "blue", projects: ["example-app"] },
+      { other: "グループなし" },
+      { other: "example-lib" },
+    ]);
+    // A card of a box is pressed as any other: it opens the tab of its project.
+    await $('#orca-feed .orca-active-group[data-group="feature-dev"] .orca-active').click();
+    await expect($('#orca-ptabs [role="tab"][aria-selected="true"]')).toHaveText("example-app");
+  });
+
+  it("draws the work as it was when no session is in a group, with no heading", async () => {
+    await openOrca(all(), { project_groups: [group("elsewhere", "red", "example-web")] });
+    await $("#orca-bell").click();
+    await waitForCount("#orca-feed .orca-active", 3);
+    expect(await count("#orca-feed .orca-active-group")).toBe(0);
+    expect(await count("#orca-feed .orca-active-solo-head")).toBe(0);
+  });
+
+  it("draws no group for a path that no project has and none of another place", async () => {
+    await openOrca(all(), { project_groups: [group("gone", "green", "no-such-repo"), { name: "far", color: "orange", projects: [{ environment: "Studio", path: "/work/example-app" }] }] });
+    await waitForCount("#orca-feed .orca-project", 4);
+    await open("example-app");
+    expect(await count(".orca-ptab-group")).toBe(0);
+    expect(await count("#orca-feed .orca-group-chip")).toBe(0);
+  });
+
+  it("reads the groups again when Rust says they changed, and draws what it reads", async () => {
+    await openOrca(all(), { project_groups: [] });
+    await open("example-app", "example-web");
+    expect(await count(".orca-ptab-group")).toBe(0);
+    const read = await mock("project_groups", [group("feature-dev", "green", "example-app", "example-web")]);
+    await emitEvent("screen-bridge-changed", "project-groups");
+    await waitForCount(".orca-ptab-group", 1);
+    expect((await strip())[0]).toMatchObject({ group: "feature-dev", color: "green", tabs: ["example-app", "example-web"] });
+    await waitForCount("#orca-feed .orca-group-chip", 2);
+    expect((await callsOf(read)).length).toBe(1);
+    // The group is dissolved: the tabs are plain again.
+    await mock("project_groups", []);
+    await emitEvent("screen-bridge-changed", "project-groups");
+    await waitForCount(".orca-ptab-group", 0);
+    expect(await ptabNamesOf()).toEqual(["example-app", "example-web"]);
+    await waitForCount("#orca-feed .orca-group-chip", 0);
+  });
+
+  it("writes a failed read to the log and draws no group", async () => {
+    await openOrca(all(), { project_groups: rejects("project-groups.json を読めません") });
+    await open("example-app");
+    expect(await count(".orca-ptab-group")).toBe(0);
+    expect(await logged()).toContainEqual({ level: "error", source: "orca", message: "project-groups.json を読めません" });
+  });
+
+  const ptabNamesOf = () => textsOf("#orca-ptabs .orca-ptab-title");
 });

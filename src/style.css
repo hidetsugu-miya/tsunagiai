@@ -1093,6 +1093,35 @@ button.status:hover { filter: brightness(.95); }
 .orca-ptab-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .orca-ptab-close { flex: none; width: 22px; height: 22px; margin-right: 4px; color: inherit; }
 .orca-ptab-close svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+/* A-58: the groups of the projects (the six colors of `project_groups.rs`). An element with `data-group-color` takes its colors from these variables: `--g` the strong color, `--g-bg` and `--g-line` the pale fill and its line, `--g-text` the text, `--g-tint` and `--g-tint-line` the fill and line of a tab that is not selected. */
+[data-group-color="blue"] { --g: #2563eb; --g-bg: #eff6ff; --g-line: #bfdbfe; --g-text: #1d4ed8; --g-ink: #1e3a8a; --g-tint: rgba(37, 99, 235, .08); --g-tint-line: rgba(37, 99, 235, .16); }
+[data-group-color="purple"] { --g: #7c3aed; --g-bg: #f5f3ff; --g-line: #ddd6fe; --g-text: #6d28d9; --g-ink: #4c1d95; --g-tint: rgba(124, 58, 237, .08); --g-tint-line: rgba(124, 58, 237, .16); }
+[data-group-color="green"] { --g: #16a34a; --g-bg: #f0fdf4; --g-line: #bbf7d0; --g-text: #15803d; --g-ink: #14532d; --g-tint: rgba(22, 163, 74, .08); --g-tint-line: rgba(22, 163, 74, .16); }
+[data-group-color="orange"] { --g: #ea580c; --g-bg: #fff7ed; --g-line: #fed7aa; --g-text: #c2410c; --g-ink: #7c2d12; --g-tint: rgba(234, 88, 12, .08); --g-tint-line: rgba(234, 88, 12, .16); }
+[data-group-color="red"] { --g: #dc2626; --g-bg: #fef2f2; --g-line: #fecaca; --g-text: #b91c1c; --g-ink: #7f1d1d; --g-tint: rgba(220, 38, 38, .08); --g-tint-line: rgba(220, 38, 38, .16); }
+[data-group-color="teal"] { --g: #0d9488; --g-bg: #f0fdfa; --g-line: #99f6e4; --g-text: #0f766e; --g-ink: #134e4a; --g-tint: rgba(13, 148, 136, .08); --g-tint-line: rgba(13, 148, 136, .16); }
+/* The upper row: the tabs of a group are one box, with the label of the group first and a line of the group's color under all of them. */
+.orca-ptab-group { position: relative; flex: none; display: flex; align-items: flex-end; gap: 2px; margin-right: 4px; padding-right: 2px; }
+.orca-ptab-group::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 2.5px; background: var(--g); pointer-events: none; }
+.orca-ptab-pill { align-self: center; flex: none; display: inline-flex; align-items: center; gap: 5px; max-width: 12em; margin: 0 4px 2px 2px; padding: 2px 8px; border: 0; border-radius: 6px; background: var(--g); font: inherit; font-size: calc(11px * var(--fs)); font-weight: 700; color: #fff; white-space: nowrap; cursor: pointer; }
+.orca-ptab-pill:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.orca-ptab-pill-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.orca-ptab-pill-count { flex: none; padding: 0 4px; border-radius: 4px; background: rgba(255, 255, 255, .22); font-size: calc(10px * var(--fs)); }
+.orca-ptab-group .orca-ptab { border-color: var(--g-tint-line); background: var(--g-tint); color: var(--g-text); }
+.orca-ptab-group .orca-ptab:has(.orca-ptab-btn[aria-selected="true"]) { border-color: var(--g-line); background: var(--g-bg); box-shadow: inset 0 2px 0 var(--g); color: var(--g-ink); }
+.orca-ptab-group .orca-ptab-btn:hover { color: var(--g-text); }
+/* The list of projects: the dot before the name and the name of the group after the label. The chip takes the free space of the row, so the chip of the environment that follows has none of its own. */
+.orca-group-dot { flex: none; width: 8px; height: 8px; margin-right: -4px; border-radius: 3px; background: var(--g); }
+.orca-group-chip { flex: none; max-width: 7em; margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; box-sizing: border-box; padding: 0 6px; border: 1px solid var(--g-line); border-radius: 4px; background: var(--g-bg); color: var(--g-text); font-size: calc(10.5px * var(--fs)); font-weight: 600; line-height: 16px; }
+.orca-group-chip ~ .orca-env { margin-left: 0; }
+/* The list of the work: the sessions of a group in a box of its color, and the others under 「グループなし」. */
+.orca-active-group { margin-bottom: 8px; padding: 4px; border: 1px solid var(--g-line); border-radius: 9px; background: var(--g-bg); }
+.orca-active-group-head { display: flex; align-items: center; gap: 6px; padding: 3px 6px 4px; font-size: calc(11px * var(--fs)); font-weight: 700; color: var(--g-text); }
+.orca-active-group-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.orca-active-group .orca-active { margin-bottom: 2px; background: rgba(255, 255, 255, .65); }
+.orca-active-group .orca-active:hover, .orca-active-group .orca-active[aria-pressed="true"] { background: var(--surface); }
+.orca-active-group .orca-active[aria-pressed="true"] { box-shadow: inset 3px 0 0 var(--g); }
+.orca-active-solo-head { padding: 4px 8px; font-size: calc(10.5px * var(--fs)); font-weight: 700; color: var(--muted); }
 /* The heading of the list of projects. */
 .orca-list-head { flex: none; display: flex; align-items: center; gap: 6px; margin: 0; padding: 10px 18px 4px; color: var(--muted); font-size: calc(11px * var(--fs)); font-weight: 700; letter-spacing: .04em; }
 /* The colors of a diagram that Pele draws (A-26), from the variables of :root. */

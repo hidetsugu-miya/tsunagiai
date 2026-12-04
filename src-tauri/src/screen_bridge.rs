@@ -55,7 +55,7 @@ pub const RULES: Rules = Rules {
         "mail-draft",
         "preview-open",
     ],
-    changes: &["todo", "calendar", "calendar-shown"],
+    changes: &["todo", "calendar", "calendar-shown", "project-groups"],
     wait: Duration::from_secs(5),
 };
 
@@ -538,6 +538,11 @@ fn emit_event(app: &AppHandle, event: Event) -> Result<(), String> {
     .map_err(|e| e.to_string())
 }
 
+/// Tells the screens that `what` (a name of `RULES.changes`) changed, for the app itself (A-58's push: the change was made in the app, not through the socket). A screen that is not open reads it when it opens.
+pub fn notify_changed(app: &AppHandle, what: &str) {
+    let _ = emit_event(app, Event::Changed(what.to_owned()));
+}
+
 /// Starts the socket of the app in `dir` (the config folder). A failure is logged and the app goes on without it.
 #[cfg(unix)]
 pub fn start(app: AppHandle, dir: PathBuf) {
@@ -772,6 +777,7 @@ mod tests {
         assert!(check(&changed("todo"), &RULES).is_ok());
         assert!(check(&changed("calendar"), &RULES).is_ok());
         assert!(check(&changed("calendar-shown"), &RULES).is_ok());
+        assert!(check(&changed("project-groups"), &RULES).is_ok());
         assert!(check(&changed("calendar"), &LISTED).is_err());
     }
 

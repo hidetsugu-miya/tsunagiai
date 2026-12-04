@@ -43,6 +43,7 @@ import { currentScreen, setScreen } from "./nav.js";
 import { closeDefinition, type DefinitionOpen, type DefinitionQuery, definitionsOf, hasDefinitionIn, initDefinition, openDefinition, showDefinitions } from "./orca-definition.js";
 import { openAddProject } from "./orca-add.js";
 import { labelEditButton, labelKeyOf, labelNode, loadProjectLabels, onProjectLabelsChange, syncLabelEdit } from "./project-labels.js";
+import { type GroupOf, groupKey, groupMap, initProjectGroups, onProjectGroupsChange } from "./project-groups.js";
 import { closeTodoTab, initOrcaTodo, openTodoTab as openTaskTab, showTodoTabs, syncOrcaTodo, todoTabsOf, todoTitleOf } from "./orca-todo.js";
 import { todoState } from "./todo-data.js";
 import { loadTodo } from "./todo.js";
@@ -54,7 +55,7 @@ import { closeFile, dirtyIds, discardFiles, filesOf, goTo, hasFileIn, holdFiles,
 import { ensureServer, initLsp, mayAsk, pauseLsp, syncServers } from "./orca-lsp.js";
 import { type FilesMode, filesShown, initOrcaFiles, openFilesAs, openFolders, refreshFiles, rereadChanges, rereadScratchpad, syncFiles, toggleFiles, treeWatch } from "./orca-files.js";
 import { syncFileWatches, unwatched, watchReady } from "./orca-watch.js";
-import { drawProjectTabs, initProjectTabs, type ProjectTab } from "./orca-project-tabs.js";
+import { drawProjectTabs, expandGroup, initProjectTabs, type ProjectTab } from "./orca-project-tabs.js";
 import { type PaneModel, drawTree, editorHostOf, initPaneTree, type TreeModel } from "./orca-pane-tree.js";
 import { applyLocal, findTab, focusedTab, layoutOf, needsSync, type PaneTabs, panesOf, syncPanes } from "./orca-panes.js";
 import { closePeek, drawPeek, initPeek, openPeek, peeking } from "./orca-peek.js";
@@ -673,7 +674,29 @@ function activeNode({ row: r, tab: t }: Active, now: number) {
 function activeNodes(sessions: Active[], now: number): HTMLElement[] {
   if (sessions.length === 0) return [emptyNode("作業中のセッションがありません")];
   const list = tag("div", "orca-actives");
-  list.append(...[...sessions].sort((a, b) => b.row.atMs - a.row.atMs).map((item) => activeNode(item, now)));
+  const sorted = [...sessions].sort((a, b) => b.row.atMs - a.row.atMs);
+  // The sessions of the projects of a group (A-58) are in a box of the group's color, the groups by name; the others follow under 「グループなし」, which is not drawn while no session is in a group.
+  const boxes = new Map<string, { group: GroupOf; items: Active[] }>();
+  const solo: Active[] = [];
+  for (const item of sorted) {
+    const group = groupOfProject(placeOf(item.row), item.row.projectKey);
+    if (group === null) solo.push(item);
+    else (boxes.get(group.name) ?? boxes.set(group.name, { group, items: [] }).get(group.name)!).items.push(item);
+  }
+  if (boxes.size === 0) {
+    list.append(...solo.map((item) => activeNode(item, now)));
+    return [list];
+  }
+  for (const { group, items } of [...boxes.values()].sort((a, b) => a.group.name.localeCompare(b.group.name))) {
+    const box = tag("div", "orca-active-group");
+    box.dataset.group = group.name;
+    box.dataset.groupColor = group.color;
+    const head = tag("div", "orca-active-group-head");
+    head.append(groupDot(group), tag("span", "orca-active-group-name", group.name));
+    box.append(head, ...items.map((item) => activeNode(item, now)));
+    list.append(box);
+  }
+  if (solo.length > 0) list.append(tag("div", "orca-active-solo-head", "グループなし"), ...solo.map((item) => activeNode(item, now)));
   return [list];
 }
 
@@ -720,6 +743,21 @@ async function loadTitles() {
   draw();
 }
 
+// The dot of a group (A-58), in its color.
+function groupDot(group: GroupOf) {
+  const dot = tag("span", "orca-group-dot");
+  dot.dataset.groupColor = group.color;
+  return dot;
+}
+
+// The name of a group (A-58) as a chip in its color, for the row of a project of the list.
+function groupChip(group: GroupOf) {
+  const chip = tag("span", "orca-group-chip", group.name);
+  chip.dataset.groupColor = group.color;
+  chip.title = group.name;
+  return chip;
+}
+
 // A project: its name as a heading, and at the right end the chip of its saved environment (it shows no status: the rows of its worktrees do). Under it are the rows of its worktrees (A-8).
 function projectNode(key: string, name: string, environment: string | null, onCursor: boolean, re: RegExp | null) {
   const wrap = tag("div", "orca-proj");
@@ -734,6 +772,12 @@ function projectNode(key: string, name: string, environment: string | null, onCu
   // The label of the project (A-56): after the name, a sibling of it, so that the name's own text stays the name.
   const mark = labelNode(environment, key);
   if (mark !== null) row.append(mark);
+  // The group of the project (A-58): its dot before the name, and its name as a chip after the label.
+  const group = groupOfProject(environment, key);
+  if (group !== null) {
+    row.prepend(groupDot(group));
+    row.append(groupChip(group));
+  }
   if (environment !== null) row.append(environmentChip(environment));
   row.onclick = () => selectProject(key);
   row.oncontextmenu = (e) => {
@@ -874,7 +918,7 @@ function drawFeedNow() {
   trackWorking();
   findPickedAt();
   // Only what is drawn: a project's time of activity moves with the work and would redraw the list (and restart the working mark) for nothing.
-  const rowOf = (p: OrcaProject) => [p.key, p.name, p.status, p.sessions, placeOf(p), labelKeyOf(placeOf(p), p.key)];
+  const rowOf = (p: OrcaProject) => [p.key, p.name, p.status, p.sessions, placeOf(p), labelKeyOf(placeOf(p), p.key), groupOfProject(placeOf(p), p.key)];
   // The rows of the worktrees: their status, their branch and the AI of their newest session.
   const worktreeOf = (w: OrcaWorktree) => [w.path, w.projectKey, placeOf(w), w.branch, w.gitBranch, w.status, w.archived, w.isMain, newestOf(w)?.agent ?? null, newestOf(w) !== undefined];
   // The rows of the projects, the search expression and the row the keys are on: found once for this drawing.
@@ -884,7 +928,7 @@ function drawFeedNow() {
   // The sessions of the work, with what is drawn of each (the time moves by the minute, so it is part of the key).
   const now = Date.now();
   const sessions = activeShown() ? activeSessions() : [];
-  const sessionOf = ({ row: r, tab: t }: Active) => [t.id, t.status, t.label, t.title, t.fixed ?? false, r.latest, activeTime(r, now), r.agent ?? null, projectNameOf(r), branchOf(r), r.projectKey, labelKeyOf(placeOf(r), r.projectKey)];
+  const sessionOf = ({ row: r, tab: t }: Active) => [t.id, t.status, t.label, t.title, t.fixed ?? false, r.latest, activeTime(r, now), r.agent ?? null, projectNameOf(r), branchOf(r), r.projectKey, labelKeyOf(placeOf(r), r.projectKey), groupOfProject(placeOf(r), r.projectKey)];
   const key = JSON.stringify([view?.state ?? null, mix.projects.map(rowOf), mix.worktrees.map(worktreeOf), needle(), on, pickedProject(), pickedAt, stoppedOpen, activeShown(), sessions.map(sessionOf), selectedTab(), editing?.id ?? null]);
   if (key === feedKey) return;
   feedKey = key;
@@ -1799,9 +1843,15 @@ function setProject(key: string | null, persist = true) {
     selectionApplied = true;
     const place = projectPlace(key);
     if (!openProjects.some((p) => sameProject(p, key, place))) openProjects = [...openProjects, { environment: place, projectKey: key }];
+    // A project that is selected is not hidden in a folded group (A-58).
+    const group = groupOfProject(place, key);
+    if (group !== null) expandGroup(group.name);
     if (persist) persistSelection();
   }
 }
+
+// The group of a project (A-58), or null: the group that has a worktree of the project at one of its paths.
+const groupOfProject = (environment: string | null, key: string): GroupOf | null => groupMap(mix.worktrees).get(groupKey(environment, key)) ?? null;
 
 // The tabs of the upper row (A-57): the open projects the list holds, and the one selected even when it lacks (its name is its key then).
 function projectTabs(): ProjectTab[] {
@@ -1810,7 +1860,7 @@ function projectTabs(): ProjectTab[] {
     const project = mix.projects.find((p) => p.key === ref.projectKey && placeOf(p) === ref.environment);
     const on = projectKey !== null && sameProject(ref, projectKey, selected);
     if (project === undefined && !on) return [];
-    return [{ key: ref.projectKey, environment: ref.environment, name: project?.name ?? ref.projectKey, status: project?.status ?? "idle", selected: on }];
+    return [{ key: ref.projectKey, environment: ref.environment, name: project?.name ?? ref.projectKey, status: project?.status ?? "idle", selected: on, group: groupOfProject(ref.environment, ref.projectKey) }];
   });
 }
 
@@ -2627,6 +2677,13 @@ export function initOrca() {
   onProjectLabelsChange(() => {
     if (listShown()) drawFeed();
   });
+  // The groups (A-58) change the list and the tabs of the upper row: the list is drawn again, and the tabs.
+  onProjectGroupsChange(() => {
+    if (!listShown()) return;
+    drawFeed();
+    drawProjectTabs(projectTabs());
+  });
+  initProjectGroups();
   void loadProjectLabels();
   void loadTitles();
   void maybeRestoreSelection();
