@@ -235,12 +235,69 @@ fn use_mock_keyring() {
     keyring_core::set_default_store(keyring_core::mock::Store::new().expect("mock keyring store"));
 }
 
+/// Signals E2E `boot()` whenever a webview finishes a page load (`PageLoadEvent::Finished`)
+/// so specs can wait for reload completion without sending JS during navigation teardown (#1965).
+#[cfg(feature = "e2e")]
+fn e2e_load_plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
+    use std::collections::HashSet;
+    use std::sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc, Mutex,
+    };
+    let port = std::env::var("TAURI_WEBDRIVER_PORT")
+        .ok()
+        .and_then(|s| s.parse::<u16>().ok())
+        .unwrap_or(4445);
+    let pid = std::process::id();
+    let dir = std::env::temp_dir();
+    let counter = AtomicU64::new(0);
+    let created: Arc<Mutex<HashSet<std::path::PathBuf>>> = Arc::new(Mutex::new(HashSet::new()));
+    let drop_created = Arc::clone(&created);
+    tauri::plugin::Builder::new("e2e-load")
+        .on_page_load(move |webview, payload| {
+            if matches!(payload.event(), tauri::webview::PageLoadEvent::Finished) {
+                let label: String = webview
+                    .label()
+                    .chars()
+                    .map(|c| {
+                        if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                            c
+                        } else {
+                            '_'
+                        }
+                    })
+                    .collect();
+                let path = dir.join(format!("tsunagiai-e2e-load-{port}-{label}"));
+                let tmp = dir.join(format!("tsunagiai-e2e-load-{port}-{label}.{pid}.tmp"));
+                let gen = counter.fetch_add(1, Ordering::Relaxed) + 1;
+                if std::fs::write(&tmp, format!("{pid}:{gen}")).is_ok()
+                    && std::fs::rename(&tmp, &path).is_ok()
+                {
+                    if let Ok(mut set) = created.lock() {
+                        set.insert(path);
+                    }
+                } else {
+                    let _ = std::fs::remove_file(&tmp);
+                }
+            }
+        })
+        .on_drop(move |_| {
+            if let Ok(set) = drop_created.lock() {
+                for path in set.iter() {
+                    let _ = std::fs::remove_file(path);
+                }
+            }
+        })
+        .build()
+}
+
 pub fn run() {
     let builder = tauri::Builder::default();
     #[cfg(feature = "e2e")]
     let builder = builder
         .plugin(tauri_plugin_wdio::init())
-        .plugin(tauri_plugin_wdio_webdriver::init());
+        .plugin(tauri_plugin_wdio_webdriver::init())
+        .plugin(e2e_load_plugin());
     #[cfg(feature = "e2e")]
     use_mock_keyring();
     builder

@@ -1,6 +1,9 @@
 // What every spec shares: booting the app with fixtures, mocking a command, and fixture data shaped like the Rust return values.
 // The fixtures are typed by the types ts-rs writes from the Serialize structs (ts/bindings/), so a change of a struct's shape fails the type check here.
 // Only example.com addresses and made-up names appear here: the repository is public.
+import { readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { Channel } from "../ts/bindings/Channel";
 import type { CalendarChoices } from "../ts/bindings/CalendarChoices";
 import type { Checked } from "../ts/bindings/Checked";
@@ -99,19 +102,36 @@ export const onceId = () => `once-${++onceCount}`;
 // A wait for a period to pass is that period times 1.2. Put it in the fixtures of `boot`: `boot({ ...timers({ orcaMirror: 250 }) })`.
 export const timers = (periods: { orcaClock?: number; orcaMirror?: number; databaseProfiles?: number; lspSettings?: number; machineResources?: number; aiUsage?: number; calendarNotice?: number }) => ({ e2e_timers: periods });
 
+const sanitizeLabel = (label: string) => label.replace(/[^A-Za-z0-9_-]/g, "_");
+
+const readLoadToken = (label: string): string | null => {
+  const port = (browser.options as { port?: number }).port ?? 4445;
+  try {
+    return readFileSync(join(tmpdir(), `tsunagiai-e2e-load-${port}-${sanitizeLabel(label)}`), "utf8");
+  } catch {
+    return null;
+  }
+};
+
 // The app asks for its data while loading, before a spec can mock anything: hand it over through the fixture layer (e2e/fixtures.js) and reload.
 // Mocks and recorded calls are page state, so a reload also clears them; call `mock` after `boot`.
 export async function boot(fixtures: Record<string, unknown> = {}) {
   // `refresh` returns once the reload is issued, so the old document may still say "complete": mark it and wait for a page without the mark.
-  await browser.execute((data) => {
+  const label = await browser.execute((data) => {
     // The answers a decision page keeps in the browser (A-41) are not the next spec's.
     for (const key of Object.keys(localStorage)) if (key.startsWith("fp-answers:")) localStorage.removeItem(key);
     sessionStorage.setItem("e2e-fixtures", JSON.stringify(data));
     (window as unknown as { __e2e_old_page__: boolean }).__e2e_old_page__ = true;
+    return (window as unknown as { __TAURI_INTERNALS__?: { metadata?: { currentWebview?: { label?: string } } } }).__TAURI_INTERNALS__?.metadata?.currentWebview?.label ?? "main";
   }, fixtures);
+  const before = readLoadToken(label);
   await browser.refresh();
-  // A script sent about 1 ms after `refresh` lost its result in 5 of 5 stalls in the local logs; with this pause, 15 local runs had none. Polling cannot replace it, because a poll is such a script.
-  await browser.pause(200);
+  // Wait for WKWebView's PageLoadEvent::Finished via the E2E plugin's generation file instead of a fixed 200 ms sleep, avoiding JS execution during navigation teardown (#1965).
+  const deadline = Date.now() + 15_000;
+  while (readLoadToken(label) === before) {
+    if (Date.now() > deadline) break;
+    await new Promise((done) => setTimeout(done, 5));
+  }
   await browser.waitUntil(
     () => browser.execute(() => document.readyState === "complete" && !(window as unknown as { __e2e_old_page__?: boolean }).__e2e_old_page__),
     { timeoutMsg: "page did not load" },
