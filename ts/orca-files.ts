@@ -124,6 +124,7 @@ let opened = new Set<string>();
 export type FilesMode = "files" | "history" | "server" | "database" | "jira" | "todo";
 
 export const filesShown = () => shown;
+export const filesMode = (): FilesMode => mode;
 
 export function toggleFiles() {
   shown = !shown;

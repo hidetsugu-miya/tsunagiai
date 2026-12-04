@@ -100,7 +100,10 @@ export async function pickItem(label: string) {
 }
 
 // The button that opens or closes the file pane: the "ファイル" mode icon in the corner pane's strip while hidden, or the active mode icon in the pane's top row while shown.
-export const filesToggle = () => $('.orca-tabbar .orca-tab-modes:not([hidden]) .orca-tab-mode[data-mode="files"], #orca-files:not([hidden]) .orca-files-mode[aria-pressed="true"]');
+export const filesToggle = () =>
+  $(
+    '#orca-body:has(#orca-files[hidden]) .orca-pane[data-focused="true"] .orca-pane-tool[data-mode="files"], #orca-body:has(#orca-files[hidden]):not(:has(.orca-pane[data-focused="true"])) .orca-pane .orca-pane-tool[data-mode="files"], #orca-files:not([hidden]) .orca-files-mode[aria-pressed="true"]',
+  );
 
 export const project = (name: string) => $(`//*[@id="orca-list"]//button[contains(@class,"orca-project")][.//span[@class="orca-project-name"][. = "${name}"]]`);
 

@@ -1,5 +1,4 @@
-// The panes of the work pane of the Orca screen (A-17), drawn in `#orca-panes` from a tree: a pane (its tab strip, its plus, a line that says why it shows no terminal, and the host elements of its terminal and of its editor), or a split of panes side by side or one above the other.
-// The mode buttons of the file pane (A-18) sit at the right end of the strip of the pane in the top right corner of the work pane while the file pane is hidden.
+// The panes of the work pane of the Orca screen (A-17), drawn in `#orca-panes` from a tree: a pane (its tab strip, its plus, its project-specific toolbar of history / files / language server, a line that says why it shows no terminal, and the host elements of its terminal and of its editor), or a split of panes side by side or one above the other.
 // While the list of projects is closed (A-23), the button that opens it is at the left end of the strip of the pane at the left edge.
 // Between two nodes of a split is a divider (`.orca-divider`), and each node is as large as its share of the split.
 // This module only draws and takes the user's operations: a tab dragged by the pointer (an edge of a pane splits it, its tab strip or its middle joins its tabs), a divider dragged by the pointer (the two nodes beside it follow the pointer, and the release names the ratio), and the pane that was pressed. What an operation does to the layout is decided in Rust (`orca_panes`).
@@ -7,7 +6,7 @@
 import type { Direction } from "./bindings/Direction";
 import type { Edge } from "./bindings/Edge";
 import { tag } from "./dom.js";
-import { BRANCH_SVG, DATABASE_SVG, FOLDER_SVG, PLUS_SVG, SERVER_SVG, TICKET_SVG, TODO_SVG } from "./icons.js";
+import { BRANCH_SVG, FOLDER_SVG, PLUS_SVG, SERVER_SVG } from "./icons.js";
 import { drawListToggle, listToggle } from "./list-toggle.js";
 import type { FilesMode } from "./orca-files.js";
 import { MIN_SHARE } from "./orca-panes.js";
@@ -18,7 +17,7 @@ const DRAG_PX = 5;
 // The shares of a split are drawn as `flex-grow`, times this (so that rounding never leaves them under 1, which would leave room unused).
 const GROW = 100;
 
-// A pane to draw: its strip's tabs (made only when `key` changed since the last drawing), whether it has the focus, the line under the strip (null: none), whether its terminal shows, whether its editor shows, whether its plus is off, whether the file pane is shown (its mode buttons sit in the corner pane's strip while hidden), and whether the list of projects is open (the button of the pane at the left edge shows while it is not).
+// A pane to draw: its strip's tabs (made only when `key` changed since the last drawing), whether it has the focus, the line under the strip (null: none), whether its terminal shows, whether its editor shows, whether its plus is off, the active mode of the file pane while it is shown (null when hidden), and whether the list of projects is open (the button of the pane at the left edge shows while it is not).
 export interface PaneModel {
   id: string;
   key: string;
@@ -28,7 +27,7 @@ export interface PaneModel {
   terminal: boolean;
   editor: boolean;
   plusDisabled: boolean;
-  filesShown: boolean;
+  activeMode: FilesMode | null;
   listOpen: boolean;
 }
 // A split has the share of its size that each child takes (`sizes`, in the order of `children`).
@@ -45,8 +44,8 @@ export interface GroupBarDrop {
 export interface TreeHandlers {
   // The plus of the pane was pressed (the pane takes the focus first).
   plus: (anchor: Element, pane: string) => void;
-  // The icon of a part of the file pane was pressed in the strip while the pane is hidden: the pane opens on that part.
-  mode: (mode: FilesMode) => void;
+  // A project-specific tool icon in the pane's toolbar was pressed: focuses the pane and opens/toggles that part of the file pane.
+  paneTool: (pane: string, mode: FilesMode) => void;
   // The button that opens the list of projects was pressed.
   list: () => void;
   // The pane was pressed, or one of its tabs was.
@@ -68,7 +67,8 @@ interface PaneEl {
   tabbar: HTMLElement;
   strip: HTMLElement;
   plus: HTMLButtonElement;
-  modes: HTMLElement;
+  tools: HTMLElement;
+  toolButtons: Map<FilesMode, HTMLButtonElement>;
   list: HTMLButtonElement;
   empty: HTMLElement;
   host: HTMLElement;
@@ -89,14 +89,11 @@ let stopResize: (() => void) | null = null;
 
 const shapeOf = (tree: TreeModel): unknown => (tree.kind === "pane" ? tree.pane.id : [tree.direction, tree.children.map(shapeOf)]);
 
-// The parts of the file pane, in the order of its top row (A-18).
-const MODES: [FilesMode, string, string][] = [
+// The project-specific tools in each pane's toolbar directly under its tab strip (A-18, #1972).
+const PANE_TOOLS: [FilesMode, string, string][] = [
   ["history", "履歴", BRANCH_SVG],
-  ["server", "言語サーバー", SERVER_SVG],
-  ["database", "データベース", DATABASE_SVG],
-  ["jira", "Jira", TICKET_SVG],
-  ["todo", "Todo", TODO_SVG],
   ["files", "ファイル", FOLDER_SVG],
+  ["server", "言語サーバー", SERVER_SVG],
 ];
 
 function newPane(id: string): PaneEl {
@@ -113,39 +110,40 @@ function newPane(id: string): PaneEl {
   plus.setAttribute("aria-haspopup", "menu");
   plus.innerHTML = PLUS_SVG;
   plus.onclick = () => handlers.plus(plus, id);
-  // The same icons as the top row of the file pane, at the right end of the corner pane's strip while the file pane is hidden; none is pressed.
-  const modes = tag("div", "orca-tab-modes");
-  for (const [mode, label, svg] of MODES) {
-    const button = tag("button", "icon-btn orca-tab-mode");
+  const list = listToggle("プロジェクト一覧", () => handlers.list());
+  tabbar.append(list, strip, plus);
+  const tools = tag("div", "orca-pane-tools");
+  const toolButtons = new Map<FilesMode, HTMLButtonElement>();
+  for (const [mode, label, svg] of PANE_TOOLS) {
+    const button = tag("button", "icon-btn orca-pane-tool");
     button.type = "button";
     button.dataset.mode = mode;
     button.setAttribute("aria-label", label);
     button.setAttribute("aria-pressed", "false");
     button.innerHTML = svg;
-    button.onclick = () => handlers.mode(mode);
-    modes.append(button);
+    button.onclick = () => handlers.paneTool(id, mode);
+    tools.append(button);
+    toolButtons.set(mode, button);
   }
-  const list = listToggle("プロジェクト一覧", () => handlers.list());
-  tabbar.append(list, strip, plus, modes);
   const empty = tag("p", "orca-empty feed-empty");
   empty.hidden = true;
   const host = tag("div", "orca-term");
   host.hidden = true;
   const editor = tag("div", "orca-edit-host");
   editor.hidden = true;
-  el.append(tabbar, empty, host, editor);
-  const inModes = (e: Event) => e.target instanceof Element && e.target.closest(".orca-tab-modes") !== null;
-  // Pressing anywhere in a pane gives it the focus (capturing: the terminal and the tabs take the press themselves), except the file-pane mode buttons in the corner pane's strip.
+  el.append(tabbar, tools, empty, host, editor);
+  const inTools = (e: Event) => e.target instanceof Element && e.target.closest(".orca-pane-tools") !== null;
+  // Pressing anywhere in a pane gives it the focus (capturing: the terminal and the tabs take the press themselves), except its tool buttons (whose click handler focuses the pane and toggles the tool).
   el.addEventListener(
     "pointerdown",
     (e) => {
-      if (!inModes(e)) handlers.focus(id);
+      if (!inTools(e)) handlers.focus(id);
     },
     true,
   );
-  // Focus that moves into a pane by the keyboard gives it the focus too (the terminal that is shown takes the keyboard after a press, which is the same pane), except the file-pane mode buttons.
+  // Focus that moves into a pane by the keyboard gives it the focus too (the terminal that is shown takes the keyboard after a press, which is the same pane), except its tool buttons.
   el.addEventListener("focusin", (e) => {
-    if (!inModes(e)) handlers.focus(id);
+    if (!inTools(e)) handlers.focus(id);
   });
   strip.addEventListener("pointerdown", (e) => startDrag(e, id));
   strip.addEventListener("contextmenu", (e) => {
@@ -154,11 +152,11 @@ function newPane(id: string): PaneEl {
     e.preventDefault();
     handlers.menu(tab, tab.dataset.tab!, id);
   });
-  return { el, tabbar, strip, plus, modes, list, empty, host, editor, key: null, tabCount: 0 };
+  return { el, tabbar, strip, plus, tools, toolButtons, list, empty, host, editor, key: null, tabCount: 0 };
 }
 
 // Updates a pane's own parts from its model.
-function drawPane(p: PaneEl, m: PaneModel, corner: boolean, edge: boolean) {
+function drawPane(p: PaneEl, m: PaneModel, edge: boolean, single: boolean) {
   p.el.dataset.focused = String(m.focused);
   if (p.key !== m.key) {
     p.key = m.key;
@@ -173,8 +171,8 @@ function drawPane(p: PaneEl, m: PaneModel, corner: boolean, edge: boolean) {
   p.host.hidden = !m.terminal;
   p.editor.hidden = !m.editor;
   p.plus.disabled = m.plusDisabled;
-  // While the file pane is shown, its own top row has the mode icons (A-18), so the corner pane has none.
-  p.modes.hidden = !corner || m.filesShown;
+  const active = m.focused || single;
+  for (const [mode, button] of p.toolButtons) button.setAttribute("aria-pressed", String(active && m.activeMode === mode));
   p.list.hidden = !edge || m.listOpen;
   drawListToggle(p.list, m.listOpen);
 }
@@ -204,15 +202,18 @@ function paneModels(tree: TreeModel): PaneModel[] {
   return tree.kind === "pane" ? [tree.pane] : tree.children.flatMap(paneModels);
 }
 
-// The pane in the top right corner: the last one of a row of panes, the first of a column, down to a pane.
-function corner(tree: TreeModel): PaneModel {
-  if (tree.kind === "pane") return tree.pane;
-  return corner(tree.direction === "row" ? tree.children[tree.children.length - 1] : tree.children[0]);
-}
-
 // The pane at the left edge: the first of a row of panes and the first of a column, down to a pane.
 function leftEdge(tree: TreeModel): PaneModel {
   return tree.kind === "pane" ? tree.pane : leftEdge(tree.children[0]);
+}
+
+// Updates `aria-pressed` on every pane's toolbar buttons from the currently active file-pane mode (null when hidden).
+export function syncPaneTools(activeMode: FilesMode | null) {
+  const single = paneEls.size === 1;
+  for (const p of paneEls.values()) {
+    const active = p.el.dataset.focused === "true" || single;
+    for (const [mode, button] of p.toolButtons) button.setAttribute("aria-pressed", String(active && activeMode === mode));
+  }
 }
 
 // Draws the tree, and gives the host elements of the panes by pane id (the terminals are placed in them).
@@ -234,9 +235,9 @@ export function drawTree(tree: TreeModel): Map<string, HTMLElement> {
     top.style.flexGrow = "";
     drawSizes(tree, top);
   }
-  const top = corner(tree);
   const left = leftEdge(tree);
-  for (const m of models) drawPane(paneEls.get(m.id)!, m, m === top, m === left);
+  const single = models.length === 1;
+  for (const m of models) drawPane(paneEls.get(m.id)!, m, m === left, single);
   return new Map(models.map((m) => [m.id, paneEls.get(m.id)!.host]));
 }
 
@@ -282,9 +283,10 @@ function dropAt(x: number, y: number, from: string, tab: string): DropTarget | n
       const reordered = samePaneReorder(p, x, tab);
       return reordered === null ? null : { kind: "reorder", pane: id, ...reordered };
     }
-    const body = new DOMRect(box.left, bar.bottom, box.width, Math.max(1, box.bottom - bar.bottom));
+    const toolsBottom = p.tools.getBoundingClientRect().bottom;
+    const body = new DOMRect(box.left, toolsBottom, box.width, Math.max(1, box.bottom - toolsBottom));
     let edge: Edge = "center";
-    if (y >= bar.bottom) {
+    if (y >= toolsBottom) {
       const fx = (x - body.left) / body.width;
       const fy = (y - body.top) / body.height;
       const near: [Edge, number][] = [["left", fx], ["right", 1 - fx], ["top", fy], ["bottom", 1 - fy]];

@@ -319,7 +319,7 @@ export function drawProjectTabs(tabs: GroupTab[]) {
 }
 
 // `bar` is the row, `tabs` the strip of group tabs in it.
-export function initProjectTabs(bar: HTMLElement, tabs: HTMLElement, on: GroupTabHandlers) {
+export function initProjectTabs(_bar: HTMLElement, tabs: HTMLElement, on: GroupTabHandlers) {
   strip = tabs;
   handlers = on;
   strip.addEventListener("pointerdown", startTabDrag);
@@ -329,5 +329,5 @@ export function initProjectTabs(bar: HTMLElement, tabs: HTMLElement, on: GroupTa
   plus.setAttribute("aria-haspopup", "menu");
   plus.innerHTML = PLUS_SVG;
   plus.onclick = () => handlers.plus(plus);
-  bar.append(plus);
+  tabs.after(plus);
 }

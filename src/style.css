@@ -1068,6 +1068,10 @@ button.status:hover { filter: brightness(.95); }
 #orca-ptabs { flex: 0 1 auto; min-width: 0; align-self: stretch; display: flex; align-items: flex-end; gap: 2px; padding: 0 0 0 6px; overflow-x: auto; overflow-y: hidden; }
 .orca-pplus { flex: none; width: var(--header-btn); height: var(--header-btn); margin: 0 6px 0 2px; color: var(--ink-soft); }
 .orca-pplus svg { width: var(--header-ic); height: var(--header-ic); fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
+.orca-group-tools { flex: none; display: flex; align-items: center; margin-left: auto; padding-right: 6px; }
+.orca-group-tool { flex: none; width: var(--header-btn); height: var(--header-btn); margin-left: 6px; color: var(--ink-soft); }
+.orca-group-tool svg { width: var(--header-ic); height: var(--header-ic); }
+.orca-group-tool[aria-pressed="true"] { background: var(--surface); color: var(--accent); }
 .orca-ptab { flex: none; display: flex; align-items: center; height: calc(max(var(--header-h), calc(32px * var(--fs))) - 4px); max-width: 220px; min-width: 0; box-sizing: border-box; border: 1px solid transparent; border-bottom: 0; border-radius: 8px 8px 0 0; color: var(--muted); }
 .orca-ptab:has(.orca-ptab-btn[aria-selected="true"]) { margin-bottom: -1px; border-color: var(--line); background: var(--bar); color: inherit; }
 .orca-ptab-btn { display: flex; align-items: center; gap: 6px; min-width: 0; height: 100%; padding: 0 2px 0 10px; border: 0; border-radius: 8px 0 0 0; background: transparent; font: inherit; font-size: calc(12px * var(--fs)); color: inherit; text-align: left; cursor: pointer; }
@@ -1312,6 +1316,10 @@ button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cur
 .orca-pane { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 #orca-panes[data-multi="true"] .orca-pane[data-focused="true"]::after { content: ""; position: absolute; z-index: 2; left: 0; top: 0; bottom: 0; width: 3px; background: var(--accent); pointer-events: none; }
 .orca-tabbar { flex: none; display: flex; align-items: center; min-height: max(var(--header-h), calc(32px * var(--fs))); box-sizing: border-box; border-bottom: 1px solid var(--line); background: var(--bar); }
+.orca-pane-tools { flex: none; display: flex; align-items: center; gap: 4px; height: calc(28px * var(--fs)); box-sizing: border-box; padding: 0 6px; border-bottom: 1px solid var(--line); background: var(--bar); }
+.orca-pane-tool { flex: none; width: calc(22px * var(--fs)); height: calc(22px * var(--fs)); color: var(--ink-soft); }
+.orca-pane-tool svg { width: calc(14px * var(--fs)); height: calc(14px * var(--fs)); }
+.orca-pane-tool[aria-pressed="true"] { background: var(--soft); color: var(--accent); }
 .orca-tabs { flex: 0 1 auto; min-width: 0; align-self: stretch; display: flex; align-items: flex-end; gap: 2px; padding: 0 0 0 2px; overflow-x: auto; overflow-y: hidden; }
 .orca-plus { flex: none; width: var(--header-btn); height: var(--header-btn); margin: 0 6px 0 2px; color: var(--ink-soft); }
 .orca-plus svg { width: var(--header-ic); height: var(--header-ic); fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
@@ -1413,7 +1421,7 @@ button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cur
 .orca-files-mode svg { width: var(--header-ic); height: var(--header-ic); }
 .orca-files-mode[aria-pressed="true"] { background: var(--soft); color: var(--accent); }
 /* Todo is off in the menu (A-50): the Todo part of the file pane has no icon. */
-.menu-todo-off #orca-files-mode-todo, .menu-todo-off .orca-tab-mode[data-mode="todo"] { display: none; }
+.menu-todo-off #orca-files-mode-todo, .menu-todo-off .orca-tab-mode[data-mode="todo"], .menu-todo-off .orca-group-tool[data-mode="todo"] { display: none; }
 #orca-history { flex: 1; min-height: 0; display: grid; grid-template-rows: minmax(0, 1.2fr) minmax(0, 1fr); }
 #orca-history-list, #orca-history-files { min-height: 0; overflow: auto; padding: 4px 4px 8px; }
 #orca-history-files { border-top: 1px solid var(--line); }
@@ -1614,9 +1622,6 @@ button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cur
 .orca-edit-lock svg { width: 13px; height: 13px; stroke-width: 1.8; }
 .orca-edit-state[data-state="outside"] { padding: 0 6px; border-radius: 9px; background: var(--soft); color: var(--accent-text); line-height: 18px; }
 .orca-diff-commit { flex: none; margin-right: 8px; padding: 0 6px; border-radius: 8px; background: var(--soft); color: var(--accent); font-family: var(--ff-mono, ) ui-monospace, monospace; font-size: calc(12px * var(--fs)); }
-.orca-tab-modes { flex: none; display: flex; align-items: center; margin-left: auto; padding-right: 6px; }
-.orca-tab-mode { flex: none; width: var(--header-btn); height: var(--header-btn); margin-left: 6px; color: var(--ink-soft); }
-.orca-tab-mode svg { width: var(--header-ic); height: var(--header-ic); }
 .orca-file-tab-ic { color: var(--muted); }
 .orca-file-tab-ic svg { width: 13px; height: 13px; stroke-width: 1.8; }
 .orca-tab-dirty { flex: none; width: 7px; height: 7px; margin-left: 2px; border-radius: 50%; background: var(--accent); }

@@ -3095,7 +3095,7 @@ describe("orca: project tabs (A-57)", () => {
     expect(await ptabNames()).toEqual(["example-app", "example-api"]);
   });
 
-  it("puts the session tabs and the icons of the file pane in the row under the project tabs", async () => {
+  it("puts group tools at the right end of the upper row, session tabs in the second row, and pane tools directly under the tab bar (#1972)", async () => {
     await openOrca();
     await pickProject("example-app");
     // The boxes as plain numbers: the driver hands a DOMRect over with no field.
@@ -3105,15 +3105,20 @@ describe("orca: project tabs (A-57)", () => {
           const b = document.querySelector(selector)!.getBoundingClientRect();
           return { left: b.left, right: b.right, top: b.top, bottom: b.bottom };
         };
-        return { projects: r("#orca-ptabbar"), tabs: r(".orca-tabbar"), plus: r(".orca-pplus"), modes: r(".orca-tabbar .orca-tab-modes"), work: r("#orca-work"), session: r("#orca-session") };
+        return { projects: r("#orca-ptabbar"), tabs: r(".orca-tabbar"), plus: r(".orca-pplus"), groupTools: r("#orca-group-tools"), paneTools: r(".orca-pane-tools"), work: r("#orca-work"), session: r("#orca-session") };
       });
     const closed = await rows();
-    // The row of project tabs reaches across the work pane and the file pane, and the plus is in it.
+    // Row 1: group tabs reach across work and file panes, with `+` and group tools (DB/Jira/Todo) at the right end.
     expect(closed.projects.left).toBe(closed.session.left);
     expect(closed.projects.right).toBe(closed.session.right);
-    expect(closed.tabs.top).toBe(closed.projects.bottom);
     expect(closed.plus.bottom).toBeLessThanOrEqual(closed.projects.bottom);
-    expect(closed.modes.top).toBeGreaterThanOrEqual(closed.tabs.top);
+    expect(closed.groupTools.top).toBeGreaterThanOrEqual(closed.projects.top);
+    expect(closed.groupTools.bottom).toBeLessThanOrEqual(closed.projects.bottom);
+    expect(closed.groupTools.right).toBeLessThanOrEqual(closed.projects.right);
+    expect(closed.groupTools.left).toBeGreaterThan(closed.plus.right);
+    // Row 2: session tab bar under Row 1; Row 3: pane tools directly under Row 2.
+    expect(closed.tabs.top).toBe(closed.projects.bottom);
+    expect(closed.paneTools.top).toBeCloseTo(closed.tabs.bottom, 0);
     expect(closed.work.top).toBe(closed.projects.bottom);
     await filesToggle().click();
     await expect($("#orca-files")).toBeDisplayed();

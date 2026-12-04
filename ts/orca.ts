@@ -33,7 +33,7 @@ import type { TeammateStarted } from "./bindings/TeammateStarted";
 import { closeUsagePopup } from "./ai-usage-tiles.js";
 import { $, composing, tag } from "./dom.js";
 import { periodMs } from "./e2e-timers.js";
-import { AGENT_SVG, CHEVRON_SVG, CLAUDE_SVG, CLOSE_SVG, COLUMNS_SVG, COPY_PATH_SVG, POPOUT_SVG, ROWS_SVG, SCRATCHPAD_SVG, TERMINAL_SVG, withClass } from "./icons.js";
+import { AGENT_SVG, CHEVRON_SVG, CLAUDE_SVG, CLOSE_SVG, COLUMNS_SVG, COPY_PATH_SVG, DATABASE_SVG, POPOUT_SVG, ROWS_SVG, SCRATCHPAD_SVG, TERMINAL_SVG, TICKET_SVG, TODO_SVG, withClass } from "./icons.js";
 import { invoke } from "./ipc.js";
 import { drawListToggle, listToggle } from "./list-toggle.js";
 import { closeMenu, type MenuItem, openMenu, showMenu } from "./menu.js";
@@ -54,10 +54,10 @@ import { initOrcaDatabase, lostConnection, syncOrcaDatabase, syncOrcaDatabasePla
 import { closeDiff, type DiffCommit, diffsOf, hasDiffIn, openDiff as openDiffTab, refreshDiffs, showDiffs } from "./orca-diff.js";
 import { closeFile, dirtyIds, discardFiles, filesOf, goTo, hasFileIn, holdFiles, initOrcaEditor, nameOf, openedIn, openFile as openFileHere, previewReplyTarget, refreshEditors, reloadPreview, resolveServers, saveFile, setPreviewReplyTarget, showEditors } from "./orca-editor.js";
 import { ensureServer, initLsp, mayAsk, pauseLsp, syncServers } from "./orca-lsp.js";
-import { type FilesMode, filesShown, initOrcaFiles, openFilesAs, openFolders, refreshFiles, rereadChanges, rereadScratchpad, syncFiles, toggleFiles, treeWatch } from "./orca-files.js";
+import { type FilesMode, filesMode, filesShown, initOrcaFiles, openFilesAs, openFolders, refreshFiles, rereadChanges, rereadScratchpad, syncFiles, toggleFiles, treeWatch } from "./orca-files.js";
 import { syncFileWatches, unwatched, watchReady } from "./orca-watch.js";
 import { closeGroupEdit, drawProjectTabs, type GroupTab, type GroupTabProject, initProjectTabs } from "./orca-project-tabs.js";
-import { type GroupBarDrop, type PaneModel, drawTree, editorHostOf, initPaneTree, type TreeModel } from "./orca-pane-tree.js";
+import { type GroupBarDrop, type PaneModel, drawTree, editorHostOf, initPaneTree, syncPaneTools, type TreeModel } from "./orca-pane-tree.js";
 import { applyLocal, findTab, focusedTab, layoutOf, needsSync, type PaneTabs, panesOf, syncPanes } from "./orca-panes.js";
 import { closePeek, drawPeek, initPeek, openPeek, peeking } from "./orca-peek.js";
 import { awayFile, awayFileIn, awayIn, focusPopout, initPopout, initWorkTodoPopout, isAway, movePopoutFiles, popOut, reloadPopoutPreview, syncPopouts } from "./orca-popout.js";
@@ -985,7 +985,7 @@ function treeOf(node: PaneNode, tabs: Tab[], focus: string | null, plusDisabled:
     terminal: !!tab?.handle,
     editor: tab !== undefined && isDocument(tab),
     plusDisabled,
-    filesShown: filesShown(),
+    activeMode: filesShown() ? filesMode() : null,
     listOpen,
   };
   return { kind: "pane", pane };
@@ -996,7 +996,7 @@ function drawWork(tabs: Tab[]) {
   syncLayout(tabs);
   const layout = currentLayout();
   const plusDisabled = busy || startWaits() || projectKey === null || view === null || view.state === "missing";
-  const empty: TreeModel = { kind: "pane", pane: { id: "", key: "", tabs: () => [], focused: false, empty: emptyText(tabs, undefined), terminal: false, editor: false, plusDisabled, filesShown: filesShown(), listOpen } };
+  const empty: TreeModel = { kind: "pane", pane: { id: "", key: "", tabs: () => [], focused: false, empty: emptyText(tabs, undefined), terminal: false, editor: false, plusDisabled, activeMode: filesShown() ? filesMode() : null, listOpen } };
   paneHosts = drawTree(layout?.root ? treeOf(layout.root, tabs, layout.focus, plusDisabled, (id) => tabOfId(tabs, id)) : empty);
 }
 
@@ -1469,6 +1469,7 @@ function drawScreen() {
   }
   drawFeed();
   drawProjectTabs(groupTabs());
+  drawGroupTools();
   const tabs = activeTabs();
   drawWork(tabs);
   drawFiles(tabs);
@@ -2710,21 +2711,60 @@ function followLsp(launched: OrcaStarted, target: string | null) {
   reread(target);
 }
 
-// An icon of the strip (A-18) opens the file pane on its part. The pressed icon is hidden by the draw, so the focus goes on to the icon of the same part in the top row of the pane.
+// The group-wide tools at the right end of `#orca-ptabbar` (A-18, #1972).
+const GROUP_TOOLS: [FilesMode, string, string][] = [
+  ["database", "orca-group-tool-database", DATABASE_SVG],
+  ["jira", "orca-group-tool-jira", TICKET_SVG],
+  ["todo", "orca-group-tool-todo", TODO_SVG],
+];
+const GROUP_MODES = new Set<FilesMode>(GROUP_TOOLS.map(([mode]) => mode));
+
+function drawGroupTools() {
+  const active = filesShown() ? filesMode() : null;
+  for (const [mode, id] of GROUP_TOOLS) $(id).setAttribute("aria-pressed", String(active === mode));
+}
+
+// Opens the file pane on `next` (or switches to it if already open) and moves focus to the matching mode icon in `#orca-files-bar`.
 function openFilesAndDraw(next: FilesMode) {
   openFilesAs(next);
   draw();
   document.getElementById(`orca-files-mode-${next}`)?.focus({ preventScroll: true });
 }
 
-// Pressing the active mode icon in the top row of the file pane closes it (A-18).
-// The pressed icon is hidden by the draw, so the focus goes on to the icon of the same part in the corner pane's tab strip.
+// Pressing a group tool button at the right end of `#orca-ptabbar` toggles or switches `#orca-files` to that mode.
+function pressGroupTool(next: FilesMode) {
+  if (filesShown() && filesMode() === next) {
+    closeFilesAndDraw(next);
+    return;
+  }
+  openFilesAndDraw(next);
+}
+
+// Pressing a project-specific tool button under a pane's tab strip focuses that pane first, then toggles or switches `#orca-files` to that mode.
+function pressPaneTool(pane: string, next: FilesMode) {
+  const focused = currentLayout()?.focus ?? null;
+  const samePane = pane === "" || focused === null || focused === pane;
+  if (!samePane) focusPane(pane);
+  if (samePane && filesShown() && filesMode() === next) {
+    closeFilesAndDraw(next);
+    return;
+  }
+  openFilesAndDraw(next);
+}
+
+// Pressing the active mode icon closes the file pane (A-18) and returns focus to its trigger button in `#orca-ptabbar` or the focused pane's `.orca-pane-tools`.
 function closeFilesAndDraw(from: FilesMode) {
   if (!filesShown()) return;
   toggleFiles();
   draw();
-  const shown = [...document.querySelectorAll<HTMLElement>(`.orca-tab-mode[data-mode="${from}"]`)].find((b) => b.offsetParent !== null);
-  shown?.focus({ preventScroll: true });
+  if (GROUP_MODES.has(from)) {
+    document.querySelector<HTMLElement>(`#orca-group-tools .orca-group-tool[data-mode="${from}"]`)?.focus({ preventScroll: true });
+    return;
+  }
+  const target =
+    document.querySelector<HTMLElement>(`.orca-pane[data-focused="true"] .orca-pane-tool[data-mode="${from}"]`) ??
+    document.querySelector<HTMLElement>(`.orca-pane .orca-pane-tool[data-mode="${from}"]`);
+  target?.focus({ preventScroll: true });
 }
 
 // Closes the list of projects with its divider, or opens it again (A-23). The divider's ratio is kept, so the list opens at the width it had.
@@ -2839,7 +2879,11 @@ export function initOrca() {
       }
     },
     moved: rereadTabs,
-    watching: watchFiles,
+    watching: () => {
+      watchFiles();
+      drawGroupTools();
+      syncPaneTools(filesShown() ? filesMode() : null);
+    },
     // One draw for the whole delete, not one for each entry whose tabs closed.
     deleted: (here, deleted) => {
       let closed = false;
@@ -2902,12 +2946,17 @@ export function initOrca() {
     saveGroup: saveGroupEdit,
     reorder: reorderGroupTabs,
   });
+  for (const [mode, id, svg] of GROUP_TOOLS) {
+    const button = $(id);
+    button.innerHTML = svg;
+    button.onclick = () => pressGroupTool(mode);
+  }
   initPaneTree($("orca-panes"), {
     plus: (anchor, pane) => {
       focusPane(pane);
       void openStartMenu(anchor);
     },
-    mode: openFilesAndDraw,
+    paneTool: pressPaneTool,
     list: toggleList,
     focus: focusPane,
     move: (tab, pane, edge) => runPaneOp({ kind: "move", tab, pane, edge }),

@@ -39,13 +39,13 @@ describe("orca: files and editor (A-18)", () => {
       path,
       onceId(),
     );
-  const modeBoxes = () =>
+  const fileModeBoxes = () =>
     browser.execute(() =>
-      [...document.querySelectorAll<HTMLElement>(".orca-tabbar .orca-tab-mode, #orca-files-bar .orca-files-mode")]
+      [...document.querySelectorAll<HTMLElement>("#orca-files-bar .orca-files-mode")]
         .filter((e) => e.getClientRects().length > 0)
         .map((e) => {
           const r = e.getBoundingClientRect();
-          return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, inFiles: e.closest("#orca-files") !== null, pressed: e.getAttribute("aria-pressed"), label: e.getAttribute("aria-label") };
+          return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, pressed: e.getAttribute("aria-pressed"), label: e.getAttribute("aria-label") };
         }),
     );
   const type = typeIn;
@@ -927,60 +927,82 @@ describe("orca: files and editor (A-18)", () => {
     expect(await browser.execute(() => getComputedStyle(document.querySelector(".orca-edit-body .tok-keyword")!).color)).toBe("rgb(1, 2, 3)");
   });
 
-  it("shows and hides the file pane via the six mode buttons aligned at the same right-edge coordinates (A-18, #1622)", async () => {
+  it("shows and hides the file pane via the 3-row tool layout (group tools in Row 1, pane tools in Row 3; A-18, #1972)", async () => {
     await openOrca(orcaOverview(sample(), worktrees()), { orca_terminal_read: ["$"] });
     await expect($("#orca-files")).not.toBeDisplayed();
     await expect($("#orca-files-split")).not.toBeDisplayed();
     expect(await count(".orca-files-toggle")).toBe(0);
-    const hidden = await modeBoxes();
-    expect(hidden).toHaveLength(6);
-    expect(hidden.every((b) => !b.inFiles && b.pressed === "false")).toBe(true);
-    expect(hidden.map((b) => b.label)).toEqual(["履歴", "言語サーバー", "データベース", "Jira", "Todo", "ファイル"]);
+    expect(await count(".orca-tabbar .orca-tab-modes")).toBe(0);
+    const groupTools = () =>
+      browser.execute(() =>
+        [...document.querySelectorAll<HTMLElement>("#orca-group-tools .orca-group-tool")]
+          .filter((b) => b.getClientRects().length > 0)
+          .map((b) => [b.dataset.mode, b.getAttribute("aria-label"), b.getAttribute("aria-pressed"), b.querySelector("svg") !== null]),
+      );
+    const paneTools = (pane?: string) =>
+      browser.execute(
+        (p) =>
+          [...document.querySelectorAll<HTMLElement>(p ? `.orca-pane[data-pane="${p}"] .orca-pane-tool` : ".orca-pane-tools .orca-pane-tool")]
+            .filter((b) => b.getClientRects().length > 0)
+            .map((b) => [b.dataset.mode, b.getAttribute("aria-label"), b.getAttribute("aria-pressed"), b.querySelector("svg") !== null]),
+        pane,
+      );
+    expect(await groupTools()).toEqual([
+      ["database", "データベース", "false", true],
+      ["jira", "Jira", "false", true],
+      ["todo", "Todo", "false", true],
+    ]);
+    expect(await paneTools()).toEqual([
+      ["history", "履歴", "false", true],
+      ["files", "ファイル", "false", true],
+      ["server", "言語サーバー", "false", true],
+    ]);
     await mock("orca_files_list", root());
     await selectProject("example-app");
     await filesToggle().click();
     await expect($("#orca-files")).toBeDisplayed();
     await expect($("#orca-files-split")).toBeDisplayed();
-    const shown = await modeBoxes();
+    const shown = await fileModeBoxes();
     expect(shown).toHaveLength(6);
-    expect(shown.every((b) => b.inFiles)).toBe(true);
     expect(shown.map((b) => [b.label, b.pressed])).toEqual([["履歴", "false"], ["言語サーバー", "false"], ["データベース", "false"], ["Jira", "false"], ["Todo", "false"], ["ファイル", "true"]]);
-    // The 6 icons stay at the exact same horizontal coordinates when opened and closed.
-    for (let i = 0; i < 6; i++) {
-      expect(shown[i].left).toBeCloseTo(hidden[i].left, 0);
-      expect(shown[i].right).toBeCloseTo(hidden[i].right, 0);
-    }
+    expect(await paneTools()).toEqual([
+      ["history", "履歴", "false", true],
+      ["files", "ファイル", "true", true],
+      ["server", "言語サーバー", "false", true],
+    ]);
     const box = await browser.execute(() => {
       const r = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
-      return { workRight: r("#orca-work").right, splitLeft: r("#orca-files-split").left, splitRight: r("#orca-files-split").right, filesLeft: r("#orca-files").left, filesRight: r("#orca-files").right, share: r("#orca-files").width / r("#orca-session").width, barTop: r("#orca-files-bar").top, barHeight: r("#orca-files-bar").height, headTop: r("#orca-files-head").top, headBottom: r("#orca-files-head").bottom, tabsTop: r(".orca-tabbar").top, tabs: r(".orca-tabbar").height, lastRight: r("#orca-files-mode-files").right };
+      return { workRight: r("#orca-work").right, splitLeft: r("#orca-files-split").left, splitRight: r("#orca-files-split").right, filesLeft: r("#orca-files").left, filesRight: r("#orca-files").right, share: r("#orca-files").width / r("#orca-session").width, barTop: r("#orca-files-bar").top, barHeight: r("#orca-files-bar").height, headTop: r("#orca-files-head").top, headBottom: r("#orca-files-head").bottom, tabsTop: r(".orca-tabbar").top, tabs: r(".orca-tabbar").height, lastRight: r("#orca-files-mode-files").right, ptabRight: r("#orca-ptabbar").right, gtoolsRight: r("#orca-group-tools .orca-group-tool[data-mode='todo']").right, paneToolsTop: r(".orca-pane-tools").top, tabsBottom: r(".orca-tabbar").bottom };
     });
     expect(box.workRight).toBeLessThanOrEqual(box.splitLeft + 1);
     expect(box.splitRight).toBeLessThanOrEqual(box.filesLeft + 1);
     expect(box.share).toBeCloseTo(0.25, 2);
-    // The upper row is as high as the tab strip and level with it; the heading is under it. The buttons sit at the right end of the row.
+    // The upper row of #orca-files is as high as the tab strip and level with it; the heading is under it. The buttons sit at the right end of the row.
     expect(box.barHeight).toBe(box.tabs);
     expect(box.barTop).toBe(box.tabsTop);
     expect(box.headTop).toBeGreaterThanOrEqual(box.barTop + box.barHeight - 1);
     expect(box.lastRight).toBeLessThanOrEqual(box.filesRight);
     expect(box.filesRight - box.lastRight).toBeCloseTo(6, 0);
+    // Group tools sit at the right end of #orca-ptabbar, and pane tools sit directly under .orca-tabbar.
+    expect(box.ptabRight - box.gtoolsRight).toBeCloseTo(6, 0);
+    expect(box.paneToolsTop).toBeCloseTo(box.tabsBottom, 0);
+    // Closing via filesToggle resets aria-pressed on pane tools.
     await filesToggle().click();
     await expect($("#orca-files")).not.toBeDisplayed();
     await expect($("#orca-files-split")).not.toBeDisplayed();
-    const back = await modeBoxes();
-    expect(back).toHaveLength(6);
-    expect(back.every((b) => !b.inFiles && b.pressed === "false")).toBe(true);
-    const corner = await browser.execute(() => {
-      const bar = document.querySelector(".orca-tabbar")!.getBoundingClientRect();
-      const last = document.querySelector('.orca-tabbar .orca-tab-modes:not([hidden]) .orca-tab-mode[data-mode="files"]')!.getBoundingClientRect();
-      const plus = document.querySelector(".orca-plus")!.getBoundingClientRect();
-      return { barRight: bar.right, lastRight: last.right, plusRight: plus.right };
-    });
-    expect(corner.lastRight).toBeLessThanOrEqual(corner.barRight);
-    expect(corner.barRight - corner.lastRight).toBeCloseTo(6, 0);
-    expect(corner.lastRight).toBeGreaterThan(corner.plusRight);
+    expect(await paneTools()).toEqual([
+      ["history", "履歴", "false", true],
+      ["files", "ファイル", "false", true],
+      ["server", "言語サーバー", "false", true],
+    ]);
+    // body.menu-todo-off hides the Todo button in #orca-group-tools.
+    await browser.execute(() => document.body.classList.add("menu-todo-off"));
+    expect((await groupTools()).map(([mode]) => mode)).toEqual(["database", "jira"]);
+    await browser.execute(() => document.body.classList.remove("menu-todo-off"));
+    expect((await groupTools()).map(([mode]) => mode)).toEqual(["database", "jira", "todo"]);
   });
 
-  it("moves the focus between the tab strip and the file pane's top row when opening and closing by pressing the mode button", async () => {
+  it("moves focus between the toolbars and the file pane's top row when opening and closing (A-18, #1972)", async () => {
     await openOrca(orcaOverview(sample(), worktrees()), { orca_terminal_read: ["$"] });
     await mock("orca_files_list", root());
     await selectProject("example-app");
@@ -992,93 +1014,81 @@ describe("orca: files and editor (A-18)", () => {
         b.focus();
         b.click();
         const a = document.activeElement as HTMLElement | null;
-        return { files: a?.closest("#orca-files") !== null, tabs: a?.closest(".orca-tabbar") !== null, id: a?.id ?? "", mode: a?.dataset.mode ?? "" };
+        return { files: a?.closest("#orca-files") !== null, paneTools: a?.closest(".orca-pane-tools") !== null, groupTools: a?.closest("#orca-group-tools") !== null, id: a?.id ?? "", mode: a?.dataset.mode ?? "" };
       }, selector);
-    const shown = await pressFocused('.orca-tabbar .orca-tab-modes:not([hidden]) .orca-tab-mode[data-mode="files"]');
+    const shown = await pressFocused('.orca-pane-tools .orca-pane-tool[data-mode="files"]');
     await expect($("#orca-files")).toBeDisplayed();
-    expect(shown).toEqual({ files: true, tabs: false, id: "orca-files-mode-files", mode: "" });
+    expect(shown).toEqual({ files: true, paneTools: false, groupTools: false, id: "orca-files-mode-files", mode: "" });
     const hidden = await pressFocused("#orca-files-mode-files");
     await expect($("#orca-files")).not.toBeDisplayed();
-    expect(hidden).toEqual({ files: false, tabs: true, id: "", mode: "files" });
+    expect(hidden).toEqual({ files: false, paneTools: true, groupTools: false, id: "", mode: "files" });
+    // Group tool opens and returns focus to #orca-group-tools on close.
+    const dbShown = await pressFocused('#orca-group-tools .orca-group-tool[data-mode="database"]');
+    await expect($("#orca-files")).toBeDisplayed();
+    expect(dbShown).toEqual({ files: true, paneTools: false, groupTools: false, id: "orca-files-mode-database", mode: "" });
+    await expect($('#orca-group-tools .orca-group-tool[data-mode="database"]')).toHaveAttribute("aria-pressed", "true");
+    const dbHidden = await pressFocused("#orca-files-mode-database");
+    await expect($("#orca-files")).not.toBeDisplayed();
+    expect(dbHidden).toEqual({ files: false, paneTools: false, groupTools: true, id: "orca-group-tool-database", mode: "database" });
+    await expect($('#orca-group-tools .orca-group-tool[data-mode="database"]')).toHaveAttribute("aria-pressed", "false");
   });
 
-  it("has the six icons of the parts at the right end of the tab strip while the file pane is hidden, and opens the pane on the part that one names (A-18)", async () => {
+  it("opens, switches, and toggles file pane modes via pane tools and group tools (A-18, #1972)", async () => {
     await openOrca(orcaOverview(sample(), worktrees()), { orca_terminal_read: ["$"], orca_files_list: root(), orca_files_ignored: rootIgnored, ...historyFixtures() });
     await selectProject("example-app");
     await expect(selectedTab()).toBeDisplayed();
-    const icons = () =>
-      browser.execute(() =>
-        [...document.querySelectorAll<HTMLElement>(".orca-tabbar .orca-tab-mode")].filter((b) => b.getClientRects().length > 0).map((b) => [b.getAttribute("aria-label"), b.getAttribute("aria-pressed"), b.querySelector("svg") !== null]),
-      );
-    const names = ["履歴", "言語サーバー", "データベース", "Jira", "Todo", "ファイル"];
-    expect(await icons()).toEqual(names.map((n) => [n, "false", true]));
-    const place = await browser.execute(() => {
-      const r = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
-      const all = [...document.querySelectorAll(".orca-tabbar .orca-tab-mode")].map((b) => b.getBoundingClientRect());
-      return { plusRight: r(".orca-plus").right, first: all[0].left, last: all[all.length - 1].right, barRight: r(".orca-tabbar").right };
-    });
-    expect(place.first).toBeGreaterThanOrEqual(place.plusRight);
-    expect(place.last).toBeLessThanOrEqual(place.barRight);
-    expect(place.barRight - place.last).toBeCloseTo(6, 0);
     await expect($("#orca-files")).not.toBeDisplayed();
-    // The press opens the pane on that part, the icons go, and the focus goes to the icon of the same part in the top row.
-    await $('.orca-tabbar .orca-tab-mode[aria-label="履歴"]').click();
+    // Pressing history in .orca-pane-tools opens #orca-files on history and sets aria-pressed.
+    await $('.orca-pane-tools .orca-pane-tool[data-mode="history"]').click();
     await expect($("#orca-files")).toBeDisplayed();
     await expect(paneMode("履歴")).toHaveAttribute("aria-pressed", "true");
     await expect(paneMode("ファイル")).toHaveAttribute("aria-pressed", "false");
+    await expect($('.orca-pane-tools .orca-pane-tool[data-mode="history"]')).toHaveAttribute("aria-pressed", "true");
     await expect($("#orca-history")).toBeDisplayed();
     await expect($("#orca-files-tree")).not.toBeDisplayed();
-    expect(await icons()).toEqual([]);
     expect(await browser.execute(() => document.activeElement?.id)).toBe("orca-files-mode-history");
-    // Pressing the active icon again closes the pane and moves focus back to the corner pane's icon of that part.
-    await paneMode("履歴").click();
+    // Pressing the active history button again closes the pane and moves focus back to .orca-pane-tools.
+    await $('.orca-pane-tools .orca-pane-tool[data-mode="history"]').click();
     await expect($("#orca-files")).not.toBeDisplayed();
-    expect(await icons()).toHaveLength(6);
     expect(await browser.execute(() => (document.activeElement as HTMLElement | null)?.dataset.mode)).toBe("history");
-    // The part that is chosen already still opens the pane.
-    await $('.orca-tabbar .orca-tab-mode[aria-label="履歴"]').click();
+    // Pressing files opens files; pressing jira switches to jira and syncs aria-pressed across both toolbars.
+    await $('.orca-pane-tools .orca-pane-tool[data-mode="files"]').click();
     await expect($("#orca-files")).toBeDisplayed();
-    await expect($("#orca-history")).toBeDisplayed();
-    await paneMode("履歴").click();
-    await $('.orca-tabbar .orca-tab-mode[aria-label="ファイル"]').click();
-    await expect($("#orca-files")).toBeDisplayed();
-    await expect(paneMode("ファイル")).toHaveAttribute("aria-pressed", "true");
     await expect($("#orca-files-tree")).toBeDisplayed();
-    await expect($("#orca-history")).not.toBeDisplayed();
+    await expect($('.orca-pane-tools .orca-pane-tool[data-mode="files"]')).toHaveAttribute("aria-pressed", "true");
+    await $('#orca-group-tools .orca-group-tool[data-mode="jira"]').click();
+    await expect($("#orca-jira")).toBeDisplayed();
+    await expect($('.orca-pane-tools .orca-pane-tool[data-mode="files"]')).toHaveAttribute("aria-pressed", "false");
+    await expect($('#orca-group-tools .orca-group-tool[data-mode="jira"]')).toHaveAttribute("aria-pressed", "true");
+    // Pressing active jira in #orca-group-tools toggles #orca-files closed.
+    await $('#orca-group-tools .orca-group-tool[data-mode="jira"]').click();
+    await expect($("#orca-files")).not.toBeDisplayed();
+    await expect($('#orca-group-tools .orca-group-tool[data-mode="jira"]')).toHaveAttribute("aria-pressed", "false");
   });
 
-  it("puts the mode icons in the pane in the top right corner only", async () => {
-    const two = orcaOverview(sample(), worktrees(), { terminals: [orcaTerminal("example-app", "zsh")] });
-    const side = layout({ kind: "split", direction: "row", children: [pane("p1", [claude]), pane("p2", [zsh])], sizes: [0.5, 0.5] }, "p1");
-    await openOrca(two, { orca_terminal_read: ["$"], orca_panes: side });
-    await selectProject("example-app");
-    await waitForCount(".orca-pane", 2);
-    expect(await modeBoxes()).toHaveLength(6);
-    await expect($('.orca-pane[data-pane="p1"] .orca-tab-modes')).not.toBeDisplayed();
-    await expect($('.orca-pane[data-pane="p2"] .orca-tab-modes')).toBeDisplayed();
-    const stacked = layout({ kind: "split", direction: "column", children: [pane("p1", [claude]), pane("p2", [zsh])], sizes: [0.5, 0.5] }, "p1");
-    await openOrca(two, { orca_terminal_read: ["$"], orca_panes: stacked });
-    await selectProject("example-app");
-    await waitForCount(".orca-pane", 2);
-    expect(await modeBoxes()).toHaveLength(6);
-    await expect($('.orca-pane[data-pane="p1"] .orca-tab-modes')).toBeDisplayed();
-    await expect($('.orca-pane[data-pane="p2"] .orca-tab-modes')).not.toBeDisplayed();
-  });
-
-  it("keeps the focused split pane when opening and closing the file pane via the corner pane's mode icon (#1625)", async () => {
+  it("renders .orca-pane-tools under every split pane's tab bar and focuses that pane when clicked (#1972)", async () => {
     const two = orcaOverview(sample(), worktrees(), { terminals: [orcaTerminal("example-app", "zsh")] });
     const side = layout({ kind: "split", direction: "row", children: [pane("p1", [claude]), pane("p2", [zsh])], sizes: [0.5, 0.5] }, "p1");
     await openOrca(two, { orca_terminal_read: ["$"], orca_panes: side, orca_files_list: root(), orca_files_ignored: rootIgnored });
     await selectProject("example-app");
     await waitForCount(".orca-pane", 2);
+    await expect($('.orca-pane[data-pane="p1"] .orca-pane-tools')).toBeDisplayed();
+    await expect($('.orca-pane[data-pane="p2"] .orca-pane-tools')).toBeDisplayed();
     await expect($('.orca-pane[data-pane="p1"]')).toHaveAttribute("data-focused", "true");
     await expect($('.orca-pane[data-pane="p2"]')).toHaveAttribute("data-focused", "false");
-    // Opening the file pane from the corner pane's mode icon keeps split-pane focus on p1.
-    await $('.orca-pane[data-pane="p2"] .orca-tab-mode[data-mode="files"]').click();
+    // Open files from p1: p1's files tool is pressed, p2's is not.
+    await $('.orca-pane[data-pane="p1"] .orca-pane-tool[data-mode="files"]').click();
     await expect($("#orca-files")).toBeDisplayed();
-    await expect($('.orca-pane[data-pane="p1"]')).toHaveAttribute("data-focused", "true");
-    await expect($('.orca-pane[data-pane="p2"]')).toHaveAttribute("data-focused", "false");
-    // Closing the file pane moves DOM focus to the corner pane's mode icon without switching split-pane focus to p2.
+    await expect($('.orca-pane[data-pane="p1"] .orca-pane-tool[data-mode="files"]')).toHaveAttribute("aria-pressed", "true");
+    await expect($('.orca-pane[data-pane="p2"] .orca-pane-tool[data-mode="files"]')).toHaveAttribute("aria-pressed", "false");
+    // Clicking p2's files tool focuses p2 and keeps #orca-files open (switching pressed state to p2).
+    await $('.orca-pane[data-pane="p2"] .orca-pane-tool[data-mode="files"]').click();
+    await expect($("#orca-files")).toBeDisplayed();
+    await expect($('.orca-pane[data-pane="p1"]')).toHaveAttribute("data-focused", "false");
+    await expect($('.orca-pane[data-pane="p2"]')).toHaveAttribute("data-focused", "true");
+    await expect($('.orca-pane[data-pane="p1"] .orca-pane-tool[data-mode="files"]')).toHaveAttribute("aria-pressed", "false");
+    await expect($('.orca-pane[data-pane="p2"] .orca-pane-tool[data-mode="files"]')).toHaveAttribute("aria-pressed", "true");
+    // Closing #orca-files returns DOM focus to the focused pane (p2)'s files tool.
     await $("#orca-files-mode-files").click();
     await expect($("#orca-files")).not.toBeDisplayed();
     const active = await browser.execute(() => {
@@ -1086,9 +1096,7 @@ describe("orca: files and editor (A-18)", () => {
       return { pane: a?.closest<HTMLElement>(".orca-pane")?.dataset.pane ?? null, mode: a?.dataset.mode ?? null };
     });
     expect(active).toEqual({ pane: "p2", mode: "files" });
-    await expect($('.orca-pane[data-pane="p1"]')).toHaveAttribute("data-focused", "true");
-    await expect($('.orca-pane[data-pane="p2"]')).toHaveAttribute("data-focused", "false");
-    expect((await callsOf("orca_panes")).filter((c) => (c as { op?: { kind?: string } }).op?.kind === "focus")).toEqual([]);
+    await expect($('.orca-pane[data-pane="p2"]')).toHaveAttribute("data-focused", "true");
   });
 
   it("shows the heading of the selected session's worktree, reads its root, and draws the folders first, with the ignored ones in italics once git has answered", async () => {
