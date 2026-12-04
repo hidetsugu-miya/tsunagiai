@@ -29,6 +29,7 @@ import type { PaneNode } from "./bindings/PaneNode";
 import type { PaneOp } from "./bindings/PaneOp";
 import type { PopoutFiles } from "./bindings/PopoutFiles";
 import type { PopoutTab } from "./bindings/PopoutTab";
+import type { TeammateStarted } from "./bindings/TeammateStarted";
 import { closeUsagePopup } from "./ai-usage-tiles.js";
 import { $, composing, tag } from "./dom.js";
 import { periodMs } from "./e2e-timers.js";
@@ -2593,27 +2594,58 @@ function chooseWorktree(anchor: Element, key: string, environment: string | null
   else openWorktreeDialog(anchor, mine, null, act);
 }
 
-// Adds `target` to the currently selected group when launching from `+` in another project outside it: appends to a persisted group or creates a persistent group named after the current solo project.
-async function ensureInCurrentGroup(targetKey: string, targetEnv: string | null, fallbackPath: string) {
-  if (projectKey === null) return;
-  const fromKey = projectKey;
-  const fromEnv = projectPlace(fromKey);
-  if (fromKey === targetKey && fromEnv === targetEnv) return;
+// Adds `target` to `from`'s group: appends to a persisted group or creates a persistent group named after `from` when solo.
+async function ensureInGroup(fromKey: string, fromEnv: string | null, targetKey: string | null, targetEnv: string | null, fallbackPath: string, fallbackFromPath?: string) {
+  if (targetKey !== null && fromKey === targetKey && fromEnv === targetEnv) return;
   const fromGroup = groupOfProject(fromEnv, fromKey);
-  const targetGroup = groupOfProject(targetEnv, targetKey);
-  const targetPath = targetGroup?.path ?? projectPathOf(targetEnv, targetKey) ?? fallbackPath;
+  const targetGroup = targetKey !== null ? groupOfProject(targetEnv, targetKey) : null;
+  const targetPath = targetGroup?.path ?? (targetKey !== null ? projectPathOf(targetEnv, targetKey) : null) ?? fallbackPath;
   if (fromGroup !== null) {
     if (targetGroup?.name === fromGroup.name) return;
     await addProjectToGroup(fromGroup.name, { environment: targetEnv, path: targetPath });
     return;
   }
-  const fromPath = projectPathOf(fromEnv, fromKey);
+  const fromPath = projectPathOf(fromEnv, fromKey) ?? fallbackFromPath ?? null;
   if (fromPath === null) return;
   const fromName = mix.projects.find((p) => p.key === fromKey && placeOf(p) === fromEnv)?.name ?? fromKey;
   await createProjectGroup(fromName, null, [
     { environment: fromEnv, path: fromPath },
     { environment: targetEnv, path: targetPath },
   ]);
+}
+
+// Adds `target` to the currently selected group when launching from `+` in another project outside it: appends to a persisted group or creates a persistent group named after the current solo project.
+async function ensureInCurrentGroup(targetKey: string, targetEnv: string | null, fallbackPath: string) {
+  if (projectKey === null) return;
+  await ensureInGroup(projectKey, projectPlace(projectKey), targetKey, targetEnv, fallbackPath);
+}
+
+// Puts a teammate started via MCP (`teammate_start`, A-59, #1979) into the calling session's group without changing the currently selected tab.
+async function handleTeammateStarted(payload: TeammateStarted) {
+  if (!payload.callerTerminal) return;
+  const caller =
+    mix.rows.find((r) => r.handle === payload.callerTerminal && r.projectKey !== "") ??
+    mix.terminals.find((t) => t.handle === payload.callerTerminal && t.projectKey !== "");
+  if (caller === undefined) return;
+  const fromKey = caller.projectKey;
+  const fromEnv = placeOf(caller);
+  const targetEnv = payload.environment ?? null;
+  const cleanPath = payload.project.replace(/\/+$/, "") || "/";
+  const targetWorktree = mix.worktrees.find((w) => placeOf(w) === targetEnv && (w.path.replace(/\/+$/, "") || "/") === cleanPath && w.projectKey !== "");
+  const targetKey = targetWorktree?.projectKey ?? null;
+  if (targetKey === fromKey && targetEnv === fromEnv) return;
+  if (targetKey === null && fromEnv === targetEnv && (caller.path.replace(/\/+$/, "") || "/") === cleanPath) return;
+  try {
+    await ensureInGroup(fromKey, fromEnv, targetKey, targetEnv, cleanPath, caller.path);
+  } catch (e) {
+    showFailure("orca", e);
+    return;
+  }
+  if (targetKey !== null && !openProjects.some((p) => sameProject(p, targetKey, targetEnv))) {
+    openProjects = [...openProjects, { environment: targetEnv, projectKey: targetKey }];
+    persistSelection();
+    draw();
+  }
 }
 
 // Asks for the name of the scratchpad file in the worktree at `path` (A-29). The file opens in the target project (joining the current group if outside it); a selection made meanwhile leaves it made and not opened.
@@ -2904,6 +2936,11 @@ export function initOrca() {
     draw();
   });
   initProjectGroups();
+  window.__TAURI__.event
+    .listen<TeammateStarted>("teammate-started", ({ payload }) => {
+      void handleTeammateStarted(payload);
+    })
+    .catch((e) => logError("orca", e));
   void loadProjectLabels();
   void loadTitles();
   void maybeRestoreSelection();

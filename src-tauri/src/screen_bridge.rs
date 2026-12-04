@@ -105,6 +105,8 @@ pub enum Request {
         name: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         environment: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        caller_terminal: Option<String>,
     },
     /// Starts a teammate in each project of the group `group` that has no Claude session running (A-59, #1941): no screen is asked, Rust reads the group and the lists of Orca (`teammate::start_group_here`); the answer's one field `result` is the JSON of `teammate::GroupStart`.
     ProjectGroupStart { group: String, prompt: String },
@@ -631,14 +633,17 @@ pub fn start(app: AppHandle, dir: PathBuf) {
                     prompt,
                     name,
                     environment,
+                    caller_terminal,
                 } = &request
                 {
                     return teammate_answer(
                         crate::teammate::start_here(
+                            &app,
                             project,
                             prompt,
                             name.as_deref(),
                             environment.as_deref(),
+                            caller_terminal.as_deref(),
                         )
                         .await,
                     );
@@ -1073,6 +1078,7 @@ mod tests {
             prompt: prompt.into(),
             name: name.map(str::to_owned),
             environment: None,
+            caller_terminal: None,
         }
     }
 
@@ -1082,6 +1088,7 @@ mod tests {
             prompt: "p".into(),
             name: None,
             environment: Some(environment.into()),
+            caller_terminal: None,
         }
     }
 
@@ -1111,6 +1118,20 @@ mod tests {
         assert_eq!(
             serde_json::to_string(&teammate_in("pc")).unwrap(),
             r#"{"op":"teammate_start","project":"/srv/a","prompt":"p","name":null,"environment":"pc"}"#
+        );
+        // `caller_terminal` is optional and omitted when None.
+        let with_caller = Request::TeammateStart {
+            project: "/w/a".into(),
+            prompt: "p".into(),
+            name: Some("n".into()),
+            environment: None,
+            caller_terminal: Some("term_abc".into()),
+        };
+        let with_caller_json = r#"{"op":"teammate_start","project":"/w/a","prompt":"p","name":"n","caller_terminal":"term_abc"}"#;
+        assert_eq!(parse(with_caller_json).unwrap(), with_caller);
+        assert_eq!(
+            serde_json::to_string(&with_caller).unwrap(),
+            with_caller_json
         );
         for bad in [
             r#"{"op":"teammate_start","prompt":"p"}"#,
