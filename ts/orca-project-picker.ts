@@ -1,7 +1,7 @@
-// The rows of a project and the field of the search of the list pane (A-8, A-19), and the popup of the plus of the upper row of project tabs (A-57), which draws the same rows and the same field.
-// The list pane (ts/orca.ts) and the popup both take the row from `projectButton`, so that a change of a row is one change.
+// The rows of a project and the field of the search of the list pane (A-8, A-19), and the modal of the plus of the upper row of project tabs (A-57), which draws the same rows and the same field.
+// The list pane (ts/orca.ts) and the modal both take the row from `projectButton`, so that a change of a row is one change.
 import { composing, partMatcher, tag } from "./dom.js";
-import { CLOSE_SVG, FOLDER_PLUS_SVG, SEARCH_SVG } from "./icons.js";
+import { CHECK_SVG, CLOSE_SVG, FOLDER_PLUS_SVG, SEARCH_SVG } from "./icons.js";
 import { closeMenu, showMenu } from "./menu.js";
 import type { GroupOf } from "./project-groups.js";
 
@@ -62,10 +62,22 @@ export function projectButton(project: ProjectRow, re: RegExp | null) {
   return row;
 }
 
-// The popup under the plus of the upper row (A-57): the field of the list pane's search (the magnifier, the text, the button that clears it) over the rows of `projects`, narrowed by the text, and a footer button to add a new project (A-38). ↓ and ↑ move the row the keys are on, Enter picks it, and Escape and a press elsewhere close the popup (`menu.ts`). A pick closes it and calls `pick`.
-export function openProjectPicker(anchor: Element, projects: ProjectRow[], pick: (project: ProjectRow) => void, addProject?: () => void) {
+// What the modal takes besides the rows. `multiple`: the rows are checked and gather in the right column, and the button 「開く」 hands them all over (A-57); else the modal is the left column alone and a press on a row hands that one over and closes it (A-16). `groupName` gives the name the group of two or more will have, from the name of the first (the footer says it); `addProject` adds the footer button of A-38.
+export interface PickerOptions {
+  multiple?: boolean;
+  groupName?: (first: string) => string;
+  addProject?: () => void;
+}
+
+const idOf = (p: ProjectRow) => `${p.environment ?? ""}\n${p.key}`;
+
+// The modal of the plus of the upper row (A-57), in the middle of the window (`showMenu` with `modal`): on the left the field of the list pane's search (the magnifier, the text, the button that clears it) and, only while a text is typed, the rows of `projects` that it matches; on the right the projects picked (`multiple`); at the bottom the footer with the button to add a new project (A-38), the name of the group and the button 「開く」. ↓ and ↑ move the row the keys are on, and Space (once a key moved it; before that it is a letter of the text) picks it or takes it off, Enter presses 「開く」, and Escape and a press on the dimmed screen close the modal (`menu.ts`). `pick` is called with the projects, in the order they were picked, and the name of the group they go in, after the modal closed.
+export function openProjectPicker(anchor: Element, projects: ProjectRow[], pick: (picked: ProjectRow[], groupName: string) => void, options: PickerOptions = {}) {
+  const multiple = options.multiple === true;
+  const groupNameOf = (first: ProjectRow) => options.groupName?.(first.name) ?? first.name;
   const pop = tag("div", "project-picker");
   pop.setAttribute("role", "menu");
+  pop.dataset.multiple = String(multiple);
   const field = tag("div", "picker-search");
   field.setAttribute("role", "search");
   field.innerHTML = SEARCH_SVG;
@@ -82,24 +94,46 @@ export function openProjectPicker(anchor: Element, projects: ProjectRow[], pick:
   clear.hidden = true;
   field.append(input, clear);
   const list = tag("div", "project-picker-list");
-  pop.append(field, list);
-  if (addProject !== undefined) {
+  const left = tag("div", "picker-left");
+  left.append(field, list);
+  const cols = tag("div", "picker-cols");
+  cols.append(left);
+  pop.append(cols);
+  // The projects picked, in the order they were picked.
+  let chosen: ProjectRow[] = [];
+  const chosenHead = tag("h3", "picker-chosen-head");
+  const chosenList = tag("div", "picker-chosen-list");
+  const group = tag("span", "picker-group");
+  const open = tag("button", "text-btn primary picker-open", "開く");
+  open.type = "button";
+  if (multiple) {
+    const right = tag("div", "picker-right");
+    right.append(chosenHead, chosenList);
+    cols.append(right);
+  }
+  if (multiple || options.addProject !== undefined) {
     const foot = tag("div", "project-picker-foot");
-    const addBtn = tag("button", "project-picker-add");
-    addBtn.type = "button";
-    addBtn.setAttribute("role", "menuitem");
-    addBtn.innerHTML = FOLDER_PLUS_SVG;
-    addBtn.append(tag("span", "", "新しいプロジェクトを追加"));
-    addBtn.onclick = () => {
-      closeMenu();
-      addProject();
-    };
-    foot.append(addBtn);
+    const addProject = options.addProject;
+    if (addProject !== undefined) {
+      const addBtn = tag("button", "project-picker-add");
+      addBtn.type = "button";
+      addBtn.setAttribute("role", "menuitem");
+      addBtn.innerHTML = FOLDER_PLUS_SVG;
+      addBtn.append(tag("span", "", "新しいプロジェクトを追加"));
+      addBtn.onclick = () => {
+        closeMenu();
+        addProject();
+      };
+      foot.append(addBtn);
+    }
+    if (multiple) foot.append(group, open);
     pop.append(foot);
   }
   // The rows the text leaves, and the one the keys are on (the first, until a key moves it; a change of the text puts it on the first again).
-  let shown = projects;
+  let shown: ProjectRow[] = [];
   let at = 0;
+  // Whether a key moved the row since the text last changed: only then Space picks the row.
+  let moved = false;
   const buttons = () => [...list.querySelectorAll<HTMLElement>(".orca-project")];
   const mark = (scroll: boolean) => {
     buttons().forEach((b, i) => {
@@ -109,23 +143,70 @@ export function openProjectPicker(anchor: Element, projects: ProjectRow[], pick:
       } else delete b.dataset.cursor;
     });
   };
-  const take = (project: ProjectRow) => {
+  const isChosen = (project: ProjectRow) => chosen.some((c) => idOf(c) === idOf(project));
+  // The check at the left of a row and its state, which a change of the picks sets without drawing the rows again (the list keeps its scroll).
+  const setChecked = (row: HTMLElement, on: boolean) => {
+    row.setAttribute("aria-checked", String(on));
+    const box = row.querySelector<HTMLElement>(".picker-check")!;
+    box.dataset.checked = String(on);
+    box.innerHTML = on ? CHECK_SVG : "";
+  };
+  const drawChosen = () => {
+    if (!multiple) return;
+    buttons().forEach((row, i) => {
+      setChecked(row, isChosen(shown[i]));
+    });
+    chosenHead.textContent = `選んだプロジェクト（${chosen.length}）`;
+    chosenList.replaceChildren(
+      ...chosen.map((project) => {
+        const item = tag("div", "picker-chosen-row");
+        item.dataset.key = project.key;
+        const name = tag("span", "picker-chosen-name", project.name);
+        name.title = project.name;
+        item.append(name);
+        if (project.environment !== null) item.append(environmentChip(project.environment));
+        const off = tag("button", "icon-btn");
+        off.type = "button";
+        off.setAttribute("aria-label", `${project.name} を外す`);
+        off.innerHTML = CLOSE_SVG;
+        off.onclick = () => toggle(project);
+        item.append(off);
+        return item;
+      }),
+    );
+    group.hidden = chosen.length < 2;
+    group.textContent = chosen.length < 2 ? "" : `グループ「${groupNameOf(chosen[0])}」`;
+    open.disabled = chosen.length === 0;
+  };
+  const toggle = (project: ProjectRow) => {
+    chosen = isChosen(project) ? chosen.filter((c) => idOf(c) !== idOf(project)) : [...chosen, project];
+    drawChosen();
+    input.focus();
+  };
+  const take = (picked: ProjectRow[]) => {
     closeMenu();
-    pick(project);
+    pick(picked, picked.length === 1 ? picked[0].name : groupNameOf(picked[0]));
   };
   const draw = () => {
     const re = partMatcher(input.value);
-    shown = re === null ? projects : projects.filter((p) => re.test(p.name));
+    shown = re === null ? [] : projects.filter((p) => re.test(p.name));
     clear.hidden = input.value === "";
-    if (shown.length === 0) {
-      list.replaceChildren(tag("div", "feed-empty", re === null ? "プロジェクトがありません" : "一致するプロジェクトがありません"));
+    if (projects.length === 0 || (re !== null && shown.length === 0)) {
+      list.replaceChildren(tag("div", "feed-empty", projects.length === 0 ? "プロジェクトがありません" : "一致するプロジェクトがありません"));
       return;
     }
     list.replaceChildren(
       ...shown.map((project) => {
         const row = projectButton(project, re);
-        row.setAttribute("role", "menuitem");
-        row.onclick = () => take(project);
+        if (multiple) {
+          row.setAttribute("role", "menuitemcheckbox");
+          row.prepend(tag("span", "picker-check"));
+          setChecked(row, isChosen(project));
+          row.onclick = () => toggle(project);
+        } else {
+          row.setAttribute("role", "menuitem");
+          row.onclick = () => take([project]);
+        }
         return row;
       }),
     );
@@ -133,27 +214,38 @@ export function openProjectPicker(anchor: Element, projects: ProjectRow[], pick:
   };
   input.oninput = () => {
     at = 0;
+    moved = false;
     draw();
   };
   input.onkeydown = (e) => {
     if (composing(e)) return;
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
+      moved = true;
       at = Math.min(shown.length - 1, Math.max(0, at + (e.key === "ArrowDown" ? 1 : -1)));
       mark(true);
-    } else if (e.key === "Enter") {
+    } else if (e.key === " " && multiple && moved) {
       e.preventDefault();
       const hit = shown[at];
-      if (hit !== undefined) take(hit);
+      if (hit !== undefined) toggle(hit);
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      if (multiple) open.click();
+      else if (shown[at] !== undefined) take([shown[at]]);
     }
+  };
+  open.onclick = () => {
+    if (chosen.length > 0) take(chosen);
   };
   clear.onclick = () => {
     input.value = "";
     at = 0;
+    moved = false;
     draw();
     input.focus();
   };
   draw();
-  showMenu(anchor, pop);
+  drawChosen();
+  showMenu(anchor, pop, undefined, undefined, true);
   input.focus();
 }

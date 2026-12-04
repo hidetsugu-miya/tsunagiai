@@ -2312,7 +2312,7 @@ function dropTabToGroupBar(gpaneId: string, tabId: string, x: number, y: number)
   };
 }
 
-// The plus of the upper row: the projects that are not open, in the order of the list pane's search (the running ones first), drawn as the list pane draws them with its search field, and a footer button to add a new project (A-38). A pick opens the project's group tab and selects it (A-57, A-58).
+// The plus of the upper row: a modal (A-57) of the projects that are not open, in the order of the list pane's search (the running ones first), drawn as the list pane draws them with its search field, with a footer button to add a new project (A-38). One project opens its group tab and selects it; two or more open in one group tab, made after the first (A-57, A-58).
 function openProjectMenu(anchor: Element) {
   const open = new Set(openProjects.map((p) => groupKey(p.environment, p.projectKey)));
   const rows = projectRows();
@@ -2320,12 +2320,44 @@ function openProjectMenu(anchor: Element) {
     .filter((p) => !open.has(groupKey(placeOf(p), p.key)))
     .map((p) => ({ key: p.key, name: p.name, environment: placeOf(p), group: groupOfProject(placeOf(p), p.key), label: labelNode(placeOf(p), p.key) }));
   const addEnvs = view !== null && view.target !== null && view.environments.includes(view.target) ? [view.target] : [];
-  openProjectPicker(
-    anchor,
-    projects,
-    (p) => selectProject(p.key),
-    () => openAddProject(anchor, addEnvs, () => void load("full", true)),
-  );
+  openProjectPicker(anchor, projects, (picked, groupName) => void openPickedProjects(picked, groupName), {
+    multiple: true,
+    groupName: freeGroupName,
+    addProject: () => openAddProject(anchor, addEnvs, () => void load("full", true)),
+  });
+}
+
+// The name of the group that two or more projects picked go in, made after `name` (the first of them): `name` itself, else `name 2`, `name 3` and so on, the first that no group has.
+function freeGroupName(name: string) {
+  const used = new Set([...groupMap(mix.worktrees).values()].map((g) => g.name));
+  let free = name;
+  for (let n = 2; used.has(free); n++) free = `${name} ${n}`;
+  return free;
+}
+
+// Opens what the modal of the plus picked: one project as its own tab, two or more as the members of a new group named `groupName`, in one group tab, which is selected on the first project.
+async function openPickedProjects(picked: { key: string; name: string; environment: string | null }[], groupName: string) {
+  if (picked.length === 1) {
+    selectProject(picked[0].key);
+    return;
+  }
+  const members: GroupProject[] = [];
+  for (const p of picked) {
+    const path = projectPathOf(p.environment, p.key);
+    if (path === null) {
+      showFailure("orca", "プロジェクトのパスが見つかりません");
+      return;
+    }
+    members.push({ environment: p.environment, path });
+  }
+  try {
+    await createProjectGroup(groupName, null, members);
+  } catch (e) {
+    showFailure("orca", e);
+    return;
+  }
+  openProjects = [...openProjects, ...picked.filter((p) => !openProjects.some((o) => sameProject(o, p.key, p.environment))).map((p) => ({ environment: p.environment, projectKey: p.key }))];
+  selectProject(picked[0].key);
 }
 
 // Brings an open group popout window to the front if `key` belongs to it; returns true when focused.
@@ -2900,7 +2932,7 @@ async function openStartMenu(anchor: Element, chosen?: { key: string; environmen
       group: groupOfProject(placeOf(p), p.key),
       label: labelNode(placeOf(p), p.key),
     }));
-    openProjectPicker(anchor, projects, (picked) => void openStartMenu(anchor, { key: picked.key, environment: picked.environment }));
+    openProjectPicker(anchor, projects, ([picked]) => void openStartMenu(anchor, { key: picked.key, environment: picked.environment }));
   };
   const row = (label: string, icon: string, pick: (worktree: OrcaWorktree) => unknown): MenuItem => ({ label, color: "var(--accent)", icon, current: false, pick: () => void chooseWorktree(anchor, target.key, place, pick) });
   const rows: MenuItem[] = [

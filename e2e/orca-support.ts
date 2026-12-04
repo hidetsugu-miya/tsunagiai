@@ -107,7 +107,7 @@ export const filesToggle = () =>
 
 export const project = (name: string) => $(`//*[@id="orca-list"]//button[contains(@class,"orca-project")][.//span[@class="orca-project-name"][. = "${name}"]]`);
 
-// Selects a project by name: clicks its open tab in the upper row, else its row in the stopped list when open, else opens the upper-row `+` picker and picks it.
+// Selects a project by name: clicks its open tab in the upper row, else its row in the stopped list when open, else opens the upper-row `+` picker, types the name (the picker draws no row for an empty field), checks the row and presses 「開く」.
 export async function selectProject(name: string) {
   const openTab = $(`//*[@id="orca-ptabs"]//div[contains(@class,"orca-ptab")][.//span[@class="orca-ptab-title"][. = "${name}"]]//button[contains(@class,"orca-ptab-btn")]`);
   const stopped = $(`//*[@id="orca-stopped-feed"]//button[contains(@class,"orca-project")][.//span[@class="orca-project-name"][. = "${name}"]]`);
@@ -123,7 +123,10 @@ export async function selectProject(name: string) {
   }
   await browser.waitUntil(async () => {
     if (await openTab.isExisting()) return true;
-    if (!(await $(".project-picker").isExisting())) await $("#orca-ptabbar .orca-pplus").click();
+    if (!(await $(".project-picker").isExisting())) {
+      await $("#orca-ptabbar .orca-pplus").click();
+      await $(".project-picker input").setValue(name);
+    }
     if (await pickerItem.isExisting()) return true;
     if (await $(".project-picker").isExisting()) await browser.keys("\u{E00C}");
     return false;
@@ -133,6 +136,7 @@ export async function selectProject(name: string) {
     return;
   }
   await pickerItem.click();
+  await $(".project-picker .picker-open").click();
 }
 
 // The source view of a file in the editor (A-18) is CodeMirror 6, so a spec reads and drives its DOM: the lines are `.cm-line` in `.cm-content`, and only the lines near the window are drawn (a spec that reads or moves the caret by an offset keeps to the lines at the top).

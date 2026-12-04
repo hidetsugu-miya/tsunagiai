@@ -7,10 +7,14 @@ let menuEl: HTMLElement | null = null;
 let menuAnchor: Element | null = null;
 // What the open menu does when a click elsewhere closes it (the due popover confirms its text); no other way of closing runs it.
 let menuOnOutside: (() => void) | null = null;
+// The dimmed screen behind a menu shown as a modal (`showMenu` with `modal`), which holds the menu; closing the menu removes it.
+let menuScrim: HTMLElement | null = null;
 
 export function closeMenu() {
   menuEl?.remove();
+  menuScrim?.remove();
   menuEl = null;
+  menuScrim = null;
   menuOnOutside = null;
   menuAnchor?.removeAttribute("aria-expanded");
   menuAnchor = null;
@@ -18,12 +22,19 @@ export function closeMenu() {
 
 // Shows `node` as the open menu, under `anchor` and inside the window. `onOutside` runs after a click elsewhere closed it.
 // `point` puts the menu at that place (the pointer of a right press) instead of under `anchor`.
-export function showMenu(anchor: Element, node: HTMLElement, onOutside?: () => void, point?: { x: number; y: number }) {
+// `modal` puts the menu in the middle of the window, at a fixed distance from its top, over a dimmed screen (`.menu-scrim`) that closes it when pressed (A-57); `anchor` only gets `aria-expanded`.
+export function showMenu(anchor: Element, node: HTMLElement, onOutside?: () => void, point?: { x: number; y: number }, modal = false) {
   closeMenu();
   menuEl = node;
   menuOnOutside = onOutside ?? null;
   menuAnchor = anchor;
   anchor.setAttribute("aria-expanded", "true");
+  if (modal) {
+    menuScrim = tag("div", "menu-scrim");
+    menuScrim.append(node);
+    document.body.append(menuScrim);
+    return;
+  }
   document.body.append(node);
   const r = anchor.getBoundingClientRect();
   node.style.left = `${Math.max(8, Math.min(point?.x ?? r.left, innerWidth - node.offsetWidth - 8))}px`;
@@ -198,7 +209,7 @@ export function openMenu(anchor: Element, items: MenuItem[], options: MenuOption
 
 export function initMenu() {
   document.addEventListener("pointerdown", (e) => {
-    // `.project-picker`: the popup of the plus of the Orca screen (ts/orca-project-picker.ts), which is shown with `showMenu` and is not a `.menu`.
+    // `.project-picker`: the modal of the plus of the Orca screen (ts/orca-project-picker.ts), which is shown with `showMenu` and is not a `.menu`; a press on the dimmed screen around it (`.menu-scrim`) closes it.
     if (!menuEl || (e.target as Element).closest(".menu, .project-picker")) return;
     const onOutside = menuOnOutside;
     closeMenu();

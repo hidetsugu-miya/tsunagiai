@@ -1732,6 +1732,8 @@ describe("orca: this machine and a saved environment in one list (A-33)", () => 
   const pickerChips = async () => {
     await $("#orca-ptabbar .orca-pplus").click();
     await expect($(".project-picker")).toBeDisplayed();
+    // The rows show only for a text: every name holds the hyphen.
+    await $(".project-picker input").setValue("-");
     const rows = await browser.execute(() =>
       [...document.querySelectorAll<HTMLElement>(".project-picker .orca-project")].map((row) => [row.querySelector(".orca-project-name")!.textContent, row.querySelector(".orca-env")?.textContent ?? null]),
     );
@@ -1758,6 +1760,7 @@ describe("orca: this machine and a saved environment in one list (A-33)", () => 
     await waitForCount("#orca-feed .orca-active", 4);
     await $("#orca-ptabbar .orca-pplus").click();
     await expect($(".project-picker")).toBeDisplayed();
+    await $(".project-picker input").setValue("studio");
     const box = await browser.execute(() => {
       const row = document.querySelector<HTMLElement>('.project-picker .orca-project[data-key="proj_studio-1"]') ?? [...document.querySelectorAll<HTMLElement>(".project-picker .orca-project")].find((r) => r.querySelector(".orca-env"))!;
       const r = (e: Element) => e.getBoundingClientRect();
@@ -1769,6 +1772,18 @@ describe("orca: this machine and a saved environment in one list (A-33)", () => 
     // It is the last thing on the row: the free room of the row is left of it.
     expect(box.rowRight - box.padding - box.chipRight).toBeLessThan(2);
     expect(await count(".project-picker .orca-n")).toBe(0);
+  });
+
+  it("draws the chip of the saved environment on a project picked, on the right of the picker", async () => {
+    await openOrca(mixed());
+    await waitForCount("#orca-feed .orca-active", 4);
+    await $("#orca-ptabbar .orca-pplus").click();
+    await expect($(".project-picker")).toBeDisplayed();
+    await $(".project-picker input").setValue("-1");
+    await $('.project-picker .orca-project[data-key="proj_studio-1"]').click();
+    await $('.project-picker .orca-project[data-key="proj_mac-1"]').click();
+    expect(await textsOf(".project-picker .picker-chosen-row .picker-chosen-name")).toEqual(["studio-1", "mac-1"]);
+    expect(await textsOf(".project-picker .picker-chosen-row .orca-env")).toEqual(["Studio"]);
   });
 
   it("puts no chip on the active rows of Studio or of this machine, and on no tab", async () => {
@@ -2967,13 +2982,22 @@ describe("orca: project tabs (A-57)", () => {
     await mock("orca_selection_set");
     await pressPlusOfTabs();
     await expect($(PICKER)).toBeDisplayed();
+    // No row shows before a text is typed.
+    expect(await count(`${PICKER} .orca-project`)).toBe(0);
+    await $(`${PICKER} input`).setValue("example");
     // The order of the list pane's search (the running projects first), and not the project that is open.
     expect(await pickerNames()).toEqual(["example-web", "example-api", "example-lib"]);
+    // A press on a row checks it, and 「開く」 opens it.
     await pressRow("example-web");
+    await expect($(PICKER)).toBeDisplayed();
+    const group = await mock("project_group_create", []);
+    await $(`${PICKER} .picker-open`).click();
     await expect($(PICKER)).not.toExist();
     expect(await ptabNames()).toEqual(["example-app", "example-web"]);
     await expect(selectedProjectTab()).toHaveText("example-web");
     expect(await lastSaved()).toEqual({ kind: "project", environment: null, projectKey: "proj_example-web", openProjects: keysOf("example-app", "example-web") });
+    // One project makes no group.
+    expect(await callsOf(group)).toEqual([]);
   });
 
   it("draws the popup with the search field and project rows, not the dot and the tag of a menu", async () => {
@@ -2986,6 +3010,7 @@ describe("orca: project tabs (A-57)", () => {
     expect(await count(`${PICKER} .picker-search > svg`)).toBe(1);
     expect(await count(`${PICKER} .picker-search > .icon-btn`)).toBe(1);
     await expect($(`${PICKER} .picker-search .icon-btn`)).not.toBeDisplayed();
+    await $(`${PICKER} input`).setValue("example");
     const look = await browser.execute((picker) => {
       const style = (node: Element) => getComputedStyle(node);
       const row = document.querySelector<HTMLElement>(`${picker} .orca-project[data-key="proj_example-web"]`)!;
@@ -2998,7 +3023,7 @@ describe("orca: project tabs (A-57)", () => {
       };
     }, PICKER);
     expect(look.rowClass).toBe("orca-project");
-    expect(look.children).toEqual(["orca-project-name"]);
+    expect(look.children).toEqual(["picker-check", "orca-project-name"]);
     expect(look.rowHeight).toBeGreaterThan(0);
     expect(look.field).toEqual([32, "16px"]);
   });
@@ -3015,19 +3040,20 @@ describe("orca: project tabs (A-57)", () => {
     expect(await textsOf(`${PICKER} .orca-project-name b`)).toEqual(["li"]);
     await expect($(`${PICKER} .picker-search .icon-btn`)).toBeDisplayed();
     await $(`${PICKER} .picker-search .icon-btn`).click();
-    expect(await pickerNames()).toEqual(["example-web", "example-api", "example-lib"]);
+    expect(await pickerNames()).toEqual([]);
     await expect($(`${PICKER} input`)).toHaveValue("");
     await $(`${PICKER} input`).setValue("zzz");
     expect(await count(`${PICKER} .orca-project`)).toBe(0);
     await expect($(`${PICKER} .feed-empty`)).toHaveText("一致するプロジェクトがありません");
   });
 
-  it("moves the row the keys are on with the arrows, opens it with Enter, and closes with Escape", async () => {
+  it("moves the row the keys are on with the arrows, picks it with Space, opens with Enter, and closes with Escape", async () => {
     await openOrca();
     await pickProject("example-app");
     await mock("orca_selection_set");
     await pressPlusOfTabs();
     await expect($(PICKER)).toBeDisplayed();
+    await $(`${PICKER} input`).setValue("example");
     expect(await cursorOn()).toEqual(["proj_example-web"]);
     await browser.keys("ArrowDown");
     expect(await cursorOn()).toEqual(["proj_example-api"]);
@@ -3037,6 +3063,11 @@ describe("orca: project tabs (A-57)", () => {
     expect(await cursorOn()).toEqual(["proj_example-lib"]);
     await browser.keys("ArrowUp");
     expect(await cursorOn()).toEqual(["proj_example-api"]);
+    // Enter opens nothing while no project is picked, and Space picks the row the keys are on.
+    await browser.keys("Enter");
+    await expect($(PICKER)).toBeDisplayed();
+    await browser.keys(" ");
+    await expect($(`${pickerRow("example-api")}`)).toHaveAttribute("aria-checked", "true");
     await browser.keys("Enter");
     await expect($(PICKER)).not.toExist();
     expect(await ptabNames()).toEqual(["example-app", "example-api"]);
@@ -3055,6 +3086,71 @@ describe("orca: project tabs (A-57)", () => {
     await expect($(PICKER)).toBeDisplayed();
     expect(await count(`${PICKER} .orca-project`)).toBe(0);
     await expect($(`${PICKER} .feed-empty`)).toHaveText("プロジェクトがありません");
+  });
+
+  it("draws the picker as a modal in the middle of the window over a dimmed screen, with no row for an empty field and its place fixed while a text is typed (A-57)", async () => {
+    await openOrca();
+    await pickProject("example-app");
+    await pressPlusOfTabs();
+    await expect($(PICKER)).toBeDisplayed();
+    expect(await count(".menu-scrim")).toBe(1);
+    expect(await count(`.menu-scrim > ${PICKER}`)).toBe(1);
+    expect(await count(`${PICKER} .orca-project`)).toBe(0);
+    expect(await count(`${PICKER} .feed-empty`)).toBe(0);
+    const place = () =>
+      browser.execute((picker) => {
+        const box = document.querySelector(picker)!.getBoundingClientRect();
+        return { top: Math.round(box.top), center: Math.round((box.left + box.right) / 2), width: Math.round(box.width), window: innerWidth, dimmed: getComputedStyle(document.querySelector(".menu-scrim")!).backgroundColor !== "rgba(0, 0, 0, 0)" };
+      }, PICKER);
+    const before = await place();
+    expect(Math.abs(before.center - before.window / 2)).toBeLessThanOrEqual(1);
+    expect(before.width).toBeLessThanOrEqual(820);
+    expect(before.dimmed).toBe(true);
+    await $(`${PICKER} input`).setValue("example");
+    expect(await place()).toEqual(before);
+  });
+
+  it("closes with a press on the dimmed screen around the modal, and not with a press inside it", async () => {
+    await openOrca();
+    await pickProject("example-app");
+    await pressPlusOfTabs();
+    await expect($(PICKER)).toBeDisplayed();
+    await $(`${PICKER} .picker-chosen-head`).click();
+    await expect($(PICKER)).toBeDisplayed();
+    const size = await $(".menu-scrim").getSize();
+    // The offset is from the middle of the dimmed screen: its top left corner, which the modal does not reach.
+    await $(".menu-scrim").click({ x: 10 - Math.round(size.width / 2), y: 10 - Math.round(size.height / 2) });
+    await expect($(PICKER)).not.toExist();
+    expect(await count(".menu-scrim")).toBe(0);
+    expect(await ptabNames()).toEqual(["example-app"]);
+  });
+
+  it("gathers the projects picked on the right, in the order picked, takes one off with its cross or with its row, and names the group after the first (A-57)", async () => {
+    await openOrca();
+    await pickProject("example-app");
+    await pressPlusOfTabs();
+    await expect($(PICKER)).toBeDisplayed();
+    await expect($(`${PICKER} .picker-chosen-head`)).toHaveText("選んだプロジェクト（0）");
+    await expect($(`${PICKER} .picker-open`)).toBeDisabled();
+    await expect($(`${PICKER} .picker-group`)).not.toBeDisplayed();
+    await $(`${PICKER} input`).setValue("example");
+    await pressRow("example-web");
+    expect(await textsOf(`${PICKER} .picker-chosen-name`)).toEqual(["example-web"]);
+    await expect($(`${PICKER} .picker-open`)).toBeEnabled();
+    // One project is no group.
+    await expect($(`${PICKER} .picker-group`)).not.toBeDisplayed();
+    await pressRow("example-api");
+    expect(await textsOf(`${PICKER} .picker-chosen-name`)).toEqual(["example-web", "example-api"]);
+    await expect($(`${PICKER} .picker-chosen-head`)).toHaveText("選んだプロジェクト（2）");
+    await expect($(pickerRow("example-web"))).toHaveAttribute("aria-checked", "true");
+    await expect($(`${PICKER} .picker-group`)).toHaveText("グループ「example-web」");
+    await $(`${PICKER} .picker-chosen-row[data-key="proj_example-web"] .icon-btn`).click();
+    expect(await textsOf(`${PICKER} .picker-chosen-name`)).toEqual(["example-api"]);
+    await expect($(pickerRow("example-web"))).toHaveAttribute("aria-checked", "false");
+    await expect($(`${PICKER} .picker-group`)).not.toBeDisplayed();
+    await pressRow("example-api");
+    expect(await count(`${PICKER} .picker-chosen-row`)).toBe(0);
+    await expect($(`${PICKER} .picker-open`)).toBeDisabled();
   });
 
   it("shows the add-project button at the bottom of the plus popup and opens the add-project dialog (A-38)", async () => {
@@ -3076,9 +3172,10 @@ describe("orca: project tabs (A-57)", () => {
     await pickProject("studio-1");
     await pressPlusOfTabs();
     await expect($(PICKER)).toBeDisplayed();
+    await $(`${PICKER} input`).setValue("studio");
     expect(await pickerNames()).toEqual(["studio-2"]);
     const [row] = await browser.execute((picker) => [...document.querySelectorAll<HTMLElement>(`${picker} .orca-project`)].map((r) => [[...r.children].map((c) => c.className.split(" ")[0]), r.querySelector<HTMLElement>(".project-label")?.dataset.color, r.querySelector(".orca-env")?.textContent]), PICKER);
-    expect(row).toEqual([["orca-project-name", "project-label", "orca-env"], "orange", "Studio"]);
+    expect(row).toEqual([["picker-check", "orca-project-name", "project-label", "orca-env"], "orange", "Studio"]);
   });
 
   it("restores the tabs that were open and the one that was selected, and reads a file of an older version as one tab", async () => {
@@ -3238,6 +3335,7 @@ describe("orca: the groups of the projects (A-58)", () => {
     expect(await count("#orca-ptabs .orca-ptab")).toBe(0);
     await $("#orca-ptabbar .orca-pplus").click();
     await expect($(".project-picker")).toBeDisplayed();
+    await $(".project-picker input").setValue("-");
     expect(await textsOf(".project-picker .orca-project-name")).toEqual(expect.arrayContaining(["studio-1", "mac-1"]));
   });
 
@@ -3285,12 +3383,54 @@ describe("orca: the groups of the projects (A-58)", () => {
     await waitForCount("#orca-feed .orca-active", 3);
     await $("#orca-ptabbar .orca-pplus").click();
     await expect($(".project-picker")).toBeDisplayed();
+    await $(".project-picker input").setValue("example");
     const rows = await browser.execute(() =>
       [...document.querySelectorAll<HTMLElement>(".project-picker .orca-project")].map((row) => [row.querySelector(".orca-project-name")!.textContent, [...row.children].map((c) => c.className.split(" ")[0]), row.querySelector<HTMLElement>(".orca-group-chip")?.textContent ?? null, row.querySelector<HTMLElement>(".orca-group-dot")?.dataset.groupColor ?? null]),
     );
-    expect(rows.find((r) => r[0] === "example-app")).toEqual(["example-app", ["orca-group-dot", "orca-project-name", "orca-group-chip"], "feature-dev", "blue"]);
-    expect(rows.find((r) => r[0] === "example-lib")).toEqual(["example-lib", ["orca-group-dot", "orca-project-name", "orca-group-chip"], "bugfix", "purple"]);
-    expect(rows.find((r) => r[0] === "example-web")).toEqual(["example-web", ["orca-project-name"], null, null]);
+    expect(rows.find((r) => r[0] === "example-app")).toEqual(["example-app", ["picker-check", "orca-group-dot", "orca-project-name", "orca-group-chip"], "feature-dev", "blue"]);
+    expect(rows.find((r) => r[0] === "example-lib")).toEqual(["example-lib", ["picker-check", "orca-group-dot", "orca-project-name", "orca-group-chip"], "bugfix", "purple"]);
+    expect(rows.find((r) => r[0] === "example-web")).toEqual(["example-web", ["picker-check", "orca-project-name"], null, null]);
+  });
+
+  it("opens the projects picked in the plus as one group tab named after the first, and selects the first (A-57)", async () => {
+    await openOrca(all(), { project_groups: [] });
+    const created = await mock("project_group_create", [group("example-web", "blue", "example-web", "example-lib")]);
+    await mock("orca_selection_set");
+    await $("#orca-ptabbar .orca-pplus").click();
+    await expect($(".project-picker")).toBeDisplayed();
+    await $(".project-picker input").setValue("example");
+    await $('.project-picker .orca-project[data-key="proj_example-web"]').click();
+    await $('.project-picker .orca-project[data-key="proj_example-lib"]').click();
+    await expect($(".project-picker .picker-group")).toHaveText("グループ「example-web」");
+    await $(".project-picker .picker-open").click();
+    await expect($(".project-picker")).not.toExist();
+    expect(await waitForCalls(created)).toEqual([
+      {
+        name: "example-web",
+        color: null,
+        projects: [
+          { environment: null, path: "/work/example-web" },
+          { environment: null, path: "/work/example-lib" },
+        ],
+      },
+    ]);
+    expect((await strip()).map((t) => [t.group, t.project, t.selected])).toEqual([["example-web", null, "true"]]);
+    expect(await count("#orca-ptabs .orca-ptab")).toBe(1);
+  });
+
+  it("numbers the name of the group of the projects picked when a group has the name of the first", async () => {
+    await openOrca(all(), { project_groups: [group("example-web", "blue", "example-api")] });
+    const created = await mock("project_group_create", [group("example-web", "blue", "example-api"), group("example-web 2", "purple", "example-web", "example-lib")]);
+    await $("#orca-ptabbar .orca-pplus").click();
+    await expect($(".project-picker")).toBeDisplayed();
+    await $(".project-picker input").setValue("example");
+    await $('.project-picker .orca-project[data-key="proj_example-web"]').click();
+    await $('.project-picker .orca-project[data-key="proj_example-lib"]').click();
+    await expect($(".project-picker .picker-group")).toHaveText("グループ「example-web 2」");
+    await $(".project-picker .picker-open").click();
+    await expect($(".project-picker")).not.toExist();
+    const calls = (await waitForCalls(created)) as { name: string }[];
+    expect(calls.map((c) => c.name)).toEqual(["example-web 2"]);
   });
 
   it("puts the sessions of the work in a box for each group and the others under グループなし", async () => {
@@ -3386,6 +3526,9 @@ describe("orca: the groups of the projects (A-58)", () => {
     await expect($(".orca-start-project")).toHaveText("example-app");
     await $(".orca-start-project").click();
     await expect($(".project-picker")).toBeDisplayed();
+    // The picker of the switch is the left column alone: a press on a row picks it, and there is no list of picks or button to open.
+    expect(await count(".project-picker .picker-right, .project-picker .picker-open, .project-picker .picker-check")).toBe(0);
+    await $(".project-picker input").setValue("lib");
     await $('.project-picker .orca-project[data-key="proj_example-lib"]').click();
     await expect($('.menu[role="menu"]')).toBeDisplayed();
     await expect($(".orca-start-project")).toHaveText("example-lib");
@@ -3404,6 +3547,7 @@ describe("orca: the groups of the projects (A-58)", () => {
     await expect($(".orca-start-project")).toHaveText("example-web");
     await $(".orca-start-project").click();
     await expect($(".project-picker")).toBeDisplayed();
+    await $(".project-picker input").setValue("api");
     await $('.project-picker .orca-project[data-key="proj_example-api"]').click();
     await expect($('.menu[role="menu"]')).toBeDisplayed();
     await expect($(".orca-start-project")).toHaveText("example-api");
