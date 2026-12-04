@@ -2,7 +2,7 @@
 import type { MarkdownPatchResult } from "../../ts/bindings/MarkdownPatchResult";
 import type { OrcaDeleted } from "../../ts/bindings/OrcaDeleted";
 import type { OrcaSaved } from "../../ts/bindings/OrcaSaved";
-import { callsOf, copiedTexts, count, fontSettings, holds, mock, onceId, orcaRow, orcaTerminal, orcaWorktree, rejects, release, stubClipboard, textsOf, timers, waitForCalls, waitForCard, waitForCount, CARDS, CARD } from "../support";
+import { callsOf, copiedTexts, count, fontSettings, holds, mock, onceId, orcaRow, orcaTerminal, orcaWorktree, rejects, release, settle, stubClipboard, textsOf, timers, waitForCalls, waitForCard, waitForCount, CARDS, CARD } from "../support";
 import { blurEditor, charBoxes, claudeTab, CONTENT, editorText, filesToggle, openOrca, orcaOverview, pickItem, pressEnter, pressFold, pressTab, pressUnfold, sample, selectedTab, selectProject, setCaret, setText, studio, tabOf, tabTitles, typeIn, waitForText, worktrees, dirOf, doublePress, fileChange as change, fileDirtyMarks as dirtyMarks, fileNames as names, filePaneLayout as layout, filePaneNode as pane, fileRoot as root, fileRootIgnored as rootIgnored, fileRow as row, fileSaved as saved, fileStateText as stateText, fileText as text, focusBack, HERE, openOrcaA as openA, openOrcaFiles as openFiles, openOrcaFileWith as openFileWith, historyFixtures, modeButton, openMarkdown, paneMode, parts, patched, rich, rightClickRow, rightClickTab, startMarkdown } from "../orca-support";
 
 describe("orca: files and editor (A-18)", () => {
@@ -266,7 +266,7 @@ describe("orca: files and editor (A-18)", () => {
     await openFiles();
     await openMarkdown(`# 図\n\n${fence(bad)}\n`);
     await browser.waitUntil(() => browser.execute("return typeof pele !== 'undefined'"), { timeoutMsg: "Pele was never read" });
-    await browser.pause(300);
+    await settle();
     expect(await count(".orca-edit-rich pre[data-diagram]")).toBe(0);
     expect(await count(".orca-edit-rich .orca-diagram svg")).toBe(0);
     await expect($(".orca-edit-rich pre > code")).toBeDisplayed();
@@ -496,7 +496,7 @@ describe("orca: files and editor (A-18)", () => {
     await modeButton("リッチ").click();
     await waitForCount(".orca-edit-rich .ProseMirror", 1);
     await waitForCalls("markdown_patch", 2);
-    await browser.pause(300);
+    await settle();
     await expect($(".orca-edit-rich .ProseMirror")).toHaveAttribute("contenteditable", "false");
     await expect(modeButton("リッチ")).toHaveAttribute("aria-pressed", "true");
   });
@@ -1117,7 +1117,7 @@ describe("orca: files and editor (A-18)", () => {
     await openFiles({ orca_files_ignored: rejects("Orca に接続できません") });
     await waitForCount("#orca-files-tree .orca-file", 4);
     await waitForCalls("orca_files_ignored");
-    await browser.pause(300);
+    await settle();
     expect(await names()).toEqual(["src", "target", "a.rs", "b.log"]);
     expect(await isIgnored("target")).toBe("false");
     expect(await count("#orca-files-tree .orca-file-note")).toBe(0);
@@ -1196,7 +1196,7 @@ describe("orca: files and editor (A-18)", () => {
     await waitForCount("#orca-files-tree .orca-file", 4);
     await waitForCalls("orca_files_changes");
     await browser.waitUntil(async () => (await isIgnored("b.log")) === "true", { timeoutMsg: "the ignored mark never came" });
-    await browser.pause(300);
+    await settle();
     expect(await names()).toEqual(["src", "target", "a.rs", "b.log"]);
     expect(await count(".orca-file[data-change]")).toBe(0);
     expect(await count(".orca-file-git")).toBe(0);
@@ -1210,7 +1210,7 @@ describe("orca: files and editor (A-18)", () => {
     const marks = await mock("orca_files_changes", holds);
     await focusBack();
     expect(await waitForCalls(marks)).toEqual([{ path: "/work/example-app", paths: ["src", "target", "a.rs", "b.log"], environment: null }]);
-    await browser.pause(300);
+    await settle();
     expect((await gitLook("a.rs")).change).toBe("changed");
     // The answer replaces the marks: a.rs is no longer named.
     await release(marks, [change("src", "new")]);
@@ -1221,7 +1221,7 @@ describe("orca: files and editor (A-18)", () => {
     const failing = await mock("orca_files_changes", rejects("Orca に接続できません"));
     await focusBack();
     await waitForCalls(failing);
-    await browser.pause(300);
+    await settle();
     expect((await gitLook("src")).change).toBe("new");
   });
 
@@ -1253,7 +1253,7 @@ describe("orca: files and editor (A-18)", () => {
     await mock("orca_files_list", dirOf("target", [["debug", true, true]]));
     await row("target").click();
     await waitForCount("#orca-files-tree .orca-file", 7);
-    await browser.pause(300);
+    await settle();
     expect(await callsOf(none)).toEqual([]);
     expect(await count('.orca-file[data-path="target/debug"][data-change]')).toBe(0);
   });
@@ -1272,7 +1272,7 @@ describe("orca: files and editor (A-18)", () => {
     await browser.waitUntil(async () => (await names()).join() === "target", { timeoutMsg: "the tree of the other worktree never showed" });
     // The answer for the first worktree comes now, and names a path the new tree has too.
     await release("orca_files_changes", [change("target", "changed")]);
-    await browser.pause(300);
+    await settle();
     expect((await gitLook("target")).change).toBeNull();
   });
 
@@ -1312,7 +1312,7 @@ describe("orca: files and editor (A-18)", () => {
     await row("src").click();
     await expect(row("src")).toHaveAttribute("aria-expanded", "true");
     expect(await names()).toEqual(["src", "lib", "main.rs", "target", "a.rs", "b.log"]);
-    await browser.pause(300);
+    await settle();
     expect(await callsOf(list)).toHaveLength(1);
     expect(await callsOf(marks)).toEqual([]);
   });
@@ -1358,7 +1358,7 @@ describe("orca: files and editor (A-18)", () => {
     await release(list, dirOf("src", [["lib", true], ["gen.rs", false]]));
     expect(await waitForCalls(marks)).toEqual([{ path: "/work/example-app", paths: ["src", "target", "a.rs", "b.log", "src/lib", "src/gen.rs"], environment: null }]);
     await browser.waitUntil(async () => (await gitLook("src/gen.rs")).change === "new", { timeoutMsg: "the change mark never came" });
-    await browser.pause(300);
+    await settle();
     expect(await callsOf(marks)).toHaveLength(1);
   });
 
@@ -1369,21 +1369,21 @@ describe("orca: files and editor (A-18)", () => {
     await focusBack();
     await waitForCalls(list);
     await focusBack();
-    await browser.pause(300);
+    await settle();
     expect(await callsOf(list)).toHaveLength(1);
     await release(list, root());
-    await browser.pause(300);
+    await settle();
     const again = await mock("orca_files_list", root());
     await paneMode("履歴").click();
     await waitForCount("#orca-history-list .orca-commit", 3);
     await focusBack();
-    await browser.pause(300);
+    await settle();
     expect(await callsOf(again)).toEqual([]);
     await paneMode("ファイル").click();
     await filesToggle().click();
     await expect($("#orca-files")).not.toBeDisplayed();
     await focusBack();
-    await browser.pause(300);
+    await settle();
     expect(await callsOf(again)).toEqual([]);
   });
 
@@ -1400,7 +1400,7 @@ describe("orca: files and editor (A-18)", () => {
     await focusBack();
     // Only the root is on its way while it has not been answered.
     expect(await waitForCalls(list)).toEqual([{ path: "/work/example-app", dir: "", ignored: false, environment: null }]);
-    await browser.pause(300);
+    await settle();
     expect(await callsOf(list)).toHaveLength(1);
     await release(list, dirOf("", [["src", true], ["target", true]]));
     // Both folders are on their way while neither has been answered.
@@ -1427,11 +1427,11 @@ describe("orca: files and editor (A-18)", () => {
     const list = await mock("orca_files_list", holds);
     await focusBack();
     await waitForCalls(list);
-    await browser.pause(300);
+    await settle();
     expect(await callsOf(list)).toHaveLength(1);
     await release(list, dirOf("", folders.map((f) => [f, true])));
     await waitForCalls(list, 17);
-    await browser.pause(300);
+    await settle();
     expect(await callsOf(list)).toHaveLength(17);
     // One answer frees one place, and the last folder is read.
     await release(list, dirOf("d0", [["x", false]]));
@@ -1445,7 +1445,7 @@ describe("orca: files and editor (A-18)", () => {
     const marks = await mock("orca_files_ignored", holds);
     await focusBack();
     await waitForCalls(marks);
-    await browser.pause(300);
+    await settle();
     expect(await isIgnored("b.log")).toBe("true");
     expect(await isIgnored("target")).toBe("true");
     expect(await isIgnored("a.rs")).toBe("false");
@@ -1457,7 +1457,7 @@ describe("orca: files and editor (A-18)", () => {
     const failing = await mock("orca_files_ignored", rejects("Orca に接続できません"));
     await focusBack();
     await waitForCalls(failing);
-    await browser.pause(300);
+    await settle();
     expect(await isIgnored("target")).toBe("true");
   });
 
@@ -1494,7 +1494,7 @@ describe("orca: files and editor (A-18)", () => {
     await row("target/debug").click();
     expect(await waitForCalls(inner)).toEqual([{ path: "/work/example-app", dir: "target/debug", ignored: true, environment: null }]);
     await waitForCount("#orca-files-tree .orca-file", 6);
-    await browser.pause(300);
+    await settle();
     expect(await callsOf(marks)).toEqual([]);
   });
 
@@ -1523,7 +1523,7 @@ describe("orca: files and editor (A-18)", () => {
     await browser.waitUntil(async () => (await names()).join() === "target", { timeoutMsg: "the tree of the other worktree never showed" });
     // The answer for the first worktree comes now, and names a path the new tree has too.
     await release("orca_files_ignored", ["target"]);
-    await browser.pause(300);
+    await settle();
     expect(await isIgnored("target")).toBe("false");
   });
 
@@ -2135,7 +2135,7 @@ describe("orca: files and editor (A-18)", () => {
     await waitForCalls(list);
     await waitForCount("#orca-files-tree .orca-file", 7);
     expect(await treeOrder()).toEqual(["src", "src/gen", "src/lib", "src/main.rs", "target", "a.rs", "b.log"]);
-    await browser.pause(300);
+    await settle();
     expect(await callsOf(read)).toEqual([]);
     await expect($(CONTENT)).not.toExist();
   });
@@ -2153,7 +2153,7 @@ describe("orca: files and editor (A-18)", () => {
     await browser.keys("   ");
     await browser.keys("Enter");
     await waitForCount(".orca-file-new", 0);
-    await browser.pause(300);
+    await settle();
     expect(await callsOf(create)).toEqual([]);
     await expect($(CARDS)).not.toExist();
   });
@@ -2173,7 +2173,7 @@ describe("orca: files and editor (A-18)", () => {
     expect(await fieldFocused()).toBe(true);
     await blurField();
     await waitForCount(".orca-file-new", 0);
-    await browser.pause(300);
+    await settle();
     expect(await callsOf(create)).toHaveLength(1);
   });
 
@@ -2187,7 +2187,7 @@ describe("orca: files and editor (A-18)", () => {
     await expect($(CARD)).toHaveText("同じ名前があります");
     await waitForCount(".orca-file-new", 0);
     expect(await treeOrder()).toEqual(["src", "src/lib", "src/main.rs", "target", "a.rs", "b.log"]);
-    await browser.pause(300);
+    await settle();
     expect(await callsOf(list)).toEqual([]);
     await expect($(CONTENT)).not.toExist();
   });
@@ -2261,7 +2261,7 @@ describe("orca: files and editor (A-18)", () => {
     await expect($('.pop[role="alertdialog"] p')).toHaveText("a.rs を完全に削除します。元に戻せません。");
     expect(await confirmButtons()).toEqual(["削除", "キャンセル"]);
     expect(await browser.execute(() => document.activeElement?.textContent)).toBe("キャンセル");
-    await browser.pause(200);
+    await settle();
     expect(await callsOf(del)).toEqual([]);
   });
 
@@ -2285,7 +2285,7 @@ describe("orca: files and editor (A-18)", () => {
       onceId(),
     );
     await expect($('.pop[role="alertdialog"]')).not.toExist();
-    await browser.pause(200);
+    await settle();
     expect(await callsOf(del)).toEqual([]);
     expect(await names()).toEqual(["src", "target", "a.rs", "b.log"]);
   });
@@ -2345,7 +2345,7 @@ describe("orca: files and editor (A-18)", () => {
     await pressDelete();
     await waitForCalls(del);
     await expect($(CARD)).toHaveText("Orca がエラーを返しました（forbidden）");
-    await browser.pause(300);
+    await settle();
     expect(await callsOf(list)).toEqual([]);
     expect(await names()).toEqual(["src", "target", "a.rs", "b.log"]);
     expect(await tabTitles()).toEqual(["Write the docs", "a.rs"]);
@@ -2424,7 +2424,7 @@ describe("orca: files and editor (A-18)", () => {
     await pickItem("ステージ解除");
     expect(await waitForCalls(unstage)).toEqual([rootArgs(["src"])]);
     await waitForCalls(list);
-    await browser.pause(200);
+    await settle();
     expect(await callsOf(stage)).toEqual([]);
     expect(await callsOf(revert)).toEqual([]);
     await expect($('.pop[role="alertdialog"]')).not.toExist();
@@ -2479,7 +2479,7 @@ describe("orca: files and editor (A-18)", () => {
       onceId(),
     );
     await expect($('.pop[role="alertdialog"]')).not.toExist();
-    await browser.pause(200);
+    await settle();
     expect(await callsOf(revert)).toEqual([]);
     expect(await names()).toEqual(["src", "target", "a.rs", "b.log"]);
   });
@@ -2655,7 +2655,7 @@ describe("orca: files and editor (A-18)", () => {
     // 「キャンセル」 deletes nothing and keeps the selection.
     await $('.pop[role="alertdialog"] .text-btn:not(.danger)').click();
     await expect($('.pop[role="alertdialog"]')).not.toExist();
-    await browser.pause(200);
+    await settle();
     expect(await callsOf(del)).toEqual([]);
     expect(await selectedPaths()).toEqual(["a.rs", "b.log"]);
     expect(await rightClickRow("a.rs")).toBe(true);
@@ -2687,7 +2687,7 @@ describe("orca: files and editor (A-18)", () => {
     await press("b.log", { metaKey: true });
     await browser.keys("Backspace");
     await expect($('.pop[role="alertdialog"] p')).toHaveText("2 件を完全に削除します。元に戻せません。");
-    await browser.pause(200);
+    await settle();
     expect(await callsOf(del)).toEqual([]);
     await pressDelete();
     expect(await waitForCalls(del)).toEqual([{ path: "/work/example-app", entries: [entry("a.rs"), entry("b.log")], environment: null }]);
@@ -2757,7 +2757,7 @@ describe("orca: files and editor (A-18)", () => {
     await pressDelete();
     await waitForCalls(del);
     await expect($(CARD)).toHaveText("ファイルの場所が正しくありません");
-    await browser.pause(300);
+    await settle();
     expect(await callsOf(list)).toEqual([]);
     expect(await names()).toEqual(["src", "target", "a.rs", "b.log"]);
     expect(await selectedPaths()).toEqual(["a.rs", "b.log"]);
@@ -2846,7 +2846,7 @@ describe("orca: files and editor (A-18)", () => {
     await browser.waitUntil(async () => (await names()).includes("renamed.rs"), { timeoutMsg: "the folder was never drawn again" });
     expect(await treeOrder()).toEqual(["src", "src/lib", "src/renamed.rs", "target", "a.rs", "b.log"]);
     await expect($(CARDS)).not.toExist();
-    await browser.pause(200);
+    await settle();
     expect(await callsOf(list)).toHaveLength(1);
   });
 
@@ -2881,7 +2881,7 @@ describe("orca: files and editor (A-18)", () => {
     await askMove("a.rs");
     await blurField();
     await waitForCount(".orca-file-new", 0);
-    await browser.pause(300);
+    await settle();
     expect(await callsOf(move)).toEqual([]);
     expect(await names()).toEqual(["src", "target", "a.rs", "b.log"]);
   });
@@ -2908,7 +2908,7 @@ describe("orca: files and editor (A-18)", () => {
       document.hasFocus = () => false;
       (document.activeElement as HTMLElement).blur();
     });
-    await browser.pause(300);
+    await settle();
     expect(await callsOf(move)).toEqual([]);
     await waitForCount(".orca-file-new", 1);
     expect((await moveField()).value).toBe("c.rs");
@@ -2927,7 +2927,7 @@ describe("orca: files and editor (A-18)", () => {
     await askMove("a.rs");
     await setField("c.rs");
     await browser.keys("Enter");
-    await browser.pause(300);
+    await settle();
     expect(await callsOf(move)).toHaveLength(1);
     await waitForCount(".orca-file-new", 1);
     await release(move, null);
@@ -2950,7 +2950,7 @@ describe("orca: files and editor (A-18)", () => {
     await waitForCalls(move);
     await expect($(CARD)).toHaveText("同じ名前があります");
     await waitForCount(".orca-file-new", 0);
-    await browser.pause(300);
+    await settle();
     expect(await callsOf(list)).toEqual([]);
     expect(await names()).toEqual(["src", "target", "a.rs", "b.log"]);
   });
@@ -3049,7 +3049,7 @@ describe("orca: files and editor (A-18)", () => {
     await expect($(".orca-file-drag")).not.toExist();
     expect(await dropMark("src")).toBeNull();
     await pointer([["pointerup", "src"]]);
-    await browser.pause(300);
+    await settle();
     expect(await callsOf(move)).toEqual([]);
     await expect($(".orca-file-drag")).not.toExist();
     expect(await names()).toEqual(["src", "lib", "main.rs", "target", "a.rs", "b.log"]);

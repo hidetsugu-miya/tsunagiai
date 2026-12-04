@@ -1,4 +1,4 @@
-import { attachment, boot, callsOf, claudeReady, count, emitEvent, emojiCatalog, holds, inbox, logged, mock, onceId, para, permalinkOf, plain, pngUri, quote, reaction, rejects, release, sideChannel, sideWorkspace, slackLoad, slackThread, slackTs, socketStatus, span, textsOf, threadMessage, timeline, timelineMessage, timelineReply, unreadChannelsOf, unreadRepliesOf, waitForCalls, waitForCard, waitForCount, waitForText, watchedMessage, workspace, TOOLS, CARD, CARDS, WARN_CARDS } from "../support";
+import { attachment, boot, callsOf, claudeReady, count, emitEvent, emojiCatalog, holds, inbox, logged, mock, onceId, para, permalinkOf, plain, pngUri, quote, reaction, rejects, release, settle, sideChannel, sideWorkspace, slackLoad, slackThread, slackTs, socketStatus, span, textsOf, threadMessage, timeline, timelineMessage, timelineReply, unreadChannelsOf, unreadRepliesOf, waitForCalls, waitForCard, waitForCount, waitForText, watchedMessage, workspace, TOOLS, CARD, CARDS, WARN_CARDS } from "../support";
 
 const iconUrl = "https://avatars.slack-edge.com/T1-U1/a_72.png";
 
@@ -542,7 +542,7 @@ describe("slack list", () => {
     await $("#error-cards").$("button=再読み込み").click();
     await waitForText("#slack-feed .feed-meta b", "Newer Person");
     await release(read, timeline([timelineMessage(slackTs(2), "Older Person", "dev", "The older answer")]));
-    await browser.pause(300);
+    await settle();
     expect(await rowTexts(".feed-meta b")).toEqual(["Newer Person"]);
   });
 
@@ -555,7 +555,7 @@ describe("slack list", () => {
       await expect($("#slack-list")).toBeDisplayed();
       await waitForCount("#slack-feed .feed-row", 2);
     }
-    await browser.pause(300);
+    await settle();
     expect(await callsOf("slack_timeline")).toEqual([null]);
   });
 
@@ -567,7 +567,7 @@ describe("slack list", () => {
     await $("#nav-mail").click();
     await $("#nav-slack").click();
     await expect($("#slack-list")).toBeDisplayed();
-    await browser.pause(300);
+    await settle();
     expect(await callsOf("slack_timeline")).toEqual([null]);
     await release(read, timeline(sample()));
     await waitForCount("#slack-feed .feed-row", 2);
@@ -713,7 +713,7 @@ describe("slack list", () => {
     await showWatch();
     await openRow("Watched read");
     await expect($("#slack-thread")).toBeDisplayed();
-    await browser.pause(300);
+    await settle();
     expect(await callsOf(mark)).toEqual([]);
     await $("#st-back").click();
     expect(await layout()).toEqual(["ウォッチ", "read:Watched read", "unread:Watched unread"]);
@@ -723,7 +723,7 @@ describe("slack list", () => {
     const mark = await openUnread(unreadSample(), { missing: [{ teamId: workspace.teamId, team: workspace.team, scopes: ["channels:write", "groups:write"] }] });
     await openRow("second");
     await expect($("#slack-thread")).toBeDisplayed();
-    await browser.pause(300);
+    await settle();
     expect(await callsOf(mark)).toEqual([]);
     await $("#st-back").click();
     expect(await layout()).toEqual(["未読", "unread:second", "unread:first", "unread:other"]);
@@ -756,7 +756,7 @@ describe("slack list", () => {
   it("shows no badge for 0 unread messages", async () => {
     await boot({ inbox: inbox(), slack_load: slackLoad, slack_timeline: timeline(sample()), claude_status: claudeReady });
     await waitForCalls("slack_timeline");
-    await browser.pause(300);
+    await settle();
     await expect(badge()).not.toBeDisplayed();
     expect(await badgeLabel()).toBe("Slack");
   });
@@ -780,7 +780,7 @@ describe("slack list", () => {
     await expect($("#slack-list")).not.toBeDisplayed();
     await mock("slack_timeline", rejects("接続できません"));
     await waitForCalls("slack_timeline");
-    await browser.pause(300);
+    await settle();
     await expect(badge()).toHaveText("5");
     await mock("slack_timeline", timeline(sample(), { refreshSecs: 1 }));
     await browser.waitUntil(async () => !(await badge().isDisplayed()));
@@ -830,7 +830,7 @@ describe("slack list", () => {
     await hideDev();
     await expect(badge()).toHaveText("1");
     expect(await waitForCalls("slack_timeline")).toEqual([{ cached: true }]);
-    await browser.pause(300);
+    await settle();
     // One cached read, and no full read of Slack on top of it.
     expect(await callsOf("slack_timeline")).toEqual([{ cached: true }]);
     await expect($(".toast")).toHaveText(expect.stringContaining("元に戻す"));
@@ -851,7 +851,7 @@ describe("slack list", () => {
     expect(await waitForCalls("slack_timeline")).toEqual([{ cached: true }]);
     await waitForCount("#slack-feed .feed-row", 3);
     expect(await devRows()).toBe(3);
-    await browser.pause(300);
+    await settle();
     expect(await callsOf("slack_timeline")).toEqual([{ cached: true }]);
   });
 
@@ -867,14 +867,14 @@ describe("slack list", () => {
     expect((await callsOf(read)).slice(1)).toEqual([{ cached: true }]);
     // The older answer still has the rows of #dev: it is passed over.
     await release(read, timeline(withHidden(), { side: sideSample() }));
-    await browser.pause(300);
+    await settle();
     expect(await textsOf("#slack-feed .feed-text")).toEqual(["from random"]);
     // The read from the cache that follows it, for what it left in the cache (the latest request is a cached one), and the answer to the request before.
     await waitForCalls(read, 3);
     expect((await callsOf(read)).slice(1)).toEqual([{ cached: true }, { cached: true }]);
     await release(read, timeline([withHidden()[1]]));
     await release(read, timeline([withHidden()[1]]));
-    await browser.pause(300);
+    await settle();
     expect(await textsOf("#slack-feed .feed-text")).toEqual(["from random"]);
     expect(await count("#slack-feed .feed-row")).toBe(1);
   });
@@ -1089,7 +1089,7 @@ describe("slack list", () => {
     const fetch = await mock("fetch_images", {});
     await $("#nav-slack").click();
     await waitForCount("#slack-feed .feed-row", 1);
-    await browser.pause(300);
+    await settle();
     expect(await callsOf(fetch)).toEqual([]);
     expect(await count("#slack-feed .st-images")).toBe(0);
     expect(await count("#slack-feed .st-img")).toBe(0);
@@ -1123,7 +1123,7 @@ describe("slack list", () => {
     await waitForCount("#slack-feed .st-att > .st-text", 1);
     expect(await rowTexts(".st-att > .st-text")).toEqual([whole]);
     expect(await count("#slack-feed .st-more")).toBe(0);
-    await browser.pause(300);
+    await settle();
     await expect($("#slack-thread")).not.toBeDisplayed();
     expect(await callsOf(thread)).toEqual([]);
     expect(await callsOf(mark)).toEqual([]);
@@ -1149,7 +1149,7 @@ describe("slack list", () => {
       link.addEventListener("click", (e) => e.preventDefault());
       link.click();
     }, onceId());
-    await browser.pause(300);
+    await settle();
     await expect($("#slack-thread")).not.toBeDisplayed();
     expect(await callsOf(mark)).toEqual([]);
     expect(await count("#slack-feed .feed-row")).toBe(1);
@@ -1261,7 +1261,7 @@ describe("slack list", () => {
     await $("#slack-feed .feed-thread-toggle").click();
     await waitForCount("#slack-feed .feed-reply", 0);
     await waitForCalls("slack_timeline", 2);
-    await browser.pause(300);
+    await settle();
     expect(await count("#slack-feed .feed-reply")).toBe(0);
     await mock("slack_mark_read", true);
     await mock("slack_thread", slackThread([threadMessage(other.ts, "Dan Example", "other")]));
@@ -1413,7 +1413,7 @@ describe("slack list", () => {
     expect(await callsOf(fresh)).toEqual([]);
     await release(mark, true);
     expect(await waitForCalls(fresh)).toEqual([{ cached: true }]);
-    await browser.pause(300);
+    await settle();
     expect(await callsOf(fresh)).toEqual([{ cached: true }]);
     await expect($("#slack-list")).toBeDisplayed();
     await expect($("#slack-thread")).not.toBeDisplayed();
@@ -1554,7 +1554,7 @@ describe("slack list", () => {
     }, onceId());
     expect(await waitForCalls(mark)).toEqual([{ teamId: workspace.teamId, channel: "C0123ABCD", ts: messages[0].ts }]);
     expect(await layout()).toEqual(["未読", "unread:other"]);
-    await browser.pause(300);
+    await settle();
     expect(await callsOf(mark)).toHaveLength(1);
     expect(await callsOf(thread)).toEqual([]);
     await expect($("#slack-thread")).not.toBeDisplayed();
@@ -1581,11 +1581,11 @@ describe("slack list", () => {
     expect(await layout()).toEqual(["未読", "unread:other"]);
     // The older answer still has the rows: it comes before slack_mark_read ends and is passed over.
     await release(read, timeline(messages));
-    await browser.pause(300);
+    await settle();
     expect(await layout()).toEqual(["未読", "unread:other"]);
     await release(mark, true);
     await waitForCalls(read, 2);
-    await browser.pause(300);
+    await settle();
     const cached = (await callsOf(read)).slice(1);
     expect(cached.every((call) => JSON.stringify(call) === JSON.stringify({ cached: true }))).toBe(true);
     for (let i = 0; i < cached.length; i++) await release(read, timeline([messages[1]]));
@@ -1666,7 +1666,7 @@ describe("slack list: the side menu (S-19)", () => {
     await mock("slack_timeline", timeline(unreadSample(), { watched: watchedSample(), side: sideSample() }));
     await emitEvent("slack-timeline-dirty");
     await waitForCalls("slack_timeline");
-    await browser.pause(200);
+    await settle();
     expect(await layout()).toEqual(["ウォッチ", "read:Watched read", "unread:Watched unread"]);
     await $('#slack-side .slack-side-mode[data-key="unread"]').click();
     await waitForCount("#slack-feed .feed-row", 3);
@@ -1736,7 +1736,7 @@ describe("slack list: the side menu (S-19)", () => {
       await mock("slack_timeline", timeline(unreadSample(), { side: sideSample() }));
       await emitEvent("slack-timeline-dirty");
       await waitForCalls("slack_timeline");
-      await browser.pause(200);
+      await settle();
       expect(await headings()).toEqual(["BUTTON:button:true", "BUTTON:button:false"]);
       expect(await count("#slack-side .slack-side-btn")).toBe(3);
     });
@@ -2180,7 +2180,7 @@ describe("slack list: the history of a channel (S-20)", () => {
       await waitForCalls(react);
       await browser.waitUntil(async () => (await chips())[0][4] === true);
       await browser.execute(() => document.querySelector<HTMLElement>("#sc-feed .reaction")!.click());
-      await browser.pause(200);
+      await settle();
       expect(await callsOf(react)).toHaveLength(1);
       await release(react, true);
       await browser.waitUntil(async () => (await chips())[0][1] === "4");
@@ -2462,7 +2462,7 @@ describe("slack list: Socket Mode", () => {
     expect(await layout()).toEqual(["未読", "unread:second", "unread:first", "unread:just posted", "unread:other"]);
     await expect(badge()).toHaveText("4");
     // Slack is not asked: no call follows.
-    await browser.pause(300);
+    await settle();
     expect(await callsOf(read)).toEqual([{ cached: true }]);
   });
 
@@ -2483,7 +2483,7 @@ describe("slack list: Socket Mode", () => {
     await waitForCalls(read);
     await emitEvent("slack-socket-resync");
     await emitEvent("slack-socket-resync");
-    await browser.pause(300);
+    await settle();
     expect(await callsOf(read)).toEqual([null]);
     await release(read, timeline(sample(), { refreshSecs: 300 }));
   });
@@ -2494,7 +2494,7 @@ describe("slack list: Socket Mode", () => {
     const read = await mock("slack_timeline", holds);
     await waitForCalls(read);
     await emitEvent("slack-socket-resync");
-    await browser.pause(300);
+    await settle();
     expect(await callsOf(read)).toEqual([null]);
     await release(read, timeline(sample(), { refreshSecs: 300 }));
     expect(await waitForCalls(read, 2)).toEqual([null, null]);
@@ -2514,7 +2514,7 @@ describe("slack list: Socket Mode", () => {
     await emitEvent("slack-timeline-dirty");
     await emitEvent("slack-socket-resync");
     await emitEvent("slack-socket-status", socketStatus("connected"));
-    await browser.pause(500);
+    await settle();
     expect(await callsOf(read)).toEqual([]);
   });
 });

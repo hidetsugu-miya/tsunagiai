@@ -102,6 +102,11 @@ export const onceId = () => `once-${++onceCount}`;
 // A wait for a period to pass is that period times 1.2. Put it in the fixtures of `boot`: `boot({ ...timers({ orcaMirror: 250 }) })`.
 export const timers = (periods: { orcaClock?: number; orcaMirror?: number; databaseProfiles?: number; lspSettings?: number; machineResources?: number; aiUsage?: number; calendarNotice?: number }) => ({ e2e_timers: periods });
 
+// Waits two animation frames and a macrotask turn so pending mock invokes, microtasks, and layout observers settle without a fixed 200-300 ms sleep (#1985).
+export async function settle() {
+  await browser.execute(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done, 0)))));
+}
+
 const sanitizeLabel = (label: string) => label.replace(/[^A-Za-z0-9_-]/g, "_");
 
 const readLoadToken = (label: string): string | null => {
