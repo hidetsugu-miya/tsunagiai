@@ -6547,8 +6547,8 @@ describe("orca: project tabs (A-57)", () => {
   it("opens the tab of a session that is pressed in the work of the bell, and selects its tab", async () => {
     await openOrca();
     await $("#orca-bell").click();
-    await $("#orca-feed .orca-active").click();
-    await expect(selectedProjectTab()).toBeDisplayed();
+    await $(`#orca-feed .orca-active[data-session="${claudeTab("example-api")}"]`).click();
+    await expect(selectedProjectTab()).toHaveText("example-api");
     expect(await count("#orca-ptabs .orca-ptab")).toBe(1);
     // The bell changes the list only: the tabs of the right side stay, and so do the session tabs.
     await $("#orca-bell").click();
@@ -6611,9 +6611,13 @@ describe("orca: project tabs (A-57)", () => {
   it("puts the session tabs and the icons of the file pane in the row under the project tabs", async () => {
     await openOrca();
     await pickProject("example-app");
+    // The boxes as plain numbers: the driver hands a DOMRect over with no field.
     const rows = () =>
       browser.execute(() => {
-        const r = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
+        const r = (selector: string) => {
+          const b = document.querySelector(selector)!.getBoundingClientRect();
+          return { left: b.left, right: b.right, top: b.top, bottom: b.bottom };
+        };
         return { projects: r("#orca-ptabbar"), tabs: r(".orca-tabbar"), plus: r(".orca-pplus"), modes: r(".orca-tabbar .orca-tab-modes"), work: r("#orca-work"), session: r("#orca-session") };
       });
     const closed = await rows();
@@ -6627,7 +6631,10 @@ describe("orca: project tabs (A-57)", () => {
     await filesToggle().click();
     await expect($("#orca-files")).toBeDisplayed();
     const open = await browser.execute(() => {
-      const r = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
+      const r = (selector: string) => {
+        const b = document.querySelector(selector)!.getBoundingClientRect();
+        return { right: b.right, top: b.top, bottom: b.bottom };
+      };
       return { projects: r("#orca-ptabbar"), tabs: r(".orca-tabbar"), files: r("#orca-files-bar") };
     });
     expect(open.projects.right).toBe(closed.projects.right);
@@ -6695,6 +6702,14 @@ describe("orca: the groups of the projects (A-58)", () => {
     await expect($("#orca-list .orca-project[data-key=\"proj_example-web\"]")).toHaveAttribute("aria-pressed", "true");
     await pill("feature-dev").click();
     expect((await strip())[0]).toMatchObject({ expanded: "true", count: null, tabs: ["example-app", "example-api"] });
+  });
+
+  it("selects, after the close of the selected tab, the tab on its right in the strip, where the tabs of a group stand together (A-57)", async () => {
+    await openOrca(all(), { project_groups: GROUPS });
+    await open("example-app", "example-web", "example-api", "example-app");
+    expect(await strip()).toMatchObject([{ group: "feature-dev", tabs: ["example-app", "example-api"] }, { tab: "example-web" }]);
+    await $('#orca-ptabs .orca-ptab[data-project="proj_example-app"] .orca-ptab-close').click();
+    await expect($('#orca-ptabs [role="tab"][aria-selected="true"]')).toHaveText("example-api");
   });
 
   it("opens a folded group when a project of it is selected from the list", async () => {

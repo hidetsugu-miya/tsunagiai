@@ -1054,7 +1054,7 @@ describe("orca: files and editor (A-18)", () => {
     });
     expect(box.workRight).toBeLessThanOrEqual(box.splitLeft + 1);
     expect(box.splitRight).toBeLessThanOrEqual(box.filesLeft + 1);
-    expect(box.share).toBeCloseTo(0.22, 2);
+    expect(box.share).toBeCloseTo(0.25, 2);
     // The upper row is as high as the tab strip and level with it; the heading is under it. The buttons sit at the right end of the row.
     expect(box.barHeight).toBe(box.tabs);
     expect(box.barTop).toBe(box.tabsTop);

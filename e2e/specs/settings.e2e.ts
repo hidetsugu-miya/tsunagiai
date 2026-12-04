@@ -1680,6 +1680,17 @@ describe("settings: the PCs with the server of the orchestration (the Orca tab)"
     await expect($(".menu")).not.toExist();
   });
 
+  it("turns the add button on again when the tab is shown again, after it was turned off for want of an environment", async () => {
+    await openOrcaTab({ formation_consents: [formationConsent("box")], orca_destination: orcaOverview([], [], { environments: ["box"] }) });
+    await browser.waitUntil(async () => (await names()).length === 1);
+    await addButton().click();
+    await waitForCalls("orca_destination");
+    await expect(addButton()).toBeDisabled();
+    await $("#settings-tab-google").click();
+    await openTab("orca");
+    await expect(addButton()).toBeEnabled();
+  });
+
   it("shows the words of a failed read of the environments on a card and opens no menu", async () => {
     await openOrcaTab({ orca_destination: orcaOverview([], [], { state: "failed", message: "orca environment list が失敗しました" }) });
     await addButton().click();

@@ -45,6 +45,9 @@ function draw() {
 // Reads the consents and draws them: each time the Orca tab is shown, and after a consent was given.
 export function showConsentCard() {
   const seq = ++readSeq;
+  // A button that was turned off for want of an environment to pick comes back when the tab is shown again (A-33); one that waits for a read or a dialog stays off until that ends.
+  const add = document.getElementById("formation-consent-add") as HTMLButtonElement | null;
+  if (add !== null && !adding) add.disabled = false;
   return invoke("formation_consents").then(
     (list) => {
       if (seq !== readSeq) return;
@@ -101,9 +104,9 @@ export function initConsentCard() {
       hintPopup(
         "サーバーを置いた PC",
         [
-          ["保存した環境の PC でフォーメーションを作るとき、その PC に同意を取ります。同意すると、その PC のつなぎAIの設定フォルダの ", code("remote/"), " に、このアプリと同じ版の ", code("tsunagiai-mcp"), " を置いて、サーバーとして動かします"],
-          ["「追加」は、保存した環境のうち、まだ同意していない PC を選びます。選ぶと、サーバーを置いてよいかを確かめる画面が開きます"],
-          ["「取り消す」は、その PC のサーバーを止めて、置いたプログラムを消し、同意をなくします。その PC のフォーメーションが残っているときは、取り消せません。先に削除します"],
+          ["保存した環境の PC に同意を取ったうえで、その PC のつなぎAIの設定フォルダの ", code("remote/"), " に、このアプリと同じ版の ", code("tsunagiai-mcp"), " を置いて、サーバーとして動かします"],
+          ["「追加」は、保存した環境のうち、まだ同意していない PC を選びます。選ぶと、サーバーを置いてよいかを確かめる画面が開き、同意するとその PC に置きます"],
+          ["「取り消す」は、その PC のサーバーを止めて、置いたプログラムを消し、同意をなくします"],
           ["Orca から環境が消えているときは、その PC には何もせず、同意だけをなくします"],
         ],
         "プログラムは GitHub Release から取り、つなぎAIと同じ署名のものだけを置きます",

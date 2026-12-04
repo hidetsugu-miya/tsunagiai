@@ -1,4 +1,4 @@
-//! The last selected project, and the projects open as tabs, on the Orca development screen (A-8, #1786, A-57).
+//! The last selected project (none when the tabs are open and none is selected), and the projects open as tabs, on the Orca development screen (A-8, #1786, A-57).
 //!
 //! Kept in `orca-selection.json` in the app config directory via `write_atomic`, so restarting the app restores the last chosen project when it still exists, and the project tabs of the upper row with it.
 //! A file that an older version wrote has no list of open projects: it is read as an empty one.
@@ -32,7 +32,7 @@ pub struct OrcaProjectRef {
     pub project_key: String,
 }
 
-/// What was last selected on the development screen (A-8): a project (with its place), and the projects open as tabs of the upper row (A-57), in their order.
+/// What was last selected on the development screen (A-8): a project (with its place; none when no tab is selected), and the projects open as tabs of the upper row (A-57), in their order.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -44,7 +44,9 @@ pub struct OrcaProjectRef {
 pub enum OrcaSelection {
     Project {
         environment: Option<String>,
-        project_key: String,
+        /// The project selected; `None` when the tabs are open and none is selected.
+        #[serde(default)]
+        project_key: Option<String>,
         /// The tabs of the upper row (A-57). A file of an older version has none.
         #[serde(default)]
         open_projects: Vec<OrcaProjectRef>,
@@ -74,7 +76,14 @@ fn check_selection(selection: &OrcaSelection) -> Result<(), String> {
         project_key,
         open_projects,
     } = selection;
-    check_project(environment, project_key)?;
+    match project_key {
+        Some(key) => check_project(environment, key)?,
+        None => {
+            if let Some(env) = environment {
+                check_name("接続先", env)?;
+            }
+        }
+    }
     if open_projects.len() > OPEN_LIMIT {
         return Err("開いているプロジェクトが多すぎます".to_owned());
     }
@@ -161,7 +170,7 @@ mod tests {
     ) -> OrcaSelection {
         OrcaSelection::Project {
             environment: environment.map(str::to_owned),
-            project_key: key.to_owned(),
+            project_key: Some(key.to_owned()),
             open_projects: open
                 .iter()
                 .map(|(environment, key)| OrcaProjectRef {
@@ -185,6 +194,23 @@ mod tests {
         let remote = project(Some("dev"), "proj_beta", &[]);
         set(&dir, Some(remote.clone())).unwrap();
         assert_eq!(load(&dir), Some(remote));
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn saves_and_loads_open_tabs_with_no_project_selected() {
+        let dir = temp_dir("no-selected");
+        let tabs = OrcaSelection::Project {
+            environment: None,
+            project_key: None,
+            open_projects: vec![OrcaProjectRef {
+                environment: Some("dev".to_owned()),
+                project_key: "proj_a".to_owned(),
+            }],
+        };
+        set(&dir, Some(tabs.clone())).unwrap();
+        assert_eq!(load(&dir), Some(tabs));
 
         std::fs::remove_dir_all(&dir).unwrap();
     }

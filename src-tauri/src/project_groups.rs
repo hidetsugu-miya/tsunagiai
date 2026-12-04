@@ -1,9 +1,9 @@
 //! The groups of the projects of the development screen (A-58, #1928): a name and a color that the owner or Claude Code gives to projects that work together (a workflow across several repositories), so that the screen shows them as one.
 //!
 //! They are in `project-groups.json` (version 1) in the app config directory, written through `write_atomic`: a group has a name, one of the colors of `COLORS` and its projects, each told by its place (`None` for this machine, else the name of the saved environment) and the absolute path of a worktree or of the repository, as Orca lists them. The screen finds the project that has that path (A-58); a path that no project has stays in the file.
-//! A project is in at most one group: a project put in a group leaves the group it was in, and a group left with no project is gone. A group has at most `MAX_PROJECTS` projects and there are at most `MAX_GROUPS` groups. A color that is not given is the first color no group has (the colors are used again in turn when every one is taken).
+//! A project is in at most one group: a project put in a group leaves the group it was in, and a group left with no project is gone. A group has at most `MAX_PROJECTS` projects (the projects of every place counted) and there are at most `MAX_GROUPS` groups. A color that is not given is the first color no group has (the colors are used again in turn when every one is taken).
 //! Both the app and `tsunagiai-mcp` change the file, so the read, the change and the write are under one lock of the process and one `flock` on `project-groups.json.lock`. A value that is wrong is refused with a message, and nothing is written then. A file that cannot be read is an error and is never replaced, so a change does not wipe it.
-//! A call of `tsunagiai-mcp` on this machine changes the projects of the place it names (this machine unless it names a saved environment), and tells the screen through `screen-bridge.sock`. A call from the PC of a saved environment (`Caller::Pc`) comes through `push.sock` and the app's connection to that PC: the place is the connection's and never a value of the request, it changes and reads only the projects of that PC, and it never dissolves a group of the others.
+//! A call of `tsunagiai-mcp` on this machine changes the projects of the place it names (this machine unless it names a saved environment), and tells the screen through `screen-bridge.sock`. A call from the PC of a saved environment (`Caller::Pc`) comes through `push.sock` and the app's connection to that PC: the place is the connection's and never a value of the request, it changes and reads only the projects of that PC, it takes as the same name only a group it sees (a name that only a group of the others has is refused), and it never dissolves a group of the others.
 
 use std::{path::Path, sync::Mutex};
 
@@ -326,6 +326,23 @@ fn missing(name: &str) -> String {
     format!("グループ「{name}」はありません")
 }
 
+/// The place of the group `name` in `groups`, or `None` when there is none. A caller takes as the same name only a group it sees: a name that only a group it does not see has is refused, so a PC can neither join nor learn of the groups of the others.
+fn find(groups: &[ProjectGroup], caller: Caller, name: &str) -> Result<Option<usize>, String> {
+    match groups.iter().position(|g| g.name == name) {
+        None => Ok(None),
+        Some(at) if caller.sees(&groups[at]) => Ok(Some(at)),
+        Some(_) => Err(format!("グループ名「{name}」は使えません")),
+    }
+}
+
+/// Refuses a group that holds more than `MAX_PROJECTS` projects, the projects of other places included.
+fn check_size(group: &ProjectGroup) -> Result<(), String> {
+    if group.projects.len() > MAX_PROJECTS {
+        return Err(format!("プロジェクトは {MAX_PROJECTS} 件までです"));
+    }
+    Ok(())
+}
+
 /// Does `op` on `groups`; true when they changed. On an error `groups` are as they were.
 fn apply(groups: &mut Vec<ProjectGroup>, caller: Caller, op: &GroupOp) -> Result<bool, String> {
     op.check()?;
@@ -346,7 +363,7 @@ fn apply(groups: &mut Vec<ProjectGroup>, caller: Caller, op: &GroupOp) -> Result
                     members.push(project);
                 }
             }
-            let at = match next.iter().position(|g| g.name == name) {
+            let at = match find(&next, caller, &name)? {
                 Some(at) => at,
                 None => {
                     if next.len() >= MAX_GROUPS {
@@ -368,6 +385,7 @@ fn apply(groups: &mut Vec<ProjectGroup>, caller: Caller, op: &GroupOp) -> Result
             if let Some(color) = color {
                 next[at].color = color.clone();
             }
+            check_size(&next[at])?;
             for member in &members {
                 take_out(&mut next, member, &name);
             }
@@ -375,7 +393,7 @@ fn apply(groups: &mut Vec<ProjectGroup>, caller: Caller, op: &GroupOp) -> Result
         GroupOp::Add { group, project } => {
             let name = clean_name(group)?;
             let member = caller.project(project)?;
-            let at = match next.iter().position(|g| g.name == name) {
+            let at = match find(&next, caller, &name)? {
                 Some(at) => at,
                 None => {
                     if next.len() >= MAX_GROUPS {
@@ -392,6 +410,7 @@ fn apply(groups: &mut Vec<ProjectGroup>, caller: Caller, op: &GroupOp) -> Result
             if !next[at].projects.contains(&member) {
                 next[at].projects.push(member.clone());
             }
+            check_size(&next[at])?;
             take_out(&mut next, &member, &name);
         }
         GroupOp::Remove { group, project } => {
@@ -597,13 +616,11 @@ mod tests {
     fn a_set_replaces_the_projects_of_its_own_place_and_keeps_those_of_the_others() {
         let dir = temp_dir("places");
         run(&dir, HERE, &set("g", &["/w/mac"], None)).unwrap();
-        run(
-            &dir,
-            Caller::Pc("pc"),
-            &set("g", &["/w/pc1", "/w/pc2"], None),
-        )
-        .unwrap();
-        run(&dir, Caller::Pc("other"), &set("g", &["/w/o"], None)).unwrap();
+        let named = |environment| Caller::This {
+            environment: Some(environment),
+        };
+        run(&dir, named("pc"), &set("g", &["/w/pc1", "/w/pc2"], None)).unwrap();
+        run(&dir, named("other"), &set("g", &["/w/o"], None)).unwrap();
         let answer = run(&dir, Caller::Pc("pc"), &set("g", &["/w/pc3"], None)).unwrap();
         // The PC sees only its own projects.
         assert_eq!(
@@ -619,10 +636,7 @@ mod tests {
             ]
         );
         // The same path of another place is another project.
-        let named = Caller::This {
-            environment: Some("pc"),
-        };
-        run(&dir, named, &add("g", "/w/mac")).unwrap();
+        run(&dir, named("pc"), &add("g", "/w/mac")).unwrap();
         assert_eq!(list(&dir, HERE)[0].projects.len(), 4);
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -703,7 +717,14 @@ mod tests {
     fn a_pc_sees_and_changes_only_its_own_projects_and_never_dissolves_the_others() {
         let dir = temp_dir("pc");
         run(&dir, HERE, &set("g", &["/w/mac"], None)).unwrap();
-        run(&dir, Caller::Pc("pc"), &add("g", "/w/pc")).unwrap();
+        run(
+            &dir,
+            Caller::This {
+                environment: Some("pc"),
+            },
+            &add("g", "/w/pc"),
+        )
+        .unwrap();
         run(&dir, Caller::Pc("other"), &add("secret", "/w/o")).unwrap();
         // It sees the groups that hold a project of it, with that project only.
         let seen = list(&dir, Caller::Pc("pc"));
@@ -726,6 +747,27 @@ mod tests {
         let all = list(&dir, HERE);
         assert_eq!(all.len(), 2);
         assert_eq!(all[0], group("g", "blue", vec![project(None, "/w/mac")]));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_pc_cannot_join_or_rewrite_a_group_it_does_not_see_by_its_name() {
+        let dir = temp_dir("pc-name");
+        run(&dir, HERE, &set("mac-only", &["/w/mac"], None)).unwrap();
+        run(&dir, Caller::Pc("other"), &add("theirs", "/w/o")).unwrap();
+        let text = std::fs::read_to_string(dir.join(FILE)).unwrap();
+        for name in ["mac-only", "theirs"] {
+            for op in [add(name, "/w/pc"), set(name, &["/w/pc"], None)] {
+                assert_eq!(
+                    run(&dir, Caller::Pc("pc"), &op).unwrap_err(),
+                    format!("グループ名「{name}」は使えません")
+                );
+            }
+        }
+        assert_eq!(std::fs::read_to_string(dir.join(FILE)).unwrap(), text);
+        // A group it holds a project of is the same name for it.
+        run(&dir, Caller::Pc("other"), &add("theirs", "/w/o2")).unwrap();
+        assert_eq!(list(&dir, HERE)[1].projects.len(), 2);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -807,13 +849,24 @@ mod tests {
             format!("プロジェクトは {MAX_PROJECTS} 件までです")
         );
         run(&dir, HERE, &set("g", &refs[..MAX_PROJECTS], None)).unwrap();
-        // Over the count of a group with an add that makes it, and over the count of groups.
-        let text = std::fs::read_to_string(dir.join(FILE)).unwrap();
+        let full = std::fs::read_to_string(dir.join(FILE)).unwrap();
         // A project that the group holds is not a second one, so a full group takes it again.
         run(&dir, HERE, &add("g", &paths[0])).unwrap();
-        run(&dir, HERE, &add("g", &paths[MAX_PROJECTS])).unwrap();
-        assert_eq!(list(&dir, HERE)[0].projects.len(), MAX_PROJECTS + 1);
-        std::fs::write(dir.join(FILE), &text).unwrap();
+        // A 65th project is refused by an add, and by a set that keeps the projects of the other places.
+        let over = format!("プロジェクトは {MAX_PROJECTS} 件までです");
+        assert_eq!(
+            run(&dir, HERE, &add("g", &paths[MAX_PROJECTS])).unwrap_err(),
+            over
+        );
+        let named = Caller::This {
+            environment: Some("pc"),
+        };
+        assert_eq!(
+            run(&dir, named, &set("g", &["/w/pc"], None)).unwrap_err(),
+            over
+        );
+        assert_eq!(std::fs::read_to_string(dir.join(FILE)).unwrap(), full);
+        // Over the count of groups.
         for n in 0..MAX_GROUPS - 1 {
             run(&dir, HERE, &add(&format!("n{n}"), &format!("/x/{n}"))).unwrap();
         }

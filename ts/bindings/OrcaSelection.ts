@@ -2,9 +2,13 @@
 import type { OrcaProjectRef } from "./OrcaProjectRef";
 
 /**
- * What was last selected on the development screen (A-8): a project (with its place), and the projects open as tabs of the upper row (A-57), in their order.
+ * What was last selected on the development screen (A-8): a project (with its place; none when no tab is selected), and the projects open as tabs of the upper row (A-57), in their order.
  */
-export type OrcaSelection = { "kind": "project", environment: string | null, projectKey: string, 
+export type OrcaSelection = { "kind": "project", environment: string | null, 
+/**
+ * The project selected; `None` when the tabs are open and none is selected.
+ */
+projectKey: string | null, 
 /**
  * The tabs of the upper row (A-57). A file of an older version has none.
  */

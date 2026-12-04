@@ -78,6 +78,17 @@ function pillNode(group: GroupOf, count: number) {
   return pill;
 }
 
+// The tabs in the order the strip draws them: the tabs of a group together at the place of the first of them (A-57, A-58).
+export function groupedOrder(tabs: ProjectTab[]): ProjectTab[] {
+  const done = new Set<string>();
+  return tabs.flatMap((t) => {
+    if (t.group === null) return [t];
+    if (done.has(t.group.name)) return [];
+    done.add(t.group.name);
+    return tabs.filter((m) => m.group?.name === t.group!.name);
+  });
+}
+
 // The strip's children: a tab that is in no group as it is, and at the place of the first tab of a group the group's box with its label and all its tabs (none while it is folded).
 function stripNodes(tabs: ProjectTab[]): HTMLElement[] {
   const nodes: HTMLElement[] = [];

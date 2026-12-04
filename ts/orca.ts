@@ -55,7 +55,7 @@ import { closeFile, dirtyIds, discardFiles, filesOf, goTo, hasFileIn, holdFiles,
 import { ensureServer, initLsp, mayAsk, pauseLsp, syncServers } from "./orca-lsp.js";
 import { type FilesMode, filesShown, initOrcaFiles, openFilesAs, openFolders, refreshFiles, rereadChanges, rereadScratchpad, syncFiles, toggleFiles, treeWatch } from "./orca-files.js";
 import { syncFileWatches, unwatched, watchReady } from "./orca-watch.js";
-import { drawProjectTabs, expandGroup, initProjectTabs, type ProjectTab } from "./orca-project-tabs.js";
+import { drawProjectTabs, expandGroup, groupedOrder, initProjectTabs, type ProjectTab } from "./orca-project-tabs.js";
 import { type PaneModel, drawTree, editorHostOf, initPaneTree, type TreeModel } from "./orca-pane-tree.js";
 import { applyLocal, findTab, focusedTab, layoutOf, needsSync, type PaneTabs, panesOf, syncPanes } from "./orca-panes.js";
 import { closePeek, drawPeek, initPeek, openPeek, peeking } from "./orca-peek.js";
@@ -1791,9 +1791,10 @@ function saveSelection(selection: OrcaSelection | null) {
   void invoke("orca_selection_set", { selection }).catch((e) => logError("orca", e));
 }
 
-// Saves the project selected with the projects open (A-57); none selected saves nothing selected.
+// Saves the project selected with the projects open (A-57): the tabs are kept with none selected, and with neither the file goes.
 function persistSelection() {
-  saveSelection(projectKey === null ? null : { kind: "project", environment: projectPlace(projectKey), projectKey, openProjects });
+  if (projectKey === null && openProjects.length === 0) saveSelection(null);
+  else saveSelection({ kind: "project", environment: projectKey === null ? null : projectPlace(projectKey), projectKey, openProjects });
 }
 
 const sameProject = (a: OrcaProjectRef, key: string, environment: string | null) => a.projectKey === key && a.environment === environment;
@@ -1820,6 +1821,13 @@ async function maybeRestoreSelection() {
   }
   if (saved === null) {
     selectionApplied = true;
+    return;
+  }
+  // The tabs were open with none selected.
+  if (saved.projectKey === null) {
+    selectionApplied = true;
+    openProjects = saved.openProjects ?? [];
+    draw();
     return;
   }
   const found = mix.projects.some((p) => p.key === saved.projectKey && placeOf(p) === saved.environment);
@@ -1870,12 +1878,12 @@ function forgetProjectTabs() {
   const kept = openProjects.filter((ref) => !listRead(ref.environment) || mix.projects.some((p) => p.key === ref.projectKey && placeOf(p) === ref.environment) || (projectKey !== null && sameProject(ref, projectKey, selected)));
   if (kept.length === openProjects.length) return;
   openProjects = kept;
-  if (projectKey !== null) persistSelection();
+  persistSelection();
 }
 
-// Closes the tab of a project (A-57). Its sessions go on in Orca. When it was the selected one, the tab on its right is selected, else the one on its left, else nothing.
+// Closes the tab of a project (A-57). Its sessions go on in Orca. When it was the selected one, the tab on its right in the strip (the tabs of a group together) is selected, else the one on its left, else nothing.
 function closeProjectTab(tab: ProjectTab) {
-  const shown = projectTabs();
+  const shown = groupedOrder(projectTabs());
   const at = shown.findIndex((t) => t.key === tab.key && t.environment === tab.environment);
   openProjects = openProjects.filter((p) => !sameProject(p, tab.key, tab.environment));
   if (tab.selected) {
@@ -1883,7 +1891,7 @@ function closeProjectTab(tab: ProjectTab) {
     const next = shown[at + 1] ?? shown[at - 1];
     if (next === undefined) {
       projectKey = null;
-      saveSelection(null);
+      persistSelection();
     } else setProject(next.key);
   } else persistSelection();
   draw();
@@ -2540,7 +2548,7 @@ export function initOrca() {
     failed: (e) => showFailure("orca", e),
   });
   initSplit($("orca"), $("orca-split"), { side: "left", min: 0.15, max: 0.5, initial: 0.19, property: "--list-w" });
-  initSplit($("orca-session"), $("orca-files-split"), { side: "right", min: 0.15, max: 0.4, initial: 0.22, property: "--files-w" });
+  initSplit($("orca-session"), $("orca-files-split"), { side: "right", min: 0.15, max: 0.4, initial: 0.25, property: "--files-w" });
   initOrcaEditor({
     changed: draw,
     error: (e) => showFailure("orca", e),
