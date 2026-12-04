@@ -13,7 +13,7 @@ body { font-family: var(--ff-base); font-size: calc(14px * var(--fs)); margin: 0
 #todo-body, #todo-side, #popout-todo, .orca-todo-tab { --fs: var(--fs-todo-work, 1); font-family: var(--ff-todo-work, var(--ff-base)); font-size: calc(14px * var(--fs)); }
 #slack-side, #slack-list, #slack-channel, #slack-thread { --fs: var(--fs-slack, 1); font-family: var(--ff-slack, var(--ff-base)); font-size: calc(14px * var(--fs)); }
 #orca-list, .project-picker { --fs: var(--fs-orca-list, 1); font-family: var(--ff-orca-list, var(--ff-base)); font-size: calc(14px * var(--fs)); }
-#orca-ptabbar, #orca-work, #orca-files { --fs: var(--fs-orca-pane, 1); font-family: var(--ff-orca-pane, var(--ff-base)); font-size: calc(14px * var(--fs)); }
+.orca-gpane-bar, .orca-work, #orca-files { --fs: var(--fs-orca-pane, 1); font-family: var(--ff-orca-pane, var(--ff-base)); font-size: calc(14px * var(--fs)); }
 svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 
 /* A-23: the title bar is an overlay, so the traffic lights (trafficLightPosition in tauri.conf.json) sit on the top of this column; the icons start below them. */
@@ -1060,15 +1060,38 @@ button.status:hover { filter: brightness(.95); }
 .header-sub { min-width: 0; font-size: calc(12px * var(--fs)); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .back-text { display: inline-flex; align-items: center; gap: 4px; padding: 0 12px 0 6px; border-color: transparent; background: transparent; }
 
-/* The development screen (A-57): `#orca-session` is the right side of the list, a column of the upper row of project tabs (`#orca-ptabbar`) and `#orca-body`, which holds the work pane and the file pane side by side. */
+/* The development screen (A-57, A-58): `#orca-session` holds `#orca-gpanes-row`, which renders the split tree of group panes (`#orca-gpanes`). Each `.orca-gpane` has Row 1 (`.orca-gpane-bar`) and `.orca-gpane-body` (holding `.orca-work`, and `#orca-files` when unsplit). */
 #orca-session { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
-#orca-body { flex: 1; min-width: 0; min-height: 0; display: flex; }
+#orca-gpanes-row { flex: 1; min-width: 0; min-height: 0; display: flex; }
+#orca-gpanes { position: relative; flex: 1; min-width: 0; min-height: 0; display: flex; }
+#orca-gpanes > * { flex: 1; min-width: 0; min-height: 0; }
+.orca-gsplit-node { display: flex; min-width: 0; min-height: 0; }
+.orca-gsplit-node[data-direction="row"] { flex-direction: row; }
+.orca-gsplit-node[data-direction="column"] { flex-direction: column; }
+.orca-gsplit-node > :not(.orca-gdivider) { flex: 1 1 0; min-width: 0; min-height: 0; }
+.orca-gdivider { flex: none; box-sizing: border-box; display: flex; align-items: center; justify-content: center; background: var(--soft); touch-action: none; }
+.orca-gsplit-node[data-direction="row"] > .orca-gdivider { width: 7px; border-left: 1px solid var(--line); cursor: col-resize; }
+.orca-gsplit-node[data-direction="column"] > .orca-gdivider { height: 7px; border-top: 1px solid var(--line); cursor: row-resize; }
+.orca-gdivider span { border-radius: 2px; background: var(--chip-line); }
+.orca-gsplit-node[data-direction="row"] > .orca-gdivider span { width: 3px; height: 32px; }
+.orca-gsplit-node[data-direction="column"] > .orca-gdivider span { width: 32px; height: 3px; }
+.orca-gdivider:hover span, .orca-gdivider[data-dragging] span { background: var(--accent-dim); }
+#orca-gpanes[data-resizing] { user-select: none; -webkit-user-select: none; }
+#orca-gpanes[data-resizing="row"], #orca-gpanes[data-resizing="row"] * { cursor: col-resize !important; }
+#orca-gpanes[data-resizing="column"], #orca-gpanes[data-resizing="column"] * { cursor: row-resize !important; }
+.orca-gpane { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+#orca-gpanes[data-multi="true"] .orca-gpane[data-focused="true"]::after { content: ""; position: absolute; z-index: 3; left: 0; top: 0; right: 0; height: 2px; background: var(--accent); pointer-events: none; }
+.orca-gpane-body { flex: 1; min-width: 0; min-height: 0; display: flex; }
 /* The upper row: as high as the header of the list, which is level with it. The tab selected joins the row of the session tabs under it. */
-#orca-ptabbar { flex: none; display: flex; align-items: center; min-height: max(var(--header-h), calc(32px * var(--fs))); box-sizing: border-box; border-bottom: 1px solid var(--line); background: var(--soft); }
-#orca-ptabs { flex: 0 1 auto; min-width: 0; align-self: stretch; display: flex; align-items: flex-end; gap: 2px; padding: 0 0 0 6px; overflow-x: auto; overflow-y: hidden; }
+.orca-gpane-bar { flex: none; display: flex; align-items: center; min-height: max(var(--header-h), calc(32px * var(--fs))); box-sizing: border-box; border-bottom: 1px solid var(--line); background: var(--soft); }
+.orca-ptabs { flex: 0 1 auto; min-width: 0; align-self: stretch; display: flex; align-items: flex-end; gap: 2px; padding: 0 0 0 6px; overflow-x: auto; overflow-y: hidden; }
 .orca-pplus { flex: none; width: var(--header-btn); height: var(--header-btn); margin: 0 6px 0 2px; color: var(--ink-soft); }
 .orca-pplus svg { width: var(--header-ic); height: var(--header-ic); fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
-.orca-group-tools { flex: none; display: flex; align-items: center; margin-left: auto; padding-right: 6px; }
+.orca-gpane-splits { flex: none; display: flex; align-items: center; margin-left: auto; }
+.orca-gpane-split { flex: none; width: var(--header-btn); height: var(--header-btn); margin-left: 2px; color: var(--ink-soft); }
+.orca-gpane-split svg { width: var(--header-ic); height: var(--header-ic); }
+.orca-gpane-split:disabled { opacity: .35; cursor: default; }
+.orca-group-tools { flex: none; display: flex; align-items: center; padding-right: 6px; }
 .orca-group-tool { flex: none; width: var(--header-btn); height: var(--header-btn); margin-left: 6px; color: var(--ink-soft); }
 .orca-group-tool svg { width: var(--header-ic); height: var(--header-ic); }
 .orca-group-tool[aria-pressed="true"] { background: var(--surface); color: var(--accent); }
@@ -1293,10 +1316,10 @@ button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cur
 .menu .tag.project-label { padding: 0 6px; border-radius: 8px; font-size: calc(11px * var(--fs)); line-height: calc(16px * var(--fs)); }
 .ho-project-label { display: contents; }
 .ho-new .project-label { font-size: calc(12px * var(--fs)); line-height: 18px; }
-#orca-work { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.orca-work { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 /* A-12, A-16, A-17: the work pane is a tree of splits and panes. The bar of a pane (the height of every header) has the tab strip, as wide as its tabs and scrolling when they overflow, with the plus right after it; the terminal of the selected tab is under it. The pane that has the focus shows an accent line, 3px wide, down its left edge from the top of its bar to its bottom while there are several panes. A tab has the status icon, the title and the close button; the selected one joins the terminal. */
-#orca-panes { position: relative; flex: 1; min-width: 0; min-height: 0; display: flex; }
-#orca-panes > * { flex: 1; min-width: 0; min-height: 0; }
+.orca-panes { position: relative; flex: 1; min-width: 0; min-height: 0; display: flex; }
+.orca-panes > * { flex: 1; min-width: 0; min-height: 0; }
 .orca-split-node { display: flex; min-width: 0; min-height: 0; }
 .orca-split-node[data-direction="row"] { flex-direction: row; }
 .orca-split-node[data-direction="column"] { flex-direction: column; }
@@ -1310,11 +1333,11 @@ button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cur
 .orca-split-node[data-direction="row"] > .orca-divider span { width: 3px; height: 32px; }
 .orca-split-node[data-direction="column"] > .orca-divider span { width: 32px; height: 3px; }
 .orca-divider:hover span, .orca-divider[data-dragging] span { background: var(--accent-dim); }
-#orca-panes[data-resizing] { user-select: none; -webkit-user-select: none; }
-#orca-panes[data-resizing="row"], #orca-panes[data-resizing="row"] * { cursor: col-resize !important; }
-#orca-panes[data-resizing="column"], #orca-panes[data-resizing="column"] * { cursor: row-resize !important; }
+.orca-panes[data-resizing] { user-select: none; -webkit-user-select: none; }
+.orca-panes[data-resizing="row"], .orca-panes[data-resizing="row"] * { cursor: col-resize !important; }
+.orca-panes[data-resizing="column"], .orca-panes[data-resizing="column"] * { cursor: row-resize !important; }
 .orca-pane { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
-#orca-panes[data-multi="true"] .orca-pane[data-focused="true"]::after { content: ""; position: absolute; z-index: 2; left: 0; top: 0; bottom: 0; width: 3px; background: var(--accent); pointer-events: none; }
+.orca-panes[data-multi="true"] .orca-pane[data-focused="true"]::after { content: ""; position: absolute; z-index: 2; left: 0; top: 0; bottom: 0; width: 3px; background: var(--accent); pointer-events: none; }
 .orca-tabbar { flex: none; display: flex; align-items: center; min-height: max(var(--header-h), calc(32px * var(--fs))); box-sizing: border-box; border-bottom: 1px solid var(--line); background: var(--bar); }
 .orca-pane-tools { flex: none; display: flex; align-items: center; gap: 4px; height: calc(28px * var(--fs)); box-sizing: border-box; padding: 0 6px; border-bottom: 1px solid var(--line); background: var(--bar); }
 .orca-pane-tool { flex: none; width: calc(22px * var(--fs)); height: calc(22px * var(--fs)); color: var(--ink-soft); }
@@ -1333,9 +1356,9 @@ button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cur
 .orca-tab-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .orca-tab-close { flex: none; width: 22px; height: 22px; margin-right: 4px; color: inherit; }
 .orca-tab-close svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
-#orca-panes .orca-empty { margin: 0; padding: 48px 24px; }
+.orca-panes .orca-empty { margin: 0; padding: 48px 24px; }
 /* The terminal fills the pane. The box of each tab has a definite size (it is placed in the pane), so that the fit counts the rows that show and the bottom is not cut off. */
-#orca-panes .orca-term { position: relative; flex: 1; min-height: 0; overflow: hidden; background: var(--term-bg); }
+.orca-panes .orca-term { position: relative; flex: 1; min-height: 0; overflow: hidden; background: var(--term-bg); }
 /* The file pane (A-18) on the right of the work pane: the tree of the selected tab's worktree (`--files-w` is where the divider put it, 15% to 40% of the right side, `#orca-session`), and the editor of a file in the place of a terminal. */
 #orca-files { flex: none; width: clamp(15%, var(--files-w, 25%), 40%); min-width: 0; display: flex; flex-direction: column; background: var(--bar); }
 #orca-files-bar { flex: none; display: flex; align-items: center; min-height: var(--header-h); box-sizing: border-box; padding-right: 6px; border-bottom: 1px solid var(--line); }
@@ -1625,7 +1648,7 @@ button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cur
 .orca-file-tab-ic { color: var(--muted); }
 .orca-file-tab-ic svg { width: 13px; height: 13px; stroke-width: 1.8; }
 .orca-tab-dirty { flex: none; width: 7px; height: 7px; margin-left: 2px; border-radius: 50%; background: var(--accent); }
-#orca-panes .orca-edit-host { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--surface); }
+.orca-panes .orca-edit-host { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--surface); }
 .orca-edit { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .orca-edit-head { flex: none; display: flex; align-items: center; gap: 12px; height: calc(28px * var(--fs)); box-sizing: border-box; padding: 0 12px; border-bottom: 1px solid var(--line); font-size: calc(12px * var(--fs)); }
 .orca-edit-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
@@ -1786,7 +1809,7 @@ body#popout #orca-files-bar { min-height: 40px; }
 .orca-drop { position: fixed; z-index: 30; box-sizing: border-box; border: 2px solid var(--accent); border-radius: 8px; background: var(--soft); opacity: .6; pointer-events: none; }
 .orca-drop-line { border: 0; border-radius: 1px; background: var(--accent); opacity: 1; }
 body.orca-dragging { user-select: none; -webkit-user-select: none; cursor: grabbing; }
-body.orca-dragging .orca-edit-preview iframe, #orca-panes[data-resizing] .orca-edit-preview iframe { pointer-events: none; }
+body.orca-dragging .orca-edit-preview iframe, .orca-panes[data-resizing] .orca-edit-preview iframe, #orca-gpanes[data-resizing] .orca-edit-preview iframe { pointer-events: none; }
 .orca-dest-pop { width: 320px; max-height: calc(100vh - 32px); padding: 8px; gap: 8px; }
 .orca-dest-pop input { box-sizing: border-box; width: 100%; height: 32px; padding: 6px 8px; border: 1px solid var(--chip-line); border-radius: 16px; font: inherit; }
 .orca-dest-pop input:focus { outline: 2px solid var(--accent); border-color: transparent; }

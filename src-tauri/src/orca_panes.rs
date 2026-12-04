@@ -23,6 +23,7 @@ use ts_rs::TS;
 use crate::{accounts::write_atomic, auth::config_dir};
 
 const FILE: &str = "orca-panes.json";
+const GROUP_FILE: &str = "orca-group-panes.json";
 const VERSION: u32 = 1;
 /// A layout deeper than this, or with more tabs, was not written by this app: it is dropped and made again from the tabs.
 const MAX_DEPTH: usize = 32;
@@ -34,6 +35,7 @@ const MIN_SHARE: f64 = 0.1;
 const SUM_SLACK: f64 = 1e-9;
 /// The file is read and written in turn by the commands of the screen, which may overlap.
 static LOCK: Mutex<()> = Mutex::new(());
+static GROUP_LOCK: Mutex<()> = Mutex::new(());
 
 /// How the children of a split lie: `Row` side by side, `Column` one above the other.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
@@ -867,6 +869,76 @@ pub async fn orca_panes(
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+// ---- group panes (A-57, A-58) ----
+
+#[derive(Serialize, Deserialize, Default)]
+struct GroupStore {
+    version: u32,
+    layout: PaneLayout,
+}
+
+fn load_group(dir: &Path) -> PaneLayout {
+    std::fs::read_to_string(dir.join(GROUP_FILE))
+        .ok()
+        .and_then(|text| serde_json::from_str::<GroupStore>(&text).ok())
+        .filter(|s| s.version == VERSION)
+        .map(|s| s.layout)
+        .unwrap_or_default()
+}
+
+fn save_group(dir: &Path, layout: &PaneLayout) -> Result<(), String> {
+    let store = GroupStore {
+        version: VERSION,
+        layout: layout.clone(),
+    };
+    let text = serde_json::to_string_pretty(&store).map_err(|e| e.to_string())?;
+    write_atomic(dir, GROUP_FILE, &text)
+}
+
+/// The layout of the group tab panes (A-57, A-58): mended against `live` group tab ids and changed by `op`, saved to `orca-group-panes.json` when it differs from the saved one.
+fn update_group(dir: &Path, live: &[String], op: Option<&PaneOp>) -> Result<PaneLayout, String> {
+    let _guard = GROUP_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let held = load_group(dir);
+    let mut layout = reconcile_for(held.clone(), live, op);
+    if let Some(op) = op {
+        layout = apply(layout, op);
+    }
+    if layout.root.is_none() {
+        // Keep a saved split when an automatic sync (`op: None`) sees an empty list, so startup before projects load does not wipe out the split layout.
+        let keep_split = op.is_none()
+            && live.is_empty()
+            && matches!(held.root.as_ref(), Some(PaneNode::Split { .. }));
+        if !keep_split && held != layout {
+            save_group(dir, &layout)?;
+        }
+    } else if held != layout {
+        save_group(dir, &layout)?;
+    }
+    Ok(layout)
+}
+
+fn check_group(live: &[String], op: Option<&PaneOp>) -> Result<(), String> {
+    if live.len() > MAX_TABS {
+        return Err("タブが多すぎます".into());
+    }
+    live.iter().try_for_each(|t| check_text("タブ", t))?;
+    check_op(op)
+}
+
+/// The layout of the group tab panes of the Orca screen (A-57, A-58): the one saved in `orca-group-panes.json`, mended against the open group tab ids (`tabs`), after `op` when there is one. Saved when it changed.
+#[tauri::command]
+pub async fn orca_group_panes(
+    app: AppHandle,
+    tabs: Vec<String>,
+    op: Option<PaneOp>,
+) -> Result<PaneLayout, String> {
+    check_group(&tabs, op.as_ref())?;
+    let dir = config_dir(&app)?;
+    tokio::task::spawn_blocking(move || update_group(&dir, &tabs, op.as_ref()))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[cfg(test)]
@@ -2352,6 +2424,140 @@ mod tests {
                 focus: Some("p1".into()),
             }
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn group_panes_missing_file_returns_single_pane_and_persists_round_trip() {
+        let dir = temp_dir("group-single");
+        let live = ids(&["group:dev", "solo:proj_a"]);
+        let got = update_group(&dir, &live, None).unwrap();
+        assert_eq!(
+            got,
+            layout(pane("p1", &["group:dev", "solo:proj_a"], "group:dev"), "p1")
+        );
+        assert!(dir.join(GROUP_FILE).exists());
+        assert_eq!(load_group(&dir), got);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn group_panes_split_horizontal_and_vertical_and_resize() {
+        let dir = temp_dir("group-split");
+        let live = ids(&["group:dev", "group:ops", "solo:proj_c"]);
+        update_group(&dir, &live, None).unwrap();
+        // Split horizontally (right).
+        let right = update_group(&dir, &live, Some(&mv("group:ops", "p1", Edge::Right))).unwrap();
+        assert_eq!(
+            right,
+            layout(
+                split(
+                    Direction::Row,
+                    vec![
+                        pane("p1", &["group:dev", "solo:proj_c"], "group:dev"),
+                        pane("p2", &["group:ops"], "group:ops"),
+                    ],
+                ),
+                "p2",
+            )
+        );
+        // Resize the horizontal split.
+        let resized = update_group(&dir, &live, Some(&resize("p1", "p2", 0.3))).unwrap();
+        assert!(close(&sizes_of(&resized), &[0.3, 0.7]));
+        // Split p1 vertically (bottom) with solo:proj_c.
+        let nested =
+            update_group(&dir, &live, Some(&mv("solo:proj_c", "p1", Edge::Bottom))).unwrap();
+        assert_eq!(
+            nested,
+            layout(
+                sized(
+                    Direction::Row,
+                    vec![
+                        split(
+                            Direction::Column,
+                            vec![
+                                pane("p1", &["group:dev"], "group:dev"),
+                                pane("p3", &["solo:proj_c"], "solo:proj_c"),
+                            ],
+                        ),
+                        pane("p2", &["group:ops"], "group:ops"),
+                    ],
+                    &[0.3, 0.7],
+                ),
+                "p3",
+            )
+        );
+        // Round-trip from disk restores the exact split tree and shares.
+        assert_eq!(load_group(&dir), nested);
+        assert_eq!(update_group(&dir, &live, None).unwrap(), nested);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn group_panes_move_across_panes_and_collapse_when_last_tab_closes() {
+        let dir = temp_dir("group-move-collapse");
+        let live = ids(&["group:dev", "group:ops", "solo:proj_c"]);
+        update_group(&dir, &live, None).unwrap();
+        update_group(&dir, &live, Some(&mv("group:ops", "p1", Edge::Right))).unwrap();
+        // Move solo:proj_c into p2 (Center).
+        let moved =
+            update_group(&dir, &live, Some(&mv("solo:proj_c", "p2", Edge::Center))).unwrap();
+        assert_eq!(
+            moved,
+            layout(
+                split(
+                    Direction::Row,
+                    vec![
+                        pane("p1", &["group:dev"], "group:dev"),
+                        pane("p2", &["group:ops", "solo:proj_c"], "solo:proj_c"),
+                    ],
+                ),
+                "p2",
+            )
+        );
+        // Closing group:dev (the sole tab in p1) collapses p1 and keeps focus on p2.
+        let after_close_p1 = update_group(&dir, &ids(&["group:ops", "solo:proj_c"]), None).unwrap();
+        assert_eq!(
+            after_close_p1,
+            layout(
+                pane("p2", &["group:ops", "solo:proj_c"], "solo:proj_c"),
+                "p2"
+            )
+        );
+        // Split again, focus p3 (which has 1 tab), then close its last tab: collapses p3 and moves focus to p2.
+        update_group(
+            &dir,
+            &ids(&["group:ops", "solo:proj_c"]),
+            Some(&mv("solo:proj_c", "p2", Edge::Bottom)),
+        )
+        .unwrap();
+        let after_close_focused = update_group(&dir, &ids(&["group:ops"]), None).unwrap();
+        assert_eq!(
+            after_close_focused,
+            layout(pane("p2", &["group:ops"], "group:ops"), "p2")
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn group_panes_empty_sync_preserves_saved_split() {
+        let dir = temp_dir("group-empty-sync");
+        let live = ids(&["group:dev", "group:ops"]);
+        update_group(&dir, &live, None).unwrap();
+        let split_layout =
+            update_group(&dir, &live, Some(&mv("group:ops", "p1", Edge::Right))).unwrap();
+        // Transient empty read on startup does not wipe out the saved split.
+        let empty = update_group(&dir, &[], None).unwrap();
+        assert_eq!(
+            empty,
+            PaneLayout {
+                root: None,
+                focus: None
+            }
+        );
+        assert_eq!(load_group(&dir), split_layout);
+        // Once tabs arrive again, the split is restored.
+        assert_eq!(update_group(&dir, &live, None).unwrap(), split_layout);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
