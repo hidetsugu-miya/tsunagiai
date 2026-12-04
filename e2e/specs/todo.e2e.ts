@@ -112,8 +112,7 @@ describe("todo", () => {
     const addFromSlack = await mock("todoist_add_from_slack", "Reply to the vendor");
     await $("#todo-add-input").setValue(slackMessageUrl);
     await expect($("#todo-add-button")).toHaveText("要約する");
-    await expect($("#todo-add-hint")).toHaveText(expect.stringContaining("Example Team"));
-    await expect($("#todo-add-hint")).toHaveText(expect.stringContaining("内容を確かめてから「今日」に追加します"));
+    await expect($("#todo-add-hint")).toHaveText("Slack のメッセージ（Example Team）");
     await $("#todo-add-button").click();
     expect(await waitForCalls(summarize)).toEqual([{ url: slackMessageUrl }]);
     await $("#todo-draft").waitForExist();
@@ -686,7 +685,7 @@ describe("todo", () => {
   it("keeps the button as 追加 and hints at the Claude login while Claude is missing", async () => {
     await openTodo(claudeMissing);
     await $("#todo-add-input").setValue(slackMessageUrl);
-    await expect($("#todo-add-hint")).toHaveText("設定の Claude タブで接続すると、要約して追加できます");
+    await expect($("#todo-add-hint")).toHaveText("Claude に接続していません");
     await expect($("#todo-add-button")).toHaveText("追加");
   });
 });

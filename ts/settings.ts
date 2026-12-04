@@ -301,7 +301,7 @@ function renderTodoistCard() {
       confirmUnlink(unlink, "Todoist", "トークンをつなぎAIから削除します。Todoist のタスクは残ります。", unlinkTodoist);
     row = itemRow({ name: "Todoist", meta: "", status: ["ok", "接続済み"], actions: [unlink] });
   } else {
-    row = itemRow({ name: "Todoist", meta: "Todo 画面でトークンを入力します", status: ["off", "未接続"] });
+    row = itemRow({ name: "Todoist", meta: "", status: ["off", "未接続"] });
   }
   $("todoist-items").replaceChildren(row);
 }

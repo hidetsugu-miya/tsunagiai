@@ -182,11 +182,11 @@ describe("settings: Todoist", () => {
     ).toEqual([true, true]);
   });
 
-  it("says 未接続 and where to enter the token, with no button, when there is no token", async () => {
+  it("says 未接続, with no button, when there is no token", async () => {
     await openTodoistSettings({ todoist_connected: false });
     await expect($("#todoist-items .status")).toHaveText("未接続");
     await expect($("#todoist-items .status")).toHaveElementClass("off");
-    await expect($("#todoist-items .item-meta")).toHaveText("Todo 画面でトークンを入力します");
+    await expect($("#todoist-items .item-meta")).toHaveText("");
     await expect($("#todoist-items button")).not.toExist();
   });
 
@@ -618,7 +618,7 @@ describe("settings: Claude", () => {
 
   for (const [state, status, meta, label] of [
     ["ready", claudeReady, "claude@example.com ・ Max プラン ・ Claude Code 2.0.0", "ログイン中"],
-    ["loggedOut", claudeLoggedOut, "ログインしていません。ターミナルで claude auth login を実行してください", "未ログイン"],
+    ["loggedOut", claudeLoggedOut, "ログインしていません", "未ログイン"],
     ["missing", claudeMissing, "Claude Code が見つかりません", "未導入"],
   ] as const) {
     it(`shows the subscription row first, with its ${state} state`, async () => {

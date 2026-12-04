@@ -42,10 +42,10 @@ function addMode() {
   }
   const claude = getClaude();
   if (claude === null) return { summarize: false, hint: "" };
-  if (claude.state !== "ready") return { summarize: false, hint: "設定の Claude タブで接続すると、要約して追加できます" };
+  if (claude.state !== "ready") return { summarize: false, hint: "Claude に接続していません" };
   const workspace = workspaces.find((w) => hostOf(w.url) === host);
-  if (!workspace) return { summarize: false, hint: "このリンクのワークスペースは Slack に接続されていません。設定で追加してください" };
-  return { summarize: true, hint: `Slack のメッセージ（${workspace.team}）を Claude が要約します。内容を確かめてから「${$("todo-title").textContent}」に追加します` };
+  if (!workspace) return { summarize: false, hint: "このリンクのワークスペースは Slack に接続されていません" };
+  return { summarize: true, hint: `Slack のメッセージ（${workspace.team}）` };
 }
 
 // Whether a Quick Add is on its way: the button then shows a spinner and is disabled (the input is, by todoCall).
@@ -220,7 +220,7 @@ export function reviewCard(job: ReviewJob, summary: Summary, hooks: ReviewHooks)
   actions.append(keys, drop, add);
   const head = tag("div", "review-head");
   head.insertAdjacentHTML("beforeend", CLAUDE_SVG);
-  head.append(tag("span", "review-head-text", "Claude の要約です。確かめてから追加してください"));
+  head.append(tag("span", "review-head-text", "Claude の要約"));
   const chips = tag("div", "review-chips");
   chips.append(dueChip, project);
   const body = tag("div", "review-body");
