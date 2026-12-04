@@ -6,8 +6,8 @@ import type { OrcaFileText } from "../../ts/bindings/OrcaFileText";
 import type { OrcaGitChange } from "../../ts/bindings/OrcaGitChange";
 import type { OrcaSaved } from "../../ts/bindings/OrcaSaved";
 import type { PopoutTab } from "../../ts/bindings/PopoutTab";
-import { charBoxes, CONTENT, typeIn, waitForText } from "../orca-support";
-import { account, boot, callsOf, claudeReady, copiedTexts, count, databaseCell, databaseColumn, databaseRecords, databaseSqlResult, databaseStructure, fire, image, jiraBoard, jiraIssue, jiraIssues, jiraSprint, mock, note, onceId, PNG, popoutTab, rejects, sendPopoutClose, sendPopoutTab, sendPopoutTodoRead, sendTerm, stubClipboard, textsOf, threadDetail, threadLoaded, timers, todoData, waitForCalls, waitForCount, CARD } from "../support";
+import { charBoxes, CONTENT, orcaOverview, typeIn, waitForText } from "../orca-support";
+import { account, boot, callsOf, claudeReady, copiedTexts, count, databaseCell, databaseColumn, databaseRecords, databaseSqlResult, databaseStructure, fire, image, jiraBoard, jiraIssue, jiraIssues, jiraSprint, mock, note, onceId, orcaRow, orcaTerminal, orcaWorktree, PNG, popoutTab, rejects, sendPopoutClose, sendPopoutTab, sendPopoutTodoRead, sendTerm, stubClipboard, textsOf, threadDetail, threadLoaded, timers, todoData, waitForCalls, waitForCount, CARD } from "../support";
 
 type Bridge = { __TAURI_INTERNALS__: { invoke: (command: string, args: object) => Promise<unknown> }; __TAURI__: { core: { Channel: new () => object } } };
 type RealSlot = { done: boolean; value?: unknown };
@@ -1318,6 +1318,70 @@ describe("orca: the window of a tab (A-46)", () => {
       expect(await real("orca_popout_open", { tab: { ...mailTab("../t1"), content: { kind: "mail", account, id: "../t1" }, tab: `mail:${account}/../t1` } })).toEqual({ refused: "メールが正しくありません" });
       expect(await real("orca_popout_open", { tab: { ...mailTab("t1"), environment: "env1" } })).toEqual({ refused: "メールのタブが正しくありません" });
       expect(await real("orca_popout_open", { tab: { ...mailTab("t1"), files: { path: "/work/a", label: "a", branch: null } } })).toEqual({ refused: "メールのタブが正しくありません" });
+    });
+  });
+
+  describe("group popout window (#1974)", () => {
+    const groupPopout = (overrides: Partial<PopoutTab> = {}): PopoutTab => ({
+      tab: "group:feature-dev",
+      project: "group:feature-dev",
+      title: "feature-dev",
+      status: "working",
+      label: "作業中",
+      environment: null,
+      files: { path: "/work/example-app", label: "example-app ・ main", branch: "main" },
+      content: {
+        kind: "group",
+        groupId: "group:feature-dev",
+        groupName: "feature-dev",
+        projects: [{ environment: null, projectKey: "proj_example-app" }],
+      },
+      ...overrides,
+    });
+
+    it("renders the group work-pane tree with tabs, Row 3 pane tools, header DB/Jira/Todo tools, pin, and restore", async () => {
+      const ov = orcaOverview(
+        [orcaRow("example-app", "working", { title: "Build feature", paneKey: "pane_1", terminalHandle: "term_1" })],
+        [orcaWorktree("example-app", "main")],
+        { terminals: [orcaTerminal("example-app", "zsh", { handle: "term_2" })] },
+      );
+      await openWindow(groupPopout(), {
+        orca_overview: ov,
+        orca_panes: { root: { kind: "pane", id: "p1", tabs: ["claude:pane_1", "orca:term_2"], selected: "claude:pane_1" }, focus: "p1" },
+        orca_terminal_read: ["$ ready"],
+        database_profiles: [],
+        jira_connection_get: null,
+        todoist_cached: todoData(),
+        todoist_load: todoData(),
+      });
+      await expect($("#popout-group")).toBeDisplayed();
+      await expect($("#popout-term")).not.toBeDisplayed();
+      await expect($("#popout-file")).not.toBeDisplayed();
+      await expect($("#popout-name")).toHaveText("feature-dev");
+      // Header mode bar shows group-level DB / Jira / Todo tools.
+      expect(await browser.execute(() => [...document.querySelectorAll("#popout-modes button")].map((b) => (b as HTMLElement).dataset.mode))).toEqual(["database", "jira", "todo"]);
+      // Work pane renders tabs, + button, and Row 3 project tools (history / files / server).
+      await waitForCount("#popout-group .orca-tab", 2);
+      expect(await textsOf("#popout-group .orca-tab-title")).toEqual(["Build feature", "zsh"]);
+      expect(await count("#popout-group .orca-plus")).toBe(1);
+      expect(await browser.execute(() => [...document.querySelectorAll("#popout-group .orca-pane-tools button")].map((b) => (b as HTMLElement).dataset.mode))).toEqual(["history", "files", "server"]);
+      // Clicking Todo tool in header opens #orca-files in Todo mode and marks button pressed.
+      await $('#popout-modes button[data-mode="todo"]').click();
+      await expect($("#orca-files")).toBeDisplayed();
+      await expect($('#popout-modes button[data-mode="todo"]')).toHaveAttribute("aria-pressed", "true");
+      // Clicking pin and restore calls the popout commands.
+      const pin = await mock("orca_popout_pin", null);
+      await $("#popout-pin").click();
+      expect(await waitForCalls(pin)).toEqual([{ pinned: true }]);
+      const restore = await mock("orca_popout_restore", null);
+      await $("#popout-restore").click();
+      expect(await waitForCalls(restore)).toHaveLength(1);
+    });
+
+    it("rejects invalid group popout inputs in Rust", async () => {
+      await browser.switchToWindow("main");
+      expect(await real("orca_popout_open", { tab: groupPopout({ content: { kind: "group", groupId: "group:feature-dev", groupName: "feature-dev", projects: [] } }) })).toEqual({ refused: "グループのプロジェクトが正しくありません" });
+      expect(await real("orca_popout_open", { tab: groupPopout({ tab: "group:mismatch" }) })).toEqual({ refused: "グループのタブが正しくありません" });
     });
   });
 });

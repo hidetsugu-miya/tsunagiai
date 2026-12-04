@@ -30,6 +30,7 @@ use saved::{Frame, Saved};
 use crate::{
     orca::{OrcaStarted, OrcaStatus},
     orca_files::OrcaDeleteEntry,
+    orca_selection::OrcaProjectRef,
 };
 
 /// The label of a window made here is this and a number: `tab-1`, `tab-2`. The capabilities name them `tab-*`.
@@ -121,6 +122,17 @@ pub struct PopoutMail {
     pub id: String,
 }
 
+/// The project group (or ungrouped single-project group tab, A-46, A-57, A-58) that a group popout window shows.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(test, derive(TS))]
+#[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
+#[serde(rename_all = "camelCase")]
+pub struct PopoutGroup {
+    pub group_id: String,
+    pub group_name: Option<String>,
+    pub projects: Vec<OrcaProjectRef>,
+}
+
 /// What a window shows, by the kind of the tab.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
@@ -135,6 +147,7 @@ pub enum PopoutContent {
     Database(PopoutDatabase),
     Todo(PopoutTodo),
     Mail(PopoutMail),
+    Group(PopoutGroup),
 }
 
 /// The worktree that the right pane of a window (A-46, A-18) shows: its path, the heading (`{repo} ・ {branch}`), and its git branch (null when the branch is no button of A-25).
@@ -525,9 +538,30 @@ fn check(tab: &PopoutTab) -> Result<(), String> {
                 return Err("SQL が大きすぎます".into());
             }
         }
+        PopoutContent::Group(g) => {
+            check_text("グループ", &g.group_id)?;
+            if tab.tab != g.group_id {
+                return Err("グループのタブが正しくありません".into());
+            }
+            if let Some(name) = &g.group_name {
+                check_text("グループ名", name)?;
+            }
+            if g.projects.is_empty() || g.projects.len() > MAX_GROUP_PROJECTS {
+                return Err("グループのプロジェクトが正しくありません".into());
+            }
+            for p in &g.projects {
+                if let Some(env) = &p.environment {
+                    check_text("接続先", env)?;
+                }
+                check_text("プロジェクト", &p.project_key)?;
+            }
+        }
     }
     Ok(())
 }
+
+/// The most projects that a group popout window holds (matches `project_groups::MAX_PROJECTS`).
+const MAX_GROUP_PROJECTS: usize = 64;
 
 /// The most that the text of a definition question holds: what `lsp_definition` takes.
 const MAX_DEFINITION_TEXT: usize = 1024 * 1024;
@@ -555,9 +589,9 @@ fn check_definition(tab: &PopoutTab, query: &PopoutDefinition) -> Result<(), Str
     Ok(())
 }
 
-/// Whether the page of a window holds the document of its tab (a file: its text and its save), so the red button is left to the page.
+/// Whether the page of a window holds documents of its own (a file, or a group window with open editors/terminals), so the red button is left to the page.
 fn has_document(content: &PopoutContent) -> bool {
-    matches!(content, PopoutContent::File(_))
+    matches!(content, PopoutContent::File(_) | PopoutContent::Group(_))
 }
 
 impl Table {
@@ -2871,5 +2905,124 @@ mod tests {
         assert!(table
             .lsp_started_of("tab-1", None, None, Some("a\0b".into()))
             .is_err());
+    }
+
+    fn group_tab(id: &str, name: Option<&str>, projects: Vec<OrcaProjectRef>) -> PopoutTab {
+        PopoutTab {
+            tab: id.into(),
+            project: name.map_or_else(
+                || {
+                    projects
+                        .first()
+                        .map_or_else(|| "proj_a".into(), |p| p.project_key.clone())
+                },
+                |n| format!("group:{n}"),
+            ),
+            title: name.unwrap_or("example-app").into(),
+            status: OrcaStatus::Working,
+            label: "作業中".into(),
+            environment: None,
+            files: Some(files()),
+            content: PopoutContent::Group(PopoutGroup {
+                group_id: id.into(),
+                group_name: name.map(Into::into),
+                projects,
+            }),
+        }
+    }
+
+    #[test]
+    fn a_group_tab_is_checked_and_deduplicated_in_the_table() {
+        let proj_a = OrcaProjectRef {
+            environment: None,
+            project_key: "proj_a".into(),
+        };
+        let proj_b = OrcaProjectRef {
+            environment: Some("Studio".into()),
+            project_key: "proj_b".into(),
+        };
+        let valid = group_tab(
+            "group:feature-dev",
+            Some("feature-dev"),
+            vec![proj_a.clone(), proj_b.clone()],
+        );
+        assert!(check(&valid).is_ok());
+        assert!(has_document(&valid.content));
+        assert!(reads_todo(&valid));
+
+        let solo = group_tab("solo:/proj_a", None, vec![proj_a.clone()]);
+        assert!(check(&solo).is_ok());
+
+        // JSON shape matches camelCase tag convention.
+        let json = serde_json::to_value(&valid.content).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({
+                "kind": "group",
+                "groupId": "group:feature-dev",
+                "groupName": "feature-dev",
+                "projects": [
+                    { "environment": null, "projectKey": "proj_a" },
+                    { "environment": "Studio", "projectKey": "proj_b" },
+                ],
+            })
+        );
+
+        // Invalid group tabs are refused.
+        for bad in [
+            // Empty group_id
+            group_tab("", Some("feature-dev"), vec![proj_a.clone()]),
+            // Control char in group_id
+            group_tab("group:a\nb", Some("feature-dev"), vec![proj_a.clone()]),
+            // tab != group_id
+            PopoutTab {
+                tab: "group:other".into(),
+                ..valid.clone()
+            },
+            // Empty group_name
+            group_tab("group:feature-dev", Some(""), vec![proj_a.clone()]),
+            // Control char in group_name
+            group_tab("group:feature-dev", Some("a\tb"), vec![proj_a.clone()]),
+            // Empty projects
+            group_tab("group:feature-dev", Some("feature-dev"), vec![]),
+            // Too many projects
+            group_tab(
+                "group:feature-dev",
+                Some("feature-dev"),
+                (0..=MAX_GROUP_PROJECTS)
+                    .map(|i| OrcaProjectRef {
+                        environment: None,
+                        project_key: format!("proj_{i}"),
+                    })
+                    .collect(),
+            ),
+            // Invalid project_key
+            group_tab(
+                "group:feature-dev",
+                Some("feature-dev"),
+                vec![OrcaProjectRef {
+                    environment: None,
+                    project_key: String::new(),
+                }],
+            ),
+            // Invalid environment
+            group_tab(
+                "group:feature-dev",
+                Some("feature-dev"),
+                vec![OrcaProjectRef {
+                    environment: Some("a\nb".into()),
+                    project_key: "proj_a".into(),
+                }],
+            ),
+        ] {
+            assert!(check(&bad).is_err(), "{bad:?}");
+        }
+
+        // Duplicate open returns the existing window label (`made == false`) so it focuses instead of opening a second window.
+        let mut table = Table::default();
+        assert_eq!(table.open(valid.clone()), Ok(("tab-1".into(), true)));
+        assert_eq!(table.open(valid.clone()), Ok(("tab-1".into(), false)));
+        assert!(table.dev_slot("tab-1").is_ok());
+        assert!(table.files_slot("tab-1").is_ok());
     }
 }

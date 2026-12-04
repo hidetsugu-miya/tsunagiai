@@ -23,6 +23,7 @@ export interface PopoutHost {
   changed: () => void;
   close: (project: string, tab: string) => Promise<boolean>;
   reopen: (entry: PopoutTab) => void;
+  returnGroup?: (entry: PopoutTab, select: boolean) => void;
   definition: (query: DefinitionQuery) => void;
   place: (place: DefinitionOpen) => void;
   lost: (connection: string, error: string) => void;
@@ -93,6 +94,21 @@ export const popoutsAnswered = () => answered;
 // Whether the tab `tab` is in a window.
 export const isAway = (tab: string) => windows.has(tab);
 
+// Whether the group tab `groupId` is currently open in a popout window.
+export const isGroupAway = (groupId: string) => windows.get(groupId)?.content.kind === "group";
+
+// The ids of all group tabs currently open in popout windows.
+export const awayGroupIds = () => [...windows.values()].filter((w) => w.content.kind === "group").map((w) => w.tab);
+
+// The group popout id holding `(environment, projectKey)`, or null if none.
+export const awayGroupForProject = (environment: string | null, projectKey: string): string | null => {
+  for (const w of windows.values()) {
+    if (w.content.kind !== "group") continue;
+    if (w.content.projects.some((p) => p.environment === environment && p.projectKey === projectKey)) return w.tab;
+  }
+  return null;
+};
+
 // The ids of the tabs of the project `project` that are in a window: a terminal while `live` (the tabs the list holds) has it, a file always (the window holds it).
 let todoHost: TodoPopoutHost = { restore: () => {}, closed: () => {}, failed: () => {} };
 let mailHost: MailPopoutHost = { restore: () => {}, closed: () => {}, failed: () => {} };
@@ -127,6 +143,9 @@ export async function popOut(tab: PopoutTab, fromWork = false) {
         home(task);
       } else if (mail !== null) {
         mailHost.restore(mail.account, mail.id, tab.title);
+      } else if (tab.content.kind === "group") {
+        host.returnGroup?.(tab, true);
+        host.changed();
       } else {
         // A file left the editor of this page to be saved and opened in the window: it is opened here again.
         host.reopen(tab);
@@ -179,6 +198,15 @@ async function act(action: PopoutAction) {
     await invoke("orca_popout_end", { tab: action.tab }).catch(mailHost.failed);
     if (action.kind === "restore") mailHost.restore(account, id, entry.title);
     else mailHost.closed(account, id);
+    return;
+  }
+  // The window of a group tab (A-46, A-57, A-58): closing or restoring ends the window and returns the group tab to the main window (selecting it on restore).
+  if (entry?.content.kind === "group") {
+    if (action.kind !== "close" && action.kind !== "restore") return;
+    windows.delete(action.tab);
+    await invoke("orca_popout_end", { tab: action.tab }).catch(host.failed);
+    host.returnGroup?.(entry, action.kind === "restore");
+    host.changed();
     return;
   }
   if (action.kind === "definition") {

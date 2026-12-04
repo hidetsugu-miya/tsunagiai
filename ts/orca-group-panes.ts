@@ -5,6 +5,7 @@ import type { PaneNode } from "./bindings/PaneNode";
 import type { PaneOp } from "./bindings/PaneOp";
 import { invoke } from "./ipc.js";
 import { focusedTab, MIN_SHARE, type PaneInfo, panesOf } from "./orca-panes.js";
+import { popoutsAnswered } from "./orca-popout.js";
 
 let layout: PaneLayout | null = null;
 let asked: string | null = null;
@@ -114,6 +115,7 @@ export function syncGroupPanes(tabs: () => string[] | null, op: PaneOp | null, d
   const mine = ++latest;
   asked = askedWith(now);
   chain = chain.then(async () => {
+    await popoutsAnswered();
     const next = tabs();
     if (next === null) return;
     asked = askedWith(next);

@@ -4,7 +4,7 @@
 import type { Direction } from "./bindings/Direction";
 import type { Edge } from "./bindings/Edge";
 import { $, tag } from "./dom.js";
-import { CLOSE_SVG, COLUMNS_SVG, DATABASE_SVG, PLUS_SVG, ROWS_SVG, TICKET_SVG, TODO_SVG } from "./icons.js";
+import { CLOSE_SVG, COLUMNS_SVG, DATABASE_SVG, PLUS_SVG, POPOUT_SVG, ROWS_SVG, TICKET_SVG, TODO_SVG } from "./icons.js";
 import type { FilesMode } from "./orca-files.js";
 import { MIN_SHARE } from "./orca-panes.js";
 import { closeGroupEdit, type GroupTab, syncGroupEdit } from "./orca-project-tabs.js";
@@ -33,6 +33,7 @@ export interface GroupTreeHandlers {
   edit: (tab: GroupTab, anchor: HTMLElement) => void;
   menu: (gpane: string, tab: GroupTab, anchor: HTMLElement) => void;
   split: (gpane: string, edge: "right" | "bottom") => void;
+  popout: (gpane: string) => void;
   groupTool: (gpane: string, mode: FilesMode) => void;
   focus: (gpane: string) => void;
   move: (tab: string, pane: string, edge: Edge) => void;
@@ -48,6 +49,7 @@ interface GroupPaneEl {
   plus: HTMLButtonElement;
   splitRight: HTMLButtonElement;
   splitDown: HTMLButtonElement;
+  popout: HTMLButtonElement;
   tools: HTMLElement;
   toolButtons: Map<FilesMode, HTMLButtonElement>;
   body: HTMLElement;
@@ -168,7 +170,13 @@ function newGroupPane(id: string): GroupPaneEl {
   splitDown.setAttribute("aria-label", "下に分割");
   splitDown.innerHTML = ROWS_SVG;
   splitDown.onclick = () => handlers.split(id, "bottom");
-  splits.append(splitRight, splitDown);
+
+  const popout = tag("button", "icon-btn orca-gpane-popout");
+  popout.type = "button";
+  popout.setAttribute("aria-label", "別ウィンドウで開く");
+  popout.innerHTML = POPOUT_SVG;
+  popout.onclick = () => handlers.popout(id);
+  splits.append(splitRight, splitDown, popout);
 
   const tools = tag("div", "orca-group-tools");
   const toolButtons = new Map<FilesMode, HTMLButtonElement>();
@@ -213,6 +221,7 @@ function newGroupPane(id: string): GroupPaneEl {
     plus,
     splitRight,
     splitDown,
+    popout,
     tools,
     toolButtons,
     body,
@@ -253,6 +262,7 @@ function drawGroupPane(p: GroupPaneEl, m: GroupPaneModel, single: boolean) {
   const canSplit = m.tabs.length >= 2;
   p.splitRight.disabled = !canSplit;
   p.splitDown.disabled = !canSplit;
+  p.popout.disabled = m.selected === null || m.tabs.length === 0;
   const active = m.focused || single;
   for (const [mode, button] of p.toolButtons) button.setAttribute("aria-pressed", String(active && m.activeMode === mode));
 

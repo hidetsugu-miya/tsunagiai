@@ -371,7 +371,10 @@ mod tests {
     use super::*;
     use crate::{
         orca::OrcaStatus,
-        orca_popout::{PopoutDatabase, PopoutDiff, PopoutMail, PopoutTerminal, PopoutTodo},
+        orca_popout::{
+            PopoutDatabase, PopoutDiff, PopoutGroup, PopoutMail, PopoutTerminal, PopoutTodo,
+        },
+        orca_selection::OrcaProjectRef,
     };
 
     fn status() -> OrcaStatus {
@@ -901,6 +904,62 @@ mod tests {
         saved.book().upsert(shell("orca:a"), None, false);
         saved.flush().unwrap();
         assert!(dir.join(FILE).is_dir(), "nothing was written over it");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_group_popout_round_trips_through_saved_json_with_frame_and_pin() {
+        let group = PopoutTab {
+            tab: "group:feature-dev".into(),
+            project: "group:feature-dev".into(),
+            title: "feature-dev".into(),
+            content: PopoutContent::Group(PopoutGroup {
+                group_id: "group:feature-dev".into(),
+                group_name: Some("feature-dev".into()),
+                projects: vec![
+                    OrcaProjectRef {
+                        environment: None,
+                        project_key: "proj_a".into(),
+                    },
+                    OrcaProjectRef {
+                        environment: Some("Studio".into()),
+                        project_key: "proj_b".into(),
+                    },
+                ],
+            }),
+            ..shell("x")
+        };
+        assert!(restorable(&group.content));
+
+        let dir = temp_dir("group-roundtrip");
+        let saved = Saved::default();
+        assert_eq!(saved.load(&dir), None);
+        {
+            let mut book = saved.book();
+            assert!(book.upsert(group.clone(), Some(frame(120.0, 80.0)), true));
+            assert!(book.set_frame("group:feature-dev", frame(200.0, 150.0)));
+        }
+        saved.flush().unwrap();
+        assert_eq!(
+            read(&dir).unwrap(),
+            vec![entry(group.clone(), Some(frame(200.0, 150.0)), true)]
+        );
+        // Invalid group entry (empty projects) is dropped on parse while valid group stays.
+        let mut bad = group.clone();
+        bad.tab = "group:empty".into();
+        bad.content = PopoutContent::Group(PopoutGroup {
+            group_id: "group:empty".into(),
+            group_name: Some("empty".into()),
+            projects: vec![],
+        });
+        let rows = serde_json::json!([
+            entry(group.clone(), Some(frame(200.0, 150.0)), true),
+            entry(bad, None, false),
+        ]);
+        assert_eq!(
+            parse(&rows.to_string()).unwrap(),
+            vec![entry(group, Some(frame(200.0, 150.0)), true)]
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

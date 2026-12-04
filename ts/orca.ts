@@ -62,7 +62,7 @@ import { closeGroupEdit, type GroupTab, type GroupTabProject, openGroupEdit } fr
 import { createPaneTree, type GroupBarDrop, type PaneModel, type PaneTreeInstance, type TreeModel } from "./orca-pane-tree.js";
 import { applyLocal, findTab, focusedTab, layoutOf, needsSync, type PaneTabs, panesOf, syncPanes } from "./orca-panes.js";
 import { closePeek, drawPeek, initPeek, openPeek, peeking } from "./orca-peek.js";
-import { awayFile, awayFileIn, awayIn, focusPopout, initPopout, initWorkTodoPopout, isAway, movePopoutFiles, popOut, reloadPopoutPreview, syncPopouts } from "./orca-popout.js";
+import { awayFile, awayFileIn, awayGroupForProject, awayIn, focusPopout, initPopout, initWorkTodoPopout, isAway, isGroupAway, movePopoutFiles, popOut, reloadPopoutPreview, syncPopouts } from "./orca-popout.js";
 import { databaseIcon, definitionIcon, diffIcon, fileIcon, lockIcon, STATUS_LABELS, statusIcon, ticketIcon, todoIcon } from "./orca-status.js";
 import { openScratchpad } from "./orca-scratchpad.js";
 import { fileUriToHtmlPath, hideTerminals, initOrcaTerminal, pathToFileUri, type Placement, pruneTerminals, showTerminals, type TermPathAction, type TermSource } from "./orca-terminal.js";
@@ -219,7 +219,7 @@ const viewedPanes = () => {
   // The tab of another AI's row is its handle's (`rowTabId`): the pane is the one of the row that has that tab.
   return mix.rows.flatMap((r) => {
     const id = rowTabId(r);
-    const viewed = id !== null && (shownIds.has(id) || isAway(id));
+    const viewed = (id !== null && (shownIds.has(id) || isAway(id))) || awayGroupForProject(placeOf(r), r.projectKey) !== null;
     return r.paneKey !== null && viewed ? [r.paneKey] : [];
   });
 };
@@ -2122,6 +2122,16 @@ function projectPathOf(environment: string | null, key: string): string | null {
   return main?.path ?? mix.worktrees.find((w) => w.projectKey === key && placeOf(w) === environment)?.path ?? null;
 }
 
+// Canonical popout id for a group tab (no control chars, unlike `groupKey` which joins with `\n`).
+function groupPopoutIdOf(groupName: string | null, environment: string | null, key: string): string {
+  return groupName !== null ? `group:${groupName}` : `solo:${environment ?? ""}/${key}`;
+}
+
+function groupPopoutId(gt: GroupTab): string {
+  const first = gt.projects[0];
+  return groupPopoutIdOf(gt.groupName, first?.environment ?? null, first?.key ?? "");
+}
+
 // The group tabs of the upper row (A-57, A-58): persisted groups merge their open projects into one tab at the place of the first open project of the group, and each ungrouped open project is a single-project group tab of its own.
 function groupTabs(): GroupTab[] {
   const selected = projectKey === null ? null : projectPlace(projectKey);
@@ -2163,7 +2173,7 @@ function groupTabs(): GroupTab[] {
     byId.set(id, tab);
     tabs.push(tab);
   }
-  return tabs;
+  return tabs.filter((t) => !isGroupAway(groupPopoutId(t)));
 }
 
 // Drops the tabs of projects that a list read well no longer holds (not the one selected), and saves the change.
@@ -2351,7 +2361,8 @@ function openGroupTabMenu(gpaneId: string, tab: GroupTab, anchor: HTMLElement) {
   const canSplit = (pane?.tabs.length ?? groupTabs().length) >= 2;
   const items: MenuItem[] = [
     ...(canSplit ? [item("右に分割", COLUMNS_SVG, () => splitGroupPane(gpaneId, "right", tab.id)), item("下に分割", ROWS_SVG, () => splitGroupPane(gpaneId, "bottom", tab.id))] : []),
-    item("グループを編集", EDIT_SVG, () => openGroupEdit(tab, anchor, saveGroupEdit), canSplit),
+    item("別ウィンドウで開く", POPOUT_SVG, () => void popOutGroupTab(tab)),
+    item("グループを編集", EDIT_SVG, () => openGroupEdit(tab, anchor, saveGroupEdit), true),
     item("閉じる", CLOSE_SVG, () => closeGroupTab(tab)),
   ];
   openMenu(anchor, items);
@@ -2480,8 +2491,19 @@ function openProjectMenu(anchor: Element) {
   );
 }
 
+// Brings an open group popout window to the front if `key` belongs to it; returns true when focused.
+function focusAwayGroup(key: string): boolean {
+  const place = projectPlace(key);
+  const grp = groupOfProject(place, key);
+  const id = groupPopoutIdOf(grp?.name ?? null, place, key);
+  if (focusPopout(id)) return true;
+  const byProj = awayGroupForProject(place, key);
+  return byProj !== null && focusPopout(byProj);
+}
+
 // Selects the project and, in it, the tab last selected there, else the first.
 function selectProject(key: string) {
+  if (focusAwayGroup(key)) return;
   selectionSeq++;
   started = null;
   setProject(key);
@@ -2490,6 +2512,7 @@ function selectProject(key: string) {
 
 // A session: selects its project and its tab.
 function selectSession(key: string, id: string) {
+  if (focusAwayGroup(key)) return;
   selectionSeq++;
   started = null;
   setProject(key);
@@ -2688,6 +2711,41 @@ function popoutTab(t: Tab, project: string): PopoutTab | null {
 
 // The tab of a window as the list has it now: its terminal is the one that stays when its id changes (a plain terminal where Claude starts). null when the list no longer has it; undefined when the list of its place cannot say.
 function lookPopout(entry: PopoutTab): PopoutTab | null | undefined {
+  if (entry.content.kind === "group") {
+    const { groupId, groupName, projects } = entry.content;
+    const envs = new Set(projects.map((p) => p.environment));
+    if ([...envs].some((env) => !listRead(env))) return undefined;
+    const map = groupMap(mix.worktrees);
+    let nextProjects = projects;
+    let status: OrcaStatus = entry.status;
+    if (groupName !== null) {
+      const members = mix.projects.filter((p) => map.get(groupKey(placeOf(p), p.key))?.name === groupName);
+      if (members.length > 0) {
+        nextProjects = members.map((p) => ({ environment: placeOf(p), projectKey: p.key }));
+        status = aggregateStatus(members.map((p) => p.status));
+      } else {
+        const alive = projects.filter((ref) => mix.projects.some((p) => p.key === ref.projectKey && placeOf(p) === ref.environment));
+        if (alive.length === 0) return null;
+        nextProjects = alive;
+        status = aggregateStatus(alive.map((ref) => mix.projects.find((p) => p.key === ref.projectKey && placeOf(p) === ref.environment)?.status ?? "idle"));
+      }
+    } else {
+      const ref = projects[0];
+      const found = ref ? mix.projects.find((p) => p.key === ref.projectKey && placeOf(p) === ref.environment) : undefined;
+      if (found === undefined) return null;
+      status = found.status;
+    }
+    const first = nextProjects[0];
+    const firstPath = first ? projectPathOf(first.environment, first.projectKey) : null;
+    const files = firstPath ? popoutFilesOf(first.environment, firstPath, entry.title) : entry.files;
+    return {
+      ...entry,
+      status,
+      label: STATUS_LABELS[status] ?? "",
+      files,
+      content: { kind: "group", groupId, groupName, projects: nextProjects },
+    };
+  }
   // A file is no row of the list: its window holds it until it is closed.
   if (entry.content.kind === "file") {
     if (entry.files === null) return entry;
@@ -2702,6 +2760,88 @@ function lookPopout(entry: PopoutTab): PopoutTab | null | undefined {
   const handle = entry.content.kind === "claude" || entry.content.kind === "terminal" ? entry.content.handle : null;
   const found = tabs.find((t) => t.id === entry.tab) ?? (handle === null ? undefined : tabs.find((t) => t.handle === handle));
   return found === undefined ? null : popoutTab(found, entry.project);
+}
+
+// Builds the `PopoutTab` payload for popping out a group tab (A-46, A-57, A-58).
+function groupPopoutTab(gt: GroupTab): PopoutTab | null {
+  const members = projectsOfGroupTab(gt);
+  const refs: OrcaProjectRef[] = (members.length > 0 ? members : gt.projects).map((p) => ({
+    environment: p.environment,
+    projectKey: p.key,
+  }));
+  if (refs.length === 0) return null;
+  const groupId = groupPopoutId(gt);
+  const first = refs[0];
+  const environment = gt.groupName !== null ? null : first.environment;
+  const project = gt.groupName !== null ? `group:${gt.groupName}` : first.projectKey;
+  const firstPath = projectPathOf(first.environment, first.projectKey);
+  const files = firstPath ? popoutFilesOf(first.environment, firstPath, gt.name) : null;
+  return {
+    tab: groupId,
+    project,
+    title: gt.name,
+    status: gt.status,
+    label: STATUS_LABELS[gt.status] ?? "",
+    environment,
+    files,
+    content: {
+      kind: "group",
+      groupId,
+      groupName: gt.groupName,
+      projects: refs,
+    },
+  };
+}
+
+// Opens a group tab in a window of its own (or focuses its existing window), removing it from the main window's group panes while keeping its projects in `openProjects` for return.
+async function popOutGroupTab(gt: GroupTab) {
+  const entry = groupPopoutTab(gt);
+  if (entry === null) return;
+  if (focusPopout(entry.tab)) return;
+  const shown = groupTabs();
+  const gl = groupLayout();
+  const panes = groupPanesOf(gl?.root ?? null);
+  const ownerPane = panes.find((p) => p.tabs.includes(gt.id));
+  const wasFocused = gt.selected || (ownerPane !== undefined && ownerPane.id === gl?.focus && ownerPane.selected === gt.id);
+  const remaining = shown.filter((t) => t.id !== gt.id);
+  if (wasFocused) {
+    selectionSeq++;
+    started = null;
+    let nextTab: GroupTab | undefined;
+    if (ownerPane !== undefined && panes.length > 1) {
+      const idx = ownerPane.tabs.indexOf(gt.id);
+      const siblingId = ownerPane.tabs[idx + 1] ?? ownerPane.tabs[idx - 1];
+      if (siblingId !== undefined) nextTab = remaining.find((t) => t.id === siblingId);
+      else {
+        const otherPane = panes.find((p) => p.id !== ownerPane.id);
+        nextTab = otherPane === undefined ? undefined : remaining.find((t) => t.id === otherPane.selected) ?? remaining.find((t) => otherPane.tabs.includes(t.id));
+      }
+    }
+    if (nextTab === undefined) {
+      const at = shown.findIndex((t) => t.id === gt.id);
+      const candidate = shown[at + 1] ?? shown[at - 1];
+      nextTab = candidate === undefined ? remaining[0] : remaining.find((t) => t.id === candidate.id) ?? remaining[0];
+    }
+    if (nextTab === undefined) projectKey = null;
+    else setProject(pickProjectOfGroupTab(nextTab), false, false);
+  }
+  await popOut(entry);
+}
+
+// Returns a popped-out group tab to the main window (ensuring its projects are in `openProjects`, and selecting it when restored).
+function returnGroupTab(entry: PopoutTab, select: boolean) {
+  if (entry.content.kind !== "group") return;
+  for (const ref of entry.content.projects) {
+    if (!openProjects.some((p) => sameProject(p, ref.projectKey, ref.environment))) {
+      openProjects.push({ environment: ref.environment, projectKey: ref.projectKey });
+    }
+  }
+  if (select || projectKey === null) {
+    const first = entry.content.projects[0];
+    if (first !== undefined) setProject(first.projectKey, true, true);
+  } else {
+    persistSelection();
+  }
 }
 
 // Puts the tab in a window. A file is saved first, as a close saves it, and leaves the editor of this page (the page of the window opens it again, A-46): a save that failed or was refused keeps the tab in its pane.
@@ -3166,6 +3306,7 @@ export function initOrca() {
     changed: draw,
     close: closeWindowTab,
     reopen: reopenFile,
+    returnGroup: returnGroupTab,
     definition: askPopoutDefinition,
     place: openPopoutPlace,
     lost: (id, error) => void lostConnection(id, error),
@@ -3314,6 +3455,10 @@ export function initOrca() {
     edit: (tab, anchor) => openGroupEdit(tab, anchor, saveGroupEdit),
     menu: openGroupTabMenu,
     split: splitGroupPane,
+    popout: (gpane) => {
+      const gt = groupTabOfPane(gpane);
+      if (gt !== null) void popOutGroupTab(gt);
+    },
     groupTool: pressGroupToolIn,
     focus: focusGroupPane,
     move: (tab, pane, edge) => runGroupPaneOp({ kind: "move", tab, pane, edge }),
