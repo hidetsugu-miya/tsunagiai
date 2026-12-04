@@ -195,6 +195,7 @@ This keeps a color-scheme change to one place, the variables (v0.13.6 unified th
 ### Use the existing parts for buttons and popups
 
 Use `.text-btn` for a text button, `.icon-btn` for an icon-only button (its `aria-label` becomes the tooltip), `.chip` for a small value, and the same frame and shadow as `#account-popup` for a floating window.
+Drag indicators (`.drag-ghost`, `.orca-file-drag`) are separate from floating popups and share the same border and shadow (`1px solid var(--chip-line)` and `0 4px 14px var(--shadow-drag)`).
 If each screen makes its own button shape, the look does not match.
 The exceptions are compact inline controls that would crowd their row as a full icon button: the title edit button `✎` (`.orca-active-edit`) and the formation tab close `×` (`.formation-tab-close`).
 
