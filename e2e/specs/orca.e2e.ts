@@ -6618,7 +6618,9 @@ describe("orca: project tabs (A-57)", () => {
     await expect($(PICKER)).toBeDisplayed();
     expect(await count(`${PICKER} .pdot`)).toBe(0);
     expect(await count(`${PICKER} .tag`)).toBe(0);
-    expect(await count(`${PICKER} .picker-search svg`)).toBe(1);
+    expect(await count(`${PICKER} .picker-search > svg`)).toBe(1);
+    expect(await count(`${PICKER} .picker-search > .icon-btn`)).toBe(1);
+    await expect($(`${PICKER} .picker-search .icon-btn`)).not.toBeDisplayed();
     const look = await browser.execute((picker) => {
       const style = (node: Element) => getComputedStyle(node);
       const listRow = document.querySelector<HTMLElement>('#orca-list .orca-project[data-key="proj_example-web"]')!;
