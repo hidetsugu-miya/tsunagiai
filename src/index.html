@@ -323,8 +323,15 @@
           <h2>
             <span class="logo todoist"><svg data-svg="check"></svg></span>Todoist
           </h2>
+          <button id="todoist-help" class="icon-btn" type="button" data-hint aria-label="Todoist の接続方法" aria-expanded="false">
+            <svg data-svg="help"></svg>
+          </button>
         </div>
         <div id="todoist-items"></div>
+        <form id="todoist-add" class="card-add" hidden>
+          <input id="todoist-token-input" type="password" autocomplete="off" aria-label="Todoist の API トークン" placeholder="API トークン">
+          <button id="todoist-add-button" class="text-btn primary">追加</button>
+        </form>
       </section>
       <div id="settings-panel-slack" role="tabpanel" aria-labelledby="settings-tab-slack" hidden>
       <section class="card">

@@ -456,6 +456,23 @@ export async function ensureTodoData() {
   return true;
 }
 
+// Verifies a newly saved Todoist token by fetching the tasks: returns false when Todoist rejects it (`null`), else clears `countOff`, updates the held data and the sidebar's count, and returns true.
+export async function verifyTodoistToken(): Promise<boolean> {
+  const seq = ++todoState.seq;
+  const data = await invoke("todoist_load", { withDone: true });
+  if (data === null) return false;
+  if (!data.offline) todoState.doneStale = false;
+  todoState.text = null;
+  todoState.todo = data;
+  todoState.loaded = seq;
+  todoState.kept = false;
+  todoState.countOff = false;
+  todoState.projectById = new Map(data.projects.map((p) => [p.id, p]));
+  todoState.taskById = new Map(data.tasks.map((t) => [t.id, t]));
+  setTodoCount(data.tasks);
+  return true;
+}
+
 // The timed refresh, also when the window comes back. The backend asks Todoist for the changes only, so it is cheap; the completed tasks are fetched again only while `doneStale` is set.
 // One at a time: while Todoist does not answer, the next rounds are skipped instead of piling up behind the backend's lock.
 let refreshingTodo = false;
