@@ -1051,6 +1051,31 @@ describe("orca", () => {
     expect(await errors()).toEqual([]);
   });
 
+  it("lets the WebGL context of a terminal that is not shown go, and draws it with WebGL again when it is shown", async () => {
+    await openOrca();
+    await browser.execute(() => {
+      (window as unknown as { __e2e_webgl__: boolean }).__e2e_webgl__ = true;
+    });
+    await mock("orca_terminal_read", ["$ first frame"]);
+    const box = ".orca-term .orca-term-box:not([hidden])";
+    const canvas = ".xterm-screen canvas:not(.xterm-link-layer)";
+    await select("example-app");
+    await expect($(`${box} ${canvas}`)).toExist();
+    await browser.execute((selector) => document.querySelector(selector)!.setAttribute("data-mark", "a"), box);
+    // Another terminal takes the pane: the first one waits in the stash, with no WebGL canvas, drawn by the DOM renderer, and with its text.
+    await select("example-api");
+    await expect($(`${box}:not([data-mark]) ${canvas}`)).toExist();
+    const stashed = '#orca-stash .orca-term-box[data-mark="a"]';
+    await browser.waitUntil(async () => (await count(`${stashed} .xterm-rows`)) === 1, { timeoutMsg: "the terminal in the stash never went back to the DOM renderer" });
+    expect(await count(`#orca-stash ${canvas}`)).toBe(0);
+    expect(await $(`${stashed} .xterm-rows`).getText()).toContain("first frame");
+    // Shown again: it has its WebGL canvas again.
+    await select("example-app");
+    await expect($(`${box}[data-mark="a"] ${canvas}`)).toExist();
+    expect(await count(`${box}[data-mark="a"] .xterm-rows`)).toBe(0);
+    expect(await count(`#orca-stash ${canvas}`)).toBe(0);
+  });
+
   it("keeps the selection through a read in the background, and does not start the terminal again", async () => {
     await openOrca();
     await mock("orca_terminal_read", ["$ first frame"]);
