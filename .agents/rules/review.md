@@ -122,7 +122,7 @@ Bad:  the same finding -> High, because any spec gap is High
 
 ### Fix blocking findings inside the review, and leave non-blocking findings alone after the pass
 
-The blocking ones are security Critical and High, performance High, and code review High.
+The blocking ones are security Critical and High, and code review High.
 When the first round fails, fix the blocking findings and, in the same fix, the non-blocking findings (Medium and Low) that serve the goal of the change, and send the fix to the next round (at the owner's instruction, 2026-11-12; #485. It replaces the instruction of 2026-10-29, "do not fix non-blocking findings during the review", which cost a second pass of the same files after the pass).
 The second-round reviewers get the whole diff of that fix, the non-blocking fixes included.
 When a round passes, fix nothing more: push with the non-blocking findings (Medium and Low) that are left (at the owner's instruction, 2026-11-19; #1012. It replaces the part of the instructions of 2026-10-29 and of 2026-11-12, #485, that had them fixed after the pass and sent through `range-check.sh`: in the night runs of 2026-11-13 to 2026-11-19, 3 of 5 ran CI and E2E once more for a Low fix after the pass, which added 5.0 to 11.2 minutes, and the run that left its Low alone added none).
@@ -181,7 +181,7 @@ The check of the pass record (`pre-git.sh`) stays. The writers are `review-pass.
 
 ```text
 Good: the Low issue #1305 「Low: ts/slack.ts 空の返信を送る前に確かめていない」 has a count of 3 -> step 6 of implement fixes it on the new branch `fix/pre-release-20261125-1030`, and commits -> run-e2e.sh -> `range-check.sh origin/main tmp/review-lows.txt` -> pass record -> push
-Bad:  fix the Low of a merged version and run the performance and code reviews again
+Bad:  fix the Low of a merged version and run the code review again
 Bad:  fix the Low of a merged version and run review-pass.py to check the range
 Bad:  fix a Low of the branch that just passed, and run `range-check.sh {passed HEAD} {list file}` (leave it, and list it in the completion report)
 Bad:  add a new feature to a fix of a merged version's Lows and push with only the range check (a path outside the list stops it)

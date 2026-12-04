@@ -37,7 +37,7 @@ Tools are at `"$(git rev-parse --path-format=absolute --git-common-dir)/../.agen
 
 - Version numbers and checks: `plan-release.py`
 - Ranking the issues: `.agents/agents/issue-ranker.md`, which `implement` launches when it proposes them (the order rules are in `issues.md`, "Order the issues")
-- Releasing: the session that prepares the Release PR merges it and sees the release through (`.agents/skills/release/SKILL.md`).
+- Releasing: the session that prepares the Release PR merges it (`.agents/skills/release/SKILL.md`).
 - Implementing: the `implement` skill
 
 ## When it runs

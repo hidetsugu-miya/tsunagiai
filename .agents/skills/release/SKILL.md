@@ -38,7 +38,7 @@ Always run `plan-release.py release` first. If `changes` is empty, there is noth
 
 ### Keep one Release PR open while changes wait, and merge it in the session that prepared it
 
-The agents prepare the Release PR, and the merge tags and releases it by itself (`release.yml`; at the owner's instruction, 2026-11-09; #303). The session that prepared it merges it as soon as its checks have passed, and sees the release through; it does not wait for the owner (at the owner's instruction, 2026-11-21). No schedule merges it (at the owner's instruction, 2026-11-21; #1179).
+The agents prepare the Release PR, and the merge tags and releases it by itself (`release.yml`; at the owner's instruction, 2026-11-09; #303). The session that prepared it merges it as soon as its checks have passed; it does not wait for the owner (at the owner's instruction, 2026-11-21). No schedule merges it (at the owner's instruction, 2026-11-21; #1179).
 The `tag` job of `release.yml` goes on only for a merge by the repository's owner (`merged_by.login`), and the `gh` of a session runs under the owner's account, so the merge of a session starts the release as the owner's own merge does. `release.yml` stays as it is.
 `plan-release.py release` says what waits (`changes`: merged and not released, a change that is only documentation, `.agents/agents/`, `.agents/evals/`, `.agents/rules/` or `.agents/skills/` not counted), whether the Release PR exists, and the version it writes (the first heading of `CHANGELOG.md`; the source holds no version, `versioning.md`).
 An `implement` run launches the preparer after it has merged its own pull request and the fix of left review Lows counted three times, flaky tests and retrospectives (step 7 of `implement`), and a session does when the owner asks:
