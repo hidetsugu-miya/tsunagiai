@@ -4,7 +4,7 @@
 #   2. wdio.conf.ts に waitforInterval（50 ms 以下）が設定されていること
 #   3. wdio.conf.ts の namedSpecs に未登録の spec が 5 件以下であること
 #   4. 各 e2e/specs/*.e2e.ts の it( が 300 件以下であること
-#   5. e2e/specs/*.e2e.ts 全体の browser.pause( 総数がベースライン（361 件）以下であること
+#   5. e2e/specs/*.e2e.ts 全体の browser.pause( 総数がベースライン（237 件）以下であること
 set -euo pipefail
 root=$(git rev-parse --show-toplevel)
 cd "$root"
@@ -17,7 +17,7 @@ import sys
 MAX_WAITFOR_INTERVAL = 50
 MAX_UNNAMED_SPECS = 5
 MAX_ITS_PER_SPEC = 300
-MAX_PAUSE_TOTAL = 361
+MAX_PAUSE_TOTAL = 237
 
 errors = []
 
