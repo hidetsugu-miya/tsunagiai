@@ -3981,6 +3981,7 @@ describe("orca: the groups of the projects (A-58)", () => {
         { environment: null, projectKey: "proj_example-app" },
         { environment: null, projectKey: "proj_example-api" },
       ],
+      streamed: [],
     });
     await browser.waitUntil(async () => !(await ptabNamesOf()).includes("feature-dev"));
 

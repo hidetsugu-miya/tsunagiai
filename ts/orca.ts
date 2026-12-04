@@ -2664,7 +2664,7 @@ function lookPopout(entry: PopoutTab): PopoutTab | null | undefined {
       status,
       label: STATUS_LABELS[status] ?? "",
       files,
-      content: { kind: "group", groupId, groupName, projects: nextProjects },
+      content: { kind: "group", groupId, groupName, projects: nextProjects, streamed: streamedOf(nextProjects) },
     };
   }
   // A file is no row of the list: its window holds it until it is closed.
@@ -2682,6 +2682,9 @@ function lookPopout(entry: PopoutTab): PopoutTab | null | undefined {
   const found = tabs.find((t) => t.id === entry.tab) ?? (handle === null ? undefined : tabs.find((t) => t.handle === handle));
   return found === undefined ? null : popoutTab(found, entry.project);
 }
+
+// The places of a group's projects whose terminals stream now, which the group window reads to stream a terminal or mirror it as the work pane does (A-46, #2004).
+const streamedOf = (refs: OrcaProjectRef[]) => [...new Set(refs.map((p) => p.environment))].filter(streamsEnvironment);
 
 // Builds the `PopoutTab` payload for popping out a group tab (A-46, A-57, A-58).
 function groupPopoutTab(gt: GroupTab): PopoutTab | null {
@@ -2710,6 +2713,7 @@ function groupPopoutTab(gt: GroupTab): PopoutTab | null {
       groupId,
       groupName: gt.groupName,
       projects: refs,
+      streamed: streamedOf(refs),
     },
   };
 }

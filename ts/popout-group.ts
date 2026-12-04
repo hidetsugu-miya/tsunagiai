@@ -541,7 +541,7 @@ function draw() {
         seenHandles.add(t.handle);
         placements.push({
           id: t.handle,
-          source: { kind: "mirror", handle: t.handle, path: t.path, environment: t.environment, ended: t.ended ?? false },
+          source: { kind: groupTab.content.streamed.includes(t.environment) ? "stream" : "mirror", handle: t.handle, path: t.path, environment: t.environment, ended: t.ended ?? false },
           host: termHost,
         });
       }

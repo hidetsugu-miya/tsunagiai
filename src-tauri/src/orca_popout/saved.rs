@@ -926,6 +926,7 @@ mod tests {
                         project_key: "proj_b".into(),
                     },
                 ],
+                streamed: vec![None, Some("Studio".into())],
             }),
             ..shell("x")
         };
@@ -951,6 +952,7 @@ mod tests {
             group_id: "group:empty".into(),
             group_name: Some("empty".into()),
             projects: vec![],
+            streamed: vec![],
         });
         let rows = serde_json::json!([
             entry(group.clone(), Some(frame(200.0, 150.0)), true),
