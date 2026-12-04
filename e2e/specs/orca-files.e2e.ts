@@ -5683,12 +5683,12 @@ describe("orca: files and editor (A-18)", () => {
     await filesToggle().click();
     await expect($("#orca-files")).toBeDisplayed();
     await expect($("#orca-files-title")).toHaveText("example-app ・ feat/a");
-    expect(await waitForCalls("orca_files_list")).toContainEqual({ path: "/work/example-app", dir: "", environment: null });
+    expect(await waitForCalls("orca_files_list")).toContainEqual({ path: "/work/example-app", dir: "", environment: null, ignored: false });
     // Switch to example-api's tab in the 2nd row: file tree follows example-api.
     const apiList = await mock("orca_files_list", dirOf("", [["api.rs", false]]));
     await tabOf(claudeTab("example-api")).$(".orca-tab-btn").click();
     await expect($("#orca-files-title")).toHaveText("example-api ・ main");
-    expect(await waitForCalls(apiList)).toEqual([{ path: "/work/example-api", dir: "", environment: null }]);
+    expect(await waitForCalls(apiList)).toEqual([{ path: "/work/example-api", dir: "", environment: null, ignored: false }]);
     // Switch to Database mode and back to example-app's tab: database favorites follow the active tab's project.
     const favs = await mock("database_favorites", []);
     await $("#orca-files-mode-database").click();

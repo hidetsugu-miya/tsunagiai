@@ -100,10 +100,13 @@ function startTabDrag(down: PointerEvent) {
     document.removeEventListener("pointerup", up);
     document.removeEventListener("pointercancel", cancel);
     document.removeEventListener("keydown", key);
+    window.removeEventListener("blur", cancel);
+    document.removeEventListener("click", onClick, true);
     document.body.classList.remove("orca-dragging");
     showDropHint(null);
   };
   const move = (e: PointerEvent) => {
+    if (e.isTrusted && (e.buttons & 1) === 0) return end();
     if (!dragging) {
       if (Math.hypot(e.clientX - down.clientX, e.clientY - down.clientY) < DRAG_PX) return;
       dragging = true;
@@ -122,11 +125,16 @@ function startTabDrag(down: PointerEvent) {
     if (target) handlers.reorder(fromId, target.toIndex);
   };
   const cancel = () => end();
+  const onClick = () => {
+    if (!dragging) end();
+  };
   const key = (e: KeyboardEvent) => e.key === "Escape" && end();
   document.addEventListener("pointermove", move);
   document.addEventListener("pointerup", up);
   document.addEventListener("pointercancel", cancel);
   document.addEventListener("keydown", key);
+  window.addEventListener("blur", cancel);
+  document.addEventListener("click", onClick, true);
 }
 
 export function closeGroupEdit() {
