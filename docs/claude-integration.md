@@ -60,14 +60,6 @@ Slack のスレッドの詳細の右側と、要約プロンプトの画面の�
 Slack のスレッドの Claude のタブは、開いただけでは起動せず、「Claude に相談しますか？」の「相談する」を押すと起動します。
 くわしくは [Slack](slack.md) にあります。
 
-## スキルのタブで Claude Code を動かす
-
-設定の「スキル」タブは 3 ペイン構成（左にスキルの一覧、中央にタブ、右にファイルの木）で、中央に選んだスキルの Claude Code（auto モード）または Antigravity のタブが並びます。
-Claude Code は、そのスキルのフォルダ（`~/.local/share/tsunagiai/skills/{フォルダ}`）で組み込みの道具（Bash など）を使って動き、MCP サーバーは渡しません。スキルと最初の指示もありません。
-タブを開いただけでは起動せず、一覧でスキルを選んだときに最初のタブを開き、終了コード 0 で終わるとタブを閉じます。
-右のファイルの木から開いたファイルは、CodeMirror 6 エディタで直接編集して Cmd+S で保存できます。
-ターミナルに打ち込んだ内容と、Claude Code が呼んだ道具の結果は、Claude Code を通じて Anthropic に送ります。
-
 ## カレンダーの Claude ペインで Claude Code を動かす
 
 カレンダー画面の上の帯の右端に、Claude のアイコンがあります（マウスを乗せると「Claude に相談」と出ます）。
@@ -132,17 +124,14 @@ worktree を読み、言語サーバーの設定を `tsunagiai-mcp` の `lsp_set
 ## 開発の画面の「Claude を起動」で Claude Code を動かす
 
 開発の画面の作業ペインの＋の「Claude を起動」と、「Orca に渡す」は、Orca のターミナルで `claude` を起動します（画面は [Orca](orca.md#セッション)）。
-アプリは、`--plugin-dir` で、HTML のプレビュータブと汎用返信ブリッジの使い方を教えるプラグインを付けます。
 
-- プラグインのスキルは、HTML のファイルを書いたあとや頼まれたときに開発画面のプレビュータブで開くこと（`preview_open`）と、環境変数 `ORCA_TERMINAL_HANDLE` で紐づいた呼び出し元の端末へ `postMessage` の汎用返信ブリッジ（`tsunagiai:ping` / `tsunagiai:ready` / `tsunagiai:reply` / `tsunagiai:reply-result`）で回答を返せることを教えます（[Orca](orca.md#claude-code-が開くプレビュー)）。
-- MCP サーバーは `tsunagiai-mcp --preview` で、ツールは `preview_open` だけです。メール、Slack の内容を最初の指示にして始めることがあるので、メールを読む、消す、投稿するといったツールは渡しません。
-- このマシンでは、アプリが設定フォルダの `preview-plugin/` にプラグインを書きます。Orca に保存した接続先では、つなぎAIがその PC に置いた `tsunagiai-mcp` が `--preview-plugin` で書きます。置いていない PC では、プラグインを付けずに起動します。
+- プラグインは付けずに `claude` を起動します。利用者が [MCP サーバー](mcp.md) を設定しているときは、`preview_open` で HTML を開発画面のプレビュータブに開け、環境変数 `ORCA_TERMINAL_HANDLE` で紐づいた呼び出し元の端末へ `postMessage` の汎用返信ブリッジ（`tsunagiai:ping` / `tsunagiai:ready` / `tsunagiai:reply` / `tsunagiai:reply-result`）で回答を返せます（[Orca](orca.md#claude-code-が開くプレビュー)）。
 - 「Orca に渡す」の最初の指示は、起動のコマンドに載せず、worktree の `.orca/drops/` に置いたファイルで渡します。起動のコマンドがファイルを読み、すぐに消します。
 - Orca の「Chat | CLI」の設定には従わず、いつもターミナルで起動します。
 
 ## Claude の接続方式
 
-Claude Code を使う機能（メールの AI 要約、Slack のメッセージの要約、Orca に渡す要約と、メール、Slack、カレンダー、スキルのタブ、データベースの画面の Claude Code のペイン）は、Claude のサブスクリプションか、Anthropic の API キーのどちらかで動きます。
+Claude Code を使う機能（メールの AI 要約、Slack のメッセージの要約、Orca に渡す要約と、メール、Slack、カレンダー、データベースの画面の Claude Code のペイン）は、Claude のサブスクリプションか、Anthropic の API キーのどちらかで動きます。
 設定の Claude タブの 1 枚目のカード「Claude」に、「サブスクリプション」と「API キー」の 2 行があり、ラジオで使う方を選びます。
 使っていない方の状態も、それぞれの行に出ます。
 
