@@ -116,17 +116,39 @@ passed_n=$(sum passing)
 total_n=$((passed_n + $(sum failing)))
 # WebDriver のコマンドの結果が返らなかった回数。テストが通っても、再試行で隠れる。
 timeouts=$(grep -c 'Script execution timed out' <<< "$text")
+# 各アプリ（capability）の合計秒数を集計し、180 秒を超えるアプリがあれば不合格にする（.agents/rules/e2e.md、#1980）。
+max_app_s=$(python3 - "$log" <<'PY'
+import re, sys
+ansi = re.compile(r"\x1b\[[0-9;]*m")
+raw = ansi.sub("", open(sys.argv[1], encoding="utf-8", errors="replace").read())
+apps = {}
+for m in re.finditer(r"\[webkit[^\]]*#(\d+)-\d+\]\s+\d+\s+passing\s+\((?:(\d+)m\s*)?(\d+(?:\.\d+)?)s\)", raw):
+    aid = int(m.group(1))
+    secs = float(m.group(2) or 0) * 60.0 + float(m.group(3))
+    apps[aid] = apps.get(aid, 0.0) + secs
+if not apps:
+    print(0)
+    sys.exit(0)
+over = [(aid, round(s, 1)) for aid, s in sorted(apps.items()) if s > 180.0]
+if over:
+    detail = ", ".join(f"App {aid}: {s}s" for aid, s in over)
+    print(f"警告: 180 秒を超えた E2E アプリがあります（wdio.conf.ts の配分見直しまたは spec 分割が必要です）: {detail}", file=sys.stderr)
+print(round(max(apps.values()), 1))
+PY
+)
+over_limit=$(awk -v s="${max_app_s:-0}" 'BEGIN { print (s > 180.0) ? 1 : 0 }')
 passed=false
-[ "$code" -eq 0 ] && passed=true
+[ "$code" -eq 0 ] && [ "$over_limit" -eq 0 ] && passed=true
+[ "$code" -eq 0 ] && [ "$over_limit" -ne 0 ] && code=1
 
 jq -n --arg sha "$sha" --arg version "$version" --argjson clean "$clean" --argjson passed "$passed" \
-  --argjson ok "$passed_n" --argjson total "$total_n" --argjson timeouts "$timeouts" --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-  '{sha: $sha, version: $version, clean: $clean, passed: $passed, tests: {passed: $ok, total: $total}, script_timeouts: $timeouts, finished_at: $at}' \
+  --argjson ok "$passed_n" --argjson total "$total_n" --argjson timeouts "$timeouts" --argjson max_app "${max_app_s:-0}" --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+  '{sha: $sha, version: $version, clean: $clean, passed: $passed, tests: {passed: $ok, total: $total}, script_timeouts: $timeouts, max_app_seconds: $max_app, finished_at: $at}' \
   > "$main/.claude/e2e/$sha.$$.tmp" && mv "$main/.claude/e2e/$sha.$$.tmp" "$main/.claude/e2e/$sha" || exit 2
 
 [ "$code" -ne 0 ] && tail -n 40 "$log" >&2
 $clean || echo "警告: 実行中に作業ツリーが汚れたか HEAD が動きました（clean:false で記録）" >&2
-echo "E2E: ${sha:0:7} v$version $passed_n/$total_n passed=$passed clean=$clean script_timeouts=$timeouts"
+echo "E2E: ${sha:0:7} v$version $passed_n/$total_n passed=$passed clean=$clean script_timeouts=$timeouts max_app=${max_app_s}s"
 echo "ログ: $log"
 [ "$code" -eq 0 ] && code=$ci_code
 exit "$code"

@@ -44,6 +44,8 @@ gate "tsc (e2e)" mise exec -- npm run e2e:check
 gate "tsc (README の撮影用 spec)" mise exec -- npx tsc --noEmit -p .agents/skills/readme-product/shots/tsconfig.json
 # アイコンの形が ts/icons.ts の外に書かれていないか（編集のたびに post-edit.sh も同じ検査をする）。
 gate "アイコンの形の置き場所" .agents/tools/check-icons.sh
+# E2E の固定スリープ増加や spec 肥大化・未登録 spec 集中を防ぐ（#1980）。
+gate "E2E の速度ガード" .agents/tools/check-e2e-speed.sh
 gate "Biome lint" mise exec -- npm run lint
 gate "cargo fmt --check" bash -c 'cd src-tauri && mise exec -- cargo fmt --check'
 # 検査は 1 回しか走らないので、差分ビルド用のデータは要らない（CARGO_INCREMENTAL=0）。

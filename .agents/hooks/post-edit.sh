@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# PostToolUse(Write|Edit|MultiEdit): 公開禁止語の検査、アイコンの形の置き場所の検査、rustfmt、TypeScript の tsc。
+# PostToolUse(Write|Edit|MultiEdit): 公開禁止語の検査、アイコンの形の置き場所の検査、E2E 速度ガード、rustfmt、TypeScript の tsc。
 set -uo pipefail
 . "$(cd "$(dirname "$0")" && pwd)/hook-log.sh"
 f=$(jq -r '.tool_input.file_path // empty')
@@ -18,6 +18,10 @@ abs="$(cd "$(dirname "$f")" && pwd -P)/$(basename "$f")"
 case "$abs" in
   "$root"/ts/*.ts|"$root"/src/index.html)
     [ -x "$root/.agents/tools/check-icons.sh" ] && { out=$("$root/.agents/tools/check-icons.sh" "$abs" 2>&1) || { echo "$out" >&2; exit 2; }; }
+    ;;
+  "$root"/e2e/*.ts|"$root"/wdio.conf.ts)
+    # E2E の固定スリープ再導入・増加、waitforInterval 劣化、spec 肥大化を編集直後に止める（#1980）。
+    [ -x "$root/.agents/tools/check-e2e-speed.sh" ] && { out=$(cd "$root" && "$root/.agents/tools/check-e2e-speed.sh" 2>&1) || { echo "$out" >&2; exit 2; }; }
     ;;
 esac
 case "$abs" in
