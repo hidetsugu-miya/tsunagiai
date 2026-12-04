@@ -102,7 +102,7 @@ main="$(git rev-parse --path-format=absolute --git-common-dir)/.."
 
 The worktree's `src-tauri/target` is a clone of the main checkout's, so it shares disk blocks with it until a file is rewritten, and `du` counts the shared part in both.
 Read the real use from the fall of free space in `df`, not from `du`.
-`run-ci.sh` runs clippy and the tests with `CARGO_INCREMENTAL=0`, so the checks before a push leave no data for incremental builds, and `clean-target.sh` deletes the old output of the app itself (`harness.md`).
+`run-ci.sh` keeps Cargo's incremental builds on to speed up repeat runs (`#1984`), `use-worktree.sh` drops `incremental/` when cloning or syncing `target`, and `clean-target.sh` deletes the old output of the app itself (`harness.md`).
 Every worktree has such a clone, so a worktree that is no longer needed is removed by `use-worktree.sh --park`. When `--park` cannot reach one (its branch is gone, say), remove it with `git worktree remove`, without `--force`, so that a worktree with uncommitted files is refused.
 
 ```text

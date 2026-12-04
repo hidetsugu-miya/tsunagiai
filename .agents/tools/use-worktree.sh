@@ -41,6 +41,45 @@ check_idle() {
   [ -n "$(git -C "$1" branch -r --contains HEAD)" ] || busy "ブランチ ${where} に push していないコミットがあります" "$1"
 }
 
+# マージ済みの worktree を片付ける前に、CI 済みの依存キャッシュを main の src-tauri/target へ戻す（新しい worktree での初回 clippy / test の依存再ビルドを防ぐ。#1984）。
+sync_target_cache() {
+  local top=$1 lock_hash lock_dir tmp_target old_target
+  [ -d "$top/src-tauri/target" ] || return 0
+  [ -f "$top/src-tauri/Cargo.lock" ] && [ -f "$main/src-tauri/Cargo.lock" ] || return 0
+  cmp -s "$top/src-tauri/Cargo.lock" "$main/src-tauri/Cargo.lock" || return 0
+  lock_hash=$(shasum -a 256 "$main/src-tauri/Cargo.lock" | awk '{print $1}')
+  # この worktree で現在の Cargo.lock に対する run-ci.sh が通った証跡があるときだけ同期する（未ビルドの古い target で固定しない）。
+  [ "$(cat "$top/src-tauri/target/.ci-built-lock" 2>/dev/null || true)" = "$lock_hash" ] || return 0
+  [ "$(cat "$main/src-tauri/target/.ci-cache-lock" 2>/dev/null || true)" = "$lock_hash" ] && return 0
+  if pgrep -x cargo >/dev/null 2>&1 || pgrep -x rustc >/dev/null 2>&1; then
+    return 0
+  fi
+  lock_dir="$main/src-tauri/.target-sync.lock"
+  mkdir "$lock_dir" 2>/dev/null || return 0
+  tmp_target="$main/src-tauri/.target-sync.$$"
+  old_target="$main/src-tauri/.target-old.$$"
+  rm -rf "$tmp_target" "$old_target"
+  if cp -cpR "$top/src-tauri/target" "$tmp_target"; then
+    rm -rf "$tmp_target"/*/incremental
+    printf '%s\n' "$lock_hash" > "$tmp_target/.ci-cache-lock"
+    if [ -e "$main/src-tauri/target" ]; then
+      if mv "$main/src-tauri/target" "$old_target" && mv "$tmp_target" "$main/src-tauri/target"; then
+        rm -rf "$old_target"
+      else
+        [ -e "$old_target" ] && [ ! -e "$main/src-tauri/target" ] && mv "$old_target" "$main/src-tauri/target" || true
+        rm -rf "$tmp_target"
+        echo "警告: main の src-tauri/target の更新に失敗しました" >&2
+      fi
+    else
+      mv "$tmp_target" "$main/src-tauri/target" || { rm -rf "$tmp_target"; echo "警告: main の src-tauri/target の更新に失敗しました" >&2; }
+    fi
+  else
+    rm -rf "$tmp_target"
+    echo "警告: main の src-tauri/target へのコピーに失敗しました" >&2
+  fi
+  rmdir "$lock_dir" 2>/dev/null || true
+}
+
 git -C "$main" fetch origin main
 
 if [ "$arg" = "--park" ]; then
@@ -50,6 +89,9 @@ if [ "$arg" = "--park" ]; then
   [ "$(cd "$(git -C "$top" rev-parse --path-format=absolute --git-dir)" && pwd -P)" != "$(cd "$(git -C "$top" rev-parse --path-format=absolute --git-common-dir)" && pwd -P)" ] \
     || { echo "対象外: $top はリンクされた worktree ではありません" >&2; exit 3; }
   check_idle "$top"
+  if [ -n "$cur" ] && git -C "$main" merge-base --is-ancestor "$cur" origin/main; then
+    sync_target_cache "$top"
+  fi
   git -C "$main" worktree remove "$top"
   if [ -n "$cur" ] && git -C "$main" merge-base --is-ancestor "$cur" origin/main; then
     git -C "$main" branch -D "$cur" >/dev/null
