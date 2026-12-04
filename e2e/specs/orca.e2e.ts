@@ -4987,7 +4987,7 @@ describe("orca: this machine and a saved environment in one list (A-33)", () => 
       expect(await waitForCalls("orca_stream_terminal", 2)).toMatchObject([{ environment: null }, { environment: "Studio", handle: "term_studio-1" }]);
       expect(await callsOf("orca_terminal_read")).toEqual([]);
       const input = await mock("orca_stream_input", null);
-      await selectProject("mac-1");
+      await $(`#orca-feed .orca-active[data-session="${claudeTab("mac-1")}"]`).click();
       expect((await waitForCalls("orca_stream_terminal", 3))[2]).toMatchObject({ environment: null, handle: "term_mac-1" });
       await focusWindow();
       const termScreen = $(".orca-term .orca-term-box:not([hidden]) .xterm-screen");
