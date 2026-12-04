@@ -3433,6 +3433,190 @@ describe("orca: the groups of the projects (A-58)", () => {
     expect(calls.map((c) => c.name)).toEqual(["example-web 2"]);
   });
 
+  // The modal of the plus with the toggles of what each row starts (A-57, #1993): the rows are found by their search text, and the toggles by their kind.
+  const MODAL = ".project-picker";
+  const withTwo = () => orcaOverview(sample(), [orcaWorktree("example-app", "main"), orcaWorktree("example-app", "feat/b", { path: "/work/example-app-b" }), ...["example-api", "example-web", "example-lib"].map((repo) => orcaWorktree(repo, "main"))]);
+  const INSTALLED = { project_groups: [], orca_agents_installed: [claudeAgent, antigravity] };
+  const rowOf = (repo: string) => `${MODAL} .picker-chosen-row[data-key="proj_${repo}"]`;
+  const kindOf = (repo: string, kind: string) => $(`${rowOf(repo)} .picker-kind[data-kind="${kind}"]`);
+  const allKind = (kind: string) => $(`${MODAL} .picker-all .picker-kind[data-kind="${kind}"]`);
+  // Opens the modal and checks the rows of `repos`, in this order, once their AI CLIs are known (the four toggles are drawn).
+  const pickIn = async (...repos: string[]) => {
+    await $("#orca-ptabbar .orca-pplus").click();
+    await expect($(MODAL)).toBeDisplayed();
+    await $(`${MODAL} input`).setValue("example");
+    for (const repo of repos) {
+      await $(`${MODAL} .orca-project[data-key="proj_${repo}"]`).click();
+      await browser.waitUntil(async () => (await count(`${rowOf(repo)} .picker-kind`)) === 4);
+    }
+  };
+  const pressed = (button: ReturnType<typeof kindOf>) => button.getAttribute("aria-pressed");
+  const MADE = { relative: ".orca/scratchpad/memo.md", existed: false };
+  const EMPTY: OrcaFileText = { content: "", crlf: false, signature: "sig-s", language: "plaintext" };
+
+  it("draws the toggles of a row: Claude and the other AI CLIs of its place, the terminal and the scratchpad, none pressed, and 「すべて」 above the rows", async () => {
+    await openOrca(withTwo(), INSTALLED);
+    await pickIn("example-web");
+    expect(await textsOf(`${rowOf("example-web")} .picker-kind`)).toEqual(["Claude", "Antigravity", "ターミナル", "スクラッチパッド"]);
+    expect(await browser.execute((row) => [...document.querySelectorAll<HTMLElement>(`${row} .picker-kind`)].map((b) => [b.dataset.kind, b.getAttribute("aria-pressed")]), rowOf("example-web"))).toEqual([
+      ["claude", "false"],
+      ["agent:antigravity", "false"],
+      ["terminal", "false"],
+      ["scratchpad", "false"],
+    ]);
+    expect(await textsOf(`${MODAL} .picker-all .picker-all-label`)).toEqual(["すべて"]);
+    expect(await textsOf(`${MODAL} .picker-all .picker-kind`)).toEqual(["Claude", "Antigravity", "ターミナル", "スクラッチパッド"]);
+    // One worktree: no choice of it.
+    expect(await count(`${rowOf("example-web")} .picker-worktree`)).toBe(0);
+  });
+
+  it("sets a kind on every row with a toggle of 「すべて」, and 「すべて」 is pressed only while every row has it", async () => {
+    await openOrca(withTwo(), INSTALLED);
+    await pickIn("example-web", "example-api");
+    await allKind("terminal").click();
+    expect([await pressed(kindOf("example-web", "terminal")), await pressed(kindOf("example-api", "terminal")), await pressed(allKind("terminal"))]).toEqual(["true", "true", "true"]);
+    // The other kinds are as they were.
+    expect([await pressed(kindOf("example-web", "claude")), await pressed(allKind("claude"))]).toEqual(["false", "false"]);
+    // A row that takes its own off makes 「すべて」 not pressed, and the other row keeps it.
+    await kindOf("example-web", "terminal").click();
+    expect([await pressed(kindOf("example-web", "terminal")), await pressed(kindOf("example-api", "terminal")), await pressed(allKind("terminal"))]).toEqual(["false", "true", "false"]);
+    // A press on 「すべて」 that is not pressed sets it on every row, and the next press takes it off every row.
+    await allKind("terminal").click();
+    expect([await pressed(kindOf("example-web", "terminal")), await pressed(kindOf("example-api", "terminal")), await pressed(allKind("terminal"))]).toEqual(["true", "true", "true"]);
+    await allKind("terminal").click();
+    expect([await pressed(kindOf("example-web", "terminal")), await pressed(kindOf("example-api", "terminal")), await pressed(allKind("terminal"))]).toEqual(["false", "false", "false"]);
+    // A project taken off and picked again starts with nothing.
+    await kindOf("example-web", "claude").click();
+    await $(`${rowOf("example-web")} .icon-btn`).click();
+    await $(`${MODAL} .orca-project[data-key="proj_example-web"]`).click();
+    await browser.waitUntil(async () => (await count(`${rowOf("example-web")} .picker-kind`)) === 4);
+    expect(await pressed(kindOf("example-web", "claude"))).toBe("false");
+  });
+
+  it("has the choice of the worktree in the row of a project with two or more, the first of Orca's list at first, and starts in the one chosen", async () => {
+    await openOrca(withTwo(), INSTALLED);
+    const create = await mock("orca_terminal_create", noPane);
+    await mock("project_group_create", [group("example-app", "blue", "example-app", "example-web")]);
+    await mock("orca_selection_set");
+    await pickIn("example-app", "example-web");
+    expect(await textsOf(`${rowOf("example-app")} .picker-worktree option`)).toEqual(["example-app ・ main", "example-app ・ feat/b"]);
+    await expect($(`${rowOf("example-app")} .picker-worktree`)).toHaveValue("/work/example-app");
+    expect(await count(`${rowOf("example-web")} .picker-worktree`)).toBe(0);
+    await browser.execute((row) => {
+      const select = document.querySelector<HTMLSelectElement>(`${row} .picker-worktree`)!;
+      select.value = "/work/example-app-b";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    }, rowOf("example-app"));
+    await allKind("terminal").click();
+    await $(`${MODAL} .picker-open`).click();
+    await expect($(MODAL)).not.toExist();
+    expect(await waitForCalls(create, 2)).toEqual([
+      { path: "/work/example-app-b", environment: null },
+      { path: "/work/example-web", environment: null },
+    ]);
+  });
+
+  it("starts what each row asks for one at a time, in the order of the rows and then of the kinds, and follows the last session started", async () => {
+    await openOrca(withTwo(), INSTALLED);
+    await mock("project_group_create", [group("example-web", "blue", "example-web", "example-api")]);
+    await mock("orca_selection_set");
+    const start = await mock("orca_start", holds);
+    const create = await mock("orca_terminal_create", holds);
+    const agent = await mock("orca_agent_launch", holds);
+    await pickIn("example-web", "example-api");
+    // The order the toggles are pressed in is not the order they start in.
+    await kindOf("example-web", "terminal").click();
+    await kindOf("example-web", "claude").click();
+    await kindOf("example-api", "agent:antigravity").click();
+    await $(`${MODAL} .picker-open`).click();
+    await expect($(MODAL)).not.toExist();
+    // Claude of the first row first, and nothing else until it was answered.
+    expect(await waitForCalls(start)).toEqual([{ path: "/work/example-web", environment: null }]);
+    expect(await callsOf(create)).toEqual([]);
+    expect(await callsOf(agent)).toEqual([]);
+    await release(start, noPane);
+    expect(await waitForCalls(create)).toEqual([{ path: "/work/example-web", environment: null }]);
+    expect(await callsOf(agent)).toEqual([]);
+    await release(create, noPane);
+    expect(await waitForCalls(agent)).toEqual([{ path: "/work/example-api", agent: "antigravity", environment: null }]);
+    // The last session is waited for (its tab is not in the list yet), as the plus waits for its own start.
+    await release(agent, reply);
+    await browser.waitUntil(async () => !(await $(".orca-plus").isEnabled()));
+  });
+
+  it("starts nothing when no toggle is pressed", async () => {
+    await openOrca(withTwo(), INSTALLED);
+    await mock("project_group_create", [group("example-web", "blue", "example-web", "example-api")]);
+    await mock("orca_selection_set");
+    const start = await mock("orca_start", noPane);
+    const create = await mock("orca_terminal_create", noPane);
+    const agent = await mock("orca_agent_launch", noPane);
+    await pickIn("example-web", "example-api");
+    await $(`${MODAL} .picker-open`).click();
+    await expect($(MODAL)).not.toExist();
+    await expect($('#orca-ptabs [role="tab"][aria-selected="true"]')).toHaveText("example-web");
+    expect([await callsOf(start), await callsOf(create), await callsOf(agent)]).toEqual([[], [], []]);
+  });
+
+  it("shows the card of a start that failed and goes on with the rest", async () => {
+    await openOrca(withTwo(), INSTALLED);
+    await mock("project_group_create", [group("example-web", "blue", "example-web", "example-api")]);
+    await mock("orca_selection_set");
+    const start = await mock("orca_start", rejects("Orca は応答しません"));
+    const create = await mock("orca_terminal_create", noPane);
+    await pickIn("example-web", "example-api");
+    await kindOf("example-web", "claude").click();
+    await kindOf("example-api", "terminal").click();
+    await $(`${MODAL} .picker-open`).click();
+    await waitForCard("Orca は応答しません");
+    expect(await waitForCalls(create)).toEqual([{ path: "/work/example-api", environment: null }]);
+    expect(await callsOf(start)).toHaveLength(1);
+    // The plus is enabled again once the starts are over.
+    await expect($(".orca-plus")).toBeEnabled();
+  });
+
+  it("asks for the name of the scratchpad file when its turn comes, and the next start waits for the name", async () => {
+    await openOrca(withTwo(), INSTALLED);
+    await mock("project_group_create", [group("example-web", "blue", "example-web", "example-api")]);
+    await mock("orca_selection_set");
+    const create = await mock("orca_terminal_create", noPane);
+    const made = await mock("orca_scratchpad_create", MADE);
+    await mock("orca_file_read", EMPTY);
+    await pickIn("example-web", "example-api");
+    await kindOf("example-web", "scratchpad").click();
+    await kindOf("example-web", "terminal").click();
+    await kindOf("example-api", "terminal").click();
+    await $(`${MODAL} .picker-open`).click();
+    await expect($('.orca-scratch-pop[role="dialog"]')).toBeDisplayed();
+    // The terminal of the first row came first, and the second row's waits for the file name.
+    expect(await waitForCalls(create)).toEqual([{ path: "/work/example-web", environment: null }]);
+    expect(await callsOf(made)).toEqual([]);
+    await $(".orca-scratch-actions .text-btn.primary").click();
+    expect(await waitForCalls(made)).toEqual([{ path: "/work/example-web", name: "memo.md", environment: null }]);
+    expect(await waitForCalls(create, 2)).toEqual([
+      { path: "/work/example-web", environment: null },
+      { path: "/work/example-api", environment: null },
+    ]);
+    await expect($('.orca-scratch-pop[role="dialog"]')).not.toExist();
+  });
+
+  it("goes on with the next start when the name of the scratchpad file is not given", async () => {
+    await openOrca(withTwo(), INSTALLED);
+    await mock("project_group_create", [group("example-web", "blue", "example-web", "example-api")]);
+    await mock("orca_selection_set");
+    const create = await mock("orca_terminal_create", noPane);
+    const made = await mock("orca_scratchpad_create", MADE);
+    await pickIn("example-web", "example-api");
+    await kindOf("example-web", "scratchpad").click();
+    await kindOf("example-api", "terminal").click();
+    await $(`${MODAL} .picker-open`).click();
+    await expect($('.orca-scratch-pop[role="dialog"]')).toBeDisplayed();
+    expect(await callsOf(create)).toEqual([]);
+    await $(".orca-scratch-actions .text-btn:not(.primary)").click();
+    expect(await waitForCalls(create)).toEqual([{ path: "/work/example-api", environment: null }]);
+    expect(await callsOf(made)).toEqual([]);
+  });
+
   it("puts the sessions of the work in a box for each group and the others under グループなし", async () => {
     await openOrca(all(), { project_groups: [group("feature-dev", "blue", "example-app"), group("bugfix", "purple", "example-api")] });
     await waitForCount("#orca-feed .orca-active", 3);

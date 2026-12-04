@@ -42,7 +42,7 @@ import { confirmCloseDraft } from "./hint.js";
 import { currentScreen, setScreen } from "./nav.js";
 import { closeDefinition, type DefinitionOpen, type DefinitionQuery, definitionsOf, hasDefinitionIn, initDefinition, openDefinition, showDefinitions } from "./orca-definition.js";
 import { openAddProject } from "./orca-add.js";
-import { groupDot, openProjectPicker, projectButton } from "./orca-project-picker.js";
+import { AGENT_KIND, groupDot, type PickedProject, openProjectPicker, projectButton } from "./orca-project-picker.js";
 import { labelEditButton, labelKeyOf, labelNode, loadProjectLabels, onProjectLabelsChange, syncLabelEdit } from "./project-labels.js";
 import { addProjectToGroup, createProjectGroup, type GroupColor, type GroupOf, groupKey, groupMap, initProjectGroups, onProjectGroupsChange, removeProjectFromGroup, updateProjectGroup } from "./project-groups.js";
 import { closeTodoTab, initOrcaTodo, openTodoTab as openTaskTab, showTodoTabs, syncOrcaTodo, todoTabsOf, todoTitleOf } from "./orca-todo.js";
@@ -2320,9 +2320,11 @@ function openProjectMenu(anchor: Element) {
     .filter((p) => !open.has(groupKey(placeOf(p), p.key)))
     .map((p) => ({ key: p.key, name: p.name, environment: placeOf(p), group: groupOfProject(placeOf(p), p.key), label: labelNode(placeOf(p), p.key) }));
   const addEnvs = view !== null && view.target !== null && view.environments.includes(view.target) ? [view.target] : [];
-  openProjectPicker(anchor, projects, (picked, groupName) => void openPickedProjects(picked, groupName), {
+  openProjectPicker(anchor, projects, (picked, groupName) => void openPickedProjects(picked, groupName, anchor), {
     multiple: true,
     groupName: freeGroupName,
+    worktreesOf: (p) => mix.worktrees.filter((w) => w.projectKey === p.key && placeOf(w) === p.environment).map((w) => ({ path: w.path, label: worktreeLabel(w) })),
+    agentsOf: (p) => agentsOfPlace(p.environment),
     addProject: () => openAddProject(anchor, addEnvs, () => void load("full", true)),
   });
 }
@@ -2335,10 +2337,18 @@ function freeGroupName(name: string) {
   return free;
 }
 
-// Opens what the modal of the plus picked: one project as its own tab, two or more as the members of a new group named `groupName`, in one group tab, which is selected on the first project.
-async function openPickedProjects(picked: { key: string; name: string; environment: string | null }[], groupName: string) {
+// The AI CLIs a place can start (A-16): the list read for it, which is waited for when its read is on its way or was never made; none when it failed.
+async function agentsOfPlace(place: string | null): Promise<OrcaAgent[]> {
+  if (!agentLists.has(place) && !agentReads.has(place)) readAgentsOf(place);
+  await agentReads.get(place);
+  return agentLists.get(place) ?? [];
+}
+
+// Opens what the modal of the plus picked: one project as its own tab, two or more as the members of a new group named `groupName`, in one group tab, which is selected on the first project. Then what each project picked is to start is started (`launchPicked`).
+async function openPickedProjects(picked: PickedProject[], groupName: string, anchor: Element) {
   if (picked.length === 1) {
     selectProject(picked[0].key);
+    await launchPicked(picked, anchor);
     return;
   }
   const members: GroupProject[] = [];
@@ -2358,6 +2368,48 @@ async function openPickedProjects(picked: { key: string; name: string; environme
   }
   openProjects = [...openProjects, ...picked.filter((p) => !openProjects.some((o) => sameProject(o, p.key, p.environment))).map((p) => ({ environment: p.environment, projectKey: p.key }))];
   selectProject(picked[0].key);
+  await launchPicked(picked, anchor);
+}
+
+// Starts what each project picked asks for, one at a time: in the order of the rows and then of the kinds (Claude, the other AI CLIs, the terminal, the scratchpad), each in the worktree its row chose. A start that fails shows its card and the rest go on. The tab of the last session started is followed as the plus follows its start (`started`); a scratchpad asks for its file name when its turn comes, and its file is the last tab when it is the last thing that was made.
+async function launchPicked(picked: PickedProject[], anchor: Element) {
+  const steps = picked.flatMap((p) => p.kinds.map((kind) => ({ p, kind })));
+  if (steps.length === 0 || busy || startWaits() || view === null) return;
+  const seq = selectionSeq;
+  busy = true;
+  started = null;
+  draw();
+  let last: { launched: OrcaStarted; kind: StartKind; target: string | null } | null = null;
+  try {
+    for (const { p, kind } of steps) {
+      const worktree = mix.worktrees.find((w) => w.path === p.worktree && w.projectKey === p.key && placeOf(w) === p.environment);
+      if (worktree === undefined) {
+        showFailure("orca", `${p.name} のワークツリーが見つかりません`);
+        continue;
+      }
+      if (kind === "scratchpad") {
+        // The plus of the upper row may have been drawn again since the modal was opened from it.
+        if (await askScratchpad(anchor.isConnected ? anchor : (document.querySelector(".orca-pplus") ?? anchor), worktree.path, placeOf(worktree), worktree.projectKey)) last = null;
+        continue;
+      }
+      const startKind: StartKind = kind === "claude" ? "claude" : kind === "terminal" ? "terminal" : "agent";
+      const target = placeOf(worktree);
+      try {
+        last = { launched: await launchIn(startKind, worktree, kind.startsWith(AGENT_KIND) ? kind.slice(AGENT_KIND.length) : undefined), kind: startKind, target };
+        reread(target);
+      } catch (e) {
+        showFailure("orca", e);
+      }
+    }
+    // A selection made meanwhile is not left for the new tab.
+    if (last !== null && selectionSeq === seq) {
+      started = { kind: last.kind, paneKey: last.launched.paneKey, handle: last.launched.handle, target: last.target, until: Date.now() + START_WAIT_MS };
+      claimStarted();
+    }
+  } finally {
+    busy = false;
+    draw();
+  }
 }
 
 // Brings an open group popout window to the front if `key` belongs to it; returns true when focused.
@@ -2943,7 +2995,7 @@ async function openStartMenu(anchor: Element, chosen?: { key: string; environmen
     header,
     icons: [
       { label: "ターミナルを開く", icon: TERMINAL_SVG, pick: () => void chooseWorktree(anchor, target.key, place, (w) => start("terminal", w)) },
-      { label: "スクラッチパッド", icon: SCRATCHPAD_SVG, pick: () => void chooseWorktree(anchor, target.key, place, (w) => askScratchpad(anchor, w.path, placeOf(w), target.key)) },
+      { label: "スクラッチパッド", icon: SCRATCHPAD_SVG, pick: () => void chooseWorktree(anchor, target.key, place, (w) => void askScratchpad(anchor, w.path, placeOf(w), target.key)) },
     ],
   });
 }
@@ -3010,26 +3062,55 @@ async function handleTeammateStarted(payload: TeammateStarted) {
   }
 }
 
-// Asks for the name of the scratchpad file in the worktree at `path` (A-29). The file opens in the target project (joining the current group if outside it); a selection made meanwhile leaves it made and not opened.
-function askScratchpad(anchor: Element, path: string, environment: string | null, targetKey: string) {
-  if (view === null || projectKey === null) return;
-  const seq = selectionSeq;
-  openScratchpad(anchor, { path, environment }, (file) => {
-    void (async () => {
-      if (selectionSeq !== seq) return;
-      try {
-        await ensureInCurrentGroup(targetKey, environment, path);
-      } catch (e) {
-        showFailure("orca", e);
-      }
-      if (selectionSeq !== seq) return;
-      started = null;
-      const id = openEditorFile(environment, targetKey, path, file);
-      chooseTab(id);
-      draw();
-      rereadScratchpad(environment, path);
-    })();
+// Asks for the name of the scratchpad file in the worktree at `path` (A-29). The file opens in the target project (joining the current group if outside it); a selection made meanwhile leaves it made and not opened. It answers when the popover is gone: true when the file was opened and selected, false when the popover was dismissed (a press elsewhere, Escape, 「やめる」) or the file was not opened.
+function askScratchpad(anchor: Element, path: string, environment: string | null, targetKey: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    if (view === null || projectKey === null) {
+      resolve(false);
+      return;
+    }
+    const seq = selectionSeq;
+    // The popover handed a file over: its closing is then not a dismissal.
+    let made = false;
+    const gone = new MutationObserver(() => {
+      if (made || anchor.hasAttribute("aria-expanded")) return;
+      gone.disconnect();
+      resolve(false);
+    });
+    openScratchpad(anchor, { path, environment }, (file) => {
+      made = true;
+      void (async () => {
+        let opened = false;
+        try {
+          if (selectionSeq !== seq) return;
+          try {
+            await ensureInCurrentGroup(targetKey, environment, path);
+          } catch (e) {
+            showFailure("orca", e);
+          }
+          if (selectionSeq !== seq) return;
+          started = null;
+          const id = openEditorFile(environment, targetKey, path, file);
+          chooseTab(id);
+          draw();
+          rereadScratchpad(environment, path);
+          opened = true;
+        } finally {
+          gone.disconnect();
+          resolve(opened);
+        }
+      })();
+    });
+    // The menu sets `aria-expanded` on its anchor and takes it off when it closes (menu.ts).
+    gone.observe(anchor, { attributes: true, attributeFilter: ["aria-expanded"] });
   });
+}
+
+// One call that starts Claude, another AI CLI (`agent`) or a plain terminal in the worktree (A-16), with the answer of Orca (the pane and the terminal it made).
+function launchIn(kind: StartKind, worktree: OrcaWorktree, agent?: string): Promise<OrcaStarted> {
+  const { path } = worktree;
+  const environment = placeOf(worktree);
+  return kind === "agent" ? invoke("orca_agent_launch", { path, agent: agent!, environment }) : invoke(kind === "claude" ? "orca_start" : "orca_terminal_create", { path, environment });
 }
 
 // Starts Claude (with no first prompt: the user types it in the terminal), another AI CLI (`agent`, A-16) or a plain terminal in the worktree, once; a failure shows its message. The project and its tab stay selected, and the new tab is followed: once the list holds it, it is selected.
@@ -3042,7 +3123,7 @@ async function start(kind: StartKind, worktree: OrcaWorktree, agent?: string) {
   started = null;
   draw();
   try {
-    const launched = kind === "agent" ? await invoke("orca_agent_launch", { path, agent: agent!, environment: target }) : await invoke(kind === "claude" ? "orca_start" : "orca_terminal_create", { path, environment: target });
+    const launched = await launchIn(kind, worktree, agent);
     if (selectionSeq === seq) {
       try {
         await ensureInCurrentGroup(worktree.projectKey, target, path);

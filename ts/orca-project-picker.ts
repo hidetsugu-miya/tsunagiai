@@ -1,7 +1,7 @@
 // The rows of a project and the field of the search of the list pane (A-8, A-19), and the modal of the plus of the upper row of project tabs (A-57), which draws the same rows and the same field.
 // The list pane (ts/orca.ts) and the modal both take the row from `projectButton`, so that a change of a row is one change.
 import { composing, partMatcher, tag } from "./dom.js";
-import { CHECK_SVG, CLOSE_SVG, FOLDER_PLUS_SVG, SEARCH_SVG } from "./icons.js";
+import { AGENT_SVG, CHECK_SVG, CLAUDE_SVG, CLOSE_SVG, FOLDER_PLUS_SVG, SCRATCHPAD_SVG, SEARCH_SVG, TERMINAL_SVG, withClass } from "./icons.js";
 import { closeMenu, showMenu } from "./menu.js";
 import type { GroupOf } from "./project-groups.js";
 
@@ -62,17 +62,58 @@ export function projectButton(project: ProjectRow, re: RegExp | null) {
   return row;
 }
 
-// What the modal takes besides the rows. `multiple`: the rows are checked and gather in the right column, and the button 「開く」 hands them all over (A-57); else the modal is the left column alone and a press on a row hands that one over and closes it (A-16). `groupName` gives the name the group of two or more will have, from the name of the first (the footer says it); `addProject` adds the footer button of A-38.
+// What a project picked hands over (A-57): the project's row, what to start in it (the ids of the kinds, in the order the row draws them: "claude", then `agent:{id}` of each other AI CLI, "terminal", "scratchpad"; none for a modal of one project) and the path of the worktree to start it in (null when the project has none).
+export interface PickedProject extends ProjectRow {
+  kinds: string[];
+  worktree: string | null;
+}
+
+// An AI CLI a place can start (A-16) and a worktree of a project the row of the project picked can choose.
+export interface PickerAgent {
+  id: string;
+  name: string;
+}
+export interface PickerWorktree {
+  path: string;
+  label: string;
+}
+
+// The id of the kind that starts the AI CLI `id` other than Claude.
+export const AGENT_KIND = "agent:";
+
+interface Kind {
+  id: string;
+  label: string;
+  icon: string;
+}
+const CLAUDE_KIND: Kind = { id: "claude", label: "Claude", icon: withClass(CLAUDE_SVG, "orca-start-claude") };
+const TERMINAL_KIND: Kind = { id: "terminal", label: "ターミナル", icon: TERMINAL_SVG };
+const SCRATCHPAD_KIND: Kind = { id: "scratchpad", label: "スクラッチパッド", icon: SCRATCHPAD_SVG };
+
+// The toggle of a kind: its icon and its name, pressed or not (`aria-pressed`).
+function kindButton(kind: Kind) {
+  const b = tag("button", "picker-kind");
+  b.type = "button";
+  b.dataset.kind = kind.id;
+  b.setAttribute("aria-pressed", "false");
+  b.innerHTML = kind.icon;
+  b.append(tag("span", "", kind.label));
+  return b;
+}
+
+// What the modal takes besides the rows. `multiple`: the rows are checked and gather in the right column, where each row chooses what to start and in which worktree, and the button 「開く」 hands them all over (A-57); else the modal is the left column alone and a press on a row hands that one over and closes it (A-16). `groupName` gives the name the group of two or more will have, from the name of the first (the footer says it); `addProject` adds the footer button of A-38. `worktreesOf` gives the worktrees of a project, in the order of Orca's list (a row with two or more has the choice, the first at first, and a project with none starts nothing); `agentsOf` gives the AI CLIs of the place of a project, asked once for each place when the first project of it is picked.
 export interface PickerOptions {
   multiple?: boolean;
   groupName?: (first: string) => string;
   addProject?: () => void;
+  worktreesOf?: (project: ProjectRow) => PickerWorktree[];
+  agentsOf?: (project: ProjectRow) => Promise<PickerAgent[]>;
 }
 
 const idOf = (p: ProjectRow) => `${p.environment ?? ""}\n${p.key}`;
 
-// The modal of the plus of the upper row (A-57), in the middle of the window (`showMenu` with `modal`): on the left the field of the list pane's search (the magnifier, the text, the button that clears it) and, only while a text is typed, the rows of `projects` that it matches; on the right the projects picked (`multiple`); at the bottom the footer with the button to add a new project (A-38), the name of the group and the button 「開く」. ↓ and ↑ move the row the keys are on, and Space (once a key moved it; before that it is a letter of the text) picks it or takes it off, Enter presses 「開く」, and Escape and a press on the dimmed screen close the modal (`menu.ts`). `pick` is called with the projects, in the order they were picked, and the name of the group they go in, after the modal closed.
-export function openProjectPicker(anchor: Element, projects: ProjectRow[], pick: (picked: ProjectRow[], groupName: string) => void, options: PickerOptions = {}) {
+// The modal of the plus of the upper row (A-57), in the middle of the window (`showMenu` with `modal`): on the left the field of the list pane's search (the magnifier, the text, the button that clears it) and, only while a text is typed, the rows of `projects` that it matches; on the right the projects picked (`multiple`), each row with the toggles of what to start (Claude, the other AI CLIs of its place, the terminal, the scratchpad; none at first) and, with two or more worktrees, the choice of the worktree, under a row 「すべて」 whose toggle sets its kind on every row that has it; at the bottom the footer with the button to add a new project (A-38), the name of the group and the button 「開く」. ↓ and ↑ move the row the keys are on, and Space (once a key moved it; before that it is a letter of the text) picks it or takes it off, Enter presses 「開く」, and Escape and a press on the dimmed screen close the modal (`menu.ts`). `pick` is called with the projects, in the order they were picked, each with its kinds and worktree (`PickedProject`), and the name of the group they go in, after the modal closed.
+export function openProjectPicker(anchor: Element, projects: ProjectRow[], pick: (picked: PickedProject[], groupName: string) => void, options: PickerOptions = {}) {
   const multiple = options.multiple === true;
   const groupNameOf = (first: ProjectRow) => options.groupName?.(first.name) ?? first.name;
   const pop = tag("div", "project-picker");
@@ -103,12 +144,21 @@ export function openProjectPicker(anchor: Element, projects: ProjectRow[], pick:
   let chosen: ProjectRow[] = [];
   const chosenHead = tag("h3", "picker-chosen-head");
   const chosenList = tag("div", "picker-chosen-list");
+  // The row of 「すべて」 over the rows of the projects picked: a toggle of it sets its kind on every row that has it.
+  const allBar = tag("div", "picker-all");
+  const allKinds = tag("div", "picker-kinds");
+  allBar.append(tag("span", "picker-all-label", "すべて"), allKinds);
+  // What each project picked starts (the ids of the kinds) and the worktree it starts in, by `idOf`; the AI CLIs of each place once they were read, and the places asked.
+  const picks = new Map<string, Set<string>>();
+  const trees = new Map<string, string>();
+  const agentsAt = new Map<string, PickerAgent[]>();
+  const asked = new Set<string>();
   const group = tag("span", "picker-group");
   const open = tag("button", "text-btn primary picker-open", "開く");
   open.type = "button";
   if (multiple) {
     const right = tag("div", "picker-right");
-    right.append(chosenHead, chosenList);
+    right.append(chosenHead, allBar, chosenList);
     cols.append(right);
   }
   if (multiple || options.addProject !== undefined) {
@@ -151,41 +201,148 @@ export function openProjectPicker(anchor: Element, projects: ProjectRow[], pick:
     box.dataset.checked = String(on);
     box.innerHTML = on ? CHECK_SVG : "";
   };
+  const placeOf = (p: ProjectRow) => p.environment ?? "";
+  const worktreesOf = (p: ProjectRow) => options.worktreesOf?.(p) ?? [];
+  // The kinds a project's row offers, in the order they start: Claude when its place lists it, the other AI CLIs of the place, the terminal and the scratchpad.
+  const kindsOf = (p: ProjectRow): Kind[] => {
+    const agents = agentsAt.get(placeOf(p)) ?? [];
+    return [
+      ...(agents.some((a) => a.id === "claude") ? [CLAUDE_KIND] : []),
+      ...agents.filter((a) => a.id !== "claude").map((a) => ({ id: AGENT_KIND + a.id, label: a.name, icon: AGENT_SVG })),
+      TERMINAL_KIND,
+      SCRATCHPAD_KIND,
+    ];
+  };
+  // The worktree a project starts in: the one its row chose, else the first of Orca's list (null: it has none, and starts nothing).
+  const treeOf = (p: ProjectRow) => {
+    const list = worktreesOf(p);
+    const chose = trees.get(idOf(p));
+    return list.find((w) => w.path === chose)?.path ?? list[0]?.path ?? null;
+  };
+  const on = (p: ProjectRow, kind: string) => picks.get(idOf(p))?.has(kind) === true;
+  // The rows that can start `kind`: those with a worktree whose place has it.
+  const offering = (kind: string) => chosen.filter((p) => treeOf(p) !== null && kindsOf(p).some((k) => k.id === kind));
+  // The pressed state of every toggle, set in place so that a press keeps the focus.
+  const syncKinds = () => {
+    for (const row of chosenList.querySelectorAll<HTMLElement>(".picker-chosen-row")) {
+      const project = chosen.find((p) => p.key === row.dataset.key && placeOf(p) === (row.dataset.place ?? ""));
+      if (project === undefined) continue;
+      for (const b of row.querySelectorAll<HTMLElement>(".picker-kind")) b.setAttribute("aria-pressed", String(on(project, b.dataset.kind!)));
+    }
+    for (const b of allKinds.querySelectorAll<HTMLButtonElement>(".picker-kind")) {
+      const rows = offering(b.dataset.kind!);
+      b.disabled = rows.length === 0;
+      b.setAttribute("aria-pressed", String(rows.length > 0 && rows.every((p) => on(p, b.dataset.kind!))));
+    }
+  };
+  const pressKind = (p: ProjectRow, kind: string) => {
+    const set = picks.get(idOf(p)) ?? new Set<string>();
+    if (!set.delete(kind)) set.add(kind);
+    picks.set(idOf(p), set);
+    syncKinds();
+  };
+  // A press on a toggle of 「すべて」: it is set on every row that has it, or taken off every one when all had it.
+  const pressAll = (kind: string) => {
+    const rows = offering(kind);
+    const all = rows.every((p) => on(p, kind));
+    for (const p of rows) {
+      const set = picks.get(idOf(p)) ?? new Set<string>();
+      if (all) set.delete(kind);
+      else set.add(kind);
+      picks.set(idOf(p), set);
+    }
+    syncKinds();
+  };
+  const chosenRow = (project: ProjectRow) => {
+    const item = tag("div", "picker-chosen-row");
+    item.dataset.key = project.key;
+    item.dataset.place = placeOf(project);
+    const name = tag("span", "picker-chosen-name", project.name);
+    name.title = project.name;
+    item.append(name);
+    if (project.environment !== null) item.append(environmentChip(project.environment));
+    const off = tag("button", "icon-btn");
+    off.type = "button";
+    off.setAttribute("aria-label", `${project.name} を外す`);
+    off.innerHTML = CLOSE_SVG;
+    off.onclick = () => toggle(project);
+    item.append(off);
+    const list = worktreesOf(project);
+    const kinds = tag("div", "picker-kinds");
+    for (const kind of kindsOf(project)) {
+      const b = kindButton(kind);
+      b.disabled = list.length === 0;
+      b.onclick = () => pressKind(project, kind.id);
+      kinds.append(b);
+    }
+    item.append(kinds);
+    if (list.length >= 2) {
+      const select = tag("select", "picker-worktree");
+      select.setAttribute("aria-label", "ワークツリー");
+      for (const w of list) {
+        const option = tag("option", "", w.label);
+        option.value = w.path;
+        select.append(option);
+      }
+      select.value = treeOf(project)!;
+      select.onchange = () => trees.set(idOf(project), select.value);
+      item.append(select);
+    }
+    return item;
+  };
+  // The AI CLIs of a place are asked when the first project of it is picked, and its toggles are drawn when they come.
+  const askAgents = (project: ProjectRow) => {
+    if (options.agentsOf === undefined || asked.has(placeOf(project))) return;
+    asked.add(placeOf(project));
+    options.agentsOf(project).then(
+      (agents) => {
+        agentsAt.set(placeOf(project), agents);
+        drawChosen();
+      },
+      () => {},
+    );
+  };
   const drawChosen = () => {
     if (!multiple) return;
     buttons().forEach((row, i) => {
       setChecked(row, isChosen(shown[i]));
     });
     chosenHead.textContent = `選んだプロジェクト（${chosen.length}）`;
-    chosenList.replaceChildren(
-      ...chosen.map((project) => {
-        const item = tag("div", "picker-chosen-row");
-        item.dataset.key = project.key;
-        const name = tag("span", "picker-chosen-name", project.name);
-        name.title = project.name;
-        item.append(name);
-        if (project.environment !== null) item.append(environmentChip(project.environment));
-        const off = tag("button", "icon-btn");
-        off.type = "button";
-        off.setAttribute("aria-label", `${project.name} を外す`);
-        off.innerHTML = CLOSE_SVG;
-        off.onclick = () => toggle(project);
-        item.append(off);
-        return item;
+    // 「すべて」 has Claude, the terminal and the scratchpad, and the other AI CLIs that a row picked has.
+    const others = new Map<string, Kind>();
+    for (const p of chosen) for (const k of kindsOf(p)) if (k.id.startsWith(AGENT_KIND)) others.set(k.id, k);
+    allKinds.replaceChildren(
+      ...[CLAUDE_KIND, ...others.values(), TERMINAL_KIND, SCRATCHPAD_KIND].map((kind) => {
+        const b = kindButton(kind);
+        b.onclick = () => pressAll(kind.id);
+        return b;
       }),
     );
+    chosenList.replaceChildren(...chosen.map(chosenRow));
+    syncKinds();
     group.hidden = chosen.length < 2;
     group.textContent = chosen.length < 2 ? "" : `グループ「${groupNameOf(chosen[0])}」`;
     open.disabled = chosen.length === 0;
   };
   const toggle = (project: ProjectRow) => {
-    chosen = isChosen(project) ? chosen.filter((c) => idOf(c) !== idOf(project)) : [...chosen, project];
+    if (isChosen(project)) {
+      chosen = chosen.filter((c) => idOf(c) !== idOf(project));
+      picks.delete(idOf(project));
+      trees.delete(idOf(project));
+    } else {
+      chosen = [...chosen, project];
+      askAgents(project);
+    }
     drawChosen();
     input.focus();
   };
   const take = (picked: ProjectRow[]) => {
     closeMenu();
-    pick(picked, picked.length === 1 ? picked[0].name : groupNameOf(picked[0]));
+    const handed: PickedProject[] = picked.map((p) => {
+      const worktree = multiple ? treeOf(p) : null;
+      return { ...p, kinds: worktree === null ? [] : kindsOf(p).filter((k) => on(p, k.id)).map((k) => k.id), worktree };
+    });
+    pick(handed, handed.length === 1 ? handed[0].name : groupNameOf(handed[0]));
   };
   const draw = () => {
     const re = partMatcher(input.value);
