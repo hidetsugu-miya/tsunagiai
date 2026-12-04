@@ -271,7 +271,6 @@
           <button id="settings-tab-claude" class="tab" role="tab" aria-controls="settings-panel-claude" aria-selected="false" tabindex="-1">Claude</button>
           <button id="settings-tab-antigravity" class="tab" role="tab" aria-controls="settings-panel-antigravity" aria-selected="false" tabindex="-1">Antigravity</button>
           <button id="settings-tab-skill" class="tab" role="tab" aria-controls="settings-panel-skill" aria-selected="false" tabindex="-1">スキル</button>
-          <button id="settings-tab-plugins" class="tab" role="tab" aria-controls="settings-panel-plugins" aria-selected="false" tabindex="-1">Plugins</button>
           <button id="settings-tab-orca" class="tab" role="tab" aria-controls="settings-panel-orca" aria-selected="false" tabindex="-1">開発</button>
           <button id="settings-tab-menu" class="tab" role="tab" aria-controls="settings-panel-menu" aria-selected="false" tabindex="-1">メニュー</button>
           <button id="settings-tab-font" class="tab" role="tab" aria-controls="settings-panel-font" aria-selected="false" tabindex="-1">フォント</button>
@@ -471,28 +470,6 @@
           </div>
           <div id="skill-files-split" class="split-bar" role="separator" aria-orientation="vertical" aria-label="ファイル欄の幅" aria-valuemin="15" aria-valuemax="40" aria-valuenow="22" tabindex="0"><span></span></div>
           <aside id="skill-files" aria-label="ファイル"></aside>
-        </div>
-      </section>
-      <section id="settings-panel-plugins" class="split-main" role="tabpanel" aria-labelledby="settings-tab-plugins" hidden>
-        <aside class="plugins-side" aria-label="プラグイン一覧">
-          <div class="plugins-side-head" data-tauri-drag-region="deep">
-            <span>Plugins</span>
-            <button id="plugin-new" type="button" class="icon-btn" aria-label="新しいプラグイン"><svg data-svg="plus"></svg></button>
-          </div>
-          <div id="plugin-new-row" hidden><input id="plugin-new-name" autocomplete="off" spellcheck="false" aria-label="プラグインの名前"></div>
-          <div id="plugin-list"></div>
-        </aside>
-        <div id="plugin-side-split" class="split-bar" role="separator" aria-orientation="vertical" aria-label="プラグイン一覧の幅" aria-valuemin="15" aria-valuemax="40" aria-valuenow="20" tabindex="0"><span></span></div>
-        <div id="plugin-workspace" class="split-main">
-          <div class="plugins-main">
-            <div class="plugin-tabbar" data-tauri-drag-region>
-              <div id="plugin-tabs" class="plugin-tabs" role="tablist" aria-label="Claude Code"></div>
-              <button id="plugin-tab-add" type="button" class="icon-btn plugin-plus" aria-label="エージェントのタブを足す"><svg data-svg="plus"></svg></button>
-            </div>
-            <div id="plugin-term"></div>
-          </div>
-          <div id="plugin-files-split" class="split-bar" role="separator" aria-orientation="vertical" aria-label="ファイル欄の幅" aria-valuemin="15" aria-valuemax="40" aria-valuenow="22" tabindex="0"><span></span></div>
-          <aside id="plugin-files" aria-label="ファイル"></aside>
         </div>
       </section>
       <div id="settings-panel-orca" role="tabpanel" aria-labelledby="settings-tab-orca" hidden>
@@ -852,7 +829,6 @@
         </div>
       </aside>
       </div>
-      <div id="orca-plugin" hidden></div>
       <div id="formation" hidden>
       <section id="formation-orchestrator" aria-label="端末">
         <div id="formation-panes"></div>

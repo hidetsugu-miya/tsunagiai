@@ -1,7 +1,7 @@
 //! A-54: Browser OAuth authentication for Claude Code MCP servers via `tsunagiai-mcp`.
 //!
 //! Never accepts an arbitrary URL from a caller. Instead, `tsunagiai-mcp` itself spawns
-//! `claude [--plugin-dir ~/.local/share/tsunagiai/plugins] mcp login --no-browser <server>`
+//! `claude mcp login --no-browser <server>`
 //! inside a pseudo-terminal, extracts and validates the `https://` authorization URL whose
 //! `redirect_uri` points to `http://localhost:<port>/...` or `http://127.0.0.1:<port>/...`,
 //! and asks the app to open it in the default browser:
@@ -34,7 +34,6 @@ use url::Url;
 use crate::{
     claude_code,
     formation_server::{self, PushRequest},
-    plugins,
     screen_bridge::{self, Request as ScreenRequest},
 };
 
@@ -221,18 +220,14 @@ pub fn extract_auth_url(output: &str, include_trailing: bool) -> Option<Validate
     None
 }
 
-/// Builds the arguments for `claude`: includes `--plugin-dir <dir>` when the plugins folder exists.
-pub fn claude_login_args(plugins_dir: Option<&Path>, server: &str) -> Vec<String> {
-    let mut args = Vec::new();
-    if let Some(dir) = plugins_dir {
-        args.push("--plugin-dir".to_owned());
-        args.push(dir.to_string_lossy().into_owned());
-    }
-    args.push("mcp".to_owned());
-    args.push("login".to_owned());
-    args.push("--no-browser".to_owned());
-    args.push(server.to_owned());
-    args
+/// Builds the arguments for `claude`: `mcp login --no-browser <server>`.
+pub fn claude_login_args(server: &str) -> Vec<String> {
+    vec![
+        "mcp".to_owned(),
+        "login".to_owned(),
+        "--no-browser".to_owned(),
+        server.to_owned(),
+    ]
 }
 
 /// Builds the push request sent by a remote PC's `tsunagiai-mcp` to the Mac app.
@@ -514,8 +509,7 @@ struct LoginSession {
 impl LoginSession {
     fn spawn(server: &str) -> Result<Self, String> {
         let claude = claude_code::claude_path()?;
-        let plugins_dir = plugins::plugins_dir().ok().filter(|d| d.is_dir());
-        let args = claude_login_args(plugins_dir.as_deref(), server);
+        let args = claude_login_args(server);
 
         let pty = native_pty_system();
         let pair = pty
@@ -924,22 +918,13 @@ mod tests {
     }
 
     #[test]
-    fn claude_login_args_includes_plugin_dir_when_present() {
-        let with_dir = claude_login_args(Some(Path::new("/tmp/plugins")), "plugin:acme:figma");
+    fn claude_login_args_are_mcp_login_with_no_browser_and_the_server() {
         assert_eq!(
-            with_dir,
-            vec![
-                "--plugin-dir",
-                "/tmp/plugins",
-                "mcp",
-                "login",
-                "--no-browser",
-                "plugin:acme:figma"
-            ]
+            claude_login_args("plugin:acme:figma"),
+            vec!["mcp", "login", "--no-browser", "plugin:acme:figma"]
         );
-        let without_dir = claude_login_args(None, "atlassian");
         assert_eq!(
-            without_dir,
+            claude_login_args("atlassian"),
             vec!["mcp", "login", "--no-browser", "atlassian"]
         );
     }

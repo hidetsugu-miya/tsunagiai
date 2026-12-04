@@ -1,4 +1,4 @@
-// The Skills tab of the settings screen (A-32, #1698): frameless full-bleed 3-pane workspace matching Plugins (A-51):
+// The Skills tab of the settings screen (A-32, #1698): frameless full-bleed 3-pane workspace:
 // at the left the skills of the owner (`~/.local/share/tsunagiai/skills/` of this PC) and a plus that makes a new skill;
 // in the middle the tabs of the selected skill, each a pane of Claude Code or Antigravity (A-36, `ts/claude-code.ts`) running in the skill's folder in auto mode (Claude Code with its own tools, or `agy --mode auto`), a plus that opens a menu to add a tab, and a file tab for each file opened from the tree (`createWorkspaceFiles` in `ts/plugin-files.ts`);
 // at the right the file tree of the skill's folder.
@@ -334,7 +334,7 @@ export function hideSkillClaude() {
   skillFiles.watchFiles(false);
 }
 
-// Opens the `+` popup menu (matching Plugins A-51 / Orca A-16) to launch Claude (auto) or Antigravity (when installed).
+// Opens the `+` popup menu (matching Orca A-16) to launch Claude (auto) or Antigravity (when installed).
 async function openAddMenu(anchor: Element) {
   if (selected === null) return;
   const folder = selected;

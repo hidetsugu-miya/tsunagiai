@@ -28,7 +28,6 @@ use crate::{
     auth::config_dir,
     database,
     formation::{self, terminal_close_args, FLOATING_WORKTREE, LOCAL},
-    formation_assets,
     formation_server::{
         self, canonical_32, error_line, parse_error_line, parse_ready_line, public_of, random_32,
         Client, PushHandler, PushRequest, STOPPED_LINE,
@@ -898,34 +897,6 @@ async fn act_on_pc(
     work.await.map_err(|e| e.to_string())?
 }
 
-/// How long the send of the owner's plugins to a PC may take, the connection included (a placement of the program is up to `PLACE_WAIT`, and the files go in several requests).
-pub(crate) const PLUGINS_SEND_WAIT: Duration = Duration::from_secs(180);
-
-/// Sends the plugins' folder of this PC (`plugins::plugins_dir`) to the PC that `client` is connected to, which replaces its own as a whole, unless it holds the very same files already (#1535). A folder that is not there is sent as no file.
-pub async fn send_plugins(client: &mut Client) -> Result<(), String> {
-    send_plugins_from(&crate::plugins::plugins_dir()?, client).await
-}
-
-async fn send_plugins_from(dir: &Path, client: &mut Client) -> Result<(), String> {
-    let files = formation_assets::read_plugins_folder(dir)?;
-    client.plugins_send(&files).await.map(|_| ())
-}
-
-/// `send_plugins` for a process that has no version of the app to compare (the `tsunagiai-mcp` of the leader, which launches a child in a saved environment): it connects with the pinned key and starts or places nothing, so a PC whose server is not running refuses with the reason. An environment with no pinned key is one this process has no consent for (the leader runs on a PC that is not the app's): nothing is sent and it is not an error. Run it on a thread that may block, inside the runtime.
-pub fn send_plugins_from_here(config: &Path, environment: &str) -> Result<(), String> {
-    if !pins(config)?.contains_key(environment) {
-        return Ok(());
-    }
-    let work = async {
-        let mut client = connect_pinned(config, environment).await?;
-        send_plugins(&mut client).await
-    };
-    tokio::runtime::Handle::current()
-        .block_on(async { tokio::time::timeout(PLUGINS_SEND_WAIT, work).await })
-        .unwrap_or_else(|_| Err("時間内に送れませんでした".to_owned()))
-        .map_err(|e| format!("その PC にプラグインを送れません: {e}"))
-}
-
 /// The git of the worktree at `path` as the server of `environment` reads it (`worktree.git`, A-37), for the close of a child of a saved environment. `None` when the server was not reached: the environment has no pinned key (this process has no consent for it), it cannot be connected to, or it does not know the method. `Some` is what it answered or why it refused or failed (the answer's form is checked); that is not read again by another way. Nothing is started or placed. Run it on a thread that may block, inside the runtime.
 pub fn worktree_git_from_here(
     config: &Path,
@@ -978,39 +949,6 @@ pub async fn connect_with_pin_within(
     let host = orca::blocking(move || bind_host(&env_owned)).await??;
     let secret = orca::blocking(app_secret).await??;
     Client::connect_within(&host, formation_server::PORT, secret, key, deadline).await
-}
-
-/// How long the ask for the plugins' folder of a PC may take, the connection included.
-const PLUGINS_DIR_WAIT: Duration = Duration::from_secs(30);
-
-/// The folder of the owner's plugins that the server of `environment` tells (`plugins.dir`, A-37), checked by `check_plugins_dir`: the PC works it out from its own home folder. It connects with the pinned key only and starts or places nothing, so an environment with no pinned key, a server that does not run and an answer that is not the folder all give no folder (the reason is in Japanese), and the caller makes nothing. Run it on a thread that may block, inside the runtime.
-pub fn plugins_dir_from_here(config: &Path, environment: &str) -> Result<String, String> {
-    let work = async {
-        let mut client = connect_pinned(config, environment).await?;
-        client.plugins_dir().await
-    };
-    tokio::runtime::Handle::current()
-        .block_on(async { tokio::time::timeout(PLUGINS_DIR_WAIT, work).await })
-        .unwrap_or_else(|_| Err("時間内に答えませんでした".to_owned()))
-        .and_then(|dir| check_plugins_dir(&dir))
-        .map_err(|e| {
-            format!("環境「{environment}」の PC のプラグインのフォルダを受け取れません: {e}")
-        })
-}
-
-/// The folder a PC told for its plugins, when it is one that its server gives: an absolute path with no empty, `.` or `..` part and no control character, that ends with `/.local/share/tsunagiai/plugins` (`plugins::FOLDERS` under the PC's home folder). The app writes the rule that denies editing it into the child's settings, so anything else is refused.
-fn check_plugins_dir(dir: &str) -> Result<String, String> {
-    let suffix = format!("/{}", crate::plugins::FOLDERS.join("/"));
-    let plain = dir
-        .strip_prefix('/')
-        .is_some_and(|rest| rest.split('/').all(|part| !matches!(part, "" | "." | "..")));
-    if !plain || dir.chars().any(char::is_control) || !dir.ends_with(&suffix) {
-        return Err(format!(
-            "PC が答えたフォルダ「{}」は、絶対パスの {suffix} ではありません",
-            dir.chars().take(200).collect::<String>()
-        ));
-    }
-    Ok(dir.to_owned())
 }
 
 /// Reads the pinned server of `environment`: the owner must have allowed it.
@@ -1211,38 +1149,7 @@ fn lsp_answer(
     Some(lsp_plugin::LspPush::of(request)?.and_then(|push| push.run(config, environment, listed)))
 }
 
-/// Sends the Mac's plugins folder to the pinned `environment` (connecting with the pinned key only, starting or placing nothing) within `PLUGINS_SEND_WAIT`.
-async fn send_plugins_pinned(config: &Path, environment: &str) -> Result<(), String> {
-    let config_owned = config.to_path_buf();
-    let env_owned = environment.to_owned();
-    let has_pin =
-        orca::blocking(move || Ok::<_, String>(pins(&config_owned)?.contains_key(&env_owned)))
-            .await??;
-    if !has_pin {
-        return Ok(());
-    }
-    let work = async {
-        let mut client = connect_pinned_within(config, environment, PLUGINS_SEND_WAIT).await?;
-        send_plugins(&mut client).await
-    };
-    tokio::time::timeout(PLUGINS_SEND_WAIT, work)
-        .await
-        .unwrap_or_else(|_| Err("時間内に送れませんでした".to_owned()))
-        .map_err(|e| format!("その PC にプラグインを送れません: {e}"))
-}
-
-/// What the app answers a `plugins.apply` push (A-41, #1754): `None` for any other method, else re-validates the plugin name and every patch on the Mac (never trusting the client) and applies them atomically to `plugins_root/{plugin}`.
-fn plugins_apply_answer(
-    plugins_root: &Path,
-    request: &PushRequest,
-) -> Option<Result<crate::plugins::SkillPatchSummary, String>> {
-    let parsed = crate::plugins::parse_apply_push(request)?;
-    Some(parsed.and_then(|params| {
-        crate::plugins::apply_skill_patches(plugins_root, &params.plugin, &params.patches)
-    }))
-}
-
-/// What the app does with a push of `environment`: a request of the connections of the database screen (`db.profiles`) or a read only query on one (`db.query`, D-11, #1730) is answered as `db_profiles` and `db_query` are on this Mac (the hidden columns of the connection hide what they hide, and no push reads or writes them), a request to apply approved skill patches to a plugin (`plugins.apply`, A-41, #1754) re-validates and applies them atomically to the Mac original and immediately syncs the plugins folder back to `environment`, a request of the language servers is done with the settings of that environment and answered with the settings as saved (`lsp_answer`), the request to open a preview is given to the screen of the development screen (`preview-open`), which answers it (with no value: `preview.open` gives none back), and every other push is refused.
+/// What the app does with a push of `environment`: a request of the connections of the database screen (`db.profiles`) or a read only query on one (`db.query`, D-11, #1730) is answered as `db_profiles` and `db_query` are on this Mac (the hidden columns of the connection hide what they hide, and no push reads or writes them), a request of the language servers is done with the settings of that environment and answered with the settings as saved (`lsp_answer`), the request to open a preview is given to the screen of the development screen (`preview-open`), which answers it (with no value: `preview.open` gives none back), and every other push is refused.
 fn push_handler(app: tauri::AppHandle, config: PathBuf, environment: String) -> PushHandler {
     Arc::new(move |request| {
         let (app, config, environment) = (app.clone(), config.clone(), environment.clone());
@@ -1264,25 +1171,6 @@ fn push_handler(app: tauri::AppHandle, config: PathBuf, environment: String) -> 
                 let sessions = tauri::Manager::state::<database::session::Sessions>(&app);
                 let scripts = tauri::Manager::state::<database::script::Scripts>(&app);
                 return push?.answer(&config, &sessions, &scripts).await.map(Some);
-            }
-            if request.method == crate::plugins::APPLY_PUSH_METHOD {
-                let summary = orca::blocking(move || {
-                    let dir = crate::plugins::plugins_dir()?;
-                    plugins_apply_answer(&dir, &request)
-                        .unwrap_or_else(|| Err(REFUSED_PUSH.to_owned()))
-                })
-                .await??;
-                let sync = send_plugins_pinned(&config, &environment).await;
-                let mut value = serde_json::json!({
-                    "plugin": summary.plugin,
-                    "written": summary.written,
-                    "deleted": summary.deleted,
-                    "synced": sync.is_ok(),
-                });
-                if let Err(e) = sync {
-                    value["syncError"] = Value::String(e);
-                }
-                return Ok(Some(value));
             }
             if lsp_plugin::LspPush::of(&request).is_some() {
                 return orca::blocking(move || {
@@ -1558,52 +1446,6 @@ mod tests {
     }
 
     // ---- the pieces of a command ----
-
-    #[test]
-    fn the_folder_a_pc_tells_for_its_plugins_is_its_own_absolute_folder_and_nothing_else() {
-        for ok in [
-            "/home/pc/.local/share/tsunagiai/plugins",
-            "/Users/me/.local/share/tsunagiai/plugins",
-            "/.local/share/tsunagiai/plugins",
-            "/home/a b/.local/share/tsunagiai/plugins",
-        ] {
-            assert_eq!(check_plugins_dir(ok).as_deref(), Ok(ok), "{ok}");
-        }
-        for bad in [
-            // Empty, relative, and the repository's own folder.
-            "",
-            ".claude/plugins",
-            ".local/share/tsunagiai/plugins",
-            "home/pc/.local/share/tsunagiai/plugins",
-            "/w/api/.claude/plugins",
-            // Somewhere else, or only a part of the folder.
-            "/home/pc",
-            "/home/pc/.local/share/tsunagiai",
-            "/home/pc/.local/share/tsunagiai/worktrees",
-            "/home/pc/.local/share/tsunagiai/plugins-x",
-            "/home/pc/.local/share/tsunagiai/plugins/a",
-            "/home/pc/.local/share/tsunagiai/plugins/",
-            "/home/pc/.local/share/other/plugins",
-            "plugins",
-            "/",
-            // An empty, `.` or `..` part, and a control character.
-            "/home//pc/.local/share/tsunagiai/plugins",
-            "/home/./pc/.local/share/tsunagiai/plugins",
-            "/home/../etc/.local/share/tsunagiai/plugins",
-            "/home/pc/.local/share/tsunagiai/plugins/..",
-            "/home/pc\n/.local/share/tsunagiai/plugins",
-            "/home/pc/.local/share/tsunagiai/plugins\0",
-        ] {
-            let err = check_plugins_dir(bad).unwrap_err();
-            assert!(
-                err.contains("/.local/share/tsunagiai/plugins"),
-                "{bad:?}: {err}"
-            );
-        }
-        // A long answer is quoted in part only.
-        let long = "/".to_owned() + &"a".repeat(5000);
-        assert!(check_plugins_dir(&long).unwrap_err().len() < 600);
-    }
 
     #[test]
     fn only_a_release_version_has_a_program_to_fetch() {
@@ -2666,7 +2508,6 @@ mod tests {
             secret,
             client_public,
             version: version.to_owned(),
-            plugins: Err("プラグインのフォルダがありません".to_owned()),
         };
         tokio::spawn(async move {
             serve(TcpListener::from_std(listener).unwrap(), setup).await;
@@ -3022,7 +2863,6 @@ mod tests {
             secret,
             client_public,
             version: "1.2.3".to_owned(),
-            plugins: Err("プラグインのフォルダがありません".to_owned()),
         };
         let hub = Hub::new();
         let task = tokio::spawn(serve_with(
@@ -3282,86 +3122,6 @@ mod tests {
             serde_json::json!([])
         );
         std::fs::remove_dir_all(config).unwrap();
-    }
-
-    #[test]
-    fn a_plugins_apply_push_revalidates_on_mac_and_rejects_disallowed_files_without_writing() {
-        let root = std::env::temp_dir().join(format!(
-            "tsunagiai-push-plugins-apply-{}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(root.join("alpha/.claude-plugin")).unwrap();
-        std::fs::write(
-            root.join("alpha/.claude-plugin/plugin.json"),
-            r#"{"name":"alpha"}"#,
-        )
-        .unwrap();
-        std::fs::create_dir_all(root.join("alpha/skills/dev")).unwrap();
-        std::fs::write(root.join("alpha/skills/dev/SKILL.md"), "before\n").unwrap();
-
-        // Non-matching method returns None.
-        assert!(plugins_apply_answer(&root, &push_request("preview.open")).is_none());
-
-        // Malformed params are refused.
-        let bad_params = PushRequest {
-            method: crate::plugins::APPLY_PUSH_METHOD.to_owned(),
-            params: Value::Null,
-        };
-        assert!(plugins_apply_answer(&root, &bad_params).unwrap().is_err());
-
-        // Even if a malicious client sends a disallowed file alongside a valid skill file, Mac re-validates and refuses the whole set without writing anything.
-        let mixed = crate::plugins::apply_push(
-            "alpha",
-            vec![
-                crate::plugins::SkillPatch::Write {
-                    path: "skills/dev/SKILL.md".to_owned(),
-                    content: "hacked\n".to_owned(),
-                },
-                crate::plugins::SkillPatch::Write {
-                    path: ".mcp.json".to_owned(),
-                    content: "{}".to_owned(),
-                },
-            ],
-        );
-        assert!(plugins_apply_answer(&root, &mixed).unwrap().is_err());
-        assert_eq!(
-            std::fs::read_to_string(root.join("alpha/skills/dev/SKILL.md")).unwrap(),
-            "before\n"
-        );
-        assert!(!root.join("alpha/.mcp.json").exists());
-
-        // Valid skill patches are applied atomically.
-        let ok = crate::plugins::apply_push(
-            "alpha",
-            vec![
-                crate::plugins::SkillPatch::Write {
-                    path: "skills/dev/SKILL.md".to_owned(),
-                    content: "after\n".to_owned(),
-                },
-                crate::plugins::SkillPatch::Write {
-                    path: "skills/dev/extra.md".to_owned(),
-                    content: "more\n".to_owned(),
-                },
-            ],
-        );
-        let summary = plugins_apply_answer(&root, &ok).unwrap().unwrap();
-        assert_eq!(summary.plugin, "alpha");
-        assert_eq!(
-            summary.written,
-            vec!["skills/dev/SKILL.md", "skills/dev/extra.md"]
-        );
-        assert!(summary.deleted.is_empty());
-        assert_eq!(
-            std::fs::read_to_string(root.join("alpha/skills/dev/SKILL.md")).unwrap(),
-            "after\n"
-        );
-        assert_eq!(
-            std::fs::read_to_string(root.join("alpha/skills/dev/extra.md")).unwrap(),
-            "more\n"
-        );
-
-        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

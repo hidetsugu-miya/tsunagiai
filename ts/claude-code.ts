@@ -12,11 +12,11 @@ import { hideTerminals, isShowing, releaseTerminal, showTerminals, whenStarted }
 export interface ClaudeCodeOptions {
   // The id of the pane: Rust names the process by it, and starting an id again ends the process it had.
   id: string;
-  // Leaves Claude Code's own tools on (the database screen and Plugins tab do; the others never).
+  // Leaves Claude Code's own tools on (the database screen and Skills tab do; the others never).
   builtinTools?: boolean;
-  // How Claude Code asks for a tool (#1074): "manual" (the default) asks the owner for every tool that writes; "auto" runs them unasked (the calendar pane without built-in tools, and the Plugins tab with built-in tools, #1643).
+  // How Claude Code asks for a tool (#1074): "manual" (the default) asks the owner for every tool that writes; "auto" runs them unasked (the calendar pane without built-in tools, and the Skills tab with built-in tools, #1643).
   permissionMode?: ClaudeCodePermissionMode;
-  // Which AI CLI the pane runs (A-36, A-51, #1643): "claude" (default) or "agy" (Antigravity, plugin panes only).
+  // Which AI CLI the pane runs (A-36, A-32, #1643): "claude" (default) or "agy" (Antigravity, skill panes only).
   agent?: ClaudeCodeAgent;
   // A saved skill that Claude Code is given with `--plugin-dir` (A-32).
   skill?: { name: string; screen: SkillScreen } | null;
@@ -24,7 +24,7 @@ export interface ClaudeCodeOptions {
   prompt?: string | null;
   // Called when the process ends by itself with the exit code 0.
   onEnd?: () => void;
-  // Saves a dropped or pasted file and returns what to type into the terminal (A-51, #1644; only honored when `builtinTools` is true).
+  // Saves a dropped or pasted file and returns what to type into the terminal (A-32, #1644; only honored when `builtinTools` is true).
   attach?: (name: string, data: string) => Promise<AttachedFile>;
   // Reattaches to an already-running persistent workspace PTY session (`claude_code_attach`) instead of starting a new one (#1786).
   reattach?: boolean;

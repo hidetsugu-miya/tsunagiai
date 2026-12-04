@@ -245,10 +245,6 @@ const answers = {
   // A-32 (#1698): no skill yet; a spec of the Skills tab gives its own.
   skills_list: [],
   skill_attach_file: { text: "/Users/example/Library/Application\\ Support/jp.mysis.tsunagiai/skill-drops/alpha/shot.png ", bracketed: true },
-  // A-51: no plugin yet; a spec of the Plugins tab gives its own.
-  plugins_list: [],
-  // A-51 (#1644): default answer for plugin terminal file attachment; specs mock `plugin_attach_file` when asserting calls.
-  plugin_attach_file: { text: "/Users/example/Library/Application\\ Support/jp.mysis.tsunagiai/plugin-drops/alpha/shot.png ", bracketed: true },
   // A-37: no children yet.
   formation_children: [],
   // A-37 (#1087): no child is waiting for an answer to an instruction.
@@ -379,8 +375,6 @@ const computed = {
     if (held === undefined) throw `Jira が 404 を返しました: no project ${projectId}`;
     return held;
   },
-  // A-51: the entries of a folder of a plugin for its file tree, from the fixture `plugin_dirs` ({ "{dir}": the answer of `plugin_files` }, "" is the plugin's own folder); a folder it does not hold is empty. A spec that wants one answer for every folder mocks `plugin_files`; the file's text is `plugin_file_read`, which a spec mocks.
-  plugin_files: ({ dir }) => fixtures.plugin_dirs?.[dir] ?? [],
   // A-32: the entries of a folder of a skill for its file tree, from the fixture `skill_dirs` ({ "{dir}": the answer of `skill_files` }, "" is the skill's own folder); a folder it does not hold is empty. A spec that wants one answer for every folder mocks `skill_files`; the file's text is `skill_file_read`, which a spec mocks.
   skill_files: ({ dir }) => fixtures.skill_dirs?.[dir] ?? [],
   // A-8: the titles as Rust answers a save of one title alone (the one saved, or none for an empty title); a spec that holds more mocks `orca_title_set`.

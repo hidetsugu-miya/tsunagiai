@@ -75,7 +75,6 @@ import type { MonthGrid } from "./bindings/MonthGrid";
 import type { HandoffKind } from "./bindings/HandoffKind";
 import type { HandoffSummary } from "./bindings/HandoffSummary";
 import type { ScreenAnswer } from "./bindings/ScreenAnswer";
-import type { Plugin } from "./bindings/Plugin";
 import type { PluginAgents } from "./bindings/PluginAgents";
 import type { PluginEntry } from "./bindings/PluginEntry";
 import type { Skill } from "./bindings/Skill";
@@ -515,11 +514,11 @@ export interface Commands {
   orca_stream_viewport: { args: { environment: string | null; handle: string; viewport: OrcaViewport }; result: null };
   // A-12: types `text` into the terminal `handle` shown as it is (no Enter is added); the answer says whether Orca took it. `viewport` is the size the pane fits as the keys are typed (null for a terminal that is not shown), which the send claims.
   orca_stream_input: { args: { environment: string | null; handle: string; text: string; viewport: OrcaViewport | null }; result: null };
-  // A-36, A-51 (#1643): starts Claude Code (or Antigravity `agy` on a plugin pane) in a pseudo terminal for the pane `id` (one that `id` had is ended): its output and its end go to `channel` (a `ClaudeCodeEvent` at a time). `builtinTools` leaves Claude Code's own tools on, `permissionMode` is "manual" (it asks the owner for every tool that writes), "auto" (the calendar pane without built-in tools, #1074; or a plugin pane with built-in tools, #1643); Rust refuses `auto` with `builtinTools` outside plugin panes, and refuses `agent: "agy"` outside plugin panes. `skill` is a saved skill it is given, `prompt` is its first instruction (1 to 20,000 characters, null for none). The answer is the number of this start. A failure is the message the pane shows.
+  // A-36, A-32 (#1643): starts Claude Code (or Antigravity `agy` on a skill pane) in a pseudo terminal for the pane `id` (one that `id` had is ended): its output and its end go to `channel` (a `ClaudeCodeEvent` at a time). `builtinTools` leaves Claude Code's own tools on, `permissionMode` is "manual" (it asks the owner for every tool that writes), "auto" (the calendar pane without built-in tools, #1074; or a plugin pane with built-in tools, #1643); Rust refuses `auto` with `builtinTools` outside plugin panes, and refuses `agent: "agy"` outside plugin panes. `skill` is a saved skill it is given, `prompt` is its first instruction (1 to 20,000 characters, null for none). The answer is the number of this start. A failure is the message the pane shows.
   claude_code_start: { args: { id: string; viewport: OrcaViewport; builtinTools: boolean; permissionMode: ClaudeCodePermissionMode; agent: ClaudeCodeAgent; skill: { name: string; screen: SkillScreen } | null; prompt: string | null; channel: unknown }; result: number };
-  // #1785: persistent workspace PTY sessions (`plugin:` / `skill:`) currently running in the local PTY daemon; returns [] when the daemon is not running (never spawns it).
+  // #1785: persistent workspace PTY sessions (`skill:`) currently running in the local PTY daemon; returns [] when the daemon is not running (never spawns it).
   claude_code_list: { args: undefined; result: ClaudeCodeSession[] };
-  // #1785: reattaches to a running persistent workspace PTY session (`plugin:` / `skill:`) in the local PTY daemon, replays scrollback then streams live `ClaudeCodeEvent`s, and optionally resizes to `viewport`.
+  // #1785: reattaches to a running persistent workspace PTY session (`skill:`) in the local PTY daemon, replays scrollback then streams live `ClaudeCodeEvent`s, and optionally resizes to `viewport`.
   claude_code_attach: { args: { id: string; viewport: OrcaViewport | null; channel: unknown }; result: number };
   // A-36: types `text` into the pane `id` as it is (no Enter is added).
   claude_code_input: { args: { id: string; text: string }; result: null };
@@ -527,7 +526,7 @@ export interface Commands {
   claude_code_resize: { args: { id: string; viewport: OrcaViewport }; result: null };
   // A-36: ends the process of the pane `id` that the start `launch` (its answer) made, and what it started; a process of a later start stays.
   claude_code_close: { args: { id: string; launch: number }; result: null };
-  // A-51 (#1643): whether `claude` and `agy` (Antigravity) are installed on this Mac for the Plugins tab `+` menu.
+  // A-32 (#1643): whether `claude` and `agy` (Antigravity) are installed on this Mac for the Skills tab `+` menu.
   plugin_agents_available: { args: undefined; result: PluginAgents };
   // A-36 (#731): the screen's answer to the ask `id` of the event "screen-bridge-ask" (the fields it holds for a read, `ok` for a write, or an error). An answer that comes after Rust stopped waiting is dropped.
   screen_bridge_answer: { args: { id: number; answer: ScreenAnswer }; result: null };
@@ -675,9 +674,9 @@ export interface Commands {
   orca_title_set: { args: { target: string; key: string; title: string }; result: Record<string, Record<string, string>> };
   // A-8: takes out the titles of the sessions `keys` of `target` with one write (the sessions that a list read well no longer holds); answers every title saved.
   orca_titles_forget: { args: { target: string; keys: string[] }; result: Record<string, Record<string, string>> };
-  // A-8 (#1786): the last selected project or running plugin on the development screen (`orca-selection.json`), or null when none is saved.
+  // A-8 (#1786): the last selected project on the development screen (`orca-selection.json`), or null when none is saved.
   orca_selection_get: { args: undefined; result: OrcaSelection | null };
-  // A-8 (#1786): saves the last selected project or running plugin on the development screen, or clears it when `selection` is null.
+  // A-8 (#1786): saves the last selected project on the development screen, or clears it when `selection` is null.
   orca_selection_set: { args: { selection: OrcaSelection | null }; result: null };
   // A-25: switches the worktree at `path` to the local branch `name`, or to the remote one (`kind` "remote", `name` like `origin/feature/a`). Orca's refusal is the error's message; a `warning` comes with a switch that worked.
   orca_switch_branch: { args: { path: string; kind: "local" | "remote"; name: string; environment: string | null }; result: OrcaBranchSwitched };
@@ -722,18 +721,6 @@ export interface Commands {
   skill_file_write: { args: { folder: string; path: string; content: string; crlf: boolean; signature: string }; result: OrcaSaved };
   // A-32 (#1698): saves a file dropped or pasted on a skill's terminal into `app_config_dir/skill-drops/{folder}/` and answers `{ text, bracketed }`.
   skill_attach_file: { args: { folder: string; name: string; data: string }; result: AttachedFile };
-  // A-51: the plugins of this PC (the folders of `~/.local/share/tsunagiai/plugins/`, made when it is missing) with their skills, by folder name. Each has the folder, the name Claude Code calls it by (`plugin.json`, else the folder) and the names of the skills (the folders of `skills/` with a `SKILL.md`).
-  plugins_list: { args: undefined; result: Plugin[] };
-  // A-51: makes a plugin of that name (1 to 64 of a to z, 0 to 9 and `-`, starting with a letter or a digit) with `.claude-plugin/plugin.json`, and answers it. A name that is not valid or is taken is an error in Japanese.
-  plugin_create: { args: { name: string }; result: Plugin };
-  // A-51: the entries of the folder `dir` of the plugin `folder` (`dir` is from the plugin's folder; "" is that folder), the folders first, with `.git` and `.DS_Store` left out. A path that leaves the plugin's folder (also by a link) is an error in Japanese.
-  plugin_files: { args: { folder: string; dir: string }; result: PluginEntry[] };
-  // A-51: the text of the file `path` of the plugin `folder` for the editor (LF line ends, `crlf` says the file has CRLF), its language and its signature. A file over 2 MiB, one that is not UTF-8 or binary, and one with mixed line ends are errors in Japanese.
-  plugin_file_read: { args: { folder: string; path: string; known?: string }; result: OrcaFileText };
-  // A-51: saves `content` over the file only when the disk still holds the text whose `signature` is given; the state says whether it was written (`saved`, with the new signature) or why not (`changed`, `missing`, `not-utf8`).
-  plugin_file_write: { args: { folder: string; path: string; content: string; crlf: boolean; signature: string }; result: OrcaSaved };
-  // A-51 (#1644): saves a file dropped or pasted on a plugin terminal (`data` is base64, up to 20 MiB) into `app_config_dir/plugin-drops/{folder}/` (outside the plugin folder) and answers `AttachedFile { text, bracketed }`, identical to A-10.
-  plugin_attach_file: { args: { folder: string; name: string; data: string }; result: AttachedFile };
   // A-28: adds a line to the app's log (`app-log.jsonl` in the config folder): the weight, the place and a few words of what happened, never a token, a mail, a message, what a terminal printed or what was typed. The text is cut to 500 characters and a word shaped like a token is masked. An empty text is an error in Japanese. Answers null.
   log_write: { args: { level: LogLevel; source: string; message: string }; result: null };
   // A-28: the lines of the log of the last 30 days, the newest first.

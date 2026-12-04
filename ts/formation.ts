@@ -7,7 +7,7 @@ import { forgetFormationView, hideSession, leaderPaneHost, onTabChange, showChil
 import { currentFormation, drawNotices, formationEnvironment, initFormationList } from "./formation-list.js";
 import { setNotice } from "./error-card.js";
 import { invoke } from "./ipc.js";
-import { currentPlugin, deselectPlugin, redrawOrca, streamsEnvironment } from "./orca.js";
+import { redrawOrca, streamsEnvironment } from "./orca.js";
 import { hideTerminals, isShowing, releaseTerminal, showTerminals } from "./orca-terminal.js";
 
 // The name of the owner of the leader's terminal: what `hideTerminals` is told when the formation is deselected or the screen is left.
@@ -136,14 +136,12 @@ async function startLeader(name: string) {
   if (currentFormation() === name) showPane();
 }
 
-// The panes of the formation take the place of the work pane of Orca while a formation is selected, and the plugin workspace does while a plugin is selected. The list is read while the screen is shown, and the children of the selected formation with it.
+// The panes of the formation take the place of the work pane of Orca while a formation is selected. The list is read while the screen is shown, and the children of the selected formation with it.
 function syncPanes() {
   if (!onScreen) return;
   const formation = currentFormation() !== null;
-  const plugin = !formation && currentPlugin() !== null;
   $("formation").hidden = !formation;
-  $("orca-plugin").hidden = !plugin;
-  $("orca-session").hidden = formation || plugin;
+  $("orca-session").hidden = formation;
   if (formation) startFlow();
   else {
     startList();
@@ -171,7 +169,6 @@ export function initFormation() {
       // A formation that is pressed again tries again after a failure.
       if (name !== null) {
         failures.delete(name);
-        deselectPlugin();
       }
       switchFormation();
       syncPanes();

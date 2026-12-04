@@ -81,7 +81,7 @@ export function initAntigravity() {
           [code("~/.local/bin/agy"), "、", code("PATH"), "、", code("/usr/local/bin"), "、", code("/opt/homebrew/bin"), " の順で探します"],
           ["「確認する」で状態を確かめ直す"],
         ],
-        "スキルや Plugins のタブから Antigravity を起動するときや、フッターの AI 使用量を表示するときに使います",
+        "スキルのタブから Antigravity を起動するときや、フッターの AI 使用量を表示するときに使います",
       ),
     );
 }

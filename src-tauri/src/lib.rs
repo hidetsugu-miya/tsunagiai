@@ -14,7 +14,6 @@ pub mod formation_ask;
 pub mod formation_assets;
 pub mod formation_drops;
 pub mod formation_image;
-pub mod formation_mcp;
 pub mod formation_message;
 pub mod formation_remote;
 pub mod formation_server;
@@ -637,12 +636,6 @@ pub fn run() {
             update::check_update,
             update::install_update,
             update::restart_app,
-            plugins::plugins_list,
-            plugins::plugin_create,
-            plugins::plugin_files,
-            plugins::plugin_file_read,
-            plugins::plugin_file_write,
-            plugins::plugin_attach_file,
             claude_code::claude_code_start,
             claude_code::claude_code_list,
             claude_code::claude_code_attach,

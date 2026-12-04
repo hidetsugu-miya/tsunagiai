@@ -39,7 +39,7 @@ const SCRIPT_WITH_TOOLS_FILE: &str = "start-with-tools.sh";
 /// #1074: the script and the MCP config of a pane in the `auto` permission mode.
 const SCRIPT_AUTO_FILE: &str = "start-auto.sh";
 const MCP_CALENDAR_FILE: &str = "mcp-calendar.json";
-/// A-51 (#1643): the script and empty MCP config of a plugin pane in the `auto` permission mode (keeps Claude Code's own tools, disables MCP tools).
+/// A-32 (#1643): the script and empty MCP config of a skill pane in the `auto` permission mode (keeps Claude Code's own tools, disables MCP tools).
 const SCRIPT_PLUGIN_AUTO_FILE: &str = "start-plugin-auto.sh";
 const MCP_NONE_FILE: &str = "mcp-none.json";
 const EMPTY_MCP_CONFIG: &str = r#"{"mcpServers":{}}"#;
@@ -49,11 +49,9 @@ const FORMATION_CLAUDE_MD_FILE: &str = "CLAUDE.md";
 /// The text of the orchestrator's `CLAUDE.md`: its role and its steps, with `{name}` where its own name goes. It holds nothing that comes from outside.
 const FORMATION_CLAUDE_MD: &str = include_str!("formation_claude.md");
 const FORMATION_NAME_MARK: &str = "{name}";
-/// A-51: the pane of a plugin of the Plugins tab is the pane `plugin:{folder}/{n}` (the screen names its pane so): it runs in that plugin's folder of `plugins::plugins_dir`, not in `claude-code/`. `n` tells the panes of one plugin apart.
-const PLUGIN_ID_PREFIX: &str = "plugin:";
-/// A-32 (#1698): the pane of a skill of the Skills tab is the pane `skill:{folder}/{n}`: it runs in that skill's folder of `skills::skills_dir`, identically to a plugin pane.
+/// A-32 (#1698): the pane of a skill of the Skills tab is the pane `skill:{folder}/{n}` (the screen names its pane so): it runs in that skill's folder of `skills::skills_dir`, not in `claude-code/`. `n` tells the panes of one skill apart.
 const SKILL_ID_PREFIX: &str = "skill:";
-/// A-41: the skill that older versions wrote into `.claude/skills/` of the orchestrator's folder, which `write_formation_files` removes. The leader reads the owner's plugins (`plugins::plugins_dir`) instead.
+/// A-41: the skill that older versions wrote into `.claude/skills/` of the orchestrator's folder, which `write_formation_files` removes.
 const LEADER_SKILL_FOLDER: &str = "feature-dev";
 /// The argument that makes `tsunagiai-mcp` offer the tools of the orchestrator (`formation_*`), which the panes' own `mcp.json` does not pass. The name of the formation follows it.
 const FORMATION_MCP_ARG: &str = "--formation";
@@ -96,7 +94,7 @@ pub enum ClaudeCodeEvent {
     Ended { message: String, clean: bool },
 }
 
-/// How the pane's Claude Code asks for a tool (#1074): `manual` asks the owner for every tool that writes, `auto` runs the tools with no question (without Claude Code's own tools on non-plugin panes, and with them on a plugin pane, A-51 #1643).
+/// How the pane's Claude Code asks for a tool (#1074): `manual` asks the owner for every tool that writes, `auto` runs the tools with no question (without Claude Code's own tools on non-skill panes, and with them on a skill pane, A-32 #1643).
 /// The screen names one of the two, and any other text is refused when the argument is read.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq)]
 #[cfg_attr(test, derive(TS))]
@@ -108,7 +106,7 @@ pub enum ClaudeCodePermissionMode {
     Auto,
 }
 
-/// Which AI CLI the pane runs (A-36, A-51, #1643): `claude` (default) is Claude Code, `agy` is Antigravity (`agy --mode auto`, allowed only on a plugin pane).
+/// Which AI CLI the pane runs (A-36, A-32, #1643): `claude` (default) is Claude Code, `agy` is Antigravity (`agy --mode auto`, allowed only on a skill pane).
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -145,7 +143,7 @@ impl ClaudeCodeAgent {
     }
 }
 
-/// A running persistent workspace PTY session held by the local PTY daemon (`plugin:` / `skill:`, #1785).
+/// A running persistent workspace PTY session held by the local PTY daemon (`skill:`, #1785).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -159,7 +157,7 @@ pub struct ClaudeCodeSession {
     pub started_at: u64,
 }
 
-/// Which AI CLIs are installed on this Mac for the Plugins tab (A-51, #1643).
+/// Which AI CLIs are installed on this Mac for the Skills tab (A-32, #1643).
 #[derive(Serialize, Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -245,7 +243,7 @@ fn auto_launch_script(claude: &Path, mcp_config: &Path) -> String {
     )
 }
 
-/// The launch script of a plugin pane in the `auto` permission mode (A-51, #1643): keeps Claude Code's own tools, runs with `--permission-mode auto`, and uses the empty MCP config (`mcp-none.json`) so MCP tools are disabled (matching Antigravity).
+/// The launch script of a skill pane in the `auto` permission mode (A-32, #1643): keeps Claude Code's own tools, runs with `--permission-mode auto`, and uses the empty MCP config (`mcp-none.json`) so MCP tools are disabled (matching Antigravity).
 fn plugin_auto_launch_script(claude: &Path, mcp_config: &Path) -> String {
     format!(
         "#!/bin/sh\n\
@@ -257,8 +255,8 @@ fn plugin_auto_launch_script(claude: &Path, mcp_config: &Path) -> String {
     )
 }
 
-/// What a start may ask for: `auto` runs tools with no question, so it is never given Claude Code's own tools on non-plugin panes (Bash would run unasked).
-/// On a plugin pane (`plugin:{folder}/{n}`, A-51 #1643), `Auto` with `builtin_tools: true` is allowed.
+/// What a start may ask for: `auto` runs tools with no question, so it is never given Claude Code's own tools on non-skill panes (Bash would run unasked).
+/// On a skill pane (`skill:{folder}/{n}`, A-32 #1643), `Auto` with `builtin_tools: true` is allowed.
 fn check_permission_mode(
     builtin_tools: bool,
     mode: ClaudeCodePermissionMode,
@@ -276,21 +274,20 @@ fn check_permission_mode(
     Ok(())
 }
 
-/// Antigravity (`agy`) may only be launched on a plugin pane (A-51, #1643).
+/// Antigravity (`agy`) may only be launched on a skill pane (A-32, #1643).
 fn check_agent(agent: ClaudeCodeAgent, plugin: bool) -> Result<(), String> {
     if agent == ClaudeCodeAgent::Agy && !plugin {
-        return Err("Antigravity はプラグインのペインでのみ起動できます".to_owned());
+        return Err("Antigravity はスキルのペインでのみ起動できます".to_owned());
     }
     Ok(())
 }
 
-/// The launch script of the orchestrator (A-37): the same shape, with Claude Code's own tools (no `--tools ''`), named by its formation (`-n {name}`), in the `auto` permission mode, at the effort `high` (#911), given the folder of the owner's plugins (`--plugin-dir`, A-41), and reading the project settings of its folder too.
-/// Only the paths that the app decided (the MCP config, `plugins` and, for a formation with a profile, `config_dir`, the folder of that profile, which the script exports as `CLAUDE_CONFIG_DIR` before it runs Claude Code; none adds nothing) and the name (`name` has passed `check_name`) and the fixed flags are in it.
+/// The launch script of the orchestrator (A-37): the same shape, with Claude Code's own tools (no `--tools ''`), named by its formation (`-n {name}`), in the `auto` permission mode, at the effort `high` (#911), and reading the project settings of its folder too.
+/// Only the paths that the app decided (the MCP config and, for a formation with a profile, `config_dir`, the folder of that profile, which the script exports as `CLAUDE_CONFIG_DIR` before it runs Claude Code; none adds nothing) and the name (`name` has passed `check_name`) and the fixed flags are in it.
 fn formation_script(
     claude: &Path,
     mcp_config: &Path,
     name: &str,
-    plugins: &Path,
     config_dir: Option<&Path>,
 ) -> String {
     let config_dir = config_dir.map_or_else(String::new, |dir| {
@@ -304,10 +301,9 @@ fn formation_script(
          # Written by tsunagiai (A-37) at each start of the orchestrator; a change here is lost.\n\
          PATH=\"$PATH:/usr/local/bin:/opt/homebrew/bin\"\n\
          {config_dir}\
-         exec {claude} -n {name} --permission-mode auto --effort high --plugin-dir {plugins} --setting-sources user,project --strict-mcp-config --mcp-config {config} \"$@\"\n",
+         exec {claude} -n {name} --permission-mode auto --effort high --setting-sources user,project --strict-mcp-config --mcp-config {config} \"$@\"\n",
         claude = sh_quote(&claude.to_string_lossy()),
         name = sh_quote(name),
-        plugins = sh_quote(&plugins.to_string_lossy()),
         config = sh_quote(&mcp_config.to_string_lossy()),
     )
 }
@@ -317,10 +313,9 @@ fn formation_claude_md(name: &str) -> String {
     FORMATION_CLAUDE_MD.replace(FORMATION_NAME_MARK, name)
 }
 
-/// A workspace pane target parsed from a pane id (`plugin:{folder}/{n}` for A-51 or `skill:{folder}/{n}` for A-32).
+/// A workspace pane target parsed from a pane id (`skill:{folder}/{n}` for A-32).
 #[derive(Clone, Debug, PartialEq)]
 enum WorkspaceTarget {
-    Plugin(String),
     Skill(String),
 }
 
@@ -336,12 +331,8 @@ fn parse_workspace_rest<'a>(rest: &'a str, err: &str) -> Result<&'a str, String>
     }
 }
 
-/// The workspace target (plugin or skill folder) named by `id`: `plugin:{folder}/{n}` (A-51) or `skill:{folder}/{n}` (A-32), none for any other pane. An id with either prefix that has no folder or no number is refused, so it never runs as a pane of another folder.
+/// The workspace target (skill folder) named by `id`: `skill:{folder}/{n}` (A-32), none for any other pane. An id with that prefix that has no folder or no number is refused, so it never runs as a pane of another folder.
 fn workspace_of(id: &str) -> Result<Option<WorkspaceTarget>, String> {
-    if let Some(rest) = id.strip_prefix(PLUGIN_ID_PREFIX) {
-        return parse_workspace_rest(rest, "プラグインのペインの名前が正しくありません")
-            .map(|folder| Some(WorkspaceTarget::Plugin(folder.to_owned())));
-    }
     if let Some(rest) = id.strip_prefix(SKILL_ID_PREFIX) {
         return parse_workspace_rest(rest, "スキルのペインの名前が正しくありません")
             .map(|folder| Some(WorkspaceTarget::Skill(folder.to_owned())));
@@ -349,18 +340,10 @@ fn workspace_of(id: &str) -> Result<Option<WorkspaceTarget>, String> {
     Ok(None)
 }
 
-#[cfg(test)]
-fn plugin_of(id: &str) -> Result<Option<&str>, String> {
-    let Some(rest) = id.strip_prefix(PLUGIN_ID_PREFIX) else {
-        return Ok(None);
-    };
-    parse_workspace_rest(rest, "プラグインのペインの名前が正しくありません").map(Some)
-}
-
-/// A pane of a plugin runs Claude Code with its own tools, in the `manual` mode (A-51): without them it would have nothing to work on the plugin's files with. The `auto` modes are refused with the tools already (`check_permission_mode`).
+/// A pane of a skill runs Claude Code with its own tools (A-32): without them it would have nothing to work on the skill's files with. The `auto` modes are refused with the tools already (`check_permission_mode`).
 fn check_plugin_pane(plugin: bool, builtin_tools: bool) -> Result<(), String> {
     if plugin && !builtin_tools {
-        return Err("プラグインのペインでは、Claude Code 自身のツールを使います".to_owned());
+        return Err("スキルのペインでは、Claude Code 自身のツールを使います".to_owned());
     }
     Ok(())
 }
@@ -464,7 +447,7 @@ fn agy_path() -> Result<PathBuf, String> {
     .ok_or_else(|| "Antigravity が見つかりません。入れてから、もう一度試してください".to_owned())
 }
 
-/// Builds the PTY spec for Antigravity (`agy --mode auto`) in a plugin folder: no Claude-only flags, no `claude_auth` env changes.
+/// Builds the PTY spec for Antigravity (`agy --mode auto`) in a skill folder: no Claude-only flags, no `claude_auth` env changes.
 fn agy_spec(agy: &Path, plugin_dir: PathBuf, (cols, rows): (u16, u16)) -> Spec {
     Spec {
         program: agy.to_string_lossy().into_owned(),
@@ -481,7 +464,7 @@ fn agy_spec(agy: &Path, plugin_dir: PathBuf, (cols, rows): (u16, u16)) -> Spec {
 static FILES: Mutex<()> = Mutex::new(());
 
 /// Writes `mcp.json` and the launch script in `claude-code/` of `config` and answers the script's path.
-/// In the `auto` mode with `builtin_tools` (plugin panes only, checked by `check_permission_mode`) it writes the empty `mcp-none.json` (`{"mcpServers":{}}`) and `start-plugin-auto.sh`.
+/// In the `auto` mode with `builtin_tools` (skill panes only, checked by `check_permission_mode`) it writes the empty `mcp-none.json` (`{"mcpServers":{}}`) and `start-plugin-auto.sh`.
 /// In the `auto` mode without `builtin_tools` it writes `mcp-calendar.json` (`--calendar`) and `start-auto.sh`.
 fn write_files(
     config: &Path,
@@ -528,19 +511,17 @@ fn write_files(
     Ok(dir.join(script))
 }
 
-/// Writes `CLAUDE.md`, `mcp.json`, the launch script (which gives the leader the folder of the owner's plugins, `plugins`, made when it is missing, A-41) and `.claude/settings.json` (the rule that denies editing `plugins` and the CircleCI MCP write tools, #1755) in `formations/{name}/` of `config`, removes the skill `.claude/skills/feature-dev/` that an older version wrote, and answers the script's path. The other files of the folder stay. `mcp.json` names `tsunagiai` (`--formation {name}`, so that the tools of `tsunagiai-mcp` read and write the record of that formation only) and CircleCI's hosted HTTP MCP server (`circleci`, #1755).
-/// The orchestrator reads the project settings of its folder (`--setting-sources user,project`: the `.claude/settings.json` of its working folder, which is this folder), and it can write there in auto mode: the settings are made again at each start, so a permission or a hook it added does not stay for the next one. They hold the rule `Edit(//{plugins}/**)` of `permissions.deny` (`plugins::edit_deny_rule`), so that the leader, which loads `plugins` with `--plugin-dir`, cannot put a hook or an MCP server there that every later start would run, together with the CircleCI MCP state-changing tools (`CIRCLECI_DENY_TOOLS`, #1755).
+/// Writes `CLAUDE.md`, `mcp.json`, the launch script and `.claude/settings.json` (the CircleCI MCP write tools that are denied, #1755) in `formations/{name}/` of `config`, removes the skill `.claude/skills/feature-dev/` that an older version wrote, and answers the script's path. The other files of the folder stay. `mcp.json` names `tsunagiai` (`--formation {name}`, so that the tools of `tsunagiai-mcp` read and write the record of that formation only) and CircleCI's hosted HTTP MCP server (`circleci`, #1755).
+/// The orchestrator reads the project settings of its folder (`--setting-sources user,project`: the `.claude/settings.json` of its working folder, which is this folder), and it can write there in auto mode: the settings are made again at each start, so a permission or a hook it added does not stay for the next one. They hold the CircleCI MCP state-changing tools in `permissions.deny` (`CIRCLECI_DENY_TOOLS`, #1755).
 fn write_formation_files(
     config: &Path,
     name: &str,
     claude: &Path,
     mcp: &Path,
-    plugins: &Path,
     config_dir: Option<&Path>,
 ) -> Result<PathBuf, String> {
     crate::formation::check_name(name)?;
     crate::formation::migrate_legacy(config)?;
-    crate::plugins::ensure_dir(plugins.to_path_buf())?;
     let dir = crate::formation::dir(config, name);
     let _writing = FILES.lock().unwrap_or_else(|e| e.into_inner());
     crate::accounts::write_atomic(&dir, FORMATION_CLAUDE_MD_FILE, &formation_claude_md(name))?;
@@ -548,9 +529,9 @@ fn write_formation_files(
     crate::accounts::write_atomic(
         &dir,
         SCRIPT_FILE,
-        &formation_script(claude, &dir.join(MCP_FILE), name, plugins, config_dir),
+        &formation_script(claude, &dir.join(MCP_FILE), name, config_dir),
     )?;
-    write_leader_settings(&dir.join(".claude"), plugins)?;
+    write_leader_settings(&dir.join(".claude"))?;
     remove_old_leader_skill(&dir.join(".claude"))?;
     Ok(dir.join(SCRIPT_FILE))
 }
@@ -565,7 +546,7 @@ pub struct FormationStart {
 
 /// The start of the orchestrator on this machine, for `tsunagiai-mcp` at `mcp` (the running one), in a terminal of this machine's Orca (A-37, #1579): the files written (`write_formation_files`), and the command that runs the script. `claude` is found as the panes find it. `projects` are the repositories of its formation, all of this machine (`local`): they are its first instruction, passed as `claude [prompt]`, so nothing has to be typed into the terminal (a typed text would wait behind Claude Code's question whether to trust the folder, which the owner answers on the screen, and which nothing here answers). With no project there is no instruction. A name that `first_prompt` refuses is an error before any file is written.
 /// `profile` (A-37) is the Claude Code profile of the formation: its folder is `~/.config/claude/profiles/{profile}` under this machine's home, which must be there (`formation::profile_folder`, checked before any file is written), the launch script exports it as `CLAUDE_CONFIG_DIR`, and this machine's `formation.json` records the profile (none removes it).
-/// `add_dirs` (`formation::local_add_dirs`, #1734) are the folders of those repositories and the worktrees that the formation already has on this machine: each is given to Claude Code as `--add-dir {folder}`, so the orchestrator may read and write there. They are arguments of the script like `--plugin-dir`, never words of a shell, and one that `formation::check_add_dir` refuses is an error before any file is written.
+/// `add_dirs` (`formation::local_add_dirs`, #1734) are the folders of those repositories and the worktrees that the formation already has on this machine: each is given to Claude Code as `--add-dir {folder}`, so the orchestrator may read and write there. They are arguments of the script, never words of a shell, and one that `formation::check_add_dir` refuses is an error before any file is written.
 pub fn formation_start(
     config: &Path,
     name: &str,
@@ -583,7 +564,6 @@ pub fn formation_start(
         &dirs::home_dir().ok_or("ホームフォルダが分かりません")?,
         &claude_path()?,
         mcp,
-        &crate::plugins::plugins_dir()?,
     )
 }
 
@@ -597,7 +577,6 @@ fn formation_start_with(
     home: &Path,
     claude: &Path,
     mcp: &Path,
-    plugins: &Path,
 ) -> Result<FormationStart, String> {
     let prompt = crate::formation::local_first_prompt(projects)?;
     add_dirs
@@ -607,7 +586,7 @@ fn formation_start_with(
     let config_dir = profile
         .map(|profile| crate::formation::profile_folder(home, profile))
         .transpose()?;
-    let script = write_formation_files(config, name, claude, mcp, plugins, config_dir.as_deref())?;
+    let script = write_formation_files(config, name, claude, mcp, config_dir.as_deref())?;
     crate::formation::set_profile(config, name, profile)?;
     let mut args = launch_args(&script, None, prompt, true);
     // After the script and before the `--` of the prompt: `--add-dir` takes several values, so each folder has its own flag.
@@ -632,11 +611,12 @@ fn drop_link(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Writes the leader's `settings.json` in `claude_dir`: the deny rule for editing `plugins` and the CircleCI MCP tools that change state (#1755). The orchestrator can write in its folder, so a link it placed there (the folder, the file or its temporary file) is removed first, and what it leads to is not written.
-fn write_leader_settings(claude_dir: &Path, plugins: &Path) -> Result<(), String> {
-    let mut deny = Vec::with_capacity(1 + CIRCLECI_DENY_TOOLS.len());
-    deny.push(crate::plugins::edit_deny_rule(plugins)?);
-    deny.extend(CIRCLECI_DENY_TOOLS.iter().map(|&tool| tool.to_owned()));
+/// Writes the leader's `settings.json` in `claude_dir`: the CircleCI MCP tools that change state are denied (#1755). The orchestrator can write in its folder, so a link it placed there (the folder, the file or its temporary file) is removed first, and what it leads to is not written.
+fn write_leader_settings(claude_dir: &Path) -> Result<(), String> {
+    let deny: Vec<String> = CIRCLECI_DENY_TOOLS
+        .iter()
+        .map(|&tool| tool.to_owned())
+        .collect();
     let settings = serde_json::to_string_pretty(&serde_json::json!({
         "permissions": {"deny": deny}
     }))
@@ -1482,7 +1462,7 @@ fn pane_prompt(prompt: Option<String>) -> Result<Option<String>, String> {
         .transpose()
 }
 
-/// What a start needs: the files written, the sign-in read, the skill's plugin folder made. `plugin_dir` is the folder of the plugin whose pane it is (A-51), where the pane runs instead of `claude-code/`.
+/// What a start needs: the files written, the sign-in read, the skill's plugin folder made. `plugin_dir` is the folder of the skill whose pane it is (A-32), where the pane runs instead of `claude-code/`.
 #[allow(clippy::too_many_arguments)]
 fn prepare(
     config: &Path,
@@ -1503,13 +1483,13 @@ fn prepare(
         }
         let agy = agy_path()?;
         let cwd = plugin_dir
-            .ok_or_else(|| "Antigravity はプラグインのペインでのみ起動できます".to_owned())?;
+            .ok_or_else(|| "Antigravity はスキルのペインでのみ起動できます".to_owned())?;
         return Ok((agy_spec(&agy, cwd, (cols, rows)), None));
     }
     check_permission_mode(builtin_tools, permission_mode, is_plugin)?;
     check_plugin_pane(is_plugin, builtin_tools)?;
     if is_plugin && skill.is_some() {
-        return Err("プラグイン・スキルのペインではスキル指定は使えません".to_owned());
+        return Err("スキルのペインではスキル指定は使えません".to_owned());
     }
     let mcp = checked_mcp_binary(exe)?;
     let claude = claude_path()?;
@@ -1612,8 +1592,8 @@ pub async fn antigravity_status() -> AntigravityStatus {
         })
 }
 
-/// Starts Claude Code (or Antigravity on a plugin pane, A-51 #1643) in a pseudo terminal for the pane `id` (the pane `plugin:{folder}/{n}` runs in the folder `folder` of the owner's plugins with Claude Code's own tools, A-51): its output and its end go through `channel`. `builtin_tools` leaves Claude Code's own tools on (the screens give it only the tools of `tsunagiai-mcp` otherwise), `permission_mode` is `manual` or `auto` (#1074: for the calendar pane, with the calendar tools only; or for a plugin pane with built-in tools, #1643); `auto` with `builtin_tools` is refused outside plugin panes,
-/// `agent` is `claude` (default) or `agy` (plugin panes only), `skill` is a saved skill that it is given, and `prompt` is its first instruction (A-36, #976, #1293: passed as `--append-system-prompt {prompt}`, so it is not shown in the terminal). A failure is the message the pane shows. An `id` that has a process is ended first. The answer is the number of this start, which `claude_code_close` takes with the id.
+/// Starts Claude Code (or Antigravity on a skill pane, A-32 #1643) in a pseudo terminal for the pane `id` (the pane `skill:{folder}/{n}` runs in the folder `folder` of the owner's skills with Claude Code's own tools, A-32): its output and its end go through `channel`. `builtin_tools` leaves Claude Code's own tools on (the screens give it only the tools of `tsunagiai-mcp` otherwise), `permission_mode` is `manual` or `auto` (#1074: for the calendar pane, with the calendar tools only; or for a skill pane with built-in tools, #1643); `auto` with `builtin_tools` is refused outside skill panes,
+/// `agent` is `claude` (default) or `agy` (skill panes only), `skill` is a saved skill that it is given, and `prompt` is its first instruction (A-36, #976, #1293: passed as `--append-system-prompt {prompt}`, so it is not shown in the terminal). A failure is the message the pane shows. An `id` that has a process is ended first. The answer is the number of this start, which `claude_code_close` takes with the id.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn claude_code_start(
@@ -1641,9 +1621,6 @@ pub async fn claude_code_start(
     tokio::task::spawn_blocking(move || {
         let workspace_dir = workspace
             .map(|target| match target {
-                WorkspaceTarget::Plugin(folder) => {
-                    crate::plugins::plugin_dir(&crate::plugins::plugins_dir()?, &folder)
-                }
                 WorkspaceTarget::Skill(folder) => {
                     crate::skills::skill_dir(&crate::skills::skills_dir()?, &folder)
                 }
@@ -1685,7 +1662,7 @@ pub async fn claude_code_start(
     .map_err(|e| e.to_string())?
 }
 
-/// Lists persistent workspace PTY sessions (`plugin:` / `skill:`) currently running in the local PTY daemon (#1785).
+/// Lists persistent workspace PTY sessions (`skill:`) currently running in the local PTY daemon (#1785).
 /// Does not spawn the daemon if it is not running (returns an empty list).
 #[tauri::command]
 pub async fn claude_code_list(app: AppHandle) -> Result<Vec<ClaudeCodeSession>, String> {
@@ -1704,7 +1681,7 @@ pub async fn claude_code_list(app: AppHandle) -> Result<Vec<ClaudeCodeSession>, 
     }
 }
 
-/// Attaches to a running persistent workspace PTY session (`plugin:` / `skill:`) in the local PTY daemon (#1785).
+/// Attaches to a running persistent workspace PTY session (`skill:`) in the local PTY daemon (#1785).
 /// Sends any buffered scrollback as the first `Output` event, then streams live `Output` / `Ended` events, optionally resizing to `viewport`.
 #[tauri::command]
 pub async fn claude_code_attach(
@@ -1716,7 +1693,7 @@ pub async fn claude_code_attach(
 ) -> Result<u64, String> {
     check_id(&id)?;
     if workspace_of(&id)?.is_none() {
-        return Err("再接続できるのはプラグインまたはスキルのペインのみです".to_owned());
+        return Err("再接続できるのはスキルのペインのみです".to_owned());
     }
     let size = viewport.map(check_size).transpose()?;
     #[cfg(unix)]
@@ -2005,11 +1982,11 @@ mod tests {
             assert_eq!(check_permission_mode(builtin_tools, Manual, true), Ok(()));
         }
         assert_eq!(check_permission_mode(false, Auto, false), Ok(()));
-        // Non-plugin panes are still strictly refused with builtin_tools + Auto.
+        // Non-skill panes are still strictly refused with builtin_tools + Auto.
         assert!(check_permission_mode(true, Auto, false)
             .unwrap_err()
             .contains("ツール"));
-        // Plugin panes (`plugin:{folder}/{n}`, A-51 #1643) allow builtin_tools + Auto.
+        // Skill panes (`skill:{folder}/{n}`, A-32 #1643) allow builtin_tools + Auto.
         assert_eq!(check_permission_mode(true, Auto, true), Ok(()));
     }
 
@@ -2066,7 +2043,6 @@ mod tests {
             Path::new("/Users/x/.local/bin/claude"),
             Path::new("/c/app/formations/formation/mcp.json"),
             "formation",
-            Path::new("/c/plugins"),
             None,
         );
         assert_eq!(
@@ -2074,7 +2050,7 @@ mod tests {
             "#!/bin/sh\n\
              # Written by tsunagiai (A-37) at each start of the orchestrator; a change here is lost.\n\
              PATH=\"$PATH:/usr/local/bin:/opt/homebrew/bin\"\n\
-             exec '/Users/x/.local/bin/claude' -n 'formation' --permission-mode auto --effort high --plugin-dir '/c/plugins' --setting-sources user,project --strict-mcp-config --mcp-config '/c/app/formations/formation/mcp.json' \"$@\"\n"
+             exec '/Users/x/.local/bin/claude' -n 'formation' --permission-mode auto --effort high --setting-sources user,project --strict-mcp-config --mcp-config '/c/app/formations/formation/mcp.json' \"$@\"\n"
         );
         assert!(!script.contains("--tools"));
         // No hook records the leader's messages: they are read from the Run of Orca (#1238).
@@ -2089,7 +2065,6 @@ mod tests {
                 Path::new("/Users/x/.local/bin/claude"),
                 Path::new("/c/mcp.json"),
                 "formation",
-                Path::new("/c/plugins"),
                 config_dir,
             )
         };
@@ -2124,7 +2099,6 @@ mod tests {
                 &home,
                 Path::new("/bin/claude"),
                 Path::new("/app/tsunagiai-mcp"),
-                &config.join("plugins"),
             )
         };
         start("with", Some("studio")).unwrap();
@@ -2158,16 +2132,14 @@ mod tests {
             Path::new("/Users/o'neil/claude"),
             Path::new("/c/o'neil/mcp.json"),
             "formation",
-            Path::new("/c/o'neil/plugins"),
             None,
         );
         assert!(script.contains(r"exec '/Users/o'\''neil/claude' -n 'formation'"));
         assert!(script.contains(r"--mcp-config '/c/o'\''neil/mcp.json' "));
-        assert!(script.contains(r"--plugin-dir '/c/o'\''neil/plugins' "));
     }
 
     #[test]
-    fn the_script_gets_the_plugin_folder_as_arguments() {
+    fn the_script_gets_the_skill_folder_as_arguments() {
         assert_eq!(
             launch_args(Path::new("/c/start.sh"), None, None, false),
             ["/c/start.sh"]
@@ -2251,39 +2223,7 @@ mod tests {
     }
 
     #[test]
-    fn a_pane_is_the_pane_of_the_plugin_its_id_names() {
-        assert_eq!(plugin_of("plugin:client-a/1"), Ok(Some("client-a")));
-        assert_eq!(plugin_of("plugin:My Plugin/12"), Ok(Some("My Plugin")));
-        // Any other pane has no plugin.
-        for id in [
-            "skill-claude",
-            "formation:plugin:a/1",
-            "x-plugin:a/1",
-            "plugins:a/1",
-        ] {
-            assert_eq!(plugin_of(id), Ok(None), "{id}");
-        }
-        // A pane that names a plugin without a folder or a number never runs as another pane.
-        for id in [
-            "plugin:",
-            "plugin:a",
-            "plugin:/1",
-            "plugin:a/",
-            "plugin:a/x",
-            "plugin:a/1b",
-        ] {
-            assert!(plugin_of(id).is_err(), "{id}");
-        }
-        // A folder that is a path stays a text for `plugins::plugin_dir` to refuse.
-        assert_eq!(plugin_of("plugin:../x/1"), Ok(Some("../x")));
-    }
-
-    #[test]
-    fn a_pane_is_the_pane_of_the_skill_or_plugin_its_id_names() {
-        assert_eq!(
-            workspace_of("plugin:client-a/1"),
-            Ok(Some(WorkspaceTarget::Plugin("client-a".to_owned())))
-        );
+    fn a_pane_is_the_pane_of_the_skill_its_id_names() {
         assert_eq!(
             workspace_of("skill:proofread/1"),
             Ok(Some(WorkspaceTarget::Skill("proofread".to_owned())))
@@ -2317,7 +2257,7 @@ mod tests {
     }
 
     #[test]
-    fn a_pane_of_a_plugin_needs_the_tools_of_claude_code() {
+    fn a_pane_of_a_skill_needs_the_tools_of_claude_code() {
         assert!(check_plugin_pane(true, true).is_ok());
         assert!(check_plugin_pane(true, false)
             .unwrap_err()
@@ -2412,11 +2352,10 @@ mod tests {
     }
 
     #[cfg(unix)]
-    /// The settings of a leader whose plugins' folder is `config/plugins`: the plugins edit deny rule and the CircleCI state-changing MCP tools (#1755).
-    fn leader_settings_text(config: &Path) -> String {
+    /// The settings of a leader: the CircleCI state-changing MCP tools that are denied (#1755).
+    fn leader_settings_text() -> String {
         serde_json::to_string_pretty(&serde_json::json!({
             "permissions": {"deny": [
-                format!("Edit(/{}/**)", config.join("plugins").display()),
                 "mcp__circleci__rerun_workflow",
                 "mcp__circleci__cancel_workflow",
                 "mcp__circleci__rollback_deploy_component",
@@ -2440,7 +2379,6 @@ mod tests {
                 "formation",
                 Path::new("/bin/claude"),
                 Path::new("/app/tsunagiai-mcp"),
-                &config.join("plugins"),
                 None,
             )
             .unwrap()
@@ -2454,7 +2392,7 @@ mod tests {
             .is_symlink());
         assert_eq!(
             std::fs::read_to_string(dir.join(".claude/settings.json")).unwrap(),
-            leader_settings_text(&config)
+            leader_settings_text()
         );
         assert_eq!(
             std::fs::read_to_string(elsewhere.join("settings.json")).unwrap(),
@@ -2473,7 +2411,7 @@ mod tests {
         }
         assert_eq!(
             std::fs::read_to_string(dir.join(".claude/settings.json")).unwrap(),
-            leader_settings_text(&config)
+            leader_settings_text()
         );
         assert!(!dir.join(".claude/settings.json.tmp").exists());
         std::fs::remove_dir_all(config).unwrap();
@@ -2497,19 +2435,13 @@ mod tests {
             "formation",
             Path::new("/bin/claude"),
             Path::new("/app/tsunagiai-mcp"),
-            &config.join("plugins"),
             None,
         )
         .unwrap();
         assert_eq!(script, dir.join("start.sh"));
         let script_text = std::fs::read_to_string(&script).unwrap();
         assert!(script_text.contains("-n 'formation' --permission-mode auto --effort high"));
-        // The leader is given the folder of the owner's plugins, which the write made.
-        assert!(script_text.contains(&format!(
-            "--plugin-dir '{}' ",
-            config.join("plugins").display()
-        )));
-        assert!(config.join("plugins").is_dir());
+        assert!(!script_text.contains("--plugin-dir"));
         assert!(script_text.contains(&format!(
             "--mcp-config '{}'",
             dir.join("mcp.json").display()
@@ -2535,7 +2467,7 @@ mod tests {
         );
         assert_eq!(
             std::fs::read_to_string(dir.join(".claude/settings.json")).unwrap(),
-            leader_settings_text(&config)
+            leader_settings_text()
         );
         assert!(!dir.join(".claude/settings.json.tmp").exists());
         assert_eq!(
@@ -2552,7 +2484,6 @@ mod tests {
         let config = temp_dir("formation-skill");
         let claude = Path::new("/bin/claude");
         let mcp = Path::new("/app/tsunagiai-mcp");
-        let plugins = config.join("plugins");
         let skills = config.join("formations/api-work/.claude/skills");
         // The skill an older version wrote, and a skill the owner put beside it.
         std::fs::create_dir_all(skills.join("feature-dev/references")).unwrap();
@@ -2561,14 +2492,12 @@ mod tests {
         std::fs::create_dir_all(skills.join("other")).unwrap();
         std::fs::write(skills.join("other/SKILL.md"), "mine").unwrap();
         for _ in 0..2 {
-            write_formation_files(&config, "api-work", claude, mcp, &plugins, None).unwrap();
+            write_formation_files(&config, "api-work", claude, mcp, None).unwrap();
             assert!(!skills.join("feature-dev").exists());
             assert_eq!(
                 std::fs::read_to_string(skills.join("other/SKILL.md")).unwrap(),
                 "mine"
             );
-            // The leader's skill is not written any more, and the folder of the plugins is made.
-            assert!(plugins.is_dir());
         }
         std::fs::remove_dir_all(config).unwrap();
     }
@@ -2588,7 +2517,6 @@ mod tests {
             "api-work",
             Path::new("/bin/claude"),
             Path::new("/app/tsunagiai-mcp"),
-            &config.join("plugins"),
             None,
         )
         .unwrap();
@@ -2614,7 +2542,6 @@ mod tests {
             "api-work",
             Path::new("/bin/claude"),
             Path::new("/app/tsunagiai-mcp"),
-            &config.join("plugins"),
             None,
         )
         .unwrap();
@@ -2629,15 +2556,7 @@ mod tests {
         let config = temp_dir("formation-named");
         let claude = Path::new("/bin/claude");
         let mcp_binary = Path::new("/app/tsunagiai-mcp");
-        let script = write_formation_files(
-            &config,
-            "api-work",
-            claude,
-            mcp_binary,
-            &config.join("plugins"),
-            None,
-        )
-        .unwrap();
+        let script = write_formation_files(&config, "api-work", claude, mcp_binary, None).unwrap();
         let dir = config.join("formations/api-work");
         assert_eq!(script, dir.join("start.sh"));
         let mcp: serde_json::Value =
@@ -2659,15 +2578,7 @@ mod tests {
         // A name that is not a folder name of its own writes nothing, least of all outside `formations/`.
         for bad in ["", "..", "../x", "a/b", "A", ".claude"] {
             assert!(
-                write_formation_files(
-                    &config,
-                    bad,
-                    claude,
-                    mcp_binary,
-                    &config.join("plugins"),
-                    None
-                )
-                .is_err(),
+                write_formation_files(&config, bad, claude, mcp_binary, None).is_err(),
                 "{bad:?}"
             );
         }
@@ -2687,7 +2598,6 @@ mod tests {
             Path::new("/home/none"),
             Path::new("/bin/claude"),
             Path::new("/app/tsunagiai-mcp"),
-            &config.join("plugins"),
         )
         .unwrap();
         let dir = config.join("formations/api-work");
@@ -2717,7 +2627,6 @@ mod tests {
                 "/bin/claude".as_ref(),
                 &dir.join("mcp.json"),
                 "api-work",
-                &config.join("plugins"),
                 None
             )
         );
@@ -2736,7 +2645,6 @@ mod tests {
             Path::new("/home/none"),
             Path::new("/bin/claude"),
             Path::new("/app/tsunagiai-mcp"),
-            &config.join("plugins"),
         )
         .is_err());
         assert!(!config.join("x").exists());
@@ -2755,7 +2663,6 @@ mod tests {
             Path::new("/home/none"),
             Path::new("/bin/claude"),
             Path::new("/app/tsunagiai-mcp"),
-            &config.join("plugins"),
         )
         .unwrap();
         let script = config.join("formations/api-work/start.sh");
@@ -2803,7 +2710,6 @@ mod tests {
             Path::new("/home/none"),
             Path::new("/bin/claude"),
             Path::new("/app/tsunagiai-mcp"),
-            &config.join("plugins"),
         )
         .unwrap();
         let script = config.join("formations/api-work/start.sh");
@@ -2834,7 +2740,6 @@ mod tests {
             Path::new("/home/none"),
             Path::new("/bin/claude"),
             Path::new("/app/tsunagiai-mcp"),
-            &config.join("plugins"),
         )
         .unwrap();
         assert_eq!(none.args[1..], ["--add-dir", "/r/api"]);
@@ -2850,7 +2755,6 @@ mod tests {
                     Path::new("/home/none"),
                     Path::new("/bin/claude"),
                     Path::new("/app/tsunagiai-mcp"),
-                    &config.join("plugins"),
                 )
                 .is_err(),
                 "{bad:?}"
@@ -2873,7 +2777,6 @@ mod tests {
                 Path::new("/home/none"),
                 Path::new("/bin/claude"),
                 Path::new("/app/tsunagiai-mcp"),
-                &config.join("plugins"),
             )
             .is_err());
             assert!(!config.join("formations/api-work").exists());
@@ -3059,7 +2962,7 @@ mod tests {
     }
 
     #[test]
-    fn agy_agent_is_allowed_only_on_plugin_panes_and_launches_with_mode_auto_only() {
+    fn agy_agent_is_allowed_only_on_skill_panes_and_launches_with_mode_auto_only() {
         let read = |text: &str| serde_json::from_str::<ClaudeCodeAgent>(text);
         assert_eq!(read("\"claude\"").unwrap(), ClaudeCodeAgent::Claude);
         assert_eq!(read("\"agy\"").unwrap(), ClaudeCodeAgent::Agy);
@@ -3073,7 +2976,7 @@ mod tests {
         assert_eq!(check_agent(ClaudeCodeAgent::Agy, true), Ok(()));
         assert!(check_agent(ClaudeCodeAgent::Agy, false)
             .unwrap_err()
-            .contains("プラグイン"));
+            .contains("スキル"));
 
         // `agy_locations` checks `~/.local/bin/agy` first, then PATH / homebrew.
         let candidates = agy_locations(Some(PathBuf::from("/h")), false);
@@ -3097,14 +3000,14 @@ mod tests {
         // `agy_spec` runs `agy --mode auto` in the plugin dir with no Claude-only flags and no `claude_auth` env changes.
         let spec = agy_spec(
             Path::new("/h/.local/bin/agy"),
-            PathBuf::from("/h/.local/share/tsunagiai/plugins/sample"),
+            PathBuf::from("/h/.local/share/tsunagiai/skills/sample"),
             (100, 30),
         );
         assert_eq!(spec.program, "/h/.local/bin/agy");
         assert_eq!(spec.args, ["--mode", "auto"]);
         assert_eq!(
             spec.cwd,
-            PathBuf::from("/h/.local/share/tsunagiai/plugins/sample")
+            PathBuf::from("/h/.local/share/tsunagiai/skills/sample")
         );
         assert!(spec.env.is_empty());
         assert_eq!(spec.agent, ClaudeCodeAgent::Agy);
@@ -3547,7 +3450,7 @@ mod tests {
         let (ws_sink, ws_rx) = collecting();
         let ws_launch = code
             .start_daemon(
-                "plugin:demo/1",
+                "skill:demo/1",
                 &spec("echo \"ws-pid:$$\"; read line; stty size; echo \"after:$line\""),
                 &sock,
                 |_| panic!("daemon is already running"),
@@ -3590,7 +3493,7 @@ mod tests {
         // `list_daemon_sessions` reports the running workspace PTY.
         let listed = list_daemon_sessions(&sock).unwrap();
         assert_eq!(listed.len(), 1);
-        assert_eq!(listed[0].id, "plugin:demo/1");
+        assert_eq!(listed[0].id, "skill:demo/1");
         assert_eq!(listed[0].agent, ClaudeCodeAgent::Claude);
         assert_eq!(listed[0].launch, ws_launch);
         assert!(listed[0].started_at > 0);
@@ -3613,7 +3516,7 @@ mod tests {
         let restarted = ClaudeCode::default();
         let (re_sink, re_rx) = collecting();
         let re_launch = restarted
-            .attach_daemon("plugin:demo/1", None, Some((100, 30)), &sock, re_sink)
+            .attach_daemon("skill:demo/1", None, Some((100, 30)), &sock, re_sink)
             .unwrap();
         assert_eq!(re_launch, ws_launch);
 
@@ -3626,7 +3529,7 @@ mod tests {
 
         // Live input and resize work on the reattached session.
         restarted
-            .input_daemon("plugin:demo/1", "hello\r".to_owned(), &sock)
+            .input_daemon("skill:demo/1", "hello\r".to_owned(), &sock)
             .unwrap();
         let (after_out, _) = until(&re_rx, "after:hello");
         assert!(after_out.contains("30 100"), "{after_out:?}");
@@ -3719,7 +3622,7 @@ mod tests {
         let code = ClaudeCode::default();
         let (sink, _rx) = collecting();
         let err_attach = code
-            .attach_daemon("plugin:demo/1", None, None, &sock, sink)
+            .attach_daemon("skill:demo/1", None, None, &sock, sink)
             .unwrap_err();
         assert!(err_attach.contains("プロトコルバージョン"), "{err_attach}");
 
@@ -3742,11 +3645,11 @@ mod tests {
                 "ok": true,
                 "version": pty_daemon::PROTOCOL_VERSION,
                 "sessions": [
-                    {"id": "plugin:alpha/1", "agent": "claude", "launch": 1, "started_at": 100},
+                    {"id": "skill:alpha/1", "agent": "claude", "launch": 1, "started_at": 100},
                     {"id": "skill:beta/2", "agent": "agy", "launch": 2, "started_at": 200},
                     {"id": "mail", "agent": "claude", "launch": 3, "started_at": 300},
-                    {"id": "plugin:bad", "agent": "claude", "launch": 4, "started_at": 400},
-                    {"id": "plugin:gamma/1", "agent": "unknown", "launch": 5, "started_at": 500}
+                    {"id": "skill:bad", "agent": "claude", "launch": 4, "started_at": 400},
+                    {"id": "skill:gamma/1", "agent": "unknown", "launch": 5, "started_at": 500}
                 ]
             });
             let mut line = serde_json::to_vec(&resp).unwrap();
@@ -3759,7 +3662,7 @@ mod tests {
             listed,
             vec![
                 ClaudeCodeSession {
-                    id: "plugin:alpha/1".to_owned(),
+                    id: "skill:alpha/1".to_owned(),
                     agent: ClaudeCodeAgent::Claude,
                     launch: 1,
                     started_at: 100,

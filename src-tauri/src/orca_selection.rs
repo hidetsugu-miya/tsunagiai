@@ -1,7 +1,7 @@
-//! The last selected project or running plugin on the Orca development screen (A-8, #1786).
+//! The last selected project on the Orca development screen (A-8, #1786).
 //!
-//! Kept in `orca-selection.json` in the app config directory via `write_atomic`, so restarting the app restores the last chosen project (or running plugin) when it still exists.
-//! A file that is missing, cannot be read, or does not hold a valid selection gives `None`, and the next save replaces it.
+//! Kept in `orca-selection.json` in the app config directory via `write_atomic`, so restarting the app restores the last chosen project when it still exists.
+//! A file that is missing, cannot be read, or does not hold a valid selection gives `None`, and the next save replaces it. A file that an older version wrote for a running plugin (`"kind": "plugin"`, A-51, retired) is not a valid selection: it gives `None` too.
 
 use std::{
     path::Path,
@@ -16,10 +16,10 @@ use ts_rs::TS;
 use crate::{accounts::write_atomic, auth::config_dir};
 
 const FILE: &str = "orca-selection.json";
-/// Characters of an environment name, a project key, or a plugin folder name.
+/// Characters of an environment name or a project key.
 const NAME_LIMIT: usize = 256;
 
-/// What was last selected on the development screen (A-8): a project (with its place: `None` for this machine, `Some(name)` for a saved environment) or a running plugin (by its folder name).
+/// What was last selected on the development screen (A-8): a project (with its place: `None` for this machine, `Some(name)` for a saved environment).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -33,9 +33,6 @@ pub enum OrcaSelection {
         environment: Option<String>,
         project_key: String,
     },
-    Plugin {
-        folder: String,
-    },
 }
 
 fn check_name(what: &str, value: &str) -> Result<(), String> {
@@ -48,30 +45,15 @@ fn check_name(what: &str, value: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn check_folder(folder: &str) -> Result<(), String> {
-    check_name("プラグイン", folder)?;
-    if folder.contains('/') || folder.contains('\\') || folder == "." || folder == ".." {
-        return Err("プラグインが正しくありません".to_owned());
-    }
-    Ok(())
-}
-
 fn check_selection(selection: &OrcaSelection) -> Result<(), String> {
-    match selection {
-        OrcaSelection::Project {
-            environment,
-            project_key,
-        } => {
-            if let Some(env) = environment {
-                check_name("接続先", env)?;
-            }
-            check_name("プロジェクト", project_key)?;
-        }
-        OrcaSelection::Plugin { folder } => {
-            check_folder(folder)?;
-        }
+    let OrcaSelection::Project {
+        environment,
+        project_key,
+    } = selection;
+    if let Some(env) = environment {
+        check_name("接続先", env)?;
     }
-    Ok(())
+    check_name("プロジェクト", project_key)
 }
 
 fn parse(text: &str) -> Option<OrcaSelection> {
@@ -107,7 +89,7 @@ fn set(dir: &Path, selection: Option<OrcaSelection>) -> Result<(), String> {
     Ok(())
 }
 
-/// The last selected project or running plugin on the Orca development screen (A-8, #1786).
+/// The last selected project on the Orca development screen (A-8, #1786).
 #[tauri::command]
 pub async fn orca_selection_get(app: AppHandle) -> Result<Option<OrcaSelection>, String> {
     let dir = config_dir(&app)?;
@@ -116,7 +98,7 @@ pub async fn orca_selection_get(app: AppHandle) -> Result<Option<OrcaSelection>,
         .map_err(|e| e.to_string())
 }
 
-/// Saves the last selected project or running plugin on the Orca development screen, or clears it when `selection` is `None` (A-8, #1786).
+/// Saves the last selected project on the Orca development screen, or clears it when `selection` is `None` (A-8, #1786).
 #[tauri::command]
 pub async fn orca_selection_set(
     app: AppHandle,
@@ -146,7 +128,7 @@ mod tests {
     }
 
     #[test]
-    fn saves_and_loads_project_and_plugin_selections() {
+    fn saves_and_loads_project_selections() {
         let dir = temp_dir("save-load");
         assert_eq!(load(&dir), None);
 
@@ -165,12 +147,6 @@ mod tests {
         set(&dir, Some(remote.clone())).unwrap();
         assert_eq!(load(&dir), Some(remote));
 
-        let plugin = OrcaSelection::Plugin {
-            folder: "my-plugin".to_owned(),
-        };
-        set(&dir, Some(plugin.clone())).unwrap();
-        assert_eq!(load(&dir), Some(plugin));
-
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -181,10 +157,11 @@ mod tests {
         set(&dir, None).unwrap();
         assert_eq!(load(&dir), None);
 
-        let plugin = OrcaSelection::Plugin {
-            folder: "alpha".to_owned(),
+        let saved = OrcaSelection::Project {
+            environment: None,
+            project_key: "alpha".to_owned(),
         };
-        set(&dir, Some(plugin)).unwrap();
+        set(&dir, Some(saved)).unwrap();
         assert!(dir.join(FILE).exists());
 
         set(&dir, None).unwrap();
@@ -204,6 +181,7 @@ mod tests {
             r#"{"kind": "unknown"}"#,
             r#"{"kind": "project", "environment": null, "projectKey": ""}"#,
             r#"{"kind": "plugin", "folder": "../evil"}"#,
+            r#"{"kind": "plugin", "folder": "my-plugin"}"#,
         ] {
             std::fs::write(dir.join(FILE), bad).unwrap();
             assert_eq!(load(&dir), None, "expected None for {bad}");
@@ -252,18 +230,6 @@ mod tests {
             OrcaSelection::Project {
                 environment: Some("env\t1".to_owned()),
                 project_key: "proj_ok".to_owned(),
-            },
-            OrcaSelection::Plugin {
-                folder: "".to_owned(),
-            },
-            OrcaSelection::Plugin {
-                folder: "a/b".to_owned(),
-            },
-            OrcaSelection::Plugin {
-                folder: "..".to_owned(),
-            },
-            OrcaSelection::Plugin {
-                folder: "a\0b".to_owned(),
             },
         ];
         for bad in bad_cases {

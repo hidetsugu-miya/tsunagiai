@@ -21,7 +21,7 @@ use crate::{
     accounts,
     auth::config_dir,
     formation_ask::{self, Verdict},
-    formation_mcp, formation_message, formation_remote,
+    formation_message, formation_remote,
     formation_server::{Client, RemoteChildren, WorktreeGit},
     orca,
     orca_attach::{worktree_params, Rpc},
@@ -70,7 +70,6 @@ const STEP_WORKTREE: &str = "worktree の作成";
 const STEP_BRANCHES: &str = "branch の確認";
 const STEP_TERMINAL: &str = "ターミナルの作成";
 const STEP_RECORD: &str = "記録の書き込み";
-const STEP_PLUGIN: &str = "プラグインのフォルダの用意";
 const STEP_SETTINGS: &str = "子の設定の書き出し";
 const STEP_IDLE: &str = "子のエージェントの立ち上がり待ち";
 const STEP_SEND: &str = "最初の指示の送信";
@@ -735,25 +734,6 @@ fn add_dirs_refusal(message: String) -> Refusal {
     }
 }
 
-/// The text of the `.mcp.json` of the folder `path` of a saved environment (`files.read`, the way `formation_read` reads it); none when the file is missing or cannot be read.
-async fn mcp_json_text(rpc: &mut impl Rpc, path: &str) -> Option<String> {
-    read_text(rpc, path, ".mcp.json")
-        .await
-        .ok()
-        .map(|text| text.content)
-}
-
-/// The servers of the `.mcp.json` of a child's folder `path` in `environment` that the plugins of `plugins` have too (`plugins::overlapping_servers`), to be disabled in the child's settings. The folder above it are not read: only the child's own file is. A file that cannot be read gives none.
-fn remote_overlap(environment: &str, path: &str, plugins: &Path) -> Vec<String> {
-    let text = tokio::runtime::Handle::current().block_on(async {
-        let mut connection = Connection::open(orca_target(environment)).await.ok()?;
-        mcp_json_text(&mut connection, path).await
-    });
-    text.map_or_else(Vec::new, |text| {
-        crate::plugins::overlapping_servers(&[text], &crate::plugins::plugin_servers(plugins))
-    })
-}
-
 /// The most folders that the leader may give one child (`add_dirs` of `formation_launch`).
 const ADD_DIRS_LIMIT: usize = 20;
 
@@ -1348,39 +1328,7 @@ fn all_terminals_args(environment: &str) -> Vec<String> {
     on(orca::args_of(&["terminal", "list", "--json"]), environment)
 }
 
-/// The file of a Claude Code child's `--settings` in the folder of its formation.
-fn child_settings_file(name: &str) -> String {
-    format!("settings-{name}.json")
-}
-
-/// The settings that a Claude Code child's `--settings` takes: the `permissions` for the Figma server of its plugins (A-41, #1162) and the rule that denies editing the plugins' folder (`plugins::edit_deny_rule`), because the child runs in the auto mode, and `disabledMcpjsonServers` (left out when empty): the servers of the child's `.mcp.json` that the plugins have too (`plugins::local_overlap`). No hook records its messages: they are read from the Run of Orca (#1238).
-fn child_settings(permissions: &Value, disabled: &[String]) -> String {
-    let mut settings = json!({ "permissions": permissions });
-    if !disabled.is_empty() {
-        settings["disabledMcpjsonServers"] = json!(disabled);
-    }
-    serde_json::to_string_pretty(&settings).unwrap_or_default()
-}
-
-/// Writes the settings of a Claude Code child in the folder of its formation and answers its path: the Figma permissions of each plugin of `plugins` that has the server and the rule that denies editing `plugins` (`plugins::agent_permissions`), and the servers `disabled`, made at each launch (and again when the child's folder is known and has servers to disable). A Codex child has none.
-fn write_child_settings(
-    config: &Path,
-    formation: &str,
-    name: &str,
-    plugins: &Path,
-    disabled: &[String],
-) -> Result<PathBuf, String> {
-    let folder = dir(config, formation);
-    let file = child_settings_file(name);
-    accounts::write_atomic(
-        &folder,
-        &file,
-        &child_settings(&crate::plugins::agent_permissions(plugins)?, disabled),
-    )?;
-    Ok(folder.join(file))
-}
-
-/// The command of a Codex child's terminal (A-41): its sandbox lets it write in the worktree, and it never stops to ask (no `-n`: its title is the name that Orca gives the terminal, and no plugin: it reads the prompt alone).
+/// The command of a Codex child's terminal (A-41): its sandbox lets it write in the worktree, and it never stops to ask (no `-n`: its title is the name that Orca gives the terminal: it reads the prompt alone).
 const CODEX_COMMAND: &str = "codex --sandbox workspace-write --ask-for-approval never";
 
 /// The effort a Claude Code child runs at (#911).
@@ -1389,39 +1337,24 @@ const CLAUDE_CHILD_EFFORT: &str = "medium";
 /// What a Claude Code child runs at: the auto mode (it never stops to ask) at the effort `medium` (#911).
 const CLAUDE_CHILD_MODE: &str = "--permission-mode auto --effort medium";
 
-/// The `.claude/settings.local.json` written into a remote Claude Code child's worktree before `worker-start --on` (#1586): the Figma permissions, the rule denying edits to that PC's synced plugins folder, `permissions.additionalDirectories` (A-37; the key is left out when there is none), `disabledMcpjsonServers` (left out when empty) and `effortLevel` (`--effort` on `worker-start` requires `--model`).
-fn remote_child_settings(permissions: &Value, add_dirs: &[String], disabled: &[String]) -> String {
-    let mut permissions = permissions.clone();
-    if let (false, Some(object)) = (add_dirs.is_empty(), permissions.as_object_mut()) {
-        object.insert("additionalDirectories".to_owned(), json!(add_dirs));
-    }
-    let mut settings = json!({
-        "permissions": permissions,
-        "effortLevel": CLAUDE_CHILD_EFFORT,
-    });
-    if !disabled.is_empty() {
-        settings["disabledMcpjsonServers"] = json!(disabled);
+/// The `.claude/settings.local.json` written into a remote Claude Code child's worktree before `worker-start --on` (#1586): `permissions.additionalDirectories` (A-37; the `permissions` key is left out when there is none) and `effortLevel` (`--effort` on `worker-start` requires `--model`).
+fn remote_child_settings(add_dirs: &[String]) -> String {
+    let mut settings = json!({ "effortLevel": CLAUDE_CHILD_EFFORT });
+    if !add_dirs.is_empty() {
+        settings["permissions"] = json!({ "additionalDirectories": add_dirs });
     }
     serde_json::to_string_pretty(&settings).unwrap_or_default()
 }
 
-/// The command of the child's terminal: for Claude Code, `env CLAUDE_CONFIG_DIR={config_dir} ` first when the formation has a profile (`config_dir`, the folder of the profile on this PC, in single quotes; none runs it with `~/.claude`, A-37), then Claude Code in auto mode at the effort `medium` (#911) under its name (`claude -n`), with the folder of the owner's plugins (`--plugin-dir`, A-41, in single quotes: the path may hold a space) and its settings (`--settings {settings}`, the Figma permissions, #1162). The folders that the leader adds are no argument: they are in the child's `.claude/settings.local.json` (A-37). A Codex child gets none of it. The name was checked, so the rest of the command line holds nothing a shell would read.
-fn child_command(
-    agent: FormationAgent,
-    name: &str,
-    plugin_dir: &Path,
-    settings: &Path,
-    config_dir: Option<&Path>,
-) -> String {
+/// The command of the child's terminal: for Claude Code, `env CLAUDE_CONFIG_DIR={config_dir} ` first when the formation has a profile (`config_dir`, the folder of the profile on this PC, in single quotes; none runs it with `~/.claude`, A-37), then Claude Code in auto mode at the effort `medium` (#911) under its name (`claude -n`). The folders that the leader adds are no argument: they are in the child's `.claude/settings.local.json` (A-37). A Codex child gets none of it. The name was checked, so the rest of the command line holds nothing a shell would read.
+fn child_command(agent: FormationAgent, name: &str, config_dir: Option<&Path>) -> String {
     match agent {
         FormationAgent::Claude => format!(
-            "{}claude -n {name} {CLAUDE_CHILD_MODE} --plugin-dir {} --settings {}",
+            "{}claude -n {name} {CLAUDE_CHILD_MODE}",
             config_dir.map_or_else(String::new, |dir| format!(
                 "env CLAUDE_CONFIG_DIR={} ",
                 crate::claude_code::sh_quote(&dir.to_string_lossy())
             )),
-            crate::claude_code::sh_quote(&plugin_dir.to_string_lossy()),
-            crate::claude_code::sh_quote(&settings.to_string_lossy())
         ),
         FormationAgent::Codex => CODEX_COMMAND.to_owned(),
     }
@@ -1432,15 +1365,13 @@ fn terminal_create_args(
     path: &str,
     agent: FormationAgent,
     name: &str,
-    plugin_dir: &Path,
-    settings: &Path,
     config_dir: Option<&Path>,
     environment: &str,
 ) -> Vec<String> {
     terminal_command_args(
         path,
         name,
-        &child_command(agent, name, plugin_dir, settings, config_dir),
+        &child_command(agent, name, config_dir),
         environment,
     )
 }
@@ -2596,11 +2527,10 @@ fn new_worktree(
     })
 }
 
-/// Launches a child: a terminal with `claude -n {name}` and the folder of the owner's plugins (`--plugin-dir`, made first) in a worktree, the first instruction, and the record. Every command of Orca is run against that environment.
+/// Launches a child: a terminal with `claude -n {name}` in a worktree, the first instruction, and the record. Every command of Orca is run against that environment.
 /// With no `place.folder` the worktree is made here in the repository of the environment (`create_worktree`: Orca's RPC, not its CLI), where Orca makes it (tsunagiai sets no place), on `place.branch` (or on `formation/{formation}/{child}`, when there is none): a branch that the repository has is opened as it is, one that only `origin` has is taken from there, and a new one starts from `place.base`. A step that fails after the worktree was made says which, and leaves the worktree; a worktree whose branch is not the one asked for is removed again at once.
 /// With `place.folder` nothing is made: the folder must be the repository's own folder or a worktree of it that `orca worktree ps` lists (`folder_in`), and the child works there. The record says that tsunagiai did not make it (`Launch::created`), so that no close removes it.
 /// `add_dirs` are the folders that a Claude Code child is given: each is exactly a repository folder of the environment or a worktree of its `orca worktree ps` (checked before anything is made), and they are written into `permissions.additionalDirectories` of `.claude/settings.local.json` of the child's folder before its terminal is made (A-37). A child whose folder is the repository's own folder is refused them, because the file would change the owner's own sessions.
-/// The answer's `mcp` says whether the servers of the owner's plugins are connected in a child of this PC (`formation_mcp::check`); it never stops a launch.
 #[allow(clippy::too_many_arguments)]
 pub fn launch(
     config: &Path,
@@ -2654,34 +2584,8 @@ pub fn launch(
             ));
         }
     }
-    // A Claude Code child of another PC is started as a Dispatch with `orca orchestration worker-start --on {environment}` (#1586):
-    // before anything is made, sync the owner's plugins to that PC and prepare the permissions of its `.claude/settings.local.json` (Figma permissions + deny rule for that PC's plugins folder, which that PC tells (`plugins.dir`); `remote_child_settings` adds the added directories, the servers to disable and `effortLevel: "medium"` once the worktree is known).
+    // A Claude Code child of another PC is started as a Dispatch with `orca orchestration worker-start --on {environment}` (#1586): `remote_child_settings` writes the added directories and `effortLevel: "medium"` into its `.claude/settings.local.json` once the worktree is known.
     let remote_claude = agent == FormationAgent::Claude && environment != LOCAL;
-    let remote_permissions = if remote_claude {
-        crate::formation_remote::send_plugins_from_here(config, environment)
-            .map_err(|e| Refusal::failed(STEP_PLUGIN, e))?;
-        let local_plugins =
-            crate::plugins::prepared_dir().map_err(|e| Refusal::failed(STEP_PLUGIN, e))?;
-        let remote_plugins = crate::formation_remote::plugins_dir_from_here(config, environment)
-            .map_err(|e| Refusal::failed(STEP_PLUGIN, e))?;
-        let permissions =
-            crate::plugins::agent_permissions_for(&local_plugins, Path::new(&remote_plugins))
-                .map_err(|e| Refusal::failed(STEP_SETTINGS, e))?;
-        Some((permissions, local_plugins))
-    } else {
-        None
-    };
-    // The folder of the owner's plugins is made when it is missing, and the settings are written, before anything is made, so that a failure leaves no worktree (they are written again when the child's folder is known and has servers to disable). A Codex child has none: it reads the prompt alone.
-    let (plugin_dir, settings) = match agent {
-        FormationAgent::Claude if !remote_claude => {
-            let plugins =
-                crate::plugins::prepared_dir().map_err(|e| Refusal::failed(STEP_PLUGIN, e))?;
-            let settings = write_child_settings(config, formation, name, &plugins, &[])
-                .map_err(|e| Refusal::failed(STEP_SETTINGS, e))?;
-            (plugins, settings)
-        }
-        _ => (PathBuf::new(), PathBuf::new()),
-    };
     let (path, branch, created, branch_made, closed) = match target {
         Target::Folder(folder) => {
             let branch = folder_in(ps.as_ref().unwrap_or(&no_ps), repo, folder)
@@ -2705,9 +2609,8 @@ pub fn launch(
     let from = from.as_deref();
     // The folders the leader gave this child, without the child's own (A-37): they go into its `.claude/settings.local.json` before its terminal is made.
     let own_dirs = dirs_without(&wanted_dirs, &path);
-    if let Some((permissions, local_plugins)) = remote_permissions {
-        let disabled = remote_overlap(environment, &path, &local_plugins);
-        let remote_settings = remote_child_settings(&permissions, &own_dirs, &disabled);
+    if remote_claude {
+        let remote_settings = remote_child_settings(&own_dirs);
         // Write `.claude/settings.local.json` into the remote worktree before `worker-start --on` starts Claude Code.
         let host_id =
             orca::worktree_host(&path, Some(environment)).map_err(|e| kept(STEP_SETTINGS, e))?;
@@ -2779,43 +2682,14 @@ pub fn launch(
             "closedShells": closed,
             "runId": run_id,
             "dispatchId": dispatch_id,
-            "mcp": formation_mcp::unchecked(
-                "保存した環境の子は、この PC から MCP のつながりを確かめられません"
-            ),
         }));
     }
-    // A Claude Code child of this PC: the servers of its `.mcp.json` that the plugins have too are disabled, the folders the leader gave are written, and the plugins' servers are checked the way the child starts, all before its terminal is made. A Codex child has none of it.
-    let mcp = if agent == FormationAgent::Claude {
-        let home = std::env::var_os("HOME");
-        let disabled = crate::plugins::local_overlap(
-            &plugin_dir,
-            Path::new(&path),
-            home.as_deref().map(Path::new),
-        );
-        if !disabled.is_empty() {
-            write_child_settings(config, formation, name, &plugin_dir, &disabled)
-                .map_err(|e| kept(STEP_SETTINGS, e))?;
-        }
+    // A Claude Code child of this PC: the folders the leader gave are written before its terminal is made. A Codex child has none of it.
+    if agent == FormationAgent::Claude {
         write_additional_directories(Path::new(&path), &own_dirs)
             .map_err(|e| kept(STEP_SETTINGS, e))?;
-        formation_mcp::check(
-            Path::new(&path),
-            &plugin_dir,
-            &settings,
-            config_dir.as_deref(),
-        )
-    } else {
-        Value::Null
-    };
-    let terminal = terminal_create_args(
-        &path,
-        agent,
-        name,
-        &plugin_dir,
-        &settings,
-        config_dir.as_deref(),
-        environment,
-    );
+    }
+    let terminal = terminal_create_args(&path, agent, name, config_dir.as_deref(), environment);
     let made = orca::write(&terminal).map_err(|e| kept(STEP_TERMINAL, e))?;
     let (handle, pane_key) = created_terminal_of(&made).map_err(|e| kept(STEP_TERMINAL, e))?;
     let child = Child {
@@ -2893,7 +2767,6 @@ pub fn launch(
         "closedShells": closed,
         "runId": run_id,
         "dispatchId": dispatched.as_ref().map(|d| d.dispatch_id.as_str()),
-        "mcp": mcp,
     }))
 }
 
@@ -3374,32 +3247,6 @@ fn connected(chosen: &Chosen, step: &'static str) -> Result<Connection, Refusal>
         .map_err(|e| Refusal::failed(step, e))
 }
 
-/// The folders of the repositories of `repos` and of their worktrees in `ps` (`orca worktree ps`, its `result`): what a decision page may name (A-41). A worktree of a repository that is not in `repos` is not one of them. Empty paths are left out.
-fn folders_of(repos: &[Repo], ps: &Value) -> Vec<String> {
-    let mut folders: Vec<String> = repos
-        .iter()
-        .map(|r| r.path.clone())
-        .filter(|p| !p.is_empty())
-        .collect();
-    for row in ps["worktrees"].as_array().into_iter().flatten() {
-        let path = orca::text_of(row, "path").unwrap_or_default();
-        if !path.is_empty()
-            && repos.iter().any(|repo| row_is_of(row, repo))
-            && !folders.iter().any(|f| f == path)
-        {
-            folders.push(path.to_owned());
-        }
-    }
-    folders
-}
-
-/// The folders of this PC's repositories and their worktrees, read from Orca (`orca repo list` and `orca worktree ps` of `local`): the only places a decision page may point into (A-41).
-pub(crate) fn repo_folders() -> Result<Vec<String>, Refusal> {
-    let list = repos(LOCAL)?;
-    let ps = orca_read(&orca::ps_args(Some(LOCAL))).map_err(|e| Refusal::failed(STEP_LISTED, e))?;
-    Ok(folders_of(&list, &ps))
-}
-
 /// The worktrees of a repository: its own folder and the ones Orca lists for it (`formation_worktrees`).
 pub fn worktrees(environment: &str, repo: &str) -> Result<Value, Refusal> {
     let environment = chosen_environment(&mut None, environment)?;
@@ -3764,335 +3611,6 @@ pub fn stop(config: &Path, formation: &str, name: &str) -> Result<Value, Refusal
     stop_with(config, formation, name, &orca_read, &|args| {
         orca::write(args)
     })
-}
-
-// ---- A-41 (#1754): apply approved skill patches from a worktree git diff ----
-
-const STEP_PLUGIN_DIFF: &str = "スキルの差分の読み取り";
-const STEP_PLUGIN_APPLY: &str = "プラグインの適用";
-
-/// Validates a git revision argument (`base` or `head`) for `formation_plugin_apply`: non-empty, at most 256 bytes, must not start with `-` (prevents option injection), and must not contain whitespace, control characters, `..` (range injection) or `:` (`{rev}:{path}` confusion).
-fn check_git_revision(label: &str, rev: &str) -> Result<(), Refusal> {
-    if rev.is_empty()
-        || rev.len() > 256
-        || rev.starts_with('-')
-        || rev.contains("..")
-        || rev.contains(':')
-        || rev.chars().any(|c| c.is_whitespace() || c.is_control())
-    {
-        return Err(Refusal::from(format!(
-            "{label} の git リビジョン指定が不正です"
-        )));
-    }
-    Ok(())
-}
-
-/// Checks that `worktree` is an absolute path that resolves to one of the Orca-managed repository folders or worktrees in `folders`.
-fn check_plugin_worktree(worktree: &str, folders: &[String]) -> Result<PathBuf, Refusal> {
-    if worktree.is_empty()
-        || worktree.chars().any(char::is_control)
-        || !Path::new(worktree).is_absolute()
-    {
-        return Err(Refusal::from(
-            "worktree は絶対パスで指定してください".to_owned(),
-        ));
-    }
-    let real = Path::new(worktree)
-        .canonicalize()
-        .map_err(|e| Refusal::from(format!("worktree を開けません: {e}")))?;
-    let allowed = folders.iter().any(|folder| {
-        Path::new(folder)
-            .canonicalize()
-            .is_ok_and(|candidate| candidate == real)
-    });
-    if !allowed {
-        return Err(Refusal::from(
-            "Orca が管理しているリポジトリまたは worktree ではありません".to_owned(),
-        ));
-    }
-    Ok(real)
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum RawDiffKind {
-    Write,
-    Delete,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct RawDiffEntry {
-    kind: RawDiffKind,
-    path: String,
-}
-
-/// Parses `git diff --raw --no-renames -z {base}..{head}` output and mechanically validates every entry:
-/// only `skills/**/*.md` paths with regular-file mode `100644` (add/modify/delete) are allowed;
-/// executable files (`100755`), symlinks (`120000`), submodules (`160000`), type changes (`T`),
-/// and any path outside `skills/**/*.md` reject the entire diff.
-fn parse_raw_diff(bytes: &[u8]) -> Result<Vec<RawDiffEntry>, Refusal> {
-    if bytes.is_empty() {
-        return Ok(Vec::new());
-    }
-    let mut parts = bytes.split(|&b| b == 0);
-    let mut entries = Vec::new();
-    while let Some(header_bytes) = parts.next() {
-        if header_bytes.is_empty() {
-            break;
-        }
-        let header = std::str::from_utf8(header_bytes)
-            .map_err(|_| Refusal::from("git diff の出力を UTF-8 として読めません".to_owned()))?;
-        let Some(rest) = header.strip_prefix(':') else {
-            return Err(Refusal::from(
-                "git diff --raw の出力形式が想定外です".to_owned(),
-            ));
-        };
-        let fields: Vec<&str> = rest.split(' ').collect();
-        if fields.len() != 5 {
-            return Err(Refusal::from(
-                "git diff --raw の出力形式が想定外です".to_owned(),
-            ));
-        }
-        let (old_mode, new_mode, status) = (fields[0], fields[1], fields[4]);
-        let path_bytes = parts
-            .next()
-            .ok_or_else(|| Refusal::from("git diff --raw の出力にパスがありません".to_owned()))?;
-        let path = std::str::from_utf8(path_bytes)
-            .map_err(|_| Refusal::from("変更ファイル名が UTF-8 ではありません".to_owned()))?;
-
-        crate::plugins::validate_skill_path(path).map_err(Refusal::from)?;
-
-        let kind = match status {
-            "A" | "M" => {
-                if new_mode != "100644" {
-                    return Err(Refusal::from(format!(
-                        "通常ファイル（mode 100644）以外は取り込めません（mode {new_mode}）: {path}"
-                    )));
-                }
-                RawDiffKind::Write
-            }
-            "D" => {
-                if new_mode != "000000" || old_mode != "100644" {
-                    return Err(Refusal::from(format!(
-                        "通常ファイル（mode 100644）以外の削除は取り込めません（mode {old_mode}）: {path}"
-                    )));
-                }
-                RawDiffKind::Delete
-            }
-            other => {
-                return Err(Refusal::from(format!(
-                    "許可されない変更種別（{other}）が含まれています: {path}"
-                )));
-            }
-        };
-        entries.push(RawDiffEntry {
-            kind,
-            path: path.to_owned(),
-        });
-    }
-    Ok(entries)
-}
-
-/// Maximum raw bytes read from `git diff --raw --no-renames --no-ext-diff -z` in `collect_skill_patches`.
-const SKILL_PATCH_MAX_DIFF_BYTES: usize = 1024 * 1024;
-
-enum GitReadError {
-    TooLarge,
-    Failed(String),
-}
-
-fn git_bytes_limited(args: &[String], limit: usize) -> Result<Vec<u8>, GitReadError> {
-    use std::io::Read;
-    let mut child = Command::new("git")
-        .args(args)
-        .env("GIT_OPTIONAL_LOCKS", "0")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| GitReadError::Failed(format!("git を起動できません: {e}")))?;
-    let mut stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| GitReadError::Failed("git の標準出力を開けません".to_owned()))?;
-    let mut stderr = child.stderr.take();
-    // Drain stderr on a background thread (capped) so git cannot block on a full stderr pipe.
-    let stderr_task = std::thread::spawn(move || {
-        let mut err_buf = Vec::new();
-        if let Some(s) = stderr.take() {
-            let _ = s.take(64 * 1024).read_to_end(&mut err_buf);
-        }
-        err_buf
-    });
-    let mut buf = Vec::new();
-    let read_res = stdout
-        .by_ref()
-        .take((limit as u64).saturating_add(1))
-        .read_to_end(&mut buf);
-    drop(stdout);
-    if read_res.is_ok() && buf.len() > limit {
-        let _ = child.kill();
-        let _ = child.wait();
-        let _ = stderr_task.join();
-        return Err(GitReadError::TooLarge);
-    }
-    let status = child
-        .wait()
-        .map_err(|e| GitReadError::Failed(format!("git の終了を待てません: {e}")))?;
-    let err_buf = stderr_task.join().unwrap_or_default();
-    read_res.map_err(|e| GitReadError::Failed(format!("git の出力を読めません: {e}")))?;
-    if status.success() {
-        return Ok(buf);
-    }
-    let stderr_text = String::from_utf8_lossy(&err_buf);
-    Err(GitReadError::Failed(
-        stderr_text
-            .lines()
-            .next()
-            .map_or_else(|| "git が失敗しました".to_owned(), str::to_owned),
-    ))
-}
-
-/// Extracts and validates the `skills/**/*.md` patch set between `base` and `head` in `worktree`.
-/// Reads file contents from git commit `head` (`git cat-file blob {head}:{path}`) rather than the working tree so uncommitted files or symlinks are never followed.
-fn collect_skill_patches(
-    worktree: &Path,
-    base: &str,
-    head: &str,
-) -> Result<Vec<crate::plugins::SkillPatch>, Refusal> {
-    check_git_revision("base", base)?;
-    check_git_revision("head", head)?;
-    let wt = worktree
-        .to_str()
-        .ok_or_else(|| Refusal::from("worktree のパスを文字にできません".to_owned()))?;
-    let diff_args = vec![
-        "-C".to_owned(),
-        wt.to_owned(),
-        "-c".to_owned(),
-        "core.quotepath=false".to_owned(),
-        "diff".to_owned(),
-        "--raw".to_owned(),
-        "--no-renames".to_owned(),
-        "--no-ext-diff".to_owned(),
-        "-z".to_owned(),
-        format!("{base}..{head}"),
-        "--".to_owned(),
-    ];
-    let raw = git_bytes_limited(&diff_args, SKILL_PATCH_MAX_DIFF_BYTES).map_err(|e| match e {
-        GitReadError::TooLarge => Refusal::from("差分が大きすぎます".to_owned()),
-        GitReadError::Failed(msg) => Refusal::failed(STEP_PLUGIN_DIFF, msg),
-    })?;
-    let entries = parse_raw_diff(&raw)?;
-    if entries.is_empty() {
-        return Err(Refusal::from(
-            "base と head の間に変更がありません".to_owned(),
-        ));
-    }
-    if entries.len() > crate::plugins::SKILL_PATCH_MAX_FILES {
-        return Err(Refusal::from(format!(
-            "一度に取り込めるファイル数の上限（{} 件）を超えています",
-            crate::plugins::SKILL_PATCH_MAX_FILES
-        )));
-    }
-    let mut patches = Vec::with_capacity(entries.len());
-    for entry in entries {
-        match entry.kind {
-            RawDiffKind::Write => {
-                let show_args = vec![
-                    "-C".to_owned(),
-                    wt.to_owned(),
-                    "cat-file".to_owned(),
-                    "blob".to_owned(),
-                    format!("{head}:{}", entry.path),
-                ];
-                let bytes =
-                    git_bytes_limited(&show_args, crate::plugins::SKILL_PATCH_MAX_FILE_BYTES)
-                        .map_err(|e| match e {
-                            GitReadError::TooLarge => Refusal::from(format!(
-                                "ファイルサイズの上限（{} KiB）を超えています: {}",
-                                crate::plugins::SKILL_PATCH_MAX_FILE_BYTES / 1024,
-                                entry.path
-                            )),
-                            GitReadError::Failed(msg) => Refusal::failed(STEP_PLUGIN_DIFF, msg),
-                        })?;
-                let content = String::from_utf8(bytes).map_err(|_| {
-                    Refusal::from(format!(
-                        "UTF-8 テキストではないため取り込めません: {}",
-                        entry.path
-                    ))
-                })?;
-                patches.push(crate::plugins::SkillPatch::Write {
-                    path: entry.path,
-                    content,
-                });
-            }
-            RawDiffKind::Delete => {
-                patches.push(crate::plugins::SkillPatch::Delete { path: entry.path });
-            }
-        }
-    }
-    crate::plugins::validate_skill_patches(&patches).map_err(Refusal::from)?;
-    Ok(patches)
-}
-
-/// Applies approved skill changes (`skills/**/*.md` only) from `base..head` in an Orca-managed `worktree` into `~/.local/share/tsunagiai/plugins/{plugin}` (`formation_plugin_apply`, A-41, #1754).
-/// On a saved environment's PC (`formation_server::is_remote_pc`), pushes `plugins.apply` to the Mac app (which re-validates, applies atomically on the Mac original, and syncs back immediately) and never falls back to writing locally.
-/// On this Mac, applies atomically directly to `~/.local/share/tsunagiai/plugins/{plugin}`.
-pub async fn plugin_apply(
-    config: &Path,
-    plugin: &str,
-    worktree: &str,
-    base: &str,
-    head: &str,
-) -> Result<Value, Refusal> {
-    let valid_plugin =
-        !plugin.is_empty() && !plugin.starts_with('.') && !plugin.contains(['/', '\\', '\0']);
-    if !valid_plugin {
-        return Err(Refusal::from(format!(
-            "プラグイン「{plugin}」の名前が不正です"
-        )));
-    }
-    let worktree_owned = worktree.to_owned();
-    let base_owned = base.to_owned();
-    let head_owned = head.to_owned();
-    let patches = tokio::task::spawn_blocking(move || {
-        check_git_revision("base", &base_owned)?;
-        check_git_revision("head", &head_owned)?;
-        let folders = repo_folders()?;
-        let real = check_plugin_worktree(&worktree_owned, &folders)?;
-        collect_skill_patches(&real, &base_owned, &head_owned)
-    })
-    .await
-    .map_err(|e| Refusal::from(e.to_string()))??;
-
-    if crate::formation_server::is_remote_pc(config) {
-        let push = crate::plugins::apply_push(plugin, patches);
-        let value = crate::formation_server::push_to_daemon_result(config, &push)
-            .await
-            .map_err(|e| Refusal::failed(STEP_PLUGIN_APPLY, e))?
-            .ok_or_else(|| {
-                Refusal::from("Mac アプリから適用の結果が返りませんでした".to_owned())
-            })?;
-        let mut out = value;
-        if let Some(obj) = out.as_object_mut() {
-            obj.insert("remote".to_owned(), Value::Bool(true));
-        }
-        return Ok(out);
-    }
-
-    let plugin_owned = plugin.to_owned();
-    let summary = tokio::task::spawn_blocking(move || {
-        let dir = crate::plugins::plugins_dir().map_err(Refusal::from)?;
-        crate::plugins::apply_skill_patches(&dir, &plugin_owned, &patches).map_err(Refusal::from)
-    })
-    .await
-    .map_err(|e| Refusal::from(e.to_string()))??;
-
-    Ok(json!({
-        "plugin": summary.plugin,
-        "written": summary.written,
-        "deleted": summary.deleted,
-        "remote": false,
-    }))
 }
 
 fn stop_with(
@@ -6353,8 +5871,7 @@ fn terminal_is_gone(
 
 /// The terminal of the orchestrator of `formation` (A-37): the one the file records when it is still in that Orca's `terminal list` (of every terminal), else a new one. With `restart` the recorded one is closed first, so that the new one starts Claude Code again; one that cannot be closed and is still listed stops the restart, because a new terminal beside it would run a second orchestrator.
 /// A new terminal is made in the floating terminal of that PC's Orca (`FLOATING_WORKTREE`), titled with the formation's name, running `orchestrator_command` with the address of that PC (`host_of`: where the server of A-37 listens), which gives the projects to Claude Code as its first instruction (every project in `local`, as the orchestrator of this Mac has it). The app does not wait for Claude Code and sends it nothing: Claude Code first asks whether to trust the folder (its answer is No, exit), and the owner answers that in the terminal the screen shows, which nothing here answers. Only when the terminal is made and its handle is written in `formation.json` (the screen's polls read the PC's record only of a formation that has one, `Meta::orchestrator_terminal`) does the start succeed; a terminal whose handle cannot be recorded is closed, so none is left running with no record. A recorded handle that is no longer listed stays in the file until the new one replaces it, so that the children the orchestrator launched stay in the screen's reads when the start fails. When Claude Code ends, the terminal ends with it (`orchestrator_command` replaces the login shell), so it leaves that list and the next ask makes a new one (#943).
-/// Before a new terminal is made, `send_plugins` puts the owner's plugins of this PC on that PC (`formation_remote::send_plugins`): a failure stops the start with nothing made. A restart sends them before the leader that runs is closed, so a failure leaves that leader running.
-/// A formation of this Mac has its leader in a terminal of this Mac's Orca the same way (the owner's decision of 2026-11-28, #1579: Orca gives the terminal `ORCA_TERMINAL_HANDLE`, by which the orchestration knows the leader), running `local_orchestrator_command` with `local_program` (the `tsunagiai-mcp` beside the app) in place of `host_of`, and nothing is sent: the plugins are this Mac's own. The folder of its profile is looked for under `home` (this Mac's home) before a terminal is closed or made (#1836), because the leader finds a missing folder only inside its terminal, which ends with it and leaves no message.
+/// A formation of this Mac has its leader in a terminal of this Mac's Orca the same way (the owner's decision of 2026-11-28, #1579: Orca gives the terminal `ORCA_TERMINAL_HANDLE`, by which the orchestration knows the leader), running `local_orchestrator_command` with `local_program` (the `tsunagiai-mcp` beside the app) in place of `host_of`. The folder of its profile is looked for under `home` (this Mac's home) before a terminal is closed or made (#1836), because the leader finds a missing folder only inside its terminal, which ends with it and leaves no message.
 #[allow(clippy::too_many_arguments)]
 fn start_orchestrator_with(
     config: &Path,
@@ -6363,7 +5880,6 @@ fn start_orchestrator_with(
     read: &dyn Fn(&[String]) -> Result<Value, String>,
     write: &dyn Fn(&[String]) -> Result<Value, String>,
     host_of: &dyn Fn(&str) -> Result<String, String>,
-    send_plugins: &dyn Fn(&str) -> Result<(), String>,
     local_program: &dyn Fn() -> Result<PathBuf, String>,
     home: Option<&Path>,
 ) -> Result<FormationOrchestrator, String> {
@@ -6398,10 +5914,6 @@ fn start_orchestrator_with(
     };
     // A restart closes the terminal that runs, so its command is settled before that.
     let restart_command = if restart { Some(command()?) } else { None };
-    // A restart sends the plugins before it closes the leader that runs, so a failed send leaves that leader as it is.
-    if restart && !here {
-        send_plugins(environment).map_err(failed)?;
-    }
     if let Some(handle) = &meta.orchestrator_terminal {
         let list = read(&all_terminals_args(environment)).map_err(failed)?;
         if restart {
@@ -6426,10 +5938,6 @@ fn start_orchestrator_with(
         None => command()?,
     };
     let create = orchestrator_create_args(formation, environment, command);
-    // The owner's plugins of this PC are on that PC before the leader starts, which reads them with `--plugin-dir` (#1535). A restart sent them already, and a leader of this Mac reads this Mac's own.
-    if !restart && !here {
-        send_plugins(environment).map_err(failed)?;
-    }
     let made = write(&create).map_err(failed)?;
     let handle = orca::created_of(&made)
         .handle
@@ -6486,10 +5994,8 @@ pub async fn formation_orchestrator(
     restart: bool,
 ) -> Result<FormationOrchestrator, String> {
     let dir = config_dir(&app)?;
-    let version = app.package_info().version.to_string();
     let home = dirs::home_dir();
     orca::blocking(move || {
-        let open = pc_connect(&dir, &version, true);
         start_orchestrator_with(
             &dir,
             &name,
@@ -6497,14 +6003,6 @@ pub async fn formation_orchestrator(
             &orca_read,
             &|args| orca::write(args),
             &crate::formation_remote::bind_host,
-            &|environment| {
-                on_pc(
-                    environment,
-                    &open,
-                    crate::formation_remote::PLUGINS_SEND_WAIT,
-                    crate::formation_remote::send_plugins,
-                )
-            },
             &|| {
                 crate::claude_code::checked_mcp_binary(
                     &std::env::current_exe().map_err(|e| e.to_string())?,
@@ -7983,31 +7481,6 @@ mod tests {
     }
 
     #[test]
-    fn a_decision_page_may_name_the_repositories_and_their_worktrees_and_nothing_else() {
-        let ps = json!({"worktrees": [
-            {"path": "/w/api", "repo": "api", "repoId": "r1", "isMainWorktree": true},
-            {"path": "/w/api/.claude/worktrees/api/a", "repo": "api", "repoId": "r1"},
-            {"path": "/elsewhere/api-b", "repo": "api", "repoId": "r1"},
-            {"path": "/w/web", "repo": "web", "repoId": "r2", "isMainWorktree": true},
-            {"path": "/w/other", "repo": "other", "repoId": "r9"},
-            {"repo": "api", "repoId": "r1"},
-        ]});
-        let mut empty = repo_of("r3", "empty");
-        empty.path = String::new();
-        let folders = folders_of(&[repo_of("r1", "api"), repo_of("r2", "web"), empty], &ps);
-        assert_eq!(
-            folders,
-            [
-                "/w/api",
-                "/w/web",
-                "/w/api/.claude/worktrees/api/a",
-                "/elsewhere/api-b"
-            ]
-        );
-        assert!(folders_of(&[], &ps).is_empty());
-    }
-
-    #[test]
     fn a_folder_is_the_repositorys_own_or_a_worktree_that_orca_lists_for_it() {
         let ps = json!({"worktrees": [
             {"path": "/w/api", "repo": "api", "repoId": "r1", "isMainWorktree": true, "branch": "refs/heads/main"},
@@ -8178,14 +7651,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            terminal_create_args(
-                "/w/a",
-                FormationAgent::Claude,
-                "web-2",
-                Path::new("/c/plugins"),
-                Path::new("/c/formations/f/settings-web-2.json"), None, 
-                "local"
-            ),
+            terminal_create_args("/w/a", FormationAgent::Claude, "web-2", None, "local"),
             [
                 "terminal",
                 "create",
@@ -8194,7 +7660,7 @@ mod tests {
                 "--title",
                 "web-2",
                 "--command",
-                "claude -n web-2 --permission-mode auto --effort medium --plugin-dir '/c/plugins' --settings '/c/formations/f/settings-web-2.json'",
+                "claude -n web-2 --permission-mode auto --effort medium",
                 "--json",
                 "--environment=local"
             ]
@@ -8265,72 +7731,14 @@ mod tests {
     }
 
     #[test]
-    fn the_settings_of_a_child_are_written_in_the_folder_of_its_formation_for_that_child() {
-        let config = std::env::temp_dir().join(format!(
-            "tsunagiai-child-settings-{}-{}",
-            std::process::id(),
-            now_ms()
-        ));
-        let plugins = config.join("plugins");
-        std::fs::create_dir_all(plugins.join("client-a")).unwrap();
-        std::fs::write(
-            plugins.join("client-a/.mcp.json"),
-            r#"{"mcpServers": {"figma": {"type": "http", "url": "https://mcp.figma.com/mcp"}}}"#,
-        )
-        .unwrap();
-        let path = write_child_settings(&config, "api-work", "web-2", &plugins, &[]).unwrap();
-        assert_eq!(path, dir(&config, "api-work").join("settings-web-2.json"));
-        // Only the permissions for the Figma server of the plugin that has it: no hook records the messages (#1238).
-        let settings: Value =
-            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-        assert_eq!(
-            settings,
-            json!({"permissions": crate::plugins::agent_permissions(&plugins).unwrap()})
-        );
-        assert_eq!(
-            settings["permissions"]["allow"][0],
-            "mcp__plugin_client-a_figma__get_metadata"
-        );
-        // The servers of the child's folder that the plugins have too are disabled by name, and the key is left out with none.
-        assert!(settings.get("disabledMcpjsonServers").is_none());
-        let disabled = strings(&["atlassian", "figma"]);
-        let path = write_child_settings(&config, "api-work", "web-2", &plugins, &disabled).unwrap();
-        let settings: Value =
-            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-        assert_eq!(
-            settings["disabledMcpjsonServers"],
-            json!(["atlassian", "figma"])
-        );
-        assert_eq!(
-            settings["permissions"],
-            crate::plugins::agent_permissions(&plugins).unwrap()
-        );
-        std::fs::remove_dir_all(&config).unwrap();
-    }
-
-    #[test]
-    fn a_codex_child_is_started_with_its_sandbox_and_no_plugin_or_name_flag() {
-        let plugin = Path::new("/c/plugins");
-        let settings = Path::new("/c/formations/f/settings-web-2.json");
-        let command = child_command(FormationAgent::Codex, "web-2", plugin, settings, None);
+    fn a_codex_child_is_started_with_its_sandbox_and_no_name_flag() {
+        let command = child_command(FormationAgent::Codex, "web-2", None);
         assert_eq!(
             command,
             "codex --sandbox workspace-write --ask-for-approval never"
         );
-        assert!(
-            !command.contains("--plugin-dir")
-                && !command.contains(" -n ")
-                && !command.contains("--settings")
-        );
-        let args = terminal_create_args(
-            "/w/a",
-            FormationAgent::Codex,
-            "web-2",
-            plugin,
-            settings,
-            None,
-            "local",
-        );
+        assert!(!command.contains(" -n ") && !command.contains("--settings"));
+        let args = terminal_create_args("/w/a", FormationAgent::Codex, "web-2", None, "local");
         // Its title is the child's name, and its command is the one above.
         let at = |flag: &str| args.iter().position(|a| a == flag).unwrap();
         assert_eq!(args[at("--title") + 1], "web-2");
@@ -8397,32 +7805,18 @@ mod tests {
     }
 
     #[test]
-    fn the_command_of_a_child_passes_the_plugin_folder_and_the_settings_as_quoted_words() {
-        let settings = Path::new("/c/formations/f/settings-web-2.json");
+    fn the_command_of_a_child_is_claude_in_the_auto_mode_under_its_name() {
         // The folders that the leader adds are no argument: they are in the child's settings file (A-37).
-        let command = child_command(
-            FormationAgent::Claude,
-            "web-2",
-            Path::new("/c/plugins"),
-            settings,
-            None,
-        );
+        let command = child_command(FormationAgent::Claude, "web-2", None);
         assert_eq!(
             command,
-            "claude -n web-2 --permission-mode auto --effort medium --plugin-dir '/c/plugins' --settings '/c/formations/f/settings-web-2.json'"
+            "claude -n web-2 --permission-mode auto --effort medium"
         );
-        assert!(!command.contains("--add-dir"));
-        // A folder with a space or a quote stays one word.
-        assert!(child_command(
-            FormationAgent::Claude,
-            "web-2",
-            Path::new("/c/it's here/plugins"),
-            Path::new("/c/it's here/settings.json"),
-            None
-        )
-        .ends_with(
-            r"--plugin-dir '/c/it'\''s here/plugins' --settings '/c/it'\''s here/settings.json'"
-        ));
+        assert!(
+            !command.contains("--add-dir")
+                && !command.contains("--plugin-dir")
+                && !command.contains("--settings")
+        );
     }
 
     #[test]
@@ -8432,15 +7826,7 @@ mod tests {
         let all = [
             repo_list_args(environment),
             terminal_list_args("/w/a", environment),
-            terminal_create_args(
-                "/w/a",
-                FormationAgent::Claude,
-                "web-2",
-                Path::new("/c/plugins"),
-                Path::new("/c/settings.json"),
-                None,
-                environment,
-            ),
+            terminal_create_args("/w/a", FormationAgent::Claude, "web-2", None, environment),
             terminal_wait_args("term_1", environment),
             terminal_send_args("term_1", "go", environment),
             terminal_close_args("term_1", environment),
@@ -14264,37 +13650,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn the_mcp_json_of_a_saved_environments_child_is_read_with_files_read_and_a_missing_one_is_none(
-    ) {
-        let mcp_json = r#"{"mcpServers": {"figma": {"url": "https://mcp.figma.com/mcp/"}, "mine": {"url": "https://m.test"}}}"#;
-        let mut orca = ReadRpc::with(vec![(
-            "files.read",
-            Ok(json!({"content": mcp_json, "truncated": false})),
-        )]);
-        let text = run_blocking(mcp_json_text(&mut orca, "/srv/w/a")).unwrap();
-        assert_eq!(text, mcp_json);
-        assert_eq!(orca.calls[0].1["worktree"], "path:/srv/w/a");
-        assert_eq!(orca.calls[0].1["relativePath"], ".mcp.json");
-        // Only the server with the address of a plugin's server is disabled.
-        let plugin = [crate::plugins::PluginServer {
-            name: "plugin:p:figma".to_owned(),
-            url: Some("https://mcp.figma.com/mcp".to_owned()),
-        }];
-        assert_eq!(
-            crate::plugins::overlapping_servers(&[text], &plugin),
-            ["figma"]
-        );
-        // A file that is not there, or that cannot be read, gives no text.
-        for answer in [
-            Err(orca_error("Orca がエラーを返しました", "not_found")),
-            Ok(json!({"content": "x", "truncated": true})),
-        ] {
-            let mut gone = ReadRpc::with(vec![("files.read", answer)]);
-            assert_eq!(run_blocking(mcp_json_text(&mut gone, "/srv/w/a")), None);
-        }
-    }
-
     fn git_orca() -> ReadRpc {
         ReadRpc::with(vec![
             (
@@ -14769,7 +14124,6 @@ mod tests {
                 &|args| self.run(args),
                 &|args| self.run(args),
                 &|_| Ok(HOST.to_owned()),
-                &|_| Ok(()),
                 &|| Ok(PathBuf::from(PROGRAM_HERE)),
                 None,
             )
@@ -14926,7 +14280,6 @@ mod tests {
                     asked.borrow_mut().push(environment.to_owned());
                     host(environment)
                 },
-                &|_| Ok(()),
                 &|| panic!("a leader of a saved environment runs no program of this Mac"),
                 None,
             )
@@ -15034,7 +14387,6 @@ mod tests {
             &read,
             &write,
             &|_| Ok(HOST.to_owned()),
-            &|_| Ok(()),
             &|| panic!("a leader of a saved environment runs no program of this Mac"),
             None,
         )
@@ -15043,105 +14395,6 @@ mod tests {
         assert_eq!(steps, ["terminal create", "terminal close"]);
         assert_eq!(calls.borrow()[1][3], "term_new");
         std::fs::remove_dir_all(&config).ok();
-    }
-
-    #[test]
-    fn the_plugins_are_sent_to_the_pc_before_its_leader_terminal_is_made_and_a_failure_makes_none()
-    {
-        let config = temp_dir("orchestrator-plugins");
-        unstarted_remote_formation(&config, "api-work");
-        let orca = Stand::new();
-        let seen = std::cell::RefCell::new(Vec::<(String, Vec<String>)>::new());
-        let start = |send: &dyn Fn(&str) -> Result<(), String>| {
-            start_orchestrator_with(
-                &config,
-                "api-work",
-                false,
-                &|args| orca.run(args),
-                &|args| orca.run(args),
-                &|_| Ok(HOST.to_owned()),
-                &|environment| {
-                    seen.borrow_mut()
-                        .push((environment.to_owned(), orca.steps()));
-                    send(environment)
-                },
-                &|| panic!("a leader of a saved environment runs no program of this Mac"),
-                None,
-            )
-        };
-        // A send that fails stops the start before a terminal is made: nothing is recorded.
-        let err = start(&|_| Err("サーバーにつなげません\n二行目".to_owned())).unwrap_err();
-        assert!(err.contains("リーダーを起動できません"), "{err}");
-        assert!(
-            err.contains("サーバーにつなげません") && !err.contains("二行目"),
-            "{err}"
-        );
-        assert!(!orca.steps().contains(&"terminal create".to_owned()));
-        assert_eq!(recorded_terminal(&config, "api-work"), None);
-        // Sent to the formation's environment, and before the terminal is made.
-        start(&|_| Ok(())).unwrap();
-        let seen = seen.borrow();
-        assert_eq!(seen.len(), 2);
-        assert_eq!(seen[1].0, "mac-studio");
-        assert!(!seen[1].1.contains(&"terminal create".to_owned()));
-        assert!(orca.steps().contains(&"terminal create".to_owned()));
-        assert_eq!(
-            recorded_terminal(&config, "api-work"),
-            Some("term_new".into())
-        );
-        std::fs::remove_dir_all(&config).unwrap();
-    }
-
-    #[test]
-    fn a_restart_whose_plugins_cannot_be_sent_leaves_the_leader_that_runs() {
-        let config = temp_dir("orchestrator-restart-plugins");
-        unstarted_remote_formation(&config, "api-work");
-        update_meta(&config, "api-work", |m| {
-            m.orchestrator_terminal = Some("term_old".into());
-        })
-        .unwrap();
-        let mut orca = Stand::new();
-        orca.listed = json!({"terminals": [{"handle": "term_old"}]});
-        let sent = std::cell::Cell::new(0);
-        let start = |restart: bool, fail: bool| {
-            start_orchestrator_with(
-                &config,
-                "api-work",
-                restart,
-                &|args| orca.run(args),
-                &|args| orca.run(args),
-                &|_| Ok(HOST.to_owned()),
-                &|_| {
-                    sent.set(sent.get() + 1);
-                    if fail {
-                        Err("サーバーにつなげません".to_owned())
-                    } else {
-                        Ok(())
-                    }
-                },
-                &|| panic!("a leader of a saved environment runs no program of this Mac"),
-                None,
-            )
-        };
-        // The send fails: no terminal is closed or made, and the recorded one stays.
-        assert!(start(true, true)
-            .unwrap_err()
-            .contains("サーバーにつなげません"));
-        assert_eq!(sent.get(), 1);
-        assert!(!orca.steps().contains(&"terminal close".to_owned()));
-        assert!(!orca.steps().contains(&"terminal create".to_owned()));
-        assert_eq!(
-            recorded_terminal(&config, "api-work"),
-            Some("term_old".into())
-        );
-        // It succeeds: sent once, before the close, and the new terminal is made.
-        assert_eq!(start(true, false).unwrap().handle, "term_new");
-        assert_eq!(sent.get(), 2);
-        assert_eq!(
-            orca.steps(),
-            ["terminal list", "terminal close", "terminal create"]
-        );
-        std::fs::remove_dir_all(&config).unwrap();
     }
 
     #[test]
@@ -15224,7 +14477,6 @@ mod tests {
                 &|args| orca.run(args),
                 &|args| orca.run(args),
                 &|_| panic!("a leader of this Mac needs no address"),
-                &|_| panic!("a leader of this Mac is sent no plugins"),
                 program,
                 None,
             )
@@ -15280,7 +14532,6 @@ mod tests {
                 &|args| orca.run(args),
                 &|args| orca.run(args),
                 &|_| panic!("a leader of this Mac needs no address"),
-                &|_| panic!("a leader of this Mac is sent no plugins"),
                 &|| Ok(PathBuf::from(PROGRAM_HERE)),
                 home,
             )
@@ -15446,7 +14697,6 @@ mod tests {
                 secret: SERVER_SECRET,
                 client_public: public_of(&CLIENT_SECRET),
                 version: "1.2.3".into(),
-                plugins: Err("プラグインのフォルダがありません".to_owned()),
             };
             let task = tokio::spawn(async move {
                 serve(tokio::net::TcpListener::from_std(listener).unwrap(), setup).await;
@@ -16562,55 +15812,20 @@ mod tests {
     }
 
     #[test]
-    fn remote_child_settings_has_figma_permissions_remote_deny_and_medium_effort() {
-        let config = temp_dir("remote-settings");
-        let local_plugins = config.join("local-plugins");
-        std::fs::create_dir_all(local_plugins.join("client-a/.claude-plugin")).unwrap();
-        std::fs::write(
-            local_plugins.join("client-a/.claude-plugin/plugin.json"),
-            r#"{"name": "client-a"}"#,
-        )
-        .unwrap();
-        std::fs::write(
-            local_plugins.join("client-a/.mcp.json"),
-            r#"{"mcpServers": {"figma": {}}}"#,
-        )
-        .unwrap();
-        let remote_plugins = Path::new("/Users/pc/.local/share/tsunagiai/plugins");
-        let permissions =
-            crate::plugins::agent_permissions_for(&local_plugins, remote_plugins).unwrap();
-        let parsed: Value =
-            serde_json::from_str(&remote_child_settings(&permissions, &[], &[])).unwrap();
-        assert_eq!(parsed["effortLevel"], "medium");
-        // With no added directory and no server to disable the keys are left out.
-        assert!(parsed["permissions"].get("additionalDirectories").is_none());
-        assert!(parsed.get("disabledMcpjsonServers").is_none());
-        assert!(parsed["permissions"]["allow"][0]
-            .as_str()
-            .unwrap()
-            .starts_with("mcp__plugin_client-a_figma__"));
-        assert!(parsed["permissions"]["deny"]
-            .as_array()
-            .unwrap()
-            .contains(&json!("Edit(//Users/pc/.local/share/tsunagiai/plugins/**)")));
-        // The added directories (#1735) go into `permissions` and leave the rest as it was.
+    fn remote_child_settings_has_the_added_directories_and_medium_effort_only() {
+        let parsed: Value = serde_json::from_str(&remote_child_settings(&[])).unwrap();
+        // With no added directory the `permissions` key is left out, and nothing about plugins is written.
+        assert_eq!(parsed, json!({"effortLevel": "medium"}));
+        // The added directories (#1735) go into `permissions`.
         let added = ["/srv/api".to_owned(), "/srv/w/api-req".to_owned()];
-        let with: Value =
-            serde_json::from_str(&remote_child_settings(&permissions, &added, &[])).unwrap();
+        let with: Value = serde_json::from_str(&remote_child_settings(&added)).unwrap();
         assert_eq!(
-            with["permissions"]["additionalDirectories"],
-            json!(["/srv/api", "/srv/w/api-req"])
+            with,
+            json!({
+                "effortLevel": "medium",
+                "permissions": {"additionalDirectories": ["/srv/api", "/srv/w/api-req"]}
+            })
         );
-        assert_eq!(with["permissions"]["allow"], parsed["permissions"]["allow"]);
-        assert_eq!(with["permissions"]["deny"], parsed["permissions"]["deny"]);
-        assert_eq!(with["effortLevel"], "medium");
-        // The servers of the child's `.mcp.json` that the plugins have too are disabled by name, at the top of the file.
-        let disabled = ["atlassian".to_owned(), "figma".to_owned()];
-        let off: Value =
-            serde_json::from_str(&remote_child_settings(&permissions, &added, &disabled)).unwrap();
-        assert_eq!(off["disabledMcpjsonServers"], json!(["atlassian", "figma"]));
-        assert_eq!(off["permissions"], with["permissions"]);
-        std::fs::remove_dir_all(&config).unwrap();
     }
 
     #[test]
@@ -17573,210 +16788,6 @@ mod tests {
     }
 
     #[test]
-    fn plugin_apply_parse_raw_diff_and_revision_checks_reject_unsafe_inputs() {
-        // Revision option injection and malformed revisions are rejected.
-        for bad in [
-            "",
-            "-p",
-            "--output=/tmp/x",
-            "main..HEAD",
-            "HEAD:skills/a.md",
-            "main branch",
-            "main\nHEAD",
-        ] {
-            assert!(check_git_revision("base", bad).is_err(), "{bad:?}");
-        }
-        for good in [
-            "HEAD",
-            "HEAD~1",
-            "origin/main",
-            "feature/skill-fix",
-            "a1b2c3d4",
-        ] {
-            assert!(check_git_revision("head", good).is_ok(), "{good:?}");
-        }
-
-        // parse_raw_diff accepts regular-file 100644 add/modify/delete under skills/**/*.md.
-        let ok_raw = b":000000 100644 0000000 1111111 A\0skills/a/SKILL.md\0\
-                       :100644 100644 1111111 2222222 M\0skills/a/ref/doc.md\0\
-                       :100644 000000 2222222 0000000 D\0skills/old.md\0";
-        let entries = parse_raw_diff(ok_raw).unwrap();
-        assert_eq!(
-            entries,
-            vec![
-                RawDiffEntry {
-                    kind: RawDiffKind::Write,
-                    path: "skills/a/SKILL.md".to_owned(),
-                },
-                RawDiffEntry {
-                    kind: RawDiffKind::Write,
-                    path: "skills/a/ref/doc.md".to_owned(),
-                },
-                RawDiffEntry {
-                    kind: RawDiffKind::Delete,
-                    path: "skills/old.md".to_owned(),
-                },
-            ]
-        );
-
-        // Executable (100755), symlink (120000), submodule (160000), type change (T), and non-skill paths are rejected.
-        for bad_raw in [
-            &b":000000 100755 0000000 1111111 A\0skills/a/SKILL.md\0"[..],
-            &b":000000 120000 0000000 1111111 A\0skills/a/link.md\0"[..],
-            &b":000000 160000 0000000 1111111 A\0skills/sub.md\0"[..],
-            &b":100644 120000 1111111 2222222 T\0skills/a/SKILL.md\0"[..],
-            &b":120000 000000 1111111 0000000 D\0skills/a/link.md\0"[..],
-            &b":000000 100644 0000000 1111111 A\0.mcp.json\0"[..],
-            &b":000000 100644 0000000 1111111 A\0agents/a.md\0"[..],
-            &b":000000 100644 0000000 1111111 A\0skills/.hidden.md\0"[..],
-            &b":000000 100644 0000000 1111111 A\0skills/a/run.sh\0"[..],
-        ] {
-            assert!(parse_raw_diff(bad_raw).is_err());
-        }
-    }
-
-    #[test]
-    fn plugin_apply_worktree_check_rejects_unlisted_paths() {
-        let dir = temp_dir("plugin-apply-wt");
-        let managed = dir.join("managed");
-        let outside = dir.join("outside");
-        std::fs::create_dir_all(&managed).unwrap();
-        std::fs::create_dir_all(&outside).unwrap();
-        let folders = vec![managed.to_str().unwrap().to_owned()];
-
-        assert!(check_plugin_worktree(managed.to_str().unwrap(), &folders).is_ok());
-        assert!(check_plugin_worktree(outside.to_str().unwrap(), &folders).is_err());
-        assert!(check_plugin_worktree("relative/path", &folders).is_err());
-        assert!(check_plugin_worktree("", &folders).is_err());
-
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn plugin_apply_collects_from_git_commits_and_rejects_disallowed_commits() {
-        let dir = temp_dir("plugin-apply-git");
-        let repo = dir.join("repo");
-        let plugins_root = dir.join("plugins");
-        std::fs::create_dir_all(&repo).unwrap();
-        std::fs::create_dir_all(plugins_root.join("my-plugin/.claude-plugin")).unwrap();
-        std::fs::write(
-            plugins_root.join("my-plugin/.claude-plugin/plugin.json"),
-            r#"{"name":"my-plugin"}"#,
-        )
-        .unwrap();
-        std::fs::create_dir_all(plugins_root.join("my-plugin/skills/s1")).unwrap();
-        std::fs::write(
-            plugins_root.join("my-plugin/skills/s1/old.md"),
-            "to be deleted\n",
-        )
-        .unwrap();
-
-        let run_git = |args: &[&str]| {
-            let out = Command::new("git")
-                .args(args)
-                .current_dir(&repo)
-                .env("GIT_AUTHOR_NAME", "test")
-                .env("GIT_AUTHOR_EMAIL", "test@example.com")
-                .env("GIT_COMMITTER_NAME", "test")
-                .env("GIT_COMMITTER_EMAIL", "test@example.com")
-                .output()
-                .unwrap();
-            assert!(
-                out.status.success(),
-                "git {:?} failed: {}",
-                args,
-                String::from_utf8_lossy(&out.stderr)
-            );
-            String::from_utf8(out.stdout).unwrap().trim().to_owned()
-        };
-
-        run_git(&["init"]);
-        std::fs::create_dir_all(repo.join("skills/s1")).unwrap();
-        std::fs::write(repo.join("skills/s1/SKILL.md"), "v1\n").unwrap();
-        std::fs::write(repo.join("skills/s1/old.md"), "to be deleted\n").unwrap();
-        run_git(&["add", "."]);
-        run_git(&["commit", "-m", "base"]);
-        let base = run_git(&["rev-parse", "HEAD"]);
-
-        // Empty diff is refused.
-        assert!(collect_skill_patches(&repo, &base, &base).is_err());
-
-        // Valid skill commit: modify SKILL.md, add new.md, delete old.md.
-        std::fs::write(repo.join("skills/s1/SKILL.md"), "v2\n").unwrap();
-        std::fs::write(repo.join("skills/s1/new.md"), "# New\n").unwrap();
-        std::fs::remove_file(repo.join("skills/s1/old.md")).unwrap();
-        run_git(&["add", "-A"]);
-        run_git(&["commit", "-m", "update skills"]);
-        let head_ok = run_git(&["rev-parse", "HEAD"]);
-
-        let patches = collect_skill_patches(&repo, &base, &head_ok).unwrap();
-        let summary =
-            crate::plugins::apply_skill_patches(&plugins_root, "my-plugin", &patches).unwrap();
-        assert_eq!(summary.written.len(), 2);
-        assert_eq!(summary.deleted, vec!["skills/s1/old.md"]);
-        assert_eq!(
-            std::fs::read_to_string(plugins_root.join("my-plugin/skills/s1/SKILL.md")).unwrap(),
-            "v2\n"
-        );
-        assert_eq!(
-            std::fs::read_to_string(plugins_root.join("my-plugin/skills/s1/new.md")).unwrap(),
-            "# New\n"
-        );
-        assert!(!plugins_root.join("my-plugin/skills/s1/old.md").exists());
-
-        // Commit adding a disallowed file (.mcp.json) is refused.
-        std::fs::write(repo.join(".mcp.json"), "{}").unwrap();
-        run_git(&["add", ".mcp.json"]);
-        run_git(&["commit", "-m", "bad mcp"]);
-        let head_mcp = run_git(&["rev-parse", "HEAD"]);
-        assert!(collect_skill_patches(&repo, &head_ok, &head_mcp).is_err());
-
-        // Commit adding non-UTF-8 content under skills/ is refused.
-        std::fs::write(repo.join("skills/s1/bin.md"), [0xffu8, 0xfe, 0x00]).unwrap();
-        run_git(&["add", "skills/s1/bin.md"]);
-        run_git(&["commit", "-m", "bad utf8"]);
-        let head_bin = run_git(&["rev-parse", "HEAD"]);
-        assert!(collect_skill_patches(&repo, &head_mcp, &head_bin).is_err());
-
-        // Commit adding an oversized blob (> SKILL_PATCH_MAX_FILE_BYTES) is refused during bounded read.
-        let oversized = vec![b'a'; crate::plugins::SKILL_PATCH_MAX_FILE_BYTES + 1];
-        std::fs::write(repo.join("skills/s1/huge.md"), &oversized).unwrap();
-        run_git(&["add", "skills/s1/huge.md"]);
-        run_git(&["commit", "-m", "oversized"]);
-        let head_huge = run_git(&["rev-parse", "HEAD"]);
-        let huge_err = collect_skill_patches(&repo, &head_bin, &head_huge).unwrap_err();
-        assert!(
-            huge_err.error.contains("ファイルサイズの上限"),
-            "unexpected err: {huge_err:?}"
-        );
-
-        // Commit adding executable mode (100755) under skills/ is refused.
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::write(repo.join("skills/s1/exec.md"), "# exec\n").unwrap();
-            std::fs::set_permissions(
-                repo.join("skills/s1/exec.md"),
-                std::fs::Permissions::from_mode(0o755),
-            )
-            .unwrap();
-            run_git(&["add", "skills/s1/exec.md"]);
-            run_git(&["commit", "-m", "bad exec"]);
-            let head_exec = run_git(&["rev-parse", "HEAD"]);
-            assert!(collect_skill_patches(&repo, &head_huge, &head_exec).is_err());
-
-            // Commit adding a symlink (120000) under skills/ is refused.
-            std::os::unix::fs::symlink("SKILL.md", repo.join("skills/s1/sym.md")).unwrap();
-            run_git(&["add", "skills/s1/sym.md"]);
-            run_git(&["commit", "-m", "bad symlink"]);
-            let head_sym = run_git(&["rev-parse", "HEAD"]);
-            assert!(collect_skill_patches(&repo, &head_exec, &head_sym).is_err());
-        }
-
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
     fn filter_existing_local_repos_keeps_only_existing_directories() {
         let dir = temp_dir("existing-local-repos");
         let existing = dir.join("real-repo");
@@ -18099,12 +17110,10 @@ mod tests {
 
     #[test]
     fn a_claude_child_with_a_profile_starts_under_env_and_any_other_child_is_as_before() {
-        let plugin = Path::new("/c/plugins");
-        let settings = Path::new("/c/settings-web-2.json");
-        let plain = child_command(FormationAgent::Claude, "web-2", plugin, settings, None);
+        let plain = child_command(FormationAgent::Claude, "web-2", None);
         assert!(plain.starts_with("claude -n web-2 "), "{plain}");
         let dir = Path::new("/Users/me/.config/claude/profiles/it's studio");
-        let with = child_command(FormationAgent::Claude, "web-2", plugin, settings, Some(dir));
+        let with = child_command(FormationAgent::Claude, "web-2", Some(dir));
         assert_eq!(
             with,
             format!(
@@ -18113,19 +17122,12 @@ mod tests {
         );
         // Codex has no Claude Code profile.
         assert_eq!(
-            child_command(FormationAgent::Codex, "web-2", plugin, settings, Some(dir)),
-            child_command(FormationAgent::Codex, "web-2", plugin, settings, None)
+            child_command(FormationAgent::Codex, "web-2", Some(dir)),
+            child_command(FormationAgent::Codex, "web-2", None)
         );
         // The terminal runs that command.
-        let args = terminal_create_args(
-            "/w/a",
-            FormationAgent::Claude,
-            "web-2",
-            plugin,
-            settings,
-            Some(dir),
-            "local",
-        );
+        let args =
+            terminal_create_args("/w/a", FormationAgent::Claude, "web-2", Some(dir), "local");
         let at = args.iter().position(|a| a == "--command").unwrap();
         assert_eq!(args[at + 1], with);
     }

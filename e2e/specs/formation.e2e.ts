@@ -570,7 +570,7 @@ describe("orchestration mode: the panes beside the list", () => {
     expect(Math.round(flow.right - flow.left)).toBe(260);
     // The formation has the middle pane and the right pane alone: no divider, no strip. The list and its divider are the Orca screen's.
     expect(await browser.execute(() => [...document.getElementById("formation")!.children].map((e) => e.id))).toEqual(["formation-orchestrator", "formation-flow"]);
-    expect(await browser.execute(() => [...document.getElementById("orca")!.children].map((e) => e.id))).toEqual(["orca-list", "orca-split", "orca-session", "orca-plugin", "formation"]);
+    expect(await browser.execute(() => [...document.getElementById("orca")!.children].map((e) => e.id))).toEqual(["orca-list", "orca-split", "orca-session", "formation"]);
   });
 
   it("draws the cards under the leader's card when a child, a planned one too, is recorded, and takes them away when the children are gone, with the pane as it was", async () => {
