@@ -1072,6 +1072,16 @@ describe("orca: files and editor (A-18)", () => {
     await waitForCount(".orca-pane", 2);
     await expect($('.orca-pane[data-pane="p1"] .orca-pane-tools')).toBeDisplayed();
     await expect($('.orca-pane[data-pane="p2"] .orca-pane-tools')).toBeDisplayed();
+    // The three tools sit at the right end of each row: the last one (language server) ends within 6 px of the row's right edge.
+    for (const p of ["p1", "p2"]) {
+      const gap = await browser.execute((id: string) => {
+        const row = document.querySelector(`.orca-pane[data-pane="${id}"] .orca-pane-tools`) as HTMLElement;
+        const last = row.querySelector<HTMLElement>('.orca-pane-tool[data-mode="server"]') as HTMLElement;
+        return row.getBoundingClientRect().right - last.getBoundingClientRect().right;
+      }, p);
+      expect(gap).toBeGreaterThanOrEqual(0);
+      expect(gap).toBeLessThanOrEqual(6);
+    }
     await expect($('.orca-pane[data-pane="p1"]')).toHaveAttribute("data-focused", "true");
     await expect($('.orca-pane[data-pane="p2"]')).toHaveAttribute("data-focused", "false");
     // Open files from p1: p1's files tool is pressed, p2's is not.
