@@ -736,7 +736,7 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
     await tileOf("claude:u1").click();
     await expect(popup).toBeDisplayed();
     // WebDriver's click sends no pointerdown, so the press is dispatched as a mouse makes it.
-    await browser.execute(() => document.getElementById("footer")!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0 })));
+    await browser.execute(() => document.getElementById("orca-header")!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0 })));
     await expect(popup).not.toBeDisplayed();
     await tileOf("claude:u1").click();
     await expect(popup).toBeDisplayed();

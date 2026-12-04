@@ -129,7 +129,7 @@ describe("orca dock: the resources (A-48, #1811)", () => {
     await $$("#orca-resources button.res-row")[0].click();
     await expect($("#resource-pane")).not.toBeDisplayed();
     await open();
-    await $("#orca-header").click();
+    await $("#orca-work").click({ x: 0 });
     await expect($("#resource-pane")).not.toBeDisplayed();
   });
 
