@@ -4,7 +4,7 @@
 
 ### Reviewers find and settle their own findings, `review-pass.py` checks their replies, `range-check.sh` checks the range of a fix of a merged version's non-blocking findings, and `pre-git.sh` gates
 
-Reviewers (security, performance, code) find and rate findings, sort each non-blocking one (`issue`, `drop`, or `local` for every security finding), answer each of their own open blocking findings in a later round (`解決済み`, `取り下げ` for a false positive, `格下げ` with the sorting for a severity that does not meet the definition, or `未解決`), and edit nothing. A reviewer's reply carries the line `範囲: {base SHA}..{HEAD SHA}` (`.agents/agents/`).
+Reviewers (security, code) find and rate findings, sort each non-blocking one (`issue`, `drop`, or `local` for every security finding), answer each of their own open blocking findings in a later round (`解決済み`, `取り下げ` for a false positive, `格下げ` with the sorting for a severity that does not meet the definition, or `未解決`), and edit nothing. A reviewer's reply carries the line `範囲: {base SHA}..{HEAD SHA}` (`.agents/agents/`).
 `review-pass.py` (`.agents/tools/`) is the mechanical check of the replies: the lead runs it with no argument, it finds the reviewers' replies in the subagents' logs itself (only the logs whose first prompt holds the absolute path of the worktree and that began after the oldest commit of `origin/main..HEAD`), and it writes the pass record of HEAD when the rounds chain from `origin/main` to HEAD, no reply is unusable (a reply with no range line, two kinds of it, short SHAs or text after them, one left unfinished or empty or cut by Antigravity, or one it cannot read, stops it unless a newer usable reply of the same kind covers the whole first-round range or relaunches the same HEAD), no blocking finding is left open, every non-blocking finding is sorted, and the CI and E2E records pass `check-records.sh`. It judges no finding: the reviewer's own last verdict line decides.
 When it passes, it prints the non-blocking findings with their sorting, which the lead lists in its completion report (a `格下げ` is listed with its sorting) and, after the merge, files as `issue` or counts ("Fix blocking findings inside the review…" below). The list holds every round's non-blocking findings, so the lead drops the ones that a later round's fix removed.
 `range-check.sh` is the mechanical check of a fix that holds only the non-blocking findings of an already merged version: it does for that range what the review did, with no launch, and writes the pass record when the check passes ("Fix only the non-blocking findings of a merged version…" below; at the owner's instruction, 2026-11-18; #932: the range check passed 15 times in 15, and never changed a result).
@@ -48,7 +48,7 @@ Bad:  a spec fails once and passes in the next whole run -> it is called chance,
 ### In the first round, review the whole range to be pushed, with only the reviewers that are needed
 
 The range is `origin/main..HEAD` (`review-pass.py` takes a first round only when its base is `origin/main` or an ancestor of it). The pull request of an `implement` run holds the commits of several issues, and it is reviewed once, as one range (at the owner's instruction, 2026-11-09; Discussion #293).
-Always launch performance-reviewer and code-reviewer.
+Always launch code-reviewer (`performance-reviewer` is retired at the owner's instruction, 2026-12-04; #1969).
 Launch security-reviewer only when the diff touches any of the following.
 - Authentication, tokens, the keychain
 - Communication leaving the app (destinations, deciding which URLs to fetch)
@@ -61,15 +61,14 @@ After the pass, the branch goes to main through its pull request (`issues.md`).
 At the owner's instruction (2026-10-29). Running the security review every time produced too many reviews.
 
 ```text
-Good: the diff is only screen wording -> two reviewers, performance and code -> review-pass.py
-Bad:  the diff is only screen wording -> three reviews
+Good: the diff is only screen wording -> one reviewer, code -> review-pass.py
+Bad:  the diff is only screen wording -> two reviews including security
 ```
 
 ### In the second and third rounds, review only the fixed diff, with only the reviewers that are needed
 
 The range runs from the HEAD reviewed in the previous round to the new HEAD (`{previous HEAD}..HEAD`; `review-pass.py` takes a later round only when its base is the previous round's HEAD). The fix may hold non-blocking fixes too ("Fix blocking findings inside the review…" below); the reviewers read the whole diff of the fix.
 Always launch code-reviewer.
-Launch performance-reviewer only when it has an open blocking finding.
 Launch security-reviewer only when it has an open blocking finding, or when the fixing diff touches any of the conditions of the first round.
 Start `run-e2e.sh` (with its CI) and these reviewers together on the new HEAD, as in the first round.
 Pass each reviewer its own list of blocking findings still open (ID, `path:line` and text), and the round number, so that it answers each with a verdict line in place of a new finding, and numbers its new findings with the round (`R2-1`). They look only for new blocking findings that the fixing diff created.

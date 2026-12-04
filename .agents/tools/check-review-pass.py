@@ -172,7 +172,6 @@ def case(name, want, build, msg=None, args=()):
 def b_clean():
     c1 = commit()
     claude_log("code-reviewer", none(B, c1))
-    claude_log("performance-reviewer", none(B, c1))
 
 
 case("1 回目の 2 つが指摘なし", 0, b_clean, "範囲: " + B[:7])
@@ -180,18 +179,16 @@ case("1 回目の 2 つが指摘なし", 0, b_clean, "範囲: " + B[:7])
 
 def b_lows():
     c1 = commit()
-    claude_log("code-reviewer", "I found two Low findings.\n\n" + finding("R-1", "Low", f"**{work}/ts/a.ts:12**", "issue", "要件と食い違う").replace("[R-1] Low", "**[R-1] Low**") + "\n" + rng(B, c1) + "\n")
-    claude_log("performance-reviewer", rep(B, c1, finding("P-1", "Low", "ts/b.ts:3", "drop", "効果がない")))
+    claude_log("code-reviewer", "I found two Low findings.\n\n" + finding("R-1", "Low", f"**{work}/ts/a.ts:12**", "issue", "要件と食い違う").replace("[R-1] Low", "**[R-1] Low**") + "\n" + finding("R-2", "Low", "ts/b.ts:3", "drop", "効果がない") + "\n" + rng(B, c1) + "\n")
     claude_log("security-reviewer", rep(B, c1, finding("S-1", "Medium", "src-tauri/x.rs:9", "local", "セキュリティ")))
 
 
-case("装飾、絶対パス、Low と Medium の振り分けを読み、一覧に出す", 0, b_lows, ("- [R-1] issue ts/a.ts:12", "- [P-1] drop ts/b.ts:3", "- [S-1] local src-tauri/x.rs:9"))
+case("装飾、絶対パス、Low と Medium の振り分けを読み、一覧に出す", 0, b_lows, ("- [R-1] issue ts/a.ts:12", "- [R-2] drop ts/b.ts:3", "- [S-1] local src-tauri/x.rs:9"))
 
 
 def b_two_rounds():
     c1 = commit()
     claude_log("code-reviewer", rep(B, c1, finding("R-1", "High", "ts/a.ts:1")))
-    claude_log("performance-reviewer", none(B, c1))
     c2 = commit()
     claude_log("code-reviewer", rep(c1, c2, "[R-1] 解決済み ts/a.ts:1 直した"))
 
@@ -202,11 +199,9 @@ case("2 回目で High が解決済み", 0, b_two_rounds)
 def b_three_rounds():
     c1 = commit()
     claude_log("code-reviewer", rep(B, c1, finding("R-1", "High", "ts/a.ts:1")))
-    claude_log("performance-reviewer", rep(B, c1, finding("P-1", "High", "ts/a.ts:2")))
     claude_log("security-reviewer", rep(B, c1, finding("S-1", "Critical", "ts/a.ts:3")))
     c2 = commit()
     claude_log("code-reviewer", rep(c1, c2, "[R-1] 解決済み ts/a.ts:1 直した", finding("R2-1", "High", "ts/a.ts:5")))
-    claude_log("performance-reviewer", rep(c1, c2, "[P-1] 解決済み ts/a.ts:2 直した"))
     claude_log("security-reviewer", rep(c1, c2, "[S-1] 解決済み ts/a.ts:3 直した"))
     c3 = commit()
     claude_log("code-reviewer", rep(c2, c3, "[R2-1] 取り下げ ts/a.ts:5 誤検知（呼び出しは 1 回だけ）"))
@@ -218,7 +213,6 @@ case("3 回で、新しい ID（R2-1）の High を 3 回目で取り下げ", 0,
 def b_rerun():
     c1 = commit()
     claude_log("code-reviewer", rep(B, c1, finding("R-1", "High", "ts/a.ts:1")))
-    claude_log("performance-reviewer", none(B, c1))
     c2 = commit()
     claude_log("code-reviewer", rep(c1, c2, "[R-1] 未解決 ts/a.ts:1 まだある"))
     claude_log("code-reviewer", rep(c2, c2, "[R-1] 取り下げ ts/a.ts:1 証拠のとおり誤検知"))
@@ -230,10 +224,8 @@ case("base == head の見直しで、最後の判定が取り下げ", 0, b_rerun
 def b_new_cycle():
     c1 = commit()
     claude_log("code-reviewer", rep(B, c1, finding("R-1", "High", "ts/a.ts:1")))
-    claude_log("performance-reviewer", none(B, c1))
     c2 = commit()
     claude_log("code-reviewer", none(B, c2))
-    claude_log("performance-reviewer", none(B, c2))
 
 
 case("作り直した 1 回目より前の回は数えない", 0, b_new_cycle)
@@ -241,17 +233,15 @@ case("作り直した 1 回目より前の回は数えない", 0, b_new_cycle)
 
 def b_agy():
     c1 = commit()
-    claude_log("code-reviewer", none(B, c1))
-    agy_log("performance-reviewer", rep(B, c1, finding("P-1", "Low", "ts/b.ts:3", "drop")), f"You are performance-reviewer. Follow the definition. Worktree: {work}")
+    agy_log("code-reviewer", rep(B, c1, finding("R-1", "Low", "ts/b.ts:3", "drop")), f"You are code-reviewer. Follow the definition. Worktree: {work}")
 
 
-case("Antigravity の返答（send_message）を読む", 0, b_agy, "- [P-1] drop ts/b.ts:3")
+case("Antigravity の返答（send_message）を読む", 0, b_agy, "- [R-1] drop ts/b.ts:3")
 
 
 def b_synthetic():
     c1 = commit()
     claude_log("code-reviewer", none(B, c1), tail="synthetic")
-    claude_log("performance-reviewer", none(B, c1))
 
 
 case("API エラーの行は返答にしない（その前の返答を読む）", 0, b_synthetic)
@@ -279,7 +269,6 @@ case("返答がない", 1, lambda: commit(), "返答がありません")
 def b_broken_heading():
     c1 = commit()
     claude_log("code-reviewer", rep(B, c1, "### R-1 (High) ts/a.ts:1\n問題: 何か", finding("R-2", "Low", "ts/a.ts:2", "drop")))
-    claude_log("performance-reviewer", none(B, c1))
 
 
 case("見出しの形が崩れた High を読み落とさない", 1, b_broken_heading, "形式の崩れた")
@@ -288,7 +277,6 @@ case("見出しの形が崩れた High を読み落とさない", 1, b_broken_he
 def b_code_critical():
     c1 = commit()
     claude_log("code-reviewer", rep(B, c1, finding("R-1", "Critical", "ts/a.ts:1", "drop")))
-    claude_log("performance-reviewer", none(B, c1))
 
 
 case("code-reviewer の Critical は止める", 1, b_code_critical, "判定（解決済み・取り下げ・格下げ）がありません")
@@ -297,7 +285,6 @@ case("code-reviewer の Critical は止める", 1, b_code_critical, "判定（�
 def b_no_range():
     c1 = commit()
     claude_log("code-reviewer", "指摘なし\n")
-    claude_log("performance-reviewer", "指摘なし\n")
 
 
 case("範囲の行がない返答は使わない", 1, b_no_range, ("返答がありません", "範囲の行がありません"))
@@ -307,7 +294,6 @@ def b_other_repo():
     commit()
     other = "0" * 40
     claude_log("code-reviewer", none(other, other))
-    claude_log("performance-reviewer", none(other, other))
 
 
 case("存在しないコミットの範囲（ほかのリポジトリ）は使わない", 1, b_other_repo, ("返答がありません", "コミットがこのリポジトリにありません"))
@@ -316,7 +302,6 @@ case("存在しないコミットの範囲（ほかのリポジトリ）は使�
 def b_head_moved():
     c1 = commit()
     claude_log("code-reviewer", none(B, c1))
-    claude_log("performance-reviewer", none(B, c1))
     commit()
 
 
@@ -327,7 +312,6 @@ def b_base_not_main():
     c1 = commit()
     c2 = commit()
     claude_log("code-reviewer", none(c1, c2))
-    claude_log("performance-reviewer", none(c1, c2))
 
 
 case("1 回目の base が origin/main の祖先でない", 1, b_base_not_main, "返答がありません")
@@ -336,7 +320,6 @@ case("1 回目の base が origin/main の祖先でない", 1, b_base_not_main, 
 def b_gap():
     c1 = commit()
     claude_log("code-reviewer", none(B, c1))
-    claude_log("performance-reviewer", none(B, c1))
     c2 = commit()
     c3 = commit()
     claude_log("code-reviewer", none(c2, c3))
@@ -345,20 +328,20 @@ def b_gap():
 case("2 回目の base が前の回の HEAD でない", 1, b_gap, "返答がありません")
 
 
-def b_no_perf():
+def b_no_code1():
     c1 = commit()
-    claude_log("code-reviewer", none(B, c1))
+    claude_log("security-reviewer", none(B, c1))
 
 
-case("1 回目に performance-reviewer の返答がない", 1, b_no_perf, "performance-reviewer の返答がありません")
+case("1 回目に code-reviewer の返答がない", 1, b_no_code1, "code-reviewer の返答がありません")
 
 
 def b_no_code2():
     c1 = commit()
     claude_log("code-reviewer", none(B, c1))
-    claude_log("performance-reviewer", none(B, c1))
+    claude_log("security-reviewer", none(B, c1))
     c2 = commit()
-    claude_log("performance-reviewer", none(c1, c2))
+    claude_log("security-reviewer", none(c1, c2))
 
 
 case("2 回目に code-reviewer の返答がない", 1, b_no_code2, "code-reviewer の返答がありません")
@@ -367,7 +350,6 @@ case("2 回目に code-reviewer の返答がない", 1, b_no_code2, "code-review
 def b_unreadable():
     c1 = commit()
     claude_log("code-reviewer", f"問題はなさそうです。\n{rng(B, c1)}\n")
-    claude_log("performance-reviewer", none(B, c1))
 
 
 case("範囲の行はあるが読めない返答", 1, b_unreadable, "読めません")
@@ -376,7 +358,6 @@ case("範囲の行はあるが読めない返答", 1, b_unreadable, "読めま�
 def b_unresolved_none():
     c1 = commit()
     claude_log("code-reviewer", rep(B, c1, finding("R-1", "High", "ts/a.ts:1")))
-    claude_log("performance-reviewer", none(B, c1))
     c2 = commit()
     claude_log("code-reviewer", none(c1, c2))
 
@@ -387,7 +368,6 @@ case("止める指摘に、後の回の判定がない", 1, b_unresolved_none, "
 def b_final_high():
     c1 = commit()
     claude_log("code-reviewer", rep(B, c1, finding("R-1", "High", "ts/a.ts:1")))
-    claude_log("performance-reviewer", none(B, c1))
 
 
 case("最後の回の High", 1, b_final_high, "判定")
@@ -396,7 +376,6 @@ case("最後の回の High", 1, b_final_high, "判定")
 def b_verdict_open():
     c1 = commit()
     claude_log("code-reviewer", rep(B, c1, finding("R-1", "High", "ts/a.ts:1")))
-    claude_log("performance-reviewer", none(B, c1))
     c2 = commit()
     claude_log("code-reviewer", rep(c1, c2, "[R-1] 未解決 ts/a.ts:1 まだある"))
 
@@ -407,7 +386,6 @@ case("最後の判定が未解決", 1, b_verdict_open, "未解決")
 def b_withdraw_no_basis():
     c1 = commit()
     claude_log("code-reviewer", rep(B, c1, finding("R-1", "High", "ts/a.ts:1")))
-    claude_log("performance-reviewer", none(B, c1))
     c2 = commit()
     claude_log("code-reviewer", rep(c1, c2, "[R-1] 取り下げ 誤検知でした"))
 
@@ -418,18 +396,17 @@ case("取り下げに path:line がない", 1, b_withdraw_no_basis, "path:line")
 def b_other_kind_verdict():
     c1 = commit()
     claude_log("code-reviewer", none(B, c1))
-    claude_log("performance-reviewer", rep(B, c1, finding("P-1", "High", "ts/a.ts:2")))
+    claude_log("security-reviewer", rep(B, c1, finding("S-1", "High", "ts/a.ts:2")))
     c2 = commit()
-    claude_log("code-reviewer", rep(c1, c2, "[P-1] 解決済み ts/a.ts:2 直した"))
+    claude_log("code-reviewer", rep(c1, c2, "[S-1] 解決済み ts/a.ts:2 直した"))
 
 
-case("ほかの種類のレビュアーの判定は数えない", 1, b_other_kind_verdict, "[P-1] High")
+case("ほかの種類のレビュアーの判定は数えない", 1, b_other_kind_verdict, "[S-1] High")
 
 
 def b_security_no_second():
     c1 = commit()
     claude_log("code-reviewer", none(B, c1))
-    claude_log("performance-reviewer", none(B, c1))
     claude_log("security-reviewer", rep(B, c1, finding("S-1", "High", "ts/a.ts:3")))
     c2 = commit()
     claude_log("code-reviewer", none(c1, c2))
@@ -441,7 +418,6 @@ case("security の High に、後の回の security の判定がない", 1, b_se
 def b_no_sorting():
     c1 = commit()
     claude_log("code-reviewer", rep(B, c1, finding("R-1", "Low", "ts/a.ts:1")))
-    claude_log("performance-reviewer", none(B, c1))
 
 
 case("止めない指摘に振り分けがない", 1, b_no_sorting, "振り分け")
@@ -450,7 +426,6 @@ case("止めない指摘に振り分けがない", 1, b_no_sorting, "振り分�
 def b_sec_issue():
     c1 = commit()
     claude_log("code-reviewer", none(B, c1))
-    claude_log("performance-reviewer", none(B, c1))
     claude_log("security-reviewer", rep(B, c1, finding("S-1", "Low", "ts/a.ts:1", "issue")))
 
 
@@ -460,7 +435,6 @@ case("security の振り分けが local でない", 1, b_sec_issue, "security �
 def b_code_local():
     c1 = commit()
     claude_log("code-reviewer", rep(B, c1, finding("R-1", "Low", "ts/a.ts:1", "local")))
-    claude_log("performance-reviewer", none(B, c1))
 
 
 case("code の振り分けが local", 1, b_code_local, "使えません")
@@ -469,7 +443,7 @@ case("code の振り分けが local", 1, b_code_local, "使えません")
 def b_unfinished():
     c1 = commit()
     claude_log("code-reviewer", none(B, c1), finished=False)
-    claude_log("performance-reviewer", none(B, c1))
+    claude_log("security-reviewer", none(B, c1))
 
 
 case("meta.json に finished: false のログは使わない", 1, b_unfinished, ("code-reviewer の返答がありません", "未完了"))
@@ -478,7 +452,7 @@ case("meta.json に finished: false のログは使わない", 1, b_unfinished, 
 def b_tool_use():
     c1 = commit()
     claude_log("code-reviewer", none(B, c1), tail="tool_use")
-    claude_log("performance-reviewer", none(B, c1))
+    claude_log("security-reviewer", none(B, c1))
 
 
 case("道具の呼び出しで終わったログは使わない", 1, b_tool_use, ("code-reviewer の返答がありません", "道具の呼び出しで終わっていて"))
@@ -487,7 +461,7 @@ case("道具の呼び出しで終わったログは使わない", 1, b_tool_use,
 def b_other_agent():
     c1 = commit()
     claude_log("code-reviewer", none(B, c1), work_kind="code-implementer")
-    claude_log("performance-reviewer", none(B, c1))
+    claude_log("security-reviewer", none(B, c1))
 
 
 case("レビュアー以外のサブエージェントのログは使わない", 1, b_other_agent, "返答がありません")
@@ -495,27 +469,25 @@ case("レビュアー以外のサブエージェントのログは使わない",
 
 def b_agy_other():
     c1 = commit()
-    claude_log("code-reviewer", none(B, c1))
-    agy_log("performance-reviewer", none(B, c1), "あなたは code-implementer です。レビューの performance-reviewer へ渡します。")
+    agy_log("code-reviewer", none(B, c1), "あなたは code-implementer です。レビューの code-reviewer へ渡します。")
 
 
-case("Antigravity の実装者の依頼文にレビュアーの名前があっても使わない", 1, b_agy_other, "performance-reviewer の返答がありません")
+case("Antigravity の実装者の依頼文にレビュアーの名前があっても使わない", 1, b_agy_other, "返答がありません")
 
 case("CI の記録がない", 1, b_no_records, "CI")
 def b_agy_truncated():
     c1 = commit()
-    claude_log("code-reviewer", none(B, c1))
-    agy_log("performance-reviewer", none(B, c1) + "x" * 20 + "\n<truncated 753 bytes>")
+    claude_log("security-reviewer", none(B, c1))
+    agy_log("code-reviewer", none(B, c1) + "x" * 20 + "\n<truncated 753 bytes>")
 
 
-case("Antigravity のログで切れた返答は使わない", 1, b_agy_truncated, ("performance-reviewer の返答がありません", "Antigravity のログで切れている"))
+case("Antigravity のログで切れた返答は使わない", 1, b_agy_truncated, ("code-reviewer の返答がありません", "Antigravity のログで切れている"))
 case("引数を渡すと使い方の誤り", 2, b_clean, "使い方", args=("x",))
 
 # ---- 範囲の行の許す形と、使えない返答 ----
 def b_range_decor():
     c1 = commit()
     claude_log("code-reviewer", f"指摘なし\n\n**範囲: {B}..{c1}**。\n")
-    claude_log("performance-reviewer", f"指摘なし\n\n- 範囲: {B}..{c1}\n")
 
 
 case("範囲の行の末尾の句読点と装飾は許す", 0, b_range_decor)
@@ -525,7 +497,6 @@ def sec_bad(text_fn, **kw):
     def build():
         c1 = commit()
         claude_log("code-reviewer", none(B, c1))
-        claude_log("performance-reviewer", none(B, c1))
         claude_log("security-reviewer", text_fn(c1), **kw)
     return build
 
@@ -541,7 +512,6 @@ case("security だけの使えない返答: 空", 1, sec_bad(lambda c1: ""), "�
 def b_relaunch_same_head():
     c1 = commit()
     claude_log("code-reviewer", none(B, c1))
-    claude_log("performance-reviewer", none(B, c1))
     c2 = commit()
     claude_log("code-reviewer", none(c1, c2))
     claude_log("security-reviewer", "指摘なし\n")
@@ -554,10 +524,8 @@ case("同じ HEAD での起動し直しがあれば、使えない返答は止�
 def b_relaunch_whole():
     c1 = commit()
     claude_log("code-reviewer", "指摘なし\n")
-    claude_log("performance-reviewer", none(B, c1))
     c2 = commit()
     claude_log("code-reviewer", none(B, c2))
-    claude_log("performance-reviewer", none(B, c2))
 
 
 case("1 回目の全体の範囲の、より新しい返答があれば、使えない返答は止めない", 0, b_relaunch_whole)
@@ -566,7 +534,6 @@ case("1 回目の全体の範囲の、より新しい返答があれば、使え
 def b_not_excused_later_round():
     c1 = commit()
     claude_log("code-reviewer", none(B, c1))
-    claude_log("performance-reviewer", none(B, c1))
     claude_log("security-reviewer", "指摘なし\n")
     c2 = commit()
     claude_log("code-reviewer", none(c1, c2))
@@ -579,7 +546,6 @@ case("後の回の返答では、使えない返答を許さない", 1, b_not_ex
 def b_other_kind_not_excused():
     c1 = commit()
     claude_log("code-reviewer", none(B, c1))
-    claude_log("performance-reviewer", none(B, c1))
     claude_log("security-reviewer", "指摘なし\n")
     claude_log("code-reviewer", none(B, c1))
 
@@ -592,7 +558,6 @@ def b_before_oldest_commit():
     saved = clock[0]
     clock[0] -= timedelta(hours=1)
     claude_log("code-reviewer", none(B, c1))
-    claude_log("performance-reviewer", none(B, c1))
     clock[0] = saved
 
 
@@ -602,7 +567,6 @@ case("最古のコミットより前に始まったログは使わない", 1, b_
 def b_no_path_in_prompt():
     c1 = commit()
     claude_log("code-reviewer", none(B, c1), prompt="レビューしてください")
-    claude_log("performance-reviewer", none(B, c1), prompt=f"ワークツリー: {work}-2")
 
 
 case("依頼文にこのワークツリーの絶対パスがないログは使わない", 1, b_no_path_in_prompt, "返答がありません")
@@ -613,7 +577,6 @@ case("依頼文にこのワークツリーの絶対パスがないログは使�
 def b_mid_utterance():
     c1 = commit()
     claude_log("code-reviewer", [rep(B, c1, finding("R-1", "High", "ts/a.ts:1")), none(B, c1)])
-    claude_log("performance-reviewer", none(B, c1))
 
 
 case("途中の発話の止める指摘も読む（Claude Code）", 1, b_mid_utterance, "[R-1] High ts/a.ts:1")
@@ -622,7 +585,6 @@ case("途中の発話の止める指摘も読む（Claude Code）", 1, b_mid_utt
 def b_mid_utterance_agy():
     c1 = commit()
     agy_log("code-reviewer", [rep(B, c1, finding("R-1", "High", "ts/a.ts:1")), none(B, c1)])
-    claude_log("performance-reviewer", none(B, c1))
 
 
 case("途中の send_message の止める指摘も読む（Antigravity）", 1, b_mid_utterance_agy, "[R-1] High ts/a.ts:1")
@@ -631,7 +593,6 @@ case("途中の send_message の止める指摘も読む（Antigravity）", 1, b
 def b_mid_chatter():
     c1 = commit()
     claude_log("code-reviewer", ["差分を読みます。範囲: origin/main..HEAD を見ます。", none(B, c1)])
-    claude_log("performance-reviewer", none(B, c1))
 
 
 case("範囲の行のない途中の発話は返答にしない", 0, b_mid_chatter)
@@ -640,23 +601,20 @@ case("範囲の行のない途中の発話は返答にしない", 0, b_mid_chatt
 def b_same_head_other_base():
     c1 = commit()
     claude_log("code-reviewer", none(B, c1))
-    claude_log("performance-reviewer", none(B, c1))
     c2 = commit()
-    claude_log("performance-reviewer", rep(B, c2, finding("P-1", "High", "ts/a.ts:2")))
+    claude_log("security-reviewer", rep(B, c2, finding("S-1", "High", "ts/a.ts:2")))
     claude_log("code-reviewer", none(c1, c2))
 
 
-case("同じ HEAD の返答は、base が違っても、その回の指摘に入れる", 1, b_same_head_other_base, "[P-1] High ts/a.ts:2")
+case("同じ HEAD の返答は、base が違っても、その回の指摘に入れる", 1, b_same_head_other_base, "[S-1] High ts/a.ts:2")
 
 
 def b_uncounted_security():
     c1 = commit()
     claude_log("code-reviewer", none(B, c1))
-    claude_log("performance-reviewer", none(B, c1))
     claude_log("security-reviewer", rep(B, c1, finding("S-1", "High", "ts/a.ts:3")))
     c2 = commit()
     claude_log("code-reviewer", none(B, c2))
-    claude_log("performance-reviewer", none(B, c2))
 
 
 case("数えない回で止める指摘を出した種類は、新しい 1 回目にも返答が要る", 1, b_uncounted_security, "数えない回の security-reviewer が止める指摘 [S-1] High")
@@ -673,7 +631,6 @@ case("数えない回の種類が新しい 1 回目にも返答すれば通る",
 def b_downgrade():
     c1 = commit()
     claude_log("code-reviewer", rep(B, c1, finding("R-1", "High", "ts/a.ts:1")))
-    claude_log("performance-reviewer", none(B, c1))
     c2 = commit()
     claude_log("code-reviewer", rep(c1, c2, "[R-1] 格下げ ts/a.ts:1 実害が小さい 振り分け: drop"))
 
@@ -685,7 +642,6 @@ def downgrade_bad(verdict, kind="code-reviewer", sev="High"):
     def build():
         c1 = commit()
         claude_log("code-reviewer", none(B, c1) if kind != "code-reviewer" else rep(B, c1, finding("R-1", sev, "ts/a.ts:1")))
-        claude_log("performance-reviewer", none(B, c1))
         if kind == "security-reviewer":
             claude_log("security-reviewer", rep(B, c1, finding("S-1", sev, "ts/a.ts:1")))
         c2 = commit()
@@ -710,7 +666,6 @@ def b_heading_forms():
         "[R-4] ts/a.ts:4\n重大度: Low\n問題: d\n振り分け: drop（x）",
     ]
     claude_log("code-reviewer", rep(B, c1, *blocks))
-    claude_log("performance-reviewer", none(B, c1))
 
 
 case("番号つき、【】、「重大度:」つきの見出しを読む", 0, b_heading_forms, ("- [R-1] drop ts/a.ts:1", "- [R-2] drop ts/a.ts:2", "- [R-3] issue ts/a.ts:3", "- [R-4] drop ts/a.ts:4"))
@@ -719,7 +674,6 @@ case("番号つき、【】、「重大度:」つきの見出しを読む", 0, b
 def b_heading_forms_high():
     c1 = commit()
     claude_log("code-reviewer", rep(B, c1, "[R-1] ts/a.ts:1\n重大度: High\n問題: a"))
-    claude_log("performance-reviewer", none(B, c1))
 
 
 case("「重大度:」が次の行にある High も読んで止める", 1, b_heading_forms_high, "[R-1] High ts/a.ts:1")
@@ -728,7 +682,6 @@ case("「重大度:」が次の行にある High も読んで止める", 1, b_he
 def b_prose():
     c1 = commit()
     claude_log("code-reviewer", f"指摘なし\nR-1 は Low です。\nR-1 は High ではありません。\n{rng(B, c1)}\n")
-    claude_log("performance-reviewer", none(B, c1))
 
 
 case("散文の「R-1 は Low です」「R-1 は High ではありません」では止めない", 0, b_prose)
@@ -737,7 +690,6 @@ case("散文の「R-1 は Low です」「R-1 は High ではありません」�
 def b_problem_count():
     c1 = commit()
     claude_log("code-reviewer", rep(B, c1, finding("R-1", "Low", "ts/a.ts:1", "drop"), "問題: 見出しのない指摘"))
-    claude_log("performance-reviewer", none(B, c1))
 
 
 case("「問題:」の行の数が見出しの数と違う", 1, b_problem_count, "数が合いません")
@@ -746,7 +698,6 @@ case("「問題:」の行の数が見出しの数と違う", 1, b_problem_count,
 def b_none_and_heading():
     c1 = commit()
     claude_log("code-reviewer", rep(B, c1, "指摘なし", finding("R-1", "Low", "ts/a.ts:1", "drop")))
-    claude_log("performance-reviewer", none(B, c1))
 
 
 case("「指摘なし」と指摘の見出しが両方ある", 1, b_none_and_heading, "両方あります")
@@ -755,7 +706,6 @@ case("「指摘なし」と指摘の見出しが両方ある", 1, b_none_and_hea
 def b_unknown_unresolved():
     c1 = commit()
     claude_log("code-reviewer", none(B, c1))
-    claude_log("performance-reviewer", none(B, c1))
     c2 = commit()
     claude_log("code-reviewer", rep(c1, c2, "[R-9] 未解決 ts/a.ts:1 新しく見つけた"))
 
@@ -766,7 +716,6 @@ case("知らない ID への未解決", 1, b_unknown_unresolved, "知らない I
 def b_duplicate_id():
     c1 = commit()
     claude_log("code-reviewer", rep(B, c1, finding("R-1", "High", "ts/a.ts:1")))
-    claude_log("performance-reviewer", none(B, c1))
     c2 = commit()
     claude_log("code-reviewer", rep(c1, c2, "[R-1] 解決済み ts/a.ts:1 直した", finding("R-1", "High", "ts/b.ts:9")))
 
