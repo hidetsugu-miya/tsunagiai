@@ -21,7 +21,7 @@ case "$abs" in
     ;;
   "$root"/e2e/*.ts|"$root"/wdio.conf.ts)
     # E2E の固定スリープ再導入・増加、waitforInterval 劣化、spec 肥大化を編集直後に止める（#1980）。
-    [ -x "$root/.agents/tools/check-e2e-speed.sh" ] && { out=$("$root/.agents/tools/check-e2e-speed.sh" 2>&1) || { echo "$out" >&2; exit 2; }; }
+    [ -x "$root/.agents/tools/check-e2e-speed.sh" ] && { out=$(cd "$root" && "$root/.agents/tools/check-e2e-speed.sh" 2>&1) || { echo "$out" >&2; exit 2; }; }
     ;;
 esac
 case "$abs" in
