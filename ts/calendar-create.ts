@@ -348,9 +348,10 @@ function openForm(init: Initial, edit: Editing | null, calendar: { account: stri
     for (const [i, address] of guests.entries()) {
       const chip = tag("span", "mail-reply-chip");
       chip.title = address;
-      const remove = tag("button", "mail-reply-chip-x", "×");
+      const remove = tag("button", "icon-btn mail-reply-chip-x");
       remove.type = "button";
       remove.setAttribute("aria-label", `${address} を外す`);
+      remove.innerHTML = CLOSE_SVG;
       remove.onclick = () => {
         guests.splice(i, 1);
         drawGuests();

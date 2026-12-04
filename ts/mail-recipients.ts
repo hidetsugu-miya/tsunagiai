@@ -1,6 +1,7 @@
 // The recipient rows of a mail being written (M-10, M-11): the chips of To, Cc and Bcc, the field that adds one, and the words that open Cc and Bcc.
 import type { Recipient } from "./bindings/Recipient";
 import { $, composing, tag } from "./dom.js";
+import { CLOSE_SVG } from "./icons.js";
 
 export type Kind = "to" | "cc" | "bcc";
 const KINDS: Kind[] = ["to", "cc", "bcc"];
@@ -51,9 +52,10 @@ export function recipientRows(prefix: string) {
     for (const [i, p] of people[kind].entries()) {
       const chip = tag("span", "mail-reply-chip");
       chip.title = p.mailbox;
-      const remove = tag("button", "mail-reply-chip-x", "×");
+      const remove = tag("button", "icon-btn mail-reply-chip-x");
       remove.type = "button";
       remove.setAttribute("aria-label", `${p.label} を外す`);
+      remove.innerHTML = CLOSE_SVG;
       remove.onclick = () => {
         people[kind].splice(i, 1);
         drawChips(kind);
