@@ -3,7 +3,7 @@
 //! A-8 adds the project list and the terminals of Orca (closed through the CLI, and mirrored for this machine). A saved environment streams them instead (A-12, `orca_stream.rs`).
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
     io::Read,
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -1551,32 +1551,54 @@ fn command_word(text: &str) -> Result<String, String> {
 /// The command that is typed into the shell of the new terminal: `claude` with the plugin of `plugin` (`--plugin-dir`; the plugin of A-45, or the one of the language servers, #1242) and, when there is one, the first instruction (`claude [prompt]`). The command line holds fixed words and paths only; the first instruction is in the file `prompt_file` of the PC that `claude` runs on, which the command reads and deletes (`PROMPT_WORDS`), so no shell reads it, whatever the login shell is (fish reads a backslash inside single quotes as an escape), and no limit of the length of a line holds it (a hand-over may be 100,000 characters).
 /// With no instruction on this machine the command is `claude --plugin-dir '{folder}'`, the folder's path in single quotes because it holds a space (`Application Support`). In every other case it is `sh -c '{script}' sh {file}` (on this machine with the folder after the file): the script has no single quote and no backslash.
 /// On a saved environment's PC the command begins with `exec` and the script asks the `remote/tsunagiai-mcp` that the app put there (A-33) for the plugin's folder (`--preview-plugin`, or `--lsp-plugin`) (`</dev/null`: a program of an older version that serves in place of printing would wait for the terminal's input), and starts `claude` with it; a PC without that program, or whose program cannot write the folder, starts `claude` with no plugin, as it did before the plugin.
-fn claude_command(plugin: PluginAt<'_>, prompt_file: Option<&str>) -> Result<String, String> {
+fn claude_command(
+    plugin: PluginAt<'_>,
+    prompt_file: Option<&str>,
+    name: Option<&str>,
+) -> Result<String, String> {
     let file = prompt_file.map(command_word).transpose()?;
+    let name = name.map(command_word).transpose()?;
+    // The name (A-59) is a word after the file, which the script reads as `$n`; `-n` gives it to `claude` before the `--` of the prompt.
+    let (take, option, tail) = match &name {
+        Some(name) => (" n=\"$3\";", " -n \"$n\"", format!(" {name}")),
+        None => ("", "", String::new()),
+    };
     match plugin {
         PluginAt::Here(dir) => {
             let dir = command_word(&dir.to_string_lossy())?;
             let Some(file) = file else {
-                return Ok(format!("claude --plugin-dir {dir}"));
+                return Ok(match name {
+                    Some(name) => format!("claude --plugin-dir {dir} -n {name}"),
+                    None => format!("claude --plugin-dir {dir}"),
+                });
             };
             let script = format!(
-                "d=\"$1\"; f=\"$2\"; {PROMPT_WORDS}; exec claude --plugin-dir \"$d\" \"$@\""
+                "d=\"$1\"; f=\"$2\";{take} {PROMPT_WORDS}; exec claude --plugin-dir \"$d\"{option} \"$@\""
             );
             Ok(format!(
-                "sh -c {} sh {dir} {file}",
+                "sh -c {} sh {dir} {file}{tail}",
                 crate::claude_code::sh_quote(&script)
             ))
         }
         PluginAt::OnServer(kind) => {
             let program = crate::formation_remote::program_path();
             let flag = kind.flag();
+            // `n` is the second word here, so a name with no prompt passes an empty file word.
+            let take = take.replace("$3", "$2");
             let script = format!(
-                "f=\"$1\"; {PROMPT_WORDS}; m=\"{program}\"; d=; [ ! -x \"$m\" ] || d=$(\"$m\" {flag} 2>/dev/null </dev/null); if [ -n \"$d\" ]; then exec claude --plugin-dir \"$d\" \"$@\"; else exec claude \"$@\"; fi"
+                "f=\"$1\";{take} {PROMPT_WORDS}; m=\"{program}\"; d=; [ ! -x \"$m\" ] || d=$(\"$m\" {flag} 2>/dev/null </dev/null); if [ -n \"$d\" ]; then exec claude --plugin-dir \"$d\"{option} \"$@\"; else exec claude{option} \"$@\"; fi"
             );
+            let words = match (file, name) {
+                (file, Some(_)) => format!(
+                    " {}{tail}",
+                    file.unwrap_or_else(|| crate::claude_code::sh_quote(""))
+                ),
+                (Some(file), None) => format!(" {file}"),
+                (None, None) => String::new(),
+            };
             Ok(format!(
-                "exec sh -c {} sh{}",
-                crate::claude_code::sh_quote(&script),
-                file.map(|file| format!(" {file}")).unwrap_or_default()
+                "exec sh -c {} sh{words}",
+                crate::claude_code::sh_quote(&script)
             ))
         }
     }
@@ -1588,6 +1610,7 @@ fn launch_command(
     prompt: Option<&str>,
     environment: Option<&str>,
     kind: PluginKind,
+    name: Option<&str>,
 ) -> Result<String, String> {
     let plugin_dir = match environment {
         Some(_) => None,
@@ -1614,6 +1637,7 @@ fn launch_command(
             .as_deref()
             .map_or(PluginAt::OnServer(kind), PluginAt::Here),
         prompt_file.as_deref(),
+        name,
     )
 }
 
@@ -2038,12 +2062,13 @@ fn read_lines(handle: &str, environment: Option<&str>) -> Result<Vec<String>, St
     }
 }
 
-/// Starts Claude in the worktree at `path`, with `prompt` as its first prompt when there is one (A-9; the Orca screen starts it with none), and the plugin `kind`. The prompt goes in a file of the worktree that the command reads and deletes (`launch_command`), never into the command line.
+/// Starts Claude in the worktree at `path`, with `prompt` as its first prompt when there is one (A-9; the Orca screen starts it with none), the plugin `kind`, and the session name `name` when there is one (`claude -n`, A-59). The prompt goes in a file of the worktree that the command reads and deletes (`launch_command`), never into the command line.
 fn launch(
     path: &str,
     prompt: Option<&str>,
     environment: Option<&str>,
     kind: PluginKind,
+    name: Option<&str>,
 ) -> Result<OrcaStarted, String> {
     if let Some(text) = prompt {
         check_text(text)?;
@@ -2054,7 +2079,7 @@ fn launch(
     } else {
         check_start(path, environment)?;
     }
-    let command = launch_command(path, prompt, environment, kind)?;
+    let command = launch_command(path, prompt, environment, kind, name)?;
     write(&launch_args(path, &command, environment)).map(|result| launched_of(&result))
 }
 
@@ -2064,7 +2089,42 @@ pub(crate) fn launch_lsp(
     prompt: &str,
     environment: Option<&str>,
 ) -> Result<OrcaStarted, String> {
-    launch(path, Some(prompt), environment, PluginKind::Lsp)
+    launch(path, Some(prompt), environment, PluginKind::Lsp, None)
+}
+
+/// Starts the teammate of A-59 in the worktree at `path`: Claude with the plugin of A-45, the session name `name` (`claude -n`, so that `ListAgents` and `SendMessage` of Claude Code find it) and `prompt` as its first prompt. The caller (`teammate`) checked `prompt` and `name`. Call it in a thread of `blocking`.
+pub(crate) fn launch_teammate(
+    path: &str,
+    prompt: &str,
+    name: &str,
+    environment: Option<&str>,
+) -> Result<OrcaStarted, String> {
+    launch(
+        path,
+        Some(prompt),
+        environment,
+        PluginKind::Preview,
+        Some(name),
+    )
+}
+
+/// The paths of the worktrees where a Claude session runs (a row of `rows_of` whose agent is `claude`), with no `/` at their end: the sessions of A-59 `project_group_start` finds to leave alone.
+fn claude_paths_of(rows: &[OrcaRow]) -> BTreeSet<String> {
+    rows.iter()
+        .filter(|row| row.agent.as_deref() == Some("claude"))
+        .map(|row| {
+            let cut = row.path.trim_end_matches('/');
+            if cut.is_empty() { "/" } else { cut }.to_owned()
+        })
+        .collect()
+}
+
+/// The worktrees of `environment` (`None`: this Mac) where a Claude session runs, read just now from the list of Orca (A-59, #1941). A list that cannot be read is the error, so that nothing is started on a guess. Call it in a thread of `blocking`.
+pub(crate) fn claude_paths(environment: Option<&str>) -> Result<BTreeSet<String>, String> {
+    check_listed(environment)?;
+    let (ps, terminals) = read_lists(environment, true);
+    let rows = rows_of(&ps.map_err(message_of)?, &terminals.map_err(message_of)?);
+    Ok(claude_paths_of(&rows))
 }
 
 /// Whether the terminal `handle` (a Claude session's or a plain one) is in the list of its target read just now. A list that cannot be read, or a handle that is none, is no: the caller then starts afresh, and that start says why it cannot.
@@ -2444,7 +2504,7 @@ fn handoff(
 ) -> Result<OrcaStarted, String> {
     let text = compose(&handoff_instruction(instruction, files)?, summary, context)?;
     let OrcaDestination::New { path } = destination;
-    launch(path, Some(&text), environment, PluginKind::Preview)
+    launch(path, Some(&text), environment, PluginKind::Preview, None)
 }
 
 /// Closes the tab of an Orca terminal; `ptyKilled` is not looked at. When the close of the tab answers `terminal_handle_stale` (which Orca also answers for a terminal that runs) or `tab_not_found` (which it answers for a terminal that ended), the terminal is closed again with no `--tab`, once; any failure of that, `terminal_handle_stale` too, is an error, and the tab stays, except `tab_not_found`: the tab is gone.
@@ -2971,7 +3031,16 @@ pub async fn orca_send(
 /// Starts Claude in the worktree at `path` with no first prompt (the plus of the work pane, A-16). The answer is the session as Orca's reply names it.
 #[tauri::command]
 pub async fn orca_start(path: String, environment: Option<String>) -> Result<OrcaStarted, String> {
-    blocking(move || launch(&path, None, environment.as_deref(), PluginKind::Preview)).await?
+    blocking(move || {
+        launch(
+            &path,
+            None,
+            environment.as_deref(),
+            PluginKind::Preview,
+            None,
+        )
+    })
+    .await?
 }
 
 /// Opens a plain terminal in the worktree at `path` (the plus of the work pane, A-16). The answer is the terminal as Orca's reply names it (its `handle`; no pane key).
@@ -6275,10 +6344,10 @@ mod tests {
     fn the_command_of_this_machine_holds_the_plugin_folder_and_the_prompt_file_and_never_the_prompt(
     ) {
         assert_eq!(
-            claude_command(PluginAt::Here(Path::new(DIR)), None).unwrap(),
+            claude_command(PluginAt::Here(Path::new(DIR)), None, None).unwrap(),
             "claude --plugin-dir '/c/Application Support/jp.mysis.tsunagiai/preview-plugin'"
         );
-        let command = claude_command(PluginAt::Here(Path::new(DIR)), Some(FILE)).unwrap();
+        let command = claude_command(PluginAt::Here(Path::new(DIR)), Some(FILE), None).unwrap();
         let script = script_of(
             &command,
             "sh -c '",
@@ -6289,7 +6358,7 @@ mod tests {
         assert!(script.contains("exec claude --plugin-dir"), "{script}");
         // A quote in a path is closed, escaped and opened again, as every shell reads it.
         assert_eq!(
-            claude_command(PluginAt::Here(Path::new("/c/it's/p")), None).unwrap(),
+            claude_command(PluginAt::Here(Path::new("/c/it's/p")), None, None).unwrap(),
             r"claude --plugin-dir '/c/it'\''s/p'"
         );
     }
@@ -6299,15 +6368,15 @@ mod tests {
     {
         for bad in ["/c/a\\b", "/c/a\\'b", "/c/a\nb", "/c/a\tb", "/c/a\u{1b}b"] {
             assert!(
-                claude_command(PluginAt::Here(Path::new(bad)), None).is_err(),
+                claude_command(PluginAt::Here(Path::new(bad)), None, None).is_err(),
                 "{bad:?}"
             );
             assert!(
-                claude_command(PluginAt::Here(Path::new(DIR)), Some(bad)).is_err(),
+                claude_command(PluginAt::Here(Path::new(DIR)), Some(bad), None).is_err(),
                 "{bad:?}"
             );
             assert!(
-                claude_command(PluginAt::OnServer(PluginKind::Preview), Some(bad)).is_err(),
+                claude_command(PluginAt::OnServer(PluginKind::Preview), Some(bad), None).is_err(),
                 "{bad:?}"
             );
         }
@@ -6316,7 +6385,7 @@ mod tests {
     #[test]
     fn the_command_of_a_saved_environment_asks_its_own_program_for_the_plugin_and_has_no_quote_inside_its_script(
     ) {
-        let command = claude_command(PluginAt::OnServer(PluginKind::Preview), None).unwrap();
+        let command = claude_command(PluginAt::OnServer(PluginKind::Preview), None, None).unwrap();
         let script = script_of(&command, "exec sh -c '", "' sh");
         assert!(!script.contains('\'') && !script.contains('\\'), "{script}");
         assert!(
@@ -6332,7 +6401,7 @@ mod tests {
         );
         // The file of the prompt follows the script as its argument, and no text of a prompt is in the line.
         let with_file =
-            claude_command(PluginAt::OnServer(PluginKind::Preview), Some(FILE)).unwrap();
+            claude_command(PluginAt::OnServer(PluginKind::Preview), Some(FILE), None).unwrap();
         assert_eq!(
             with_file,
             format!("{command} '/w/example app/.orca/drops/prompt-0123.txt'")
@@ -6341,7 +6410,7 @@ mod tests {
 
     #[test]
     fn the_command_of_the_language_servers_asks_the_program_for_its_own_plugin() {
-        let command = claude_command(PluginAt::OnServer(PluginKind::Lsp), None).unwrap();
+        let command = claude_command(PluginAt::OnServer(PluginKind::Lsp), None, None).unwrap();
         let script = script_of(&command, "exec sh -c '", "' sh");
         assert!(
             script.contains("\"$m\" --lsp-plugin 2>/dev/null </dev/null"),
@@ -6349,7 +6418,7 @@ mod tests {
         );
         assert!(!script.contains("--preview-plugin"), "{script}");
         // Only the flag differs from the command of the other plugin.
-        let preview = claude_command(PluginAt::OnServer(PluginKind::Preview), None).unwrap();
+        let preview = claude_command(PluginAt::OnServer(PluginKind::Preview), None, None).unwrap();
         assert_eq!(command.replace("--lsp-plugin", "--preview-plugin"), preview);
     }
 
@@ -6478,7 +6547,8 @@ mod tests {
         for shell in shells() {
             let place = place("here", None, Some(NASTY));
             let file = place.file.display().to_string();
-            let command = claude_command(PluginAt::Here(Path::new(DIR)), Some(&file)).unwrap();
+            let command =
+                claude_command(PluginAt::Here(Path::new(DIR)), Some(&file), None).unwrap();
             assert_eq!(
                 words_of(shell, &command, &place),
                 ["--plugin-dir", DIR, "--", NASTY],
@@ -6504,7 +6574,7 @@ mod tests {
                 "{shell}"
             );
             // With no prompt there is no file, and the command is `claude` alone.
-            let plain = claude_command(PluginAt::Here(Path::new(DIR)), None).unwrap();
+            let plain = claude_command(PluginAt::Here(Path::new(DIR)), None, None).unwrap();
             assert_eq!(
                 words_of(shell, &plain, &place),
                 ["--plugin-dir", DIR],
@@ -6526,7 +6596,8 @@ mod tests {
             assert_eq!(
                 words_of(
                     shell,
-                    &claude_command(PluginAt::OnServer(PluginKind::Preview), Some(&file)).unwrap(),
+                    &claude_command(PluginAt::OnServer(PluginKind::Preview), Some(&file), None)
+                        .unwrap(),
                     &place
                 ),
                 ["--plugin-dir", dir, "--", NASTY],
@@ -6535,13 +6606,87 @@ mod tests {
             assert_eq!(
                 words_of(
                     shell,
-                    &claude_command(PluginAt::OnServer(PluginKind::Preview), None).unwrap(),
+                    &claude_command(PluginAt::OnServer(PluginKind::Preview), None, None).unwrap(),
                     &place
                 ),
                 ["--plugin-dir", dir],
                 "{shell}"
             );
             std::fs::remove_dir_all(&place.root).unwrap();
+        }
+    }
+
+    /// A session name with what a shell reads: quotes, `$`, a glob, a command substitution and spaces (no backslash, no control character: `teammate::check_name` refuses them).
+    const NAMED: &str = "it's \"a\" $HOME `date` $(date) * ~ ; touch /tmp/pwned-name ; echo";
+
+    #[test]
+    fn the_shell_starts_claude_with_the_name_before_the_prompt_whichever_shell_it_is() {
+        let prints = "[ \"$1\" = --preview-plugin ] || exit 2; echo \"$HOME/Library/Application Support/jp.mysis.tsunagiai/preview-plugin\"";
+        let dir = "HOME/Library/Application Support/jp.mysis.tsunagiai/preview-plugin";
+        for shell in shells() {
+            let place = place("named", Some(prints), Some(NASTY));
+            let file = place.file.display().to_string();
+            let here = |file: Option<&str>| {
+                claude_command(PluginAt::Here(Path::new(DIR)), file, Some(NAMED)).unwrap()
+            };
+            let server = |file: Option<&str>| {
+                claude_command(PluginAt::OnServer(PluginKind::Preview), file, Some(NAMED)).unwrap()
+            };
+            assert_eq!(
+                words_of(shell, &here(Some(&file)), &place),
+                ["--plugin-dir", DIR, "-n", NAMED, "--", NASTY],
+                "{shell}"
+            );
+            // The command reads the file and deletes it, so it is written again for each run.
+            std::fs::write(&place.file, NASTY).unwrap();
+            assert_eq!(
+                words_of(shell, &server(Some(&file)), &place),
+                ["--plugin-dir", dir, "-n", NAMED, "--", NASTY],
+                "{shell}"
+            );
+            // With no prompt (no file, or an empty word for it) the name is still passed.
+            assert_eq!(
+                words_of(shell, &here(None), &place),
+                ["--plugin-dir", DIR, "-n", NAMED],
+                "{shell}"
+            );
+            assert_eq!(
+                words_of(shell, &server(None), &place),
+                ["--plugin-dir", dir, "-n", NAMED],
+                "{shell}"
+            );
+            assert!(!Path::new("/tmp/pwned-name").exists());
+            std::fs::remove_dir_all(&place.root).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_name_is_a_word_of_the_command_after_the_file_and_the_script_has_no_quote_or_backslash() {
+        let command =
+            claude_command(PluginAt::Here(Path::new(DIR)), Some(FILE), Some("mate")).unwrap();
+        let script = script_of(
+            &command,
+            "sh -c '",
+            "' sh '/c/Application Support/jp.mysis.tsunagiai/preview-plugin' '/w/example app/.orca/drops/prompt-0123.txt' 'mate'",
+        );
+        assert!(!script.contains('\'') && !script.contains('\\'), "{script}");
+        assert!(script.contains("-n \"$n\""), "{script}");
+        assert_eq!(
+            claude_command(PluginAt::Here(Path::new(DIR)), None, Some("it's")).unwrap(),
+            r"claude --plugin-dir '/c/Application Support/jp.mysis.tsunagiai/preview-plugin' -n 'it'\''s'"
+        );
+        // On a saved environment's PC the name is the second word, and a missing prompt is an empty first word.
+        let remote =
+            claude_command(PluginAt::OnServer(PluginKind::Preview), None, Some("mate")).unwrap();
+        let script = script_of(&remote, "exec sh -c '", "' sh '' 'mate'");
+        assert!(!script.contains('\'') && !script.contains('\\'), "{script}");
+        assert!(script.contains("n=\"$2\""), "{script}");
+        assert_eq!(script.matches("-n \"$n\"").count(), 2, "{script}");
+        for bad in ["a\\b", "a\nb"] {
+            assert!(
+                claude_command(PluginAt::Here(Path::new(DIR)), None, Some(bad)).is_err(),
+                "{bad:?}"
+            );
         }
     }
 
@@ -6555,7 +6700,8 @@ mod tests {
             assert_eq!(
                 words_of(
                     shell,
-                    &claude_command(PluginAt::OnServer(PluginKind::Preview), Some(&file)).unwrap(),
+                    &claude_command(PluginAt::OnServer(PluginKind::Preview), Some(&file), None)
+                        .unwrap(),
                     &missing
                 ),
                 ["--", NASTY],
@@ -6563,7 +6709,7 @@ mod tests {
             );
             assert!(words_of(
                 shell,
-                &claude_command(PluginAt::OnServer(PluginKind::Preview), None).unwrap(),
+                &claude_command(PluginAt::OnServer(PluginKind::Preview), None, None).unwrap(),
                 &missing
             )
             .is_empty());
@@ -6574,7 +6720,8 @@ mod tests {
             assert_eq!(
                 words_of(
                     shell,
-                    &claude_command(PluginAt::OnServer(PluginKind::Preview), Some(&file)).unwrap(),
+                    &claude_command(PluginAt::OnServer(PluginKind::Preview), Some(&file), None)
+                        .unwrap(),
                     &fails
                 ),
                 ["--", "go"],
@@ -6586,7 +6733,7 @@ mod tests {
             assert!(
                 words_of(
                     shell,
-                    &claude_command(PluginAt::OnServer(PluginKind::Preview), None).unwrap(),
+                    &claude_command(PluginAt::OnServer(PluginKind::Preview), None, None).unwrap(),
                     &serves
                 )
                 .is_empty(),
@@ -7385,6 +7532,30 @@ mod tests {
         let only = json!({"worktrees": [worktree("/home/e", "box", "t2:l2")]});
         assert!(rows_of(&only, &terminals).is_empty());
         assert!(projects_of(&only, &[], &[]).is_empty());
+    }
+
+    #[test]
+    fn the_claude_paths_are_the_worktrees_of_the_claude_rows_only() {
+        let agent = |pane: &str, kind: &str| json!({"paneKey": pane, "parentPaneKey": null, "hasLivePty": true, "state": "done", "agentType": kind});
+        let worktree = |path: &str, agents: Vec<Value>| {
+            json!({"path": path, "repo": "alpha", "repoId": "ra", "displayName": "main", "hostId": "local",
+                   "isArchived": false, "sidebarStatus": "inactive", "lastActivityAt": 1_000, "agents": agents})
+        };
+        let mut dead = agent("t4:l4", "claude");
+        dead["hasLivePty"] = json!(false);
+        let doc = json!({"worktrees": [
+            worktree("/work/a/", vec![agent("t1:l1", "claude")]),
+            worktree("/work/b", vec![agent("t2:l2", "codex")]),
+            worktree("/work/c", vec![dead]),
+            worktree("/work/d", vec![]),
+            worktree("/work/e", vec![agent("t3:l3", "claude"), agent("t5:l5", "claude")]),
+        ]});
+        let paths = claude_paths_of(&rows_of(&doc, &Value::Null));
+        assert_eq!(
+            paths.into_iter().collect::<Vec<_>>(),
+            ["/work/a", "/work/e"]
+        );
+        assert!(claude_paths_of(&rows_of(&Value::Null, &Value::Null)).is_empty());
     }
 
     #[test]

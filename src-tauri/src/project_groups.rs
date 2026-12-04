@@ -134,7 +134,7 @@ fn check_text(what: &str, text: &str, max: usize) -> Result<(), String> {
 }
 
 /// The name of a group with the white space at its ends cut: 1 to `MAX_NAME` characters with no control character.
-fn clean_name(name: &str) -> Result<String, String> {
+pub(crate) fn clean_name(name: &str) -> Result<String, String> {
     let name = name.trim();
     check_text("グループ名", name, MAX_NAME)?;
     Ok(name.to_owned())
@@ -149,7 +149,7 @@ fn check_color(color: &str) -> Result<(), String> {
 }
 
 /// An absolute path as it is kept: it starts with `/`, has no control character, no `.` or `..` part and is not too long, and the `/` at its end is cut (the path `/` stays).
-fn clean_path(path: &str) -> Result<String, String> {
+pub(crate) fn clean_path(path: &str) -> Result<String, String> {
     check_text("プロジェクトのパス", path, MAX_PATH)?;
     if !path.starts_with('/') {
         return Err("プロジェクトのパスは絶対パスにしてください".to_owned());
@@ -463,6 +463,28 @@ pub fn run(dir: &Path, caller: Caller, op: &GroupOp) -> Result<Vec<ProjectGroup>
     Ok(visible(&groups, caller))
 }
 
+/// The projects of the group `name` among `groups` (the groups a caller sees, as `run` answers them), or that there is no such group (A-59, #1941).
+pub(crate) fn projects_in(
+    groups: &[ProjectGroup],
+    name: &str,
+) -> Result<Vec<GroupProject>, String> {
+    let name = clean_name(name)?;
+    groups
+        .iter()
+        .find(|g| g.name == name)
+        .map(|g| g.projects.clone())
+        .ok_or_else(|| missing(&name))
+}
+
+/// The projects of the group `name` that `caller` sees: all of them for this PC, and for a PC of a saved environment its own (A-59, #1941).
+pub(crate) fn group_projects(
+    dir: &Path,
+    caller: Caller,
+    name: &str,
+) -> Result<Vec<GroupProject>, String> {
+    projects_in(&run(dir, caller, &GroupOp::List)?, name)
+}
+
 /// All the groups, for the screen.
 fn groups_of(dir: &Path) -> Result<Vec<ProjectGroup>, String> {
     Ok(load(dir)?.groups)
@@ -549,6 +571,37 @@ mod tests {
 
     fn list(dir: &Path, caller: Caller) -> Vec<ProjectGroup> {
         run(dir, caller, &GroupOp::List).unwrap()
+    }
+
+    #[test]
+    fn the_projects_of_a_group_are_what_the_caller_sees_and_a_missing_group_is_refused() {
+        let dir = temp_dir("group-projects");
+        run(&dir, HERE, &set("g", &["/w/a"], None)).unwrap();
+        run(
+            &dir,
+            Caller::This {
+                environment: Some("pc"),
+            },
+            &add("g", "/srv/b"),
+        )
+        .unwrap();
+        run(&dir, HERE, &set("other", &["/w/z"], None)).unwrap();
+        assert_eq!(
+            group_projects(&dir, HERE, " g ").unwrap(),
+            vec![project(None, "/w/a"), project(Some("pc"), "/srv/b")]
+        );
+        assert_eq!(
+            group_projects(&dir, Caller::Pc("pc"), "g").unwrap(),
+            vec![project(Some("pc"), "/srv/b")]
+        );
+        // A PC sees only the groups that hold one of its projects.
+        assert!(group_projects(&dir, Caller::Pc("pc"), "other").is_err());
+        assert_eq!(
+            group_projects(&dir, HERE, "none").unwrap_err(),
+            "グループ「none」はありません"
+        );
+        assert!(group_projects(&dir, HERE, "  ").is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

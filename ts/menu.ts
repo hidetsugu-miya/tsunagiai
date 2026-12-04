@@ -188,7 +188,8 @@ export function openMenu(anchor: Element, items: MenuItem[], options: MenuOption
 
 export function initMenu() {
   document.addEventListener("pointerdown", (e) => {
-    if (!menuEl || (e.target as Element).closest(".menu")) return;
+    // `.project-picker`: the popup of the plus of the Orca screen (ts/orca-project-picker.ts), which is shown with `showMenu` and is not a `.menu`.
+    if (!menuEl || (e.target as Element).closest(".menu, .project-picker")) return;
     const onOutside = menuOnOutside;
     closeMenu();
     onOutside?.();
