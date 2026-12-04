@@ -28,19 +28,19 @@ const freePorts = async (count: number) => {
 
 // The service starts one app for each capability, so the specs are split into ten capabilities and run in ten apps at once.
 // The first nine capabilities name their specs. The tests of the Orca screen are split into four specs (`orca`, `orca-panes`, `orca-files` and `orca-files-views`), each in an app of its own so that none exceeds the 180-second limit (`.agents/rules/e2e.md`).
-// Every spec not named here (a new one included) runs in the last one (`orca-handoff`, `orca-popout` and `calendar-notice` today, ~113 s), leaving room for new specs; when a new spec makes it the longest, name some of its specs in the first nine.
+// Every spec not named here (a new one included) runs in the last one (`slack-thread`, `orca-handoff`, `orca-jira` and `calendar-edit` today, ~83 s), leaving room for new specs; when a new spec makes it the longest, name some of its specs in the first nine.
 // `--spec` replaces the specs of every capability and keeps only their excludes, so a spec given there runs in each app that does not exclude it.
 // `wdio:maxInstances: 1` keeps two workers out of one app.
 const namedSpecs = [
-  ["./e2e/specs/orca-panes.e2e.ts", "./e2e/specs/claude-code.e2e.ts"],
-  ["./e2e/specs/orca.e2e.ts", "./e2e/specs/calendar-claude.e2e.ts"],
-  ["./e2e/specs/orca-files.e2e.ts", "./e2e/specs/calendar-edit.e2e.ts", "./e2e/specs/todo-prompt.e2e.ts"],
-  ["./e2e/specs/orca-files-views.e2e.ts", "./e2e/specs/thread-claude.e2e.ts", "./e2e/specs/thread-attach.e2e.ts"],
-  ["./e2e/specs/slack-list.e2e.ts", "./e2e/specs/footer.e2e.ts", "./e2e/specs/orca-peek.e2e.ts", "./e2e/specs/orca-todo.e2e.ts", "./e2e/specs/error-card.e2e.ts"],
-  ["./e2e/specs/todo.e2e.ts", "./e2e/specs/thread.e2e.ts"],
+  ["./e2e/specs/orca-panes.e2e.ts", "./e2e/specs/calendar-claude.e2e.ts", "./e2e/specs/footer.e2e.ts"],
+  ["./e2e/specs/orca.e2e.ts", "./e2e/specs/error-card.e2e.ts"],
+  ["./e2e/specs/orca-files.e2e.ts", "./e2e/specs/calendar-notice.e2e.ts"],
+  ["./e2e/specs/orca-files-views.e2e.ts", "./e2e/specs/thread-claude.e2e.ts", "./e2e/specs/thread-attach.e2e.ts", "./e2e/specs/orca-todo.e2e.ts", "./e2e/specs/orca-peek.e2e.ts"],
+  ["./e2e/specs/slack-list.e2e.ts", "./e2e/specs/claude-code.e2e.ts"],
+  ["./e2e/specs/todo.e2e.ts", "./e2e/specs/thread.e2e.ts", "./e2e/specs/todo-prompt.e2e.ts"],
   ["./e2e/specs/database.e2e.ts", "./e2e/specs/inbox.e2e.ts"],
   ["./e2e/specs/settings.e2e.ts", "./e2e/specs/orca-definition.e2e.ts", "./e2e/specs/calendar.e2e.ts"],
-  ["./e2e/specs/sidebar.e2e.ts", "./e2e/specs/slack-thread.e2e.ts", "./e2e/specs/orca-jira.e2e.ts"],
+  ["./e2e/specs/sidebar.e2e.ts", "./e2e/specs/orca-popout.e2e.ts"],
 ];
 const appCapability = (specs: { "wdio:specs": string[] } | { "wdio:exclude": string[] }) => ({
   browserName: "tauri",

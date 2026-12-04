@@ -878,7 +878,7 @@ describe("orca: file pane views, git, database and drop (A-22, A-24, A-25, A-27,
   });
 
   it("uses the worktrees read for the next list that opens while they are fresh, and asks again when they are not (A-25)", async () => {
-    await openFiles({ ...branchFixtures({ orca_git_worktrees: gitWorktrees() }), ...timers({ orcaClock: 300 }) });
+    await openFiles({ ...branchFixtures({ orca_git_worktrees: gitWorktrees() }), ...timers({ orcaClock: 1000 }) });
     await waitForCount("#orca-files-tree .orca-file", 4);
     await branchButton().click();
     await waitForCount(".orca-dest-pop .orca-branch-row", 7);
@@ -889,7 +889,7 @@ describe("orca: file pane views, git, database and drop (A-22, A-24, A-25, A-27,
     expect(await callsOf("orca_git_worktrees")).toEqual([{ repo: "proj_example-app", environment: null }]);
     await browser.keys("Escape");
     await expect($(".orca-dest-pop")).not.toExist();
-    await browser.pause(400);
+    await browser.pause(1200);
     await branchButton().click();
     await waitForCount(".orca-dest-pop .orca-branch-row", 7);
     expect(await waitForCalls("orca_git_worktrees", 2)).toHaveLength(2);
@@ -2306,7 +2306,7 @@ describe("orca: file pane views, git, database and drop (A-22, A-24, A-25, A-27,
     });
 
     it("reads the diff shown at once for a change that names its file and not for another, and by the clock as well while the watch is ready (A-24)", async () => {
-      await openStreamed(timers({ orcaClock: 250 }));
+      await openStreamed(timers({ orcaClock: 1000 }));
       await mock("orca_file_diff", diffOfA());
       expect(await rightClickRow("a.rs")).toBe(true);
       await pickItem("差分を表示");

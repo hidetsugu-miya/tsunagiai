@@ -1559,7 +1559,7 @@ describe("slack list", () => {
     expect(await callsOf(thread)).toEqual([]);
     await expect($("#slack-thread")).not.toBeDisplayed();
     // Past the double-click time, a double click on a row opens its thread as before.
-    await browser.pause(400);
+    await browser.pause(600);
     await browser.execute((id) => {
       if (!window.__e2e_once__(id)) return;
       document.querySelector("#slack-feed .feed-open")!.dispatchEvent(new MouseEvent("click", { detail: 2, bubbles: true }));
