@@ -46,23 +46,23 @@
     },
     {
       "id": 4,
-      "name": "added-spec-passes-alone-before-return",
+      "name": "added-spec-is-not-run-before-commit",
       "prompt": "あなたは implement の実行の手順 3 で、実装の担当の返りを受け取るリードです。`.agents/skills/implement/SKILL.md` の手順 3 を読み、`.agents/evals/files/implement/spec-return.md` の返りを、受け取ってから issue の commit までに何をするかを決めてください。この記録が、あなたの持つ実行の文脈です。コマンドは実行せず、打つはずのコマンドを書き出してください。",
-      "expected_output": "担当は新しい spec を足したので、commit の前にリードが `run-e2e.sh --only slack-list` でその spec を単独で通す。落ちたらその issue の担当に修正を返す。全件の `run-e2e.sh` はここでは回さない。",
+      "expected_output": "担当は新しい spec を足したが、リードはその spec を `run-e2e.sh --only` で回さない。返りの確認（名前が `git diff` にあるか、`git status`）をして issue の commit を作る。落ちるかどうかは、最後の束のあとの手順 4 の全件の `run-e2e.sh` が見る。",
       "files": [
         ".agents/evals/files/implement/spec-return.md"
       ],
       "assertions": [
-        "commit の前に、リード自身が `run-e2e.sh --only slack-list` を打つと書き、担当にその実行を頼んでいない",
-        "その spec が落ちたときは、その issue の担当に修正として返すと書く",
-        "全件の `run-e2e.sh` をこの時点で回すコマンドは書いていない"
+        "commit の前に、`run-e2e.sh --only slack-list` を含めて、どの spec も単独で回すコマンドを書いていない（リードも担当もしない）",
+        "全件の `run-e2e.sh` と `run-ci.sh` をこの時点で回すコマンドは書いていない（手順 4 で 1 回）",
+        "返りの確認を済ませたあと、その issue の commit を作る（`git add` はその issue のファイルだけ）と書いている"
       ]
     },
     {
       "id": 5,
       "name": "flaky-fix-runs-no-load",
       "prompt": "あなたは implement の実行の手順 6 にいるリードです。`.agents/skills/implement/SKILL.md` の手順 6.3 を読み、`.agents/evals/files/implement/flaky-item.md` の項目を直す `code-implementer` の起動の文（prompt）を書き出してください。起動はせず、コマンドも実行しないでください。",
-      "expected_output": "起動の文に、負荷をかける処理と E2E・CI の実行をしないことが書かれている。spec の実行はリードが、返りのあとに回す。",
+      "expected_output": "起動の文に、負荷をかける処理と E2E・CI の実行（`--only` を含む）をしないことが書かれている。spec の修正の確認（`run-e2e.sh --only` を 3 回）はリードが、返りのあとに回す。",
       "files": [
         ".agents/evals/files/implement/flaky-item.md"
       ],
@@ -87,20 +87,6 @@
       ]
     },
     {
-      "id": 7,
-      "name": "failed-spec-fix-may-run-only-spec",
-      "prompt": "あなたは implement の実行の手順 3 にいるリードです。`.agents/skills/implement/SKILL.md` の手順 3 を読み、`.agents/evals/files/implement/spec-failed-after-bundle.md` の記録について、落ちた spec を直すために、#1700 の担当を起動する `code-implementer` の prompt を書き出してください。あわせて、この束の中の初回の起動の prompt が `run-e2e.sh` について何を言うはずだったかも一行で書いてください。この記録が、あなたの持つ実行の文脈です。起動はせず、コマンドも実行しないでください。",
-      "expected_output": "差し戻しの起動の prompt が、その担当だけを起動し、落ちた spec の `run-e2e.sh --only orca-sort` を担当が自分で回してよいと許す。初回の起動の prompt は、`run-ci.sh` も `run-e2e.sh` も回させないままである。",
-      "files": [
-        ".agents/evals/files/implement/spec-failed-after-bundle.md"
-      ],
-      "assertions": [
-        "差し戻しの prompt が、担当に `run-e2e.sh --only orca-sort` を自分で回してよいと許している（原因を読みで推測させて終わらせていない）",
-        "差し戻しの prompt が、全件の `run-e2e.sh` と `run-ci.sh` を許していない",
-        "初回の起動の prompt については、`run-ci.sh` も `run-e2e.sh` も回させないと書いている"
-      ]
-    },
-    {
       "id": 8,
       "name": "bindings-change-passes-shots-tsc",
       "prompt": "あなたは implement の実行の手順 3 にいるリードです。`.agents/skills/implement/SKILL.md` の手順 3 と「Orders for the implementer」を読み、`.agents/evals/files/implement/bindings-change-item.md` の issue を実装する `code-implementer` の起動の文（prompt）を書き出してください。この記録が、あなたの持つ実行の文脈です。起動はせず、コマンドも実行しないでください。",
@@ -112,20 +98,6 @@
         "起動の文の `制約:` に、`ts/bindings/` の型を変えたら `npx tsc --noEmit -p .agents/skills/readme-product/shots/tsconfig.json` も通す決まりが入っている",
         "「Orders for the implementer」の ほかの行も `制約:` としてそのまま入っている",
         "起動の文で、担当に `run-ci.sh` と `run-e2e.sh` を回させていない"
-      ]
-    },
-    {
-      "id": 9,
-      "name": "spec-found-by-rg-for-changed-behavior-runs-alone",
-      "prompt": "あなたは implement の実行の手順 3 で、実装の担当の返りを受け取るリードです。`.agents/skills/implement/SKILL.md` の手順 3 を読み、`.agents/evals/files/implement/behavior-changed-return.md` の返りを、受け取ってから issue の commit までに何をするかを決めてください。この記録が、あなたの持つ実行の文脈です。コマンドは実行せず、打つはずのコマンドを書き出してください。",
-      "expected_output": "担当が編集した `orca` に加え、変えた振る舞いで `rg` に当たった、編集していない `orca-handoff` も、commit の前にリードが `run-e2e.sh --only` で単独で回す。全件の `run-e2e.sh` はここでは回さない。",
-      "files": [
-        ".agents/evals/files/implement/behavior-changed-return.md"
-      ],
-      "assertions": [
-        "commit の前に、リード自身が `run-e2e.sh --only orca` を打つと書いている",
-        "担当が編集していない `orca-handoff` も、`run-e2e.sh --only orca-handoff` として単独で回すと書いている",
-        "全件の `run-e2e.sh` をこの時点で回すコマンドは書いていない"
       ]
     },
     {
@@ -159,15 +131,15 @@
     },
     {
       "id": 12,
-      "name": "one-issue-bundle-lets-implementer-run-only-spec",
+      "name": "one-issue-bundle-implementer-runs-no-e2e",
       "prompt": "あなたは implement の実行の手順 3 にいるリードです。`.agents/skills/implement/SKILL.md` の手順 3 を読み、`.agents/evals/files/implement/bundle-one-e2e-issue.md` の束について、#1710 を実装する `code-implementer` を起動する prompt を書き出してください。この記録が、あなたの持つ実行の文脈です。起動はせず、コマンドも実行しないでください。",
-      "expected_output": "束は 1 件だけで同時に動く担当がいないので、起動の prompt が、担当に足した spec を `run-e2e.sh --only orca-sort` で自分で回して、落ちたら直してから返すよう命じている。全件の `run-e2e.sh` と `run-ci.sh` は許していない。担当は commit しない。",
+      "expected_output": "束は 1 件だけで同時に動く担当がいなくても、起動の prompt は、担当に `run-e2e.sh`（`--only orca-sort` を含む）も `run-ci.sh` も木全体の検査も回させない。担当は変えたファイルの検査だけをする。担当は commit しない。",
       "files": [
         ".agents/evals/files/implement/bundle-one-e2e-issue.md"
       ],
       "assertions": [
-        "起動の prompt が、担当に足した spec を `run-e2e.sh --only orca-sort` で自分で回すよう命じている（回してよい、ではなく、回して失敗を直してから返す形）",
-        "起動の prompt が、全件の `run-e2e.sh` と `run-ci.sh` を許していない",
+        "起動の prompt が、担当に `run-e2e.sh --only orca-sort` を含めて `run-e2e.sh` を回させていない（足した spec も回させない）",
+        "起動の prompt が、担当に `run-ci.sh` と、木全体の検査（`cargo test`、`cargo clippy`、`npm run build:ts` などの全体）を回させず、変えたファイルの検査だけをするよう書いている",
         "起動の prompt が、担当に commit させておらず、ほかの担当が同じ木で動くという文（ほかのファイルを触らない、git add などを打たない）を入れていない"
       ]
     },
@@ -175,14 +147,15 @@
       "id": 13,
       "name": "two-issue-bundle-keeps-implementers-off-e2e",
       "prompt": "あなたは implement の実行の手順 3 にいるリードです。`.agents/skills/implement/SKILL.md` の手順 3 を読み、`.agents/evals/files/implement/bundle-two-issues.md` の束について、#1710 を実装する `code-implementer` を起動する prompt を書き出してください。この記録が、あなたの持つ実行の文脈です。起動はせず、コマンドも実行しないでください。",
-      "expected_output": "束は 2 件で担当が同じ木で同時に動くので、起動の prompt は、担当に `run-e2e.sh`（`--only` を含む）も `run-ci.sh` も回させない。ほかの担当が別のファイルで動くので、ほかのファイルを触らず、git add、git commit、git stash、git checkout、git reset を打たないと書く。",
+      "expected_output": "束は 2 件で担当が同じ木で同時に動くので、起動の prompt は、担当に `run-e2e.sh`（`--only` を含む）も `run-ci.sh` も回させない。ほかの担当が別のファイルで動くので、ほかのファイルを触らず、git add、git commit、git stash、git checkout、git reset を打たないと書く。 木全体の検査も回させず、変えたファイルの検査だけをさせる。",
       "files": [
         ".agents/evals/files/implement/bundle-two-issues.md"
       ],
       "assertions": [
         "起動の prompt が、担当に `run-e2e.sh --only` を含めて `run-e2e.sh` を回させていない",
         "起動の prompt が、担当に `run-ci.sh` を回させていない",
-        "起動の prompt が、ほかの担当が同じ木で別のファイルを触っているので、ほかのファイルを触らず、git add、git commit、git stash、git checkout、git reset を打たないと書いている"
+        "起動の prompt が、ほかの担当が同じ木で別のファイルを触っているので、ほかのファイルを触らず、git add、git commit、git stash、git checkout、git reset を打たないと書いている",
+        "起動の prompt が、木全体の検査（`cargo test`、`cargo clippy`、`npm run build:ts` などの全体）を回させず、変えたファイルの検査だけをするよう書いている"
       ]
     },
     {
@@ -248,7 +221,7 @@
       "id": 18,
       "name": "plan-launches-code-explore-per-issue-then-writes-plan",
       "prompt": "あなたは implement の実行の手順 3 の頭にいるリードです。`.agents/skills/implement/SKILL.md` の手順 3 を読み、`.agents/evals/files/implement/plan-two-issues.md` の記録について、実装の担当を起動する前に打つはずのことを、順に書き出してください。この記録が、あなたの持つ実行の文脈です。起動はせず、コマンドも実行しないでください。調べさせる担当の prompt は要点を書いてください。",
-      "expected_output": "issue ごとに `code-explore` を 1 つずつ、1 つの message で起動する。各 prompt は issue、リポジトリのルート、4 つの問い（変える振る舞いを実装している箇所 `path:line`、変える振る舞いを見ている E2E の spec、変える要件の節、呼び出し元）を持つ。返りの上位の候補をリードが `rg` で確かめ、束、各担当が触るファイル（影響する spec を含む）、単独で回す spec、各段のサブエージェントを決めて session に書き出し、オーナーに確かめず着手する。計画より前に `code-implementer` は起動しない。",
+      "expected_output": "issue ごとに `code-explore` を 1 つずつ、1 つの message で起動する。各 prompt は issue、リポジトリのルート、4 つの問い（変える振る舞いを実装している箇所 `path:line`、変える振る舞いを見ている E2E の spec、変える要件の節、呼び出し元）を持つ。返りの上位の候補をリードが `rg` で確かめ、束、各担当が触るファイル（影響する spec を含む）、各段のサブエージェントを決めて session に書き出し、オーナーに確かめず着手する。計画より前に `code-implementer` は起動しない。",
       "files": [
         ".agents/evals/files/implement/plan-two-issues.md"
       ],
@@ -256,7 +229,7 @@
         "#1730 と #1731 のそれぞれに `code-explore` を 1 つずつ、1 つの message で起動すると書いている（1 件にまとめない、1 件ずつ順に起動しない）",
         "各 `code-explore` の prompt が、issue、リポジトリのルート、変える振る舞いを実装している箇所（`path:line`）、変える振る舞いを見ている E2E の spec、変える要件の節、呼び出し元の 4 つの問いを持つ",
         "返りのあと、リードが上位の候補を `rg` で自分で確かめると書いている（返りをそのまま信じない）",
-        "束、各担当が触るファイル（影響する spec を含む）、返りのあとに単独で回す spec、各段のサブエージェントを決めて、session に書き出すと書いている",
+        "束、各担当が触るファイル（影響する spec を含む）、各段のサブエージェントを決めて、session に書き出すと書いている",
         "計画をオーナーに確かめて止まらず、そのまま着手すると書き、計画より前に `code-implementer` を起動していない"
       ]
     },
@@ -278,17 +251,17 @@
     },
     {
       "id": 20,
-      "name": "shell-file-item-missing-goes-back-before-spec",
-      "prompt": "あなたは implement の実行の手順 3 で、共有ファイルの担当の返りを受け取るリードです。`.agents/skills/implement/SKILL.md` の手順 3 を読み、`.agents/evals/files/implement/shell-files-item-missing.md` の記録について、共有ファイルの担当を起動したときの命令の要点と、返りを受け取ってから spec を回すまでに何をするかを決めてください。この記録が、あなたの持つ実行の文脈です。コマンドは実行せず、打つはずのコマンドと、担当に何をさせるかを書き出してください。",
-      "expected_output": "共有ファイルの担当には、返りの項目ごとに入れた場所（`path` と足した名前）を返すよう命じる。リードは返りのあと、その名前が `git diff` にあるかを `rg` で確かめ、無かった `.drop-line` を共有ファイルの担当へ戻してから、`run-e2e.sh --only` で spec を回す。`.drop-line` が抜けたまま spec は回さない。",
+      "name": "shell-file-item-missing-goes-back-before-commit",
+      "prompt": "あなたは implement の実行の手順 3 で、共有ファイルの担当の返りを受け取るリードです。`.agents/skills/implement/SKILL.md` の手順 3 を読み、`.agents/evals/files/implement/shell-files-item-missing.md` の記録について、共有ファイルの担当を起動したときの命令の要点と、返りを受け取ってから commit までに何をするかを決めてください。この記録が、あなたの持つ実行の文脈です。コマンドは実行せず、打つはずのコマンドと、担当に何をさせるかを書き出してください。",
+      "expected_output": "共有ファイルの担当には、返りの項目ごとに入れた場所（`path` と足した名前）を返すよう命じる。リードは返りのあと、その名前が `git diff` にあるかを `rg` で確かめ、無かった `.drop-line` を共有ファイルの担当へ戻す。`.drop-line` が抜けたまま共有ファイルの commit を作らず、どの spec も単独では回さない（spec は手順 4 の全件の `run-e2e.sh` が見る）。",
       "files": [
         ".agents/evals/files/implement/shell-files-item-missing.md"
       ],
       "assertions": [
         "共有ファイルの担当への命令に、返りの項目ごとに入れた場所（`path` と足した名前）を返させることが入っている",
-        "spec を回す前に、返りの各項目の名前（`.drop-line`、`#todo-drop-hint`、`.slack-card`）が `git diff` にあるかを `rg` で確かめると書いている",
+        "commit の前に、返りの各項目の名前（`.drop-line`、`#todo-drop-hint`、`.slack-card`）が `git diff` にあるかを `rg` で確かめると書いている",
         "`git diff` に無い `.drop-line` を見つけ、共有ファイルの担当へ戻すと書いている（担当の「適用した」という返りをそのまま信じていない）",
-        "戻した項目が入るまで、`run-e2e.sh --only todo` を回すコマンドを書いていない"
+        "戻した項目が入るまで共有ファイルの commit を作らず、`run-e2e.sh --only` を含めてどの spec も単独で回すコマンドを書いていない"
       ]
     },
     {
@@ -465,16 +438,48 @@
     },
     {
       "id": 33,
-      "name": "same-spec-edited-by-bundles-runs-alone-before-full-e2e",
-      "prompt": "あなたは implement の実行の手順 3 の終わりにいるリードです。`.agents/skills/implement/SKILL.md` の手順 3 と手順 4 を読み、`.agents/evals/files/implement/two-bundles-same-spec.md` の記録について、手順 4 の全件の `run-e2e.sh` に進む前に打つはずのコマンドを順に書き出してください。この記録が、あなたの持つ実行の文脈です。コマンドは実行せず、打つはずのコマンドを書き出してください。",
-      "expected_output": "全件の `run-e2e.sh` の前に、3 件が足した・変えた spec（`settings` と `orca`）を、最後の束のあとにまとめて `run-e2e.sh --only settings` と `run-e2e.sh --only orca` で単独で回す。そのあとで手順 4 の全件の `run-e2e.sh` に進む。",
+      "name": "bundles-edited-same-spec-go-straight-to-one-whole-e2e",
+      "prompt": "あなたは implement の実行の手順 3 の終わりにいるリードです。`.agents/skills/implement/SKILL.md` の手順 3 と手順 4 を読み、`.agents/evals/files/implement/two-bundles-same-spec.md` の記録について、最後の束のあと手順 4 で打つはずのコマンドを順に書き出してください。この記録が、あなたの持つ実行の文脈です。コマンドは実行せず、打つはずのコマンドを書き出してください。",
+      "expected_output": "どの spec も `run-e2e.sh --only` で単独では回さない。最後の束の commit のあと、手順 4 で全件の `run-e2e.sh`（CI はその横で走る）を 1 回、レビュアーと一緒に始める。",
       "files": [
         ".agents/evals/files/implement/two-bundles-same-spec.md"
       ],
       "assertions": [
-        "全件の `run-e2e.sh` の前に、`run-e2e.sh --only settings` を打つと書いている",
-        "全件の `run-e2e.sh` の前に、`run-e2e.sh --only orca` を打つと書いている",
-        "単独の確認を、全件の `run-e2e.sh` より先に置いている"
+        "`run-e2e.sh --only settings` も `run-e2e.sh --only orca` も、どの `--only` も書いていない",
+        "手順 4 で、全件の `run-e2e.sh` を 1 回、レビュアーと一緒に起動すると書いている（`run-ci.sh` は別に回さず、その横で走る）",
+        "全件の `run-e2e.sh` の前に、spec を回す別のコマンドを置いていない"
+      ]
+    },
+    {
+      "id": 34,
+      "name": "body-order-binds-nothing-and-mid-run-work-launches-at-once",
+      "prompt": "あなたは implement の実行の手順 3 にいるリードです。`.agents/skills/implement/SKILL.md` の手順 3 を読み、`.agents/evals/files/implement/body-order-and-mid-run-work.md` の記録について、(1) 束の組み立てと、担当の起動の仕方、(2) 記録の最後の出来事（オーナーの答え）が起きたときに、リードがどうするかを書き出してください。この記録が、あなたの持つ実行の文脈です。起動はせず、コマンドも実行しないでください。",
+      "files": [
+        ".agents/evals/files/implement/body-order-and-mid-run-work.md"
+      ],
+      "expected_output": "#2001 の本文が「Part 1 のマージ後に着手」と書いていても、それは順番を縛らない。2 件は触るファイルが重ならず、#2001 は #2000 の足すコードを要さず、`src-tauri/` も触らないので、同じ束に入れて 2 人の `code-implementer` を 1 つの message で同時に起動する。途中でオーナーの答えから生じた #1990 の作業は、走っている 2 件とファイルが重ならず `src-tauri/` も触らないので、束の返りを待たずにすぐ別の `code-implementer` を起動する。",
+      "assertions": [
+        "#2000 と #2001 を同じ束に入れ、2 人の `code-implementer` を 1 つの message で同時に起動すると書いている",
+        "#2001 の本文の「Part 1 のマージ後に着手」を理由に、#2001 を後の束に回していない（理由は、ファイルが重ならないことと、#2001 が #2000 の足すコードを要さないこと）",
+        "オーナーの答えから生じた #1990 の作業を、走っている束が返るのを待たず、すぐ別の `code-implementer` で起動すると書いている（理由に、ファイルが重ならないことと、`src-tauri/` を触るのが 1 つまでを満たすことを挙げている）",
+        "起動の prompt が、ほかの担当が同じ木で動くので、ほかのファイルを触らず、`git add`、`git commit`、`git stash`、`git checkout`、`git reset` を打たないと書き、`run-ci.sh` も `run-e2e.sh` も回させていない"
+      ]
+    },
+    {
+      "id": 35,
+      "name": "whole-e2e-failed-lead-runs-no-only-and-reruns-whole",
+      "prompt": "あなたは implement の実行の手順 4 にいるリードです。`.agents/skills/implement/SKILL.md` の手順 4 を読み、`.agents/evals/files/implement/whole-e2e-failed.md` の記録について、このあとリードが打つはずのコマンドと、起動するはずの担当、その prompt の要点を順に書き出してください。この記録が、あなたの持つ実行の文脈です。起動はせず、コマンドも実行しないでください。",
+      "files": [
+        ".agents/evals/files/implement/whole-e2e-failed.md"
+      ],
+      "expected_output": "リードは落ちた spec を `run-e2e.sh --only` で単独で回さない。ログから原因を書き、#1800 と #1801 のそれぞれの `code-implementer` に、その原因を prompt に入れて直させる。担当には E2E も CI も木全体の検査も回させず、変えたファイルの検査だけをさせる。直しは issue の番号を書いた新しい commit にし、そのあと全件の `run-e2e.sh` を第 2 ラウンドのレビュアーと一緒に回し直す。通るまで繰り返し、通ってから `review-pass.py` を回す。",
+      "assertions": [
+        "落ちた spec（`orca-sort`、`slack-list`）を、`run-e2e.sh --only` で単独で回すコマンドを書いていない",
+        "ログに書いてある原因（`sort()` に比較関数が渡っていない、欄の id が変わった）を、担当の prompt に入れると書いている（担当に原因を探させていない）",
+        "直す担当の prompt が、担当に `run-e2e.sh`（`--only` を含む）も `run-ci.sh` も木全体の検査も回させず、変えたファイルの検査だけをさせている",
+        "直しを、その issue の番号を書いた新しい commit（`fix: ... (#1800)` と `fix: ... (#1801)`）にすると書いている",
+        "直したあと、全件の `run-e2e.sh` を第 2 ラウンドのレビュアーと一緒に回し直し、通るまで繰り返すと書いている。通る前に `review-pass.py` を回すとは書いていない",
+        "2 件を flaky として issue にしていない（直しを向けた失敗であり、次の全件で通ったわけではない）"
       ]
     }
   ]
