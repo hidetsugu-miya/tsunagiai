@@ -173,15 +173,15 @@ Bad:  add a capability without measuring, or leave an app at 300 seconds because
 
 `run-e2e.sh --only {spec name}` (for example `--only inbox`) runs `e2e/specs/{name}.e2e.ts` in one app, builds first (`e2e:build`), and writes no record: it works on a dirty tree, and its output goes to `.claude/e2e/only-{name}.log` (at the owner's instruction, 2026-11-12; #485).
 It sets `E2E_ONLY`, which `wdio.conf.ts` reads to cut the capabilities down to one that names that spec. The specs are not passed with `--spec`, so the spec does not run in several apps.
-Use it to run a spec that failed in `run-e2e.sh` until it passes, then run `run-e2e.sh` once for the record. The lead also runs with it a spec that an implementer added or changed, and one that `rg` finds in `e2e/specs/` for a behavior the implementer changed, before the commit of its issue (`.agents/skills/implement/SKILL.md`, step 3; #1230). A spec that passes alone after it failed in a full run is flaky: it is filed as an issue (`review.md`), and its fix passes `--only` three times in a row (`.agents/skills/implement/SKILL.md`, step 6). It is not a record, and `pre-git.sh` and `review-pass.py` do not accept it.
+Use it to check the fix of a flaky spec: the fix passes `--only` three times in a row (`.agents/skills/implement/SKILL.md`, step 6). After a failed `run-e2e.sh`, the cause is read from its log, `code-implementer` fixes it and runs nothing, and `run-e2e.sh` runs whole again until it passes; neither the lead nor an implementer runs a spec alone before that or before a commit (at the owner's instruction, 2026-12-04; #1936). A spec that failed in a whole run and passed in the next whole run, with no fix aimed at it, is flaky: it is filed as an issue (`review.md`). It is not a record, and `pre-git.sh` and `review-pass.py` do not accept it.
 
 ```sh
 .agents/tools/run-e2e.sh --only todo-prompt   # one app, one spec, no record
 ```
 
 ```text
-Good: run-e2e.sh fails in inbox -> fix -> run-e2e.sh --only inbox until it passes -> run-e2e.sh once
-Good: an implementer added slack-list.e2e.ts -> the lead runs run-e2e.sh --only slack-list before the commit
+Good: run-e2e.sh fails in inbox -> the lead reads the cause from the log -> code-implementer fixes it and runs nothing -> run-e2e.sh whole again until it passes
+Good: the fix of a flaky slack-list spec is back -> run-e2e.sh --only slack-list three times in a row, one at a time
 Bad:  wdio run wdio.conf.ts --spec e2e/specs/inbox.e2e.ts, which runs inbox in more than one app
 Bad:  take a pass of --only for the E2E record
 ```
