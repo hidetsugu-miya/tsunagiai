@@ -31,7 +31,7 @@ Todo 画面の右側は、タスクの詳細のタブで、Claude のペイン�
 
 - Todoist のプロジェクトとタスクを読む `todoist_projects` と `todoist_tasks` は読み取り、タスクを足す `todoist_add_task` は書き込みのツールで、そのたびに足してよいかを聞くかどうかは、Claude Code の設定に従います。
 - 足せるタスクは、名前（500 文字まで）、日付（`YYYY-MM-DD` か `YYYY-MM-DD HH:MM`）、プロジェクト（なければインボックス）です。名前が空のときと、Todoist にないプロジェクトは断ります。
-- Todoist のトークンは、アプリの Todo 画面で入れたものを使います。入れていないときは、ツールが、Todo 画面で入れるように答えます。
+- Todoist のトークンは、アプリの Todo 画面や設定の「Todoist」タブで入れたものを使います。入れていないときは、ツールが、Todo 画面で入れるように答えます。
 - 足すと、Todo の一覧が読み直されます。アプリが動いていないときは、次に Todo 画面を出したときに読みます。
 - Claude Code が呼んだツールの結果（Todoist のタスクの名前と説明、プロジェクトの名前）は、Claude Code を通じて Anthropic に送ります。本アプリが自分で送る文章はありません。
 - Todo の詳細には、Orca に渡すペインはありません（Slack のスレッドからは渡せます。[Orca](orca.md#orca-に渡す)）。
