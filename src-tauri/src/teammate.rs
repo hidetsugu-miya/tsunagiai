@@ -1469,7 +1469,7 @@ mod tests {
                 launched(handle),
             );
             assert_eq!(none.terminal, None, "{handle:?}");
-            assert!(none.to_fields().get(TERMINAL_FIELD).is_none());
+            assert!(!none.to_fields().contains_key(TERMINAL_FIELD));
         }
         assert!(book.environment_of("bad").is_err());
     }
