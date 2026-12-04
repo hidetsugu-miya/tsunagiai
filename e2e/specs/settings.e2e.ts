@@ -44,7 +44,7 @@ describe("settings: Google", () => {
     await expect($("#google-accounts .text-btn")).not.toExist();
   });
 
-  it("removes the account after the confirmation, and the login screen shows when it was the last one", async () => {
+  it("removes the account after the confirmation, stays on the settings screen when it was the last one, and shows the login screen when switching to mail (#1904)", async () => {
     await openSettings([]);
     const remove = await mock("remove_account", null);
     await $(`button[aria-label="${account} の接続を解除"]`).click();
@@ -54,12 +54,18 @@ describe("settings: Google", () => {
     await expect(dialog).not.toBeDisplayed();
     expect(await callsOf("remove_account")).toEqual([]);
     await mock("inbox", { ...inbox(), accounts: [], threads: [], historyIds: {} });
+    await mock("icloud_accounts", []);
     await $(`button[aria-label="${account} の接続を解除"]`).click();
     await $('[role="alertdialog"]').$("button=解除").click();
     expect(await waitForCalls(remove)).toEqual([{ account }]);
-    // No account is left, so the inbox's load shows the login screen, as it does on any screen.
+    await waitForCalls("inbox");
+    await waitForCalls("icloud_accounts");
+    await waitForCount("#google-accounts .item", 0);
+    // No account is left, yet the settings screen stays; switching to the mail screen shows the login screen (#1904).
+    await expect($("#settings")).toBeDisplayed();
+    await expect($("#login")).not.toBeDisplayed();
+    await $("#nav-mail").click();
     await expect($("#login")).toBeDisplayed();
-    expect(await count("#google-accounts .item")).toBe(0);
   });
 
   it("shows a card and keeps the row when the removal fails", async () => {

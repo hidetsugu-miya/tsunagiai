@@ -13,6 +13,7 @@ import { closeDatabaseForm } from "./database-form.js";
 import { hideFormation, showFormation } from "./formation.js";
 import { logError } from "./error-card.js";
 import { closeHint, confirmDiscardChanges } from "./hint.js";
+import { hasNoAccount } from "./inbox.js";
 import { invoke } from "./ipc.js";
 import { pauseLsp } from "./orca-lsp.js";
 import { showOrca, watchFiles } from "./orca.js";
@@ -121,7 +122,7 @@ export function setScreen(name: Screen, tab?: SettingsTab) {
     renderGoogleCard();
     loadSettings();
   } else {
-    show("list");
+    show(hasNoAccount() ? "login" : "list");
   }
 }
 

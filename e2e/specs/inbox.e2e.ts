@@ -391,6 +391,23 @@ describe("inbox", () => {
       await expect($("#login")).toBeDisplayed();
     });
 
+    it("stays on the settings screen when a background load finds no account, and shows the login screen when switching to mail (#1904)", async () => {
+      await $("#nav-settings").click();
+      await expect($("#settings")).toBeDisplayed();
+      await mock("inbox", { ...inbox([]), accounts: [], historyIds: {} });
+      await mock("icloud_accounts", []);
+      // The sync that says the account needs a login asks for a load; with the list hidden, it is the next round that loads.
+      await loadByNeedsLogin();
+      await syncRound();
+      await waitForCalls("inbox");
+      await waitForCalls("icloud_accounts");
+      await browser.pause(300);
+      await expect($("#settings")).toBeDisplayed();
+      await expect($("#login")).not.toBeDisplayed();
+      await $("#nav-mail").click();
+      await expect($("#login")).toBeDisplayed();
+    });
+
     // What the load of an iCloud account gives as its history ID is the position of its sync: the screen keeps it and gives it back as it is (M-13, #1575).
     const position = "1700:120";
     const withPosition = (threads = [thread("t1", "First unread", true), lunch]) => ({ ...inbox(threads), historyIds: { [account]: "100", [icloud]: position } });
