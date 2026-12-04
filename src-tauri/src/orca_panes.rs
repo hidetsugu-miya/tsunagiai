@@ -120,6 +120,12 @@ pub enum PaneOp {
     },
     /// The tab, which no pane has yet, is put in the pane at the right end (see `rightmost_pane`) with no change of the focus: a layout of one pane is split and the tab is the new pane on its right, and a layout of two or more has it at the end of the tabs of that pane, shown there. A tab that a pane has already changes nothing.
     PlaceRight { tab: String },
+    /// Moves `tab` within `pane` to immediately before `before` (or to the end when `before` is `None`). An unknown pane, tab or `before`, or `before == Some(tab)`, changes nothing.
+    Reorder {
+        pane: String,
+        tab: String,
+        before: Option<String>,
+    },
 }
 
 // ---- the tree ----
@@ -593,6 +599,36 @@ pub fn apply(mut layout: PaneLayout, op: &PaneOp) -> PaneLayout {
                 }
             }
         }
+        PaneOp::Reorder { pane, tab, before } => {
+            if before.as_deref() == Some(tab.as_str()) {
+                return layout;
+            }
+            each_pane_mut(root, &mut |id, tabs, _| {
+                if id != pane {
+                    return;
+                }
+                let Some(from) = tabs.iter().position(|t| t == tab) else {
+                    return;
+                };
+                match before {
+                    Some(target) => {
+                        if !tabs.iter().any(|t| t == target) {
+                            return;
+                        }
+                        let moved = tabs.remove(from);
+                        let at = tabs
+                            .iter()
+                            .position(|t| t == target)
+                            .expect("target checked above");
+                        tabs.insert(at, moved);
+                    }
+                    None => {
+                        let moved = tabs.remove(from);
+                        tabs.push(moved);
+                    }
+                }
+            });
+        }
     }
     layout.root = layout.root.take().and_then(normalize);
     layout
@@ -746,6 +782,14 @@ fn check_op(op: Option<&PaneOp>) -> Result<(), String> {
             check_text("ペイン", after)?;
             if !(0.0..=1.0).contains(share) {
                 return Err("比率が正しくありません".into());
+            }
+            Ok(())
+        }
+        Some(PaneOp::Reorder { pane, tab, before }) => {
+            check_text("ペイン", pane)?;
+            check_text("タブ", tab)?;
+            if let Some(before) = before {
+                check_text("タブ", before)?;
             }
             Ok(())
         }
@@ -2227,6 +2271,87 @@ mod tests {
         // When the tabs return, the saved split layout and size ratios come back intact.
         let restored = update(&dir, None, "proj", &live, &[], &no, None).unwrap();
         assert_eq!(restored, resized);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reorder_moves_tab_within_its_pane_and_ignores_invalid_targets() {
+        let base = PaneLayout {
+            root: Some(pane("p1", &["a", "b", "c"], "a")),
+            focus: Some("p1".into()),
+        };
+        let reorder = |pane: &str, tab: &str, before: Option<&str>| PaneOp::Reorder {
+            pane: pane.into(),
+            tab: tab.into(),
+            before: before.map(str::to_owned),
+        };
+        // Move c before a -> [c, a, b], selection stays on a.
+        assert_eq!(
+            apply(base.clone(), &reorder("p1", "c", Some("a"))),
+            PaneLayout {
+                root: Some(pane("p1", &["c", "a", "b"], "a")),
+                focus: Some("p1".into()),
+            }
+        );
+        // Move a to the end (before: None) -> [b, c, a], selection stays on a.
+        assert_eq!(
+            apply(base.clone(), &reorder("p1", "a", None)),
+            PaneLayout {
+                root: Some(pane("p1", &["b", "c", "a"], "a")),
+                focus: Some("p1".into()),
+            }
+        );
+        // Move a before c -> [b, a, c].
+        assert_eq!(
+            apply(base.clone(), &reorder("p1", "a", Some("c"))),
+            PaneLayout {
+                root: Some(pane("p1", &["b", "a", "c"], "a")),
+                focus: Some("p1".into()),
+            }
+        );
+        // No-ops: before == Some(tab), unknown pane, unknown tab, unknown before.
+        assert_eq!(apply(base.clone(), &reorder("p1", "b", Some("b"))), base);
+        assert_eq!(apply(base.clone(), &reorder("p2", "a", None)), base);
+        assert_eq!(apply(base.clone(), &reorder("p1", "x", None)), base);
+        assert_eq!(apply(base.clone(), &reorder("p1", "a", Some("x"))), base);
+
+        // Validation rejects empty pane, tab or before.
+        assert!(check_op(Some(&reorder("", "a", None))).is_err());
+        assert!(check_op(Some(&reorder("p1", "", None))).is_err());
+        assert!(check_op(Some(&reorder("p1", "a", Some("")))).is_err());
+        assert!(check_op(Some(&reorder("p1", "a", Some("b")))).is_ok());
+        assert!(check_op(Some(&reorder("p1", "a", None))).is_ok());
+
+        // Persisted through update(), even with an away tab in between.
+        let no = Handles::default();
+        let dir = temp_dir("reorder");
+        let live = ids(&["a", "b", "c"]);
+        update(&dir, None, "proj", &live, &[], &no, None).unwrap();
+        let got = update(
+            &dir,
+            None,
+            "proj",
+            &ids(&["a", "c"]),
+            &ids(&["b"]),
+            &no,
+            Some(&reorder("p1", "c", Some("a"))),
+        )
+        .unwrap();
+        assert_eq!(
+            got,
+            PaneLayout {
+                root: Some(pane("p1", &["c", "a"], "a")),
+                focus: Some("p1".into()),
+            }
+        );
+        // Saved layout has [c, a, b].
+        assert_eq!(
+            load(&dir).entries[0].layout,
+            PaneLayout {
+                root: Some(pane("p1", &["c", "a", "b"], "a")),
+                focus: Some("p1".into()),
+            }
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

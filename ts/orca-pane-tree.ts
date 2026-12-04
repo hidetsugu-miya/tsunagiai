@@ -34,6 +34,13 @@ export interface PaneModel {
 // A split has the share of its size that each child takes (`sizes`, in the order of `children`).
 export type TreeModel = { kind: "pane"; pane: PaneModel } | { kind: "split"; direction: Direction; children: TreeModel[]; sizes: number[] };
 
+// What dropping a lower-row tab onto the upper group tab bar would highlight and execute.
+export interface GroupBarDrop {
+  rect: DOMRect;
+  line?: boolean;
+  run: () => void;
+}
+
 // What the user does in the panes.
 export interface TreeHandlers {
   // The plus of the pane was pressed (the pane takes the focus first).
@@ -46,6 +53,10 @@ export interface TreeHandlers {
   focus: (pane: string) => void;
   // The tab was dropped on the pane at the edge.
   move: (tab: string, pane: string, edge: Edge) => void;
+  // The tab was reordered within its own pane, placed before `before` (null: at the end).
+  reorder: (tab: string, pane: string, before: string | null) => void;
+  // A tab dragged over the upper group tab bar: returns the highlight geometry and action, or null when not droppable.
+  dropToGroupBar?: (tab: string, x: number, y: number) => GroupBarDrop | null;
   // The divider between the node that holds the pane `before` and the next one, which holds `after`, was dragged: the first takes `share` of the size the two have together.
   resize: (before: string, after: string, share: number) => void;
   // The menu of the tab (the right button).
@@ -234,12 +245,43 @@ export const editorHostOf = (id: string) => paneEls.get(id)?.editor ?? null;
 
 // ---- dragging a tab ----
 
-// Where the pointer would drop the tab `tab` of the pane `from`: the pane under it, and the edge (a pane's strip and the middle of its body are the center). null: not on a pane, or the drop would change nothing.
-function dropAt(x: number, y: number, from: string): { pane: string; edge: Edge; rect: DOMRect } | null {
+type DropTarget =
+  | { kind: "move"; pane: string; edge: Edge; rect: DOMRect }
+  | { kind: "reorder"; pane: string; before: string | null; rect: DOMRect }
+  | { kind: "group"; rect: DOMRect; line: boolean; run: () => void };
+
+// Where dragging `tab` over its own pane's tab strip would reorder it, or null when the order would not change.
+function samePaneReorder(p: PaneEl, x: number, tab: string): { before: string | null; rect: DOMRect } | null {
+  const items = [...p.strip.querySelectorAll<HTMLElement>("[data-tab]")];
+  const fromIndex = items.findIndex((el) => el.dataset.tab === tab);
+  if (items.length < 2 || fromIndex < 0) return null;
+  const rects = items.map((el) => el.getBoundingClientRect());
+  let slot = items.length;
+  for (let i = 0; i < rects.length; i++) {
+    if (x < rects[i].left + rects[i].width / 2) {
+      slot = i;
+      break;
+    }
+  }
+  if (slot === fromIndex || slot === fromIndex + 1) return null;
+  const before = slot < items.length ? items[slot].dataset.tab! : null;
+  const ref = rects[Math.min(slot, rects.length - 1)];
+  const lx = slot === 0 ? rects[0].left - 1 : slot === items.length ? rects[items.length - 1].right - 1 : (rects[slot - 1].right + rects[slot].left) / 2 - 1;
+  return { before, rect: new DOMRect(lx, ref.top + 2, 2, Math.max(4, ref.height - 4)) };
+}
+
+// Where the pointer would drop the tab `tab` of the pane `from`: on the upper group tab bar, reordering within its own pane's strip, or splitting/joining a pane. null: not on a valid drop target, or the drop would change nothing.
+function dropAt(x: number, y: number, from: string, tab: string): DropTarget | null {
+  const groupDrop = handlers.dropToGroupBar?.(tab, x, y) ?? null;
+  if (groupDrop !== null) return { kind: "group", rect: groupDrop.rect, line: groupDrop.line === true, run: groupDrop.run };
   for (const [id, p] of paneEls) {
     const box = p.el.getBoundingClientRect();
     if (x < box.left || x >= box.right || y < box.top || y >= box.bottom) continue;
     const bar = p.tabbar.getBoundingClientRect();
+    if (id === from && y < bar.bottom) {
+      const reordered = samePaneReorder(p, x, tab);
+      return reordered === null ? null : { kind: "reorder", pane: id, ...reordered };
+    }
     const body = new DOMRect(box.left, bar.bottom, box.width, Math.max(1, box.bottom - bar.bottom));
     let edge: Edge = "center";
     if (y >= bar.bottom) {
@@ -253,12 +295,12 @@ function dropAt(x: number, y: number, from: string): { pane: string; edge: Edge;
     if (id === from && (edge === "center" || p.tabCount < 2)) return null;
     const half = (r: DOMRect): DOMRect =>
       edge === "left" ? new DOMRect(r.left, r.top, r.width / 2, r.height) : edge === "right" ? new DOMRect(r.left + r.width / 2, r.top, r.width / 2, r.height) : edge === "top" ? new DOMRect(r.left, r.top, r.width, r.height / 2) : new DOMRect(r.left, r.top + r.height / 2, r.width, r.height / 2);
-    return { pane: id, edge, rect: edge === "center" ? box : half(body) };
+    return { kind: "move", pane: id, edge, rect: edge === "center" ? box : half(body) };
   }
   return null;
 }
 
-function showHint(rect: DOMRect | null) {
+function showHint(rect: DOMRect | null, line = false) {
   if (!rect) {
     hint?.remove();
     hint = null;
@@ -268,10 +310,11 @@ function showHint(rect: DOMRect | null) {
     hint = tag("div", "orca-drop");
     document.body.append(hint);
   }
+  hint.className = line ? "orca-drop orca-drop-line" : "orca-drop";
   Object.assign(hint.style, { left: `${rect.left}px`, top: `${rect.top}px`, width: `${rect.width}px`, height: `${rect.height}px` });
 }
 
-// A press on a tab of the strip of the pane `from` that moves past a few pixels drags the tab; the release drops it (the pointer's pane and edge), and Escape or a cancel leaves it where it was.
+// A press on a tab of the strip of the pane `from` that moves past a few pixels drags the tab; the release drops it (on the group bar, reordered in its pane, or on a pane's edge/middle), and Escape or a cancel leaves it where it was.
 function startDrag(down: PointerEvent, from: string) {
   const wrap = (down.target as Element).closest<HTMLElement>("[data-tab]");
   if (down.button !== 0 || !wrap || (down.target as Element).closest(".orca-tab-close")) return;
@@ -291,7 +334,8 @@ function startDrag(down: PointerEvent, from: string) {
       dragging = true;
       document.body.classList.add("orca-dragging");
     }
-    showHint(dropAt(e.clientX, e.clientY, from)?.rect ?? null);
+    const target = dropAt(e.clientX, e.clientY, from, tab);
+    showHint(target?.rect ?? null, target?.kind === "reorder" || (target?.kind === "group" && target.line));
   };
   const up = (e: PointerEvent) => {
     end();
@@ -300,8 +344,11 @@ function startDrag(down: PointerEvent, from: string) {
     const swallow = (c: Event) => c.stopPropagation();
     window.addEventListener("click", swallow, { capture: true, once: true });
     setTimeout(() => window.removeEventListener("click", swallow, true), 0);
-    const target = dropAt(e.clientX, e.clientY, from);
-    if (target) handlers.move(tab, target.pane, target.edge);
+    const target = dropAt(e.clientX, e.clientY, from, tab);
+    if (!target) return;
+    if (target.kind === "move") handlers.move(tab, target.pane, target.edge);
+    else if (target.kind === "reorder") handlers.reorder(tab, target.pane, target.before);
+    else target.run();
   };
   const cancel = () => end();
   const key = (e: KeyboardEvent) => e.key === "Escape" && end();

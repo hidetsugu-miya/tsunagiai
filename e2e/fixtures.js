@@ -326,6 +326,7 @@ const browseTree = {
 // Commands whose base answer follows their arguments. `orca_panes` (A-17) answers as Rust does for a project that was never split: one pane with every tab that is not away (`away`: in a window of its own), the tab last selected shown (kept between calls, as the saved layout is, else the first), and nothing else changed;
 // a spec that splits mocks it with the layout it wants.
 const selectedIn = {};
+const orderIn = {};
 const computed = {
   // A-48 (#1652): enables or disables the launchd periodic fetcher for AI usage; answers the requested state unless a spec mocks it.
   ai_usage_launchd_set: (args) => Boolean(args?.enabled),
@@ -380,7 +381,19 @@ const computed = {
   },
   orca_panes: ({ environment, project, tabs: all, away = [], op }) => {
     const key = JSON.stringify([environment, project]);
-    const tabs = all.filter((t) => !away.includes(t));
+    const live = all.filter((t) => !away.includes(t));
+    const prev = (orderIn[key] ?? []).filter((t) => live.includes(t));
+    const tabs = [...prev, ...live.filter((t) => !prev.includes(t))];
+    if (op?.kind === "reorder" && op.pane === "p1" && tabs.includes(op.tab)) {
+      if (op.before === null) {
+        tabs.splice(tabs.indexOf(op.tab), 1);
+        tabs.push(op.tab);
+      } else if (op.before !== op.tab && tabs.includes(op.before)) {
+        tabs.splice(tabs.indexOf(op.tab), 1);
+        tabs.splice(tabs.indexOf(op.before), 0, op.tab);
+      }
+    }
+    orderIn[key] = tabs;
     if (op?.kind === "select" && tabs.includes(op.tab)) selectedIn[key] = op.tab;
     const first = tabs[0] ?? null;
     const selected = tabs.includes(selectedIn[key]) ? selectedIn[key] : first;

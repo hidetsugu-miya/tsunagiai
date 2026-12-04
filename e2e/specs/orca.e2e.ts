@@ -7026,5 +7026,149 @@ describe("orca: the groups of the projects (A-58)", () => {
     ]);
   });
 
+  it("reorders upper-row group tabs by horizontal drag and persists the order in orca_selection_set (#1951)", async () => {
+    await openOrca(all(), { project_groups: GROUPS });
+    await open("example-app", "example-web", "example-lib");
+    expect(await ptabNamesOf()).toEqual(["feature-dev", "example-web", "bugfix"]);
+    const dragPtab = (fromSel: string, toSel: string, edge: "left" | "right", hold = false) =>
+      browser.execute(
+        (fSel, tSel, side, stay, once) => {
+          if (!window.__e2e_once__(once)) return;
+          const fire = (target: EventTarget, type: string, x: number, y: number) =>
+            target.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0, buttons: type === "pointerup" ? 0 : 1, pointerId: 11, isPrimary: true }));
+          const fromBtn = document.querySelector<HTMLElement>(fSel)!;
+          const fRect = fromBtn.getBoundingClientRect();
+          const tRect = document.querySelector<HTMLElement>(tSel)!.getBoundingClientRect();
+          const tx = side === "left" ? tRect.left + 2 : tRect.right - 2;
+          const ty = tRect.top + tRect.height / 2;
+          fire(fromBtn, "pointerdown", fRect.left + fRect.width / 2, fRect.top + fRect.height / 2);
+          fire(document, "pointermove", tx, ty);
+          if (!stay) fire(document, "pointerup", tx, ty);
+        },
+        fromSel,
+        toSel,
+        edge,
+        hold,
+        onceId(),
+      );
+    // Hold and cancel with Escape: indicator shows, then disappears without reordering.
+    await dragPtab('.orca-ptab[data-group="bugfix"] .orca-ptab-btn', '.orca-ptab[data-group="feature-dev"]', "left", true);
+    await expect($(".orca-drop.orca-drop-line")).toBeDisplayed();
+    await browser.execute(() => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+    await waitForCount(".orca-drop", 0);
+    expect(await ptabNamesOf()).toEqual(["feature-dev", "example-web", "bugfix"]);
+    // Drag bugfix before feature-dev and persist via orca_selection_set.
+    const selBefore = (await callsOf("orca_selection_set")).length;
+    await dragPtab('.orca-ptab[data-group="bugfix"] .orca-ptab-btn', '.orca-ptab[data-group="feature-dev"]', "left");
+    expect(await ptabNamesOf()).toEqual(["bugfix", "feature-dev", "example-web"]);
+    await browser.waitUntil(async () => (await callsOf("orca_selection_set")).length > selBefore);
+    const saved = (await callsOf("orca_selection_set")).at(-1) as { selection: { openProjects: { projectKey: string }[] } };
+    expect(saved.selection.openProjects.map((p) => p.projectKey)).toEqual(["proj_example-lib", "proj_example-app", "proj_example-web"]);
+  });
+
+  it("reorders lower-row tabs within the same pane by drag (#1951)", async () => {
+    await openOrca(all(), { project_groups: GROUPS });
+    await open("example-app");
+    await waitForCount(".orca-tabs .orca-tab", 2);
+    const appTab = claudeTab("example-app");
+    const apiTab = claudeTab("example-api");
+    await browser.execute(
+      (fromId, toId, once) => {
+        if (!window.__e2e_once__(once)) return;
+        const fire = (target: EventTarget, type: string, x: number, y: number) =>
+          target.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0, buttons: type === "pointerup" ? 0 : 1, pointerId: 12, isPrimary: true }));
+        const fromBtn = document.querySelector<HTMLElement>(`.orca-tabs [data-tab="${fromId}"] .orca-tab-btn`)!;
+        const fRect = fromBtn.getBoundingClientRect();
+        const tRect = document.querySelector<HTMLElement>(`.orca-tabs [data-tab="${toId}"]`)!.getBoundingClientRect();
+        fire(fromBtn, "pointerdown", fRect.left + fRect.width / 2, fRect.top + fRect.height / 2);
+        fire(document, "pointermove", tRect.left + 2, tRect.top + tRect.height / 2);
+        fire(document, "pointerup", tRect.left + 2, tRect.top + tRect.height / 2);
+      },
+      apiTab,
+      appTab,
+      onceId(),
+    );
+    await browser.waitUntil(async () => {
+      const ids = await browser.execute(() => [...document.querySelectorAll<HTMLElement>(".orca-tabs .orca-tab")].map((el) => el.dataset.tab));
+      return ids[0] === apiTab && ids[1] === appTab;
+    });
+    const calls = (await callsOf("orca_panes")) as { op: { kind: string; pane?: string; tab?: string; before?: string | null } | null }[];
+    expect(calls.some((c) => c.op?.kind === "reorder" && c.op.pane === "p1" && c.op.tab === apiTab && c.op.before === appTab)).toBe(true);
+  });
+
+  it("moves a lower-row tab's project into another persisted group or creates a group when dropped on a solo tab (#1951)", async () => {
+    await openOrca(all(), { project_groups: GROUPS });
+    await open("example-app", "example-lib", "example-web");
+    await $('.orca-ptab[data-group="feature-dev"] .orca-ptab-btn').click();
+    await waitForCount(".orca-tabs .orca-tab", 2);
+    const apiTab = claudeTab("example-api");
+    const addProject = await mock("project_group_add_project", [group("feature-dev", "blue", "example-app"), group("bugfix", "purple", "example-lib", "example-api")]);
+    const dragTabTo = (tabId: string, targetSel: string) =>
+      browser.execute(
+        (id, sel, once) => {
+          if (!window.__e2e_once__(once)) return;
+          const fire = (target: EventTarget, type: string, x: number, y: number) =>
+            target.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0, buttons: type === "pointerup" ? 0 : 1, pointerId: 13, isPrimary: true }));
+          const fromBtn = document.querySelector<HTMLElement>(`.orca-tabs [data-tab="${id}"] .orca-tab-btn`)!;
+          const fRect = fromBtn.getBoundingClientRect();
+          const tRect = document.querySelector<HTMLElement>(sel)!.getBoundingClientRect();
+          const tx = tRect.left + tRect.width / 2;
+          const ty = tRect.top + tRect.height / 2;
+          fire(fromBtn, "pointerdown", fRect.left + fRect.width / 2, fRect.top + fRect.height / 2);
+          fire(document, "pointermove", tx, ty);
+          fire(document, "pointerup", tx, ty);
+        },
+        tabId,
+        targetSel,
+        onceId(),
+      );
+    await dragTabTo(apiTab, '.orca-ptab[data-group="bugfix"]');
+    expect(await waitForCalls(addProject)).toEqual([{ name: "bugfix", project: { environment: null, path: "/work/example-api" } }]);
+    await expect($('.orca-ptab[data-group="bugfix"] .orca-ptab-btn')).toHaveAttribute("aria-selected", "true");
+    // Drop example-api from bugfix onto solo tab example-web -> creates a persistent group named example-web.
+    const createGroup = await mock("project_group_create", [group("feature-dev", "blue", "example-app"), group("bugfix", "purple", "example-lib"), group("example-web", "green", "example-web", "example-api")]);
+    await dragTabTo(apiTab, '.orca-ptab[data-project="proj_example-web"]');
+    expect(await waitForCalls(createGroup)).toEqual([
+      {
+        name: "example-web",
+        color: null,
+        projects: [
+          { environment: null, path: "/work/example-web" },
+          { environment: null, path: "/work/example-api" },
+        ],
+      },
+    ]);
+    await expect($('.orca-ptab[data-group="example-web"] .orca-ptab-btn')).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("detaches a lower-row tab's project into a solo group tab at the end when dropped on empty space of the upper bar (#1951)", async () => {
+    await openOrca(all(), { project_groups: GROUPS });
+    await open("example-app", "example-lib");
+    await $('.orca-ptab[data-group="feature-dev"] .orca-ptab-btn').click();
+    await waitForCount(".orca-tabs .orca-tab", 2);
+    const apiTab = claudeTab("example-api");
+    const removeProject = await mock("project_group_remove_project", [group("feature-dev", "blue", "example-app"), group("bugfix", "purple", "example-lib")]);
+    await browser.execute(
+      (id, once) => {
+        if (!window.__e2e_once__(once)) return;
+        const fire = (target: EventTarget, type: string, x: number, y: number) =>
+          target.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0, buttons: type === "pointerup" ? 0 : 1, pointerId: 14, isPrimary: true }));
+        const fromBtn = document.querySelector<HTMLElement>(`.orca-tabs [data-tab="${id}"] .orca-tab-btn`)!;
+        const fRect = fromBtn.getBoundingClientRect();
+        const barRect = document.querySelector<HTMLElement>("#orca-ptabbar")!.getBoundingClientRect();
+        const tx = barRect.right - 10;
+        const ty = barRect.top + barRect.height / 2;
+        fire(fromBtn, "pointerdown", fRect.left + fRect.width / 2, fRect.top + fRect.height / 2);
+        fire(document, "pointermove", tx, ty);
+        fire(document, "pointerup", tx, ty);
+      },
+      apiTab,
+      onceId(),
+    );
+    expect(await waitForCalls(removeProject)).toEqual([{ name: "feature-dev", project: { environment: null, path: "/work/example-api" } }]);
+    await browser.waitUntil(async () => (await ptabNamesOf()).join(",") === "feature-dev,bugfix,example-api");
+    await expect($('.orca-ptab[data-project="proj_example-api"] .orca-ptab-btn')).toHaveAttribute("aria-selected", "true");
+  });
+
   const ptabNamesOf = () => textsOf("#orca-ptabs .orca-ptab-title");
 });

@@ -45,7 +45,7 @@ import { closeDefinition, type DefinitionOpen, type DefinitionQuery, definitions
 import { openAddProject } from "./orca-add.js";
 import { groupDot, openProjectPicker, projectButton } from "./orca-project-picker.js";
 import { labelEditButton, labelKeyOf, labelNode, loadProjectLabels, onProjectLabelsChange, syncLabelEdit } from "./project-labels.js";
-import { addProjectToGroup, createProjectGroup, type GroupColor, type GroupOf, groupKey, groupMap, initProjectGroups, onProjectGroupsChange, updateProjectGroup } from "./project-groups.js";
+import { addProjectToGroup, createProjectGroup, type GroupColor, type GroupOf, groupKey, groupMap, initProjectGroups, onProjectGroupsChange, removeProjectFromGroup, updateProjectGroup } from "./project-groups.js";
 import { closeTodoTab, initOrcaTodo, openTodoTab as openTaskTab, showTodoTabs, syncOrcaTodo, todoTabsOf, todoTitleOf } from "./orca-todo.js";
 import { todoState } from "./todo-data.js";
 import { loadTodo } from "./todo.js";
@@ -58,7 +58,7 @@ import { ensureServer, initLsp, mayAsk, pauseLsp, syncServers } from "./orca-lsp
 import { type FilesMode, filesShown, initOrcaFiles, openFilesAs, openFolders, refreshFiles, rereadChanges, rereadScratchpad, syncFiles, toggleFiles, treeWatch } from "./orca-files.js";
 import { syncFileWatches, unwatched, watchReady } from "./orca-watch.js";
 import { closeGroupEdit, drawProjectTabs, type GroupTab, type GroupTabProject, initProjectTabs } from "./orca-project-tabs.js";
-import { type PaneModel, drawTree, editorHostOf, initPaneTree, type TreeModel } from "./orca-pane-tree.js";
+import { type GroupBarDrop, type PaneModel, drawTree, editorHostOf, initPaneTree, type TreeModel } from "./orca-pane-tree.js";
 import { applyLocal, findTab, focusedTab, layoutOf, needsSync, type PaneTabs, panesOf, syncPanes } from "./orca-panes.js";
 import { closePeek, drawPeek, initPeek, openPeek, peeking } from "./orca-peek.js";
 import { awayFile, awayFileIn, awayIn, focusPopout, initPopout, initWorkTodoPopout, isAway, movePopoutFiles, popOut, reloadPopoutPreview, syncPopouts } from "./orca-popout.js";
@@ -2052,6 +2052,138 @@ async function saveGroupEdit(tab: GroupTab, name: string, color: GroupColor) {
   if (trimmed !== "") lastProjectInGroup.set(`group:${trimmed}`, { environment: tab.projects[0].environment, projectKey: tab.projects[0].key });
 }
 
+// Reorders the group tabs of the upper row by moving `fromGroupId` to `toIndex` and persisting `openProjects`.
+function reorderGroupTabs(fromGroupId: string, toIndex: number) {
+  const shown = groupTabs();
+  const fromIdx = shown.findIndex((t) => t.id === fromGroupId);
+  if (fromIdx < 0 || toIndex < 0 || toIndex >= shown.length || fromIdx === toIndex) return;
+  const nextOrder = [...shown];
+  const [moved] = nextOrder.splice(fromIdx, 1);
+  nextOrder.splice(toIndex, 0, moved);
+  const placed = new Set<string>();
+  const reordered: OrcaProjectRef[] = [];
+  for (const g of nextOrder) {
+    const memberKeys = new Set(g.projects.map((p) => groupKey(p.environment, p.key)));
+    for (const ref of openProjects) {
+      const k = groupKey(ref.environment, ref.projectKey);
+      if (memberKeys.has(k) && !placed.has(k)) {
+        placed.add(k);
+        reordered.push(ref);
+      }
+    }
+  }
+  for (const ref of openProjects) {
+    const k = groupKey(ref.environment, ref.projectKey);
+    if (!placed.has(k)) reordered.push(ref);
+  }
+  openProjects = reordered;
+  persistSelection();
+  draw();
+}
+
+// Keeps `oldGroupName` open at `src`'s old position in `openProjects` when `src` left it and another project remains in that group.
+function preserveGroupSlot(oldGroupName: string | null, srcEnv: string | null, srcKey: string) {
+  if (oldGroupName === null) return;
+  const remaining = mix.projects.find((p) => groupOfProject(placeOf(p), p.key)?.name === oldGroupName);
+  if (remaining === undefined) return;
+  const hasOpen = openProjects.some((ref) => !sameProject(ref, srcKey, srcEnv) && groupOfProject(ref.environment, ref.projectKey)?.name === oldGroupName);
+  if (hasOpen) return;
+  const idx = openProjects.findIndex((ref) => sameProject(ref, srcKey, srcEnv));
+  const keep: OrcaProjectRef = { environment: placeOf(remaining), projectKey: remaining.key };
+  if (idx >= 0) openProjects = [...openProjects.slice(0, idx), keep, ...openProjects.slice(idx)];
+  else openProjects = [...openProjects, keep];
+}
+
+// Moves a dragged lower-row tab's project into another group tab in the upper row (joining a persisted group or creating one from a solo tab).
+async function moveProjectToGroupTab(srcEnv: string | null, srcKey: string, srcPath: string, oldGroupName: string | null, target: GroupTab, tabId: string) {
+  try {
+    if (target.groupName !== null) {
+      await addProjectToGroup(target.groupName, { environment: srcEnv, path: srcPath });
+    } else {
+      const dst = target.projects[0];
+      if (dst === undefined || dst.path === null) return;
+      await createProjectGroup(target.name, null, [
+        { environment: dst.environment, path: dst.path },
+        { environment: srcEnv, path: srcPath },
+      ]);
+    }
+  } catch (e) {
+    showFailure("orca", e);
+    return;
+  }
+  preserveGroupSlot(oldGroupName, srcEnv, srcKey);
+  const withoutSrc = openProjects.filter((ref) => !sameProject(ref, srcKey, srcEnv));
+  const targetKeys = new Set(target.projects.map((p) => groupKey(p.environment, p.key)));
+  let insertAt = withoutSrc.length;
+  for (let i = withoutSrc.length - 1; i >= 0; i--) {
+    if (targetKeys.has(groupKey(withoutSrc[i].environment, withoutSrc[i].projectKey))) {
+      insertAt = i + 1;
+      break;
+    }
+  }
+  openProjects = [...withoutSrc.slice(0, insertAt), { environment: srcEnv, projectKey: srcKey }, ...withoutSrc.slice(insertAt)];
+  selectionSeq++;
+  started = null;
+  setProject(srcKey);
+  chooseTab(tabId);
+  draw();
+}
+
+// Removes a dragged lower-row tab's project from its persisted group and places it at the end of the upper row as a solo group tab.
+async function detachProjectFromGroup(groupName: string, srcEnv: string | null, srcKey: string, srcPath: string, tabId: string) {
+  try {
+    await removeProjectFromGroup(groupName, { environment: srcEnv, path: srcPath });
+  } catch (e) {
+    showFailure("orca", e);
+    return;
+  }
+  preserveGroupSlot(groupName, srcEnv, srcKey);
+  openProjects = [...openProjects.filter((ref) => !sameProject(ref, srcKey, srcEnv)), { environment: srcEnv, projectKey: srcKey }];
+  selectionSeq++;
+  started = null;
+  setProject(srcKey);
+  chooseTab(tabId);
+  draw();
+}
+
+// Evaluates dropping a dragged lower-row tab onto `#orca-ptabbar`: onto another group tab (move into group) or onto empty space (extract from persisted group to solo tab at end).
+function dropTabToGroupBar(tabId: string, x: number, y: number): GroupBarDrop | null {
+  const bar = $("orca-ptabbar");
+  const barRect = bar.getBoundingClientRect();
+  if (x < barRect.left || x >= barRect.right || y < barRect.top || y >= barRect.bottom) return null;
+  const dragged = activeTabs().find((t) => t.id === tabId);
+  if (dragged === undefined) return null;
+  const srcKey = dragged.projectKey;
+  const srcEnv = dragged.environment;
+  const srcPath = projectPathOf(srcEnv, srcKey) ?? (dragged.path !== "" ? dragged.path : null);
+  if (srcPath === null) return null;
+  const srcGroup = groupOfProject(srcEnv, srcKey);
+  const srcTabId = srcGroup !== null ? `group:${srcGroup.name}` : `solo:${groupKey(srcEnv, srcKey)}`;
+  const shownTabs = groupTabs();
+  const tabEls = [...$("orca-ptabs").querySelectorAll<HTMLElement>(".orca-ptab")];
+  for (const el of tabEls) {
+    const r = el.getBoundingClientRect();
+    if (x < r.left || x >= r.right || y < r.top || y >= r.bottom) continue;
+    const targetId = el.dataset.groupTab;
+    if (targetId === undefined || targetId === srcTabId) return null;
+    const target = shownTabs.find((t) => t.id === targetId);
+    if (target === undefined) return null;
+    if (target.groupName === null && (target.projects[0]?.path ?? null) === null) return null;
+    return {
+      rect: r,
+      run: () => void moveProjectToGroupTab(srcEnv, srcKey, srcPath, srcGroup?.name ?? null, target, tabId),
+    };
+  }
+  if (srcGroup === null) return null;
+  const last = tabEls[tabEls.length - 1]?.getBoundingClientRect();
+  const rect = last !== undefined ? new DOMRect(last.right + 1, last.top + 2, 2, Math.max(4, last.height - 4)) : new DOMRect(barRect.left + 6, barRect.top + 6, 2, Math.max(4, barRect.height - 10));
+  return {
+    rect,
+    line: true,
+    run: () => void detachProjectFromGroup(srcGroup.name, srcEnv, srcKey, srcPath, tabId),
+  };
+}
+
 // The plus of the upper row: the projects that are not open, in the order of the list pane's search (the running ones first), drawn as the list pane draws them with its search field, and a footer button to add a new project (A-38). A pick opens the project's group tab and selects it (A-57, A-58).
 function openProjectMenu(anchor: Element) {
   const open = new Set(openProjects.map((p) => groupKey(p.environment, p.projectKey)));
@@ -2908,6 +3040,7 @@ export function initOrca() {
     close: closeGroupTab,
     plus: openProjectMenu,
     saveGroup: saveGroupEdit,
+    reorder: reorderGroupTabs,
   });
   initPaneTree($("orca-panes"), {
     plus: (anchor, pane) => {
@@ -2918,6 +3051,14 @@ export function initOrca() {
     list: toggleList,
     focus: focusPane,
     move: (tab, pane, edge) => runPaneOp({ kind: "move", tab, pane, edge }),
+    reorder: (tab, pane, before) => {
+      const op: PaneOp = { kind: "reorder", pane, tab, before };
+      const lk = activeLayoutKey();
+      if (lk !== null && view !== null) applyLocal(lk.environment, lk.project, op);
+      runPaneOp(op);
+      draw();
+    },
+    dropToGroupBar: dropTabToGroupBar,
     resize: (before, after, share) => {
       const op: PaneOp = { kind: "resize", before, after, share };
       const lk = activeLayoutKey();

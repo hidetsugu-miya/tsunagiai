@@ -10,6 +10,8 @@ import { GROUP_COLORS, type GroupColor, nextGroupColor } from "./project-groups.
 
 // The longest name of a group, matching `MAX_NAME` of `project_groups.rs`.
 const MAX_NAME = 64;
+// How far the pointer moves before a press on a group tab becomes a drag (px).
+const DRAG_PX = 5;
 
 export interface GroupTabProject {
   key: string;
@@ -39,6 +41,8 @@ export interface GroupTabHandlers {
   plus: (anchor: Element) => void;
   // The group's name and color were saved from the edit popup.
   saveGroup: (tab: GroupTab, name: string, color: GroupColor) => Promise<void>;
+  // A group tab was dragged to a new position in the upper row.
+  reorder: (fromGroupId: string, toIndex: number) => void;
 }
 
 let strip: HTMLElement;
@@ -49,6 +53,81 @@ let lastTabs: GroupTab[] = [];
 
 type GroupEdit = { id: string; pop: HTMLElement; anchor: HTMLElement; close: () => void };
 let edit: GroupEdit | null = null;
+// The vertical insertion indicator while a group tab is dragged.
+let dropHint: HTMLElement | null = null;
+
+function showDropHint(rect: DOMRect | null) {
+  if (!rect) {
+    dropHint?.remove();
+    dropHint = null;
+    return;
+  }
+  if (!dropHint) {
+    dropHint = tag("div", "orca-drop orca-drop-line");
+    document.body.append(dropHint);
+  }
+  Object.assign(dropHint.style, { left: `${rect.left}px`, top: `${rect.top}px`, width: `${rect.width}px`, height: `${rect.height}px` });
+}
+
+// Where dragging `fromId` to pointer x would place it among the group tabs: the target index in the reordered list and the insertion line geometry, or null when the order would not change.
+function reorderAt(x: number, fromId: string): { toIndex: number; rect: DOMRect } | null {
+  const items = [...strip.querySelectorAll<HTMLElement>(".orca-ptab")];
+  const fromIndex = items.findIndex((el) => el.dataset.groupTab === fromId);
+  if (items.length < 2 || fromIndex < 0) return null;
+  const rects = items.map((el) => el.getBoundingClientRect());
+  let slot = items.length;
+  for (let i = 0; i < rects.length; i++) {
+    if (x < rects[i].left + rects[i].width / 2) {
+      slot = i;
+      break;
+    }
+  }
+  if (slot === fromIndex || slot === fromIndex + 1) return null;
+  const toIndex = slot > fromIndex ? slot - 1 : slot;
+  const ref = rects[Math.min(slot, rects.length - 1)];
+  const lx = slot === 0 ? rects[0].left - 1 : slot === items.length ? rects[items.length - 1].right - 1 : (rects[slot - 1].right + rects[slot].left) / 2 - 1;
+  return { toIndex, rect: new DOMRect(lx, ref.top + 2, 2, Math.max(4, ref.height - 4)) };
+}
+
+function startTabDrag(down: PointerEvent) {
+  const wrap = (down.target as Element).closest<HTMLElement>(".orca-ptab");
+  if (down.button !== 0 || !wrap || (down.target as Element).closest(".orca-ptab-close")) return;
+  const fromId = wrap.dataset.groupTab;
+  if (!fromId) return;
+  let dragging = false;
+  const end = () => {
+    document.removeEventListener("pointermove", move);
+    document.removeEventListener("pointerup", up);
+    document.removeEventListener("pointercancel", cancel);
+    document.removeEventListener("keydown", key);
+    document.body.classList.remove("orca-dragging");
+    showDropHint(null);
+  };
+  const move = (e: PointerEvent) => {
+    if (!dragging) {
+      if (Math.hypot(e.clientX - down.clientX, e.clientY - down.clientY) < DRAG_PX) return;
+      dragging = true;
+      closeGroupEdit();
+      document.body.classList.add("orca-dragging");
+    }
+    showDropHint(reorderAt(e.clientX, fromId)?.rect ?? null);
+  };
+  const up = (e: PointerEvent) => {
+    end();
+    if (!dragging) return;
+    const swallow = (c: Event) => c.stopPropagation();
+    window.addEventListener("click", swallow, { capture: true, once: true });
+    setTimeout(() => window.removeEventListener("click", swallow, true), 0);
+    const target = reorderAt(e.clientX, fromId);
+    if (target) handlers.reorder(fromId, target.toIndex);
+  };
+  const cancel = () => end();
+  const key = (e: KeyboardEvent) => e.key === "Escape" && end();
+  document.addEventListener("pointermove", move);
+  document.addEventListener("pointerup", up);
+  document.addEventListener("pointercancel", cancel);
+  document.addEventListener("keydown", key);
+}
 
 export function closeGroupEdit() {
   edit?.close();
@@ -221,6 +300,7 @@ export function drawProjectTabs(tabs: GroupTab[]) {
 export function initProjectTabs(bar: HTMLElement, tabs: HTMLElement, on: GroupTabHandlers) {
   strip = tabs;
   handlers = on;
+  strip.addEventListener("pointerdown", startTabDrag);
   const plus = tag("button", "icon-btn orca-pplus");
   plus.type = "button";
   plus.setAttribute("aria-label", "プロジェクトを開く");
