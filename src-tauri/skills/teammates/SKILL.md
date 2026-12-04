@@ -21,6 +21,16 @@ A group (A-58) is projects of the development screen that work together. A teamm
 3. If there is one, send the work with SendMessage to its name.
 4. If there is none, call teammate_start(project, prompt, name). It starts Claude Code in that project as a tab of the development screen, and answers the name to give SendMessage. For a project of a saved environment (its environment is not null in project_group_list), pass that environment too.
 
+## Start the whole group
+
+To put every project of a group to work at once, call project_group_start(group, prompt).
+
+1. It looks at the list of sessions of Orca for each project of the group (this Mac's, and each saved environment's). A project with a Claude session running is left alone. In every other project it starts a teammate, as teammate_start does, with the same prompt and a name made from the project's path (no two alike in the call).
+2. It answers {started, already_running, failed, note}. started holds {name, project, environment}: send each with SendMessage to its name. already_running holds {environment, path}: find that session with ListAgents (its working directory is the path) and send it the work. failed holds {environment, path, reason}: nothing was started there, and the others went on.
+3. Run it once for a group. A second call starts nothing in the projects that now have a session, and starts again in one whose session has ended.
+
+The prompt is the same for every teammate: write what all of them share, and give each its own part with SendMessage afterwards. A teammate of a saved environment's project is on another machine (see the rules below), and the note says so. Called on the PC of a saved environment, it starts in that PC's projects of the group only.
+
 Rules:
 
 - A session you start sees nothing of this conversation: write the whole task in prompt.

@@ -106,6 +106,8 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         environment: Option<String>,
     },
+    /// Starts a teammate in each project of the group `group` that has no Claude session running (A-59, #1941): no screen is asked, Rust reads the group and the lists of Orca (`teammate::start_group_here`); the answer's one field `result` is the JSON of `teammate::GroupStart`.
+    ProjectGroupStart { group: String, prompt: String },
 }
 
 /// The answer to a `Request`, and the screen's answer to an ask. `fields` is the answer of a read; `error` is Japanese text for the owner or the tool's caller.
@@ -218,6 +220,9 @@ pub fn check(request: &Request, rules: &Rules) -> Result<(), String> {
             name,
             ..
         } => crate::teammate::check(project, prompt, name.as_deref()).map(|_| ()),
+        Request::ProjectGroupStart { group, prompt } => {
+            crate::teammate::check_group(group, prompt).map(|_| ())
+        }
         Request::Write { target, fields } => {
             check_listed("画面", target, rules.targets)?;
             // Only the app names the environment of a request to open a preview: it knows it from the connection a push came through (A-45).
@@ -349,7 +354,10 @@ pub async fn handle(
             ask(pending, &emit, rules.wait, ScreenOp::Write, target, fields).await
         }
         // Rust answers it (`db_answer` / `open_auth_url`), so no screen is asked here.
-        Request::DbQuery { .. } | Request::OpenAuthUrl { .. } | Request::TeammateStart { .. } => {
+        Request::DbQuery { .. }
+        | Request::OpenAuthUrl { .. }
+        | Request::TeammateStart { .. }
+        | Request::ProjectGroupStart { .. } => {
             ScreenAnswer::failed("この要求は画面に取り次げません")
         }
     }
@@ -379,9 +387,22 @@ pub fn teammate_answer(result: Result<crate::teammate::Teammate, String>) -> Scr
     }
 }
 
+/// The answer to `project_group_start`: what was started, what already ran and what failed, as the field `result`, or the reason.
+pub fn group_start_answer(result: Result<crate::teammate::GroupStart, String>) -> ScreenAnswer {
+    match result {
+        Ok(started) => ScreenAnswer {
+            ok: true,
+            fields: Some(started.to_fields()),
+            error: None,
+        },
+        Err(e) => ScreenAnswer::failed(e),
+    }
+}
+
 /// How long a client waits for the answer to `request`.
 fn call_limit(request: &Request) -> Duration {
     match request {
+        Request::ProjectGroupStart { .. } => crate::teammate::GROUP_TIMEOUT,
         Request::DbQuery { .. } => DB_QUERY_TIMEOUT,
         Request::TeammateStart { .. } => TEAMMATE_TIMEOUT,
         _ => CALL_TIMEOUT,
@@ -620,6 +641,14 @@ pub fn start(app: AppHandle, dir: PathBuf) {
                             environment.as_deref(),
                         )
                         .await,
+                    );
+                }
+                if let Request::ProjectGroupStart { group, prompt } = &request {
+                    if let Err(e) = check(&request, &RULES) {
+                        return ScreenAnswer::failed(e);
+                    }
+                    return group_start_answer(
+                        crate::teammate::start_group_here(dir, group.clone(), prompt.clone()).await,
                     );
                 }
                 if let Request::OpenAuthUrl { url } = &request {
@@ -1146,6 +1175,69 @@ mod tests {
         let pending = Arc::new(Pending::default());
         let (seen, emit) = screen(&pending, None);
         let answer = handle(&pending, emit, &LISTED, teammate("/w/a", "p", None)).await;
+        assert!(!answer.ok);
+        assert!(seen.lock().unwrap().is_empty());
+    }
+
+    fn group_start(group: &str, prompt: &str) -> Request {
+        Request::ProjectGroupStart {
+            group: group.into(),
+            prompt: prompt.into(),
+        }
+    }
+
+    #[test]
+    fn a_group_start_is_one_json_object_with_the_group_and_the_prompt_and_is_checked_first() {
+        let parse = |text: &str| serde_json::from_str::<Request>(text);
+        let line = r#"{"op":"project_group_start","group":"g","prompt":"p"}"#;
+        assert_eq!(parse(line).unwrap(), group_start("g", "p"));
+        assert_eq!(serde_json::to_string(&group_start("g", "p")).unwrap(), line);
+        for bad in [
+            r#"{"op":"project_group_start","group":"g"}"#,
+            r#"{"op":"project_group_start","prompt":"p"}"#,
+            r#"{"op":"project_group_start","group":"g","prompt":"p","environment":"pc"}"#,
+        ] {
+            assert!(parse(bad).is_err(), "{bad}");
+        }
+        assert!(check(&group_start("g", "p"), &LISTED).is_ok());
+        for bad in [
+            group_start("", "p"),
+            group_start("g", " \n"),
+            group_start("g", "a\0b"),
+        ] {
+            assert!(check(&bad, &LISTED).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_group_start_waits_for_every_start_and_the_answer_is_the_result_field_or_the_reason() {
+        let limit = call_limit(&group_start("g", "p"));
+        assert_eq!(limit, crate::teammate::GROUP_TIMEOUT);
+        assert!(limit > TEAMMATE_TIMEOUT);
+        let started = crate::teammate::GroupStart {
+            running: vec![crate::project_groups::GroupProject {
+                environment: None,
+                path: "/w/a".into(),
+            }],
+            ..Default::default()
+        };
+        let fields = group_start_answer(Ok(started.clone()))
+            .into_result()
+            .unwrap();
+        assert_eq!(fields.len(), 1);
+        assert_eq!(crate::teammate::GroupStart::of_fields(&fields), Ok(started));
+        let failed = group_start_answer(Err("グループ「g」はありません".to_owned()));
+        assert_eq!(
+            failed.into_result().unwrap_err(),
+            "グループ「g」はありません"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_group_start_asks_no_screen_in_handle() {
+        let pending = Arc::new(Pending::default());
+        let (seen, emit) = screen(&pending, None);
+        let answer = handle(&pending, emit, &LISTED, group_start("g", "p")).await;
         assert!(!answer.ok);
         assert!(seen.lock().unwrap().is_empty());
     }

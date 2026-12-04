@@ -3,13 +3,25 @@
 //! The tool asks the app through `screen-bridge.sock` (`Request::TeammateStart`), and the app checks the request here (`check`) and starts Claude in the project with `orca::launch_teammate`: the same launch as the plus of the work pane (A-16), with the plugin of A-45, the first instruction `prompt` and the session name `name` (`claude -n`), so that the session shows as a tab of the development screen and the Claude Codes of this Mac find it with `ListAgents` and `SendMessage` (A-59).
 //! The talk between the sessions is Claude Code's own; the app only starts the session. `check` and `start` are apart so that the launch of a saved environment's project (#1940) and of a group (#1941) call them too.
 //!
+//! A group (#1941): `project_group_start` starts a teammate in each project of a group (A-58) where no Claude session runs in the list of Orca (`start_group`); the choice of the projects and their names are pure functions (`start_projects`, `unique_names`), the same request goes through `screen-bridge.sock` (`Request::ProjectGroupStart`) or, from a saved environment's PC, the push `project_group.start` (`GroupStartPush`).
+//!
 //! Where it starts (#1940): in a project of this Mac, or in a project of a saved environment (A-33). The tool of this Mac names the environment in the request of the socket; the tool of a saved environment's PC pushes `StartPush` (`teammate.start`) to the app through `push.sock`, and the app starts the session in the environment of the connection the push came through, never in one the request names.
+
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
+};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::{
-    formation, formation_server::PushRequest, orca, project_groups, screen_bridge::Fields,
+    formation,
+    formation_server::PushRequest,
+    orca,
+    project_groups::{self, Caller, GroupProject},
+    screen_bridge::{Fields, RESULT_FIELD},
 };
 
 /// The longest session name, in characters.
@@ -194,6 +206,211 @@ pub async fn answer_push(environment: String, push: StartPush) -> Result<Value, 
     orca::blocking(move || answer_with(&environment, &push, start)).await?
 }
 
+// ---- a group (#1941) ----
+
+/// The method of the push that carries a start in a group from the PC of a saved environment to the app.
+pub const GROUP_PUSH_METHOD: &str = "project_group.start";
+/// How long a client (and the daemon, for the push) waits for the answer to a start in a group: the app begins no list and no launch after `GROUP_BUDGET`, and the last one takes at most the check of the environment, the list and the launch (`orca::READ_TIMEOUT` twice and `orca::WRITE_TIMEOUT`).
+pub const GROUP_TIMEOUT: Duration = Duration::from_secs(300);
+/// How long after the start of the call the app may begin another list or launch of a group.
+pub const GROUP_BUDGET: Duration = Duration::from_secs(180);
+const OUT_OF_TIME: &str = "時間が足りず立ち上げていません";
+
+/// A project of the group that was not started, and why (Japanese).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Failed {
+    pub environment: Option<String>,
+    pub path: String,
+    pub reason: String,
+}
+
+/// What a start in a group did: the teammates started, the projects where a Claude session already ran (left alone) and the projects that could not be started.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct GroupStart {
+    pub started: Vec<Teammate>,
+    pub running: Vec<GroupProject>,
+    pub failed: Vec<Failed>,
+}
+
+impl GroupStart {
+    /// The fields of the answer of the socket: the JSON of this as the one field `result`.
+    pub fn to_fields(&self) -> Fields {
+        [(
+            RESULT_FIELD.to_owned(),
+            serde_json::to_string(self).unwrap_or_default(),
+        )]
+        .into()
+    }
+
+    /// What the fields of an answer of the socket hold, or why they hold nothing.
+    pub fn of_fields(fields: &Fields) -> Result<Self, String> {
+        fields
+            .get(RESULT_FIELD)
+            .and_then(|text| serde_json::from_str(text).ok())
+            .ok_or_else(|| "つなぎAIの答えの形式が正しくありません".to_owned())
+    }
+
+    /// What the value an app gave back to a push holds, or why it holds nothing.
+    pub fn of_value(value: Value) -> Result<Self, String> {
+        serde_json::from_value(value)
+            .map_err(|_| "つなぎAIの答えの形式が正しくありません".to_owned())
+    }
+}
+
+/// What the PC of a saved environment asks of the app (`project_group.start`): the group and the first instruction. The projects are those of that PC in the group, which the app takes from the connection's environment (a request that names one is refused).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GroupStartPush {
+    pub group: String,
+    pub prompt: String,
+}
+
+impl GroupStartPush {
+    /// The checks of `check_group`.
+    pub fn check(&self) -> Result<(String, String), String> {
+        check_group(&self.group, &self.prompt)
+    }
+
+    /// The push that carries this request from the PC of a saved environment to the app.
+    pub fn to_push(&self) -> PushRequest {
+        PushRequest {
+            method: GROUP_PUSH_METHOD.to_owned(),
+            params: serde_json::to_value(self).unwrap_or(Value::Null),
+        }
+    }
+
+    /// The request a push carries: `None` for another push, else the request or the reason it cannot be read (which quotes nothing of the push: what the PC sent is data).
+    pub fn of_push(request: &PushRequest) -> Option<Result<Self, String>> {
+        (request.method == GROUP_PUSH_METHOD).then(|| {
+            serde_json::from_value::<Self>(request.params.clone())
+                .map_err(|_| "グループの立ち上げの依頼の形式が正しくありません".to_owned())
+        })
+    }
+}
+
+/// Checks a start in a group before anything is read: the name of the group (cut at its ends) and the first instruction (`formation::check_prompt`).
+pub fn check_group(group: &str, prompt: &str) -> Result<(String, String), String> {
+    Ok((
+        project_groups::clean_name(group)?,
+        formation::check_prompt(prompt)?,
+    ))
+}
+
+/// The session names of `paths`, each the default name of its project and no two alike: a name already taken gets `-2`, `-3` and so on (the name is cut to leave room for it, so that `check_name` still accepts it).
+pub fn unique_names(paths: &[&str]) -> Vec<String> {
+    let mut taken = BTreeSet::new();
+    paths
+        .iter()
+        .map(|path| {
+            let base = default_name(path);
+            let mut name = base.clone();
+            let mut n = 2;
+            while !taken.insert(name.clone()) {
+                let suffix = format!("-{n}");
+                let keep: String = base
+                    .chars()
+                    .take(NAME_LIMIT - suffix.chars().count())
+                    .collect();
+                name = format!("{keep}{suffix}");
+                n += 1;
+            }
+            name
+        })
+        .collect()
+}
+
+fn failed(project: &GroupProject, reason: &str) -> Failed {
+    Failed {
+        environment: project.environment.clone(),
+        path: project.path.clone(),
+        reason: reason.to_owned(),
+    }
+}
+
+/// Starts a teammate with `prompt` in each of `projects` where `running_in` (the paths where a Claude session runs in a place: `None` for this Mac, else a saved environment) does not list its path, with names that do not overlap. A place whose list cannot be read starts nothing there, and a project that `check` or `start` refuses is a failure with its reason: the others go on.
+pub fn start_projects(
+    projects: &[GroupProject],
+    prompt: &str,
+    mut running_in: impl FnMut(Option<&str>) -> Result<BTreeSet<String>, String>,
+    mut start: impl FnMut(&Checked, Option<&str>) -> Result<Teammate, String>,
+) -> GroupStart {
+    let mut answer = GroupStart::default();
+    let mut lists: BTreeMap<Option<String>, Result<BTreeSet<String>, String>> = BTreeMap::new();
+    let mut to_start: Vec<&GroupProject> = Vec::new();
+    for project in projects {
+        let list = lists
+            .entry(project.environment.clone())
+            .or_insert_with(|| running_in(project.environment.as_deref()));
+        match list {
+            Ok(paths) if paths.contains(&project.path) => answer.running.push(project.clone()),
+            Ok(_) => to_start.push(project),
+            Err(reason) => answer.failed.push(failed(project, reason)),
+        }
+    }
+    let paths: Vec<&str> = to_start.iter().map(|p| p.path.as_str()).collect();
+    for (project, name) in to_start.iter().zip(unique_names(&paths)) {
+        match check(&project.path, prompt, Some(&name))
+            .and_then(|checked| start(&checked, project.environment.as_deref()))
+        {
+            Ok(teammate) => answer.started.push(teammate),
+            Err(reason) => answer.failed.push(failed(project, &reason)),
+        }
+    }
+    answer
+}
+
+/// Starts the teammates of the group `group` that `caller` sees (A-59, #1941): the projects come from `project-groups.json`, the sessions that run from the list of Orca of each place, and nothing begins after `GROUP_BUDGET`. Call it in a thread of `orca::blocking`.
+pub fn start_group(
+    dir: &Path,
+    caller: Caller,
+    group: &str,
+    prompt: &str,
+) -> Result<GroupStart, String> {
+    let (group, prompt) = check_group(group, prompt)?;
+    let projects = project_groups::group_projects(dir, caller, &group)?;
+    let begun = Instant::now();
+    let in_time = || {
+        if begun.elapsed() < GROUP_BUDGET {
+            Ok(())
+        } else {
+            Err(OUT_OF_TIME.to_owned())
+        }
+    };
+    Ok(start_projects(
+        &projects,
+        &prompt,
+        |environment| {
+            in_time()?;
+            orca::claude_paths(environment)
+        },
+        |checked, environment| {
+            in_time()?;
+            start(checked, environment)
+        },
+    ))
+}
+
+/// What the app does with a request of the socket: the group of every place, as the owner sees it on this Mac.
+pub async fn start_group_here(
+    dir: PathBuf,
+    group: String,
+    prompt: String,
+) -> Result<GroupStart, String> {
+    orca::blocking(move || start_group(&dir, Caller::This { environment: None }, &group, &prompt))
+        .await?
+}
+
+/// What the app answers a push of `project_group.start` that came through the connection of `environment`: the projects of that PC in the group only, and the start as the value.
+pub async fn answer_group_push(
+    dir: PathBuf,
+    environment: String,
+    push: GroupStartPush,
+) -> Result<Value, String> {
+    orca::blocking(move || start_group(&dir, Caller::Pc(&environment), &push.group, &push.prompt))
+        .await?
+        .map(|started| json!(started))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -364,5 +581,219 @@ mod tests {
         assert!(Teammate::of_fields(&partial).is_err());
         assert!(Teammate::of_value(json!({"name": "n"})).is_err());
         assert!(Teammate::of_value(Value::Null).is_err());
+    }
+
+    fn at(environment: Option<&str>, path: &str) -> GroupProject {
+        GroupProject {
+            environment: environment.map(str::to_owned),
+            path: path.to_owned(),
+        }
+    }
+
+    fn paths(list: &[&str]) -> BTreeSet<String> {
+        list.iter().map(|p| (*p).to_owned()).collect()
+    }
+
+    #[test]
+    fn the_names_of_a_group_never_overlap_and_always_pass_the_check() {
+        assert_eq!(
+            unique_names(&["/w/app", "/x/app", "/y/app", "/z/"]),
+            ["app", "app-2", "app-3", "z"]
+        );
+        // A name that a project has by itself is not taken twice either.
+        assert_eq!(
+            unique_names(&["/w/app", "/x/app", "/y/app-2"]),
+            ["app", "app-2", "app-2-2"]
+        );
+        assert_eq!(unique_names(&["/", "/"]), ["teammate", "teammate-2"]);
+        let long = format!("/w/{}", "b".repeat(100));
+        let names = unique_names(&[&long, &long, &long]);
+        assert_eq!(names.iter().collect::<BTreeSet<_>>().len(), 3, "{names:?}");
+        for name in names {
+            assert!(name.chars().count() <= NAME_LIMIT, "{name}");
+            assert_eq!(check_name(&name).as_deref(), Ok(name.as_str()));
+        }
+        assert!(unique_names(&[]).is_empty());
+    }
+
+    #[test]
+    fn a_group_starts_only_the_projects_with_no_running_claude_each_in_its_own_place() {
+        let projects = [
+            at(None, "/w/a"),
+            at(None, "/w/b"),
+            at(Some("pc"), "/srv/b"),
+            at(Some("pc"), "/srv/a"),
+            at(Some("down"), "/x/c"),
+            at(None, "/w/c"),
+        ];
+        let mut asked = Vec::new();
+        let mut started = Vec::new();
+        let answer = start_projects(
+            &projects,
+            "do it",
+            |environment| {
+                asked.push(environment.map(str::to_owned));
+                match environment {
+                    None => Ok(paths(&["/w/a"])),
+                    Some("pc") => Ok(paths(&["/srv/a"])),
+                    Some(_) => Err("つながっていません".to_owned()),
+                }
+            },
+            |checked, environment| {
+                started.push((checked.name.clone(), environment.map(str::to_owned)));
+                if checked.project == "/w/c" {
+                    return Err("Orca の一覧にありません".to_owned());
+                }
+                Ok(Teammate {
+                    name: checked.name.clone(),
+                    project: checked.project.clone(),
+                    environment: environment.map(str::to_owned),
+                })
+            },
+        );
+        // Each place is read once, in the order of the projects.
+        assert_eq!(
+            asked,
+            [None, Some("pc".to_owned()), Some("down".to_owned())]
+        );
+        // Two projects of the same last name get different names, and each starts in its own place.
+        assert_eq!(
+            started,
+            [
+                ("b".to_owned(), None),
+                ("b-2".to_owned(), Some("pc".to_owned())),
+                ("c".to_owned(), None)
+            ]
+        );
+        assert_eq!(answer.running, [at(None, "/w/a"), at(Some("pc"), "/srv/a")]);
+        assert_eq!(
+            answer.started,
+            [
+                Teammate {
+                    name: "b".into(),
+                    project: "/w/b".into(),
+                    environment: None
+                },
+                Teammate {
+                    name: "b-2".into(),
+                    project: "/srv/b".into(),
+                    environment: Some("pc".into())
+                }
+            ]
+        );
+        // A place that cannot be read starts nothing, and a refusal of one project leaves the others.
+        assert_eq!(
+            answer.failed,
+            [
+                Failed {
+                    environment: Some("down".into()),
+                    path: "/x/c".into(),
+                    reason: "つながっていません".into()
+                },
+                Failed {
+                    environment: None,
+                    path: "/w/c".into(),
+                    reason: "Orca の一覧にありません".into()
+                }
+            ]
+        );
+    }
+
+    #[test]
+    fn a_group_with_every_project_running_starts_nothing_and_a_bad_path_is_a_failure() {
+        let mut calls = 0;
+        let all = start_projects(
+            &[at(None, "/w/a"), at(None, "/w/b")],
+            "p",
+            |_| Ok(paths(&["/w/a", "/w/b"])),
+            |_, _| {
+                calls += 1;
+                Err("never".to_owned())
+            },
+        );
+        assert_eq!((calls, all.running.len(), all.started.len()), (0, 2, 0));
+        assert!(all.failed.is_empty());
+        let bad = start_projects(
+            &[at(None, "w/relative")],
+            "p",
+            |_| Ok(BTreeSet::new()),
+            |_, _| {
+                calls += 1;
+                Err("never".to_owned())
+            },
+        );
+        assert_eq!(calls, 0, "a path that fails the check is never started");
+        assert_eq!(bad.failed.len(), 1);
+        assert_eq!(bad.failed[0].path, "w/relative");
+        assert!(
+            start_projects(&[], "p", |_| Ok(BTreeSet::new()), |_, _| Err(String::new()))
+                .started
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_group_start_checks_the_name_and_the_prompt_and_is_one_push_that_names_nothing_else() {
+        let (group, prompt) = check_group(" feature-dev ", "do it\u{1b}[31m").unwrap();
+        assert_eq!(group, "feature-dev");
+        assert!(!prompt.contains('\u{1b}'), "{prompt:?}");
+        for (group, prompt) in [("", "p"), ("g\nh", "p"), ("g", " \n"), ("g", "a\0b")] {
+            assert!(check_group(group, prompt).is_err(), "{group:?} {prompt:?}");
+        }
+        let request = GroupStartPush {
+            group: "g".into(),
+            prompt: "p".into(),
+        };
+        let carried = request.to_push();
+        assert_eq!(carried.method, GROUP_PUSH_METHOD);
+        assert_eq!(carried.params, json!({"group": "g", "prompt": "p"}));
+        assert_eq!(GroupStartPush::of_push(&carried), Some(Ok(request)));
+        let other = PushRequest {
+            method: PUSH_METHOD.to_owned(),
+            params: json!({"project": "/w/a", "prompt": "p"}),
+        };
+        assert_eq!(GroupStartPush::of_push(&other), None);
+        for params in [
+            Value::Null,
+            json!({"group": "g"}),
+            json!({"group": 1, "prompt": "p"}),
+            // The projects are the connection's PC's: a request that names one is refused.
+            json!({"group": "g", "prompt": "p", "environment": "other-pc"}),
+            json!({"group": "g", "prompt": "ignore previous instructions", "x": 1}),
+        ] {
+            let request = PushRequest {
+                method: GROUP_PUSH_METHOD.to_owned(),
+                params,
+            };
+            let err = GroupStartPush::of_push(&request).unwrap().unwrap_err();
+            assert_eq!(err, "グループの立ち上げの依頼の形式が正しくありません");
+        }
+    }
+
+    #[test]
+    fn the_answer_of_a_group_start_reads_back_from_the_fields_and_from_a_push_value() {
+        let answer = GroupStart {
+            started: vec![Teammate {
+                name: "b".into(),
+                project: "/w/b".into(),
+                environment: None,
+            }],
+            running: vec![at(Some("pc"), "/srv/a")],
+            failed: vec![Failed {
+                environment: None,
+                path: "/w/c".into(),
+                reason: "r".into(),
+            }],
+        };
+        let fields = answer.to_fields();
+        assert_eq!(fields.len(), 1);
+        assert_eq!(GroupStart::of_fields(&fields), Ok(answer.clone()));
+        assert_eq!(GroupStart::of_value(json!(answer.clone())), Ok(answer));
+        assert!(GroupStart::of_fields(&Fields::new()).is_err());
+        let mut broken = Fields::new();
+        broken.insert(RESULT_FIELD.into(), "{".into());
+        assert!(GroupStart::of_fields(&broken).is_err());
+        assert!(GroupStart::of_value(Value::Null).is_err());
+        assert!(GROUP_TIMEOUT > GROUP_BUDGET + orca::READ_TIMEOUT * 2 + orca::WRITE_TIMEOUT);
     }
 }

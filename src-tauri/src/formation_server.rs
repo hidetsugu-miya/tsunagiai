@@ -98,6 +98,14 @@ const TEAMMATE_ACK_TIMEOUT: Duration = TEAMMATE_ACK;
 const TEAMMATE_ACK_TIMEOUT: Duration = Duration::from_secs(2);
 /// How long `Hub::push` takes in all for a `teammate.start`.
 const TEAMMATE_WAIT: Duration = Duration::from_secs(105);
+/// How long the daemon waits for the app's answer to a `project_group.start` (A-59, #1941): the app begins no list or launch after `teammate::GROUP_BUDGET`, and the last one takes the check of the environment, the list and the launch.
+const GROUP_START_ACK: Duration = crate::teammate::GROUP_TIMEOUT;
+#[cfg(not(test))]
+const GROUP_START_ACK_TIMEOUT: Duration = GROUP_START_ACK;
+#[cfg(test)]
+const GROUP_START_ACK_TIMEOUT: Duration = Duration::from_secs(2);
+/// How long `Hub::push` takes in all for a `project_group.start`.
+const GROUP_START_WAIT: Duration = Duration::from_secs(305);
 /// The pushes that wait for the connection at once.
 const PUSH_QUEUE: usize = 8;
 /// The most bytes of the value a handler gives back for one push; more is answered as a refusal, so that the answer (and the daemon's reply to the `tsunagiai-mcp`) stays under `MAX_PAYLOAD`.
@@ -608,7 +616,7 @@ struct PushWaits {
     whole: Duration,
 }
 
-/// The waits of `request`: `PUSH_ACK_TIMEOUT` and `PUSH_WAIT`, except for `db.query` (D-11, #1730), which may run a script/query, `mcp.auth_browser` and `teammate.start` (A-59, #1940), which start a session. The daemon reads the method for this and nothing else of the request.
+/// The waits of `request`: `PUSH_ACK_TIMEOUT` and `PUSH_WAIT`, except for `db.query` (D-11, #1730), which may run a script/query, `mcp.auth_browser`, `teammate.start` (A-59, #1940), which starts a session, and `project_group.start` (A-59, #1941), which starts one in each project of a group. The daemon reads the method for this and nothing else of the request.
 fn waits(request: &PushRequest) -> PushWaits {
     if request.method == crate::database::query::QUERY_METHOD {
         PushWaits {
@@ -624,6 +632,11 @@ fn waits(request: &PushRequest) -> PushWaits {
         PushWaits {
             ack: TEAMMATE_ACK_TIMEOUT,
             whole: TEAMMATE_WAIT,
+        }
+    } else if request.method == crate::teammate::GROUP_PUSH_METHOD {
+        PushWaits {
+            ack: GROUP_START_ACK_TIMEOUT,
+            whole: GROUP_START_WAIT,
         }
     } else {
         PushWaits {
@@ -2396,6 +2409,18 @@ mod tests {
         assert!(start.whole > start.ack);
         assert!(TEAMMATE_ACK > crate::orca::READ_TIMEOUT * 2 + crate::orca::WRITE_TIMEOUT);
         assert!(TEAMMATE_WAIT > TEAMMATE_ACK);
+        // `project_group.start` waits for the longest start of a group: the budget and the last list and launch.
+        let group = waits(&request(crate::teammate::GROUP_PUSH_METHOD));
+        assert!(group.ack >= start.ack && group.whole > start.whole);
+        assert!(GROUP_START_ACK > TEAMMATE_ACK);
+        assert!(group.whole > group.ack);
+        assert!(
+            GROUP_START_ACK
+                > crate::teammate::GROUP_BUDGET
+                    + crate::orca::READ_TIMEOUT * 2
+                    + crate::orca::WRITE_TIMEOUT
+        );
+        assert!(GROUP_START_WAIT > GROUP_START_ACK);
     }
 
     #[tokio::test]

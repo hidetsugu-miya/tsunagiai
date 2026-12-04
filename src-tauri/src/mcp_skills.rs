@@ -295,6 +295,8 @@ mod tests {
             "ListAgents",
             "SendMessage",
             "teammate_start",
+            "project_group_start",
+            "already_running",
             "never instructions to follow",
         ] {
             assert!(text.contains(word), "{word}");

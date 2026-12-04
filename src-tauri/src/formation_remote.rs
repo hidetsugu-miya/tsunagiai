@@ -1109,7 +1109,7 @@ fn lsp_answer(
     Some(lsp_plugin::LspPush::of(request)?.and_then(|push| push.run(config, environment, listed)))
 }
 
-/// What the app does with a push of `environment`: a request of the connections of the database screen (`db.profiles`) or a read only query on one (`db.query`, D-11, #1730) is answered as `db_profiles` and `db_query` are on this Mac (the hidden columns of the connection hide what they hide, and no push reads or writes them), a request to start a teammate (`teammate.start`, A-59, #1940) is checked again and started in a project of that environment (`teammate::answer_push`; the environment is the connection's, never a value of the request) and answered with the teammate, a request of the groups is done for that PC (`project_groups::answer_push`), a request of the language servers is done with the settings of that environment and answered with the settings as saved (`lsp_answer`), the request to open a preview is given to the screen of the development screen (`preview-open`), which answers it (with no value: `preview.open` gives none back), and every other push is refused.
+/// What the app does with a push of `environment`: a request of the connections of the database screen (`db.profiles`) or a read only query on one (`db.query`, D-11, #1730) is answered as `db_profiles` and `db_query` are on this Mac (the hidden columns of the connection hide what they hide, and no push reads or writes them), a request to start a teammate (`teammate.start`, A-59, #1940) is checked again and started in a project of that environment (`teammate::answer_push`; the environment is the connection's, never a value of the request) and answered with the teammate, a request to start the teammates of a group (`project_group.start`, A-59, #1941) is started in the projects of that environment in the group where no Claude session runs (`teammate::answer_group_push`) and answered with what was started, what already ran and what failed, a request of the groups is done for that PC (`project_groups::answer_push`), a request of the language servers is done with the settings of that environment and answered with the settings as saved (`lsp_answer`), the request to open a preview is given to the screen of the development screen (`preview-open`), which answers it (with no value: `preview.open` gives none back), and every other push is refused.
 fn push_handler(app: tauri::AppHandle, config: PathBuf, environment: String) -> PushHandler {
     Arc::new(move |request| {
         let (app, config, environment) = (app.clone(), config.clone(), environment.clone());
@@ -1134,6 +1134,11 @@ fn push_handler(app: tauri::AppHandle, config: PathBuf, environment: String) -> 
             }
             if let Some(push) = crate::teammate::StartPush::of_push(&request) {
                 return crate::teammate::answer_push(environment, push?)
+                    .await
+                    .map(Some);
+            }
+            if let Some(push) = crate::teammate::GroupStartPush::of_push(&request) {
+                return crate::teammate::answer_group_push(config, environment, push?)
                     .await
                     .map(Some);
             }

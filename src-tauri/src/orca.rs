@@ -3,7 +3,7 @@
 //! A-8 adds the project list and the terminals of Orca (closed through the CLI, and mirrored for this machine). A saved environment streams them instead (A-12, `orca_stream.rs`).
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
     io::Read,
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -2106,6 +2106,25 @@ pub(crate) fn launch_teammate(
         PluginKind::Preview,
         Some(name),
     )
+}
+
+/// The paths of the worktrees where a Claude session runs (a row of `rows_of` whose agent is `claude`), with no `/` at their end: the sessions of A-59 `project_group_start` finds to leave alone.
+fn claude_paths_of(rows: &[OrcaRow]) -> BTreeSet<String> {
+    rows.iter()
+        .filter(|row| row.agent.as_deref() == Some("claude"))
+        .map(|row| {
+            let cut = row.path.trim_end_matches('/');
+            if cut.is_empty() { "/" } else { cut }.to_owned()
+        })
+        .collect()
+}
+
+/// The worktrees of `environment` (`None`: this Mac) where a Claude session runs, read just now from the list of Orca (A-59, #1941). A list that cannot be read is the error, so that nothing is started on a guess. Call it in a thread of `blocking`.
+pub(crate) fn claude_paths(environment: Option<&str>) -> Result<BTreeSet<String>, String> {
+    check_listed(environment)?;
+    let (ps, terminals) = read_lists(environment, true);
+    let rows = rows_of(&ps.map_err(message_of)?, &terminals.map_err(message_of)?);
+    Ok(claude_paths_of(&rows))
 }
 
 /// Whether the terminal `handle` (a Claude session's or a plain one) is in the list of its target read just now. A list that cannot be read, or a handle that is none, is no: the caller then starts afresh, and that start says why it cannot.
@@ -7513,6 +7532,30 @@ mod tests {
         let only = json!({"worktrees": [worktree("/home/e", "box", "t2:l2")]});
         assert!(rows_of(&only, &terminals).is_empty());
         assert!(projects_of(&only, &[], &[]).is_empty());
+    }
+
+    #[test]
+    fn the_claude_paths_are_the_worktrees_of_the_claude_rows_only() {
+        let agent = |pane: &str, kind: &str| json!({"paneKey": pane, "parentPaneKey": null, "hasLivePty": true, "state": "done", "agentType": kind});
+        let worktree = |path: &str, agents: Vec<Value>| {
+            json!({"path": path, "repo": "alpha", "repoId": "ra", "displayName": "main", "hostId": "local",
+                   "isArchived": false, "sidebarStatus": "inactive", "lastActivityAt": 1_000, "agents": agents})
+        };
+        let mut dead = agent("t4:l4", "claude");
+        dead["hasLivePty"] = json!(false);
+        let doc = json!({"worktrees": [
+            worktree("/work/a/", vec![agent("t1:l1", "claude")]),
+            worktree("/work/b", vec![agent("t2:l2", "codex")]),
+            worktree("/work/c", vec![dead]),
+            worktree("/work/d", vec![]),
+            worktree("/work/e", vec![agent("t3:l3", "claude"), agent("t5:l5", "claude")]),
+        ]});
+        let paths = claude_paths_of(&rows_of(&doc, &Value::Null));
+        assert_eq!(
+            paths.into_iter().collect::<Vec<_>>(),
+            ["/work/a", "/work/e"]
+        );
+        assert!(claude_paths_of(&rows_of(&Value::Null, &Value::Null)).is_empty());
     }
 
     #[test]
