@@ -1173,12 +1173,23 @@ button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cur
 .picker-check[data-checked="true"] { border-color: var(--accent); background: var(--accent); }
 .picker-check svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
 .picker-chosen-head { flex: none; margin: 0 0 6px; font-size: calc(12px * var(--fs)); font-weight: 600; color: var(--muted); }
-.picker-chosen-row { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 0 4px; border-bottom: 1px solid var(--line); }
+.picker-chosen-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 6px 4px; border-bottom: 1px solid var(--line); }
 .picker-chosen-row:last-child { border-bottom: 0; }
 .picker-chosen-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .picker-chosen-row .orca-env { margin-left: 0; }
 .picker-chosen-row .icon-btn { flex: none; width: 24px; height: 24px; margin-left: auto; color: var(--ink-soft); }
 .picker-chosen-row .icon-btn svg { width: 13px; height: 13px; }
+/* A-57: what a project picked starts (the toggles of its row and of 「すべて」) and the worktree it starts in. */
+.picker-all { flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 6px; padding: 4px 6px; border-radius: 8px; background: var(--bar); }
+.picker-all-label { font-size: calc(12px * var(--fs)); color: var(--muted); }
+.picker-kinds { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.picker-chosen-row .picker-kinds, .picker-chosen-row .picker-worktree { flex: 1 0 100%; }
+.picker-kind { display: inline-flex; align-items: center; gap: 6px; box-sizing: border-box; height: 26px; padding: 0 10px; border: 1px solid var(--chip-line); border-radius: 13px; background: transparent; font: inherit; font-size: calc(12px * var(--fs)); color: var(--ink); cursor: pointer; }
+.picker-kind[aria-pressed="true"] { border-color: var(--accent); background: var(--soft); color: var(--accent-text); }
+.picker-kind:disabled { opacity: .5; cursor: default; }
+.picker-kind:focus-visible, .picker-worktree:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
+.picker-kind svg { flex: none; width: 13px; height: 13px; }
+.picker-worktree { min-width: 0; box-sizing: border-box; height: 28px; padding: 0 10px; border: 1px solid var(--chip-line); border-radius: 14px; background: var(--surface); color: inherit; font: inherit; font-size: calc(12px * var(--fs)); }
 .project-picker-foot { flex: none; display: flex; align-items: center; gap: 10px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
 .project-picker-add { display: flex; align-items: center; gap: 8px; box-sizing: border-box; padding: 6px 8px; border: 0; border-radius: 7px; background: transparent; font: inherit; font-size: calc(13px * var(--fs)); color: var(--ink-soft); text-align: left; cursor: pointer; }
 .picker-group { flex: 0 1 auto; min-width: 0; margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: calc(13px * var(--fs)); color: var(--muted); }
