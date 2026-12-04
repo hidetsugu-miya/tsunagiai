@@ -3761,7 +3761,7 @@ describe("orca: the groups of the projects (A-58)", () => {
 
     // Clicking a popped-out group's project in the left list focuses its existing popout window instead of opening a duplicate.
     const focused = await mock("orca_popout_focus", null);
-    await $('#orca-feed .orca-active[data-session="tab_example-app:leaf_1"]').click();
+    await $(`#orca-feed .orca-active[data-session="${claudeTab("example-app")}"]`).click();
     expect(await waitForCalls(focused)).toEqual([{ tab: "group:feature-dev" }]);
 
     // Restoring `feature-dev` ends the window and returns & selects it in main.
