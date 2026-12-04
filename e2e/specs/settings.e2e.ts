@@ -1,7 +1,7 @@
 import type { AiUsageAll } from "../../ts/bindings/AiUsageAll";
 import type { NotionAccount } from "../../ts/bindings/NotionAccount";
 import type { SentryConnection } from "../../ts/bindings/SentryConnection";
-import { account, boot, thread, copiedTexts, logLine, skill, stubClipboard, checked, chooseAppearance, chooseOption, fontSettings, formationConsent, chooseTheme, hiddenChannel, claudeKeyReady, claudeLoggedOut, claudeMissing, claudeReady, claudeSettings, connection, count, emitEvent, holds, inbox, mock, rejects, onceId, release, sendClaudeCode, sendClaudeCodeAttach, slackLoad, socketStatus, workspace, terminalThemes, textsOf, timeline, todoData, todoPrompt, waitForCalls, waitForCount, waitForText, weekOfToday, callsOf, CARD, CARDS, waitForLog } from "../support";
+import { account, boot, thread, copiedTexts, logLine, skill, stubClipboard, checked, chooseAppearance, chooseOption, fontSettings, formationConsent, orcaOverview, chooseTheme, hiddenChannel, claudeKeyReady, claudeLoggedOut, claudeMissing, claudeReady, claudeSettings, connection, count, emitEvent, holds, inbox, mock, rejects, onceId, release, sendClaudeCode, sendClaudeCodeAttach, slackLoad, socketStatus, workspace, terminalThemes, textsOf, timeline, todoData, todoPrompt, waitForCalls, waitForCount, waitForText, weekOfToday, callsOf, CARD, CARDS, waitForLog } from "../support";
 
 type Tab = "google" | "icloud" | "calendar" | "todoist" | "slack" | "notion" | "claude" | "antigravity" | "skill" | "orca" | "menu" | "font" | "update" | "log";
 
@@ -1620,6 +1620,72 @@ describe("settings: the PCs with the server of the orchestration (the Orca tab)"
   it("writes the words to the log, with no card, when the consents cannot be read", async () => {
     await openOrcaTab({ formation_consents: rejects("formation-remote.json を読めません") });
     await waitForLog("formation-remote.json を読めません");
+  });
+
+  // #1926: the button at the head of the card gives a consent to a saved environment that has none.
+  const addButton = () => $("#formation-consent-add");
+  const menuNames = () => textsOf('.menu button[role="menuitem"]');
+  const dialog = () => $(".formation-consent-pop");
+
+  it("lists the saved environments that have no consent under the add button, after reading them from Orca", async () => {
+    await openOrcaTab({ formation_consents: [formationConsent("box")], orca_destination: orcaOverview([], [], { environments: ["box", "mac-studio", "studio-2"] }) });
+    await browser.waitUntil(async () => (await names()).length === 1);
+    await expect(addButton()).toHaveText("追加");
+    expect(await callsOf("orca_destination")).toEqual([]);
+    await addButton().click();
+    expect(await waitForCalls("orca_destination")).toEqual([{ environment: null, force: true }]);
+    await browser.waitUntil(async () => (await menuNames()).length === 2);
+    expect(await menuNames()).toEqual(["mac-studio", "studio-2"]);
+  });
+
+  it("opens the dialog of the consent for the environment picked, and draws the PC in the card once the owner agreed", async () => {
+    await openOrcaTab({ formation_consents: [formationConsent("box")], orca_destination: orcaOverview([], [], { environments: ["box", "mac-studio"] }) });
+    await browser.waitUntil(async () => (await names()).length === 1);
+    const consent = await mock("formation_consent", formationConsent("mac-studio", "0.85.0"));
+    await addButton().click();
+    await browser.waitUntil(async () => (await menuNames()).length === 1);
+    await $('.menu button[role="menuitem"]').click();
+    await expect(dialog()).toBeDisplayed();
+    await expect(dialog().$("h3")).toHaveText("「mac-studio」に tsunagiai-mcp を置きますか？");
+    expect(await callsOf(consent)).toEqual([]);
+    await mock("formation_consents", [formationConsent("box"), formationConsent("mac-studio", "0.85.0")]);
+    await dialog().$("button.primary").click();
+    expect(await waitForCalls(consent)).toEqual([{ environment: "mac-studio" }]);
+    await browser.waitUntil(async () => (await names()).join() === "box,mac-studio");
+    expect(await textsOf("#formation-consent-items .item-meta")).toEqual(["tsunagiai-mcp 1.2.3", "tsunagiai-mcp 0.85.0"]);
+    await expect(dialog()).not.toExist();
+    await expect(addButton()).toBeEnabled();
+  });
+
+  it("agrees to nothing when the owner declines the dialog", async () => {
+    await openOrcaTab({ orca_destination: orcaOverview([], [], { environments: ["mac-studio"] }) });
+    const consent = await mock("formation_consent", formationConsent("mac-studio"));
+    await addButton().click();
+    await browser.waitUntil(async () => (await menuNames()).length === 1);
+    await $('.menu button[role="menuitem"]').click();
+    await expect(dialog()).toBeDisplayed();
+    await dialog().$("button=やめる").click();
+    await expect(dialog()).not.toExist();
+    expect(await callsOf(consent)).toEqual([]);
+    expect(await names()).toEqual([]);
+    await expect(addButton()).toBeEnabled();
+  });
+
+  it("opens no menu and turns the button off when every saved environment has its consent, or Orca has none", async () => {
+    await openOrcaTab({ formation_consents: [formationConsent("box")], orca_destination: orcaOverview([], [], { environments: ["box"] }) });
+    await browser.waitUntil(async () => (await names()).length === 1);
+    await addButton().click();
+    await waitForCalls("orca_destination");
+    await expect(addButton()).toBeDisabled();
+    await expect($(".menu")).not.toExist();
+  });
+
+  it("shows the words of a failed read of the environments on a card and opens no menu", async () => {
+    await openOrcaTab({ orca_destination: orcaOverview([], [], { state: "failed", message: "orca environment list が失敗しました" }) });
+    await addButton().click();
+    await expect($(CARD)).toHaveText("orca environment list が失敗しました");
+    await expect($(".menu")).not.toExist();
+    await expect(addButton()).toBeEnabled();
   });
 });
 
