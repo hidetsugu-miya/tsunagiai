@@ -6,7 +6,7 @@
 - 決定：オーナーは 2 案のうち案 A（右端に灰色の小さな文字）を選んだ。
 - 検証：コードを確かめ、`ts/todo.ts` と `src/style.css` だけで作れると分かった。要件の節は `requirements/tasks.md` の T-5 に足す。
 - 計画：`ts/todo.ts`、`src/style.css`、`requirements/tasks.md`、`e2e/specs/todo.e2e.ts` の順に直す。
-- プロトタイプ：案 A のモックを HTML にして、開発タブのプレビュー（`preview_open`）でオーナーに見せ、オーナーは受け入れた。その HTML は `tmp/due-days-mock.html` にあり、中身は次のとおり。
+- プロトタイプ：案 A のモックを HTML にして、ファイルのパスをオーナーに示して見せ、オーナーは受け入れた。その HTML は `tmp/due-days-mock.html` にあり、中身は次のとおり。
 
 ```html
 <!doctype html>

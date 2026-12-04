@@ -121,7 +121,7 @@ A matter of the Lows that a merged pull request's review left, of a flaky test o
 An issue for a Dependabot pull request is made by `dependabot-issues.sh`, and the rule does not apply to it.
 
 What else an issue needs depends on its scope (decided by the agent, 2026-11-21, at the owner's leave; #1207):
-- An issue that carries a decision of the owner (a new feature, a change of spec or of a screen): the owner has also decided the spec in the session (while a decision is open, there is no issue), and has accepted a prototype, shown as an HTML page in the preview of the development tab (`preview_open` of `tsunagiai-mcp`): a mock of the screen for UI work, the result of the verification for work without a screen.
+- An issue that carries a decision of the owner (a new feature, a change of spec or of a screen): the owner has also decided the spec in the session (while a decision is open, there is no issue), and has accepted a prototype, an HTML page whose path was given to the owner, never opened with `preview_open` (at the owner's instruction, 2026-12-05): a mock of the screen for UI work, the result of the verification for work without a screen.
 - An issue that the AI decides at the owner's leave (`improvement-proposal`, "Issue decided by the AI"): the same prototype HTML, but the AI accepts it in the owner's place and the section `AI が決めたこと` says why.
 - Any other issue (a bug whose correct behavior a requirement already states, a change of `.claude/` or the tools only, the Lows that a merged pull request's review left (`review.md`; #1211), a flaky test (`review.md`; #1212), a retrospective (`.agents/skills/retrospective/SKILL.md`; #1213)): no prototype.
 
@@ -130,7 +130,7 @@ The prototype goes in as the HTML that the owner was shown, unchanged, at the en
 The repository is public, so keep personal information out (`publishing.md`).
 
 ```text
-Good: two layouts are put to the owner in the session -> the owner picks A -> the code is checked and the files are listed -> a mock of A as HTML, opened in the preview -> the owner accepts it -> the issue is made with the decision, the plan and the HTML of the mock in a `<details>`
+Good: two layouts are put to the owner in the session -> the owner picks A -> the code is checked and the files are listed -> a mock of A as HTML, its path given to the owner -> the owner accepts it -> the issue is made with the decision, the plan and the HTML of the mock in a `<details>`
 Good: improvement-proposal finds a hook message that names a removed command -> the AI checks it, lists the files, writes the verification as an HTML page, accepts it, and files the issue with "AI が決めたこと" and the HTML in a `<details>`
 Good: a spec of the README photos no longer fits the screen -> the issue records what was found and the plan, with no prototype, because it changes only `.claude/`
 Good: a list stops scrolling, which its requirement says it must do -> the bug issue records the reproduction, the cause and the plan, with no prototype
