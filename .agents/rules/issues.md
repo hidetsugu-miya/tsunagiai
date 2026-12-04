@@ -109,6 +109,16 @@ Good: two bugs with no labels, of 1 point and of 3 points, and a feature of 1 po
 Bad:  a bug of 1 point with no label goes ahead of an issue with `importance:high`, because it is a quick bug
 ```
 
+### Separate performance improvements from feature improvements
+
+File a performance improvement as its own issue, separate from feature improvements, and give it the `performance` label (at the owner's instruction, 2026-12-05).
+Do not bundle a performance optimization into a feature-improvement issue, or a feature change into a `performance` issue, so that each can be prioritized, verified and measured on its own.
+
+```text
+Good: a new tab layout is one issue, and speeding up terminal rendering is a separate issue with `performance`
+Bad:  one issue that adds a new UI feature and also refactors unrelated polling for speed
+```
+
 ### Make an issue only once its spec is decided, verified, planned and shown
 
 An issue of every scope is made only once its verification and its design are done, and its check on a real machine too where the matter depends on one, and its body carries all three (at the owner's instruction, 2026-11-25. It extends the rule of 2026-11-21, #1207, which asked this of the owner's decisions only):
