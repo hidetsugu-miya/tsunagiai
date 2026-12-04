@@ -69,6 +69,17 @@ pub struct AiUsageEntry {
     pub updated_at: i64,
 }
 
+/// 5-hour session usage of one Claude account (A-48, #1916).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(TS))]
+#[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
+#[serde(rename_all = "camelCase")]
+pub struct SessionUsage {
+    pub used_percent: u32,
+    #[cfg_attr(test, ts(type = "number"))]
+    pub resets_at: i64,
+}
+
 /// Weekly usage of one Claude account (A-48, #1761), from the config folders whose
 /// `.claude.json` holds its `oauthAccount.accountUuid`. `profiles` names the profiles of
 /// `~/.config/claude/profiles/` that hold it (`~/.claude` has no name and adds none), and `plan`
@@ -85,6 +96,9 @@ pub struct ClaudeAccountUsage {
     /// As `AiUsageEntry::updated_at`: when this account's usage was really fetched (#1877).
     #[serde(default)]
     pub updated_at: i64,
+    /// 5-hour session limit usage (`Current session`), if present (#1916).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<SessionUsage>,
 }
 
 /// Snapshot of AI weekly usage read from `~/.local/share/tsunagiai/ai-usage.json`.
@@ -128,6 +142,9 @@ pub struct MergedClaudeAccount {
     #[cfg_attr(test, ts(type = "number"))]
     pub resets_at: i64,
     pub machines: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional = nullable))]
+    pub session: Option<SessionUsage>,
 }
 
 /// Antigravity usage across machines (A-48, #1762): the entry that was fetched last
@@ -230,6 +247,22 @@ fn parse_usage_entry(value: &Value, now_secs: i64) -> Option<AiUsageEntry> {
     })
 }
 
+fn parse_session_usage(value: &Value, now_secs: i64) -> Option<SessionUsage> {
+    let obj = value.as_object()?;
+    let used_percent = obj
+        .get("usedPercent")?
+        .as_u64()
+        .and_then(|v| u32::try_from(v).ok())?;
+    let resets_at = obj.get("resetsAt")?.as_i64()?;
+    if resets_at <= now_secs {
+        return None;
+    }
+    Some(SessionUsage {
+        used_percent,
+        resets_at,
+    })
+}
+
 fn parse_claude_account(value: &Value, now_secs: i64) -> Option<ClaudeAccountUsage> {
     let entry = parse_usage_entry(value, now_secs)?;
     let obj = value.as_object()?;
@@ -245,6 +278,9 @@ fn parse_claude_account(value: &Value, now_secs: i64) -> Option<ClaudeAccountUsa
         .iter()
         .map(|p| p.as_str().map(str::to_owned))
         .collect::<Option<Vec<_>>>()?;
+    let session = obj
+        .get("session")
+        .and_then(|v| parse_session_usage(v, now_secs));
     Some(ClaudeAccountUsage {
         account_uuid: account_uuid.to_owned(),
         email: email.to_owned(),
@@ -253,6 +289,7 @@ fn parse_claude_account(value: &Value, now_secs: i64) -> Option<ClaudeAccountUsa
         used_percent: entry.used_percent,
         resets_at: entry.resets_at,
         updated_at: entry.updated_at,
+        session,
     })
 }
 
@@ -825,29 +862,75 @@ fn extract_percent_and_reset(text: &str, single_line: bool) -> Option<(u32, Stri
     None
 }
 
-fn parse_claude_usage(raw_json: &str, now_utc: DateTime<Utc>) -> Option<AiUsageEntry> {
-    let payload: Value = serde_json::from_str(raw_json).ok()?;
-    let text = payload.as_object()?.get("result")?.as_str()?;
-    let clean = strip_ansi(text);
-    let lower = clean.to_ascii_lowercase();
-    let needle = "current week (all models)";
-    let idx = lower.find(needle)?;
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ClaudeParsedUsage {
+    weekly: AiUsageEntry,
+    session: Option<SessionUsage>,
+}
 
-    // First try single-line match starting at "Current week (all models)"
-    let line_end = clean[idx..].find('\n').map_or(clean.len(), |n| idx + n);
-    let found = extract_percent_and_reset(&clean[idx..line_end], true).or_else(|| {
-        // Fallback: up to 300 characters starting from "Current week (all models)"
-        let snippet: String = clean[idx..].chars().take(300).collect();
+fn extract_usage_section(
+    clean: &str,
+    lower: &str,
+    needle: &str,
+    stop_before: Option<&str>,
+    now_utc: DateTime<Utc>,
+) -> Option<(u32, i64)> {
+    let idx = lower.find(needle)?;
+    let end_limit = stop_before
+        .and_then(|s| {
+            lower[idx + needle.len()..]
+                .find(s)
+                .map(|rel| idx + needle.len() + rel)
+        })
+        .unwrap_or(clean.len());
+    let region = &clean[idx..end_limit];
+
+    // First try single-line match starting at `needle`
+    let line_end = region.find('\n').unwrap_or(region.len());
+    let found = extract_percent_and_reset(&region[..line_end], true).or_else(|| {
+        // Fallback: up to 300 characters starting from `needle` within this section
+        let snippet: String = region.chars().take(300).collect();
         extract_percent_and_reset(&snippet, false)
     })?;
 
     let (used_percent, reset_raw) = found;
     let reset_part = reset_raw.split('·').next()?.trim();
     let resets_at = parse_reset_str(reset_part, now_utc)?;
-    Some(AiUsageEntry {
+    Some((used_percent, resets_at))
+}
+
+fn parse_claude_usage(raw_json: &str, now_utc: DateTime<Utc>) -> Option<ClaudeParsedUsage> {
+    let payload: Value = serde_json::from_str(raw_json).ok()?;
+    let text = payload.as_object()?.get("result")?.as_str()?;
+    let clean = strip_ansi(text);
+    let lower = clean.to_ascii_lowercase();
+
+    let (used_percent, resets_at) = extract_usage_section(
+        &clean,
+        &lower,
+        "current week (all models)",
+        Some("current session"),
+        now_utc,
+    )?;
+    let session = extract_usage_section(
+        &clean,
+        &lower,
+        "current session",
+        Some("current week"),
+        now_utc,
+    )
+    .map(|(used_percent, resets_at)| SessionUsage {
         used_percent,
         resets_at,
-        updated_at: now_utc.timestamp(),
+    });
+
+    Some(ClaudeParsedUsage {
+        weekly: AiUsageEntry {
+            used_percent,
+            resets_at,
+            updated_at: now_utc.timestamp(),
+        },
+        session,
     })
 }
 
@@ -1066,21 +1149,24 @@ fn account_queries_in(home: &Path) -> Vec<AccountQuery> {
 /// found in any config folder are dropped.
 fn merge_claude_accounts(
     queries: &[AccountQuery],
-    fetched: Vec<Option<AiUsageEntry>>,
+    fetched: Vec<Option<ClaudeParsedUsage>>,
     previous: &[ClaudeAccountUsage],
 ) -> Vec<ClaudeAccountUsage> {
     queries
         .iter()
         .zip(fetched)
-        .filter_map(|(query, entry)| {
-            let entry = entry.or_else(|| {
+        .filter_map(|(query, parsed)| {
+            let parsed = parsed.or_else(|| {
                 previous
                     .iter()
                     .find(|p| p.account_uuid == query.account.uuid)
-                    .map(|p| AiUsageEntry {
-                        used_percent: p.used_percent,
-                        resets_at: p.resets_at,
-                        updated_at: p.updated_at,
+                    .map(|p| ClaudeParsedUsage {
+                        weekly: AiUsageEntry {
+                            used_percent: p.used_percent,
+                            resets_at: p.resets_at,
+                            updated_at: p.updated_at,
+                        },
+                        session: p.session.clone(),
                     })
             })?;
             Some(ClaudeAccountUsage {
@@ -1088,9 +1174,10 @@ fn merge_claude_accounts(
                 email: query.account.email.clone(),
                 plan: query.account.plan.clone(),
                 profiles: query.profiles.clone(),
-                used_percent: entry.used_percent,
-                resets_at: entry.resets_at,
-                updated_at: entry.updated_at,
+                used_percent: parsed.weekly.used_percent,
+                resets_at: parsed.weekly.resets_at,
+                updated_at: parsed.weekly.updated_at,
+                session: parsed.session,
             })
         })
         .collect()
@@ -1256,7 +1343,7 @@ fn run_fetch_in(home: &Path, path_env: &OsStr, now_utc: DateTime<Utc>) -> Result
                 .and_then(|out| parse_antigravity_usage(&out, now_utc.timestamp()))
             })
         });
-        let fetched: Vec<Option<AiUsageEntry>> = claude_handles
+        let fetched: Vec<Option<ClaudeParsedUsage>> = claude_handles
             .into_iter()
             .map(|h| h.join().ok().flatten())
             .collect();
@@ -1552,6 +1639,7 @@ pub fn merge_ai_usage(machines: Vec<MachineAiUsage>) -> AiUsageAll {
                         used_percent: a.used_percent,
                         resets_at: a.resets_at,
                         machines: Vec::new(),
+                        session: a.session.clone(),
                     });
                     account_stamps.push(stamp);
                     accounts.len() - 1
@@ -1563,6 +1651,7 @@ pub fn merge_ai_usage(machines: Vec<MachineAiUsage>) -> AiUsageAll {
                 merged.plan = a.plan.clone();
                 merged.used_percent = a.used_percent;
                 merged.resets_at = a.resets_at;
+                merged.session = a.session.clone();
                 account_stamps[i] = stamp;
             }
             for p in &a.profiles {
@@ -1793,6 +1882,7 @@ mod tests {
             used_percent,
             resets_at: 1_796_349_600,
             updated_at: 0,
+            session: None,
         }
     }
 
@@ -2118,34 +2208,69 @@ mod tests {
 
         // Standard single-line with ANSI escapes and explicit year + Asia/Tokyo
         let raw = r#"{"result":"\u001b[1mCurrent session\u001b[0m: 5% used · resets 3pm (Asia/Tokyo)\n\u001b[32mCurrent week (all models)\u001b[0m: 20% used · resets Dec 4, 2026, 11am (Asia/Tokyo)"}"#;
-        let entry = parse_claude_usage(raw, now).unwrap();
-        assert_eq!(entry.used_percent, 20);
+        let parsed = parse_claude_usage(raw, now).unwrap();
+        assert_eq!(parsed.weekly.used_percent, 20);
         // 2026-12-04 11:00:00 +09:00 == 2026-12-04 02:00:00 UTC == 1796349600
-        assert_eq!(entry.resets_at, 1_796_349_600);
-        assert_eq!(entry.updated_at, now.timestamp());
+        assert_eq!(parsed.weekly.resets_at, 1_796_349_600);
+        assert_eq!(parsed.weekly.updated_at, now.timestamp());
+        // 2026-11-30 15:00:00 +09:00 == 2026-11-30 06:00:00 UTC
+        let expected_session_ts = DateTime::parse_from_rfc3339("2026-11-30T06:00:00Z")
+            .unwrap()
+            .timestamp();
+        assert_eq!(
+            parsed.session,
+            Some(SessionUsage {
+                used_percent: 5,
+                resets_at: expected_session_ts,
+            })
+        );
 
-        // Multi-line fallback with "at", fractional percent, no year, year rollover (Dec -> Jan)
+        // Multi-line fallback with "at", fractional percent, no year, year rollover (Dec -> Jan), no Current session
         let dec_now = DateTime::parse_from_rfc3339("2026-12-28T10:00:00Z")
             .unwrap()
             .with_timezone(&Utc);
         let raw_rollover = r#"{"result":"Current week (all models)\n  47.6% used\n  resets Jan 3 at 2:30pm (UTC)"}"#;
-        let entry2 = parse_claude_usage(raw_rollover, dec_now).unwrap();
-        assert_eq!(entry2.used_percent, 48);
+        let parsed2 = parse_claude_usage(raw_rollover, dec_now).unwrap();
+        assert_eq!(parsed2.weekly.used_percent, 48);
         // 2027-01-03 14:30:00 UTC
         let expected_ts = DateTime::parse_from_rfc3339("2027-01-03T14:30:00Z")
             .unwrap()
             .timestamp();
-        assert_eq!(entry2.resets_at, expected_ts);
+        assert_eq!(parsed2.weekly.resets_at, expected_ts);
+        assert_eq!(parsed2.session, None);
 
         // Time-only format: if earlier than now_tz, rolls to next day
         let raw_time_only =
             r#"{"result":"Current week (all models): 10% used · resets 9am (UTC)"}"#;
-        let entry3 = parse_claude_usage(raw_time_only, dec_now).unwrap();
-        assert_eq!(entry3.used_percent, 10);
+        let parsed3 = parse_claude_usage(raw_time_only, dec_now).unwrap();
+        assert_eq!(parsed3.weekly.used_percent, 10);
         let expected_next_day = DateTime::parse_from_rfc3339("2026-12-29T09:00:00Z")
             .unwrap()
             .timestamp();
-        assert_eq!(entry3.resets_at, expected_next_day);
+        assert_eq!(parsed3.weekly.resets_at, expected_next_day);
+        assert_eq!(parsed3.session, None);
+
+        // Current session with date+time ("resets Dec 4 at 9:59am (Asia/Tokyo)")
+        let raw_session_date = r#"{"result":"Current session: 85% used · resets Dec 4 at 9:59am (Asia/Tokyo)\nCurrent week (all models): 20% used · resets Dec 4 at 10:59am (Asia/Tokyo)"}"#;
+        let parsed4 = parse_claude_usage(raw_session_date, now).unwrap();
+        assert_eq!(parsed4.weekly.used_percent, 20);
+        // 2026-12-04 09:59:00 +09:00 == 2026-12-04 00:59:00 UTC
+        let expected_session_date_ts = DateTime::parse_from_rfc3339("2026-12-04T00:59:00Z")
+            .unwrap()
+            .timestamp();
+        assert_eq!(
+            parsed4.session,
+            Some(SessionUsage {
+                used_percent: 85,
+                resets_at: expected_session_date_ts,
+            })
+        );
+
+        // Current session with unparseable / missing reset does not bleed into Current week
+        let raw_bad_session = r#"{"result":"Current session: 5% used\nCurrent week (all models): 20% used · resets Dec 4, 2026, 11am (Asia/Tokyo)"}"#;
+        let parsed5 = parse_claude_usage(raw_bad_session, now).unwrap();
+        assert_eq!(parsed5.weekly.used_percent, 20);
+        assert_eq!(parsed5.session, None);
 
         // Missing "Current week (all models)" -> None
         assert!(parse_claude_usage(r#"{"result":"Current session: 5% used"}"#, now).is_none());
@@ -2373,10 +2498,13 @@ mod tests {
         let got = merge_claude_accounts(
             &queries,
             vec![
-                Some(AiUsageEntry {
-                    used_percent: 12,
-                    resets_at: 1_796_349_600,
-                    updated_at: 1_795_933_000,
+                Some(ClaudeParsedUsage {
+                    weekly: AiUsageEntry {
+                        used_percent: 12,
+                        resets_at: 1_796_349_600,
+                        updated_at: 1_795_933_000,
+                    },
+                    session: None,
                 }),
                 None,
                 None,
@@ -2654,6 +2782,7 @@ printf '%s' '{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"
                 used_percent: 40,
                 resets_at: fresh.resets_at,
                 machines: vec!["my-mac".to_owned(), "PC 1".to_owned()],
+                session: None,
             }]
         );
     }
@@ -2899,10 +3028,13 @@ printf '%s' '{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"
             profiles: Vec::new(),
             config_dir: None,
         };
-        let entry = |percent: u32, t: i64| AiUsageEntry {
-            used_percent: percent,
-            resets_at: 1_796_700_000,
-            updated_at: t,
+        let entry = |percent: u32, t: i64| ClaudeParsedUsage {
+            weekly: AiUsageEntry {
+                used_percent: percent,
+                resets_at: 1_796_700_000,
+                updated_at: t,
+            },
+            session: None,
         };
         let here = temp_home("stale-claude-here");
         // This Mac had both accounts at 1796290000.
@@ -3022,5 +3154,96 @@ printf '%s' '{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"
         assert_eq!(tv["name"], "my-mac");
         assert_eq!(tv["enabled"], true);
         assert_eq!(tv["error"], Value::Null);
+    }
+
+    #[test]
+    fn session_usage_parses_drops_expired_or_invalid_and_keeps_account() {
+        let json = r#"{
+            "updatedAt": 1795933000,
+            "claudeAccounts": [
+                {
+                    "accountUuid": "a1", "email": "valid@example.com", "plan": "Max", "profiles": ["work"],
+                    "usedPercent": 20, "resetsAt": 1796349600,
+                    "session": {"usedPercent": 85, "resetsAt": 1795940000}
+                },
+                {
+                    "accountUuid": "b2", "email": "expired@example.com", "profiles": [],
+                    "usedPercent": 30, "resetsAt": 1796349600,
+                    "session": {"usedPercent": 50, "resetsAt": 1795933100}
+                },
+                {
+                    "accountUuid": "c3", "email": "bad@example.com", "profiles": [],
+                    "usedPercent": 40, "resetsAt": 1796349600,
+                    "session": {"usedPercent": "bad", "resetsAt": 1795940000}
+                },
+                {
+                    "accountUuid": "d4", "email": "legacy@example.com", "profiles": [],
+                    "usedPercent": 50, "resetsAt": 1796349600
+                }
+            ]
+        }"#;
+        let got = parse_ai_usage(json, 1_795_933_100);
+        assert_eq!(got.claude_accounts.len(), 4);
+        assert_eq!(
+            got.claude_accounts[0].session,
+            Some(SessionUsage {
+                used_percent: 85,
+                resets_at: 1_795_940_000,
+            })
+        );
+        // Expired session (resetsAt == now_secs) is dropped while the account stays.
+        assert_eq!(got.claude_accounts[1].used_percent, 30);
+        assert_eq!(got.claude_accounts[1].session, None);
+        // Invalid session is dropped while the account stays.
+        assert_eq!(got.claude_accounts[2].used_percent, 40);
+        assert_eq!(got.claude_accounts[2].session, None);
+        // Old JSON without session field deserializes cleanly with session: None.
+        assert_eq!(got.claude_accounts[3].used_percent, 50);
+        assert_eq!(got.claude_accounts[3].session, None);
+    }
+
+    #[test]
+    fn merge_uses_session_from_latest_snapshot_machine() {
+        let mut older = account("a1", "me@example.com", Some("Max"), &["work"], 10);
+        older.updated_at = 100;
+        older.session = Some(SessionUsage {
+            used_percent: 30,
+            resets_at: 1_796_000_000,
+        });
+
+        let mut newer = account("a1", "me@example.com", Some("Max"), &["work"], 25);
+        newer.updated_at = 200;
+        newer.session = Some(SessionUsage {
+            used_percent: 85,
+            resets_at: 1_796_010_000,
+        });
+
+        let merged = merge_ai_usage(vec![
+            machine("my-mac", 300, vec![older.clone()], None),
+            machine("PC 1", 200, vec![newer], None),
+        ]);
+        assert_eq!(
+            merged.claude_accounts[0].session,
+            Some(SessionUsage {
+                used_percent: 85,
+                resets_at: 1_796_010_000,
+            })
+        );
+
+        // When the winning machine has no session, the merged account has session: None.
+        let mut newer_no_session = account("a1", "me@example.com", Some("Max"), &["work"], 35);
+        newer_no_session.updated_at = 300;
+        let merged_none = merge_ai_usage(vec![
+            machine("my-mac", 300, vec![older], None),
+            machine("PC 1", 300, vec![newer_no_session], None),
+        ]);
+        assert_eq!(merged_none.claude_accounts[0].session, None);
+
+        // Serialization omits session when None and uses camelCase when Some.
+        let v_some = serde_json::to_value(&merged.claude_accounts[0]).unwrap();
+        assert_eq!(v_some["session"]["usedPercent"], 85);
+        assert_eq!(v_some["session"]["resetsAt"], 1_796_010_000);
+        let v_none = serde_json::to_value(&merged_none.claude_accounts[0]).unwrap();
+        assert!(v_none.get("session").is_none());
     }
 }

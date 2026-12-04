@@ -13,6 +13,11 @@ const formatLocal = (unixSecs: number) => {
   const p = (n: number) => String(n).padStart(2, "0");
   return `${p(d.getMonth() + 1)}/${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 };
+const formatLocalTime = (unixSecs: number) => {
+  const d = new Date(unixSecs * 1000);
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${p(d.getHours())}:${p(d.getMinutes())}`;
+};
 const account = (over: Partial<MergedClaudeAccount> = {}): MergedClaudeAccount => ({ accountUuid: "u1", email: "claude@example.com", plan: "Max", profiles: ["work"], usedPercent: 42, resetsAt: later(3), machines: ["my-mac"], ...over });
 const usageAll = (claudeAccounts: MergedClaudeAccount[], antigravity: AiUsageAll["antigravity"] = null): AiUsageAll => ({ claudeAccounts, antigravity });
 
@@ -812,5 +817,74 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
     expect(await callsOf(hiddenMock)).toEqual([]);
     await browser.execute(() => Object.defineProperty(document, "hidden", { get: () => false, configurable: true }));
     await waitForCalls(hiddenMock);
+  });
+
+  it("draws the 5-hour session row in the tile and popup only for Claude accounts with session, highlighting 80% and over", async () => {
+    const s1 = Math.floor(Date.now() / 1000) + 2 * 3600;
+    const s2 = Math.floor(Date.now() / 1000) + 4 * 3600;
+    await start({
+      ai_usage_all: usageAll(
+        [
+          account({ accountUuid: "u1", profiles: ["work"], usedPercent: 13, resetsAt: r1, session: { usedPercent: 85, resetsAt: s1 } }),
+          account({ accountUuid: "u2", profiles: ["side"], usedPercent: 24, resetsAt: r2, session: { usedPercent: 32, resetsAt: s2 } }),
+          account({ accountUuid: "u3", profiles: ["none"], usedPercent: 10, resetsAt: r3, session: null }),
+        ],
+        { usedPercent: 46, resetsAt: r4, machines: ["Studio"] },
+      ),
+    });
+    await waitForCount(".ai-tile", 4);
+    const subs = await browser.execute(() =>
+      [...document.querySelectorAll<HTMLElement>(".ai-tile")].map((tile) => {
+        const sub = tile.querySelector<HTMLElement>(".ai-sub");
+        if (!sub) return [tile.dataset.key, null];
+        const pct = sub.querySelector<HTMLElement>(".ai-pct")!;
+        return [
+          tile.dataset.key,
+          {
+            label: sub.querySelector(".ai-sub-label")!.textContent,
+            pct: pct.textContent,
+            hot: pct.classList.contains("hot"),
+            reset: sub.querySelector(".ai-reset")!.textContent,
+          },
+        ];
+      }),
+    );
+    expect(subs).toEqual([
+      ["claude:u1", { label: "5時間", pct: "85%", hot: true, reset: formatLocalTime(s1) }],
+      ["claude:u2", { label: "5時間", pct: "32%", hot: false, reset: formatLocalTime(s2) }],
+      ["claude:u3", null],
+      ["antigravity", null],
+    ]);
+
+    // Popup shows the "5時間" row before "Week" when session is present, with .hot at >= 80%.
+    await tileOf("claude:u1").click();
+    expect(await popupRows()).toEqual([
+      ["5時間", `85%${formatLocalTime(s1)} まで`],
+      ["Week", "13%"],
+      ["Limit", formatLocal(r1)],
+      ["プロファイル", "work"],
+      ["PC", "my-mac"],
+    ]);
+    expect(await browser.execute(() => [...document.querySelectorAll("#account-popup .popup-kv-val b.hot")].map((n) => n.textContent))).toEqual(["85%"]);
+
+    // Session below 80% is not marked .hot.
+    await tileOf("claude:u2").click();
+    expect(await popupRows()).toEqual([
+      ["5時間", `32%${formatLocalTime(s2)} まで`],
+      ["Week", "24%"],
+      ["Limit", formatLocal(r2)],
+      ["プロファイル", "side"],
+      ["PC", "my-mac"],
+    ]);
+    expect(await browser.execute(() => [...document.querySelectorAll("#account-popup .popup-kv-val b.hot")].map((n) => n.textContent))).toEqual([]);
+
+    // Account without session omits the "5時間" row.
+    await tileOf("claude:u3").click();
+    expect(await popupRows()).toEqual([
+      ["Week", "10%"],
+      ["Limit", formatLocal(r3)],
+      ["プロファイル", "none"],
+      ["PC", "my-mac"],
+    ]);
   });
 });
