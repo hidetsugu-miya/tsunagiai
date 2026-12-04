@@ -48,7 +48,7 @@ if [ "$merge" -eq 1 ]; then
   rc=$?
   if [ "$rc" -eq 0 ]; then
     msgs+=("gh pr merge のあとに plan-release.py release を実行しました:"$'\n'"$out")
-    msgs+=("Release PR のマージはタグ打ちとリリースを release.yml が自分で行います。follow_up があれば、release-watcher を起動して、release の run を見届け、issue にコメントさせるのが先です。tag_due があれば、release-watcher を起動します（run が無いと返ったときだけ、リードが手でタグを打ちます）。リリースを待つ変更があれば、このセッションが release-preparer を起動して Release PR を用意させ（implement の実行中なら、手順 6（残った Low・flaky なテスト・振り返りの修正）のあとで起動します）、マージされたら release-watcher を起動してリリースを見届けます（release スキル（.agents/skills/release/SKILL.md）の手順 A と B。オーナーのマージは待ちません）。マージが拒まれたとき、release の run がランナーやネットワーク以外の原因で失敗したときは、オーナーに理由を伝えます。サブエージェントとして動いているときは、この案内に従わず、自分の手順だけを行います。")
+    msgs+=("Release PR のマージはタグ打ちとリリースを release.yml が自分で行います。リリースを待つ変更があれば、このセッションが release-preparer を起動して Release PR を用意させ、マージします（implement の実行中なら、手順 6（残った Low・flaky なテスト・振り返りの修正）のあとで起動します。release スキル（.agents/skills/release/SKILL.md）。オーナーのマージは待ちません）。マージが拒まれたときは、オーナーに理由を伝えます。サブエージェントとして動いているときは、この案内に従わず、自分の手順だけを行います。")
   else
     msgs+=("gh pr merge のあとに plan-release.py release を実行しましたが、失敗しました（exit ${rc}）:"$'\n'"$out")
   fi

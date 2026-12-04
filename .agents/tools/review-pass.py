@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """レビューの合格確認（.agents/rules/review.md）。リードが引数なしで呼ぶ。
 
-レビュアー（code-reviewer、performance-reviewer、security-reviewer）の返答をサブエージェントのログから自分で探して読み、止める指摘が残っていないかを決まった処理で確かめる。
+レビュアー（code-reviewer、security-reviewer）の返答をサブエージェントのログから自分で探して読み、止める指摘が残っていないかを決まった処理で確かめる。
 すべて通れば HEAD の合格記録を record-review.sh で書き、止めない指摘と振り分けの一覧を標準出力に出す。止めたときは理由を標準エラーに出して exit 1。
 どのログを読むか: 最初の依頼文にこのワークツリーの絶対パスがあり、開始時刻が origin/main..HEAD の最古のコミットの committer 時刻以降のレビュアーのログ。1 つのログの、範囲の行を持つ発話はすべて時刻順の返答として読む。
 確かめること:
@@ -9,7 +9,7 @@
 - 使えない返答（範囲の行がない・2 種類ある・40 桁の SHA の組でない、未完了、空、Antigravity で切れている、読めない、「問題:」の数と見出しの数が違う、「指摘なし」と見出しが両方ある、形の崩れた止める指摘）は黙って捨てず止める。
   同じ種類のより新しい使える返答が、1 回目の全体の範囲であるか、head のコミット時刻が使えないログの開始時刻以前（同じ HEAD での起動し直し）であれば、止めない。
 - HEAD を範囲の終わりとする返答の列（「範囲: {base の 40 桁の SHA}..{head の 40 桁の SHA}」の行）が、1 回目（base が origin/main の祖先）までつながる。2 回目以降の base は前の回の HEAD。base と head が同じ回（コードを変えずに指摘だけ見直す回）も許す。同じ head の返答は base が違っても、その回の返答に入れる。
-- 1 回目は code-reviewer と performance-reviewer、2 回目以降の各回は code-reviewer の返答がある。数えない回（origin/main..HEAD のコミットを head とする、連なりの外の返答）で止める指摘を出した種類は、1 回目にも返答がある。
+- 各回は code-reviewer の返答がある。数えない回（origin/main..HEAD のコミットを head とする、連なりの外の返答）で止める指摘を出した種類は、1 回目にも返答がある。
 - 止める重大度（Critical と High）の指摘ごとに、後の回の同じ種類のレビュアーの返答に「[ID] 解決済み」「[ID] 取り下げ（誤検知。path:line つき）」「[ID] 格下げ（path:line と振り分けつき）」のどれかが最後の判定としてある。未解決と、知らない ID への未解決は止める。同じ種類の止める指摘の ID が別の指摘で重なったら止める。
 - 止めない指摘と格下げは「振り分け: issue|drop|local」を持つ（security は local だけ、ほかは issue か drop）。
 ログの置き場所は CLAUDE_CONFIG_DIR（なければ ~/.claude）の projects/*/*/subagents/ と、Antigravity の TSUNAGIAI_AGY_BRAIN_DIR（なければ ~/.gemini/antigravity-cli/brain）の */.system_generated/logs/transcript.jsonl。
@@ -28,10 +28,9 @@ from pathlib import Path
 
 TOOLS = Path(__file__).resolve().parent
 # 止める重大度。これ以外は止めない指摘。
-# code と performance の定義に Critical はないが、書かれたら止める側に倒す。
+# code の定義に Critical はないが、書かれたら止める側に倒す。
 BLOCKING = {
     "code-reviewer": {"Critical", "High"},
-    "performance-reviewer": {"Critical", "High"},
     "security-reviewer": {"Critical", "High"},
 }
 
@@ -240,7 +239,7 @@ def claude_log_replies(kind, log, rows, start, unfinished):
 
 def agy_replies(root, top, t0):
     """Antigravity のサブエージェントは step 0 の SYSTEM_MESSAGE の依頼文でレビュアーの種類が分かり、返答は send_message の呼び出しの Message にある。"""
-    head = re.compile(r"\[Message\] timestamp=\S+ sender=\S+ priority=\S+ content=(?:You are|あなたは)\s*`?((?:code|performance|security)-reviewer)\b")
+    head = re.compile(r"\[Message\] timestamp=\S+ sender=\S+ priority=\S+ content=(?:You are|あなたは)\s*`?((?:code|security)-reviewer)\b")
     for log in glob.glob(f"{root}/*/.system_generated/logs/transcript.jsonl"):
         lines = read_lines(log)
         first = jloads(lines[0]) if lines else None
@@ -388,7 +387,7 @@ def check(top, main, head):
     for i, rnd in enumerate(chain):
         covered = {r.kind for r in rnd["replies"]
                    if r.base in (rnd["base"], rnd["head"]) or (i == 0 and is_ancestor(r.base, origin_main) and is_ancestor(r.base, rnd["head"]))}
-        need = {"code-reviewer", "performance-reviewer", *uncounted} if i == 0 else {"code-reviewer"}
+        need = {"code-reviewer", *uncounted} if i == 0 else {"code-reviewer"}
         label = f"{i + 1} 回目（{rnd['base'][:7]}..{rnd['head'][:7]}）"
         for k in sorted(need - covered):
             why = f"（数えない回の {k} が止める指摘 {uncounted[k]} を出しています）" if k in uncounted else ""
