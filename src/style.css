@@ -191,7 +191,7 @@ h1, h2 { flex: 1; font-size: calc(15px * var(--fs)); margin: 0; overflow: hidden
 #threads li > .trail { overflow: visible; }
 .trail > * { grid-area: 1 / 1; }
 .row-actions { display: flex; gap: 4px; padding-right: 4px; }
-.row-btn { width: 28px; height: 28px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--ink-soft); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
+.row-btn { width: 28px; height: 28px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--ink-soft); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
 .row-btn svg { width: 18px; height: 18px; }
 .row-btn:hover:not(:disabled) { background: var(--soft); }
 .row-btn:focus-visible { outline: 2px solid var(--accent); }
@@ -203,12 +203,12 @@ h1, h2 { flex: 1; font-size: calc(15px * var(--fs)); margin: 0; overflow: hidden
 /* The inbox's header and the Slack list's carry the tinted bar color; they stay above the list while it scrolls (only #main and #slack-feed scroll). */
 #inbox-header { box-sizing: border-box; min-height: var(--header-h); padding: 0 32px; background: var(--bar); border-bottom: 1px solid var(--line); }
 #slack-header, #sc-head { box-sizing: border-box; min-height: var(--header-h); padding: 0 24px 0 32px; background: var(--bar); border-bottom: 1px solid var(--line); }
-#slack-header .icon-btn { color: #444746; border-radius: 50%; }
+#slack-header .icon-btn { color: #444746; border-radius: 8px; }
 #unread-heading .text-btn:disabled { opacity: .4; cursor: default; }
 #unread-heading .text-btn:disabled:hover { background: var(--surface); }
 /* The operations of the open mail (M-2): a row of icons, 48px high, at the right end of the body (its left padding keeps them right of the subject's column, 56px), which stays at the top of #mail-pane while the messages scroll. It reaches the edges of #mail-pane's padding and has the color of the body, so that nothing shows through it, and a line under it. The icons are in three groups, set apart by a line drawn by the first button of a group: the summary, then "Todo にする", then the two that take the row out; so no line is there when the group before it, or the group itself, is hidden. */
 #thread-actions { position: sticky; top: 0; z-index: 2; flex: none; box-sizing: border-box; height: 48px; display: flex; align-items: center; justify-content: flex-end; gap: 4px; margin: 0 -24px 0 -32px; padding: 0 24px 0 88px; background: var(--surface); border-bottom: 1px solid var(--line); }
-#thread-actions .icon-btn { width: 34px; height: 34px; color: var(--ink-soft); border-radius: 50%; }
+#thread-actions .icon-btn { width: 34px; height: 34px; color: var(--ink-soft); border-radius: 8px; }
 #thread-actions .icon-btn svg { width: 20px; height: 20px; }
 #thread-actions #trash, #thread-summary:not([hidden]) + #thread-todo { position: relative; margin-left: 10px; }
 #thread-actions #trash::before, #thread-summary:not([hidden]) + #thread-todo::before { content: ""; position: absolute; left: -7px; top: 7px; bottom: 7px; width: 1px; background: var(--chip-line); }
@@ -251,7 +251,7 @@ h1, h2 { flex: 1; font-size: calc(15px * var(--fs)); margin: 0; overflow: hidden
 .mail-reply-foot .text-btn:disabled { opacity: .4; cursor: default; }
 /* M-11: the screen that writes a new mail takes the place of the thread. The header is a band like the thread's (it holds "戻る", the title and "破棄"); the rows are those of the reply field without its card, and "送信" is in a band fixed at the bottom of the area, as the reply field is. */
 #new-mail-header { box-sizing: border-box; min-height: var(--header-h); padding: 0 32px; background: var(--bar); border-bottom: 1px solid var(--line); }
-#new-mail-header .icon-btn { color: #444746; border-radius: 50%; }
+#new-mail-header .icon-btn { color: #444746; border-radius: 8px; }
 #new-mail-header #new-mail-discard { flex: none; height: var(--header-btn); padding: 0 12px; }
 #main:has(> #new-mail:not([hidden])) { display: flex; flex-direction: column; padding-top: 0; padding-bottom: 0; }
 #main > #new-mail:not([hidden]) { flex: 1 0 auto; display: flex; flex-direction: column; padding-top: 8px; }
@@ -663,7 +663,7 @@ button.review-chip:hover { background: var(--hover); }
 .task:not(:hover):not(:focus-within) .row-actions { visibility: hidden; }
 /* visibility, not opacity: an opacity < 1 layer paints above the buttons and would take their clicks. */
 .task:not(.tall):hover .due, .task:not(.tall):focus-within .due { visibility: hidden; }
-.row-edit { flex: 1; min-width: 0; box-sizing: border-box; padding: 1px 6px; border: 1px solid var(--accent); border-radius: 6px; font: inherit; }
+.row-edit { flex: 1; min-width: 0; box-sizing: border-box; padding: 1px 8px; border: 1px solid var(--accent); border-radius: 12px; font: inherit; }
 .row-edit:focus { outline: none; }
 .grip { position: absolute; left: 2px; top: 50%; transform: translateY(-50%); width: 14px; height: 24px; color: #888; cursor: grab; display: flex; align-items: center; justify-content: center; }
 .grip svg { width: 14px; height: 14px; stroke-width: 2.4; }
@@ -714,7 +714,7 @@ body.dragging-task, body.dragging-task * { cursor: grabbing !important; user-sel
 .label-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; }
 .label-chip { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; box-sizing: border-box; padding: 2px 2px 2px 8px; border: 1px solid var(--chip-line); border-radius: 12px; background: var(--surface); font-size: calc(12px * var(--fs)); }
 .label-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.label-chip .icon-btn { width: 20px; height: 20px; border-radius: 10px; flex: none; }
+.label-chip .icon-btn { width: 20px; height: 20px; border-radius: 8px; flex: none; }
 .label-chip .icon-btn svg { width: 12px; height: 12px; }
 /* The label popover: the field over a list that scrolls when it is long. */
 .label-pop { gap: 8px; padding: 8px; width: 232px; }
@@ -727,7 +727,7 @@ body.dragging-task, body.dragging-task * { cursor: grabbing !important; user-sel
 .reminder-item { display: flex; align-items: center; gap: 6px; padding: 2px 2px 2px 6px; border: 1px solid var(--chip-line); border-radius: 8px; background: var(--surface); font-size: calc(12px * var(--fs)); }
 .reminder-item > svg { width: 14px; height: 14px; flex: none; color: var(--muted); }
 .reminder-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.reminder-item .icon-btn { width: 20px; height: 20px; border-radius: 10px; flex: none; }
+.reminder-item .icon-btn { width: 20px; height: 20px; border-radius: 8px; flex: none; }
 .reminder-item .icon-btn svg { width: 12px; height: 12px; }
 .reminder-pop { gap: 8px; padding: 8px; width: 232px; }
 .reminder-presets { display: flex; flex-direction: column; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
@@ -864,7 +864,7 @@ a.c-file:hover { background: var(--hover); }
 .c-chip .icon-btn { width: 22px; height: 22px; flex: none; }
 .c-chip .icon-btn svg { width: 12px; height: 12px; }
 
-.menu { position: fixed; z-index: 10; overflow-y: auto; min-width: 160px; padding: 4px; border: 1px solid var(--chip-line); border-radius: 10px; background: var(--surface); box-shadow: 0 8px 24px rgba(0, 0, 0, .18); display: flex; flex-direction: column; }
+.menu { position: fixed; z-index: 10; overflow-y: auto; min-width: 160px; padding: 4px; border: 1px solid var(--chip-line); border-radius: 12px; background: var(--surface); box-shadow: 0 8px 24px rgba(0, 0, 0, .18); display: flex; flex-direction: column; }
 .menu button { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px; border: 0; border-radius: 6px; background: transparent; font: inherit; text-align: left; cursor: pointer; }
 .menu button:hover, .menu button:focus-visible { background: var(--hover); outline: none; }
 .menu button:disabled { opacity: .45; cursor: default; }
@@ -1338,7 +1338,7 @@ button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cur
 #orca-bell svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 #orca-bell[aria-pressed="true"] { background: var(--soft); color: var(--accent-text); }
 #orca-bell-count { position: absolute; right: -2px; bottom: -3px; padding: 0 2px; border-radius: 6px; background: var(--surface); color: var(--agent-question); font-size: calc(10px * var(--fs)); font-weight: 700; line-height: 12px; font-variant-numeric: tabular-nums; pointer-events: none; }
-#orca-search { display: flex; align-items: center; gap: 6px; height: 32px; box-sizing: border-box; margin: 2px 8px; padding: 0 4px 0 10px; border: 1px solid var(--chip-line); border-radius: 8px; background: var(--surface); color: var(--muted); }
+#orca-search { display: flex; align-items: center; gap: 6px; height: 32px; box-sizing: border-box; margin: 2px 8px; padding: 0 4px 0 10px; border: 1px solid var(--chip-line); border-radius: 16px; background: var(--surface); color: var(--muted); }
 #orca-search:focus-within { border-color: var(--accent); }
 #orca-search svg { flex: none; width: 14px; height: 14px; }
 #orca-search input { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; outline: 0; background: transparent; font: inherit; font-size: calc(13px * var(--fs)); color: inherit; }
@@ -1437,7 +1437,7 @@ button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cur
 .orca-active:hover .orca-active-edit, .orca-active:focus-within .orca-active-edit { visibility: visible; }
 .orca-active-edit:hover { background: var(--soft); color: var(--accent-text); }
 .orca-active-edit:focus-visible { outline: 2px solid var(--accent); }
-.orca-active-title-input { flex: 1 1 0; min-width: 0; box-sizing: border-box; padding: 1px 4px; border: 1px solid var(--accent); border-radius: 4px; background: var(--surface); font: inherit; font-weight: 600; color: inherit; user-select: text; -webkit-user-select: text; }
+.orca-active-title-input { flex: 1 1 0; min-width: 0; box-sizing: border-box; padding: 1px 8px; border: 1px solid var(--accent); border-radius: 12px; background: var(--surface); font: inherit; font-weight: 600; color: inherit; user-select: text; -webkit-user-select: text; }
 .orca-active-title-input:focus { outline: none; }
 /* The arrow at the left of a row of a list (the formations of A-37 have it). */
 .orca-arrow { position: absolute; left: 4px; top: 6px; width: 24px; height: 24px; padding: 0; border-radius: 8px; }
@@ -1979,7 +1979,7 @@ body#popout #orca-files-bar { min-height: 40px; }
 body.orca-dragging { user-select: none; -webkit-user-select: none; cursor: grabbing; }
 body.orca-dragging .orca-edit-preview iframe, #orca-panes[data-resizing] .orca-edit-preview iframe { pointer-events: none; }
 .orca-dest-pop { width: 320px; max-height: calc(100vh - 32px); padding: 8px; gap: 8px; }
-.orca-dest-pop input { box-sizing: border-box; width: 100%; padding: 6px 8px; border: 1px solid var(--chip-line); border-radius: 8px; font: inherit; }
+.orca-dest-pop input { box-sizing: border-box; width: 100%; height: 32px; padding: 6px 8px; border: 1px solid var(--chip-line); border-radius: 16px; font: inherit; }
 .orca-dest-pop input:focus { outline: 2px solid var(--accent); border-color: transparent; }
 .orca-dest-list { display: flex; flex-direction: column; overflow-y: auto; }
 .orca-dest-pop button { flex: none; height: auto; flex-direction: column; align-items: flex-start; gap: 0; padding: 6px 10px; }
@@ -2076,7 +2076,7 @@ body.orca-dragging .orca-edit-preview iframe, #orca-panes[data-resizing] .orca-e
 #mail-tabbar .orca-tab-close { width: 22px; height: 22px; }
 #mail-tabbar .orca-tab-close svg { width: 14px; height: 14px; }
 #mail-tools { flex: none; box-sizing: border-box; min-height: var(--header-h); display: flex; align-items: center; justify-content: flex-end; gap: 4px; padding: 0 16px; background: var(--bar); border-bottom: 1px solid var(--line); }
-#mail-tools .icon-btn { color: #444746; border-radius: 50%; }
+#mail-tools .icon-btn { color: #444746; border-radius: 8px; }
 #mail-tools .icon-btn:hover:not(:disabled) { background: var(--hover); }
 #mail-tool-claude { color: var(--claude); }
 #mail-tools .icon-btn[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); }
@@ -2138,7 +2138,7 @@ body.orca-dragging .orca-edit-preview iframe, #orca-panes[data-resizing] .orca-e
 .attachment { position: relative; width: 64px; height: 64px; border: 1px solid var(--chip-line); border-radius: 12px; background: var(--surface); overflow: hidden; }
 .attachment img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .attachment .attachment-name { box-sizing: border-box; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; width: 100%; padding: 24px 6px 4px; overflow: hidden; overflow-wrap: anywhere; font-size: calc(11px * var(--fs)); line-height: 1.25; color: var(--ink-soft); }
-.attachment .icon-btn { position: absolute; top: 2px; right: 2px; width: 22px; height: 22px; border-radius: 50%; background: rgba(255, 255, 255, .85); }
+.attachment .icon-btn { position: absolute; top: 2px; right: 2px; width: 22px; height: 22px; border-radius: 8px; background: rgba(255, 255, 255, .85); }
 .attachment .icon-btn svg { width: 12px; height: 12px; }
 .dropping { outline: 2px dashed var(--accent); outline-offset: -2px; }
 .ho-card { padding: 8px 8px 8px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
@@ -2613,7 +2613,7 @@ a.st-att-title, .st-att > .st-img, .st-att > .st-acc-img { align-self: flex-star
 .database-sql-run:hover:not(:disabled) { background: color-mix(in srgb, var(--soft), var(--accent) 14%); color: var(--accent); }
 .database-sep-v { flex: none; width: 1px; height: 16px; margin: 0 2px; background: var(--chip-line); }
 .database-sql-targets { margin-left: auto; display: flex; align-items: center; gap: 6px; min-width: 0; }
-.database-query-select { min-width: 0; max-width: 180px; height: 26px; padding: 0 8px; border: 1px solid var(--chip-line); border-radius: 6px; background: var(--surface); font-family: var(--editor-family, ui-monospace, Menlo, monospace); font-size: calc(11.5px * var(--fs)); color: inherit; }
+.database-query-select { min-width: 0; max-width: 180px; height: 26px; padding: 0 8px; border: 1px solid var(--chip-line); border-radius: 13px; background: var(--surface); font-family: var(--editor-family, ui-monospace, Menlo, monospace); font-size: calc(11.5px * var(--fs)); color: inherit; }
 .database-query-select:focus { outline: 2px solid var(--accent); border-color: transparent; }
 .database-sql-text { flex: none; box-sizing: border-box; width: 100%; height: 180px; min-height: 96px; display: flex; overflow: hidden; resize: vertical; border: 1px solid var(--chip-line); border-top: 0; border-radius: 0 0 8px 8px; background: var(--surface); }
 .database-sql-text:focus-within { box-shadow: inset 0 0 0 1px var(--accent); border-color: var(--accent); }
@@ -2650,7 +2650,7 @@ a.st-att-title, .st-att > .st-img, .st-att > .st-acc-img { align-self: flex-star
 .database-grid tr.added td { background: var(--diff-ins-bg); }
 .database-grid tr.added.selected td { background: color-mix(in srgb, var(--diff-ins-bg), var(--accent) 18%); }
 .database-grid tr.deleted td { color: var(--danger); text-decoration: line-through; }
-.database-cell-input { box-sizing: border-box; width: 100%; min-width: 8em; margin: -3px 0; padding: 2px 6px; border: 1px solid var(--chip-line); border-radius: 8px; background: var(--surface); color: inherit; font: inherit; }
+.database-cell-input { box-sizing: border-box; width: 100%; min-width: 8em; margin: -3px 0; padding: 2px 6px; border: 1px solid var(--chip-line); border-radius: 12px; background: var(--surface); color: inherit; font: inherit; }
 .database-cell-input:focus { outline: 2px solid var(--accent); border-color: transparent; }
 /* D-1: the connection properties modal centered over a .scrim inside #database (leaving #database-pane visible behind it, #database-terminal usable at the right, and .pop / #error-cards above it). */
 #database-edit.database-edit-scrim { position: absolute; inset: 0; z-index: 9; align-items: center; justify-content: center; padding: 24px; box-sizing: border-box; }
@@ -2673,7 +2673,7 @@ a.st-att-title, .st-att > .st-img, .st-att > .st-acc-img { align-self: flex-star
 .database-password-wrap { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .database-password-wrap input { flex: 1; }
 .database-password-wrap .status { flex: none; white-space: nowrap; }
-.database-edit-body input { box-sizing: border-box; width: 100%; height: 30px; min-width: 0; padding: 0 10px; border: 1px solid var(--chip-line); border-radius: 8px; font: inherit; background: var(--surface); color: inherit; }
+.database-edit-body input { box-sizing: border-box; width: 100%; height: 30px; min-width: 0; padding: 0 10px; border: 1px solid var(--chip-line); border-radius: 15px; font: inherit; background: var(--surface); color: inherit; }
 .database-edit-body input:focus { outline: 2px solid var(--accent); border-color: transparent; }
 .database-script-text { box-sizing: border-box; width: 100%; min-height: 120px; resize: vertical; padding: 8px 10px; border: 1px solid var(--chip-line); border-radius: 8px; background: var(--surface); color: inherit; font-family: var(--editor-family, ui-monospace, Menlo, monospace); font-size: calc(12.5px * var(--fs)); line-height: 1.5; }
 .database-script-text:focus { outline: 2px solid var(--accent); border-color: transparent; }

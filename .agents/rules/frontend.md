@@ -196,6 +196,7 @@ This keeps a color-scheme change to one place, the variables (v0.13.6 unified th
 
 Use `.text-btn` for a text button, `.icon-btn` for an icon-only button (its `aria-label` becomes the tooltip), `.chip` for a small value, and the same frame and shadow as `#account-popup` for a floating window.
 If each screen makes its own button shape, the look does not match.
+The exceptions are compact inline controls that would crowd their row as a full icon button: the title edit button `✎` (`.orca-active-edit`) and the formation tab close `×` (`.formation-tab-close`).
 
 ```html
 <!-- Good -->
@@ -208,6 +209,7 @@ If each screen makes its own button shape, the look does not match.
 
 Use 8px for an icon button, 12px for a card and a popup, and half the height (round ends) for an input and a text button.
 If the radii do not match, the parts look scattered on one screen.
+The exceptions are the round send arrow (`.icon-btn.chat-send-icon`, `50%`) and the SQL buttons (`.database-sql-btn`, `6px`).
 
 ```css
 /* Good */
