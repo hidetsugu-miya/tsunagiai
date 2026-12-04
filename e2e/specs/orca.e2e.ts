@@ -1,6 +1,6 @@
 
 import type { OrcaStarted } from "../../ts/bindings/OrcaStarted";
-import { boot, callsOf, claudeReady, chooseAppearance, chooseOption, chooseTheme, copiedTexts, count, fire, fontSettings, holds, huge, image, inbox, isoDate, logged, mock, note, onceId, orcaRow, orcaTerminal, orcaWorktree, PNG, rejects, release, sendStream, sendTerm, setClock, slackLoad, slackThread, slackTs, setDark, stubClipboard, terminalThemes, textsOf, threadMessage, timeline, timelineMessage, timers, waitForCalls, waitForCard, waitForCount, WARN_CARDS, CARD, CARDS } from "../support";
+import { boot, callsOf, claudeReady, chooseAppearance, chooseOption, chooseTheme, copiedTexts, count, fire, fontSettings, holds, huge, image, inbox, isoDate, logged, mock, note, onceId, orcaRow, orcaTerminal, orcaWorktree, PNG, rejects, release, sendStream, sendTerm, setClock, settle, slackLoad, slackThread, slackTs, setDark, stubClipboard, terminalThemes, textsOf, threadMessage, timeline, timelineMessage, timers, waitForCalls, waitForCard, waitForCount, WARN_CARDS, CARD, CARDS } from "../support";
 import { ANTIGRAVITY, antigravity, CLAUDE, claudeAgent, claudeTab, created, dragDivider, expectCount, finished, focusWindow, marked, menuItems, noPane, onThisMachine, openOrca, orcaOverview, PANE, pickItem, pickProject, plus, plusIn, pressed, pressPlus, project, projectTab, reply, reread, sample, SCRATCHPAD, screenText, select, selectedTab, selectProject, showAgain, stopped, STOPPED_AT, streamList, studio, tabOf, tabTitles, TERMINAL, twoWorktrees, working, worktrees } from "../orca-support";
 
 const startedRow = () => orcaRow("example-api", "main", "Write the docs", { paneKey: "tab_new:leaf_1", handle: "term_new" });
@@ -410,11 +410,11 @@ describe("orca", () => {
   });
 
   it("says a session with no terminal has none, and reads nothing for it", async () => {
-    await openOrca(orcaOverview([orcaRow("example-app", "feat/a", "Write the docs", { handle: null })], worktrees()));
+    await openOrca(orcaOverview([orcaRow("example-app", "feat/a", "Write the docs", { handle: null })], worktrees()), timers({ orcaMirror: 200 }));
     await select("example-app");
     await expect($(".orca-empty")).toHaveText("このセッションのターミナルはありません");
     await expect($(".orca-term")).not.toBeDisplayed();
-    await browser.pause(1500);
+    await browser.pause(350);
     expect(await callsOf("orca_terminal_read")).toEqual([]);
   });
 
@@ -636,7 +636,7 @@ describe("orca", () => {
     await waitForCalls("orca_agents_installed");
     await pickProject("example-api");
     await browser.execute((id) => window.__e2e_once__(id) && document.querySelector<HTMLElement>(".orca-plus")!.click(), onceId());
-    await browser.pause(500);
+    await settle();
     await expect($(".menu")).not.toExist();
     await release("orca_agents_installed", [antigravity]);
     await expect($('.menu[role="menu"]')).toBeDisplayed();
@@ -652,23 +652,23 @@ describe("orca", () => {
     await browser.execute((id) => window.__e2e_once__(id) && document.querySelector<HTMLElement>(".orca-plus")!.click(), onceId());
     await pickProject("example-app");
     await release("orca_agents_installed", [antigravity]);
-    await browser.pause(500);
+    await settle();
     await expect($(".menu")).not.toExist();
   });
 
   it("reads the AI CLIs when the screen is shown, and neither by the clock nor while another screen is shown, nor again within a minute", async () => {
-    await openOrca(orcaOverview(sample(), worktrees()), timers({ orcaClock: 1000 }));
+    await openOrca(orcaOverview(sample(), worktrees()), timers({ orcaClock: 250 }));
     await waitForCalls("orca_agents_installed");
     // The clock reads the list a few times: no read of the AI CLIs comes with it.
-    await browser.pause(2500);
+    await browser.pause(650);
     expect(await callsOf("orca_agents_installed")).toEqual([{ environment: null }]);
     await $("#nav-mail").click();
-    await browser.pause(2500);
+    await browser.pause(650);
     expect(await callsOf("orca_agents_installed")).toHaveLength(1);
     // Shown again within the minute: the list that was read is trusted.
     await $("#nav-orca").click();
     await expect($("#orca")).toBeDisplayed();
-    await browser.pause(500);
+    await settle();
     expect(await callsOf("orca_agents_installed")).toHaveLength(1);
     // A minute later it is read again.
     await $("#nav-mail").click();
@@ -694,7 +694,7 @@ describe("orca", () => {
     await waitForCalls("orca_agents_installed");
     await $("#nav-mail").click();
     await release("orca_agents_installed", rejects("読み込めません"));
-    await browser.pause(300);
+    await settle();
     // Nothing is shown for it: no card.
     expect(await count("#error-cards .error-card")).toBe(0);
     await $("#nav-orca").click();
@@ -969,13 +969,13 @@ describe("orca", () => {
 
   it("says the command is missing, and does not read again by the clock", async () => {
     // The base answer is the one with no orca command.
-    await boot({ inbox: inbox(), ...timers({ orcaClock: 1000 }) });
+    await boot({ inbox: inbox(), ...timers({ orcaClock: 250 }) });
     await $("#nav-orca").click();
     await expect($(CARD)).toHaveText(expect.stringContaining("orca コマンドが見つかりません"));
     await expect($(".orca-plus")).toBeDisabled();
-    // The start and showing the screen read; the clock (every 10 seconds on this screen, 1 second here) reads no more.
+    // The start and showing the screen read; the clock (every 10 seconds on this screen, 250 ms here) reads no more.
     const before = (await callsOf("orca_overview")).length;
-    await browser.pause(1200);
+    await browser.pause(350);
     expect(await callsOf("orca_overview")).toHaveLength(before);
     // Showing the screen again looks again.
     await showAgain();
@@ -992,7 +992,7 @@ describe("orca", () => {
   });
 
   it("draws the failed read as one card of the failure color with the way to the log, writes it once while the screen stays, and does not draw it again after its close button", async () => {
-    await openOrca(orcaOverview(sample(), worktrees()), timers({ orcaClock: 1000 }));
+    await openOrca(orcaOverview(sample(), worktrees()), timers({ orcaClock: 250 }));
     const text = "読み込めませんでした: Orca is not running";
     const failed = () => mock("orca_overview", orcaOverview([], [], { state: "failed", message: "Orca is not running", environments: [] }));
     await failed();
@@ -1010,7 +1010,7 @@ describe("orca", () => {
     await $(`${CARDS} .error-card-close`).click();
     const closed = await failed();
     await waitForCalls(closed);
-    await browser.pause(1300);
+    await browser.pause(350);
     expect(await count(CARDS)).toBe(0);
   });
 
@@ -1278,7 +1278,7 @@ describe("orca: projects", () => {
     // A read of the clock draws the list again, and it stays open.
     const overview = await mock("orca_overview", withTerminals());
     await waitForCalls(overview);
-    await browser.pause(300);
+    await settle();
     expect(await stoppedListed()).toEqual(["起動していないものを隠す", "example-idle"]);
     await stoppedLink().click();
     expect(await stoppedListed()).toEqual(["起動していない 1 件"]);
@@ -1378,7 +1378,7 @@ describe("orca: projects", () => {
     // The clock reads it (every second here).
     const overview = await mock("orca_overview", { ...withTerminals(), projects: withTerminals().projects.map((p) => ({ ...p, atMs: 99_000 })) });
     await waitForCalls(overview);
-    await browser.pause(500);
+    await settle();
     await expect($('#orca-feed .orca-active[data-marker="kept"]')).toExist();
   });
 
@@ -1794,14 +1794,14 @@ describe("orca: projects", () => {
       it("does not send a taking out that failed again at the next read, and sends it again when the screen is shown again", async () => {
         const held = { [THIS]: { [key]: "Mine", "tab_gone:leaf_1": "Old" } };
         const sent = { target: THIS, keys: ["tab_gone:leaf_1"] };
-        await openWork(titles(), { orca_titles: held, orca_titles_forget: rejects("disk full"), ...timers({ orcaClock: 1000 }) });
+        await openWork(titles(), { orca_titles: held, orca_titles_forget: rejects("disk full"), ...timers({ orcaClock: 250 }) });
         await waitForCalls("orca_titles_forget");
-        await browser.pause(800);
+        await browser.pause(300);
         const shown = await callsOf("orca_titles_forget");
         expect(shown.length).toBeLessThanOrEqual(2);
         for (const call of shown) expect(call).toEqual(sent);
-        // Reads of the list go on (the clock, 1.2 periods of 1 second twice), and none sends it again.
-        await browser.pause(2400);
+        // Reads of the list go on (the clock, 1.2 periods of 250 ms twice), and none sends it again.
+        await browser.pause(650);
         expect(await callsOf("orca_titles_forget")).toHaveLength(shown.length);
         expect(await titleText()).toEqual(["Mine"]);
         await showAgain();
@@ -1811,7 +1811,7 @@ describe("orca: projects", () => {
       it("takes out no title while the read of the list failed", async () => {
         await openOrca(orcaOverview([], [], { state: "failed", message: "Orca is not running", environments: [] }), { orca_titles: { [THIS]: { [key]: "Mine" } } });
         await waitForCalls("orca_titles");
-        await browser.pause(500);
+        await settle();
         expect(await callsOf("orca_titles_forget")).toEqual([]);
         expect(await callsOf("orca_title_set")).toEqual([]);
       });
@@ -1913,7 +1913,7 @@ describe("orca: projects", () => {
       await mock("orca_terminal_read", [`\x1b]52;c;${Buffer.from("from a frame").toString("base64")}\x07$ ls`]);
       await tabOf(zsh).$(".orca-tab-btn").click();
       await browser.waitUntil(async () => (await screenText()).includes("$ ls"), { timeoutMsg: "the frame never showed" });
-      await browser.pause(500);
+      await settle();
       expect(await copiedTexts()).toEqual([]);
     });
 
@@ -1990,7 +1990,7 @@ describe("orca: projects", () => {
     const endedList = () => orcaOverview(sample(), [...worktrees(), orcaWorktree("example-idle", "main")], { terminals: [orcaTerminal("example-app", "zsh", { ended: true })] });
 
     it("draws a terminal that Orca says ended as ended: a gray mark and 「終了」, one line, no read and no key", async () => {
-      await openOrca(endedList());
+      await openOrca(endedList(), timers({ orcaMirror: 200 }));
       const read = await mock("orca_terminal_read", ["$"]);
       const input = await mock("orca_terminal_input", null);
       await selectProject("example-app");
@@ -1999,7 +1999,7 @@ describe("orca: projects", () => {
       await browser.waitUntil(async () => (await screenText()).includes("ターミナルは終了しました"), { timeoutMsg: "the line of the end never showed" });
       await $(".orca-term .orca-term-box:not([hidden]) .xterm-screen").click();
       await browser.keys(["c", "d"]);
-      await browser.pause(1500);
+      await browser.pause(350);
       // The project's first tab is the session `sample()` has (its own handle), which is mirrored until the zsh tab is chosen: only the ended terminal's handle must never be read.
       expect((await callsOf(read)).filter((c) => (c as { handle: string }).handle === "term_example-app_zsh")).toEqual([]);
       expect(await callsOf(input)).toEqual([]);
@@ -2019,7 +2019,7 @@ describe("orca: projects", () => {
       await browser.waitUntil(async () => JSON.stringify(await iconOf(zsh)) === JSON.stringify(["interrupted", "終了"]), { timeoutMsg: "the tab never showed the end" });
       expect(await count(CARD)).toBe(0);
       await browser.keys(["m"]);
-      await browser.pause(500);
+      await settle();
       expect((await callsOf(input)).length).toBe(1);
     });
   });
@@ -2039,7 +2039,7 @@ describe("orca: a saved environment's stream", () => {
   const viewportOf = (call: unknown) => (call as { viewport: { cols: number; rows: number } }).viewport;
 
   it("opens the stream of the saved environment, draws each list it sends, and reads nothing by the clock", async () => {
-    await openOrca(orcaOverview([], [], studioOnly), timers({ orcaClock: 1000 }));
+    await openOrca(orcaOverview([], [], studioOnly), timers({ orcaClock: 250 }));
     expect(await channelCalls("orca_stream_open")).toEqual([{ environment: "Studio", channel: true }]);
     await sendStream(streamList(sample(), worktrees()));
     await waitForCount("#orca-feed .orca-active", 3);
@@ -2048,9 +2048,9 @@ describe("orca: a saved environment's stream", () => {
     // The next list replaces it.
     await sendStream(streamList([working("example-app"), finished("example-api")], worktrees()));
     await waitForCount("#orca-feed .orca-active", 2);
-    // The clock reads this screen every 10 seconds (1 second here); a streamed list is not read.
+    // The clock reads this screen every 10 seconds (250 ms here); a streamed list is not read.
     const overview = await mock("orca_overview", orcaOverview([], [], studioOnly));
-    await browser.pause(1200);
+    await browser.pause(350);
     expect(await callsOf(overview)).toEqual([]);
   });
 
@@ -2095,7 +2095,7 @@ describe("orca: a saved environment's stream", () => {
     await waitForCalls(input);
     // Typed while the first send is on its way: they wait for it.
     await browser.keys(["2", "Enter"]);
-    await browser.pause(300);
+    await settle();
     expect(await callsOf(input)).toHaveLength(1);
     await tabOf("orca:term_example-app_zsh").$(".orca-tab-btn").click();
     await waitForCalls("orca_stream_terminal", 2);
@@ -2270,7 +2270,7 @@ describe("orca: a saved environment's stream", () => {
     // A snapshot at the pane's size claims nothing.
     await sendTerm({ kind: "snapshot", data: "same size", cols: pane.cols, rows: pane.rows });
     await browser.waitUntil(async () => (await screenText()).includes("same size"), { timeoutMsg: "the screen never showed" });
-    await browser.pause(300);
+    await settle();
     expect(await callsOf(claim)).toHaveLength(1);
   });
 
@@ -2281,7 +2281,7 @@ describe("orca: a saved environment's stream", () => {
     await drawnRows(pane.rows + 5);
     await sendTerm({ kind: "size", mode: "mobile-fit", cols: 40, rows: pane.rows + 2 });
     await drawnRows(pane.rows + 2);
-    await browser.pause(300);
+    await settle();
     expect(await callsOf(claim)).toEqual([]);
   });
 
@@ -2386,7 +2386,7 @@ describe("orca: a saved environment's stream", () => {
     const overview = await mock("orca_overview", orcaOverview([], [], studioOnly));
     await tabOf(claudeTab("example-app")).$(".orca-tab-close").click();
     expect(await waitForCalls(close)).toEqual([{ handle: "term_example-app", environment: "Studio" }]);
-    await browser.pause(1500);
+    await browser.pause(350);
     expect(await callsOf(overview)).toEqual([]);
     await sendStream(streamList(sample().slice(1), worktrees()));
     await expect($(".orca-empty")).toHaveText("セッションはありません");
@@ -2400,7 +2400,7 @@ describe("orca: a saved environment's stream", () => {
     await waitForCalls(close);
     // An event of the old stream is not drawn.
     await sendStream(streamList([], worktrees()));
-    await browser.pause(300);
+    await settle();
     expect(await count("#orca-feed .orca-active")).toBe(3);
   });
 });
@@ -2444,7 +2444,7 @@ describe("orca: this machine's stream once it is paired (A-12)", () => {
   }
 
   it("opens the stream of this machine, draws each list it sends, and reads nothing by the clock", async () => {
-    await openOrca(orcaOverview([], []), { ...pairing, ...timers({ orcaClock: 1000 }) });
+    await openOrca(orcaOverview([], []), { ...pairing, ...timers({ orcaClock: 250 }) });
     await waitForCalls("orca_stream_open");
     expect(await channelCalls("orca_stream_open")).toEqual([{ environment: null, channel: true }]);
     await sendStream(streamList(sample(), worktrees(), [], null));
@@ -2452,7 +2452,7 @@ describe("orca: this machine's stream once it is paired (A-12)", () => {
     await sendStream(streamList([working("example-app")], worktrees(), [], null));
     await waitForCount("#orca-feed .orca-active", 1);
     const overview = await mock("orca_overview", orcaOverview([], []));
-    await browser.pause(1200);
+    await browser.pause(350);
     expect(await callsOf(overview)).toEqual([]);
   });
 
@@ -2479,12 +2479,12 @@ describe("orca: this machine's stream once it is paired (A-12)", () => {
   });
 
   it("shows a terminal that ended before it was subscribed as ended, with no failure and no mirror", async () => {
-    await openPaired(timers({ orcaMirror: 500 }));
+    await openPaired(timers({ orcaMirror: 200 }));
     await selectProject("example-app");
     await waitForCalls("orca_stream_terminal");
     await sendTerm({ kind: "ended", message: "" });
     await browser.waitUntil(async () => (await $(".orca-term .orca-term-box:not([hidden]) .xterm-rows").getText()).includes("ターミナルとのつながりが終わりました"), { timeoutMsg: "the end never showed" });
-    await browser.pause(700);
+    await browser.pause(350);
     expect(await callsOf("orca_terminal_read")).toEqual([]);
     await expect($(CARD)).not.toExist();
     await expect($(CARDS)).not.toExist();
@@ -2773,7 +2773,7 @@ describe("orca: files on a terminal (A-10)", () => {
     await openMirror();
     const attach = await mock("orca_attach_file", attached("example-app"));
     await fire("paste", shown, []);
-    await browser.pause(300);
+    await settle();
     expect(await callsOf(attach)).toEqual([]);
   });
 
@@ -2877,7 +2877,7 @@ describe("orca: files on a terminal (A-10)", () => {
     await selectProject("example-api");
     await waitForCalls("orca_stream_terminal", 2);
     await release(attach, attached("example-app"));
-    await browser.pause(500);
+    await settle();
     expect(await callsOf(input)).toEqual([]);
   });
 });

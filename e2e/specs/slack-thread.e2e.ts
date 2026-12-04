@@ -1,5 +1,5 @@
 import type { ThreadBlock } from "../../ts/bindings/ThreadBlock";
-import { askScreen, attachment, boot, callsOf, emojiCatalog, claudeLoggedOut, claudeMissing, claudeReady, count, holds, inbox, mock, onceId, permalinkOf, pngUri, reaction, rejects, release, slackFile, slackSummary, slackThread, slackLoad, slackTs, textsOf, thumbUrlOf, linkSpan, para, plain, quote, span, threadMessage, timeline, timelineMessage, todoData, waitForCalls, waitForCard, waitForCount, workspace, heightOf, TOOLS, CARDS } from "../support";
+import { askScreen, attachment, boot, callsOf, emojiCatalog, claudeLoggedOut, claudeMissing, claudeReady, count, holds, inbox, mock, onceId, permalinkOf, pngUri, reaction, rejects, release, settle, slackFile, slackSummary, slackThread, slackLoad, slackTs, textsOf, thumbUrlOf, linkSpan, para, plain, quote, span, threadMessage, timeline, timelineMessage, todoData, waitForCalls, waitForCard, waitForCount, workspace, heightOf, TOOLS, CARDS } from "../support";
 
 const iconUrl = "https://avatars.slack-edge.com/T1-U1/a_72.png";
 const root = slackTs(60, 1);
@@ -2018,6 +2018,7 @@ describe("slack thread: the pane under the thread", () => {
 
   it("puts the pane under the thread in a narrow window: the divider lying down at a third of the height, the reply field over it, and the pane of the list gone", async () => {
     await openDetail();
+    await expect($("#slack-screen")).toHaveElementClass("below");
     const at = await places();
     expect(at).toMatchObject({ below: true, under: true });
     // The divider is 1px high (with a transparent 7px hit area) and lies down; the pane has a third of the height, the least (the divider is not in it).
@@ -2047,6 +2048,7 @@ describe("slack thread: the pane under the thread", () => {
 
   it("changes the height of the pane between a third and a half of the thread with the divider, and keeps it apart from the width on the right", async () => {
     await openDetail();
+    await expect($("#slack-screen")).toHaveElementClass("below");
     const split = $("#reply-split");
     const share = async () => (await places()).heightShare;
     // The arrow keys: Up widens, Down narrows, and Left and Right do nothing while it lies down.
@@ -2084,6 +2086,7 @@ describe("slack thread: the pane under the thread", () => {
 
   it("goes under the thread and back to the right with the width of the window, keeping the process of the thread", async () => {
     await openDetail();
+    await expect($("#slack-screen")).toHaveElementClass("below");
     await $("#reply-claude-open").click();
     await browser.waitUntil(async () => ((await callsOf("claude_code_start")) as { id: string }[]).filter((c) => c.id === "slack-thread").length === 1);
     const close = await mock("claude_code_close", null);
@@ -2093,7 +2096,7 @@ describe("slack thread: the pane under the thread", () => {
     await resize(NARROW);
     await browser.waitUntil(async () => (await places()).below, { timeoutMsg: "the pane did not go under the thread" });
     await expect($("#reply-term.claude-code-pane")).toBeDisplayed();
-    await browser.pause(500);
+    await settle();
     expect(((await callsOf("claude_code_start")) as { id: string }[]).filter((c) => c.id === "slack-thread")).toHaveLength(1);
     expect((await callsOf(close)).filter((c) => (c as { id: string }).id === "slack-thread")).toEqual([]);
   });
