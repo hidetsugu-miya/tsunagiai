@@ -1109,7 +1109,7 @@ pub fn lsp_claude_prompt(
     ))
 }
 
-/// Why a saved environment's Claude is not started: the owner has not agreed to the connection of its PC to the app (A-37), so its tools could push nothing.
+/// Why a saved environment's Claude is not started: the owner has not agreed to the connection of its PC to the app (A-33), so its tools could push nothing.
 const NOT_PUSHED: &str = "この環境の PC はつなぎAI につながっていないので、Claude を起動できません";
 
 /// A saved environment starts the Claude only when the app keeps a connection of pushes to it (`formation_remote::push_targets`: the owner agreed to it, `consented` is the names of those agreed), because the tools of `--lsp` push their requests through it and never fall back to this PC's settings (#1242). This machine needs none.

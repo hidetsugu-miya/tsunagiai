@@ -1050,11 +1050,11 @@ describe("orca: files and editor (A-18)", () => {
     }
     const box = await browser.execute(() => {
       const r = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
-      return { workRight: r("#orca-work").right, splitLeft: r("#orca-files-split").left, splitRight: r("#orca-files-split").right, filesLeft: r("#orca-files").left, filesRight: r("#orca-files").right, share: r("#orca-files").width / r("#orca").width, barTop: r("#orca-files-bar").top, barHeight: r("#orca-files-bar").height, headTop: r("#orca-files-head").top, headBottom: r("#orca-files-head").bottom, tabsTop: r(".orca-tabbar").top, tabs: r(".orca-tabbar").height, lastRight: r("#orca-files-mode-files").right };
+      return { workRight: r("#orca-work").right, splitLeft: r("#orca-files-split").left, splitRight: r("#orca-files-split").right, filesLeft: r("#orca-files").left, filesRight: r("#orca-files").right, share: r("#orca-files").width / r("#orca-session").width, barTop: r("#orca-files-bar").top, barHeight: r("#orca-files-bar").height, headTop: r("#orca-files-head").top, headBottom: r("#orca-files-head").bottom, tabsTop: r(".orca-tabbar").top, tabs: r(".orca-tabbar").height, lastRight: r("#orca-files-mode-files").right };
     });
     expect(box.workRight).toBeLessThanOrEqual(box.splitLeft + 1);
     expect(box.splitRight).toBeLessThanOrEqual(box.filesLeft + 1);
-    expect(box.share).toBeCloseTo(0.22, 2);
+    expect(box.share).toBeCloseTo(0.25, 2);
     // The upper row is as high as the tab strip and level with it; the heading is under it. The buttons sit at the right end of the row.
     expect(box.barHeight).toBe(box.tabs);
     expect(box.barTop).toBe(box.tabsTop);

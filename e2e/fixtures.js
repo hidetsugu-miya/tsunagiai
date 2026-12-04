@@ -130,6 +130,8 @@ const answers = {
   database_favorite_set: ({ connection, database, table, on }) => (on ? [{ connection, database, table }] : []),
   // A-56 (#1900): no label on any project; a spec that checks a label gives `project_labels` and mocks `project_label_set`.
   project_labels: [],
+  // A-58 (#1928): no group; a spec that checks one gives `project_groups`.
+  project_groups: [],
   project_label_set: ({ environment, project, text, color }) => (text.trim() ? [{ environment, project, text: text.trim(), color }] : []),
   // No orca command: the Orca screen reads once and stops.
   orca_overview: { state: "missing", message: "", target: null, environments: [], rows: [], worktrees: [], projects: [], terminals: [], known: true },
@@ -151,8 +153,6 @@ const answers = {
   mail_attach_check: null,
   mail_attach_pick: [],
   orca_attach_file: { text: "/work/example/.orca/drops/image.png ", bracketed: true },
-  // A-37, A-10: a file dropped on the leader's terminal; specs mock `formation_attach_file` when asserting calls.
-  formation_attach_file: { text: "/config/formations/formation/drops/image.png ", bracketed: true },
   orca_files_ignored: [],
   // A-39: no entry differs from HEAD; a spec that checks the marks mocks `orca_files_changes`.
   orca_files_changes: [],
@@ -245,25 +245,9 @@ const answers = {
   // A-32 (#1698): no skill yet; a spec of the Skills tab gives its own.
   skills_list: [],
   skill_attach_file: { text: "/Users/example/Library/Application\\ Support/jp.mysis.tsunagiai/skill-drops/alpha/shot.png ", bracketed: true },
-  // A-51: no plugin yet; a spec of the Plugins tab gives its own.
-  plugins_list: [],
-  // A-51 (#1644): default answer for plugin terminal file attachment; specs mock `plugin_attach_file` when asserting calls.
-  plugin_attach_file: { text: "/Users/example/Library/Application\\ Support/jp.mysis.tsunagiai/plugin-drops/alpha/shot.png ", bracketed: true },
-  // A-37: no children yet.
-  formation_children: [],
-  // A-37 (#1087): no child is waiting for an answer to an instruction.
-  formation_instructed: [],
-  // A-37 (#1085): no message between the leader and a child.
-  formation_messages: [],
-  formation_delete: { deleted: true, kept: [], preserved: [] },
-  formation_close_child: { closed: true, reason: null, changed: [], untracked: [], unpushed: [], path: "", environment: "", preservedBranch: null },
-  // A-37: one formation, `formation`, with no project and no child (no row is selected until one is pressed).
-  formation_list: { formations: [{ name: "formation", projects: [], environment: "local", createdAt: null, profile: null, counts: { planned: 0, waiting: 0, working: 0, done: 0 }, children: [], folders: [], waiting: false }], readError: null },
   orca_preview_reply: null,
-  // A-37 (#893): no PC has the owner's consent yet; a spec that needs one gives `formationConsent` of e2e/support.ts, and one that presses 「同意する」 or 「取り消す」 mocks `formation_consent` or `formation_consent_revoke`.
+  // A-33 (#893): no PC has the owner's consent yet; a spec that needs one gives `formationConsent` of e2e/support.ts, and one that presses 「取り消す」 mocks `formation_consent_revoke`.
   formation_consents: [],
-  // A-37: the Claude Code profiles of a PC; a spec that wants some mocks `formation_profiles`.
-  formation_profiles: [],
   // J-1: no Jira connection saved yet; a spec that saves or tries one mocks `jira_save` or `jira_test`, and one that starts with a saved connection gives `jira_settings`.
   jira_settings: { site: "", email: "", hasToken: false, boardId: null },
   // J-2 (#1544): who the credential is; no account id, so the assignee select starts with 「すべての担当者」. A spec of the default gives `jira_myself`.
@@ -379,16 +363,12 @@ const computed = {
     if (held === undefined) throw `Jira が 404 を返しました: no project ${projectId}`;
     return held;
   },
-  // A-51: the entries of a folder of a plugin for its file tree, from the fixture `plugin_dirs` ({ "{dir}": the answer of `plugin_files` }, "" is the plugin's own folder); a folder it does not hold is empty. A spec that wants one answer for every folder mocks `plugin_files`; the file's text is `plugin_file_read`, which a spec mocks.
-  plugin_files: ({ dir }) => fixtures.plugin_dirs?.[dir] ?? [],
   // A-32: the entries of a folder of a skill for its file tree, from the fixture `skill_dirs` ({ "{dir}": the answer of `skill_files` }, "" is the skill's own folder); a folder it does not hold is empty. A spec that wants one answer for every folder mocks `skill_files`; the file's text is `skill_file_read`, which a spec mocks.
   skill_files: ({ dir }) => fixtures.skill_dirs?.[dir] ?? [],
   // A-8: the titles as Rust answers a save of one title alone (the one saved, or none for an empty title); a spec that holds more mocks `orca_title_set`.
   orca_title_set: ({ target, key, title }) => (title.trim() === "" ? {} : { [target]: { [key]: title.trim() } }),
   // A-8: the titles left once the keys are taken out, as Rust answers when it held no other title.
   orca_titles_forget: () => ({}),
-  // A-37 (#1579): the terminal of the leader of a formation, from the fixture `formation_leaders` ({ "{name}": the answer of `formation_orchestrator` }), else one of this Mac's Orca named for the formation. A spec that wants one answer for every formation mocks `formation_orchestrator`.
-  formation_orchestrator: ({ name }) => fixtures.formation_leaders?.[name] ?? { environment: "local", handle: `term_leader_${name}` },
   orca_browse_dir: ({ path }) => {
     const resolvedPath = path.trim() === "" || path.trim() === "~" ? "/home/dev" : path;
     if (!(resolvedPath in browseTree)) throw "Orca のフォルダの一覧を読めません";
@@ -401,13 +381,6 @@ const computed = {
     const first = tabs[0] ?? null;
     const selected = tabs.includes(selectedIn[key]) ? selectedIn[key] : first;
     return { root: first === null ? null : { kind: "pane", id: "p1", tabs, selected }, focus: first === null ? null : "p1" };
-  },
-  formation_panes: ({ layout, tabs, op }) => {
-    const first = tabs[0] ?? null;
-    if (first === null) return { root: null, focus: null };
-    const prev = layout?.root?.kind === "pane" ? layout.root.selected : null;
-    const selected = op?.kind === "select" && tabs.includes(op.tab) ? op.tab : tabs.includes(prev) ? prev : first;
-    return { root: { kind: "pane", id: "p1", tabs, selected }, focus: "p1" };
   },
 };
 const answerOf = (cmd, args) => computed[cmd](args);

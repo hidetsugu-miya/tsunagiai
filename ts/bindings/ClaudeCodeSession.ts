@@ -2,6 +2,6 @@
 import type { ClaudeCodeAgent } from "./ClaudeCodeAgent";
 
 /**
- * A running persistent workspace PTY session held by the local PTY daemon (`plugin:` / `skill:`, #1785).
+ * A running persistent workspace PTY session held by the local PTY daemon (`skill:`, #1785).
  */
 export type ClaudeCodeSession = { id: string, agent: ClaudeCodeAgent, launch: number, startedAt: number, };

@@ -10,7 +10,6 @@ import { closeCreate } from "./calendar-create.js";
 import { closeDetail } from "./calendar-detail.js";
 import { databaseChanges, discardDatabaseChanges, showDatabase } from "./database.js";
 import { closeDatabaseForm } from "./database-form.js";
-import { hideFormation, showFormation } from "./formation.js";
 import { logError } from "./error-card.js";
 import { closeHint, confirmDiscardChanges } from "./hint.js";
 import { hasNoAccount } from "./inbox.js";
@@ -19,7 +18,6 @@ import { pauseLsp } from "./orca-lsp.js";
 import { showOrca, watchFiles } from "./orca.js";
 import { applyMenu, everyScreenOn } from "./menu-state.js";
 import { loadSettings, selectSettingsTab, type SettingsTab } from "./settings.js";
-import { hidePluginClaude } from "./plugin-settings.js";
 import { hideSkillClaude } from "./skill-settings.js";
 import { showSlackList } from "./slack-list.js";
 import { hideThreadClaude } from "./slack-thread.js";
@@ -89,10 +87,7 @@ export function setScreen(name: Screen, tab?: SettingsTab) {
   hidePromptClaude();
   // The same for the Claude pane of the settings' Skill tab, which another screen leaves through here (the tab shows it again).
   hideSkillClaude();
-  // The same for the Claude Code panes of the settings' Plugins tab and the development screen's plugin workspace (A-51).
-  hidePluginClaude();
   if (name !== "orca") {
-    hideFormation();
     // The language server's settings are read by the clock only while the Orca screen is shown (A-34).
     pauseLsp();
     watchFiles();
@@ -111,9 +106,8 @@ export function setScreen(name: Screen, tab?: SettingsTab) {
   } else if (name === "slack") {
     showSlackList();
   } else if (name === "orca") {
-    // The development screen: the list, and the work pane of Orca, the plugin workspace, or the panes of the formation, whichever the list has selected (A-37, A-51).
+    // The development screen: the list and the work pane of Orca.
     showOrca();
-    showFormation();
   } else if (name === "database") {
     showDatabase();
   } else if (name === "settings") {

@@ -1,4 +1,4 @@
-// The owner's consent to put `tsunagiai-mcp` on the PC of a saved environment (A-37, #893): one for each PC. The consent is Rust's (`formation_consents`: the PCs whose server is placed and pinned); this module asks for it in a dialog when a PC has none, and `formation_consent` puts the program there.
+// The owner's consent to put `tsunagiai-mcp` on the PC of a saved environment (A-33, #893): one for each PC. The consent is Rust's (`formation_consents`: the PCs whose server is placed and pinned); this module asks for it in a dialog when a PC has none, and `formation_consent` puts the program there.
 import { tag } from "./dom.js";
 import { invoke } from "./ipc.js";
 import { closeMenu, showMenu } from "./menu.js";
@@ -70,7 +70,7 @@ function openConsentDialog(anchor: Element, environment: string): Promise<boolea
         if (!pop.isConnected) settle(false);
       }
     };
-    // The anchor may sit in the menu that `showMenu` closes (the dialog that makes a formation), so its place is taken first.
+    // The anchor may sit in the menu that `showMenu` closes (the menu that the caller has open), so its place is taken first.
     const at = anchor.getBoundingClientRect();
     showMenu(anchor, pop, undefined, { x: at.left, y: at.bottom + 4 });
     decline.focus();

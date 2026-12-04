@@ -25,6 +25,7 @@ import type { DatabaseRecords } from "./bindings/DatabaseRecords";
 import type { DatabaseCsvSaved } from "./bindings/DatabaseCsvSaved";
 import type { DatabaseSqlRun } from "./bindings/DatabaseSqlRun";
 import type { DatabaseFavorite } from "./bindings/DatabaseFavorite";
+import type { ProjectGroup } from "./bindings/ProjectGroup";
 import type { ProjectLabel } from "./bindings/ProjectLabel";
 import type { DatabaseSchema } from "./bindings/DatabaseSchema";
 import type { DatabaseStructure } from "./bindings/DatabaseStructure";
@@ -33,19 +34,9 @@ import type { DirectoryPeople } from "./bindings/DirectoryPeople";
 import type { Effort } from "./bindings/Effort";
 import type { EditorSettings } from "./bindings/EditorSettings";
 import type { EmojiCatalog } from "./bindings/EmojiCatalog";
-import type { EnvironmentsView } from "./bindings/EnvironmentsView";
 import type { FontArea } from "./bindings/FontArea";
 import type { FontSettings } from "./bindings/FontSettings";
-import type { FormationChild } from "./bindings/FormationChild";
-import type { FormationMessage } from "./bindings/FormationMessage";
-import type { FormationCloseAnswer } from "./bindings/FormationCloseAnswer";
 import type { FormationConsent } from "./bindings/FormationConsent";
-import type { FormationDeleteAnswer } from "./bindings/FormationDeleteAnswer";
-import type { FormationEntry } from "./bindings/FormationEntry";
-import type { FormationOrchestrator } from "./bindings/FormationOrchestrator";
-import type { FormationList } from "./bindings/FormationList";
-import type { FormationProject } from "./bindings/FormationProject";
-import type { FormationShown } from "./bindings/FormationShown";
 import type { Inbox } from "./bindings/Inbox";
 import type { KeySaved } from "./bindings/KeySaved";
 import type { LogEntry } from "./bindings/LogEntry";
@@ -75,7 +66,6 @@ import type { MonthGrid } from "./bindings/MonthGrid";
 import type { HandoffKind } from "./bindings/HandoffKind";
 import type { HandoffSummary } from "./bindings/HandoffSummary";
 import type { ScreenAnswer } from "./bindings/ScreenAnswer";
-import type { Plugin } from "./bindings/Plugin";
 import type { PluginAgents } from "./bindings/PluginAgents";
 import type { PluginEntry } from "./bindings/PluginEntry";
 import type { Skill } from "./bindings/Skill";
@@ -515,11 +505,11 @@ export interface Commands {
   orca_stream_viewport: { args: { environment: string | null; handle: string; viewport: OrcaViewport }; result: null };
   // A-12: types `text` into the terminal `handle` shown as it is (no Enter is added); the answer says whether Orca took it. `viewport` is the size the pane fits as the keys are typed (null for a terminal that is not shown), which the send claims.
   orca_stream_input: { args: { environment: string | null; handle: string; text: string; viewport: OrcaViewport | null }; result: null };
-  // A-36, A-51 (#1643): starts Claude Code (or Antigravity `agy` on a plugin pane) in a pseudo terminal for the pane `id` (one that `id` had is ended): its output and its end go to `channel` (a `ClaudeCodeEvent` at a time). `builtinTools` leaves Claude Code's own tools on, `permissionMode` is "manual" (it asks the owner for every tool that writes), "auto" (the calendar pane without built-in tools, #1074; or a plugin pane with built-in tools, #1643); Rust refuses `auto` with `builtinTools` outside plugin panes, and refuses `agent: "agy"` outside plugin panes. `skill` is a saved skill it is given, `prompt` is its first instruction (1 to 20,000 characters, null for none). The answer is the number of this start. A failure is the message the pane shows.
+  // A-36, A-32 (#1643): starts Claude Code (or Antigravity `agy` on a skill pane) in a pseudo terminal for the pane `id` (one that `id` had is ended): its output and its end go to `channel` (a `ClaudeCodeEvent` at a time). `builtinTools` leaves Claude Code's own tools on, `permissionMode` is "manual" (it asks the owner for every tool that writes), "auto" (the calendar pane without built-in tools, #1074; or a plugin pane with built-in tools, #1643); Rust refuses `auto` with `builtinTools` outside plugin panes, and refuses `agent: "agy"` outside plugin panes. `skill` is a saved skill it is given, `prompt` is its first instruction (1 to 20,000 characters, null for none). The answer is the number of this start. A failure is the message the pane shows.
   claude_code_start: { args: { id: string; viewport: OrcaViewport; builtinTools: boolean; permissionMode: ClaudeCodePermissionMode; agent: ClaudeCodeAgent; skill: { name: string; screen: SkillScreen } | null; prompt: string | null; channel: unknown }; result: number };
-  // #1785: persistent workspace PTY sessions (`plugin:` / `skill:`) currently running in the local PTY daemon; returns [] when the daemon is not running (never spawns it).
+  // #1785: persistent workspace PTY sessions (`skill:`) currently running in the local PTY daemon; returns [] when the daemon is not running (never spawns it).
   claude_code_list: { args: undefined; result: ClaudeCodeSession[] };
-  // #1785: reattaches to a running persistent workspace PTY session (`plugin:` / `skill:`) in the local PTY daemon, replays scrollback then streams live `ClaudeCodeEvent`s, and optionally resizes to `viewport`.
+  // #1785: reattaches to a running persistent workspace PTY session (`skill:`) in the local PTY daemon, replays scrollback then streams live `ClaudeCodeEvent`s, and optionally resizes to `viewport`.
   claude_code_attach: { args: { id: string; viewport: OrcaViewport | null; channel: unknown }; result: number };
   // A-36: types `text` into the pane `id` as it is (no Enter is added).
   claude_code_input: { args: { id: string; text: string }; result: null };
@@ -527,42 +517,18 @@ export interface Commands {
   claude_code_resize: { args: { id: string; viewport: OrcaViewport }; result: null };
   // A-36: ends the process of the pane `id` that the start `launch` (its answer) made, and what it started; a process of a later start stays.
   claude_code_close: { args: { id: string; launch: number }; result: null };
-  // A-51 (#1643): whether `claude` and `agy` (Antigravity) are installed on this Mac for the Plugins tab `+` menu.
+  // A-32 (#1643): whether `claude` and `agy` (Antigravity) are installed on this Mac for the Skills tab `+` menu.
   plugin_agents_available: { args: undefined; result: PluginAgents };
   // A-36 (#731): the screen's answer to the ask `id` of the event "screen-bridge-ask" (the fields it holds for a read, `ok` for a write, or an error). An answer that comes after Rust stopped waiting is dropped.
   screen_bridge_answer: { args: { id: number; answer: ScreenAnswer }; result: null };
-  // A-37: the children of the formation `name`, in the order of `formations/{name}/children.json`, each joined to its agent of the `orca worktree ps` of its environment (a planned one has no state yet, a launched one that left the list is done with no handle). A failure carries the message.
-  formation_children: { args: { name: string }; result: FormationChild[] };
-  // A-37 (#1084): the messages that the leader of the formation `name` and its children sent each other with Orca's orchestration, oldest first, the last 500 at most: who sent it (`from`), to whom (`to`), when (`atMs`, epoch milliseconds) and the first line of the text (`line`, data from the sender, at most 200 characters). A formation of a saved environment is read from its PC. One that has none yet answers an empty list.
-  formation_messages: { args: { name: string }; result: FormationMessage[] };
-  formation_instructed: { args: { name: string }; result: string[] };
-  // A-37, A-10: puts the file `data` (base64, up to 20 MiB) pasted or dropped on the leader's terminal in `formations/{name}/drops/` of the PC the formation belongs to, under `file`, and answers what to type for it, as `orca_attach_file` does.
-  formation_attach_file: { args: { name: string; file: string; data: string }; result: AttachedFile };
-  // A-37: the environments (this Mac first, then the saved ones) with the repositories of each, read from Orca; an environment that could not be read has `ok` false and its `error`, and the others are read.
-  formation_environments: { args: undefined; result: EnvironmentsView };
-  // A-37: the terminal of the orchestrator of the formation `name`, which belongs to a saved environment (its `environment` in `formation_list` is not `local`): the one `formation.json` records while that Orca lists it, else a new one that Rust makes in the first project's repository there, waits for and gives the projects as its first instruction. `restart` closes the recorded one first. A failure carries the message the pane shows.
-  formation_orchestrator: { args: { name: string; restart: boolean }; result: FormationOrchestrator };
-  // A-37: the formations in order of name, each with its projects, the PC it belongs to (`environment`: `local` or a saved environment), when it was created (null for the first, which exists before any is created) and the number of its children in each state (`orca worktree ps` is read once for each environment). `readError` says why no launched child could be read; the counts take them as working then.
-  formation_list: { args: undefined; result: FormationList };
-  // A-37: makes the formation `name` (the shape of a child's name, not the name of a formation or of a child) of `projects` (each an environment and a repository of `formation_environments`, by name or id and by name or path). A failure carries the message.
-  // `profile` is the Claude Code profile its leader and children run with (a folder name of `~/.config/claude/profiles/` of the PC of the projects, as `formation_profiles` lists it), null for the default `~/.claude`.
-  formation_create: { args: { name: string; projects: FormationProject[]; profile: string | null }; result: FormationEntry };
-  // A-37: the Claude Code profiles of the PC of `environment` (`local` is this Mac, else a saved environment), by name, without the default.
-  formation_profiles: { args: { environment: string }; result: string[] };
-  // A-37: deletes the formation `name`: every child of it is checked as `formation_close` checks it, and when none is refused its orchestrator's process ends, the children are closed and its folder is deleted. Children kept for what git says of their worktrees (a change, an untracked file, a commit no remote has) are the answer (`deleted` false, `kept` with the lines of git for each) and nothing is ended or closed; with `force` the children named in `shown` (each child's `name` and the `path` of the answer's `kept`, as the owner was shown them) are closed all the same, with `--force`, and their changes and untracked files are lost (the commits no remote has stay on the local branch, which Orca keeps: `preserved` of the answer names it); a child that `shown` does not name, or names with another path, is checked again as without `force`. Any other refusal carries the message and the formation stays; a child that is refused only when it is closed (its state changed) leaves the process ended.
-  formation_delete: { args: { name: string; force: boolean; shown: FormationShown[] }; result: FormationDeleteAnswer };
-  // A-37: closes the child `name` of the formation `formation` from its card, as `formation_close` does (its terminal, its worktree with its branch, its entry of the record; a child in a folder that tsunagiai did not make has only its terminal closed and its entry dropped, and no git look is made). A worktree with a change, an untracked file or a commit no remote has is kept: the answer has `closed` false with the reason and the lines of git. With `force` and the `path` the answer showed it is removed all the same, with `--force`, and its changes and untracked files are lost (the commits no remote has stay on the local branch, which Orca keeps: `preservedBranch` of the answer names it); with another `path`, or null, it is checked again as without `force`. Any other refusal carries the message.
-  formation_close_child: { args: { formation: string; name: string; force: boolean; path: string | null }; result: FormationCloseAnswer };
-  // A-37 (#893): the saved environments whose PC the owner agreed to put `tsunagiai-mcp` on, each with the version of its server, in order of the environment's name. The consent is the pinned key of that PC's server.
+  // A-33 (#893): the saved environments whose PC the owner agreed to put `tsunagiai-mcp` on, each with the version of its server, in order of the environment's name. The consent is the pinned key of that PC's server.
   formation_consents: { args: undefined; result: FormationConsent[] };
-  // A-37 (#893): the owner agrees for the PC of the saved environment `environment`: Rust puts the program there, starts it and pins its key, which takes up to 2 minutes. A failure carries the words of its reason, and nothing is agreed.
+  // A-33 (#893): the owner agrees for the PC of the saved environment `environment`: Rust puts the program there, starts it and pins its key, which takes up to 2 minutes. A failure carries the words of its reason, and nothing is agreed.
   formation_consent: { args: { environment: string }; result: FormationConsent };
-  // A-37 (#893): takes the consent of `environment` back: stops the server on its PC, deletes what was put there and forgets its key. The answer is the consents that are left. A PC that still has a formation is refused with the reason and nothing is changed; an environment gone from Orca loses only its consent.
+  // A-33 (#893): takes the consent of `environment` back: stops the server on its PC, deletes what was put there and forgets its key. The answer is the consents that are left. An environment gone from Orca loses only its consent.
   formation_consent_revoke: { args: { environment: string }; result: FormationConsent[] };
   // A-17: the layout of the work pane of the project `project` of `environment` (null: this machine): the saved one, mended against the tabs the screen shows now (`tabs`), after `op` when there is one. Rust saves it.
   orca_panes: { args: { environment: string | null; project: string; tabs: string[]; away: string[]; handles: Record<string, string>; was: Record<string, string>; op: PaneOp | null }; result: PaneLayout };
-  // A-37: the layout of the formation middle pane, mended against the open tabs (`tabs`), after `op` when there is one.
-  formation_panes: { args: { layout: PaneLayout; tabs: string[]; op: PaneOp | null }; result: PaneLayout };
   // A-46: the window of a tab of the Orca screen. `orca_popout_open` answers the label of the window; the channel of `orca_popout_main` carries what the owner did in a window (`PopoutAction`) and answers the tabs in a window; the channel of `orca_popout_attach` carries the tab as the screen knows it now.
   orca_popout_open: { args: { tab: PopoutTab }; result: string };
   orca_popout_focus: { args: { tab: string }; result: null };
@@ -675,9 +641,9 @@ export interface Commands {
   orca_title_set: { args: { target: string; key: string; title: string }; result: Record<string, Record<string, string>> };
   // A-8: takes out the titles of the sessions `keys` of `target` with one write (the sessions that a list read well no longer holds); answers every title saved.
   orca_titles_forget: { args: { target: string; keys: string[] }; result: Record<string, Record<string, string>> };
-  // A-8 (#1786): the last selected project or running plugin on the development screen (`orca-selection.json`), or null when none is saved.
+  // A-8 (#1786): the last selected project on the development screen (`orca-selection.json`), or null when none is saved.
   orca_selection_get: { args: undefined; result: OrcaSelection | null };
-  // A-8 (#1786): saves the last selected project or running plugin on the development screen, or clears it when `selection` is null.
+  // A-8 (#1786): saves the last selected project on the development screen, or clears it when `selection` is null.
   orca_selection_set: { args: { selection: OrcaSelection | null }; result: null };
   // A-25: switches the worktree at `path` to the local branch `name`, or to the remote one (`kind` "remote", `name` like `origin/feature/a`). Orca's refusal is the error's message; a `warning` comes with a switch that worked.
   orca_switch_branch: { args: { path: string; kind: "local" | "remote"; name: string; environment: string | null }; result: OrcaBranchSwitched };
@@ -722,18 +688,6 @@ export interface Commands {
   skill_file_write: { args: { folder: string; path: string; content: string; crlf: boolean; signature: string }; result: OrcaSaved };
   // A-32 (#1698): saves a file dropped or pasted on a skill's terminal into `app_config_dir/skill-drops/{folder}/` and answers `{ text, bracketed }`.
   skill_attach_file: { args: { folder: string; name: string; data: string }; result: AttachedFile };
-  // A-51: the plugins of this PC (the folders of `~/.local/share/tsunagiai/plugins/`, made when it is missing) with their skills, by folder name. Each has the folder, the name Claude Code calls it by (`plugin.json`, else the folder) and the names of the skills (the folders of `skills/` with a `SKILL.md`).
-  plugins_list: { args: undefined; result: Plugin[] };
-  // A-51: makes a plugin of that name (1 to 64 of a to z, 0 to 9 and `-`, starting with a letter or a digit) with `.claude-plugin/plugin.json`, and answers it. A name that is not valid or is taken is an error in Japanese.
-  plugin_create: { args: { name: string }; result: Plugin };
-  // A-51: the entries of the folder `dir` of the plugin `folder` (`dir` is from the plugin's folder; "" is that folder), the folders first, with `.git` and `.DS_Store` left out. A path that leaves the plugin's folder (also by a link) is an error in Japanese.
-  plugin_files: { args: { folder: string; dir: string }; result: PluginEntry[] };
-  // A-51: the text of the file `path` of the plugin `folder` for the editor (LF line ends, `crlf` says the file has CRLF), its language and its signature. A file over 2 MiB, one that is not UTF-8 or binary, and one with mixed line ends are errors in Japanese.
-  plugin_file_read: { args: { folder: string; path: string; known?: string }; result: OrcaFileText };
-  // A-51: saves `content` over the file only when the disk still holds the text whose `signature` is given; the state says whether it was written (`saved`, with the new signature) or why not (`changed`, `missing`, `not-utf8`).
-  plugin_file_write: { args: { folder: string; path: string; content: string; crlf: boolean; signature: string }; result: OrcaSaved };
-  // A-51 (#1644): saves a file dropped or pasted on a plugin terminal (`data` is base64, up to 20 MiB) into `app_config_dir/plugin-drops/{folder}/` (outside the plugin folder) and answers `AttachedFile { text, bracketed }`, identical to A-10.
-  plugin_attach_file: { args: { folder: string; name: string; data: string }; result: AttachedFile };
   // A-28: adds a line to the app's log (`app-log.jsonl` in the config folder): the weight, the place and a few words of what happened, never a token, a mail, a message, what a terminal printed or what was typed. The text is cut to 500 characters and a word shaped like a token is masked. An empty text is an error in Japanese. Answers null.
   log_write: { args: { level: LogLevel; source: string; message: string }; result: null };
   // A-28: the lines of the log of the last 30 days, the newest first.
@@ -786,6 +740,8 @@ export interface Commands {
   project_labels: { args: undefined; result: ProjectLabel[] };
   // A-56: gives a project a label (`text` with the white space at its ends cut, 20 characters at most, and `color`, one of `green`, `blue`, `orange`, `purple`, `red` and `gray`), or takes it away when `text` is empty, and answers all the labels as saved.
   project_label_set: { args: { environment: string | null; project: string; text: string; color: string }; result: ProjectLabel[] };
+  // A-58 (#1928): the groups of the projects of the development screen, of this machine and of every saved environment, as Claude Code made them through `tsunagiai-mcp` (this screen only reads them).
+  project_groups: { args: undefined; result: ProjectGroup[] };
 }
 
 // The commands that take JSON arguments; `todoist_upload` takes raw bytes (`invokeRaw`).

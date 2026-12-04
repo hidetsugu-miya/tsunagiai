@@ -271,7 +271,6 @@
           <button id="settings-tab-claude" class="tab" role="tab" aria-controls="settings-panel-claude" aria-selected="false" tabindex="-1">Claude</button>
           <button id="settings-tab-antigravity" class="tab" role="tab" aria-controls="settings-panel-antigravity" aria-selected="false" tabindex="-1">Antigravity</button>
           <button id="settings-tab-skill" class="tab" role="tab" aria-controls="settings-panel-skill" aria-selected="false" tabindex="-1">スキル</button>
-          <button id="settings-tab-plugins" class="tab" role="tab" aria-controls="settings-panel-plugins" aria-selected="false" tabindex="-1">Plugins</button>
           <button id="settings-tab-orca" class="tab" role="tab" aria-controls="settings-panel-orca" aria-selected="false" tabindex="-1">開発</button>
           <button id="settings-tab-menu" class="tab" role="tab" aria-controls="settings-panel-menu" aria-selected="false" tabindex="-1">メニュー</button>
           <button id="settings-tab-font" class="tab" role="tab" aria-controls="settings-panel-font" aria-selected="false" tabindex="-1">フォント</button>
@@ -471,28 +470,6 @@
           </div>
           <div id="skill-files-split" class="split-bar" role="separator" aria-orientation="vertical" aria-label="ファイル欄の幅" aria-valuemin="15" aria-valuemax="40" aria-valuenow="22" tabindex="0"><span></span></div>
           <aside id="skill-files" aria-label="ファイル"></aside>
-        </div>
-      </section>
-      <section id="settings-panel-plugins" class="split-main" role="tabpanel" aria-labelledby="settings-tab-plugins" hidden>
-        <aside class="plugins-side" aria-label="プラグイン一覧">
-          <div class="plugins-side-head" data-tauri-drag-region="deep">
-            <span>Plugins</span>
-            <button id="plugin-new" type="button" class="icon-btn" aria-label="新しいプラグイン"><svg data-svg="plus"></svg></button>
-          </div>
-          <div id="plugin-new-row" hidden><input id="plugin-new-name" autocomplete="off" spellcheck="false" aria-label="プラグインの名前"></div>
-          <div id="plugin-list"></div>
-        </aside>
-        <div id="plugin-side-split" class="split-bar" role="separator" aria-orientation="vertical" aria-label="プラグイン一覧の幅" aria-valuemin="15" aria-valuemax="40" aria-valuenow="20" tabindex="0"><span></span></div>
-        <div id="plugin-workspace" class="split-main">
-          <div class="plugins-main">
-            <div class="plugin-tabbar" data-tauri-drag-region>
-              <div id="plugin-tabs" class="plugin-tabs" role="tablist" aria-label="Claude Code"></div>
-              <button id="plugin-tab-add" type="button" class="icon-btn plugin-plus" aria-label="エージェントのタブを足す"><svg data-svg="plus"></svg></button>
-            </div>
-            <div id="plugin-term"></div>
-          </div>
-          <div id="plugin-files-split" class="split-bar" role="separator" aria-orientation="vertical" aria-label="ファイル欄の幅" aria-valuemin="15" aria-valuemax="40" aria-valuenow="22" tabindex="0"><span></span></div>
-          <aside id="plugin-files" aria-label="ファイル"></aside>
         </div>
       </section>
       <div id="settings-panel-orca" role="tabpanel" aria-labelledby="settings-tab-orca" hidden>
@@ -735,13 +712,6 @@
     <section id="orca" class="split-main" hidden>
       <aside id="orca-list" aria-label="一覧">
         <header id="orca-header" data-tauri-drag-region></header>
-        <div id="orca-formations">
-          <div id="orca-formations-head">
-            <h2 class="orca-list-head"><svg data-svg="formation"></svg>フォーメーション</h2>
-            <button id="formation-new" class="icon-btn" type="button" aria-label="フォーメーションを作る"></button>
-          </div>
-          <div id="formation-list-feed"></div>
-        </div>
         <div id="orca-projects">
           <div id="orca-projects-head">
             <h2 class="orca-list-head"><svg data-svg="project-folder"></svg><span id="orca-projects-title">プロジェクト</span></h2>
@@ -775,12 +745,16 @@
         </div>
       </aside>
       <div id="orca-split" class="split-bar" role="separator" aria-orientation="vertical" aria-label="一覧の幅" aria-valuemin="15" aria-valuemax="50" aria-valuenow="19" tabindex="0"><span></span></div>
-      <div id="orca-session">
+      <div id="orca-session" class="split-main">
+      <div id="orca-ptabbar" data-tauri-drag-region>
+        <div id="orca-ptabs" role="tablist" aria-label="プロジェクト"></div>
+      </div>
+      <div id="orca-body">
       <div id="orca-work">
         <div id="orca-panes"></div>
         <div id="orca-stash" hidden></div>
       </div>
-      <div id="orca-files-split" class="split-bar" role="separator" aria-orientation="vertical" aria-label="ファイル欄の幅" aria-valuemin="15" aria-valuemax="40" aria-valuenow="22" tabindex="0" hidden><span></span></div>
+      <div id="orca-files-split" class="split-bar" role="separator" aria-orientation="vertical" aria-label="ファイル欄の幅" aria-valuemin="15" aria-valuemax="40" aria-valuenow="25" tabindex="0" hidden><span></span></div>
       <aside id="orca-files" aria-label="ファイル" hidden>
         <div id="orca-files-bar" data-tauri-drag-region>
           <button id="orca-files-mode-history" class="icon-btn orca-files-mode" type="button" aria-label="履歴" aria-pressed="false"></button>
@@ -852,28 +826,6 @@
         </div>
       </aside>
       </div>
-      <div id="orca-plugin" hidden></div>
-      <div id="formation" hidden>
-      <section id="formation-orchestrator" aria-label="端末">
-        <div id="formation-panes"></div>
-      </section>
-      <aside id="formation-flow" aria-label="流れ">
-        <header id="formation-flow-head" data-tauri-drag-region>
-          <h2>流れ</h2>
-          <button id="formation-flow-done" class="chip formation-done" type="button" aria-pressed="false" hidden></button>
-          <button id="formation-flow-size" class="icon-btn" type="button" aria-label="コンパクト表示" aria-pressed="false"><svg data-svg="sidebar-right"></svg></button>
-        </header>
-        <div id="formation-flow-body">
-          <button id="formation-flow-root" class="formation-card" type="button"><span class="formation-card-row"><span class="formation-card-name"></span><span class="formation-card-role">リーダー</span></span></button>
-          <ul id="formation-flow-list"></ul>
-          <div id="formation-flow-compact" hidden>
-            <button id="formation-flow-leader" class="formation-orb formation-orb-leader" type="button" aria-label="リーダー"><span class="formation-orb-dot" aria-hidden="true">L</span></button>
-            <svg id="formation-flow-arrow" data-svg="flow-arrow"></svg>
-            <ul id="formation-flow-orbs"></ul>
-          </div>
-        </div>
-        <div id="formation-flow-tip" role="tooltip" hidden></div>
-      </aside>
       </div>
     </section>
     <aside id="resource-pane" aria-label="リソース" hidden>

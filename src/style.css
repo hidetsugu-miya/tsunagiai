@@ -13,7 +13,7 @@ body { font-family: var(--ff-base); font-size: calc(14px * var(--fs)); margin: 0
 #todo-body, #todo-side, #popout-todo, .orca-todo-tab { --fs: var(--fs-todo-work, 1); font-family: var(--ff-todo-work, var(--ff-base)); font-size: calc(14px * var(--fs)); }
 #slack-side, #slack-list, #slack-channel, #slack-thread { --fs: var(--fs-slack, 1); font-family: var(--ff-slack, var(--ff-base)); font-size: calc(14px * var(--fs)); }
 #orca-list { --fs: var(--fs-orca-list, 1); font-family: var(--ff-orca-list, var(--ff-base)); font-size: calc(14px * var(--fs)); }
-#orca-work, #orca-files { --fs: var(--fs-orca-pane, 1); font-family: var(--ff-orca-pane, var(--ff-base)); font-size: calc(14px * var(--fs)); }
+#orca-ptabbar, #orca-work, #orca-files { --fs: var(--fs-orca-pane, 1); font-family: var(--ff-orca-pane, var(--ff-base)); font-size: calc(14px * var(--fs)); }
 svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 
 /* A-23: the title bar is an overlay, so the traffic lights (trafficLightPosition in tauri.conf.json) sit on the top of this column; the icons start below them. */
@@ -46,7 +46,6 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .popup-actions { display: flex; gap: 8px; }
 .danger, .text-btn.danger { color: var(--danger); }
 .pop-confirm { max-width: 320px; overflow-wrap: anywhere; }
-.pop-kept { max-height: calc(100vh - 16px); overflow-y: auto; }
 .pop-lost-child { margin-bottom: 4px; font-weight: 700; color: var(--danger); }
 .pop-lost-head { margin-bottom: 2px; font-weight: 700; }
 .pop-lost { margin: 0 0 12px; padding-left: 18px; max-height: 6.4em; overflow-y: auto; font-family: ui-monospace, Menlo, monospace; font-size: calc(11.5px * var(--fs)); }
@@ -83,8 +82,8 @@ h1, h2 { flex: 1; font-size: calc(15px * var(--fs)); margin: 0; overflow: hidden
 .icon-btn { width: 36px; height: 36px; border: 0; border-radius: 8px; background: transparent; color: var(--ink-soft); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
 .icon-btn:hover:not(:disabled) { background: var(--soft); }
 .icon-btn:disabled { opacity: .4; cursor: default; }
-#inbox-header .icon-btn, #new-mail-header .icon-btn, #mail-tools .icon-btn, #cal-bar .icon-btn, #todo-body > header .icon-btn, #todo-tools .icon-btn, #slack-header .icon-btn, #sc-head .icon-btn, #st-head .icon-btn, #prompt > header .icon-btn, #orca-header .icon-btn, .formation-head .icon-btn, #database-side-head .icon-btn, #database-header .icon-btn, #database-terminal-head .icon-btn { width: var(--header-btn); height: var(--header-btn); }
-#inbox-header .icon-btn svg, #new-mail-header .icon-btn svg, #mail-tools .icon-btn svg, #cal-bar .icon-btn svg, #todo-body > header .icon-btn svg, #todo-tools .icon-btn svg, #slack-header .icon-btn svg, #sc-head .icon-btn svg, #st-head .icon-btn svg, #prompt > header .icon-btn svg, #orca-header .icon-btn svg, .formation-head .icon-btn svg, #database-side-head .icon-btn svg, #database-header .icon-btn svg, #database-terminal-head .icon-btn svg { width: var(--header-ic); height: var(--header-ic); }
+#inbox-header .icon-btn, #new-mail-header .icon-btn, #mail-tools .icon-btn, #cal-bar .icon-btn, #todo-body > header .icon-btn, #todo-tools .icon-btn, #slack-header .icon-btn, #sc-head .icon-btn, #st-head .icon-btn, #prompt > header .icon-btn, #orca-header .icon-btn, #database-side-head .icon-btn, #database-header .icon-btn, #database-terminal-head .icon-btn { width: var(--header-btn); height: var(--header-btn); }
+#inbox-header .icon-btn svg, #new-mail-header .icon-btn svg, #mail-tools .icon-btn svg, #cal-bar .icon-btn svg, #todo-body > header .icon-btn svg, #todo-tools .icon-btn svg, #slack-header .icon-btn svg, #sc-head .icon-btn svg, #st-head .icon-btn svg, #prompt > header .icon-btn svg, #orca-header .icon-btn svg, #database-side-head .icon-btn svg, #database-header .icon-btn svg, #database-terminal-head .icon-btn svg { width: var(--header-ic); height: var(--header-ic); }
 /* A-28: the failures at the bottom right (ts/error-card.ts). The newest card is on top, and each stays until its × is pressed. The first child's auto margin puts the stack at the bottom while it fits, and lets it scroll from the newest card when it does not. They stand above the toast (--toast-bottom). */
 #error-cards { position: fixed; right: 16px; bottom: calc(var(--toast-bottom, 24px) + 52px); z-index: 16; box-sizing: border-box; width: 340px; max-width: calc(100vw - 32px); max-height: calc(100vh - 160px); display: flex; flex-direction: column; gap: 8px; overflow-y: auto; pointer-events: none; }
 #error-cards > :first-child { margin-top: auto; }
@@ -108,10 +107,10 @@ h1, h2 { flex: 1; font-size: calc(15px * var(--fs)); margin: 0; overflow: hidden
 
 /* Only the main area scrolls; the scrollbar is styled explicitly because macOS WebView hides the overlay one. */
 #main { flex: 1; overflow-y: auto; padding: 8px 24px 32px 32px; }
-#main::-webkit-scrollbar, #mail-pane::-webkit-scrollbar, #cal-scroll::-webkit-scrollbar, #todo-main::-webkit-scrollbar, #todo-pane::-webkit-scrollbar, #settings::-webkit-scrollbar, #slack-feed::-webkit-scrollbar,, #slack-side-feed::-webkit-scrollbar, #orca-feed::-webkit-scrollbar, #orca-stopped-feed::-webkit-scrollbar, #formation-list-feed::-webkit-scrollbar, #formation-flow-body::-webkit-scrollbar, #st-msgs::-webkit-scrollbar { width: 12px; }
-#main::-webkit-scrollbar-track, #mail-pane::-webkit-scrollbar-track, #cal-scroll::-webkit-scrollbar-track, #todo-main::-webkit-scrollbar-track, #todo-pane::-webkit-scrollbar-track, #settings::-webkit-scrollbar-track, #slack-feed::-webkit-scrollbar-track,, #slack-side-feed::-webkit-scrollbar-track, #orca-feed::-webkit-scrollbar-track, #orca-stopped-feed::-webkit-scrollbar-track, #formation-list-feed::-webkit-scrollbar-track, #formation-flow-body::-webkit-scrollbar-track, #st-msgs::-webkit-scrollbar-track { background: var(--bar); }
-#main::-webkit-scrollbar-thumb, #mail-pane::-webkit-scrollbar-thumb, #cal-scroll::-webkit-scrollbar-thumb, #todo-main::-webkit-scrollbar-thumb, #todo-pane::-webkit-scrollbar-thumb, #settings::-webkit-scrollbar-thumb, #slack-feed::-webkit-scrollbar-thumb,, #slack-side-feed::-webkit-scrollbar-thumb, #orca-feed::-webkit-scrollbar-thumb, #orca-stopped-feed::-webkit-scrollbar-thumb, #formation-list-feed::-webkit-scrollbar-thumb, #formation-flow-body::-webkit-scrollbar-thumb, #st-msgs::-webkit-scrollbar-thumb { background: var(--chip-line); border-radius: 6px; border: 3px solid var(--bar); }
-#main::-webkit-scrollbar-thumb:hover, #mail-pane::-webkit-scrollbar-thumb:hover, #cal-scroll::-webkit-scrollbar-thumb:hover, #todo-main::-webkit-scrollbar-thumb:hover, #todo-pane::-webkit-scrollbar-thumb:hover, #settings::-webkit-scrollbar-thumb:hover, #slack-feed::-webkit-scrollbar-thumb:hover,, #slack-side-feed::-webkit-scrollbar-thumb:hover, #orca-feed::-webkit-scrollbar-thumb:hover, #orca-stopped-feed::-webkit-scrollbar-thumb:hover, #formation-list-feed::-webkit-scrollbar-thumb:hover, #formation-flow-body::-webkit-scrollbar-thumb:hover, #st-msgs::-webkit-scrollbar-thumb:hover { background: var(--side-fg); }
+#main::-webkit-scrollbar, #mail-pane::-webkit-scrollbar, #cal-scroll::-webkit-scrollbar, #todo-main::-webkit-scrollbar, #todo-pane::-webkit-scrollbar, #settings::-webkit-scrollbar, #slack-feed::-webkit-scrollbar, , #slack-side-feed::-webkit-scrollbar, #orca-feed::-webkit-scrollbar, #orca-stopped-feed::-webkit-scrollbar, #st-msgs::-webkit-scrollbar { width: 12px; }
+#main::-webkit-scrollbar-track, #mail-pane::-webkit-scrollbar-track, #cal-scroll::-webkit-scrollbar-track, #todo-main::-webkit-scrollbar-track, #todo-pane::-webkit-scrollbar-track, #settings::-webkit-scrollbar-track, #slack-feed::-webkit-scrollbar-track, , #slack-side-feed::-webkit-scrollbar-track, #orca-feed::-webkit-scrollbar-track, #orca-stopped-feed::-webkit-scrollbar-track, #st-msgs::-webkit-scrollbar-track { background: var(--bar); }
+#main::-webkit-scrollbar-thumb, #mail-pane::-webkit-scrollbar-thumb, #cal-scroll::-webkit-scrollbar-thumb, #todo-main::-webkit-scrollbar-thumb, #todo-pane::-webkit-scrollbar-thumb, #settings::-webkit-scrollbar-thumb, #slack-feed::-webkit-scrollbar-thumb, , #slack-side-feed::-webkit-scrollbar-thumb, #orca-feed::-webkit-scrollbar-thumb, #orca-stopped-feed::-webkit-scrollbar-thumb, #st-msgs::-webkit-scrollbar-thumb { background: var(--chip-line); border-radius: 6px; border: 3px solid var(--bar); }
+#main::-webkit-scrollbar-thumb:hover, #mail-pane::-webkit-scrollbar-thumb:hover, #cal-scroll::-webkit-scrollbar-thumb:hover, #todo-main::-webkit-scrollbar-thumb:hover, #todo-pane::-webkit-scrollbar-thumb:hover, #settings::-webkit-scrollbar-thumb:hover, #slack-feed::-webkit-scrollbar-thumb:hover, , #slack-side-feed::-webkit-scrollbar-thumb:hover, #orca-feed::-webkit-scrollbar-thumb:hover, #orca-stopped-feed::-webkit-scrollbar-thumb:hover, #st-msgs::-webkit-scrollbar-thumb:hover { background: var(--side-fg); }
 
 #login { display: flex; justify-content: center; padding: 64px; }
 #threads ul { list-style: none; margin: 0; padding: 0; }
@@ -949,31 +948,29 @@ select[data-effort="max"] { --eff: var(--effort-max); --eff-bg: var(--effort-max
 .switch[aria-checked="true"]::after { transform: translateX(16px); }
 .switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .switch:disabled { opacity: .6; cursor: default; }
-/* The Plugins (A-51) and Skills (A-32, #1698) tabs: full-height, full-width 3-pane workspace with resize bars (`--plugin-list-w`/`--skill-list-w`, `--plugin-files-w`/`--skill-files-w`), no card frame. */
-#settings-panel-plugins, #settings-panel-skill { flex: 1; min-width: 0; min-height: 0; display: flex; }
+/* The Skills (A-32, #1698) tab: full-height, full-width 3-pane workspace with resize bars (`--skill-list-w`, `--skill-files-w`), no card frame. The classes of its rows, tabs and file tree keep their `plugin-` names. */
+#settings-panel-skill { flex: 1; min-width: 0; min-height: 0; display: flex; }
 .plugins-side { box-sizing: border-box; flex: none; display: flex; flex-direction: column; width: clamp(15%, var(--plugin-list-w, 20%), 40%); min-width: 0; min-height: 0; background: var(--surface); }
 .skill-side { width: clamp(15%, var(--skill-list-w, 20%), 40%); }
 .plugins-side-head { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: max(var(--header-h), calc(32px * var(--fs))); box-sizing: border-box; padding: 0 6px 0 12px; border-bottom: 1px solid var(--line); background: var(--bar); font-weight: 700; font-size: calc(13px * var(--fs)); }
 .plugins-side-head .icon-btn { flex: none; width: var(--header-btn); height: var(--header-btn); color: var(--ink-soft); }
 .plugins-side-head .icon-btn svg { width: var(--header-ic); height: var(--header-ic); }
-#plugin-new-row, #skill-new-row { flex: none; padding: 8px 8px 0; }
-#plugin-new-name, #skill-new-name { box-sizing: border-box; width: 100%; height: 32px; padding: 0 12px; border: 1px solid var(--chip-line); border-radius: 16px; font: inherit; font-size: calc(13px * var(--fs)); }
-#plugin-new-name:focus, #skill-new-name:focus { outline: 2px solid var(--accent); border-color: transparent; }
-#plugin-list, #skill-list { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; padding: 8px; box-sizing: border-box; }
+#skill-new-row { flex: none; padding: 8px 8px 0; }
+#skill-new-name { box-sizing: border-box; width: 100%; height: 32px; padding: 0 12px; border: 1px solid var(--chip-line); border-radius: 16px; font: inherit; font-size: calc(13px * var(--fs)); }
+#skill-new-name:focus { outline: 2px solid var(--accent); border-color: transparent; }
+#skill-list { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; padding: 8px; box-sizing: border-box; }
 .plugin-row { display: block; width: 100%; padding: 6px 10px; border: 0; border-radius: 8px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .plugin-row:hover { background: var(--hover); }
 .plugin-row[aria-current="true"] { background: var(--soft); color: var(--accent-text); }
 .plugin-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.plugin-skill { padding: 0 10px 0 22px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#plugin-workspace, #skill-workspace { flex: 1; min-width: 0; min-height: 0; display: flex; }
+#skill-workspace { flex: 1; min-width: 0; min-height: 0; display: flex; }
 .plugins-main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--surface); }
-#plugin-term, #skill-term { flex: 1; min-height: 0; overflow: hidden; }
-#plugin-files { box-sizing: border-box; flex: none; display: flex; flex-direction: column; width: clamp(15%, var(--plugin-files-w, 22%), 40%); min-width: 0; min-height: 0; background: var(--surface); }
+#skill-term { flex: 1; min-height: 0; overflow: hidden; }
 #skill-files { box-sizing: border-box; flex: none; display: flex; flex-direction: column; width: clamp(15%, var(--skill-files-w, 22%), 40%); min-width: 0; min-height: 0; background: var(--surface); }
 .plugin-files-head { flex: none; display: flex; align-items: center; gap: 8px; min-height: max(var(--header-h), calc(32px * var(--fs))); box-sizing: border-box; padding: 0 6px 0 12px; border-bottom: 1px solid var(--line); background: var(--bar); font-size: calc(12px * var(--fs)); }
 .plugin-files-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
-#plugin-tree, #skill-tree { flex: 1; min-height: 0; overflow: auto; padding: 4px 4px 8px; }
-#plugin-editors, #skill-editors { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--surface); }
+#skill-tree { flex: 1; min-height: 0; overflow: auto; padding: 4px 4px 8px; }
+#skill-editors { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--surface); }
 .card-add { display: flex; gap: 8px; padding: 12px 12px 14px 20px; border-top: 1px solid var(--line); background: var(--bar); border-radius: 0 0 12px 12px; }
 .card-add input { flex: 1; min-width: 0; height: 32px; padding: 0 14px; border: 1px solid var(--chip-line); border-radius: 16px; font: inherit; background: var(--surface); }
 .card-add input:focus { outline: 2px solid var(--accent); border-color: transparent; }
@@ -1079,202 +1076,58 @@ button.status:hover { filter: brightness(.95); }
 .header-sub { min-width: 0; font-size: calc(12px * var(--fs)); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .back-text { display: inline-flex; align-items: center; gap: 4px; padding: 0 12px 0 6px; border-color: transparent; background: transparent; }
 
-/* The orchestration of the development screen (A-37) and plugin workspace (A-51): `#orca-session`, `#orca-plugin` and `#formation` take no box of their own: their panes are the children of `#orca`, and only one of the three is shown at a time. */
-#orca-session, #orca-plugin, #formation { display: contents; }
-/* The formations at the top of the list (A-37): the heading, and a row with the name and the number of its children, in the shape of a project's row (the arrow at its left is the project's, `.orca-arrow`); the selected row has the ground of the selected project. */
+/* The development screen (A-57): `#orca-session` is the right side of the list, a column of the upper row of project tabs (`#orca-ptabbar`) and `#orca-body`, which holds the work pane and the file pane side by side. */
+#orca-session { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+#orca-body { flex: 1; min-width: 0; min-height: 0; display: flex; }
+/* The upper row: as high as the header of the list, which is level with it. The tab selected joins the row of the session tabs under it. */
+#orca-ptabbar { flex: none; display: flex; align-items: center; min-height: max(var(--header-h), calc(32px * var(--fs))); box-sizing: border-box; border-bottom: 1px solid var(--line); background: var(--soft); }
+#orca-ptabs { flex: 0 1 auto; min-width: 0; align-self: stretch; display: flex; align-items: flex-end; gap: 2px; padding: 0 0 0 6px; overflow-x: auto; overflow-y: hidden; }
+.orca-pplus { flex: none; width: var(--header-btn); height: var(--header-btn); margin: 0 6px 0 2px; color: var(--ink-soft); }
+.orca-pplus svg { width: var(--header-ic); height: var(--header-ic); fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
+.orca-ptab { flex: none; display: flex; align-items: center; height: calc(max(var(--header-h), calc(32px * var(--fs))) - 4px); max-width: 220px; min-width: 0; box-sizing: border-box; border: 1px solid transparent; border-bottom: 0; border-radius: 8px 8px 0 0; color: var(--muted); }
+.orca-ptab:has(.orca-ptab-btn[aria-selected="true"]) { margin-bottom: -1px; border-color: var(--line); background: var(--bar); color: inherit; }
+.orca-ptab-btn { display: flex; align-items: center; gap: 6px; min-width: 0; height: 100%; padding: 0 2px 0 10px; border: 0; border-radius: 8px 0 0 0; background: transparent; font: inherit; font-size: calc(12px * var(--fs)); color: inherit; text-align: left; cursor: pointer; }
+.orca-ptab-btn:hover { color: var(--accent); }
+.orca-ptab-btn[aria-selected="true"] { font-weight: 600; }
+.orca-ptab-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.orca-ptab-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.orca-ptab-close { flex: none; width: 22px; height: 22px; margin-right: 4px; color: inherit; }
+.orca-ptab-close svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+/* A-58: the groups of the projects (the six colors of `project_groups.rs`). An element with `data-group-color` takes its colors from these variables: `--g` the strong color, `--g-bg` and `--g-line` the pale fill and its line, `--g-text` the text, `--g-tint` and `--g-tint-line` the fill and line of a tab that is not selected. */
+[data-group-color="blue"] { --g: #2563eb; --g-bg: #eff6ff; --g-line: #bfdbfe; --g-text: #1d4ed8; --g-ink: #1e3a8a; --g-tint: rgba(37, 99, 235, .08); --g-tint-line: rgba(37, 99, 235, .16); }
+[data-group-color="purple"] { --g: #7c3aed; --g-bg: #f5f3ff; --g-line: #ddd6fe; --g-text: #6d28d9; --g-ink: #4c1d95; --g-tint: rgba(124, 58, 237, .08); --g-tint-line: rgba(124, 58, 237, .16); }
+[data-group-color="green"] { --g: #16a34a; --g-bg: #f0fdf4; --g-line: #bbf7d0; --g-text: #15803d; --g-ink: #14532d; --g-tint: rgba(22, 163, 74, .08); --g-tint-line: rgba(22, 163, 74, .16); }
+[data-group-color="orange"] { --g: #ea580c; --g-bg: #fff7ed; --g-line: #fed7aa; --g-text: #c2410c; --g-ink: #7c2d12; --g-tint: rgba(234, 88, 12, .08); --g-tint-line: rgba(234, 88, 12, .16); }
+[data-group-color="red"] { --g: #dc2626; --g-bg: #fef2f2; --g-line: #fecaca; --g-text: #b91c1c; --g-ink: #7f1d1d; --g-tint: rgba(220, 38, 38, .08); --g-tint-line: rgba(220, 38, 38, .16); }
+[data-group-color="teal"] { --g: #0d9488; --g-bg: #f0fdfa; --g-line: #99f6e4; --g-text: #0f766e; --g-ink: #134e4a; --g-tint: rgba(13, 148, 136, .08); --g-tint-line: rgba(13, 148, 136, .16); }
+/* The upper row: the tabs of a group are one box, with the label of the group first and a line of the group's color under all of them. */
+.orca-ptab-group { position: relative; flex: none; display: flex; align-items: flex-end; gap: 2px; margin-right: 4px; padding-right: 2px; }
+.orca-ptab-group::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 2.5px; background: var(--g); pointer-events: none; }
+.orca-ptab-pill { align-self: center; flex: none; display: inline-flex; align-items: center; gap: 5px; max-width: 12em; margin: 0 4px 2px 2px; padding: 2px 8px; border: 0; border-radius: 6px; background: var(--g); font: inherit; font-size: calc(11px * var(--fs)); font-weight: 700; color: #fff; white-space: nowrap; cursor: pointer; }
+.orca-ptab-pill:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.orca-ptab-pill-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.orca-ptab-pill-count { flex: none; padding: 0 4px; border-radius: 4px; background: rgba(255, 255, 255, .22); font-size: calc(10px * var(--fs)); }
+.orca-ptab-group .orca-ptab { border-color: var(--g-tint-line); background: var(--g-tint); color: var(--g-text); }
+.orca-ptab-group .orca-ptab:has(.orca-ptab-btn[aria-selected="true"]) { border-color: var(--g-line); background: var(--g-bg); box-shadow: inset 0 2px 0 var(--g); color: var(--g-ink); }
+.orca-ptab-group .orca-ptab-btn:hover { color: var(--g-text); }
+/* The list of projects: the dot before the name and the name of the group after the label. The chip takes the free space of the row, so the chip of the environment that follows has none of its own. */
+.orca-group-dot { flex: none; width: 8px; height: 8px; margin-right: -4px; border-radius: 3px; background: var(--g); }
+.orca-group-chip { flex: none; max-width: 7em; margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; box-sizing: border-box; padding: 0 6px; border: 1px solid var(--g-line); border-radius: 4px; background: var(--g-bg); color: var(--g-text); font-size: calc(10.5px * var(--fs)); font-weight: 600; line-height: 16px; }
+.orca-group-chip ~ .orca-env { margin-left: 0; }
+/* The list of the work: the sessions of a group in a box of its color, and the others under 「グループなし」. */
+.orca-active-group { margin-bottom: 8px; padding: 4px; border: 1px solid var(--g-line); border-radius: 9px; background: var(--g-bg); }
+.orca-active-group-head { display: flex; align-items: center; gap: 6px; padding: 3px 6px 4px; font-size: calc(11px * var(--fs)); font-weight: 700; color: var(--g-text); }
+.orca-active-group-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.orca-active-group .orca-active { margin-bottom: 2px; background: rgba(255, 255, 255, .65); }
+.orca-active-group .orca-active:hover, .orca-active-group .orca-active[aria-pressed="true"] { background: var(--surface); }
+.orca-active-group .orca-active[aria-pressed="true"] { box-shadow: inset 3px 0 0 var(--g); }
+.orca-active-solo-head { padding: 4px 8px; font-size: calc(10.5px * var(--fs)); font-weight: 700; color: var(--muted); }
+/* The heading of the list of projects. */
 .orca-list-head { flex: none; display: flex; align-items: center; gap: 6px; margin: 0; padding: 10px 18px 4px; color: var(--muted); font-size: calc(11px * var(--fs)); font-weight: 700; letter-spacing: .04em; }
-#orca-formations { flex: none; display: flex; flex-direction: column; max-height: 40vh; min-height: 0; }
-#formation-list-feed { min-height: 0; overflow-y: auto; padding: 0 8px; }
-.formation-item { position: relative; }
-/* A line holds the row, a button, and at its right the count of the done children and the number of the children, outside the button (#1112); the ground of the hover and of the selected row is the line's. */
-.formation-line { display: flex; align-items: center; margin-bottom: 1px; border-radius: 8px; }
-.formation-line:hover { background: var(--hover); }
-.formation-line:has(.formation-row[aria-pressed="true"]) { background: var(--soft); }
-.formation-line:has(.formation-row[aria-busy="true"]) { opacity: .5; }
-.formation-row { display: flex; align-items: center; gap: 10px; flex: 1 1 0; min-width: 0; min-height: 36px; box-sizing: border-box; padding: 0 10px 0 32px; border: 0; border-radius: 8px; background: transparent; font: inherit; color: inherit; text-align: left; cursor: pointer; }
-.formation-row[aria-pressed="true"] { font-weight: 600; }
-.formation-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-/* The ring before the name: gray; while the leader waits for input (#915) it is filled orange with a pale ring around it, and a label stands at the right end of the row; the row of a child that a decision page waits for has the label too (#1151). */
-.formation-row-dot { flex: none; box-sizing: border-box; width: 8px; height: 8px; margin: 0 3px; border: 1.5px solid var(--muted); border-radius: 50%; }
-.formation-row[data-waiting="true"] .formation-row-dot { border-color: var(--agent-question); background: var(--agent-question); box-shadow: 0 0 0 3px color-mix(in srgb, var(--agent-question) 25%, var(--surface)); }
-.formation-row-waiting { flex: none; margin-left: auto; padding: 2px 7px; border-radius: 10px; background: color-mix(in srgb, var(--agent-question) 14%, var(--surface)); color: color-mix(in srgb, var(--agent-question) 75%, var(--mix-black)); font-size: calc(11px * var(--fs)); font-weight: 600; }
-.formation-row-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: ui-monospace, Menlo, monospace; font-size: calc(13px * var(--fs)); }
-/* The number of the launched children at the right end of the row (after the label while the leader waits), in the pill of the subagents of a session. */
-.formation-row-count { flex: none; margin-right: 10px; cursor: pointer; padding: 0 7px; border-radius: 9px; background: var(--effort-high-bg); color: var(--effort-high); font-size: calc(11px * var(--fs)); font-weight: 600; line-height: 18px; font-variant-numeric: tabular-nums; }
-/* The count 「完了 N」 before the number, a `.chip` that is not pressed (#1133); the chip of the flow pane is `.formation-done`. */
-.formation-done-count { flex: none; margin-right: 6px; }
-/* The chip 「完了 N」 of the flow pane's heading, a `.chip`; pressed (the done children are shown) it has the colors of a pressed chip of the screens. */
-.formation-done { flex: none; margin-right: 6px; font-family: inherit; cursor: pointer; }
-.formation-done:hover { border-color: var(--accent); }
-.formation-done[aria-pressed="true"] { border-color: var(--accent); background: var(--soft); color: var(--accent-text); }
-.formation-done:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-/* A launched child under its formation: the state icon of a session, its name and, under it, the project and the branch of its worktree. */
-.formation-children { margin-left: 28px; }
-.formation-child { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 40px; box-sizing: border-box; margin-bottom: 1px; padding: 0 10px 0 32px; border: 0; border-radius: 8px; background: transparent; font: inherit; color: inherit; text-align: left; cursor: pointer; }
-.formation-child:hover { background: var(--hover); }
-.formation-child:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.formation-child-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-.formation-child-name, .formation-child-where { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.formation-child-name { font-size: calc(13px * var(--fs)); }
-.formation-child-where { color: var(--muted); font-size: calc(11px * var(--fs)); }
-/* The projects of a formation at the top of the menu of its row: headings that are not pressed, in the monospace of the names. */
-.menu button:disabled:has(> .formation-menu-mark) { opacity: 1; color: var(--ink-soft); font-family: ui-monospace, Menlo, monospace; font-size: calc(12px * var(--fs)); cursor: default; }
-.formation-menu-mark { display: inline-flex; flex: none; }
-#formation-orchestrator { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; }
-#formation-panes { position: relative; flex: 1; min-width: 0; min-height: 0; display: flex; }
-#formation-panes > * { flex: 1; min-width: 0; min-height: 0; }
-#formation-panes[data-resizing] { user-select: none; -webkit-user-select: none; }
-#formation-panes[data-resizing="row"], #formation-panes[data-resizing="row"] * { cursor: col-resize !important; }
-#formation-panes[data-resizing="column"], #formation-panes[data-resizing="column"] * { cursor: row-resize !important; }
-.formation-pane { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
-#formation-panes[data-multi="true"] .formation-pane[data-focused="true"]::after { content: ""; position: absolute; z-index: 2; left: 0; top: 0; bottom: 0; width: 3px; background: var(--accent); pointer-events: none; }
-/* The tabs of a formation pane: the leader's and each opened child's or decision page's, in the header. The selected tab takes the ground of the terminal's frame and covers the line under the header. */
-.formation-head, #formation-flow-head { flex: none; display: flex; align-items: center; box-sizing: border-box; min-height: var(--header-h); background: var(--bar); border-bottom: 1px solid var(--line); }
-.formation-head { align-items: flex-end; gap: 8px; padding: 0 12px 0 8px; }
-.formation-tabs { flex: 1; min-width: 0; display: flex; align-items: flex-end; gap: 2px; overflow-x: auto; scrollbar-width: none; }
-.formation-tab { flex: none; display: flex; align-items: center; box-sizing: border-box; height: 34px; margin-bottom: 0; border: 1px solid var(--chip-line); border-bottom: 0; border-radius: 8px 8px 0 0; background: var(--tab-bg); font-size: calc(12px * var(--fs)); color: var(--muted); }
-.formation-tab:hover { background: var(--tab-hover); color: var(--ink-soft); }
-.formation-tab:has([aria-selected="true"]) { height: 36px; margin-bottom: -1px; border-color: var(--accent-dim); border-top: 2px solid var(--accent); background: var(--soft); color: var(--accent-text); font-weight: 700; }
-.formation-tab[aria-busy="true"] { opacity: .5; }
-.formation-tab-main { display: flex; align-items: center; gap: 6px; height: 100%; padding: 0 12px; border: 0; border-radius: 8px 8px 0 0; background: transparent; font: inherit; color: inherit; white-space: nowrap; }
-button.formation-tab-main { cursor: pointer; }
-button.formation-tab-main:hover { background: var(--hover); }
-button.formation-tab-main:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.formation-tab-name { font-family: ui-monospace, Menlo, monospace; }
-#formation-tab-leader .formation-tab-name { font-family: inherit; }
-.formation-tab-effort { padding: 0 5px; border-radius: 4px; background: var(--soft); color: var(--accent-text); font-size: calc(10px * var(--fs)); font-weight: 400; line-height: 16px; }
-.formation-tab-mark { flex: none; }
-.formation-tab[data-state="working"] .formation-tab-mark { color: var(--agent-working); }
-.formation-tab[data-state="waiting"] .formation-tab-mark { color: var(--agent-question); }
-.formation-tab[data-state="done"] .formation-tab-mark { color: var(--agent-done); }
-.formation-tab[data-state="standby"] .formation-tab-mark { color: var(--agent-muted); }
-.formation-tab-close, .formation-card-close { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--muted); font: inherit; line-height: 1; cursor: pointer; }
-.formation-tab-close { margin-right: 8px; }
-.formation-tab-close:hover, .formation-card-close:hover { background: var(--hover); color: inherit; }
-.formation-term { position: relative; flex: 1; min-height: 0; overflow: hidden; background: var(--term-bg); }
 /* The colors of a diagram that Pele draws (A-26), from the variables of :root. */
 .pele { --pele-bg: var(--surface); --pele-fg: var(--ink-soft); --pele-muted: var(--muted); --pele-line: var(--ink-soft); --pele-surface: var(--soft); --pele-surface-alt: var(--bar); --pele-border: var(--accent-dim); --pele-accent: var(--accent); --pele-critical: var(--danger); --pele-error: var(--danger); }
-/* The right pane, "流れ", is 260px wide, with the leader's card on top and the children's cards under it, a line at their left joining them to it. Its compact view (`data-compact="true"`) is 78px wide, as the sidebar is: see below. */
-:root { --codex-bg: #e6edfb; --codex-fg: #1d3f8a; --codex-hot: #2554b4; }
-#formation-flow { flex: none; width: 260px; min-width: 0; min-height: 0; display: flex; flex-direction: column; box-sizing: border-box; border-left: 1px solid var(--line); background: var(--bar); }
-#formation-flow-head { gap: 10px; padding: 0 12px 0 16px; }
-#formation-flow-head .icon-btn { width: var(--header-btn); height: var(--header-btn); }
-#formation-flow-head .icon-btn svg { width: var(--header-ic); height: var(--header-ic); }
-#formation-flow-head h2 { flex: none; }
-#formation-flow-head .formation-done { margin-right: 0; }
-#formation-flow-head .formation-done[hidden] { display: none; }
-#formation-flow-size { flex: none; margin-left: auto; color: var(--muted); }
-#formation-flow-size[aria-pressed="true"], #formation-flow-size[aria-pressed="true"]:hover:not(:disabled) { background: var(--soft); color: var(--accent-text); }
-#formation-flow-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; box-sizing: border-box; padding: 14px 12px; }
-#formation-flow-root { cursor: pointer; }
-#formation-flow-list { list-style: none; margin: 0 0 0 16px; padding: 10px 0 0 14px; border-left: 1.5px solid var(--chip-line); display: flex; flex-direction: column; gap: 8px; }
-#formation-flow-list li { position: relative; }
-/* The branch from the trunk to each card: thin and gray; thick and in the working color for a child that works. The working children come first, so the trunk from the leader down to the last of them is in that color too (the segments of the working cards, which join through the gaps). */
-#formation-flow-list li::before { content: ""; position: absolute; top: 16px; left: -15.5px; width: 15.5px; height: 1.5px; background: var(--chip-line); transform: translateY(-50%); pointer-events: none; }
-#formation-flow-list li[data-state="working"]::before { height: 2.5px; background: var(--agent-working); }
-#formation-flow-list li[data-state="working"]::after { content: ""; position: absolute; top: -8px; left: -16px; width: 2.5px; height: 24px; background: var(--agent-working); pointer-events: none; }
-#formation-flow-list li[data-state="working"]:first-child::after { top: -10px; height: 26px; }
-#formation-flow-list li[data-state="working"]:not([data-talk]):has(+ li[data-state="working"])::after { height: auto; bottom: -8px; }
-/* The trunk from the leader down to a talking child (#1639): vertical dashes in `--hot` flowing along the path, overlaying the working trunk. */
-#formation-flow-list li[data-talk]::after, #formation-flow-list li:has(~ li[data-talk])::after { content: ""; position: absolute; top: -8px; left: -16px; width: 2.5px; height: 24px; background-color: transparent; background-image: linear-gradient(180deg, var(--hot) 50%, transparent 50%); background-size: 2.5px 6px; animation: formation-talk-trunk 0.6s linear infinite; pointer-events: none; z-index: 1; }
-#formation-flow-list li[data-talk]:first-child::after { top: -10px; height: 26px; }
-#formation-flow-list li:has(~ li[data-talk])::after { height: auto; bottom: -8px; }
-#formation-flow-list li:first-child:has(~ li[data-talk])::after { top: -10px; height: auto; bottom: -8px; }
-#formation-flow-list li[data-talk="in"]::after, #formation-flow-list li:has(~ li[data-talk="in"])::after { animation-direction: reverse; }
-@keyframes formation-talk-trunk { to { background-position-y: 6px; } }
-#formation-flow-list li:has(.formation-card-close) .formation-card { padding-right: 30px; }
-.formation-card-close { position: absolute; top: 6px; right: 7px; }
-.formation-card { display: grid; gap: 2px; width: 100%; min-width: 0; box-sizing: border-box; padding: 6px 9px; border: 1.5px solid var(--line); border-radius: 12px; background: var(--surface); color: inherit; font: inherit; text-align: left; }
-button.formation-card { cursor: pointer; }
-.formation-card[data-state="working"] { border-color: color-mix(in srgb, var(--agent-working) 55%, var(--line)); }
-.formation-card[data-state="waiting"] { border-color: var(--agent-question); background: color-mix(in srgb, var(--agent-question) 10%, var(--surface)); }
-.formation-card[data-state="done"] { border-color: color-mix(in srgb, var(--agent-done) 45%, var(--line)); }
-.formation-card[data-state="planned"] { border: 1.5px dashed var(--chip-line); background: transparent; }
-.formation-card[aria-busy="true"] { opacity: .5; }
-.formation-card[aria-pressed="true"] { outline: 2px solid var(--ink-soft); outline-offset: 2px; }
-.formation-card-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
-.formation-card-row + .formation-card-row { justify-content: flex-start; gap: 6px; }
-.formation-card-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: ui-monospace, Menlo, monospace; font-size: calc(12px * var(--fs)); font-weight: 700; }
-.formation-card[data-state="planned"] .formation-card-name { color: var(--muted); font-weight: 600; }
-.formation-card-role, .formation-card-agent { flex: none; padding: 0 6px; border-radius: 9px; background: var(--soft); color: var(--accent-text); font-size: calc(10.5px * var(--fs)); line-height: 17px; }
-.formation-card-time { flex: none; color: var(--muted); font-family: ui-monospace, Menlo, monospace; font-size: calc(11px * var(--fs)); }
-.formation-card-state { flex: none; display: inline-flex; align-items: center; gap: 4px; font-size: calc(11px * var(--fs)); font-weight: 700; white-space: nowrap; }
-.formation-card[data-state="waiting"] .formation-card-state { color: var(--agent-question); }
-.formation-card[data-state="planned"] .formation-card-state, .formation-card[data-state="standby"] .formation-card-state { color: var(--muted); font-weight: 600; }
-.formation-dot { flex: none; box-sizing: border-box; width: 8px; height: 8px; border-radius: 50%; background: var(--agent-idle); }
-.formation-card[data-state="working"] .formation-dot { width: 9px; height: 9px; background: transparent; border: 2px solid var(--agent-working); border-top-color: transparent; animation: spin 1s linear infinite; }
-.formation-card[data-state="waiting"] .formation-dot { background: var(--agent-question); }
-.formation-card[data-state="done"] .formation-dot { background: var(--agent-done); }
-.formation-card[data-state="standby"] .formation-dot { background: transparent; border: 1.5px solid var(--agent-muted); }
-.formation-card[data-state="planned"] .formation-dot { background: transparent; border: 1.5px solid var(--muted); }
-.formation-card-msg { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: calc(11.5px * var(--fs)); }
-.formation-card[data-state="waiting"] .formation-card-msg { color: inherit; }
-@media (prefers-reduced-motion: reduce) { .formation-card[data-state="working"] .formation-dot { animation: none; } }
-/* A child of Codex (#1085): the pale blue ground and text of the compact view's orb (`--codex-bg`, `--codex-fg`), also while it waits (the frame still says the state). */
-.formation-card[data-agent="codex"] { background: var(--codex-bg); color: var(--codex-fg); }
-.formation-card[data-agent="codex"] .formation-card-agent { background: var(--codex-fg); color: var(--on-accent); }
-/* A child that talks with the leader now (#1085, #1639): the frame is in the color of its agent (`--hot`: Claude's accent, Codex's blue) and pulses; the trunk down to it and the branch from the trunk are dashes that flow, with a dot along the branch, toward the child when the leader sends (`out`) and toward the leader when the child answers (`in`). A thin gray branch stays for the others. */
-#formation-flow-list:has(li[data-talk]), .formation-card[data-talk], #formation-flow-list li[data-talk] { --hot: var(--accent); }
-#formation-flow-list:has(li[data-talk][data-agent="codex"]), .formation-card[data-talk][data-agent="codex"], #formation-flow-list li[data-talk][data-agent="codex"] { --hot: var(--codex-hot); }
-.formation-card[data-talk] { border-color: var(--hot); animation: formation-card-pulse 1.4s ease-in-out infinite; }
-@keyframes formation-card-pulse { 0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--hot) 45%, transparent); } 50% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--hot) 0%, transparent); } }
-#formation-flow-list li[data-talk]::before { background: transparent; }
-.formation-talk { position: absolute; top: 16px; left: -15.5px; width: 15.5px; height: 2px; transform: translateY(-50%); background-image: linear-gradient(90deg, var(--hot) 50%, transparent 50%); background-size: 6px 2px; animation: formation-talk-flow 0.6s linear infinite; pointer-events: none; }
-.formation-talk::before { content: ""; position: absolute; top: 50%; left: 0; width: 6px; height: 6px; margin: -3px 0 0 -3px; border-radius: 50%; background: var(--hot); animation: formation-talk-dot 1.2s ease-in-out infinite; }
-.formation-talk::after { content: ""; position: absolute; top: 50%; width: 0; height: 0; border: 4px solid transparent; transform: translateY(-50%); }
-li[data-talk="out"] .formation-talk::after { right: -4px; border-left: 6px solid var(--hot); border-right: 0; }
-li[data-talk="in"] .formation-talk::after { left: -4px; border-right: 6px solid var(--hot); border-left: 0; }
-li[data-talk="in"] .formation-talk, li[data-talk="in"] .formation-talk::before { animation-direction: reverse; }
-@keyframes formation-talk-flow { to { background-position-x: 6px; } }
-@keyframes formation-talk-dot { 0% { left: 0; opacity: 0; } 15%, 85% { opacity: 1; } 100% { left: 100%; opacity: 0; } }
-.formation-card-talk { color: var(--hot); font-size: calc(11px * var(--fs)); font-weight: 700; }
-.formation-talk-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.formation-talk-dots { flex: none; letter-spacing: 0; }
-.formation-talk-dots i { font-style: normal; animation: formation-talk-blink 1.2s ease-in-out infinite; }
-.formation-talk-dots i:nth-child(2) { animation-delay: 0.2s; }
-.formation-talk-dots i:nth-child(3) { animation-delay: 0.4s; }
-@keyframes formation-talk-blink { 0%, 60%, 100% { opacity: 0.2; } 30% { opacity: 1; } }
-/* After the talk stopped: the last line and its time stay on the card, quiet. */
-.formation-card-talk.formation-card-last { color: var(--muted); font-weight: 400; justify-content: space-between; }
-.formation-card-last-line { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-@media (prefers-reduced-motion: reduce) { .formation-card[data-talk], .formation-talk, .formation-talk::before, .formation-talk-dots i, #formation-flow-list li[data-talk]::after, #formation-flow-list li:has(~ li[data-talk])::after { animation: none; } .formation-talk::before { display: none; } .formation-talk-dots i { opacity: 1; } }
-/* The compact view of the flow pane (A-37): the leader as one orb, one arrow under it that carries dashes down to the children, and each child as one orb with its name under it. The frame of an orb has the color of the state of the card. */
-#formation-flow[data-compact="true"] { width: 78px; }
-#formation-flow[data-compact="true"] #formation-flow-head { flex-wrap: wrap; justify-content: center; align-content: center; gap: 4px; padding: 6px 4px; }
-#formation-flow[data-compact="true"] #formation-flow-head h2 { display: none; }
-#formation-flow[data-compact="true"] #formation-flow-size { order: 0; margin-left: 0; }
-#formation-flow[data-compact="true"] .formation-done { order: 2; padding: 0 8px; }
-#formation-flow[data-compact="true"] #formation-flow-body { padding: 14px 0; overflow-x: hidden; }
-#formation-flow-compact { display: flex; flex-direction: column; align-items: center; }
-#formation-flow-orbs { list-style: none; margin: 0; padding: 0; width: 100%; display: flex; flex-direction: column; align-items: center; gap: 12px; }
-#formation-flow-orbs li { width: 100%; display: flex; justify-content: center; }
-#formation-flow-arrow { flex: none; width: 20px; height: 26px; margin: 4px 0 8px; color: var(--muted); }
-.formation-arrow-line { stroke-dasharray: 3 4; animation: formation-arrow-flow 0.8s linear infinite; }
-@keyframes formation-arrow-flow { to { stroke-dashoffset: -7; } }
-.formation-orb { display: flex; flex-direction: column; align-items: center; gap: 4px; width: 100%; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; }
-button.formation-orb { cursor: pointer; }
-.formation-orb-dot { position: relative; box-sizing: border-box; display: flex; align-items: center; justify-content: center; flex: none; width: 36px; height: 36px; border: 3px solid var(--line); border-radius: 50%; background: var(--surface); font-family: ui-monospace, Menlo, monospace; font-size: calc(13px * var(--fs)); font-weight: 700; }
-.formation-orb-name { max-width: 70px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: ui-monospace, Menlo, monospace; font-size: calc(10px * var(--fs)); }
-.formation-orb-leader .formation-orb-dot { border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
-.formation-orb[data-state="working"] .formation-orb-dot { border-color: color-mix(in srgb, var(--agent-working) 55%, var(--line)); }
-.formation-orb[data-state="waiting"] .formation-orb-dot { border-color: var(--agent-question); background: color-mix(in srgb, var(--agent-question) 10%, var(--surface)); }
-.formation-orb[data-state="done"] .formation-orb-dot { border-color: color-mix(in srgb, var(--agent-done) 45%, var(--line)); }
-.formation-orb[data-state="standby"] .formation-orb-dot { border-color: var(--agent-muted); color: var(--muted); }
-.formation-orb[data-state="planned"] .formation-orb-dot { border-style: dashed; border-color: var(--chip-line); background: transparent; color: var(--muted); }
-.formation-orb[data-state="planned"] .formation-orb-name { color: var(--muted); }
-.formation-orb[data-agent="codex"] .formation-orb-dot { background: var(--codex-bg); color: var(--codex-fg); }
-/* A child that the leader told something and that has not answered (#1087): its circle is filled in the color of its agent, with white text, and beats; it is also the one that goes up under the leader's orb. */
-.formation-orb[data-instructed="true"] { --hot: var(--accent); }
-.formation-orb[data-instructed="true"][data-agent="codex"] { --hot: var(--codex-hot); }
-.formation-orb[data-instructed="true"] .formation-orb-dot { border-color: var(--hot); background: var(--hot); color: var(--on-accent); animation: formation-orb-beat 1.4s ease-in-out infinite; }
-@keyframes formation-orb-beat { 0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--hot) 50%, transparent); } 50% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--hot) 0%, transparent); } }
-.formation-orb-cx { position: absolute; right: -9px; bottom: -5px; padding: 0 4px; border-radius: 7px; background: var(--codex-fg); color: var(--on-accent); font-family: var(--ff-base); font-size: calc(9px * var(--fs)); font-weight: 700; line-height: 13px; }
-.formation-orb[aria-busy="true"] { opacity: .5; }
-.formation-orb[aria-pressed="true"] .formation-orb-dot { outline: 2px solid var(--ink-soft); outline-offset: 2px; }
-button.formation-orb:focus-visible .formation-orb-dot { outline: 2px solid var(--accent); outline-offset: 2px; }
-/* The tip of an orb: the content of the card, with the frame and the shadow of a floating window. */
-#formation-flow-tip { position: fixed; z-index: 10; width: 240px; border-radius: 12px; box-shadow: 0 8px 24px var(--shadow-pop); pointer-events: none; }
-@media (prefers-reduced-motion: reduce) { .formation-arrow-line, .formation-orb[data-instructed="true"] .formation-orb-dot { animation: none; } }
+/* The blue of an AI mark and of an in-progress Jira status. */
+:root { --codex-bg: #e6edfb; --codex-fg: #1d3f8a; }
 
 /* The Orca screen (A-6, A-8, A-12): the list on the left (`--list-w` is where the divider put it, 15% to 50% of the screen), a divider, and the work pane: the tabs of the selected project and the terminal of the selected tab. */
 #orca { flex: 1; min-height: 0; display: flex; }
@@ -1288,18 +1141,17 @@ button.formation-orb:focus-visible .formation-orb-dot { outline: 2px solid var(-
 .list-toggle { flex: none; width: var(--header-btn); height: var(--header-btn); color: var(--ink-soft); }
 .list-toggle svg { width: var(--header-ic); height: var(--header-ic); }
 #orca-header .list-toggle { margin-right: auto; }
-.orca-tabbar .list-toggle, .plugin-tabbar .list-toggle { margin-left: 6px; }
-.formation-head .list-toggle { align-self: center; }
+.orca-tabbar .list-toggle { margin-left: 6px; }
 /* A-23, Todo: first in the list of projects, level with the buttons of the header beside it; while the list is closed, first in that header. */
 #projects .list-toggle { display: flex; margin: calc((var(--header-h) - var(--header-btn)) / 2) 0 8px; }
 button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cursor: pointer; }
 /* A-19: the magnifier in the row of the heading 「プロジェクト」; pressed, the row of the heading (`#orca-projects-head`) is the search field, of the same height: the icon, the field and (while something is typed) the button that clears it. The row the keys are on has a line in the accent color; the matched letters are bold. */
 #orca-projects { flex: none; margin-top: 6px; border-top: 1px solid var(--line); }
 .orca-list-head svg { flex: none; width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-#orca-formations-head, #orca-projects-head { flex: none; display: flex; align-items: center; height: 36px; }
-#orca-formations-head .orca-list-head, #orca-projects-head .orca-list-head { flex: 1; min-width: 0; padding: 0 0 0 18px; }
-#formation-new, #orca-add { flex: none; width: 24px; height: 24px; margin-right: 8px; color: var(--muted); }
-#formation-new svg, #orca-add svg { width: 14px; height: 14px; }
+#orca-projects-head { flex: none; display: flex; align-items: center; height: 36px; }
+#orca-projects-head .orca-list-head { flex: 1; min-width: 0; padding: 0 0 0 18px; }
+#orca-add { flex: none; width: 24px; height: 24px; margin-right: 8px; color: var(--muted); }
+#orca-add svg { width: 14px; height: 14px; }
 #orca-search-open { flex: none; width: 24px; height: 24px; margin-right: 2px; color: var(--muted); }
 #orca-search-open svg { width: 14px; height: 14px; }
 /* A-8: the bell right of the heading 「プロジェクト」: pressed, the list is the work (the rows of the sessions); the number at its corner is the one of the sidebar button 「開発」. */
@@ -1368,8 +1220,6 @@ button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cur
 .orca-mark.failed, .orca-mark.interrupted { width: 6px; height: 6px; }
 .orca-mark.failed { background: var(--agent-failed); }
 .orca-mark.interrupted { background: var(--agent-muted); }
-/* A child of a formation that is done and still has its terminal (#1133): a gray ring, which a working child's turning ring and a done child's filled dot are told from. */
-.formation-child[data-state="standby"] .orca-mark.idle { box-sizing: content-box; background: transparent; border: 2px solid var(--agent-muted); }
 @media (prefers-reduced-motion: reduce) { .orca-mark.working { animation: none; } }
 /* A row of the project view. */
 .orca-project { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 36px; box-sizing: border-box; margin-bottom: 1px; padding: 0 10px; border: 0; border-radius: 8px; background: transparent; font: inherit; color: inherit; text-align: left; cursor: pointer; }
@@ -1408,24 +1258,15 @@ button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cur
 .orca-active-edit:focus-visible { outline: 2px solid var(--accent); }
 .orca-active-title-input { flex: 1 1 0; min-width: 0; box-sizing: border-box; padding: 1px 8px; border: 1px solid var(--accent); border-radius: 12px; background: var(--surface); font: inherit; font-weight: 600; color: inherit; user-select: text; -webkit-user-select: text; }
 .orca-active-title-input:focus { outline: none; }
-/* The arrow at the left of a row of a list (the formations of A-37 have it). */
-.orca-arrow { position: absolute; left: 4px; top: 6px; width: 24px; height: 24px; padding: 0; border-radius: 8px; }
-.orca-arrow svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
-.orca-arrow[aria-expanded="true"] svg { transform: rotate(90deg); }
-.orca-arrow:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 /* A-8: the link under the running projects that opens and closes the projects that are not running. */
 .orca-stopped-toggle { display: flex; align-items: center; gap: 4px; width: 100%; min-height: 32px; box-sizing: border-box; margin-bottom: 1px; padding: 0 10px; border: 0; border-radius: 8px; background: transparent; font: inherit; font-size: calc(12px * var(--fs)); color: var(--muted); text-align: left; cursor: pointer; }
 .orca-stopped-toggle:hover { background: var(--hover); }
 .orca-stopped-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .orca-stopped-toggle svg { flex: none; width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
 .orca-stopped-toggle[aria-expanded="true"] svg { transform: rotate(90deg); }
-/* A-8: the mark of the formation and the number of the worktrees of its launched children, at the right end of a project's row (after the chip of its environment, when it has one). */
-.orca-project-formation { flex: none; display: inline-flex; align-items: center; gap: 3px; margin-left: auto; color: var(--muted); font-size: calc(12px * var(--fs)); font-weight: 600; line-height: 18px; font-variant-numeric: tabular-nums; }
-.orca-env + .orca-project-formation { margin-left: 8px; }
-.orca-project-formation svg { flex: none; width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 /* A-33: the name of the saved environment a project of the list is in (not a session), at the right end of its row. */
 .orca-env { flex: none; margin-left: auto; max-width: 9em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; box-sizing: border-box; padding: 0 7px; border: 1px solid var(--chip-line); border-radius: 9px; background: var(--surface); color: var(--muted); font-size: calc(11px * var(--fs)); font-weight: 400; line-height: 16px; }
-/* A-56: the label of a project, a colored tag after its name (the six colors of `project_labels.rs`), and the button of its popup beside the row. The chip of the environment and the mark of the formations stay at the right end of the row; the row keeps room at its right end for the button only while the button is shown, so that the button never lies on them. The button shows while the pointer is on the row or the focus is on the row or the button, and `visibility` keeps it from taking a click while hidden. */
+/* A-56: the label of a project, a colored tag after its name (the six colors of `project_labels.rs`), and the button of its popup beside the row. The chip of the environment stays at the right end of the row; the row keeps room at its right end for the button only while the button is shown, so that the button never lies on them. The button shows while the pointer is on the row or the focus is on the row or the button, and `visibility` keeps it from taking a click while hidden. */
 :root { --label-green: #bfe5cf; --label-green-ink: #14573a; --label-blue: #dfeafc; --label-blue-ink: #174ea6; --label-orange: #ffe8d1; --label-orange-ink: #8a4200; --label-purple: #ece2f8; --label-purple-ink: #4a2a85; --label-red: #fdecea; --label-red-ink: #8c1d18; --label-gray: #e4e8e6; --label-gray-ink: #3d4a43; }
 .project-label[data-color="green"], .project-label-swatch[data-color="green"] { background: var(--label-green); color: var(--label-green-ink); }
 .project-label[data-color="blue"], .project-label-swatch[data-color="blue"] { background: var(--label-blue); color: var(--label-blue-ink); }
@@ -1453,9 +1294,6 @@ button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cur
 .menu .tag.project-label { padding: 0 6px; border-radius: 8px; font-size: calc(11px * var(--fs)); line-height: calc(16px * var(--fs)); }
 .ho-project-label { display: contents; }
 .ho-new .project-label { font-size: calc(12px * var(--fs)); line-height: 18px; }
-/* A-8, A-51: the Plugin chip on a running plugin row in the project list and on its cards in the active list. */
-.orca-plugin-chip { flex: none; margin-left: auto; padding: 0 5px; border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--chip-line)); border-radius: 4px; background: var(--soft); color: var(--accent-text); font-size: calc(10px * var(--fs)); font-weight: 600; line-height: 16px; }
-.orca-active-foot .orca-plugin-chip { margin-left: 0; }
 #orca-work { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 /* A-12, A-16, A-17: the work pane is a tree of splits and panes. The bar of a pane (the height of every header) has the tab strip, as wide as its tabs and scrolling when they overflow, with the plus right after it; the terminal of the selected tab is under it. The pane that has the focus shows an accent line, 3px wide, down its left edge from the top of its bar to its bottom while there are several panes. A tab has the status icon, the title and the close button; the selected one joins the terminal. */
 #orca-panes { position: relative; flex: 1; min-width: 0; min-height: 0; display: flex; }
@@ -1494,8 +1332,8 @@ button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cur
 #orca-panes .orca-empty { margin: 0; padding: 48px 24px; }
 /* The terminal fills the pane. The box of each tab has a definite size (it is placed in the pane), so that the fit counts the rows that show and the bottom is not cut off. */
 #orca-panes .orca-term { position: relative; flex: 1; min-height: 0; overflow: hidden; background: var(--term-bg); }
-/* The file pane (A-18) on the right of the work pane: the tree of the selected tab's worktree (`--files-w` is where the divider put it, 15% to 40% of the screen), and the editor of a file in the place of a terminal. */
-#orca-files { flex: none; width: clamp(15%, var(--files-w, 22%), 40%); min-width: 0; display: flex; flex-direction: column; background: var(--bar); }
+/* The file pane (A-18) on the right of the work pane: the tree of the selected tab's worktree (`--files-w` is where the divider put it, 15% to 40% of the right side, `#orca-session`), and the editor of a file in the place of a terminal. */
+#orca-files { flex: none; width: clamp(15%, var(--files-w, 25%), 40%); min-width: 0; display: flex; flex-direction: column; background: var(--bar); }
 #orca-files-bar { flex: none; display: flex; align-items: center; min-height: var(--header-h); box-sizing: border-box; padding-right: 6px; border-bottom: 1px solid var(--line); }
 #orca-files-head { flex: none; display: flex; align-items: center; gap: 4px; height: calc(32px * var(--fs)); box-sizing: border-box; padding: 0 12px; border-bottom: 1px solid var(--line); }
 #orca-files-title { flex: 1; min-width: 0; display: flex; align-items: center; margin: 0; overflow: hidden; white-space: nowrap; font-size: calc(12px * var(--fs)); font-weight: 600; }
@@ -1963,24 +1801,12 @@ body.orca-dragging .orca-edit-preview iframe, #orca-panes[data-resizing] .orca-e
 .orca-scratch-actions .text-btn:hover { background: var(--soft); }
 .orca-scratch-actions .text-btn.primary, .orca-scratch-actions .text-btn.primary:hover { border-color: var(--accent); background: var(--accent); }
 .formation-new-pop { width: 360px; max-width: calc(100vw - 16px); box-sizing: border-box; padding: 12px; gap: 12px; }
-.formation-new-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-.formation-new-field > span { font-size: calc(12px * var(--fs)); font-weight: 700; }
-.formation-new-pop input:not([type="checkbox"]) { box-sizing: border-box; width: 100%; height: 32px; padding: 0 12px; border: 1px solid var(--chip-line); border-radius: 16px; background: var(--surface); font: inherit; color: inherit; }
-.formation-new-pop input:not([type="checkbox"]):focus { outline: 2px solid var(--accent); border-color: transparent; }
-/* The select takes the form of the input beside it: a native select keeps the radius of the theme, so it is drawn by hand, with its arrow of two gradients. */
-.formation-new-pop select { appearance: none; -webkit-appearance: none; box-sizing: border-box; width: 100%; height: 32px; padding: 0 28px 0 12px; border: 1px solid var(--chip-line); border-radius: 16px; background: linear-gradient(45deg, transparent 50%, var(--muted) 50%) calc(100% - 17px) 50% / 5px 5px no-repeat, linear-gradient(135deg, var(--muted) 50%, transparent 50%) calc(100% - 12px) 50% / 5px 5px no-repeat, var(--surface); font: inherit; color: inherit; }
-.formation-new-pop select:focus { outline: 2px solid var(--accent); border-color: transparent; }
-.formation-new-list { max-height: 260px; overflow-y: auto; border: 1px solid var(--chip-line); border-radius: 8px; }
-.formation-new-env { position: sticky; top: 0; margin: 0; padding: 4px 10px; background: var(--soft); color: var(--accent-text); font-size: calc(12px * var(--fs)); font-weight: 700; }
-.formation-new-repo { display: flex; align-items: center; gap: 10px; box-sizing: border-box; min-height: 32px; padding: 0 10px; cursor: pointer; }
-.formation-new-repo input { flex: none; width: 16px; height: 16px; margin: 0; cursor: pointer; }
-.formation-new-repo:hover { background: var(--hover); }
 .formation-new-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .formation-new-actions .text-btn { justify-content: center; height: 28px; padding: 0 16px; border: 1px solid var(--chip-line); border-radius: 14px; background: var(--surface); }
 .formation-new-actions .text-btn:hover { background: var(--soft); }
 .formation-new-actions .text-btn.primary, .formation-new-actions .text-btn.primary:hover { border-color: var(--accent); background: var(--accent); }
 .formation-new-actions .text-btn:disabled { opacity: .4; cursor: default; }
-/* The dialog that asks for the consent to put tsunagiai-mcp on a PC (ts/formation-consent.ts), in the frame of the dialog that makes a formation. */
+/* The dialog that asks for the consent to put tsunagiai-mcp on a PC (ts/formation-consent.ts), in the frame of the popup of `.formation-new-pop`. */
 .formation-consent-pop h3 { margin: 0; font-size: calc(13px * var(--fs)); }
 .formation-consent-pop ul { margin: 0; padding-left: 18px; font-size: calc(13px * var(--fs)); line-height: 1.6; }
 .formation-consent-pop li { margin-bottom: 6px; overflow-wrap: anywhere; }

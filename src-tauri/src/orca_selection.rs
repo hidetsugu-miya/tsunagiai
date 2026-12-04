@@ -1,7 +1,8 @@
-//! The last selected project or running plugin on the Orca development screen (A-8, #1786).
+//! The last selected project (none when the tabs are open and none is selected), and the projects open as tabs, on the Orca development screen (A-8, #1786, A-57).
 //!
-//! Kept in `orca-selection.json` in the app config directory via `write_atomic`, so restarting the app restores the last chosen project (or running plugin) when it still exists.
-//! A file that is missing, cannot be read, or does not hold a valid selection gives `None`, and the next save replaces it.
+//! Kept in `orca-selection.json` in the app config directory via `write_atomic`, so restarting the app restores the last chosen project when it still exists, and the project tabs of the upper row with it.
+//! A file that an older version wrote has no list of open projects: it is read as an empty one.
+//! A file that is missing, cannot be read, or does not hold a valid selection gives `None`, and the next save replaces it. A file that an older version wrote for a running plugin (`"kind": "plugin"`, A-51, retired) is not a valid selection: it gives `None` too.
 
 use std::{
     path::Path,
@@ -16,10 +17,22 @@ use ts_rs::TS;
 use crate::{accounts::write_atomic, auth::config_dir};
 
 const FILE: &str = "orca-selection.json";
-/// Characters of an environment name, a project key, or a plugin folder name.
+/// Characters of an environment name or a project key.
 const NAME_LIMIT: usize = 256;
+/// Projects that can be open as tabs at once.
+const OPEN_LIMIT: usize = 64;
 
-/// What was last selected on the development screen (A-8): a project (with its place: `None` for this machine, `Some(name)` for a saved environment) or a running plugin (by its folder name).
+/// A project with its place: `None` for this machine, `Some(name)` for a saved environment.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(TS))]
+#[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
+#[serde(rename_all = "camelCase")]
+pub struct OrcaProjectRef {
+    pub environment: Option<String>,
+    pub project_key: String,
+}
+
+/// What was last selected on the development screen (A-8): a project (with its place; none when no tab is selected), and the projects open as tabs of the upper row (A-57), in their order.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -31,10 +44,12 @@ const NAME_LIMIT: usize = 256;
 pub enum OrcaSelection {
     Project {
         environment: Option<String>,
-        project_key: String,
-    },
-    Plugin {
-        folder: String,
+        /// The project selected; `None` when the tabs are open and none is selected.
+        #[serde(default)]
+        project_key: Option<String>,
+        /// The tabs of the upper row (A-57). A file of an older version has none.
+        #[serde(default)]
+        open_projects: Vec<OrcaProjectRef>,
     },
 }
 
@@ -48,30 +63,33 @@ fn check_name(what: &str, value: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn check_folder(folder: &str) -> Result<(), String> {
-    check_name("プラグイン", folder)?;
-    if folder.contains('/') || folder.contains('\\') || folder == "." || folder == ".." {
-        return Err("プラグインが正しくありません".to_owned());
+fn check_project(environment: &Option<String>, project_key: &str) -> Result<(), String> {
+    if let Some(env) = environment {
+        check_name("接続先", env)?;
     }
-    Ok(())
+    check_name("プロジェクト", project_key)
 }
 
 fn check_selection(selection: &OrcaSelection) -> Result<(), String> {
-    match selection {
-        OrcaSelection::Project {
-            environment,
-            project_key,
-        } => {
+    let OrcaSelection::Project {
+        environment,
+        project_key,
+        open_projects,
+    } = selection;
+    match project_key {
+        Some(key) => check_project(environment, key)?,
+        None => {
             if let Some(env) = environment {
                 check_name("接続先", env)?;
             }
-            check_name("プロジェクト", project_key)?;
-        }
-        OrcaSelection::Plugin { folder } => {
-            check_folder(folder)?;
         }
     }
-    Ok(())
+    if open_projects.len() > OPEN_LIMIT {
+        return Err("開いているプロジェクトが多すぎます".to_owned());
+    }
+    open_projects
+        .iter()
+        .try_for_each(|open| check_project(&open.environment, &open.project_key))
 }
 
 fn parse(text: &str) -> Option<OrcaSelection> {
@@ -107,7 +125,7 @@ fn set(dir: &Path, selection: Option<OrcaSelection>) -> Result<(), String> {
     Ok(())
 }
 
-/// The last selected project or running plugin on the Orca development screen (A-8, #1786).
+/// The last selected project on the Orca development screen (A-8, #1786).
 #[tauri::command]
 pub async fn orca_selection_get(app: AppHandle) -> Result<Option<OrcaSelection>, String> {
     let dir = config_dir(&app)?;
@@ -116,7 +134,7 @@ pub async fn orca_selection_get(app: AppHandle) -> Result<Option<OrcaSelection>,
         .map_err(|e| e.to_string())
 }
 
-/// Saves the last selected project or running plugin on the Orca development screen, or clears it when `selection` is `None` (A-8, #1786).
+/// Saves the last selected project on the Orca development screen, or clears it when `selection` is `None` (A-8, #1786).
 #[tauri::command]
 pub async fn orca_selection_set(
     app: AppHandle,
@@ -145,31 +163,88 @@ mod tests {
         dir
     }
 
+    fn project(
+        environment: Option<&str>,
+        key: &str,
+        open: &[(Option<&str>, &str)],
+    ) -> OrcaSelection {
+        OrcaSelection::Project {
+            environment: environment.map(str::to_owned),
+            project_key: Some(key.to_owned()),
+            open_projects: open
+                .iter()
+                .map(|(environment, key)| OrcaProjectRef {
+                    environment: environment.map(str::to_owned),
+                    project_key: (*key).to_owned(),
+                })
+                .collect(),
+        }
+    }
+
     #[test]
-    fn saves_and_loads_project_and_plugin_selections() {
+    fn saves_and_loads_project_selections() {
         let dir = temp_dir("save-load");
         assert_eq!(load(&dir), None);
 
-        let local = OrcaSelection::Project {
-            environment: None,
-            project_key: "proj_alpha".to_owned(),
-        };
+        let local = project(None, "proj_alpha", &[]);
         set(&dir, Some(local.clone())).unwrap();
         assert_eq!(load(&dir), Some(local));
         assert!(!dir.join("orca-selection.json.tmp").exists());
 
-        let remote = OrcaSelection::Project {
-            environment: Some("dev".to_owned()),
-            project_key: "proj_beta".to_owned(),
-        };
+        let remote = project(Some("dev"), "proj_beta", &[]);
         set(&dir, Some(remote.clone())).unwrap();
         assert_eq!(load(&dir), Some(remote));
 
-        let plugin = OrcaSelection::Plugin {
-            folder: "my-plugin".to_owned(),
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn saves_and_loads_open_tabs_with_no_project_selected() {
+        let dir = temp_dir("no-selected");
+        let tabs = OrcaSelection::Project {
+            environment: None,
+            project_key: None,
+            open_projects: vec![OrcaProjectRef {
+                environment: Some("dev".to_owned()),
+                project_key: "proj_a".to_owned(),
+            }],
         };
-        set(&dir, Some(plugin.clone())).unwrap();
-        assert_eq!(load(&dir), Some(plugin));
+        set(&dir, Some(tabs.clone())).unwrap();
+        assert_eq!(load(&dir), Some(tabs));
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn saves_and_loads_the_open_project_tabs_in_order() {
+        let dir = temp_dir("open-tabs");
+        let open = project(
+            Some("dev"),
+            "proj_b",
+            &[(None, "proj_a"), (Some("dev"), "proj_b"), (None, "proj_c")],
+        );
+        set(&dir, Some(open.clone())).unwrap();
+        assert_eq!(load(&dir), Some(open));
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_file_of_an_older_version_has_no_open_tabs() {
+        let dir = temp_dir("older");
+        std::fs::write(
+            dir.join(FILE),
+            r#"{"kind": "project", "environment": null, "projectKey": "proj_old"}"#,
+        )
+        .unwrap();
+        assert_eq!(load(&dir), Some(project(None, "proj_old", &[])));
+
+        std::fs::write(
+            dir.join(FILE),
+            r#"{"kind": "project", "environment": "dev", "projectKey": "proj_old"}"#,
+        )
+        .unwrap();
+        assert_eq!(load(&dir), Some(project(Some("dev"), "proj_old", &[])));
 
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -181,10 +256,7 @@ mod tests {
         set(&dir, None).unwrap();
         assert_eq!(load(&dir), None);
 
-        let plugin = OrcaSelection::Plugin {
-            folder: "alpha".to_owned(),
-        };
-        set(&dir, Some(plugin)).unwrap();
+        set(&dir, Some(project(None, "alpha", &[]))).unwrap();
         assert!(dir.join(FILE).exists());
 
         set(&dir, None).unwrap();
@@ -203,16 +275,15 @@ mod tests {
             "[]",
             r#"{"kind": "unknown"}"#,
             r#"{"kind": "project", "environment": null, "projectKey": ""}"#,
+            r#"{"kind": "project", "environment": null, "projectKey": "ok", "openProjects": [{"environment": null, "projectKey": ""}]}"#,
             r#"{"kind": "plugin", "folder": "../evil"}"#,
+            r#"{"kind": "plugin", "folder": "my-plugin"}"#,
         ] {
             std::fs::write(dir.join(FILE), bad).unwrap();
             assert_eq!(load(&dir), None, "expected None for {bad}");
         }
 
-        let valid = OrcaSelection::Project {
-            environment: None,
-            project_key: "proj_ok".to_owned(),
-        };
+        let valid = project(None, "proj_ok", &[]);
         set(&dir, Some(valid.clone())).unwrap();
         assert_eq!(load(&dir), Some(valid));
 
@@ -222,49 +293,21 @@ mod tests {
     #[test]
     fn invalid_inputs_are_refused_without_changing_saved_file() {
         let dir = temp_dir("invalid");
-        let saved = OrcaSelection::Project {
-            environment: None,
-            project_key: "proj_keep".to_owned(),
-        };
+        let saved = project(None, "proj_keep", &[(None, "proj_keep")]);
         set(&dir, Some(saved.clone())).unwrap();
 
+        let too_many: Vec<(Option<&str>, &str)> = vec![(None, "proj"); OPEN_LIMIT + 1];
         let bad_cases = [
-            OrcaSelection::Project {
-                environment: None,
-                project_key: "".to_owned(),
-            },
-            OrcaSelection::Project {
-                environment: None,
-                project_key: "   ".to_owned(),
-            },
-            OrcaSelection::Project {
-                environment: None,
-                project_key: "a\nb".to_owned(),
-            },
-            OrcaSelection::Project {
-                environment: None,
-                project_key: "a".repeat(NAME_LIMIT + 1),
-            },
-            OrcaSelection::Project {
-                environment: Some("".to_owned()),
-                project_key: "proj_ok".to_owned(),
-            },
-            OrcaSelection::Project {
-                environment: Some("env\t1".to_owned()),
-                project_key: "proj_ok".to_owned(),
-            },
-            OrcaSelection::Plugin {
-                folder: "".to_owned(),
-            },
-            OrcaSelection::Plugin {
-                folder: "a/b".to_owned(),
-            },
-            OrcaSelection::Plugin {
-                folder: "..".to_owned(),
-            },
-            OrcaSelection::Plugin {
-                folder: "a\0b".to_owned(),
-            },
+            project(None, "", &[]),
+            project(None, "   ", &[]),
+            project(None, "a\nb", &[]),
+            project(None, &"a".repeat(NAME_LIMIT + 1), &[]),
+            project(Some(""), "proj_ok", &[]),
+            project(Some("env\t1"), "proj_ok", &[]),
+            project(None, "proj_ok", &[(None, "")]),
+            project(None, "proj_ok", &[(Some("env\t1"), "proj_ok")]),
+            project(None, "proj_ok", &[(None, "a\nb")]),
+            project(None, "proj_ok", &too_many),
         ];
         for bad in bad_cases {
             assert!(
@@ -273,6 +316,9 @@ mod tests {
             );
         }
         assert_eq!(load(&dir), Some(saved));
+
+        let limit: Vec<(Option<&str>, &str)> = vec![(None, "proj"); OPEN_LIMIT];
+        assert!(set(&dir, Some(project(None, "proj", &limit))).is_ok());
 
         std::fs::remove_dir_all(&dir).unwrap();
     }

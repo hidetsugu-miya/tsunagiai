@@ -1,6 +1,6 @@
-//! The images of a decision page (A-41, #1153): an `image` block names `{root, path, caption}` and the file is read one at a time when the screen draws it, never put in the page's JSON (a page is 700 KiB, a frame of the server 1 MiB).
+//! The image of a file of a worktree for the editor of the file pane (A-18, #1088): its type by the extension (`mime_of`), its size made fit (`prepare`) and the `data:` URI the page draws it from (`data_uri`).
 //!
-//! A file over `IMAGE_LIMIT` is made smaller as the earlier feature-dev did: re-encoded as a JPEG of quality 85 at the widths 2400, 1600, 1200 and 800 pixels in turn, the first that fits being kept. One that fits none, and an SVG over the limit (it cannot be made smaller), is refused. The prepared images are kept for the next read: the last `KEPT_MAX` of them (the server sends one in chunks of `CHUNK` bytes, one frame each, and reads of several images run at once).
+//! A file over `IMAGE_LIMIT` is made smaller: re-encoded as a JPEG of quality 85 at the widths 2400, 1600, 1200 and 800 pixels in turn, the first that fits being kept. One that fits none, and an SVG over the limit (it cannot be made smaller), is refused.
 
 use std::io::Cursor;
 
@@ -22,8 +22,6 @@ const SIDE_LIMIT: u32 = 20_000;
 const PIXEL_LIMIT: u64 = 25_000_000;
 /// What the decoder may allocate, at most (bytes).
 const DECODE_ALLOC_LIMIT: u64 = 256 * 1024 * 1024;
-/// The bytes of an image that one reply of the server carries (the reply holds them as base64 in a frame of 1 MiB).
-pub const CHUNK: usize = 512 * 1024;
 /// The types the screen is given, as `data:` URIs.
 pub const MIMES: [&str; 5] = [
     "image/png",
@@ -32,7 +30,6 @@ pub const MIMES: [&str; 5] = [
     "image/webp",
     "image/svg+xml",
 ];
-const EXTENSIONS_TEXT: &str = "png、jpg、jpeg、gif、webp、svg の画像にしてください";
 
 /// An image as the screen gets it.
 #[derive(Debug, PartialEq)]
@@ -52,11 +49,6 @@ pub fn mime_of(path: &str) -> Option<&'static str> {
         "svg" => Some(MIMES[4]),
         _ => None,
     }
-}
-
-/// `mime_of`, or the violation of a path that is no image.
-pub fn require_mime(path: &str) -> Result<&'static str, String> {
-    mime_of(path).ok_or_else(|| EXTENSIONS_TEXT.to_owned())
 }
 
 fn too_large(size: usize) -> String {
@@ -154,12 +146,6 @@ fn flatten(picture: &DynamicImage) -> RgbImage {
     flat
 }
 
-/// The part of `image` from `offset` that one reply carries.
-pub fn chunk(image: &Prepared, offset: usize) -> &[u8] {
-    let start = offset.min(image.bytes.len());
-    &image.bytes[start..image.bytes.len().min(start.saturating_add(CHUNK))]
-}
-
 /// The image as a `data:` URI.
 pub fn data_uri(mime: &str, bytes: &[u8]) -> String {
     format!("data:{mime};base64,{}", STANDARD.encode(bytes))
@@ -202,7 +188,6 @@ mod tests {
         assert_eq!(mime_of("a.svg"), Some("image/svg+xml"));
         assert_eq!(mime_of("a.txt"), None);
         assert_eq!(mime_of("png"), None);
-        assert!(require_mime("a.html").is_err());
     }
 
     #[test]
@@ -267,25 +252,6 @@ mod tests {
         let flat = flatten(&DynamicImage::ImageRgba8(picture));
         assert_eq!(flat.get_pixel(0, 0).0, [255, 255, 255]);
         assert_eq!(flat.get_pixel(1, 0).0, [10, 20, 30]);
-    }
-
-    #[test]
-    fn the_chunks_cover_the_image_once() {
-        let image = Prepared {
-            mime: MIMES[0],
-            bytes: (0..CHUNK * 2 + 10).map(|n| n as u8).collect(),
-        };
-        let mut joined = Vec::new();
-        loop {
-            let part = chunk(&image, joined.len());
-            if part.is_empty() {
-                break;
-            }
-            assert!(part.len() <= CHUNK);
-            joined.extend_from_slice(part);
-        }
-        assert_eq!(joined, image.bytes);
-        assert!(chunk(&image, usize::MAX).is_empty());
     }
 
     #[test]

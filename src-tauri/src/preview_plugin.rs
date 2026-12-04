@@ -134,7 +134,7 @@ mod tests {
         assert!(requested(args(&["--preview-plugin"])));
         assert!(requested(args(&["--calendar", "--preview-plugin"])));
         assert!(!requested(args(&[])));
-        assert!(!requested(args(&["--calendar", "--formation", "x"])));
+        assert!(!requested(args(&["--calendar", "--lsp", "x"])));
         assert!(!requested(args(&["--preview-plugin-x"])));
     }
 }

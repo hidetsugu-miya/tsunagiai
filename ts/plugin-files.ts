@@ -1,16 +1,14 @@
-// The file tree and the editors of the Plugins (A-51, #1537) and Skills (A-32, #1698) tabs of the settings screen: at the right the tree of the selected folder (`plugin_files` / `skill_files`), and, in the middle beside the agent tabs, an editor tab for each file that a double press opened (`plugin_file_read`/`write` or `skill_file_read`/`write`).
+// The file tree and the editors of the Skills tab (A-32, #1698) of the settings screen: at the right the tree of the selected folder (`skill_files`), and, in the middle beside the agent tabs, an editor tab for each file that a double press opened (`skill_file_read`/`write`).
 // The tree: the folders first, then the files, by name, as Rust lists them; a folder is opened and closed by a press and read when it is opened. The head shows the folder (`path`) and a button that reads the tree and the open files again.
 // The editor is CodeMirror 6 as the Orca screen's (A-18; the same `TsunagiaiCodeMirror`, read when the first file is opened): the text is saved with Cmd+S (Ctrl+S) while the editor's tab is shown, never by itself, with the signature of the text that was read, and Rust writes only if the disk still holds it. A refusal (the file changed on the disk, is gone or is no UTF-8 now) writes nothing, is said on a card, and leaves the typing in the editor.
 // While the panel is shown the tree and the open files of the item selected are read again every POLL_MS and when the window gets the focus back, because the agent of a tab writes the files too: an open file with typing that is not saved, or that is being saved, is never replaced, and a file read again with another signature is put in with the caret, the scroll and the folds kept. A read of that kind that fails says nothing.
 // The editors are kept in memory only, by folder and file; an item that left the folder takes its editors and its tree with it (`dropItem`).
 import type { OrcaFileText } from "./bindings/OrcaFileText";
 import type { OrcaSaved } from "./bindings/OrcaSaved";
-import type { Plugin } from "./bindings/Plugin";
 import type { PluginEntry } from "./bindings/PluginEntry";
 import { $, tag } from "./dom.js";
 import { showFailure } from "./error-card.js";
 import { CHEVRON_SVG, FILE_SVG, FOLDER_SVG, RELOAD_SVG } from "./icons.js";
-import { invoke } from "./ipc.js";
 import { loadCodeMirror } from "./vendor-load.js";
 
 // How often the panel reads the tree and the open files again while it is shown.
@@ -439,29 +437,3 @@ export function createWorkspaceFiles(config: WorkspaceFilesConfig) {
 
   return { init, showTree, dropItem, hasEditor, isDirty, openEditor, showEditor, closeEditor, rereadFiles, watchFiles };
 }
-
-const pluginFiles = createWorkspaceFiles({
-  source: "plugin-files",
-  ids: {
-    files: "plugin-files",
-    headPath: "plugin-files-path",
-    reload: "plugin-files-reload",
-    tree: "plugin-tree",
-    term: "plugin-term",
-    editors: "plugin-editors",
-  },
-  listFiles: (folder, dir) => invoke("plugin_files", { folder, dir }),
-  readFile: (folder, path, known) => (known === undefined ? invoke("plugin_file_read", { folder, path }) : invoke("plugin_file_read", { folder, path, known })),
-  writeFile: (folder, path, content, crlf, signature) => invoke("plugin_file_write", { folder, path, content, crlf, signature }),
-});
-
-export const initPluginFiles = pluginFiles.init;
-export const showTree = (plugin: Plugin | null) => pluginFiles.showTree(plugin);
-export const dropPlugin = pluginFiles.dropItem;
-export const hasEditor = pluginFiles.hasEditor;
-export const isDirty = pluginFiles.isDirty;
-export const openEditor = pluginFiles.openEditor;
-export const showEditor = pluginFiles.showEditor;
-export const closeEditor = pluginFiles.closeEditor;
-export const rereadFiles = pluginFiles.rereadFiles;
-export const watchFiles = pluginFiles.watchFiles;

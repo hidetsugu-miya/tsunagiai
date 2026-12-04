@@ -15,8 +15,6 @@ const ENVIRONMENT_LIMIT: usize = 256;
 /// What Orca reads as the home folder of its server. An empty path means it too (`browseDirectory` takes `path.trim() || "~"`); the call always says it, so no version of Orca has to read an empty string.
 const HOME: &str = "~";
 const NOT_READ: &str = "Orca のフォルダの一覧を読めません";
-/// The folders below the home folder that lead to the Claude Code profiles.
-const PROFILES_FOLDERS: [&str; 3] = [".config", "claude", "profiles"];
 
 /// The folders inside one folder of a saved environment's server. `resolved_path` is the folder Orca opened (an empty or relative path is resolved by Orca against the home folder), and `folders` are the names of its folders, in the order of their names.
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -96,32 +94,6 @@ async fn browse(rpc: &mut impl Rpc, path: &str) -> Result<BrowsedDir, String> {
         .await
         .map_err(|e| e.shown)?;
     parse_browse(&answer)
-}
-
-/// The Claude Code profiles of the server `rpc` talks to (A-37): the folders of `~/.config/claude/profiles`, found by going down from the home folder one name at a time (`~`, `.config`, `claude`, `profiles`), because Orca answers a folder that is not there as an error that cannot be told from a failed call. A folder that the one above does not list ends the walk with no profile. A name that fails `formation::check_profile_name` (a hidden folder, say) is left out; the names are in the order of the names.
-pub(crate) async fn claude_profiles(rpc: &mut impl Rpc) -> Result<Vec<String>, String> {
-    let mut at = browse(rpc, HOME).await?;
-    for name in PROFILES_FOLDERS {
-        if !at.folders.iter().any(|folder| folder == name) {
-            return Ok(Vec::new());
-        }
-        let path = format!("{}/{name}", at.resolved_path.trim_end_matches('/'));
-        at = browse(rpc, &path).await?;
-    }
-    let mut names: Vec<String> = at
-        .folders
-        .into_iter()
-        .filter(|name| crate::formation::check_profile_name(name).is_ok())
-        .collect();
-    names.sort();
-    Ok(names)
-}
-
-/// The Claude Code profiles of the saved environment `environment` (`claude_profiles`). The shape of the name is checked here and its being a saved one by `Connection::open`. Only reads.
-pub(crate) async fn saved_environment_profiles(environment: String) -> Result<Vec<String>, String> {
-    check_environment_name(&environment)?;
-    let mut connection = Connection::open(Some(environment)).await?;
-    claude_profiles(&mut connection).await
 }
 
 /// #780: the folders in `path` of the saved environment `environment` (an empty `path` is its home folder). The shape of `environment` is checked here and its being a saved one by `Connection::open`, which refuses a name that `orca-environments.json` lacks, so this machine is not asked and no CLI is run; `path` must hold no NUL and be at most 4096 characters. Only reads.
@@ -266,103 +238,6 @@ mod tests {
             browse(&mut rpc, "/nope").await,
             Err("Orca がエラーを返しました（runtime_error）".to_owned())
         );
-    }
-
-    /// A server with folders: each call is answered from the folders of the path (`~` is `/home/me`); a path that is not there is an error, as Orca's is.
-    struct Tree {
-        folders: Vec<(&'static str, Vec<&'static str>)>,
-        calls: Vec<String>,
-    }
-
-    impl Rpc for Tree {
-        async fn call(&mut self, _: &str, params: Value) -> Result<Value, CallError> {
-            let path = params["path"].as_str().unwrap().to_owned();
-            self.calls.push(path.clone());
-            let path = if path == "~" {
-                "/home/me".to_owned()
-            } else {
-                path
-            };
-            match self.folders.iter().find(|(p, _)| *p == path) {
-                Some((_, names)) => Ok(json!({
-                    "resolvedPath": path,
-                    "entries": names.iter().map(|n| entry(n, true, false)).collect::<Vec<_>>(),
-                })),
-                None => Err(CallError {
-                    shown: "Orca がエラーを返しました（runtime_error）".into(),
-                    detail: "ENOENT".into(),
-                }),
-            }
-        }
-    }
-
-    fn tree(folders: &[(&'static str, &[&'static str])]) -> Tree {
-        Tree {
-            folders: folders.iter().map(|(p, n)| (*p, n.to_vec())).collect(),
-            calls: Vec::new(),
-        }
-    }
-
-    #[tokio::test]
-    async fn the_profiles_are_found_by_going_down_from_the_home_folder() {
-        let mut rpc = tree(&[
-            ("/home/me", &["work", ".config", ".ssh"]),
-            ("/home/me/.config", &["claude", "git"]),
-            ("/home/me/.config/claude", &["profiles", "cache"]),
-            (
-                "/home/me/.config/claude/profiles",
-                &["studio", ".hidden", "Private", "a b", ".."],
-            ),
-        ]);
-        assert_eq!(
-            claude_profiles(&mut rpc).await.unwrap(),
-            ["Private", "a b", "studio"]
-        );
-        assert_eq!(
-            rpc.calls,
-            [
-                "~",
-                "/home/me/.config",
-                "/home/me/.config/claude",
-                "/home/me/.config/claude/profiles"
-            ]
-        );
-    }
-
-    #[tokio::test]
-    async fn a_folder_on_the_way_that_is_not_listed_is_no_profile_and_is_not_asked_for() {
-        for (folders, asked) in [
-            (vec![("/home/me", &["work"][..])], 1),
-            (
-                vec![
-                    ("/home/me", &[".config"][..]),
-                    ("/home/me/.config", &["git"][..]),
-                ],
-                2,
-            ),
-            (
-                vec![
-                    ("/home/me", &[".config"][..]),
-                    ("/home/me/.config", &["claude"][..]),
-                    ("/home/me/.config/claude", &[][..]),
-                ],
-                3,
-            ),
-        ] {
-            let mut rpc = tree(&folders);
-            assert_eq!(
-                claude_profiles(&mut rpc).await.unwrap(),
-                Vec::<String>::new()
-            );
-            assert_eq!(rpc.calls.len(), asked);
-        }
-    }
-
-    #[tokio::test]
-    async fn a_failed_call_on_the_way_is_the_error_and_not_an_empty_list() {
-        let mut rpc = tree(&[("/home/me", &[".config"])]);
-        // `.config` is listed, but asking for it fails.
-        assert!(claude_profiles(&mut rpc).await.is_err());
     }
 
     #[test]

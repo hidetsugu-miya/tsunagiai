@@ -1,5 +1,5 @@
-// The Orca screen (A-6, A-8, A-12, A-16, A-17, A-18, A-27): two panes, and the file pane on the right (orca-files.ts, with the history of A-27 in orca-history.ts) when it is shown. The list pane is the projects (a repository of this machine or of a saved environment), each with the rows of its worktrees;
-// the work pane has the sessions of the selected project as tabs, and each tab is a terminal (orca-terminal.ts). The work pane is split into panes (A-17), each with its tabs and its terminal; Rust holds how it is split for each project (orca-panes.ts), and the selected tab is the one shown in the pane that has the focus.
+// The Orca screen (A-6, A-8, A-12, A-16, A-17, A-18, A-27, A-57): two panes, and the file pane on the right (orca-files.ts, with the history of A-27 in orca-history.ts) when it is shown. The list pane is the projects (a repository of this machine or of a saved environment), each with the rows of its worktrees;
+// the right side has a row of tabs of the open projects over the work pane and the file pane (A-57, orca-project-tabs.ts; a selection opens a project's tab), and the work pane has the sessions of the selected project as tabs, and each tab is a terminal (orca-terminal.ts). The work pane is split into panes (A-17), each with its tabs and its terminal; Rust holds how it is split for each project (orca-panes.ts), and the selected tab is the one shown in the pane that has the focus.
 // A file opened from the file pane is a tab of the strip too, with its editor (orca-editor.ts) in the pane where a terminal would be, and so is the difference of a file from HEAD (A-24, orca-diff.ts), from the menu of the file's row, or of a file of a commit (A-27), from the history, and the definition of a name of the editor (A-34, orca-definition.ts), one tab for a project, that opens in a pane under the pane of the editor, and so are a table and the SQL of a database from the database part of the file pane (A-43, orca-database-tabs.ts).
 // The plus right after the tabs of a pane's strip starts Claude or another AI CLI of the place (A-16), or opens a terminal, in a worktree of the selected project, and the new tab is selected once it is listed. Nothing about a session is kept here.
 // A saved environment streams the list (`orca_stream_open`: Orca sends each change, and Rust reads the worktrees again every 10 seconds and after a switch of the branch) and nothing here reads it by the clock. This machine's Orca streams it too once the owner has paired the app with it (the card 「このマシンの Orca」 of the settings, `ts/orca-pairing-settings.ts`, which calls `pairingChanged`), also while a saved environment is the target: each place has its stream (A-33);
@@ -17,6 +17,7 @@ import type { OrcaDeleteEntry } from "./bindings/OrcaDeleteEntry";
 import type { OrcaLocal } from "./bindings/OrcaLocal";
 import type { OrcaOverview } from "./bindings/OrcaOverview";
 import type { OrcaProject } from "./bindings/OrcaProject";
+import type { OrcaProjectRef } from "./bindings/OrcaProjectRef";
 import type { OrcaRow } from "./bindings/OrcaRow";
 import type { OrcaSelection } from "./bindings/OrcaSelection";
 import type { OrcaStarted } from "./bindings/OrcaStarted";
@@ -32,10 +33,7 @@ import type { PopoutTab } from "./bindings/PopoutTab";
 import { closeUsagePopup } from "./ai-usage-tiles.js";
 import { $, composing, isMac, partMatcher, tag } from "./dom.js";
 import { periodMs } from "./e2e-timers.js";
-import { shownChildren } from "./formation-flow.js";
-import { setFormationListToggle } from "./formation-pane-tree.js";
-import { currentFormation, deselectFormation, isChildFolder, isChildSession, isChildWorktree, readForChoice } from "./formation-list.js";
-import { AGENT_SVG, CHEVRON_SVG, CLAUDE_SVG, CLOSE_SVG, COLUMNS_SVG, COPY_PATH_SVG, FORMATION_SVG, POPOUT_SVG, ROWS_SVG, SCRATCHPAD_SVG, TERMINAL_SVG, withClass } from "./icons.js";
+import { AGENT_SVG, CHEVRON_SVG, CLAUDE_SVG, CLOSE_SVG, COLUMNS_SVG, COPY_PATH_SVG, POPOUT_SVG, ROWS_SVG, SCRATCHPAD_SVG, TERMINAL_SVG, withClass } from "./icons.js";
 import { invoke } from "./ipc.js";
 import { drawListToggle, listToggle } from "./list-toggle.js";
 import { closeMenu, type MenuItem, openMenu, showMenu } from "./menu.js";
@@ -45,6 +43,7 @@ import { currentScreen, setScreen } from "./nav.js";
 import { closeDefinition, type DefinitionOpen, type DefinitionQuery, definitionsOf, hasDefinitionIn, initDefinition, openDefinition, showDefinitions } from "./orca-definition.js";
 import { openAddProject } from "./orca-add.js";
 import { labelEditButton, labelKeyOf, labelNode, loadProjectLabels, onProjectLabelsChange, syncLabelEdit } from "./project-labels.js";
+import { type GroupOf, groupKey, groupMap, initProjectGroups, onProjectGroupsChange } from "./project-groups.js";
 import { closeTodoTab, initOrcaTodo, openTodoTab as openTaskTab, showTodoTabs, syncOrcaTodo, todoTabsOf, todoTitleOf } from "./orca-todo.js";
 import { todoState } from "./todo-data.js";
 import { loadTodo } from "./todo.js";
@@ -56,6 +55,7 @@ import { closeFile, dirtyIds, discardFiles, filesOf, goTo, hasFileIn, holdFiles,
 import { ensureServer, initLsp, mayAsk, pauseLsp, syncServers } from "./orca-lsp.js";
 import { type FilesMode, filesShown, initOrcaFiles, openFilesAs, openFolders, refreshFiles, rereadChanges, rereadScratchpad, syncFiles, toggleFiles, treeWatch } from "./orca-files.js";
 import { syncFileWatches, unwatched, watchReady } from "./orca-watch.js";
+import { drawProjectTabs, expandGroup, groupedOrder, initProjectTabs, type ProjectTab } from "./orca-project-tabs.js";
 import { type PaneModel, drawTree, editorHostOf, initPaneTree, type TreeModel } from "./orca-pane-tree.js";
 import { applyLocal, findTab, focusedTab, layoutOf, needsSync, type PaneTabs, panesOf, syncPanes } from "./orca-panes.js";
 import { closePeek, drawPeek, initPeek, openPeek, peeking } from "./orca-peek.js";
@@ -63,7 +63,6 @@ import { awayFile, awayFileIn, awayIn, focusPopout, initPopout, initWorkTodoPopo
 import { databaseIcon, definitionIcon, diffIcon, fileIcon, lockIcon, STATUS_LABELS, statusIcon, ticketIcon, todoIcon } from "./orca-status.js";
 import { openScratchpad } from "./orca-scratchpad.js";
 import { fileUriToHtmlPath, hideTerminals, initOrcaTerminal, pathToFileUri, type Placement, pruneTerminals, showTerminals, type TermPathAction, type TermSource } from "./orca-terminal.js";
-import { activePluginTab, mountPluginWorkspace, onPluginTabsChange, restorePluginTabs, type RunningPlugin, type RunningPluginTab, runningPluginTabs, setPluginListToggle, unmountPluginWorkspace } from "./plugin-settings.js";
 import { type Fields, registerDraftTarget } from "./screen-bridge.js";
 import { initSplit } from "./split.js";
 import { hideStay, showStay } from "./toast.js";
@@ -135,11 +134,9 @@ let searchOpen = false;
 let cursor: string | null = null;
 // The project selected (its key; null: none). Its tab selected is the one shown in the pane of its layout that has the focus (`selectedTab`).
 let projectKey: string | null = null;
-// The running plugin selected in the development screen (its folder; null: none, A-8, A-51).
-let selectedPluginFolder: string | null = null;
-export const currentPlugin = () => selectedPluginFolder;
-const isPluginRunning = (folder: string) => runningPluginTabs().some((p) => p.folder === folder);
-// The last selected project or running plugin saved on disk (`orca-selection.json`, A-8, #1786).
+// The projects open as tabs of the upper row (A-57), in the order they were opened. The project selected is one of them (a selection adds it); one that the list does not hold yet shows no tab, and is dropped once a list read well lacks it (`forgetProjectTabs`).
+let openProjects: OrcaProjectRef[] = [];
+// The last selected project saved on disk (`orca-selection.json`, A-8, #1786, with the open projects, A-57).
 let savedSelection: Promise<OrcaSelection | null> | null = null;
 let selectionApplied = false;
 // The projects with a working session, in the order they entered that group. A read does not reorder them (the project list of the read is newest first by activity, which moves with the work); one that starts to work is put first, one that stops leaves the group.
@@ -183,13 +180,10 @@ let feedKey = "";
 const feed = () => $("orca-feed");
 // The development screen is shown: the list is.
 const listShown = () => currentScreen() === "orca";
-// The work pane of Orca is shown: the screen is, and no formation or plugin is selected (they take the place of the work pane, A-37, A-51).
-const shown = () => listShown() && currentFormation() === null && selectedPluginFolder === null;
-// The project the list marks as selected: none while a formation or a plugin is.
-const pickedProject = () => (currentFormation() === null && selectedPluginFolder === null ? projectKey : null);
-
-// The selection of the list changed to or from a formation: what the screen shows is drawn again.
-export const redrawOrca = () => draw();
+// The work pane of Orca is shown: the screen is.
+const shown = () => listShown();
+// The project the list marks as selected.
+const pickedProject = () => projectKey;
 
 export const worktreeLabel = (w: { repo: string; branch: string }) => `${w.repo} ・ ${w.branch}`;
 
@@ -208,17 +202,15 @@ export function elapsed(ms: number, now: number, done: boolean) {
 // An agent that stopped: finished, failed or interrupted (Orca says an interrupted one as `done` with `interrupted` true).
 const isStopped = (r: OrcaRow) => r.group === "done" || r.status === "failed" || r.status === "interrupted";
 
-// The panes of the sessions that are shown now: the session that is the selected tab while the screen is shown and the window is not hidden (the side pane of A-9 does not count), every session whose tab is in a window of its own (A-46), and the launched child whose terminal is shown in the middle pane of the formation (A-37: a child's pane is no tab of a work pane).
+// The panes of the sessions that are shown now: the session that is the selected tab while the screen is shown and the window is not hidden (the side pane of A-9 does not count), and every session whose tab is in a window of its own (A-46).
 const viewedPanes = () => {
   const tab = selectedTab();
   const here = tab === null || tab === undefined || !shown() || document.hidden ? null : tab;
-  const shownKids = document.hidden ? [] : shownChildren();
   // The tab of another AI's row is its handle's (`rowTabId`): the pane is the one of the row that has that tab.
   return mix.rows.flatMap((r) => {
     const id = rowTabId(r);
     const viewed = id !== null && (id === here || isAway(id));
-    const childs = shownKids.some((child) => r.handle === child.handle && placeOf(r) === child.environment);
-    return r.paneKey !== null && (viewed || childs) ? [r.paneKey] : [];
+    return r.paneKey !== null && viewed ? [r.paneKey] : [];
   });
 };
 
@@ -331,20 +323,14 @@ const keyOfTab = (t: Tab) => t.handle ?? t.id;
 // The handles of the terminals of the tabs the read holds: the terminals on the screen are known by them.
 const liveHandles = () => new Set<string>([...mix.rows.flatMap((r) => (r.paneKey === null || r.handle === null ? [] : [r.handle])), ...mix.terminals.map((t) => t.handle)]);
 
-// Whether a worktree of the list is one made for a formation's child: the choices of a worktree leave it out (A-9, A-16, A-37).
-const inChildWorktree = (item: { path: string; environment?: string | null }) => isChildWorktree(item.path, placeOf(item));
-
-// The sessions of the project `key` that the list shows: its tabs other than files and diffs. A formation's child has no tab (A-37) and no row (A-8), so `tabsOf` has none of its sessions.
+// The sessions of the project `key` that the list shows: its tabs other than files and diffs.
 const ownTabs = (key: string) => tabsOf(key).filter((t) => !isDocument(t));
-
-// How many worktrees of the project `key` are a launched child's folder (A-8): the list draws no row for them, and the project's row counts them beside the mark of a formation.
-const childFolderCount = (key: string) => mix.worktrees.filter((w) => w.projectKey === key && isChildFolder(w.path, placeOf(w))).length;
 
 // The tabs of the project `key`: its Claude sessions and its plain terminals, in the order they were first seen.
 function tabsOf(key: string): Tab[] {
   const tabs: Tab[] = [];
   for (const r of mix.rows) {
-    if (r.projectKey !== key || r.paneKey === null || isChildSession(r)) continue;
+    if (r.projectKey !== key || r.paneKey === null) continue;
     if (!isClaudeRow(r)) {
       if (r.handle === null) continue;
       const fixed = fixedTitle(placeOf(r), r.handle);
@@ -356,7 +342,7 @@ function tabsOf(key: string): Tab[] {
     tabs.push({ id: claudeTabId(r.paneKey), kind: "claude", status: r.status, label: STATUS_LABELS[r.status], title: fixed ?? (r.line || "（題名なし）"), titleKey: r.paneKey, fixed: fixed !== undefined, latest: r.latest, handle: r.handle, path: r.path, where: worktreeLabel(r), environment: placeOf(r) });
   }
   for (const t of mix.terminals) {
-    if (t.projectKey !== key || isChildSession(t)) continue;
+    if (t.projectKey !== key) continue;
     const repo = mix.worktrees.find((w) => w.path === t.path && placeOf(w) === placeOf(t))?.repo ?? mix.projects.find((p) => p.key === t.projectKey)?.name ?? "";
     const ended = t.ended || endedHandles.has(t.handle);
     const fixed = fixedTitle(placeOf(t), t.handle);
@@ -401,9 +387,6 @@ const selectedTab = () => focusedTab(currentLayout());
 
 // ---- drawing ----
 
-// Running agent tabs of the settings' Plugins tab (A-51): counted as working while the development screen is on in the menu (A-50).
-const pluginWorkingCount = () => (screenOn("orca") ? runningPluginTabs().reduce((sum, p) => sum + p.tabs.length, 0) : 0);
-
 export function drawBadge() {
   for (const viewed of viewedPanes()) notified.delete(viewed);
   const waiting = waitingCount + notified.size;
@@ -412,7 +395,7 @@ export function drawBadge() {
   drawBell();
   // The number that work is not drawn: the button's icon is yellow and fades, and the label says it (read aloud, and in the tooltip on hover).
   const nav = $("nav-orca");
-  const working = workingCount + hereWorking + pluginWorkingCount();
+  const working = workingCount + hereWorking;
   nav.classList.toggle("working", working > 0);
   const parts = [...(waiting > 0 ? [`確認待ち ${waiting} 件`] : []), ...(working > 0 ? [`作業中 ${working} 件`] : [])];
   nav.setAttribute("aria-label", parts.length === 0 ? "開発" : `開発（${parts.join("、")}）`);
@@ -488,25 +471,14 @@ function environmentChip(environment: string) {
   return chip;
 }
 
-// The icon and the number of one kind of work: the mark of the formations on a project's row. The label comes from outside (the command): it is the title and the label, never markup.
-function countNode(className: string, icon: string, n: number, label: string) {
-  const badge = tag("span", className);
-  badge.title = label;
-  badge.setAttribute("role", "img");
-  badge.setAttribute("aria-label", label);
-  badge.innerHTML = icon;
-  badge.append(String(n));
-  return badge;
-}
-
-// The worktrees of the project `key` that the list draws a row for (A-8): the ones that are not archived and not a launched child's, the repository's own folder first and then in the order Orca lists them.
+// The worktrees of the project `key` that the list draws a row for (A-8): the ones that are not archived, the repository's own folder first and then in the order Orca lists them.
 function worktreesOf(key: string, environment: string | null) {
-  const own = mix.worktrees.filter((w) => w.projectKey === key && placeOf(w) === environment && !w.archived && !inChildWorktree(w));
+  const own = mix.worktrees.filter((w) => w.projectKey === key && placeOf(w) === environment && !w.archived);
   return [...own.filter((w) => w.isMain), ...own.filter((w) => !w.isMain)];
 }
 
-// The newest session of a worktree that has a tab (A-8): the rows are newest first, and a formation child's session and a row with no tab are left out.
-const newestRow = (w: OrcaWorktree) => mix.rows.find((r) => r.path === w.path && placeOf(r) === placeOf(w) && r.paneKey !== null && !isChildSession(r) && rowTabId(r) !== null);
+// The newest session of a worktree that has a tab (A-8): the rows are newest first, and a row with no tab is left out.
+const newestRow = (w: OrcaWorktree) => mix.rows.find((r) => r.path === w.path && placeOf(r) === placeOf(w) && r.paneKey !== null && rowTabId(r) !== null);
 
 // The newest session of each worktree, found once for the drawing that is under way (null: none is: `newestRow` answers).
 let newestDrawn = null as Map<OrcaWorktree, OrcaRow | undefined> | null;
@@ -634,12 +606,12 @@ interface Active {
   tab: Tab;
 }
 
-// The sessions of the work (A-8): every session of the list that has a tab and is not a launched child's, whatever its state (working, waiting, done or failed), the newest change first and across the projects. A session whose time is unknown goes last.
+// The sessions of the work (A-8): every session of the list that has a tab, whatever its state (working, waiting, done or failed), the newest change first and across the projects. A session whose time is unknown goes last.
 function activeSessions(): Active[] {
   const tabs = new Map<string, Tab[]>();
   const found: Active[] = [];
   for (const row of mix.rows) {
-    const id = row.paneKey === null || isChildSession(row) ? null : rowTabId(row);
+    const id = row.paneKey === null ? null : rowTabId(row);
     if (id === null) continue;
     if (!tabs.has(row.projectKey)) tabs.set(row.projectKey, ownTabs(row.projectKey));
     const tab = tabs.get(row.projectKey)!.find((t) => t.id === id);
@@ -698,69 +670,33 @@ function activeNode({ row: r, tab: t }: Active, now: number) {
   return row;
 }
 
-// Selects a running plugin in the development screen and mounts its shared workspace into `#orca-plugin` (A-8, A-51).
-function selectPluginInOrca(folder: string, tabId?: string, persist = true) {
-  started = null;
-  selectionApplied = true;
-  selectedPluginFolder = folder;
-  deselectFormation();
-  $("orca-session").hidden = true;
-  $("formation").hidden = true;
-  $("orca-plugin").hidden = false;
-  mountPluginWorkspace($("orca-plugin"), folder, tabId);
-  drawPluginToggle();
-  draw();
-  if (persist) saveSelection({ kind: "plugin", folder });
-}
-
-// Clears the selected plugin in the development screen and returns to `#orca-session` (unless a formation is selected).
-export function deselectPlugin() {
-  if (selectedPluginFolder === null) return;
-  selectedPluginFolder = null;
-  unmountPluginWorkspace();
-  $("orca-plugin").hidden = true;
-  $("orca-session").hidden = currentFormation() !== null;
-  drawPluginToggle();
-}
-
-// A running agent tab of a plugin in the work list (A-8, A-51).
-interface ActivePlugin {
-  folder: string;
-  name: string;
-  tab: RunningPluginTab;
-}
-
-function activePluginTabs(): ActivePlugin[] {
-  return runningPluginTabs()
-    .flatMap((p) => p.tabs.map((tab) => ({ folder: p.folder, name: p.name, tab })))
-    .sort((a, b) => b.tab.startedAt - a.tab.startedAt);
-}
-
-function activePluginNode({ folder, name, tab }: ActivePlugin) {
-  const row = tag("button", "orca-active orca-plugin-active");
-  row.type = "button";
-  row.dataset.key = `plugin-active:${tab.id}`;
-  row.dataset.plugin = folder;
-  row.dataset.pluginTab = tab.id;
-  row.setAttribute("aria-pressed", String(selectedPluginFolder === folder && activePluginTab(folder) === tab.id));
-  const head = tag("span", "orca-active-head");
-  head.append(statusIcon("working", "作業中"), tag("span", "orca-active-title", tab.label), tag("span", "orca-active-time", "作業中"));
-  const foot = tag("span", "orca-active-foot");
-  foot.append(agentIcon(tab.agent === "agy" ? "Antigravity" : "claude"), tag("span", "orca-plugin-chip", "Plugin"), tag("span", "orca-active-project", name));
-  row.append(head, foot);
-  row.onclick = () => selectPluginInOrca(folder, tab.id);
-  return row;
-}
-
 // The list of the work (A-8): the rows one step in from the heading, or the line that says there are none.
-function activeNodes(sessions: Active[], pluginTabs: ActivePlugin[], now: number): HTMLElement[] {
-  if (sessions.length === 0 && pluginTabs.length === 0) return [emptyNode("作業中のセッションがありません")];
+function activeNodes(sessions: Active[], now: number): HTMLElement[] {
+  if (sessions.length === 0) return [emptyNode("作業中のセッションがありません")];
   const list = tag("div", "orca-actives");
-  const merged: ({ kind: "orca"; at: number; item: Active } | { kind: "plugin"; at: number; item: ActivePlugin })[] = [
-    ...sessions.map((item) => ({ kind: "orca" as const, at: item.row.atMs, item })),
-    ...pluginTabs.map((item) => ({ kind: "plugin" as const, at: item.tab.startedAt, item })),
-  ].sort((a, b) => b.at - a.at);
-  list.append(...merged.map((m) => (m.kind === "orca" ? activeNode(m.item, now) : activePluginNode(m.item))));
+  const sorted = [...sessions].sort((a, b) => b.row.atMs - a.row.atMs);
+  // The sessions of the projects of a group (A-58) are in a box of the group's color, the groups by name; the others follow under 「グループなし」, which is not drawn while no session is in a group.
+  const boxes = new Map<string, { group: GroupOf; items: Active[] }>();
+  const solo: Active[] = [];
+  for (const item of sorted) {
+    const group = groupOfProject(placeOf(item.row), item.row.projectKey);
+    if (group === null) solo.push(item);
+    else (boxes.get(group.name) ?? boxes.set(group.name, { group, items: [] }).get(group.name)!).items.push(item);
+  }
+  if (boxes.size === 0) {
+    list.append(...solo.map((item) => activeNode(item, now)));
+    return [list];
+  }
+  for (const { group, items } of [...boxes.values()].sort((a, b) => a.group.name.localeCompare(b.group.name))) {
+    const box = tag("div", "orca-active-group");
+    box.dataset.group = group.name;
+    box.dataset.groupColor = group.color;
+    const head = tag("div", "orca-active-group-head");
+    head.append(groupDot(group), tag("span", "orca-active-group-name", group.name));
+    box.append(head, ...items.map((item) => activeNode(item, now)));
+    list.append(box);
+  }
+  if (solo.length > 0) list.append(tag("div", "orca-active-solo-head", "グループなし"), ...solo.map((item) => activeNode(item, now)));
   return [list];
 }
 
@@ -807,7 +743,22 @@ async function loadTitles() {
   draw();
 }
 
-// A project: its name as a heading, and at the right end the chip of its saved environment and the mark of the formations with the number of their worktrees (it shows no status: the rows of its worktrees do). Under it are the rows of its worktrees (A-8).
+// The dot of a group (A-58), in its color.
+function groupDot(group: GroupOf) {
+  const dot = tag("span", "orca-group-dot");
+  dot.dataset.groupColor = group.color;
+  return dot;
+}
+
+// The name of a group (A-58) as a chip in its color, for the row of a project of the list.
+function groupChip(group: GroupOf) {
+  const chip = tag("span", "orca-group-chip", group.name);
+  chip.dataset.groupColor = group.color;
+  chip.title = group.name;
+  return chip;
+}
+
+// A project: its name as a heading, and at the right end the chip of its saved environment (it shows no status: the rows of its worktrees do). Under it are the rows of its worktrees (A-8).
 function projectNode(key: string, name: string, environment: string | null, onCursor: boolean, re: RegExp | null) {
   const wrap = tag("div", "orca-proj");
   const row = tag("button", "orca-project");
@@ -821,10 +772,13 @@ function projectNode(key: string, name: string, environment: string | null, onCu
   // The label of the project (A-56): after the name, a sibling of it, so that the name's own text stays the name.
   const mark = labelNode(environment, key);
   if (mark !== null) row.append(mark);
+  // The group of the project (A-58): its dot before the name, and its name as a chip after the label.
+  const group = groupOfProject(environment, key);
+  if (group !== null) {
+    row.prepend(groupDot(group));
+    row.append(groupChip(group));
+  }
   if (environment !== null) row.append(environmentChip(environment));
-  // The worktrees of the launched children of the formations, which the list draws no row for: the mark of a formation and their number, at the right end (none when there is none).
-  const children = childFolderCount(key);
-  if (children > 0) row.append(countNode("orca-project-formation", FORMATION_SVG, children, `フォーメーション ${children}`));
   row.onclick = () => selectProject(key);
   row.oncontextmenu = (e) => {
     e.preventDefault();
@@ -837,39 +791,6 @@ function projectNode(key: string, name: string, environment: string | null, onCu
   };
   // The button of the label (A-56) is beside the row, not in it: a press on it selects nothing.
   wrap.append(row, labelEditButton(environment, key), ...worktreesOf(key, environment).map((w) => worktreeNode(key, w)));
-  return wrap;
-}
-
-const pluginProjectKey = (folder: string) => `plugin:${folder}`;
-
-// A running agent tab under its plugin in the project list (A-8, A-51).
-function pluginTabNode(folder: string, t: RunningPluginTab) {
-  const row = tag("button", "orca-worktree orca-plugin-tab");
-  row.type = "button";
-  row.dataset.key = `plugin-tab:${t.id}`;
-  row.dataset.plugin = folder;
-  row.dataset.pluginTab = t.id;
-  row.setAttribute("aria-pressed", String(selectedPluginFolder === folder && activePluginTab(folder) === t.id));
-  row.append(statusIcon("working", "作業中"), tag("span", "orca-worktree-branch", t.label), agentIcon(t.agent === "agy" ? "Antigravity" : "claude"));
-  row.onclick = () => selectPluginInOrca(folder, t.id);
-  return row;
-}
-
-// A plugin with running agent tabs in the project list (A-8, A-51): its name, a `Plugin` chip, and its running agent tabs underneath.
-function pluginProjectNode(p: RunningPlugin, onCursor: boolean, re: RegExp | null) {
-  const key = pluginProjectKey(p.folder);
-  const wrap = tag("div", "orca-proj orca-plugin-proj");
-  const row = tag("button", "orca-project orca-plugin-project");
-  row.type = "button";
-  row.dataset.key = key;
-  row.dataset.plugin = p.folder;
-  row.setAttribute("aria-pressed", String(selectedPluginFolder === p.folder));
-  if (onCursor) row.dataset.cursor = "true";
-  const label = tag("span", "orca-project-name");
-  label.append(...nameNodes(p.name, re));
-  row.append(label, tag("span", "orca-plugin-chip", "Plugin"));
-  row.onclick = () => selectPluginInOrca(p.folder);
-  wrap.append(row, ...p.tabs.map((t) => pluginTabNode(p.folder, t)));
   return wrap;
 }
 
@@ -896,25 +817,12 @@ function trackWorking() {
   workingOrder = [...keys.filter((k) => !kept.includes(k)), ...kept];
 }
 
-// The projects that work with nothing but a launched child's sessions (A-8): a working session, every working session a child's, and no session of the owner's that has not stopped (it may ask a question or wait). Found once for each drawing.
-let childOnly = new Set<string>();
-function trackChildOnly() {
-  const working = new Set<string>();
-  const own = new Set<string>();
-  for (const r of mix.rows) {
-    if (!isChildSession(r)) {
-      if (!isStopped(r)) own.add(r.projectKey);
-    } else if (r.status === "working") working.add(r.projectKey);
-  }
-  childOnly = new Set([...working].filter((k) => !own.has(k)));
-}
-
-// The rows of the list: the projects of the target (the working ones first, in the order they began to work, then the stopped ones, which have a session and do not work, then those with no session, both as the read lists them). The working projects that work with a child's sessions alone go last, so that they sit above the link of the projects that are not running.
+// The rows of the list: the projects of the target (the working ones first, in the order they began to work, then the stopped ones, which have a session and do not work, then those with no session, both as the read lists them).
 function projectRows(): OrcaProject[] {
   const all = mix.projects;
   const rest = all.filter((p) => !workingOrder.includes(p.key));
   const pick = (keys: string[]) => keys.flatMap((k) => all.filter((p) => p.key === k));
-  return [...pick(workingOrder.filter((k) => !childOnly.has(k))), ...rest.filter((p) => p.sessions > 0), ...rest.filter((p) => p.sessions === 0), ...pick(workingOrder.filter((k) => childOnly.has(k)))];
+  return [...pick(workingOrder), ...rest.filter((p) => p.sessions > 0), ...rest.filter((p) => p.sessions === 0)];
 }
 
 // The search text (A-19), trimmed, and as a regular expression (`partMatcher` of dom.ts: special characters escaped, a case-folded part of a name). The expression is made once for each drawing (null while nothing is typed); its capture group serves `split` below.
@@ -961,46 +869,24 @@ function stoppedToggle(count: number) {
   return button;
 }
 
-// An item of the project list: an Orca project or a plugin with running agent tabs (A-8, A-51).
-type FeedItem = { kind: "project"; project: OrcaProject } | { kind: "plugin"; plugin: RunningPlugin };
-const feedItemKey = (item: FeedItem) => (item.kind === "project" ? item.project.key : pluginProjectKey(item.plugin.folder));
-
-function visiblePlugins(re: RegExp | null): RunningPlugin[] {
-  const list = runningPluginTabs();
-  return re === null ? list : list.filter((p) => re.test(p.name));
-}
-
-// The items the project list shows in visual order: running plugins sit right after working Orca projects (before stopped/idle ones).
-function visibleItems(re: RegExp | null): FeedItem[] {
-  const rows = visibleRows(re);
-  const plugins = visiblePlugins(re);
-  if (plugins.length === 0) return rows.map((project) => ({ kind: "project", project }));
-  const at = rows.findIndex((p) => !workingOrder.includes(p.key) || childOnly.has(p.key));
-  const insertAt = at < 0 ? rows.length : at;
-  return [
-    ...rows.slice(0, insertAt).map((project) => ({ kind: "project" as const, project })),
-    ...plugins.map((plugin) => ({ kind: "plugin" as const, plugin })),
-    ...rows.slice(insertAt).map((project) => ({ kind: "project" as const, project })),
-  ];
+// The projects the project list shows in visual order (A-8).
+function visibleItems(re: RegExp | null): OrcaProject[] {
+  return visibleRows(re);
 }
 
 // The keys of the rows the keys of the search field can reach, in the order of the list (none while nothing is typed), and the one they are on.
 function reachable(items = visibleItems(matcher())) {
   if (needle() === "") return [];
-  return items.map(feedItemKey);
+  return items.map((p) => p.key);
 }
 function cursorKey(items = visibleItems(matcher())) {
   const keys = reachable(items);
   return cursor !== null && keys.includes(cursor) ? cursor : (keys[0] ?? null);
 }
 
-// The projects and running plugins of `items`, each with its rows. A list with no running item says it has none only when no project is left out under the link either.
-function projectNodes(re: RegExp | null, items: FeedItem[], on: string | null): HTMLElement[] {
-  const nodes = items.map((item) =>
-    item.kind === "project"
-      ? projectNode(item.project.key, item.project.name, placeOf(item.project), item.project.key === on, re)
-      : pluginProjectNode(item.plugin, feedItemKey(item) === on, re),
-  );
+// The projects of `items`, each with its rows. A list with no running item says it has none only when no project is left out under the link either.
+function projectNodes(re: RegExp | null, items: OrcaProject[], on: string | null): HTMLElement[] {
+  const nodes = items.map((project) => projectNode(project.key, project.name, placeOf(project), project.key === on, re));
   return nodes.length || stoppedCount() > 0 ? nodes : [emptyNode(needle() === "" ? "プロジェクトがありません" : "一致するプロジェクトがありません")];
 }
 
@@ -1030,23 +916,20 @@ function drawFeed() {
 
 function drawFeedNow() {
   trackWorking();
-  trackChildOnly();
   findPickedAt();
   // Only what is drawn: a project's time of activity moves with the work and would redraw the list (and restart the working mark) for nothing.
-  const rowOf = (p: OrcaProject) => [p.key, p.name, p.status, p.sessions, placeOf(p), childFolderCount(p.key), childOnly.has(p.key), labelKeyOf(placeOf(p), p.key)];
+  const rowOf = (p: OrcaProject) => [p.key, p.name, p.status, p.sessions, placeOf(p), labelKeyOf(placeOf(p), p.key), groupOfProject(placeOf(p), p.key)];
   // The rows of the worktrees: their status, their branch and the AI of their newest session.
-  const worktreeOf = (w: OrcaWorktree) => [w.path, w.projectKey, placeOf(w), w.branch, w.gitBranch, w.status, w.archived, w.isMain, inChildWorktree(w), newestOf(w)?.agent ?? null, newestOf(w) !== undefined];
-  // The rows of the projects (and running plugins), the search expression and the row the keys are on: found once for this drawing.
+  const worktreeOf = (w: OrcaWorktree) => [w.path, w.projectKey, placeOf(w), w.branch, w.gitBranch, w.status, w.archived, w.isMain, newestOf(w)?.agent ?? null, newestOf(w) !== undefined];
+  // The rows of the projects, the search expression and the row the keys are on: found once for this drawing.
   const re = matcher();
   const items = visibleItems(re);
   const on = cursorKey(items);
   // The sessions of the work, with what is drawn of each (the time moves by the minute, so it is part of the key).
   const now = Date.now();
   const sessions = activeShown() ? activeSessions() : [];
-  const pluginTabs = activeShown() ? activePluginTabs() : [];
-  const sessionOf = ({ row: r, tab: t }: Active) => [t.id, t.status, t.label, t.title, t.fixed ?? false, r.latest, activeTime(r, now), r.agent ?? null, projectNameOf(r), branchOf(r), r.projectKey, labelKeyOf(placeOf(r), r.projectKey)];
-  const pluginOf = (p: RunningPlugin) => [p.folder, p.name, p.tabs.map((t) => [t.id, t.label, t.agent, t.startedAt])];
-  const key = JSON.stringify([view?.state ?? null, mix.projects.map(rowOf), mix.worktrees.map(worktreeOf), runningPluginTabs().map(pluginOf), selectedPluginFolder, selectedPluginFolder === null ? null : activePluginTab(selectedPluginFolder), needle(), on, pickedProject(), pickedAt, stoppedOpen, activeShown(), sessions.map(sessionOf), selectedTab(), editing?.id ?? null]);
+  const sessionOf = ({ row: r, tab: t }: Active) => [t.id, t.status, t.label, t.title, t.fixed ?? false, r.latest, activeTime(r, now), r.agent ?? null, projectNameOf(r), branchOf(r), r.projectKey, labelKeyOf(placeOf(r), r.projectKey), groupOfProject(placeOf(r), r.projectKey)];
+  const key = JSON.stringify([view?.state ?? null, mix.projects.map(rowOf), mix.worktrees.map(worktreeOf), needle(), on, pickedProject(), pickedAt, stoppedOpen, activeShown(), sessions.map(sessionOf), selectedTab(), editing?.id ?? null]);
   if (key === feedKey) return;
   feedKey = key;
   const box = feed();
@@ -1057,7 +940,7 @@ function drawFeedNow() {
   const selected = field === null ? null : { start: field.selectionStart, end: field.selectionEnd, direction: field.selectionDirection };
   redrawing = true;
   try {
-    box.replaceChildren(...(activeShown() ? activeNodes(sessions, pluginTabs, now) : projectNodes(re, items, on)));
+    box.replaceChildren(...(activeShown() ? activeNodes(sessions, now) : projectNodes(re, items, on)));
     box.scrollTop = top;
     drawStopped();
   } finally {
@@ -1308,7 +1191,7 @@ function openPlace(place: DefinitionOpen) {
   goTo(id, line, character);
 }
 
-// A request to open an HTML preview tab (A-45, #985, #1868), from a Claude Code or formation session through the app (a push of a saved environment's PC, or the screen bridge of this PC): the file is opened in the preview (A-42) as a tab in the project's work pane, optionally linked to the calling terminal handle (`ORCA_TERMINAL_HANDLE`). The request is data from outside, so Rust checks it again (`orca_preview_check`), and the list held here must have the worktree (it is read again once when it lacks it). The screen is not switched and no other project is selected for it.
+// A request to open an HTML preview tab (A-45, #985, #1868), from a Claude Code session through the app (a push of a saved environment's PC, or the screen bridge of this PC): the file is opened in the preview (A-42) as a tab in the project's work pane, optionally linked to the calling terminal handle (`ORCA_TERMINAL_HANDLE`). The request is data from outside, so Rust checks it again (`orca_preview_check`), and the list held here must have the worktree (it is read again once when it lacks it). The screen is not switched and no other project is selected for it.
 async function openPreview(fields: Fields) {
   const [path, relative, environment, terminal] = [fields.path ?? "", fields.relative ?? "", fields.environment || null, fields.terminal || null];
   if (!screenOn("orca")) throw new Error("開発の画面がメニューで OFF になっています");
@@ -1337,7 +1220,7 @@ async function openCheckedPreview(path: string, relative: string, environment: s
   const tab = popout ? tabsOf(key).find((t) => t.id === id) : undefined;
   const entry = tab === undefined ? null : popoutTab(tab, key);
   if (tab !== undefined && entry !== null) await popOutTab(entry, tab);
-  else if (currentFormation() === null && selectedPluginFolder === null && key === projectKey) chooseTab(id);
+  else if (key === projectKey) chooseTab(id);
   draw();
 }
 
@@ -1502,6 +1385,7 @@ function settle() {
   }
   void forgetTitles();
   claimStarted();
+  forgetProjectTabs();
   void maybeRestoreSelection();
 }
 
@@ -1512,11 +1396,6 @@ const startWaits = () => started !== null && (started.paneKey !== null || starte
 function claimStarted() {
   if (!startWaits()) return;
   const wait = started!;
-  // A formation or a plugin is selected meanwhile: the session is not selected, because that would take the screen back to the work pane (the start is dropped).
-  if (currentFormation() !== null || selectedPluginFolder !== null) {
-    started = null;
-    return;
-  }
   if (Date.now() > wait.until) {
     started = null;
     return;
@@ -1597,11 +1476,7 @@ function drawScreen() {
   if (!listShown()) return pauseLsp();
   drawSearch();
   drawFeed();
-  // A formation takes the place of the work pane: the terminals of the pane are hidden, and nothing else of it is drawn.
-  if (!shown()) {
-    pauseLsp();
-    return syncTerminal();
-  }
+  drawProjectTabs(projectTabs());
   const tabs = projectKey === null ? [] : tabsOf(projectKey);
   drawWork(tabs);
   drawFiles(tabs);
@@ -1845,13 +1720,11 @@ export async function readDestination(environment: string | null, force: boolean
   }
 }
 
-// Selects the session of the pane `paneKey` on the Orca screen and shows the screen ("開発画面で開く"). A session the list does not hold yet leaves the project and the tab as they are, and the work pane is shown all the same: no formation stays selected.
+// Selects the session of the pane `paneKey` on the Orca screen and shows the screen ("開発画面で開く"). A session the list does not hold yet leaves the project and the tab as they are, and the work pane is shown all the same.
 // `environment` is where the session runs (null: this machine, else the name of the saved environment), and only a row of that place is the session: the list holds the rows of this machine beside the target's (A-33), and the same pane key in another place is another session.
 // `follow` is given by a hand-over (A-9) with the handle its launch answered: a session that the list does not hold yet is followed as the plus follows its start, so once the list holds it, its project and tab are selected.
 // A place that is neither the target nor this machine is not in the list, so the screen is shown with the selection as it is.
 export function openInOrca(paneKey: string | null, environment: string | null, follow?: { handle: string | null }) {
-  deselectFormation();
-  deselectPlugin();
   const row = paneKey === null ? null : (mix.rows.find((r) => r.paneKey === paneKey && placeOf(r) === environment) ?? null);
   if (row) {
     setProject(row.projectKey);
@@ -1866,17 +1739,6 @@ export function openInOrca(paneKey: string | null, environment: string | null, f
 // The Orca screen is shown: what was read stays on screen while a new read is on its way.
 export function showOrca() {
   show("orca");
-  if (selectedPluginFolder !== null) {
-    if (isPluginRunning(selectedPluginFolder)) {
-      $("orca-session").hidden = true;
-      $("formation").hidden = true;
-      $("orca-plugin").hidden = false;
-      mountPluginWorkspace($("orca-plugin"), selectedPluginFolder);
-      drawPluginToggle();
-    } else {
-      deselectPlugin();
-    }
-  }
   readAgents(true);
   forgetFailed.clear();
   feedKey = "";
@@ -1929,6 +1791,14 @@ function saveSelection(selection: OrcaSelection | null) {
   void invoke("orca_selection_set", { selection }).catch((e) => logError("orca", e));
 }
 
+// Saves the project selected with the projects open (A-57): the tabs are kept with none selected, and with neither the file goes.
+function persistSelection() {
+  if (projectKey === null && openProjects.length === 0) saveSelection(null);
+  else saveSelection({ kind: "project", environment: projectKey === null ? null : projectPlace(projectKey), projectKey, openProjects });
+}
+
+const sameProject = (a: OrcaProjectRef, key: string, environment: string | null) => a.projectKey === key && a.environment === environment;
+
 function readSavedSelection(): Promise<OrcaSelection | null> {
   if (savedSelection === null) {
     savedSelection = invoke("orca_selection_get").catch((e) => {
@@ -1940,12 +1810,12 @@ function readSavedSelection(): Promise<OrcaSelection | null> {
 }
 
 async function maybeRestoreSelection() {
-  if (selectionApplied || projectKey !== null || selectedPluginFolder !== null || currentFormation() !== null) {
+  if (selectionApplied || projectKey !== null) {
     selectionApplied = true;
     return;
   }
   const saved = await readSavedSelection();
-  if (selectionApplied || projectKey !== null || selectedPluginFolder !== null || currentFormation() !== null) {
+  if (selectionApplied || projectKey !== null) {
     selectionApplied = true;
     return;
   }
@@ -1953,38 +1823,87 @@ async function maybeRestoreSelection() {
     selectionApplied = true;
     return;
   }
-  if (saved.kind === "plugin") {
-    await restorePluginTabs();
-    if (selectionApplied || projectKey !== null || selectedPluginFolder !== null || currentFormation() !== null) {
-      selectionApplied = true;
-      return;
-    }
+  // The tabs were open with none selected.
+  if (saved.projectKey === null) {
     selectionApplied = true;
-    if (isPluginRunning(saved.folder)) selectPluginInOrca(saved.folder, undefined, false);
+    openProjects = saved.openProjects ?? [];
+    draw();
     return;
   }
   const found = mix.projects.some((p) => p.key === saved.projectKey && placeOf(p) === saved.environment);
   if (found) {
     selectionApplied = true;
+    openProjects = saved.openProjects ?? [];
     setProject(saved.projectKey, false);
     draw();
     return;
   }
   if (view?.state === "missing" || (listRead(saved.environment) && mix.projects.length > 0)) {
     selectionApplied = true;
+    openProjects = saved.openProjects ?? [];
   }
 }
 
-// Makes `key` the selected project.
+// Makes `key` the selected project, and opens its tab in the upper row when it has none (A-57): a press on a project of the list, on a session of the work, and the pick of the plus all come here.
 function setProject(key: string | null, persist = true) {
   projectKey = key;
-  // A project or a session is selected: no formation or plugin is.
   if (key !== null) {
     selectionApplied = true;
-    deselectFormation();
-    deselectPlugin();
-    if (persist) saveSelection({ kind: "project", environment: projectPlace(key), projectKey: key });
+    const place = projectPlace(key);
+    if (!openProjects.some((p) => sameProject(p, key, place))) openProjects = [...openProjects, { environment: place, projectKey: key }];
+    // A project that is selected is not hidden in a folded group (A-58).
+    const group = groupOfProject(place, key);
+    if (group !== null) expandGroup(group.name);
+    if (persist) persistSelection();
   }
+}
+
+// The group of a project (A-58), or null: the group that has a worktree of the project at one of its paths.
+const groupOfProject = (environment: string | null, key: string): GroupOf | null => groupMap(mix.worktrees).get(groupKey(environment, key)) ?? null;
+
+// The tabs of the upper row (A-57): the open projects the list holds, and the one selected even when it lacks (its name is its key then).
+function projectTabs(): ProjectTab[] {
+  const selected = projectKey === null ? null : projectPlace(projectKey);
+  return openProjects.flatMap((ref) => {
+    const project = mix.projects.find((p) => p.key === ref.projectKey && placeOf(p) === ref.environment);
+    const on = projectKey !== null && sameProject(ref, projectKey, selected);
+    if (project === undefined && !on) return [];
+    return [{ key: ref.projectKey, environment: ref.environment, name: project?.name ?? ref.projectKey, status: project?.status ?? "idle", selected: on, group: groupOfProject(ref.environment, ref.projectKey) }];
+  });
+}
+
+// Drops the tabs of projects that a list read well no longer holds (not the one selected), and saves the change.
+function forgetProjectTabs() {
+  const selected = projectKey === null ? null : projectPlace(projectKey);
+  const kept = openProjects.filter((ref) => !listRead(ref.environment) || mix.projects.some((p) => p.key === ref.projectKey && placeOf(p) === ref.environment) || (projectKey !== null && sameProject(ref, projectKey, selected)));
+  if (kept.length === openProjects.length) return;
+  openProjects = kept;
+  persistSelection();
+}
+
+// Closes the tab of a project (A-57). Its sessions go on in Orca. When it was the selected one, the tab on its right in the strip (the tabs of a group together) is selected, else the one on its left, else nothing.
+function closeProjectTab(tab: ProjectTab) {
+  const shown = groupedOrder(projectTabs());
+  const at = shown.findIndex((t) => t.key === tab.key && t.environment === tab.environment);
+  openProjects = openProjects.filter((p) => !sameProject(p, tab.key, tab.environment));
+  if (tab.selected) {
+    started = null;
+    const next = shown[at + 1] ?? shown[at - 1];
+    if (next === undefined) {
+      projectKey = null;
+      persistSelection();
+    } else setProject(next.key);
+  } else persistSelection();
+  draw();
+}
+
+// The plus of the upper row: the projects that are not open, narrowed by a field, and a pick opens the project's tab and selects it (A-57).
+function openProjectMenu(anchor: Element) {
+  const open = new Set(projectTabs().map((t) => `${t.environment ?? ""}\n${t.key}`));
+  const items: MenuItem[] = mix.projects
+    .filter((p) => !open.has(`${placeOf(p) ?? ""}\n${p.key}`))
+    .map((p) => ({ label: p.name, color: "var(--accent)", current: false, tag: placeOf(p) ?? undefined, pick: () => selectProject(p.key) }));
+  openMenu(anchor, items, { search: { label: "プロジェクトを絞り込む", empty: "該当するプロジェクトがありません" } });
 }
 
 // Selects the project and, in it, the tab last selected there, else the first.
@@ -2402,13 +2321,10 @@ async function openStartMenu(anchor: Element) {
   );
 }
 
-// A project with one worktree acts in it at once; with none or more than one, the dialog of the worktrees narrowed to the project's asks (a project with none says so there). The worktrees of the formations' children are not among them (A-16, A-37); the list of the formations is waited for only when it was never read, and is read again behind the choice when it is not recent.
-async function chooseWorktree(anchor: Element, act: (worktree: OrcaWorktree) => void) {
+// A project with one worktree acts in it at once; with none or more than one, the dialog of the worktrees narrowed to the project's asks (a project with none says so there).
+function chooseWorktree(anchor: Element, act: (worktree: OrcaWorktree) => void) {
   if (view === null || projectKey === null) return;
-  const from = projectKey;
-  await readForChoice();
-  if (view === null || projectKey !== from) return;
-  const mine = mix.worktrees.filter((w) => w.projectKey === projectKey && !inChildWorktree(w));
+  const mine = mix.worktrees.filter((w) => w.projectKey === projectKey);
   if (mine.length === 1) act(mine[0]);
   else openWorktreeDialog(anchor, mine, null, act);
 }
@@ -2477,22 +2393,6 @@ function closeFilesAndDraw(from: FilesMode) {
   shown?.focus({ preventScroll: true });
 }
 
-// The button that opens the list again while a formation is shown (A-23, A-37): the tab strip of the work pane, which has it otherwise, is hidden then, so the head of the left-edge pane of the formation has the same button, only while the list is closed.
-let formationToggle: HTMLButtonElement | null = null;
-function drawFormationToggle() {
-  if (!formationToggle) return;
-  formationToggle.hidden = listOpen;
-  drawListToggle(formationToggle, listOpen);
-}
-
-// The button that opens the list again while a plugin workspace is shown in `#orca-plugin` (A-23, A-51).
-let pluginToggle: HTMLButtonElement | null = null;
-function drawPluginToggle() {
-  if (!pluginToggle) return;
-  pluginToggle.hidden = listOpen || selectedPluginFolder === null || !listShown();
-  drawListToggle(pluginToggle, listOpen);
-}
-
 // Closes the list of projects with its divider, or opens it again (A-23). The divider's ratio is kept, so the list opens at the width it had.
 // The pressed button is hidden by it, so the focus goes on to the button that is shown now.
 function toggleList() {
@@ -2502,8 +2402,6 @@ function toggleList() {
   $("orca-list").hidden = !listOpen;
   $("orca-split").hidden = !listOpen;
   drawListToggle($("orca-list-toggle"), listOpen);
-  drawFormationToggle();
-  drawPluginToggle();
   draw();
   if (focused) {
     const shown = [...document.querySelectorAll<HTMLElement>(".list-toggle")].find((b) => b.offsetParent !== null);
@@ -2578,9 +2476,8 @@ function initSearch() {
     } else if (e.key === "Enter") {
       const items = visibleItems(matcher());
       const key = cursorKey(items);
-      const hit = items.find((item) => feedItemKey(item) === key);
-      if (hit?.kind === "plugin") selectPluginInOrca(hit.plugin.folder);
-      else if (hit?.kind === "project") selectProject(hit.project.key);
+      const hit = items.find((project) => project.key === key);
+      if (hit !== undefined) selectProject(hit.key);
     }
   };
   // The focus left the field with no text in it: the heading's row comes back. A window that lost the focus keeps the field as the active element, and keeps it open.
@@ -2651,7 +2548,7 @@ export function initOrca() {
     failed: (e) => showFailure("orca", e),
   });
   initSplit($("orca"), $("orca-split"), { side: "left", min: 0.15, max: 0.5, initial: 0.19, property: "--list-w" });
-  initSplit($("orca"), $("orca-files-split"), { side: "right", min: 0.15, max: 0.4, initial: 0.22, property: "--files-w" });
+  initSplit($("orca-session"), $("orca-files-split"), { side: "right", min: 0.15, max: 0.4, initial: 0.25, property: "--files-w" });
   initOrcaEditor({
     changed: draw,
     error: (e) => showFailure("orca", e),
@@ -2761,19 +2658,14 @@ export function initOrca() {
   toggle.id = "orca-list-toggle";
   drawListToggle(toggle, listOpen);
   $("orca-header").prepend(toggle);
-  const inFormation = listToggle("プロジェクト一覧", toggleList);
-  inFormation.id = "formation-list-toggle";
-  formationToggle = inFormation;
-  setFormationListToggle(inFormation);
-  drawFormationToggle();
-  const inPlugin = listToggle("プロジェクト一覧", toggleList);
-  inPlugin.id = "plugin-list-toggle";
-  pluginToggle = inPlugin;
-  setPluginListToggle(inPlugin);
-  drawPluginToggle();
   const add = $("orca-add");
   // The places are this Mac and the target when it is a saved environment: those are the lists the screen reads again after the add (A-33).
   add.onclick = () => openAddProject(add, view !== null && view.target !== null && view.environments.includes(view.target) ? [view.target] : [], () => void load("full", true));
+  initProjectTabs($("orca-ptabbar"), $("orca-ptabs"), {
+    select: (tab) => selectProject(tab.key),
+    close: closeProjectTab,
+    plus: openProjectMenu,
+  });
   initPaneTree($("orca-panes"), {
     plus: (anchor, pane) => {
       focusPane(pane);
@@ -2790,18 +2682,16 @@ export function initOrca() {
     },
     menu: openTabMenu,
   });
-  onPluginTabsChange(() => {
-    drawBadge();
-    if (selectedPluginFolder !== null && !isPluginRunning(selectedPluginFolder)) {
-      deselectPlugin();
-      if (listShown()) draw();
-      return;
-    }
-    if (listShown()) drawFeed();
-  });
   onProjectLabelsChange(() => {
     if (listShown()) drawFeed();
   });
+  // The groups (A-58) change the list and the tabs of the upper row: the list is drawn again, and the tabs.
+  onProjectGroupsChange(() => {
+    if (!listShown()) return;
+    drawFeed();
+    drawProjectTabs(projectTabs());
+  });
+  initProjectGroups();
   void loadProjectLabels();
   void loadTitles();
   void maybeRestoreSelection();

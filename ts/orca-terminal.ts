@@ -5,7 +5,7 @@
 // `desktop-fit` fits the pane and claims it when Orca has another size, `remote-desktop-fit` and `mobile-fit` give the terminal Orca's size with no fit, and the subscription only registers the pane's size. The size is claimed again with the keys typed and with a change of the pane while the window has the focus (a change of the pane takes it back from `remote-desktop-fit`, never from `mobile-fit`).
 // Leaving the tab, the screen or a shown window ends the stream of that terminal (`orca_stream_terminal_close`), and Orca gives it back its own size.
 // This machine's Orca has no stream on its socket (it answers `method_not_supported`): without a pairing, or while the stream of the pairing cannot connect, its terminals shown are mirrors: the screen is read every second (`orca_terminal_read`) and drawn again; it has no colors and its size is not sent.
-// A terminal of a saved environment that the Orca screen does not stream (A-9 and the session of a child of A-37 show one) is a mirror too, read through Orca's CLI every 2 seconds.
+// A terminal of a saved environment that the Orca screen does not stream (A-9 shows one) is a mirror too, read through Orca's CLI every 2 seconds.
 // The keys typed go one send at a time, to the handle of the terminal they were typed in, and the keys typed while a send is on its way go together in the next one.
 // Those not sent yet are sent on when the terminal stops showing (another tab, screen or a hidden window), to the terminal they were typed in, and dropped when it goes. Nothing a terminal prints or is typed is kept or logged here.
 // A file pasted or dropped on a terminal shown is put in its worktree and its path is typed in that terminal (A-10).
@@ -93,7 +93,7 @@ export function fileUriToHtmlPath(uri: string): string | null {
 }
 
 // Where a terminal comes from: the stream of a saved environment or of this machine's paired Orca, a mirror (of this machine, or of a saved environment that is not streamed), or a pseudo terminal that tsunagiai opened itself for Claude Code (`pty`, A-36: `handle` is the id of the pane).
-// `path` is the worktree the terminal runs in and `environment` where the terminal's row is (null: this machine), where a file dropped on it is put (A-10); a pty has neither ("" and null) and takes files only when `pty.builtinTools` is true and `pty.attach` is provided (A-51). `attach` of a stream or a mirror saves a dropped or pasted file in the place of `orca_attach_file` (the leader of a formation has no worktree: its files go to its own folder, A-37); a source with neither `path` nor `attach` takes no file.
+// `path` is the worktree the terminal runs in and `environment` where the terminal's row is (null: this machine), where a file dropped on it is put (A-10); a pty has neither ("" and null) and takes files only when `pty.builtinTools` is true and `pty.attach` is provided (A-32).
 // `pty` is what a pty is started with: whether Claude Code keeps its own tools, how it asks for a tool ("manual" asks for every tool that writes, "auto" is the calendar pane's, #1074), the saved skill it is given and its first instruction (`prompt`, null for none); `onEnd` is called when its process ends by itself with the exit code 0 (not when it could not start, and not when it ended with an exit code or a signal: the message stays drawn); `attach` saves a dropped or pasted file and returns `AttachedFile`, and `onError` reports attach failures.
 // `onGone` is called when a stream or a mirror finds that the terminal left the list of its Orca (the terminal ended): the stream's end, a read that says the terminal is not listed (which also stops the mirror's reads), or a send that Orca refuses as not writable. The last screen stays drawn.
 // `ended` is what the list says of a stream or a mirror (A-8): true makes the terminal end, with one line, its reads and its stream stopped and its keys dropped; false after true makes it start again; absent says nothing (a pty has its own).
@@ -102,7 +102,6 @@ export interface TermSource {
   handle: string;
   path: string;
   environment: string | null;
-  attach?: (name: string, data: string) => Promise<AttachedFile>;
   pty?: {
     builtinTools: boolean;
     permissionMode: ClaudeCodePermissionMode;
@@ -175,7 +174,7 @@ const shown = new Set<string>();
 // The owner of each terminal shown: the Orca screen, or a pane of A-9.
 const owners = new Map<string, string>();
 const ORCA_SCREEN = "orca";
-// The owners that show a terminal on the development screen (A-8) or in a popout window of one (A-46): the Orca screen, the modal of A-40 (`ts/orca-peek.ts`) and the popout window (`ts/popout.ts`). A `file:` link opens a file there only, as the editor of that screen is where it goes. The panes of the formations (A-37, `ts/formation.ts` and `ts/formation-flow.ts`) are not among them: a child's terminal has its worktree's `path` for the files dropped on it (A-10), which must not make its links open files in the editor, as they never did.
+// The owners that show a terminal on the development screen (A-8) or in a popout window of one (A-46): the Orca screen, the modal of A-40 (`ts/orca-peek.ts`) and the popout window (`ts/popout.ts`). A `file:` link opens a file there only, as the editor of that screen is where it goes.
 const DEVELOPMENT_OWNERS = new Set([ORCA_SCREEN, "orca-peek", "orca-popout"]);
 let focusedId: string | null = null;
 // The host elements that are watched for their size.
@@ -322,8 +321,15 @@ function useWebgl(term: XTerm) {
   }
 }
 
+// The 1-based cell range of one UTF-16 code unit of a terminal line, so wrapped and wide characters map back to exact xterm.js coordinates.
+type TermCell = { startX: number; endX: number; y: number };
+// A candidate path of a terminal line: its text and the cells of its first and last character.
+type PathSpan = { text: string; from: TermCell; to: TermCell };
+// A logical line with the 0-based buffer index of its first and last row.
+type LogicalLine = { text: string; cells: TermCell[]; first: number; last: number };
+
 // Collects the logical line containing the 1-based `bufferLineNumber` (joining `isWrapped` lines above and below), along with the 1-based cell range of each UTF-16 code unit so wrapped and wide characters map back to exact xterm.js coordinates (A-8, #1759).
-function readLogicalLine(term: XTerm, bufferLineNumber: number): { text: string; cells: { startX: number; endX: number; y: number }[] } | null {
+function readLogicalLine(term: XTerm, bufferLineNumber: number): LogicalLine | null {
   const buffer = term.buffer.active;
   const lineIndex = bufferLineNumber - 1;
   if (!buffer.getLine(lineIndex)) return null;
@@ -339,11 +345,13 @@ function readLogicalLine(term: XTerm, bufferLineNumber: number): { text: string;
   }
   const cell = buffer.getNullCell();
   const padCell = buffer.getNullCell();
-  const cells: { startX: number; endX: number; y: number }[] = [];
+  const cells: TermCell[] = [];
   let text = "";
+  let last = start;
   for (let y = start; text.length < 4096; y++) {
     const line = buffer.getLine(y);
     if (!line || (y > start && !line.isWrapped)) break;
+    last = y;
     const next = buffer.getLine(y + 1);
     for (let x = 0; x < line.length; x++) {
       line.getCell(x, cell);
@@ -360,7 +368,51 @@ function readLogicalLine(term: XTerm, bufferLineNumber: number): { text: string;
       for (let k = 0; k < str.length; k++) cells.push({ startX: x + 1, endX: x + width, y: y + 1 });
     }
   }
-  return { text, cells };
+  return { text, cells, first: start, last };
+}
+
+// A program that wraps its own output at a narrow width (Claude Code, say) ends each row with a newline of its own and indents the next one, so the rows are separate logical lines (A-8, #1929).
+// Collects up to `HARD_WRAP_REACH` indented logical lines on each side of the one at `line`, joins them with the indent and the trailing spaces dropped, and returns the candidate paths that run over a join and have a `/`, if they touch the row `bufferLineNumber`.
+// The candidates of one logical line are found by `findPathCandidates` on its own as before, so two paths on two rows stay two paths: the joined one is checked by `orca_term_path` and is no link when no such file is there.
+const HARD_WRAP_REACH = 3;
+const HARD_WRAP_MAX_CHARS = 1024;
+function findHardWrapped(term: XTerm, bufferLineNumber: number, line: LogicalLine): PathSpan[] {
+  const blank = (l: LogicalLine) => l.text.trim() === "";
+  if (blank(line)) return [];
+  const window = [line];
+  for (let i = 0; i < HARD_WRAP_REACH; i++) {
+    const head = window[0]!;
+    if (head.first === 0 || !/^\s/.test(head.text)) break;
+    const prev = readLogicalLine(term, head.first);
+    if (!prev || blank(prev)) break;
+    window.unshift(prev);
+  }
+  for (let i = 0; i < HARD_WRAP_REACH; i++) {
+    const tail = window[window.length - 1]!;
+    const next = readLogicalLine(term, tail.last + 2);
+    if (!next || blank(next) || !/^\s/.test(next.text)) break;
+    window.push(next);
+  }
+  if (window.length === 1) return [];
+  let text = "";
+  const cells: TermCell[] = [];
+  const joins: number[] = [];
+  for (const part of window) {
+    const lead = part.text.length - part.text.trimStart().length;
+    const end = part.text.trimEnd().length;
+    joins.push(text.length);
+    text += part.text.slice(lead, end);
+    for (let k = lead; k < end; k++) cells.push(part.cells[k]!);
+  }
+  const out: PathSpan[] = [];
+  for (const c of findPathCandidates(text)) {
+    if (!c.text.includes("/") || c.text.length > HARD_WRAP_MAX_CHARS) continue;
+    if (!joins.some((j) => j > 0 && c.start < j && j < c.end)) continue;
+    const from = cells[c.start];
+    const to = cells[c.end - 1];
+    if (from && to && from.y <= bufferLineNumber && bufferLineNumber <= to.y) out.push({ text: c.text, from, to });
+  }
+  return out;
 }
 
 function isPathCandidate(token: string): boolean {
@@ -500,7 +552,13 @@ function newInstance(source: TermSource, owner: string): Instance {
         callback(undefined);
         return;
       }
-      const candidates = findPathCandidates(line.text);
+      const candidates: PathSpan[] = [];
+      for (const c of findPathCandidates(line.text)) {
+        const from = line.cells[c.start];
+        const to = line.cells[c.end - 1];
+        if (from && to) candidates.push({ text: c.text, from, to });
+      }
+      candidates.push(...findHardWrapped(term, bufferLineNumber, line));
       if (candidates.length === 0) {
         callback(undefined);
         return;
@@ -521,11 +579,8 @@ function newInstance(source: TermSource, owner: string): Instance {
         for (const c of candidates) {
           const hit = resolved.get(c.text);
           if (!hit) continue;
-          const first = line.cells[c.start];
-          const last = line.cells[c.end - 1];
-          if (!first || !last) continue;
           links.push({
-            range: { start: { x: first.startX, y: first.y }, end: { x: last.endX, y: last.y } },
+            range: { start: { x: c.from.startX, y: c.from.y }, end: { x: c.to.endX, y: c.to.y } },
             text: c.text,
             activate: (event) => {
               if (!event.metaKey || event.ctrlKey || event.altKey || event.button !== 0 || !hit.html) return;
@@ -748,22 +803,20 @@ function runsOf(files: { text: string; bracketed: boolean }[]) {
   return runs;
 }
 
-// Puts the files pasted or dropped on the terminal shown (in its worktree for Orca, via `attach` of its source for the leader of a formation, or via `pty.attach` for a plugin pane, A-10 / A-37 / A-51) and types their paths in it. A file that cannot be read is refused with the message.
+// Puts the files pasted or dropped on the terminal shown (in its worktree for Orca, A-10, or via `pty.attach` for a skill pane, A-32) and types their paths in it. A file that cannot be read is refused with the message.
 async function attach(host: HTMLElement, files: File[]) {
   const instance = shownInstances().find((i) => i.host === host);
   if (!instance) return;
   const ptyAttach = instance.source.kind === "pty" && instance.source.pty?.builtinTools ? instance.source.pty.attach : undefined;
   if (instance.source.kind === "pty" && !ptyAttach) return;
-  const sourceAttach = instance.source.kind === "pty" ? undefined : instance.source.attach;
   const report = instance.source.kind === "pty" ? (instance.source.pty?.onError ?? onError) : onError;
   const read = await readFiles(files);
   if (read.message !== null) report(read.message);
   if (!read.files.length) return;
   try {
     const attached: AttachedFile[] = [];
-    const put = ptyAttach ?? sourceAttach;
-    if (put) {
-      for (const a of read.files) attached.push(await put(a.name, a.url.slice(a.url.indexOf(",") + 1)));
+    if (ptyAttach) {
+      for (const a of read.files) attached.push(await ptyAttach(a.name, a.url.slice(a.url.indexOf(",") + 1)));
     } else {
       attached.push(...(await uploadAttachments(read.files, instance.source.path, instance.source.environment)));
     }
