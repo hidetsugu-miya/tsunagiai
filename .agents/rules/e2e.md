@@ -156,7 +156,7 @@ Bad:  wdio run wdio.conf.ts --spec e2e/specs/inbox.e2e.ts, which runs inbox in m
 
 ### Keep every app under 180 seconds: even out the split first, and add an app when that is not enough
 
-After a full run, sum the seconds of each app from its log (the lines `[webkit … #{app}-{n}] N passing ({time})` in `.claude/e2e/{HEAD SHA}.log`).
+After a full run, `run-e2e.sh` sums the seconds of each app from its log (the lines `[webkit … #{app}-{n}] N passing ({time})` in `.claude/e2e/{HEAD SHA}.log`), records `max_app_seconds`, and fails the run when any app exceeds 180 seconds (#1980). `run-ci.sh` also runs `.agents/tools/check-e2e-speed.sh` to guard against `browser.pause` in `e2e/support.ts`, `waitforInterval` regressions, more than 5 unnamed specs in `wdio.conf.ts`, specs over 300 tests, and growth of `browser.pause` calls in `e2e/specs/`.
 When an app takes more than 180 seconds, move specs among the apps in `namedSpecs` so that the sums come close, and write the new seconds in the comment of `wdio.conf.ts` (at the owner's instruction, 2026-11-18; #930).
 When the seconds of all the specs divided by the number of apps are still over 180, add one capability, measure the next full run, and keep it only when wdio got shorter.
 No app is shorter than its longest spec: split such a spec by its parts instead ("Keep one `e2e/specs/{screen}.e2e.ts` per screen").
