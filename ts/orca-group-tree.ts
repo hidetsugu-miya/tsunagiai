@@ -201,7 +201,7 @@ function newGroupPane(id: string): GroupPaneEl {
   el.append(bar, body);
 
   const skipFocus = (e: Event) =>
-    e.target instanceof Element && e.target.closest(".orca-group-tools, .orca-gpane-splits, .orca-ptab-close") !== null;
+    e.target instanceof Element && e.target.closest(".orca-group-tools, .orca-gpane-splits, .orca-ptab-close, .orca-pane-tools, #orca-files") !== null;
   el.addEventListener(
     "pointerdown",
     (e) => {

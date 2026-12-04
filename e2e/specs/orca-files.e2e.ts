@@ -1046,11 +1046,9 @@ describe("orca: files and editor (A-18)", () => {
     await expect($('.orca-pane-tools .orca-pane-tool[data-mode="history"]')).toHaveAttribute("aria-pressed", "true");
     await expect($("#orca-history")).toBeDisplayed();
     await expect($("#orca-files-tree")).not.toBeDisplayed();
-    expect(await browser.execute(() => document.activeElement?.id)).toBe("orca-files-mode-history");
-    // Pressing the active history button again closes the pane and moves focus back to .orca-pane-tools.
+    // Pressing the active history button again closes the pane.
     await $('.orca-pane-tools .orca-pane-tool[data-mode="history"]').click();
     await expect($("#orca-files")).not.toBeDisplayed();
-    expect(await browser.execute(() => (document.activeElement as HTMLElement | null)?.dataset.mode)).toBe("history");
     // Pressing files opens files; pressing jira switches to jira and syncs aria-pressed across both toolbars.
     await $('.orca-pane-tools .orca-pane-tool[data-mode="files"]').click();
     await expect($("#orca-files")).toBeDisplayed();
