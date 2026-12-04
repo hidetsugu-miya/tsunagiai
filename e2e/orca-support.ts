@@ -88,6 +88,34 @@ export const filesToggle = () => $('.orca-tabbar .orca-tab-modes:not([hidden]) .
 
 export const project = (name: string) => $(`//*[@id="orca-list"]//button[contains(@class,"orca-project")][.//span[@class="orca-project-name"][. = "${name}"]]`);
 
+// Selects a project by name: clicks its open tab in the upper row, else its row in the stopped list when open, else opens the upper-row `+` picker and picks it.
+export async function selectProject(name: string) {
+  const openTab = $(`//*[@id="orca-ptabs"]//div[contains(@class,"orca-ptab")][.//span[@class="orca-ptab-title"][. = "${name}"]]//button[contains(@class,"orca-ptab-btn")]`);
+  const stopped = $(`//*[@id="orca-stopped-feed"]//button[contains(@class,"orca-project")][.//span[@class="orca-project-name"][. = "${name}"]]`);
+  const pickerItem = $(`//div[contains(@class,"project-picker")]//button[contains(@class,"orca-project")][.//span[@class="orca-project-name"][. = "${name}"]]`);
+  await browser.waitUntil(async () => !(await $("#orca-feed .pending").isExisting()));
+  if (await openTab.isExisting()) {
+    await openTab.click();
+    return;
+  }
+  if ((await stopped.isExisting()) && (await stopped.isDisplayed())) {
+    await stopped.click();
+    return;
+  }
+  await browser.waitUntil(async () => {
+    if (await openTab.isExisting()) return true;
+    if (!(await $(".project-picker").isExisting())) await $("#orca-ptabbar .orca-pplus").click();
+    if (await pickerItem.isExisting()) return true;
+    if (await $(".project-picker").isExisting()) await browser.keys("\u{E00C}");
+    return false;
+  });
+  if (await openTab.isExisting()) {
+    await openTab.click();
+    return;
+  }
+  await pickerItem.click();
+}
+
 // The source view of a file in the editor (A-18) is CodeMirror 6, so a spec reads and drives its DOM: the lines are `.cm-line` in `.cm-content`, and only the lines near the window are drawn (a spec that reads or moves the caret by an offset keeps to the lines at the top).
 export const CONTENT = ".orca-edit-body .cm-content";
 

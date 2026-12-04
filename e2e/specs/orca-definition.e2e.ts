@@ -11,7 +11,7 @@ import type { OrcaStarted } from "../../ts/bindings/OrcaStarted";
 import type { PaneLayout } from "../../ts/bindings/PaneLayout";
 import type { PaneNode } from "../../ts/bindings/PaneNode";
 import { CARD, CARDS, callsOf, count, emitEvent, holds, mock, onceId, orcaRow, orcaWorktree, popoutTab, rejects, release, sendPopout, textsOf, timers, waitForCalls, waitForCard, waitForCount } from "../support";
-import { caretOffset, charBoxes, claimFocus, claudeTab, CONTENT, filesToggle, openOrca, orcaOverview, pickItem, project, sample, selectedTab, setCaret, showAgain, studio, tabOf, tabTitles, typeIn, waitForText, worktrees } from "../orca-support";
+import { caretOffset, charBoxes, claimFocus, claudeTab, CONTENT, filesToggle, openOrca, orcaOverview, pickItem, sample, selectedTab, selectProject, setCaret, showAgain, studio, tabOf, tabTitles, typeIn, waitForText, worktrees } from "../orca-support";
 
 // A-34: the definition tab under the pane of the editor, and the editor's Command and right button. Rust asks the language server, reads the name under the mouse and decides how each place is drawn (unit tests); here the screen is checked: what it asks of Rust for a press, how it splits the work pane, and how it draws the answers and opens them. The language server in the file pane is checked below too: its state and settings, and when it is started and stopped.
 describe("orca: definition (A-34)", () => {
@@ -47,7 +47,7 @@ describe("orca: definition (A-34)", () => {
     await openOrca(orcaOverview(sample(), worktrees()), { orca_terminal_read: ["$"], orca_files_list: root(), orca_files_ignored: [], editor_settings: { autosaveMs: 100 }, lsp_server_for: "ruby", ...timers({ orcaClock: 600000, lspSettings }) });
     // The repository has its ruby-lsp saved (one with nothing saved has no server, #1243), so a Ruby file starts it and has its definition asked.
     await mock("lsp_settings", rubyOnly());
-    await project("example-app").click();
+    await selectProject("example-app");
     await expect(selectedTab()).toBeDisplayed();
     await filesToggle().click();
     await waitForCount("#orca-files-tree .orca-file", 2);
@@ -970,7 +970,7 @@ describe("orca: definition (A-34)", () => {
 
   it("asks for the ssh host only for a saved environment, chooses it from the Hosts of ~/.ssh/config, and saves it with that environment (A-34)", async () => {
     await openOrca(orcaOverview(sample(), worktrees(), studio), { orca_terminal_read: ["$"], orca_files_list: root(), orca_files_ignored: [], ...timers({ orcaClock: 600000, lspSettings: 600000 }) });
-    await project("example-app").click();
+    await selectProject("example-app");
     await filesToggle().click();
     await waitForCount("#orca-files-tree .orca-file", 2);
     await mock("lsp_settings", rubyOnly({ environment: "Studio", sshHost: "dev" }));
@@ -997,7 +997,7 @@ describe("orca: definition (A-34)", () => {
 
   it("shows a saved ssh host that ~/.ssh/config does not have as the chosen value (A-34)", async () => {
     await openOrca(orcaOverview(sample(), worktrees(), studio), { orca_terminal_read: ["$"], orca_files_list: root(), orca_files_ignored: [], ...timers({ orcaClock: 600000, lspSettings: 600000 }) });
-    await project("example-app").click();
+    await selectProject("example-app");
     await filesToggle().click();
     await waitForCount("#orca-files-tree .orca-file", 2);
     await mock("lsp_settings", rubyOnly({ environment: "Studio", sshHost: "gone" }));
@@ -1335,7 +1335,7 @@ describe("orca: definition (A-34)", () => {
     // example-app is not running (A-8), so the list keeps it under the link: open the link unless it is open already, because pressing it again closes it.
     const link = $("#orca-list .orca-stopped-toggle");
     if ((await link.getAttribute("aria-expanded")) !== "true") await link.click();
-    await project("example-app").click();
+    await selectProject("example-app");
     await filesToggle().click();
     await waitForCount("#orca-files-tree .orca-file", 2);
   }

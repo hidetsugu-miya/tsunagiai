@@ -1238,7 +1238,7 @@ function draw() {
 // The same worktree on another git branch than the pane knew (the list of Orca says so: a switch made outside the app) has its tree and its history read again at once while the pane is shown, without a word, and the screen is told (`branchMoved`); the branch the app itself switched to was read already.
 export function syncFiles(next: FilesContext | null, open: Set<string>) {
   opened = open;
-  const same = next?.path === context?.path && next?.target === context?.target;
+  const same = next?.path === context?.path && next?.target === context?.target && next?.project === context?.project;
   const moved = same && next != null && context != null && next.branch !== null && context.branch !== null && next.branch !== context.branch;
   if (!same) {
     switchedTo = null;

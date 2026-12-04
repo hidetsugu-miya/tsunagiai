@@ -65,6 +65,8 @@ export interface IconItem {
 }
 
 export interface MenuOptions {
+  // An element placed at the very top of the menu, above `icons` and `items` (A-16: target project switcher).
+  header?: HTMLElement;
   // A row of icon buttons at the top of the menu, a line under it when rows follow (A-16).
   icons?: IconItem[];
   // A field at the top of the menu that narrows the rows to those whose label holds the text (A-9): its `aria-label`, and the line shown when no row matches.
@@ -78,6 +80,14 @@ export function openMenu(anchor: Element, items: MenuItem[], options: MenuOption
   menu.setAttribute("role", "menu");
   // With a search field the rows scroll in `list` and the field stays above them.
   const list = options.search ? tag("div", "menu-list") : menu;
+  if (options.header) {
+    list.append(options.header);
+    if (options.icons || items.length > 0) {
+      const line = tag("div", "menu-sep");
+      line.setAttribute("role", "separator");
+      list.append(line);
+    }
+  }
   if (options.icons) {
     const row = tag("div", "menu-icons");
     for (const item of options.icons) {

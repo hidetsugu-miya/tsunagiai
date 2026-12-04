@@ -1,5 +1,5 @@
 import { callsOf, CARD, CARDS, WARN_CARDS, count, holds, jiraBoard, jiraDetail, jiraIssue, jiraIssues, jiraIssueType, jiraProject, jiraSprint, logged, mock, onceId, rejects, release, textsOf, waitForCalls, waitForCard, waitForCount, waitForLog } from "../support";
-import { filesToggle, openOrca, orcaOverview, project, sample, selectedTab, tabOf, worktrees } from "../orca-support";
+import { filesToggle, openOrca, orcaOverview, sample, selectedTab, selectProject, tabOf, worktrees } from "../orca-support";
 
 // J-2: the Jira part of the file pane (#870). Rust reads the boards, the sprints and the tickets (unit tests); here the screen is checked: what it asks of Rust, and how it draws the answers.
 describe("orca: the Jira part of the file pane (J-2)", () => {
@@ -30,7 +30,7 @@ describe("orca: the Jira part of the file pane (J-2)", () => {
   // The app with the file pane open on the example-app project.
   async function openFiles(fixtures: Record<string, unknown> = {}) {
     await openOrca(orcaOverview(sample(), worktrees()), { orca_terminal_read: ["$"], orca_files_list: { entries: [], total: 0 }, orca_files_ignored: [], editor_settings: { autosaveMs: 100 }, ...fixtures });
-    await project("example-app").click();
+    await selectProject("example-app");
     await expect(selectedTab()).toBeDisplayed();
     await filesToggle().click();
     await expect($("#orca-files")).toBeDisplayed();
@@ -269,7 +269,7 @@ describe("orca: the Jira part of the file pane (J-2)", () => {
   it("keeps a connection to each project: another project has its own empty form (J-1, #1395)", async () => {
     await openJira(jiraFixtures({ jira_settings: empty }));
     await field("サイトの URL").setValue("https://typed.atlassian.net");
-    await project("example-api").click();
+    await selectProject("example-api");
     await waitForCalls("jira_settings", 2);
     expect(await callsOf("jira_settings")).toEqual([here, api]);
     await expect($("#orca-jira-conn")).toBeDisplayed();
@@ -310,7 +310,7 @@ describe("orca: the Jira part of the file pane (J-2)", () => {
     await expect($("#orca-jira-copy")).not.toBeDisplayed();
     expect(await count(".orca-jira-copy-row, .orca-jira-copy-sep")).toBe(0);
     await mock("jira_connections", []);
-    await project("example-api").click();
+    await selectProject("example-api");
     await waitForCalls("jira_connections");
     expect(await callsOf("jira_settings")).toEqual([here, api]);
     await expect($("#orca-jira-copy")).not.toBeDisplayed();
@@ -437,7 +437,7 @@ describe("orca: the Jira part of the file pane (J-2)", () => {
     await expect(select("orca-jira-board")).toHaveValue("2");
     expect(await callsOf("jira_set_board")).toEqual([]);
     await mock("jira_settings", { ...connected, boardId: 99 });
-    await project("example-api").click();
+    await selectProject("example-api");
     await waitForCalls("jira_sprints", 2);
     expect(await callsOf("jira_sprints")).toEqual([{ ...here, boardId: 2 }, { ...api, boardId: 1 }]);
   });
@@ -552,7 +552,7 @@ describe("orca: the Jira part of the file pane (J-2)", () => {
     await waitForCalls("jira_sprint_issues", 2);
     await waitForCount("#orca-jira-list .orca-jira-issue", 3);
     expect(await browser.execute(() => (document.getElementById("orca-jira-status") as HTMLSelectElement).value)).toBe("");
-    await project("example-api").click();
+    await selectProject("example-api");
     await waitForCalls("jira_sprint_issues", 3);
     await waitForCount("#orca-jira-list .orca-jira-issue", 2);
     expect(await sectionsOf()).toEqual([["s12", "EX-1", "EX-3"]]);
@@ -657,7 +657,7 @@ describe("orca: the Jira part of the file pane (J-2)", () => {
     expect(await textsOf(".orca-jira-count")).toEqual(["4 件"]);
     // A user with no account id: every assignee, and nothing in the log.
     await mock("jira_myself", { accountId: null, displayName: "", emailAddress: null });
-    await project("example-api").click();
+    await selectProject("example-api");
     await waitForCalls("jira_myself");
     await waitForCount("#orca-jira-list .orca-jira-issue", 4);
     expect(await browser.execute(() => (document.getElementById("orca-jira-assignee") as HTMLSelectElement).value)).toBe("");
@@ -707,7 +707,7 @@ describe("orca: the Jira part of the file pane (J-2)", () => {
     await waitForCount("#orca-jira-list .orca-jira-issue", 4);
     expect(await browser.execute(() => (document.getElementById("orca-jira-assignee") as HTMLSelectElement).value)).toBe("");
     expect(await callsOf("jira_myself")).toHaveLength(1);
-    await project("example-api").click();
+    await selectProject("example-api");
     await waitForCalls("jira_myself", 2);
     expect(await callsOf("jira_myself")).toEqual([here, { environment: null, project: "proj_example-api" }]);
     await waitForCount("#orca-jira-list .orca-jira-issue", 2);
@@ -793,7 +793,7 @@ describe("orca: the Jira part of the file pane (J-2)", () => {
     await openJira(withTickets());
     await waitForCount("#orca-jira-list .orca-jira-issue", 3);
     expect(await callsOf("jira_settings")).toEqual([here]);
-    await project("example-api").click();
+    await selectProject("example-api");
     await waitForCalls("jira_settings", 2);
     expect(await callsOf("jira_settings")).toEqual([here, api]);
     await waitForCalls("jira_boards", 2);
@@ -810,7 +810,7 @@ describe("orca: the Jira part of the file pane (J-2)", () => {
     await waitForCount("#orca-jira-list .orca-jira-issue", 3);
     await openTicket("EX-1");
     expect(await waitForCalls("jira_issue")).toEqual([{ ...here, key: "EX-1" }]);
-    await project("example-api").click();
+    await selectProject("example-api");
     await waitForCalls("jira_settings", 2);
     await waitForCalls("jira_sprint_issues", 2);
     await waitForCount("#orca-jira-list .orca-jira-issue", 3);

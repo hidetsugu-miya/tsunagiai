@@ -78,15 +78,31 @@ function resizeLocal(node: PaneNode | null, before: string, after: string, share
   }
 }
 
-// Makes a press (a pane gets the focus, a tab is selected in its pane) or the release of a divider (the two nodes beside it take their shares) on the layout held, as Rust will: nothing changes when the layout does not hold the tab, the pane or the divider.
+// Makes a press (a pane gets the focus, a tab is selected in its pane), a tab reorder within its pane, or the release of a divider (the two nodes beside it take their shares) on the layout held, as Rust will: nothing changes when the layout does not hold the tab, the pane or the divider.
 export function applyLocal(environment: string | null, project: string, op: PaneOp) {
   const layout = layouts.get(keyOf(environment, project));
-  if (!layout || op.kind === "move") return;
+  if (!layout || op.kind === "move" || op.kind === "placeRight") return;
   if (op.kind === "resize") {
     resizeLocal(layout.root, op.before, op.after, op.share);
     return;
   }
   const panes = panesOf(layout.root);
+  if (op.kind === "reorder") {
+    if (op.before === op.tab) return;
+    const pane = panes.find((p) => p.id === op.pane);
+    if (!pane) return;
+    const from = pane.tabs.indexOf(op.tab);
+    if (from < 0) return;
+    if (op.before !== null) {
+      if (!pane.tabs.includes(op.before)) return;
+      pane.tabs.splice(from, 1);
+      pane.tabs.splice(pane.tabs.indexOf(op.before), 0, op.tab);
+    } else {
+      pane.tabs.splice(from, 1);
+      pane.tabs.push(op.tab);
+    }
+    return;
+  }
   const pane = op.kind === "focus" ? panes.find((p) => p.id === op.pane) : panes.find((p) => p.tabs.includes(op.tab));
   if (!pane) return;
   if (op.kind === "select") pane.selected = op.tab;

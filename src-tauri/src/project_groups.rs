@@ -507,6 +507,158 @@ pub async fn answer_push(
     Ok(json!(groups))
 }
 
+/// Runs `change` on the saved groups under the process lock and `flock`, writing only when `change` returns `true`.
+fn mutate<F>(dir: &Path, change: F) -> Result<(Vec<ProjectGroup>, bool), String>
+where
+    F: FnOnce(&mut Vec<ProjectGroup>) -> Result<bool, String>,
+{
+    let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _file = lock_file(dir)?;
+    let mut groups = load(dir)?.groups;
+    let changed = change(&mut groups)?;
+    if changed {
+        store(dir, groups.clone())?;
+    }
+    Ok((groups, changed))
+}
+
+fn clean_group_project(project: GroupProject) -> Result<GroupProject, String> {
+    check_environment(project.environment.as_deref())?;
+    Ok(GroupProject {
+        environment: project.environment,
+        path: clean_path(&project.path)?,
+    })
+}
+
+/// Renames a group and/or changes its color (A-58 UI). Refuses a duplicate `new_name` or a missing group.
+fn update_group(
+    dir: &Path,
+    name: &str,
+    new_name: &str,
+    color: &str,
+) -> Result<(Vec<ProjectGroup>, bool), String> {
+    let name = clean_name(name)?;
+    let new_name = clean_name(new_name)?;
+    check_color(color)?;
+    mutate(dir, |groups| {
+        let at = groups
+            .iter()
+            .position(|g| g.name == name)
+            .ok_or_else(|| missing(&name))?;
+        if new_name != name && groups.iter().any(|g| g.name == new_name) {
+            return Err(format!("グループ名「{new_name}」はすでに使われています"));
+        }
+        if groups[at].name == new_name && groups[at].color == color {
+            return Ok(false);
+        }
+        groups[at].name = new_name;
+        groups[at].color = color.to_owned();
+        Ok(true)
+    })
+}
+
+/// Creates a new group with `projects` (A-58 UI), moving any project out of its previous group and dropping emptied groups.
+fn create_group(
+    dir: &Path,
+    name: &str,
+    color: Option<&str>,
+    projects: Vec<GroupProject>,
+) -> Result<(Vec<ProjectGroup>, bool), String> {
+    let name = clean_name(name)?;
+    if let Some(color) = color {
+        check_color(color)?;
+    }
+    if projects.is_empty() {
+        return Err("プロジェクトを 1 つ以上指定してください".to_owned());
+    }
+    if projects.len() > MAX_PROJECTS {
+        return Err(format!("プロジェクトは {MAX_PROJECTS} 件までです"));
+    }
+    let mut members: Vec<GroupProject> = Vec::new();
+    for raw in projects {
+        let member = clean_group_project(raw)?;
+        if !members.contains(&member) {
+            members.push(member);
+        }
+    }
+    mutate(dir, |groups| {
+        if groups.iter().any(|g| g.name == name) {
+            return Err(format!("グループ名「{name}」はすでに使われています"));
+        }
+        let mut next = groups.clone();
+        for member in &members {
+            take_out(&mut next, member, &name);
+        }
+        if next.len() >= MAX_GROUPS {
+            return Err(format!("グループは {MAX_GROUPS} 個までです"));
+        }
+        let chosen = color
+            .map(str::to_owned)
+            .unwrap_or_else(|| auto_color(&next).to_owned());
+        next.push(ProjectGroup {
+            name,
+            color: chosen,
+            projects: members,
+        });
+        *groups = next;
+        Ok(true)
+    })
+}
+
+/// Adds `project` to an existing group (A-58 UI), moving it from any other group and dropping an emptied group.
+fn add_project_to_group(
+    dir: &Path,
+    name: &str,
+    project: GroupProject,
+) -> Result<(Vec<ProjectGroup>, bool), String> {
+    let name = clean_name(name)?;
+    let member = clean_group_project(project)?;
+    mutate(dir, |groups| {
+        let mut next = groups.clone();
+        let at = next
+            .iter()
+            .position(|g| g.name == name)
+            .ok_or_else(|| missing(&name))?;
+        if !next[at].projects.contains(&member) {
+            next[at].projects.push(member.clone());
+        }
+        check_size(&next[at])?;
+        take_out(&mut next, &member, &name);
+        if next == *groups {
+            return Ok(false);
+        }
+        *groups = next;
+        Ok(true)
+    })
+}
+
+/// Removes `project` from an existing group (A-58 UI), dropping the group when it becomes empty.
+fn remove_project_from_group(
+    dir: &Path,
+    name: &str,
+    project: GroupProject,
+) -> Result<(Vec<ProjectGroup>, bool), String> {
+    let name = clean_name(name)?;
+    let member = clean_group_project(project)?;
+    mutate(dir, |groups| {
+        let mut next = groups.clone();
+        let at = next
+            .iter()
+            .position(|g| g.name == name)
+            .ok_or_else(|| missing(&name))?;
+        let before = next[at].projects.len();
+        next[at].projects.retain(|p| *p != member);
+        if next[at].projects.len() == before {
+            return Err(format!(
+                "グループ「{name}」にそのプロジェクトは入っていません"
+            ));
+        }
+        next.retain(|g| !g.projects.is_empty());
+        *groups = next;
+        Ok(true)
+    })
+}
+
 /// All the groups, of this machine and of every saved environment.
 #[tauri::command]
 pub async fn project_groups(app: AppHandle) -> Result<Vec<ProjectGroup>, String> {
@@ -514,6 +666,80 @@ pub async fn project_groups(app: AppHandle) -> Result<Vec<ProjectGroup>, String>
     tokio::task::spawn_blocking(move || groups_of(&dir))
         .await
         .map_err(|e| e.to_string())?
+}
+
+/// Renames an existing group and/or updates its color, notifying the screens when changed.
+#[tauri::command]
+pub async fn project_group_update(
+    app: AppHandle,
+    name: String,
+    new_name: String,
+    color: String,
+) -> Result<Vec<ProjectGroup>, String> {
+    let dir = config_dir(&app)?;
+    let (groups, changed) =
+        tokio::task::spawn_blocking(move || update_group(&dir, &name, &new_name, &color))
+            .await
+            .map_err(|e| e.to_string())??;
+    if changed {
+        crate::screen_bridge::notify_changed(&app, CHANGED);
+    }
+    Ok(groups)
+}
+
+/// Creates a new group with the given projects, notifying the screens.
+#[tauri::command]
+pub async fn project_group_create(
+    app: AppHandle,
+    name: String,
+    color: Option<String>,
+    projects: Vec<GroupProject>,
+) -> Result<Vec<ProjectGroup>, String> {
+    let dir = config_dir(&app)?;
+    let (groups, changed) =
+        tokio::task::spawn_blocking(move || create_group(&dir, &name, color.as_deref(), projects))
+            .await
+            .map_err(|e| e.to_string())??;
+    if changed {
+        crate::screen_bridge::notify_changed(&app, CHANGED);
+    }
+    Ok(groups)
+}
+
+/// Adds a project to an existing group (moving it from any previous group), notifying the screens when changed.
+#[tauri::command]
+pub async fn project_group_add_project(
+    app: AppHandle,
+    name: String,
+    project: GroupProject,
+) -> Result<Vec<ProjectGroup>, String> {
+    let dir = config_dir(&app)?;
+    let (groups, changed) =
+        tokio::task::spawn_blocking(move || add_project_to_group(&dir, &name, project))
+            .await
+            .map_err(|e| e.to_string())??;
+    if changed {
+        crate::screen_bridge::notify_changed(&app, CHANGED);
+    }
+    Ok(groups)
+}
+
+/// Removes a project from an existing group (dropping the group when empty), notifying the screens.
+#[tauri::command]
+pub async fn project_group_remove_project(
+    app: AppHandle,
+    name: String,
+    project: GroupProject,
+) -> Result<Vec<ProjectGroup>, String> {
+    let dir = config_dir(&app)?;
+    let (groups, changed) =
+        tokio::task::spawn_blocking(move || remove_project_from_group(&dir, &name, project))
+            .await
+            .map_err(|e| e.to_string())??;
+    if changed {
+        crate::screen_bridge::notify_changed(&app, CHANGED);
+    }
+    Ok(groups)
 }
 
 #[cfg(test)]
@@ -1048,5 +1274,145 @@ mod tests {
         assert!(remove("g", None).writes());
         assert!(!GroupOp::List.writes());
         assert!(GroupOp::List.check().is_ok());
+    }
+
+    #[test]
+    fn ui_update_renames_and_recolors_and_refuses_duplicate_or_missing() {
+        let dir = temp_dir("ui-update");
+        run(&dir, HERE, &set("alpha", &["/w/a"], Some("blue"))).unwrap();
+        run(&dir, HERE, &set("beta", &["/w/b"], Some("purple"))).unwrap();
+
+        // Color-only change with the same name.
+        let (groups, changed) = update_group(&dir, "alpha", " alpha ", "green").unwrap();
+        assert!(changed);
+        assert_eq!(groups[0].name, "alpha");
+        assert_eq!(groups[0].color, "green");
+
+        // No-op writes nothing.
+        let (_, changed) = update_group(&dir, "alpha", "alpha", "green").unwrap();
+        assert!(!changed);
+
+        // Rename and recolor.
+        let (groups, changed) = update_group(&dir, "alpha", "gamma", "orange").unwrap();
+        assert!(changed);
+        assert_eq!(groups[0].name, "gamma");
+        assert_eq!(groups[0].color, "orange");
+        assert_eq!(groups_of(&dir).unwrap(), groups);
+
+        // Duplicate name and missing group are refused.
+        assert_eq!(
+            update_group(&dir, "gamma", "beta", "red").unwrap_err(),
+            "グループ名「beta」はすでに使われています"
+        );
+        assert_eq!(
+            update_group(&dir, "missing", "delta", "red").unwrap_err(),
+            "グループ「missing」はありません"
+        );
+        assert!(update_group(&dir, "gamma", " ", "red").is_err());
+        assert!(update_group(&dir, "gamma", "gamma", "pink").is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn ui_create_makes_a_group_moves_existing_members_and_validates() {
+        let dir = temp_dir("ui-create");
+        let (groups, changed) = create_group(
+            &dir,
+            " feature ",
+            Some("teal"),
+            vec![
+                project(None, "/w/a/"),
+                project(Some("pc"), "/srv/b"),
+                project(None, "/w/a"),
+            ],
+        )
+        .unwrap();
+        assert!(changed);
+        assert_eq!(
+            groups,
+            vec![group(
+                "feature",
+                "teal",
+                vec![project(None, "/w/a"), project(Some("pc"), "/srv/b")],
+            )]
+        );
+
+        // Moving all members from an existing group drops the emptied group; auto color picks the first free color.
+        let (groups, changed) = create_group(
+            &dir,
+            "second",
+            None,
+            vec![project(None, "/w/a"), project(Some("pc"), "/srv/b")],
+        )
+        .unwrap();
+        assert!(changed);
+        assert_eq!(
+            groups,
+            vec![group(
+                "second",
+                "blue",
+                vec![project(None, "/w/a"), project(Some("pc"), "/srv/b")],
+            )]
+        );
+
+        // Refusals: duplicate name, empty projects, bad path, bad color.
+        assert_eq!(
+            create_group(&dir, "second", None, vec![project(None, "/w/c")]).unwrap_err(),
+            "グループ名「second」はすでに使われています"
+        );
+        assert_eq!(
+            create_group(&dir, "empty", None, vec![]).unwrap_err(),
+            "プロジェクトを 1 つ以上指定してください"
+        );
+        assert!(create_group(&dir, "bad", None, vec![project(None, "rel")]).is_err());
+        assert!(create_group(&dir, "bad", Some("pink"), vec![project(None, "/w/c")]).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn ui_add_and_remove_project_move_and_prune_empty_groups() {
+        let dir = temp_dir("ui-add-remove");
+        create_group(&dir, "one", Some("blue"), vec![project(None, "/w/a")]).unwrap();
+        create_group(&dir, "two", Some("purple"), vec![project(None, "/w/b")]).unwrap();
+
+        // Adding a project from another group moves it and drops the emptied group.
+        let (groups, changed) = add_project_to_group(&dir, "one", project(None, "/w/b/")).unwrap();
+        assert!(changed);
+        assert_eq!(
+            groups,
+            vec![group(
+                "one",
+                "blue",
+                vec![project(None, "/w/a"), project(None, "/w/b")],
+            )]
+        );
+
+        // Re-adding the same project is a no-op.
+        let (_, changed) = add_project_to_group(&dir, "one", project(None, "/w/b")).unwrap();
+        assert!(!changed);
+
+        // Adding to a missing group is refused.
+        assert_eq!(
+            add_project_to_group(&dir, "none", project(None, "/w/c")).unwrap_err(),
+            "グループ「none」はありません"
+        );
+
+        // Removing a project leaves the rest; removing the last drops the group.
+        let (groups, changed) =
+            remove_project_from_group(&dir, "one", project(None, "/w/a")).unwrap();
+        assert!(changed);
+        assert_eq!(
+            groups,
+            vec![group("one", "blue", vec![project(None, "/w/b")])]
+        );
+        assert_eq!(
+            remove_project_from_group(&dir, "one", project(None, "/w/a")).unwrap_err(),
+            "グループ「one」にそのプロジェクトは入っていません"
+        );
+        let (groups, changed) =
+            remove_project_from_group(&dir, "one", project(None, "/w/b")).unwrap();
+        assert!(changed);
+        assert_eq!(groups, vec![]);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

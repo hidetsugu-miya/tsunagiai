@@ -1,7 +1,7 @@
 // The rows of a project and the field of the search of the list pane (A-8, A-19), and the popup of the plus of the upper row of project tabs (A-57), which draws the same rows and the same field.
 // The list pane (ts/orca.ts) and the popup both take the row from `projectButton`, so that a change of a row is one change.
 import { composing, partMatcher, tag } from "./dom.js";
-import { CLOSE_SVG, SEARCH_SVG } from "./icons.js";
+import { CLOSE_SVG, FOLDER_PLUS_SVG, SEARCH_SVG } from "./icons.js";
 import { closeMenu, showMenu } from "./menu.js";
 import type { GroupOf } from "./project-groups.js";
 
@@ -62,8 +62,8 @@ export function projectButton(project: ProjectRow, re: RegExp | null) {
   return row;
 }
 
-// The popup under the plus of the upper row (A-57): the field of the list pane's search (the magnifier, the text, the button that clears it) over the rows of `projects`, narrowed by the text. ↓ and ↑ move the row the keys are on, Enter picks it, and Escape and a press elsewhere close the popup (`menu.ts`). A pick closes it and calls `pick`.
-export function openProjectPicker(anchor: Element, projects: ProjectRow[], pick: (project: ProjectRow) => void) {
+// The popup under the plus of the upper row (A-57): the field of the list pane's search (the magnifier, the text, the button that clears it) over the rows of `projects`, narrowed by the text, and a footer button to add a new project (A-38). ↓ and ↑ move the row the keys are on, Enter picks it, and Escape and a press elsewhere close the popup (`menu.ts`). A pick closes it and calls `pick`.
+export function openProjectPicker(anchor: Element, projects: ProjectRow[], pick: (project: ProjectRow) => void, addProject?: () => void) {
   const pop = tag("div", "project-picker");
   pop.setAttribute("role", "menu");
   const field = tag("div", "picker-search");
@@ -83,6 +83,20 @@ export function openProjectPicker(anchor: Element, projects: ProjectRow[], pick:
   field.append(input, clear);
   const list = tag("div", "project-picker-list");
   pop.append(field, list);
+  if (addProject !== undefined) {
+    const foot = tag("div", "project-picker-foot");
+    const addBtn = tag("button", "project-picker-add");
+    addBtn.type = "button";
+    addBtn.setAttribute("role", "menuitem");
+    addBtn.innerHTML = FOLDER_PLUS_SVG;
+    addBtn.append(tag("span", "", "新しいプロジェクトを追加"));
+    addBtn.onclick = () => {
+      closeMenu();
+      addProject();
+    };
+    foot.append(addBtn);
+    pop.append(foot);
+  }
   // The rows the text leaves, and the one the keys are on (the first, until a key moves it; a change of the text puts it on the first again).
   let shown = projects;
   let at = 0;

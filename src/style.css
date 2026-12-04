@@ -853,6 +853,10 @@ a.c-file:hover { background: var(--hover); }
 .menu-sub { font-size: calc(12px * var(--fs)); font-weight: normal; color: var(--muted); }
 .menu[role="menu"] button svg { width: 16px; height: 16px; flex: none; }
 .menu[role="menu"] button svg.orca-start-claude { color: var(--claude); }
+.menu .orca-start-project { width: 100%; justify-content: space-between; font-weight: 600; color: var(--ink); }
+.orca-start-project-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.orca-start-project-chevron { flex: none; display: inline-flex; align-items: center; margin-left: auto; color: var(--muted); }
+.menu[role="menu"] .orca-start-project .orca-start-project-chevron svg { width: 14px; height: 14px; }
 
 /* Settings: fixed-width left side pane (heading + 14 vertical tabs) and right content area (scrollable cards, or full-height/full-width 3-pane workspace for Plugins). */
 #settings { flex: 1; min-width: 0; min-height: 0; display: flex; overflow: hidden; }
@@ -1090,6 +1094,7 @@ button.status:hover { filter: brightness(.95); }
 .orca-ptab-btn:hover { color: var(--accent); }
 .orca-ptab-btn[aria-selected="true"] { font-weight: 600; }
 .orca-ptab-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.orca-ptab-dot { flex: none; width: 8px; height: 8px; border-radius: 3px; background: var(--g, var(--muted)); }
 .orca-ptab-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .orca-ptab-close { flex: none; width: 22px; height: 22px; margin-right: 4px; color: inherit; }
 .orca-ptab-close svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
@@ -1100,16 +1105,18 @@ button.status:hover { filter: brightness(.95); }
 [data-group-color="orange"] { --g: #ea580c; --g-bg: #fff7ed; --g-line: #fed7aa; --g-text: #c2410c; --g-ink: #7c2d12; --g-tint: rgba(234, 88, 12, .08); --g-tint-line: rgba(234, 88, 12, .16); }
 [data-group-color="red"] { --g: #dc2626; --g-bg: #fef2f2; --g-line: #fecaca; --g-text: #b91c1c; --g-ink: #7f1d1d; --g-tint: rgba(220, 38, 38, .08); --g-tint-line: rgba(220, 38, 38, .16); }
 [data-group-color="teal"] { --g: #0d9488; --g-bg: #f0fdfa; --g-line: #99f6e4; --g-text: #0f766e; --g-ink: #134e4a; --g-tint: rgba(13, 148, 136, .08); --g-tint-line: rgba(13, 148, 136, .16); }
-/* The upper row: the tabs of a group are one box, with the label of the group first and a line of the group's color under all of them. */
-.orca-ptab-group { position: relative; flex: none; display: flex; align-items: flex-end; gap: 2px; margin-right: 4px; padding-right: 2px; }
-.orca-ptab-group::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 2.5px; background: var(--g); pointer-events: none; }
-.orca-ptab-pill { align-self: center; flex: none; display: inline-flex; align-items: center; gap: 5px; max-width: 12em; margin: 0 4px 2px 2px; padding: 2px 8px; border: 0; border-radius: 6px; background: var(--g); font: inherit; font-size: calc(11px * var(--fs)); font-weight: 700; color: #fff; white-space: nowrap; cursor: pointer; }
-.orca-ptab-pill:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.orca-ptab-pill-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.orca-ptab-pill-count { flex: none; padding: 0 4px; border-radius: 4px; background: rgba(255, 255, 255, .22); font-size: calc(10px * var(--fs)); }
-.orca-ptab-group .orca-ptab { border-color: var(--g-tint-line); background: var(--g-tint); color: var(--g-text); }
-.orca-ptab-group .orca-ptab:has(.orca-ptab-btn[aria-selected="true"]) { border-color: var(--g-line); background: var(--g-bg); box-shadow: inset 0 2px 0 var(--g); color: var(--g-ink); }
-.orca-ptab-group .orca-ptab-btn:hover { color: var(--g-text); }
+/* The upper row: every tab is a group tab; a persisted group tab takes its colors from `data-group-color`, while an ungrouped single-project tab stays neutral. */
+.orca-ptab[data-group-color] { border-color: var(--g-tint-line); background: var(--g-tint); color: var(--g-text); }
+.orca-ptab[data-group-color]:has(.orca-ptab-btn[aria-selected="true"]) { border-color: var(--g-line); background: var(--g-bg); box-shadow: inset 0 2px 0 var(--g); color: var(--g-ink); }
+.orca-ptab[data-group-color] .orca-ptab-btn:hover { color: var(--g-text); }
+/* The popup that edits a group tab's name and color (A-58), in the style of `.project-label-pop` (A-56). */
+.pop.project-group-pop { display: flex; flex-direction: column; gap: 10px; width: 220px; padding: 12px; }
+.project-group-input { box-sizing: border-box; width: 100%; height: 32px; padding: 0 12px; border: 1px solid var(--accent); border-radius: 16px; background: var(--surface); font: inherit; color: inherit; outline: 0; }
+.project-group-colors { display: flex; gap: 8px; }
+.project-group-swatch { flex: none; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 50%; background: var(--g); cursor: pointer; }
+.project-group-swatch[aria-pressed="true"] { outline: 2px solid var(--accent); outline-offset: 2px; }
+.project-group-swatch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.project-group-actions { display: flex; justify-content: flex-end; }
 /* The list of projects: the dot before the name and the name of the group after the label. The chip takes the free space of the row, so the chip of the environment that follows has none of its own. */
 .orca-group-dot { flex: none; width: 8px; height: 8px; margin-right: -4px; border-radius: 3px; background: var(--g); }
 .orca-group-chip { flex: none; max-width: 7em; margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; box-sizing: border-box; padding: 0 6px; border: 1px solid var(--g-line); border-radius: 4px; background: var(--g-bg); color: var(--g-text); font-size: calc(10.5px * var(--fs)); font-weight: 600; line-height: 16px; }
@@ -1145,26 +1152,19 @@ button.status:hover { filter: brightness(.95); }
 /* A-23, Todo: first in the list of projects, level with the buttons of the header beside it; while the list is closed, first in that header. */
 #projects .list-toggle { display: flex; margin: calc((var(--header-h) - var(--header-btn)) / 2) 0 8px; }
 button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cursor: pointer; }
-/* A-19: the magnifier in the row of the heading 「プロジェクト」 (the field of the popup of the plus of A-57, `.picker-search`, has the same rules); pressed, the row of the heading (`#orca-projects-head`) is the search field, of the same height: the icon, the field and (while something is typed) the button that clears it. The row the keys are on has a line in the accent color; the matched letters are bold. */
+/* A-8: the heading 「作業中」 of the list pane and the add-project button (A-38); `.picker-search` is the search field of the project picker popup (A-57). */
 #orca-projects { flex: none; margin-top: 6px; border-top: 1px solid var(--line); }
 .orca-list-head svg { flex: none; width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 #orca-projects-head { flex: none; display: flex; align-items: center; height: 36px; }
 #orca-projects-head .orca-list-head { flex: 1; min-width: 0; padding: 0 0 0 18px; }
 #orca-add { flex: none; width: 24px; height: 24px; margin-right: 8px; color: var(--muted); }
 #orca-add svg { width: 14px; height: 14px; }
-#orca-search-open { flex: none; width: 24px; height: 24px; margin-right: 2px; color: var(--muted); }
-#orca-search-open svg { width: 14px; height: 14px; }
-/* A-8: the bell right of the heading 「プロジェクト」: pressed, the list is the work (the rows of the sessions); the number at its corner is the one of the sidebar button 「開発」. */
-#orca-bell { position: relative; flex: none; width: 24px; height: 24px; margin-right: 2px; color: var(--muted); }
-#orca-bell svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-#orca-bell[aria-pressed="true"] { background: var(--soft); color: var(--accent-text); }
-#orca-bell-count { position: absolute; right: -2px; bottom: -3px; padding: 0 2px; border-radius: 6px; background: var(--surface); color: var(--agent-question); font-size: calc(10px * var(--fs)); font-weight: 700; line-height: 12px; font-variant-numeric: tabular-nums; pointer-events: none; }
-#orca-search, .picker-search { display: flex; align-items: center; gap: 6px; height: 32px; box-sizing: border-box; margin: 2px 8px; padding: 0 4px 0 10px; border: 1px solid var(--chip-line); border-radius: 16px; background: var(--surface); color: var(--muted); }
-#orca-search:focus-within, .picker-search:focus-within { border-color: var(--accent); }
-#orca-search svg, .picker-search svg { flex: none; width: 14px; height: 14px; }
-#orca-search input, .picker-search input { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; outline: 0; background: transparent; font: inherit; font-size: calc(13px * var(--fs)); color: inherit; }
-#orca-search .icon-btn, .picker-search .icon-btn { flex: none; width: 24px; height: 24px; color: var(--ink-soft); }
-#orca-search .icon-btn svg, .picker-search .icon-btn svg { width: 13px; height: 13px; }
+.picker-search { display: flex; align-items: center; gap: 6px; height: 32px; box-sizing: border-box; margin: 2px 8px; padding: 0 4px 0 10px; border: 1px solid var(--chip-line); border-radius: 16px; background: var(--surface); color: var(--muted); }
+.picker-search:focus-within { border-color: var(--accent); }
+.picker-search svg { flex: none; width: 14px; height: 14px; }
+.picker-search input { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; outline: 0; background: transparent; font: inherit; font-size: calc(13px * var(--fs)); color: inherit; }
+.picker-search .icon-btn { flex: none; width: 24px; height: 24px; color: var(--ink-soft); }
+.picker-search .icon-btn svg { width: 13px; height: 13px; }
 .orca-project[data-cursor="true"] { box-shadow: inset 0 0 0 1.5px var(--accent); }
 .orca-project-name b { font-weight: 800; }
 /* A-57: the popup of the plus of the upper row: the frame of a popup, the field of A-19 over the rows of A-8 (`.orca-project`), which scroll by themselves under the field. */
@@ -1172,6 +1172,11 @@ button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cur
 .project-picker .picker-search { flex: none; margin: 2px 2px 6px; }
 .project-picker-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
 .project-picker .feed-empty { padding: 16px 0; }
+.project-picker-foot { flex: none; margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line); }
+.project-picker-add { display: flex; align-items: center; gap: 8px; width: 100%; box-sizing: border-box; padding: 6px 8px; border: 0; border-radius: 7px; background: transparent; font: inherit; font-size: calc(13px * var(--fs)); color: var(--ink-soft); text-align: left; cursor: pointer; }
+.project-picker-add:hover { background: var(--soft); color: var(--ink); }
+.project-picker-add:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.project-picker-add svg { flex: none; width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 #orca-feed { flex: 1; min-height: 0; overflow-y: auto; padding: 6px 4px 8px 8px; }
 /* A-8: the link of the projects that are not running is fixed at the bottom of the list, and what it opens is a region of at most half the list's height that scrolls by itself, so the running projects stay in view above it. */
 #orca-stopped { flex: none; display: flex; flex-direction: column; max-height: 50%; box-sizing: border-box; padding: 4px 8px 8px; border-top: 1px solid var(--chip-line); }
@@ -1325,12 +1330,13 @@ button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cur
 .orca-tabs, .plugin-tabs { flex: 0 1 auto; min-width: 0; align-self: stretch; display: flex; align-items: flex-end; gap: 2px; padding: 0 0 0 2px; overflow-x: auto; overflow-y: hidden; }
 .orca-plus, .plugin-plus { flex: none; width: var(--header-btn); height: var(--header-btn); margin: 0 6px 0 2px; color: var(--ink-soft); }
 .orca-plus svg, .plugin-plus svg { width: var(--header-ic); height: var(--header-ic); fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
-.orca-tab, .plugin-tab { flex: none; display: flex; align-items: center; height: calc(max(var(--header-h), calc(32px * var(--fs))) - 4px); max-width: 220px; min-width: 0; box-sizing: border-box; border: 1px solid transparent; border-bottom: 0; border-radius: 8px 8px 0 0; color: var(--muted); }
+.orca-tab, .plugin-tab { flex: none; display: flex; align-items: center; height: calc(max(var(--header-h), calc(32px * var(--fs))) - 4px); max-width: 260px; min-width: 0; box-sizing: border-box; border: 1px solid transparent; border-bottom: 0; border-radius: 8px 8px 0 0; color: var(--muted); }
 .orca-tab:has(.orca-tab-btn[aria-selected="true"]), .plugin-tab:has(.plugin-tab-btn[aria-selected="true"]) { border-color: var(--line); background: var(--surface); color: inherit; }
 .orca-tab-btn, .plugin-tab-btn { display: flex; align-items: center; gap: 6px; min-width: 0; height: 100%; padding: 0 2px 0 10px; border: 0; border-radius: 8px 0 0 0; background: transparent; font: inherit; font-size: calc(12px * var(--fs)); color: inherit; text-align: left; cursor: pointer; }
 .orca-tab-btn:hover, .plugin-tab-btn:hover { color: var(--accent); }
 .orca-tab-btn[aria-selected="true"], .plugin-tab-btn[aria-selected="true"] { font-weight: 600; }
 .orca-tab-btn:focus-visible, .plugin-tab-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.orca-tab-proj { flex: none; max-width: 7em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 5px; border-radius: 4px; background: var(--soft); color: var(--ink-soft); font-size: calc(10.5px * var(--fs)); font-weight: 500; line-height: 17px; }
 .orca-tab-title, .plugin-tab-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .orca-tab-close, .plugin-tab-close { flex: none; width: 22px; height: 22px; margin-right: 4px; color: inherit; }
 .orca-tab-close svg, .plugin-tab-close svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
@@ -1788,6 +1794,7 @@ body#popout #orca-files-bar { min-height: 40px; }
 /* The host of a Claude Code pane (A-36), as `#orca-panes .orca-term` is the host of an Orca terminal: the box of the terminal fills it. */
 .claude-code-pane { position: relative; flex: 1; min-height: 0; background: var(--term-bg); }
 .orca-drop { position: fixed; z-index: 30; box-sizing: border-box; border: 2px solid var(--accent); border-radius: 8px; background: var(--soft); opacity: .6; pointer-events: none; }
+.orca-drop-line { border: 0; border-radius: 1px; background: var(--accent); opacity: 1; }
 body.orca-dragging { user-select: none; -webkit-user-select: none; cursor: grabbing; }
 body.orca-dragging .orca-edit-preview iframe, #orca-panes[data-resizing] .orca-edit-preview iframe { pointer-events: none; }
 .orca-dest-pop { width: 320px; max-height: calc(100vh - 32px); padding: 8px; gap: 8px; }

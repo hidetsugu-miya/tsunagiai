@@ -4143,7 +4143,7 @@ mod tests {
                 "default",
                 (false, None, false, false),
                 SkillMode::Default,
-                vec!["db-query", "db-connect", "teammates"],
+                vec!["db-query", "db-connect", "teammates", "project-groups"],
             ),
             (
                 "--db-remote",
