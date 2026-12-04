@@ -3,6 +3,7 @@
 import type { AiUsageAll } from "./bindings/AiUsageAll";
 import type { MergedAntigravity } from "./bindings/MergedAntigravity";
 import type { MergedClaudeAccount } from "./bindings/MergedClaudeAccount";
+import type { SessionUsage } from "./bindings/SessionUsage";
 import { getClaude } from "./claude.js";
 import { $, el, span, tag } from "./dom.js";
 import { periodMs } from "./e2e-timers.js";
@@ -33,6 +34,12 @@ function formatReset(unixSecs: number): string {
   return `${pad2(d.getMonth() + 1)}/${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
 }
 
+// Local `HH:MM` from Unix seconds.
+function formatTime(unixSecs: number): string {
+  const d = new Date(unixSecs * 1000);
+  return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+}
+
 // Reads `ai_usage_all` and draws it; a failure leaves what was drawn. Nothing is read while the window is hidden or the read before is not back.
 export async function refreshAiUsage() {
   if (document.hidden || reading) return;
@@ -59,10 +66,26 @@ interface Shown {
   machines: string[];
   usedPercent: number;
   resetsAt: number;
+  session: SessionUsage | null;
 }
 
-const claudeShown = (a: MergedClaudeAccount): Shown => ({ ...a, key: `claude:${a.accountUuid}`, kind: "claude", name: a.profiles.length ? a.profiles.join("・") : a.email });
-const antigravityShown = (a: MergedAntigravity): Shown => ({ ...a, key: "antigravity", kind: "antigravity", name: "Antigravity", email: "", plan: null, profiles: [] });
+const claudeShown = (a: MergedClaudeAccount): Shown => ({
+  ...a,
+  key: `claude:${a.accountUuid}`,
+  kind: "claude",
+  name: a.profiles.length ? a.profiles.join("・") : a.email,
+  session: a.session ?? null,
+});
+const antigravityShown = (a: MergedAntigravity): Shown => ({
+  ...a,
+  key: "antigravity",
+  kind: "antigravity",
+  name: "Antigravity",
+  email: "",
+  plan: null,
+  profiles: [],
+  session: null,
+});
 
 // The tiles in order: every Claude account, then Antigravity. An account that is gone (or expired, which Rust leaves out) has no tile.
 const shownAll = (): Shown[] => (all ? [...all.claudeAccounts.map(claudeShown), ...(all.antigravity ? [antigravityShown(all.antigravity)] : [])] : []);
@@ -75,7 +98,7 @@ function loggedInEmail(): string {
 
 const isLoggedIn = (s: Shown) => s.kind === "claude" && loggedInEmail() !== "" && s.email.toLowerCase() === loggedInEmail();
 
-const hot = (s: Shown) => (s.usedPercent >= HOT ? " hot" : "");
+const hot = (pct: number) => (pct >= HOT ? " hot" : "");
 
 // Hides #orca-dock when every section inside it is hidden, and shows it as soon as one is shown.
 export function syncOrcaDock() {
@@ -99,7 +122,18 @@ function tileOf(s: Shown) {
   const name = span("ai-name", "");
   name.append(span("ai-name-text", s.name));
   if (login) name.append(tag("i", "ai-login"));
-  tile.append(icon, name, span(`ai-pct${hot(s)}`, `${s.usedPercent}%`), span("ai-reset", formatReset(s.resetsAt)));
+  const row = el("ai-row");
+  row.append(icon, name, span(`ai-pct${hot(s.usedPercent)}`, `${s.usedPercent}%`), span("ai-reset", formatReset(s.resetsAt)));
+  tile.append(row);
+  if (s.session) {
+    const sub = el("ai-sub");
+    sub.append(
+      span("ai-sub-label", "5時間"),
+      span(`ai-pct${hot(s.session.usedPercent)}`, `${s.session.usedPercent}%`),
+      span("ai-reset", formatTime(s.session.resetsAt)),
+    );
+    tile.append(sub);
+  }
   tile.onclick = () => (openKey === s.key ? closeUsagePopup() : openPopup(s.key));
   return tile;
 }
@@ -134,10 +168,18 @@ function popupOf(s: Shown) {
     head.push(el("popup-plan", s.plan ? `Claude ・ ${s.plan} プラン` : "Claude"));
     head.push(isLoggedIn(s) ? tag("span", "status ok", "ログイン中") : tag("span", "status off", "未使用"));
   }
+  const sessionRow = s.session
+    ? (() => {
+        const val = span("popup-kv-val", "");
+        val.append(tag("b", hot(s.session.usedPercent).trim(), `${s.session.usedPercent}%`), span("popup-kv-reset", `${formatTime(s.session.resetsAt)} まで`));
+        return [kv("5時間", val)];
+      })()
+    : [];
   const week = span("popup-kv-val", "");
-  week.append(tag("b", hot(s).trim(), `${s.usedPercent}%`));
+  week.append(tag("b", hot(s.usedPercent).trim(), `${s.usedPercent}%`));
   const rows = el("popup-kv");
   rows.append(
+    ...sessionRow,
     kv("Week", week),
     kv("Limit", formatReset(s.resetsAt)),
     ...(s.kind === "claude" ? [kv("プロファイル", s.profiles.length ? s.profiles.join("・") : NONE)] : []),

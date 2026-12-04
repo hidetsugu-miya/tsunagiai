@@ -64,9 +64,9 @@ function subscriptionRow(c: Claude) {
       return itemRow({ avatar, name, meta, status: ["ok", "ログイン中"] });
     }
     case "loggedOut":
-      return itemRow({ name, meta: ["ログインしていません。ターミナルで ", code("claude auth login"), " を実行してください"], warn: true, status: ["warn", "未ログイン"] });
+      return itemRow({ name, meta: "ログインしていません", warn: true, status: ["warn", "未ログイン"] });
     case "missing":
-      return itemRow({ name, meta: "Claude Code が見つかりません。入れると、Slack のメッセージを要約して Todo にしたり、メールを要約したりできます", status: ["off", "未導入"] });
+      return itemRow({ name, meta: "Claude Code が見つかりません", status: ["off", "未導入"] });
     default:
       return itemRow({ name, meta: c.message, warn: true, status: ["warn", "確認できません"] });
   }

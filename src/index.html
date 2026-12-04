@@ -60,7 +60,7 @@
     <div id="mail-area">
     <main id="main">
       <section id="login" hidden>
-        <button id="login-button">Google でログイン</button>
+        <button id="login-button" type="button" class="text-btn primary">Google でログイン</button>
       </section>
       <div id="inbox-state" hidden></div>
       <div id="threads" hidden>
@@ -227,7 +227,6 @@
           </header>
           <div id="todo-main">
             <form id="todo-token" hidden>
-              <p>Todoist の設定の「連携」にある個人 API トークンを入力してください。トークンは OS の資格情報の保管場所（macOS はキーチェーン、Windows は資格情報マネージャー）に保存し、画面には表示しません。</p>
               <div class="row">
                 <input id="todo-token-input" type="password" autocomplete="off" aria-label="Todoist の API トークン" placeholder="API トークン">
                 <button class="text-btn">保存</button>
@@ -324,8 +323,15 @@
           <h2>
             <span class="logo todoist"><svg data-svg="check"></svg></span>Todoist
           </h2>
+          <button id="todoist-help" class="icon-btn" type="button" data-hint aria-label="Todoist の接続方法" aria-expanded="false">
+            <svg data-svg="help"></svg>
+          </button>
         </div>
         <div id="todoist-items"></div>
+        <form id="todoist-add" class="card-add" hidden>
+          <input id="todoist-token-input" type="password" autocomplete="off" aria-label="Todoist の API トークン" placeholder="API トークン">
+          <button id="todoist-add-button" class="text-btn primary">追加</button>
+        </form>
       </section>
       <div id="settings-panel-slack" role="tabpanel" aria-labelledby="settings-tab-slack" hidden>
       <section class="card">
@@ -339,7 +345,7 @@
         </div>
         <div id="slack-workspaces"></div>
         <form id="slack-token" class="card-add">
-          <input id="slack-token-input" type="password" autocomplete="off" aria-label="Slack の User OAuth Token" placeholder="User OAuth Token（xoxp-…）">
+          <input id="slack-token-input" type="password" autocomplete="off" aria-label="Slack の User OAuth Token" placeholder="User OAuth Token">
           <button class="text-btn">追加</button>
         </form>
       </section>
@@ -360,7 +366,7 @@
         <div id="slack-socket-items"></div>
         <form id="slack-socket-form" class="card-add">
           <select id="slack-socket-team" aria-label="ワークスペース"></select>
-          <input id="slack-socket-token" type="password" autocomplete="off" aria-label="Slack の App-Level Token" placeholder="App-Level Token（xapp-…）">
+          <input id="slack-socket-token" type="password" autocomplete="off" aria-label="Slack の App-Level Token" placeholder="App-Level Token">
           <button class="text-btn">登録</button>
         </form>
       </section>
@@ -410,7 +416,7 @@
         </div>
         <div id="claude-items" role="radiogroup" aria-label="接続方式"></div>
         <form id="claude-key" class="card-add" hidden>
-          <input id="claude-key-input" type="password" autocomplete="off" aria-label="API キー" placeholder="API キー（sk-ant-…）">
+          <input id="claude-key-input" type="password" autocomplete="off" aria-label="API キー" placeholder="API キー">
           <button class="text-btn primary">確認して保存</button>
         </form>
       </section>

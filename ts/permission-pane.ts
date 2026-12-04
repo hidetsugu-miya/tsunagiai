@@ -76,7 +76,7 @@ export function openPermissionPane(w: Workspace, missing: string[]) {
   input.autocomplete = "off";
   input.required = true;
   input.setAttribute("aria-label", "Slack の User OAuth Token");
-  input.placeholder = "User OAuth Token（xoxp-…）";
+  input.placeholder = "User OAuth Token";
   const submit = tag("button", "text-btn", "貼り直す");
   const form = tag("form", "card-add");
   form.append(input, submit);

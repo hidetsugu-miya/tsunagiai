@@ -195,7 +195,9 @@ This keeps a color-scheme change to one place, the variables (v0.13.6 unified th
 ### Use the existing parts for buttons and popups
 
 Use `.text-btn` for a text button, `.icon-btn` for an icon-only button (its `aria-label` becomes the tooltip), `.chip` for a small value, and the same frame and shadow as `#account-popup` for a floating window.
+Drag indicators (`.drag-ghost`, `.orca-file-drag`) are separate from floating popups and share the same border and shadow (`1px solid var(--chip-line)` and `0 4px 14px var(--shadow-drag)`).
 If each screen makes its own button shape, the look does not match.
+The exceptions are compact inline controls that would crowd their row as a full icon button: the title edit button `✎` (`.orca-active-edit`) and the formation tab close `×` (`.formation-tab-close`).
 
 ```html
 <!-- Good -->
@@ -208,6 +210,7 @@ If each screen makes its own button shape, the look does not match.
 
 Use 8px for an icon button, 12px for a card and a popup, and half the height (round ends) for an input and a text button.
 If the radii do not match, the parts look scattered on one screen.
+The exceptions are the round send arrow (`.icon-btn.chat-send-icon`, `50%`) and the SQL buttons (`.database-sql-btn`, `6px`).
 
 ```css
 /* Good */
@@ -247,7 +250,7 @@ Bad:  paragraphs of steps and scopes shown above the input
 A placeholder or a line of text that explains what to type, gives an example, or says what a button does is help text, and a screen shows none (at the owner's instruction, 2026-11-08).
 A placeholder that only names the field (`API トークン`, `スレッドに返信`) is not help text.
 Where a card has the `?` hint, steps and notes go there; anywhere else they are left out.
-The existing help text (such as `src/index.html:390`) goes when its screen is next changed.
+The existing help text goes when its screen is next changed.
 
 ```text
 Good: an empty request field in the Claude pane, with the send button beside it

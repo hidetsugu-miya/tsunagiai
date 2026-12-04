@@ -86,6 +86,9 @@ export const historyIds = new Map<string, string>();
 
 // Set when a load answers: until then the list shows the loading note.
 let inboxLoaded = false;
+// Whether the latest load found neither a Google account nor an iCloud account.
+let noAccount = false;
+export const hasNoAccount = () => noAccount;
 
 // A load that failed (the call, or an account in its answer) is repeated by the sync round at `nextReload`, and at once by the button of the failure display.
 // The wait doubles after each failure, from 60 seconds up to 5 minutes, and a load that works clears it.
@@ -189,13 +192,17 @@ export async function load() {
     const inbox = await invoke("inbox");
     if (seq !== loadSeq) return;
     // `inbox.accounts` holds the Google accounts only: the login screen is for an owner with no account of either kind (M-13).
-    const noAccount = inbox.accounts.length === 0 && (await invoke("icloud_accounts")).length === 0;
+    const empty = inbox.accounts.length === 0 && (await invoke("icloud_accounts")).length === 0;
     if (seq !== loadSeq) return;
+    noAccount = empty;
     failed = Object.keys(inbox.failed).length > 0;
     loadFailure = failed ? Object.entries(inbox.failed).map(([a, m]) => `${a}: ${m}`).join("、") : null;
     inboxLoaded = true;
     renderAccounts(inbox);
-    if (noAccount) return show("login");
+    if (noAccount) {
+      if (currentScreen() === "mail") show("login");
+      return;
+    }
     historyIds.clear();
     for (const [account, id] of Object.entries(inbox.historyIds)) historyIds.set(account, id);
     drawThreads(inbox);

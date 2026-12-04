@@ -16,7 +16,7 @@ import { bumpSlackList, setSlackWorkspaces } from "./slack-workspaces.js";
 import { forgetEmojiCatalogs } from "./slack-emoji-picker.js";
 import { workspaceColor } from "./slack-view.js";
 import { updateAddMode } from "./todo-add.js";
-import { showTokenForm } from "./todo.js";
+import { showTokenForm, verifyTodoistToken } from "./todo.js";
 import { loadPromptState } from "./todo-prompt.js";
 import { showConsentCard } from "./formation-consent-settings.js";
 import { showOrcaPairingCard } from "./orca-pairing-settings.js";
@@ -284,12 +284,13 @@ async function loadCalendarCard() {
   renderCalendarCard();
 }
 
-// Whether Todoist has a token, as the Todoist card shows it; null until read. The token form stays on the Todo screen.
+// Whether Todoist has a token, as the Todoist card shows it; null until read.
 let todoistConnected: boolean | null = null;
-// Only the latest read, and no read that began before an unlink, may draw the card.
+// Only the latest read, and no read that began before an unlink or a token save, may draw the card.
 let todoistSeq = 0;
 
 function renderTodoistCard() {
+  $("todoist-add").hidden = todoistConnected !== false;
   if (todoistConnected === null) return $("todoist-items").replaceChildren();
   let row: HTMLElement;
   if (todoistConnected) {
@@ -301,7 +302,7 @@ function renderTodoistCard() {
       confirmUnlink(unlink, "Todoist", "トークンをつなぎAIから削除します。Todoist のタスクは残ります。", unlinkTodoist);
     row = itemRow({ name: "Todoist", meta: "", status: ["ok", "接続済み"], actions: [unlink] });
   } else {
-    row = itemRow({ name: "Todoist", meta: "Todo 画面でトークンを入力します", status: ["off", "未接続"] });
+    row = itemRow({ name: "Todoist", meta: "", status: ["off", "未接続"] });
   }
   $("todoist-items").replaceChildren(row);
 }
@@ -374,6 +375,64 @@ export function initSettings() {
     selectSettingsTab(next);
     $(`settings-tab-${next}`).focus();
   };
+  $("todoist-add").onsubmit = async (e) => {
+    e.preventDefault();
+    const button = $<HTMLButtonElement>("todoist-add-button");
+    if (button.disabled) return;
+    const input = $<HTMLInputElement>("todoist-token-input");
+    const token = input.value.trim();
+    if (!token) return;
+    // The token is never shown: the field is emptied as soon as it is read.
+    input.value = "";
+    input.disabled = true;
+    button.disabled = true;
+    try {
+      try {
+        await invoke("todoist_save_token", { token });
+      } catch (err) {
+        return showFailure("settings", err);
+      }
+      let ok: boolean;
+      try {
+        ok = await verifyTodoistToken();
+      } catch (err) {
+        todoistSeq++;
+        todoistConnected = true;
+        renderTodoistCard();
+        return showFailure("settings", err);
+      }
+      if (ok) {
+        todoistSeq++;
+        todoistConnected = true;
+        renderTodoistCard();
+      } else {
+        try {
+          await invoke("todoist_disconnect");
+        } catch (err) {
+          logError("settings", err);
+        }
+        todoistSeq++;
+        todoistConnected = false;
+        renderTodoistCard();
+        showFailure("settings", "トークンを確認できませんでした。もう一度入力してください");
+      }
+    } finally {
+      input.disabled = false;
+      button.disabled = false;
+    }
+  };
+  $("todoist-help").onclick = (e) =>
+    toggleHint(
+      e.currentTarget as Element,
+      hintPopup(
+        "Todoist の接続方法",
+        [
+          ["Todoist の設定の「連携」で、個人 API トークンを表示する"],
+          ["トークンを下の欄に貼って「追加」を押す"],
+        ],
+        "トークンは OS の資格情報の保管場所に入れ、画面には出しません",
+      ),
+    );
   $("slack-token").onsubmit = async (e) => {
     e.preventDefault();
     const input = $<HTMLInputElement>("slack-token-input");

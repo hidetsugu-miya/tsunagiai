@@ -53,7 +53,7 @@ export function mailAttachments(zone: HTMLElement, strip: HTMLElement, open: HTM
     strip.replaceChildren(
       ...held.map((f) => {
         const chip = tag("span", "mail-attach-chip");
-        const x = tag("button", "mail-reply-chip-x");
+        const x = tag("button", "icon-btn mail-reply-chip-x");
         x.type = "button";
         x.setAttribute("aria-label", `${f.name} を外す`);
         x.innerHTML = CLOSE_SVG;
