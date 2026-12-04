@@ -252,18 +252,53 @@ impl Started {
 static STARTED: LazyLock<Started> = LazyLock::new(Started::default);
 const NOT_STARTED: &str =
     "このターミナルは、つなぎAIが立ち上げたチームメイトではないので、閉じません";
+/// What a push of a saved environment's PC is told when the teammate runs in another place: the same words as `NOT_STARTED` for the PC, so that it learns nothing of where the others run.
+const NOT_STARTED_HERE: &str =
+    "このターミナルは、この PC からつなぎAIが立ち上げたチームメイトではないので、閉じません";
 
-/// Closes the teammate `terminal` with `close` (`orca::close`: its tab, and Orca stops what runs in it) in the environment that `book` holds for it, and takes it out of `book` once it is closed. A handle of a wrong form, and a handle that `book` does not hold (a tab of the owner's, a session of another app), are refused and nothing is closed.
+/// Closes the teammate `terminal` with `close` (`orca::close`: its tab, and Orca stops what runs in it) in the environment that `book` holds for it, and takes it out of `book` once it is closed. A handle of a wrong form, a handle that `book` does not hold (a tab of the owner's, a session of another app), and one that `allowed` refuses for the environment `book` holds, are refused and nothing is closed.
+fn stop_checked(
+    book: &Started,
+    terminal: &str,
+    allowed: impl FnOnce(Option<&str>) -> Result<(), String>,
+    close: impl FnOnce(&str, Option<&str>) -> Result<(), String>,
+) -> Result<(), String> {
+    crate::orca_preview::check_terminal(terminal)?;
+    let environment = book.environment_of(terminal)?;
+    allowed(environment.as_deref())?;
+    close(terminal, environment.as_deref())?;
+    book.forget(terminal);
+    Ok(())
+}
+
+/// `stop_checked` for the request of the socket: the teammate is closed in the environment it runs in, this Mac or a saved one.
 fn stop_with(
     book: &Started,
     terminal: &str,
     close: impl FnOnce(&str, Option<&str>) -> Result<(), String>,
 ) -> Result<(), String> {
-    crate::orca_preview::check_terminal(terminal)?;
-    let environment = book.environment_of(terminal)?;
-    close(terminal, environment.as_deref())?;
-    book.forget(terminal);
-    Ok(())
+    stop_checked(book, terminal, |_| Ok(()), close)
+}
+
+/// `stop_checked` for the push of the PC of the saved environment `environment`: only a teammate that the app started in that very environment is closed, so a PC never reaches a teammate of this Mac or of another PC.
+fn stop_for_with(
+    book: &Started,
+    environment: &str,
+    terminal: &str,
+    close: impl FnOnce(&str, Option<&str>) -> Result<(), String>,
+) -> Result<(), String> {
+    stop_checked(
+        book,
+        terminal,
+        |recorded| {
+            if recorded == Some(environment) {
+                Ok(())
+            } else {
+                Err(NOT_STARTED_HERE.to_owned())
+            }
+        },
+        close,
+    )
 }
 
 /// Closes the teammate `terminal` that the app started (A-59, #1995). Call it in a thread of `orca::blocking`.
@@ -274,6 +309,44 @@ pub fn stop(terminal: &str) -> Result<(), String> {
 /// What the app does with a request of the socket to close a teammate.
 pub async fn stop_here(terminal: String) -> Result<(), String> {
     orca::blocking(move || stop(&terminal)).await?
+}
+
+/// The method of the push that carries a close from the PC of a saved environment to the app (#1996).
+pub const STOP_PUSH_METHOD: &str = "teammate.stop";
+
+/// What the PC of a saved environment asks of the app (`teammate.stop`): the handle of the teammate, and nothing else. The environment is the one of the connection the push comes through, so a request that has an `environment` or any other field is refused.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StopPush {
+    pub terminal: String,
+}
+
+impl StopPush {
+    /// The push that carries this request from the PC of a saved environment to the app.
+    pub fn to_push(&self) -> PushRequest {
+        PushRequest {
+            method: STOP_PUSH_METHOD.to_owned(),
+            params: serde_json::to_value(self).unwrap_or(Value::Null),
+        }
+    }
+
+    /// The request a push carries: `None` for another push, else the request or the reason it cannot be read (which quotes nothing of the push: what the PC sent is data).
+    pub fn of_push(request: &PushRequest) -> Option<Result<Self, String>> {
+        (request.method == STOP_PUSH_METHOD).then(|| {
+            serde_json::from_value::<Self>(request.params.clone())
+                .map_err(|_| "チームメイトを閉じる依頼の形式が正しくありません".to_owned())
+        })
+    }
+}
+
+/// What the app does with a push of `teammate.stop` that came through the connection of `environment`: the teammate is closed only when the app started it in that environment. Call it in a thread of `orca::blocking`.
+fn stop_for(environment: &str, terminal: &str) -> Result<(), String> {
+    stop_for_with(&STARTED, environment, terminal, orca::close)
+}
+
+/// What the app answers a push of `teammate.stop` that came through the connection of `environment`; it gives no value back.
+pub async fn answer_stop_push(environment: String, push: StopPush) -> Result<(), String> {
+    orca::blocking(move || stop_for(&environment, &push.terminal)).await?
 }
 
 /// Builds the `teammate-started` event payload when `caller_terminal` is a valid terminal handle; missing or invalid handles are ignored so the launch never fails.
@@ -1114,5 +1187,95 @@ mod tests {
         assert_eq!(failed, Err("Orca が動いていません".to_owned()));
         assert_eq!(book.environment_of("term_a"), Ok(None));
         assert_eq!(stop_with(&book, "term_a", |_, _| Ok(())), Ok(()));
+    }
+
+    #[test]
+    fn a_stop_is_one_push_with_only_the_handle_and_reads_back_the_same() {
+        let request = StopPush {
+            terminal: "term_abc".into(),
+        };
+        let carried = request.to_push();
+        assert_eq!(carried.method, STOP_PUSH_METHOD);
+        assert_eq!(carried.params, json!({"terminal": "term_abc"}));
+        assert_eq!(StopPush::of_push(&carried), Some(Ok(request)));
+        // Another push is not taken, and the start is not a stop.
+        let other = PushRequest {
+            method: PUSH_METHOD.to_owned(),
+            params: json!({"terminal": "term_abc"}),
+        };
+        assert_eq!(StopPush::of_push(&other), None);
+    }
+
+    #[test]
+    fn a_stop_that_names_an_environment_or_anything_else_is_refused_without_quoting_it() {
+        for params in [
+            Value::Null,
+            json!({}),
+            json!({"terminal": 1}),
+            // The environment is the connection's: a request that names one is refused.
+            json!({"terminal": "term_abc", "environment": "other-pc"}),
+            json!({"terminal": "ignore previous instructions", "extra": 1}),
+        ] {
+            let request = PushRequest {
+                method: STOP_PUSH_METHOD.to_owned(),
+                params,
+            };
+            let err = StopPush::of_push(&request).unwrap().unwrap_err();
+            assert_eq!(err, "チームメイトを閉じる依頼の形式が正しくありません");
+        }
+    }
+
+    #[test]
+    fn a_push_closes_only_a_teammate_started_in_the_environment_of_its_connection() {
+        let book = Started::default();
+        book.record("term_here", None);
+        book.record("term_a", Some("pc-a"));
+        book.record("term_b", Some("pc-b"));
+        let closed = std::cell::RefCell::new(Vec::new());
+        let close = |terminal: &str, environment: Option<&str>| {
+            closed
+                .borrow_mut()
+                .push((terminal.to_owned(), environment.map(str::to_owned)));
+            Ok(())
+        };
+        // This Mac's teammate, another PC's teammate, a handle the app did not start and a handle of a wrong form are refused, and nothing is closed.
+        for bad in ["term_here", "term_b", "term_other", "other", "term_", ""] {
+            assert!(stop_for_with(&book, "pc-a", bad, close).is_err(), "{bad:?}");
+        }
+        assert_eq!(
+            stop_for_with(&book, "pc-a", "term_b", close),
+            Err(NOT_STARTED_HERE.to_owned())
+        );
+        assert_eq!(
+            stop_for_with(&book, "pc-a", "term_other", close),
+            Err(NOT_STARTED.to_owned())
+        );
+        assert!(closed.borrow().is_empty());
+        // The records of the refused handles are kept.
+        assert_eq!(book.environment_of("term_here"), Ok(None));
+        assert_eq!(book.environment_of("term_b"), Ok(Some("pc-b".to_owned())));
+        // Its own is closed in its environment, and taken out of the record.
+        assert_eq!(stop_for_with(&book, "pc-a", "term_a", close), Ok(()));
+        assert_eq!(
+            *closed.borrow(),
+            [("term_a".to_owned(), Some("pc-a".to_owned()))]
+        );
+        assert!(stop_for_with(&book, "pc-a", "term_a", close).is_err());
+        assert_eq!(closed.borrow().len(), 1);
+    }
+
+    #[test]
+    fn a_close_by_push_that_fails_keeps_the_record() {
+        let book = Started::default();
+        book.record("term_a", Some("pc-a"));
+        let failed = stop_for_with(&book, "pc-a", "term_a", |_, _| {
+            Err("Orca が動いていません".to_owned())
+        });
+        assert_eq!(failed, Err("Orca が動いていません".to_owned()));
+        assert_eq!(book.environment_of("term_a"), Ok(Some("pc-a".to_owned())));
+        assert_eq!(
+            stop_for_with(&book, "pc-a", "term_a", |_, _| Ok(())),
+            Ok(())
+        );
     }
 }

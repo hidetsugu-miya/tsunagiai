@@ -535,8 +535,10 @@ struct TeammateStopArgs {
     terminal: String,
 }
 
-/// What `teammate_stop` answers on the PC of a saved environment: the push that closes a teammate is not there yet (#1995).
-const TEAMMATE_STOP_FROM_PC: &str = "この PC からは閉じられません";
+/// The error of `teammate_stop` on the PC of a saved environment: the reason of the push (fixed words of ours, or the app's own refusal), and that nothing was stopped on this PC (#1996).
+fn teammate_stop_push_failed(reason: &str) -> String {
+    format!("つなぎAIにチームメイトを閉じるよう頼めませんでした: {reason}。この PC では何も止めていません")
+}
 
 /// What `teammate_stop` says after the tab is closed: Orca stopped what ran in it, so no signal is to be sent to a process.
 const TEAMMATE_STOP_NOTE: &str = "the teammate's tab is closed and Orca stopped the session in it; never send a signal to its process, and do not send it any more messages";
@@ -1471,7 +1473,7 @@ impl Tsunagiai {
     }
 
     #[tool(
-        description = "Close a teammate that the app started with teammate_start or project_group_start (A-59): its tab of the development screen is closed and Orca stops the Claude Code session in it. terminal is the handle that the start answered (`terminal`). Only a teammate that the running app started is closed: any other handle (a tab of the owner's, a teammate of an earlier run of the app) is refused, and so is a handle of a wrong form. Close it with this tool and never send a signal to the process of a session (kill, SIGTERM): the app closes the tab, and Orca stops what runs in it. Not offered a saved environment's PC yet: from there it fails. Answers {terminal, closed: true, note}. It fails, in Japanese, when the handle is not one the app started, when Orca is not running or cannot close it, or when the app is not running or not connected.",
+        description = "Close a teammate that the app started with teammate_start or project_group_start (A-59): its tab of the development screen is closed and Orca stops the Claude Code session in it. terminal is the handle that the start answered (`terminal`). Only a teammate that the running app started is closed: any other handle (a tab of the owner's, a teammate of an earlier run of the app) is refused, and so is a handle of a wrong form. Close it with this tool and never send a signal to the process of a session (kill, SIGTERM): the app closes the tab, and Orca stops what runs in it. On the PC of a saved environment it asks the app through its connection (push), which closes only a teammate that it started in that environment, and it stops nothing on that PC itself. Answers {terminal, closed: true, note}. It fails, in Japanese, when the handle is not one the app started, when Orca is not running or cannot close it, or when the app is not running or not connected.",
         annotations(destructive_hint = true)
     )]
     async fn teammate_stop(
@@ -1479,15 +1481,22 @@ impl Tsunagiai {
         Parameters(a): Parameters<TeammateStopArgs>,
     ) -> Result<String, String> {
         if formation_server::is_remote_pc(&self.dir) {
-            return Err(TEAMMATE_STOP_FROM_PC.to_owned());
-        }
-        screen_bridge::request_app(
-            &self.dir,
-            &ScreenRequest::TeammateStop {
+            orca_preview::check_terminal(&a.terminal)?;
+            let push = teammate::StopPush {
                 terminal: a.terminal.clone(),
-            },
-        )
-        .await?;
+            };
+            formation_server::push_to_daemon_result(&self.dir, &push.to_push())
+                .await
+                .map_err(|reason| teammate_stop_push_failed(&reason))?;
+        } else {
+            screen_bridge::request_app(
+                &self.dir,
+                &ScreenRequest::TeammateStop {
+                    terminal: a.terminal.clone(),
+                },
+            )
+            .await?;
+        }
         json(&serde_json::json!({
             "terminal": a.terminal,
             "closed": true,
@@ -3043,15 +3052,61 @@ mod tests {
         }
 
         #[tokio::test]
-        async fn on_the_pc_of_a_saved_environment_a_stop_is_refused_and_asks_nobody() {
+        async fn on_the_pc_of_a_saved_environment_a_stop_is_pushed_and_never_goes_to_the_socket() {
             let server = server("stop-pc", true);
-            let error = server
+            let seen = app(
+                &server,
+                ScreenAnswer {
+                    ok: true,
+                    ..ScreenAnswer::default()
+                },
+            );
+            let pushed = daemon(&server, r#"{"ok":true}"#);
+            let answer = server
                 .teammate_stop(Parameters(TeammateStopArgs {
                     terminal: "term_abc".into(),
                 }))
                 .await
-                .unwrap_err();
-            assert_eq!(error, "この PC からは閉じられません");
+                .unwrap();
+            let value: serde_json::Value = serde_json::from_str(&answer).unwrap();
+            assert_eq!(value["terminal"], "term_abc");
+            assert_eq!(value["closed"], true);
+            assert!(value["note"]
+                .as_str()
+                .unwrap()
+                .contains("never send a signal"));
+            let sent: serde_json::Value = serde_json::from_str(&pushed.lock().unwrap()[0]).unwrap();
+            assert_eq!(
+                sent,
+                serde_json::json!({"method": "teammate.stop", "params": {"terminal": "term_abc"}})
+            );
+            assert!(seen.lock().unwrap().is_empty());
+            std::fs::remove_dir_all(&server.dir).unwrap();
+        }
+
+        #[tokio::test]
+        async fn on_the_pc_of_a_saved_environment_a_refused_stop_no_daemon_and_a_wrong_handle_are_errors(
+        ) {
+            let server = server("stop-pc-errors", true);
+            let stop = |terminal: &str| {
+                server.teammate_stop(Parameters(TeammateStopArgs {
+                    terminal: terminal.into(),
+                }))
+            };
+            let error = stop("term_abc").await.unwrap_err();
+            assert!(error.contains("サーバーが動いていません"), "{error}");
+            assert!(error.contains("何も止めていません"), "{error}");
+            let pushed = daemon(
+                &server,
+                r#"{"ok":false,"error":"このターミナルは、つなぎAIが立ち上げたチームメイトではないので、閉じません"}"#,
+            );
+            let error = stop("term_abc").await.unwrap_err();
+            assert!(error.contains("チームメイトではないので"), "{error}");
+            assert!(error.contains("何も止めていません"), "{error}");
+            // A handle of a wrong form is refused before anything is pushed.
+            let before = pushed.lock().unwrap().len();
+            assert!(stop("not-a-handle").await.is_err());
+            assert_eq!(pushed.lock().unwrap().len(), before);
             std::fs::remove_dir_all(&server.dir).unwrap();
         }
 

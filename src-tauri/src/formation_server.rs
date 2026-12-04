@@ -98,6 +98,14 @@ const TEAMMATE_ACK_TIMEOUT: Duration = TEAMMATE_ACK;
 const TEAMMATE_ACK_TIMEOUT: Duration = Duration::from_secs(2);
 /// How long `Hub::push` takes in all for a `teammate.start`.
 const TEAMMATE_WAIT: Duration = Duration::from_secs(105);
+/// How long the daemon waits for the app's answer to a `teammate.stop` (A-59, #1996): the check of the environment and the two runs of the CLI of `orca::close` (`orca::READ_TIMEOUT` each) fit, with room to spare.
+const TEAMMATE_STOP_ACK: Duration = Duration::from_secs(50);
+#[cfg(not(test))]
+const TEAMMATE_STOP_ACK_TIMEOUT: Duration = TEAMMATE_STOP_ACK;
+#[cfg(test)]
+const TEAMMATE_STOP_ACK_TIMEOUT: Duration = Duration::from_secs(2);
+/// How long `Hub::push` takes in all for a `teammate.stop`.
+const TEAMMATE_STOP_WAIT: Duration = Duration::from_secs(55);
 /// How long the daemon waits for the app's answer to a `project_group.start` (A-59, #1941): the app begins no list or launch after `teammate::GROUP_BUDGET`, and the last one takes the check of the environment, the list and the launch.
 const GROUP_START_ACK: Duration = crate::teammate::GROUP_TIMEOUT;
 #[cfg(not(test))]
@@ -616,7 +624,7 @@ struct PushWaits {
     whole: Duration,
 }
 
-/// The waits of `request`: `PUSH_ACK_TIMEOUT` and `PUSH_WAIT`, except for `db.query` (D-11, #1730), which may run a script/query, `mcp.auth_browser`, `teammate.start` (A-59, #1940), which starts a session, and `project_group.start` (A-59, #1941), which starts one in each project of a group. The daemon reads the method for this and nothing else of the request.
+/// The waits of `request`: `PUSH_ACK_TIMEOUT` and `PUSH_WAIT`, except for `db.query` (D-11, #1730), which may run a script/query, `mcp.auth_browser`, `teammate.start` (A-59, #1940), which starts a session, `teammate.stop` (A-59, #1996), which closes one, and `project_group.start` (A-59, #1941), which starts one in each project of a group. The daemon reads the method for this and nothing else of the request.
 fn waits(request: &PushRequest) -> PushWaits {
     if request.method == crate::database::query::QUERY_METHOD {
         PushWaits {
@@ -632,6 +640,11 @@ fn waits(request: &PushRequest) -> PushWaits {
         PushWaits {
             ack: TEAMMATE_ACK_TIMEOUT,
             whole: TEAMMATE_WAIT,
+        }
+    } else if request.method == crate::teammate::STOP_PUSH_METHOD {
+        PushWaits {
+            ack: TEAMMATE_STOP_ACK_TIMEOUT,
+            whole: TEAMMATE_STOP_WAIT,
         }
     } else if request.method == crate::teammate::GROUP_PUSH_METHOD {
         PushWaits {
@@ -2409,6 +2422,13 @@ mod tests {
         assert!(start.whole > start.ack);
         assert!(TEAMMATE_ACK > crate::orca::READ_TIMEOUT * 2 + crate::orca::WRITE_TIMEOUT);
         assert!(TEAMMATE_WAIT > TEAMMATE_ACK);
+        // `teammate.stop` waits for the check of the environment and the two runs of the CLI, and less than a start.
+        let stop = waits(&request(crate::teammate::STOP_PUSH_METHOD));
+        assert!(stop.ack > other.ack && stop.whole > other.whole);
+        assert!(stop.whole > stop.ack);
+        assert!(TEAMMATE_STOP_ACK > crate::orca::READ_TIMEOUT * 3);
+        assert!(TEAMMATE_STOP_WAIT > TEAMMATE_STOP_ACK);
+        assert!(TEAMMATE_STOP_ACK < TEAMMATE_ACK);
         // `project_group.start` waits for the longest start of a group: the budget and the last list and launch.
         let group = waits(&request(crate::teammate::GROUP_PUSH_METHOD));
         assert!(group.ack >= start.ack && group.whole > start.whole);

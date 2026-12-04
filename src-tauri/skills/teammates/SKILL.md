@@ -28,7 +28,7 @@ When a teammate's work is done, call teammate_stop(terminal). `terminal` is the 
 - It closes only a teammate that the running app started. Any other handle (a tab of the owner's, a teammate started before the app was last started) is refused: ask the owner to close that tab.
 - Never send a signal to the process of a session (kill, SIGTERM, and the like), and never ask the session to end itself so that its process dies. The tab is the way, and the signal leaves the tab behind.
 - Keep the handle from the answer; the tool takes no name. A closed teammate does not answer SendMessage any more.
-- On the PC of a saved environment, teammate_stop is not available yet: it says so, and the owner closes the tab.
+- On the PC of a saved environment, teammate_stop asks the app through its connection, and the app closes only a teammate that it started in that environment (one started from this Mac, or in another environment, is refused). It stops nothing on that PC itself.
 
 ## Start the whole group
 
