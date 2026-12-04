@@ -3646,6 +3646,35 @@ describe("orca: links in a terminal (A-8, A-12)", () => {
     await expect($('.menu[role="menu"]')).not.toExist();
     expect(await callsOf(check)).toEqual([]);
   });
+
+  it("opens an HTML path that a program wrapped with a newline and an indent of its own, from either row (#1929)", async () => {
+    await openStream("$ handoff\r\n  ファイル: /Users/alice/Desktop/reports/sample-projec\r\n  t-123/index.html", "index.html");
+    const full = "/Users/alice/Desktop/reports/sample-project-123/index.html";
+    const check = await mock("orca_term_path", [null, { kind: "outside", path: full, html: true }]);
+    const remoteHtml = await mock("orca_remote_html_open", null);
+    await clickPathOn("sample-projec", { metaKey: true });
+    expect(await waitForCalls(remoteHtml)).toEqual([{ path: full, environment: "Studio" }]);
+    expect(await callsOf(check)).toEqual([{ texts: ["/Users/alice/Desktop/reports/sample-projec", full], path: WORKTREE, environment: "Studio" }]);
+    await clickPathOn("index.html", { metaKey: true });
+    expect(await waitForCalls(remoteHtml, 2)).toEqual([
+      { path: full, environment: "Studio" },
+      { path: full, environment: "Studio" },
+    ]);
+  });
+
+  it("keeps two paths on two indented rows as two paths, and opens neither as one joined path (#1929)", async () => {
+    await openStream("$ ls\r\n  /Users/alice/a/one.html\r\n  /Users/alice/b/two.html", "two.html");
+    const one = "/Users/alice/a/one.html";
+    const two = "/Users/alice/b/two.html";
+    await mock("orca_term_path", [{ kind: "outside", path: one, html: true }, null]);
+    const remoteHtml = await mock("orca_remote_html_open", null);
+    await clickPathOn("one.html", { metaKey: true });
+    expect(await waitForCalls(remoteHtml)).toEqual([{ path: one, environment: "Studio" }]);
+    await mock("orca_term_path", [{ kind: "outside", path: two, html: true }]);
+    await mock("orca_remote_html_open", null);
+    await clickPathOn("two.html", { metaKey: true });
+    expect(await waitForCalls(remoteHtml)).toEqual([{ path: two, environment: "Studio" }]);
+  });
 });
 
 // A-17: the work pane split into panes. Rust decides what an operation does to the layout (unit tests); here the screen is checked: what it asks of `orca_panes`, and how it draws the layout the answer holds.

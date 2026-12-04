@@ -322,8 +322,15 @@ function useWebgl(term: XTerm) {
   }
 }
 
+// The 1-based cell range of one UTF-16 code unit of a terminal line, so wrapped and wide characters map back to exact xterm.js coordinates.
+type TermCell = { startX: number; endX: number; y: number };
+// A candidate path of a terminal line: its text and the cells of its first and last character.
+type PathSpan = { text: string; from: TermCell; to: TermCell };
+// A logical line with the 0-based buffer index of its first and last row.
+type LogicalLine = { text: string; cells: TermCell[]; first: number; last: number };
+
 // Collects the logical line containing the 1-based `bufferLineNumber` (joining `isWrapped` lines above and below), along with the 1-based cell range of each UTF-16 code unit so wrapped and wide characters map back to exact xterm.js coordinates (A-8, #1759).
-function readLogicalLine(term: XTerm, bufferLineNumber: number): { text: string; cells: { startX: number; endX: number; y: number }[] } | null {
+function readLogicalLine(term: XTerm, bufferLineNumber: number): LogicalLine | null {
   const buffer = term.buffer.active;
   const lineIndex = bufferLineNumber - 1;
   if (!buffer.getLine(lineIndex)) return null;
@@ -339,11 +346,13 @@ function readLogicalLine(term: XTerm, bufferLineNumber: number): { text: string;
   }
   const cell = buffer.getNullCell();
   const padCell = buffer.getNullCell();
-  const cells: { startX: number; endX: number; y: number }[] = [];
+  const cells: TermCell[] = [];
   let text = "";
+  let last = start;
   for (let y = start; text.length < 4096; y++) {
     const line = buffer.getLine(y);
     if (!line || (y > start && !line.isWrapped)) break;
+    last = y;
     const next = buffer.getLine(y + 1);
     for (let x = 0; x < line.length; x++) {
       line.getCell(x, cell);
@@ -360,7 +369,51 @@ function readLogicalLine(term: XTerm, bufferLineNumber: number): { text: string;
       for (let k = 0; k < str.length; k++) cells.push({ startX: x + 1, endX: x + width, y: y + 1 });
     }
   }
-  return { text, cells };
+  return { text, cells, first: start, last };
+}
+
+// A program that wraps its own output at a narrow width (Claude Code, say) ends each row with a newline of its own and indents the next one, so the rows are separate logical lines (A-8, #1929).
+// Collects up to `HARD_WRAP_REACH` indented logical lines on each side of the one at `line`, joins them with the indent and the trailing spaces dropped, and returns the candidate paths that run over a join and have a `/`, if they touch the row `bufferLineNumber`.
+// The candidates of one logical line are found by `findPathCandidates` on its own as before, so two paths on two rows stay two paths: the joined one is checked by `orca_term_path` and is no link when no such file is there.
+const HARD_WRAP_REACH = 3;
+const HARD_WRAP_MAX_CHARS = 1024;
+function findHardWrapped(term: XTerm, bufferLineNumber: number, line: LogicalLine): PathSpan[] {
+  const blank = (l: LogicalLine) => l.text.trim() === "";
+  if (blank(line)) return [];
+  const window = [line];
+  for (let i = 0; i < HARD_WRAP_REACH; i++) {
+    const head = window[0]!;
+    if (head.first === 0 || !/^\s/.test(head.text)) break;
+    const prev = readLogicalLine(term, head.first);
+    if (!prev || blank(prev)) break;
+    window.unshift(prev);
+  }
+  for (let i = 0; i < HARD_WRAP_REACH; i++) {
+    const tail = window[window.length - 1]!;
+    const next = readLogicalLine(term, tail.last + 2);
+    if (!next || blank(next) || !/^\s/.test(next.text)) break;
+    window.push(next);
+  }
+  if (window.length === 1) return [];
+  let text = "";
+  const cells: TermCell[] = [];
+  const joins: number[] = [];
+  for (const part of window) {
+    const lead = part.text.length - part.text.trimStart().length;
+    const end = part.text.trimEnd().length;
+    joins.push(text.length);
+    text += part.text.slice(lead, end);
+    for (let k = lead; k < end; k++) cells.push(part.cells[k]!);
+  }
+  const out: PathSpan[] = [];
+  for (const c of findPathCandidates(text)) {
+    if (!c.text.includes("/") || c.text.length > HARD_WRAP_MAX_CHARS) continue;
+    if (!joins.some((j) => j > 0 && c.start < j && j < c.end)) continue;
+    const from = cells[c.start];
+    const to = cells[c.end - 1];
+    if (from && to && from.y <= bufferLineNumber && bufferLineNumber <= to.y) out.push({ text: c.text, from, to });
+  }
+  return out;
 }
 
 function isPathCandidate(token: string): boolean {
@@ -500,7 +553,13 @@ function newInstance(source: TermSource, owner: string): Instance {
         callback(undefined);
         return;
       }
-      const candidates = findPathCandidates(line.text);
+      const candidates: PathSpan[] = [];
+      for (const c of findPathCandidates(line.text)) {
+        const from = line.cells[c.start];
+        const to = line.cells[c.end - 1];
+        if (from && to) candidates.push({ text: c.text, from, to });
+      }
+      candidates.push(...findHardWrapped(term, bufferLineNumber, line));
       if (candidates.length === 0) {
         callback(undefined);
         return;
@@ -521,11 +580,8 @@ function newInstance(source: TermSource, owner: string): Instance {
         for (const c of candidates) {
           const hit = resolved.get(c.text);
           if (!hit) continue;
-          const first = line.cells[c.start];
-          const last = line.cells[c.end - 1];
-          if (!first || !last) continue;
           links.push({
-            range: { start: { x: first.startX, y: first.y }, end: { x: last.endX, y: last.y } },
+            range: { start: { x: c.from.startX, y: c.from.y }, end: { x: c.to.endX, y: c.to.y } },
             text: c.text,
             activate: (event) => {
               if (!event.metaKey || event.ctrlKey || event.altKey || event.button !== 0 || !hit.html) return;
