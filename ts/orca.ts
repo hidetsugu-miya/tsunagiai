@@ -133,7 +133,7 @@ let selectionSeq = 0;
 let openProjects: OrcaProjectRef[] = [];
 // The last selected project in each persisted group (`group:{name}`), so clicking a group tab returns to it (A-58).
 const lastProjectInGroup = new Map<string, OrcaProjectRef>();
-// The persisted group tabs closed in this run. A reference whose list is not read cannot tell its group, so it is dropped once the list is read and the group is known (`forgetProjectTabs`); a selection of a project of the group, or a change of the groups, ends it.
+// The persisted group tabs closed in this run. A reference whose list is not read cannot tell its group, so it is dropped once the list is read and the group is known (`forgetProjectTabs`); a selection of a project of the group, or the end of the group (`onProjectGroupsChange`), ends it.
 const closedGroupTabs = new Set<string>();
 // The last selected project saved on disk (`orca-selection.json`, A-8, #1786, with the open projects, A-57).
 let savedSelection: Promise<OrcaSelection | null> | null = null;
@@ -3399,7 +3399,11 @@ export function initOrca() {
   });
   // The groups (A-58) change the list, the upper row tabs, the lower row multi-project tabs and the file pane: draw the whole screen again.
   onProjectGroupsChange(() => {
-    closedGroupTabs.clear();
+    // A closed tab ends with its group. While a list of an open project is not read, the groups of its projects cannot be told, so none ends.
+    if (openProjects.every((ref) => listRead(ref.environment))) {
+      const names = new Set([...groupMap(mix.worktrees).values()].map((g) => `group:${g.name}`));
+      for (const id of closedGroupTabs) if (!names.has(id)) closedGroupTabs.delete(id);
+    }
     if (!listShown()) return;
     draw();
   });

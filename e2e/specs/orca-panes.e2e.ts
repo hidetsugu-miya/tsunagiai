@@ -3329,8 +3329,9 @@ describe("orca: the groups of the projects (A-58)", () => {
     await mock("orca_overview", studioRead(beside([finished("mac-1")], [orcaWorktree("mac-1", "main")])));
     await showAgain();
     await browser.waitUntil(async () => {
-      const last = (await callsOf(saved)).at(-1) as { selection: { openProjects: unknown[] } } | undefined;
-      return last !== undefined && last.selection.openProjects.length === 0;
+      // The file is removed (a null selection) when no tab is open and none is selected.
+      const last = (await callsOf(saved)).at(-1) as { selection: { openProjects: unknown[] } | null } | undefined;
+      return last !== undefined && (last.selection?.openProjects.length ?? 0) === 0;
     });
     expect(await count("#orca-ptabs .orca-ptab")).toBe(0);
     await $("#orca-ptabbar .orca-pplus").click();
