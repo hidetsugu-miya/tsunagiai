@@ -381,19 +381,20 @@ const computed = {
   },
   orca_panes: ({ environment, project, tabs: all, away = [], op }) => {
     const key = JSON.stringify([environment, project]);
-    const live = all.filter((t) => !away.includes(t));
-    const prev = (orderIn[key] ?? []).filter((t) => live.includes(t));
-    const tabs = [...prev, ...live.filter((t) => !prev.includes(t))];
-    if (op?.kind === "reorder" && op.pane === "p1" && tabs.includes(op.tab)) {
+    const held = [...new Set([...all, ...away])];
+    const prev = (orderIn[key] ?? []).filter((t) => held.includes(t));
+    const saved = [...prev, ...held.filter((t) => !prev.includes(t))];
+    if (op?.kind === "reorder" && op.pane === "p1" && saved.includes(op.tab)) {
       if (op.before === null) {
-        tabs.splice(tabs.indexOf(op.tab), 1);
-        tabs.push(op.tab);
-      } else if (op.before !== op.tab && tabs.includes(op.before)) {
-        tabs.splice(tabs.indexOf(op.tab), 1);
-        tabs.splice(tabs.indexOf(op.before), 0, op.tab);
+        saved.splice(saved.indexOf(op.tab), 1);
+        saved.push(op.tab);
+      } else if (op.before !== op.tab && saved.includes(op.before)) {
+        saved.splice(saved.indexOf(op.tab), 1);
+        saved.splice(saved.indexOf(op.before), 0, op.tab);
       }
     }
-    orderIn[key] = tabs;
+    orderIn[key] = saved;
+    const tabs = saved.filter((t) => !away.includes(t));
     if (op?.kind === "select" && tabs.includes(op.tab)) selectedIn[key] = op.tab;
     const first = tabs[0] ?? null;
     const selected = tabs.includes(selectedIn[key]) ? selectedIn[key] : first;

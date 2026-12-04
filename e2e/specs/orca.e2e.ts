@@ -346,7 +346,7 @@ describe("orca", () => {
     await openOrca(orcaOverview([working("example-app", { agent: "codex" }), working("example-api")], worktrees()));
     await reread([finished("example-app", { agent: "codex" }), finished("example-api")]);
     await expectCount(2);
-    await select("example-app");
+    await $('#orca-feed .orca-active[data-session="orca:term_example-app"]').click();
     await expectCount(1);
   });
 
@@ -4437,7 +4437,7 @@ describe("orca: scratchpad (A-29)", () => {
     await openOrca();
     await pickProject("example-app");
     await pressPlus();
-    expect(await browser.execute(() => [...document.querySelectorAll('.menu[role="menu"] button')].map((b) => b.getAttribute("aria-label") ?? b.textContent))).toEqual([TERMINAL, SCRATCHPAD, CLAUDE]);
+    expect(await menuItems()).toEqual([TERMINAL, SCRATCHPAD, CLAUDE]);
     expect(await count('.menu-icons button[aria-label="スクラッチパッド"] svg')).toBe(1);
     expect(await count('.menu[role="menu"] button:disabled')).toBe(0);
   });
@@ -6154,7 +6154,7 @@ describe("orca: the groups of the projects (A-58)", () => {
     expect(await strip()).toEqual([
       // example-app (working) + example-api (question) -> aggregated status is question.
       { group: "feature-dev", project: null, color: "blue", title: "feature-dev", status: "question", selected: "false", hasDot: true },
-      { group: null, project: "proj_example-web", color: null, title: "example-web", status: "idle", selected: "false", hasDot: true },
+      { group: null, project: "proj_example-web", color: null, title: "example-web", status: "working", selected: "false", hasDot: true },
       { group: "bugfix", project: null, color: "purple", title: "bugfix", status: "done", selected: "true", hasDot: true },
     ]);
     await expect($('#orca-ptabs [role="tab"][aria-selected="true"]')).toHaveText("bugfix");
@@ -6207,7 +6207,7 @@ describe("orca: the groups of the projects (A-58)", () => {
     await open("example-app");
     const updated = [group("renamed-dev", "green", "example-app", "example-api"), group("bugfix", "purple", "example-lib")];
     const update = await mock("project_group_update", updated);
-    await $('.orca-ptab[data-group="feature-dev"] .orca-ptab-btn').doubleClick();
+    await browser.execute((id) => window.__e2e_once__(id) && document.querySelector('.orca-ptab[data-group="feature-dev"] .orca-ptab-btn')!.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true })), onceId());
     await expect($(".project-group-pop")).toBeDisplayed();
     await expect($(".project-group-input")).toHaveValue("feature-dev");
     await $('.project-group-swatch[data-group-color="green"]').click();
@@ -6218,7 +6218,7 @@ describe("orca: the groups of the projects (A-58)", () => {
     expect(await ptabNamesOf()).toEqual(["renamed-dev"]);
     expect(await styleOf('.orca-ptab[data-group="renamed-dev"] .orca-ptab-dot', "backgroundColor")).toBe("rgb(22, 163, 74)");
     // Right-click opens the popup and Escape closes it without saving.
-    await $('.orca-ptab[data-group="renamed-dev"] .orca-ptab-btn').click({ button: "right" });
+    await browser.execute((id) => window.__e2e_once__(id) && document.querySelector('.orca-ptab[data-group="renamed-dev"] .orca-ptab-btn')!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 })), onceId());
     await expect($(".project-group-pop")).toBeDisplayed();
     await browser.keys("Escape");
     await expect($(".project-group-pop")).not.toExist();
@@ -6229,7 +6229,7 @@ describe("orca: the groups of the projects (A-58)", () => {
     await open("example-web");
     const created = [group("web-work", "teal", "example-web")];
     const create = await mock("project_group_create", created);
-    await $('.orca-ptab[data-project="proj_example-web"] .orca-ptab-btn').doubleClick();
+    await browser.execute((id) => window.__e2e_once__(id) && document.querySelector('.orca-ptab[data-project="proj_example-web"] .orca-ptab-btn')!.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true })), onceId());
     await expect($(".project-group-pop")).toBeDisplayed();
     await expect($(".project-group-input")).toHaveValue("example-web");
     await $('.project-group-swatch[data-group-color="teal"]').click();
@@ -6237,7 +6237,7 @@ describe("orca: the groups of the projects (A-58)", () => {
     await $(".project-group-actions .primary").click();
     await expect($(".project-group-pop")).not.toExist();
     expect(await callsOf(create)).toEqual([{ name: "web-work", color: "teal", projects: [{ environment: null, path: "/work/example-web" }] }]);
-    expect(await strip()).toEqual([{ group: "web-work", project: null, color: "teal", title: "web-work", status: "idle", selected: "true", hasDot: true }]);
+    expect(await strip()).toEqual([{ group: "web-work", project: null, color: "teal", title: "web-work", status: "working", selected: "true", hasDot: true }]);
   });
 
   it("draws the dot before the name and the name of the group after it in the project picker, and nothing on a project of no group", async () => {

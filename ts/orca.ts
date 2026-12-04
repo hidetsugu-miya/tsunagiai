@@ -876,7 +876,7 @@ function drawStopped() {
 
 // Draws the list where it is: the scroll position and the focused row stay, and nothing is drawn when nothing changed.
 function drawFeed() {
-  newestDrawn = new Map(mix.worktrees.map((w) => [w, newestRow(w)]));
+  newestDrawn = stoppedOpen ? new Map(mix.worktrees.map((w) => [w, newestRow(w)])) : null;
   try {
     drawFeedNow();
   } finally {
@@ -895,7 +895,7 @@ function drawFeedNow() {
   const now = Date.now();
   const sessions = activeSessions();
   const sessionOf = ({ row: r, tab: t }: Active) => [t.id, t.status, t.label, t.title, t.fixed ?? false, r.latest, activeTime(r, now), r.agent ?? null, projectNameOf(r), branchOf(r), r.projectKey, labelKeyOf(placeOf(r), r.projectKey), groupOfProject(placeOf(r), r.projectKey)];
-  const key = JSON.stringify([view?.state ?? null, mix.projects.map(rowOf), mix.worktrees.map(worktreeOf), pickedProject(), pickedAt, stoppedOpen, sessions.map(sessionOf), selectedTab(), editing?.id ?? null]);
+  const key = JSON.stringify([view?.state ?? null, mix.projects.map(rowOf), stoppedOpen ? mix.worktrees.map(worktreeOf) : null, pickedProject(), pickedAt, stoppedOpen, sessions.map(sessionOf), selectedTab(), editing?.id ?? null]);
   if (key === feedKey) return;
   feedKey = key;
   const box = feed();
@@ -1884,7 +1884,7 @@ function groupTabs(): GroupTab[] {
     const member: GroupTabProject = {
       key: ref.projectKey,
       environment: ref.environment,
-      path: projectPathOf(ref.environment, ref.projectKey),
+      path: group?.path ?? projectPathOf(ref.environment, ref.projectKey),
       name: project?.name ?? ref.projectKey,
       status: project?.status ?? "idle",
     };
@@ -2082,9 +2082,9 @@ function dropTabToGroupBar(tabId: string, x: number, y: number): GroupBarDrop | 
   if (dragged === undefined) return null;
   const srcKey = dragged.projectKey;
   const srcEnv = dragged.environment;
-  const srcPath = projectPathOf(srcEnv, srcKey) ?? (dragged.path !== "" ? dragged.path : null);
-  if (srcPath === null) return null;
   const srcGroup = groupOfProject(srcEnv, srcKey);
+  const srcPath = srcGroup?.path ?? projectPathOf(srcEnv, srcKey) ?? (dragged.path !== "" ? dragged.path : null);
+  if (srcPath === null) return null;
   const srcTabId = srcGroup !== null ? `group:${srcGroup.name}` : `solo:${groupKey(srcEnv, srcKey)}`;
   const shownTabs = groupTabs();
   const tabEls = [...$("orca-ptabs").querySelectorAll<HTMLElement>(".orca-ptab")];
@@ -2600,9 +2600,10 @@ async function ensureInCurrentGroup(targetKey: string, targetEnv: string | null,
   const fromEnv = projectPlace(fromKey);
   if (fromKey === targetKey && fromEnv === targetEnv) return;
   const fromGroup = groupOfProject(fromEnv, fromKey);
-  const targetPath = projectPathOf(targetEnv, targetKey) ?? fallbackPath;
+  const targetGroup = groupOfProject(targetEnv, targetKey);
+  const targetPath = targetGroup?.path ?? projectPathOf(targetEnv, targetKey) ?? fallbackPath;
   if (fromGroup !== null) {
-    if (groupOfProject(targetEnv, targetKey)?.name === fromGroup.name) return;
+    if (targetGroup?.name === fromGroup.name) return;
     await addProjectToGroup(fromGroup.name, { environment: targetEnv, path: targetPath });
     return;
   }

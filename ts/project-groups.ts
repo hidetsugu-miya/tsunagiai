@@ -22,10 +22,11 @@ export type GroupColor = (typeof GROUP_COLORS)[number][0];
 // A color that is not one of the six (a file edited by hand) is drawn blue.
 const colorOf = (color: string): GroupColor => GROUP_COLORS.find(([name]) => name === color)?.[0] ?? GROUP_COLORS[0][0];
 
-// What a project of a group shows: the group's name and color.
+// What a project of a group shows: the group's name, color, and the registered path that matched a worktree of the project.
 export interface GroupOf {
   name: string;
   color: GroupColor;
+  path: string;
 }
 
 // All the groups, as the last read or save answered, and a change of them is told to `listeners`.
@@ -119,10 +120,10 @@ export function groupMap(worktrees: readonly OrcaWorktree[]): Map<string, GroupO
 function findGroups(worktrees: readonly OrcaWorktree[]): Map<string, GroupOf> {
   const byPath = new Map<string, GroupOf>();
   for (const g of groups) {
-    const of: GroupOf = { name: g.name, color: colorOf(g.color) };
+    const color = colorOf(g.color);
     for (const p of g.projects) {
       const key = `${p.environment ?? ""}\n${p.path}`;
-      if (!byPath.has(key)) byPath.set(key, of);
+      if (!byPath.has(key)) byPath.set(key, { name: g.name, color, path: p.path });
     }
   }
   const found = new Map<string, GroupOf>();
