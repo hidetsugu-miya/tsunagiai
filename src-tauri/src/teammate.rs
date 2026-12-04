@@ -1,7 +1,7 @@
 //! A-59 (#1939): a Claude Code starts a teammate in a project of this Mac (`teammate_start` of `tsunagiai-mcp`).
 //!
 //! The tool asks the app through `screen-bridge.sock` (`Request::TeammateStart`), and the app checks the request here (`check`) and starts Claude in the project with `orca::launch_teammate`: the same launch as the plus of the work pane (A-16), with the first instruction `prompt` and the session name `name` (`claude -n`), so that the session shows as a tab of the development screen and the Claude Codes of this Mac find it with `ListAgents` and `SendMessage` (A-59).
-//! The talk between the sessions is Claude Code's own; the app only starts the session. `check` and `start` are apart so that the launch of a saved environment's project (#1940) and of a group (#1941) call them too.
+//! The talk between the sessions is Claude Code's own; the app only starts the session. An Antigravity teammate (#2002, `agent` of the request) is started with `orca::launch_agent_teammate` in a project of this Mac only; `ListAgents` does not list it, so the app records its terminal and agent (`Started::agent_of`) for the talk that reaches it through that terminal. `check` and `start` are apart so that the launch of a saved environment's project (#1940) and of a group (#1941) call them too.
 //!
 //! A group (#1941): `project_group_start` starts a teammate in each project of a group (A-58) where no Claude session runs in the list of Orca (`start_group`); the choice of the projects and their names are pure functions (`start_projects`, `unique_names`), the same request goes through `screen-bridge.sock` (`Request::ProjectGroupStart`) or, from a saved environment's PC, the push `project_group.start` (`GroupStartPush`).
 //!
@@ -34,12 +34,58 @@ pub const NAME_FIELD: &str = "name";
 pub const PROJECT_FIELD: &str = "project";
 /// The field of the answer of the socket that holds the Orca terminal handle of the session (what `teammate_stop` takes, #1995); it is left out when Orca gave none.
 pub const TERMINAL_FIELD: &str = "terminal";
+/// The field of the answer of the socket that names the AI that runs the session (`Agent::id`, #2002).
+pub const AGENT_FIELD: &str = "agent";
 /// The field of the answer of the socket that names the saved environment; it is left out for this Mac.
 pub const ENVIRONMENT_FIELD: &str = "environment";
 /// The method of the push that carries a start from the PC of a saved environment to the app.
 pub const PUSH_METHOD: &str = "teammate.start";
 /// The Tauri event emitted after a teammate starts with a valid calling terminal handle (A-59, #1979).
 pub const STARTED_EVENT: &str = "teammate-started";
+
+/// The AI that runs a teammate (A-59, #2002): Claude Code (`claude -n`, found with `ListAgents`), or Antigravity (`orca agent launch`, this Mac only, reached through its terminal).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Agent {
+    #[default]
+    Claude,
+    Antigravity,
+}
+
+impl Agent {
+    /// The name the tool and `orca agent launch --agent` use.
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Claude => "claude",
+            Self::Antigravity => "antigravity",
+        }
+    }
+
+    fn is_claude(&self) -> bool {
+        *self == Self::Claude
+    }
+
+    /// The AI that `id` names (`None`: Claude), or why it names none.
+    pub fn of_id(id: Option<&str>) -> Result<Self, String> {
+        match id {
+            None | Some("claude") => Ok(Self::Claude),
+            Some("antigravity") => Ok(Self::Antigravity),
+            Some(_) => Err("agent は claude か antigravity にしてください".to_owned()),
+        }
+    }
+}
+
+const ANTIGRAVITY_HERE_ONLY: &str =
+    "Antigravity のチームメイトは、この Mac のプロジェクトにだけ立ち上げられます（保存した環境では使えません）";
+
+/// The AI of a request: `agent` (left out: Claude), and Antigravity only for a project of this Mac (`environment` left out).
+pub fn check_agent(agent: Option<&str>, environment: Option<&str>) -> Result<Agent, String> {
+    let agent = Agent::of_id(agent)?;
+    if agent == Agent::Antigravity && environment.is_some() {
+        return Err(ANTIGRAVITY_HERE_ONLY.to_owned());
+    }
+    Ok(agent)
+}
 
 /// What `STARTED_EVENT` carries to the development screen so it can put the started teammate into the caller's project group.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -65,17 +111,21 @@ pub struct Checked {
 pub struct Teammate {
     pub name: String,
     pub project: String,
+    /// The AI that runs it; left out of the JSON for Claude.
+    #[serde(default, skip_serializing_if = "Agent::is_claude")]
+    pub agent: Agent,
     pub environment: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub terminal: Option<String>,
 }
 
 impl Teammate {
-    /// The fields of the answer of the socket: `name` and `project`, and `environment` when it is a saved environment's and `terminal` when Orca gave a handle.
+    /// The fields of the answer of the socket: `name`, `project` and `agent`, and `environment` when it is a saved environment's and `terminal` when Orca gave a handle.
     pub fn to_fields(&self) -> Fields {
         let mut fields: Fields = [
             (NAME_FIELD.to_owned(), self.name.clone()),
             (PROJECT_FIELD.to_owned(), self.project.clone()),
+            (AGENT_FIELD.to_owned(), self.agent.id().to_owned()),
         ]
         .into();
         if let Some(environment) = &self.environment {
@@ -98,6 +148,7 @@ impl Teammate {
         Ok(Self {
             name: field(NAME_FIELD)?,
             project: field(PROJECT_FIELD)?,
+            agent: Agent::of_id(fields.get(AGENT_FIELD).map(String::as_str))?,
             environment: fields.get(ENVIRONMENT_FIELD).cloned(),
             terminal: fields.get(TERMINAL_FIELD).cloned(),
         })
@@ -198,13 +249,40 @@ pub fn start(checked: &Checked, environment: Option<&str>) -> Result<Teammate, S
         &checked.name,
         environment,
     )?;
-    Ok(started_teammate(&STARTED, checked, environment, launched))
+    Ok(started_teammate(
+        &STARTED,
+        checked,
+        Agent::Claude,
+        environment,
+        launched,
+    ))
 }
+
+/// Starts the teammate run by `agent`: Claude as `start` does, Antigravity (this Mac only, #2002) with `orca::launch_agent_teammate`, whose terminal is recorded with the agent, so that a later send may be limited to the teammates the app started. `environment` is refused for Antigravity, and nothing is started. Call it in a thread of `orca::blocking`.
+pub fn start_agent(
+    checked: &Checked,
+    agent: Agent,
+    environment: Option<&str>,
+) -> Result<Teammate, String> {
+    if agent == Agent::Claude {
+        return start(checked, environment);
+    }
+    check_agent(Some(agent.id()), environment)?;
+    let launched = orca::launch_agent_teammate(&checked.project, agent.id(), &checked.prompt)?;
+    let teammate = started_teammate(&STARTED, checked, agent, None, launched);
+    if teammate.terminal.is_none() {
+        return Err(NO_TERMINAL.to_owned());
+    }
+    Ok(teammate)
+}
+
+const NO_TERMINAL: &str = "Orca が起動したターミナルを答えませんでした";
 
 /// The teammate that a launch made: its terminal is the handle Orca gave when that is a terminal handle (`orca_preview::check_terminal`), and the handle and the environment are put in `book`, so that `stop` may close it.
 fn started_teammate(
     book: &Started,
     checked: &Checked,
+    agent: Agent,
     environment: Option<&str>,
     launched: orca::OrcaStarted,
 ) -> Teammate {
@@ -212,9 +290,10 @@ fn started_teammate(
         .handle
         .filter(|handle| crate::orca_preview::check_terminal(handle).is_ok());
     if let Some(handle) = &terminal {
-        book.record(handle, environment);
+        book.record(handle, environment, agent);
     }
     Teammate {
+        agent,
         name: checked.name.clone(),
         project: checked.project.clone(),
         environment: environment.map(str::to_owned),
@@ -222,16 +301,25 @@ fn started_teammate(
     }
 }
 
-/// The teammates this run of the app started (#1995): the terminal handle of each, and the saved environment it runs in (`None`: this Mac). It is in memory only, so a teammate of an earlier run is closed with the × of its tab.
+/// The teammates this run of the app started (#1995): the terminal handle of each, the saved environment it runs in (`None`: this Mac) and the AI that runs it (#2002). It is in memory only, so a teammate of an earlier run is closed with the × of its tab.
 #[derive(Default)]
-pub struct Started(Mutex<HashMap<String, Option<String>>>);
+pub struct Started(Mutex<HashMap<String, (Option<String>, Agent)>>);
 
 impl Started {
-    fn record(&self, terminal: &str, environment: Option<&str>) {
+    fn record(&self, terminal: &str, environment: Option<&str>, agent: Agent) {
         self.0
             .lock()
             .unwrap()
-            .insert(terminal.to_owned(), environment.map(str::to_owned));
+            .insert(terminal.to_owned(), (environment.map(str::to_owned), agent));
+    }
+
+    /// The AI of the teammate `terminal`, or `None` when the app did not start it (what a send to a teammate's terminal checks, #2003).
+    pub fn agent_of(&self, terminal: &str) -> Option<Agent> {
+        self.0
+            .lock()
+            .unwrap()
+            .get(terminal)
+            .map(|(_, agent)| *agent)
     }
 
     /// The environment of the teammate `terminal`, or the refusal when the app did not start it.
@@ -240,7 +328,7 @@ impl Started {
             .lock()
             .unwrap()
             .get(terminal)
-            .cloned()
+            .map(|(environment, _)| environment.clone())
             .ok_or_else(|| NOT_STARTED.to_owned())
     }
 
@@ -377,11 +465,14 @@ pub async fn start_here(
     prompt: &str,
     name: Option<&str>,
     environment: Option<&str>,
+    agent: Option<&str>,
     caller_terminal: Option<&str>,
 ) -> Result<Teammate, String> {
     let checked = check(project, prompt, name)?;
+    let agent = check_agent(agent, environment)?;
     let environment = environment.map(str::to_owned);
-    let teammate = orca::blocking(move || start(&checked, environment.as_deref())).await??;
+    let teammate =
+        orca::blocking(move || start_agent(&checked, agent, environment.as_deref())).await??;
     emit_started(app, &teammate, caller_terminal);
     Ok(teammate)
 }
@@ -749,6 +840,7 @@ mod tests {
                         .borrow_mut()
                         .push((checked.clone(), environment.map(str::to_owned)));
                     Ok(Teammate {
+                        agent: Agent::Claude,
                         name: checked.name.clone(),
                         project: checked.project.clone(),
                         environment: environment.map(str::to_owned),
@@ -822,6 +914,7 @@ mod tests {
     #[test]
     fn started_event_requires_a_valid_terminal_handle_and_ignores_invalid_ones() {
         let teammate = Teammate {
+            agent: Agent::Claude,
             name: "mate".into(),
             project: "/w/app".into(),
             environment: None,
@@ -843,15 +936,18 @@ mod tests {
     #[test]
     fn the_fields_of_an_answer_name_the_environment_only_when_there_is_one() {
         let here = Teammate {
+            agent: Agent::Claude,
             name: "n".into(),
             project: "/w/a".into(),
             environment: None,
             terminal: None,
         };
         let fields = here.to_fields();
-        assert_eq!(fields.len(), 2);
+        assert_eq!(fields.len(), 3);
+        assert_eq!(fields[AGENT_FIELD], "claude");
         assert_eq!(Teammate::of_fields(&fields), Ok(here));
         let there = Teammate {
+            agent: Agent::Claude,
             name: "n".into(),
             project: "/srv/a".into(),
             environment: Some("pc-a".into()),
@@ -860,11 +956,12 @@ mod tests {
         let fields = there.to_fields();
         assert_eq!(fields[ENVIRONMENT_FIELD], "pc-a");
         assert_eq!(fields[TERMINAL_FIELD], "term_abc");
-        assert_eq!(fields.len(), 4);
+        assert_eq!(fields.len(), 5);
         assert_eq!(Teammate::of_fields(&fields), Ok(there.clone()));
         // The row of a start has the terminal; an answer with none (an older app) still reads.
         assert_eq!(json!(there.clone())["terminal"], "term_abc");
         assert!(json!(Teammate {
+            agent: Agent::Claude,
             terminal: None,
             ..there.clone()
         })
@@ -883,6 +980,84 @@ mod tests {
         assert!(Teammate::of_fields(&partial).is_err());
         assert!(Teammate::of_value(json!({"name": "n"})).is_err());
         assert!(Teammate::of_value(Value::Null).is_err());
+    }
+
+    #[test]
+    fn the_agent_of_a_request_is_claude_or_antigravity_and_antigravity_never_has_an_environment() {
+        assert_eq!(check_agent(None, None), Ok(Agent::Claude));
+        assert_eq!(check_agent(Some("claude"), None), Ok(Agent::Claude));
+        assert_eq!(check_agent(Some("claude"), Some("pc")), Ok(Agent::Claude));
+        assert_eq!(
+            check_agent(Some("antigravity"), None),
+            Ok(Agent::Antigravity)
+        );
+        assert_eq!(
+            check_agent(Some("antigravity"), Some("pc")),
+            Err(ANTIGRAVITY_HERE_ONLY.to_owned())
+        );
+        for bad in ["", "Claude", "codex", "antigravity ", "--help"] {
+            assert!(check_agent(Some(bad), None).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn an_antigravity_start_in_an_environment_is_refused_before_orca_is_asked() {
+        // No Orca runs here: the refusal is the one of the check, not a failed launch.
+        assert_eq!(
+            start_agent(&checked("/srv/a"), Agent::Antigravity, Some("pc-a")).map(|_| ()),
+            Err(ANTIGRAVITY_HERE_ONLY.to_owned())
+        );
+    }
+
+    #[test]
+    fn an_antigravity_teammate_answers_its_agent_and_terminal_and_is_recorded_with_its_agent() {
+        let book = Started::default();
+        let mate = started_teammate(
+            &book,
+            &checked("/w/a"),
+            Agent::Antigravity,
+            None,
+            launched(Some("term_ag")),
+        );
+        assert_eq!(mate.agent, Agent::Antigravity);
+        assert_eq!(mate.terminal.as_deref(), Some("term_ag"));
+        let fields = mate.to_fields();
+        assert_eq!(fields[AGENT_FIELD], "antigravity");
+        assert_eq!(fields[TERMINAL_FIELD], "term_ag");
+        assert_eq!(Teammate::of_fields(&fields), Ok(mate.clone()));
+        assert_eq!(json!(mate)["agent"], "antigravity");
+        assert_eq!(Teammate::of_value(json!(mate.clone())), Ok(mate));
+        // The record tells the agents apart, and a handle the app did not start has none.
+        book.record("term_cl", None, Agent::Claude);
+        assert_eq!(book.agent_of("term_ag"), Some(Agent::Antigravity));
+        assert_eq!(book.agent_of("term_cl"), Some(Agent::Claude));
+        assert_eq!(book.agent_of("term_other"), None);
+        // It is closed like any teammate of the app.
+        assert_eq!(stop_with(&book, "term_ag", |_, _| Ok(())), Ok(()));
+        assert_eq!(book.agent_of("term_ag"), None);
+    }
+
+    #[test]
+    fn a_claude_answer_leaves_the_agent_out_of_its_json_and_an_unknown_agent_is_refused() {
+        let claude = Teammate {
+            agent: Agent::Claude,
+            name: "n".into(),
+            project: "/w/a".into(),
+            environment: None,
+            terminal: None,
+        };
+        assert!(json!(claude).get("agent").is_none());
+        assert_eq!(
+            Teammate::of_value(json!({"name": "n", "project": "/w/a"})),
+            Ok(claude)
+        );
+        let mut fields = Fields::new();
+        fields.insert(NAME_FIELD.into(), "n".into());
+        fields.insert(PROJECT_FIELD.into(), "/w/a".into());
+        // An answer of an older app has no agent: it is Claude.
+        assert_eq!(Teammate::of_fields(&fields).unwrap().agent, Agent::Claude);
+        fields.insert(AGENT_FIELD.into(), "codex".into());
+        assert!(Teammate::of_fields(&fields).is_err());
     }
 
     fn at(environment: Option<&str>, path: &str) -> GroupProject {
@@ -947,6 +1122,7 @@ mod tests {
                     return Err("Orca の一覧にありません".to_owned());
                 }
                 Ok(Teammate {
+                    agent: Agent::Claude,
                     name: checked.name.clone(),
                     project: checked.project.clone(),
                     environment: environment.map(str::to_owned),
@@ -973,12 +1149,14 @@ mod tests {
             answer.started,
             [
                 Teammate {
+                    agent: Agent::Claude,
                     name: "b".into(),
                     project: "/w/b".into(),
                     environment: None,
                     terminal: None
                 },
                 Teammate {
+                    agent: Agent::Claude,
                     name: "b-2".into(),
                     project: "/srv/b".into(),
                     environment: Some("pc".into()),
@@ -1079,6 +1257,7 @@ mod tests {
     fn the_answer_of_a_group_start_reads_back_from_the_fields_and_from_a_push_value() {
         let answer = GroupStart {
             started: vec![Teammate {
+                agent: Agent::Claude,
                 name: "b".into(),
                 project: "/w/b".into(),
                 environment: None,
@@ -1121,12 +1300,19 @@ mod tests {
     #[test]
     fn a_started_teammate_answers_the_terminal_and_is_recorded_with_its_environment() {
         let book = Started::default();
-        let here = started_teammate(&book, &checked("/w/a"), None, launched(Some("term_a")));
+        let here = started_teammate(
+            &book,
+            &checked("/w/a"),
+            Agent::Claude,
+            None,
+            launched(Some("term_a")),
+        );
         assert_eq!(here.terminal.as_deref(), Some("term_a"));
         assert_eq!(here.to_fields()[TERMINAL_FIELD], "term_a");
         let there = started_teammate(
             &book,
             &checked("/srv/a"),
+            Agent::Claude,
             Some("pc-a"),
             launched(Some("term_b")),
         );
@@ -1135,7 +1321,13 @@ mod tests {
         assert_eq!(book.environment_of("term_b"), Ok(Some("pc-a".to_owned())));
         // A launch with no handle, or one that is no terminal handle, answers no terminal and records nothing.
         for handle in [None, Some("bad"), Some("term_")] {
-            let none = started_teammate(&book, &checked("/w/c"), None, launched(handle));
+            let none = started_teammate(
+                &book,
+                &checked("/w/c"),
+                Agent::Claude,
+                None,
+                launched(handle),
+            );
             assert_eq!(none.terminal, None, "{handle:?}");
             assert!(none.to_fields().get(TERMINAL_FIELD).is_none());
         }
@@ -1145,8 +1337,8 @@ mod tests {
     #[test]
     fn only_a_teammate_the_app_started_is_closed_and_in_its_own_environment() {
         let book = Started::default();
-        book.record("term_here", None);
-        book.record("term_pc", Some("pc-a"));
+        book.record("term_here", None, Agent::Claude);
+        book.record("term_pc", Some("pc-a"), Agent::Claude);
         let closed = std::cell::RefCell::new(Vec::new());
         let close = |terminal: &str, environment: Option<&str>| {
             closed
@@ -1180,7 +1372,7 @@ mod tests {
     #[test]
     fn a_close_that_fails_keeps_the_record_so_that_it_can_be_tried_again() {
         let book = Started::default();
-        book.record("term_a", None);
+        book.record("term_a", None, Agent::Claude);
         let failed = stop_with(&book, "term_a", |_, _| {
             Err("Orca が動いていません".to_owned())
         });
@@ -1228,9 +1420,9 @@ mod tests {
     #[test]
     fn a_push_closes_only_a_teammate_started_in_the_environment_of_its_connection() {
         let book = Started::default();
-        book.record("term_here", None);
-        book.record("term_a", Some("pc-a"));
-        book.record("term_b", Some("pc-b"));
+        book.record("term_here", None, Agent::Claude);
+        book.record("term_a", Some("pc-a"), Agent::Claude);
+        book.record("term_b", Some("pc-b"), Agent::Claude);
         let closed = std::cell::RefCell::new(Vec::new());
         let close = |terminal: &str, environment: Option<&str>| {
             closed
@@ -1267,7 +1459,7 @@ mod tests {
     #[test]
     fn a_close_by_push_that_fails_keeps_the_record() {
         let book = Started::default();
-        book.record("term_a", Some("pc-a"));
+        book.record("term_a", Some("pc-a"), Agent::Claude);
         let failed = stop_for_with(&book, "pc-a", "term_a", |_, _| {
             Err("Orca が動いていません".to_owned())
         });

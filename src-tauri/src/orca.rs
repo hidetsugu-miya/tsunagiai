@@ -1486,6 +1486,16 @@ fn agents_args(environment: Option<&str>) -> Vec<String> {
 
 /// An AI CLI other than Claude, in a terminal of the worktree (A-16). `--agent={id}` is one word, so an id is never read as an option; `--surface terminal` always runs the CLI, whatever Orca's setting "Chat | CLI" says.
 fn agent_launch_args(path: &str, agent: &str, environment: Option<&str>) -> Vec<String> {
+    agent_launch_args_with(path, agent, None, environment)
+}
+
+/// `agent_launch_args`, with the first instruction `prompt` when there is one (A-59, #2002). `--prompt={prompt}` is one word, so a prompt that begins with `-` is never read as an option, and no shell reads it.
+fn agent_launch_args_with(
+    path: &str,
+    agent: &str,
+    prompt: Option<&str>,
+    environment: Option<&str>,
+) -> Vec<String> {
     let mut args = args_of(&["agent", "launch"]);
     args.extend([
         format!("--agent={agent}"),
@@ -1493,8 +1503,9 @@ fn agent_launch_args(path: &str, agent: &str, environment: Option<&str>) -> Vec<
         format!("path:{path}"),
         "--surface".into(),
         "terminal".into(),
-        "--json".into(),
     ]);
+    args.extend(prompt.map(|prompt| format!("--prompt={prompt}")));
+    args.push("--json".into());
     with_environment(args, environment)
 }
 
@@ -2108,6 +2119,23 @@ pub(crate) fn launch_teammate(
     environment: Option<&str>,
 ) -> Result<OrcaStarted, String> {
     launch(path, Some(prompt), environment, None, Some(name))
+}
+
+/// Starts the AI CLI `agent` (not Claude) as the teammate of A-59 in the worktree at `path` of this Mac, with `prompt` as its first instruction (#2002): `orca agent launch --surface terminal --prompt`, once, with the checks of a launch (the project must be in Orca's list). Orca must answer the terminal's handle, which the app records and which `teammate_send` takes later, so an answer with none is a failure. The caller (`teammate`) checked `prompt`. Call it in a thread of `blocking`.
+pub(crate) fn launch_agent_teammate(
+    path: &str,
+    agent: &str,
+    prompt: &str,
+) -> Result<OrcaStarted, String> {
+    check_launch_agent(agent)?;
+    check_text(prompt)?;
+    check_start(path, None)?;
+    let started = write(&agent_launch_args_with(path, agent, Some(prompt), None))
+        .map(|result| agent_started_of(&result))?;
+    if started.handle.is_none() {
+        return Err("Orca が起動したターミナルを答えませんでした".into());
+    }
+    Ok(started)
 }
 
 /// The paths of the worktrees where a Claude session runs (a row of `rows_of` whose agent is `claude`), with no `/` at their end: the sessions of A-59 `project_group_start` finds to leave alone.
@@ -6918,6 +6946,51 @@ mod tests {
             agent_launch_args("/work/--json", "codex", None)[4],
             "path:/work/--json"
         );
+    }
+
+    #[test]
+    fn an_agent_teammate_is_launched_with_its_prompt_as_one_word_before_the_json_flag() {
+        assert_eq!(
+            agent_launch_args_with("/work/a", "antigravity", Some("do it\nnow"), None),
+            [
+                "agent",
+                "launch",
+                "--agent=antigravity",
+                "--worktree",
+                "path:/work/a",
+                "--surface",
+                "terminal",
+                "--prompt=do it\nnow",
+                "--json"
+            ]
+        );
+        // A prompt that looks like an option, or holds shell words, stays inside its one argument.
+        let args = agent_launch_args_with("/work/a", "antigravity", Some("--help; $(x) 'y'"), None);
+        assert_eq!(args[7], "--prompt=--help; $(x) 'y'");
+        assert_eq!(args.len(), 9);
+        // With no prompt it is the launch of A-16, unchanged.
+        assert_eq!(
+            agent_launch_args_with("/work/a", "codex", None, Some("Studio")),
+            agent_launch_args("/work/a", "codex", Some("Studio"))
+        );
+        assert!(!agent_launch_args("/work/a", "codex", None)
+            .iter()
+            .any(|a| a.starts_with("--prompt")));
+    }
+
+    #[test]
+    fn an_agent_teammate_refuses_claude_a_bad_id_and_a_blank_prompt_before_it_asks_orca() {
+        for (agent, prompt) in [
+            ("claude", "p"),
+            ("", "p"),
+            ("-x", "p"),
+            ("antigravity", "  "),
+        ] {
+            assert!(
+                launch_agent_teammate("/work/a", agent, prompt).is_err(),
+                "{agent:?} {prompt:?}"
+            );
+        }
     }
 
     #[test]

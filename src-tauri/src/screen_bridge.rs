@@ -98,7 +98,7 @@ pub enum Request {
     },
     /// Opens a validated OAuth authorization URL in the default browser (A-54): no screen is asked, Rust validates the URL again and calls `tauri_plugin_opener`.
     OpenAuthUrl { url: String },
-    /// Starts a teammate in a project of this Mac, or of the saved environment `environment` (A-59, #1939, #1940): no screen is asked, Rust checks it (`teammate::check`) and starts Claude in the project (`teammate::start_here`); the answer's fields are `name` and `project`, and `environment` for a saved environment.
+    /// Starts a teammate in a project of this Mac, or of the saved environment `environment` (A-59, #1939, #1940): no screen is asked, Rust checks it (`teammate::check`) and starts Claude in the project (`teammate::start_here`); the answer's fields are `name`, `project` and `agent`, and `environment` for a saved environment.
     TeammateStart {
         project: String,
         prompt: String,
@@ -107,6 +107,9 @@ pub enum Request {
         environment: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         caller_terminal: Option<String>,
+        /// The AI of the teammate (A-59, #2002): `claude` (left out) or `antigravity`, which a project of this Mac only may have.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        agent: Option<String>,
     },
     /// Starts a teammate in each project of the group `group` that has no Claude session running (A-59, #1941): no screen is asked, Rust reads the group and the lists of Orca (`teammate::start_group_here`); the answer's one field `result` is the JSON of `teammate::GroupStart`.
     ProjectGroupStart { group: String, prompt: String },
@@ -222,8 +225,13 @@ pub fn check(request: &Request, rules: &Rules) -> Result<(), String> {
             project,
             prompt,
             name,
+            environment,
+            agent,
             ..
-        } => crate::teammate::check(project, prompt, name.as_deref()).map(|_| ()),
+        } => {
+            crate::teammate::check(project, prompt, name.as_deref())?;
+            crate::teammate::check_agent(agent.as_deref(), environment.as_deref()).map(|_| ())
+        }
         Request::ProjectGroupStart { group, prompt } => {
             crate::teammate::check_group(group, prompt).map(|_| ())
         }
@@ -379,7 +387,7 @@ pub fn db_answer(result: Result<String, String>) -> ScreenAnswer {
     }
 }
 
-/// The answer to `teammate_start`: the name of the session and the project as the fields `name` and `project` (and `environment` for a saved environment), or the reason.
+/// The answer to `teammate_start`: the name of the session, the project and the AI as the fields `name`, `project` and `agent` (and `environment` for a saved environment), or the reason.
 pub fn teammate_answer(result: Result<crate::teammate::Teammate, String>) -> ScreenAnswer {
     match result {
         Ok(teammate) => ScreenAnswer {
@@ -636,6 +644,7 @@ pub fn start(app: AppHandle, dir: PathBuf) {
                     name,
                     environment,
                     caller_terminal,
+                    agent,
                 } = &request
                 {
                     return teammate_answer(
@@ -645,6 +654,7 @@ pub fn start(app: AppHandle, dir: PathBuf) {
                             prompt,
                             name.as_deref(),
                             environment.as_deref(),
+                            agent.as_deref(),
                             caller_terminal.as_deref(),
                         )
                         .await,
@@ -1087,6 +1097,7 @@ mod tests {
             name: name.map(str::to_owned),
             environment: None,
             caller_terminal: None,
+            agent: None,
         }
     }
 
@@ -1097,6 +1108,7 @@ mod tests {
             name: None,
             environment: Some(environment.into()),
             caller_terminal: None,
+            agent: None,
         }
     }
 
@@ -1134,6 +1146,7 @@ mod tests {
             name: Some("n".into()),
             environment: None,
             caller_terminal: Some("term_abc".into()),
+            agent: None,
         };
         let with_caller_json = r#"{"op":"teammate_start","project":"/w/a","prompt":"p","name":"n","caller_terminal":"term_abc"}"#;
         assert_eq!(parse(with_caller_json).unwrap(), with_caller);
@@ -1150,6 +1163,32 @@ mod tests {
         ] {
             assert!(parse(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_teammate_start_carries_the_agent_and_refuses_antigravity_in_an_environment() {
+        let with_agent = |environment: Option<&str>, agent: &str| Request::TeammateStart {
+            project: "/w/a".into(),
+            prompt: "p".into(),
+            name: None,
+            environment: environment.map(str::to_owned),
+            caller_terminal: None,
+            agent: Some(agent.into()),
+        };
+        let json = r#"{"op":"teammate_start","project":"/w/a","prompt":"p","name":null,"agent":"antigravity"}"#;
+        assert_eq!(
+            serde_json::from_str::<Request>(json).unwrap(),
+            with_agent(None, "antigravity")
+        );
+        assert_eq!(
+            serde_json::to_string(&with_agent(None, "antigravity")).unwrap(),
+            json
+        );
+        assert!(check(&with_agent(None, "antigravity"), &LISTED).is_ok());
+        assert!(check(&with_agent(None, "claude"), &LISTED).is_ok());
+        assert!(check(&with_agent(Some("pc"), "claude"), &LISTED).is_ok());
+        assert!(check(&with_agent(Some("pc"), "antigravity"), &LISTED).is_err());
+        assert!(check(&with_agent(None, "codex"), &LISTED).is_err());
     }
 
     #[test]
@@ -1178,6 +1217,7 @@ mod tests {
     #[test]
     fn the_answer_to_a_teammate_start_is_the_name_and_the_project_or_the_reason() {
         let answer = teammate_answer(Ok(crate::teammate::Teammate {
+            agent: crate::teammate::Agent::Claude,
             name: "n".into(),
             project: "/w/a".into(),
             environment: None,
@@ -1187,8 +1227,10 @@ mod tests {
         assert_eq!(fields["name"], "n");
         assert_eq!(fields["project"], "/w/a");
         assert_eq!(fields["terminal"], "term_a");
-        assert_eq!(fields.len(), 3);
+        assert_eq!(fields["agent"], "claude");
+        assert_eq!(fields.len(), 4);
         let there = teammate_answer(Ok(crate::teammate::Teammate {
+            agent: crate::teammate::Agent::Claude,
             name: "n".into(),
             project: "/srv/a".into(),
             environment: Some("pc".into()),
