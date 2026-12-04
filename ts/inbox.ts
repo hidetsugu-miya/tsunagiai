@@ -10,7 +10,6 @@ import { currentScreen } from "./nav.js";
 import { endMailPopout } from "./orca-popout.js";
 import { closeMailTab, opened } from "./thread.js";
 import { hideToast, toast } from "./toast.js";
-import { initUnreadPane } from "./unread-pane.js";
 import { logError, setNotice, showFailure } from "./error-card.js";
 import { show } from "./view.js";
 
@@ -326,7 +325,6 @@ async function syncAll() {
 
 export function initInbox() {
   $("mail-mark-all").onclick = markAllRead;
-  initUnreadPane();
   // Whether there are rows changes with every load, sync, removal and read toggle.
   const watch = new MutationObserver(drawInboxState);
   watch.observe($("unread-threads"), { childList: true });

@@ -1470,13 +1470,6 @@ describe("mail popout (M-15)", () => {
     await rowOf("unread-threads", "First unread").$(".subject").click();
     expect(await waitForCalls(focused)).toEqual([{ tab: `mail:${account}/t1` }]);
     expect(await tabTitles()).toEqual(["Second unread"]);
-
-    // Unread pane also focuses the popout without creating a duplicate tab.
-    await $("#footer-bell").click();
-    await expect($("#unread-pane")).toBeDisplayed();
-    await (await $$("#unread-pane-list li[data-kind='mail']"))[0].click();
-    expect(await waitForCalls(focused, 2)).toEqual([{ tab: `mail:${account}/t1` }, { tab: `mail:${account}/t1` }]);
-    expect(await tabTitles()).toEqual(["Second unread"]);
   });
 
   it("handles restore and close actions from the popout window", async () => {

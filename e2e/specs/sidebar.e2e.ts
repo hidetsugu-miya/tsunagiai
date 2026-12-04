@@ -458,15 +458,13 @@ describe("sidebar: the reads of a screen that is off (A-50)", () => {
     await expect($("#nav-calendar")).not.toBeDisplayed();
   });
 
-  it("takes the Todo count out of the sidebar, the bell and the Dock badge when Todo is turned off, and reads no more", async () => {
+  it("takes the Todo count out of the sidebar and the Dock badge when Todo is turned off, and reads no more", async () => {
     await boot(data({ side_menu_settings: list(SCREENS) }));
     // Two unread mails and the one task that is due.
     await waitForText("#nav-todo .nav-count", "1");
-    await waitForText("#footer-bell .footer-count", "3");
     await openMenu();
     await press("todo", list(SCREENS.filter((s) => s !== "todo")));
     await expect($("#nav-todo .nav-count")).not.toBeDisplayed();
-    await waitForText("#footer-bell .footer-count", "2");
     const badges = (await callsOf("set_badge")) as { count: number; upcoming: number[] }[];
     expect(badges[badges.length - 1]).toEqual({ count: 2, upcoming: [] });
     // The return of the window and the clocks read for the count while Todo is on; now they read nothing.
@@ -479,7 +477,6 @@ describe("sidebar: the reads of a screen that is off (A-50)", () => {
     await press("todo", list(SCREENS));
     await waitForCalls("todoist_load");
     await waitForText("#nav-todo .nav-count", "1");
-    await waitForText("#footer-bell .footer-count", "3");
   });
 
   it("answers no event of Socket Mode and reads no list while Slack is off", async () => {

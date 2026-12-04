@@ -6,7 +6,6 @@ html, body { height: 100%; }
 /* A-23: the header band at the top of every screen is one height at the default font (--header-h, a minimum: a larger font stretches it), and the icon buttons in it one size (--header-btn, with --header-ic for the icon); no screen sets its own. */
 :root { --header-h: 44px; --header-btn: 28px; --header-ic: 17px; }
 /* A-35: the height of the footer, which the pane of the unread also stops at. */
-:root { --footer-h: 36px; }
 body { font-family: var(--ff-base); font-size: calc(14px * var(--fs)); margin: 0; display: flex; }
 #inbox-header, #new-mail-header, #mail-area, #mail-side, #popout-mail { --fs: var(--fs-mail, 1); font-family: var(--ff-mail, var(--ff-base)); font-size: calc(14px * var(--fs)); }
 #calendar { --fs: var(--fs-calendar, 1); font-family: var(--ff-calendar, var(--ff-base)); font-size: calc(14px * var(--fs)); }
@@ -67,48 +66,18 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .tooltip { position: fixed; z-index: 20; pointer-events: none; padding: 4px 8px; border-radius: 6px; background: var(--side); color: var(--on-accent); font-size: calc(12px * var(--fs)); white-space: nowrap; }
 
 #content { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-/* A-35: a low footer under every screen, the bell at its right end; the count is the unread of the inbox and of the Slack list added up. */
-#footer { flex: none; box-sizing: border-box; height: var(--footer-h); display: flex; align-items: center; gap: 6px; padding: 0 12px; border-top: 1px solid var(--line); background: var(--bar); }
-.footer-btn { position: relative; display: inline-flex; align-items: center; height: 30px; padding: 0 8px; border: 0; border-radius: 8px; background: transparent; color: var(--ink-soft); cursor: pointer; }
-.footer-btn:hover { background: var(--soft); }
-.footer-btn svg { width: 20px; height: 20px; }
-#footer-bell { margin-left: auto; }
 /* A-48: shared number styles for #orca-resources and #resource-pane. */
 .stat-num { font-weight: bold; }
 .stat-num.hot { color: var(--warn); }
-/* A-35: the pane of the unread opens from the right over the screen, down to the footer. */
-#unread-pane, #resource-pane { position: fixed; z-index: 11; top: 0; right: 0; bottom: var(--footer-h); box-sizing: border-box; width: 380px; max-width: 100%; display: flex; flex-direction: column; border-left: 1px solid var(--line); background: var(--surface); box-shadow: -8px 0 24px var(--shadow-light); }
-#unread-pane header, #resource-pane header { box-sizing: border-box; min-height: var(--header-h); padding: 0 12px 0 20px; background: var(--bar); border-bottom: 1px solid var(--line); }
-#unread-pane-list { flex: 1; min-height: 0; margin: 0; padding: 8px; list-style: none; overflow-y: auto; }
-/* A-48: the pane of the resources has the form and the width of the pane of the unread. */
+/* A-48: the pane of the resources opens from the right over the screen. */
+#resource-pane { position: fixed; z-index: 11; top: 0; right: 0; bottom: 0; box-sizing: border-box; width: 380px; max-width: 100%; display: flex; flex-direction: column; border-left: 1px solid var(--line); background: var(--surface); box-shadow: -8px 0 24px var(--shadow-light); }
+#resource-pane header { box-sizing: border-box; min-height: var(--header-h); padding: 0 12px 0 20px; background: var(--bar); border-bottom: 1px solid var(--line); }
 #resource-pane-list { flex: 1; min-height: 0; overflow-y: auto; }
 .res-machine { display: flex; flex-direction: column; gap: 8px; padding: 12px 20px; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; }
 .res-machine h3 { margin: 0; font-size: calc(14px * var(--fs)); }
 #resource-pane .res-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px; align-items: baseline; font-size: calc(13px * var(--fs)); }
 .res-key { display: inline-flex; align-items: center; gap: 6px; color: var(--ink-soft); }
 .res-sub { grid-column: 1 / 3; font-size: calc(11px * var(--fs)); color: var(--muted); }
-.unread-item { display: grid; grid-template-columns: 16px 32px minmax(0, 1fr); column-gap: 10px; align-items: start; padding: 10px 8px; border-radius: 12px; cursor: pointer; }
-.unread-item.bare { grid-template-columns: 16px minmax(0, 1fr); }
-.unread-item.bare .unread-actions { grid-column: 2; }
-.unread-item:hover { background: var(--hover); }
-#unread-pane-tabs { display: flex; flex-wrap: wrap; gap: 4px; padding: 8px 8px 0; }
-.unread-tab { height: 28px; padding: 0 10px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); color: var(--ink-soft); font: inherit; font-size: calc(12px * var(--fs)); font-variant-numeric: tabular-nums; cursor: pointer; }
-.unread-tab:hover { background: var(--hover); }
-.unread-tab[aria-selected="true"] { border-color: var(--accent); background: var(--soft); color: var(--accent-text); font-weight: 600; }
-.unread-kind { padding-top: 7px; color: var(--muted); }
-.unread-kind svg { width: 16px; height: 16px; }
-.unread-body { min-width: 0; display: flex; flex-direction: column; }
-.unread-who { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
-.unread-who b { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.unread-channel { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: calc(12px * var(--fs)); color: var(--muted); }
-.unread-time { flex: none; margin-left: auto; font-size: calc(12px * var(--fs)); color: var(--muted); }
-.unread-line { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; white-space: pre-line; overflow-wrap: anywhere; font-size: calc(13px * var(--fs)); color: var(--muted); }
-.unread-actions { grid-column: 3; display: flex; justify-content: flex-end; align-items: center; gap: 4px; margin-top: 6px; }
-.unread-actions .text-btn { order: 1; height: 28px; }
-.unread-actions .icon-btn { width: 28px; height: 28px; visibility: hidden; }
-.unread-actions .icon-btn svg { width: 16px; height: 16px; }
-.unread-item:hover .unread-actions .icon-btn, .unread-item:focus-within .unread-actions .icon-btn { visibility: visible; }
-.footer-count { position: absolute; top: -2px; right: -8px; box-sizing: border-box; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--dot); color: var(--on-accent); font-size: calc(11px * var(--fs)); font-weight: bold; line-height: calc(18px * var(--fs)); text-align: center; }
 header { flex: none; display: flex; align-items: center; gap: 4px; padding: 20px 32px 12px; }
 h1, h2 { flex: 1; font-size: calc(15px * var(--fs)); margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .icon-btn { width: 36px; height: 36px; border: 0; border-radius: 8px; background: transparent; color: var(--ink-soft); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
@@ -116,7 +85,7 @@ h1, h2 { flex: 1; font-size: calc(15px * var(--fs)); margin: 0; overflow: hidden
 .icon-btn:disabled { opacity: .4; cursor: default; }
 #inbox-header .icon-btn, #new-mail-header .icon-btn, #mail-tools .icon-btn, #cal-bar .icon-btn, #todo-body > header .icon-btn, #todo-tools .icon-btn, #slack-header .icon-btn, #sc-head .icon-btn, #st-head .icon-btn, #prompt > header .icon-btn, #orca-header .icon-btn, .formation-head .icon-btn, #database-side-head .icon-btn, #database-header .icon-btn, #database-terminal-head .icon-btn { width: var(--header-btn); height: var(--header-btn); }
 #inbox-header .icon-btn svg, #new-mail-header .icon-btn svg, #mail-tools .icon-btn svg, #cal-bar .icon-btn svg, #todo-body > header .icon-btn svg, #todo-tools .icon-btn svg, #slack-header .icon-btn svg, #sc-head .icon-btn svg, #st-head .icon-btn svg, #prompt > header .icon-btn svg, #orca-header .icon-btn svg, .formation-head .icon-btn svg, #database-side-head .icon-btn svg, #database-header .icon-btn svg, #database-terminal-head .icon-btn svg { width: var(--header-ic); height: var(--header-ic); }
-/* A-28: the failures at the bottom right (ts/error-card.ts). The newest card is on top, and each stays until its × is pressed. The first child's auto margin puts the stack at the bottom while it fits, and lets it scroll from the newest card when it does not. They stand above the toast (--toast-bottom) and the footer. */
+/* A-28: the failures at the bottom right (ts/error-card.ts). The newest card is on top, and each stays until its × is pressed. The first child's auto margin puts the stack at the bottom while it fits, and lets it scroll from the newest card when it does not. They stand above the toast (--toast-bottom). */
 #error-cards { position: fixed; right: 16px; bottom: calc(var(--toast-bottom, 24px) + 52px); z-index: 16; box-sizing: border-box; width: 340px; max-width: calc(100vw - 32px); max-height: calc(100vh - 160px); display: flex; flex-direction: column; gap: 8px; overflow-y: auto; pointer-events: none; }
 #error-cards > :first-child { margin-top: auto; }
 .error-card { flex: none; box-sizing: border-box; display: flex; align-items: flex-start; gap: 4px; padding: 10px 6px 10px 14px; border: 1px solid var(--chip-line); border-left: 4px solid var(--danger); border-radius: 12px; background: var(--surface); box-shadow: 0 8px 24px var(--shadow-pop); font-size: calc(13px * var(--fs)); pointer-events: auto; }

@@ -9,7 +9,6 @@ import type { Todo } from "./bindings/Todo";
 import { mailAccountSet } from "./accounts.js";
 import { $ } from "./dom.js";
 import { isoDate } from "./format.js";
-import { screenOn } from "./menu-state.js";
 import { dropComments } from "./todo-comments.js";
 import { setNavCount } from "./view.js";
 
@@ -136,14 +135,6 @@ export function recountTodo() {
     else upcoming.push(at);
   }
   setNavCount("nav-todo", passed, "Todo", "期限到来", upcoming);
-}
-
-// The open tasks whose due moment has come: the ones the count above is made of, for the rows of the pane of the notices (A-35).
-export function dueTasks() {
-  // None while Todo is off in the menu (A-50).
-  if (!screenOn("todo")) return [];
-  const now = Date.now();
-  return counted.filter((t) => t.dueAt !== null && t.dueAt <= now);
 }
 
 // Set on the page of the window of a task (T-11), which holds the detail of one task and nothing else: the count of the side menu and of the Dock is the main page's, and the rows of the detail that open another tab, a mail or a drag have nowhere to go.

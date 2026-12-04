@@ -9,7 +9,7 @@ import { CLOSE_SVG, COPY_SVG, DELETE_SVG, LINK_SVG, POPOUT_SVG } from "./icons.j
 import { invoke } from "./ipc.js";
 import { closeMenu, openMenu, showMenu } from "./menu.js";
 import { whileOn } from "./menu-state.js";
-import { currentScreen, setScreen } from "./nav.js";
+import { currentScreen } from "./nav.js";
 import { focusPopout, hasTodoPopouts, initTodoPopout, noticeTodoPopouts, popOut, syncTodoPopouts } from "./orca-popout.js";
 import { drawListToggle, listToggle } from "./list-toggle.js";
 import { onScreenChanged } from "./screen-bridge.js";
@@ -154,14 +154,6 @@ export function openTodoTab(id: string) {
   if (focusPopout(windowOf(id))) return;
   openTab(id);
   renderTodo();
-}
-
-// Shows the detail of task `id` on the Todo screen, in its tab (the row of a task in the pane of the notices, A-35). Until the screen's own load has drawn, the task is the one it opens on.
-export function openTodoTask(id: string) {
-  if (focusPopout(windowOf(id))) return;
-  openTab(id);
-  setScreen("todo");
-  if (todoState.todo) renderTodo();
 }
 
 // The strip of tabs of the side: a tab for each open task or draft (S-2), its title cut with an ellipsis and ×, the selected one marked as the tabs of the Orca work pane are.

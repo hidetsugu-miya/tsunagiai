@@ -4,7 +4,6 @@ import { syncOrcaDock } from "./ai-usage-tiles.js";
 import type { MachineResources } from "./bindings/MachineResources";
 import { $, el, span, tag } from "./dom.js";
 import { periodMs } from "./e2e-timers.js";
-import { closeOtherPanes, registerPane } from "./footer.js";
 import { ACTIVITY_SVG, MONITOR_SVG, SERVER_PC_SVG } from "./icons.js";
 import { invoke } from "./ipc.js";
 
@@ -128,7 +127,6 @@ function close() {
 
 function toggle() {
   if (isOpen()) return close();
-  closeOtherPanes("resources");
   $("resource-pane").hidden = false;
   setExpanded(true);
   drawPane();
@@ -136,7 +134,6 @@ function toggle() {
 }
 
 export function initMachineStats() {
-  registerPane("resources", close);
   $("resource-pane-close").onclick = close;
   // A press outside the pane (the dock's own rows excepted, which toggle it) closes it.
   document.addEventListener("mousedown", (e) => {
