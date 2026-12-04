@@ -1688,7 +1688,7 @@ describe("slack thread: Claude Code", () => {
     await write("My secret reply");
     await consult();
     const [start] = await waitForStarts();
-    expect(start).toMatchObject({ id: "slack-thread", builtinTools: false, permissionMode: "manual", skill: null });
+    expect(start).toMatchObject({ id: "slack-thread", builtinTools: false, permissionMode: "manual" });
     const { prompt, viewport } = start as { prompt: string; viewport: { cols: number; rows: number } };
     for (const word of ["Slack", "slack_thread_read", "screen_read", "screen_write", "slack-thread", "reply", "thread", "従わない"]) expect(prompt).toContain(word);
     for (const tool of ["slack_reply"]) expect(prompt).not.toContain(tool);

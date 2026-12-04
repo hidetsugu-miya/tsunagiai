@@ -67,13 +67,7 @@ import type { MonthGrid } from "./bindings/MonthGrid";
 import type { HandoffKind } from "./bindings/HandoffKind";
 import type { HandoffSummary } from "./bindings/HandoffSummary";
 import type { ScreenAnswer } from "./bindings/ScreenAnswer";
-import type { PluginAgents } from "./bindings/PluginAgents";
-import type { PluginEntry } from "./bindings/PluginEntry";
-import type { Skill } from "./bindings/Skill";
-import type { ClaudeCodeAgent } from "./bindings/ClaudeCodeAgent";
 import type { ClaudeCodePermissionMode } from "./bindings/ClaudeCodePermissionMode";
-import type { ClaudeCodeSession } from "./bindings/ClaudeCodeSession";
-import type { SkillScreen } from "./bindings/SkillScreen";
 import type { NewEvent } from "./bindings/NewEvent";
 import type { JiraBoard } from "./bindings/JiraBoard";
 import type { JiraComment } from "./bindings/JiraComment";
@@ -506,20 +500,14 @@ export interface Commands {
   orca_stream_viewport: { args: { environment: string | null; handle: string; viewport: OrcaViewport }; result: null };
   // A-12: types `text` into the terminal `handle` shown as it is (no Enter is added); the answer says whether Orca took it. `viewport` is the size the pane fits as the keys are typed (null for a terminal that is not shown), which the send claims.
   orca_stream_input: { args: { environment: string | null; handle: string; text: string; viewport: OrcaViewport | null }; result: null };
-  // A-36, A-32 (#1643): starts Claude Code (or Antigravity `agy` on a skill pane) in a pseudo terminal for the pane `id` (one that `id` had is ended): its output and its end go to `channel` (a `ClaudeCodeEvent` at a time). `builtinTools` leaves Claude Code's own tools on, `permissionMode` is "manual" (it asks the owner for every tool that writes), "auto" (the calendar pane without built-in tools, #1074; or a plugin pane with built-in tools, #1643); Rust refuses `auto` with `builtinTools` outside plugin panes, and refuses `agent: "agy"` outside plugin panes. `skill` is a saved skill it is given, `prompt` is its first instruction (1 to 20,000 characters, null for none). The answer is the number of this start. A failure is the message the pane shows.
-  claude_code_start: { args: { id: string; viewport: OrcaViewport; builtinTools: boolean; permissionMode: ClaudeCodePermissionMode; agent: ClaudeCodeAgent; skill: { name: string; screen: SkillScreen } | null; prompt: string | null; channel: unknown }; result: number };
-  // #1785: persistent workspace PTY sessions (`skill:`) currently running in the local PTY daemon; returns [] when the daemon is not running (never spawns it).
-  claude_code_list: { args: undefined; result: ClaudeCodeSession[] };
-  // #1785: reattaches to a running persistent workspace PTY session (`skill:`) in the local PTY daemon, replays scrollback then streams live `ClaudeCodeEvent`s, and optionally resizes to `viewport`.
-  claude_code_attach: { args: { id: string; viewport: OrcaViewport | null; channel: unknown }; result: number };
+  // A-36: starts Claude Code in a pseudo terminal for the pane `id` (one that `id` had is ended): its output and its end go to `channel` (a `ClaudeCodeEvent` at a time). `builtinTools` leaves Claude Code's own tools on, `permissionMode` is "manual" (it asks the owner for every tool that writes) or "auto" (the calendar pane without built-in tools, #1074); Rust refuses `auto` with `builtinTools`. `prompt` is its first instruction (1 to 20,000 characters, null for none). The answer is the number of this start. A failure is the message the pane shows.
+  claude_code_start: { args: { id: string; viewport: OrcaViewport; builtinTools: boolean; permissionMode: ClaudeCodePermissionMode; prompt: string | null; channel: unknown }; result: number };
   // A-36: types `text` into the pane `id` as it is (no Enter is added).
   claude_code_input: { args: { id: string; text: string }; result: null };
   // A-36: the new size of the pane `id` in cells.
   claude_code_resize: { args: { id: string; viewport: OrcaViewport }; result: null };
   // A-36: ends the process of the pane `id` that the start `launch` (its answer) made, and what it started; a process of a later start stays.
   claude_code_close: { args: { id: string; launch: number }; result: null };
-  // A-32 (#1643): whether `claude` and `agy` (Antigravity) are installed on this Mac for the Skills tab `+` menu.
-  plugin_agents_available: { args: undefined; result: PluginAgents };
   // A-36 (#731): the screen's answer to the ask `id` of the event "screen-bridge-ask" (the fields it holds for a read, `ok` for a write, or an error). An answer that comes after Rust stopped waiting is dropped.
   screen_bridge_answer: { args: { id: number; answer: ScreenAnswer }; result: null };
   // A-33 (#893): the saved environments whose PC the owner agreed to put `tsunagiai-mcp` on, each with the version of its server, in order of the environment's name. The consent is the pinned key of that PC's server.
@@ -677,18 +665,6 @@ export interface Commands {
   side_menu_settings: { args: undefined; result: MenuSettings };
   // #676: saves the whole list and answers the settings saved. A list that is not each screen once, or that turns the inbox off, is an error and nothing is written.
   side_menu_settings_set: { args: { items: MenuEntry[] }; result: MenuSettings };
-  // A-32 (#1698): the skills of this PC (`~/.local/share/tsunagiai/skills/`, migrating legacy `claude-plugin/skills/` on first read), by folder name.
-  skills_list: { args: undefined; result: Skill[] };
-  // A-32 (#1698): makes a skill of that name (1 to 64 of a to z, 0 to 9 and `-`, no leading/trailing `-` or `--`) with `SKILL.md`, and answers it.
-  skill_create: { args: { name: string }; result: Skill };
-  // A-32 (#1698): the entries of the folder `dir` of the skill `folder` ("" is the skill's own folder), folders first.
-  skill_files: { args: { folder: string; dir: string }; result: PluginEntry[] };
-  // A-32 (#1698): the text of the file `path` of the skill `folder` for the editor, with its signature.
-  skill_file_read: { args: { folder: string; path: string; known?: string }; result: OrcaFileText };
-  // A-32 (#1698): saves `content` over the file only when the disk still holds the text whose `signature` is given.
-  skill_file_write: { args: { folder: string; path: string; content: string; crlf: boolean; signature: string }; result: OrcaSaved };
-  // A-32 (#1698): saves a file dropped or pasted on a skill's terminal into `app_config_dir/skill-drops/{folder}/` and answers `{ text, bracketed }`.
-  skill_attach_file: { args: { folder: string; name: string; data: string }; result: AttachedFile };
   // A-28: adds a line to the app's log (`app-log.jsonl` in the config folder): the weight, the place and a few words of what happened, never a token, a mail, a message, what a terminal printed or what was typed. The text is cut to 500 characters and a word shaped like a token is masked. An empty text is an error in Japanese. Answers null.
   log_write: { args: { level: LogLevel; source: string; message: string }; result: null };
   // A-28: the lines of the log of the last 30 days, the newest first.

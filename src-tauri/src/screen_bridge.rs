@@ -88,7 +88,7 @@ pub enum Request {
     Read { target: String },
     /// Replaces the text of each named field of `target`; the fields not named stay.
     Write { target: String, fields: Fields },
-    /// Something changed (a name of `RULES.changes`, such as `todo`, `calendar` (an event), `calendar-shown` (the calendars shown) and `skills` (a skill saved)): the screens that registered for it read again.
+    /// Something changed (a name of `RULES.changes`, such as `todo`, `calendar` (an event), and `calendar-shown` (the calendars shown)): the screens that registered for it read again.
     Changed { what: String },
     /// A query for the AI on a saved connection of the database screen (D-11): no screen is asked, Rust answers it (`database::query::run`), and the answer's one field `result` is the JSON of the rows.
     DbQuery {

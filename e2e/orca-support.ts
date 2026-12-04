@@ -286,7 +286,7 @@ async function typeKeys(text: string) {
   }
 }
 
-// Types `add` at the end of the text of the editor, as the owner does (the keys go to the editor, which has the focus); the page says its window has the focus until the keys are typed. `body` is the selector of the editor's body: the Plugins tab of the settings has its own (`.plugin-edit-body`).
+// Types `add` at the end of the text of the editor, as the owner does (the keys go to the editor, which has the focus); the page says its window has the focus until the keys are typed. `body` is the selector of the editor's body.
 export async function typeIn(add: string, body = ".orca-edit-body") {
   await focusEditor(body);
   await browser.keys([META, ARROW_DOWN]);

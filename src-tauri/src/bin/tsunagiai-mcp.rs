@@ -21,7 +21,6 @@ use tsunagiai_lib::{
     lsp::{self, LspServerSettings},
     lsp_plugin, mail, mcp_auth, mcp_skills, orca_preview,
     project_groups::{self, Caller, GroupOp},
-    pty_daemon,
     screen_bridge::{self, Request as ScreenRequest},
     teammate, todoist,
 };
@@ -1653,15 +1652,6 @@ impl rmcp::ServerHandler for Tsunagiai {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    // Local PTY daemon (#1784): keeps plugin/skill development terminals alive across app restarts, and serves no MCP.
-    match pty_daemon::mode_of(std::env::args().skip(1)) {
-        Ok(Some(args)) => std::process::exit(pty_daemon::run_cli(args)),
-        Ok(None) => {}
-        Err(e) => {
-            eprintln!("{e}");
-            std::process::exit(1);
-        }
-    }
     // The server mode of a saved environment's PC (#890): it serves the daemon that the app connects to, and serves no MCP.
     match formation_server::mode_of(std::env::args().skip(1)) {
         Ok(Some(mode)) => std::process::exit(formation_server::run(mode)),

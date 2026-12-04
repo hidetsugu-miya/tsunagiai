@@ -50,14 +50,11 @@ pub mod orca_selection;
 pub mod orca_stream;
 pub mod orca_theme;
 pub mod orca_titles;
-pub mod plugins;
 pub mod project_groups;
 pub mod project_labels;
-pub mod pty_daemon;
 pub mod screen_bridge;
 pub mod sentry;
 pub mod side_menu;
-pub mod skills;
 pub mod slack;
 mod slack_blocks;
 mod slack_emoji;
@@ -644,12 +641,6 @@ pub fn run() {
             fonts::font_settings_set,
             side_menu::side_menu_settings,
             side_menu::side_menu_settings_set,
-            skills::skills_list,
-            skills::skill_create,
-            skills::skill_files,
-            skills::skill_file_read,
-            skills::skill_file_write,
-            skills::skill_attach_file,
             database::database_profiles,
             database::database_profile_save,
             database::database_profile_delete,
@@ -692,12 +683,9 @@ pub fn run() {
             update::install_update,
             update::restart_app,
             claude_code::claude_code_start,
-            claude_code::claude_code_list,
-            claude_code::claude_code_attach,
             claude_code::claude_code_input,
             claude_code::claude_code_resize,
             claude_code::claude_code_close,
-            claude_code::plugin_agents_available,
             claude_code::antigravity_status,
             screen_bridge::screen_bridge_answer,
             formation_remote::formation_consents,

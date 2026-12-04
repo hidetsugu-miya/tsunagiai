@@ -19,13 +19,11 @@
 // The colors are those of the theme chosen in the settings (A-14), the light or the dark one by the system's appearance, or the one the settings fix (A-15).
 import type { Appearance } from "./bindings/Appearance";
 import type { AttachedFile } from "./bindings/AttachedFile";
-import type { ClaudeCodeAgent } from "./bindings/ClaudeCodeAgent";
 import type { ClaudeCodeEvent } from "./bindings/ClaudeCodeEvent";
 import type { OrcaFitMode } from "./bindings/OrcaFitMode";
 import type { OrcaTermEvent } from "./bindings/OrcaTermEvent";
 import type { OrcaTermPath } from "./bindings/OrcaTermPath";
 import type { ClaudeCodePermissionMode } from "./bindings/ClaudeCodePermissionMode";
-import type { SkillScreen } from "./bindings/SkillScreen";
 import type { TerminalColors } from "./bindings/TerminalColors";
 import { $, composing } from "./dom.js";
 import { periodMs } from "./e2e-timers.js";
@@ -93,8 +91,8 @@ export function fileUriToHtmlPath(uri: string): string | null {
 }
 
 // Where a terminal comes from: the stream of a saved environment or of this machine's paired Orca, a mirror (of this machine, or of a saved environment that is not streamed), or a pseudo terminal that tsunagiai opened itself for Claude Code (`pty`, A-36: `handle` is the id of the pane).
-// `path` is the worktree the terminal runs in and `environment` where the terminal's row is (null: this machine), where a file dropped on it is put (A-10); a pty has neither ("" and null) and takes files only when `pty.builtinTools` is true and `pty.attach` is provided (A-32).
-// `pty` is what a pty is started with: whether Claude Code keeps its own tools, how it asks for a tool ("manual" asks for every tool that writes, "auto" is the calendar pane's, #1074), the saved skill it is given and its first instruction (`prompt`, null for none); `onEnd` is called when its process ends by itself with the exit code 0 (not when it could not start, and not when it ended with an exit code or a signal: the message stays drawn); `attach` saves a dropped or pasted file and returns `AttachedFile`, and `onError` reports attach failures.
+// `path` is the worktree the terminal runs in and `environment` where the terminal's row is (null: this machine), where a file dropped on it is put (A-10); a pty has neither ("" and null).
+// `pty` is what a pty is started with: whether Claude Code keeps its own tools, how it asks for a tool ("manual" asks for every tool that writes, "auto" is the calendar pane's, #1074), and its first instruction (`prompt`, null for none); `onEnd` is called when its process ends by itself with the exit code 0 (not when it could not start, and not when it ended with an exit code or a signal: the message stays drawn).
 // `onGone` is called when a stream or a mirror finds that the terminal left the list of its Orca (the terminal ended): the stream's end, a read that says the terminal is not listed (which also stops the mirror's reads), or a send that Orca refuses as not writable. The last screen stays drawn.
 // `ended` is what the list says of a stream or a mirror (A-8): true makes the terminal end, with one line, its reads and its stream stopped and its keys dropped; false after true makes it start again; absent says nothing (a pty has its own).
 export interface TermSource {
@@ -105,13 +103,8 @@ export interface TermSource {
   pty?: {
     builtinTools: boolean;
     permissionMode: ClaudeCodePermissionMode;
-    agent?: ClaudeCodeAgent;
-    skill: { name: string; screen: SkillScreen } | null;
     prompt: string | null;
     onEnd?: () => void;
-    attach?: (name: string, data: string) => Promise<AttachedFile>;
-    reattach?: boolean;
-    onError?: (e: unknown) => void;
   };
   onGone?: () => void;
   ended?: boolean;
@@ -803,23 +796,15 @@ function runsOf(files: { text: string; bracketed: boolean }[]) {
   return runs;
 }
 
-// Puts the files pasted or dropped on the terminal shown (in its worktree for Orca, A-10, or via `pty.attach` for a skill pane, A-32) and types their paths in it. A file that cannot be read is refused with the message.
+// Puts the files pasted or dropped on the terminal shown in its worktree (A-10) and types their paths in it. A file that cannot be read is refused with the message.
 async function attach(host: HTMLElement, files: File[]) {
   const instance = shownInstances().find((i) => i.host === host);
-  if (!instance) return;
-  const ptyAttach = instance.source.kind === "pty" && instance.source.pty?.builtinTools ? instance.source.pty.attach : undefined;
-  if (instance.source.kind === "pty" && !ptyAttach) return;
-  const report = instance.source.kind === "pty" ? (instance.source.pty?.onError ?? onError) : onError;
+  if (!instance || instance.source.kind === "pty") return;
   const read = await readFiles(files);
-  if (read.message !== null) report(read.message);
+  if (read.message !== null) onError(read.message);
   if (!read.files.length) return;
   try {
-    const attached: AttachedFile[] = [];
-    if (ptyAttach) {
-      for (const a of read.files) attached.push(await ptyAttach(a.name, a.url.slice(a.url.indexOf(",") + 1)));
-    } else {
-      attached.push(...(await uploadAttachments(read.files, instance.source.path, instance.source.environment)));
-    }
+    const attached: AttachedFile[] = await uploadAttachments(read.files, instance.source.path, instance.source.environment);
     // The paths go only to the terminal the files were put on. An image path is a paste (a program that asked for the bracketed paste gets it as one); any other file is typed as it is, by the same route as the keys.
     if (instance.host === host && !instance.ended) {
       for (const run of runsOf(attached)) {
@@ -831,7 +816,7 @@ async function attach(host: HTMLElement, files: File[]) {
       }
     }
   } catch (e) {
-    report(e);
+    onError(e);
   }
 }
 
@@ -948,7 +933,6 @@ function drawPty(instance: Instance, event: ClaudeCodeEvent) {
 function restartPty(instance: Instance) {
   instance.channel = null;
   instance.ended = false;
-  if (instance.source.pty) instance.source.pty.reattach = false;
   instance.term.reset();
 }
 
@@ -965,11 +949,7 @@ function startPty(instance: Instance) {
   instance.fit.fit();
   const viewport = { cols: instance.term.cols, rows: instance.term.rows };
   const { handle, pty } = instance.source;
-  const reattach = Boolean(pty?.reattach);
-  if (pty) pty.reattach = false;
-  const call = reattach
-    ? invoke("claude_code_attach", { id: handle, viewport, channel })
-    : invoke("claude_code_start", { id: handle, viewport, builtinTools: pty?.builtinTools ?? false, permissionMode: pty?.permissionMode ?? "manual", agent: pty?.agent ?? "claude", skill: pty?.skill ?? null, prompt: pty?.prompt ?? null, channel });
+  const call = invoke("claude_code_start", { id: handle, viewport, builtinTools: pty?.builtinTools ?? false, permissionMode: pty?.permissionMode ?? "manual", prompt: pty?.prompt ?? null, channel });
   instance.ready = call.then(
     (launch) => launch,
     (e) => {
@@ -1066,7 +1046,7 @@ export function showTerminals(placements: Placement[], focusId: string | null, o
       moved = true;
     }
     instance.el.hidden = false;
-    if ((source.kind !== "pty" || (source.pty?.builtinTools && source.pty.attach !== undefined)) && !listening.has(host)) {
+    if (source.kind !== "pty" && !listening.has(host)) {
       listening.add(host);
       listenForFiles(host, (files) => attach(host, files));
     }

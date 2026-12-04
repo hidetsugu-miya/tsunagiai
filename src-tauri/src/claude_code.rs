@@ -27,8 +27,6 @@ use ts_rs::TS;
 use crate::{
     claude_auth::{self, EnvChange},
     orca_stream::OrcaViewport,
-    pty_daemon,
-    skills::{self, CallPlugin, SkillScreen},
 };
 
 /// The folder of Claude Code in the app config directory, which `claude` runs in.
@@ -39,14 +37,8 @@ const SCRIPT_WITH_TOOLS_FILE: &str = "start-with-tools.sh";
 /// #1074: the script and the MCP config of a pane in the `auto` permission mode.
 const SCRIPT_AUTO_FILE: &str = "start-auto.sh";
 const MCP_CALENDAR_FILE: &str = "mcp-calendar.json";
-/// A-32 (#1643): the script and empty MCP config of a skill pane in the `auto` permission mode (keeps Claude Code's own tools, disables MCP tools).
-const SCRIPT_PLUGIN_AUTO_FILE: &str = "start-plugin-auto.sh";
-const MCP_NONE_FILE: &str = "mcp-none.json";
-const EMPTY_MCP_CONFIG: &str = r#"{"mcpServers":{}}"#;
 /// The argument that makes `tsunagiai-mcp` offer the tools of the calendar pane only (`CALENDAR_TOOLS`, C-6).
 const CALENDAR_MCP_ARG: &str = "--calendar";
-/// A-32 (#1698): the pane of a skill of the Skills tab is the pane `skill:{folder}/{n}` (the screen names its pane so): it runs in that skill's folder of `skills::skills_dir`, not in `claude-code/`. `n` tells the panes of one skill apart.
-const SKILL_ID_PREFIX: &str = "skill:";
 /// The name the MCP server has in Claude Code (`mcp__tsunagiai__...`), as in `.mcp.json` of the repository.
 const MCP_NAME: &str = "tsunagiai";
 const MCP_BINARY: &str = "tsunagiai-mcp";
@@ -77,7 +69,7 @@ pub enum ClaudeCodeEvent {
     Ended { message: String, clean: bool },
 }
 
-/// How the pane's Claude Code asks for a tool (#1074): `manual` asks the owner for every tool that writes, `auto` runs the tools with no question (without Claude Code's own tools on non-skill panes, and with them on a skill pane, A-32 #1643).
+/// How the pane's Claude Code asks for a tool (#1074): `manual` asks the owner for every tool that writes, `auto` runs the tools with no question (without Claude Code's own tools).
 /// The screen names one of the two, and any other text is refused when the argument is read.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq)]
 #[cfg_attr(test, derive(TS))]
@@ -89,67 +81,6 @@ pub enum ClaudeCodePermissionMode {
     Auto,
 }
 
-/// Which AI CLI the pane runs (A-36, A-32, #1643): `claude` (default) is Claude Code, `agy` is Antigravity (`agy --mode auto`, allowed only on a skill pane).
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[cfg_attr(test, derive(TS))]
-#[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
-#[serde(rename_all = "lowercase")]
-pub enum ClaudeCodeAgent {
-    #[default]
-    Claude,
-    Agy,
-}
-
-impl ClaudeCodeAgent {
-    fn label(self) -> &'static str {
-        match self {
-            Self::Claude => "Claude Code",
-            Self::Agy => "Antigravity",
-        }
-    }
-
-    #[cfg(unix)]
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Claude => "claude",
-            Self::Agy => "agy",
-        }
-    }
-
-    #[cfg(unix)]
-    fn parse(s: &str) -> Option<Self> {
-        match s {
-            "claude" => Some(Self::Claude),
-            "agy" => Some(Self::Agy),
-            _ => None,
-        }
-    }
-}
-
-/// A running persistent workspace PTY session held by the local PTY daemon (`skill:`, #1785).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(TS))]
-#[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
-#[serde(rename_all = "camelCase")]
-pub struct ClaudeCodeSession {
-    pub id: String,
-    pub agent: ClaudeCodeAgent,
-    #[cfg_attr(test, ts(type = "number"))]
-    pub launch: u64,
-    #[cfg_attr(test, ts(type = "number"))]
-    pub started_at: u64,
-}
-
-/// Which AI CLIs are installed on this Mac for the Skills tab (A-32, #1643).
-#[derive(Serialize, Clone, Copy, Debug, PartialEq)]
-#[cfg_attr(test, derive(TS))]
-#[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
-#[serde(rename_all = "camelCase")]
-pub struct PluginAgents {
-    pub claude: bool,
-    pub agy: bool,
-}
-
 /// Whether `agy` (Antigravity CLI) is installed on this Mac, its path and version (A-53, #1701).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(TS))]
@@ -159,13 +90,6 @@ pub struct AntigravityStatus {
     pub installed: bool,
     pub path: Option<String>,
     pub version: Option<String>,
-}
-
-/// A saved skill that the pane's Claude Code is given with `--plugin-dir` (A-32).
-#[derive(Deserialize, Debug)]
-pub struct ClaudeCodeSkill {
-    pub name: String,
-    pub screen: SkillScreen,
 }
 
 // ---- the files Claude Code starts from ----
@@ -215,87 +139,20 @@ fn auto_launch_script(claude: &Path, mcp_config: &Path) -> String {
     )
 }
 
-/// The launch script of a skill pane in the `auto` permission mode (A-32, #1643): keeps Claude Code's own tools, runs with `--permission-mode auto`, and uses the empty MCP config (`mcp-none.json`) so MCP tools are disabled (matching Antigravity).
-fn plugin_auto_launch_script(claude: &Path, mcp_config: &Path) -> String {
-    format!(
-        "#!/bin/sh\n\
-         # Written by tsunagiai (A-36) at each start of a Claude Code pane; a change here is lost.\n\
-         PATH=\"$PATH:/usr/local/bin:/opt/homebrew/bin\"\n\
-         exec {claude} --permission-mode auto --setting-sources user --strict-mcp-config --mcp-config {config} \"$@\"\n",
-        claude = sh_quote(&claude.to_string_lossy()),
-        config = sh_quote(&mcp_config.to_string_lossy()),
-    )
-}
-
-/// What a start may ask for: `auto` runs tools with no question, so it is never given Claude Code's own tools on non-skill panes (Bash would run unasked).
-/// On a skill pane (`skill:{folder}/{n}`, A-32 #1643), `Auto` with `builtin_tools: true` is allowed.
+/// What a start may ask for: `auto` runs tools with no question, so it is never given Claude Code's own tools (Bash would run unasked).
 fn check_permission_mode(
     builtin_tools: bool,
     mode: ClaudeCodePermissionMode,
-    plugin: bool,
 ) -> Result<(), String> {
-    let allowed = matches!(
-        (mode, builtin_tools, plugin),
-        (ClaudeCodePermissionMode::Manual, _, _)
-            | (ClaudeCodePermissionMode::Auto, false, _)
-            | (ClaudeCodePermissionMode::Auto, true, true)
-    );
-    if !allowed {
+    if mode == ClaudeCodePermissionMode::Auto && builtin_tools {
         return Err("auto mode のペインでは、Claude Code 自身のツールは使えません".to_owned());
     }
     Ok(())
 }
 
-/// Antigravity (`agy`) may only be launched on a skill pane (A-32, #1643).
-fn check_agent(agent: ClaudeCodeAgent, plugin: bool) -> Result<(), String> {
-    if agent == ClaudeCodeAgent::Agy && !plugin {
-        return Err("Antigravity はスキルのペインでのみ起動できます".to_owned());
-    }
-    Ok(())
-}
-
-/// A workspace pane target parsed from a pane id (`skill:{folder}/{n}` for A-32).
-#[derive(Clone, Debug, PartialEq)]
-enum WorkspaceTarget {
-    Skill(String),
-}
-
-/// Parses `{folder}/{n}` after `prefix`, refusing a missing folder or non-digit `n`.
-fn parse_workspace_rest<'a>(rest: &'a str, err: &str) -> Result<&'a str, String> {
-    match rest.rsplit_once('/') {
-        Some((folder, n))
-            if !folder.is_empty() && !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()) =>
-        {
-            Ok(folder)
-        }
-        _ => Err(err.to_owned()),
-    }
-}
-
-/// The workspace target (skill folder) named by `id`: `skill:{folder}/{n}` (A-32), none for any other pane. An id with that prefix that has no folder or no number is refused, so it never runs as a pane of another folder.
-fn workspace_of(id: &str) -> Result<Option<WorkspaceTarget>, String> {
-    if let Some(rest) = id.strip_prefix(SKILL_ID_PREFIX) {
-        return parse_workspace_rest(rest, "スキルのペインの名前が正しくありません")
-            .map(|folder| Some(WorkspaceTarget::Skill(folder.to_owned())));
-    }
-    Ok(None)
-}
-
-/// A pane of a skill runs Claude Code with its own tools (A-32): without them it would have nothing to work on the skill's files with. The `auto` modes are refused with the tools already (`check_permission_mode`).
-fn check_plugin_pane(plugin: bool, builtin_tools: bool) -> Result<(), String> {
-    if plugin && !builtin_tools {
-        return Err("スキルのペインでは、Claude Code 自身のツールを使います".to_owned());
-    }
-    Ok(())
-}
-
-/// The arguments of `/bin/sh`: the script, then `--plugin-dir {folder}` when the pane has a skill, then the first instruction `prompt`. A pane's is given as `--append-system-prompt {prompt}` (A-36, #1293): it is the system prompt, so it is not shown in the terminal as a first message that Claude answers (measured: a value that starts with `-` stays the one value of the flag, also after `--mcp-config`). The shell is not asked to read the prompt: it is one element of the list, and the script passes it on as `"$@"`.
-fn launch_args(script: &Path, plugin_dir: Option<&Path>, prompt: Option<String>) -> Vec<String> {
+/// The arguments of `/bin/sh`: the script, then the first instruction `prompt`. A pane's is given as `--append-system-prompt {prompt}` (A-36, #1293): it is the system prompt, so it is not shown in the terminal as a first message that Claude answers (measured: a value that starts with `-` stays the one value of the flag, also after `--mcp-config`). The shell is not asked to read the prompt: it is one element of the list, and the script passes it on as `"$@"`.
+fn launch_args(script: &Path, prompt: Option<String>) -> Vec<String> {
     let mut args = vec![script.to_string_lossy().into_owned()];
-    if let Some(dir) = plugin_dir {
-        args.push("--plugin-dir".to_owned());
-        args.push(dir.to_string_lossy().into_owned());
-    }
     if let Some(prompt) = prompt {
         args.push("--append-system-prompt".to_owned());
         args.push(prompt);
@@ -379,25 +236,11 @@ fn agy_path() -> Result<PathBuf, String> {
     .ok_or_else(|| "Antigravity が見つかりません。入れてから、もう一度試してください".to_owned())
 }
 
-/// Builds the PTY spec for Antigravity (`agy --mode auto`) in a skill folder: no Claude-only flags, no `claude_auth` env changes.
-fn agy_spec(agy: &Path, plugin_dir: PathBuf, (cols, rows): (u16, u16)) -> Spec {
-    Spec {
-        program: agy.to_string_lossy().into_owned(),
-        args: vec!["--mode".to_owned(), "auto".to_owned()],
-        cwd: plugin_dir,
-        env: Vec::new(),
-        cols,
-        rows,
-        agent: ClaudeCodeAgent::Agy,
-    }
-}
-
 /// Two panes may start together and write the same files: one at a time (the files are replaced whole, with the same text for the same choice).
 static FILES: Mutex<()> = Mutex::new(());
 
 /// Writes `mcp.json` and the launch script in `claude-code/` of `config` and answers the script's path.
-/// In the `auto` mode with `builtin_tools` (skill panes only, checked by `check_permission_mode`) it writes the empty `mcp-none.json` (`{"mcpServers":{}}`) and `start-plugin-auto.sh`.
-/// In the `auto` mode without `builtin_tools` it writes `mcp-calendar.json` (`--calendar`) and `start-auto.sh`.
+/// In the `auto` mode it writes `mcp-calendar.json` (`--calendar`) and `start-auto.sh`.
 fn write_files(
     config: &Path,
     claude: &Path,
@@ -407,15 +250,6 @@ fn write_files(
 ) -> Result<PathBuf, String> {
     let dir = claude_code_dir(config);
     let _writing = FILES.lock().unwrap_or_else(|e| e.into_inner());
-    if mode == ClaudeCodePermissionMode::Auto && builtin_tools {
-        crate::accounts::write_atomic(&dir, MCP_NONE_FILE, EMPTY_MCP_CONFIG)?;
-        crate::accounts::write_atomic(
-            &dir,
-            SCRIPT_PLUGIN_AUTO_FILE,
-            &plugin_auto_launch_script(claude, &dir.join(MCP_NONE_FILE)),
-        )?;
-        return Ok(dir.join(SCRIPT_PLUGIN_AUTO_FILE));
-    }
     if mode == ClaudeCodePermissionMode::Auto {
         crate::accounts::write_atomic(
             &dir,
@@ -453,7 +287,6 @@ struct Spec {
     env: Vec<EnvChange>,
     cols: u16,
     rows: u16,
-    agent: ClaudeCodeAgent,
 }
 
 type Sink = Box<dyn FnMut(ClaudeCodeEvent) -> bool + Send>;
@@ -488,27 +321,26 @@ fn take_text(pending: &mut Vec<u8>, bytes: &[u8]) -> String {
 }
 
 /// The end of the process as the pane gets it: the words, and whether it was an exit with the code 0 (a failed read of the status, an exit code and a signal are not).
-fn ended_event(
-    status: std::io::Result<portable_pty::ExitStatus>,
-    agent: ClaudeCodeAgent,
-) -> ClaudeCodeEvent {
+fn ended_event(status: std::io::Result<portable_pty::ExitStatus>) -> ClaudeCodeEvent {
     let clean = matches!(&status, Ok(status) if status.success());
     ClaudeCodeEvent::Ended {
-        message: ended_text(status, agent),
+        message: ended_text(status),
         clean,
     }
 }
 
 /// How the process ended, for the pane.
-fn ended_text(status: std::io::Result<portable_pty::ExitStatus>, agent: ClaudeCodeAgent) -> String {
-    let name = agent.label();
+fn ended_text(status: std::io::Result<portable_pty::ExitStatus>) -> String {
     match status {
-        Ok(status) if status.success() => format!("{name} が終わりました"),
+        Ok(status) if status.success() => "Claude Code が終わりました".to_owned(),
         Ok(status) => match status.signal() {
-            Some(signal) => format!("{name} が終わりました（{signal}）"),
-            None => format!("{name} が終わりました（終了コード {}）", status.exit_code()),
+            Some(signal) => format!("Claude Code が終わりました（{signal}）"),
+            None => format!(
+                "Claude Code が終わりました（終了コード {}）",
+                status.exit_code()
+            ),
         },
-        Err(e) => format!("{name} の終わり方を読めません: {e}"),
+        Err(e) => format!("Claude Code の終わり方を読めません: {e}"),
     }
 }
 
@@ -554,14 +386,13 @@ fn stop_later(pgid: i32, ended: Arc<AtomicBool>) {
     std::thread::spawn(move || stop_groups(&[(pgid, ended)], GRACE));
 }
 
-/// A pane's process. Dropping it closes the terminal; the plugin folder of the pane's skill goes with it.
+/// A pane's process. Dropping it closes the terminal.
 struct Session {
     seq: u64,
     master: Box<dyn MasterPty + Send>,
     input: mpsc::Sender<String>,
     pgid: i32,
     ended: Arc<AtomicBool>,
-    _plugin: Option<CallPlugin>,
 }
 
 /// What reads the terminal until the process ends.
@@ -571,24 +402,12 @@ struct Reader {
     sink: Sink,
     pgid: i32,
     ended: Arc<AtomicBool>,
-    agent: ClaudeCodeAgent,
-}
-
-#[cfg(unix)]
-struct DaemonAttach {
-    launch: u64,
-    attach_seq: u64,
-    stream: std::os::unix::net::UnixStream,
 }
 
 #[derive(Default)]
 struct Inner {
     sessions: Mutex<HashMap<String, Session>>,
     seq: AtomicU64,
-    #[cfg(unix)]
-    daemon_attaches: Mutex<HashMap<String, DaemonAttach>>,
-    #[cfg(unix)]
-    daemon_spawn: Mutex<()>,
 }
 
 impl Inner {
@@ -601,21 +420,6 @@ impl Inner {
         let mut sessions = self.lock();
         if sessions.get(id).is_some_and(|s| s.seq == seq) {
             sessions.remove(id);
-        }
-    }
-
-    #[cfg(unix)]
-    fn lock_attaches(&self) -> std::sync::MutexGuard<'_, HashMap<String, DaemonAttach>> {
-        self.daemon_attaches
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-    }
-
-    #[cfg(unix)]
-    fn forget_attach(&self, id: &str, attach_seq: u64) {
-        let mut attaches = self.lock_attaches();
-        if attaches.get(id).is_some_and(|a| a.attach_seq == attach_seq) {
-            attaches.remove(id);
         }
     }
 }
@@ -648,7 +452,7 @@ impl Reader {
         let status = self.child.wait();
         self.ended.store(true, Ordering::SeqCst);
         if taken {
-            (self.sink)(ended_event(status, self.agent));
+            (self.sink)(ended_event(status));
         }
         inner.forget(id, seq);
     }
@@ -717,46 +521,8 @@ fn child_command(spec: &Spec, locale: Option<EnvChange>) -> CommandBuilder {
     command
 }
 
-/// The request that starts a pane's child in the PTY daemon. The default locale is the first of `env`, and is left out when `spec` takes that variable out, so the changes of `spec` win over it as they do in `child_command`.
-fn daemon_start_request(id: &str, spec: &Spec, locale: Option<EnvChange>) -> pty_daemon::Request {
-    let mut env = Vec::new();
-    let mut remove_env = Vec::new();
-    if let Some(EnvChange::Set(name, value)) = locale {
-        let removed = spec
-            .env
-            .iter()
-            .any(|change| matches!(change, EnvChange::Remove(removed) if *removed == name));
-        if !removed {
-            env.push((name.to_owned(), value));
-        }
-    }
-    for change in &spec.env {
-        match change {
-            EnvChange::Set(name, value) => env.push(((*name).to_owned(), value.clone())),
-            EnvChange::Remove(name) => remove_env.push((*name).to_owned()),
-        }
-    }
-    pty_daemon::Request::Start {
-        id: id.to_owned(),
-        agent: spec.agent.as_str().to_owned(),
-        program: spec.program.clone(),
-        args: spec.args.clone(),
-        cwd: spec.cwd.to_string_lossy().into_owned(),
-        env,
-        remove_env,
-        remove_orca_env: true,
-        rows: spec.rows,
-        cols: spec.cols,
-    }
-}
-
 /// Opens the pseudo terminal and starts the process in it.
-fn open(
-    spec: &Spec,
-    seq: u64,
-    plugin: Option<CallPlugin>,
-    sink: Sink,
-) -> Result<(Session, Reader), String> {
+fn open(spec: &Spec, seq: u64, sink: Sink) -> Result<(Session, Reader), String> {
     let size = PtySize {
         rows: spec.rows,
         cols: spec.cols,
@@ -770,7 +536,7 @@ fn open(
     let child = pair
         .slave
         .spawn_command(command)
-        .map_err(|e| format!("{} を起動できません: {e}", spec.agent.label()))?;
+        .map_err(|e| format!("Claude Code を起動できません: {e}"))?;
     // Only the child holds the slave now, so the end of the child is the end of the output.
     drop(pair.slave);
     let pgid = child
@@ -808,7 +574,6 @@ fn open(
         input,
         pgid,
         ended: ended.clone(),
-        _plugin: plugin,
     };
     let reader = Reader {
         reader,
@@ -816,7 +581,6 @@ fn open(
         sink,
         pgid,
         ended,
-        agent: spec.agent,
     };
     Ok((session, reader))
 }
@@ -829,15 +593,9 @@ pub struct ClaudeCode {
 
 impl ClaudeCode {
     /// Starts the process of `spec` for `id` (one that `id` had is ended first); its output and its end go to `sink`. The answer is the number of this start, which only a close of the same number ends.
-    fn start(
-        &self,
-        id: &str,
-        spec: &Spec,
-        plugin: Option<CallPlugin>,
-        sink: Sink,
-    ) -> Result<u64, String> {
+    fn start(&self, id: &str, spec: &Spec, sink: Sink) -> Result<u64, String> {
         let seq = self.inner.seq.fetch_add(1, Ordering::SeqCst) + 1;
-        let (session, reader) = open(spec, seq, plugin, sink)?;
+        let (session, reader) = open(spec, seq, sink)?;
         // The session is held before the reader can see the process end, so its end finds it.
         let old = self.inner.lock().insert(id.to_owned(), session);
         if let Some(old) = old {
@@ -888,351 +646,11 @@ impl ClaudeCode {
         }
     }
 
-    /// Ends every local temporary process group and waits for them (the app ends).
-    /// Persistent workspace PTYs held by the local PTY daemon are only detached (not closed), so they survive app restarts (#1785).
+    /// Ends every process group and waits for them (the app ends).
     pub fn close_all(&self) {
-        #[cfg(unix)]
-        {
-            let attaches: Vec<DaemonAttach> =
-                self.inner.lock_attaches().drain().map(|(_, a)| a).collect();
-            for attach in attaches {
-                let _ = attach.stream.shutdown(std::net::Shutdown::Both);
-            }
-        }
         let sessions: Vec<Session> = self.inner.lock().drain().map(|(_, s)| s).collect();
         let groups: Vec<_> = sessions.iter().map(|s| (s.pgid, s.ended.clone())).collect();
         stop_groups(&groups, GRACE);
-    }
-}
-
-// ---- local PTY daemon client (Unix, #1785) ----
-
-#[cfg(unix)]
-const DAEMON_CONNECT_POLL: Duration = Duration::from_millis(50);
-#[cfg(unix)]
-const DAEMON_CONNECT_ATTEMPTS: usize = 100;
-#[cfg(unix)]
-const DAEMON_RPC_TIMEOUT: Duration = Duration::from_secs(10);
-
-#[cfg(unix)]
-fn is_daemon_absent(err: &std::io::Error) -> bool {
-    matches!(
-        err.kind(),
-        std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused
-    )
-}
-
-#[cfg(unix)]
-fn check_daemon_response(resp: &pty_daemon::Response) -> Result<(), String> {
-    if resp.version != Some(pty_daemon::PROTOCOL_VERSION) {
-        let actual = resp
-            .version
-            .map_or_else(|| "不明".to_owned(), |v| v.to_string());
-        return Err(format!(
-            "PTY デーモンのプロトコルバージョンが一致しません（期待: {}, 実際: {actual}）。アプリを再起動してください",
-            pty_daemon::PROTOCOL_VERSION
-        ));
-    }
-    if !resp.ok {
-        return Err(resp
-            .error
-            .clone()
-            .unwrap_or_else(|| "PTY デーモンでエラーが起きました".to_owned()));
-    }
-    Ok(())
-}
-
-#[cfg(unix)]
-fn daemon_write_request(
-    stream: &mut std::os::unix::net::UnixStream,
-    req: &pty_daemon::Request,
-) -> Result<(), String> {
-    let mut line = serde_json::to_vec(req).map_err(|e| e.to_string())?;
-    line.push(b'\n');
-    stream
-        .write_all(&line)
-        .and_then(|()| stream.flush())
-        .map_err(|e| format!("PTY デーモンへ送信できません: {e}"))
-}
-
-#[cfg(unix)]
-fn daemon_read_response(
-    reader: &mut std::io::BufReader<std::os::unix::net::UnixStream>,
-) -> Result<pty_daemon::Response, String> {
-    use std::io::BufRead;
-    let mut line = String::new();
-    let n = reader
-        .read_line(&mut line)
-        .map_err(|e| format!("PTY デーモンからの応答を読めません: {e}"))?;
-    if n == 0 {
-        return Err("PTY デーモンとの接続が閉じられました".to_owned());
-    }
-    let resp: pty_daemon::Response = serde_json::from_str(line.trim_end())
-        .map_err(|e| format!("PTY デーモンからの応答を解釈できません: {e}"))?;
-    check_daemon_response(&resp)?;
-    Ok(resp)
-}
-
-#[cfg(unix)]
-fn daemon_rpc_on(
-    mut stream: std::os::unix::net::UnixStream,
-    req: &pty_daemon::Request,
-) -> Result<pty_daemon::Response, String> {
-    let _ = stream.set_read_timeout(Some(DAEMON_RPC_TIMEOUT));
-    let _ = stream.set_write_timeout(Some(DAEMON_RPC_TIMEOUT));
-    daemon_write_request(&mut stream, req)?;
-    let mut reader = std::io::BufReader::new(stream);
-    daemon_read_response(&mut reader)
-}
-
-#[cfg(unix)]
-fn daemon_try_connect(sock: &Path) -> Result<Option<std::os::unix::net::UnixStream>, String> {
-    match std::os::unix::net::UnixStream::connect(sock) {
-        Ok(stream) => Ok(Some(stream)),
-        Err(e) if is_daemon_absent(&e) => Ok(None),
-        Err(e) => Err(format!("PTY デーモンに接続できません: {e}")),
-    }
-}
-
-#[cfg(unix)]
-fn is_daemon_session_gone(err: &str) -> bool {
-    err == "セッションが見つかりません" || err == "セッションはすでに終了しています"
-}
-
-#[cfg(unix)]
-fn list_daemon_sessions(sock: &Path) -> Result<Vec<ClaudeCodeSession>, String> {
-    let Some(stream) = daemon_try_connect(sock)? else {
-        return Ok(Vec::new());
-    };
-    let resp = daemon_rpc_on(stream, &pty_daemon::Request::List)?;
-    let sessions = resp
-        .sessions
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(|info| {
-            let is_workspace = workspace_of(&info.id).ok().flatten().is_some();
-            if !is_workspace {
-                return None;
-            }
-            let agent = ClaudeCodeAgent::parse(&info.agent)?;
-            Some(ClaudeCodeSession {
-                id: info.id,
-                agent,
-                launch: info.launch,
-                started_at: info.started_at,
-            })
-        })
-        .collect();
-    Ok(sessions)
-}
-
-#[cfg(unix)]
-impl ClaudeCode {
-    fn connect_or_spawn(
-        &self,
-        sock: &Path,
-        spawn: impl FnOnce(&Path) -> Result<(), String>,
-        poll: Duration,
-        attempts: usize,
-    ) -> Result<std::os::unix::net::UnixStream, String> {
-        if let Some(stream) = daemon_try_connect(sock)? {
-            return Ok(stream);
-        }
-        let _spawning = self
-            .inner
-            .daemon_spawn
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        if let Some(stream) = daemon_try_connect(sock)? {
-            return Ok(stream);
-        }
-        spawn(sock)?;
-        for _ in 0..attempts {
-            std::thread::sleep(poll);
-            if let Some(stream) = daemon_try_connect(sock)? {
-                return Ok(stream);
-            }
-        }
-        Err(format!(
-            "PTY デーモンに接続できませんでした（{}）",
-            sock.display()
-        ))
-    }
-
-    fn start_daemon(
-        &self,
-        id: &str,
-        spec: &Spec,
-        sock: &Path,
-        spawn: impl FnOnce(&Path) -> Result<(), String>,
-        sink: Sink,
-    ) -> Result<u64, String> {
-        let stream =
-            self.connect_or_spawn(sock, spawn, DAEMON_CONNECT_POLL, DAEMON_CONNECT_ATTEMPTS)?;
-        let req = daemon_start_request(id, spec, app_default_locale_env());
-        let resp = daemon_rpc_on(stream, &req)?;
-        let launch = resp
-            .launch
-            .ok_or_else(|| "PTY デーモンから起動番号が返りませんでした".to_owned())?;
-        self.attach_daemon(id, Some(launch), None, sock, sink)
-    }
-
-    fn attach_daemon(
-        &self,
-        id: &str,
-        expected_launch: Option<u64>,
-        viewport: Option<(u16, u16)>,
-        sock: &Path,
-        mut sink: Sink,
-    ) -> Result<u64, String> {
-        let mut stream =
-            daemon_try_connect(sock)?.ok_or_else(|| "PTY デーモンが起動していません".to_owned())?;
-        let _ = stream.set_read_timeout(Some(DAEMON_RPC_TIMEOUT));
-        let _ = stream.set_write_timeout(Some(DAEMON_RPC_TIMEOUT));
-        daemon_write_request(
-            &mut stream,
-            &pty_daemon::Request::Attach {
-                id: id.to_owned(),
-                launch: expected_launch,
-            },
-        )?;
-        let mut reader = std::io::BufReader::new(stream);
-        let resp = daemon_read_response(&mut reader)?;
-        let launch = resp
-            .launch
-            .ok_or_else(|| "PTY デーモンから起動番号が返りませんでした".to_owned())?;
-        let snapshot = resp.snapshot.unwrap_or_default();
-        let _ = reader.get_ref().set_read_timeout(None);
-        let handle_stream = reader
-            .get_ref()
-            .try_clone()
-            .map_err(|e| format!("ソケットを複製できません: {e}"))?;
-
-        let attach_seq = self.inner.seq.fetch_add(1, Ordering::SeqCst) + 1;
-        let old = self.inner.lock_attaches().insert(
-            id.to_owned(),
-            DaemonAttach {
-                launch,
-                attach_seq,
-                stream: handle_stream,
-            },
-        );
-        if let Some(old) = old {
-            let _ = old.stream.shutdown(std::net::Shutdown::Both);
-        }
-
-        if !snapshot.is_empty() && !sink(ClaudeCodeEvent::Output { data: snapshot }) {
-            let removed = {
-                let mut attaches = self.inner.lock_attaches();
-                if attaches.get(id).is_some_and(|a| a.attach_seq == attach_seq) {
-                    attaches.remove(id)
-                } else {
-                    None
-                }
-            };
-            if let Some(a) = removed {
-                let _ = a.stream.shutdown(std::net::Shutdown::Both);
-            }
-            return Ok(launch);
-        }
-
-        let inner = self.inner.clone();
-        let id_owned = id.to_owned();
-        std::thread::spawn(move || {
-            use std::io::BufRead;
-            let mut line = String::new();
-            loop {
-                line.clear();
-                match reader.read_line(&mut line) {
-                    Ok(0) | Err(_) => break,
-                    Ok(_) => {
-                        let Ok(ev) =
-                            serde_json::from_str::<pty_daemon::StreamEvent>(line.trim_end())
-                        else {
-                            continue;
-                        };
-                        match ev {
-                            pty_daemon::StreamEvent::Output { data } => {
-                                if !sink(ClaudeCodeEvent::Output { data }) {
-                                    break;
-                                }
-                            }
-                            pty_daemon::StreamEvent::Ended { clean, message } => {
-                                let _ = sink(ClaudeCodeEvent::Ended { clean, message });
-                                break;
-                            }
-                        }
-                    }
-                }
-            }
-            inner.forget_attach(&id_owned, attach_seq);
-        });
-
-        if let Some((cols, rows)) = viewport {
-            self.resize_daemon(id, cols, rows, sock)?;
-        }
-
-        Ok(launch)
-    }
-
-    fn input_daemon(&self, id: &str, text: String, sock: &Path) -> Result<(), String> {
-        let Some(stream) = daemon_try_connect(sock)? else {
-            return Ok(());
-        };
-        match daemon_rpc_on(
-            stream,
-            &pty_daemon::Request::Input {
-                id: id.to_owned(),
-                text,
-            },
-        ) {
-            Ok(_) => Ok(()),
-            Err(e) if is_daemon_session_gone(&e) => Ok(()),
-            Err(e) => Err(e),
-        }
-    }
-
-    fn resize_daemon(&self, id: &str, cols: u16, rows: u16, sock: &Path) -> Result<(), String> {
-        let Some(stream) = daemon_try_connect(sock)? else {
-            return Ok(());
-        };
-        match daemon_rpc_on(
-            stream,
-            &pty_daemon::Request::Resize {
-                id: id.to_owned(),
-                rows,
-                cols,
-            },
-        ) {
-            Ok(_) => Ok(()),
-            Err(e) if is_daemon_session_gone(&e) => Ok(()),
-            Err(e) => Err(e),
-        }
-    }
-
-    fn close_daemon(&self, id: &str, launch: u64, sock: &Path) -> Result<(), String> {
-        let removed = {
-            let mut attaches = self.inner.lock_attaches();
-            if attaches.get(id).is_some_and(|a| a.launch == launch) {
-                attaches.remove(id)
-            } else {
-                None
-            }
-        };
-        if let Some(attach) = removed {
-            let _ = attach.stream.shutdown(std::net::Shutdown::Both);
-        }
-        let Some(stream) = daemon_try_connect(sock)? else {
-            return Ok(());
-        };
-        let _ = daemon_rpc_on(
-            stream,
-            &pty_daemon::Request::Close {
-                id: id.to_owned(),
-                launch: Some(launch),
-            },
-        )?;
-        Ok(())
     }
 }
 
@@ -1269,65 +687,27 @@ fn pane_prompt(prompt: Option<String>) -> Result<Option<String>, String> {
         .transpose()
 }
 
-/// What a start needs: the files written, the sign-in read, the skill's plugin folder made. `plugin_dir` is the folder of the skill whose pane it is (A-32), where the pane runs instead of `claude-code/`.
-#[allow(clippy::too_many_arguments)]
+/// What a start needs: the files written and the sign-in read.
 fn prepare(
     config: &Path,
     exe: &Path,
-    plugin_dir: Option<PathBuf>,
     builtin_tools: bool,
     permission_mode: ClaudeCodePermissionMode,
-    agent: ClaudeCodeAgent,
-    skill: Option<ClaudeCodeSkill>,
     prompt: Option<String>,
     (cols, rows): (u16, u16),
-) -> Result<(Spec, Option<CallPlugin>), String> {
-    let is_plugin = plugin_dir.is_some();
-    check_agent(agent, is_plugin)?;
-    if agent == ClaudeCodeAgent::Agy {
-        if skill.is_some() || prompt.is_some() {
-            return Err("Antigravity のペインではスキルや初期指示は使えません".to_owned());
-        }
-        let agy = agy_path()?;
-        let cwd = plugin_dir
-            .ok_or_else(|| "Antigravity はスキルのペインでのみ起動できます".to_owned())?;
-        return Ok((agy_spec(&agy, cwd, (cols, rows)), None));
-    }
-    check_permission_mode(builtin_tools, permission_mode, is_plugin)?;
-    check_plugin_pane(is_plugin, builtin_tools)?;
-    if is_plugin && skill.is_some() {
-        return Err("スキルのペインではスキル指定は使えません".to_owned());
-    }
+) -> Result<Spec, String> {
+    check_permission_mode(builtin_tools, permission_mode)?;
     let mcp = checked_mcp_binary(exe)?;
     let claude = claude_path()?;
     let connection = claude_auth::load_connection(config)?;
-    let plugin = skill
-        .map(|s| skills::plugin_for(config, &s.name, s.screen))
-        .transpose()?;
     let script = write_files(config, &claude, &mcp, builtin_tools, permission_mode)?;
-    let spec = Spec {
+    Ok(Spec {
         program: "/bin/sh".to_owned(),
-        args: launch_args(&script, plugin.as_ref().map(CallPlugin::path), prompt),
-        cwd: plugin_dir.unwrap_or_else(|| claude_code_dir(config)),
+        args: launch_args(&script, prompt),
+        cwd: claude_code_dir(config),
         env: connection.env(),
         cols,
         rows,
-        agent,
-    };
-    Ok((spec, plugin))
-}
-
-/// Checks whether `claude` and `agy` are installed on this Mac (A-51, #1643).
-#[tauri::command]
-pub async fn plugin_agents_available() -> PluginAgents {
-    tokio::task::spawn_blocking(|| PluginAgents {
-        claude: claude_path().is_ok(),
-        agy: agy_path().is_ok(),
-    })
-    .await
-    .unwrap_or(PluginAgents {
-        claude: false,
-        agy: false,
     })
 }
 
@@ -1394,8 +774,8 @@ pub async fn antigravity_status() -> AntigravityStatus {
         })
 }
 
-/// Starts Claude Code (or Antigravity on a skill pane, A-32 #1643) in a pseudo terminal for the pane `id` (the pane `skill:{folder}/{n}` runs in the folder `folder` of the owner's skills with Claude Code's own tools, A-32): its output and its end go through `channel`. `builtin_tools` leaves Claude Code's own tools on (the screens give it only the tools of `tsunagiai-mcp` otherwise), `permission_mode` is `manual` or `auto` (#1074: for the calendar pane, with the calendar tools only; or for a skill pane with built-in tools, #1643); `auto` with `builtin_tools` is refused outside skill panes,
-/// `agent` is `claude` (default) or `agy` (skill panes only), `skill` is a saved skill that it is given, and `prompt` is its first instruction (A-36, #976, #1293: passed as `--append-system-prompt {prompt}`, so it is not shown in the terminal). A failure is the message the pane shows. An `id` that has a process is ended first. The answer is the number of this start, which `claude_code_close` takes with the id.
+/// Starts Claude Code in a pseudo terminal for the pane `id`: its output and its end go through `channel`. `builtin_tools` leaves Claude Code's own tools on (the screens give it only the tools of `tsunagiai-mcp` otherwise), `permission_mode` is `manual` or `auto` (#1074: for the calendar pane, with the calendar tools only); `auto` with `builtin_tools` is refused,
+/// and `prompt` is its first instruction (A-36, #976, #1293: passed as `--append-system-prompt {prompt}`, so it is not shown in the terminal). A failure is the message the pane shows. An `id` that has a process is ended first. The answer is the number of this start, which `claude_code_close` takes with the id.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn claude_code_start(
@@ -1405,145 +785,33 @@ pub async fn claude_code_start(
     viewport: OrcaViewport,
     builtin_tools: bool,
     permission_mode: ClaudeCodePermissionMode,
-    agent: Option<ClaudeCodeAgent>,
-    skill: Option<ClaudeCodeSkill>,
     prompt: Option<String>,
     channel: Channel<ClaudeCodeEvent>,
 ) -> Result<u64, String> {
-    let agent = agent.unwrap_or_default();
     check_id(&id)?;
-    let workspace = workspace_of(&id)?;
-    let is_workspace = workspace.is_some();
-    check_agent(agent, is_workspace)?;
     let size = check_size(viewport)?;
     let prompt = pane_prompt(prompt)?;
     let config = crate::auth::config_dir(&app)?;
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let sessions = sessions.inner().clone();
     tokio::task::spawn_blocking(move || {
-        let workspace_dir = workspace
-            .map(|target| match target {
-                WorkspaceTarget::Skill(folder) => {
-                    crate::skills::skill_dir(&crate::skills::skills_dir()?, &folder)
-                }
-            })
-            .transpose()?;
-        let (spec, plugin) = prepare(
-            &config,
-            &exe,
-            workspace_dir,
-            builtin_tools,
-            permission_mode,
-            agent,
-            skill,
-            prompt,
-            size,
-        )?;
+        let spec = prepare(&config, &exe, builtin_tools, permission_mode, prompt, size)?;
         let sink: Sink = Box::new(move |event| channel.send(event).is_ok());
-        #[cfg(unix)]
-        if is_workspace {
-            let sock = pty_daemon::socket_path(&config);
-            return sessions.start_daemon(
-                &id,
-                &spec,
-                &sock,
-                |_| {
-                    let mcp = checked_mcp_binary(&exe)?;
-                    let mut child = pty_daemon::spawn_daemon(&mcp, &config)?;
-                    std::thread::spawn(move || {
-                        let _ = child.wait();
-                    });
-                    Ok(())
-                },
-                sink,
-            );
-        }
-        sessions.start(&id, &spec, plugin, sink)
+        sessions.start(&id, &spec, sink)
     })
     .await
     .map_err(|e| e.to_string())?
 }
 
-/// Lists persistent workspace PTY sessions (`skill:`) currently running in the local PTY daemon (#1785).
-/// Does not spawn the daemon if it is not running (returns an empty list).
-#[tauri::command]
-pub async fn claude_code_list(app: AppHandle) -> Result<Vec<ClaudeCodeSession>, String> {
-    #[cfg(unix)]
-    {
-        let config = crate::auth::config_dir(&app)?;
-        let sock = pty_daemon::socket_path(&config);
-        tokio::task::spawn_blocking(move || list_daemon_sessions(&sock))
-            .await
-            .map_err(|e| e.to_string())?
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = app;
-        Ok(Vec::new())
-    }
-}
-
-/// Attaches to a running persistent workspace PTY session (`skill:`) in the local PTY daemon (#1785).
-/// Sends any buffered scrollback as the first `Output` event, then streams live `Output` / `Ended` events, optionally resizing to `viewport`.
-#[tauri::command]
-pub async fn claude_code_attach(
-    app: AppHandle,
-    sessions: State<'_, ClaudeCode>,
-    id: String,
-    viewport: Option<OrcaViewport>,
-    channel: Channel<ClaudeCodeEvent>,
-) -> Result<u64, String> {
-    check_id(&id)?;
-    if workspace_of(&id)?.is_none() {
-        return Err("再接続できるのはスキルのペインのみです".to_owned());
-    }
-    let size = viewport.map(check_size).transpose()?;
-    #[cfg(unix)]
-    {
-        let config = crate::auth::config_dir(&app)?;
-        let sock = pty_daemon::socket_path(&config);
-        let sessions = sessions.inner().clone();
-        tokio::task::spawn_blocking(move || {
-            sessions.attach_daemon(
-                &id,
-                None,
-                size,
-                &sock,
-                Box::new(move |event| channel.send(event).is_ok()),
-            )
-        })
-        .await
-        .map_err(|e| e.to_string())?
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = (app, sessions, size, channel);
-        Err("この OS では PTY の再接続を使えません".to_owned())
-    }
-}
-
 /// Types `text` into the pane `id`, as it is (no Enter is added).
 #[tauri::command]
 pub async fn claude_code_input(
-    app: AppHandle,
     sessions: State<'_, ClaudeCode>,
     id: String,
     text: String,
 ) -> Result<(), String> {
     check_id(&id)?;
     check_input(&text)?;
-    let is_workspace = workspace_of(&id)?.is_some();
-    #[cfg(unix)]
-    if is_workspace {
-        let config = crate::auth::config_dir(&app)?;
-        let sock = pty_daemon::socket_path(&config);
-        let sessions = sessions.inner().clone();
-        return tokio::task::spawn_blocking(move || sessions.input_daemon(&id, text, &sock))
-            .await
-            .map_err(|e| e.to_string())?;
-    }
-    #[cfg(not(unix))]
-    let _ = (app, is_workspace);
     sessions.input(&id, text);
     Ok(())
 }
@@ -1551,49 +819,23 @@ pub async fn claude_code_input(
 /// The new size of the pane `id` in cells.
 #[tauri::command]
 pub async fn claude_code_resize(
-    app: AppHandle,
     sessions: State<'_, ClaudeCode>,
     id: String,
     viewport: OrcaViewport,
 ) -> Result<(), String> {
     check_id(&id)?;
     let (cols, rows) = check_size(viewport)?;
-    let is_workspace = workspace_of(&id)?.is_some();
-    #[cfg(unix)]
-    if is_workspace {
-        let config = crate::auth::config_dir(&app)?;
-        let sock = pty_daemon::socket_path(&config);
-        let sessions = sessions.inner().clone();
-        return tokio::task::spawn_blocking(move || sessions.resize_daemon(&id, cols, rows, &sock))
-            .await
-            .map_err(|e| e.to_string())?;
-    }
-    #[cfg(not(unix))]
-    let _ = (app, is_workspace);
     sessions.resize(&id, cols, rows)
 }
 
 /// Ends the process of the pane `id` that `launch` (the answer of `claude_code_start`) started (the pane is closed); a process that a later start made stays.
 #[tauri::command]
 pub async fn claude_code_close(
-    app: AppHandle,
     sessions: State<'_, ClaudeCode>,
     id: String,
     launch: u64,
 ) -> Result<(), String> {
     check_id(&id)?;
-    let is_workspace = workspace_of(&id)?.is_some();
-    #[cfg(unix)]
-    if is_workspace {
-        let config = crate::auth::config_dir(&app)?;
-        let sock = pty_daemon::socket_path(&config);
-        let sessions = sessions.inner().clone();
-        return tokio::task::spawn_blocking(move || sessions.close_daemon(&id, launch, &sock))
-            .await
-            .map_err(|e| e.to_string())?;
-    }
-    #[cfg(not(unix))]
-    let _ = (app, is_workspace);
     sessions.close(&id, launch);
     Ok(())
 }
@@ -1756,18 +998,13 @@ mod tests {
     #[test]
     fn auto_is_refused_with_the_built_in_tools() {
         use ClaudeCodePermissionMode::{Auto, Manual};
-        // manual is as it was, whatever the pane is.
         for builtin_tools in [false, true] {
-            assert_eq!(check_permission_mode(builtin_tools, Manual, false), Ok(()));
-            assert_eq!(check_permission_mode(builtin_tools, Manual, true), Ok(()));
+            assert_eq!(check_permission_mode(builtin_tools, Manual), Ok(()));
         }
-        assert_eq!(check_permission_mode(false, Auto, false), Ok(()));
-        // Non-skill panes are still strictly refused with builtin_tools + Auto.
-        assert!(check_permission_mode(true, Auto, false)
+        assert_eq!(check_permission_mode(false, Auto), Ok(()));
+        assert!(check_permission_mode(true, Auto)
             .unwrap_err()
             .contains("ツール"));
-        // Skill panes (`skill:{folder}/{n}`, A-32 #1643) allow builtin_tools + Auto.
-        assert_eq!(check_permission_mode(true, Auto, true), Ok(()));
     }
 
     #[test]
@@ -1818,42 +1055,13 @@ mod tests {
     }
 
     #[test]
-    fn the_script_gets_the_skill_folder_as_arguments() {
-        assert_eq!(
-            launch_args(Path::new("/c/start.sh"), None, None),
-            ["/c/start.sh"]
-        );
-        assert_eq!(
-            launch_args(
-                Path::new("/c/start.sh"),
-                Some(Path::new("/tmp/tsunagiai-skill-1")),
-                None
-            ),
-            ["/c/start.sh", "--plugin-dir", "/tmp/tsunagiai-skill-1"]
-        );
-    }
-
-    #[test]
     fn a_panes_first_instruction_is_the_one_value_of_append_system_prompt_whatever_it_holds() {
+        assert_eq!(launch_args(Path::new("/c/start.sh"), None), ["/c/start.sh"]);
         let prompt = "> 環境: local / a'b \"c\" $(x) `y`; -z\n".to_owned();
         assert_eq!(
-            launch_args(Path::new("/c/start.sh"), None, Some(prompt.clone())),
+            launch_args(Path::new("/c/start.sh"), Some(prompt.clone())),
             [
                 "/c/start.sh".to_owned(),
-                "--append-system-prompt".to_owned(),
-                prompt.clone()
-            ]
-        );
-        assert_eq!(
-            launch_args(
-                Path::new("/c/start.sh"),
-                Some(Path::new("/tmp/p")),
-                Some(prompt.clone())
-            ),
-            [
-                "/c/start.sh".to_owned(),
-                "--plugin-dir".to_owned(),
-                "/tmp/p".to_owned(),
                 "--append-system-prompt".to_owned(),
                 prompt
             ]
@@ -1861,7 +1069,7 @@ mod tests {
         // A text that starts with `-` is still the value of the flag, and nothing follows it.
         let dashed = "--bogus -p x".to_owned();
         assert_eq!(
-            launch_args(Path::new("/c/start.sh"), None, Some(dashed.clone())).last(),
+            launch_args(Path::new("/c/start.sh"), Some(dashed.clone())).last(),
             Some(&dashed)
         );
     }
@@ -1888,51 +1096,6 @@ mod tests {
         assert!(pane_prompt(Some("あ".repeat(20_000))).is_ok());
         let err = pane_prompt(Some("あ".repeat(20_001))).unwrap_err();
         assert!(err.contains("20000"), "{err}");
-    }
-
-    #[test]
-    fn a_pane_is_the_pane_of_the_skill_its_id_names() {
-        assert_eq!(
-            workspace_of("skill:proofread/1"),
-            Ok(Some(WorkspaceTarget::Skill("proofread".to_owned())))
-        );
-        assert_eq!(
-            workspace_of("skill:my-skill/12"),
-            Ok(Some(WorkspaceTarget::Skill("my-skill".to_owned())))
-        );
-        for id in [
-            "skill-claude",
-            "skills:a/1",
-            "x-skill:a/1",
-            "calendar-claude",
-        ] {
-            assert_eq!(workspace_of(id), Ok(None), "{id}");
-        }
-        for id in [
-            "skill:",
-            "skill:a",
-            "skill:/1",
-            "skill:a/",
-            "skill:a/x",
-            "skill:a/1b",
-        ] {
-            assert!(workspace_of(id).is_err(), "{id}");
-        }
-        assert_eq!(
-            workspace_of("skill:../x/1"),
-            Ok(Some(WorkspaceTarget::Skill("../x".to_owned())))
-        );
-    }
-
-    #[test]
-    fn a_pane_of_a_skill_needs_the_tools_of_claude_code() {
-        assert!(check_plugin_pane(true, true).is_ok());
-        assert!(check_plugin_pane(true, false)
-            .unwrap_err()
-            .contains("自身のツール"));
-        // The other panes are as they were.
-        assert!(check_plugin_pane(false, false).is_ok());
-        assert!(check_plugin_pane(false, true).is_ok());
     }
 
     #[test]
@@ -2091,27 +1254,19 @@ mod tests {
     fn how_the_process_ended_is_told_in_japanese() {
         use portable_pty::ExitStatus;
         assert_eq!(
-            ended_text(Ok(ExitStatus::with_exit_code(0)), ClaudeCodeAgent::Claude),
+            ended_text(Ok(ExitStatus::with_exit_code(0))),
             "Claude Code が終わりました"
         );
         assert_eq!(
-            ended_text(Ok(ExitStatus::with_exit_code(3)), ClaudeCodeAgent::Claude),
+            ended_text(Ok(ExitStatus::with_exit_code(3))),
             "Claude Code が終わりました（終了コード 3）"
-        );
-        assert_eq!(
-            ended_text(Ok(ExitStatus::with_exit_code(0)), ClaudeCodeAgent::Agy),
-            "Antigravity が終わりました"
-        );
-        assert_eq!(
-            ended_text(Ok(ExitStatus::with_exit_code(2)), ClaudeCodeAgent::Agy),
-            "Antigravity が終わりました（終了コード 2）"
         );
     }
 
     #[test]
     fn only_an_exit_with_the_code_0_is_a_clean_end() {
         use portable_pty::ExitStatus;
-        let clean = |status| match ended_event(status, ClaudeCodeAgent::Claude) {
+        let clean = |status| match ended_event(status) {
             ClaudeCodeEvent::Ended { clean, .. } => clean,
             other => panic!("{other:?}"),
         };
@@ -2122,52 +1277,7 @@ mod tests {
     }
 
     #[test]
-    fn plugin_auto_script_keeps_built_in_tools_and_uses_empty_mcp_config() {
-        let config = temp_dir("files-plugin-auto");
-        let script = write_files(
-            &config,
-            Path::new("/Users/x/.local/bin/claude"),
-            Path::new("/app/tsunagiai-mcp"),
-            true,
-            ClaudeCodePermissionMode::Auto,
-        )
-        .unwrap();
-        assert_eq!(script, config.join("claude-code/start-plugin-auto.sh"));
-        let text = std::fs::read_to_string(&script).unwrap();
-        assert!(!text.contains("--tools"));
-        assert!(text.contains(" --permission-mode auto "));
-        assert!(text.contains(" --setting-sources user "));
-        assert!(text.contains(&format!(
-            "--strict-mcp-config --mcp-config '{}'",
-            config.join("claude-code/mcp-none.json").display()
-        )));
-        assert!(!text.contains("mcp.json"));
-        let mcp_text = std::fs::read_to_string(config.join("claude-code/mcp-none.json")).unwrap();
-        assert!(!mcp_text.contains("tsunagiai-mcp"));
-        let mcp: serde_json::Value = serde_json::from_str(&mcp_text).unwrap();
-        assert_eq!(mcp, serde_json::json!({"mcpServers": {}}));
-        assert!(!config.join("claude-code/mcp.json").exists());
-        std::fs::remove_dir_all(config).unwrap();
-    }
-
-    #[test]
-    fn agy_agent_is_allowed_only_on_skill_panes_and_launches_with_mode_auto_only() {
-        let read = |text: &str| serde_json::from_str::<ClaudeCodeAgent>(text);
-        assert_eq!(read("\"claude\"").unwrap(), ClaudeCodeAgent::Claude);
-        assert_eq!(read("\"agy\"").unwrap(), ClaudeCodeAgent::Agy);
-        for bad in ["\"Agy\"", "\"antigravity\"", "\"\"", "null"] {
-            assert!(read(bad).is_err(), "{bad}");
-        }
-        assert_eq!(ClaudeCodeAgent::default(), ClaudeCodeAgent::Claude);
-
-        assert_eq!(check_agent(ClaudeCodeAgent::Claude, false), Ok(()));
-        assert_eq!(check_agent(ClaudeCodeAgent::Claude, true), Ok(()));
-        assert_eq!(check_agent(ClaudeCodeAgent::Agy, true), Ok(()));
-        assert!(check_agent(ClaudeCodeAgent::Agy, false)
-            .unwrap_err()
-            .contains("スキル"));
-
-        // `agy_locations` checks `~/.local/bin/agy` first, then PATH / homebrew.
+    fn agy_locations_checks_home_local_bin_first_then_path() {
         let candidates = agy_locations(Some(PathBuf::from("/h")), false);
         let dirs = [
             PathBuf::from("/usr/bin"),
@@ -2185,33 +1295,6 @@ mod tests {
             Some(PathBuf::from("/opt/homebrew/bin/agy"))
         );
         assert_eq!(find_claude(&candidates, &dirs, |_| false), None);
-
-        // `agy_spec` runs `agy --mode auto` in the plugin dir with no Claude-only flags and no `claude_auth` env changes.
-        let spec = agy_spec(
-            Path::new("/h/.local/bin/agy"),
-            PathBuf::from("/h/.local/share/tsunagiai/skills/sample"),
-            (100, 30),
-        );
-        assert_eq!(spec.program, "/h/.local/bin/agy");
-        assert_eq!(spec.args, ["--mode", "auto"]);
-        assert_eq!(
-            spec.cwd,
-            PathBuf::from("/h/.local/share/tsunagiai/skills/sample")
-        );
-        assert!(spec.env.is_empty());
-        assert_eq!(spec.agent, ClaudeCodeAgent::Agy);
-        for forbidden in [
-            "--mcp-config",
-            "--strict-mcp-config",
-            "--setting-sources",
-            "--permission-mode",
-            "--tools",
-        ] {
-            assert!(
-                !spec.args.iter().any(|a| a.contains(forbidden)),
-                "{forbidden}"
-            );
-        }
     }
 
     // ---- real pseudo terminals, running short commands (never `claude`) ----
@@ -2226,7 +1309,6 @@ mod tests {
             env: Vec::new(),
             cols: 80,
             rows: 24,
-            agent: ClaudeCodeAgent::Claude,
         }
     }
 
@@ -2273,7 +1355,7 @@ mod tests {
     fn a_command_prints_through_the_sink_and_its_end_is_told_with_the_code() {
         let code = ClaudeCode::default();
         let (sink, rx) = collecting();
-        code.start("a", &spec("printf 'こんにちは\\n'; exit 3"), None, sink)
+        code.start("a", &spec("printf 'こんにちは\\n'; exit 3"), sink)
             .unwrap();
         let (text, ended) = until(&rx, "never");
         assert!(text.contains("こんにちは"), "{text:?}");
@@ -2292,7 +1374,7 @@ mod tests {
             EnvChange::Set("TSUNAGIAI_TEST", "set".to_owned()),
             EnvChange::Remove("HOME"),
         ];
-        code.start("a", &run, None, sink).unwrap();
+        code.start("a", &run, sink).unwrap();
         let name = dir.file_name().unwrap().to_string_lossy().into_owned();
         let (text, _) = until(&rx, &format!("xterm-256color|set|unset|{name}"));
         assert!(text.contains("xterm-256color|set|unset|"), "{text:?}");
@@ -2353,43 +1435,10 @@ mod tests {
     }
 
     #[test]
-    fn the_request_to_the_daemon_carries_the_default_locale_first_and_the_spec_wins() {
-        let locale = || Some(EnvChange::Set("LANG", "en_US.UTF-8".to_owned()));
-        let env_of = |request: pty_daemon::Request| match request {
-            pty_daemon::Request::Start {
-                env, remove_env, ..
-            } => (env, remove_env),
-            other => panic!("not a start: {other:?}"),
-        };
-        let lang = ("LANG".to_owned(), "en_US.UTF-8".to_owned());
-
-        let (env, remove_env) = env_of(daemon_start_request("a", &spec("true"), locale()));
-        assert_eq!(env, vec![lang.clone()]);
-        assert!(remove_env.is_empty());
-
-        let (env, _) = env_of(daemon_start_request("a", &spec("true"), None));
-        assert!(env.is_empty());
-
-        let mut set = spec("true");
-        set.env = vec![EnvChange::Set("LANG", "ja_JP.UTF-8".to_owned())];
-        let (env, _) = env_of(daemon_start_request("a", &set, locale()));
-        assert_eq!(
-            env,
-            vec![lang, ("LANG".to_owned(), "ja_JP.UTF-8".to_owned())]
-        );
-
-        let mut removed = spec("true");
-        removed.env = vec![EnvChange::Remove("LANG")];
-        let (env, remove_env) = env_of(daemon_start_request("a", &removed, locale()));
-        assert!(env.is_empty());
-        assert_eq!(remove_env, vec!["LANG".to_owned()]);
-    }
-
-    #[test]
     fn typed_keys_reach_the_terminal() {
         let code = ClaudeCode::default();
         let (sink, rx) = collecting();
-        code.start("a", &spec("read line; echo \"got:$line\""), None, sink)
+        code.start("a", &spec("read line; echo \"got:$line\""), sink)
             .unwrap();
         code.input("a", "hello\r".to_owned());
         let (text, _) = until(&rx, "got:hello");
@@ -2400,7 +1449,7 @@ mod tests {
     fn the_size_the_pane_gives_is_the_size_of_the_terminal() {
         let code = ClaudeCode::default();
         let (sink, rx) = collecting();
-        code.start("a", &spec("stty size; read line; stty size"), None, sink)
+        code.start("a", &spec("stty size; read line; stty size"), sink)
             .unwrap();
         until(&rx, "24 80");
         code.resize("a", 100, 30).unwrap();
@@ -2429,7 +1478,7 @@ mod tests {
         let code = ClaudeCode::default();
         let (sink, rx) = collecting();
         let launch = code
-            .start("a", &spec("sleep 30 & echo \"child:$!\"; wait"), None, sink)
+            .start("a", &spec("sleep 30 & echo \"child:$!\"; wait"), sink)
             .unwrap();
         let (text, _) = until(&rx, "child:");
         let pid: i32 = text
@@ -2456,7 +1505,6 @@ mod tests {
             .start(
                 "a",
                 &spec("trap '' TERM; echo \"pid:$$\"; while true; do sleep 1; done"),
-                None,
                 sink,
             )
             .unwrap();
@@ -2476,13 +1524,8 @@ mod tests {
             let _ = tx.send(());
             false
         });
-        code.start(
-            "a",
-            &spec("while true; do echo x; sleep 0.05; done"),
-            None,
-            sink,
-        )
-        .unwrap();
+        code.start("a", &spec("while true; do echo x; sleep 0.05; done"), sink)
+            .unwrap();
         rx.recv_timeout(WAIT).unwrap();
         wait_for("the session stays after the screen is gone", || {
             held(&code) == 0
@@ -2493,9 +1536,9 @@ mod tests {
     fn starting_an_id_again_ends_the_old_process_and_keeps_the_new_one() {
         let code = ClaudeCode::default();
         let (old_sink, old_rx) = collecting();
-        code.start("a", &spec("sleep 30"), None, old_sink).unwrap();
+        code.start("a", &spec("sleep 30"), old_sink).unwrap();
         let (sink, rx) = collecting();
-        code.start("a", &spec("echo second; sleep 30"), None, sink)
+        code.start("a", &spec("echo second; sleep 30"), sink)
             .unwrap();
         let (_, ended) = until(&old_rx, "never");
         assert!(ended.is_some());
@@ -2516,10 +1559,10 @@ mod tests {
     fn a_close_of_an_old_start_leaves_the_new_process_of_the_same_id() {
         let code = ClaudeCode::default();
         let (old_sink, _old_rx) = collecting();
-        let old = code.start("a", &spec("sleep 30"), None, old_sink).unwrap();
+        let old = code.start("a", &spec("sleep 30"), old_sink).unwrap();
         let (sink, rx) = collecting();
         let new = code
-            .start("a", &spec("echo second; sleep 30"), None, sink)
+            .start("a", &spec("echo second; sleep 30"), sink)
             .unwrap();
         assert_ne!(old, new);
         code.close("a", old);
@@ -2535,7 +1578,7 @@ mod tests {
         let (sink, _rx) = collecting();
         let mut run = spec("");
         run.program = "/nonexistent/tsunagiai-test".to_owned();
-        let message = code.start("a", &run, None, sink).unwrap_err();
+        let message = code.start("a", &run, sink).unwrap_err();
         assert!(
             message.starts_with("Claude Code を起動できません"),
             "{message}"
@@ -2593,338 +1636,5 @@ mod tests {
                 version: None,
             }
         );
-    }
-
-    // ---- local PTY daemon client tests (Unix, #1785) ----
-
-    #[cfg(unix)]
-    fn daemon_sock(tag: &str) -> PathBuf {
-        let path = PathBuf::from(format!("/tmp/tsg-cc-{}-{tag}.sock", std::process::id()));
-        let _ = std::fs::remove_file(&path);
-        path
-    }
-
-    #[cfg(unix)]
-    fn spawn_in_process_daemon(sock: PathBuf, idle: Duration) -> std::thread::JoinHandle<()> {
-        let (ready_tx, ready_rx) = mpsc::channel::<Result<(), String>>();
-        let handle = std::thread::spawn(move || {
-            let rt = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-                .unwrap();
-            rt.block_on(async move {
-                match pty_daemon::bind(&sock) {
-                    Ok(listener) => {
-                        let _ = ready_tx.send(Ok(()));
-                        pty_daemon::serve_listener(listener, sock, idle).await;
-                    }
-                    Err(e) => {
-                        let _ = ready_tx.send(Err(e));
-                    }
-                }
-            });
-        });
-        ready_rx.recv_timeout(WAIT).unwrap().unwrap();
-        handle
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn daemon_workspace_pty_survives_close_all_and_reattaches_with_scrollback_and_new_output() {
-        let sock = daemon_sock("persist");
-        let daemon = spawn_in_process_daemon(sock.clone(), Duration::from_millis(300));
-
-        let code = ClaudeCode::default();
-        // Start a persistent workspace PTY in the daemon.
-        let (ws_sink, ws_rx) = collecting();
-        let ws_launch = code
-            .start_daemon(
-                "skill:demo/1",
-                &spec("echo \"ws-pid:$$\"; read line; stty size; echo \"after:$line\""),
-                &sock,
-                |_| panic!("daemon is already running"),
-                ws_sink,
-            )
-            .unwrap();
-        let (ws_out, _) = until(&ws_rx, "ws-pid:");
-        let ws_pid: i32 = ws_out
-            .split("ws-pid:")
-            .nth(1)
-            .unwrap()
-            .split_whitespace()
-            .next()
-            .unwrap()
-            .parse()
-            .unwrap();
-        assert!(alive(ws_pid));
-
-        // Start a temporary local PTY alongside it.
-        let (tmp_sink, tmp_rx) = collecting();
-        code.start(
-            "temp-pane",
-            &spec("sleep 30 & echo \"tmp-pid:$!\"; wait"),
-            None,
-            tmp_sink,
-        )
-        .unwrap();
-        let (tmp_out, _) = until(&tmp_rx, "tmp-pid:");
-        let tmp_pid: i32 = tmp_out
-            .split("tmp-pid:")
-            .nth(1)
-            .unwrap()
-            .split_whitespace()
-            .next()
-            .unwrap()
-            .parse()
-            .unwrap();
-        assert!(alive(tmp_pid));
-
-        // `list_daemon_sessions` reports the running workspace PTY.
-        let listed = list_daemon_sessions(&sock).unwrap();
-        assert_eq!(listed.len(), 1);
-        assert_eq!(listed[0].id, "skill:demo/1");
-        assert_eq!(listed[0].agent, ClaudeCodeAgent::Claude);
-        assert_eq!(listed[0].launch, ws_launch);
-        assert!(listed[0].started_at > 0);
-
-        // Simulate app exit: `close_all` kills temporary local PTYs, but only detaches daemon PTYs.
-        code.close_all();
-        wait_for("temporary local PTY should end on close_all", || {
-            !alive(tmp_pid)
-        });
-        assert_eq!(held(&code), 0);
-        assert!(
-            alive(ws_pid),
-            "persistent daemon PTY must survive close_all"
-        );
-        let listed_after = list_daemon_sessions(&sock).unwrap();
-        assert_eq!(listed_after.len(), 1);
-        assert_eq!(listed_after[0].launch, ws_launch);
-
-        // Simulate restarted app: fresh `ClaudeCode` reattaches with a new viewport.
-        let restarted = ClaudeCode::default();
-        let (re_sink, re_rx) = collecting();
-        let re_launch = restarted
-            .attach_daemon("skill:demo/1", None, Some((100, 30)), &sock, re_sink)
-            .unwrap();
-        assert_eq!(re_launch, ws_launch);
-
-        // First event(s) include buffered scrollback from before restart.
-        let (snap_out, _) = until(&re_rx, &format!("ws-pid:{ws_pid}"));
-        assert!(
-            snap_out.contains(&format!("ws-pid:{ws_pid}")),
-            "{snap_out:?}"
-        );
-
-        // Live input and resize work on the reattached session.
-        restarted
-            .input_daemon("skill:demo/1", "hello\r".to_owned(), &sock)
-            .unwrap();
-        let (after_out, _) = until(&re_rx, "after:hello");
-        assert!(after_out.contains("30 100"), "{after_out:?}");
-        assert!(after_out.contains("after:hello"), "{after_out:?}");
-
-        // Wait for clean exit and verify list becomes empty.
-        wait_for("daemon session list should become empty after exit", || {
-            list_daemon_sessions(&sock).is_ok_and(|s| s.is_empty())
-        });
-        let _ = daemon.join();
-        let _ = std::fs::remove_file(&sock);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn daemon_close_terminates_persistent_session_and_ignores_stale_launch() {
-        let sock = daemon_sock("close");
-        let daemon = spawn_in_process_daemon(sock.clone(), Duration::from_millis(300));
-
-        let code = ClaudeCode::default();
-        let (sink, rx) = collecting();
-        let launch = code
-            .start_daemon(
-                "skill:demo/1",
-                &spec("echo \"pid:$$\"; sleep 30"),
-                &sock,
-                |_| panic!("daemon is already running"),
-                sink,
-            )
-            .unwrap();
-        let (out, _) = until(&rx, "pid:");
-        let pid: i32 = out
-            .split("pid:")
-            .nth(1)
-            .unwrap()
-            .split_whitespace()
-            .next()
-            .unwrap()
-            .parse()
-            .unwrap();
-        assert!(alive(pid));
-
-        // Closing with a mismatched launch leaves the session running.
-        code.close_daemon("skill:demo/1", launch + 99, &sock)
-            .unwrap();
-        assert!(alive(pid));
-        assert_eq!(list_daemon_sessions(&sock).unwrap().len(), 1);
-
-        // Closing with the actual launch stops the daemon PTY.
-        code.close_daemon("skill:demo/1", launch, &sock).unwrap();
-        wait_for("daemon PTY should end on close_daemon", || !alive(pid));
-        wait_for("daemon session list should become empty", || {
-            list_daemon_sessions(&sock).is_ok_and(|s| s.is_empty())
-        });
-        let _ = daemon.join();
-        let _ = std::fs::remove_file(&sock);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn daemon_list_returns_empty_without_spawning_when_socket_is_missing() {
-        let sock = daemon_sock("missing");
-        assert!(!sock.exists());
-        assert_eq!(list_daemon_sessions(&sock), Ok(Vec::new()));
-        assert!(!sock.exists());
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn daemon_protocol_version_mismatch_returns_japanese_error() {
-        use std::os::unix::net::UnixListener;
-        let sock = daemon_sock("ver-mismatch");
-        let listener = UnixListener::bind(&sock).unwrap();
-        let server = std::thread::spawn(move || {
-            for _ in 0..2 {
-                let (mut stream, _) = listener.accept().unwrap();
-                let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
-                let mut req = String::new();
-                let _ = std::io::BufRead::read_line(&mut reader, &mut req);
-                let _ = stream
-                    .write_all(b"{\"ok\":true,\"version\":999,\"sessions\":[]}\n")
-                    .and_then(|()| stream.flush());
-            }
-        });
-
-        let err_list = list_daemon_sessions(&sock).unwrap_err();
-        assert!(err_list.contains("プロトコルバージョン"), "{err_list}");
-        assert!(err_list.contains("999"), "{err_list}");
-
-        let code = ClaudeCode::default();
-        let (sink, _rx) = collecting();
-        let err_attach = code
-            .attach_daemon("skill:demo/1", None, None, &sock, sink)
-            .unwrap_err();
-        assert!(err_attach.contains("プロトコルバージョン"), "{err_attach}");
-
-        server.join().unwrap();
-        let _ = std::fs::remove_file(&sock);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn daemon_list_filters_to_valid_workspace_ids_and_agents() {
-        use std::os::unix::net::UnixListener;
-        let sock = daemon_sock("filter");
-        let listener = UnixListener::bind(&sock).unwrap();
-        let server = std::thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
-            let mut req = String::new();
-            let _ = std::io::BufRead::read_line(&mut reader, &mut req);
-            let resp = serde_json::json!({
-                "ok": true,
-                "version": pty_daemon::PROTOCOL_VERSION,
-                "sessions": [
-                    {"id": "skill:alpha/1", "agent": "claude", "launch": 1, "started_at": 100},
-                    {"id": "skill:beta/2", "agent": "agy", "launch": 2, "started_at": 200},
-                    {"id": "mail", "agent": "claude", "launch": 3, "started_at": 300},
-                    {"id": "skill:bad", "agent": "claude", "launch": 4, "started_at": 400},
-                    {"id": "skill:gamma/1", "agent": "unknown", "launch": 5, "started_at": 500}
-                ]
-            });
-            let mut line = serde_json::to_vec(&resp).unwrap();
-            line.push(b'\n');
-            let _ = stream.write_all(&line).and_then(|()| stream.flush());
-        });
-
-        let listed = list_daemon_sessions(&sock).unwrap();
-        assert_eq!(
-            listed,
-            vec![
-                ClaudeCodeSession {
-                    id: "skill:alpha/1".to_owned(),
-                    agent: ClaudeCodeAgent::Claude,
-                    launch: 1,
-                    started_at: 100,
-                },
-                ClaudeCodeSession {
-                    id: "skill:beta/2".to_owned(),
-                    agent: ClaudeCodeAgent::Agy,
-                    launch: 2,
-                    started_at: 200,
-                },
-            ]
-        );
-        server.join().unwrap();
-        let _ = std::fs::remove_file(&sock);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn daemon_auto_spawn_waits_for_socket_and_handles_errors() {
-        let code = ClaudeCode::default();
-
-        // 1. Auto-spawn succeeds after a short delay before socket becomes ready.
-        let sock = daemon_sock("autospawn-ok");
-        let daemon_handle = Arc::new(Mutex::new(None));
-        let daemon_slot = Arc::clone(&daemon_handle);
-        let stream = code
-            .connect_or_spawn(
-                &sock,
-                |s| {
-                    let s = s.to_path_buf();
-                    let h = std::thread::spawn(move || {
-                        std::thread::sleep(Duration::from_millis(60));
-                        let rt = tokio::runtime::Builder::new_current_thread()
-                            .enable_all()
-                            .build()
-                            .unwrap();
-                        rt.block_on(async move {
-                            let listener = pty_daemon::bind(&s).unwrap();
-                            pty_daemon::serve_listener(listener, s, Duration::from_millis(200))
-                                .await;
-                        });
-                    });
-                    *daemon_slot.lock().unwrap() = Some(h);
-                    Ok(())
-                },
-                Duration::from_millis(20),
-                50,
-            )
-            .unwrap();
-        let resp = daemon_rpc_on(stream, &pty_daemon::Request::List).unwrap();
-        assert_eq!(resp.sessions, Some(Vec::new()));
-        if let Some(h) = daemon_handle.lock().unwrap().take() {
-            let _ = h.join();
-        }
-        let _ = std::fs::remove_file(&sock);
-
-        // 2. Spawn failure is propagated immediately.
-        let sock_err = daemon_sock("autospawn-err");
-        let err = code
-            .connect_or_spawn(
-                &sock_err,
-                |_| Err("デーモン起動失敗".to_owned()),
-                Duration::from_millis(10),
-                5,
-            )
-            .unwrap_err();
-        assert_eq!(err, "デーモン起動失敗");
-
-        // 3. Timeout when spawn does not create a listening socket.
-        let sock_timeout = daemon_sock("autospawn-timeout");
-        let err = code
-            .connect_or_spawn(&sock_timeout, |_| Ok(()), Duration::from_millis(10), 3)
-            .unwrap_err();
-        assert!(err.contains("接続できませんでした"), "{err}");
     }
 }

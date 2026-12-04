@@ -18,7 +18,6 @@ import { pauseLsp } from "./orca-lsp.js";
 import { showOrca, watchFiles } from "./orca.js";
 import { applyMenu, everyScreenOn } from "./menu-state.js";
 import { loadSettings, selectSettingsTab, type SettingsTab } from "./settings.js";
-import { hideSkillClaude } from "./skill-settings.js";
 import { showSlackList } from "./slack-list.js";
 import { hideThreadClaude } from "./slack-thread.js";
 import { clearTodoNotices, loadTodo, renderTodo } from "./todo.js";
@@ -85,8 +84,6 @@ export function setScreen(name: Screen, tab?: SettingsTab) {
   hideThreadClaude();
   // The same for the Claude pane of the Todo prompt screen, which "戻る" and the sidebar leave through here.
   hidePromptClaude();
-  // The same for the Claude pane of the settings' Skill tab, which another screen leaves through here (the tab shows it again).
-  hideSkillClaude();
   if (name !== "orca") {
     // The language server's settings are read by the clock only while the Orca screen is shown (A-34).
     pauseLsp();

@@ -238,17 +238,11 @@ const answers = {
   orca_stream_input: null,
   // A-36: a Claude Code pane's process; a spec that checks the calls reads them with `callsOf`.
   claude_code_start: 1,
-  claude_code_list: [],
-  claude_code_attach: 1,
   claude_code_input: null,
   claude_code_resize: null,
   claude_code_close: null,
-  plugin_agents_available: { claude: true, agy: true },
   // A-53 (#1701): Antigravity CLI status for the Antigravity settings tab.
   antigravity_status: { installed: false, path: null, version: null },
-  // A-32 (#1698): no skill yet; a spec of the Skills tab gives its own.
-  skills_list: [],
-  skill_attach_file: { text: "/Users/example/Library/Application\\ Support/jp.mysis.tsunagiai/skill-drops/alpha/shot.png ", bracketed: true },
   orca_preview_reply: null,
   // A-33 (#893): no PC has the owner's consent yet; a spec that needs one gives `formationConsent` of e2e/support.ts, and one that presses 「取り消す」 mocks `formation_consent_revoke`.
   formation_consents: [],
@@ -368,8 +362,6 @@ const computed = {
     if (held === undefined) throw `Jira が 404 を返しました: no project ${projectId}`;
     return held;
   },
-  // A-32: the entries of a folder of a skill for its file tree, from the fixture `skill_dirs` ({ "{dir}": the answer of `skill_files` }, "" is the skill's own folder); a folder it does not hold is empty. A spec that wants one answer for every folder mocks `skill_files`; the file's text is `skill_file_read`, which a spec mocks.
-  skill_files: ({ dir }) => fixtures.skill_dirs?.[dir] ?? [],
   // A-8: the titles as Rust answers a save of one title alone (the one saved, or none for an empty title); a spec that holds more mocks `orca_title_set`.
   orca_title_set: ({ target, key, title }) => (title.trim() === "" ? {} : { [target]: { [key]: title.trim() } }),
   // A-8: the titles left once the keys are taken out, as Rust answers when it held no other title.
