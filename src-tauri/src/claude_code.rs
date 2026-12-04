@@ -45,28 +45,11 @@ const MCP_NONE_FILE: &str = "mcp-none.json";
 const EMPTY_MCP_CONFIG: &str = r#"{"mcpServers":{}}"#;
 /// The argument that makes `tsunagiai-mcp` offer the tools of the calendar pane only (`CALENDAR_TOOLS`, C-6).
 const CALENDAR_MCP_ARG: &str = "--calendar";
-const FORMATION_CLAUDE_MD_FILE: &str = "CLAUDE.md";
-/// The text of the orchestrator's `CLAUDE.md`: its role and its steps, with `{name}` where its own name goes. It holds nothing that comes from outside.
-const FORMATION_CLAUDE_MD: &str = include_str!("formation_claude.md");
-const FORMATION_NAME_MARK: &str = "{name}";
 /// A-32 (#1698): the pane of a skill of the Skills tab is the pane `skill:{folder}/{n}` (the screen names its pane so): it runs in that skill's folder of `skills::skills_dir`, not in `claude-code/`. `n` tells the panes of one skill apart.
 const SKILL_ID_PREFIX: &str = "skill:";
-/// A-41: the skill that older versions wrote into `.claude/skills/` of the orchestrator's folder, which `write_formation_files` removes.
-const LEADER_SKILL_FOLDER: &str = "feature-dev";
-/// The argument that makes `tsunagiai-mcp` offer the tools of the orchestrator (`formation_*`), which the panes' own `mcp.json` does not pass. The name of the formation follows it.
-const FORMATION_MCP_ARG: &str = "--formation";
 /// The name the MCP server has in Claude Code (`mcp__tsunagiai__...`), as in `.mcp.json` of the repository.
 const MCP_NAME: &str = "tsunagiai";
 const MCP_BINARY: &str = "tsunagiai-mcp";
-/// The name and endpoint of CircleCI's hosted MCP server, added to the formation leader's `mcp.json` (#1755).
-const CIRCLECI_MCP_NAME: &str = "circleci";
-const CIRCLECI_MCP_URL: &str = "https://mcp.circleci.com/v1/mcp";
-/// CircleCI MCP tools that change CircleCI state, denied in the formation leader's `permissions.deny` (#1755).
-const CIRCLECI_DENY_TOOLS: &[&str] = &[
-    "mcp__circleci__rerun_workflow",
-    "mcp__circleci__cancel_workflow",
-    "mcp__circleci__rollback_deploy_component",
-];
 /// The characters one send of keys may carry (the screen sends at most half of it).
 const INPUT_LIMIT: usize = 100_000;
 /// The most cells a side of the terminal may have.
@@ -200,17 +183,6 @@ pub(crate) fn mcp_config(mcp: &Path, args: &[&str]) -> String {
     .unwrap_or_default()
 }
 
-/// The text of the formation leader's `mcp.json` (#1755): `tsunagiai-mcp --formation {name}` plus CircleCI's hosted HTTP MCP server.
-fn formation_mcp_config(mcp: &Path, name: &str) -> String {
-    serde_json::to_string_pretty(&serde_json::json!({
-        "mcpServers": {
-            MCP_NAME: { "command": mcp.to_string_lossy(), "args": [FORMATION_MCP_ARG, name] },
-            CIRCLECI_MCP_NAME: { "type": "http", "url": CIRCLECI_MCP_URL },
-        }
-    }))
-    .unwrap_or_default()
-}
-
 /// `text` as one word of a POSIX shell: in single quotes, a quote in it closed, escaped and opened again.
 pub(crate) fn sh_quote(text: &str) -> String {
     format!("'{}'", text.replace('\'', r"'\''"))
@@ -282,37 +254,6 @@ fn check_agent(agent: ClaudeCodeAgent, plugin: bool) -> Result<(), String> {
     Ok(())
 }
 
-/// The launch script of the orchestrator (A-37): the same shape, with Claude Code's own tools (no `--tools ''`), named by its formation (`-n {name}`), in the `auto` permission mode, at the effort `high` (#911), and reading the project settings of its folder too.
-/// Only the paths that the app decided (the MCP config and, for a formation with a profile, `config_dir`, the folder of that profile, which the script exports as `CLAUDE_CONFIG_DIR` before it runs Claude Code; none adds nothing) and the name (`name` has passed `check_name`) and the fixed flags are in it.
-fn formation_script(
-    claude: &Path,
-    mcp_config: &Path,
-    name: &str,
-    config_dir: Option<&Path>,
-) -> String {
-    let config_dir = config_dir.map_or_else(String::new, |dir| {
-        format!(
-            "export CLAUDE_CONFIG_DIR={}\n",
-            sh_quote(&dir.to_string_lossy())
-        )
-    });
-    format!(
-        "#!/bin/sh\n\
-         # Written by tsunagiai (A-37) at each start of the orchestrator; a change here is lost.\n\
-         PATH=\"$PATH:/usr/local/bin:/opt/homebrew/bin\"\n\
-         {config_dir}\
-         exec {claude} -n {name} --permission-mode auto --effort high --setting-sources user,project --strict-mcp-config --mcp-config {config} \"$@\"\n",
-        claude = sh_quote(&claude.to_string_lossy()),
-        name = sh_quote(name),
-        config = sh_quote(&mcp_config.to_string_lossy()),
-    )
-}
-
-/// The `CLAUDE.md` of the orchestrator named `name`: its own name is the one the children's first instructions call it by.
-fn formation_claude_md(name: &str) -> String {
-    FORMATION_CLAUDE_MD.replace(FORMATION_NAME_MARK, name)
-}
-
 /// A workspace pane target parsed from a pane id (`skill:{folder}/{n}` for A-32).
 #[derive(Clone, Debug, PartialEq)]
 enum WorkspaceTarget {
@@ -348,24 +289,15 @@ fn check_plugin_pane(plugin: bool, builtin_tools: bool) -> Result<(), String> {
     Ok(())
 }
 
-/// The arguments of `/bin/sh`: the script, then `--plugin-dir {folder}` when the pane has a skill, then the first instruction `prompt`. A pane's is given as `--append-system-prompt {prompt}` (A-36, #1293): it is the system prompt, so it is not shown in the terminal as a first message that Claude answers (measured: a value that starts with `-` stays the one value of the flag, also after `--mcp-config`). The orchestrator's (`formation`, A-37, started by `formation_start`) is a work to start, so it stays the one positional argument of `claude [prompt]`, after a `--`: the script ends with `--mcp-config`, which takes several values, and would take the prompt for one of them (measured: `claude --mcp-config a.json "x"` reads `x` as a config file), and the `--` also keeps a prompt from being read as an option. The shell is not asked to read the prompt: it is one element of the list, and the script passes it on as `"$@"`.
-fn launch_args(
-    script: &Path,
-    plugin_dir: Option<&Path>,
-    prompt: Option<String>,
-    formation: bool,
-) -> Vec<String> {
+/// The arguments of `/bin/sh`: the script, then `--plugin-dir {folder}` when the pane has a skill, then the first instruction `prompt`. A pane's is given as `--append-system-prompt {prompt}` (A-36, #1293): it is the system prompt, so it is not shown in the terminal as a first message that Claude answers (measured: a value that starts with `-` stays the one value of the flag, also after `--mcp-config`). The shell is not asked to read the prompt: it is one element of the list, and the script passes it on as `"$@"`.
+fn launch_args(script: &Path, plugin_dir: Option<&Path>, prompt: Option<String>) -> Vec<String> {
     let mut args = vec![script.to_string_lossy().into_owned()];
     if let Some(dir) = plugin_dir {
         args.push("--plugin-dir".to_owned());
         args.push(dir.to_string_lossy().into_owned());
     }
     if let Some(prompt) = prompt {
-        args.push(if formation {
-            "--".to_owned()
-        } else {
-            "--append-system-prompt".to_owned()
-        });
+        args.push("--append-system-prompt".to_owned());
         args.push(prompt);
     }
     args
@@ -509,131 +441,6 @@ fn write_files(
         &launch_script(claude, &dir.join(MCP_FILE), builtin_tools),
     )?;
     Ok(dir.join(script))
-}
-
-/// Writes `CLAUDE.md`, `mcp.json`, the launch script and `.claude/settings.json` (the CircleCI MCP write tools that are denied, #1755) in `formations/{name}/` of `config`, removes the skill `.claude/skills/feature-dev/` that an older version wrote, and answers the script's path. The other files of the folder stay. `mcp.json` names `tsunagiai` (`--formation {name}`, so that the tools of `tsunagiai-mcp` read and write the record of that formation only) and CircleCI's hosted HTTP MCP server (`circleci`, #1755).
-/// The orchestrator reads the project settings of its folder (`--setting-sources user,project`: the `.claude/settings.json` of its working folder, which is this folder), and it can write there in auto mode: the settings are made again at each start, so a permission or a hook it added does not stay for the next one. They hold the CircleCI MCP state-changing tools in `permissions.deny` (`CIRCLECI_DENY_TOOLS`, #1755).
-fn write_formation_files(
-    config: &Path,
-    name: &str,
-    claude: &Path,
-    mcp: &Path,
-    config_dir: Option<&Path>,
-) -> Result<PathBuf, String> {
-    crate::formation::check_name(name)?;
-    crate::formation::migrate_legacy(config)?;
-    let dir = crate::formation::dir(config, name);
-    let _writing = FILES.lock().unwrap_or_else(|e| e.into_inner());
-    crate::accounts::write_atomic(&dir, FORMATION_CLAUDE_MD_FILE, &formation_claude_md(name))?;
-    crate::accounts::write_atomic(&dir, MCP_FILE, &formation_mcp_config(mcp, name))?;
-    crate::accounts::write_atomic(
-        &dir,
-        SCRIPT_FILE,
-        &formation_script(claude, &dir.join(MCP_FILE), name, config_dir),
-    )?;
-    write_leader_settings(&dir.join(".claude"))?;
-    remove_old_leader_skill(&dir.join(".claude"))?;
-    Ok(dir.join(SCRIPT_FILE))
-}
-
-/// What `tsunagiai-mcp --formation-start {name}` runs in place of itself (A-37): the launch script of the orchestrator under `/bin/sh`, in the folder of its formation.
-#[derive(Debug, PartialEq)]
-pub struct FormationStart {
-    pub program: String,
-    pub args: Vec<String>,
-    pub cwd: PathBuf,
-}
-
-/// The start of the orchestrator on this machine, for `tsunagiai-mcp` at `mcp` (the running one), in a terminal of this machine's Orca (A-37, #1579): the files written (`write_formation_files`), and the command that runs the script. `claude` is found as the panes find it. `projects` are the repositories of its formation, all of this machine (`local`): they are its first instruction, passed as `claude [prompt]`, so nothing has to be typed into the terminal (a typed text would wait behind Claude Code's question whether to trust the folder, which the owner answers on the screen, and which nothing here answers). With no project there is no instruction. A name that `first_prompt` refuses is an error before any file is written.
-/// `profile` (A-37) is the Claude Code profile of the formation: its folder is `~/.config/claude/profiles/{profile}` under this machine's home, which must be there (`formation::profile_folder`, checked before any file is written), the launch script exports it as `CLAUDE_CONFIG_DIR`, and this machine's `formation.json` records the profile (none removes it).
-/// `add_dirs` (`formation::local_add_dirs`, #1734) are the folders of those repositories and the worktrees that the formation already has on this machine: each is given to Claude Code as `--add-dir {folder}`, so the orchestrator may read and write there. They are arguments of the script, never words of a shell, and one that `formation::check_add_dir` refuses is an error before any file is written.
-pub fn formation_start(
-    config: &Path,
-    name: &str,
-    projects: &[String],
-    add_dirs: &[String],
-    profile: Option<&str>,
-    mcp: &Path,
-) -> Result<FormationStart, String> {
-    formation_start_with(
-        config,
-        name,
-        projects,
-        add_dirs,
-        profile,
-        &dirs::home_dir().ok_or("ホームフォルダが分かりません")?,
-        &claude_path()?,
-        mcp,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-fn formation_start_with(
-    config: &Path,
-    name: &str,
-    projects: &[String],
-    add_dirs: &[String],
-    profile: Option<&str>,
-    home: &Path,
-    claude: &Path,
-    mcp: &Path,
-) -> Result<FormationStart, String> {
-    let prompt = crate::formation::local_first_prompt(projects)?;
-    add_dirs
-        .iter()
-        .try_for_each(|dir| crate::formation::check_add_dir(dir))?;
-    // A profile whose folder is not on this machine stops the start before any file is written.
-    let config_dir = profile
-        .map(|profile| crate::formation::profile_folder(home, profile))
-        .transpose()?;
-    let script = write_formation_files(config, name, claude, mcp, config_dir.as_deref())?;
-    crate::formation::set_profile(config, name, profile)?;
-    let mut args = launch_args(&script, None, prompt, true);
-    // After the script and before the `--` of the prompt: `--add-dir` takes several values, so each folder has its own flag.
-    args.splice(
-        1..1,
-        add_dirs
-            .iter()
-            .flat_map(|dir| ["--add-dir".to_owned(), dir.clone()]),
-    );
-    Ok(FormationStart {
-        program: "/bin/sh".to_owned(),
-        args,
-        cwd: crate::formation::dir(config, name),
-    })
-}
-
-/// Removes `path` when it is a link, so that a write there does not follow it. The orchestrator can write in its folder, so a link it placed is what this meets.
-fn drop_link(path: &Path) -> Result<(), String> {
-    if std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) {
-        std::fs::remove_file(path).map_err(|e| format!("{} を外せません: {e}", path.display()))?;
-    }
-    Ok(())
-}
-
-/// Writes the leader's `settings.json` in `claude_dir`: the CircleCI MCP tools that change state are denied (#1755). The orchestrator can write in its folder, so a link it placed there (the folder, the file or its temporary file) is removed first, and what it leads to is not written.
-fn write_leader_settings(claude_dir: &Path) -> Result<(), String> {
-    let deny: Vec<String> = CIRCLECI_DENY_TOOLS
-        .iter()
-        .map(|&tool| tool.to_owned())
-        .collect();
-    let settings = serde_json::to_string_pretty(&serde_json::json!({
-        "permissions": {"deny": deny}
-    }))
-    .map_err(|e| e.to_string())?;
-    drop_link(claude_dir)?;
-    std::fs::create_dir_all(claude_dir)
-        .map_err(|e| format!("{} を作れません: {e}", claude_dir.display()))?;
-    drop_link(&claude_dir.join("settings.json.tmp"))?;
-    drop_link(&claude_dir.join("settings.json"))?;
-    crate::accounts::write_atomic(claude_dir, "settings.json", &settings)
-}
-
-/// Removes `skills/feature-dev/` of `claude_dir`, which an older version wrote as the leader's skill (A-41); the other skills stay, and a link is removed and never followed. A link in the place of `skills/` is removed first, as for the settings, so that what it leads to is not touched.
-fn remove_old_leader_skill(claude_dir: &Path) -> Result<(), String> {
-    let skills = claude_dir.join("skills");
-    drop_link(&skills)?;
-    crate::formation_assets::remove_old(&skills.join(LEADER_SKILL_FOLDER))
 }
 
 // ---- the pseudo terminal ----
@@ -1500,12 +1307,7 @@ fn prepare(
     let script = write_files(config, &claude, &mcp, builtin_tools, permission_mode)?;
     let spec = Spec {
         program: "/bin/sh".to_owned(),
-        args: launch_args(
-            &script,
-            plugin.as_ref().map(CallPlugin::path),
-            prompt,
-            false,
-        ),
+        args: launch_args(&script, plugin.as_ref().map(CallPlugin::path), prompt),
         cwd: plugin_dir.unwrap_or_else(|| claude_code_dir(config)),
         env: connection.env(),
         cols,
@@ -1835,40 +1637,18 @@ mod tests {
     }
 
     #[test]
-    fn the_orchestrators_mcp_config_passes_formation_and_nothing_else_changes() {
+    fn the_mcp_config_passes_the_arguments_and_nothing_else_changes() {
         let config: serde_json::Value = serde_json::from_str(&mcp_config(
             Path::new("/app/tsunagiai-mcp"),
-            &["--formation", "formation"],
+            &["--calendar"],
         ))
         .unwrap();
         assert_eq!(
             config,
             serde_json::json!({"mcpServers": {"tsunagiai": {
                 "command": "/app/tsunagiai-mcp",
-                "args": ["--formation", "formation"]
+                "args": ["--calendar"]
             }}})
-        );
-    }
-
-    #[test]
-    fn formation_mcp_config_includes_tsunagiai_and_circleci() {
-        let config: serde_json::Value = serde_json::from_str(&formation_mcp_config(
-            Path::new("/app/tsunagiai-mcp"),
-            "formation",
-        ))
-        .unwrap();
-        assert_eq!(
-            config,
-            serde_json::json!({"mcpServers": {
-                "tsunagiai": {
-                    "command": "/app/tsunagiai-mcp",
-                    "args": ["--formation", "formation"]
-                },
-                "circleci": {
-                    "type": "http",
-                    "url": "https://mcp.circleci.com/v1/mcp"
-                }
-            }})
         );
     }
 
@@ -2038,118 +1818,16 @@ mod tests {
     }
 
     #[test]
-    fn the_orchestrators_script_keeps_the_built_in_tools_and_reads_the_project_settings() {
-        let script = formation_script(
-            Path::new("/Users/x/.local/bin/claude"),
-            Path::new("/c/app/formations/formation/mcp.json"),
-            "formation",
-            None,
-        );
-        assert_eq!(
-            script,
-            "#!/bin/sh\n\
-             # Written by tsunagiai (A-37) at each start of the orchestrator; a change here is lost.\n\
-             PATH=\"$PATH:/usr/local/bin:/opt/homebrew/bin\"\n\
-             exec '/Users/x/.local/bin/claude' -n 'formation' --permission-mode auto --effort high --setting-sources user,project --strict-mcp-config --mcp-config '/c/app/formations/formation/mcp.json' \"$@\"\n"
-        );
-        assert!(!script.contains("--tools"));
-        // No hook records the leader's messages: they are read from the Run of Orca (#1238).
-        assert!(!script.contains("--settings"));
-    }
-
-    #[test]
-    fn the_orchestrators_script_exports_the_profile_before_it_runs_claude_and_adds_nothing_without_one(
-    ) {
-        let script = |config_dir: Option<&Path>| {
-            formation_script(
-                Path::new("/Users/x/.local/bin/claude"),
-                Path::new("/c/mcp.json"),
-                "formation",
-                config_dir,
-            )
-        };
-        assert!(!script(None).contains("CLAUDE_CONFIG_DIR"));
-        let with = script(Some(Path::new(
-            "/Users/o'neil/.config/claude/profiles/studio",
-        )));
-        let lines: Vec<&str> = with.lines().collect();
-        assert_eq!(
-            lines[3],
-            r"export CLAUDE_CONFIG_DIR='/Users/o'\''neil/.config/claude/profiles/studio'"
-        );
-        assert!(lines[4].starts_with("exec '/Users/x/.local/bin/claude' -n 'formation'"));
-        // Only the line is added.
-        assert_eq!(with.replace(&format!("{}\n", lines[3]), ""), script(None));
-    }
-
-    #[test]
-    fn the_start_with_a_profile_exports_it_records_it_and_stops_before_writing_when_its_folder_is_missing(
-    ) {
-        let config = temp_dir("formation-start-profile");
-        let home = temp_dir("formation-start-profile-home");
-        let folder = home.join(".config/claude/profiles/studio");
-        std::fs::create_dir_all(&folder).unwrap();
-        let start = |name: &str, profile: Option<&str>| {
-            formation_start_with(
-                &config,
-                name,
-                &[],
-                &[],
-                profile,
-                &home,
-                Path::new("/bin/claude"),
-                Path::new("/app/tsunagiai-mcp"),
-            )
-        };
-        start("with", Some("studio")).unwrap();
-        let script = std::fs::read_to_string(config.join("formations/with/start.sh")).unwrap();
-        assert!(script.contains(&format!(
-            "export CLAUDE_CONFIG_DIR={}\n",
-            sh_quote(&folder.to_string_lossy())
-        )));
-        let record =
-            std::fs::read_to_string(config.join("formations/with/formation.json")).unwrap();
-        assert!(record.contains("\"profile\": \"studio\""), "{record}");
-        // Started again with none, the script has none and the record loses it.
-        start("with", None).unwrap();
-        let script = std::fs::read_to_string(config.join("formations/with/start.sh")).unwrap();
-        assert!(!script.contains("CLAUDE_CONFIG_DIR"));
-        let record =
-            std::fs::read_to_string(config.join("formations/with/formation.json")).unwrap();
-        assert!(!record.contains("profile"), "{record}");
-        // A folder that is not there, and a name that is no name, write nothing.
-        for bad in ["gone", "../studio", ""] {
-            assert!(start("none", Some(bad)).is_err(), "{bad:?}");
-            assert!(!config.join("formations/none").exists(), "{bad:?}");
-        }
-        std::fs::remove_dir_all(&config).unwrap();
-        std::fs::remove_dir_all(&home).unwrap();
-    }
-
-    #[test]
-    fn a_path_with_a_quote_stays_one_word_of_the_orchestrators_script() {
-        let script = formation_script(
-            Path::new("/Users/o'neil/claude"),
-            Path::new("/c/o'neil/mcp.json"),
-            "formation",
-            None,
-        );
-        assert!(script.contains(r"exec '/Users/o'\''neil/claude' -n 'formation'"));
-        assert!(script.contains(r"--mcp-config '/c/o'\''neil/mcp.json' "));
-    }
-
-    #[test]
     fn the_script_gets_the_skill_folder_as_arguments() {
         assert_eq!(
-            launch_args(Path::new("/c/start.sh"), None, None, false),
+            launch_args(Path::new("/c/start.sh"), None, None),
             ["/c/start.sh"]
         );
         assert_eq!(
             launch_args(
                 Path::new("/c/start.sh"),
                 Some(Path::new("/tmp/tsunagiai-skill-1")),
-                None,
-                false
+                None
             ),
             ["/c/start.sh", "--plugin-dir", "/tmp/tsunagiai-skill-1"]
         );
@@ -2159,7 +1837,7 @@ mod tests {
     fn a_panes_first_instruction_is_the_one_value_of_append_system_prompt_whatever_it_holds() {
         let prompt = "> 環境: local / a'b \"c\" $(x) `y`; -z\n".to_owned();
         assert_eq!(
-            launch_args(Path::new("/c/start.sh"), None, Some(prompt.clone()), false),
+            launch_args(Path::new("/c/start.sh"), None, Some(prompt.clone())),
             [
                 "/c/start.sh".to_owned(),
                 "--append-system-prompt".to_owned(),
@@ -2170,8 +1848,7 @@ mod tests {
             launch_args(
                 Path::new("/c/start.sh"),
                 Some(Path::new("/tmp/p")),
-                Some(prompt.clone()),
-                false
+                Some(prompt.clone())
             ),
             [
                 "/c/start.sh".to_owned(),
@@ -2184,17 +1861,8 @@ mod tests {
         // A text that starts with `-` is still the value of the flag, and nothing follows it.
         let dashed = "--bogus -p x".to_owned();
         assert_eq!(
-            launch_args(Path::new("/c/start.sh"), None, Some(dashed.clone()), false).last(),
+            launch_args(Path::new("/c/start.sh"), None, Some(dashed.clone())).last(),
             Some(&dashed)
-        );
-    }
-
-    #[test]
-    fn the_orchestrators_first_instruction_follows_a_double_dash_as_one_element() {
-        let prompt = "> 環境: local / a'b \"c\" $(x) `y`; -z\n".to_owned();
-        assert_eq!(
-            launch_args(Path::new("/c/start.sh"), None, Some(prompt.clone()), true),
-            ["/c/start.sh".to_owned(), "--".to_owned(), prompt]
         );
     }
 
@@ -2349,485 +2017,6 @@ mod tests {
         assert!(mcp.contains("/app/tsunagiai-mcp"));
         assert!(!config.join("claude-code/mcp.json.tmp").exists());
         std::fs::remove_dir_all(config).unwrap();
-    }
-
-    #[cfg(unix)]
-    /// The settings of a leader: the CircleCI state-changing MCP tools that are denied (#1755).
-    fn leader_settings_text() -> String {
-        serde_json::to_string_pretty(&serde_json::json!({
-            "permissions": {"deny": [
-                "mcp__circleci__rerun_workflow",
-                "mcp__circleci__cancel_workflow",
-                "mcp__circleci__rollback_deploy_component",
-            ]}
-        }))
-        .unwrap()
-    }
-
-    #[test]
-    fn the_orchestrators_settings_are_written_where_a_link_of_its_own_would_not_lead() {
-        use std::os::unix::fs::symlink;
-        let config = temp_dir("formation-links");
-        let dir = config.join("formations/formation");
-        let elsewhere = config.join("elsewhere");
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::create_dir_all(&elsewhere).unwrap();
-        std::fs::write(elsewhere.join("settings.json"), "keep").unwrap();
-        let write = || {
-            write_formation_files(
-                &config,
-                "formation",
-                Path::new("/bin/claude"),
-                Path::new("/app/tsunagiai-mcp"),
-                None,
-            )
-            .unwrap()
-        };
-        // `.claude` linked to another folder: the link goes, and its target is not written.
-        symlink(&elsewhere, dir.join(".claude")).unwrap();
-        write();
-        assert!(!std::fs::symlink_metadata(dir.join(".claude"))
-            .unwrap()
-            .file_type()
-            .is_symlink());
-        assert_eq!(
-            std::fs::read_to_string(dir.join(".claude/settings.json")).unwrap(),
-            leader_settings_text()
-        );
-        assert_eq!(
-            std::fs::read_to_string(elsewhere.join("settings.json")).unwrap(),
-            "keep"
-        );
-        // The temporary file and the file itself linked to files elsewhere.
-        let (tmp_target, target) = (elsewhere.join("tmp-target"), elsewhere.join("target"));
-        std::fs::write(&tmp_target, "keep tmp").unwrap();
-        std::fs::write(&target, "keep target").unwrap();
-        std::fs::remove_file(dir.join(".claude/settings.json")).unwrap();
-        symlink(&tmp_target, dir.join(".claude/settings.json.tmp")).unwrap();
-        symlink(&target, dir.join(".claude/settings.json")).unwrap();
-        write();
-        for (file, text) in [(&tmp_target, "keep tmp"), (&target, "keep target")] {
-            assert_eq!(std::fs::read_to_string(file).unwrap(), text);
-        }
-        assert_eq!(
-            std::fs::read_to_string(dir.join(".claude/settings.json")).unwrap(),
-            leader_settings_text()
-        );
-        assert!(!dir.join(".claude/settings.json.tmp").exists());
-        std::fs::remove_dir_all(config).unwrap();
-    }
-
-    #[test]
-    fn the_orchestrators_files_are_written_in_its_folder_and_the_other_files_stay() {
-        let config = temp_dir("formation-files");
-        let dir = config.join("formations/formation");
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("children.json"), "[]").unwrap();
-        // What the orchestrator added to its project settings in an earlier run does not stay.
-        std::fs::create_dir_all(dir.join(".claude")).unwrap();
-        std::fs::write(
-            dir.join(".claude/settings.json"),
-            r#"{"permissions": {"allow": ["Bash(*)"]}}"#,
-        )
-        .unwrap();
-        let script = write_formation_files(
-            &config,
-            "formation",
-            Path::new("/bin/claude"),
-            Path::new("/app/tsunagiai-mcp"),
-            None,
-        )
-        .unwrap();
-        assert_eq!(script, dir.join("start.sh"));
-        let script_text = std::fs::read_to_string(&script).unwrap();
-        assert!(script_text.contains("-n 'formation' --permission-mode auto --effort high"));
-        assert!(!script_text.contains("--plugin-dir"));
-        assert!(script_text.contains(&format!(
-            "--mcp-config '{}'",
-            dir.join("mcp.json").display()
-        )));
-        let mcp: serde_json::Value =
-            serde_json::from_str(&std::fs::read_to_string(dir.join("mcp.json")).unwrap()).unwrap();
-        assert_eq!(
-            mcp,
-            serde_json::json!({"mcpServers": {
-                "tsunagiai": {
-                    "command": "/app/tsunagiai-mcp",
-                    "args": ["--formation", "formation"]
-                },
-                "circleci": {
-                    "type": "http",
-                    "url": "https://mcp.circleci.com/v1/mcp"
-                }
-            }})
-        );
-        assert_eq!(
-            std::fs::read_to_string(dir.join("CLAUDE.md")).unwrap(),
-            formation_claude_md("formation")
-        );
-        assert_eq!(
-            std::fs::read_to_string(dir.join(".claude/settings.json")).unwrap(),
-            leader_settings_text()
-        );
-        assert!(!dir.join(".claude/settings.json.tmp").exists());
-        assert_eq!(
-            std::fs::read_to_string(dir.join("children.json")).unwrap(),
-            "[]"
-        );
-        // The folder of the other panes is not touched.
-        assert!(!config.join("claude-code").exists());
-        std::fs::remove_dir_all(config).unwrap();
-    }
-
-    #[test]
-    fn the_skill_of_an_older_version_is_removed_and_the_other_skills_stay() {
-        let config = temp_dir("formation-skill");
-        let claude = Path::new("/bin/claude");
-        let mcp = Path::new("/app/tsunagiai-mcp");
-        let skills = config.join("formations/api-work/.claude/skills");
-        // The skill an older version wrote, and a skill the owner put beside it.
-        std::fs::create_dir_all(skills.join("feature-dev/references")).unwrap();
-        std::fs::write(skills.join("feature-dev/references/old.md"), "old").unwrap();
-        std::fs::write(skills.join("feature-dev/SKILL.md"), "old").unwrap();
-        std::fs::create_dir_all(skills.join("other")).unwrap();
-        std::fs::write(skills.join("other/SKILL.md"), "mine").unwrap();
-        for _ in 0..2 {
-            write_formation_files(&config, "api-work", claude, mcp, None).unwrap();
-            assert!(!skills.join("feature-dev").exists());
-            assert_eq!(
-                std::fs::read_to_string(skills.join("other/SKILL.md")).unwrap(),
-                "mine"
-            );
-        }
-        std::fs::remove_dir_all(config).unwrap();
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_link_in_the_place_of_the_old_skill_is_removed_and_not_followed() {
-        let config = temp_dir("formation-skill-feature-link");
-        let elsewhere = config.join("elsewhere");
-        std::fs::create_dir_all(&elsewhere).unwrap();
-        std::fs::write(elsewhere.join("keep.md"), "keep").unwrap();
-        let skills = config.join("formations/api-work/.claude/skills");
-        std::fs::create_dir_all(&skills).unwrap();
-        std::os::unix::fs::symlink(&elsewhere, skills.join("feature-dev")).unwrap();
-        write_formation_files(
-            &config,
-            "api-work",
-            Path::new("/bin/claude"),
-            Path::new("/app/tsunagiai-mcp"),
-            None,
-        )
-        .unwrap();
-        assert!(std::fs::symlink_metadata(skills.join("feature-dev")).is_err());
-        assert_eq!(
-            std::fs::read_to_string(elsewhere.join("keep.md")).unwrap(),
-            "keep"
-        );
-        std::fs::remove_dir_all(config).unwrap();
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_link_in_the_place_of_the_skills_folder_is_removed_and_not_followed() {
-        let config = temp_dir("formation-skill-link");
-        let elsewhere = config.join("elsewhere");
-        std::fs::create_dir_all(&elsewhere).unwrap();
-        let claude_dir = config.join("formations/api-work/.claude");
-        std::fs::create_dir_all(&claude_dir).unwrap();
-        std::os::unix::fs::symlink(&elsewhere, claude_dir.join("skills")).unwrap();
-        write_formation_files(
-            &config,
-            "api-work",
-            Path::new("/bin/claude"),
-            Path::new("/app/tsunagiai-mcp"),
-            None,
-        )
-        .unwrap();
-        // The link is gone, nothing is written in its place, and what it led to is not touched.
-        assert!(std::fs::symlink_metadata(claude_dir.join("skills")).is_err());
-        assert_eq!(std::fs::read_dir(&elsewhere).unwrap().count(), 0);
-        std::fs::remove_dir_all(config).unwrap();
-    }
-
-    #[test]
-    fn the_files_of_a_formation_are_written_in_its_own_folder_and_name_it_in_mcp_json() {
-        let config = temp_dir("formation-named");
-        let claude = Path::new("/bin/claude");
-        let mcp_binary = Path::new("/app/tsunagiai-mcp");
-        let script = write_formation_files(&config, "api-work", claude, mcp_binary, None).unwrap();
-        let dir = config.join("formations/api-work");
-        assert_eq!(script, dir.join("start.sh"));
-        let mcp: serde_json::Value =
-            serde_json::from_str(&std::fs::read_to_string(dir.join("mcp.json")).unwrap()).unwrap();
-        assert_eq!(
-            mcp["mcpServers"]["tsunagiai"]["args"],
-            serde_json::json!(["--formation", "api-work"])
-        );
-        assert!(!config.join("formations/formation").exists());
-        // The orchestrator is named for its formation in the script and in its `CLAUDE.md`, and the other name is nowhere in them.
-        let script_text = std::fs::read_to_string(&script).unwrap();
-        assert!(script_text.contains("-n 'api-work' --permission-mode auto --effort high"));
-        assert!(!script_text.contains("-n 'formation'"));
-        let claude_md = std::fs::read_to_string(dir.join("CLAUDE.md")).unwrap();
-        assert!(claude_md.contains("名前は `api-work` です。"));
-        assert!(claude_md.contains("orchestration send` で `api-work` に知らせること"));
-        assert!(!claude_md.contains("{name}"));
-        assert!(!claude_md.contains("`formation` に"));
-        // A name that is not a folder name of its own writes nothing, least of all outside `formations/`.
-        for bad in ["", "..", "../x", "a/b", "A", ".claude"] {
-            assert!(
-                write_formation_files(&config, bad, claude, mcp_binary, None).is_err(),
-                "{bad:?}"
-            );
-        }
-        assert!(!config.join("x").exists());
-        std::fs::remove_dir_all(config).unwrap();
-    }
-
-    #[test]
-    fn the_start_on_this_machine_writes_the_files_and_runs_the_script_in_the_folder() {
-        let config = temp_dir("formation-start");
-        let start = formation_start_with(
-            &config,
-            "api-work",
-            &[],
-            &[],
-            None,
-            Path::new("/home/none"),
-            Path::new("/bin/claude"),
-            Path::new("/app/tsunagiai-mcp"),
-        )
-        .unwrap();
-        let dir = config.join("formations/api-work");
-        // With no project there is no first instruction.
-        assert_eq!(
-            start,
-            FormationStart {
-                program: "/bin/sh".to_owned(),
-                args: vec![dir.join("start.sh").to_string_lossy().into_owned()],
-                cwd: dir.clone(),
-            }
-        );
-        // `mcp.json` points at the running `tsunagiai-mcp` with the name of the formation and CircleCI's hosted MCP server, and the script is the one the app's own pane runs.
-        let mcp: serde_json::Value =
-            serde_json::from_str(&std::fs::read_to_string(dir.join("mcp.json")).unwrap()).unwrap();
-        assert_eq!(
-            mcp["mcpServers"]["tsunagiai"],
-            serde_json::json!({"command": "/app/tsunagiai-mcp", "args": ["--formation", "api-work"]})
-        );
-        assert_eq!(
-            mcp["mcpServers"]["circleci"],
-            serde_json::json!({"type": "http", "url": "https://mcp.circleci.com/v1/mcp"})
-        );
-        assert_eq!(
-            std::fs::read_to_string(dir.join("start.sh")).unwrap(),
-            formation_script(
-                "/bin/claude".as_ref(),
-                &dir.join("mcp.json"),
-                "api-work",
-                None
-            )
-        );
-        for file in ["CLAUDE.md", ".claude/settings.json"] {
-            assert!(dir.join(file).is_file(), "{file}");
-        }
-        // The leader has no hook of its messages any more (#1238).
-        assert!(!dir.join("message-hook.json").exists());
-        // A name that is not a formation's writes nothing.
-        assert!(formation_start_with(
-            &config,
-            "../x",
-            &[],
-            &[],
-            None,
-            Path::new("/home/none"),
-            Path::new("/bin/claude"),
-            Path::new("/app/tsunagiai-mcp"),
-        )
-        .is_err());
-        assert!(!config.join("x").exists());
-        std::fs::remove_dir_all(config).unwrap();
-    }
-
-    #[test]
-    fn the_start_on_this_machine_passes_the_projects_as_the_first_instruction_in_local() {
-        let config = temp_dir("formation-start-prompt");
-        let start = formation_start_with(
-            &config,
-            "api-work",
-            &["api".to_owned(), "x'; rm -rf $HOME".to_owned()],
-            &[],
-            None,
-            Path::new("/home/none"),
-            Path::new("/bin/claude"),
-            Path::new("/app/tsunagiai-mcp"),
-        )
-        .unwrap();
-        let script = config.join("formations/api-work/start.sh");
-        // The script, then `--` and the prompt as one element: no shell reads it.
-        assert_eq!(start.args.len(), 3);
-        assert_eq!(start.args[0], script.to_string_lossy());
-        assert_eq!(start.args[1], "--");
-        let prompt = &start.args[2];
-        assert!(
-            prompt.contains("> 環境: local / リポジトリ: api\n"),
-            "{prompt}"
-        );
-        assert!(
-            prompt.contains("> 環境: local / リポジトリ: x'; rm -rf $HOME\n"),
-            "{prompt}"
-        );
-        assert_eq!(
-            Some(prompt.clone()),
-            crate::formation::first_prompt(&[
-                crate::formation::FormationProject {
-                    environment: "local".into(),
-                    repo: "api".into()
-                },
-                crate::formation::FormationProject {
-                    environment: "local".into(),
-                    repo: "x'; rm -rf $HOME".into()
-                },
-            ])
-            .unwrap()
-        );
-        std::fs::remove_dir_all(config).unwrap();
-    }
-
-    #[test]
-    fn the_start_on_this_machine_adds_each_directory_before_the_prompt_and_refuses_a_bad_one_unwritten(
-    ) {
-        let config = temp_dir("formation-start-add-dirs");
-        let dirs = ["/r/api".to_owned(), "/w/with space/x'y".to_owned()];
-        let start = formation_start_with(
-            &config,
-            "api-work",
-            &["api".to_owned()],
-            &dirs,
-            None,
-            Path::new("/home/none"),
-            Path::new("/bin/claude"),
-            Path::new("/app/tsunagiai-mcp"),
-        )
-        .unwrap();
-        let script = config.join("formations/api-work/start.sh");
-        // The script, a flag for each folder as its own element (no shell reads them), then `--` and the prompt.
-        assert_eq!(
-            start.args[..6],
-            [
-                script.to_string_lossy().as_ref(),
-                "--add-dir",
-                "/r/api",
-                "--add-dir",
-                "/w/with space/x'y",
-                "--"
-            ]
-        );
-        assert_eq!(start.args.len(), 7);
-        // The script is the same as with no folder: they are not written into it.
-        assert!(!std::fs::read_to_string(&script)
-            .unwrap()
-            .contains("--add-dir"));
-        // With no prompt the flags are all that follows the script.
-        let none = formation_start_with(
-            &config,
-            "api-work",
-            &[],
-            &dirs[..1],
-            None,
-            Path::new("/home/none"),
-            Path::new("/bin/claude"),
-            Path::new("/app/tsunagiai-mcp"),
-        )
-        .unwrap();
-        assert_eq!(none.args[1..], ["--add-dir", "/r/api"]);
-        std::fs::remove_dir_all(&config).unwrap();
-        for bad in ["", "api", "--plugin-dir", "/w/a\nb"] {
-            assert!(
-                formation_start_with(
-                    &config,
-                    "api-work",
-                    &[],
-                    &["/r/api".to_owned(), bad.to_owned()],
-                    None,
-                    Path::new("/home/none"),
-                    Path::new("/bin/claude"),
-                    Path::new("/app/tsunagiai-mcp"),
-                )
-                .is_err(),
-                "{bad:?}"
-            );
-            assert!(!config.join("formations/api-work").exists());
-        }
-    }
-
-    #[test]
-    fn a_project_name_that_the_instruction_refuses_stops_the_start_before_any_file_is_written() {
-        let config = temp_dir("formation-start-bad-project");
-        let many: Vec<String> = (0..51).map(|i| format!("r{i}")).collect();
-        for bad in [vec!["a\nb".to_owned()], vec![String::new()], many] {
-            assert!(formation_start_with(
-                &config,
-                "api-work",
-                &bad,
-                &[],
-                None,
-                Path::new("/home/none"),
-                Path::new("/bin/claude"),
-                Path::new("/app/tsunagiai-mcp"),
-            )
-            .is_err());
-            assert!(!config.join("formations/api-work").exists());
-        }
-        std::fs::remove_dir_all(config).unwrap();
-    }
-
-    #[test]
-    fn the_orchestrators_claude_md_names_the_tools_and_the_rules_of_the_steps() {
-        for needle in [
-            "formation_launch",
-            "formation_plan",
-            "formation_close",
-            "formation_stop",
-            "formation_folder",
-            "orca worktree create",
-            "formation_environments",
-            "formation_worktrees",
-            "formation_files",
-            "formation_read",
-            "formation_git",
-            "オーナーに聞きます",
-            "formation_ask_owner",
-            "orca orchestration send",
-            "orca orchestration check",
-            "AskUserQuestion",
-            "英小文字、数字、ハイフン",
-            "プロジェクト",
-            "目的、ゴール",
-            "`folder`",
-            "取り消せない操作",
-            "あなたは、環境 `local` の PC で動いています",
-            "子は、`local` にも、保存した環境（別の PC）にも起動できます",
-            "別の PC の Claude Code の子も、この PC の子と同じ Dispatch です",
-            // The owner sees at once that a child started (#1617).
-            "`formation_launch` が `ok: true` を返したら、すぐオーナーに一行で伝えます",
-        ] {
-            assert!(FORMATION_CLAUDE_MD.contains(needle), "{needle}");
-        }
-        assert!(!FORMATION_CLAUDE_MD.contains("Dispatch ではありません"));
-        assert!(!FORMATION_CLAUDE_MD.contains("HELLO"));
-        assert!(!FORMATION_CLAUDE_MD.contains("orca orchestration reply"));
-        // A finished child stays until the owner closes it (#912).
-        assert!(FORMATION_CLAUDE_MD.contains("明示して頼んだときだけ"));
-        assert!(!FORMATION_CLAUDE_MD.contains("codex のレビューの子"));
-        assert!(!FORMATION_CLAUDE_MD.contains("閉じてかまいません"));
-        assert!(!FORMATION_CLAUDE_MD.contains("まだ対応していません"));
-        // A child that reported is not stopped; the leader stops the children together as the clean-up, after the owner approved (A-37).
-        assert!(FORMATION_CLAUDE_MD.contains("子が報告を終えても、止めません"));
-        assert!(FORMATION_CLAUDE_MD.contains("オーナーが承認したら、片付けとして"));
-        assert!(!FORMATION_CLAUDE_MD.contains("役割が終わった子に使います"));
     }
 
     #[test]

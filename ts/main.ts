@@ -12,8 +12,6 @@ import { initEditorSettings } from "./editor-settings.js";
 import { initConsentCard } from "./formation-consent-settings.js";
 import { initOrcaPairingCard } from "./orca-pairing-settings.js";
 import { initFontSettings } from "./font-settings.js";
-import { initFormation } from "./formation.js";
-import { initFormationFlow } from "./formation-flow.js";
 import { initHint } from "./hint.js";
 import { fillIcons } from "./icons.js";
 import { initInbox, load, showInboxList } from "./inbox.js";
@@ -78,8 +76,6 @@ initSlackThread();
 initOrca();
 initAiUsageTiles();
 initMachineStats();
-initFormationFlow();
-initFormation();
 initFileDrops();
 initDatabase();
 

@@ -1,5 +1,5 @@
-// The card of the PCs in the Orca tab of the settings screen (A-37, #893): the saved environments that the owner agreed to put `tsunagiai-mcp` on (`formation_consents`), each with the button that takes the consent back (`formation_consent_revoke`).
-// Rust refuses to take it back while a formation of that PC is left, and says why; the words are shown where the other settings show a failure.
+// The card of the PCs in the Orca tab of the settings screen (A-33, #893): the saved environments that the owner agreed to put `tsunagiai-mcp` on (`formation_consents`), each with the button that takes the consent back (`formation_consent_revoke`).
+// A failure of the revocation shows its words where the other settings show a failure.
 import type { FormationConsent } from "./bindings/FormationConsent";
 import { $, tag } from "./dom.js";
 import { code, hintPopup, toggleHint } from "./hint.js";

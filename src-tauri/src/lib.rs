@@ -10,11 +10,8 @@ pub mod database;
 mod disk_cache;
 pub mod fonts;
 pub mod formation;
-pub mod formation_ask;
 pub mod formation_assets;
-pub mod formation_drops;
 pub mod formation_image;
-pub mod formation_message;
 pub mod formation_remote;
 pub mod formation_server;
 pub mod gmail;
@@ -280,10 +277,6 @@ pub fn run() {
                     if let Err(e) = identity::migrate_config_dir(&dir) {
                         gmail::log_failure("config_migrate", "-", e);
                     }
-                    // The folder of the formations was `formation/` (#889).
-                    if let Err(e) = formation::migrate_folder(&dir) {
-                        gmail::log_failure("formation_migrate", "-", e);
-                    }
                     // The file of the recent destinations of the retired screen of S-1 (S-28).
                     if let Err(e) = slack::remove_recent_file(&dir) {
                         gmail::log_failure("slack_recent_remove", "-", e);
@@ -312,7 +305,7 @@ pub fn run() {
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             start_badge_clock(app.handle().clone());
             tauri::async_runtime::spawn(slack::socket::start_all(app.handle().clone()));
-            // The connection of pushes to the server of each saved environment's PC (A-37, #983); E2E has no Orca to list them.
+            // The connection of pushes to the server of each saved environment's PC (A-33, #983); E2E has no Orca to list them.
             #[cfg(not(feature = "e2e"))]
             formation_remote::start_pushes(app.handle().clone());
             // A-48 (#1655, #1664): update an outdated LaunchAgent fetch script at startup off the main thread; E2E never touches the real $HOME.
@@ -511,7 +504,6 @@ pub fn run() {
             orca_stream::orca_stream_viewport,
             orca_stream::orca_stream_input,
             orca_panes::orca_panes,
-            orca_panes::formation_panes,
             orca_popout::orca_popout_open,
             orca_popout::orca_popout_focus,
             orca_popout::orca_popout_end,
@@ -645,17 +637,6 @@ pub fn run() {
             claude_code::plugin_agents_available,
             claude_code::antigravity_status,
             screen_bridge::screen_bridge_answer,
-            formation::formation_children,
-            formation::formation_environments,
-            formation::formation_orchestrator,
-            formation::formation_list,
-            formation::formation_create,
-            formation::formation_profiles,
-            formation::formation_delete,
-            formation::formation_close_child,
-            formation_message::formation_messages,
-            formation_message::formation_instructed,
-            formation_drops::formation_attach_file,
             formation_remote::formation_consents,
             formation_remote::formation_consent,
             formation_remote::formation_consent_revoke,

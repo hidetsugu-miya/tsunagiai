@@ -712,13 +712,6 @@
     <section id="orca" class="split-main" hidden>
       <aside id="orca-list" aria-label="一覧">
         <header id="orca-header" data-tauri-drag-region></header>
-        <div id="orca-formations">
-          <div id="orca-formations-head">
-            <h2 class="orca-list-head"><svg data-svg="formation"></svg>フォーメーション</h2>
-            <button id="formation-new" class="icon-btn" type="button" aria-label="フォーメーションを作る"></button>
-          </div>
-          <div id="formation-list-feed"></div>
-        </div>
         <div id="orca-projects">
           <div id="orca-projects-head">
             <h2 class="orca-list-head"><svg data-svg="project-folder"></svg><span id="orca-projects-title">プロジェクト</span></h2>
@@ -827,28 +820,6 @@
             <div id="orca-lsp-cards"></div>
           </section>
         </div>
-      </aside>
-      </div>
-      <div id="formation" hidden>
-      <section id="formation-orchestrator" aria-label="端末">
-        <div id="formation-panes"></div>
-      </section>
-      <aside id="formation-flow" aria-label="流れ">
-        <header id="formation-flow-head" data-tauri-drag-region>
-          <h2>流れ</h2>
-          <button id="formation-flow-done" class="chip formation-done" type="button" aria-pressed="false" hidden></button>
-          <button id="formation-flow-size" class="icon-btn" type="button" aria-label="コンパクト表示" aria-pressed="false"><svg data-svg="sidebar-right"></svg></button>
-        </header>
-        <div id="formation-flow-body">
-          <button id="formation-flow-root" class="formation-card" type="button"><span class="formation-card-row"><span class="formation-card-name"></span><span class="formation-card-role">リーダー</span></span></button>
-          <ul id="formation-flow-list"></ul>
-          <div id="formation-flow-compact" hidden>
-            <button id="formation-flow-leader" class="formation-orb formation-orb-leader" type="button" aria-label="リーダー"><span class="formation-orb-dot" aria-hidden="true">L</span></button>
-            <svg id="formation-flow-arrow" data-svg="flow-arrow"></svg>
-            <ul id="formation-flow-orbs"></ul>
-          </div>
-        </div>
-        <div id="formation-flow-tip" role="tooltip" hidden></div>
       </aside>
       </div>
     </section>

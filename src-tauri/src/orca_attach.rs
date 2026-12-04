@@ -459,50 +459,10 @@ pub(crate) fn prepare(name: &str, data: &str) -> Result<(String, bool, Vec<u8>),
     Ok((placed, image, bytes))
 }
 
-/// The name the decoded file `bytes` is put under, and whether it is an image (`prepare` of a file that is already decoded: A-37's drops on the leader's PC).
+/// The name the decoded file `bytes` is put under, and whether it is an image.
 pub(crate) fn placed_of(name: &str, bytes: &[u8]) -> Result<(String, bool), String> {
     let ext = image_ext(bytes);
     Ok((placed_name(name, ext)?, ext.is_some()))
-}
-
-/// A-37 (#1586): writes `bytes` to `{dir}/{name}` of the worktree at `path` (making `dir` and any missing parent folders first, and overwriting an existing file) over `rpc`.
-pub(crate) async fn write_file_in(
-    rpc: &mut impl Rpc,
-    path: &str,
-    host_id: &str,
-    dir: &str,
-    name: &str,
-    bytes: &[u8],
-) -> Result<(), String> {
-    if !dir.is_empty() {
-        make_dir(rpc, path, host_id, dir).await?;
-    }
-    place(
-        rpc,
-        path,
-        host_id,
-        dir,
-        name,
-        bytes,
-        &random_hex()?,
-        OnTaken::Overwrite,
-    )
-    .await?;
-    Ok(())
-}
-
-/// A-37 (#1586): writes `bytes` to `{dir}/{name}` of the worktree at `path` on `environment` (`None`: this Mac), making `dir` when it is missing and replacing an existing file. An SSH host is refused (`check_host`).
-pub(crate) async fn write_file(
-    path: &str,
-    host_id: &str,
-    environment: Option<&str>,
-    dir: &str,
-    name: &str,
-    bytes: &[u8],
-) -> Result<(), String> {
-    check_host(host_id)?;
-    let mut connection = Connection::open(environment.map(str::to_owned)).await?;
-    write_file_in(&mut connection, path, host_id, dir, name, bytes).await
 }
 
 /// A-9: puts the first prompt of a launch in `.orca/drops/` of the worktree at `path` (one of the target's list, whose host is `host_id`) as a file `prompt-{random}.txt`, on this machine or on the PC of the saved environment `environment`, and gives the absolute path of the file. The launch's command reads the file and deletes it, so the text (which can come from a mail, a message or a Todo) is never typed into a shell. An SSH host takes no file (`check_host`).
@@ -1753,39 +1713,6 @@ mod tests {
             .await
             .unwrap_err();
         assert!(failed.contains("多すぎ"));
-    }
-
-    #[tokio::test]
-    async fn write_file_in_creates_parent_dir_and_overwrites_file() {
-        let mut fake = Fake::default();
-        write_file_in(
-            &mut fake,
-            "/work/a",
-            "local",
-            ".claude",
-            "settings.local.json",
-            br#"{"effortLevel":"medium"}"#,
-        )
-        .await
-        .unwrap();
-        assert_eq!(
-            methods(&fake),
-            [
-                "files.createDir",
-                "files.writeBase64Chunk",
-                "files.delete",
-                "files.commitUpload",
-                "files.delete",
-            ]
-        );
-        assert_eq!(
-            call_of(&fake, "files.createDir", 0)["relativePath"],
-            ".claude"
-        );
-        assert_eq!(
-            call_of(&fake, "files.commitUpload", 0)["finalRelativePath"],
-            ".claude/settings.local.json"
-        );
     }
 
     #[test]

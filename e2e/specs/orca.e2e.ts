@@ -4,7 +4,7 @@ import type { OrcaSaved } from "../../ts/bindings/OrcaSaved";
 import type { OrcaStarted } from "../../ts/bindings/OrcaStarted";
 import type { PaneLayout } from "../../ts/bindings/PaneLayout";
 import type { PaneNode } from "../../ts/bindings/PaneNode";
-import { askScreen, boot, callsOf, claudeReady, chooseAppearance, chooseOption, chooseTheme, copiedTexts, count, databaseRecords, fire, formationEntry, formationList, fontSettings, holds, huge, image, inbox, isoDate, jiraDetail, jiraProject, listedChild, logged, mock, note, onceId, orcaRow, orcaTerminal, orcaWorktree, PNG, popoutTab, rejects, release, sendPopout, sendStream, sendTerm, setClock, slackLoad, slackThread, slackTs, setDark, stubClipboard, terminalThemes, textsOf, threadMessage, timeline, timelineMessage, timers, todoData, waitForCalls, waitForCard, waitForCount, WARN_CARDS, CARD, CARDS } from "../support";
+import { askScreen, boot, callsOf, claudeReady, chooseAppearance, chooseOption, chooseTheme, copiedTexts, count, databaseRecords, fire, fontSettings, holds, huge, image, inbox, isoDate, jiraDetail, jiraProject, logged, mock, note, onceId, orcaRow, orcaTerminal, orcaWorktree, PNG, popoutTab, rejects, release, sendPopout, sendStream, sendTerm, setClock, slackLoad, slackThread, slackTs, setDark, stubClipboard, terminalThemes, textsOf, threadMessage, timeline, timelineMessage, timers, todoData, waitForCalls, waitForCard, waitForCount, WARN_CARDS, CARD, CARDS } from "../support";
 import { beside, claudeTab, CONTENT, filesToggle, onThisMachine, openOrca, orcaOverview, pickItem, project, sample, selectedTab, showAgain, streamList, studio, tabOf, tabTitles, typeIn, waitForText, worktrees } from "../orca-support";
 
 // example-app with a second worktree, so that the plus asks which one (A-16); example-api keeps its one.
@@ -1491,9 +1491,8 @@ describe("orca: projects", () => {
     expect(await listed()).toEqual(["example-app", "example-web", "example-api", "example-lib", "起動していないものを隠す", "example-idle"]);
   });
 
-  it("puts an icon at the left of each of the headings 「フォーメーション」 and 「プロジェクト」, and a line above the row of 「プロジェクト」", async () => {
+  it("puts an icon at the left of the heading 「プロジェクト」, and a line above the row of it", async () => {
     await openOrca(withTerminals());
-    expect(await count("#orca-formations .orca-list-head svg")).toBe(1);
     expect(await count("#orca-projects-head .orca-list-head svg")).toBe(1);
     const look = await browser.execute(() => {
       const projects = getComputedStyle(document.getElementById("orca-projects")!);
@@ -6457,8 +6456,8 @@ describe("orca: Claude Code opens an HTML preview (A-45)", () => {
   });
 });
 
-// A-6, A-8 (#1628): a launched child of a formation (Orca gives its terminal a `parentPaneKey`, so Rust keeps its row) counts in the sidebar button, in its notices and in the bell, and it is in no icon of the project list.
-describe("orca: the state of a formation's child", () => {
+// A-6, A-8 (#1628): an agent that Orca's orchestration dispatched (Orca gives its terminal a `parentPaneKey`, so Rust keeps its row) counts in the sidebar button, in its notices and in the bell, and it is in no icon of the project list.
+describe("orca: the state of a dispatched child", () => {
   const CHILD_PATH = "/work/child-a";
   const OWN_PATH = "/work/example-app";
   const own = () => orcaRow("example-app", "main", "Own session", { group: "done", atMs: STOPPED_AT, path: OWN_PATH, handle: "term_own", paneKey: "tab_own:leaf_1" });
@@ -6468,12 +6467,8 @@ describe("orca: the state of a formation's child", () => {
     const read = orcaOverview(rows, [orcaWorktree("example-app", "main", { status: "done" }), orcaWorktree("example-app", "child-a", { path: CHILD_PATH })]);
     return { ...read, projects: read.projects.map((p) => ({ ...p, status: "done" as const })) };
   };
-  const formation = () =>
-    formationList([formationEntry("formation", { children: [listedChild("child-a", "working", { repo: "example-app", branch: "child-a", path: CHILD_PATH, handle: "term_child", paneKey: "tab_child:leaf_1" })], counts: { planned: 0, waiting: 0, working: 1, done: 0 } })]);
   const openScreen = async (rows: Row[]) => {
-    await openOrca(overview(rows), { formation_list: formation() });
-    // The mark of the formation on the project's row is the sign that the list of the formations was read.
-    await browser.waitUntil(async () => (await count("#orca-feed .orca-project-formation")) === 1, { timeoutMsg: "the list of the formations was never read" });
+    await openOrca(overview(rows));
   };
 
   it("counts a child that waits in the sidebar button and the bell, and leaves the icons of the project and its worktree as they are", async () => {
@@ -6482,14 +6477,13 @@ describe("orca: the state of a formation's child", () => {
     await expect($("#nav-orca")).toHaveAttribute("aria-label", "開発（確認待ち 1 件）");
     await expect($("#orca-bell-count")).toHaveText("1");
     await expect($("#orca-bell")).toHaveAttribute("aria-label", "作業中（確認待ち 1 件）");
-    // The child has no row under its project, and no icon of the list says a question: the worktree's is the owner's session's.
-    expect(await count(`#orca-feed .orca-worktree[data-worktree="${CHILD_PATH}"]`)).toBe(0);
+    // No icon of the list says a question: the worktree's is the owner's session's.
     expect(await browser.execute((path) => document.querySelector(`#orca-feed .orca-worktree[data-worktree="${path}"] .orca-ic`)!.getAttribute("data-status"), OWN_PATH)).toBe("done");
     expect(await count('#orca-feed .orca-ic[data-status="question"]')).toBe(0);
-    // The work of the bell holds the owner's session alone, as before.
+    // The work of the bell holds the dispatched child's session beside the owner's: both have a tab.
     await $("#orca-bell").click();
     await expect($("#orca-bell")).toHaveAttribute("aria-pressed", "true");
-    expect(await count("#orca-feed .orca-active")).toBe(1);
+    expect(await count("#orca-feed .orca-active")).toBe(2);
   });
 
   it("marks the button while a child works, and counts the child's stop as a notice", async () => {

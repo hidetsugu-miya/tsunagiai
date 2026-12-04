@@ -1,4 +1,4 @@
-//! The file helpers of the Skills tab (A-32, `skills.rs`) and of the files dropped on the terminal of a formation's leader (A-37, `formation_drops.rs`): a folder of the owner's skills is read, listed, saved and given attachments through the checks here (the name of a folder is one name of a folder, a path stays inside it, a link that leads out is refused, a save writes only when the disk still holds the text that was read).
+//! The file helpers of the Skills tab (A-32, `skills.rs`): a folder of the owner's skills is read, listed, saved and given attachments through the checks here (the name of a folder is one name of a folder, a path stays inside it, a link that leads out is refused, a save writes only when the disk still holds the text that was read).
 //! The Plugins tab (A-51) and the owner's plugins folder `~/.local/share/tsunagiai/plugins/` that this module once managed are retired (#1925); the name of the module stays for the commands that call these helpers.
 
 use std::path::{Path, PathBuf};

@@ -96,7 +96,7 @@ pub struct OrcaSubagent {
     pub task: Option<String>,
 }
 
-/// One agent of a live terminal (a launched child of a formation too, whose terminal has a `parentPaneKey`).
+/// One agent of a live terminal (a dispatched child of Orca's orchestration too, whose terminal has a `parentPaneKey`).
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -669,7 +669,7 @@ fn worktree_status(worktree: &Value) -> OrcaStatus {
     status_of(word, OrcaStatus::Idle)
 }
 
-/// The icon of a worktree's row in the project list (A-8): the highest rank among the worktree's own status and its agents' (with a live pty, and not a launched child's: Orca gives the terminal of a Dispatch the leader's pane as its `parentPaneKey`, and a formation's child is one, so its state is in no icon, A-8; `rows_of` keeps its row for the count of the sidebar button).
+/// The icon of a worktree's row in the project list (A-8): the highest rank among the worktree's own status and its agents' (with a live pty, and not a dispatched child's: Orca gives the terminal of a Dispatch the dispatching pane as its `parentPaneKey`, so its state is in no icon, A-8; `rows_of` keeps its row for the count of the sidebar button).
 /// Orca's own status of a worktree follows every agent in it, so when any live agent has a `parentPaneKey`, `worktree_status` is left out and only the live top-level agents rank the worktree (a worktree with no live top-level agent is then idle, whatever its own status says).
 fn worktree_rank(worktree: &Value) -> OrcaStatus {
     let mut has_live_child = false;
@@ -1034,7 +1034,7 @@ fn launched_of(result: &Value) -> OrcaStarted {
     }
 }
 
-/// The terminal `orca terminal create` made (A-16): `result.terminal.handle`. A-16 finds its tab by the handle alone, so `pane_key` is `None` here although Orca 1.4.259 names the pane too (`created_pane_key_of`, which A-37 reads).
+/// The terminal `orca terminal create` made (A-16): `result.terminal.handle`. A-16 finds its tab by the handle alone, so `pane_key` is `None` here although Orca 1.4.259 names the pane too (`created_pane_key_of`).
 pub(crate) fn created_of(result: &Value) -> OrcaStarted {
     OrcaStarted {
         pane_key: None,
@@ -1394,21 +1394,6 @@ pub(crate) fn ps_args(environment: Option<&str>) -> Vec<String> {
     )
 }
 
-/// `orca worktree ps` with `--agent-wait`: each agent row of a live terminal also says whether the agent waits for the user (`agentWait`: `null` when Orca looked and it does not, an object with its `source` when it does; the key is missing when Orca could not tell).
-pub(crate) fn ps_wait_args(environment: Option<&str>) -> Vec<String> {
-    with_environment(
-        args_of(&[
-            "worktree",
-            "ps",
-            "--limit",
-            WORKTREE_LIMIT,
-            "--agent-wait",
-            "--json",
-        ]),
-        environment,
-    )
-}
-
 fn terminals_args(environment: Option<&str>) -> Vec<String> {
     with_environment(args_of(&["terminal", "list", "--json"]), environment)
 }
@@ -1481,7 +1466,7 @@ pub(crate) fn screen_args(handle: &str, environment: Option<&str>) -> Vec<String
     )
 }
 
-/// Always Claude (A-6, A-16): a terminal in the worktree that runs `command` (`claude_command`), as the terminal of a formation's child does (A-41), so that Orca lists it as a Claude session. No `--focus`: the screen selects the tab once the list holds it. A session started from the Orca screen (A-12) has no first prompt: the user types it in the terminal.
+/// Always Claude (A-6, A-16): a terminal in the worktree that runs `command` (`claude_command`), so that Orca lists it as a Claude session. No `--focus`: the screen selects the tab once the list holds it. A session started from the Orca screen (A-12) has no first prompt: the user types it in the terminal.
 /// `orca agent launch` is not used: it passes nothing to `claude`, so the plugin of A-45 could not be given.
 fn launch_args(path: &str, command: &str, environment: Option<&str>) -> Vec<String> {
     let mut args = args_of(&["terminal", "create", "--worktree"]);
@@ -1564,8 +1549,8 @@ fn command_word(text: &str) -> Result<String, String> {
 }
 
 /// The command that is typed into the shell of the new terminal: `claude` with the plugin of `plugin` (`--plugin-dir`; the plugin of A-45, or the one of the language servers, #1242) and, when there is one, the first instruction (`claude [prompt]`). The command line holds fixed words and paths only; the first instruction is in the file `prompt_file` of the PC that `claude` runs on, which the command reads and deletes (`PROMPT_WORDS`), so no shell reads it, whatever the login shell is (fish reads a backslash inside single quotes as an escape), and no limit of the length of a line holds it (a hand-over may be 100,000 characters).
-/// With no instruction on this machine the command is `claude --plugin-dir '{folder}'`, the folder's path in single quotes because it holds a space (`Application Support`). In every other case it is `sh -c '{script}' sh {file}` (on this machine with the folder after the file), as the orchestrator's is (`formation::orchestrator_command`): the script has no single quote and no backslash.
-/// On a saved environment's PC the command begins with `exec` and the script asks the `remote/tsunagiai-mcp` that the app put there (A-37) for the plugin's folder (`--preview-plugin`, or `--lsp-plugin`) (`</dev/null`: a program of an older version that serves in place of printing would wait for the terminal's input), and starts `claude` with it; a PC without that program, or whose program cannot write the folder, starts `claude` with no plugin, as it did before the plugin.
+/// With no instruction on this machine the command is `claude --plugin-dir '{folder}'`, the folder's path in single quotes because it holds a space (`Application Support`). In every other case it is `sh -c '{script}' sh {file}` (on this machine with the folder after the file): the script has no single quote and no backslash.
+/// On a saved environment's PC the command begins with `exec` and the script asks the `remote/tsunagiai-mcp` that the app put there (A-33) for the plugin's folder (`--preview-plugin`, or `--lsp-plugin`) (`</dev/null`: a program of an older version that serves in place of printing would wait for the terminal's input), and starts `claude` with it; a PC without that program, or whose program cannot write the folder, starts `claude` with no plugin, as it did before the plugin.
 fn claude_command(plugin: PluginAt<'_>, prompt_file: Option<&str>) -> Result<String, String> {
     let file = prompt_file.map(command_word).transpose()?;
     match plugin {
@@ -2020,18 +2005,6 @@ fn not_installed() -> String {
 /// Runs a write of the CLI once and gives its `result`. It is never run again: after a lost reply a second run would post twice (the CLI forbids a fresh retry of a launch).
 pub(crate) fn write(args: &[String]) -> Result<Value, String> {
     let result = call(args, WRITE_TIMEOUT).map_err(message_of)?;
-    check_accepted(&result)?;
-    Ok(result)
-}
-
-/// Runs a write of the CLI once, feeding `stdin` to its standard input, and gives its `result`.
-pub(crate) fn write_with_stdin(
-    args: &[String],
-    stdin: &[u8],
-    timeout: Duration,
-) -> Result<Value, String> {
-    let out = run_with_stdin(args, Some(stdin), timeout).map_err(message_of)?;
-    let result = parse_output(&out)?;
     check_accepted(&result)?;
     Ok(result)
 }
@@ -3137,7 +3110,7 @@ async fn send_keys(
     check_accepted(&result)
 }
 
-/// Types each of `steps` into the terminal `handle` of the Orca of `environment` as it is, one `terminal.send` after another, with `pause` between two: this Mac's (`local`, #1579) over its unix socket, a saved environment's over one WebSocket. The reply to a decision page is a bracketed paste and then Enter, which must not arrive in the same send (A-41).
+/// Types each of `steps` into the terminal `handle` of the Orca of `environment` as it is, one `terminal.send` after another, with `pause` between two: this Mac's (`local`, #1579) over its unix socket, a saved environment's over one WebSocket. The reply of a preview page is a bracketed paste and then Enter, which must not arrive in the same send (A-45).
 pub(crate) async fn type_in_steps(
     environment: &str,
     handle: &str,
@@ -3913,7 +3886,7 @@ mod tests {
 
     #[test]
     fn only_agents_of_a_live_terminal_are_kept_and_a_dispatched_one_is_a_row() {
-        // A formation's child (a Dispatch's terminal, whose parent is the leader's pane) has a row of its own.
+        // A dispatched child (a Dispatch's terminal, whose parent is the dispatching pane) has a row of its own.
         let mut child = agent("tabA:leaf1", "waiting");
         child["parentPaneKey"] = json!("tabA:leaf0");
         let mut dead = agent("tabB:leaf2", "working");
@@ -5849,18 +5822,6 @@ mod tests {
             ps_args(None),
             ["worktree", "ps", "--limit", "200", "--json"]
         );
-        assert_eq!(
-            ps_wait_args(Some("local")),
-            [
-                "worktree",
-                "ps",
-                "--limit",
-                "200",
-                "--agent-wait",
-                "--json",
-                "--environment=local"
-            ]
-        );
         assert_eq!(terminals_args(None), ["terminal", "list", "--json"]);
         assert_eq!(
             terminals_args(Some("Studio")),
@@ -7032,7 +6993,7 @@ mod tests {
             .iter()
             .map(|w| (w.status, w.archived))
             .collect();
-        // A dispatched child (its `parentPaneKey` is the leader's pane) and an agent with no live pty count for nothing; an archived worktree is kept for a launch and says so.
+        // A dispatched child (its `parentPaneKey` is the dispatching pane) and an agent with no live pty count for nothing; an archived worktree is kept for a launch and says so.
         assert_eq!(
             listed,
             [

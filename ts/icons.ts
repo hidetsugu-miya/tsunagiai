@@ -42,8 +42,6 @@ export const COMMENT_SVG = icon("comment", '<path d="M5 5h14v10H9l-4 4z"/>');
 export const DATE_SVG = icon("date", '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18"/>');
 export const GRIP_SVG = icon("grip", '<path d="M9 5h.01M15 5h.01M9 12h.01M15 12h.01M9 19h.01M15 19h.01"/>');
 export const CHEVRON_SVG = icon("chevron", '<path d="M9 6l6 6-6 6"/>');
-// The mark of a formation: the one at the heading 「フォーメーション」 of the list of the development screen (index.html), and on the row of a child's session in a project.
-export const FORMATION_SVG = icon("formation", '<rect x="3" y="3" width="8" height="8" rx="2"/><path d="M7 11v4a2 2 0 0 0 2 2h4"/><rect x="13" y="13" width="8" height="8" rx="2"/>');
 export const CHEVRON_LEFT_SVG = icon("chevron-left", '<path d="M15 6l-6 6 6 6"/>');
 // D-4: the first and the last page (a chevron against a bar).
 export const PAGE_FIRST_SVG = icon("page-first", '<path d="M6 5v14"/><path d="M17 6l-6 6 6 6"/>');
@@ -73,8 +71,6 @@ export const LINES_SVG = icon("lines", '<path d="M4 6h16M4 12h16M4 18h10"/>');
 export const CLOCK_SVG = icon("clock", '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>');
 export const PEOPLE_SVG = icon("people", '<circle cx="9" cy="8" r="3.5"/><path d="M3 20c.6-3.6 3-5.5 6-5.5s5.4 1.9 6 5.5M16 5a3.5 3.5 0 0 1 0 6.5M18 14.8c1.7.8 2.7 2.5 3 5.2"/>');
 export const ORCA_SVG = icon("orca", '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3M13 15h4"/>');
-// The button that makes a formation (A-37): the tree of a leader and its teammates, with a plus at the corner.
-export const FORMATION_NEW_SVG = icon("formation-new", '<rect x="7.5" y="3.5" width="6" height="4.5" rx="1.5"/><path d="M10.5 8v3.5M5 15.5v-4h11v4M10.5 11.5v4"/><rect x="2.5" y="15.5" width="5" height="5" rx="1.5"/><rect x="8" y="15.5" width="5" height="5" rx="1.5"/><rect x="14.5" y="15.5" width="5" height="5" rx="1.5"/><path d="M19 2v5M16.5 4.5h5"/>');
 export const DATABASE_SVG = icon("database", '<ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>');
 export const CLOSE_SVG = icon("close", '<path d="M6 6l12 12M18 6L6 18"/>');
 export const ARROW_UP_SVG = icon("arrow-up", '<path d="M12 19V5"/><path d="M5 12l7-7 7 7"/>');
@@ -129,7 +125,6 @@ export const FOLDER_PLUS_SVG = icon("folder-plus", '<path d="M3 6a1 1 0 0 1 1-1h
 export const PROJECT_FOLDER_SVG = icon("project-folder", '<circle cx="12" cy="13" r="2"/><path d="M14 13h3M7 13h3"/><path d="M2 20a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2z"/>');
 export const BELL_SVG = icon("bell", '<path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4z"/><path d="M10 21h4"/>');
 export const SIDEBAR_RIGHT_SVG = icon("sidebar-right", '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/>');
-export const FLOW_ARROW_SVG = icon("flow-arrow", '<path class="formation-arrow-line" d="M10 1V19"/><path d="M4 15l6 7 6-7"/>', "0 0 20 26");
 export const ASK_SVG = icon("ask", '<path d="M2.992 16.342a2 2 0 0 1 .094 1.167l-1.065 3.29a1 1 0 0 0 1.236 1.168l3.413-.998a2 2 0 0 1 1.099.092 10 10 0 1 0-4.777-4.719"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/>');
 export const ACTIVITY_SVG = icon("activity", '<path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/>');
 export const HOME_SVG = icon("home", '<path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z"/>');

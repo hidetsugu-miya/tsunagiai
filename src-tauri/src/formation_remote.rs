@@ -1,4 +1,4 @@
-//! The app's side of the server of A-37 (#891): it puts `tsunagiai-mcp` on the PC of a saved environment, starts it there, pins its key, and connects to it (`formation_server::Client`).
+//! The app's side of the server of A-33 (#891): it puts `tsunagiai-mcp` on the PC of a saved environment, starts it there, pins its key, and connects to it (`formation_server::Client`).
 //! Everything on that PC is done through a terminal of that PC's Orca, the floating terminal (`FLOATING_WORKTREE`): the app types a command, reads the screen for the line the program prints (`formation_server::ready_line` or `error_line`) and closes the terminal.
 //!
 //! - `place` fetches the program of this app's version from the GitHub Release (the repository of the updater's endpoint), checks its signature against the Team ID of this app's own signature, puts it in `remote/` of that PC's config folder, starts it, and pins the key and the version of the server that the ready line carries.
@@ -180,7 +180,7 @@ pub fn program_path() -> String {
 
 // ---- the commands ----
 
-/// `sh -c` with the statements as one line: one quoted word, typed into the login shell of the terminal, whichever shell that is. Nothing in the statements is a single quote, or a backslash that is not before a double quote, so the shells read the word the same way (`formation::orchestrator_command`).
+/// `sh -c` with the statements as one line: one quoted word, typed into the login shell of the terminal, whichever shell that is. Nothing in the statements is a single quote, or a backslash that is not before a double quote, so the shells read the word the same way (the same form as the launch command of `orca.rs`, `claude_command`).
 fn sh_command(statements: &[String]) -> String {
     format!(
         "sh -c {}",
@@ -602,37 +602,26 @@ enum Revoke {
     ForgetOnly,
 }
 
-/// What a revocation does: it is refused while a formation of that PC is left (its orchestrator and its children run on it, and the record of them is read from its server), else it stops the server there, unless the environment is gone from Orca (`gone`, asked only then).
-fn revoke_plan(
-    environment: &str,
-    formations: &[String],
-    gone: &dyn Fn() -> bool,
-) -> Result<Revoke, String> {
-    if !formations.is_empty() {
-        return Err(format!(
-            "環境「{environment}」には、フォーメーション（{}）が残っています。削除してから取り消してください",
-            formations.join("、")
-        ));
-    }
-    Ok(if gone() {
+/// What a revocation does: it stops the server there, unless the environment is gone from Orca (`gone`, asked only then).
+fn revoke_plan(gone: &dyn Fn() -> bool) -> Revoke {
+    if gone() {
         Revoke::ForgetOnly
     } else {
         Revoke::Stop
-    })
+    }
 }
 
 /// Takes the consent of `environment` back: the plan, the stop on its PC when there is one, and last the pin. A stop that failed keeps the pin, so that the revocation can be tried again.
 fn revoke_with(
     config: &Path,
     environment: &str,
-    formations: &[String],
     gone: &dyn Fn() -> bool,
     run: RunStop<'_>,
 ) -> Result<(), String> {
     if !pins(config)?.contains_key(environment) {
         return Err(format!("環境「{environment}」には同意がありません"));
     }
-    if revoke_plan(environment, formations, gone)? == Revoke::Stop {
+    if revoke_plan(gone) == Revoke::Stop {
         run(&stop_command(), STOP_WAIT)?
             .map_err(|reason| format!("サーバーを止められませんでした: {reason}"))?;
     }
@@ -657,7 +646,7 @@ fn run_stop_in_orca(
     )
 }
 
-/// The PCs the owner agreed to (the settings screen lists them, and the dialog that makes a formation asks).
+/// The PCs the owner agreed to (the settings screen lists them).
 #[tauri::command]
 pub async fn formation_consents(app: tauri::AppHandle) -> Result<Vec<FormationConsent>, String> {
     consents(&config_dir(&app)?)
@@ -686,7 +675,7 @@ pub async fn formation_consent(
     Ok(consent)
 }
 
-/// Takes the consent of `environment` back (`revoke_with`) and answers the consents that are left. A PC with a formation left is refused with the reason.
+/// Takes the consent of `environment` back (`revoke_with`) and answers the consents that are left.
 #[tauri::command]
 pub async fn formation_consent_revoke(
     app: tauri::AppHandle,
@@ -696,11 +685,9 @@ pub async fn formation_consent_revoke(
     let app_version = app.package_info().version.to_string();
     let kept_config = config.clone();
     let left = orca::blocking(move || {
-        let formations = formation::formations_on(&config, &environment)?;
         revoke_with(
             &config,
             &environment,
-            &formations,
             &|| formation::environment_gone_now(&environment),
             &|command, wait| run_stop_in_orca(&environment, command, wait),
         )?;
@@ -895,33 +882,6 @@ async fn act_on_pc(
         return Err(in_progress(what));
     }
     work.await.map_err(|e| e.to_string())?
-}
-
-/// The git of the worktree at `path` as the server of `environment` reads it (`worktree.git`, A-37), for the close of a child of a saved environment. `None` when the server was not reached: the environment has no pinned key (this process has no consent for it), it cannot be connected to, or it does not know the method. `Some` is what it answered or why it refused or failed (the answer's form is checked); that is not read again by another way. Nothing is started or placed. Run it on a thread that may block, inside the runtime.
-pub fn worktree_git_from_here(
-    config: &Path,
-    environment: &str,
-    path: &str,
-) -> Option<Result<formation_server::WorktreeGit, String>> {
-    if !pins(config).is_ok_and(|pins| pins.contains_key(environment)) {
-        return None;
-    }
-    let work = async {
-        let mut client = connect_pinned(config, environment).await.ok()?;
-        match client.worktree_git(path).await {
-            Ok(git) => git.map(Ok),
-            Err(e) => Some(Err(e)),
-        }
-    };
-    tokio::runtime::Handle::current().block_on(work)
-}
-
-/// Connects to the server of `environment` with the key the owner pinned, and starts or places nothing.
-async fn connect_pinned(config: &Path, environment: &str) -> Result<Client, String> {
-    let pin = pin_of(config, environment)?;
-    let key = canonical_32(&pin.key).ok_or("固定したサーバーの鍵が壊れています")?;
-    let host = bind_host(environment)?;
-    Client::connect(&host, formation_server::PORT, app_secret()?, key).await
 }
 
 /// Connects to the server of a pinned `environment` within `deadline` without starting or placing
@@ -2083,35 +2043,10 @@ mod tests {
     }
 
     #[test]
-    fn a_revocation_with_a_formation_left_on_the_pc_is_refused_with_the_names_and_does_nothing() {
-        let config = pinned_config("revoke-left");
-        let asked = RefCell::new(0);
-        let err = revoke_with(
-            &config,
-            "mac-studio",
-            &["won-1".to_owned(), "won-2".to_owned()],
-            &|| {
-                *asked.borrow_mut() += 1;
-                false
-            },
-            &|_, _| panic!("nothing is run on the PC"),
-        )
-        .unwrap_err();
-        assert!(
-            err.contains("環境「mac-studio」") && err.contains("won-1、won-2"),
-            "{err}"
-        );
-        // The environment is not even looked up, and the consent stays.
-        assert_eq!(*asked.borrow(), 0);
-        assert_eq!(pinned_names(&config), ["box", "mac-studio"]);
-        std::fs::remove_dir_all(&config).unwrap();
-    }
-
-    #[test]
     fn a_revocation_runs_the_stop_on_the_pc_and_then_forgets_only_that_pin() {
         let config = pinned_config("revoke-stop");
         let seen = RefCell::new(Vec::<(String, Duration)>::new());
-        revoke_with(&config, "mac-studio", &[], &|| false, &|command, wait| {
+        revoke_with(&config, "mac-studio", &|| false, &|command, wait| {
             // The pin is still there while the command runs: a failure keeps it.
             assert!(pins(&config).unwrap().contains_key("mac-studio"));
             seen.borrow_mut().push((command.to_owned(), wait));
@@ -2126,7 +2061,7 @@ mod tests {
     #[test]
     fn a_revocation_of_an_environment_gone_from_orca_touches_no_pc_and_forgets_the_pin() {
         let config = pinned_config("revoke-gone");
-        revoke_with(&config, "box", &[], &|| true, &|_, _| {
+        revoke_with(&config, "box", &|| true, &|_, _| {
             panic!("nothing is run on the PC")
         })
         .unwrap();
@@ -2137,7 +2072,7 @@ mod tests {
     #[test]
     fn a_stop_that_failed_keeps_the_consent_with_the_reason() {
         let config = pinned_config("revoke-failed");
-        let reason = revoke_with(&config, "box", &[], &|| false, &|_, _| {
+        let reason = revoke_with(&config, "box", &|| false, &|_, _| {
             Ok(Err("サーバーを止められません".into()))
         })
         .unwrap_err();
@@ -2145,7 +2080,7 @@ mod tests {
             reason.contains("サーバーを止められませんでした") && reason.contains("止められません"),
             "{reason}"
         );
-        let silent = revoke_with(&config, "box", &[], &|| false, &|_, _| {
+        let silent = revoke_with(&config, "box", &|| false, &|_, _| {
             Err("時間内にサーバーが答えませんでした".into())
         })
         .unwrap_err();
@@ -2157,7 +2092,7 @@ mod tests {
     #[test]
     fn an_environment_with_no_consent_has_none_to_take_back_and_nothing_is_run() {
         let config = pinned_config("revoke-none");
-        let err = revoke_with(&config, "mac-mini", &[], &|| false, &|_, _| {
+        let err = revoke_with(&config, "mac-mini", &|| false, &|_, _| {
             panic!("nothing is run on the PC")
         })
         .unwrap_err();
@@ -2418,7 +2353,6 @@ mod tests {
             let Some(listener) = self.listener.lock().unwrap().take() else {
                 return serve_at(
                     self.port,
-                    self.config.clone(),
                     self.server_secret,
                     public_of(&self.secret),
                     version,
@@ -2426,7 +2360,6 @@ mod tests {
             };
             serve_on(
                 listener,
-                self.config.clone(),
                 self.server_secret,
                 public_of(&self.secret),
                 version,
@@ -2474,12 +2407,29 @@ mod tests {
     /// A server on `port` that is bound before this returns, so that a connection made at once is taken.
     fn serve_at(
         port: u16,
-        config: PathBuf,
         secret: [u8; 32],
         client_public: [u8; 32],
         version: &str,
     ) -> tokio::task::JoinHandle<()> {
-        serve_on(bind_at(port), config, secret, client_public, version)
+        serve_on(bind_at(port), secret, client_public, version)
+    }
+
+    /// A server on a socket that is already bound, so that a connection made at once is taken.
+    fn serve_on(
+        listener: std::net::TcpListener,
+        secret: [u8; 32],
+        client_public: [u8; 32],
+        version: &str,
+    ) -> tokio::task::JoinHandle<()> {
+        listener.set_nonblocking(true).unwrap();
+        let setup = Setup {
+            secret,
+            client_public,
+            version: version.to_owned(),
+        };
+        tokio::spawn(async move {
+            serve(TcpListener::from_std(listener).unwrap(), setup).await;
+        })
     }
 
     /// Binds `port` on the loopback. The port can be held for a moment by a socket of the app's own tries while no server is on it (未確認: a connection of the ephemeral range to itself): bind again until it is free.
@@ -2492,26 +2442,6 @@ mod tests {
                 Err(_) => std::thread::sleep(Duration::from_millis(20)),
             }
         }
-    }
-
-    /// A server on a socket that is already bound, so that a connection made at once is taken.
-    fn serve_on(
-        listener: std::net::TcpListener,
-        config: PathBuf,
-        secret: [u8; 32],
-        client_public: [u8; 32],
-        version: &str,
-    ) -> tokio::task::JoinHandle<()> {
-        listener.set_nonblocking(true).unwrap();
-        let setup = Setup {
-            config,
-            secret,
-            client_public,
-            version: version.to_owned(),
-        };
-        tokio::spawn(async move {
-            serve(TcpListener::from_std(listener).unwrap(), setup).await;
-        })
     }
 
     fn counting(
@@ -2577,14 +2507,12 @@ mod tests {
         let act = {
             let tasks = tasks.clone();
             let handle = tokio::runtime::Handle::current();
-            let (port, config, secret, server_secret) =
-                (pcs.port, pcs.config.clone(), pcs.secret, pcs.server_secret);
+            let (port, secret, server_secret) = (pcs.port, pcs.secret, pcs.server_secret);
             counting(&calls, move |_| {
                 // What the start does on the PC: a server that listens.
                 let _in_runtime = handle.enter();
                 tasks.lock().unwrap().push(serve_at(
                     port,
-                    config.clone(),
                     server_secret,
                     public_of(&secret),
                     "1.2.3",
@@ -2859,7 +2787,6 @@ mod tests {
         let listener = bind_at(port);
         listener.set_nonblocking(true).unwrap();
         let setup = Setup {
-            config: std::env::temp_dir(),
             secret,
             client_public,
             version: "1.2.3".to_owned(),

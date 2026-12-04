@@ -19,15 +19,8 @@ import type { DatabaseSchemaTable } from "../ts/bindings/DatabaseSchemaTable";
 import type { DatabaseStructure } from "../ts/bindings/DatabaseStructure";
 import type { DatabaseTable } from "../ts/bindings/DatabaseTable";
 import type { EmojiCatalog } from "../ts/bindings/EmojiCatalog";
-import type { EnvironmentsView } from "../ts/bindings/EnvironmentsView";
 import type { FontSettings } from "../ts/bindings/FontSettings";
-import type { FormationChild } from "../ts/bindings/FormationChild";
 import type { FormationConsent } from "../ts/bindings/FormationConsent";
-import type { FormationEntry } from "../ts/bindings/FormationEntry";
-import type { FormationList } from "../ts/bindings/FormationList";
-import type { FormationListChild } from "../ts/bindings/FormationListChild";
-import type { FormationMessage } from "../ts/bindings/FormationMessage";
-import type { FormationState } from "../ts/bindings/FormationState";
 import type { HandoffSummary } from "../ts/bindings/HandoffSummary";
 import type { Inbox } from "../ts/bindings/Inbox";
 import type { Info } from "../ts/bindings/Info";
@@ -102,9 +95,9 @@ declare global {
 let onceCount = 0;
 export const onceId = () => `once-${++onceCount}`;
 
-// The fixture that shortens the timers a spec waits for (ts/e2e-timers.ts, e2e/fixtures.js), in milliseconds: `orcaClock` is the Orca list's read while the screen is shown (10 s in the app), `orcaMirror` the read of a terminal's screen (1 s) `databaseProfiles` the read of the connections that the database screen does while it is shown, and its edit pane (2 s) `formationFlow` the read of the children by the flow pane of the orchestration mode (3 s) `lspSettings` the read of the language servers' settings while the language server part of the file pane is shown (2 s), `machineResources` the read of the load of the machines for the footer (5 s), `aiUsage` the read of the AI weekly usage for the tiles of the sidebar (60 s), `calendarNotice` the clock of the notice of an event (C-8, 60 s, and its read of the week is 5 times as long).
+// The fixture that shortens the timers a spec waits for (ts/e2e-timers.ts, e2e/fixtures.js), in milliseconds: `orcaClock` is the Orca list's read while the screen is shown (10 s in the app), `orcaMirror` the read of a terminal's screen (1 s) `databaseProfiles` the read of the connections that the database screen does while it is shown, and its edit pane (2 s) `lspSettings` the read of the language servers' settings while the language server part of the file pane is shown (2 s), `machineResources` the read of the load of the machines for the footer (5 s), `aiUsage` the read of the AI weekly usage for the tiles of the sidebar (60 s), `calendarNotice` the clock of the notice of an event (C-8, 60 s, and its read of the week is 5 times as long).
 // A wait for a period to pass is that period times 1.2. Put it in the fixtures of `boot`: `boot({ ...timers({ orcaMirror: 250 }) })`.
-export const timers = (periods: { orcaClock?: number; orcaMirror?: number; databaseProfiles?: number; formationFlow?: number; lspSettings?: number; machineResources?: number; aiUsage?: number; calendarNotice?: number }) => ({ e2e_timers: periods });
+export const timers = (periods: { orcaClock?: number; orcaMirror?: number; databaseProfiles?: number; lspSettings?: number; machineResources?: number; aiUsage?: number; calendarNotice?: number }) => ({ e2e_timers: periods });
 
 // The app asks for its data while loading, before a spec can mock anything: hand it over through the fixture layer (e2e/fixtures.js) and reload.
 // Mocks and recorded calls are page state, so a reload also clears them; call `mock` after `boot`.
@@ -840,51 +833,8 @@ function projectsOf(rows: OrcaRow[], worktrees: OrcaWorktree[], terminals: OrcaT
   });
 }
 
-// A child of the orchestrator as `formation_children` answers it (A-37). `minutes` is how long ago its state began (a done child: how long ago it ended); a planned child has no branch, time or terminal.
-export const formationChild = (name: string, state: FormationState, extra: Partial<FormationChild> & { minutes?: number } = {}): FormationChild => {
-  const { minutes = 2, ...rest } = extra;
-  const planned = state === "planned";
-  return { name, repo: "example-api", branch: planned ? "" : `formation/${name}`, path: planned ? "" : `/work/${name}`, state, atMs: planned ? 0 : Date.now() - minutes * 60_000 - 5_000, reply: null, toolName: null, handle: planned ? null : `term_${name}`, environment: "local", agent: "claude", created: true, ...rest };
-};
-
-// A message between the leader and a child as `formation_messages` answers it (A-37, #1085). `seconds` is how long ago it was sent.
-export const formationMessage = (from: string, to: string, seconds: number, line = "続けてください"): FormationMessage => ({ from, to, atMs: Date.now() - seconds * 1000, line });
-
-// A launched child of a formation as `formation_list` lists it (A-37): its project (`repo`), the branch and the worktree it has under `/work/`, which tsunagiai made (`created`), and its terminal and agent (`handle`, `paneKey`, as the Orca rows of `orcaRow` name them).
-export const listedChild = (name: string, state: Exclude<FormationState, "planned">, extra: Partial<FormationListChild> = {}): FormationListChild => ({ name, repo: "example-api", branch: `formation/${name}`, path: `/work/${name}`, environment: "local", state, created: true, handle: `term_${name}`, paneKey: `tab_${name}:leaf_1`, terminal: true, ...extra });
-
-// A formation as `formation_list` answers it (A-37): its projects (by repository name, in this Mac's Orca; `extra` gives those of a saved environment, with its `environment`), the time it was made (`minutes` ago; none for one with no `formation.json`) and the number of its children in each state; `waiting: true` in `extra` is a leader that waits for input (#915).
-export const formationEntry = (name: string, extra: Partial<FormationEntry> & { minutes?: number; repos?: string[] } = {}): FormationEntry => {
-  const { minutes, repos = [], ...rest } = extra;
-  return {
-    name,
-    projects: repos.map((repo) => ({ environment: "local", repo })),
-    environment: "local",
-    createdAt: minutes === undefined ? null : Date.now() - minutes * 60_000 - 5_000,
-    profile: null,
-    counts: { planned: 0, waiting: 0, working: 0, done: 0 },
-    children: [],
-    folders: [],
-    waiting: false,
-    ...rest,
-  };
-};
-
-// A PC that the owner agreed to put tsunagiai-mcp on, as `formation_consents`, `formation_consent` and `formation_consent_revoke` answer it (A-37, #893).
+// A PC that the owner agreed to put tsunagiai-mcp on, as `formation_consents` and `formation_consent_revoke` answer it (A-33, #893).
 export const formationConsent = (environment: string, version = "1.2.3"): FormationConsent => ({ environment, version });
-
-// What `formation_list` answers: the formations in the order given.
-export const formationList = (formations: FormationEntry[], readError: string | null = null): FormationList => ({ formations, readError });
-
-// What `formation_environments` answers (A-37): this Mac with the repositories given by name, and a saved environment for each entry of `saved` (its repositories by name; a name of `unreadable` is an environment whose repositories could not be read, with that text as the reason).
-export const formationEnvironments = (local: string[], saved: Record<string, string[]> = {}, unreadable: Record<string, string> = {}, environmentListError: string | null = null): EnvironmentsView => ({
-  environmentListError,
-  environments: [
-    { environment: "local", label: "この Mac", ok: true, repos: local.map((name) => ({ name, path: `/Users/me/${name}` })) },
-    ...Object.entries(saved).map(([environment, repos]) => ({ environment, ok: true, repos: repos.map((name) => ({ name, path: `/srv/${name}` })) })),
-    ...Object.entries(unreadable).map(([environment, error]) => ({ environment, ok: false, error })),
-  ],
-});
 
 // What `orca_overview` answers: a read that worked, this machine's, unless `extra` says another.
 export const orcaOverview = (rows: OrcaRow[], worktrees: OrcaWorktree[] = [], extra: Partial<OrcaOverview> = {}): OrcaOverview => ({

@@ -1,4 +1,4 @@
-//! The server mode of `tsunagiai-mcp` (A-37, #890): it runs on the PC of a saved environment and lets the app read the records of the formations there, and take closed children out of them, over a WebSocket of its own.
+//! The server mode of `tsunagiai-mcp` (A-33, #890): it runs on the PC of a saved environment and lets the app connect to it over a WebSocket of its own (the pushes of the PC's `tsunagiai-mcp`, `html.read` and the AI usage).
 //! Orca's `files.*` do not reach the config folder, so the records are served here instead.
 //!
 //! The pieces, from the bottom up.
@@ -43,11 +43,6 @@ use tokio_tungstenite::{
 };
 use x25519_dalek::{x25519, X25519_BASEPOINT_BYTES};
 
-use crate::{
-    formation::{self, Child, CHILDREN_FILE},
-    formation_ask, formation_drops, formation_message,
-};
-
 /// The one port the server listens on, at the address `--bind` names.
 pub const PORT: u16 = 47823;
 const PROTOCOL: &str = "tsunagiai-formation/v1";
@@ -63,12 +58,8 @@ pub(crate) const HANDSHAKE_DEADLINE: Duration = Duration::from_secs(10);
 const IDLE_LIMIT: Duration = Duration::from_secs(60);
 /// One call of the client.
 const CALL_TIMEOUT: Duration = Duration::from_secs(15);
-/// One `worktree.git`: the server lists the worktrees of its Orca (15 seconds at most) and runs three `git`.
-const WORKTREE_GIT_TIMEOUT: Duration = Duration::from_secs(60);
 /// Connections served at once; more are closed at once.
 const MAX_CONNECTIONS: usize = 16;
-/// The most formations one `children.read` names.
-const MAX_FORMATIONS: usize = 200;
 /// How often the daemon sends a frame on a connection of pushes that has nothing to push, so that the app hears a connection that was cut without a close.
 #[cfg(not(test))]
 const HEARTBEAT: Duration = Duration::from_secs(20);
@@ -381,16 +372,6 @@ struct Request {
     params: Value,
 }
 
-#[derive(Deserialize)]
-struct ReadParams {
-    formations: Vec<String>,
-}
-
-#[derive(Deserialize)]
-struct PagesParams {
-    formation: String,
-}
-
 /// How many served remote HTML files are held in memory for subsequent chunks.
 const SERVED_MAX: usize = 4;
 
@@ -516,55 +497,8 @@ fn map_html_read_error(error: String) -> String {
 }
 
 #[derive(Deserialize)]
-struct AskedClearParams {
-    formation: String,
-    at: u64,
-}
-
-#[derive(Deserialize)]
-struct DropParams {
-    formation: String,
-    names: Vec<String>,
-}
-
-#[derive(Deserialize)]
 struct AiUsageLaunchdSetParams {
     enabled: bool,
-}
-
-/// `attach.begin`: the send of one file dropped on the leader's terminal (A-37, A-10): the formation, the id of the send, the file's name and its size in bytes.
-#[derive(Deserialize)]
-struct AttachBeginParams {
-    formation: String,
-    id: String,
-    name: String,
-    size: u64,
-}
-
-/// `attach.write`: a piece of the file of the send, as base64, at its place in the file.
-#[derive(Deserialize)]
-struct AttachWriteParams {
-    formation: String,
-    id: String,
-    offset: u64,
-    data: String,
-}
-
-/// `attach.commit`: the end of the send, with the name and the size that `attach.begin` was given.
-#[derive(Deserialize)]
-struct AttachCommitParams {
-    formation: String,
-    id: String,
-    name: String,
-    size: u64,
-}
-
-/// The record of one formation as `children.read` answers it: its children, `None` when it has no `children.json` (the formation is not there, or has had no child), or why it could not be read.
-#[derive(Serialize, Deserialize, Debug, PartialEq)]
-pub struct RemoteChildren {
-    pub formation: String,
-    pub children: Option<Vec<Child>>,
-    pub error: Option<String>,
 }
 
 /// The answer to one request, and whether the server stops after sending it.
@@ -593,185 +527,13 @@ impl Reply {
     }
 }
 
-fn read_one(config: &Path, formation: &str) -> RemoteChildren {
-    let found = formation::dir(config, formation)
-        .join(CHILDREN_FILE)
-        .is_file();
-    let read = if found {
-        formation::read_record(config, formation).map(Some)
-    } else {
-        Ok(None)
-    };
-    match read {
-        Ok(children) => RemoteChildren {
-            formation: formation.to_owned(),
-            children,
-            error: None,
-        },
-        Err(error) => RemoteChildren {
-            formation: formation.to_owned(),
-            children: None,
-            error: Some(error),
-        },
-    }
-}
-
-/// Takes `names` out of the record of `formation`: it is read again and only those names go, so that a child added meanwhile stays (as `formation::drop_from_pc` asks it to). A record that holds none of them, or that is not there, is left alone. The number taken out.
-fn drop_children(config: &Path, formation: &str, names: &[String]) -> Result<usize, String> {
-    formation::check_name(formation)?;
-    for name in names {
-        formation::check_name(name)?;
-    }
-    if !formation::dir(config, formation)
-        .join(CHILDREN_FILE)
-        .is_file()
-    {
-        return Ok(0);
-    }
-    let current = formation::read_record(config, formation)?;
-    if !current.iter().any(|c| names.contains(&c.name)) {
-        return Ok(0);
-    }
-    let mut removed = 0;
-    formation::update(config, formation, |children| {
-        let before = children.len();
-        let kept = formation::without_names(children, names);
-        removed = before - kept.len();
-        Ok(kept)
-    })?;
-    Ok(removed)
-}
-
-/// The git of one worktree of this PC as the app's close reads it (`worktree.git`, A-37): `status` is the first lines of `git status --porcelain` (a changed or an untracked file) and `unpushed` the first lines of `git rev-list HEAD --not --remotes` (a commit that no remote has; empty for a repository with no remote), both as `formation::close_refusal` takes them. Nothing of it is not empty only when git says so.
-/// `head` is `HEAD` as `git rev-parse HEAD` printed it, read before `unpushed` was asked (#1842), with which the app decides to delete the branch Orca kept: absent for a repository with no remote and when the read failed, and absent from the answer of a server of before it, which the app reads as "not told" (the branch is kept).
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct WorktreeGit {
-    pub status: String,
-    pub unpushed: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub head: Option<String>,
-}
-
-/// The most bytes the app takes for each text of a `worktree.git` answer: the server sends the first lines of git only (`formation::quoted_lines`), so more is not its answer.
-const MAX_GIT_TEXT: usize = 256 * 1024;
-
-#[derive(Deserialize)]
-struct WorktreeGitParams {
-    path: String,
-}
-
-/// `worktree.git`: reads the git of the worktree at `path`, and only that. The path must be absolute, with no control character and not longer than a path of the file pane, and `ps` (`orca worktree ps`, its `result`, of this PC) must list a worktree at exactly that path that is not the repository's own folder (`formation::is_listed`), as the close of a child asks. The commands are fixed (`formation::git_texts`), and the path is their only argument. `run` is `git`.
-fn worktree_git(
-    path: &str,
-    ps: &dyn Fn() -> Result<Value, String>,
-    run: &dyn Fn(&[String]) -> Result<String, String>,
-) -> Result<WorktreeGit, String> {
-    crate::orca::check_path(path)?;
-    if path.len() > crate::orca_files::MAX_PATH || path.chars().any(char::is_control) {
-        return Err("worktree の場所が正しくありません".to_owned());
-    }
-    if !formation::is_listed(&ps()?, path) {
-        return Err(
-            "その worktree はこの PC の Orca の一覧になく、または repository 本体のフォルダです"
-                .to_owned(),
-        );
-    }
-    let git = formation::git_texts(path, run)?;
-    Ok(WorktreeGit {
-        status: formation::quoted_lines(&git.status),
-        unpushed: formation::quoted_lines(&git.unpushed),
-        head: git.head,
-    })
-}
-
-/// The answer of `worktree.git` if it is of the form: an object with the two texts, each within `MAX_GIT_TEXT`, and a `head` that is missing or null (a server of before #1842, or no remote) or the name of a commit (`formation::is_commit_name`). An answer of another form is not read as "no change": it is an error.
-fn checked_git(result: &Value) -> Result<WorktreeGit, String> {
-    let text = |key: &str| {
-        result[key]
-            .as_str()
-            .filter(|text| text.len() <= MAX_GIT_TEXT)
-            .map(str::to_owned)
-            .ok_or_else(|| "サーバーの答えの形式が正しくありません".to_owned())
-    };
-    let head = match &result["head"] {
-        Value::Null => None,
-        Value::String(head) if formation::is_commit_name(head) => Some(head.clone()),
-        _ => return Err("サーバーの答えの形式が正しくありません".to_owned()),
-    };
-    Ok(WorktreeGit {
-        status: text("status")?,
-        unpushed: text("unpushed")?,
-        head,
-    })
-}
-
-fn dispatch(config: &Path, version: &str, request: &[u8]) -> Reply {
+fn dispatch(version: &str, request: &[u8]) -> Reply {
     let Ok(request) = serde_json::from_slice::<Request>(request) else {
         return Reply::error("要求の形式が正しくありません");
     };
     let bad_params = || Reply::error("引数が正しくありません");
     match request.method.as_str() {
         "version" => Reply::ok(json!({"version": version})),
-        "children.read" => {
-            let Ok(params) = serde_json::from_value::<ReadParams>(request.params) else {
-                return bad_params();
-            };
-            if params.formations.len() > MAX_FORMATIONS {
-                return Reply::error("一度に読めるフォーメーションの数を超えました");
-            }
-            if let Some(Err(e)) = params
-                .formations
-                .iter()
-                .map(|name| formation::check_name(name))
-                .find(Result::is_err)
-            {
-                return Reply::error(&e);
-            }
-            let entries: Vec<RemoteChildren> = params
-                .formations
-                .iter()
-                .map(|name| read_one(config, name))
-                .collect();
-            Reply::ok(json!({"formations": entries}))
-        }
-        "children.drop" => {
-            let Ok(params) = serde_json::from_value::<DropParams>(request.params) else {
-                return bad_params();
-            };
-            match drop_children(config, &params.formation, &params.names) {
-                Ok(removed) => Reply::ok(json!({"removed": removed})),
-                Err(e) => Reply::error(&e),
-            }
-        }
-        "messages.read" => {
-            let Ok(params) = serde_json::from_value::<PagesParams>(request.params) else {
-                return bad_params();
-            };
-            if let Err(e) = formation::check_name(&params.formation) {
-                return Reply::error(&e);
-            }
-            Reply::ok(
-                json!({"messages": formation_message::read_synced(config, &params.formation)}),
-            )
-        }
-        "asked.read" => {
-            let Ok(params) = serde_json::from_value::<PagesParams>(request.params) else {
-                return bad_params();
-            };
-            if let Err(e) = formation::check_name(&params.formation) {
-                return Reply::error(&e);
-            }
-            Reply::ok(json!({"at": formation_ask::read(config, &params.formation)}))
-        }
-        "asked.clear" => {
-            let Ok(params) = serde_json::from_value::<AskedClearParams>(request.params) else {
-                return bad_params();
-            };
-            match formation_ask::clear_if(config, &params.formation, params.at) {
-                Ok(cleared) => Reply::ok(json!({"cleared": cleared})),
-                Err(e) => Reply::error(&e),
-            }
-        }
         "html.read" => {
             let Ok(params) = serde_json::from_value::<HtmlParams>(request.params) else {
                 return bad_params();
@@ -785,65 +547,6 @@ fn dispatch(config: &Path, version: &str, request: &[u8]) -> Reply {
                         "data": STANDARD.encode(&bytes[start..end]),
                     }))
                 }
-                Err(e) => Reply::error(&e),
-            }
-        }
-        "attach.begin" => {
-            let Ok(params) = serde_json::from_value::<AttachBeginParams>(request.params) else {
-                return bad_params();
-            };
-            match formation_drops::begin(
-                config,
-                &params.formation,
-                &params.id,
-                &params.name,
-                params.size,
-                std::time::SystemTime::now(),
-            ) {
-                Ok(()) => Reply::ok(json!({"begun": true})),
-                Err(e) => Reply::error(&e),
-            }
-        }
-        "attach.write" => {
-            let Ok(params) = serde_json::from_value::<AttachWriteParams>(request.params) else {
-                return bad_params();
-            };
-            match formation_drops::write(
-                config,
-                &params.formation,
-                &params.id,
-                params.offset,
-                &params.data,
-            ) {
-                Ok(()) => Reply::ok(json!({"written": true})),
-                Err(e) => Reply::error(&e),
-            }
-        }
-        "attach.commit" => {
-            let Ok(params) = serde_json::from_value::<AttachCommitParams>(request.params) else {
-                return bad_params();
-            };
-            match formation_drops::commit(
-                config,
-                &params.formation,
-                &params.id,
-                &params.name,
-                params.size,
-            ) {
-                Ok((path, image)) => Reply::ok(json!({"path": path, "image": image})),
-                Err(e) => Reply::error(&e),
-            }
-        }
-        "worktree.git" => {
-            let Ok(params) = serde_json::from_value::<WorktreeGitParams>(request.params) else {
-                return bad_params();
-            };
-            match worktree_git(
-                &params.path,
-                &|| formation::orca_read(&crate::orca::ps_args(None)),
-                &formation::git,
-            ) {
-                Ok(git) => Reply::ok(json!(git)),
                 Err(e) => Reply::error(&e),
             }
         }
@@ -1153,9 +856,8 @@ pub async fn push_to_daemon_result(_: &Path, _: &PushRequest) -> Result<Option<V
 
 // ---- the server ----
 
-/// What a server needs to serve: the config folder the records are in, its static secret, the app's pinned public key and the version it answers.
+/// What a server needs to serve: its static secret, the app's pinned public key and the version it answers.
 pub struct Setup {
-    pub config: PathBuf,
     pub secret: [u8; 32],
     pub client_public: [u8; 32],
     pub version: String,
@@ -1219,8 +921,8 @@ where
         limit = IDLE_LIMIT;
         let request = channel.open(&frame)?;
         // `page.read` runs `orca` and `git`, so a request is served on a thread that may block.
-        let (config, version) = (setup.config.clone(), setup.version.clone());
-        let reply = tokio::task::spawn_blocking(move || dispatch(&config, &version, &request))
+        let version = setup.version.clone();
+        let reply = tokio::task::spawn_blocking(move || dispatch(&version, &request))
             .await
             .ok()?;
         // The connection is the one of the pushes from before the reply, so a push right after it is not lost.
@@ -1238,11 +940,12 @@ where
 }
 
 /// Serves `listener` until a client sends `stop`, with a hub of its own.
+#[cfg(test)]
 pub async fn serve(listener: TcpListener, setup: Setup) {
     serve_with(listener, setup, Hub::new()).await;
 }
 
-/// `serve` with the hub that the pushes of the daemon go through. The connections end when this does.
+/// Serves with the hub that the pushes of the daemon go through. The connections end when this does.
 pub async fn serve_with(listener: TcpListener, setup: Setup, hub: Arc<Hub>) {
     let setup = Arc::new(setup);
     let stop = Arc::new(Notify::new());
@@ -1280,6 +983,7 @@ pub struct Client {
 
 impl Client {
     /// Connects to `host:port` and does the handshake. The server is not known to hold the pinned key until a call is answered: with another key, the answer does not open.
+    #[cfg(test)]
     pub async fn connect(
         host: &str,
         port: u16,
@@ -1372,72 +1076,6 @@ impl Client {
             .ok_or_else(|| "サーバーの答えの形式が正しくありません".to_owned())
     }
 
-    /// The records of `formations`, in the order asked.
-    pub async fn children_read(
-        &mut self,
-        formations: &[String],
-    ) -> Result<Vec<RemoteChildren>, String> {
-        let result = self
-            .call("children.read", json!({"formations": formations}))
-            .await?;
-        serde_json::from_value(result["formations"].clone())
-            .map_err(|_| "サーバーの答えの形式が正しくありません".to_owned())
-    }
-
-    /// Takes `names` out of the record of `formation`; the number taken out.
-    pub async fn children_drop(
-        &mut self,
-        formation: &str,
-        names: &[String],
-    ) -> Result<usize, String> {
-        let result = self
-            .call(
-                "children.drop",
-                json!({"formation": formation, "names": names}),
-            )
-            .await?;
-        result["removed"]
-            .as_u64()
-            .and_then(|n| usize::try_from(n).ok())
-            .ok_or_else(|| "サーバーの答えの形式が正しくありません".to_owned())
-    }
-
-    /// The messages that the leader and the children of `formation` sent each other, as the PC records them (#1084, `messages.jsonl`).
-    pub async fn messages_read(
-        &mut self,
-        formation: &str,
-    ) -> Result<Vec<formation_message::FormationMessage>, String> {
-        let result = self
-            .call("messages.read", json!({"formation": formation}))
-            .await?;
-        serde_json::from_value(result["messages"].clone())
-            .map_err(|_| "サーバーの答えの形式が正しくありません".to_owned())
-    }
-
-    /// The time of the mark that the leader of `formation` asked the owner a question (#1105, `asked-owner.json`); none when there is none.
-    pub async fn asked_read(&mut self, formation: &str) -> Result<Option<u64>, String> {
-        let result = self
-            .call("asked.read", json!({"formation": formation}))
-            .await?;
-        match &result["at"] {
-            Value::Null => Ok(None),
-            at => at
-                .as_u64()
-                .map(Some)
-                .ok_or_else(|| "サーバーの答えの形式が正しくありません".to_owned()),
-        }
-    }
-
-    /// Takes the mark of `formation` away when it has the time `at`; whether it did.
-    pub async fn asked_clear(&mut self, formation: &str, at: u64) -> Result<bool, String> {
-        let result = self
-            .call("asked.clear", json!({"formation": formation, "at": at}))
-            .await?;
-        result["cleared"]
-            .as_bool()
-            .ok_or_else(|| "サーバーの答えの形式が正しくありません".to_owned())
-    }
-
     /// Reads a regular HTML file (`.html` / `.htm`) at `path` on that PC chunk by chunk (A-31, #1795).
     /// When the remote `tsunagiai-mcp` does not support `html.read` yet, returns a Japanese error prompting an update.
     pub async fn html_read(&mut self, path: &str) -> Result<Vec<u8>, String> {
@@ -1473,18 +1111,6 @@ impl Client {
         }
     }
 
-    /// The git of the worktree at `path` on that PC (`worktree.git`, A-37): what the close of a child needs to know of it. `Ok(None)` when the server does not know the method (a `tsunagiai-mcp` of before it); an error when it refused (the worktree is not one of that PC's Orca, git failed) or its answer is not of the form, which is never taken for a clean worktree.
-    pub async fn worktree_git(&mut self, path: &str) -> Result<Option<WorktreeGit>, String> {
-        match self
-            .call_within("worktree.git", json!({"path": path}), WORKTREE_GIT_TIMEOUT)
-            .await
-        {
-            Ok(result) => checked_git(&result).map(Some),
-            Err(e) if e == UNKNOWN_METHOD => Ok(None),
-            Err(e) => Err(e),
-        }
-    }
-
     /// Reads the PC's `~/.local/share/tsunagiai/ai-usage.json` snapshot (A-48, #1700).
     pub async fn ai_usage_read(&mut self) -> Result<crate::ai_usage::AiUsage, String> {
         let result = self.call("ai_usage.read", Value::Null).await?;
@@ -1510,48 +1136,8 @@ impl Client {
             .ok_or_else(|| "サーバーの答えの形式が正しくありません".to_owned())
     }
 
-    /// Puts a file dropped on the leader's terminal in `drops/` of `formation` on that PC (A-37, A-10), and answers the absolute path it took there and whether it is an image. The bytes go in pieces of `formation_drops::PIECE`, one send of its own (a random id), so two drops at once do not share a staged file.
-    pub async fn attach_send(
-        &mut self,
-        formation: &str,
-        name: &str,
-        bytes: &[u8],
-    ) -> Result<(String, bool), String> {
-        let mut random = [0u8; 16];
-        getrandom::fill(&mut random).map_err(|_| "乱数を作れません".to_owned())?;
-        let id: String = random.iter().map(|b| format!("{b:02x}")).collect();
-        let size = bytes.len();
-        self.call(
-            "attach.begin",
-            json!({"formation": formation, "id": id, "name": name, "size": size}),
-        )
-        .await?;
-        for (n, piece) in bytes.chunks(formation_drops::PIECE).enumerate() {
-            self.call(
-                "attach.write",
-                json!({
-                    "formation": formation,
-                    "id": id,
-                    "offset": n * formation_drops::PIECE,
-                    "data": STANDARD.encode(piece),
-                }),
-            )
-            .await?;
-        }
-        let result = self
-            .call(
-                "attach.commit",
-                json!({"formation": formation, "id": id, "name": name, "size": size}),
-            )
-            .await?;
-        let bad = || "サーバーの答えの形式が正しくありません".to_owned();
-        Ok((
-            result["path"].as_str().ok_or_else(bad)?.to_owned(),
-            result["image"].as_bool().ok_or_else(bad)?,
-        ))
-    }
-
     /// Stops the server.
+    #[cfg(test)]
     pub async fn stop(&mut self) -> Result<(), String> {
         self.call("stop", Value::Null).await.map(|_| ())
     }
@@ -1964,7 +1550,6 @@ pub async fn run_daemon(config: &Path, bind: &str) -> Result<(), String> {
     serve_with(
         listener,
         Setup {
-            config: config.to_owned(),
             secret,
             client_public,
             version,
@@ -2000,7 +1585,7 @@ pub enum Mode {
     Stop,
 }
 
-/// The server mode that `args` ask for, or none when the first argument is no `--serve*` flag: a `--serve-stop` that is the value of another flag (`--formation-start x --project --serve-stop`) is no mode. A flag with no value, or `--serve` with no `--bind`, is an error.
+/// The server mode that `args` ask for, or none when the first argument is no `--serve*` flag: a `--serve-stop` that is the value of another flag (`--calendar --serve-stop`) is no mode. A flag with no value, or `--serve` with no `--bind`, is an error.
 pub fn mode_of(args: impl IntoIterator<Item = String>) -> Result<Option<Mode>, String> {
     let args: Vec<String> = args.into_iter().collect();
     let has = |flag: &str| args.first().is_some_and(|a| a == flag);
@@ -2101,35 +1686,6 @@ mod tests {
         let (client_secret, client_public) = pair(1);
         let (server_secret, server_public) = pair(2);
         channels(client_secret, server_public, server_secret, client_public)
-    }
-
-    fn child(name: &str) -> Child {
-        Child {
-            name: name.to_owned(),
-            repo: "repo".to_owned(),
-            environment: "pc".to_owned(),
-            agent: formation::FormationAgent::Claude,
-            launch: None,
-        }
-    }
-
-    fn write_record(config: &Path, formation: &str, names: &[&str]) {
-        let dir = formation::dir(config, formation);
-        std::fs::create_dir_all(&dir).unwrap();
-        let children: Vec<Child> = names.iter().map(|n| child(n)).collect();
-        std::fs::write(
-            dir.join(CHILDREN_FILE),
-            serde_json::to_string(&json!({"children": children})).unwrap(),
-        )
-        .unwrap();
-    }
-
-    fn names_of(config: &Path, formation: &str) -> Vec<String> {
-        formation::read_record(config, formation)
-            .unwrap()
-            .into_iter()
-            .map(|c| c.name)
-            .collect()
     }
 
     // ---- the frame ----
@@ -2346,14 +1902,14 @@ mod tests {
             }))
         );
         assert_eq!(mode_of(args(&["--serve-stop"])), Ok(Some(Mode::Stop)));
-        assert_eq!(mode_of(args(&["--formation", "a"])), Ok(None));
+        assert_eq!(mode_of(args(&["--calendar"])), Ok(None));
         assert_eq!(mode_of(args(&[])), Ok(None));
         // Only the first argument names a mode: the same words further on are the values of other flags.
         for other in [
-            &["--formation-start", "x", "--project", "--serve-stop"][..],
-            &["--formation-start", "x", "--project", "--serve-run"],
-            &["--formation-start", "x", "--project", "--serve"],
-            &["--formation", "a", "--serve", "--bind", "10.0.0.2"],
+            &["--calendar", "--serve-stop"][..],
+            &["--calendar", "--serve-run"],
+            &["--calendar", "--serve"],
+            &["--calendar", "--serve", "--bind", "10.0.0.2"],
         ] {
             assert_eq!(mode_of(args(other)), Ok(None), "{other:?}");
         }
@@ -2479,223 +2035,66 @@ mod tests {
 
     // ---- the API ----
 
-    fn call(config: &Path, method: &str, params: Value) -> Reply {
+    fn call(method: &str, params: Value) -> Reply {
         let request = serde_json::to_vec(&json!({"method": method, "params": params})).unwrap();
-        dispatch(config, "1.2.3", &request)
+        dispatch("1.2.3", &request)
     }
 
     #[test]
     fn version_stop_and_the_unknown_are_answered() {
-        let config = temp_dir("api-basic");
-        let reply = call(&config, "version", Value::Null);
+        let reply = call("version", Value::Null);
         assert_eq!(
             reply.body,
             json!({"ok": true, "result": {"version": "1.2.3"}})
         );
         assert!(!reply.stop);
-        assert!(call(&config, "stop", Value::Null).stop);
-        let unknown = call(&config, "nope", Value::Null);
+        assert!(call("stop", Value::Null).stop);
+        let unknown = call("nope", Value::Null);
         assert_eq!(unknown.body["ok"], false);
         assert!(!unknown.stop);
-        assert_eq!(dispatch(&config, "1", b"not json").body["ok"], false);
-        assert_eq!(
-            call(&config, "children.read", json!({"x": 1})).body["ok"],
-            false
-        );
-        assert_eq!(
-            call(&config, "children.drop", json!({"formation": "a"})).body["ok"],
-            false
-        );
+        assert_eq!(dispatch("1", b"not json").body["ok"], false);
+        // Arguments of another shape are refused.
+        assert_eq!(call("html.read", json!({"x": 1})).body["ok"], false);
+    }
+
+    #[tokio::test]
+    async fn the_right_key_gets_the_version_and_a_second_connection_works_beside_the_first() {
+        let served = served("net-ok").await;
+        let mut client = served.client().await;
+        assert_eq!(client.version().await.unwrap(), "9.9.9");
+        // A second connection works while the first is open, and the first still does.
+        let mut other = served.client().await;
+        assert_eq!(other.version().await.unwrap(), "9.9.9");
+        assert_eq!(client.version().await.unwrap(), "9.9.9");
+        client.stop().await.unwrap();
+        timeout(Duration::from_secs(5), served.task)
+            .await
+            .unwrap()
+            .unwrap();
+        std::fs::remove_dir_all(&served.config).unwrap();
+    }
+
+    #[tokio::test]
+    async fn another_static_key_gets_no_answer() {
+        let served = served("net-wrong-client").await;
+        let mut stranger = Client::connect("127.0.0.1", served.port, [3; 32], served.server_public)
+            .await
+            .unwrap();
+        assert!(stranger.version().await.is_err());
+        // The server is still there for the right key.
+        assert_eq!(served.client().await.version().await.unwrap(), "9.9.9");
+        served.task.abort();
+        std::fs::remove_dir_all(&served.config).unwrap();
     }
 
     #[test]
-    fn the_mark_of_a_question_is_read_and_cleared_by_name_and_time() {
-        let config = temp_dir("api-asked");
-        let none = call(&config, "asked.read", json!({"formation": "api-work"}));
-        assert_eq!(none.body, json!({"ok": true, "result": {"at": null}}));
-        formation_ask::mark(&config, "api-work", 7).unwrap();
-        let read = call(&config, "asked.read", json!({"formation": "api-work"}));
-        assert_eq!(read.body["result"]["at"], 7);
-        // A mark of another time stays.
-        let other = call(
-            &config,
-            "asked.clear",
-            json!({"formation": "api-work", "at": 6}),
-        );
-        assert_eq!(other.body["result"]["cleared"], false);
-        assert_eq!(formation_ask::read(&config, "api-work"), Some(7));
-        let clear = call(
-            &config,
-            "asked.clear",
-            json!({"formation": "api-work", "at": 7}),
-        );
-        assert_eq!(clear.body["result"]["cleared"], true);
-        assert_eq!(formation_ask::read(&config, "api-work"), None);
-        // A name that leaves the folder, and arguments that do not fit, are refused.
-        assert_eq!(
-            call(&config, "asked.read", json!({"formation": "../x"})).body["ok"],
-            false
-        );
-        assert_eq!(
-            call(
-                &config,
-                "asked.clear",
-                json!({"formation": "../x", "at": 1})
-            )
-            .body["ok"],
-            false
-        );
-        assert_eq!(
-            call(&config, "asked.clear", json!({"formation": "api-work"})).body["ok"],
-            false
-        );
-        assert_eq!(call(&config, "asked.read", json!({})).body["ok"], false);
-        let _ = std::fs::remove_dir_all(&config);
-    }
-
-    #[test]
-    fn the_messages_of_a_formation_are_read_by_name() {
-        let config = temp_dir("api-messages");
-        let none = call(&config, "messages.read", json!({"formation": "api-work"}));
-        assert_eq!(none.body, json!({"ok": true, "result": {"messages": []}}));
-        let message = json!({"from": "api-work", "to": "one", "atMs": 5, "line": "ANSWER x"});
-        std::fs::create_dir_all(formation::dir(&config, "api-work")).unwrap();
-        std::fs::write(
-            formation::dir(&config, "api-work").join(formation_message::FILE),
-            format!("{message}\n"),
-        )
-        .unwrap();
-        let read = call(&config, "messages.read", json!({"formation": "api-work"}));
-        assert_eq!(read.body["result"]["messages"], json!([message]));
-        // A name that leaves the folder, and arguments that do not fit, are refused.
-        assert_eq!(
-            call(&config, "messages.read", json!({"formation": "../x"})).body["ok"],
-            false
-        );
-        assert_eq!(call(&config, "messages.read", json!({})).body["ok"], false);
-        std::fs::remove_dir_all(&config).unwrap();
-    }
-
-    #[test]
-    fn the_records_are_read_by_name_and_a_missing_one_is_none() {
-        let config = temp_dir("api-read");
-        write_record(&config, "api-work", &["one", "two"]);
-        std::fs::create_dir_all(formation::dir(&config, "empty")).unwrap();
-        write_record(&config, "broken", &[]);
-        std::fs::write(formation::dir(&config, "broken").join(CHILDREN_FILE), "{").unwrap();
-        let names = ["api-work", "gone", "empty", "broken"].map(str::to_owned);
-        let reply = call(&config, "children.read", json!({"formations": names}));
-        let entries: Vec<RemoteChildren> =
-            serde_json::from_value(reply.body["result"]["formations"].clone()).unwrap();
-        assert_eq!(entries.len(), 4);
-        assert_eq!(entries[0].formation, "api-work");
-        assert_eq!(entries[0].children, Some(vec![child("one"), child("two")]));
-        assert_eq!(entries[1].children, None);
-        assert_eq!(entries[1].error, None);
-        assert_eq!(entries[2].children, None);
-        assert!(entries[3].children.is_none() && entries[3].error.is_some());
-        assert!(
-            !formation::dir(&config, "gone").exists(),
-            "a read makes nothing"
-        );
-        std::fs::remove_dir_all(&config).unwrap();
-    }
-
-    #[test]
-    fn a_name_that_leaves_the_folder_is_refused_and_nothing_outside_is_touched() {
-        let config = temp_dir("api-names");
-        std::fs::create_dir_all(&config).unwrap();
-        std::fs::write(config.join(CHILDREN_FILE), "outside").unwrap();
-        for bad in ["../x", "a/b", "..", ".", "", "A", "a b", "-a"] {
-            let read = call(&config, "children.read", json!({"formations": [bad]}));
-            assert_eq!(read.body["ok"], false, "{bad:?}");
-            let dropped = call(
-                &config,
-                "children.drop",
-                json!({"formation": bad, "names": []}),
-            );
-            assert_eq!(dropped.body["ok"], false, "{bad:?}");
-        }
-        write_record(&config, "ok", &["one"]);
-        let bad_child = call(
-            &config,
-            "children.drop",
-            json!({"formation": "ok", "names": ["../one"]}),
-        );
-        assert_eq!(bad_child.body["ok"], false);
-        assert_eq!(names_of(&config, "ok"), ["one"]);
-        assert_eq!(
-            std::fs::read_to_string(config.join(CHILDREN_FILE)).unwrap(),
-            "outside"
-        );
-        std::fs::remove_dir_all(&config).unwrap();
-    }
-
-    #[test]
-    fn a_drop_takes_out_only_the_names_and_keeps_the_children_added_since() {
-        let config = temp_dir("api-drop");
-        write_record(&config, "api-work", &["one", "two", "three"]);
-        let reply = call(
-            &config,
-            "children.drop",
-            json!({"formation": "api-work", "names": ["one", "three", "unknown"]}),
-        );
-        assert_eq!(reply.body, json!({"ok": true, "result": {"removed": 2}}));
-        assert_eq!(names_of(&config, "api-work"), ["two"]);
-        // The orchestrator adds a child after the app read the record: the drop is made on what is there now.
-        write_record(&config, "api-work", &["two", "four"]);
-        let reply = call(
-            &config,
-            "children.drop",
-            json!({"formation": "api-work", "names": ["two"]}),
-        );
-        assert_eq!(reply.body["result"]["removed"], 1);
-        assert_eq!(names_of(&config, "api-work"), ["four"]);
-        std::fs::remove_dir_all(&config).unwrap();
-    }
-
-    #[test]
-    fn a_drop_that_changes_nothing_writes_nothing_and_makes_no_folder() {
-        let config = temp_dir("api-drop-none");
-        write_record(&config, "api-work", &["one"]);
-        let path = formation::dir(&config, "api-work").join(CHILDREN_FILE);
-        std::fs::write(
-            &path,
-            r#"{"children":[{"name":"one","repo":"r","environment":"pc"}]}"#,
-        )
-        .unwrap();
-        let before = std::fs::read_to_string(&path).unwrap();
-        let reply = call(
-            &config,
-            "children.drop",
-            json!({"formation": "api-work", "names": ["other"]}),
-        );
-        assert_eq!(reply.body["result"]["removed"], 0);
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
-        let reply = call(
-            &config,
-            "children.drop",
-            json!({"formation": "gone", "names": ["one"]}),
-        );
-        assert_eq!(reply.body["result"]["removed"], 0);
-        assert!(!formation::dir(&config, "gone").exists());
-        std::fs::remove_dir_all(&config).unwrap();
-    }
-
-    #[test]
-    fn a_drop_does_not_write_over_a_record_it_cannot_read() {
-        let config = temp_dir("api-drop-broken");
-        write_record(&config, "api-work", &["one"]);
-        let path = formation::dir(&config, "api-work").join(CHILDREN_FILE);
-        std::fs::write(&path, "{").unwrap();
-        let reply = call(
-            &config,
-            "children.drop",
-            json!({"formation": "api-work", "names": ["one"]}),
-        );
-        assert_eq!(reply.body["ok"], false);
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{");
-        std::fs::remove_dir_all(&config).unwrap();
+    fn an_answer_that_is_too_big_is_an_error() {
+        let (mut client, mut server) = matched();
+        let body = json!({"ok": true, "result": "x".repeat(MAX_PAYLOAD)});
+        let frame = sealed_reply(&mut server, &body).unwrap();
+        let answer: Value = serde_json::from_slice(&client.open(&frame).unwrap()).unwrap();
+        assert_eq!(answer["ok"], false);
+        assert_eq!(answer["error"], "答えが大きすぎます");
     }
 
     // ---- both ends over a local socket ----
@@ -2717,7 +2116,6 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let setup = Setup {
-            config: config.clone(),
             secret: server_secret,
             client_public,
             version: "9.9.9".to_owned(),
@@ -2745,429 +2143,6 @@ mod tests {
             .await
             .unwrap()
         }
-    }
-
-    #[tokio::test]
-    async fn a_file_is_sent_over_the_socket_in_pieces_into_drops_of_the_formation_of_that_pc() {
-        let served = served("net-attach").await;
-        std::fs::create_dir_all(formation::dir(&served.config, "work")).unwrap();
-        let mut client = served.client().await;
-        let bytes: Vec<u8> = (0..formation_drops::PIECE * 2 + 9)
-            .map(|i| (i % 253) as u8)
-            .collect();
-        let (path, image) = client.attach_send("work", "big.bin", &bytes).await.unwrap();
-        let dir = served.config.join("formations/work/drops");
-        assert_eq!(path, dir.join("big.bin").to_str().unwrap());
-        assert!(!image);
-        assert_eq!(std::fs::read(&path).unwrap(), bytes);
-        // The same name again is a copy; an image is told by its bytes.
-        let (copy, _) = client.attach_send("work", "big.bin", b"x").await.unwrap();
-        assert_eq!(copy, dir.join("big copy.bin").to_str().unwrap());
-        let png = b"\x89PNG\r\n\x1a\n\0";
-        let (shot, image) = client.attach_send("work", "shot", png).await.unwrap();
-        assert!(image);
-        assert_eq!(shot, dir.join("shot.png").to_str().unwrap());
-        let staged: Vec<_> = std::fs::read_dir(&dir)
-            .unwrap()
-            .flatten()
-            .filter(|e| e.file_name().to_string_lossy().starts_with(".incoming-"))
-            .collect();
-        assert!(staged.is_empty());
-        // A formation of that PC that has no folder, and a bad name, are refused and make nothing.
-        assert!(client.attach_send("other", "a.txt", b"x").await.is_err());
-        assert!(client.attach_send("../work", "a.txt", b"x").await.is_err());
-        assert!(client.attach_send("work", "a/b", b"x").await.is_err());
-        assert!(client.attach_send("work", "a.txt", b"").await.is_err());
-        assert!(!formation::dir(&served.config, "other").exists());
-        served.task.abort();
-        std::fs::remove_dir_all(&served.config).unwrap();
-    }
-
-    #[tokio::test]
-    async fn a_file_for_the_leader_of_a_saved_environment_goes_to_its_pc_and_its_path_is_typed() {
-        let served = served("net-attach-screen").await;
-        std::fs::create_dir_all(formation::dir(&served.config, "work")).unwrap();
-        let app = temp_dir("net-attach-app");
-        let home = formation::dir(&app, "work");
-        std::fs::create_dir_all(&home).unwrap();
-        std::fs::write(
-            home.join("formation.json"),
-            r#"{"projects":[{"environment":"studio","repo":"api"}],"orchestratorTerminal":"term_orch"}"#,
-        )
-        .unwrap();
-        let (port, secret, public) = (served.port, served.client_secret, served.server_public);
-        let (config, data) = (app.clone(), STANDARD.encode(b"hello"));
-        let typed = tokio::task::spawn_blocking(move || {
-            let open = async |environment: &str| {
-                assert_eq!(environment, "studio");
-                Client::connect("127.0.0.1", port, secret, public).await
-            };
-            formation_drops::attach_for_screen(&config, "work", "notes.txt", &data, &open)
-        })
-        .await
-        .unwrap()
-        .unwrap();
-        // The file is on the PC, not on this Mac, and the text names the PC's path.
-        let path = served.config.join("formations/work/drops/notes.txt");
-        assert_eq!(std::fs::read(&path).unwrap(), b"hello");
-        assert_eq!(typed.text, format!("'{}' ", path.display()));
-        assert!(!formation::dir(&app, "work").join("drops").exists());
-        served.task.abort();
-        std::fs::remove_dir_all(&served.config).unwrap();
-        std::fs::remove_dir_all(&app).unwrap();
-    }
-
-    #[test]
-    fn a_bad_attach_request_is_refused_and_a_good_one_begins() {
-        let config = temp_dir("api-attach");
-        std::fs::create_dir_all(formation::dir(&config, "work")).unwrap();
-        let call = |method: &str, params: Value| {
-            let request = serde_json::to_vec(&json!({"method": method, "params": params})).unwrap();
-            dispatch(&config, "1", &request).body
-        };
-        let id = "1".repeat(32);
-        for method in ["attach.begin", "attach.write", "attach.commit"] {
-            assert_eq!(
-                call(method, json!({"formation": "work"}))["error"],
-                "引数が正しくありません",
-                "{method}"
-            );
-        }
-        let begin = json!({"formation": "work", "id": id, "name": "a.txt", "size": 1});
-        assert_eq!(call("attach.begin", begin.clone())["ok"], true);
-        let bad_size = json!({"formation": "work", "id": id, "name": "a.txt", "size": -1});
-        assert_eq!(
-            call("attach.begin", bad_size)["error"],
-            "引数が正しくありません"
-        );
-        let piece = json!({"formation": "work", "id": id, "offset": 1, "data": "eA=="});
-        assert_eq!(call("attach.write", piece)["ok"], false);
-        let piece = json!({"formation": "work", "id": id, "offset": 0, "data": "eA=="});
-        assert_eq!(call("attach.write", piece)["ok"], true);
-        let end = json!({"formation": "work", "id": id, "name": "a.txt", "size": 1});
-        let done = call("attach.commit", end);
-        assert_eq!(done["result"]["image"], false);
-        assert!(done["result"]["path"]
-            .as_str()
-            .unwrap()
-            .ends_with("/formations/work/drops/a.txt"));
-        std::fs::remove_dir_all(&config).unwrap();
-    }
-
-    /// Runs `git` in `dir` and answers what it printed.
-    fn git_in(dir: &Path, args: &[&str]) -> String {
-        let out = std::process::Command::new("git")
-            .args(args)
-            .current_dir(dir)
-            .env("GIT_AUTHOR_NAME", "test")
-            .env("GIT_AUTHOR_EMAIL", "test@example.com")
-            .env("GIT_COMMITTER_NAME", "test")
-            .env("GIT_COMMITTER_EMAIL", "test@example.com")
-            .output()
-            .unwrap();
-        assert!(
-            out.status.success(),
-            "git {args:?}: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-        String::from_utf8(out.stdout).unwrap()
-    }
-
-    /// A clone whose branch `feature` was pushed, taken into `main` and deleted on the remote: its upstream is gone from the remote, and all its commits are on the remote.
-    fn clone_with_gone_upstream(dir: &Path) -> PathBuf {
-        std::fs::create_dir_all(dir).unwrap();
-        let origin = dir.join("origin.git");
-        std::fs::create_dir_all(&origin).unwrap();
-        git_in(&origin, &["init", "--bare", "--initial-branch=main"]);
-        let work = dir.join("work");
-        git_in(dir, &["clone", origin.to_str().unwrap(), "work"]);
-        git_in(&work, &["checkout", "-b", "feature"]);
-        std::fs::write(work.join("a.txt"), "a\n").unwrap();
-        git_in(&work, &["add", "."]);
-        git_in(&work, &["commit", "-m", "first"]);
-        git_in(&work, &["push", "-u", "origin", "feature"]);
-        git_in(&work, &["push", "origin", "feature:main"]);
-        git_in(&work, &["push", "origin", "--delete", "feature"]);
-        git_in(&work, &["fetch", "--prune"]);
-        work
-    }
-
-    fn listing(path: &Path, is_main: bool) -> Value {
-        json!({"worktrees": [{"path": path.to_str().unwrap(), "isMainWorktree": is_main}]})
-    }
-
-    fn read_git(path: &Path, ps: Value) -> Result<WorktreeGit, String> {
-        worktree_git(path.to_str().unwrap(), &|| Ok(ps.clone()), &formation::git)
-    }
-
-    #[test]
-    fn the_git_of_a_worktree_whose_upstream_is_gone_is_clean_when_every_commit_is_on_the_remote() {
-        let dir = temp_dir("git-gone-upstream");
-        let work = clone_with_gone_upstream(&dir);
-        // The branch's upstream is gone (Orca's `upstreamStatus` could not tell), and nothing is left to push.
-        assert!(git_in(&work, &["status", "-sb"]).contains("gone"));
-        // `head` is read for the deletion of the branch: it is the commit that was looked at.
-        let clean = WorktreeGit {
-            status: String::new(),
-            unpushed: String::new(),
-            head: Some(git_in(&work, &["rev-parse", "HEAD"]).trim().to_owned()),
-        };
-        assert_eq!(read_git(&work, listing(&work, false)), Ok(clean));
-        // A commit that no remote has.
-        std::fs::write(work.join("a.txt"), "b\n").unwrap();
-        git_in(&work, &["commit", "-am", "second"]);
-        let ahead = read_git(&work, listing(&work, false)).unwrap();
-        assert_eq!(ahead.status, "");
-        assert_eq!(
-            ahead.unpushed.trim(),
-            git_in(&work, &["rev-parse", "HEAD"]).trim()
-        );
-        // A change and an untracked file.
-        std::fs::write(work.join("a.txt"), "c\n").unwrap();
-        std::fs::write(work.join("new.txt"), "n\n").unwrap();
-        let dirty = read_git(&work, listing(&work, false)).unwrap();
-        assert_eq!(dirty.status, " M a.txt\n?? new.txt");
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn the_git_of_a_repository_with_no_remote_asks_no_unpushed_commit() {
-        let dir = temp_dir("git-no-remote");
-        std::fs::create_dir_all(&dir).unwrap();
-        git_in(&dir, &["init"]);
-        std::fs::write(dir.join("a.txt"), "a\n").unwrap();
-        git_in(&dir, &["add", "."]);
-        git_in(&dir, &["commit", "-m", "first"]);
-        assert_eq!(
-            read_git(&dir, listing(&dir, false)),
-            Ok(WorktreeGit {
-                status: String::new(),
-                unpushed: String::new(),
-                // With no remote nothing proves that a commit is on one, so no head is given.
-                head: None,
-            })
-        );
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn the_git_of_a_worktree_is_read_only_for_a_worktree_that_orca_lists_and_that_is_not_the_main_one(
-    ) {
-        let never = |_: &[String]| -> Result<String, String> { panic!("git must not run") };
-        let ask =
-            |path: &str, ps: Result<Value, String>| worktree_git(path, &|| ps.clone(), &never);
-        let listed = json!({"worktrees": [
-            {"path": "/w/a", "isMainWorktree": false},
-            {"path": "/w/main", "isMainWorktree": true},
-        ]});
-        // A path that is not absolute, or holds a control character, or is too long.
-        for path in [
-            "w/a",
-            "",
-            "/w/a\n",
-            "/w/a\u{0}",
-            &format!("/{}", "a".repeat(crate::orca_files::MAX_PATH)),
-        ] {
-            assert!(ask(path, Ok(listed.clone())).is_err(), "{path:?}");
-        }
-        // Not in the list (a path that merely resembles one), the repository's own folder, and a list that could not be read.
-        for path in ["/w/b", "/w/a/", "/w/a/../a", "/w/main"] {
-            let err = ask(path, Ok(listed.clone())).unwrap_err();
-            assert!(err.contains("一覧になく"), "{path}: {err}");
-        }
-        assert_eq!(
-            ask("/w/a", Err("orca が答えません".into())),
-            Err("orca が答えません".into())
-        );
-    }
-
-    #[test]
-    fn the_git_of_a_worktree_is_cut_to_the_first_lines_that_close_refusal_quotes() {
-        let many = (0..100)
-            .map(|n| format!("?? file-{n}.txt\n"))
-            .collect::<String>();
-        let run = move |args: &[String]| -> Result<String, String> {
-            Ok(if args[2] == "status" {
-                many.clone()
-            } else {
-                String::new()
-            })
-        };
-        let ps = json!({"worktrees": [{"path": "/w/a"}]});
-        let git = worktree_git("/w/a", &|| Ok(ps.clone()), &run).unwrap();
-        assert_eq!(git.status.lines().count(), 20);
-        assert!(git.status.starts_with("?? file-0.txt\n"));
-        assert!(git.unpushed.is_empty());
-    }
-
-    #[test]
-    fn the_answer_of_worktree_git_is_read_only_when_it_is_of_the_form() {
-        let git = WorktreeGit {
-            status: " M a\n".into(),
-            unpushed: String::new(),
-            head: None,
-        };
-        assert_eq!(checked_git(&json!(git)), Ok(git.clone()));
-        // A server of before `head` says none, and `null` says none too.
-        assert_eq!(
-            checked_git(&json!({"status": " M a\n", "unpushed": ""})),
-            Ok(git.clone())
-        );
-        assert_eq!(
-            checked_git(&json!({"status": " M a\n", "unpushed": "", "head": null})),
-            Ok(git)
-        );
-        let head = "0123456789abcdef0123456789abcdef01234567";
-        let told = checked_git(&json!({"status": "", "unpushed": "", "head": head})).unwrap();
-        assert_eq!(told.head.as_deref(), Some(head));
-        assert_eq!(json!(told)["head"], head);
-        for bad in [
-            json!(1),
-            json!(""),
-            json!("abc"),
-            json!("-n"),
-            json!([head]),
-        ] {
-            assert!(
-                checked_git(&json!({"status": "", "unpushed": "", "head": bad})).is_err(),
-                "{bad}"
-            );
-        }
-        let big = "x".repeat(MAX_GIT_TEXT + 1);
-        let fit = "x".repeat(MAX_GIT_TEXT);
-        assert!(checked_git(&json!({"status": fit, "unpushed": ""})).is_ok());
-        for broken in [
-            json!(null),
-            json!([]),
-            json!({}),
-            json!({"status": ""}),
-            json!({"unpushed": ""}),
-            json!({"status": "", "unpushed": null}),
-            json!({"status": [], "unpushed": ""}),
-            json!({"status": 0, "unpushed": ""}),
-            json!({"status": "", "unpushed": big}),
-            json!({"status": big, "unpushed": ""}),
-        ] {
-            assert!(checked_git(&broken).is_err(), "{broken}");
-        }
-    }
-
-    #[test]
-    fn worktree_git_is_a_method_whose_bad_path_and_bad_arguments_are_refused_before_anything_runs()
-    {
-        let config = temp_dir("api-worktree-git");
-        for params in [json!({"path": "relative/a"}), json!({"path": "/w/a\n"})] {
-            let reply = call(&config, "worktree.git", params);
-            assert_eq!(reply.body["ok"], false);
-            assert_ne!(reply.body["error"], UNKNOWN_METHOD);
-        }
-        for params in [Value::Null, json!({}), json!({"path": 1})] {
-            let reply = call(&config, "worktree.git", params);
-            assert_eq!(
-                reply.body,
-                json!({"ok": false, "error": "引数が正しくありません"})
-            );
-        }
-    }
-
-    #[tokio::test]
-    async fn a_refusal_of_worktree_git_over_the_socket_is_an_error_and_not_a_server_that_lacks_it()
-    {
-        let served = served("net-worktree-git").await;
-        let mut client = served.client().await;
-        let err = client.worktree_git("relative/a").await.unwrap_err();
-        assert!(err.contains("worktree の場所が正しくありません"), "{err}");
-        served.task.abort();
-        std::fs::remove_dir_all(&served.config).unwrap();
-    }
-
-    #[tokio::test]
-    async fn the_messages_of_a_formation_are_read_over_the_socket() {
-        let served = served("net-messages").await;
-        let mut client = served.client().await;
-        assert_eq!(client.messages_read("api-work").await.unwrap(), []);
-        let message = formation_message::FormationMessage {
-            from: "one".to_owned(),
-            to: "api-work".to_owned(),
-            at_ms: 7,
-            line: "DONE x: y".to_owned(),
-        };
-        formation_message::append(&served.config, "api-work", &message).unwrap();
-        assert_eq!(client.messages_read("api-work").await.unwrap(), [message]);
-        assert!(client.messages_read("../x").await.is_err());
-        served.task.abort();
-        std::fs::remove_dir_all(&served.config).unwrap();
-    }
-
-    #[tokio::test]
-    async fn the_mark_of_a_question_is_read_and_cleared_over_the_socket() {
-        let served = served("net-asked").await;
-        let mut client = served.client().await;
-        assert_eq!(client.asked_read("api-work").await.unwrap(), None);
-        formation_ask::mark(&served.config, "api-work", 7).unwrap();
-        assert_eq!(client.asked_read("api-work").await.unwrap(), Some(7));
-        assert!(!client.asked_clear("api-work", 6).await.unwrap());
-        assert!(client.asked_clear("api-work", 7).await.unwrap());
-        assert_eq!(client.asked_read("api-work").await.unwrap(), None);
-        assert!(client.asked_read("../x").await.is_err());
-        served.task.abort();
-        std::fs::remove_dir_all(&served.config).unwrap();
-    }
-
-    #[tokio::test]
-    async fn the_right_key_reads_drops_and_stops() {
-        let served = served("net-ok").await;
-        write_record(&served.config, "api-work", &["one", "two"]);
-        let mut client = served.client().await;
-        assert_eq!(client.version().await.unwrap(), "9.9.9");
-        let read = client
-            .children_read(&["api-work".to_owned(), "gone".to_owned()])
-            .await
-            .unwrap();
-        assert_eq!(read[0].children, Some(vec![child("one"), child("two")]));
-        assert_eq!(read[1].children, None);
-        assert_eq!(
-            client
-                .children_drop("api-work", &["one".to_owned()])
-                .await
-                .unwrap(),
-            1
-        );
-        assert!(client.children_drop("../x", &[]).await.is_err());
-        let read = client
-            .children_read(&["api-work".to_owned()])
-            .await
-            .unwrap();
-        assert_eq!(read[0].children, Some(vec![child("two")]));
-        // A second connection works while the first is open, and the first still does.
-        let mut other = served.client().await;
-        assert_eq!(other.version().await.unwrap(), "9.9.9");
-        assert_eq!(client.version().await.unwrap(), "9.9.9");
-        client.stop().await.unwrap();
-        timeout(Duration::from_secs(5), served.task)
-            .await
-            .unwrap()
-            .unwrap();
-        std::fs::remove_dir_all(&served.config).unwrap();
-    }
-
-    #[tokio::test]
-    async fn another_static_key_gets_no_answer() {
-        let served = served("net-wrong-client").await;
-        write_record(&served.config, "api-work", &["one"]);
-        let mut stranger = Client::connect("127.0.0.1", served.port, [3; 32], served.server_public)
-            .await
-            .unwrap();
-        assert!(stranger.version().await.is_err());
-        assert!(stranger
-            .children_read(&["api-work".to_owned()])
-            .await
-            .is_err());
-        // The server is still there for the right key.
-        assert_eq!(served.client().await.version().await.unwrap(), "9.9.9");
-        assert_eq!(names_of(&served.config, "api-work"), ["one"]);
-        served.task.abort();
-        std::fs::remove_dir_all(&served.config).unwrap();
     }
 
     #[tokio::test]
@@ -3244,7 +2219,6 @@ mod tests {
         let (client_secret, client_public) = pair(1);
         let (server_secret, server_public) = pair(2);
         let setup = Setup {
-            config: temp_dir("net-deadline"),
             secret: server_secret,
             client_public,
             version: "9.9.9".to_owned(),
@@ -3287,36 +2261,6 @@ mod tests {
         .unwrap();
         socket.send(Message::Text("hello".into())).await.unwrap();
         assert_eq!(next_binary(&mut socket).await, None);
-        served.task.abort();
-        std::fs::remove_dir_all(&served.config).unwrap();
-    }
-
-    #[tokio::test]
-    async fn an_answer_that_is_too_big_is_an_error() {
-        let served = served("net-big").await;
-        let mut client = served.client().await;
-        // Each record is about 100 bytes: 200 formations of 600 children each do not fit one frame.
-        let names: Vec<String> = (0..600)
-            .map(|i| format!("child-{i}-{}", "x".repeat(20)))
-            .collect();
-        let children: Vec<Child> = names.iter().map(|n| child(n)).collect();
-        let formations: Vec<String> = (0..200).map(|i| format!("f{i}")).collect();
-        for formation in &formations {
-            let dir = formation::dir(&served.config, formation);
-            std::fs::create_dir_all(&dir).unwrap();
-            std::fs::write(
-                dir.join(CHILDREN_FILE),
-                serde_json::to_string(&json!({"children": children})).unwrap(),
-            )
-            .unwrap();
-        }
-        let error = client.children_read(&formations).await.unwrap_err();
-        assert_eq!(error, "答えが大きすぎます");
-        assert_eq!(
-            client.version().await.unwrap(),
-            "9.9.9",
-            "the connection goes on"
-        );
         served.task.abort();
         std::fs::remove_dir_all(&served.config).unwrap();
     }
@@ -3623,7 +2567,6 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let setup = Setup {
-            config: config.clone(),
             secret: server_secret,
             client_public,
             version: "9.9.9".to_owned(),
@@ -3708,7 +2651,6 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let setup = Setup {
-            config: config.clone(),
             secret: server_secret,
             client_public,
             version: "9.9.9".to_owned(),
@@ -3734,7 +2676,7 @@ mod tests {
             json!({"method": "ai_usage.launchd_set", "params": {"enabled": "true"}}),
             json!({"method": "ai_usage.launchd_set", "params": {"enabled": 1}}),
         ] {
-            let reply = dispatch(&config, "9.9.9", &serde_json::to_vec(&bad).unwrap());
+            let reply = dispatch("9.9.9", &serde_json::to_vec(&bad).unwrap());
             assert_eq!(reply.body["ok"], false, "{bad}");
             assert_eq!(reply.body["error"], "引数が正しくありません", "{bad}");
         }
@@ -3868,7 +2810,6 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let setup = Setup {
-            config: dir.clone(),
             secret: server_secret,
             client_public,
             version: "9.9.9".to_owned(),

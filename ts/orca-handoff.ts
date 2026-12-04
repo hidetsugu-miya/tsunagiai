@@ -16,7 +16,6 @@ import type { HandoffCard } from "./orca-handoff-cards.js";
 import { openBranchList, type BranchSource, type PickedBranch } from "./orca-branch.js";
 import { openMenu } from "./menu.js";
 import { labelKeyOf, labelNode, labelOf, onProjectLabelsChange } from "./project-labels.js";
-import { childrenFresh, isChildWorktree, readForChoice, readList } from "./formation-list.js";
 import { elapsed, heldOrca, noticeOf, openInOrca, readDestination, refreshOrca, THIS_MACHINE, worktreeLabel } from "./orca.js";
 import { STATUS_LABELS } from "./orca-status.js";
 import { setNotice, showFailure } from "./error-card.js";
@@ -280,8 +279,6 @@ export class HandoffPane {
     if (!force && this.destReading !== 0) return;
     const seq = ++this.readSeq;
     this.lastRead = Date.now();
-    // The children of the formations are left out of the worktrees offered (A-9): their list is read beside when it is not recent, and only while the form is shown, because a session shows no worktree to choose.
-    if (this.mode() === "form" && !childrenFresh()) void readList();
     const overview = await this.read(force);
     if (seq !== this.readSeq || !this.open) return;
     this.overview = overview;
@@ -428,9 +425,7 @@ export class HandoffPane {
     chip.type = "button";
     chip.setAttribute("aria-label", "worktree");
     chip.setAttribute("aria-haspopup", "menu");
-    chip.onclick = async () => {
-      // The first time, the list of the formations is waited for; after that the menu opens at once with the children held, and the list is read again behind it.
-      await readForChoice();
+    chip.onclick = () => {
       const form = this.form();
       const picked = this.pickedWorktree();
       openMenu(
@@ -658,9 +653,9 @@ export class HandoffPane {
     setNotice(this.noticeKey, text === null ? null : { text, warn: this.overview?.state === "missing" });
   }
 
-  // The worktrees of the project chosen, its own folder (`isMain`) first. Those of the formations' children are not among them (A-9, A-37).
+  // The worktrees of the project chosen, its own folder (`isMain`) first.
   private projectWorktrees() {
-    const all = chosenProject === null ? [] : (this.overview?.worktrees ?? []).filter((w) => w.projectKey === chosenProject && !isChildWorktree(w.path, w.environment ?? this.destination()));
+    const all = chosenProject === null ? [] : (this.overview?.worktrees ?? []).filter((w) => w.projectKey === chosenProject);
     return [...all.filter((w) => w.isMain), ...all.filter((w) => !w.isMain)];
   }
 

@@ -10,7 +10,6 @@ import { closeCreate } from "./calendar-create.js";
 import { closeDetail } from "./calendar-detail.js";
 import { databaseChanges, discardDatabaseChanges, showDatabase } from "./database.js";
 import { closeDatabaseForm } from "./database-form.js";
-import { hideFormation, showFormation } from "./formation.js";
 import { logError } from "./error-card.js";
 import { closeHint, confirmDiscardChanges } from "./hint.js";
 import { hasNoAccount } from "./inbox.js";
@@ -89,7 +88,6 @@ export function setScreen(name: Screen, tab?: SettingsTab) {
   // The same for the Claude pane of the settings' Skill tab, which another screen leaves through here (the tab shows it again).
   hideSkillClaude();
   if (name !== "orca") {
-    hideFormation();
     // The language server's settings are read by the clock only while the Orca screen is shown (A-34).
     pauseLsp();
     watchFiles();
@@ -108,9 +106,8 @@ export function setScreen(name: Screen, tab?: SettingsTab) {
   } else if (name === "slack") {
     showSlackList();
   } else if (name === "orca") {
-    // The development screen: the list, and the work pane of Orca or the panes of the formation, whichever the list has selected (A-37).
+    // The development screen: the list and the work pane of Orca.
     showOrca();
-    showFormation();
   } else if (name === "database") {
     showDatabase();
   } else if (name === "settings") {

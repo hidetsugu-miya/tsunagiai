@@ -142,7 +142,7 @@ fn load_pairing(environment: Option<&str>) -> Result<Pairing, String> {
     }
 }
 
-/// The host of the endpoint that `environment_pairing` chooses for a saved environment: what the PC of that environment is reached at, and what the server of A-37 listens on (`formation_remote`). The name of the host is as Orca stores it, so it may be a name and not an address.
+/// The host of the endpoint that `environment_pairing` chooses for a saved environment: what the PC of that environment is reached at, and what the server of A-33 listens on (`formation_remote`). The name of the host is as Orca stores it, so it may be a name and not an address.
 fn host_of_environment(doc: &Value, environment: &str) -> Result<String, String> {
     match environment_pairing(doc, environment)? {
         Pairing::WebSocket { url, .. } => host_of_url(&url),

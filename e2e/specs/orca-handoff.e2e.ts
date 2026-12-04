@@ -1,7 +1,7 @@
 import type { HandoffSummary } from "../../ts/bindings/HandoffSummary";
 import type { OrcaStarted } from "../../ts/bindings/OrcaStarted";
 import { streamList as streamedList } from "../orca-support";
-import { boot, callsOf, claudeReady, claudeSettings, composerLayout, count, fire, formationEntry, formationList, handoffSummary, heightOf, holds, huge, image, inbox, listedChild, mock, note, onceId, orcaOverview, orcaRow, orcaWorktree, PNG, rejects, release, slackLoad, sendStream, slackThread, slackTs, streamList, textsOf, threadMessage, timeline, timelineMessage, waitForCalls, waitForCard, waitForCount, CARDS, WARN_CARDS } from "../support";
+import { boot, callsOf, claudeReady, claudeSettings, composerLayout, count, fire, handoffSummary, heightOf, holds, huge, image, inbox, mock, note, onceId, orcaOverview, orcaRow, orcaWorktree, PNG, rejects, release, slackLoad, sendStream, slackThread, slackTs, streamList, textsOf, threadMessage, timeline, timelineMessage, waitForCalls, waitForCard, waitForCount, CARDS, WARN_CARDS } from "../support";
 
 // A finished agent has one stop time that every read of it repeats, as Orca's `updatedAt` does (A-6: a stopped row with a newer time is a new notice).
 const DONE_AT = Date.now() - 18 * 60_000 - 5_000;
@@ -274,28 +274,6 @@ describe("orca handoff", () => {
     await worktreeRow("default").click();
     await expect($(`${SLACK.pane} .ho-name`)).not.toBeDisplayed();
     await expect($(`${SLACK.pane} .ho-fresh`)).not.toBeDisplayed();
-  });
-
-  it("leaves the worktree of a formation's child out of the menu of the worktree chip, and offers the others (A-9, #947)", async () => {
-    const list = [orcaWorktree("example-app", "feat/b", { path: "/work/example-app-b", branch: "fix-b" }), orcaWorktree("example-app", "feat/c", { path: "/work/example-app-c", branch: "child-c" }), ...worktrees()];
-    const children = formationList([formationEntry("formation", { children: [listedChild("child-c", "working", { repo: "example-app", branch: "feat/c", path: "/work/example-app-c" })] })]);
-    await openSlack({ orca_overview: orcaOverview(sample(), list), formation_list: children });
-    await openPane(SLACK);
-    await chooseProject(SLACK, "example-app");
-    await $(`${SLACK.pane} .ho-worktree`).click();
-    await browser.waitUntil(async () => (await menuRows()).length > 0);
-    expect(await menuRows()).toEqual(["default / feat/a", "fix-b / feat/b", "新規作成"]);
-  });
-
-  it("keeps the folder of a child that works in a folder that was there in the menu of the worktree chip (A-9, #947)", async () => {
-    const list = [orcaWorktree("example-app", "feat/b", { path: "/work/example-app-b", branch: "fix-b" }), ...worktrees()];
-    const children = formationList([formationEntry("formation", { children: [listedChild("child-a", "working", { repo: "example-app", branch: "feat/a", path: "/work/example-app", created: false })] })]);
-    await openSlack({ orca_overview: orcaOverview(sample(), list), formation_list: children });
-    await openPane(SLACK);
-    await chooseProject(SLACK, "example-app");
-    await $(`${SLACK.pane} .ho-worktree`).click();
-    await browser.waitUntil(async () => (await menuRows()).length > 0);
-    expect(await menuRows()).toEqual(["default / feat/a", "fix-b / feat/b", "新規作成"]);
   });
 
   it("lists the worktrees of the project with the branch under the name, the own folder first and 新規作成 last, narrows them by name or branch, and hands over in the one chosen", async () => {

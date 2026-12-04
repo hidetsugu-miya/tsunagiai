@@ -33,19 +33,9 @@ import type { DirectoryPeople } from "./bindings/DirectoryPeople";
 import type { Effort } from "./bindings/Effort";
 import type { EditorSettings } from "./bindings/EditorSettings";
 import type { EmojiCatalog } from "./bindings/EmojiCatalog";
-import type { EnvironmentsView } from "./bindings/EnvironmentsView";
 import type { FontArea } from "./bindings/FontArea";
 import type { FontSettings } from "./bindings/FontSettings";
-import type { FormationChild } from "./bindings/FormationChild";
-import type { FormationMessage } from "./bindings/FormationMessage";
-import type { FormationCloseAnswer } from "./bindings/FormationCloseAnswer";
 import type { FormationConsent } from "./bindings/FormationConsent";
-import type { FormationDeleteAnswer } from "./bindings/FormationDeleteAnswer";
-import type { FormationEntry } from "./bindings/FormationEntry";
-import type { FormationOrchestrator } from "./bindings/FormationOrchestrator";
-import type { FormationList } from "./bindings/FormationList";
-import type { FormationProject } from "./bindings/FormationProject";
-import type { FormationShown } from "./bindings/FormationShown";
 import type { Inbox } from "./bindings/Inbox";
 import type { KeySaved } from "./bindings/KeySaved";
 import type { LogEntry } from "./bindings/LogEntry";
@@ -530,38 +520,14 @@ export interface Commands {
   plugin_agents_available: { args: undefined; result: PluginAgents };
   // A-36 (#731): the screen's answer to the ask `id` of the event "screen-bridge-ask" (the fields it holds for a read, `ok` for a write, or an error). An answer that comes after Rust stopped waiting is dropped.
   screen_bridge_answer: { args: { id: number; answer: ScreenAnswer }; result: null };
-  // A-37: the children of the formation `name`, in the order of `formations/{name}/children.json`, each joined to its agent of the `orca worktree ps` of its environment (a planned one has no state yet, a launched one that left the list is done with no handle). A failure carries the message.
-  formation_children: { args: { name: string }; result: FormationChild[] };
-  // A-37 (#1084): the messages that the leader of the formation `name` and its children sent each other with Orca's orchestration, oldest first, the last 500 at most: who sent it (`from`), to whom (`to`), when (`atMs`, epoch milliseconds) and the first line of the text (`line`, data from the sender, at most 200 characters). A formation of a saved environment is read from its PC. One that has none yet answers an empty list.
-  formation_messages: { args: { name: string }; result: FormationMessage[] };
-  formation_instructed: { args: { name: string }; result: string[] };
-  // A-37, A-10: puts the file `data` (base64, up to 20 MiB) pasted or dropped on the leader's terminal in `formations/{name}/drops/` of the PC the formation belongs to, under `file`, and answers what to type for it, as `orca_attach_file` does.
-  formation_attach_file: { args: { name: string; file: string; data: string }; result: AttachedFile };
-  // A-37: the environments (this Mac first, then the saved ones) with the repositories of each, read from Orca; an environment that could not be read has `ok` false and its `error`, and the others are read.
-  formation_environments: { args: undefined; result: EnvironmentsView };
-  // A-37: the terminal of the orchestrator of the formation `name`, which belongs to a saved environment (its `environment` in `formation_list` is not `local`): the one `formation.json` records while that Orca lists it, else a new one that Rust makes in the first project's repository there, waits for and gives the projects as its first instruction. `restart` closes the recorded one first. A failure carries the message the pane shows.
-  formation_orchestrator: { args: { name: string; restart: boolean }; result: FormationOrchestrator };
-  // A-37: the formations in order of name, each with its projects, the PC it belongs to (`environment`: `local` or a saved environment), when it was created (null for the first, which exists before any is created) and the number of its children in each state (`orca worktree ps` is read once for each environment). `readError` says why no launched child could be read; the counts take them as working then.
-  formation_list: { args: undefined; result: FormationList };
-  // A-37: makes the formation `name` (the shape of a child's name, not the name of a formation or of a child) of `projects` (each an environment and a repository of `formation_environments`, by name or id and by name or path). A failure carries the message.
-  // `profile` is the Claude Code profile its leader and children run with (a folder name of `~/.config/claude/profiles/` of the PC of the projects, as `formation_profiles` lists it), null for the default `~/.claude`.
-  formation_create: { args: { name: string; projects: FormationProject[]; profile: string | null }; result: FormationEntry };
-  // A-37: the Claude Code profiles of the PC of `environment` (`local` is this Mac, else a saved environment), by name, without the default.
-  formation_profiles: { args: { environment: string }; result: string[] };
-  // A-37: deletes the formation `name`: every child of it is checked as `formation_close` checks it, and when none is refused its orchestrator's process ends, the children are closed and its folder is deleted. Children kept for what git says of their worktrees (a change, an untracked file, a commit no remote has) are the answer (`deleted` false, `kept` with the lines of git for each) and nothing is ended or closed; with `force` the children named in `shown` (each child's `name` and the `path` of the answer's `kept`, as the owner was shown them) are closed all the same, with `--force`, and their changes and untracked files are lost (the commits no remote has stay on the local branch, which Orca keeps: `preserved` of the answer names it); a child that `shown` does not name, or names with another path, is checked again as without `force`. Any other refusal carries the message and the formation stays; a child that is refused only when it is closed (its state changed) leaves the process ended.
-  formation_delete: { args: { name: string; force: boolean; shown: FormationShown[] }; result: FormationDeleteAnswer };
-  // A-37: closes the child `name` of the formation `formation` from its card, as `formation_close` does (its terminal, its worktree with its branch, its entry of the record; a child in a folder that tsunagiai did not make has only its terminal closed and its entry dropped, and no git look is made). A worktree with a change, an untracked file or a commit no remote has is kept: the answer has `closed` false with the reason and the lines of git. With `force` and the `path` the answer showed it is removed all the same, with `--force`, and its changes and untracked files are lost (the commits no remote has stay on the local branch, which Orca keeps: `preservedBranch` of the answer names it); with another `path`, or null, it is checked again as without `force`. Any other refusal carries the message.
-  formation_close_child: { args: { formation: string; name: string; force: boolean; path: string | null }; result: FormationCloseAnswer };
-  // A-37 (#893): the saved environments whose PC the owner agreed to put `tsunagiai-mcp` on, each with the version of its server, in order of the environment's name. The consent is the pinned key of that PC's server.
+  // A-33 (#893): the saved environments whose PC the owner agreed to put `tsunagiai-mcp` on, each with the version of its server, in order of the environment's name. The consent is the pinned key of that PC's server.
   formation_consents: { args: undefined; result: FormationConsent[] };
-  // A-37 (#893): the owner agrees for the PC of the saved environment `environment`: Rust puts the program there, starts it and pins its key, which takes up to 2 minutes. A failure carries the words of its reason, and nothing is agreed.
+  // A-33 (#893): the owner agrees for the PC of the saved environment `environment`: Rust puts the program there, starts it and pins its key, which takes up to 2 minutes. A failure carries the words of its reason, and nothing is agreed.
   formation_consent: { args: { environment: string }; result: FormationConsent };
-  // A-37 (#893): takes the consent of `environment` back: stops the server on its PC, deletes what was put there and forgets its key. The answer is the consents that are left. A PC that still has a formation is refused with the reason and nothing is changed; an environment gone from Orca loses only its consent.
+  // A-33 (#893): takes the consent of `environment` back: stops the server on its PC, deletes what was put there and forgets its key. The answer is the consents that are left. An environment gone from Orca loses only its consent.
   formation_consent_revoke: { args: { environment: string }; result: FormationConsent[] };
   // A-17: the layout of the work pane of the project `project` of `environment` (null: this machine): the saved one, mended against the tabs the screen shows now (`tabs`), after `op` when there is one. Rust saves it.
   orca_panes: { args: { environment: string | null; project: string; tabs: string[]; away: string[]; handles: Record<string, string>; was: Record<string, string>; op: PaneOp | null }; result: PaneLayout };
-  // A-37: the layout of the formation middle pane, mended against the open tabs (`tabs`), after `op` when there is one.
-  formation_panes: { args: { layout: PaneLayout; tabs: string[]; op: PaneOp | null }; result: PaneLayout };
   // A-46: the window of a tab of the Orca screen. `orca_popout_open` answers the label of the window; the channel of `orca_popout_main` carries what the owner did in a window (`PopoutAction`) and answers the tabs in a window; the channel of `orca_popout_attach` carries the tab as the screen knows it now.
   orca_popout_open: { args: { tab: PopoutTab }; result: string };
   orca_popout_focus: { args: { tab: string }; result: null };

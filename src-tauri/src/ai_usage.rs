@@ -1033,8 +1033,7 @@ pub(crate) fn claude_profiles_dir(home: &Path) -> PathBuf {
 }
 
 /// The profiles of `~/.config/claude/profiles/` under `home`, each with its folder, by name (a hidden name,
-/// a file and a name that is not UTF-8 are left out). A missing profiles folder lists none. The formation's
-/// choice of a profile (A-37) reads this PC's profiles through it too.
+/// a file and a name that is not UTF-8 are left out). A missing profiles folder lists none.
 pub(crate) fn claude_profile_dirs_in(home: &Path) -> Vec<(String, PathBuf)> {
     let profiles_dir = claude_profiles_dir(home);
     let mut profiles: Vec<(String, PathBuf)> = std::fs::read_dir(&profiles_dir)
