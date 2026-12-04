@@ -21,6 +21,15 @@ A group (A-58) is projects of the development screen that work together. A teamm
 3. If there is one, send the work with SendMessage to its name.
 4. If there is none, call teammate_start(project, prompt, name). It starts Claude Code in that project as a tab of the development screen, and answers the name to give SendMessage. For a project of a saved environment (its environment is not null in project_group_list), pass that environment too.
 
+## Close a teammate
+
+When a teammate's work is done, call teammate_stop(terminal). `terminal` is the handle that teammate_start answers, and that each row of started in project_group_start's answer holds. The app closes the teammate's tab of the development screen, and Orca stops the Claude Code session in it.
+
+- It closes only a teammate that the running app started. Any other handle (a tab of the owner's, a teammate started before the app was last started) is refused: ask the owner to close that tab.
+- Never send a signal to the process of a session (kill, SIGTERM, and the like), and never ask the session to end itself so that its process dies. The tab is the way, and the signal leaves the tab behind.
+- Keep the handle from the answer; the tool takes no name. A closed teammate does not answer SendMessage any more.
+- On the PC of a saved environment, teammate_stop is not available yet: it says so, and the owner closes the tab.
+
 ## Start the whole group
 
 To put every project of a group to work at once, call project_group_start(group, prompt).

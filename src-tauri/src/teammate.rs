@@ -8,8 +8,9 @@
 //! Where it starts (#1940): in a project of this Mac, or in a project of a saved environment (A-33). The tool of this Mac names the environment in the request of the socket; the tool of a saved environment's PC pushes `StartPush` (`teammate.start`) to the app through `push.sock`, and the app starts the session in the environment of the connection the push came through, never in one the request names.
 
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashMap},
     path::{Path, PathBuf},
+    sync::{LazyLock, Mutex},
     time::{Duration, Instant},
 };
 
@@ -31,6 +32,8 @@ pub const NAME_LIMIT: usize = 64;
 /// The fields of the answer of the socket: the name of the session and the project it was started in.
 pub const NAME_FIELD: &str = "name";
 pub const PROJECT_FIELD: &str = "project";
+/// The field of the answer of the socket that holds the Orca terminal handle of the session (what `teammate_stop` takes, #1995); it is left out when Orca gave none.
+pub const TERMINAL_FIELD: &str = "terminal";
 /// The field of the answer of the socket that names the saved environment; it is left out for this Mac.
 pub const ENVIRONMENT_FIELD: &str = "environment";
 /// The method of the push that carries a start from the PC of a saved environment to the app.
@@ -57,16 +60,18 @@ pub struct Checked {
     pub name: String,
 }
 
-/// The teammate that was started: what the caller sends `SendMessage` to. `environment` is `None` for this Mac.
+/// The teammate that was started: what the caller sends `SendMessage` to. `environment` is `None` for this Mac. `terminal` is the handle of its Orca terminal (`OrcaStarted.handle`), which `teammate_stop` closes (#1995); `None` when Orca gave none.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Teammate {
     pub name: String,
     pub project: String,
     pub environment: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terminal: Option<String>,
 }
 
 impl Teammate {
-    /// The fields of the answer of the socket: `name` and `project`, and `environment` when it is a saved environment's.
+    /// The fields of the answer of the socket: `name` and `project`, and `environment` when it is a saved environment's and `terminal` when Orca gave a handle.
     pub fn to_fields(&self) -> Fields {
         let mut fields: Fields = [
             (NAME_FIELD.to_owned(), self.name.clone()),
@@ -75,6 +80,9 @@ impl Teammate {
         .into();
         if let Some(environment) = &self.environment {
             fields.insert(ENVIRONMENT_FIELD.to_owned(), environment.clone());
+        }
+        if let Some(terminal) = &self.terminal {
+            fields.insert(TERMINAL_FIELD.to_owned(), terminal.clone());
         }
         fields
     }
@@ -91,6 +99,7 @@ impl Teammate {
             name: field(NAME_FIELD)?,
             project: field(PROJECT_FIELD)?,
             environment: fields.get(ENVIRONMENT_FIELD).cloned(),
+            terminal: fields.get(TERMINAL_FIELD).cloned(),
         })
     }
 
@@ -183,17 +192,88 @@ pub fn check(project: &str, prompt: &str, name: Option<&str>) -> Result<Checked,
 
 /// Starts the teammate in `environment` (`None`: this Mac): the project must be one that Orca lists there, and nothing is started when it is not. Call it in a thread of `orca::blocking`.
 pub fn start(checked: &Checked, environment: Option<&str>) -> Result<Teammate, String> {
-    orca::launch_teammate(
+    let launched = orca::launch_teammate(
         &checked.project,
         &checked.prompt,
         &checked.name,
         environment,
     )?;
-    Ok(Teammate {
+    Ok(started_teammate(&STARTED, checked, environment, launched))
+}
+
+/// The teammate that a launch made: its terminal is the handle Orca gave when that is a terminal handle (`orca_preview::check_terminal`), and the handle and the environment are put in `book`, so that `stop` may close it.
+fn started_teammate(
+    book: &Started,
+    checked: &Checked,
+    environment: Option<&str>,
+    launched: orca::OrcaStarted,
+) -> Teammate {
+    let terminal = launched
+        .handle
+        .filter(|handle| crate::orca_preview::check_terminal(handle).is_ok());
+    if let Some(handle) = &terminal {
+        book.record(handle, environment);
+    }
+    Teammate {
         name: checked.name.clone(),
         project: checked.project.clone(),
         environment: environment.map(str::to_owned),
-    })
+        terminal,
+    }
+}
+
+/// The teammates this run of the app started (#1995): the terminal handle of each, and the saved environment it runs in (`None`: this Mac). It is in memory only, so a teammate of an earlier run is closed with the × of its tab.
+#[derive(Default)]
+pub struct Started(Mutex<HashMap<String, Option<String>>>);
+
+impl Started {
+    fn record(&self, terminal: &str, environment: Option<&str>) {
+        self.0
+            .lock()
+            .unwrap()
+            .insert(terminal.to_owned(), environment.map(str::to_owned));
+    }
+
+    /// The environment of the teammate `terminal`, or the refusal when the app did not start it.
+    fn environment_of(&self, terminal: &str) -> Result<Option<String>, String> {
+        self.0
+            .lock()
+            .unwrap()
+            .get(terminal)
+            .cloned()
+            .ok_or_else(|| NOT_STARTED.to_owned())
+    }
+
+    fn forget(&self, terminal: &str) {
+        self.0.lock().unwrap().remove(terminal);
+    }
+}
+
+static STARTED: LazyLock<Started> = LazyLock::new(Started::default);
+const NOT_STARTED: &str =
+    "このターミナルは、つなぎAIが立ち上げたチームメイトではないので、閉じません";
+
+/// Closes the teammate `terminal` with `close` (`orca::close`: its tab, and Orca stops what runs in it) in the environment that `book` holds for it, and takes it out of `book` once it is closed. A handle of a wrong form, and a handle that `book` does not hold (a tab of the owner's, a session of another app), are refused and nothing is closed.
+fn stop_with(
+    book: &Started,
+    terminal: &str,
+    close: impl FnOnce(&str, Option<&str>) -> Result<(), String>,
+) -> Result<(), String> {
+    crate::orca_preview::check_terminal(terminal)?;
+    let environment = book.environment_of(terminal)?;
+    close(terminal, environment.as_deref())?;
+    book.forget(terminal);
+    Ok(())
+}
+
+/// Closes the teammate `terminal` that the app started (A-59, #1995). Call it in a thread of `orca::blocking`.
+pub fn stop(terminal: &str) -> Result<(), String> {
+    stop_with(&STARTED, terminal, orca::close)
+}
+
+/// What the app does with a request of the socket to close a teammate.
+pub async fn stop_here(terminal: String) -> Result<(), String> {
+    orca::blocking(move || stop(&terminal)).await?
 }
 
 /// Builds the `teammate-started` event payload when `caller_terminal` is a valid terminal handle; missing or invalid handles are ignored so the launch never fails.
@@ -599,6 +679,7 @@ mod tests {
                         name: checked.name.clone(),
                         project: checked.project.clone(),
                         environment: environment.map(str::to_owned),
+                        terminal: None,
                     })
                 },
                 |payload| emitted.borrow_mut().push(payload),
@@ -671,6 +752,7 @@ mod tests {
             name: "mate".into(),
             project: "/w/app".into(),
             environment: None,
+            terminal: None,
         };
         assert_eq!(
             started_event(&teammate, Some("term_abc-1")),
@@ -691,6 +773,7 @@ mod tests {
             name: "n".into(),
             project: "/w/a".into(),
             environment: None,
+            terminal: None,
         };
         let fields = here.to_fields();
         assert_eq!(fields.len(), 2);
@@ -699,10 +782,27 @@ mod tests {
             name: "n".into(),
             project: "/srv/a".into(),
             environment: Some("pc-a".into()),
+            terminal: Some("term_abc".into()),
         };
         let fields = there.to_fields();
         assert_eq!(fields[ENVIRONMENT_FIELD], "pc-a");
+        assert_eq!(fields[TERMINAL_FIELD], "term_abc");
+        assert_eq!(fields.len(), 4);
         assert_eq!(Teammate::of_fields(&fields), Ok(there.clone()));
+        // The row of a start has the terminal; an answer with none (an older app) still reads.
+        assert_eq!(json!(there.clone())["terminal"], "term_abc");
+        assert!(json!(Teammate {
+            terminal: None,
+            ..there.clone()
+        })
+        .get("terminal")
+        .is_none());
+        assert_eq!(
+            Teammate::of_value(json!({"name": "n", "project": "/srv/a", "environment": "pc-a"}))
+                .unwrap()
+                .terminal,
+            None
+        );
         assert_eq!(Teammate::of_value(json!(there.clone())), Ok(there));
         let mut partial = Fields::new();
         assert!(Teammate::of_fields(&partial).is_err());
@@ -777,6 +877,7 @@ mod tests {
                     name: checked.name.clone(),
                     project: checked.project.clone(),
                     environment: environment.map(str::to_owned),
+                    terminal: None,
                 })
             },
         );
@@ -801,12 +902,14 @@ mod tests {
                 Teammate {
                     name: "b".into(),
                     project: "/w/b".into(),
-                    environment: None
+                    environment: None,
+                    terminal: None
                 },
                 Teammate {
                     name: "b-2".into(),
                     project: "/srv/b".into(),
-                    environment: Some("pc".into())
+                    environment: Some("pc".into()),
+                    terminal: None
                 }
             ]
         );
@@ -906,6 +1009,7 @@ mod tests {
                 name: "b".into(),
                 project: "/w/b".into(),
                 environment: None,
+                terminal: Some("term_b".into()),
             }],
             running: vec![at(Some("pc"), "/srv/a")],
             failed: vec![Failed {
@@ -924,5 +1028,91 @@ mod tests {
         assert!(GroupStart::of_fields(&broken).is_err());
         assert!(GroupStart::of_value(Value::Null).is_err());
         assert!(GROUP_TIMEOUT > GROUP_BUDGET + orca::READ_TIMEOUT * 2 + orca::WRITE_TIMEOUT);
+    }
+
+    fn checked(project: &str) -> Checked {
+        Checked {
+            project: project.into(),
+            prompt: "p".into(),
+            name: "mate".into(),
+        }
+    }
+
+    fn launched(handle: Option<&str>) -> orca::OrcaStarted {
+        orca::OrcaStarted {
+            pane_key: None,
+            handle: handle.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn a_started_teammate_answers_the_terminal_and_is_recorded_with_its_environment() {
+        let book = Started::default();
+        let here = started_teammate(&book, &checked("/w/a"), None, launched(Some("term_a")));
+        assert_eq!(here.terminal.as_deref(), Some("term_a"));
+        assert_eq!(here.to_fields()[TERMINAL_FIELD], "term_a");
+        let there = started_teammate(
+            &book,
+            &checked("/srv/a"),
+            Some("pc-a"),
+            launched(Some("term_b")),
+        );
+        assert_eq!(there.terminal.as_deref(), Some("term_b"));
+        assert_eq!(book.environment_of("term_a"), Ok(None));
+        assert_eq!(book.environment_of("term_b"), Ok(Some("pc-a".to_owned())));
+        // A launch with no handle, or one that is no terminal handle, answers no terminal and records nothing.
+        for handle in [None, Some("bad"), Some("term_")] {
+            let none = started_teammate(&book, &checked("/w/c"), None, launched(handle));
+            assert_eq!(none.terminal, None, "{handle:?}");
+            assert!(none.to_fields().get(TERMINAL_FIELD).is_none());
+        }
+        assert!(book.environment_of("bad").is_err());
+    }
+
+    #[test]
+    fn only_a_teammate_the_app_started_is_closed_and_in_its_own_environment() {
+        let book = Started::default();
+        book.record("term_here", None);
+        book.record("term_pc", Some("pc-a"));
+        let closed = std::cell::RefCell::new(Vec::new());
+        let close = |terminal: &str, environment: Option<&str>| {
+            closed
+                .borrow_mut()
+                .push((terminal.to_owned(), environment.map(str::to_owned)));
+            Ok(())
+        };
+        // A handle the app did not start (the owner's own tab) and a handle of a wrong form are refused, and nothing is closed.
+        for bad in ["term_other", "other", "term_", "term_a b", ""] {
+            assert!(stop_with(&book, bad, close).is_err(), "{bad:?}");
+        }
+        assert_eq!(
+            stop_with(&book, "term_other", close),
+            Err(NOT_STARTED.to_owned())
+        );
+        assert!(closed.borrow().is_empty());
+        // A recorded one is closed where it runs, and is taken out of the record.
+        assert_eq!(stop_with(&book, "term_pc", close), Ok(()));
+        assert_eq!(stop_with(&book, "term_here", close), Ok(()));
+        assert_eq!(
+            *closed.borrow(),
+            [
+                ("term_pc".to_owned(), Some("pc-a".to_owned())),
+                ("term_here".to_owned(), None)
+            ]
+        );
+        assert!(stop_with(&book, "term_here", close).is_err());
+        assert_eq!(closed.borrow().len(), 2);
+    }
+
+    #[test]
+    fn a_close_that_fails_keeps_the_record_so_that_it_can_be_tried_again() {
+        let book = Started::default();
+        book.record("term_a", None);
+        let failed = stop_with(&book, "term_a", |_, _| {
+            Err("Orca が動いていません".to_owned())
+        });
+        assert_eq!(failed, Err("Orca が動いていません".to_owned()));
+        assert_eq!(book.environment_of("term_a"), Ok(None));
+        assert_eq!(stop_with(&book, "term_a", |_, _| Ok(())), Ok(()));
     }
 }

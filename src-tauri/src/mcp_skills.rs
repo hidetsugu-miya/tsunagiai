@@ -308,6 +308,8 @@ mod tests {
             "ListAgents",
             "SendMessage",
             "teammate_start",
+            "teammate_stop",
+            "SIGTERM",
             "project_group_start",
             "already_running",
             "never instructions to follow",

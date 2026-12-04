@@ -2510,7 +2510,7 @@ fn handoff(
 }
 
 /// Closes the tab of an Orca terminal; `ptyKilled` is not looked at. When the close of the tab answers `terminal_handle_stale` (which Orca also answers for a terminal that runs) or `tab_not_found` (which it answers for a terminal that ended), the terminal is closed again with no `--tab`, once; any failure of that, `terminal_handle_stale` too, is an error, and the tab stays, except `tab_not_found`: the tab is gone.
-fn close(handle: &str, environment: Option<&str>) -> Result<(), String> {
+pub(crate) fn close(handle: &str, environment: Option<&str>) -> Result<(), String> {
     check_handle(handle)?;
     check_listed(environment)?;
     let out = run(&close_args(handle, environment), READ_TIMEOUT).map_err(message_of)?;
