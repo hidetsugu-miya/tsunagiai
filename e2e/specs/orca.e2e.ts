@@ -28,7 +28,7 @@ const codex = { id: "codex", name: "Codex", default: false };
 const ANTIGRAVITY = "Antigravity を起動";
 const CODEX = "Codex を起動";
 // The names of the buttons of the open menu of the plus, in order (an icon button by its aria-label, a row by its text).
-const menuItems = () => browser.execute(() => [...document.querySelectorAll('.menu[role="menu"] button')].map((b) => b.getAttribute("aria-label") ?? b.textContent));
+const menuItems = () => browser.execute(() => [...document.querySelectorAll('.menu[role="menu"] button:not(.orca-start-project)')].map((b) => b.getAttribute("aria-label") ?? b.textContent));
 
 const classOf = (selector: string) => browser.execute((s) => document.querySelector(s)!.className, selector);
 // Whether the sidebar icon of Orca is marked as working (the yellow icon that fades; the fade itself is not tested).
@@ -541,13 +541,14 @@ describe("orca", () => {
     await pickProject("example-api");
     await expect($(".orca-plus")).toBeEnabled();
     await pressPlus();
-    expect(await browser.execute(() => [...document.querySelectorAll('.menu[role="menu"] button')].map((b) => b.getAttribute("aria-label") ?? b.textContent))).toEqual([TERMINAL, SCRATCHPAD, CLAUDE]);
-    // The two icons only (no text) are in the row above the line, and Claude is the row under it.
+    await expect($('.menu[role="menu"] > .orca-start-project')).toHaveText("example-api");
+    expect(await menuItems()).toEqual([TERMINAL, SCRATCHPAD, CLAUDE]);
+    // The project switcher row is at the top, then a line, then the two icons only (no text), then a line, and Claude under it.
     expect(await textsOf(".menu-icons button")).toEqual(["", ""]);
-    expect(await count('.menu[role="menu"] > .menu-icons + [role="separator"] + button')).toBe(1);
+    expect(await count('.menu[role="menu"] > .orca-start-project + [role="separator"] + .menu-icons + [role="separator"] + button')).toBe(1);
     expect(await count('.menu-icons button[role="menuitem"]')).toBe(2);
-    // Each item draws its own icon in place of the dot.
-    expect(await count('.menu[role="menu"] button svg')).toBe(3);
+    // Each action item draws its own icon in place of the dot.
+    expect(await count('.menu[role="menu"] button:not(.orca-start-project) svg')).toBe(3);
     expect(await count('.menu[role="menu"] .pdot')).toBe(0);
     // Only the Claude icon is in the Claude color; the other two keep the color of the line.
     const colors = await browser.execute(() => {
@@ -556,7 +557,7 @@ describe("orca", () => {
       document.body.append(probe);
       const claude = getComputedStyle(probe).color;
       probe.remove();
-      return { claude, icons: [...document.querySelectorAll('.menu[role="menu"] button svg')].map((svg) => getComputedStyle(svg).color) };
+      return { claude, icons: [...document.querySelectorAll('.menu[role="menu"] button:not(.orca-start-project) svg')].map((svg) => getComputedStyle(svg).color) };
     });
     expect(colors.icons[0]).not.toBe(colors.claude);
     expect(colors.icons[1]).not.toBe(colors.claude);
@@ -589,7 +590,7 @@ describe("orca", () => {
     await pressPlus();
     expect(await menuItems()).toEqual([TERMINAL, SCRATCHPAD, CLAUDE, ANTIGRAVITY]);
     expect(await count('.menu[role="menu"] > .menu-icons + [role="separator"] + button')).toBe(1);
-    expect(await count('.menu[role="menu"] button svg')).toBe(4);
+    expect(await count('.menu[role="menu"] button:not(.orca-start-project) svg')).toBe(4);
     expect(await count('.menu[role="menu"] .pdot')).toBe(0);
     const colors = await browser.execute(() => {
       const probe = document.createElement("i");
@@ -597,7 +598,7 @@ describe("orca", () => {
       document.body.append(probe);
       const claude = getComputedStyle(probe).color;
       probe.remove();
-      return { claude, icons: [...document.querySelectorAll('.menu[role="menu"] button svg')].map((svg) => getComputedStyle(svg).color) };
+      return { claude, icons: [...document.querySelectorAll('.menu[role="menu"] button:not(.orca-start-project) svg')].map((svg) => getComputedStyle(svg).color) };
     });
     expect(colors.icons[2]).toBe(colors.claude);
     expect(colors.icons[3]).not.toBe(colors.claude);
@@ -619,9 +620,9 @@ describe("orca", () => {
     await pickProject("example-api");
     await pressPlus();
     expect(await menuItems()).toEqual([TERMINAL, SCRATCHPAD]);
-    // Nothing was listed and nothing failed: no line says so.
+    // Nothing was listed and nothing failed: no line says so, and no separator follows the icons.
     expect(await count(".menu-empty")).toBe(0);
-    expect(await count('.menu[role="menu"] [role="separator"]')).toBe(0);
+    expect(await count('.menu[role="menu"] > .menu-icons + [role="separator"]')).toBe(0);
   });
 
   it("starts another AI CLI with orca_agent_launch, once, in the one worktree, with the target the screen shows", async () => {
@@ -6956,6 +6957,73 @@ describe("orca: the groups of the projects (A-58)", () => {
     await open("example-app");
     expect(await count(".orca-ptab[data-group]")).toBe(0);
     expect(await logged()).toContainEqual({ level: "error", source: "orca", message: "project-groups.json を読めません" });
+  });
+
+  it("mixes session tabs of all projects in a persisted group with project badges and uses a group layout key (A-58, #1950)", async () => {
+    await openOrca(all(), { project_groups: GROUPS });
+    await open("example-app");
+    await waitForCount(".orca-tabs .orca-tab", 2);
+    const tabs = await browser.execute(() =>
+      [...document.querySelectorAll<HTMLElement>(".orca-tabs .orca-tab")].map((el) => ({
+        id: el.dataset.tab,
+        proj: el.querySelector(".orca-tab-proj")?.textContent ?? null,
+        title: el.querySelector(".orca-tab-title")?.textContent ?? null,
+      })),
+    );
+    expect(tabs).toEqual([
+      { id: claudeTab("example-app"), proj: "example-app", title: "Write the docs" },
+      { id: claudeTab("example-api"), proj: "example-api", title: "Fix the parser" },
+    ]);
+    const calls = (await callsOf("orca_panes")) as { environment: string | null; project: string; tabs: string[] }[];
+    expect(calls.some((c) => c.environment === null && c.project === "group:feature-dev" && c.tabs.length === 2)).toBe(true);
+    // Clicking the other project's tab selects it and updates the list selection.
+    await $(`.orca-tabs [data-tab="${claudeTab("example-api")}"] .orca-tab-btn`).click();
+    await expect($(`.orca-tabs [data-tab="${claudeTab("example-api")}"] [role="tab"]`)).toHaveAttribute("aria-selected", "true");
+    await expect($('#orca-list .orca-project[data-key="proj_example-api"]')).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("switches target project from the plus menu header, updates AI CLIs, and adds the launched project to the current group (#1950)", async () => {
+    await openOrca(all(), { project_groups: GROUPS, orca_agents_installed: [claudeAgent, antigravity] });
+    await open("example-app");
+    const addProject = await mock("project_group_add_project", [group("feature-dev", "blue", "example-app", "example-api", "example-lib"), group("bugfix", "purple")]);
+    const create = await mock("orca_terminal_create", noPane);
+    await pressPlus();
+    await expect($(".orca-start-project")).toHaveText("example-app");
+    await $(".orca-start-project").click();
+    await expect($(".project-picker")).toBeDisplayed();
+    await $('.project-picker .orca-project[data-key="proj_example-lib"]').click();
+    await expect($('.menu[role="menu"]')).toBeDisplayed();
+    await expect($(".orca-start-project")).toHaveText("example-lib");
+    expect(await menuItems()).toEqual([TERMINAL, SCRATCHPAD, CLAUDE, ANTIGRAVITY]);
+    await pickItem(TERMINAL);
+    expect(await waitForCalls(create)).toEqual([{ path: "/work/example-lib", environment: null }]);
+    expect(await waitForCalls(addProject)).toEqual([{ name: "feature-dev", project: { environment: null, path: "/work/example-lib" } }]);
+  });
+
+  it("creates a persistent group when launching another project from an ungrouped solo tab (#1950)", async () => {
+    await openOrca(all(), { project_groups: [] });
+    await open("example-web");
+    const createGroup = await mock("project_group_create", [group("example-web", "blue", "example-web", "example-api")]);
+    const create = await mock("orca_terminal_create", noPane);
+    await pressPlus();
+    await expect($(".orca-start-project")).toHaveText("example-web");
+    await $(".orca-start-project").click();
+    await expect($(".project-picker")).toBeDisplayed();
+    await $('.project-picker .orca-project[data-key="proj_example-api"]').click();
+    await expect($('.menu[role="menu"]')).toBeDisplayed();
+    await expect($(".orca-start-project")).toHaveText("example-api");
+    await pickItem(TERMINAL);
+    expect(await waitForCalls(create)).toEqual([{ path: "/work/example-api", environment: null }]);
+    expect(await waitForCalls(createGroup)).toEqual([
+      {
+        name: "example-web",
+        color: null,
+        projects: [
+          { environment: null, path: "/work/example-web" },
+          { environment: null, path: "/work/example-api" },
+        ],
+      },
+    ]);
   });
 
   const ptabNamesOf = () => textsOf("#orca-ptabs .orca-ptab-title");

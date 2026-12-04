@@ -6111,4 +6111,32 @@ describe("orca: drop on the file pane (A-47)", () => {
     await expect($(CARD)).toHaveText("SSH の接続先の worktree にはファイルを置けません");
     expect(await callsOf("orca_drop_file")).toEqual([]);
   });
+
+  it("follows the selected tab's project in the file pane and database favorites when switching between projects in a persisted group (#1950)", async () => {
+    const groups = [{ name: "feature-dev", color: "blue", projects: [{ environment: null, path: "/work/example-app" }, { environment: null, path: "/work/example-api" }] }];
+    await openOrca(orcaOverview(sample(), worktrees()), {
+      project_groups: groups,
+      orca_files_list: root(),
+      orca_files_ignored: rootIgnored,
+      database_connections: [databaseProfile("p1", "Example direct")],
+      database_favorites: [],
+    });
+    await project("example-app").click();
+    await waitForCount(".orca-tabs .orca-tab", 2);
+    await filesToggle().click();
+    await expect($("#orca-files")).toBeDisplayed();
+    await expect($("#orca-files-title")).toHaveText("example-app ・ feat/a");
+    expect(await waitForCalls("orca_files_list")).toContainEqual({ path: "/work/example-app", dir: "", environment: null });
+    // Switch to example-api's tab in the 2nd row: file tree follows example-api.
+    const apiList = await mock("orca_files_list", dirOf("", [["api.rs", false]]));
+    await tabOf(claudeTab("example-api")).$(".orca-tab-btn").click();
+    await expect($("#orca-files-title")).toHaveText("example-api ・ main");
+    expect(await waitForCalls(apiList)).toEqual([{ path: "/work/example-api", dir: "", environment: null }]);
+    // Switch to Database mode and back to example-app's tab: database favorites follow the active tab's project.
+    const favs = await mock("database_favorites", []);
+    await $("#orca-files-mode-database").click();
+    expect(await waitForCalls(favs)).toEqual([{ environment: null, project: "proj_example-api" }]);
+    await tabOf(claudeTab("example-app")).$(".orca-tab-btn").click();
+    expect(await waitForCalls(favs, 2)).toContainEqual({ environment: null, project: "proj_example-app" });
+  });
 });
