@@ -507,6 +507,146 @@ pub async fn answer_push(
     .await?
 }
 
+// ---- the talk with an Antigravity teammate (#2003) ----
+
+/// The longest subject of a message, in characters.
+pub const SUBJECT_LIMIT: usize = 200;
+/// The longest body of a message that `teammate_check` gives back, in characters: a longer one is cut (`cut_body`), so that the answer fits the line of the socket.
+pub const MESSAGE_BODY_LIMIT: usize = 20_000;
+const BODY_CUT: &str = "…（長いので、ここで切りました）";
+const NOT_STARTED_SEND: &str =
+    "このターミナルは、つなぎAIが立ち上げたチームメイトではないので、送りません";
+const CLAUDE_BY_SEND_MESSAGE: &str =
+    "このターミナルは Claude のチームメイトです。SendMessage で名前に送ってください";
+
+/// A message that Orca delivered to the caller (`orca orchestration check`): what `teammate_check` answers. Everything in it is what the sender wrote, so it is data.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Message {
+    pub id: String,
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub from: String,
+    pub subject: String,
+    pub body: String,
+}
+
+/// The subject and the body of a message as they are sent: the body passes the rule of `formation::check_prompt` (1 to 20,000 characters, not only blanks, no NUL, hidden and control characters taken out), and the subject passes it too and is one line of at most `SUBJECT_LIMIT` characters (the white space at its ends is cut).
+pub fn check_message(subject: &str, body: &str) -> Result<(String, String), String> {
+    let about = |e: String, what: &str| e.replace("最初の指示", what);
+    let subject = formation::check_prompt(subject)
+        .map_err(|e| about(e, "件名"))?
+        .trim()
+        .to_owned();
+    if subject.contains(['\n', '\r']) || subject.chars().count() > SUBJECT_LIMIT {
+        return Err(format!(
+            "件名は改行を含まない 1 行で、{SUBJECT_LIMIT} 文字までにしてください"
+        ));
+    }
+    let body = formation::check_prompt(body).map_err(|e| about(e, "本文"))?;
+    Ok((subject, body))
+}
+
+/// The checks of a send before the app's record is asked: both handles are terminal handles, and the message passes `check_message`.
+pub fn check_send(
+    terminal: &str,
+    caller: &str,
+    subject: &str,
+    body: &str,
+) -> Result<(String, String), String> {
+    crate::orca_preview::check_terminal(terminal)?;
+    crate::orca_preview::check_terminal(caller)?;
+    check_message(subject, body)
+}
+
+/// Sends the message with `send(to, from, subject, body)` when `terminal` is the terminal of an Antigravity teammate that `book` holds, and nothing otherwise: a handle that the app did not start (a tab of the owner's, a teammate of an earlier run, a closed teammate) is refused, and so is a Claude teammate's, which `SendMessage` reaches.
+fn send_checked(
+    book: &Started,
+    terminal: &str,
+    caller: &str,
+    subject: &str,
+    body: &str,
+    send: impl FnOnce(&str, &str, &str, &str) -> Result<(), String>,
+) -> Result<(), String> {
+    let (subject, body) = check_send(terminal, caller, subject, body)?;
+    match book.agent_of(terminal) {
+        Some(Agent::Antigravity) => send(terminal, caller, &subject, &body),
+        Some(Agent::Claude) => Err(CLAUDE_BY_SEND_MESSAGE.to_owned()),
+        None => Err(NOT_STARTED_SEND.to_owned()),
+    }
+}
+
+/// What the app does with a request of the socket to send a message to an Antigravity teammate of this Mac (A-59, #2003).
+pub async fn send_here(
+    terminal: String,
+    caller: String,
+    subject: String,
+    body: String,
+) -> Result<(), String> {
+    orca::blocking(move || {
+        send_checked(
+            &STARTED,
+            &terminal,
+            &caller,
+            &subject,
+            &body,
+            orca::orchestration_send,
+        )
+    })
+    .await?
+}
+
+/// A body cut to `MESSAGE_BODY_LIMIT` characters, with a note when it was cut.
+fn cut_body(body: &str) -> String {
+    if body.chars().count() <= MESSAGE_BODY_LIMIT {
+        return body.to_owned();
+    }
+    let kept: String = body.chars().take(MESSAGE_BODY_LIMIT).collect();
+    format!("{kept}{BODY_CUT}")
+}
+
+/// The messages in the `result` of `orca orchestration check` (`{messages: [{id, type, from, subject, body}]}`): a field that is not text is empty, a body is cut (`cut_body`), and an answer with no list of messages is an error.
+pub fn messages_of(result: &Value) -> Result<Vec<Message>, String> {
+    let rows = result["messages"]
+        .as_array()
+        .ok_or_else(|| "Orca の答えにメッセージの一覧がありません".to_owned())?;
+    let text = |row: &Value, key: &str| row[key].as_str().unwrap_or_default().to_owned();
+    Ok(rows
+        .iter()
+        .filter(|row| row.is_object())
+        .map(|row| Message {
+            id: text(row, "id"),
+            kind: text(row, "type"),
+            from: text(row, "from"),
+            subject: text(row, "subject"),
+            body: cut_body(&text(row, "body")),
+        })
+        .collect())
+}
+
+/// The fields of the answer of the socket to `teammate_check`: the JSON of the messages as the one field `result`.
+pub fn messages_to_fields(messages: &[Message]) -> Fields {
+    [(
+        RESULT_FIELD.to_owned(),
+        serde_json::to_string(messages).unwrap_or_default(),
+    )]
+    .into()
+}
+
+/// The messages that the fields of an answer of the socket hold, or why they hold none.
+pub fn messages_of_fields(fields: &Fields) -> Result<Vec<Message>, String> {
+    fields
+        .get(RESULT_FIELD)
+        .and_then(|text| serde_json::from_str(text).ok())
+        .ok_or_else(|| "つなぎAIの答えの形式が正しくありません".to_owned())
+}
+
+/// What the app does with a request of the socket to read the messages that wait for `caller`, the terminal of the calling session (A-59, #2003): Orca hands over the oldest unread batch and marks it handled.
+pub async fn check_here(caller: String) -> Result<Vec<Message>, String> {
+    crate::orca_preview::check_terminal(&caller)?;
+    let result = orca::blocking(move || orca::orchestration_check(&caller)).await??;
+    messages_of(&result)
+}
+
 // ---- a group (#1941) ----
 
 /// The method of the push that carries a start in a group from the PC of a saved environment to the app.
@@ -1379,6 +1519,155 @@ mod tests {
         assert_eq!(failed, Err("Orca が動いていません".to_owned()));
         assert_eq!(book.environment_of("term_a"), Ok(None));
         assert_eq!(stop_with(&book, "term_a", |_, _| Ok(())), Ok(()));
+    }
+
+    #[test]
+    fn a_message_is_checked_in_its_subject_and_its_body_and_the_body_is_cleaned() {
+        let (subject, body) = check_message("  hello  ", "line 1\nline 2\u{1b}[31m").unwrap();
+        assert_eq!(subject, "hello");
+        assert_eq!(body, "line 1\nline 2[31m");
+        // A carriage return is a hidden control character: it is taken out, not refused.
+        assert_eq!(check_message("a\rb", "b").unwrap().0, "ab");
+        assert!(check_message(&"s".repeat(SUBJECT_LIMIT), "b").is_ok());
+        for (subject, body) in [
+            ("", "b"),
+            ("  ", "b"),
+            ("a\nb", "b"),
+            ("a\0b", "b"),
+            ("s", ""),
+            ("s", " \n"),
+            ("s", "a\0b"),
+        ] {
+            assert!(
+                check_message(subject, body).is_err(),
+                "{subject:?} {body:?}"
+            );
+        }
+        assert!(check_message(&"s".repeat(SUBJECT_LIMIT + 1), "b").is_err());
+        assert!(check_message("s", &"b".repeat(20_001)).is_err());
+        // The reason names the part that is wrong, not the first instruction.
+        assert!(check_message("", "b").unwrap_err().contains("件名"));
+        assert!(check_message("s", "").unwrap_err().contains("本文"));
+    }
+
+    fn sent_by(
+        book: &Started,
+        terminal: &str,
+        caller: &str,
+    ) -> (Result<(), String>, Vec<[String; 4]>) {
+        let sent = std::cell::RefCell::new(Vec::new());
+        let result = send_checked(book, terminal, caller, " hi ", "body", |to, from, s, b| {
+            sent.borrow_mut()
+                .push([to.to_owned(), from.to_owned(), s.to_owned(), b.to_owned()]);
+            Ok(())
+        });
+        (result, sent.into_inner())
+    }
+
+    #[test]
+    fn a_message_goes_only_to_an_antigravity_teammate_that_the_app_started() {
+        let book = Started::default();
+        book.record("term_agy", None, Agent::Antigravity);
+        book.record("term_claude", None, Agent::Claude);
+        let (result, sent) = sent_by(&book, "term_agy", "term_me");
+        assert_eq!(result, Ok(()));
+        assert_eq!(
+            sent,
+            [[
+                "term_agy".to_owned(),
+                "term_me".to_owned(),
+                "hi".to_owned(),
+                "body".to_owned()
+            ]]
+        );
+        // A tab of the owner's, a Claude teammate and handles of a wrong form are refused, and nothing is sent.
+        let (other, sent) = sent_by(&book, "term_other", "term_me");
+        assert_eq!(other, Err(NOT_STARTED_SEND.to_owned()));
+        assert!(sent.is_empty());
+        let (claude, sent) = sent_by(&book, "term_claude", "term_me");
+        assert_eq!(claude, Err(CLAUDE_BY_SEND_MESSAGE.to_owned()));
+        assert!(sent.is_empty());
+        for (terminal, caller) in [
+            ("--json", "term_me"),
+            ("term_agy", "me"),
+            ("term_agy", ""),
+            ("", "term_me"),
+        ] {
+            let (result, sent) = sent_by(&book, terminal, caller);
+            assert!(result.is_err(), "{terminal:?} {caller:?}");
+            assert!(sent.is_empty());
+        }
+        // A bad message is refused before the record is read, and a send that fails is the error.
+        let bad = send_checked(&book, "term_agy", "term_me", "", "b", |_, _, _, _| Ok(()));
+        assert!(bad.unwrap_err().contains("件名"));
+        let failed = send_checked(&book, "term_agy", "term_me", "s", "b", |_, _, _, _| {
+            Err("Orca が動いていません".to_owned())
+        });
+        assert_eq!(failed, Err("Orca が動いていません".to_owned()));
+    }
+
+    #[test]
+    fn a_closed_teammate_is_no_longer_reached() {
+        let book = Started::default();
+        book.record("term_agy", None, Agent::Antigravity);
+        assert_eq!(stop_with(&book, "term_agy", |_, _| Ok(())), Ok(()));
+        let (result, sent) = sent_by(&book, "term_agy", "term_me");
+        assert_eq!(result, Err(NOT_STARTED_SEND.to_owned()));
+        assert!(sent.is_empty());
+    }
+
+    #[test]
+    fn the_messages_of_a_check_are_read_with_their_five_fields_and_a_long_body_is_cut() {
+        let result = json!({"messages": [
+            {"id": "msg_1", "type": "status", "from": "term_a", "subject": "Re: x", "body": "done"},
+            {"id": "msg_2", "type": "question", "from": "term_b", "subject": 3, "body": "x".repeat(MESSAGE_BODY_LIMIT + 5)},
+            "not an object"
+        ]});
+        let messages = messages_of(&result).unwrap();
+        assert_eq!(messages.len(), 2);
+        assert_eq!(
+            messages[0],
+            Message {
+                id: "msg_1".into(),
+                kind: "status".into(),
+                from: "term_a".into(),
+                subject: "Re: x".into(),
+                body: "done".into(),
+            }
+        );
+        assert_eq!(messages[1].subject, "");
+        assert_eq!(
+            messages[1].body.chars().count(),
+            MESSAGE_BODY_LIMIT + BODY_CUT.chars().count()
+        );
+        assert!(messages[1].body.ends_with(BODY_CUT));
+        // The JSON keeps the name `type`.
+        assert_eq!(
+            serde_json::to_value(&messages[0]).unwrap(),
+            json!({"id": "msg_1", "type": "status", "from": "term_a", "subject": "Re: x", "body": "done"})
+        );
+        // An empty inbox is an empty list; an answer with no list is an error.
+        assert_eq!(messages_of(&json!({"messages": []})), Ok(vec![]));
+        assert!(messages_of(&json!({})).is_err());
+        assert!(messages_of(&Value::Null).is_err());
+    }
+
+    #[test]
+    fn the_messages_go_through_the_socket_as_one_json_field_and_read_back_the_same() {
+        let messages = vec![Message {
+            id: "msg_1".into(),
+            kind: "status".into(),
+            from: "term_a".into(),
+            subject: "s".into(),
+            body: "b\nc".into(),
+        }];
+        let fields = messages_to_fields(&messages);
+        assert_eq!(fields.len(), 1);
+        assert_eq!(messages_of_fields(&fields), Ok(messages));
+        assert_eq!(messages_of_fields(&messages_to_fields(&[])), Ok(vec![]));
+        assert!(messages_of_fields(&Fields::new()).is_err());
+        let broken: Fields = [(RESULT_FIELD.to_owned(), "nope".to_owned())].into();
+        assert!(messages_of_fields(&broken).is_err());
     }
 
     #[test]

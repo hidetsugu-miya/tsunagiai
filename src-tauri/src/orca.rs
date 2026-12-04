@@ -1509,6 +1509,25 @@ fn agent_launch_args_with(
     with_environment(args, environment)
 }
 
+/// The message of A-59 (#2003) from the terminal `from` to the terminal `to` of this Mac: `orca orchestration send --type question`, the body read from standard input (`--body-file -`, so it is in no argument and no shell reads it). The subject is joined to its flag (`--subject={subject}`), so one that begins with `-` is not read as an option.
+fn orchestration_send_args(to: &str, from: &str, subject: &str) -> Vec<String> {
+    let mut args = args_of(&["orchestration", "send", "--to", to, "--from", from]);
+    args.extend([
+        "--type".into(),
+        "question".into(),
+        format!("--subject={subject}"),
+        "--body-file".into(),
+        "-".into(),
+        "--json".into(),
+    ]);
+    args
+}
+
+/// The messages that wait for the terminal `terminal` of this Mac: `orca orchestration check` takes the oldest unread batch and marks it handled.
+fn orchestration_check_args(terminal: &str) -> Vec<String> {
+    args_of(&["orchestration", "check", "--terminal", terminal, "--json"])
+}
+
 /// The plugin that a launch gives `claude` (`--plugin-dir`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum PluginKind {
@@ -2136,6 +2155,30 @@ pub(crate) fn launch_agent_teammate(
         return Err("Orca が起動したターミナルを答えませんでした".into());
     }
     Ok(started)
+}
+
+/// Sends `body` with `subject` from the terminal `from` (the caller's) to the terminal `to` of this Mac (A-59, #2003), once: a second run after a lost reply would send it twice. The handles were checked by the caller (`teammate`), and are checked again. Call it in a thread of `blocking`.
+pub(crate) fn orchestration_send(
+    to: &str,
+    from: &str,
+    subject: &str,
+    body: &str,
+) -> Result<(), String> {
+    check_handle(to)?;
+    check_handle(from)?;
+    let out = run_with_stdin(
+        &orchestration_send_args(to, from, subject),
+        Some(body.as_bytes()),
+        WRITE_TIMEOUT,
+    )
+    .map_err(message_of)?;
+    parse_output(&out).map(|_| ())
+}
+
+/// The `result` of `orca orchestration check` for the terminal `terminal` of this Mac (A-59, #2003): the oldest unread batch, which Orca marks handled. Call it in a thread of `blocking`.
+pub(crate) fn orchestration_check(terminal: &str) -> Result<Value, String> {
+    check_handle(terminal)?;
+    call(&orchestration_check_args(terminal), READ_TIMEOUT).map_err(message_of)
 }
 
 /// The paths of the worktrees where a Claude session runs (a row of `rows_of` whose agent is `claude`), with no `/` at their end: the sessions of A-59 `project_group_start` finds to leave alone.
@@ -6976,6 +7019,42 @@ mod tests {
         assert!(!agent_launch_args("/work/a", "codex", None)
             .iter()
             .any(|a| a.starts_with("--prompt")));
+    }
+
+    #[test]
+    fn a_message_is_sent_with_its_subject_as_one_word_and_its_body_from_stdin() {
+        assert_eq!(
+            orchestration_send_args("term_to", "term_from", "hello"),
+            [
+                "orchestration",
+                "send",
+                "--to",
+                "term_to",
+                "--from",
+                "term_from",
+                "--type",
+                "question",
+                "--subject=hello",
+                "--body-file",
+                "-",
+                "--json"
+            ]
+        );
+        // A subject that looks like an option, or holds shell words, stays inside its one argument, and no body is in the arguments.
+        let args = orchestration_send_args("term_to", "term_from", "--json; $(x) 'y'");
+        assert_eq!(args[8], "--subject=--json; $(x) 'y'");
+        assert_eq!(args.len(), 12);
+        assert_eq!(
+            orchestration_check_args("term_me"),
+            ["orchestration", "check", "--terminal", "term_me", "--json"]
+        );
+    }
+
+    #[test]
+    fn a_message_with_a_wrong_handle_is_refused_before_it_asks_orca() {
+        assert!(orchestration_send("--json", "term_from", "s", "b").is_err());
+        assert!(orchestration_send("term_to", "x y", "s", "b").is_err());
+        assert!(orchestration_check("not-a-handle").is_err());
     }
 
     #[test]

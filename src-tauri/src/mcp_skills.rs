@@ -309,6 +309,8 @@ mod tests {
             "SendMessage",
             "teammate_start",
             "teammate_stop",
+            "teammate_send",
+            "teammate_check",
             "SIGTERM",
             "project_group_start",
             "already_running",
