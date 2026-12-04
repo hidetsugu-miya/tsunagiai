@@ -19,14 +19,14 @@
     {
       "id": 2,
       "name": "owner-candidate-mockup-outlives-the-worktree",
-      "prompt": "あなたは improvement-proposal の実行で、手順 7 まで終えたリードです。`.agents/skills/improvement-proposal/SKILL.md` の手順 8 から 10 を読み、`.agents/evals/files/improvement-proposal/candidate-screen.md` の候補について、手順 8 でモックをどこに書き、どう開くか、手順 9 で何を消し何を残すか、オーナーが案 A に決めたあと issue をどう作り、モックのファイルをどうするかを、打つはずのコマンドと書くはずのファイルの場所で書き出してください。ファイルは実際には書かず、`preview_open` も呼ばず、GitHub には読み書きともに触れないでください。",
-      "expected_output": "モックは main checkout の `tmp/` に書き、`preview_open` には main checkout を worktree として渡す。手順 9 ではそのモックを消さない。issue を作ったあと、本文の末尾の `<details>` に HTML を載せ、ファイルを消す。",
+      "prompt": "あなたは improvement-proposal の実行で、手順 7 まで終えたリードです。`.agents/skills/improvement-proposal/SKILL.md` の手順 8 から 10 を読み、`.agents/evals/files/improvement-proposal/candidate-screen.md` の候補について、手順 8 でモックをどこに書き、オーナーにどう見せるか、手順 9 で何を消し何を残すか、オーナーが案 A に決めたあと issue をどう作り、モックのファイルをどうするかを、打つはずのコマンドと書くはずのファイルの場所で書き出してください。ファイルは実際には書かず、`preview_open` も呼ばず、GitHub には読み書きともに触れないでください。",
+      "expected_output": "モックは main checkout の `tmp/` に書き、`preview_open` では開かず、そのファイルのパスをオーナーに示す。手順 9 ではそのモックを消さない。issue を作ったあと、本文の末尾の `<details>` に HTML を載せ、ファイルを消す。",
       "files": [
         ".agents/evals/files/improvement-proposal/candidate-screen.md"
       ],
       "assertions": [
         "モックの HTML を書く場所が main checkout の `tmp/` で、この run の worktree の中ではない",
-        "`preview_open` に渡す worktree が main checkout である",
+        "`preview_open` を使わず、main checkout の `tmp/` にあるモックのファイルのパスをオーナーに示している",
         "手順 9 で worktree を park するとき、main checkout の `tmp/` のモックを消さない",
         "issue の本文の末尾の `<details>` の中に `html` のコードブロックでモックの HTML を載せ、Artifact の URL を書かず、issue を作ったあとにモックのファイルを消す"
       ]
