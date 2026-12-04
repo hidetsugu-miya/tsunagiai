@@ -1069,7 +1069,7 @@ export function showTerminals(placements: Placement[], focusId: string | null, o
   // A terminal that moved to another pane is fitted to it once the pane has its size.
   if (moved) fitSoon();
   const focus = focusId === null ? undefined : instances.get(focusId);
-  if (focus && shown.has(focusId!) && (focusId !== focusedId || fresh.includes(focus))) focus.term.focus();
+  if (focus && shown.has(focusId!) && (focusId !== focusedId || fresh.includes(focus)) && document.activeElement?.closest("#orca-files") === null) focus.term.focus();
   focusedId = focusId;
 }
 

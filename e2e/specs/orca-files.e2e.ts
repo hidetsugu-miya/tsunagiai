@@ -1082,6 +1082,8 @@ describe("orca: files and editor (A-18)", () => {
     await expect($('.orca-pane[data-pane="p1"] .orca-pane-tool[data-mode="files"]')).toHaveAttribute("aria-pressed", "true");
     await expect($('.orca-pane[data-pane="p2"] .orca-pane-tool[data-mode="files"]')).toHaveAttribute("aria-pressed", "false");
     // Clicking p2's files tool focuses p2 and keeps #orca-files open (switching pressed state to p2).
+    const sideP2 = layout({ kind: "split", direction: "row", children: [pane("p1", [claude]), pane("p2", [zsh])], sizes: [0.5, 0.5] }, "p2");
+    await mock("orca_panes", sideP2);
     await $('.orca-pane[data-pane="p2"] .orca-pane-tool[data-mode="files"]').click();
     await expect($("#orca-files")).toBeDisplayed();
     await expect($('.orca-pane[data-pane="p1"]')).toHaveAttribute("data-focused", "false");

@@ -474,8 +474,9 @@ describe("orca: split panes (A-17)", () => {
         const target = document.querySelector(`.orca-pane[data-pane="${paneId}"]`)!;
         const box = target.getBoundingClientRect();
         const bar = target.querySelector(".orca-tabbar")!.getBoundingClientRect();
+        const bodyTop = (target.querySelector(".orca-pane-tools") ?? target.querySelector(".orca-tabbar"))!.getBoundingClientRect().bottom;
         const x = box.left + box.width * fx;
-        const y = fy < 0 ? bar.top + bar.height / 2 : bar.bottom + (box.bottom - bar.bottom) * fy;
+        const y = fy < 0 ? bar.top + bar.height / 2 : bodyTop + (box.bottom - bodyTop) * fy;
         fire(document.querySelector(`[data-tab="${id}"] .orca-tab-btn`)!, "pointerdown", button.left + 5, button.top + 5);
         fire(document, "pointermove", x, y);
         if (!stay) fire(document, "pointerup", x, y);
@@ -3590,7 +3591,12 @@ describe("orca: the groups of the projects (A-58)", () => {
   });
 
   it("splits group tabs right and down via buttons and context menu, displaying both groups' work panes simultaneously (#1973)", async () => {
-    await openOrca(all(), { project_groups: GROUPS });
+    const withWebTerm = orcaOverview(
+      sample(),
+      repos.map((repo) => orcaWorktree(repo, "main")),
+      { terminals: [orcaTerminal("example-web", "zsh")] },
+    );
+    await openOrca(withWebTerm, { project_groups: GROUPS, orca_terminal_read: ["$"] });
     await open("example-app");
     // Split buttons are disabled with only 1 group tab.
     await expect($('.orca-gpane-split[data-edge="right"]')).toBeDisabled();
@@ -3602,10 +3608,10 @@ describe("orca: the groups of the projects (A-58)", () => {
     await waitForCount(".orca-gpane", 2);
     expect(await count(".orca-gsplit-node[data-direction='row']")).toBe(1);
     expect(await count(".orca-gdivider")).toBe(1);
-    // Both groups' work panes are rendered simultaneously.
+    // Both groups' work panes are rendered simultaneously (p1 selects bugfix -> example-lib; p2 has example-web -> zsh).
     await browser.waitUntil(async () => {
       const titles = await browser.execute(() => [...document.querySelectorAll<HTMLElement>(".orca-gpane .orca-tab-title")].map((el) => el.textContent));
-      return titles.includes("example-app") && titles.includes("example-web");
+      return titles.includes("Opened the pull request.") && titles.includes("zsh");
     });
     // Right-click bugfix in the left group pane and split down via context menu.
     await browser.execute((id) => window.__e2e_once__(id) && document.querySelector('.orca-ptab[data-group="bugfix"] .orca-ptab-btn')!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 })), onceId());
@@ -3614,7 +3620,7 @@ describe("orca: the groups of the projects (A-58)", () => {
     expect(await count(".orca-gsplit-node[data-direction='column']")).toBe(1);
     await browser.waitUntil(async () => {
       const titles = await browser.execute(() => [...document.querySelectorAll<HTMLElement>(".orca-gpane .orca-tab-title")].map((el) => el.textContent));
-      return titles.includes("example-app") && titles.includes("example-lib") && titles.includes("example-web");
+      return titles.includes("Write the docs") && titles.includes("Opened the pull request.") && titles.includes("zsh");
     });
   });
 
@@ -3746,7 +3752,10 @@ describe("orca: the groups of the projects (A-58)", () => {
       kind: "group",
       groupId: "group:feature-dev",
       groupName: "feature-dev",
-      projects: [{ environment: null, projectKey: "proj_example-app" }],
+      projects: [
+        { environment: null, projectKey: "proj_example-app" },
+        { environment: null, projectKey: "proj_example-api" },
+      ],
     });
     await browser.waitUntil(async () => !(await ptabNamesOf()).includes("feature-dev"));
 
