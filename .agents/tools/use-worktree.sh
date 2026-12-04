@@ -41,17 +41,21 @@ check_idle() {
   [ -n "$(git -C "$1" branch -r --contains HEAD)" ] || busy "ブランチ ${where} に push していないコミットがあります" "$1"
 }
 
-# マージ済みの worktree を片付ける前に、依存キャッシュを main の src-tauri/target へ戻す（新しい worktree での初回 clippy / test の依存再ビルドを防ぐ。#1984）。
+# マージ済みの worktree を片付ける前に、CI 済みの依存キャッシュを main の src-tauri/target へ戻す（新しい worktree での初回 clippy / test の依存再ビルドを防ぐ。#1984）。
 sync_target_cache() {
-  local top=$1 lock_hash tmp_target old_target
+  local top=$1 lock_hash lock_dir tmp_target old_target
   [ -d "$top/src-tauri/target" ] || return 0
   [ -f "$top/src-tauri/Cargo.lock" ] && [ -f "$main/src-tauri/Cargo.lock" ] || return 0
   cmp -s "$top/src-tauri/Cargo.lock" "$main/src-tauri/Cargo.lock" || return 0
   lock_hash=$(shasum -a 256 "$main/src-tauri/Cargo.lock" | awk '{print $1}')
+  # この worktree で現在の Cargo.lock に対する run-ci.sh が通った証跡があるときだけ同期する（未ビルドの古い target で固定しない）。
+  [ "$(cat "$top/src-tauri/target/.ci-built-lock" 2>/dev/null || true)" = "$lock_hash" ] || return 0
   [ "$(cat "$main/src-tauri/target/.ci-cache-lock" 2>/dev/null || true)" = "$lock_hash" ] && return 0
   if pgrep -x cargo >/dev/null 2>&1 || pgrep -x rustc >/dev/null 2>&1; then
     return 0
   fi
+  lock_dir="$main/src-tauri/.target-sync.lock"
+  mkdir "$lock_dir" 2>/dev/null || return 0
   tmp_target="$main/src-tauri/.target-sync.$$"
   old_target="$main/src-tauri/.target-old.$$"
   rm -rf "$tmp_target" "$old_target"
@@ -73,6 +77,7 @@ sync_target_cache() {
     rm -rf "$tmp_target"
     echo "警告: main の src-tauri/target へのコピーに失敗しました" >&2
   fi
+  rmdir "$lock_dir" 2>/dev/null || true
 }
 
 git -C "$main" fetch origin main

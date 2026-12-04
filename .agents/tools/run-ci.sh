@@ -38,7 +38,8 @@ gate() {
 }
 
 gate "ソースの版が固定値" scripts/check-version.sh
-gate "tsc (ts)" mise exec -- npm run build:ts
+# --noEmit にして src/js/ の mtime を上書きしない（上書きすると tauri_build が frontendDist の変更と見て clippy / cargo test が毎回リビルドになる。#1984）。
+gate "tsc (ts)" mise exec -- npx tsc --noEmit -p ts/tsconfig.json
 gate "tsc (e2e)" mise exec -- npm run e2e:check
 # README の撮影用 spec は e2e/ の外にあり e2e:check に入らない。Rust の型が変わっても撮影まで気づけないので、ここで検査する。
 gate "tsc (README の撮影用 spec)" mise exec -- npx tsc --noEmit -p .agents/skills/readme-product/shots/tsconfig.json
@@ -58,6 +59,9 @@ clean=true
 { dirty || [ "$(git rev-parse HEAD)" != "$sha" ]; } && clean=false
 passed=false
 [ -z "$failed" ] && passed=true
+if [ "$passed" = true ] && [ -d "$root/src-tauri/target" ] && [ -f "$root/src-tauri/Cargo.lock" ]; then
+  shasum -a 256 "$root/src-tauri/Cargo.lock" | awk '{print $1}' > "$root/src-tauri/target/.ci-built-lock" || true
+fi
 
 jq -n --arg sha "$sha" --arg version "$version" --argjson clean "$clean" --argjson passed "$passed" \
   --arg failed "$failed" --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --slurpfile gates "$gates" \

@@ -1764,9 +1764,29 @@ class UseWorktree(unittest.TestCase):
         self.assertFalse(os.path.exists(path))
 
     def test_park_syncs_target_cache_when_lock_matches_and_skips_when_already_synced_or_mismatched(self):
+        # Stub pgrep so an unrelated cargo/rustc running on the host cannot make this test flaky.
+        pgrep = os.path.join(self.fake_bin, "pgrep")
+        with open(pgrep, "w") as f:
+            f.write("#!/bin/sh\nexit 1\n")
+        os.chmod(pgrep, 0o755)
         os.makedirs(os.path.join(self.main, "src-tauri"))
         self.commit(self.main, "src-tauri/Cargo.lock", "lock-v1\n", "lock")
         self.git(self.main, "push", "-q", "origin", "main")
+        lock_hash = hashlib.sha256(b"lock-v1\n").hexdigest()
+        main_target = os.path.join(self.main, "src-tauri", "target")
+
+        # Unbuilt worktree (no .ci-built-lock) -> does not sync or lock an empty target.
+        path0 = self.use_ok("feat/unbuilt")
+        os.makedirs(os.path.join(path0, "src-tauri", "target", "debug", "deps"))
+        with open(os.path.join(path0, "src-tauri", "target", "debug", "deps", "stale"), "w") as f:
+            f.write("stale\n")
+        self.commit(path0, "a0.txt", "a0\n", "work0")
+        self.merge_to_main("feat/unbuilt")
+        code, _, err = self.park(path0)
+        self.assertEqual(code, 0, err)
+        self.assertFalse(os.path.exists(main_target))
+
+        # Built worktree (.ci-built-lock matches Cargo.lock) -> syncs without incremental/.
         path = self.use_ok("feat/cache")
         os.makedirs(os.path.join(path, "src-tauri", "target", "debug", "deps"))
         os.makedirs(os.path.join(path, "src-tauri", "target", "debug", "incremental"))
@@ -1774,11 +1794,12 @@ class UseWorktree(unittest.TestCase):
             f.write("ok\n")
         with open(os.path.join(path, "src-tauri", "target", "debug", "incremental", "tmp"), "w") as f:
             f.write("drop\n")
+        with open(os.path.join(path, "src-tauri", "target", ".ci-built-lock"), "w") as f:
+            f.write(lock_hash + "\n")
         self.commit(path, "b.txt", "b\n", "work")
         self.merge_to_main("feat/cache")
         code, _, err = self.park(path)
         self.assertEqual(code, 0, err)
-        main_target = os.path.join(self.main, "src-tauri", "target")
         self.assertTrue(os.path.exists(os.path.join(main_target, "debug", "deps", "fresh")))
         self.assertFalse(os.path.exists(os.path.join(main_target, "debug", "incremental")))
         self.assertTrue(os.path.exists(os.path.join(main_target, ".ci-cache-lock")))
@@ -1787,11 +1808,29 @@ class UseWorktree(unittest.TestCase):
         path2 = self.use_ok("feat/cache-2")
         with open(os.path.join(path2, "src-tauri", "target", "debug", "deps", "extra"), "w") as f:
             f.write("extra\n")
+        with open(os.path.join(path2, "src-tauri", "target", ".ci-built-lock"), "w") as f:
+            f.write(lock_hash + "\n")
         self.commit(path2, "c.txt", "c\n", "work2")
         self.merge_to_main("feat/cache-2")
         code, _, err = self.park(path2)
         self.assertEqual(code, 0, err)
         self.assertFalse(os.path.exists(os.path.join(main_target, "debug", "deps", "extra")))
+
+        # Mismatched Cargo.lock (main moved ahead) -> does not overwrite main's target.
+        path3 = self.use_ok("feat/cache-3")
+        with open(os.path.join(path3, "src-tauri", "target", "debug", "deps", "old"), "w") as f:
+            f.write("old\n")
+        with open(os.path.join(path3, "src-tauri", "target", ".ci-built-lock"), "w") as f:
+            f.write(lock_hash + "\n")
+        self.commit(path3, "d.txt", "d\n", "work3")
+        self.merge_to_main("feat/cache-3")
+        self.git(self.main, "fetch", "-q", "origin", "main")
+        self.git(self.main, "merge", "--ff-only", "-q", "origin/main")
+        self.commit(self.main, "src-tauri/Cargo.lock", "lock-v2\n", "lock v2")
+        self.git(self.main, "push", "-q", "origin", "main")
+        code, _, err = self.park(path3)
+        self.assertEqual(code, 0, err)
+        self.assertFalse(os.path.exists(os.path.join(main_target, "debug", "deps", "old")))
 
     def test_park_keeps_a_pushed_branch_that_is_not_merged(self):
         path = self.use_ok("release/next")
