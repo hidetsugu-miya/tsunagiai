@@ -42,6 +42,7 @@ import { confirmCloseDraft } from "./hint.js";
 import { currentScreen, setScreen } from "./nav.js";
 import { closeDefinition, type DefinitionOpen, type DefinitionQuery, definitionsOf, hasDefinitionIn, initDefinition, openDefinition, showDefinitions } from "./orca-definition.js";
 import { openAddProject } from "./orca-add.js";
+import { groupDot, openProjectPicker, projectButton } from "./orca-project-picker.js";
 import { labelEditButton, labelKeyOf, labelNode, loadProjectLabels, onProjectLabelsChange, syncLabelEdit } from "./project-labels.js";
 import { type GroupOf, groupKey, groupMap, initProjectGroups, onProjectGroupsChange } from "./project-groups.js";
 import { closeTodoTab, initOrcaTodo, openTodoTab as openTaskTab, showTodoTabs, syncOrcaTodo, todoTabsOf, todoTitleOf } from "./orca-todo.js";
@@ -464,13 +465,6 @@ function drawSearch() {
   $("orca-search-clear").hidden = query === "";
 }
 
-// The name of the saved environment a row of the list is in (A-33): a project of a saved environment has it, and those of this machine have none. The sessions, the tabs and the terminals show no place.
-function environmentChip(environment: string) {
-  const chip = tag("span", "orca-env", environment);
-  chip.title = environment;
-  return chip;
-}
-
 // The worktrees of the project `key` that the list draws a row for (A-8): the ones that are not archived, the repository's own folder first and then in the order Orca lists them.
 function worktreesOf(key: string, environment: string | null) {
   const own = mix.worktrees.filter((w) => w.projectKey === key && placeOf(w) === environment && !w.archived);
@@ -743,42 +737,13 @@ async function loadTitles() {
   draw();
 }
 
-// The dot of a group (A-58), in its color.
-function groupDot(group: GroupOf) {
-  const dot = tag("span", "orca-group-dot");
-  dot.dataset.groupColor = group.color;
-  return dot;
-}
-
-// The name of a group (A-58) as a chip in its color, for the row of a project of the list.
-function groupChip(group: GroupOf) {
-  const chip = tag("span", "orca-group-chip", group.name);
-  chip.dataset.groupColor = group.color;
-  chip.title = group.name;
-  return chip;
-}
-
 // A project: its name as a heading, and at the right end the chip of its saved environment (it shows no status: the rows of its worktrees do). Under it are the rows of its worktrees (A-8).
 function projectNode(key: string, name: string, environment: string | null, onCursor: boolean, re: RegExp | null) {
   const wrap = tag("div", "orca-proj");
-  const row = tag("button", "orca-project");
-  row.type = "button";
-  row.dataset.key = key;
+  // The label of the project (A-56) and the group of the project (A-58) are drawn by the row itself (orca-project-picker.ts, which the popup of the plus draws too).
+  const row = projectButton({ key, name, environment, group: groupOfProject(environment, key), label: labelNode(environment, key) }, re);
   row.setAttribute("aria-pressed", String(key === pickedProject()));
   if (onCursor) row.dataset.cursor = "true";
-  const label = tag("span", "orca-project-name");
-  label.append(...nameNodes(name, re));
-  row.append(label);
-  // The label of the project (A-56): after the name, a sibling of it, so that the name's own text stays the name.
-  const mark = labelNode(environment, key);
-  if (mark !== null) row.append(mark);
-  // The group of the project (A-58): its dot before the name, and its name as a chip after the label.
-  const group = groupOfProject(environment, key);
-  if (group !== null) {
-    row.prepend(groupDot(group));
-    row.append(groupChip(group));
-  }
-  if (environment !== null) row.append(environmentChip(environment));
   row.onclick = () => selectProject(key);
   row.oncontextmenu = (e) => {
     e.preventDefault();
@@ -828,15 +793,6 @@ function projectRows(): OrcaProject[] {
 // The search text (A-19), trimmed, and as a regular expression (`partMatcher` of dom.ts: special characters escaped, a case-folded part of a name). The expression is made once for each drawing (null while nothing is typed); its capture group serves `split` below.
 const needle = () => query.trim();
 const matcher = () => partMatcher(query);
-
-// A name with the letters that match the search text in bold (`split` with a capture group puts the matches at the odd places).
-function nameNodes(name: string, re: RegExp | null): (string | HTMLElement)[] {
-  if (re === null) return [name];
-  return name
-    .split(re)
-    .map((part, i) => (i % 2 ? tag("b", "", part) : part))
-    .filter((part) => part !== "");
-}
 
 // A project that is not running (A-8): the gray dot (nothing works, waits or has stopped there), and no session and no terminal. The selected project is never one, so the row the work pane shows stays in the list.
 const isNotRunning = (p: OrcaProject) => p.status === "idle" && p.sessions === 0 && p.key !== pickedProject();
@@ -1897,13 +1853,14 @@ function closeProjectTab(tab: ProjectTab) {
   draw();
 }
 
-// The plus of the upper row: the projects that are not open, narrowed by a field, and a pick opens the project's tab and selects it (A-57).
+// The plus of the upper row: the projects that are not open, in the order of the list pane's search (the running ones first), drawn as the list pane draws them with its search field, and a pick opens the project's tab and selects it (A-57).
 function openProjectMenu(anchor: Element) {
-  const open = new Set(projectTabs().map((t) => `${t.environment ?? ""}\n${t.key}`));
-  const items: MenuItem[] = mix.projects
-    .filter((p) => !open.has(`${placeOf(p) ?? ""}\n${p.key}`))
-    .map((p) => ({ label: p.name, color: "var(--accent)", current: false, tag: placeOf(p) ?? undefined, pick: () => selectProject(p.key) }));
-  openMenu(anchor, items, { search: { label: "プロジェクトを絞り込む", empty: "該当するプロジェクトがありません" } });
+  const open = new Set(projectTabs().map((t) => groupKey(t.environment, t.key)));
+  const rows = projectRows();
+  const projects = [...rows.filter((p) => !isNotRunning(p)), ...rows.filter(isNotRunning)]
+    .filter((p) => !open.has(groupKey(placeOf(p), p.key)))
+    .map((p) => ({ key: p.key, name: p.name, environment: placeOf(p), group: groupOfProject(placeOf(p), p.key), label: labelNode(placeOf(p), p.key) }));
+  openProjectPicker(anchor, projects, (p) => selectProject(p.key));
 }
 
 // Selects the project and, in it, the tab last selected there, else the first.
