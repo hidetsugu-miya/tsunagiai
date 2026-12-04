@@ -133,6 +133,8 @@ let selectionSeq = 0;
 let openProjects: OrcaProjectRef[] = [];
 // The last selected project in each persisted group (`group:{name}`), so clicking a group tab returns to it (A-58).
 const lastProjectInGroup = new Map<string, OrcaProjectRef>();
+// The persisted group tabs closed in this run. A reference whose list is not read cannot tell its group, so it is dropped once the list is read and the group is known (`forgetProjectTabs`); a selection of a project of the group, or a change of the groups, ends it.
+const closedGroupTabs = new Set<string>();
 // The last selected project saved on disk (`orca-selection.json`, A-8, #1786, with the open projects, A-57).
 let savedSelection: Promise<OrcaSelection | null> | null = null;
 let selectionApplied = false;
@@ -2016,6 +2018,7 @@ function setProject(key: string | null, persist = true) {
     if (!openProjects.some((p) => sameProject(p, key, place))) openProjects = [...openProjects, { environment: place, projectKey: key }];
     const group = groupOfProject(place, key);
     const gtId = groupTabIdOf(group?.name ?? null, place, key);
+    closedGroupTabs.delete(gtId);
     if (group !== null) lastProjectInGroup.set(gtId, { environment: place, projectKey: key });
     if (persist) persistSelection();
   }
@@ -2093,7 +2096,9 @@ function groupTabs(): GroupTab[] {
 // Drops the tabs of projects that a list read well no longer holds (not the one selected), and saves the change.
 function forgetProjectTabs() {
   const selected = projectKey === null ? null : projectPlace(projectKey);
-  const kept = openProjects.filter((ref) => !listRead(ref.environment) || mix.projects.some((p) => p.key === ref.projectKey && placeOf(p) === ref.environment) || (projectKey !== null && sameProject(ref, projectKey, selected)));
+  const isSelected = (ref: OrcaProjectRef) => projectKey !== null && sameProject(ref, projectKey, selected);
+  const inClosedGroup = (ref: OrcaProjectRef) => closedGroupTabs.has(groupTabIdOf(groupOfProject(ref.environment, ref.projectKey)?.name ?? null, ref.environment, ref.projectKey));
+  const kept = openProjects.filter((ref) => isSelected(ref) || (!inClosedGroup(ref) && (!listRead(ref.environment) || mix.projects.some((p) => p.key === ref.projectKey && placeOf(p) === ref.environment))));
   if (kept.length === openProjects.length) return;
   openProjects = kept;
   persistSelection();
@@ -2118,12 +2123,14 @@ function selectGroupTab(tab: GroupTab) {
   selectProject(pickProjectOfGroupTab(tab));
 }
 
-// Closes a group tab (A-57, A-58): drops all open project references belonging to it. Its sessions go on in Orca.
+// Closes a group tab (A-57, A-58): drops all open project references belonging to it, also those that the tab did not draw because their list is not read yet (the ones it cannot tell are dropped when the list is read). Its sessions go on in Orca.
 function closeGroupTab(tab: GroupTab) {
   const shown = groupTabs();
   const wasFocused = tab.selected;
-  const closingKeys = new Set(tab.projects.map((p) => groupKey(p.environment, p.key)));
-  openProjects = openProjects.filter((p) => !closingKeys.has(groupKey(p.environment, p.projectKey)));
+  // Not only the references the tab drew: a reference whose list is not read yet draws no tab, and would come back with the tab when the list is read.
+  openProjects = openProjects.filter((p) => groupTabIdOf(groupOfProject(p.environment, p.projectKey)?.name ?? null, p.environment, p.projectKey) !== tab.id);
+  lastProjectInGroup.delete(tab.id);
+  if (tab.groupName !== null) closedGroupTabs.add(tab.id);
   const remaining = groupTabs();
   if (wasFocused) {
     selectionSeq++;
@@ -3275,6 +3282,7 @@ export function initOrca() {
   });
   // The groups (A-58) change the list, the upper row tabs, the lower row multi-project tabs and the file pane: draw the whole screen again.
   onProjectGroupsChange(() => {
+    closedGroupTabs.clear();
     if (!listShown()) return;
     draw();
   });

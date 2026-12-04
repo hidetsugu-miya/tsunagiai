@@ -3214,6 +3214,33 @@ describe("orca: the groups of the projects (A-58)", () => {
     await expect($('#orca-ptabs [role="tab"][aria-selected="true"]')).toHaveText("example-web");
   });
 
+  it("closes the projects of a group tab whose list is not read yet too, so that the tab does not come back when the list is read (#1997)", async () => {
+    // Studio is the target and its project is in the group "stack" with this machine's mac-1, whose list failed: mac-1 draws no tab, and its group is not known.
+    const stack = { name: "stack", color: "blue", projects: [{ environment: "Studio", path: "/work/studio-1" }, { environment: null, path: "/work/mac-1" }] };
+    const studioOnly = { target: "Studio", environments: ["Studio"] };
+    const studioRead = (local: ReturnType<typeof beside>) => orcaOverview([finished("studio-1")], [orcaWorktree("studio-1", "main")], { ...studioOnly, local });
+    await openOrca(studioRead({ ...beside([], []), state: "failed", message: "Orca is busy" }), {
+      project_groups: [stack],
+      orca_selection_get: { kind: "project", environment: "Studio", projectKey: "proj_studio-1", openProjects: [{ environment: "Studio", projectKey: "proj_studio-1" }, { environment: null, projectKey: "proj_mac-1" }] },
+    });
+    await waitForCount("#orca-ptabs .orca-ptab", 1);
+    expect(await ptabNamesOf()).toEqual(["stack"]);
+    const saved = await mock("orca_selection_set");
+    await $('.orca-ptab[data-group="stack"] .orca-ptab-close').click();
+    await waitForCount("#orca-ptabs .orca-ptab", 0);
+    // The list of this machine is read now.
+    await mock("orca_overview", studioRead(beside([finished("mac-1")], [orcaWorktree("mac-1", "main")])));
+    await showAgain();
+    await browser.waitUntil(async () => {
+      const last = (await callsOf(saved)).at(-1) as { selection: { openProjects: unknown[] } } | undefined;
+      return last !== undefined && last.selection.openProjects.length === 0;
+    });
+    expect(await count("#orca-ptabs .orca-ptab")).toBe(0);
+    await $("#orca-ptabbar .orca-pplus").click();
+    await expect($(".project-picker")).toBeDisplayed();
+    expect(await textsOf(".project-picker .orca-project-name")).toEqual(expect.arrayContaining(["studio-1", "mac-1"]));
+  });
+
   it("edits a persisted group tab's name and color via double-click and right-click popup", async () => {
     await openOrca(all(), { project_groups: GROUPS });
     await open("example-app");
