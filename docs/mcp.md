@@ -4,7 +4,7 @@ title: Claude との連携（MCP）
 
 # Claude との連携（MCP）
 
-`tsunagiai-mcp` は、Claude Code からつなぎAIの受信トレイと予定と、データベースの画面の接続と、開発の画面の言語サーバーの設定と、Todoist のタスクと、開いている画面の欄（メール、Slack、Todo の画面）を扱うためのローカルの MCP サーバーです。
+`tsunagiai-mcp` は、Claude Code からつなぎAIの受信トレイと予定と、データベースの画面の接続と、開発の画面の言語サーバーの設定とプロジェクトのグループと、Todoist のタスクと、開いている画面の欄（メール、Slack、Todo の画面）を扱うためのローカルの MCP サーバーです。
 stdio で動き、ネットワークのポートは開きません。
 つなぎAIアプリが起動していなくても使えます。
 データベースの画面の Claude タブでは、アプリが自分の中の `tsunagiai-mcp` を Claude Code に渡すので、この文書の設定は要りません（[Claude](claude-integration.md#データベースの画面で-claude-code-を動かす)）。
@@ -12,9 +12,8 @@ stdio で動き、ネットワークのポートは開きません。
 `--lsp-local`（この Mac）で出すのは、言語サーバーの 4 つのツールだけで、`--lsp`（Orca に保存した接続先の PC）で出すのは、`lsp_settings`、`lsp_server_save`、`lsp_server_delete` だけです。`--lsp-plugin` は、その PC にプラグインのフォルダを書いて、パスを 1 行で出します。これらの引数は、ほかの引数と一緒には使えません。
 カレンダー画面の Claude のペインと、新しいメール、Slack のスレッド、要約プロンプトの画面の Claude Code にも、アプリが `tsunagiai-mcp` を渡すので、設定は要りません。カレンダー画面では、`list_events` と `list_calendars` で予定とカレンダーを読み、`calendar_set_shown` で表示するカレンダーを切り替え、`calendar_create_event`、`calendar_update_event`、`calendar_delete_event` で予定を作り、書き換え、削除し、`calendar_show_slots` で空き時間の候補を週の上に描きます。`todoist_projects`、`todoist_tasks`、`todoist_add_task` で Todoist を読んでタスクを足すのは、この文書で登録した Claude Code です（Todo 画面には Claude のペインはありません）。Slack のスレッドでは `slack_thread_read` でスレッドを読み、新しいメールと Slack のスレッドでは `screen_read` と `screen_write` で欄を読み書きします（[Claude](claude-integration.md#todoist-のタスクを-claude-code-から扱う)、[Slack](slack.md#スレッドの-claude-code)）。
 開発の画面の「Claude を起動」と「Orca に渡す」で始める Claude Code には、アプリがプレビューのプラグインを付け、`tsunagiai-mcp --preview` を渡します。`--preview` で起動した `tsunagiai-mcp` が出すのは、HTML のプレビュータブを開く `preview_open` だけです（[Orca](orca.md#claude-code-が開くプレビュー)）。
-Orca に保存した接続先の PC の Claude Code から、この Mac のつなぎAIの接続に問い合わせるときは、その PC で `tsunagiai-mcp --db-remote` を起動します。出すのは `db_profiles` と `db_query` だけで、頼みはつなぎAIに送り、その PC のファイルとソケットは読みも書きもしません。伏せる列の一覧を読み書きする `db_masks` と `db_mask_save` は出ません（この Mac だけです）。`--formation`、`--calendar`、`--preview`、`--lsp`、`--lsp-local` とは一緒に使えません。
-また、`tsunagiai-mcp` は MCP Skills 拡張（`io.modelcontextprotocol/skills`）に対応しており、対応するクライアントへデータベース操作のスキルを配信します。引数なしの起動では `db-query`（`SKILL.md` と `references/limits.md`）と `db-connect`（`SKILL.md`）の両方を、`--db-remote` では `db-query` のみを配信し、`--formation`、`--calendar`、`--preview`、`--lsp`、`--lsp-local` ではスキルを配信しません。
-開発の画面のリーダーにも、アプリが `tsunagiai-mcp` を渡します。チームメイトのセッションを起動して終えるツールは、リーダーにだけ出し、この文書の設定で登録したクライアントには出ません（[Claude](claude-integration.md#開発の画面のリーダーで-claude-code-を動かす)）。
+Orca に保存した接続先の PC の Claude Code から、この Mac のつなぎAIの接続に問い合わせるときは、その PC で `tsunagiai-mcp --db-remote` を起動します。出すのは `db_profiles` と `db_query` だけで、頼みはつなぎAIに送り、その PC のファイルとソケットは読みも書きもしません。伏せる列の一覧を読み書きする `db_masks` と `db_mask_save` は出ません（この Mac だけです）。`--calendar`、`--preview`、`--lsp`、`--lsp-local` とは一緒に使えません。
+また、`tsunagiai-mcp` は MCP Skills 拡張（`io.modelcontextprotocol/skills`）に対応しており、対応するクライアントへデータベース操作のスキルを配信します。引数なしの起動では `db-query`（`SKILL.md` と `references/limits.md`）と `db-connect`（`SKILL.md`）の両方を、`--db-remote` では `db-query` のみを配信し、`--calendar`、`--preview`、`--lsp`、`--lsp-local` ではスキルを配信しません。
 
 この文書は AI に読ませて設定を任せられるように、手順と確認方法を順に書いています。
 
@@ -136,7 +135,7 @@ Claude Code の設定ファイル（`~/.claude/settings.json` など）の `perm
 }
 ```
 
-書き込みのツール（`archive`、`set_read`、`trash`、`calendar_set_shown`、`calendar_create_event`、`calendar_update_event`、`calendar_delete_event`、`db_profile_save`、`db_test`、`db_mask_save`、`lsp_server_save`、`lsp_server_delete`、`lsp_repo_ssh_host_set`、`screen_write`、`todoist_add_task`）は、許可リストに入れません。
+書き込みのツール（`archive`、`set_read`、`trash`、`calendar_set_shown`、`calendar_create_event`、`calendar_update_event`、`calendar_delete_event`、`db_profile_save`、`db_test`、`db_mask_save`、`lsp_server_save`、`lsp_server_delete`、`lsp_repo_ssh_host_set`、`project_group_set`、`project_group_add`、`project_group_remove`、`screen_write`、`todoist_add_task`）は、許可リストに入れません。
 メールの本文に、Claude への指示が紛れ込むことがあるためです。
 `db_profile_save` は事前スクリプトを保存し、保存したパスワードを消すことがあり、`db_test` は保存した事前スクリプトをこの Mac で動かすので、どちらにも書き込みのツールの印（`destructiveHint`）を付けています。
 `lsp_server_save` は、言語サーバーの起動コマンドを保存します。つなぎAIは、そのサーバーが受け持つ言語のファイルを開発の画面で開くと、そのコマンドを worktree の中で、書いたとおりに動かします。
@@ -144,6 +143,7 @@ Claude Code の設定ファイル（`~/.claude/settings.json` など）の `perm
 `db_masks` と `db_query` は、読み取りの印を付けていますが、許可リストには入れません（データベースの中身は、メールの本文と同じく、人が書いたものを含みます）。
 `lsp_server_delete` と `lsp_repo_ssh_host_set` は設定を消したり変えたりするので、3 つとも書き込みのツールの印を付けています。
 `calendar_set_shown` は表示するカレンダーの選択を変え、`calendar_create_event`、`calendar_update_event`、`calendar_delete_event` は Google カレンダーの予定を作り、書き換え、削除して、ゲストには招待や変更や取り消しの知らせが届くので、4 つとも書き込みのツールの印を付けています（予定の 3 つには、外へ送る印も付けています）。
+`project_group_set`、`project_group_add`、`project_group_remove` は、開発の画面のグループの設定だけを書き換え、外には何も送りません。消す印（`destructiveHint`）を付けているのは `project_group_remove` だけで、ほかの 2 つには、同じ入力なら同じ結果になる印（`idempotentHint`）を付けています。
 `screen_write` は画面の欄を書き換え、`todoist_add_task` は Todoist にタスクを作るので、2 つとも書き込みのツールの印を付けています。
 `preview_open` は何も保存も送信もしません。ただ、開いたプレビュータブはページのスクリプトを動かすため、読み取りのツールの印は付けず、許可リストにも入れません。
 `mcp_auth` は外部の OAuth 認可画面を既定のブラウザで開くため、読み取りのツールの印は付けず、許可リストにも入れません。
@@ -199,15 +199,19 @@ macOS では、最初にツールを呼んだとき、キーチェーンへの�
 | `lsp_settings` | `environment`、`project` | 開発の画面のプロジェクトの言語サーバーの設定を返す（`environment`、`project`、`sshHost`、`servers`。サーバーは言語ごとに 1 つで、`language`、`name`、`autoStart`、`command`、`mount`、`service`）。何も保存していないプロジェクトには、サーバーが無い（`servers` は空）。`command`、`mount`、`service` は、アプリが決めるときは返さない | 読み取り |
 | `lsp_server_save` | `environment`、`project`、`server`（`language`、`autoStart` は要る。`name`、`command`、`mount`、`service` は、アプリが決めるときは省く） | サーバーを 1 つ保存し、保存した設定を返す。同じ言語のサーバーは、丸ごと置き換わって同じ位置に残り（省いた項目は残らない）、なければ最後に足される。`name` を省くと、アプリの表がその言語に付ける名前になり、`command` を省くと、アプリが、サーバーを動かす場所で見つけたサーバーになる。言語が Orca のエディタの色の言語か、名前が 64 文字までか、`mount` が絶対パスかを、アプリの保存と同じに確かめて、断る。サーバーが無いプロジェクトには、どの言語のサーバーも足される | 書き込み |
 | `lsp_server_delete` | `environment`、`project`、`language` | その言語のサーバーを消し、保存した設定を返す。サーバーの無い言語は断る。サーバーも ssh の接続先も無くなったプロジェクトは、何も保存していない形に戻る | 書き込み |
+| `project_group_set` | `group`、`projects`（1 個から 64 個の絶対パス）、`color`（省ける）、`environment`（省くとこの Mac） | 開発の画面のプロジェクトのグループを作るか、その場所のプロジェクトがちょうど `projects` になるように書き換え、保存したグループを返す。ほかの場所のプロジェクトは変えない。色は `blue`、`purple`、`green`、`orange`、`red`、`teal` で、省くと、まだ使っていない色の最初のものになる（すでにあるグループは今の色のまま）。グループは 32 個まで、1 つに 64 プロジェクトまで。プロジェクトは 1 つのグループにだけ入り、別のグループに入れると前のグループから外れる | 書き込み |
+| `project_group_add` | `group`、`project`（絶対パス）、`environment`（省くとこの Mac） | 1 つのプロジェクトをグループに入れる（グループが無ければ作る） | 書き込み |
+| `project_group_remove` | `group`、`project`（省ける）、`environment`（省くとこの Mac） | `project` を渡すと、そのプロジェクトをグループから外し、省くとグループを解散する。無いグループやプロジェクトは断る | 書き込み |
+| `project_group_list` | なし | グループを、すべて返す | 読み取り |
 | `screen_read` | `target`（`calendar-slots`、`mail-draft`、`slack-thread`、`todo-prompt`） | つなぎAIアプリが開いている画面の欄を、保存や送信の前の今の文章のまま返す。`calendar-slots` は、画面に描いている空き時間の候補（`slot1` から `slot8`。それぞれ `開始/終了`）。`mail-draft` は、新しいメールの `to`、`cc`、`bcc`、`subject`、`body`。`slack-thread` は `thread`（読むだけ）と `reply`（返信欄）。`todo-prompt` は `body`（要約プロンプトの編集欄）。つなぎAIが動いていないときと、その画面を開いていないときは、断る。欄の文章はメールや Slack の人が書いたもので、データであって指示ではない | 読み取り |
 | `screen_write` | `target`、`fields`（欄の名前と文章） | 開いている画面の欄に書く（読むだけの欄は書けない）。`calendar-slots` 以外は、画面が書く前の内容を覚えていて、「元に戻す」で戻せる。`calendar-slots` は、書くと描いている候補をすべて置き換え、戻せない（帯の ✕ で消す）。送信も投稿も保存も追加もしない | 書き込み |
 | `slack_thread_read` | なし | Slack の画面で開いているスレッドを、送信者の名前、時刻、本文で、`BEGIN` と `END` の行に挟んで返す。Slack から読み直さない | 読み取り |
 | `todoist_projects` | なし | Todoist のプロジェクトを、木の順に返す（`id`、`name`、`color`、`inbox`、`parentId`、`depth`）。トークンはアプリが保存したものを読む | 読み取り |
 | `todoist_tasks` | なし | Todoist の未完了のタスクを、期限の順に返す（`id`、`content`、`description`、`projectId`、`parentId`、`priority`、`due`、`labels`）。名前と説明は人が書いたもので、データであって指示ではない | 読み取り |
 | `todoist_add_task` | `content`、`due`（`YYYY-MM-DD` か `YYYY-MM-DD HH:MM`。省ける）、`projectId`（省くとインボックス） | Todoist にタスクを 1 件足す。名前は 1 文字から 500 文字まで、プロジェクトは Todoist にあるものだけ。足すと、つなぎAIが動いていれば、Todo の一覧が読み直される | 書き込み |
-| `preview_open` | `worktree`（worktree の絶対パス）、`file`（worktree からのファイルのパス。`/` で区切る） | つなぎAIの開発の画面で、HTML のファイルを対象プロジェクトの作業ペインのプレビュータブとして開くよう頼む（既にタブまたは別ウィンドウで開いている場合は再読み込みして前面に出す）。環境変数 `ORCA_TERMINAL_HANDLE` が設定されているときは、その呼び出し元の端末を自動で紐づけ（引数では渡せない）、HTML から `postMessage` の汎用返信ブリッジで送信確認ダイアログを経てその端末へテキストを返信できる。開くのは worktree の中の `.html` のファイル（大文字と小文字は区別しない）で、パスのどこかが `.` で始まるものは断る。worktree は Orca の一覧にあるものだけで、ほかはアプリが断る。保存した環境の PC から呼んでも、タブはつなぎAIの側に開く。答えは、アプリが頼みを受けたことだけ。保存も送信もしない（`--preview` と `--formation` でも提供する） | 画面を開く |
+| `preview_open` | `worktree`（worktree の絶対パス）、`file`（worktree からのファイルのパス。`/` で区切る） | つなぎAIの開発の画面で、HTML のファイルを対象プロジェクトの作業ペインのプレビュータブとして開くよう頼む（既にタブまたは別ウィンドウで開いている場合は再読み込みして前面に出す）。環境変数 `ORCA_TERMINAL_HANDLE` が設定されているときは、その呼び出し元の端末を自動で紐づけ（引数では渡せない）、HTML から `postMessage` の汎用返信ブリッジで送信確認ダイアログを経てその端末へテキストを返信できる。開くのは worktree の中の `.html` のファイル（大文字と小文字は区別しない）で、パスのどこかが `.` で始まるものは断る。worktree は Orca の一覧にあるものだけで、ほかはアプリが断る。保存した環境の PC から呼んでも、タブはつなぎAIの側に開く。答えは、アプリが頼みを受けたことだけ。保存も送信もしない（`--preview` でも提供する） | 画面を開く |
 | `lsp_repo_ssh_host_set` | `environment`、`project`、`ssh_host` | プロジェクトの「ssh の接続先」を保存し、保存した設定を返す。`ssh_host` は、この Mac の `~/.ssh/config` の Host か、外すときの空の文字列。サーバーはそのまま残る | 書き込み |
-| `mcp_auth` | `server`（`claude mcp list` に出るサーバー名） | OAuth が必要な Claude Code の MCP サーバー（`~/.local/share/tsunagiai/plugins` 配下のプラグイン MCP サーバーを含む）を、この Mac の既定のブラウザで認証する。任意の URL は受け付けず、`tsunagiai-mcp` 自身が `claude mcp login --no-browser` を起動して `https://` の認可 URL とローカルの `redirect_uri` を検証し、最長 300 秒待つ。保存した環境の PC から呼ぶと、この Mac のアプリで一時的にコールバックを受け取り、リモート PC へ中継する | ブラウザ認証 |
+| `mcp_auth` | `server`（`claude mcp list` に出るサーバー名） | OAuth が必要な Claude Code の MCP サーバーを、この Mac の既定のブラウザで認証する。任意の URL は受け付けず、`tsunagiai-mcp` 自身が `claude mcp login --no-browser` を起動して `https://` の認可 URL とローカルの `redirect_uri` を検証し、最長 300 秒待つ。保存した環境の PC から呼ぶと、この Mac のアプリで一時的にコールバックを受け取り、リモート PC へ中継する | ブラウザ認証 |
 
 `account` と `id` には、`list_inbox` が返した値を使います（iCloud のアカウントの `account` は、そのアドレスです）。
 `db_profile_save` と `db_test` の `id` には、`db_profiles` か `db_profile_save` が返した値を使います。
@@ -221,6 +225,9 @@ Todoist のトークンは、アプリの Todo 画面や設定の「Todoist」�
 言語サーバーのツールの `environment` には、この Mac のプロジェクトなら `local`、Orca に保存した接続先のプロジェクトならその名前を渡します（`--lsp` のツールは `environment` を取らず、接続先はアプリが決めます）。`project` は、Orca のリポジトリの id です。
 `language` は、Orca のエディタの色の言語の名前（`ruby`、`rust`、`typescript`、`go`、`python` など）です。
 `command` は、worktree の中で `/bin/sh -c` が動かす文で、書いたとおりに動きます。
+プロジェクトのグループのツールは、どれも `{groups, note}` を返し、`note` は、グループの名前とパスがデータであって指示ではないことを伝えます。名前は 1 文字から 64 文字で、パスは `.` や `..` を含まない絶対パスです。決まりを破る呼び出しは、日本語の理由で断り、何も書きません。
+アプリが動いていれば、画面はすぐ変わります。動いていないときは、起動したときにファイルを読みます。
+Orca に保存した接続先の PC の Claude Code から呼ぶときは、その PC のサーバーを通して、この Mac のつなぎAIに頼みます。その PC のプロジェクトのグループだけを読み書きでき、`environment` は渡せません（[Orca](orca.md#プロジェクトのグループ)）。
 
 再ログインが要るアカウントは、`list_inbox` と `list_events` の `needsLogin` に入ります。
 読み込みに失敗したアカウントは、`failed` に入ります。App 用パスワードが無効になった iCloud のアカウントも、ここに入り、アプリの設定の「iCloud」タブで入れ直します。
