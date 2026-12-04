@@ -25,6 +25,7 @@ import type { DatabaseRecords } from "./bindings/DatabaseRecords";
 import type { DatabaseCsvSaved } from "./bindings/DatabaseCsvSaved";
 import type { DatabaseSqlRun } from "./bindings/DatabaseSqlRun";
 import type { DatabaseFavorite } from "./bindings/DatabaseFavorite";
+import type { GroupProject } from "./bindings/GroupProject";
 import type { ProjectGroup } from "./bindings/ProjectGroup";
 import type { ProjectLabel } from "./bindings/ProjectLabel";
 import type { DatabaseSchema } from "./bindings/DatabaseSchema";
@@ -740,8 +741,12 @@ export interface Commands {
   project_labels: { args: undefined; result: ProjectLabel[] };
   // A-56: gives a project a label (`text` with the white space at its ends cut, 20 characters at most, and `color`, one of `green`, `blue`, `orange`, `purple`, `red` and `gray`), or takes it away when `text` is empty, and answers all the labels as saved.
   project_label_set: { args: { environment: string | null; project: string; text: string; color: string }; result: ProjectLabel[] };
-  // A-58 (#1928): the groups of the projects of the development screen, of this machine and of every saved environment, as Claude Code made them through `tsunagiai-mcp` (this screen only reads them).
+  // A-58 (#1928, #1949): the groups of the projects of the development screen, of this machine and of every saved environment.
   project_groups: { args: undefined; result: ProjectGroup[] };
+  project_group_update: { args: { name: string; newName: string; color: string }; result: ProjectGroup[] };
+  project_group_create: { args: { name: string; color: string | null; projects: GroupProject[] }; result: ProjectGroup[] };
+  project_group_add_project: { args: { name: string; project: GroupProject }; result: ProjectGroup[] };
+  project_group_remove_project: { args: { name: string; project: GroupProject }; result: ProjectGroup[] };
 }
 
 // The commands that take JSON arguments; `todoist_upload` takes raw bytes (`invokeRaw`).

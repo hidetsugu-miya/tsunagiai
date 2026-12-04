@@ -130,8 +130,12 @@ const answers = {
   database_favorite_set: ({ connection, database, table, on }) => (on ? [{ connection, database, table }] : []),
   // A-56 (#1900): no label on any project; a spec that checks a label gives `project_labels` and mocks `project_label_set`.
   project_labels: [],
-  // A-58 (#1928): no group; a spec that checks one gives `project_groups`.
+  // A-58 (#1928, #1949): no group; a spec that checks one gives `project_groups`.
   project_groups: [],
+  project_group_update: ({ newName, color }) => [{ name: newName.trim(), color, projects: [] }],
+  project_group_create: ({ name, color, projects }) => [{ name: name.trim(), color: color ?? "blue", projects }],
+  project_group_add_project: ({ name, project }) => [{ name: name.trim(), color: "blue", projects: [project] }],
+  project_group_remove_project: () => [],
   project_label_set: ({ environment, project, text, color }) => (text.trim() ? [{ environment, project, text: text.trim(), color }] : []),
   // No orca command: the Orca screen reads once and stops.
   orca_overview: { state: "missing", message: "", target: null, environments: [], rows: [], worktrees: [], projects: [], terminals: [], known: true },

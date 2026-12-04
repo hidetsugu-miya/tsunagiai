@@ -12,6 +12,7 @@
 // While the screen is shown and the window is not hidden, the clock also reads again, every 10 seconds, the files and differences that the panes show, and, while the file pane is shown, what the file pane shows (`rereadFiles`; A-18, A-24, A-27), without a word; the files and the tree of a worktree whose disk is watched and ready (`orca-watch.ts`, A-18) are read when the watch tells a change, not by the clock, which asks only the marks of the tree (A-39).
 // A read in the background swaps the rows in place: the selection and the scroll position stay, and `show()` is never called by it.
 import type { DatabaseProfileView } from "./bindings/DatabaseProfileView";
+import type { GroupProject } from "./bindings/GroupProject";
 import type { OrcaAgent } from "./bindings/OrcaAgent";
 import type { OrcaDeleteEntry } from "./bindings/OrcaDeleteEntry";
 import type { OrcaLocal } from "./bindings/OrcaLocal";
@@ -44,7 +45,7 @@ import { closeDefinition, type DefinitionOpen, type DefinitionQuery, definitions
 import { openAddProject } from "./orca-add.js";
 import { groupDot, openProjectPicker, projectButton } from "./orca-project-picker.js";
 import { labelEditButton, labelKeyOf, labelNode, loadProjectLabels, onProjectLabelsChange, syncLabelEdit } from "./project-labels.js";
-import { type GroupOf, groupKey, groupMap, initProjectGroups, onProjectGroupsChange } from "./project-groups.js";
+import { createProjectGroup, type GroupColor, type GroupOf, groupKey, groupMap, initProjectGroups, onProjectGroupsChange, updateProjectGroup } from "./project-groups.js";
 import { closeTodoTab, initOrcaTodo, openTodoTab as openTaskTab, showTodoTabs, syncOrcaTodo, todoTabsOf, todoTitleOf } from "./orca-todo.js";
 import { todoState } from "./todo-data.js";
 import { loadTodo } from "./todo.js";
@@ -56,7 +57,7 @@ import { closeFile, dirtyIds, discardFiles, filesOf, goTo, hasFileIn, holdFiles,
 import { ensureServer, initLsp, mayAsk, pauseLsp, syncServers } from "./orca-lsp.js";
 import { type FilesMode, filesShown, initOrcaFiles, openFilesAs, openFolders, refreshFiles, rereadChanges, rereadScratchpad, syncFiles, toggleFiles, treeWatch } from "./orca-files.js";
 import { syncFileWatches, unwatched, watchReady } from "./orca-watch.js";
-import { drawProjectTabs, expandGroup, groupedOrder, initProjectTabs, type ProjectTab } from "./orca-project-tabs.js";
+import { closeGroupEdit, drawProjectTabs, type GroupTab, type GroupTabProject, initProjectTabs } from "./orca-project-tabs.js";
 import { type PaneModel, drawTree, editorHostOf, initPaneTree, type TreeModel } from "./orca-pane-tree.js";
 import { applyLocal, findTab, focusedTab, layoutOf, needsSync, type PaneTabs, panesOf, syncPanes } from "./orca-panes.js";
 import { closePeek, drawPeek, initPeek, openPeek, peeking } from "./orca-peek.js";
@@ -137,6 +138,8 @@ let cursor: string | null = null;
 let projectKey: string | null = null;
 // The projects open as tabs of the upper row (A-57), in the order they were opened. The project selected is one of them (a selection adds it); one that the list does not hold yet shows no tab, and is dropped once a list read well lacks it (`forgetProjectTabs`).
 let openProjects: OrcaProjectRef[] = [];
+// The last selected project in each persisted group (`group:{name}`), so clicking a group tab returns to it (A-58).
+const lastProjectInGroup = new Map<string, OrcaProjectRef>();
 // The last selected project saved on disk (`orca-selection.json`, A-8, #1786, with the open projects, A-57).
 let savedSelection: Promise<OrcaSelection | null> | null = null;
 let selectionApplied = false;
@@ -1429,10 +1432,13 @@ function drawScreen() {
   // Before the terminals of the screen are shown, so that a terminal the project selected now owns is not held by the modal.
   syncPeek();
   drawNotice(listShown());
-  if (!listShown()) return pauseLsp();
+  if (!listShown()) {
+    closeGroupEdit();
+    return pauseLsp();
+  }
   drawSearch();
   drawFeed();
-  drawProjectTabs(projectTabs());
+  drawProjectTabs(groupTabs());
   const tabs = projectKey === null ? [] : tabsOf(projectKey);
   drawWork(tabs);
   drawFiles(tabs);
@@ -1800,16 +1806,15 @@ async function maybeRestoreSelection() {
   }
 }
 
-// Makes `key` the selected project, and opens its tab in the upper row when it has none (A-57): a press on a project of the list, on a session of the work, and the pick of the plus all come here.
+// Makes `key` the selected project, and opens its group tab in the upper row when it has none (A-57, A-58): a press on a project of the list, on a session of the work, and the pick of the plus all come here.
 function setProject(key: string | null, persist = true) {
   projectKey = key;
   if (key !== null) {
     selectionApplied = true;
     const place = projectPlace(key);
     if (!openProjects.some((p) => sameProject(p, key, place))) openProjects = [...openProjects, { environment: place, projectKey: key }];
-    // A project that is selected is not hidden in a folded group (A-58).
     const group = groupOfProject(place, key);
-    if (group !== null) expandGroup(group.name);
+    if (group !== null) lastProjectInGroup.set(`group:${group.name}`, { environment: place, projectKey: key });
     if (persist) persistSelection();
   }
 }
@@ -1817,15 +1822,65 @@ function setProject(key: string | null, persist = true) {
 // The group of a project (A-58), or null: the group that has a worktree of the project at one of its paths.
 const groupOfProject = (environment: string | null, key: string): GroupOf | null => groupMap(mix.worktrees).get(groupKey(environment, key)) ?? null;
 
-// The tabs of the upper row (A-57): the open projects the list holds, and the one selected even when it lacks (its name is its key then).
-function projectTabs(): ProjectTab[] {
+// Status priority for aggregating the status of projects in a group tab (highest attention first).
+const STATUS_PRIORITY: readonly OrcaStatus[] = ["question", "failed", "working", "monitoring", "interrupted", "done", "idle"];
+function aggregateStatus(statuses: readonly OrcaStatus[]): OrcaStatus {
+  let best = STATUS_PRIORITY.length - 1;
+  for (const s of statuses) {
+    const idx = STATUS_PRIORITY.indexOf(s);
+    if (idx !== -1 && idx < best) best = idx;
+  }
+  return STATUS_PRIORITY[best];
+}
+
+// The path of a project's main worktree (else its first worktree), used when turning an ungrouped solo tab into a persistent group.
+function projectPathOf(environment: string | null, key: string): string | null {
+  const main = mix.worktrees.find((w) => w.projectKey === key && placeOf(w) === environment && w.isMain);
+  return main?.path ?? mix.worktrees.find((w) => w.projectKey === key && placeOf(w) === environment)?.path ?? null;
+}
+
+// The group tabs of the upper row (A-57, A-58): persisted groups merge their open projects into one tab at the place of the first open project of the group, and each ungrouped open project is a single-project group tab of its own.
+function groupTabs(): GroupTab[] {
   const selected = projectKey === null ? null : projectPlace(projectKey);
-  return openProjects.flatMap((ref) => {
+  const tabs: GroupTab[] = [];
+  const byId = new Map<string, GroupTab>();
+  const map = groupMap(mix.worktrees);
+  for (const ref of openProjects) {
     const project = mix.projects.find((p) => p.key === ref.projectKey && placeOf(p) === ref.environment);
     const on = projectKey !== null && sameProject(ref, projectKey, selected);
-    if (project === undefined && !on) return [];
-    return [{ key: ref.projectKey, environment: ref.environment, name: project?.name ?? ref.projectKey, status: project?.status ?? "idle", selected: on, group: groupOfProject(ref.environment, ref.projectKey) }];
-  });
+    if (project === undefined && !on) continue;
+    const group = map.get(groupKey(ref.environment, ref.projectKey)) ?? null;
+    const id = group !== null ? `group:${group.name}` : `solo:${groupKey(ref.environment, ref.projectKey)}`;
+    const member: GroupTabProject = {
+      key: ref.projectKey,
+      environment: ref.environment,
+      path: projectPathOf(ref.environment, ref.projectKey),
+      name: project?.name ?? ref.projectKey,
+      status: project?.status ?? "idle",
+    };
+    const existing = byId.get(id);
+    if (existing !== undefined) {
+      existing.projects.push(member);
+      if (on) existing.selected = true;
+      continue;
+    }
+    const status =
+      group !== null
+        ? aggregateStatus([member.status, ...mix.projects.filter((p) => map.get(groupKey(placeOf(p), p.key))?.name === group.name).map((p) => p.status)])
+        : member.status;
+    const tab: GroupTab = {
+      id,
+      groupName: group?.name ?? null,
+      name: group?.name ?? member.name,
+      color: group?.color ?? null,
+      status,
+      selected: on,
+      projects: [member],
+    };
+    byId.set(id, tab);
+    tabs.push(tab);
+  }
+  return tabs;
 }
 
 // Drops the tabs of projects that a list read well no longer holds (not the one selected), and saves the change.
@@ -1837,30 +1892,76 @@ function forgetProjectTabs() {
   persistSelection();
 }
 
-// Closes the tab of a project (A-57). Its sessions go on in Orca. When it was the selected one, the tab on its right in the strip (the tabs of a group together) is selected, else the one on its left, else nothing.
-function closeProjectTab(tab: ProjectTab) {
-  const shown = groupedOrder(projectTabs());
-  const at = shown.findIndex((t) => t.key === tab.key && t.environment === tab.environment);
-  openProjects = openProjects.filter((p) => !sameProject(p, tab.key, tab.environment));
+// Selects the last chosen project in `tab` (or its first open project).
+function pickProjectOfGroupTab(tab: GroupTab): string {
+  if (tab.groupName !== null) {
+    const last = lastProjectInGroup.get(tab.id);
+    if (
+      last !== undefined &&
+      (tab.projects.some((p) => p.key === last.projectKey && p.environment === last.environment) ||
+        mix.projects.some((p) => p.key === last.projectKey && placeOf(p) === last.environment && groupOfProject(placeOf(p), p.key)?.name === tab.groupName))
+    ) {
+      return last.projectKey;
+    }
+  }
+  return tab.projects[0].key;
+}
+
+function selectGroupTab(tab: GroupTab) {
+  selectProject(pickProjectOfGroupTab(tab));
+}
+
+// Closes a group tab (A-57, A-58): drops all open project references belonging to it. Its sessions go on in Orca. When it was selected, selection moves to the group tab on its right, else its left, else nothing.
+function closeGroupTab(tab: GroupTab) {
+  const shown = groupTabs();
+  const at = shown.findIndex((t) => t.id === tab.id);
+  const closingKeys = new Set(tab.projects.map((p) => groupKey(p.environment, p.key)));
+  openProjects = openProjects.filter((p) => !closingKeys.has(groupKey(p.environment, p.projectKey)));
   if (tab.selected) {
     started = null;
     const next = shown[at + 1] ?? shown[at - 1];
     if (next === undefined) {
       projectKey = null;
       persistSelection();
-    } else setProject(next.key);
+    } else setProject(pickProjectOfGroupTab(next));
   } else persistSelection();
   draw();
 }
 
-// The plus of the upper row: the projects that are not open, in the order of the list pane's search (the running ones first), drawn as the list pane draws them with its search field, and a pick opens the project's tab and selects it (A-57).
+// Saves a group tab's edited name and color: updates an existing group or creates a persistent group for an ungrouped solo tab.
+async function saveGroupEdit(tab: GroupTab, name: string, color: GroupColor) {
+  const trimmed = name.trim();
+  if (tab.groupName !== null) {
+    await updateProjectGroup(tab.groupName, name, color);
+    if (trimmed !== "" && trimmed !== tab.groupName) {
+      const remembered = lastProjectInGroup.get(`group:${tab.groupName}`);
+      if (remembered !== undefined) {
+        lastProjectInGroup.delete(`group:${tab.groupName}`);
+        lastProjectInGroup.set(`group:${trimmed}`, remembered);
+      }
+    }
+    return;
+  }
+  const projects: GroupProject[] = tab.projects.flatMap((p) => (p.path === null ? [] : [{ environment: p.environment, path: p.path }]));
+  if (projects.length === 0) throw "プロジェクトのパスが見つかりません";
+  await createProjectGroup(name, color, projects);
+  if (trimmed !== "") lastProjectInGroup.set(`group:${trimmed}`, { environment: tab.projects[0].environment, projectKey: tab.projects[0].key });
+}
+
+// The plus of the upper row: the projects that are not open, in the order of the list pane's search (the running ones first), drawn as the list pane draws them with its search field, and a footer button to add a new project (A-38). A pick opens the project's group tab and selects it (A-57, A-58).
 function openProjectMenu(anchor: Element) {
-  const open = new Set(projectTabs().map((t) => groupKey(t.environment, t.key)));
+  const open = new Set(openProjects.map((p) => groupKey(p.environment, p.projectKey)));
   const rows = projectRows();
   const projects = [...rows.filter((p) => !isNotRunning(p)), ...rows.filter(isNotRunning)]
     .filter((p) => !open.has(groupKey(placeOf(p), p.key)))
     .map((p) => ({ key: p.key, name: p.name, environment: placeOf(p), group: groupOfProject(placeOf(p), p.key), label: labelNode(placeOf(p), p.key) }));
-  openProjectPicker(anchor, projects, (p) => selectProject(p.key));
+  const addEnvs = view !== null && view.target !== null && view.environments.includes(view.target) ? [view.target] : [];
+  openProjectPicker(
+    anchor,
+    projects,
+    (p) => selectProject(p.key),
+    () => openAddProject(anchor, addEnvs, () => void load("full", true)),
+  );
 }
 
 // Selects the project and, in it, the tab last selected there, else the first.
@@ -2619,9 +2720,10 @@ export function initOrca() {
   // The places are this Mac and the target when it is a saved environment: those are the lists the screen reads again after the add (A-33).
   add.onclick = () => openAddProject(add, view !== null && view.target !== null && view.environments.includes(view.target) ? [view.target] : [], () => void load("full", true));
   initProjectTabs($("orca-ptabbar"), $("orca-ptabs"), {
-    select: (tab) => selectProject(tab.key),
-    close: closeProjectTab,
+    select: selectGroupTab,
+    close: closeGroupTab,
     plus: openProjectMenu,
+    saveGroup: saveGroupEdit,
   });
   initPaneTree($("orca-panes"), {
     plus: (anchor, pane) => {
@@ -2646,7 +2748,7 @@ export function initOrca() {
   onProjectGroupsChange(() => {
     if (!listShown()) return;
     drawFeed();
-    drawProjectTabs(projectTabs());
+    drawProjectTabs(groupTabs());
   });
   initProjectGroups();
   void loadProjectLabels();
