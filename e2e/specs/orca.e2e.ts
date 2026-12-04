@@ -4988,11 +4988,13 @@ describe("orca: this machine and a saved environment in one list (A-33)", () => 
       expect(await callsOf("orca_terminal_read")).toEqual([]);
       const input = await mock("orca_stream_input", null);
       await selectProject("mac-1");
-      await waitForCalls("orca_stream_terminal", 3);
-      await $(".orca-term .orca-term-box:not([hidden]) .xterm-screen").click();
+      expect((await waitForCalls("orca_stream_terminal", 3))[2]).toMatchObject({ environment: null, handle: "term_mac-1" });
+      await focusWindow();
+      const termScreen = $(".orca-term .orca-term-box:not([hidden]) .xterm-screen");
+      await termScreen.waitForDisplayed();
+      await termScreen.click();
       await browser.keys(["1"]);
       expect(await waitForCalls(input)).toEqual([{ environment: null, handle: "term_mac-1", text: "1", viewport: PANE }]);
-      await focusWindow();
       const viewport = await mock("orca_stream_viewport", null);
       await dragDivider(0.15);
       const sent = await waitForCalls(viewport);
