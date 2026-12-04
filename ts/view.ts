@@ -1,7 +1,6 @@
 // Which part of the window is shown, and the counts on the sidebar buttons (and their sum on the Dock).
 import type { MenuScreen } from "./bindings/MenuScreen";
 import { $ } from "./dom.js";
-import { setFooterCount } from "./footer.js";
 import { showFailure } from "./error-card.js";
 import { invoke } from "./ipc.js";
 import { syncMailClaude } from "./mail-claude.js";
@@ -68,12 +67,10 @@ export async function copyText(text: string, done: string) {
   return true;
 }
 
-// The counts of the sidebar buttons (inbox, calendar, Todo, Slack, Orca) by id (the footer's bell shows the sum of all but Orca's, A-35), the due moments (epoch milliseconds) of the open tasks still ahead, and what was last sent to the Dock badge.
+// The counts of the sidebar buttons (inbox, calendar, Todo, Slack, Orca) by id, the due moments (epoch milliseconds) of the open tasks still ahead, and what was last sent to the Dock badge.
 const navCounts: Record<string, number> = {};
 let upcoming: number[] = [];
 let sentToDock = "0:";
-// The buttons whose counts the footer's bell adds up.
-const FOOTER_IDS = ["nav-mail", "nav-slack", "nav-calendar", "nav-todo"];
 
 // The screen of the menu that each count belongs to. The inbox is always on, so its count is not here.
 const NAV_SCREEN: Record<string, MenuScreen> = { "nav-calendar": "calendar", "nav-todo": "todo", "nav-slack": "slack", "nav-orca": "orca" };
@@ -95,7 +92,7 @@ for (const [id, screen] of Object.entries(NAV_SCREEN)) {
 // The call is skipped when neither the sum nor the moments changed.
 export function setNavCount(id: string, count: number, name: string, kind: string, ahead?: number[], cap = 99) {
   lastCounts.set(id, { count, name, kind, ahead, cap });
-  // The count of a screen that is off is 0, whoever sets it (#680): the footer's bell and the Dock badge add up the counts of the screens that are on only.
+  // The count of a screen that is off is 0, whoever sets it (#680): the Dock badge adds up the counts of the screens that are on only.
   const screen = NAV_SCREEN[id];
   if (screen !== undefined && !screenOn(screen)) {
     count = 0;
@@ -114,5 +111,4 @@ export function setNavCount(id: string, count: number, name: string, kind: strin
   badge.hidden = count === 0;
   badge.textContent = count > cap ? `${cap}+` : String(count);
   b.setAttribute("aria-label", count === 0 ? name : `${name}（${kind} ${count} 件）`);
-  if (FOOTER_IDS.includes(id)) setFooterCount({ mail: navCounts["nav-mail"] ?? 0, slack: navCounts["nav-slack"] ?? 0, calendar: navCounts["nav-calendar"] ?? 0, todo: navCounts["nav-todo"] ?? 0 });
 }

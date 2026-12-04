@@ -25,13 +25,12 @@ describe("the failure cards", () => {
     expect(await count(WARN_CARDS)).toBe(0);
     await expect($(`${CARDS} .error-card-log`)).toHaveText("ログを見る");
     await expect($(`${CARDS} .error-card-close`)).toHaveAttribute("aria-label", "閉じる");
-    // The card is at the bottom right of the window, above the footer.
+    // The card is at the bottom right of the window.
     const place = await browser.execute(() => {
       const card = document.querySelector("#error-cards .error-card")!.getBoundingClientRect();
-      const footer = document.getElementById("footer")!.getBoundingClientRect();
-      return { right: window.innerWidth - card.right, aboveFooter: card.bottom <= footer.top, belowMiddle: card.top > window.innerHeight / 2 };
+      return { right: window.innerWidth - card.right, insideBottom: card.bottom <= window.innerHeight, belowMiddle: card.top > window.innerHeight / 2 };
     });
-    expect(place).toEqual({ right: 16, aboveFooter: true, belowMiddle: true });
+    expect(place).toEqual({ right: 16, insideBottom: true, belowMiddle: true });
   });
 
   it("shows the whole text on the card and writes it to the log without what a script printed on its standard error", async () => {

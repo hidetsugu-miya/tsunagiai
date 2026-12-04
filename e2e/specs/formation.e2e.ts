@@ -49,12 +49,10 @@ describe("development screen: orchestration", () => {
     await expect($("#nav-orca")).toHaveAttribute("aria-current", "page");
   });
 
-  it("has no switch of a mode in the footer, on the development screen too: the bell alone", async () => {
+  it("has no footer and no switch of a mode on the development screen", async () => {
     await $("#nav-orca").click();
     await expect($("#orca")).toBeDisplayed();
-    expect(await browser.execute(() => ["footer-modes", "footer-mode-orca", "footer-mode-formation"].map((id) => document.getElementById(id)))).toEqual([null, null, null]);
-    expect(await browser.execute(() => [...document.querySelectorAll("#footer button")].map((b) => b.id))).toEqual(["footer-bell"]);
-    await expect($("#footer-bell")).toBeDisplayed();
+    expect(await browser.execute(() => ["footer", "footer-bell", "footer-modes", "footer-mode-orca", "footer-mode-formation"].map((id) => document.getElementById(id)))).toEqual([null, null, null, null, null]);
   });
 
   it("starts with the work pane of Orca and the formations and the projects in one list under their headings", async () => {

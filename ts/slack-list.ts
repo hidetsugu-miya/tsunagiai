@@ -29,7 +29,6 @@ import { getSlackWorkspaces, setSlackWorkspaces, slackListVersion } from "./slac
 import { openSlackThread } from "./slack-thread.js";
 import { decorateAvatar, loadIcons, slackMs, workspaceColor } from "./slack-view.js";
 import { toast } from "./toast.js";
-import { drawUnreadPane } from "./unread-pane.js";
 import { type Notice, setNotice, showFailure } from "./error-card.js";
 import { setNavCount, show } from "./view.js";
 
@@ -369,23 +368,6 @@ function rowOf(m: TimelineMessage, key: string, grouped: boolean, open?: (m: Tim
   return row;
 }
 
-// The unread messages held, for the pane of the footer (A-35).
-// None while Slack is off in the menu (A-50).
-export const unreadMessages = () => (screenOn("slack") ? (timeline?.messages ?? []).filter((m) => m.unread) : []);
-
-// What the buttons of a row of the pane of the footer do (A-35): "既読にする" (`readOne`) and "ウォッチ" (`watchThread`), and whether "既読にする" changes something (`readable`).
-export const readableMessage = (m: TimelineMessage) => readable(m);
-export const readUnreadMessage = (m: TimelineMessage) => readOne(m);
-export const watchUnreadMessage = (m: TimelineMessage) => watchThread(m);
-
-// What the pane of the footer does for a message (A-35): the same as pressing its row (S-6, S-8).
-export function openUnreadMessage(m: TimelineMessage) {
-  closeSlackChannel();
-  setScreen("slack");
-  readRow(m);
-  openSlackThread(m);
-}
-
 // Opens the thread of a row and reads it (S-6, S-8). The second click of a double click on "既読にする" lands here when the row moved under the pointer: it opens nothing.
 function openRow(m: TimelineMessage, e: MouseEvent) {
   if (e.detail > 1 && Date.now() - lastCheckAt < DOUBLE_CLICK_MS) return;
@@ -439,41 +421,6 @@ function readRow(m: TimelineMessage) {
   const watch = m.watch ? seeWatched(m) : undefined;
   const replies = seeReplies(m);
   return { mark, done: Promise.allSettled([mark, watch, replies]) };
-}
-
-// Whether pressing "既読にする" changes something (the pane of the footer draws it only then, A-35): its position can be set (the token may write it) and it has an unread message, or it has unread replies, or it is a watched thread that was read and has new replies.
-function readable(m: TimelineMessage) {
-  if (m.unreadReplies) return true;
-  if (!m.watch) return m.unread && canWrite(m.teamId, m.channel, m.channelKind);
-  if (m.watch.newReplies > 0 || m.watch.uncounted) return true;
-  return m.watch.status === "ok" && !!m.watch.unreadTo && canWrite(m.teamId, m.channel, m.channelKind);
-}
-
-// "既読にする": it reads the row without opening the thread. The position of the channel is one, so the older rows of the channel are read too (as S-8 says for a press on the row).
-// Rust's cache makes the list again once every request is done, whatever they answered, so that the badge and the counts are Rust's (nothing is asked of Slack). A request that fails is told, and the row comes back with the list.
-async function readOne(m: TimelineMessage) {
-  // No answer is used while the requests are on their way (as for S-9): one that began before could bring the row back.
-  changing++;
-  loadSeq++;
-  lastCheckAt = Date.now();
-  let failed = false;
-  let otherFailed = false;
-  try {
-    const { mark, done } = readRow(m);
-    draw();
-    try {
-      await mark;
-    } catch {
-      failed = true;
-    }
-    otherFailed = (await done).some((r) => r.status === "rejected");
-  } finally {
-    changing--;
-    runPendingResync();
-  }
-  if (failed) showFailure("slack-list", "既読を Slack に送れませんでした");
-  else if (otherFailed) showFailure("slack-list", "既読にできませんでした");
-  load(true);
 }
 
 // "既読にする" of a channel (S-15): the channel's position goes to its newest unread message (all of them, also those past the 10 listed) and every thread of the channel with unread replies is seen up to its newest reply (S-14). Nothing is opened.
@@ -877,7 +824,6 @@ function drawPending() {
 
 // Draws the list's parts when the list is on screen; it is drawn from what is held when it is shown (`revealSlackList`).
 function draw() {
-  drawUnreadPane();
   drawSide();
   redrawSlackChannel();
   drawNotice();

@@ -51,12 +51,9 @@ const tickMs = () => periodMs("calendarNotice", TICK_MS);
 const keyOf = ({ event: e, stage }: EventNotice) => `${e.account}\n${e.calendarId}\n${e.eventId}\n${e.start}\n${stage}`;
 
 // How long to the start, or since it: 「5 分後」, 「開始」, 「開始から 3 分」.
-export const leftText = ({ minutes, started }: EventNotice) => (!started ? `${minutes} 分後` : minutes === 0 ? "開始" : `開始から ${minutes} 分`);
+const leftText = ({ minutes, started }: EventNotice) => (!started ? `${minutes} 分後` : minutes === 0 ? "開始" : `開始から ${minutes} 分`);
 
 const whenText = (n: EventNotice) => `${leftText(n)} · ${hhmm(n.event.startMin)}–${hhmm(n.event.endMin)}`;
-
-// The events whose card is shown now, for the rows of the pane of the notices (A-35).
-export const shownNotices = () => [...cards.values()].map((c) => c.n);
 
 const showCount = () => setNavCount("nav-calendar", cards.size, "カレンダー", "予定");
 
@@ -68,8 +65,8 @@ function press(key: string, end: string) {
   if (end) void invoke("calendar_notice_press", { key, end }).catch((e) => logError("calendar-notice", e));
 }
 
-// 「予定を開く」 of a card, and of the row of the pane (A-35): takes the card and the count off, and opens the detail of the event on the calendar.
-export function openNoticeEvent(n: EventNotice) {
+// 「予定を開く」 of a card: takes the card and the count off, and opens the detail of the event on the calendar.
+function openNoticeEvent(n: EventNotice) {
   press(keyOf(n), n.event.end);
   openCalendarEvent(n.event);
 }
