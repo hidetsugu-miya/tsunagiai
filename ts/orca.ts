@@ -1,5 +1,5 @@
-// The Orca screen (A-6, A-8, A-12, A-16, A-17, A-18, A-27): two panes, and the file pane on the right (orca-files.ts, with the history of A-27 in orca-history.ts) when it is shown. The list pane is the projects (a repository of this machine or of a saved environment), each with the rows of its worktrees;
-// the work pane has the sessions of the selected project as tabs, and each tab is a terminal (orca-terminal.ts). The work pane is split into panes (A-17), each with its tabs and its terminal; Rust holds how it is split for each project (orca-panes.ts), and the selected tab is the one shown in the pane that has the focus.
+// The Orca screen (A-6, A-8, A-12, A-16, A-17, A-18, A-27, A-57): two panes, and the file pane on the right (orca-files.ts, with the history of A-27 in orca-history.ts) when it is shown. The list pane is the projects (a repository of this machine or of a saved environment), each with the rows of its worktrees;
+// the right side has a row of tabs of the open projects over the work pane and the file pane (A-57, orca-project-tabs.ts; a selection opens a project's tab), and the work pane has the sessions of the selected project as tabs, and each tab is a terminal (orca-terminal.ts). The work pane is split into panes (A-17), each with its tabs and its terminal; Rust holds how it is split for each project (orca-panes.ts), and the selected tab is the one shown in the pane that has the focus.
 // A file opened from the file pane is a tab of the strip too, with its editor (orca-editor.ts) in the pane where a terminal would be, and so is the difference of a file from HEAD (A-24, orca-diff.ts), from the menu of the file's row, or of a file of a commit (A-27), from the history, and the definition of a name of the editor (A-34, orca-definition.ts), one tab for a project, that opens in a pane under the pane of the editor, and so are a table and the SQL of a database from the database part of the file pane (A-43, orca-database-tabs.ts).
 // The plus right after the tabs of a pane's strip starts Claude or another AI CLI of the place (A-16), or opens a terminal, in a worktree of the selected project, and the new tab is selected once it is listed. Nothing about a session is kept here.
 // A saved environment streams the list (`orca_stream_open`: Orca sends each change, and Rust reads the worktrees again every 10 seconds and after a switch of the branch) and nothing here reads it by the clock. This machine's Orca streams it too once the owner has paired the app with it (the card 「このマシンの Orca」 of the settings, `ts/orca-pairing-settings.ts`, which calls `pairingChanged`), also while a saved environment is the target: each place has its stream (A-33);
@@ -17,6 +17,7 @@ import type { OrcaDeleteEntry } from "./bindings/OrcaDeleteEntry";
 import type { OrcaLocal } from "./bindings/OrcaLocal";
 import type { OrcaOverview } from "./bindings/OrcaOverview";
 import type { OrcaProject } from "./bindings/OrcaProject";
+import type { OrcaProjectRef } from "./bindings/OrcaProjectRef";
 import type { OrcaRow } from "./bindings/OrcaRow";
 import type { OrcaSelection } from "./bindings/OrcaSelection";
 import type { OrcaStarted } from "./bindings/OrcaStarted";
@@ -53,6 +54,7 @@ import { closeFile, dirtyIds, discardFiles, filesOf, goTo, hasFileIn, holdFiles,
 import { ensureServer, initLsp, mayAsk, pauseLsp, syncServers } from "./orca-lsp.js";
 import { type FilesMode, filesShown, initOrcaFiles, openFilesAs, openFolders, refreshFiles, rereadChanges, rereadScratchpad, syncFiles, toggleFiles, treeWatch } from "./orca-files.js";
 import { syncFileWatches, unwatched, watchReady } from "./orca-watch.js";
+import { drawProjectTabs, initProjectTabs, type ProjectTab } from "./orca-project-tabs.js";
 import { type PaneModel, drawTree, editorHostOf, initPaneTree, type TreeModel } from "./orca-pane-tree.js";
 import { applyLocal, findTab, focusedTab, layoutOf, needsSync, type PaneTabs, panesOf, syncPanes } from "./orca-panes.js";
 import { closePeek, drawPeek, initPeek, openPeek, peeking } from "./orca-peek.js";
@@ -131,7 +133,9 @@ let searchOpen = false;
 let cursor: string | null = null;
 // The project selected (its key; null: none). Its tab selected is the one shown in the pane of its layout that has the focus (`selectedTab`).
 let projectKey: string | null = null;
-// The last selected project saved on disk (`orca-selection.json`, A-8, #1786).
+// The projects open as tabs of the upper row (A-57), in the order they were opened. The project selected is one of them (a selection adds it); one that the list does not hold yet shows no tab, and is dropped once a list read well lacks it (`forgetProjectTabs`).
+let openProjects: OrcaProjectRef[] = [];
+// The last selected project saved on disk (`orca-selection.json`, A-8, #1786, with the open projects, A-57).
 let savedSelection: Promise<OrcaSelection | null> | null = null;
 let selectionApplied = false;
 // The projects with a working session, in the order they entered that group. A read does not reorder them (the project list of the read is newest first by activity, which moves with the work); one that starts to work is put first, one that stops leaves the group.
@@ -1337,6 +1341,7 @@ function settle() {
   }
   void forgetTitles();
   claimStarted();
+  forgetProjectTabs();
   void maybeRestoreSelection();
 }
 
@@ -1427,6 +1432,7 @@ function drawScreen() {
   if (!listShown()) return pauseLsp();
   drawSearch();
   drawFeed();
+  drawProjectTabs(projectTabs());
   const tabs = projectKey === null ? [] : tabsOf(projectKey);
   drawWork(tabs);
   drawFiles(tabs);
@@ -1741,6 +1747,13 @@ function saveSelection(selection: OrcaSelection | null) {
   void invoke("orca_selection_set", { selection }).catch((e) => logError("orca", e));
 }
 
+// Saves the project selected with the projects open (A-57); none selected saves nothing selected.
+function persistSelection() {
+  saveSelection(projectKey === null ? null : { kind: "project", environment: projectPlace(projectKey), projectKey, openProjects });
+}
+
+const sameProject = (a: OrcaProjectRef, key: string, environment: string | null) => a.projectKey === key && a.environment === environment;
+
 function readSavedSelection(): Promise<OrcaSelection | null> {
   if (savedSelection === null) {
     savedSelection = invoke("orca_selection_get").catch((e) => {
@@ -1768,22 +1781,71 @@ async function maybeRestoreSelection() {
   const found = mix.projects.some((p) => p.key === saved.projectKey && placeOf(p) === saved.environment);
   if (found) {
     selectionApplied = true;
+    openProjects = saved.openProjects ?? [];
     setProject(saved.projectKey, false);
     draw();
     return;
   }
   if (view?.state === "missing" || (listRead(saved.environment) && mix.projects.length > 0)) {
     selectionApplied = true;
+    openProjects = saved.openProjects ?? [];
   }
 }
 
-// Makes `key` the selected project.
+// Makes `key` the selected project, and opens its tab in the upper row when it has none (A-57): a press on a project of the list, on a session of the work, and the pick of the plus all come here.
 function setProject(key: string | null, persist = true) {
   projectKey = key;
   if (key !== null) {
     selectionApplied = true;
-    if (persist) saveSelection({ kind: "project", environment: projectPlace(key), projectKey: key });
+    const place = projectPlace(key);
+    if (!openProjects.some((p) => sameProject(p, key, place))) openProjects = [...openProjects, { environment: place, projectKey: key }];
+    if (persist) persistSelection();
   }
+}
+
+// The tabs of the upper row (A-57): the open projects the list holds, and the one selected even when it lacks (its name is its key then).
+function projectTabs(): ProjectTab[] {
+  const selected = projectKey === null ? null : projectPlace(projectKey);
+  return openProjects.flatMap((ref) => {
+    const project = mix.projects.find((p) => p.key === ref.projectKey && placeOf(p) === ref.environment);
+    const on = projectKey !== null && sameProject(ref, projectKey, selected);
+    if (project === undefined && !on) return [];
+    return [{ key: ref.projectKey, environment: ref.environment, name: project?.name ?? ref.projectKey, status: project?.status ?? "idle", selected: on }];
+  });
+}
+
+// Drops the tabs of projects that a list read well no longer holds (not the one selected), and saves the change.
+function forgetProjectTabs() {
+  const selected = projectKey === null ? null : projectPlace(projectKey);
+  const kept = openProjects.filter((ref) => !listRead(ref.environment) || mix.projects.some((p) => p.key === ref.projectKey && placeOf(p) === ref.environment) || (projectKey !== null && sameProject(ref, projectKey, selected)));
+  if (kept.length === openProjects.length) return;
+  openProjects = kept;
+  if (projectKey !== null) persistSelection();
+}
+
+// Closes the tab of a project (A-57). Its sessions go on in Orca. When it was the selected one, the tab on its right is selected, else the one on its left, else nothing.
+function closeProjectTab(tab: ProjectTab) {
+  const shown = projectTabs();
+  const at = shown.findIndex((t) => t.key === tab.key && t.environment === tab.environment);
+  openProjects = openProjects.filter((p) => !sameProject(p, tab.key, tab.environment));
+  if (tab.selected) {
+    started = null;
+    const next = shown[at + 1] ?? shown[at - 1];
+    if (next === undefined) {
+      projectKey = null;
+      saveSelection(null);
+    } else setProject(next.key);
+  } else persistSelection();
+  draw();
+}
+
+// The plus of the upper row: the projects that are not open, narrowed by a field, and a pick opens the project's tab and selects it (A-57).
+function openProjectMenu(anchor: Element) {
+  const open = new Set(projectTabs().map((t) => `${t.environment ?? ""}\n${t.key}`));
+  const items: MenuItem[] = mix.projects
+    .filter((p) => !open.has(`${placeOf(p) ?? ""}\n${p.key}`))
+    .map((p) => ({ label: p.name, color: "var(--accent)", current: false, tag: placeOf(p) ?? undefined, pick: () => selectProject(p.key) }));
+  openMenu(anchor, items, { search: { label: "プロジェクトを絞り込む", empty: "該当するプロジェクトがありません" } });
 }
 
 // Selects the project and, in it, the tab last selected there, else the first.
@@ -2428,7 +2490,7 @@ export function initOrca() {
     failed: (e) => showFailure("orca", e),
   });
   initSplit($("orca"), $("orca-split"), { side: "left", min: 0.15, max: 0.5, initial: 0.19, property: "--list-w" });
-  initSplit($("orca"), $("orca-files-split"), { side: "right", min: 0.15, max: 0.4, initial: 0.22, property: "--files-w" });
+  initSplit($("orca-session"), $("orca-files-split"), { side: "right", min: 0.15, max: 0.4, initial: 0.22, property: "--files-w" });
   initOrcaEditor({
     changed: draw,
     error: (e) => showFailure("orca", e),
@@ -2541,6 +2603,11 @@ export function initOrca() {
   const add = $("orca-add");
   // The places are this Mac and the target when it is a saved environment: those are the lists the screen reads again after the add (A-33).
   add.onclick = () => openAddProject(add, view !== null && view.target !== null && view.environments.includes(view.target) ? [view.target] : [], () => void load("full", true));
+  initProjectTabs($("orca-ptabbar"), $("orca-ptabs"), {
+    select: (tab) => selectProject(tab.key),
+    close: closeProjectTab,
+    plus: openProjectMenu,
+  });
   initPaneTree($("orca-panes"), {
     plus: (anchor, pane) => {
       focusPane(pane);

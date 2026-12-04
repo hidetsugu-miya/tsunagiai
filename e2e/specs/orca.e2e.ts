@@ -449,7 +449,7 @@ describe("orca", () => {
     await expectCount(0);
   });
 
-  it("has the list on the left with a header of 32px level with the tab bar, the divider, and an empty work pane at the start", async () => {
+  it("has the list on the left with a header of 32px level with the row of project tabs, the divider, and an empty work pane at the start", async () => {
     await openOrca();
     const box = await browser.execute(() => {
       const r = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
@@ -468,6 +468,9 @@ describe("orca", () => {
         plusHeight: r(".orca-plus").height,
         headerTop: r("#orca-header").top,
         tabsTop: r(".orca-tabbar").top,
+        projectsTop: r("#orca-ptabbar").top,
+        projectsBottom: r("#orca-ptabbar").bottom,
+        projectsHeight: r("#orca-ptabbar").height,
         buttons: [...document.querySelectorAll("#orca-header button")].map((b) => b.getBoundingClientRect().height),
       };
     });
@@ -476,7 +479,10 @@ describe("orca", () => {
     expect(box.share).toBeCloseTo(0.19, 2);
     expect(box.header).toBe(44);
     expect(box.tabs).toBe(44);
-    expect(box.tabsTop).toBe(box.headerTop);
+    // A-57: the row of project tabs is level with the header of the list, and the tab bar of the sessions is the row under it.
+    expect(box.projectsHeight).toBe(44);
+    expect(box.projectsTop).toBe(box.headerTop);
+    expect(box.tabsTop).toBe(box.projectsBottom);
     expect(box.buttons).toEqual([28]);
     // No label, no 「新規」 and no reload button: the button of the list (A-23) is the only one in the header.
     expect(await count("#orca-heading")).toBe(0);
@@ -6497,5 +6503,135 @@ describe("orca: the state of a dispatched child", () => {
     await expect($("#nav-orca")).toHaveAttribute("aria-label", "開発（確認待ち 1 件）");
     await expect($("#orca-bell-count")).toHaveText("1");
     expect(await marked()).toBe(false);
+  });
+});
+
+// A-57: the upper row of the right side has a tab for each project that is open; the tab bar of the sessions and the icons of the file pane are the row under it.
+describe("orca: project tabs (A-57)", () => {
+  const ptab = (repo: string) => `#orca-ptabs .orca-ptab[data-project="proj_${repo}"]`;
+  const ptabNames = () => textsOf("#orca-ptabs .orca-ptab-title");
+  const selectedProjectTab = () => $('#orca-ptabs [role="tab"][aria-selected="true"]');
+  // The selection that the screen saved last.
+  const lastSaved = async () => ((await callsOf("orca_selection_set")) as { selection: { projectKey: string; environment: string | null; openProjects: { environment: string | null; projectKey: string }[] } | null }[]).at(-1)!.selection;
+  const keysOf = (...repos: string[]) => repos.map((repo) => ({ environment: null, projectKey: `proj_${repo}` }));
+
+  it("has no tab at the start, and a plus that opens the list of the projects", async () => {
+    await openOrca();
+    expect(await count("#orca-ptabs .orca-ptab")).toBe(0);
+    await expect($("#orca-ptabs")).toHaveAttribute("role", "tablist");
+    await expect($(".orca-pplus")).toHaveAttribute("aria-label", "プロジェクトを開く");
+    await expect($(".orca-pplus")).toHaveAttribute("aria-haspopup", "menu");
+  });
+
+  it("opens a tab for each project that is selected, with its name, and selects the one that is pressed", async () => {
+    await openOrca();
+    await mock("orca_selection_set");
+    await pickProject("example-app");
+    await pickProject("example-api");
+    expect(await ptabNames()).toEqual(["example-app", "example-api"]);
+    await expect(selectedProjectTab()).toHaveText("example-api");
+    // A project that is selected again has no second tab.
+    await pickProject("example-app");
+    expect(await ptabNames()).toEqual(["example-app", "example-api"]);
+    await expect(selectedProjectTab()).toHaveText("example-app");
+    // The icon of a tab is the status of its project: example-app works, example-api waits.
+    expect(await browser.execute(() => [...document.querySelectorAll("#orca-ptabs .orca-ptab .orca-ic")].map((i) => i.getAttribute("data-status")))).toEqual(["working", "question"]);
+    // A press on a tab selects its project, and the list and the session tabs follow.
+    await $(`${ptab("example-api")} .orca-ptab-btn`).click();
+    await expect(selectedProjectTab()).toHaveText("example-api");
+    await expect($('#orca-list .orca-project[data-key="proj_example-api"]')).toHaveAttribute("aria-pressed", "true");
+    await expect(selectedTab()).toHaveText(expect.stringContaining("Fix the parser"));
+    expect(await lastSaved()).toEqual({ kind: "project", environment: null, projectKey: "proj_example-api", openProjects: keysOf("example-app", "example-api") });
+  });
+
+  it("opens the tab of a session that is pressed in the work of the bell, and selects its tab", async () => {
+    await openOrca();
+    await $("#orca-bell").click();
+    await $("#orca-feed .orca-active").click();
+    await expect(selectedProjectTab()).toBeDisplayed();
+    expect(await count("#orca-ptabs .orca-ptab")).toBe(1);
+    // The bell changes the list only: the tabs of the right side stay, and so do the session tabs.
+    await $("#orca-bell").click();
+    await expect($("#orca-bell")).toHaveAttribute("aria-pressed", "false");
+    expect(await count("#orca-ptabs .orca-ptab")).toBe(1);
+    await expect(selectedTab()).toBeDisplayed();
+  });
+
+  it("closes a tab with its button, selects the tab on its right (else its left), and clears the selection when none is left", async () => {
+    await openOrca();
+    await pickProject("example-app");
+    await pickProject("example-api");
+    await pickProject("example-lib");
+    await mock("orca_selection_set");
+    // A tab that is not selected closes with no change of the selection.
+    await $(`${ptab("example-app")} .orca-ptab-close`).click();
+    expect(await ptabNames()).toEqual(["example-api", "example-lib"]);
+    await expect(selectedProjectTab()).toHaveText("example-lib");
+    expect(await lastSaved()).toEqual({ kind: "project", environment: null, projectKey: "proj_example-lib", openProjects: keysOf("example-api", "example-lib") });
+    // The selected one: the tab on its left, as none is on its right.
+    await $(`${ptab("example-lib")} .orca-ptab-close`).click();
+    await expect(selectedProjectTab()).toHaveText("example-api");
+    await expect($('#orca-list .orca-project[data-key="proj_example-api"]')).toHaveAttribute("aria-pressed", "true");
+    await $(`${ptab("example-api")} .orca-ptab-close`).click();
+    expect(await count("#orca-ptabs .orca-ptab")).toBe(0);
+    await expect($(".orca-empty")).toHaveText("プロジェクトを選んでください");
+    expect(await lastSaved()).toBeNull();
+  });
+
+  it("opens a project from the plus, narrowing the projects that are not open by a field", async () => {
+    await openOrca();
+    await pickProject("example-app");
+    await mock("orca_selection_set");
+    await browser.execute((id) => {
+      if (window.__e2e_once__(id)) document.querySelector<HTMLElement>(".orca-pplus")!.click();
+    }, onceId());
+    await expect($('.menu[role="menu"]')).toBeDisplayed();
+    expect(await textsOf('.menu[role="menu"] [role="menuitem"]')).toEqual(["example-api", "example-web", "example-lib"]);
+    await pickItem("example-web");
+    expect(await ptabNames()).toEqual(["example-app", "example-web"]);
+    await expect(selectedProjectTab()).toHaveText("example-web");
+    expect(await lastSaved()).toEqual({ kind: "project", environment: null, projectKey: "proj_example-web", openProjects: keysOf("example-app", "example-web") });
+  });
+
+  it("restores the tabs that were open and the one that was selected, and reads a file of an older version as one tab", async () => {
+    await openOrca(orcaOverview(sample(), worktrees()), { orca_selection_get: { kind: "project", environment: null, projectKey: "proj_example-api", openProjects: keysOf("example-app", "example-api", "example-lib") } });
+    await expect(selectedProjectTab()).toHaveText("example-api");
+    expect(await ptabNames()).toEqual(["example-app", "example-api", "example-lib"]);
+    await openOrca(orcaOverview(sample(), worktrees()), { orca_selection_get: { kind: "project", environment: null, projectKey: "proj_example-api" } });
+    await expect(selectedProjectTab()).toHaveText("example-api");
+    expect(await ptabNames()).toEqual(["example-api"]);
+  });
+
+  it("drops a tab whose project the list no longer holds", async () => {
+    await openOrca(orcaOverview(sample(), worktrees()), { orca_selection_get: { kind: "project", environment: null, projectKey: "proj_example-api", openProjects: [...keysOf("example-app"), { environment: null, projectKey: "proj_gone" }, ...keysOf("example-api")] } });
+    await expect(selectedProjectTab()).toHaveText("example-api");
+    expect(await ptabNames()).toEqual(["example-app", "example-api"]);
+  });
+
+  it("puts the session tabs and the icons of the file pane in the row under the project tabs", async () => {
+    await openOrca();
+    await pickProject("example-app");
+    const rows = () =>
+      browser.execute(() => {
+        const r = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
+        return { projects: r("#orca-ptabbar"), tabs: r(".orca-tabbar"), plus: r(".orca-pplus"), modes: r(".orca-tabbar .orca-tab-modes"), work: r("#orca-work"), session: r("#orca-session") };
+      });
+    const closed = await rows();
+    // The row of project tabs reaches across the work pane and the file pane, and the plus is in it.
+    expect(closed.projects.left).toBe(closed.session.left);
+    expect(closed.projects.right).toBe(closed.session.right);
+    expect(closed.tabs.top).toBe(closed.projects.bottom);
+    expect(closed.plus.bottom).toBeLessThanOrEqual(closed.projects.bottom);
+    expect(closed.modes.top).toBeGreaterThanOrEqual(closed.tabs.top);
+    expect(closed.work.top).toBe(closed.projects.bottom);
+    await filesToggle().click();
+    await expect($("#orca-files")).toBeDisplayed();
+    const open = await browser.execute(() => {
+      const r = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
+      return { projects: r("#orca-ptabbar"), tabs: r(".orca-tabbar"), files: r("#orca-files-bar") };
+    });
+    expect(open.projects.right).toBe(closed.projects.right);
+    expect(open.files.top).toBe(open.tabs.top);
+    expect(open.files.top).toBe(open.projects.bottom);
   });
 });

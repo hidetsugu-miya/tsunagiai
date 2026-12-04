@@ -745,7 +745,11 @@
         </div>
       </aside>
       <div id="orca-split" class="split-bar" role="separator" aria-orientation="vertical" aria-label="一覧の幅" aria-valuemin="15" aria-valuemax="50" aria-valuenow="19" tabindex="0"><span></span></div>
-      <div id="orca-session">
+      <div id="orca-session" class="split-main">
+      <div id="orca-ptabbar" data-tauri-drag-region>
+        <div id="orca-ptabs" role="tablist" aria-label="プロジェクト"></div>
+      </div>
+      <div id="orca-body">
       <div id="orca-work">
         <div id="orca-panes"></div>
         <div id="orca-stash" hidden></div>
@@ -821,6 +825,7 @@
           </section>
         </div>
       </aside>
+      </div>
       </div>
     </section>
     <aside id="resource-pane" aria-label="リソース" hidden>
