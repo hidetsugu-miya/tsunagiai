@@ -18,7 +18,7 @@ import type { OrcaSaved } from "../../ts/bindings/OrcaSaved";
 import type { PaneLayout } from "../../ts/bindings/PaneLayout";
 import type { PaneNode } from "../../ts/bindings/PaneNode";
 import { type GivenFile, callsOf, copiedTexts, count, huge, note, databaseCell, databaseColumn, databaseProfile, databaseRecords, databaseSchema, databaseSchemaTable, databaseSqlResult, databaseSqlRun, databaseSqlStatement, databaseStructure, databaseTable, emitEvent, fontSettings, holds, mock, onceId, orcaRow, orcaTerminal, orcaWorktree, popoutTab, rejects, release, sendFiles, sendPopout, sendStream, stubClipboard, textsOf, timers, waitForCalls, waitForCard, waitForCount, CARDS, CARD } from "../support";
-import { blurEditor, caretOffset, charBoxes, claudeTab, CONTENT, editorText, filesToggle, onThisMachine, openOrca, orcaOverview, pickItem, pressEnter, pressFold, pressTab, pressUnfold, project, sample, selectedTab, setCaret, setText, showAgain, streamList, studio, tabOf, tabTitles, typeIn, waitForText, worktrees } from "../orca-support";
+import { blurEditor, caretOffset, charBoxes, claudeTab, CONTENT, editorText, filesToggle, onThisMachine, openOrca, orcaOverview, pickItem, pressEnter, pressFold, pressTab, pressUnfold, sample, selectedTab, selectProject, setCaret, setText, showAgain, streamList, studio, tabOf, tabTitles, typeIn, waitForText, worktrees } from "../orca-support";
 
 // A-18: the file pane and the editor. Rust reads the folders, reads and saves the text, and decides whether a save went through (unit tests); here the screen is checked: what it asks of Rust, and how it draws the answers.
 describe("orca: files and editor (A-18)", () => {
@@ -93,7 +93,7 @@ describe("orca: files and editor (A-18)", () => {
   // The app with the example-app project selected, its Claude session the selected tab, the file pane open and its root read.
   async function openFiles(fixtures: Record<string, unknown> = {}, value = orcaOverview(sample(), worktrees())) {
     await openOrca(value, { orca_terminal_read: ["$"], orca_files_list: root(), orca_files_ignored: rootIgnored, editor_settings: { autosaveMs: 100 }, ...fixtures });
-    await project("example-app").click();
+    await selectProject("example-app");
     await expect(selectedTab()).toBeDisplayed();
     await filesToggle().click();
     await expect($("#orca-files")).toBeDisplayed();
@@ -201,7 +201,7 @@ describe("orca: files and editor (A-18)", () => {
     await openOrca(orcaOverview(sample(), worktrees()), { orca_terminal_read: ["$"], orca_files_list: root(), orca_files_ignored: rootIgnored, editor_settings: { autosaveMs: 100 } });
     expect(await read("TsunagiaiCodeMirror")).toBe(false);
     expect(await read("hljs")).toBe(false);
-    await project("example-app").click();
+    await selectProject("example-app");
     await browser.waitUntil(() => read("Terminal"), { timeoutMsg: "xterm.js was never read" });
     expect(await read("TsunagiaiCodeMirror")).toBe(false);
     expect(await read("hljs")).toBe(false);
@@ -1035,7 +1035,7 @@ describe("orca: files and editor (A-18)", () => {
     expect(hidden.every((b) => !b.inFiles && b.pressed === "false")).toBe(true);
     expect(hidden.map((b) => b.label)).toEqual(["履歴", "言語サーバー", "データベース", "Jira", "Todo", "ファイル"]);
     await mock("orca_files_list", root());
-    await project("example-app").click();
+    await selectProject("example-app");
     await filesToggle().click();
     await expect($("#orca-files")).toBeDisplayed();
     await expect($("#orca-files-split")).toBeDisplayed();
@@ -1081,7 +1081,7 @@ describe("orca: files and editor (A-18)", () => {
   it("moves the focus between the tab strip and the file pane's top row when opening and closing by pressing the mode button", async () => {
     await openOrca(orcaOverview(sample(), worktrees()), { orca_terminal_read: ["$"] });
     await mock("orca_files_list", root());
-    await project("example-app").click();
+    await selectProject("example-app");
     await $(".orca-tabbar [data-tab]").waitForDisplayed();
     // A press from the keyboard is a click on the focused button; the shown terminal would take the keys of WebDriver, so the click is made on the focused button itself.
     const pressFocused = (selector: string) =>
@@ -1102,7 +1102,7 @@ describe("orca: files and editor (A-18)", () => {
 
   it("has the six icons of the parts at the right end of the tab strip while the file pane is hidden, and opens the pane on the part that one names (A-18)", async () => {
     await openOrca(orcaOverview(sample(), worktrees()), { orca_terminal_read: ["$"], orca_files_list: root(), orca_files_ignored: rootIgnored, ...historyFixtures() });
-    await project("example-app").click();
+    await selectProject("example-app");
     await expect(selectedTab()).toBeDisplayed();
     const icons = () =>
       browser.execute(() =>
@@ -1149,14 +1149,14 @@ describe("orca: files and editor (A-18)", () => {
     const two = orcaOverview(sample(), worktrees(), { terminals: [orcaTerminal("example-app", "zsh")] });
     const side = layout({ kind: "split", direction: "row", children: [pane("p1", [claude]), pane("p2", [zsh])], sizes: [0.5, 0.5] }, "p1");
     await openOrca(two, { orca_terminal_read: ["$"], orca_panes: side });
-    await project("example-app").click();
+    await selectProject("example-app");
     await waitForCount(".orca-pane", 2);
     expect(await modeBoxes()).toHaveLength(6);
     await expect($('.orca-pane[data-pane="p1"] .orca-tab-modes')).not.toBeDisplayed();
     await expect($('.orca-pane[data-pane="p2"] .orca-tab-modes')).toBeDisplayed();
     const stacked = layout({ kind: "split", direction: "column", children: [pane("p1", [claude]), pane("p2", [zsh])], sizes: [0.5, 0.5] }, "p1");
     await openOrca(two, { orca_terminal_read: ["$"], orca_panes: stacked });
-    await project("example-app").click();
+    await selectProject("example-app");
     await waitForCount(".orca-pane", 2);
     expect(await modeBoxes()).toHaveLength(6);
     await expect($('.orca-pane[data-pane="p1"] .orca-tab-modes')).toBeDisplayed();
@@ -1167,7 +1167,7 @@ describe("orca: files and editor (A-18)", () => {
     const two = orcaOverview(sample(), worktrees(), { terminals: [orcaTerminal("example-app", "zsh")] });
     const side = layout({ kind: "split", direction: "row", children: [pane("p1", [claude]), pane("p2", [zsh])], sizes: [0.5, 0.5] }, "p1");
     await openOrca(two, { orca_terminal_read: ["$"], orca_panes: side, orca_files_list: root(), orca_files_ignored: rootIgnored });
-    await project("example-app").click();
+    await selectProject("example-app");
     await waitForCount(".orca-pane", 2);
     await expect($('.orca-pane[data-pane="p1"]')).toHaveAttribute("data-focused", "true");
     await expect($('.orca-pane[data-pane="p2"]')).toHaveAttribute("data-focused", "false");
@@ -1655,7 +1655,7 @@ describe("orca: files and editor (A-18)", () => {
   // example-idle is not running (A-8), so the list keeps it under the link until the link is pressed.
   const pickIdle = async () => {
     await $("#orca-list .orca-stopped-toggle").click();
-    await project("example-idle").click();
+    await selectProject("example-idle");
   };
 
   it("shows the main worktree of the selected project when it has no tab, and the selected tab's worktree once a project with a tab is selected", async () => {
@@ -1667,7 +1667,7 @@ describe("orca: files and editor (A-18)", () => {
     await waitForCount("#orca-files-tree .orca-file", 4);
     expect(await callsOf("orca_files_list")).toEqual([{ path: "/work/example-idle", dir: "", ignored: false, environment: null }]);
     const list = await mock("orca_files_list", dirOf("", [["only-b.rs", false]]));
-    await project("example-app").click();
+    await selectProject("example-app");
     await expect($("#orca-files-title")).toHaveText("example-app ・ feat/b");
     expect(await waitForCalls(list)).toEqual([{ path: "/work/example-app-b", dir: "", ignored: false, environment: null }]);
     await browser.waitUntil(async () => (await names()).join() === "only-b.rs", { timeoutMsg: "the tree of the selected tab never showed" });
@@ -1707,7 +1707,7 @@ describe("orca: files and editor (A-18)", () => {
 
   it("reads a saved environment's files with its name", async () => {
     await openOrca(orcaOverview(sample(), worktrees(), studio), { orca_terminal_read: ["$"], orca_files_list: root() });
-    await project("example-app").click();
+    await selectProject("example-app");
     await filesToggle().click();
     await waitForCount("#orca-files-tree .orca-file", 4);
     expect(await callsOf("orca_files_list")).toEqual([{ path: "/work/example-app", dir: "", ignored: false, environment: "Studio" }]);
@@ -2552,7 +2552,7 @@ describe("orca: files and editor (A-18)", () => {
 
   it("sends the path from the worktree of a file in an open folder, and the name of a saved environment (A-44)", async () => {
     await openOrca(orcaOverview(sample(), worktrees(), studio), { orca_terminal_read: ["$"], orca_files_list: root(), orca_files_ignored: rootIgnored, orca_files_changes: [change("src", "changed")] });
-    await project("example-app").click();
+    await selectProject("example-app");
     await filesToggle().click();
     await waitForCount("#orca-files-tree .orca-file", 4);
     await mock("orca_files_list", dirOf("src", [["main.rs", false]]));
@@ -3222,7 +3222,7 @@ describe("orca: files and editor (A-18)", () => {
   const STUDIO = "Studio";
   const openStudioFiles = async () => {
     await openOrca(orcaOverview(sample(), worktrees(), studio), { orca_terminal_read: ["$"], orca_files_list: root(), orca_files_ignored: rootIgnored });
-    await project("example-app").click();
+    await selectProject("example-app");
     await filesToggle().click();
     await waitForCount("#orca-files-tree .orca-file", 4);
   };
@@ -4580,11 +4580,11 @@ describe("orca: files and editor (A-18)", () => {
     await waitForCount("#orca-database .database-item", 2);
     expect(await count("#orca-database .database-favorites")).toBe(0);
     expect(await callsOf("database_favorites")).toEqual([]);
-    await project("example-app").click();
+    await selectProject("example-app");
     expect(await waitForCalls("database_favorites")).toEqual([{ environment: null, project: "proj_example-app" }]);
     await waitForCount("#orca-database .database-fav", 1);
     await mock("database_favorites", []);
-    await project("example-api").click();
+    await selectProject("example-api");
     await waitForCount("#orca-database .database-favorites", 0);
     expect(await callsOf("database_favorites")).toEqual([{ environment: null, project: "proj_example-api" }]);
   });
@@ -4595,11 +4595,11 @@ describe("orca: files and editor (A-18)", () => {
     expect(await favNames()).toEqual(["orders"]);
     expect(await callsOf("database_favorites")).toEqual([{ environment: null, project: "proj_example-app" }]);
     await mock("database_favorites", [audit]);
-    await project("example-api").click();
+    await selectProject("example-api");
     expect(await waitForCalls("database_favorites")).toEqual([{ environment: null, project: "proj_example-api" }]);
     await browser.waitUntil(async () => (await favNames()).join() === "audit", { timeoutMsg: "the favorites of the other project were never drawn" });
     await mock("database_favorites", [orders]);
-    await project("example-app").click();
+    await selectProject("example-app");
     expect(await waitForCalls("database_favorites")).toEqual([{ environment: null, project: "proj_example-app" }]);
     await browser.waitUntil(async () => (await favNames()).join() === "orders", { timeoutMsg: "the favorites of the first project were never drawn again" });
     expect(await callsOf("database_profiles")).toHaveLength(1);
@@ -5392,7 +5392,7 @@ describe("orca: files and editor (A-18)", () => {
     await openOrca(orcaOverview([], [], studioOnly), { orca_files_list: root(), orca_files_ignored: rootIgnored, ...branchFixtures() });
     await waitForCalls("orca_stream_open");
     await sendStream(streamList(sample(), worktrees()));
-    await project("example-app").click();
+    await selectProject("example-app");
     await expect(selectedTab()).toBeDisplayed();
     await filesToggle().click();
     await waitForCount("#orca-files-tree .orca-file", 4);
@@ -5431,7 +5431,7 @@ describe("orca: files and editor (A-18)", () => {
       await openOrca(orcaOverview([], [], { target: "Studio", environments: ["Studio"] }), { orca_terminal_read: ["$"], orca_files_list: root(), orca_files_ignored: rootIgnored, editor_settings: { autosaveMs: 60000 }, ...fixtures });
       await waitForCalls("orca_stream_open");
       await sendStream(streamList(sample(), worktrees()));
-      await project("example-app").click();
+      await selectProject("example-app");
       await expect(selectedTab()).toBeDisplayed();
       await filesToggle().click();
       await waitForCount("#orca-files-tree .orca-file", rows);
@@ -5688,7 +5688,7 @@ describe("orca: drop on the file pane (A-47)", () => {
   // The app with the file pane open, the root read and src open.
   async function openTree() {
     await openOrca(orcaOverview(sample(), worktrees()), { orca_terminal_read: ["$"], orca_files_list: dirOf("", rootEntries), orca_files_ignored: [], orca_files_changes: [], editor_settings: { autosaveMs: 100 } });
-    await project("example-app").click();
+    await selectProject("example-app");
     await filesToggle().click();
     await waitForCount(rows, 3);
     await mock("orca_files_list", dirOf("src", srcEntries));
@@ -6036,7 +6036,7 @@ describe("orca: drop on the file pane (A-47)", () => {
     await mock("orca_drop_taken", ["a.rs"]);
     await drop("empty", [named("a.rs")]);
     await expect(question()).toHaveText(expect.stringContaining("a.rs は example-app/ にもうあります。"));
-    await project("example-api").click();
+    await selectProject("example-api");
     await expect(question()).not.toExist();
     await browser.pause(300);
     expect(await callsOf("orca_drop_file")).toEqual([]);
@@ -6121,7 +6121,7 @@ describe("orca: drop on the file pane (A-47)", () => {
       database_connections: [databaseProfile("p1", "Example direct")],
       database_favorites: [],
     });
-    await project("example-app").click();
+    await selectProject("example-app");
     await waitForCount(".orca-tabs .orca-tab", 2);
     await filesToggle().click();
     await expect($("#orca-files")).toBeDisplayed();

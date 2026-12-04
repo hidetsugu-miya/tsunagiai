@@ -1,5 +1,5 @@
 import { account, callsOf, comment, count, mock, onceId, popoutTab, sendPopout, textsOf, todoData, waitForCalls, waitForCount } from "../support";
-import { filesToggle, openOrca, orcaOverview, pickItem, project, sample, selectedTab, tabOf, worktrees } from "../orca-support";
+import { filesToggle, openOrca, orcaOverview, pickItem, sample, selectedTab, selectProject, tabOf, worktrees } from "../orca-support";
 
 // A-49: the Todo part of the file pane and the tab of a task in the work pane. The tasks are the Todo screen's own (T-1; its reads are the Todo spec's); here the screen is checked: what the part draws from them, what a press opens, and what the tab does.
 describe("orca: the Todo part of the file pane and the tab of a task (A-49)", () => {
@@ -11,7 +11,7 @@ describe("orca: the Todo part of the file pane and the tab of a task (A-49)", ()
   const paneMode = (label: string) => $(`#orca-files-bar [aria-label="${label}"]`);
   async function openFiles(fixtures: Record<string, unknown> = {}) {
     await openOrca(orcaOverview(sample(), worktrees()), { orca_terminal_read: ["$"], orca_files_list: { entries: [], total: 0 }, orca_files_ignored: [], editor_settings: { autosaveMs: 100 }, todoist_load: data(), todoist_comments: [], ...fixtures });
-    await project("example-app").click();
+    await selectProject("example-app");
     await expect(selectedTab()).toBeDisplayed();
     await filesToggle().click();
     await expect($("#orca-files")).toBeDisplayed();

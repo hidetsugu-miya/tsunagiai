@@ -1,5 +1,5 @@
-// The Orca screen (A-6, A-8, A-12, A-16, A-17, A-18, A-27, A-57): two panes, and the file pane on the right (orca-files.ts, with the history of A-27 in orca-history.ts) when it is shown. The list pane is the projects (a repository of this machine or of a saved environment), each with the rows of its worktrees;
-// the right side has a row of tabs of the open projects over the work pane and the file pane (A-57, orca-project-tabs.ts; a selection opens a project's tab), and the work pane has the sessions of the selected project as tabs, and each tab is a terminal (orca-terminal.ts). The work pane is split into panes (A-17), each with its tabs and its terminal; Rust holds how it is split for each project (orca-panes.ts), and the selected tab is the one shown in the pane that has the focus.
+// The Orca screen (A-6, A-8, A-12, A-16, A-17, A-18, A-27, A-57, A-58): two panes, and the file pane on the right (orca-files.ts, with the history of A-27 in orca-history.ts) when it is shown. The list pane shows the working sessions grouped by project group (A-8, A-58), newest change first, with stopped projects collapsed at the bottom;
+// the right side has a row of tabs of the open groups / projects over the work pane and the file pane (A-57, A-58, orca-project-tabs.ts; the `+` opens the project picker), and the work pane has the sessions of the selected group/project as tabs, and each tab is a terminal (orca-terminal.ts). The work pane is split into panes (A-17), each with its tabs and its terminal; Rust holds how it is split for each project or group (orca-panes.ts), and the selected tab is the one shown in the pane that has the focus.
 // A file opened from the file pane is a tab of the strip too, with its editor (orca-editor.ts) in the pane where a terminal would be, and so is the difference of a file from HEAD (A-24, orca-diff.ts), from the menu of the file's row, or of a file of a commit (A-27), from the history, and the definition of a name of the editor (A-34, orca-definition.ts), one tab for a project, that opens in a pane under the pane of the editor, and so are a table and the SQL of a database from the database part of the file pane (A-43, orca-database-tabs.ts).
 // The plus right after the tabs of a pane's strip starts Claude or another AI CLI of the place (A-16), or opens a terminal, in a worktree of the selected project, and the new tab is selected once it is listed. Nothing about a session is kept here.
 // A saved environment streams the list (`orca_stream_open`: Orca sends each change, and Rust reads the worktrees again every 10 seconds and after a switch of the branch) and nothing here reads it by the clock. This machine's Orca streams it too once the owner has paired the app with it (the card 「このマシンの Orca」 of the settings, `ts/orca-pairing-settings.ts`, which calls `pairingChanged`), also while a saved environment is the target: each place has its stream (A-33);
@@ -7,8 +7,6 @@
 // and no more once the `orca` command was found missing (showing the screen reads again). Only the first read, the screen being shown, a change of the target and a read after a failure ask for the environments.
 // The sidebar button's count is the agents that wait for the user plus the notices: the agents that stopped (done, failed, interrupted) while the app ran, until their session is shown on this screen, they run again or they leave the list (the first read of a target only sets the base).
 // While an agent works, the button's icon is yellow and fades slowly; the number that work is only in the button's label.
-// A search field in the row of the heading 「プロジェクト」 (A-19), opened by the magnifier at the right end of the row or by ⌘J, narrows the projects by name.
-// The bell in that row (A-8) switches the list to the work: the sessions of every project, the newest change first, each with the pin and the pencil of its title; while a search text is typed the list is the projects again.
 // While the screen is shown and the window is not hidden, the clock also reads again, every 10 seconds, the files and differences that the panes show, and, while the file pane is shown, what the file pane shows (`rereadFiles`; A-18, A-24, A-27), without a word; the files and the tree of a worktree whose disk is watched and ready (`orca-watch.ts`, A-18) are read when the watch tells a change, not by the clock, which asks only the marks of the tree (A-39).
 // A read in the background swaps the rows in place: the selection and the scroll position stay, and `show()` is never called by it.
 import type { DatabaseProfileView } from "./bindings/DatabaseProfileView";
@@ -32,7 +30,7 @@ import type { PaneOp } from "./bindings/PaneOp";
 import type { PopoutFiles } from "./bindings/PopoutFiles";
 import type { PopoutTab } from "./bindings/PopoutTab";
 import { closeUsagePopup } from "./ai-usage-tiles.js";
-import { $, composing, isMac, partMatcher, tag } from "./dom.js";
+import { $, composing, tag } from "./dom.js";
 import { periodMs } from "./e2e-timers.js";
 import { AGENT_SVG, CHEVRON_SVG, CLAUDE_SVG, CLOSE_SVG, COLUMNS_SVG, COPY_PATH_SVG, POPOUT_SVG, ROWS_SVG, SCRATCHPAD_SVG, TERMINAL_SVG, withClass } from "./icons.js";
 import { invoke } from "./ipc.js";
@@ -116,24 +114,15 @@ let loading = false;
 let lastTry = 0;
 // When the clock last read the files again (`rereadFiles`), or last found the screen or the window hidden: the next read is one period after it.
 let filesAt = Date.now();
-// Whether the list of projects is open (A-23): held in memory only, so the screen is open again when the app starts.
+// Whether the list pane is open (A-23): held in memory only, so the screen is open again when the app starts.
 let listOpen = true;
-// The text of the search field (A-19): the list shows the projects whose name holds it (blank: all of them), and the row the keys are on is `cursor` (a key; one the list does not show leaves the first).
-let query = "";
-// Whether the projects that are not running are listed under the link that follows the running ones (A-8). The search lists them all whatever this is, and clearing it leaves this as it was; in memory only.
+// Whether the projects that are not running are listed under the link at the bottom of the list (A-8); in memory only.
 let stoppedOpen = false;
-// Whether the bell of the heading is pressed (A-8): the list is the work and not the projects. Held in memory only, off at each start of the app.
-let activeOnly = false;
-// The number of the bell: the sidebar button's count, as `drawBadge` found it.
-let badgeCount = 0;
 // The session whose title is being typed in its row (A-8) and the text typed so far: a redraw of the list keeps the field.
 let editing: { id: string; value: string } | null = null;
 // The field of `editing`: a draw of the list moves this very element into the new row, so that the caret, the selection and the focus stay. `redrawing` is true while the list is being drawn: a blur then is the move and no cancel.
 let titleField: HTMLInputElement | null = null;
 let redrawing = false;
-// Whether the search field (A-19) is open: it takes the place of the heading's row. It is closed again when its text is empty and the focus leaves it, or with Escape; while text is kept it stays open.
-let searchOpen = false;
-let cursor: string | null = null;
 // The project selected (its key; null: none). Its tab selected is the one shown in the pane of its layout that has the focus (`selectedTab`).
 let projectKey: string | null = null;
 // Incremented on explicit user navigation (project, group tab, or tab switch) so a launch in flight knows whether the user navigated away.
@@ -474,8 +463,6 @@ export function drawBadge() {
   for (const viewed of viewedPanes()) notified.delete(viewed);
   const waiting = waitingCount + notified.size;
   setNavCount("nav-orca", waiting, "開発", "確認待ち");
-  badgeCount = waiting;
-  drawBell();
   // The number that work is not drawn: the button's icon is yellow and fades, and the label says it (read aloud, and in the tooltip on hover).
   const nav = $("nav-orca");
   const working = workingCount + hereWorking;
@@ -523,28 +510,6 @@ function readFailed(place: string | null) {
   if (view === null) return false;
   if (view.target === place) return view.state === "failed";
   return place === null && here?.state === "failed";
-}
-
-// Whether the list is the work: the bell is pressed and no search text is typed (A-8).
-const activeShown = () => activeOnly && needle() === "";
-
-// The bell of the heading (A-8): pressed while the list is the work, with the number of the sidebar button, and the heading names the list.
-function drawBell() {
-  const bell = $("orca-bell");
-  bell.setAttribute("aria-pressed", String(activeOnly));
-  bell.setAttribute("aria-label", badgeCount === 0 ? "作業中" : `作業中（確認待ち ${badgeCount} 件）`);
-  const count = $("orca-bell-count");
-  count.hidden = badgeCount === 0;
-  count.textContent = String(badgeCount);
-  $("orca-projects-title").textContent = activeShown() ? "作業中" : "プロジェクト";
-}
-
-// The heading's row or the search field shows (A-19), and the clear button of the field shows while something is typed.
-function drawSearch() {
-  drawBell();
-  $("orca-projects-head").hidden = searchOpen;
-  $("orca-search").hidden = !searchOpen;
-  $("orca-search-clear").hidden = query === "";
 }
 
 // The worktrees of the project `key` that the list draws a row for (A-8): the ones that are not archived, the repository's own folder first and then in the order Orca lists them.
@@ -819,13 +784,12 @@ async function loadTitles() {
   draw();
 }
 
-// A project: its name as a heading, and at the right end the chip of its saved environment (it shows no status: the rows of its worktrees do). Under it are the rows of its worktrees (A-8).
-function projectNode(key: string, name: string, environment: string | null, onCursor: boolean, re: RegExp | null) {
+// A project in `#orca-stopped-feed`: its name as a heading, and at the right end the chip of its saved environment (it shows no status: the rows of its worktrees do). Under it are the rows of its worktrees (A-8).
+function projectNode(key: string, name: string, environment: string | null) {
   const wrap = tag("div", "orca-proj");
   // The label of the project (A-56) and the group of the project (A-58) are drawn by the row itself (orca-project-picker.ts, which the popup of the plus draws too).
-  const row = projectButton({ key, name, environment, group: groupOfProject(environment, key), label: labelNode(environment, key) }, re);
+  const row = projectButton({ key, name, environment, group: groupOfProject(environment, key), label: labelNode(environment, key) }, null);
   row.setAttribute("aria-pressed", String(key === pickedProject()));
-  if (onCursor) row.dataset.cursor = "true";
   row.onclick = () => selectProject(key);
   row.oncontextmenu = (e) => {
     e.preventDefault();
@@ -872,25 +836,14 @@ function projectRows(): OrcaProject[] {
   return [...pick(workingOrder), ...rest.filter((p) => p.sessions > 0), ...rest.filter((p) => p.sessions === 0)];
 }
 
-// The search text (A-19), trimmed, and as a regular expression (`partMatcher` of dom.ts: special characters escaped, a case-folded part of a name). The expression is made once for each drawing (null while nothing is typed); its capture group serves `split` below.
-const needle = () => query.trim();
-const matcher = () => partMatcher(query);
-
-// A project that is not running (A-8): the gray dot (nothing works, waits or has stopped there), and no session and no terminal. The selected project is never one, so the row the work pane shows stays in the list.
+// A project that is not running (A-8): the gray dot (nothing works, waits or has stopped there), and no session and no terminal. The selected project is never one, so the row the work pane shows stays out of the stopped list.
 const isNotRunning = (p: OrcaProject) => p.status === "idle" && p.sessions === 0 && p.key !== pickedProject();
 
-// The rows the list shows, the running ones first and then the ones that are not running: the whole list while a search text is typed (the rows whose name holds it), else the running ones alone (the others are in the region under the link, `stoppedRows`).
-function visibleRows(re: RegExp | null) {
-  const rows = projectRows();
-  if (re !== null) return [...rows.filter((r) => !isNotRunning(r)), ...rows.filter(isNotRunning)].filter((r) => re.test(r.name));
-  return rows.filter((r) => !isNotRunning(r));
-}
+// The rows of the region at the bottom of the list: the projects that are not running, while the link is open.
+const stoppedRows = () => (stoppedOpen ? projectRows().filter(isNotRunning) : []);
 
-// The rows of the region at the bottom of the list: the projects that are not running, while the link is open (none while a search text is typed, which lists them in the list itself).
-const stoppedRows = () => (stoppedOpen && needle() === "" && !activeOnly ? projectRows().filter(isNotRunning) : []);
-
-// How many projects are not running, which the link counts (none while a search text is typed, which has no link, and none while the list is the work).
-const stoppedCount = () => (needle() === "" && !activeOnly ? mix.projects.filter(isNotRunning).length : 0);
+// How many projects are not running, which the link counts.
+const stoppedCount = () => mix.projects.filter(isNotRunning).length;
 
 // The link at the bottom of the list (A-8): "› 起動していない N 件" while the others are closed, "起動していないものを隠す" while they are listed under it.
 function stoppedToggle(count: number) {
@@ -907,27 +860,6 @@ function stoppedToggle(count: number) {
   return button;
 }
 
-// The projects the project list shows in visual order (A-8).
-function visibleItems(re: RegExp | null): OrcaProject[] {
-  return visibleRows(re);
-}
-
-// The keys of the rows the keys of the search field can reach, in the order of the list (none while nothing is typed), and the one they are on.
-function reachable(items = visibleItems(matcher())) {
-  if (needle() === "") return [];
-  return items.map((p) => p.key);
-}
-function cursorKey(items = visibleItems(matcher())) {
-  const keys = reachable(items);
-  return cursor !== null && keys.includes(cursor) ? cursor : (keys[0] ?? null);
-}
-
-// The projects of `items`, each with its rows. A list with no running item says it has none only when no project is left out under the link either.
-function projectNodes(re: RegExp | null, items: OrcaProject[], on: string | null): HTMLElement[] {
-  const nodes = items.map((project) => projectNode(project.key, project.name, placeOf(project), project.key === on, re));
-  return nodes.length || stoppedCount() > 0 ? nodes : [emptyNode(needle() === "" ? "プロジェクトがありません" : "一致するプロジェクトがありません")];
-}
-
 // The region at the bottom of the list (A-8): the link, and under it the projects that are not running while it is open. Its scroll position stays.
 function drawStopped() {
   const count = stoppedCount();
@@ -938,7 +870,7 @@ function drawStopped() {
   list.hidden = rows.length === 0;
   const top = list.scrollTop;
   $("orca-stopped-bar").replaceChildren(...(count === 0 ? [] : [stoppedToggle(count)]));
-  list.replaceChildren(...rows.map((r) => projectNode(r.key, r.name, placeOf(r), false, null)));
+  list.replaceChildren(...rows.map((r) => projectNode(r.key, r.name, placeOf(r))));
   list.scrollTop = top;
 }
 
@@ -959,15 +891,11 @@ function drawFeedNow() {
   const rowOf = (p: OrcaProject) => [p.key, p.name, p.status, p.sessions, placeOf(p), labelKeyOf(placeOf(p), p.key), groupOfProject(placeOf(p), p.key)];
   // The rows of the worktrees: their status, their branch and the AI of their newest session.
   const worktreeOf = (w: OrcaWorktree) => [w.path, w.projectKey, placeOf(w), w.branch, w.gitBranch, w.status, w.archived, w.isMain, newestOf(w)?.agent ?? null, newestOf(w) !== undefined];
-  // The rows of the projects, the search expression and the row the keys are on: found once for this drawing.
-  const re = matcher();
-  const items = visibleItems(re);
-  const on = cursorKey(items);
   // The sessions of the work, with what is drawn of each (the time moves by the minute, so it is part of the key).
   const now = Date.now();
-  const sessions = activeShown() ? activeSessions() : [];
+  const sessions = activeSessions();
   const sessionOf = ({ row: r, tab: t }: Active) => [t.id, t.status, t.label, t.title, t.fixed ?? false, r.latest, activeTime(r, now), r.agent ?? null, projectNameOf(r), branchOf(r), r.projectKey, labelKeyOf(placeOf(r), r.projectKey), groupOfProject(placeOf(r), r.projectKey)];
-  const key = JSON.stringify([view?.state ?? null, mix.projects.map(rowOf), mix.worktrees.map(worktreeOf), needle(), on, pickedProject(), pickedAt, stoppedOpen, activeShown(), sessions.map(sessionOf), selectedTab(), editing?.id ?? null]);
+  const key = JSON.stringify([view?.state ?? null, mix.projects.map(rowOf), mix.worktrees.map(worktreeOf), pickedProject(), pickedAt, stoppedOpen, sessions.map(sessionOf), selectedTab(), editing?.id ?? null]);
   if (key === feedKey) return;
   feedKey = key;
   const box = feed();
@@ -978,7 +906,7 @@ function drawFeedNow() {
   const selected = field === null ? null : { start: field.selectionStart, end: field.selectionEnd, direction: field.selectionDirection };
   redrawing = true;
   try {
-    box.replaceChildren(...(activeShown() ? activeNodes(sessions, now) : projectNodes(re, items, on)));
+    box.replaceChildren(...activeNodes(sessions, now));
     box.scrollTop = top;
     drawStopped();
   } finally {
@@ -1538,7 +1466,6 @@ function drawScreen() {
     closeGroupEdit();
     return pauseLsp();
   }
-  drawSearch();
   drawFeed();
   drawProjectTabs(groupTabs());
   const tabs = activeTabs();
@@ -1740,7 +1667,7 @@ function refresh() {
   if (!shown()) syncTerminal();
   syncPeek();
   // The time of the rows of the work moves by the minute, with no read of the list (a streamed list is read by no clock).
-  if (listShown() && activeShown() && !document.hidden) drawFeed();
+  if (listShown() && !document.hidden) drawFeed();
   // The files are read again every period while the screen and the window are shown, whatever the file pane and the list do (streamed or being read).
   if (!shown() || document.hidden) filesAt = Date.now();
   else if (Date.now() - filesAt >= shownMs()) {
@@ -2783,105 +2710,6 @@ function toggleList() {
   }
 }
 
-// ---- the search field (A-19) ----
-
-const searchInput = () => $<HTMLInputElement>("orca-search-input");
-
-// What a change of the text or of the row the keys are on redraws: the field and the list. The work pane does not change with it.
-function drawSearchList() {
-  drawSearch();
-  drawFeed();
-}
-
-// Ends the search: the list is the whole list again (the field stays as it is).
-function clearSearch() {
-  query = "";
-  cursor = null;
-  searchInput().value = "";
-  drawSearchList();
-}
-
-// Opens the field in place of the heading's row, and gives it the focus with its text selected.
-function openSearch() {
-  searchOpen = true;
-  drawSearch();
-  searchInput().focus();
-  searchInput().select();
-}
-
-// Clears the text and shows the heading's row again.
-function closeSearch() {
-  searchOpen = false;
-  clearSearch();
-}
-
-// ⌘J: the list opens if it is closed, and the field opens and takes the focus.
-function focusSearch() {
-  if (!listOpen) toggleList();
-  draw();
-  openSearch();
-}
-
-// ↑ and ↓ move the row the keys are on along the rows the search leaves, and stop at the first and the last.
-function moveCursor(step: number) {
-  const keys = reachable();
-  const at = cursorKey();
-  if (at === null) return;
-  cursor = keys[Math.min(keys.length - 1, Math.max(0, keys.indexOf(at) + step))];
-  drawSearchList();
-  feed().querySelector('[data-cursor="true"]')?.scrollIntoView({ block: "nearest" });
-}
-
-function initSearch() {
-  const input = searchInput();
-  input.oninput = () => {
-    query = input.value;
-    cursor = null;
-    drawSearchList();
-  };
-  input.onkeydown = (e) => {
-    if (composing(e)) return;
-    if (e.key === "Escape") {
-      closeSearch();
-      input.blur();
-    } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-      e.preventDefault();
-      moveCursor(e.key === "ArrowDown" ? 1 : -1);
-    } else if (e.key === "Enter") {
-      const items = visibleItems(matcher());
-      const key = cursorKey(items);
-      const hit = items.find((project) => project.key === key);
-      if (hit !== undefined) selectProject(hit.key);
-    }
-  };
-  // The focus left the field with no text in it: the heading's row comes back. A window that lost the focus keeps the field as the active element, and keeps it open.
-  input.onblur = () =>
-    setTimeout(() => {
-      if (searchOpen && input.value === "" && document.activeElement !== input) closeSearch();
-    }, 0);
-  $("orca-search-open").onclick = openSearch;
-  $("orca-bell").onclick = () => {
-    activeOnly = !activeOnly;
-    drawBell();
-    drawFeed();
-  };
-  $("orca-search-clear").onclick = () => {
-    clearSearch();
-    input.focus();
-  };
-  // Capture phase, so that a terminal or the editor with the focus does not take the key first.
-  document.addEventListener(
-    "keydown",
-    (e) => {
-      if (!listShown() || e.key !== "j" || !(isMac ? e.metaKey : e.ctrlKey) || e.altKey || e.shiftKey || composing(e)) return;
-      e.preventDefault();
-      e.stopPropagation();
-      focusSearch();
-    },
-    true,
-  );
-}
-
 export function initOrca() {
   initOrcaTerminal(
     (e) => showFailure("orca", e),
@@ -3027,7 +2855,6 @@ export function initOrca() {
   );
   // The files and the history of the file pane are read again when the app is activated (A-18, A-27), and by the clock (`refresh`), as nothing watches the disk.
   window.addEventListener("focus", () => shown() && refreshFiles());
-  initSearch();
   const toggle = listToggle("プロジェクト一覧", toggleList);
   toggle.id = "orca-list-toggle";
   drawListToggle(toggle, listOpen);
