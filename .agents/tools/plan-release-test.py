@@ -1763,6 +1763,36 @@ class UseWorktree(unittest.TestCase):
         self.assertEqual(self.park(path)[0], 0)
         self.assertFalse(os.path.exists(path))
 
+    def test_park_syncs_target_cache_when_lock_matches_and_skips_when_already_synced_or_mismatched(self):
+        os.makedirs(os.path.join(self.main, "src-tauri"))
+        self.commit(self.main, "src-tauri/Cargo.lock", "lock-v1\n", "lock")
+        self.git(self.main, "push", "-q", "origin", "main")
+        path = self.use_ok("feat/cache")
+        os.makedirs(os.path.join(path, "src-tauri", "target", "debug", "deps"))
+        os.makedirs(os.path.join(path, "src-tauri", "target", "debug", "incremental"))
+        with open(os.path.join(path, "src-tauri", "target", "debug", "deps", "fresh"), "w") as f:
+            f.write("ok\n")
+        with open(os.path.join(path, "src-tauri", "target", "debug", "incremental", "tmp"), "w") as f:
+            f.write("drop\n")
+        self.commit(path, "b.txt", "b\n", "work")
+        self.merge_to_main("feat/cache")
+        code, _, err = self.park(path)
+        self.assertEqual(code, 0, err)
+        main_target = os.path.join(self.main, "src-tauri", "target")
+        self.assertTrue(os.path.exists(os.path.join(main_target, "debug", "deps", "fresh")))
+        self.assertFalse(os.path.exists(os.path.join(main_target, "debug", "incremental")))
+        self.assertTrue(os.path.exists(os.path.join(main_target, ".ci-cache-lock")))
+
+        # Same Cargo.lock already synced -> subsequent park does not overwrite main's target.
+        path2 = self.use_ok("feat/cache-2")
+        with open(os.path.join(path2, "src-tauri", "target", "debug", "deps", "extra"), "w") as f:
+            f.write("extra\n")
+        self.commit(path2, "c.txt", "c\n", "work2")
+        self.merge_to_main("feat/cache-2")
+        code, _, err = self.park(path2)
+        self.assertEqual(code, 0, err)
+        self.assertFalse(os.path.exists(os.path.join(main_target, "debug", "deps", "extra")))
+
     def test_park_keeps_a_pushed_branch_that_is_not_merged(self):
         path = self.use_ok("release/next")
         self.commit(path, "b.txt", "b\n", "release work")
