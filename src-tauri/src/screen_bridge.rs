@@ -98,11 +98,13 @@ pub enum Request {
     },
     /// Opens a validated OAuth authorization URL in the default browser (A-54): no screen is asked, Rust validates the URL again and calls `tauri_plugin_opener`.
     OpenAuthUrl { url: String },
-    /// Starts a teammate in a project of this Mac (A-59, #1939): no screen is asked, Rust checks it (`teammate::check`) and starts Claude in the project (`teammate::start_here`); the answer's fields are `name` and `project`.
+    /// Starts a teammate in a project of this Mac, or of the saved environment `environment` (A-59, #1939, #1940): no screen is asked, Rust checks it (`teammate::check`) and starts Claude in the project (`teammate::start_here`); the answer's fields are `name` and `project`, and `environment` for a saved environment.
     TeammateStart {
         project: String,
         prompt: String,
         name: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        environment: Option<String>,
     },
 }
 
@@ -214,6 +216,7 @@ pub fn check(request: &Request, rules: &Rules) -> Result<(), String> {
             project,
             prompt,
             name,
+            ..
         } => crate::teammate::check(project, prompt, name.as_deref()).map(|_| ()),
         Request::Write { target, fields } => {
             check_listed("画面", target, rules.targets)?;
@@ -364,18 +367,12 @@ pub fn db_answer(result: Result<String, String>) -> ScreenAnswer {
     }
 }
 
-/// The answer to `teammate_start`: the name of the session and the project as the fields `name` and `project`, or the reason.
+/// The answer to `teammate_start`: the name of the session and the project as the fields `name` and `project` (and `environment` for a saved environment), or the reason.
 pub fn teammate_answer(result: Result<crate::teammate::Teammate, String>) -> ScreenAnswer {
     match result {
         Ok(teammate) => ScreenAnswer {
             ok: true,
-            fields: Some(
-                [
-                    (crate::teammate::NAME_FIELD.to_owned(), teammate.name),
-                    (crate::teammate::PROJECT_FIELD.to_owned(), teammate.project),
-                ]
-                .into(),
-            ),
+            fields: Some(teammate.to_fields()),
             error: None,
         },
         Err(e) => ScreenAnswer::failed(e),
@@ -612,10 +609,17 @@ pub fn start(app: AppHandle, dir: PathBuf) {
                     project,
                     prompt,
                     name,
+                    environment,
                 } = &request
                 {
                     return teammate_answer(
-                        crate::teammate::start_here(project, prompt, name.as_deref()).await,
+                        crate::teammate::start_here(
+                            project,
+                            prompt,
+                            name.as_deref(),
+                            environment.as_deref(),
+                        )
+                        .await,
                     );
                 }
                 if let Request::OpenAuthUrl { url } = &request {
@@ -1039,6 +1043,16 @@ mod tests {
             project: project.into(),
             prompt: prompt.into(),
             name: name.map(str::to_owned),
+            environment: None,
+        }
+    }
+
+    fn teammate_in(environment: &str) -> Request {
+        Request::TeammateStart {
+            project: "/srv/a".into(),
+            prompt: "p".into(),
+            name: None,
+            environment: Some(environment.into()),
         }
     }
 
@@ -1059,10 +1073,21 @@ mod tests {
             line,
             r#"{"op":"teammate_start","project":"/w/a","prompt":"p","name":"n"}"#
         );
+        // A saved environment is named by `environment`, and a request for this Mac does not carry the field.
+        assert_eq!(
+            parse(r#"{"op":"teammate_start","project":"/srv/a","prompt":"p","environment":"pc"}"#)
+                .unwrap(),
+            teammate_in("pc")
+        );
+        assert_eq!(
+            serde_json::to_string(&teammate_in("pc")).unwrap(),
+            r#"{"op":"teammate_start","project":"/srv/a","prompt":"p","name":null,"environment":"pc"}"#
+        );
         for bad in [
             r#"{"op":"teammate_start","prompt":"p"}"#,
             r#"{"op":"teammate_start","project":"/w/a"}"#,
-            r#"{"op":"teammate_start","project":"/w/a","prompt":"p","environment":"pc"}"#,
+            r#"{"op":"teammate_start","project":"/w/a","prompt":"p","other":"pc"}"#,
+            r#"{"op":"teammate_start","project":"/w/a","prompt":"p","environment":1}"#,
             r#"{"op":"teammate_start","project":1,"prompt":"p"}"#,
         ] {
             assert!(parse(bad).is_err(), "{bad}");
@@ -1073,6 +1098,7 @@ mod tests {
     fn a_teammate_start_is_checked_before_anything_is_started_and_needs_no_target() {
         assert!(check(&teammate("/w/a", "p", Some("n")), &LISTED).is_ok());
         assert!(check(&teammate("/w/a", "p", None), &LISTED).is_ok());
+        assert!(check(&teammate_in("pc"), &LISTED).is_ok());
         for bad in [
             teammate("w/a", "p", None),
             teammate("/w/a", "  ", None),
@@ -1102,6 +1128,12 @@ mod tests {
         assert_eq!(fields["name"], "n");
         assert_eq!(fields["project"], "/w/a");
         assert_eq!(fields.len(), 2);
+        let there = teammate_answer(Ok(crate::teammate::Teammate {
+            name: "n".into(),
+            project: "/srv/a".into(),
+            environment: Some("pc".into()),
+        }));
+        assert_eq!(there.into_result().unwrap()["environment"], "pc");
         let failed = teammate_answer(Err("起動先の worktree が見つかりません".to_owned()));
         assert_eq!(
             failed.into_result().unwrap_err(),

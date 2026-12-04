@@ -90,6 +90,14 @@ const MCP_AUTH_ACK_TIMEOUT: Duration = MCP_AUTH_ACK;
 const MCP_AUTH_ACK_TIMEOUT: Duration = Duration::from_secs(2);
 /// How long `Hub::push` takes in all for a `mcp.auth_browser`.
 const MCP_AUTH_WAIT: Duration = Duration::from_secs(315);
+/// How long the daemon waits for the app's answer to a `teammate.start` (A-59, #1940): the lists of Orca of the environment (`orca::READ_TIMEOUT`, twice at most) and the launch (`orca::WRITE_TIMEOUT`) fit, with room to spare.
+const TEAMMATE_ACK: Duration = Duration::from_secs(100);
+#[cfg(not(test))]
+const TEAMMATE_ACK_TIMEOUT: Duration = TEAMMATE_ACK;
+#[cfg(test)]
+const TEAMMATE_ACK_TIMEOUT: Duration = Duration::from_secs(2);
+/// How long `Hub::push` takes in all for a `teammate.start`.
+const TEAMMATE_WAIT: Duration = Duration::from_secs(105);
 /// The pushes that wait for the connection at once.
 const PUSH_QUEUE: usize = 8;
 /// The most bytes of the value a handler gives back for one push; more is answered as a refusal, so that the answer (and the daemon's reply to the `tsunagiai-mcp`) stays under `MAX_PAYLOAD`.
@@ -600,7 +608,7 @@ struct PushWaits {
     whole: Duration,
 }
 
-/// The waits of `request`: `PUSH_ACK_TIMEOUT` and `PUSH_WAIT`, except for `db.query` (D-11, #1730), which may run a script/query. The daemon reads the method for this and nothing else of the request.
+/// The waits of `request`: `PUSH_ACK_TIMEOUT` and `PUSH_WAIT`, except for `db.query` (D-11, #1730), which may run a script/query, `mcp.auth_browser` and `teammate.start` (A-59, #1940), which start a session. The daemon reads the method for this and nothing else of the request.
 fn waits(request: &PushRequest) -> PushWaits {
     if request.method == crate::database::query::QUERY_METHOD {
         PushWaits {
@@ -611,6 +619,11 @@ fn waits(request: &PushRequest) -> PushWaits {
         PushWaits {
             ack: MCP_AUTH_ACK_TIMEOUT,
             whole: MCP_AUTH_WAIT,
+        }
+    } else if request.method == crate::teammate::PUSH_METHOD {
+        PushWaits {
+            ack: TEAMMATE_ACK_TIMEOUT,
+            whole: TEAMMATE_WAIT,
         }
     } else {
         PushWaits {
@@ -2377,6 +2390,12 @@ mod tests {
         assert!(auth.whole > auth.ack);
         assert!(MCP_AUTH_ACK > crate::mcp_auth::AUTH_TIMEOUT);
         assert!(MCP_AUTH_WAIT > MCP_AUTH_ACK);
+        // `teammate.start` waits for the lists of Orca (twice at most) and the launch.
+        let start = waits(&request(crate::teammate::PUSH_METHOD));
+        assert!(start.ack > other.ack && start.whole > other.whole);
+        assert!(start.whole > start.ack);
+        assert!(TEAMMATE_ACK > crate::orca::READ_TIMEOUT * 2 + crate::orca::WRITE_TIMEOUT);
+        assert!(TEAMMATE_WAIT > TEAMMATE_ACK);
     }
 
     #[tokio::test]
