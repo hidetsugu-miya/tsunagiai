@@ -1,4 +1,0 @@
-{
-  "name": "preview",
-  "description": "Teaches Claude Code to open an HTML file as a preview tab in つなぎAI (preview_open) and use the generic postMessage reply bridge (tsunagiai:reply) back to the calling terminal."
-}

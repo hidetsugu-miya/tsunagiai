@@ -2026,7 +2026,7 @@ mod tests {
             "--fetch-ai-usage".to_owned()
         ]));
         assert!(!requested(Vec::<String>::new()));
-        assert!(!requested(["--preview".to_owned()]));
+        assert!(!requested(["--calendar".to_owned()]));
     }
 
     #[test]

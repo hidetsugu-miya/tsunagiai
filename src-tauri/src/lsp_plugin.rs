@@ -1,5 +1,5 @@
-//! #1242 (a part of A-34 and A-45): what gives a Claude Code that sets up the language servers of a project its tools: the plugin `lsp`, and the requests of its tools that a PC other than the app's pushes to the app.
-//! The plugin is the files of `src-tauri/lsp-plugin/` that `build.rs` embeds (`formation_assets::LSP_PLUGIN`) and an `.mcp.json` that names the `tsunagiai-mcp` of the PC the Claude Code runs on. It is written into `lsp-plugin/` of that PC's config folder as `preview_plugin` writes its own: by the app for its own PC, and by `tsunagiai-mcp --lsp-plugin` for the PC of a saved environment.
+//! #1242 (a part of A-34): what gives a Claude Code that sets up the language servers of a project its tools: the plugin `lsp`, and the requests of its tools that a PC other than the app's pushes to the app.
+//! The plugin is the files of `src-tauri/lsp-plugin/` that `build.rs` embeds (`formation_assets::LSP_PLUGIN`) and an `.mcp.json` that names the `tsunagiai-mcp` of the PC the Claude Code runs on. It is written into `lsp-plugin/` of that PC's config folder: by the app for its own PC, and by `tsunagiai-mcp --lsp-plugin` for the PC of a saved environment.
 //! The `.mcp.json` differs by PC. On the app's PC it starts `tsunagiai-mcp --lsp-local`, whose tools read and write `lsp-settings.json` of this PC. On the PC of a saved environment it starts `tsunagiai-mcp --lsp`, whose tools write nothing there: each pushes its request to the app (`push.sock`, A-33), which keeps the settings of that environment, and it never falls back to this PC's file (it would write the settings of another PC).
 
 use std::path::{Path, PathBuf};
@@ -283,12 +283,7 @@ mod tests {
         assert!(requested(args(&["--lsp-plugin"])));
         assert!(requested(args(&["--calendar", "--lsp-plugin"])));
         assert!(!requested(args(&[])));
-        for none in [
-            &["--lsp"][..],
-            &["--lsp-local"],
-            &["--preview-plugin"],
-            &["--lsp-plugin-x"],
-        ] {
+        for none in [&["--lsp"][..], &["--lsp-local"], &["--lsp-plugin-x"]] {
             assert!(!requested(args(none)), "{none:?}");
         }
     }

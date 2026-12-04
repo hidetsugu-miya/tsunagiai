@@ -2,7 +2,7 @@
 //!
 //! Each skill's files are embedded with `include_str!` and keyed by `skill://tsunagiai/{name}/…` URIs.
 //! The launch mode decides which skills are offered: default (no flag) carries `db-query`, `db-connect`, `teammates` and `project-groups`,
-//! `--db-remote` carries `db-query` only, while `--calendar`, `--preview`, `--lsp` and `--lsp-local`
+//! `--db-remote` carries `db-query` only, while `--calendar`, `--lsp` and `--lsp-local`
 //! offer none and declare no skills/resources capability.
 
 use rmcp::{
@@ -23,7 +23,7 @@ pub enum SkillMode {
     Default,
     /// `--db-remote`: paired PC querying the app's database connections.
     DbRemote,
-    /// `--calendar`, `--preview`, `--lsp`, `--lsp-local`: no skills.
+    /// `--calendar`, `--lsp`, `--lsp-local`: no skills.
     None,
 }
 

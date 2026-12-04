@@ -19,7 +19,7 @@ use tsunagiai_lib::{
     formation_server::{self, PushRequest},
     gmail, identity,
     lsp::{self, LspServerSettings},
-    lsp_plugin, mail, mcp_auth, mcp_skills, orca_preview, preview_plugin,
+    lsp_plugin, mail, mcp_auth, mcp_skills, orca_preview,
     project_groups::{self, Caller, GroupOp},
     pty_daemon,
     screen_bridge::{self, Request as ScreenRequest},
@@ -729,7 +729,7 @@ fn lsp_arg(args: impl IntoIterator<Item = String>) -> Result<Option<LspMode>, St
 }
 
 /// The flags that `--db-remote` cannot be given with.
-const DB_REMOTE_EXCLUDES: [&str; 4] = ["--calendar", "--preview", "--lsp", "--lsp-local"];
+const DB_REMOTE_EXCLUDES: [&str; 3] = ["--calendar", "--lsp", "--lsp-local"];
 
 /// Whether `--db-remote` is among `args`. It cannot be given with any flag that picks the tools of another client (`DB_REMOTE_EXCLUDES`): that is an error, because a Claude Code that is given both would get the tools of either.
 fn db_remote_arg(args: impl IntoIterator<Item = String>) -> Result<bool, String> {
@@ -742,33 +742,10 @@ fn db_remote_arg(args: impl IntoIterator<Item = String>) -> Result<bool, String>
         .any(|arg| DB_REMOTE_EXCLUDES.contains(&arg.as_str()))
     {
         return Err(
-            "--db-remote は --calendar、--preview、--lsp、--lsp-local のどれとも一緒に使えません"
-                .to_owned(),
+            "--db-remote は --calendar、--lsp、--lsp-local のどれとも一緒に使えません".to_owned(),
         );
     }
     Ok(true)
-}
-
-/// The tools of a Claude Code started by "Claude を起動" (A-16, A-45): `preview_open` only. That Claude Code can start with the text of a mail, a message or a Todo as its first prompt (A-9), and the plugin of A-45 gives it this server, so any other tool (a read of the mail, a trash, a post to Slack, a write of a connection) would be one an injected instruction could use.
-const PREVIEW_TOOLS: [&str; 1] = ["preview_open"];
-
-/// The tools of the plugin of A-45: `PREVIEW_TOOLS` only, offered to the client that its `.mcp.json` starts with `--preview`.
-fn preview_router() -> ToolRouter<Tsunagiai> {
-    let mut router = Tsunagiai::tool_router();
-    keep_only(&mut router, &PREVIEW_TOOLS);
-    router
-}
-
-/// Whether `--preview` is among `args`: the server then offers the tool of the plugin of A-45 only.
-fn preview_arg(args: impl IntoIterator<Item = String>) -> bool {
-    args.into_iter().any(|arg| arg == "--preview")
-}
-
-/// Writes the plugin of A-45 in the config folder of this machine, with this `tsunagiai-mcp` as its server, and answers its folder.
-fn write_preview_plugin() -> Result<std::path::PathBuf, String> {
-    let mcp =
-        std::env::current_exe().map_err(|e| format!("tsunagiai-mcp の場所が分かりません: {e}"))?;
-    preview_plugin::write_plugin(&identity::config_dir()?, &mcp)
 }
 
 /// Writes the plugin of #1242 in the config folder of this machine, with this `tsunagiai-mcp` as its server for a saved environment's PC (`--lsp`), and answers its folder.
@@ -1616,15 +1593,10 @@ impl Tsunagiai {
 }
 
 /// Which embedded MCP skills this server offers for the parsed launch flags (D-12).
-fn skill_mode_for(
-    db_remote: bool,
-    lsp: Option<LspMode>,
-    preview: bool,
-    calendar: bool,
-) -> mcp_skills::SkillMode {
+fn skill_mode_for(db_remote: bool, lsp: Option<LspMode>, calendar: bool) -> mcp_skills::SkillMode {
     if db_remote {
         mcp_skills::SkillMode::DbRemote
-    } else if lsp.is_some() || preview || calendar {
+    } else if lsp.is_some() || calendar {
         mcp_skills::SkillMode::None
     } else {
         mcp_skills::SkillMode::Default
@@ -1699,19 +1671,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             std::process::exit(1);
         }
     }
-    // The plugin of "Claude を起動" (A-45, #986): it writes `preview-plugin/` for this `tsunagiai-mcp`, prints its path and serves no MCP.
-    if preview_plugin::requested(std::env::args().skip(1)) {
-        match write_preview_plugin() {
-            Ok(dir) => {
-                println!("{}", dir.display());
-                std::process::exit(0);
-            }
-            Err(e) => {
-                eprintln!("{e}");
-                std::process::exit(1);
-            }
-        }
-    }
     // The plugin of the language servers (#1242) for the PC of a saved environment: it writes `lsp-plugin/` for this `tsunagiai-mcp`, prints its path and serves no MCP.
     if lsp_plugin::requested(std::env::args().skip(1)) {
         match write_lsp_plugin() {
@@ -1736,18 +1695,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     let calendar = calendar_arg(std::env::args().skip(1));
-    let preview = preview_arg(std::env::args().skip(1));
     let lsp = lsp_arg(std::env::args().skip(1))?;
     let db_remote = db_remote_arg(std::env::args().skip(1))?;
-    if preview && calendar {
-        return Err("--preview と --calendar は一緒に使えません".into());
+    if lsp.is_some() && calendar {
+        return Err("--lsp と --lsp-local は --calendar と一緒に使えません".into());
     }
-    if lsp.is_some() && (calendar || preview) {
-        return Err(
-            "--lsp と --lsp-local は --calendar、--preview のどちらとも一緒に使えません".into(),
-        );
-    }
-    let skills = skill_mode_for(db_remote, lsp, preview, calendar);
+    let skills = skill_mode_for(db_remote, lsp, calendar);
     let server = Tsunagiai {
         auth: Auth::new(),
         dir: identity::config_dir()?,
@@ -1756,8 +1709,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Tsunagiai::db_remote_router()
         } else if let Some(mode) = lsp {
             lsp_router(mode)
-        } else if preview {
-            preview_router()
         } else if calendar {
             calendar_router()
         } else {
@@ -1780,10 +1731,10 @@ mod tests {
     use super::{
         calendar_answer, calendar_arg, calendar_router, db_remote_arg, db_test_answer,
         event_done_answer, form_opened, form_refused, lsp_arg, lsp_environment, lsp_router,
-        mail_relogin, preview_arg, preview_router, relogin, relogin_icloud, screen_read_answer,
-        screen_text_answer, todoist_answer, CalendarDeleteEventArgs, CalendarEventArgs,
-        CalendarSetShownArgs, CalendarShowSlotsArgs, CalendarUpdateEventArgs, DbMaskColumnArgs,
-        DbMaskSaveArgs, DbProfileSaveArgs, DbQueryArgs, LspMode, LspServerArgs, LspServerSaveArgs,
+        mail_relogin, relogin, relogin_icloud, screen_read_answer, screen_text_answer,
+        todoist_answer, CalendarDeleteEventArgs, CalendarEventArgs, CalendarSetShownArgs,
+        CalendarShowSlotsArgs, CalendarUpdateEventArgs, DbMaskColumnArgs, DbMaskSaveArgs,
+        DbProfileSaveArgs, DbQueryArgs, LspMode, LspServerArgs, LspServerSaveArgs,
         LspServerSettings, LspSshHostArgs, NewEvent, PreviewOpenArgs, ScreenReadArgs,
         ScreenWriteArgs, TodoistAddTaskArgs, Tsunagiai, LSP_SSH_HOST_TOOL, LSP_TOOLS,
     };
@@ -1907,10 +1858,9 @@ mod tests {
         assert_eq!(hints("db_masks").destructive_hint, None);
         assert_eq!(hints("db_mask_save").destructive_hint, Some(true));
         assert_eq!(hints("db_mask_save").read_only_hint, None);
-        // The calendar pane, the preview plugin and both forms of the language server plugin never get them.
+        // The calendar pane and both forms of the language server plugin never get them.
         let offered = [
             ("--calendar", names_of(calendar_router())),
-            ("--preview", names_of(preview_router())),
             ("--lsp", names_of(lsp_router(LspMode::Pushed))),
             ("--lsp-local", names_of(lsp_router(LspMode::Local))),
             ("--db-remote", names_of(Tsunagiai::db_remote_router())),
@@ -1939,7 +1889,6 @@ mod tests {
         assert_eq!(hints.destructive_hint, None);
         let offered = [
             ("--calendar", names_of(calendar_router())),
-            ("--preview", names_of(preview_router())),
             ("--lsp", names_of(lsp_router(LspMode::Pushed))),
             ("--lsp-local", names_of(lsp_router(LspMode::Local))),
         ];
@@ -2231,31 +2180,6 @@ mod tests {
             .any(|t| t.name == "preview_open"));
     }
 
-    #[test]
-    fn the_preview_flag_is_an_argument_of_its_own() {
-        let args = |list: &[&str]| list.iter().map(|a| (*a).to_owned()).collect::<Vec<_>>();
-        assert!(preview_arg(args(&["--preview"])));
-        assert!(preview_arg(args(&["--other", "--preview"])));
-        for none in [
-            &[][..],
-            &["preview"],
-            &["--preview=1"],
-            &["--previews"],
-            &["--preview-plugin"],
-        ] {
-            assert!(!preview_arg(args(none)), "{none:?}");
-        }
-    }
-
-    #[test]
-    fn the_plugin_of_a_claude_launch_is_offered_preview_open_only() {
-        let names = names_of(preview_router());
-        assert_eq!(names, ["preview_open"]);
-        // The tools of every other client are as they were.
-        assert!(tool_names().iter().any(|n| n == "preview_open"));
-        assert!(tool_names().iter().any(|n| n == "trash"));
-    }
-
     fn names_of(router: rmcp::handler::server::router::tool::ToolRouter<Tsunagiai>) -> Vec<String> {
         let mut names: Vec<String> = router
             .list_all()
@@ -2300,12 +2224,7 @@ mod tests {
         ] {
             assert_eq!(db_remote_arg(args(none)), Ok(false), "{none:?}");
         }
-        for other in [
-            &["--calendar"][..],
-            &["--preview"],
-            &["--lsp"],
-            &["--lsp-local"],
-        ] {
+        for other in [&["--calendar"][..], &["--lsp"], &["--lsp-local"]] {
             let mut list = vec!["--db-remote"];
             list.extend_from_slice(other);
             assert!(db_remote_arg(args(&list)).is_err(), "{list:?}");
@@ -2564,8 +2483,8 @@ mod tests {
         use tsunagiai_lib::formation_server;
 
         use super::super::{
-            calendar_router, lsp_router, preview_router, LspMode, ProjectGroupAddArgs,
-            ProjectGroupRemoveArgs, ProjectGroupSetArgs, Tsunagiai,
+            calendar_router, lsp_router, LspMode, ProjectGroupAddArgs, ProjectGroupRemoveArgs,
+            ProjectGroupSetArgs, Tsunagiai,
         };
         use super::{names_of, tool_names};
 
@@ -2624,7 +2543,6 @@ mod tests {
                 assert!(all.iter().any(|n| n == tool), "{tool}");
                 for router in [
                     calendar_router(),
-                    preview_router(),
                     lsp_router(LspMode::Local),
                     lsp_router(LspMode::Pushed),
                     Tsunagiai::db_remote_router(),
@@ -2935,7 +2853,7 @@ mod tests {
         };
 
         use super::super::{
-            calendar_router, lsp_router, preview_router, teammate_answer, teammate_talk, LspMode,
+            calendar_router, lsp_router, teammate_answer, teammate_talk, LspMode,
             TeammateStartArgs, Tsunagiai,
         };
         use super::{names_of, tool_names};
@@ -2987,7 +2905,6 @@ mod tests {
             assert!(tool_names().iter().any(|n| n == "teammate_start"));
             for router in [
                 calendar_router(),
-                preview_router(),
                 lsp_router(LspMode::Local),
                 lsp_router(LspMode::Pushed),
                 Tsunagiai::db_remote_router(),
@@ -3277,8 +3194,8 @@ mod tests {
         };
 
         use super::super::{
-            calendar_router, group_start_answer, group_start_talk, lsp_router, preview_router,
-            LspMode, ProjectGroupStartArgs, Tsunagiai,
+            calendar_router, group_start_answer, group_start_talk, lsp_router, LspMode,
+            ProjectGroupStartArgs, Tsunagiai,
         };
         use super::{names_of, tool_names};
 
@@ -3365,7 +3282,6 @@ mod tests {
             assert!(tool_names().iter().any(|n| n == "project_group_start"));
             for router in [
                 calendar_router(),
-                preview_router(),
                 lsp_router(LspMode::Local),
                 lsp_router(LspMode::Pushed),
                 Tsunagiai::db_remote_router(),
@@ -4141,44 +4057,33 @@ mod tests {
         let cases = [
             (
                 "default",
-                (false, None, false, false),
+                (false, None, false),
                 SkillMode::Default,
                 vec!["db-query", "db-connect", "teammates", "project-groups"],
             ),
             (
                 "--db-remote",
-                (true, None, false, false),
+                (true, None, false),
                 SkillMode::DbRemote,
                 vec!["db-query"],
             ),
-            (
-                "--calendar",
-                (false, None, false, true),
-                SkillMode::None,
-                vec![],
-            ),
-            (
-                "--preview",
-                (false, None, true, false),
-                SkillMode::None,
-                vec![],
-            ),
+            ("--calendar", (false, None, true), SkillMode::None, vec![]),
             (
                 "--lsp",
-                (false, Some(LspMode::Pushed), false, false),
+                (false, Some(LspMode::Pushed), false),
                 SkillMode::None,
                 vec![],
             ),
             (
                 "--lsp-local",
-                (false, Some(LspMode::Local), false, false),
+                (false, Some(LspMode::Local), false),
                 SkillMode::None,
                 vec![],
             ),
         ];
 
-        for (label, (db_remote, lsp, preview, calendar), expected_mode, expected_skills) in cases {
-            let mode = super::skill_mode_for(db_remote, lsp, preview, calendar);
+        for (label, (db_remote, lsp, calendar), expected_mode, expected_skills) in cases {
+            let mode = super::skill_mode_for(db_remote, lsp, calendar);
             assert_eq!(mode, expected_mode, "{label}");
             let names: Vec<String> = mcp_skills::list_skills(mode)
                 .skills

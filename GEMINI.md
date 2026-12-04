@@ -3,7 +3,7 @@
 ## 確認用の画面イメージ・レイアウト案・図解は HTML で出す
 
 - オーナーに確認を求めるもの（レイアウト案、issue のプロトタイプ、案の比較、構造の図、検証結果）は、Markdown ファイルや ASCII 図ではなく **HTML** で作成する。
-- HTML は gitignored の `tmp/` に置き、`/Applications/tsunagiai.app/Contents/MacOS/tsunagiai-mcp --preview` に stdio で JSON-RPC（`initialize` → `tools/call` の `preview_open` `{worktree, file}`）を送って、つなぎAI のプレビューで開く。
+- HTML は gitignored の `tmp/` に置き、`/Applications/tsunagiai.app/Contents/MacOS/tsunagiai-mcp` に stdio で JSON-RPC（`initialize` → `tools/call` の `preview_open` `{worktree, file}`）を送って、つなぎAI のプレビューで開く。
 - レイアウト案は **2 パターン** に絞り、推奨を付ける。
 - ページは問いに答える最小の図（段階は 10 個以内、各段 1 行）と短い注記だけにし、表や根拠の一覧は求められたときだけ足す。
 - 返答は要点とファイルリンクにとどめる。
