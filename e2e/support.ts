@@ -102,10 +102,12 @@ export const onceId = () => `once-${++onceCount}`;
 // A wait for a period to pass is that period times 1.2. Put it in the fixtures of `boot`: `boot({ ...timers({ orcaMirror: 250 }) })`.
 export const timers = (periods: { orcaClock?: number; orcaMirror?: number; databaseProfiles?: number; lspSettings?: number; machineResources?: number; aiUsage?: number; calendarNotice?: number }) => ({ e2e_timers: periods });
 
-const readLoadToken = (): string | null => {
+const sanitizeLabel = (label: string) => label.replace(/[^A-Za-z0-9_-]/g, "_");
+
+const readLoadToken = (label: string): string | null => {
   const port = (browser.options as { port?: number }).port ?? 4445;
   try {
-    return readFileSync(join(tmpdir(), `tsunagiai-e2e-load-${port}`), "utf8");
+    return readFileSync(join(tmpdir(), `tsunagiai-e2e-load-${port}-${sanitizeLabel(label)}`), "utf8");
   } catch {
     return null;
   }
@@ -115,17 +117,18 @@ const readLoadToken = (): string | null => {
 // Mocks and recorded calls are page state, so a reload also clears them; call `mock` after `boot`.
 export async function boot(fixtures: Record<string, unknown> = {}) {
   // `refresh` returns once the reload is issued, so the old document may still say "complete": mark it and wait for a page without the mark.
-  await browser.execute((data) => {
+  const label = await browser.execute((data) => {
     // The answers a decision page keeps in the browser (A-41) are not the next spec's.
     for (const key of Object.keys(localStorage)) if (key.startsWith("fp-answers:")) localStorage.removeItem(key);
     sessionStorage.setItem("e2e-fixtures", JSON.stringify(data));
     (window as unknown as { __e2e_old_page__: boolean }).__e2e_old_page__ = true;
+    return (window as unknown as { __TAURI_INTERNALS__?: { metadata?: { currentWebview?: { label?: string } } } }).__TAURI_INTERNALS__?.metadata?.currentWebview?.label ?? "main";
   }, fixtures);
-  const before = readLoadToken();
+  const before = readLoadToken(label);
   await browser.refresh();
   // Wait for WKWebView's PageLoadEvent::Finished via the E2E plugin's generation file instead of a fixed 200 ms sleep, avoiding JS execution during navigation teardown (#1965).
   const deadline = Date.now() + 15_000;
-  while (readLoadToken() === before) {
+  while (readLoadToken(label) === before) {
     if (Date.now() > deadline) break;
     await new Promise((done) => setTimeout(done, 5));
   }
