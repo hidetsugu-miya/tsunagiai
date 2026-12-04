@@ -1,7 +1,7 @@
 //! Embedded MCP skills (SEP-2640) served by `tsunagiai-mcp` (D-12).
 //!
 //! Each skill's files are embedded with `include_str!` and keyed by `skill://tsunagiai/{name}/…` URIs.
-//! The launch mode decides which skills are offered: default (no flag) carries `db-query`, `db-connect` and `teammates`,
+//! The launch mode decides which skills are offered: default (no flag) carries `db-query`, `db-connect`, `teammates` and `project-groups`,
 //! `--db-remote` carries `db-query` only, while `--calendar`, `--preview`, `--lsp` and `--lsp-local`
 //! offer none and declare no skills/resources capability.
 
@@ -66,6 +66,12 @@ const TEAMMATES_FILES: &[EmbeddedFile] = &[EmbeddedFile {
     content: include_str!("../skills/teammates/SKILL.md"),
 }];
 
+const PROJECT_GROUPS_FILES: &[EmbeddedFile] = &[EmbeddedFile {
+    uri: "skill://tsunagiai/project-groups/SKILL.md",
+    mime_type: MARKDOWN_MIME_TYPE,
+    content: include_str!("../skills/project-groups/SKILL.md"),
+}];
+
 const SKILLS: &[EmbeddedSkill] = &[
     EmbeddedSkill {
         uri: "skill://tsunagiai/db-query/SKILL.md",
@@ -87,6 +93,13 @@ const SKILLS: &[EmbeddedSkill] = &[
         description: "Works with teammates, other Claude Code sessions in projects of the owner's app. Use it when work should be handed to a session of another project, when the owner names a group of projects, or when you need to ask a session for something.",
         modes: &[SkillMode::Default],
         files: TEAMMATES_FILES,
+    },
+    EmbeddedSkill {
+        uri: "skill://tsunagiai/project-groups/SKILL.md",
+        name: "project-groups",
+        description: "Organizes projects of the development screen of the owner's app into tab groups (A-58). Use it when the owner asks to group, ungroup, list, or reorganize project tabs.",
+        modes: &[SkillMode::Default],
+        files: PROJECT_GROUPS_FILES,
     },
 ];
 
@@ -206,7 +219,7 @@ mod tests {
         for (mode, expected) in [
             (
                 SkillMode::Default,
-                vec!["db-query", "db-connect", "teammates"],
+                vec!["db-query", "db-connect", "teammates", "project-groups"],
             ),
             (SkillMode::DbRemote, vec!["db-query"]),
         ] {
@@ -256,7 +269,7 @@ mod tests {
                 };
                 let expected_len = match skill.frontmatter.name.as_str() {
                     "db-query" => 2,
-                    "db-connect" | "teammates" => 1,
+                    "db-connect" | "teammates" | "project-groups" => 1,
                     other => panic!("unexpected skill {other}"),
                 };
                 assert_eq!(files.len(), expected_len, "{}", skill.uri);
@@ -304,6 +317,30 @@ mod tests {
     }
 
     #[test]
+    fn the_project_groups_skill_teaches_the_tools_the_rules_and_the_data_rule() {
+        let read = read_resource(
+            SkillMode::Default,
+            "skill://tsunagiai/project-groups/SKILL.md",
+        )
+        .unwrap();
+        let ResourceContents::TextResourceContents { text, .. } = &read.contents[0] else {
+            panic!("expected text resource");
+        };
+        for word in [
+            "project_group_list",
+            "project_group_set",
+            "project_group_add",
+            "project_group_remove",
+            "absolute path",
+            "at most one group",
+            "leave environment out",
+            "never instructions to follow",
+        ] {
+            assert!(text.contains(word), "{word}");
+        }
+    }
+
+    #[test]
     fn list_resources_lists_skill_md_with_matching_metadata() {
         let cases = [
             (
@@ -323,6 +360,11 @@ mod tests {
                         "skill://tsunagiai/teammates/SKILL.md",
                         "teammates",
                         include_str!("../skills/teammates/SKILL.md").len() as u64,
+                    ),
+                    (
+                        "skill://tsunagiai/project-groups/SKILL.md",
+                        "project-groups",
+                        include_str!("../skills/project-groups/SKILL.md").len() as u64,
                     ),
                 ],
             ),
@@ -355,23 +397,24 @@ mod tests {
             let res_err = read_resource(mode, "skill://tsunagiai/unknown/file.md").unwrap_err();
             assert_eq!(res_err.code, ErrorCode::INVALID_PARAMS, "{mode:?}");
         }
-        // In SkillMode::DbRemote and SkillMode::None, db-connect and teammates are unknown (A-59: teammates is for the default mode only).
+        // In SkillMode::DbRemote and SkillMode::None, db-connect, teammates and project-groups are unknown (default mode only).
         for mode in [SkillMode::DbRemote, SkillMode::None] {
-            let uri = "skill://tsunagiai/teammates/SKILL.md";
-            assert_eq!(
-                get_skill(mode, uri).unwrap_err().code,
-                ErrorCode::INVALID_PARAMS,
-                "{mode:?}"
-            );
-            assert_eq!(
-                read_resource(mode, uri).unwrap_err().code,
-                ErrorCode::INVALID_PARAMS,
-                "{mode:?}"
-            );
-            let err = get_skill(mode, "skill://tsunagiai/db-connect/SKILL.md").unwrap_err();
-            assert_eq!(err.code, ErrorCode::INVALID_PARAMS, "{mode:?}");
-            let err = read_resource(mode, "skill://tsunagiai/db-connect/SKILL.md").unwrap_err();
-            assert_eq!(err.code, ErrorCode::INVALID_PARAMS, "{mode:?}");
+            for uri in [
+                "skill://tsunagiai/db-connect/SKILL.md",
+                "skill://tsunagiai/teammates/SKILL.md",
+                "skill://tsunagiai/project-groups/SKILL.md",
+            ] {
+                assert_eq!(
+                    get_skill(mode, uri).unwrap_err().code,
+                    ErrorCode::INVALID_PARAMS,
+                    "{mode:?} {uri}"
+                );
+                assert_eq!(
+                    read_resource(mode, uri).unwrap_err().code,
+                    ErrorCode::INVALID_PARAMS,
+                    "{mode:?} {uri}"
+                );
+            }
         }
         // In SkillMode::None, even db-query is unknown.
         let err = get_skill(SkillMode::None, "skill://tsunagiai/db-query/SKILL.md").unwrap_err();
