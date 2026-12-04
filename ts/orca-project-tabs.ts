@@ -50,6 +50,7 @@ let handlers: GroupTabHandlers;
 // What was drawn last, so that a drawing of the same tabs changes nothing.
 let drawn = "";
 let lastTabs: GroupTab[] = [];
+let lastSelectedId: string | null = null;
 
 type GroupEdit = { id: string; pop: HTMLElement; anchor: HTMLElement; close: () => void };
 let edit: GroupEdit | null = null;
@@ -300,7 +301,20 @@ export function drawProjectTabs(tabs: GroupTab[]) {
     strip.replaceChildren(...tabs.map(tabNode));
     if (focused !== undefined) tabElOf(focused)?.querySelector<HTMLElement>(".orca-ptab-btn")?.focus({ preventScroll: true });
   }
-  strip.querySelector<HTMLElement>('[aria-selected="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  const selectedId = tabs.find((t) => t.selected)?.id ?? null;
+  if (selectedId !== lastSelectedId) {
+    lastSelectedId = selectedId;
+    if (selectedId !== null) {
+      const selectedEl = strip.querySelector<HTMLElement>('[aria-selected="true"]');
+      if (selectedEl) {
+        const stripRect = strip.getBoundingClientRect();
+        const elRect = selectedEl.getBoundingClientRect();
+        if (stripRect.width > 0 && (elRect.left < stripRect.left || elRect.right > stripRect.right)) {
+          selectedEl.scrollIntoView({ block: "nearest", inline: "nearest" });
+        }
+      }
+    }
+  }
   syncGroupEdit();
 }
 
