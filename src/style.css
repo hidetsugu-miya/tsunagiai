@@ -1060,37 +1060,21 @@ button.status:hover { filter: brightness(.95); }
 .header-sub { min-width: 0; font-size: calc(12px * var(--fs)); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .back-text { display: inline-flex; align-items: center; gap: 4px; padding: 0 12px 0 6px; border-color: transparent; background: transparent; }
 
-/* The development screen (A-57, A-58): `#orca-session` holds `#orca-gpanes-row`, which renders the split tree of group panes (`#orca-gpanes`). Each `.orca-gpane` has Row 1 (`.orca-gpane-bar`) and `.orca-gpane-body` (holding `.orca-work`, and `#orca-files` when unsplit). */
+/* The development screen (A-57, A-58): `#orca-session` holds `#orca-gpanes-row`, which holds `#orca-gpanes` with one group pane `.orca-gpane` (no split tree). The `.orca-gpane` has Row 1 (`.orca-gpane-bar`) and `.orca-gpane-body` (holding `.orca-work` and `#orca-files`). */
 #orca-session { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 #orca-gpanes-row { flex: 1; min-width: 0; min-height: 0; display: flex; }
 #orca-gpanes { position: relative; flex: 1; min-width: 0; min-height: 0; display: flex; }
 #orca-gpanes > * { flex: 1; min-width: 0; min-height: 0; }
-.orca-gsplit-node { display: flex; min-width: 0; min-height: 0; }
-.orca-gsplit-node[data-direction="row"] { flex-direction: row; }
-.orca-gsplit-node[data-direction="column"] { flex-direction: column; }
-.orca-gsplit-node > :not(.orca-gdivider) { flex: 1 1 0; min-width: 0; min-height: 0; }
-.orca-gdivider { flex: none; box-sizing: border-box; display: flex; align-items: center; justify-content: center; background: var(--soft); touch-action: none; }
-.orca-gsplit-node[data-direction="row"] > .orca-gdivider { width: 7px; border-left: 1px solid var(--line); cursor: col-resize; }
-.orca-gsplit-node[data-direction="column"] > .orca-gdivider { height: 7px; border-top: 1px solid var(--line); cursor: row-resize; }
-.orca-gdivider span { border-radius: 2px; background: var(--chip-line); }
-.orca-gsplit-node[data-direction="row"] > .orca-gdivider span { width: 3px; height: 32px; }
-.orca-gsplit-node[data-direction="column"] > .orca-gdivider span { width: 32px; height: 3px; }
-.orca-gdivider:hover span, .orca-gdivider[data-dragging] span { background: var(--accent-dim); }
-#orca-gpanes[data-resizing] { user-select: none; -webkit-user-select: none; }
-#orca-gpanes[data-resizing="row"], #orca-gpanes[data-resizing="row"] * { cursor: col-resize !important; }
-#orca-gpanes[data-resizing="column"], #orca-gpanes[data-resizing="column"] * { cursor: row-resize !important; }
 .orca-gpane { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
-#orca-gpanes[data-multi="true"] .orca-gpane[data-focused="true"]::after { content: ""; position: absolute; z-index: 3; left: 0; top: 0; right: 0; height: 2px; background: var(--accent); pointer-events: none; }
 .orca-gpane-body { flex: 1; min-width: 0; min-height: 0; display: flex; }
 /* The upper row: as high as the header of the list, which is level with it. The tab selected joins the row of the session tabs under it. */
 .orca-gpane-bar { flex: none; display: flex; align-items: center; min-height: max(var(--header-h), calc(32px * var(--fs))); box-sizing: border-box; border-bottom: 1px solid var(--line); background: var(--soft); }
 .orca-ptabs { flex: 0 1 auto; min-width: 0; align-self: stretch; display: flex; align-items: flex-end; gap: 2px; padding: 0 0 0 6px; overflow-x: auto; overflow-y: hidden; }
 .orca-pplus { flex: none; width: var(--header-btn); height: var(--header-btn); margin: 0 6px 0 2px; color: var(--ink-soft); }
 .orca-pplus svg { width: var(--header-ic); height: var(--header-ic); fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
-.orca-gpane-splits { flex: none; display: flex; align-items: center; margin-left: auto; }
-.orca-gpane-split, .orca-gpane-popout { flex: none; width: var(--header-btn); height: var(--header-btn); margin-left: 2px; color: var(--ink-soft); }
-.orca-gpane-split svg, .orca-gpane-popout svg { width: var(--header-ic); height: var(--header-ic); }
-.orca-gpane-split:disabled, .orca-gpane-popout:disabled { opacity: .35; cursor: default; }
+.orca-gpane-popout { flex: none; width: var(--header-btn); height: var(--header-btn); margin-left: auto; color: var(--ink-soft); }
+.orca-gpane-popout svg { width: var(--header-ic); height: var(--header-ic); }
+.orca-gpane-popout:disabled { opacity: .35; cursor: default; }
 .orca-group-tools { flex: none; display: flex; align-items: center; padding-right: 6px; }
 .orca-group-tool { flex: none; width: var(--header-btn); height: var(--header-btn); margin-left: 6px; color: var(--ink-soft); }
 .orca-group-tool svg { width: var(--header-ic); height: var(--header-ic); }
@@ -1174,13 +1158,44 @@ button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cur
 .picker-search .icon-btn svg { width: 13px; height: 13px; }
 .orca-project[data-cursor="true"] { box-shadow: inset 0 0 0 1.5px var(--accent); }
 .orca-project-name b { font-weight: 800; }
-/* A-57: the popup of the plus of the upper row: the frame of a popup, the field of A-19 over the rows of A-8 (`.orca-project`), which scroll by themselves under the field. */
-.project-picker { position: fixed; z-index: 10; box-sizing: border-box; display: flex; flex-direction: column; width: 320px; padding: 6px; overflow: hidden; border: 1px solid var(--chip-line); border-radius: 12px; background: var(--surface); box-shadow: 0 8px 24px var(--shadow-pop); }
+/* A-57: the modal of the plus of the upper row, in the middle of the dimmed screen `.menu-scrim` (menu.ts, `showMenu` with `modal`): the left column (the field of A-19 over the rows of A-8, which scroll by themselves), the right column of the projects picked, and the footer. */
+.menu-scrim { position: fixed; inset: 0; z-index: 10; display: flex; align-items: flex-start; justify-content: center; box-sizing: border-box; padding: 12vh 16px 16px; background: var(--scrim); }
+.project-picker { position: relative; box-sizing: border-box; display: flex; flex-direction: column; width: min(820px, 100%); max-height: 100%; padding: 10px; overflow: hidden; border: 1px solid var(--chip-line); border-radius: 12px; background: var(--surface); box-shadow: 0 8px 24px var(--shadow-pop); }
+.project-picker[data-multiple="false"] { width: min(420px, 100%); }
+.picker-cols { flex: 1 1 auto; min-height: 220px; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); gap: 10px; overflow: hidden; }
+.project-picker[data-multiple="true"] .picker-cols { grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); }
+.picker-left, .picker-right { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.picker-right { box-sizing: border-box; padding: 8px; border: 1px solid var(--line); border-radius: 10px; }
 .project-picker .picker-search { flex: none; margin: 2px 2px 6px; }
-.project-picker-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+.project-picker-list, .picker-chosen-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
 .project-picker .feed-empty { padding: 16px 0; }
-.project-picker-foot { flex: none; margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line); }
-.project-picker-add { display: flex; align-items: center; gap: 8px; width: 100%; box-sizing: border-box; padding: 6px 8px; border: 0; border-radius: 7px; background: transparent; font: inherit; font-size: calc(13px * var(--fs)); color: var(--ink-soft); text-align: left; cursor: pointer; }
+.picker-check { flex: none; display: grid; place-items: center; width: 16px; height: 16px; box-sizing: border-box; border: 1.5px solid var(--chip-line); border-radius: 4px; color: var(--on-accent); }
+.picker-check[data-checked="true"] { border-color: var(--accent); background: var(--accent); }
+.picker-check svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+.picker-chosen-head { flex: none; margin: 0 0 6px; font-size: calc(12px * var(--fs)); font-weight: 600; color: var(--muted); }
+.picker-chosen-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 6px 4px; border-bottom: 1px solid var(--line); }
+.picker-chosen-row:last-child { border-bottom: 0; }
+.picker-chosen-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.picker-chosen-row .orca-env { margin-left: 0; }
+.picker-chosen-row .icon-btn { flex: none; width: 24px; height: 24px; margin-left: auto; color: var(--ink-soft); }
+.picker-chosen-row .icon-btn svg { width: 13px; height: 13px; }
+/* A-57: what a project picked starts (the toggles of its row and of 「すべて」) and the worktree it starts in. */
+.picker-all { flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 6px; padding: 4px 6px; border-radius: 8px; background: var(--bar); }
+.picker-all-label { font-size: calc(12px * var(--fs)); color: var(--muted); }
+.picker-kinds { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.picker-chosen-row .picker-kinds, .picker-chosen-row .picker-worktree { flex: 1 0 100%; }
+.picker-kind { display: inline-flex; align-items: center; gap: 6px; box-sizing: border-box; height: 26px; padding: 0 10px; border: 1px solid var(--chip-line); border-radius: 13px; background: transparent; font: inherit; font-size: calc(12px * var(--fs)); color: var(--ink); cursor: pointer; }
+.picker-kind[aria-pressed="true"] { border-color: var(--accent); background: var(--soft); color: var(--accent-text); }
+.picker-kind:disabled { opacity: .5; cursor: default; }
+.picker-kind:focus-visible, .picker-worktree:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
+.picker-kind svg { flex: none; width: 13px; height: 13px; }
+.picker-worktree { min-width: 0; box-sizing: border-box; height: 28px; padding: 0 10px; border: 1px solid var(--chip-line); border-radius: 14px; background: var(--surface); color: inherit; font: inherit; font-size: calc(12px * var(--fs)); }
+.project-picker-foot { flex: none; display: flex; align-items: center; gap: 10px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
+.project-picker-add { display: flex; align-items: center; gap: 8px; box-sizing: border-box; padding: 6px 8px; border: 0; border-radius: 7px; background: transparent; font: inherit; font-size: calc(13px * var(--fs)); color: var(--ink-soft); text-align: left; cursor: pointer; }
+.picker-group { flex: 0 1 auto; min-width: 0; margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: calc(13px * var(--fs)); color: var(--muted); }
+.picker-open { flex: none; margin-left: auto; }
+.picker-group:not([hidden]) + .picker-open { margin-left: 0; }
+.picker-open:disabled { opacity: .5; cursor: default; }
 .project-picker-add:hover { background: var(--soft); color: var(--ink); }
 .project-picker-add:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .project-picker-add svg { flex: none; width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
@@ -1339,7 +1354,7 @@ button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cur
 .orca-pane { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .orca-panes[data-multi="true"] .orca-pane[data-focused="true"]::after { content: ""; position: absolute; z-index: 2; left: 0; top: 0; bottom: 0; width: 3px; background: var(--accent); pointer-events: none; }
 .orca-tabbar { flex: none; display: flex; align-items: center; min-height: max(var(--header-h), calc(32px * var(--fs))); box-sizing: border-box; border-bottom: 1px solid var(--line); background: var(--bar); }
-.orca-pane-tools { flex: none; display: flex; align-items: center; gap: 4px; height: calc(28px * var(--fs)); box-sizing: border-box; padding: 0 6px; border-bottom: 1px solid var(--line); background: var(--bar); }
+.orca-pane-tools { flex: none; display: flex; align-items: center; justify-content: flex-end; gap: 4px; height: calc(28px * var(--fs)); box-sizing: border-box; padding: 0 6px; border-bottom: 1px solid var(--line); background: var(--bar); }
 .orca-pane-tool { flex: none; width: calc(22px * var(--fs)); height: calc(22px * var(--fs)); color: var(--ink-soft); }
 .orca-pane-tool svg { width: calc(14px * var(--fs)); height: calc(14px * var(--fs)); }
 .orca-pane-tool[aria-pressed="true"] { background: var(--soft); color: var(--accent); }
@@ -1811,7 +1826,7 @@ body#popout #orca-files-bar { min-height: 40px; }
 .orca-drop { position: fixed; z-index: 30; box-sizing: border-box; border: 2px solid var(--accent); border-radius: 8px; background: var(--soft); opacity: .6; pointer-events: none; }
 .orca-drop-line { border: 0; border-radius: 1px; background: var(--accent); opacity: 1; }
 body.orca-dragging { user-select: none; -webkit-user-select: none; cursor: grabbing; }
-body.orca-dragging .orca-edit-preview iframe, .orca-panes[data-resizing] .orca-edit-preview iframe, #orca-gpanes[data-resizing] .orca-edit-preview iframe { pointer-events: none; }
+body.orca-dragging .orca-edit-preview iframe, .orca-panes[data-resizing] .orca-edit-preview iframe { pointer-events: none; }
 .orca-dest-pop { width: 320px; max-height: calc(100vh - 32px); padding: 8px; gap: 8px; }
 .orca-dest-pop input { box-sizing: border-box; width: 100%; height: 32px; padding: 6px 8px; border: 1px solid var(--chip-line); border-radius: 16px; font: inherit; }
 .orca-dest-pop input:focus { outline: 2px solid var(--accent); border-color: transparent; }

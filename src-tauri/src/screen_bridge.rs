@@ -1,7 +1,7 @@
 //! A-36 (#731): how the tools of `tsunagiai-mcp` read and write the fields a screen of the app holds (the text typed and not yet saved or sent), and how the app is told that something changed.
 //!
 //! The app opens one Unix domain socket, `screen-bridge.sock`, in its config folder (mode 0600, a stale file of an earlier start removed first). A client connects for one call: it sends one line of JSON (a `Request`) and reads one line (a `ScreenAnswer`).
-//! `read` and `write` name a target (a screen's set of fields, registered in `ts/screen-bridge.ts` and listed in `RULES.targets`): the app passes them to the screen as the event `screen-bridge-ask` and waits for the screen to answer through the command `screen_bridge_answer` (the value the screen holds now). `changed` tells the screens that something changed (the event `screen-bridge-changed`), and waits for nobody. `db_query` (D-11, #1729) asks no screen: Rust answers it with `database::query::run`, and its client waits longer (`DB_QUERY_TIMEOUT`). `teammate_start` (A-59, #1939) asks no screen either: Rust checks it and starts Claude in a project (`teammate::start_here`), and its client waits `TEAMMATE_TIMEOUT`.
+//! `read` and `write` name a target (a screen's set of fields, registered in `ts/screen-bridge.ts` and listed in `RULES.targets`): the app passes them to the screen as the event `screen-bridge-ask` and waits for the screen to answer through the command `screen_bridge_answer` (the value the screen holds now). `changed` tells the screens that something changed (the event `screen-bridge-changed`), and waits for nobody. `db_query` (D-11, #1729) asks no screen: Rust answers it with `database::query::run`, and its client waits longer (`DB_QUERY_TIMEOUT`). `teammate_start` (A-59, #1939) asks no screen either: Rust checks it and starts Claude in a project (`teammate::start_here`), and its client waits `TEAMMATE_TIMEOUT`. `teammate_stop` (A-59, #1995) asks no screen: Rust closes a teammate that the app started (`teammate::stop_here`), and its client waits `TEAMMATE_TIMEOUT` too. `teammate_send` and `teammate_check` (A-59, #2003) ask no screen: Rust sends a message to an Antigravity teammate that the app started (`teammate::send_here`) and reads the messages that wait for the calling terminal (`teammate::check_here`), and their client waits `TEAMMATE_TIMEOUT`.
 //! Every request is checked here (`check`: the name of the target, of each field, and the length of each text) before the screen is asked, and the client checks it too before it connects.
 
 use std::{
@@ -69,7 +69,7 @@ const MAX_LINE: usize = 1024 * 1024;
 const CALL_TIMEOUT: Duration = Duration::from_secs(8);
 /// How long a client waits for `db_query`: the longest run of the app (`database::query::RUN_LIMIT`: the script of a connection that is not open, 120 seconds, its login, 15, the connection of the query, 15, and the statement, 35), with room to spare.
 const DB_QUERY_TIMEOUT: Duration = Duration::from_secs(190);
-/// How long a client waits for `teammate_start`: the lists of Orca (`READ_TIMEOUT`, 15 seconds, twice at most) and the launch (`WRITE_TIMEOUT`, 60 seconds), with room to spare.
+/// How long a client waits for `teammate_start`, `teammate_stop`, `teammate_send` and `teammate_check` (#1995, #2003; the close takes the check of the environment and two runs of the CLI, `READ_TIMEOUT` each): the lists of Orca (`READ_TIMEOUT`, 15 seconds, twice at most) and the launch (`WRITE_TIMEOUT`, 60 seconds), with room to spare.
 const TEAMMATE_TIMEOUT: Duration = Duration::from_secs(100);
 /// The field of the answer to `db_query` that holds the JSON of the rows.
 pub const RESULT_FIELD: &str = "result";
@@ -98,7 +98,7 @@ pub enum Request {
     },
     /// Opens a validated OAuth authorization URL in the default browser (A-54): no screen is asked, Rust validates the URL again and calls `tauri_plugin_opener`.
     OpenAuthUrl { url: String },
-    /// Starts a teammate in a project of this Mac, or of the saved environment `environment` (A-59, #1939, #1940): no screen is asked, Rust checks it (`teammate::check`) and starts Claude in the project (`teammate::start_here`); the answer's fields are `name` and `project`, and `environment` for a saved environment.
+    /// Starts a teammate in a project of this Mac, or of the saved environment `environment` (A-59, #1939, #1940): no screen is asked, Rust checks it (`teammate::check`) and starts Claude in the project (`teammate::start_here`); the answer's fields are `name`, `project` and `agent`, and `environment` for a saved environment.
     TeammateStart {
         project: String,
         prompt: String,
@@ -107,9 +107,23 @@ pub enum Request {
         environment: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         caller_terminal: Option<String>,
+        /// The AI of the teammate (A-59, #2002): `claude` (left out) or `antigravity`, which a project of this Mac only may have.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        agent: Option<String>,
     },
     /// Starts a teammate in each project of the group `group` that has no Claude session running (A-59, #1941): no screen is asked, Rust reads the group and the lists of Orca (`teammate::start_group_here`); the answer's one field `result` is the JSON of `teammate::GroupStart`.
     ProjectGroupStart { group: String, prompt: String },
+    /// Closes the teammate whose Orca terminal handle is `terminal` (A-59, #1995): no screen is asked, Rust closes it (`teammate::stop_here`) only when the app started it, where it runs. The answer has no field.
+    TeammateStop { terminal: String },
+    /// Sends a message from the calling session's terminal `caller_terminal` (`ORCA_TERMINAL_HANDLE`) to `terminal`, an Antigravity teammate that the app started on this Mac (A-59, #2003): no screen is asked, Rust checks it and sends it (`teammate::send_here`). The answer has no field.
+    TeammateSend {
+        terminal: String,
+        subject: String,
+        body: String,
+        caller_terminal: String,
+    },
+    /// Reads the messages that wait for the calling session's terminal `caller_terminal` (A-59, #2003): no screen is asked, Rust reads them (`teammate::check_here`); the answer's one field `result` is the JSON of the messages.
+    TeammateCheck { caller_terminal: String },
 }
 
 /// The answer to a `Request`, and the screen's answer to an ask. `fields` is the answer of a read; `error` is Japanese text for the owner or the tool's caller.
@@ -220,10 +234,25 @@ pub fn check(request: &Request, rules: &Rules) -> Result<(), String> {
             project,
             prompt,
             name,
+            environment,
+            agent,
             ..
-        } => crate::teammate::check(project, prompt, name.as_deref()).map(|_| ()),
+        } => {
+            crate::teammate::check(project, prompt, name.as_deref())?;
+            crate::teammate::check_agent(agent.as_deref(), environment.as_deref()).map(|_| ())
+        }
         Request::ProjectGroupStart { group, prompt } => {
             crate::teammate::check_group(group, prompt).map(|_| ())
+        }
+        Request::TeammateStop { terminal } => crate::orca_preview::check_terminal(terminal),
+        Request::TeammateSend {
+            terminal,
+            subject,
+            body,
+            caller_terminal,
+        } => crate::teammate::check_send(terminal, caller_terminal, subject, body).map(|_| ()),
+        Request::TeammateCheck { caller_terminal } => {
+            crate::orca_preview::check_terminal(caller_terminal)
         }
         Request::Write { target, fields } => {
             check_listed("画面", target, rules.targets)?;
@@ -359,9 +388,10 @@ pub async fn handle(
         Request::DbQuery { .. }
         | Request::OpenAuthUrl { .. }
         | Request::TeammateStart { .. }
-        | Request::ProjectGroupStart { .. } => {
-            ScreenAnswer::failed("この要求は画面に取り次げません")
-        }
+        | Request::ProjectGroupStart { .. }
+        | Request::TeammateStop { .. }
+        | Request::TeammateSend { .. }
+        | Request::TeammateCheck { .. } => ScreenAnswer::failed("この要求は画面に取り次げません"),
     }
 }
 
@@ -377,12 +407,24 @@ pub fn db_answer(result: Result<String, String>) -> ScreenAnswer {
     }
 }
 
-/// The answer to `teammate_start`: the name of the session and the project as the fields `name` and `project` (and `environment` for a saved environment), or the reason.
+/// The answer to `teammate_start`: the name of the session, the project and the AI as the fields `name`, `project` and `agent` (and `environment` for a saved environment), or the reason.
 pub fn teammate_answer(result: Result<crate::teammate::Teammate, String>) -> ScreenAnswer {
     match result {
         Ok(teammate) => ScreenAnswer {
             ok: true,
             fields: Some(teammate.to_fields()),
+            error: None,
+        },
+        Err(e) => ScreenAnswer::failed(e),
+    }
+}
+
+/// The answer to `teammate_check`: the messages as the field `result`, or the reason.
+pub fn messages_answer(result: Result<Vec<crate::teammate::Message>, String>) -> ScreenAnswer {
+    match result {
+        Ok(messages) => ScreenAnswer {
+            ok: true,
+            fields: Some(crate::teammate::messages_to_fields(&messages)),
             error: None,
         },
         Err(e) => ScreenAnswer::failed(e),
@@ -406,7 +448,10 @@ fn call_limit(request: &Request) -> Duration {
     match request {
         Request::ProjectGroupStart { .. } => crate::teammate::GROUP_TIMEOUT,
         Request::DbQuery { .. } => DB_QUERY_TIMEOUT,
-        Request::TeammateStart { .. } => TEAMMATE_TIMEOUT,
+        Request::TeammateStart { .. }
+        | Request::TeammateStop { .. }
+        | Request::TeammateSend { .. }
+        | Request::TeammateCheck { .. } => TEAMMATE_TIMEOUT,
         _ => CALL_TIMEOUT,
     }
 }
@@ -634,6 +679,7 @@ pub fn start(app: AppHandle, dir: PathBuf) {
                     name,
                     environment,
                     caller_terminal,
+                    agent,
                 } = &request
                 {
                     return teammate_answer(
@@ -643,6 +689,7 @@ pub fn start(app: AppHandle, dir: PathBuf) {
                             prompt,
                             name.as_deref(),
                             environment.as_deref(),
+                            agent.as_deref(),
                             caller_terminal.as_deref(),
                         )
                         .await,
@@ -654,6 +701,36 @@ pub fn start(app: AppHandle, dir: PathBuf) {
                     }
                     return group_start_answer(
                         crate::teammate::start_group_here(dir, group.clone(), prompt.clone()).await,
+                    );
+                }
+                if let Request::TeammateStop { terminal } = &request {
+                    return match crate::teammate::stop_here(terminal.clone()).await {
+                        Ok(()) => ScreenAnswer::done(),
+                        Err(e) => ScreenAnswer::failed(e),
+                    };
+                }
+                if let Request::TeammateSend {
+                    terminal,
+                    subject,
+                    body,
+                    caller_terminal,
+                } = &request
+                {
+                    return match crate::teammate::send_here(
+                        terminal.clone(),
+                        caller_terminal.clone(),
+                        subject.clone(),
+                        body.clone(),
+                    )
+                    .await
+                    {
+                        Ok(()) => ScreenAnswer::done(),
+                        Err(e) => ScreenAnswer::failed(e),
+                    };
+                }
+                if let Request::TeammateCheck { caller_terminal } = &request {
+                    return messages_answer(
+                        crate::teammate::check_here(caller_terminal.clone()).await,
                     );
                 }
                 if let Request::OpenAuthUrl { url } = &request {
@@ -1079,6 +1156,7 @@ mod tests {
             name: name.map(str::to_owned),
             environment: None,
             caller_terminal: None,
+            agent: None,
         }
     }
 
@@ -1089,6 +1167,7 @@ mod tests {
             name: None,
             environment: Some(environment.into()),
             caller_terminal: None,
+            agent: None,
         }
     }
 
@@ -1126,6 +1205,7 @@ mod tests {
             name: Some("n".into()),
             environment: None,
             caller_terminal: Some("term_abc".into()),
+            agent: None,
         };
         let with_caller_json = r#"{"op":"teammate_start","project":"/w/a","prompt":"p","name":"n","caller_terminal":"term_abc"}"#;
         assert_eq!(parse(with_caller_json).unwrap(), with_caller);
@@ -1142,6 +1222,32 @@ mod tests {
         ] {
             assert!(parse(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_teammate_start_carries_the_agent_and_refuses_antigravity_in_an_environment() {
+        let with_agent = |environment: Option<&str>, agent: &str| Request::TeammateStart {
+            project: "/w/a".into(),
+            prompt: "p".into(),
+            name: None,
+            environment: environment.map(str::to_owned),
+            caller_terminal: None,
+            agent: Some(agent.into()),
+        };
+        let json = r#"{"op":"teammate_start","project":"/w/a","prompt":"p","name":null,"agent":"antigravity"}"#;
+        assert_eq!(
+            serde_json::from_str::<Request>(json).unwrap(),
+            with_agent(None, "antigravity")
+        );
+        assert_eq!(
+            serde_json::to_string(&with_agent(None, "antigravity")).unwrap(),
+            json
+        );
+        assert!(check(&with_agent(None, "antigravity"), &LISTED).is_ok());
+        assert!(check(&with_agent(None, "claude"), &LISTED).is_ok());
+        assert!(check(&with_agent(Some("pc"), "claude"), &LISTED).is_ok());
+        assert!(check(&with_agent(Some("pc"), "antigravity"), &LISTED).is_err());
+        assert!(check(&with_agent(None, "codex"), &LISTED).is_err());
     }
 
     #[test]
@@ -1170,18 +1276,24 @@ mod tests {
     #[test]
     fn the_answer_to_a_teammate_start_is_the_name_and_the_project_or_the_reason() {
         let answer = teammate_answer(Ok(crate::teammate::Teammate {
+            agent: crate::teammate::Agent::Claude,
             name: "n".into(),
             project: "/w/a".into(),
             environment: None,
+            terminal: Some("term_a".into()),
         }));
         let fields = answer.into_result().unwrap();
         assert_eq!(fields["name"], "n");
         assert_eq!(fields["project"], "/w/a");
-        assert_eq!(fields.len(), 2);
+        assert_eq!(fields["terminal"], "term_a");
+        assert_eq!(fields["agent"], "claude");
+        assert_eq!(fields.len(), 4);
         let there = teammate_answer(Ok(crate::teammate::Teammate {
+            agent: crate::teammate::Agent::Claude,
             name: "n".into(),
             project: "/srv/a".into(),
             environment: Some("pc".into()),
+            terminal: None,
         }));
         assert_eq!(there.into_result().unwrap()["environment"], "pc");
         let failed = teammate_answer(Err("起動先の worktree が見つかりません".to_owned()));
@@ -1198,6 +1310,144 @@ mod tests {
         let answer = handle(&pending, emit, &LISTED, teammate("/w/a", "p", None)).await;
         assert!(!answer.ok);
         assert!(seen.lock().unwrap().is_empty());
+    }
+
+    fn stop(terminal: &str) -> Request {
+        Request::TeammateStop {
+            terminal: terminal.into(),
+        }
+    }
+
+    #[test]
+    fn a_teammate_stop_is_one_json_object_with_the_terminal_and_a_wrong_handle_is_refused_first() {
+        let parse = |text: &str| serde_json::from_str::<Request>(text);
+        let line = r#"{"op":"teammate_stop","terminal":"term_abc"}"#;
+        assert_eq!(parse(line).unwrap(), stop("term_abc"));
+        assert_eq!(serde_json::to_string(&stop("term_abc")).unwrap(), line);
+        for bad in [
+            r#"{"op":"teammate_stop"}"#,
+            r#"{"op":"teammate_stop","terminal":1}"#,
+            r#"{"op":"teammate_stop","terminal":"term_abc","environment":"pc"}"#,
+        ] {
+            assert!(parse(bad).is_err(), "{bad}");
+        }
+        assert!(check(&stop("term_abc-1"), &LISTED).is_ok());
+        for bad in ["", "term_", "abc", "term_a b", "term_a;b", "term_a\nb"] {
+            assert!(check(&stop(bad), &LISTED).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_teammate_stop_waits_as_long_as_a_teammate_start() {
+        assert_eq!(call_limit(&stop("term_a")), TEAMMATE_TIMEOUT);
+        // The check of the environment and the two runs of the CLI fit.
+        assert!(TEAMMATE_TIMEOUT > crate::orca::READ_TIMEOUT * 2 + CALL_TIMEOUT);
+    }
+
+    #[tokio::test]
+    async fn a_teammate_stop_asks_no_screen_in_handle() {
+        let pending = Arc::new(Pending::default());
+        let (seen, emit) = screen(&pending, None);
+        let answer = handle(&pending, emit, &LISTED, stop("term_a")).await;
+        assert!(!answer.ok);
+        assert!(seen.lock().unwrap().is_empty());
+    }
+
+    fn send(terminal: &str, subject: &str, body: &str, caller: &str) -> Request {
+        Request::TeammateSend {
+            terminal: terminal.into(),
+            subject: subject.into(),
+            body: body.into(),
+            caller_terminal: caller.into(),
+        }
+    }
+
+    fn check_messages(caller: &str) -> Request {
+        Request::TeammateCheck {
+            caller_terminal: caller.into(),
+        }
+    }
+
+    #[test]
+    fn a_teammate_send_is_one_json_object_with_the_four_values_and_is_checked_first() {
+        let parse = |text: &str| serde_json::from_str::<Request>(text);
+        let line = r#"{"op":"teammate_send","terminal":"term_a","subject":"s","body":"b","caller_terminal":"term_me"}"#;
+        assert_eq!(parse(line).unwrap(), send("term_a", "s", "b", "term_me"));
+        assert_eq!(
+            serde_json::to_string(&send("term_a", "s", "b", "term_me")).unwrap(),
+            line
+        );
+        for bad in [
+            r#"{"op":"teammate_send","terminal":"term_a","subject":"s","body":"b"}"#,
+            r#"{"op":"teammate_send","terminal":"term_a","subject":"s","caller_terminal":"term_me"}"#,
+            r#"{"op":"teammate_send","subject":"s","body":"b","caller_terminal":"term_me"}"#,
+            r#"{"op":"teammate_send","terminal":"term_a","subject":"s","body":"b","caller_terminal":"term_me","environment":"pc"}"#,
+        ] {
+            assert!(parse(bad).is_err(), "{bad}");
+        }
+        assert!(check(&send("term_a", "s", "b", "term_me"), &LISTED).is_ok());
+        for bad in [
+            send("a", "s", "b", "term_me"),
+            send("term_a", "s", "b", "me"),
+            send("term_a", "", "b", "term_me"),
+            send("term_a", "a\nb", "b", "term_me"),
+            send("term_a", "s", " ", "term_me"),
+            send("term_a", "s", "a\0b", "term_me"),
+        ] {
+            assert!(check(&bad, &LISTED).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_teammate_check_is_one_json_object_with_the_caller_and_is_checked_first() {
+        let parse = |text: &str| serde_json::from_str::<Request>(text);
+        let line = r#"{"op":"teammate_check","caller_terminal":"term_me"}"#;
+        assert_eq!(parse(line).unwrap(), check_messages("term_me"));
+        assert_eq!(
+            serde_json::to_string(&check_messages("term_me")).unwrap(),
+            line
+        );
+        for bad in [
+            r#"{"op":"teammate_check"}"#,
+            r#"{"op":"teammate_check","caller_terminal":1}"#,
+            r#"{"op":"teammate_check","caller_terminal":"term_me","terminal":"term_a"}"#,
+        ] {
+            assert!(parse(bad).is_err(), "{bad}");
+        }
+        assert!(check(&check_messages("term_me"), &LISTED).is_ok());
+        for bad in ["", "term_", "me", "term_a b"] {
+            assert!(check(&check_messages(bad), &LISTED).is_err(), "{bad:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_send_and_a_check_wait_as_long_as_a_start_ask_no_screen_and_answer_the_messages() {
+        for request in [
+            send("term_a", "s", "b", "term_me"),
+            check_messages("term_me"),
+        ] {
+            assert_eq!(call_limit(&request), TEAMMATE_TIMEOUT);
+            let pending = Arc::new(Pending::default());
+            let (seen, emit) = screen(&pending, None);
+            let answer = handle(&pending, emit, &LISTED, request).await;
+            assert!(!answer.ok);
+            assert!(seen.lock().unwrap().is_empty());
+        }
+        let messages = vec![crate::teammate::Message {
+            id: "msg_1".into(),
+            kind: "status".into(),
+            from: "term_a".into(),
+            subject: "s".into(),
+            body: "b".into(),
+        }];
+        let fields = messages_answer(Ok(messages.clone())).into_result().unwrap();
+        assert_eq!(crate::teammate::messages_of_fields(&fields), Ok(messages));
+        assert_eq!(
+            messages_answer(Err("Orca が動いていません".to_owned()))
+                .into_result()
+                .unwrap_err(),
+            "Orca が動いていません"
+        );
     }
 
     fn group_start(group: &str, prompt: &str) -> Request {

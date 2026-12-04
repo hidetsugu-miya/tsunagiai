@@ -518,7 +518,6 @@ export interface Commands {
   formation_consent_revoke: { args: { environment: string }; result: FormationConsent[] };
   // A-17: the layout of the work pane of the project `project` of `environment` (null: this machine): the saved one, mended against the tabs the screen shows now (`tabs`), after `op` when there is one. Rust saves it.
   orca_panes: { args: { environment: string | null; project: string; tabs: string[]; away: string[]; handles: Record<string, string>; was: Record<string, string>; op: PaneOp | null }; result: PaneLayout };
-  orca_group_panes: { args: { tabs: string[]; op: PaneOp | null }; result: PaneLayout };
   // A-46: the window of a tab of the Orca screen. `orca_popout_open` answers the label of the window; the channel of `orca_popout_main` carries what the owner did in a window (`PopoutAction`) and answers the tabs in a window; the channel of `orca_popout_attach` carries the tab as the screen knows it now.
   orca_popout_open: { args: { tab: PopoutTab }; result: string };
   orca_popout_focus: { args: { tab: string }; result: null };

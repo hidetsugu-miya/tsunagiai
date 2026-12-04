@@ -1486,6 +1486,16 @@ fn agents_args(environment: Option<&str>) -> Vec<String> {
 
 /// An AI CLI other than Claude, in a terminal of the worktree (A-16). `--agent={id}` is one word, so an id is never read as an option; `--surface terminal` always runs the CLI, whatever Orca's setting "Chat | CLI" says.
 fn agent_launch_args(path: &str, agent: &str, environment: Option<&str>) -> Vec<String> {
+    agent_launch_args_with(path, agent, None, environment)
+}
+
+/// `agent_launch_args`, with the first instruction `prompt` when there is one (A-59, #2002). `--prompt={prompt}` is one word, so a prompt that begins with `-` is never read as an option, and no shell reads it.
+fn agent_launch_args_with(
+    path: &str,
+    agent: &str,
+    prompt: Option<&str>,
+    environment: Option<&str>,
+) -> Vec<String> {
     let mut args = args_of(&["agent", "launch"]);
     args.extend([
         format!("--agent={agent}"),
@@ -1493,9 +1503,29 @@ fn agent_launch_args(path: &str, agent: &str, environment: Option<&str>) -> Vec<
         format!("path:{path}"),
         "--surface".into(),
         "terminal".into(),
+    ]);
+    args.extend(prompt.map(|prompt| format!("--prompt={prompt}")));
+    args.push("--json".into());
+    with_environment(args, environment)
+}
+
+/// The message of A-59 (#2003) from the terminal `from` to the terminal `to` of this Mac: `orca orchestration send --type question`, the body read from standard input (`--body-file -`, so it is in no argument and no shell reads it). The subject is joined to its flag (`--subject={subject}`), so one that begins with `-` is not read as an option.
+fn orchestration_send_args(to: &str, from: &str, subject: &str) -> Vec<String> {
+    let mut args = args_of(&["orchestration", "send", "--to", to, "--from", from]);
+    args.extend([
+        "--type".into(),
+        "question".into(),
+        format!("--subject={subject}"),
+        "--body-file".into(),
+        "-".into(),
         "--json".into(),
     ]);
-    with_environment(args, environment)
+    args
+}
+
+/// The messages that wait for the terminal `terminal` of this Mac: `orca orchestration check` takes the oldest unread batch and marks it handled.
+fn orchestration_check_args(terminal: &str) -> Vec<String> {
+    args_of(&["orchestration", "check", "--terminal", terminal, "--json"])
 }
 
 /// The plugin that a launch gives `claude` (`--plugin-dir`).
@@ -2110,6 +2140,47 @@ pub(crate) fn launch_teammate(
     launch(path, Some(prompt), environment, None, Some(name))
 }
 
+/// Starts the AI CLI `agent` (not Claude) as the teammate of A-59 in the worktree at `path` of this Mac, with `prompt` as its first instruction (#2002): `orca agent launch --surface terminal --prompt`, once, with the checks of a launch (the project must be in Orca's list). Orca must answer the terminal's handle, which the app records and which `teammate_send` takes later, so an answer with none is a failure. The caller (`teammate`) checked `prompt`. Call it in a thread of `blocking`.
+pub(crate) fn launch_agent_teammate(
+    path: &str,
+    agent: &str,
+    prompt: &str,
+) -> Result<OrcaStarted, String> {
+    check_launch_agent(agent)?;
+    check_text(prompt)?;
+    check_start(path, None)?;
+    let started = write(&agent_launch_args_with(path, agent, Some(prompt), None))
+        .map(|result| agent_started_of(&result))?;
+    if started.handle.is_none() {
+        return Err("Orca が起動したターミナルを答えませんでした".into());
+    }
+    Ok(started)
+}
+
+/// Sends `body` with `subject` from the terminal `from` (the caller's) to the terminal `to` of this Mac (A-59, #2003), once: a second run after a lost reply would send it twice. The handles were checked by the caller (`teammate`), and are checked again. Call it in a thread of `blocking`.
+pub(crate) fn orchestration_send(
+    to: &str,
+    from: &str,
+    subject: &str,
+    body: &str,
+) -> Result<(), String> {
+    check_handle(to)?;
+    check_handle(from)?;
+    let out = run_with_stdin(
+        &orchestration_send_args(to, from, subject),
+        Some(body.as_bytes()),
+        WRITE_TIMEOUT,
+    )
+    .map_err(message_of)?;
+    parse_output(&out).map(|_| ())
+}
+
+/// The `result` of `orca orchestration check` for the terminal `terminal` of this Mac (A-59, #2003): the oldest unread batch, which Orca marks handled. Call it in a thread of `blocking`.
+pub(crate) fn orchestration_check(terminal: &str) -> Result<Value, String> {
+    check_handle(terminal)?;
+    call(&orchestration_check_args(terminal), READ_TIMEOUT).map_err(message_of)
+}
+
 /// The paths of the worktrees where a Claude session runs (a row of `rows_of` whose agent is `claude`), with no `/` at their end: the sessions of A-59 `project_group_start` finds to leave alone.
 fn claude_paths_of(rows: &[OrcaRow]) -> BTreeSet<String> {
     rows.iter()
@@ -2510,7 +2581,7 @@ fn handoff(
 }
 
 /// Closes the tab of an Orca terminal; `ptyKilled` is not looked at. When the close of the tab answers `terminal_handle_stale` (which Orca also answers for a terminal that runs) or `tab_not_found` (which it answers for a terminal that ended), the terminal is closed again with no `--tab`, once; any failure of that, `terminal_handle_stale` too, is an error, and the tab stays, except `tab_not_found`: the tab is gone.
-fn close(handle: &str, environment: Option<&str>) -> Result<(), String> {
+pub(crate) fn close(handle: &str, environment: Option<&str>) -> Result<(), String> {
     check_handle(handle)?;
     check_listed(environment)?;
     let out = run(&close_args(handle, environment), READ_TIMEOUT).map_err(message_of)?;
@@ -6918,6 +6989,87 @@ mod tests {
             agent_launch_args("/work/--json", "codex", None)[4],
             "path:/work/--json"
         );
+    }
+
+    #[test]
+    fn an_agent_teammate_is_launched_with_its_prompt_as_one_word_before_the_json_flag() {
+        assert_eq!(
+            agent_launch_args_with("/work/a", "antigravity", Some("do it\nnow"), None),
+            [
+                "agent",
+                "launch",
+                "--agent=antigravity",
+                "--worktree",
+                "path:/work/a",
+                "--surface",
+                "terminal",
+                "--prompt=do it\nnow",
+                "--json"
+            ]
+        );
+        // A prompt that looks like an option, or holds shell words, stays inside its one argument.
+        let args = agent_launch_args_with("/work/a", "antigravity", Some("--help; $(x) 'y'"), None);
+        assert_eq!(args[7], "--prompt=--help; $(x) 'y'");
+        assert_eq!(args.len(), 9);
+        // With no prompt it is the launch of A-16, unchanged.
+        assert_eq!(
+            agent_launch_args_with("/work/a", "codex", None, Some("Studio")),
+            agent_launch_args("/work/a", "codex", Some("Studio"))
+        );
+        assert!(!agent_launch_args("/work/a", "codex", None)
+            .iter()
+            .any(|a| a.starts_with("--prompt")));
+    }
+
+    #[test]
+    fn a_message_is_sent_with_its_subject_as_one_word_and_its_body_from_stdin() {
+        assert_eq!(
+            orchestration_send_args("term_to", "term_from", "hello"),
+            [
+                "orchestration",
+                "send",
+                "--to",
+                "term_to",
+                "--from",
+                "term_from",
+                "--type",
+                "question",
+                "--subject=hello",
+                "--body-file",
+                "-",
+                "--json"
+            ]
+        );
+        // A subject that looks like an option, or holds shell words, stays inside its one argument, and no body is in the arguments.
+        let args = orchestration_send_args("term_to", "term_from", "--json; $(x) 'y'");
+        assert_eq!(args[8], "--subject=--json; $(x) 'y'");
+        assert_eq!(args.len(), 12);
+        assert_eq!(
+            orchestration_check_args("term_me"),
+            ["orchestration", "check", "--terminal", "term_me", "--json"]
+        );
+    }
+
+    #[test]
+    fn a_message_with_a_wrong_handle_is_refused_before_it_asks_orca() {
+        assert!(orchestration_send("--json", "term_from", "s", "b").is_err());
+        assert!(orchestration_send("term_to", "x y", "s", "b").is_err());
+        assert!(orchestration_check("not-a-handle").is_err());
+    }
+
+    #[test]
+    fn an_agent_teammate_refuses_claude_a_bad_id_and_a_blank_prompt_before_it_asks_orca() {
+        for (agent, prompt) in [
+            ("claude", "p"),
+            ("", "p"),
+            ("-x", "p"),
+            ("antigravity", "  "),
+        ] {
+            assert!(
+                launch_agent_teammate("/work/a", agent, prompt).is_err(),
+                "{agent:?} {prompt:?}"
+            );
+        }
     }
 
     #[test]

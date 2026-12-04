@@ -131,6 +131,9 @@ pub struct PopoutGroup {
     pub group_id: String,
     pub group_name: Option<String>,
     pub projects: Vec<OrcaProjectRef>,
+    /// The places whose terminals stream (the name of a saved environment, null for this machine), as the main window knows them when it builds the window. A terminal of a place not in it is mirrored. A row saved before this field had none reads as an empty list.
+    #[serde(default)]
+    pub streamed: Vec<Option<String>>,
 }
 
 /// What a window shows, by the kind of the tab.
@@ -554,6 +557,12 @@ fn check(tab: &PopoutTab) -> Result<(), String> {
                     check_text("接続先", env)?;
                 }
                 check_text("プロジェクト", &p.project_key)?;
+            }
+            if g.streamed.len() > MAX_GROUP_PROJECTS {
+                return Err("グループのプロジェクトが正しくありません".into());
+            }
+            for env in g.streamed.iter().flatten() {
+                check_text("接続先", env)?;
             }
         }
     }
@@ -2927,6 +2936,7 @@ mod tests {
                 group_id: id.into(),
                 group_name: name.map(Into::into),
                 projects,
+                streamed: vec![],
             }),
         }
     }
@@ -2965,8 +2975,28 @@ mod tests {
                     { "environment": null, "projectKey": "proj_a" },
                     { "environment": "Studio", "projectKey": "proj_b" },
                 ],
+                "streamed": [],
             })
         );
+        // A row saved before `streamed` existed reads with no streamed place; the places that stream round-trip.
+        let old = serde_json::json!({
+            "kind": "group",
+            "groupId": "group:feature-dev",
+            "groupName": "feature-dev",
+            "projects": [{ "environment": null, "projectKey": "proj_a" }],
+        });
+        match serde_json::from_value::<PopoutContent>(old).unwrap() {
+            PopoutContent::Group(g) => assert!(g.streamed.is_empty()),
+            other => panic!("{other:?}"),
+        }
+        let mut streamed = valid.clone();
+        if let PopoutContent::Group(g) = &mut streamed.content {
+            g.streamed = vec![None, Some("Studio".into())];
+        }
+        assert!(check(&streamed).is_ok());
+        let again: PopoutContent =
+            serde_json::from_value(serde_json::to_value(&streamed.content).unwrap()).unwrap();
+        assert_eq!(again, streamed.content);
 
         // Invalid group tabs are refused.
         for bad in [
@@ -3014,6 +3044,22 @@ mod tests {
                     project_key: "proj_a".into(),
                 }],
             ),
+            // Invalid streamed environment
+            {
+                let mut bad = valid.clone();
+                if let PopoutContent::Group(g) = &mut bad.content {
+                    g.streamed = vec![Some("a\nb".into())];
+                }
+                bad
+            },
+            // Too many streamed places
+            {
+                let mut bad = valid.clone();
+                if let PopoutContent::Group(g) = &mut bad.content {
+                    g.streamed = vec![None; MAX_GROUP_PROJECTS + 1];
+                }
+                bad
+            },
         ] {
             assert!(check(&bad).is_err(), "{bad:?}");
         }

@@ -1335,8 +1335,22 @@ describe("orca: the window of a tab (A-46)", () => {
         groupId: "group:feature-dev",
         groupName: "feature-dev",
         projects: [{ environment: null, projectKey: "proj_example-app" }],
+        streamed: [],
       },
       ...overrides,
+    });
+    const groupWith = (streamed: (string | null)[]): PopoutTab => {
+      const base = groupPopout();
+      return { ...base, content: { ...(base.content as Extract<PopoutTab["content"], { kind: "group" }>), streamed } };
+    };
+    const claudeFixtures = () => ({
+      orca_overview: orcaOverview([orcaRow("example-app", "main", "Build feature", { paneKey: "pane_1", handle: "term_1" })], [orcaWorktree("example-app", "main")]),
+      orca_panes: { root: { kind: "pane", id: "p1", tabs: ["claude:pane_1"], selected: "claude:pane_1" }, focus: "p1" },
+      orca_terminal_read: ["$ ready"],
+      database_profiles: [],
+      jira_connection_get: null,
+      todoist_cached: todoData(),
+      todoist_load: todoData(),
     });
 
     it("renders the group work-pane tree with tabs, Row 3 pane tools, header DB/Jira/Todo tools, pin, and restore", async () => {
@@ -1378,9 +1392,22 @@ describe("orca: the window of a tab (A-46)", () => {
       expect(await waitForCalls(restore)).toHaveLength(1);
     });
 
+    it("streams the terminal of a place that streams, as the work pane does (#2004)", async () => {
+      await openWindow(groupWith([null]), claudeFixtures());
+      const [shown] = (await waitForCalls("orca_stream_terminal")) as { environment: string | null; handle: string }[];
+      expect(shown).toMatchObject({ environment: null, handle: "term_1" });
+      expect(await callsOf("orca_terminal_read")).toEqual([]);
+    });
+
+    it("mirrors the terminal of a place that does not stream (#2004)", async () => {
+      await openWindow(groupWith([]), claudeFixtures());
+      expect((await waitForCalls("orca_terminal_read"))[0]).toEqual({ handle: "term_1" });
+      expect(await callsOf("orca_stream_terminal")).toEqual([]);
+    });
+
     it("rejects invalid group popout inputs in Rust", async () => {
       await browser.switchToWindow("main");
-      expect(await real("orca_popout_open", { tab: groupPopout({ content: { kind: "group", groupId: "group:feature-dev", groupName: "feature-dev", projects: [] } }) })).toEqual({ refused: "グループのプロジェクトが正しくありません" });
+      expect(await real("orca_popout_open", { tab: groupPopout({ content: { kind: "group", groupId: "group:feature-dev", groupName: "feature-dev", projects: [], streamed: [] } }) })).toEqual({ refused: "グループのプロジェクトが正しくありません" });
       expect(await real("orca_popout_open", { tab: groupPopout({ tab: "group:mismatch" }) })).toEqual({ refused: "グループのタブが正しくありません" });
     });
   });
