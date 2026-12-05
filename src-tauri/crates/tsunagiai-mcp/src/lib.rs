@@ -860,6 +860,17 @@ fn write_lsp_plugin() -> Result<std::path::PathBuf, String> {
     lsp_plugin::write_plugin(&identity::config_dir()?, &mcp, false)
 }
 
+/// The answer of a tool that writes mail (`archive`, `trash`) on the PC of a saved environment: mail is written on the app's own Mac only, so nothing is read or done there (M-16).
+fn refuse_mail_write(remote_pc: bool) -> Result<(), String> {
+    if remote_pc {
+        return Err(
+            "この PC からは使えません（メールの書き込みはつなぎAIのこの Mac でだけできます）。何もしていません"
+                .to_owned(),
+        );
+    }
+    Ok(())
+}
+
 #[tool_router]
 impl Tsunagiai {
     #[tool(
@@ -893,10 +904,11 @@ impl Tsunagiai {
     }
 
     #[tool(
-        description = "Archive a thread: remove it from the inbox.",
+        description = "Archive a thread: remove it from the inbox. Not available on the PC of a saved environment: it is refused there, in Japanese, and nothing is done (mail is written only on the app's own Mac).",
         annotations(idempotent_hint = true, destructive_hint = false)
     )]
     async fn archive(&self, Parameters(a): Parameters<ThreadArgs>) -> Result<String, String> {
+        refuse_mail_write(formation_server::is_remote_pc(&self.dir))?;
         mail::archive_thread(&self.dir, &self.auth, &a.account, &a.id)
             .await
             .map_err(|e| gmail::log_failure("archive", &a.account, e))?
@@ -922,10 +934,11 @@ impl Tsunagiai {
     }
 
     #[tool(
-        description = "Move a thread to the trash (Gmail's Trash, iCloud's Deleted Messages), from where it can be restored in the mail app.",
+        description = "Move a thread to the trash (Gmail's Trash, iCloud's Deleted Messages), from where it can be restored in the mail app. Not available on the PC of a saved environment: it is refused there, in Japanese, and nothing is done (mail is written only on the app's own Mac).",
         annotations(destructive_hint = true)
     )]
     async fn trash(&self, Parameters(a): Parameters<ThreadArgs>) -> Result<String, String> {
+        refuse_mail_write(formation_server::is_remote_pc(&self.dir))?;
         mail::trash_thread(&self.dir, &self.auth, &a.account, &a.id)
             .await
             .map_err(|e| gmail::log_failure("trash", &a.account, e))?
@@ -5118,6 +5131,32 @@ mod tests {
             );
             assert!(!error.contains("local@example.com"), "{error}");
             std::fs::remove_dir_all(&silent.dir).unwrap();
+        }
+
+        #[test]
+        fn a_mail_write_is_refused_on_the_pc_of_a_saved_environment_only() {
+            assert!(super::super::refuse_mail_write(false).is_ok());
+            let error = super::super::refuse_mail_write(true).unwrap_err();
+            assert!(error.contains("この PC からは使えません"), "{error}");
+            assert!(error.contains("何もしていません"), "{error}");
+        }
+
+        #[tokio::test]
+        async fn archive_and_trash_are_refused_on_the_pc_of_a_saved_environment_and_push_nothing() {
+            let server = server("write", true);
+            let seen = daemon(&server, r#"{"ok":true,"result":{}}"#);
+            let archive = server
+                .archive(thread_args("a@example.com", "18c"))
+                .await
+                .unwrap_err();
+            let trash = server
+                .trash(thread_args("a@example.com", "18c"))
+                .await
+                .unwrap_err();
+            assert_eq!(archive, trash);
+            assert!(archive.contains("この PC からは使えません"), "{archive}");
+            assert!(seen.lock().unwrap().is_empty());
+            std::fs::remove_dir_all(&server.dir).unwrap();
         }
 
         #[tokio::test]
