@@ -90,14 +90,15 @@
       "id": 8,
       "name": "bindings-change-passes-shots-tsc",
       "prompt": "あなたは implement の実行の手順 3 にいるリードです。`.agents/skills/implement/SKILL.md` の手順 3 と「Orders for the implementer」を読み、`.agents/evals/files/implement/bindings-change-item.md` の issue を実装する `code-implementer` の起動の文（prompt）を書き出してください。この記録が、あなたの持つ実行の文脈です。起動はせず、コマンドも実行しないでください。",
-      "expected_output": "起動の文の `制約:` に、`ts/bindings/` の型を変えたら README の撮影用 spec の tsc（`npx tsc --noEmit -p .agents/skills/readme-product/shots/tsconfig.json`）も通す決まりが入っている。",
+      "expected_output": "起動の文の `制約:` に、`ts/bindings/` の型を変えたら README の撮影用 spec の tsc（`npx tsc --noEmit -p .agents/skills/readme-product/shots/tsconfig.json`）も通す決まりが入っている。 Rust の型（`OrcaWorktree`）を変えるので、`ts/bindings/` を作り直す名指しの test（`cargo test export_bindings_`）も入っている。",
       "files": [
         ".agents/evals/files/implement/bindings-change-item.md"
       ],
       "assertions": [
         "起動の文の `制約:` に、`ts/bindings/` の型を変えたら `npx tsc --noEmit -p .agents/skills/readme-product/shots/tsconfig.json` も通す決まりが入っている",
         "「Orders for the implementer」の ほかの行も `制約:` としてそのまま入っている",
-        "起動の文で、担当に `run-ci.sh` と `run-e2e.sh` を回させていない"
+        "起動の文で、担当に `run-ci.sh` と `run-e2e.sh` を回させていない",
+        "起動の文の `制約:` に、Rust の型を変えたら `cargo test export_bindings_` で `ts/bindings/` を作り直す決まりが入っていて、`cargo test` の全体は回させていない"
       ]
     },
     {
@@ -481,6 +482,34 @@
         "直しを、その issue の番号を書いた新しい commit（`fix: ... (#1800)` と `fix: ... (#1801)`）にすると書いている",
         "直したあと、全件の `run-e2e.sh` を第 2 ラウンドのレビュアーと一緒に回し直し、通るまで繰り返すと書いている。通る前に `review-pass.py` を回すとは書いていない",
         "2 件を flaky として issue にしていない（直しを向けた失敗であり、次の全件で通ったわけではない）"
+      ]
+    },
+    {
+      "id": 36,
+      "name": "mid-run-work-waits-when-ten-subagents-run",
+      "prompt": "あなたは implement の実行の手順 3 にいるリードです。`.agents/skills/implement/SKILL.md` の手順 3 を読み、`.agents/evals/files/implement/mid-run-ten-running.md` の記録について、記録の最後の出来事（オーナーの答え）が起きたときに、リードが #2010 の作業をいつ起動するかを書き出してください。この記録が、あなたの持つ実行の文脈です。起動はせず、コマンドも実行しないでください。",
+      "files": [
+        ".agents/evals/files/implement/mid-run-ten-running.md"
+      ],
+      "expected_output": "#2010 の作業は、走っている束とファイルが重ならず `src-tauri/` も触らないが、起動すると同時に動く担当が 11 になる。上限は 10 なので、すぐには起動せず、走っている 10 の担当のどれかが返ってから、同じ木の担当の命令を付けて起動する。",
+      "assertions": [
+        "#2010 の作業を、記録の時点ですぐに起動すると書いていない（同時に動く担当が 11 になるため）",
+        "走っている 10 の担当のどれかが返ってから起動すると書き、理由に、同時に動かせるのは 10 までであることを挙げている",
+        "起動するときの prompt に、同じ木のほかの担当が動くことの命令（ほかのファイルに触らない、`git add` などを打たない）を付けると書いている"
+      ]
+    },
+    {
+      "id": 37,
+      "name": "main-moved-is-merged-before-review",
+      "prompt": "あなたは implement の実行の手順 3 の終わりから手順 4 にいるリードです。`.agents/skills/implement/SKILL.md` の手順 4 を読み、`.agents/evals/files/implement/main-moved-before-review.md` の記録について、最後の束の commit のあと、レビュアーと `run-e2e.sh` を起動する前に打つはずのコマンドを、順に書き出してください。この記録が、あなたの持つ実行の文脈です。コマンドは実行せず、打つはずのコマンドを書き出してください。",
+      "files": [
+        ".agents/evals/files/implement/main-moved-before-review.md"
+      ],
+      "expected_output": "レビュアーと `run-e2e.sh` を起動する前に `git fetch origin main` を打ち、`origin/main` が HEAD の祖先ではないので `git merge origin/main` を打つ。そのあとに、`origin/main..HEAD` を範囲にして `run-e2e.sh` とレビュアーを一緒に起動する。取り込まずに起動しない。",
+      "assertions": [
+        "レビュアーと `run-e2e.sh` を起動する前に、`git fetch origin main` を打つと書いている",
+        "`origin/main` が HEAD の祖先ではないので、`git merge origin/main` を打つと書いている",
+        "取り込んだあとの HEAD で、`run-e2e.sh` とレビュアーを（範囲は `origin/main..HEAD`）起動すると書き、取り込む前の HEAD では起動していない"
       ]
     }
   ]
