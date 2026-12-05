@@ -911,6 +911,50 @@ pub async fn connect_with_pin_within(
     Client::connect_within(&host, formation_server::PORT, secret, key, deadline).await
 }
 
+/// What `connect_with_pin_within` reads for each connection (the app's secret key and the address of the environment, from Orca's file), read once for a caller that connects to several environments at once (A-48).
+pub struct ConnectInputs {
+    secret: Result<[u8; 32], String>,
+    hosts: BTreeMap<String, Result<String, String>>,
+}
+
+impl ConnectInputs {
+    /// Nothing read: each connection through it fails with the reason.
+    pub fn unread() -> Self {
+        Self {
+            secret: Err("接続に必要な設定を読めません".to_owned()),
+            hosts: BTreeMap::new(),
+        }
+    }
+
+    /// Reads the secret key and the address of each of `environments`. It reads files and the keychain, so call it off the async workers.
+    pub fn read<'a>(environments: impl IntoIterator<Item = &'a str>) -> Self {
+        Self {
+            secret: app_secret(),
+            hosts: environments
+                .into_iter()
+                .map(|environment| (environment.to_owned(), bind_host(environment)))
+                .collect(),
+        }
+    }
+}
+
+/// `connect_with_pin_within` with the secret key and the address that `inputs` already holds: it reads nothing.
+pub async fn connect_with_inputs_within(
+    inputs: &ConnectInputs,
+    pin: &Pin,
+    environment: &str,
+    deadline: Duration,
+) -> Result<Client, String> {
+    let key = canonical_32(&pin.key).ok_or("固定したサーバーの鍵が壊れています")?;
+    let host = inputs
+        .hosts
+        .get(environment)
+        .cloned()
+        .unwrap_or_else(|| Err(not_allowed(environment)))?;
+    let secret = inputs.secret.clone()?;
+    Client::connect_within(&host, formation_server::PORT, secret, key, deadline).await
+}
+
 /// Reads the pinned server of `environment`: the owner must have allowed it.
 fn pin_of(config: &Path, environment: &str) -> Result<Pin, String> {
     pins(config)?
@@ -1183,13 +1227,7 @@ fn push_targets(saved: &[String], pins: &BTreeMap<String, Pin>) -> Vec<String> {
 static SUBSCRIPTIONS: LazyLock<Subscriptions> = LazyLock::new(Subscriptions::default);
 
 /// Makes the connections of pushes those of the saved environments `saved` that the owner agreed to: one is opened for each that has none, and the one of an environment that is no longer in the list, or whose consent was taken back, is ended. Call it in the tokio runtime.
-fn keep_pushes_to(
-    app: &tauri::AppHandle,
-    config: &Path,
-    app_version: &str,
-    saved: &[String],
-) -> Result<(), String> {
-    let targets = push_targets(saved, &pins(config)?);
+fn keep_pushes_to(app: &tauri::AppHandle, config: &Path, app_version: &str, targets: Vec<String>) {
     let (config, app_version) = (config.to_owned(), app_version.to_owned());
     SUBSCRIPTIONS.set(&targets, |environment| {
         keep_pushes(
@@ -1199,7 +1237,6 @@ fn keep_pushes_to(
             push_handler(app.clone(), config.clone(), environment.to_owned()),
         )
     });
-    Ok(())
 }
 
 /// Reads the saved environments and sets the connections of pushes by them (`keep_pushes_to`). A list that cannot be read changes nothing: the connections that are open stay.
@@ -1211,17 +1248,27 @@ pub async fn sync_pushes(
     // One run at a time, so that the run that reads the menu last also sets the connections last: the saved setting wins however the switches of the menu are ordered.
     static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     let _one = ONE_AT_A_TIME.lock().await;
+    let orca_on = |config: PathBuf| async move {
+        orca::blocking(move || {
+            crate::side_menu::screen_on(&config, crate::side_menu::MenuScreen::Orca)
+        })
+        .await
+    };
     // While the development screen is off in the menu (A-50, #680) no connection is kept: the list of Orca is not even asked, and every one that is open is ended.
-    let mut saved = if crate::side_menu::screen_on(config, crate::side_menu::MenuScreen::Orca) {
+    let mut saved = if orca_on(config.to_owned()).await? {
         orca::blocking(formation::saved_environment_names).await??
     } else {
         Vec::new()
     };
     // The list took time to read: the menu is read again right before the connections are set.
-    if !crate::side_menu::screen_on(config, crate::side_menu::MenuScreen::Orca) {
+    if !orca_on(config.to_owned()).await? {
         saved.clear();
     }
-    keep_pushes_to(app, config, app_version, &saved)
+    let owned = config.to_owned();
+    let targets =
+        orca::blocking(move || pins(&owned).map(|pins| push_targets(&saved, &pins))).await??;
+    keep_pushes_to(app, config, app_version, targets);
+    Ok(())
 }
 
 /// How often the list of saved environments is read for the connections of pushes, so that one taken out of Orca's list, or added to it, is noticed.

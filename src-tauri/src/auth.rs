@@ -34,6 +34,16 @@ const REVOKE_URL: &str = "https://oauth2.googleapis.com/revoke";
 const PROFILE_URL: &str = "https://gmail.googleapis.com/gmail/v1/users/me/profile";
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(300);
 
+/// Runs file or keychain work off the async workers: it may wait for the disk or for the OS to ask for permission.
+async fn off_worker<T: Send + 'static>(
+    f: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    tokio::task::spawn_blocking(f)
+        .await
+        .map_err(|e| e.to_string())
+        .and_then(|r| r)
+}
+
 /// The refresh token of `account`, read off the async workers: the keychain may wait for the OS to ask for permission.
 async fn blocking_read(account: &str) -> Result<Option<String>, String> {
     let account = account.to_owned();
@@ -139,13 +149,20 @@ impl Auth {
             return Ok(Some(token));
         }
         // The keychain service holds names that are not accounts, so a name from outside is checked before it reaches it.
-        if !is_registered(&self.accounts(dir)?, account) {
+        let registered = {
+            let dir = dir.to_owned();
+            off_worker(move || Ok(accounts::load(&dir)?.unwrap_or_default())).await?
+        };
+        if !is_registered(&registered, account) {
             return Ok(None);
         }
         let Some(refresh_token) = blocking_read(account).await? else {
             return Ok(None);
         };
-        let client = load_client(dir)?;
+        let client = {
+            let dir = dir.to_owned();
+            off_worker(move || load_client(&dir)).await?
+        };
         match self.refresh_access(&client, &refresh_token).await? {
             Some(access) => {
                 self.access
@@ -243,15 +260,24 @@ impl Auth {
         let access = access_token_of(res)?;
         let email = self.fetch_email(&access).await?;
         // Before the keychain: a token that no listed Gmail account owns would stay there unseen and unremovable.
-        let list = accounts::load_accounts(&dir)?.unwrap_or_default();
+        let list = {
+            let dir = dir.clone();
+            off_worker(move || Ok(accounts::load_accounts(&dir)?.unwrap_or_default())).await?
+        };
         if let Err(e) = check_loginable(&list, &email) {
             if let Err(r) = revoke(&self.http, REVOKE_URL, &refresh_token).await {
                 eprintln!("tsunagiai: revoke account={email} status=- error={r}");
             }
             return Err(e);
         }
-        keychain::write(KEYRING_SERVICE, &email, &refresh_token)?;
-        add_gmail_account(&dir, &email)?;
+        {
+            let (dir, email, refresh_token) = (dir.clone(), email.clone(), refresh_token.clone());
+            off_worker(move || {
+                keychain::write(KEYRING_SERVICE, &email, &refresh_token)?;
+                add_gmail_account(&dir, &email)
+            })
+            .await?;
+        }
         self.access.lock().unwrap().insert(email.clone(), access);
         Ok(email)
     }
