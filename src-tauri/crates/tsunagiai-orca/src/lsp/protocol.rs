@@ -1,6 +1,5 @@
-//! A-34: the Language Server Protocol as `lsp::server` speaks it with a language server, as pure functions: the frame (`Content-Length`), the messages, the state that `$/progress` gives, the paths of the server and of the worktree, and the answer to a definition.
-//! What comes from the server is not trusted. A frame has a limit, a header that cannot be read ends the stream (there is no way to find the next frame), a body that is not JSON is dropped (its length was read, so the stream stays in step), and an answer that cannot be read is no location.
-//! A position is of the unit the client asked for: UTF-16 (`initialize_params`), which is the unit of the index of a JavaScript string, so a position is passed on as it is.
+//! A-34: What comes from the server is not trusted. A frame has a limit, a header that cannot be read ends the stream (there is no way to find the next frame), a body that is not JSON is dropped (its length was read, so the stream stays in step), and an answer that cannot be read is no location.
+//! A position is UTF-16, the unit the client asked for (`initialize_params`) and the unit of the index of a JavaScript string, so it is passed on as it is.
 
 use std::collections::HashSet;
 
@@ -12,17 +11,12 @@ use ts_rs::TS;
 
 use crate::lsp::trimmed;
 
-/// The longest body of a frame that is read: a larger one is an error, and the server is stopped.
 pub const MAX_FRAME: usize = 16 * 1024 * 1024;
 const MAX_HEADER_LINE: usize = 1024;
 const MAX_HEADERS: usize = 16;
-/// The most locations of one answer that are kept.
 const MAX_LOCATIONS: usize = 100;
-/// The most `$/progress` tokens that are open at once that are counted.
 const MAX_TOKENS: usize = 64;
-/// The longest message of an error of the server that is shown.
 const MAX_ERROR: usize = 200;
-/// The longest relative path of a worktree that is sent to the server.
 const MAX_PATH: usize = 4096;
 const METHOD_NOT_FOUND: i64 = -32601;
 
@@ -34,9 +28,6 @@ const TOO_LONG: &str = "の枠が大きすぎます";
 const CUT: &str = "の枠が途中で終わりました";
 const BAD_PATH: &str = "ファイルのパスが正しくありません";
 
-// ---- the frame ----
-
-/// One message as the bytes that go to the server: the header with the length of the body in bytes, then the body.
 pub fn encode(message: &Value) -> Vec<u8> {
     let body = message.to_string();
     let mut bytes = format!("Content-Length: {}\r\n\r\n", body.len()).into_bytes();
@@ -44,14 +35,12 @@ pub fn encode(message: &Value) -> Vec<u8> {
     bytes
 }
 
-/// What `read_frame` read: a message, or a frame whose body is not JSON (dropped).
 #[derive(Debug, PartialEq)]
 pub enum Frame {
     Message(Value),
     Unreadable,
 }
 
-/// The header of a frame as the value of its `Content-Length` (every other header is passed over).
 fn length_of(line: &str, found: Option<usize>) -> Result<Option<usize>, String> {
     let (name, value) = line.split_once(':').ok_or(BAD_HEADER)?;
     if !name.trim().eq_ignore_ascii_case("content-length") {
@@ -68,7 +57,7 @@ fn length_of(line: &str, found: Option<usize>) -> Result<Option<usize>, String> 
     Ok(Some(value.parse().map_err(|_| BAD_HEADER)?))
 }
 
-/// Reads one frame. `None` is the end of the stream between two frames; the end inside a frame, a header that cannot be read, no length and a length over `MAX_FRAME` are errors, after which the stream is no more read. The body is read as it comes, never allocated for the length that the server said.
+/// The body is read as it comes, never allocated for the length that the server said.
 pub async fn read_frame<R: AsyncBufRead + Unpin>(reader: &mut R) -> Result<Option<Frame>, String> {
     let mut length = None;
     let mut lines = 0;
@@ -121,8 +110,6 @@ pub async fn read_frame<R: AsyncBufRead + Unpin>(reader: &mut R) -> Result<Optio
     }))
 }
 
-// ---- the messages ----
-
 pub fn request(id: i64, method: &str, params: Value) -> Value {
     json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params})
 }
@@ -131,7 +118,6 @@ pub fn notification(method: &str, params: Value) -> Value {
     json!({"jsonrpc": "2.0", "method": method, "params": params})
 }
 
-/// The answer to a request of the server, `id` being the one it sent (a number or a text).
 pub fn response(id: &Value, result: Value) -> Value {
     json!({"jsonrpc": "2.0", "id": id, "result": result})
 }
@@ -140,7 +126,7 @@ pub fn error_response(id: &Value, code: i64, message: &str) -> Value {
     json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}})
 }
 
-/// The parameters of `initialize`: the worktree as the server sees it (`root_uri`) is its root. The client asks for UTF-16 positions, says that it shows the progress of the server (ruby-lsp sends its indexing only to a client that does), and takes the answer to a definition as a `Location` or a `LocationLink`. No process id is given: the server runs in a container or on another machine.
+/// The client says that it shows the progress of the server (ruby-lsp sends its indexing only to a client that does). No process id is given: the server runs in a container or on another machine.
 pub fn initialize_params(root_uri: &str) -> Value {
     json!({
         "processId": null,
@@ -158,15 +144,13 @@ pub fn initialize_params(root_uri: &str) -> Value {
     })
 }
 
-/// A message of the server, told by its keys.
 #[derive(Debug, PartialEq)]
 pub enum Incoming {
-    /// The answer to a request of the client (`id` is a number: the client sends no other). An error is its message, with no control character and cut.
+    /// `id` is a number: the client sends no other.
     Response {
         id: i64,
         result: Result<Value, String>,
     },
-    /// A request of the server to the client, which wants an answer with the same `id`.
     Request {
         id: Value,
         method: String,
@@ -219,7 +203,6 @@ pub fn classify(message: &Value) -> Incoming {
     }
 }
 
-/// The answer to a request of the server: `null` to those that ask the client to accept a progress or a registration, and "method not found" to every other.
 pub fn answer_request(method: &str) -> Result<Value, (i64, &'static str)> {
     match method {
         "window/workDoneProgress/create"
@@ -229,9 +212,7 @@ pub fn answer_request(method: &str) -> Result<Value, (i64, &'static str)> {
     }
 }
 
-// ---- the state from the progress ----
-
-/// The progress of the server, from its `$/progress` notifications. Indexing is from the first `begin` to the `end` of every token that began; a server that has shown no progress is taken as indexing until `grace_over` (the time it was given to begin), so that a state is not "running" in the moment before the first `begin`.
+/// A server that has shown no progress is taken as indexing until `grace_over` (the time it was given to begin), so that a state is not "running" in the moment before the first `begin`.
 #[derive(Default)]
 pub struct Progress {
     open: HashSet<String>,
@@ -240,7 +221,6 @@ pub struct Progress {
 }
 
 impl Progress {
-    /// The `params` of one `$/progress`. What cannot be read changes nothing.
     pub fn apply(&mut self, params: &Value) {
         let token = match &params["token"] {
             Value::String(text) => text.clone(),
@@ -275,9 +255,7 @@ impl Progress {
     }
 }
 
-// ---- the paths ----
-
-/// The URI of an absolute path: every byte but the letters, the digits and `-._~/` is `%` and two digits, so that no character of a path is read as another part of the URI.
+/// Every byte but the letters, the digits and `-._~/` is escaped, so that no character of a path is read as another part of the URI.
 pub fn uri_of(path: &str) -> String {
     let mut uri = String::from("file://");
     for byte in path.bytes() {
@@ -290,7 +268,6 @@ pub fn uri_of(path: &str) -> String {
     uri
 }
 
-/// The absolute path of a `file:///` URI, decoded. Another scheme, a host, a query or a fragment, an escape that is not one, bytes that are not UTF-8 and a control character in the path are no path.
 pub fn path_of(uri: &str) -> Option<String> {
     let encoded = uri.strip_prefix("file://")?;
     if !encoded.starts_with('/') || encoded.contains(['?', '#']) {
@@ -313,7 +290,7 @@ pub fn path_of(uri: &str) -> Option<String> {
     (!path.chars().any(char::is_control)).then_some(path)
 }
 
-/// An absolute path without its `.` and `..` segments and its double slashes (a `..` over the root stays at the root); `None` for a path that is not absolute. It is read by the text alone: a link is not followed.
+/// It is read by the text alone: a link is not followed.
 pub fn normalize(path: &str) -> Option<String> {
     if !path.starts_with('/') {
         return None;
@@ -331,7 +308,7 @@ pub fn normalize(path: &str) -> Option<String> {
     Some(format!("/{}", kept.join("/")))
 }
 
-/// The path that the server has for the file `relative` of the worktree (relative to the worktree's root, with `/` between its names), below `mount`, the path the worktree has where the server runs. A path that is empty, absolute, with an empty name, `.` or `..`, with a control character or too long is an error.
+/// `mount` is the path the worktree has where the server runs.
 pub fn server_path(mount: &str, relative: &str) -> Result<String, String> {
     let bad = relative.is_empty()
         || relative.chars().count() > MAX_PATH
@@ -349,8 +326,6 @@ pub fn server_path(mount: &str, relative: &str) -> Result<String, String> {
         format!("{mount}/{relative}")
     })
 }
-
-// ---- the answer to a definition ----
 
 /// A place that the server gave as the definition. `path` is from the worktree when `outside` is false; when it is true it is the absolute path on the server's side (a gem, for example), and the worktree has nothing of it.
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -370,7 +345,7 @@ fn position(range: &Value) -> Option<(u32, u32)> {
     Some((number(&start["line"])?, number(&start["character"])?))
 }
 
-/// One entry of the answer: a `Location` (`uri`, `range`) or a `LocationLink` (`targetUri`, and the range of the name, else of the whole target).
+/// A `LocationLink` takes the range of the name, else of the whole target.
 fn location_of(entry: &Value, mount: &str) -> Option<LspLocation> {
     let (uri, at) = match entry["targetUri"].as_str() {
         Some(uri) => (
@@ -388,7 +363,6 @@ fn location_of(entry: &Value, mount: &str) -> Option<LspLocation> {
             .and_then(|rest| rest.strip_prefix('/'))
     };
     match below {
-        // The mount itself is a folder, not a file.
         Some("") => None,
         Some(relative) => Some(LspLocation {
             path: relative.to_owned(),
@@ -406,7 +380,6 @@ fn location_of(entry: &Value, mount: &str) -> Option<LspLocation> {
     }
 }
 
-/// The places of the answer to `textDocument/definition` (`null`, one `Location`, or a list of `Location` and `LocationLink`), at most `MAX_LOCATIONS`, in the order of the server and each once. `mount` is the path the worktree has on the server's side. An entry that cannot be read is left out.
 pub fn locations(result: &Value, mount: &str) -> Vec<LspLocation> {
     let entries: &[Value] = match result {
         Value::Array(list) => list,
@@ -447,8 +420,6 @@ mod tests {
             }
         }
     }
-
-    // ---- the frame ----
 
     #[test]
     fn a_frame_has_the_length_of_its_bytes_not_of_its_characters() {
@@ -561,8 +532,6 @@ mod tests {
         assert!(read_all(b"Content-Len").await[0].is_err());
         assert_eq!(read_all(b"").await, vec![Ok(None)]);
     }
-
-    // ---- the messages ----
 
     #[test]
     fn a_request_a_notification_and_a_response_have_the_shape_of_json_rpc() {
@@ -695,8 +664,6 @@ mod tests {
         assert_eq!(answer_request("").unwrap_err().0, -32601);
     }
 
-    // ---- the state from the progress ----
-
     fn begin(token: Value) -> Value {
         json!({"token": token, "value": {"kind": "begin", "title": "Indexing"}})
     }
@@ -723,7 +690,6 @@ mod tests {
         progress.apply(&report(json!("indexing-progress")));
         assert!(progress.is_indexing());
         progress.apply(&end(json!("indexing-progress")));
-        // It began and ended: the grace need not be waited for.
         assert!(!progress.is_indexing());
         progress.grace_over();
         assert!(!progress.is_indexing());
@@ -772,8 +738,6 @@ mod tests {
         }
         assert!(progress.open() <= 64);
     }
-
-    // ---- the paths ----
 
     #[test]
     fn a_path_becomes_a_uri_and_comes_back() {
@@ -852,8 +816,6 @@ mod tests {
         }
         assert!(server_path("/app", &"a".repeat(5000)).is_err());
     }
-
-    // ---- the answer to a definition ----
 
     fn at(line: u32, character: u32) -> Value {
         json!({"start": {"line": line, "character": character}, "end": {"line": line, "character": character + 3}})
@@ -980,7 +942,6 @@ mod tests {
 
     #[test]
     fn the_position_is_the_one_of_the_server_in_utf16_units() {
-        // The client asked for UTF-16, which is the unit of a JavaScript string's index: nothing is converted.
         let result = json!({"uri": "file:///app/a.rb", "range": at(12, 40)});
         assert_eq!(locations(&result, "/app"), vec![loc("a.rb", 12, 40)]);
     }

@@ -5,31 +5,8 @@ import type { TimelineMessage } from "./TimelineMessage";
 import type { TimelineMissing } from "./TimelineMissing";
 import type { UnreadChannel } from "./UnreadChannel";
 
-/**
- * The unread messages of every joined channel of every workspace, newest first, the watched threads, and when to read again.
- */
-export type Timeline = { 
-/**
- * The unread messages (the newest `UNREAD_PER_CHANNEL` of each channel) and the threads with unread replies, newest first, without the threads that are watched.
- */
-messages: Array<TimelineMessage>, 
-/**
- * The watched threads (S-13), the newest activity first; each is `Some` in `watch`.
- */
-watched: Array<TimelineMessage>, failed: Array<TimelineFailure>, missing: Array<TimelineMissing>, refreshSecs: number, 
-/**
- * Channels no read has reached yet, over all workspaces.
- */
-pendingChannels: number, 
+export type Timeline = { messages: Array<TimelineMessage>, watched: Array<TimelineMessage>, failed: Array<TimelineFailure>, missing: Array<TimelineMissing>, refreshSecs: number, pendingChannels: number, 
 /**
  * The unread messages among all the messages held (not only the ones listed), channels kept off the list left out, and the unread replies (S-14; a thread that cannot be counted counts 1); the sidebar's badge.
  */
-unreadTotal: number, 
-/**
- * The channels with something unread, for the "既読にする" of each (`unread_channels`).
- */
-unreadChannels: Array<UnreadChannel>, 
-/**
- * The side menu (S-19): the joined channels of each workspace, from the lists kept (no new call to Slack), the ones kept off the list (S-9) left out.
- */
-side: Array<SideWorkspace>, };
+unreadTotal: number, unreadChannels: Array<UnreadChannel>, side: Array<SideWorkspace>, };

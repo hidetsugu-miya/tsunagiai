@@ -4,20 +4,4 @@ import type { HitSpan } from "./HitSpan";
 /**
  * A task a search found, with where the words hit (T-9), to color them. The screen has the task itself (`taskById`), so only its ID goes.
  */
-export type TaskHit = { taskId: string, 
-/**
- * The name of the project the task is in; empty when the project is not known.
- */
-project: string, 
-/**
- * The hits in the task's name, in order and apart from each other.
- */
-name: Array<HitSpan>, 
-/**
- * The hits in the task's description.
- */
-description: Array<HitSpan>, 
-/**
- * The hits in each of the task's labels, one list for each label, in the same order.
- */
-labels: Array<Array<HitSpan>>, };
+export type TaskHit = { taskId: string, project: string, name: Array<HitSpan>, description: Array<HitSpan>, labels: Array<Array<HitSpan>>, };

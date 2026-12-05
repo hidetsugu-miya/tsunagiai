@@ -29,7 +29,6 @@ use crate::{
 type Fields = std::collections::BTreeMap<String, String>;
 
 const CALENDAR_LIST_URL: &str = "https://www.googleapis.com/calendar/v3/users/me/calendarList";
-/// The `fields` of an event list: what the detail of the week and `list_events` (C-6) draw.
 const EVENT_DETAIL_FIELDS: &str = "nextPageToken,items(id,summary,iCalUID,start,end,description,location,hangoutLink,organizer(self),attendees(self,responseStatus,resource,email))";
 const CALENDARS_URL: &str = "https://www.googleapis.com/calendar/v3/calendars";
 // shortcut: past this many pages (2500 events of one calendar) the rest is dropped, upgrade if a week ever needs more.
@@ -37,24 +36,19 @@ const MAX_PAGES: usize = 10;
 /// A shorter event is laid out as if it lasted this long, so it stays visible.
 /// Keep in step with `MIN_EVENT_MIN` in `ts/calendar.ts`.
 const MIN_MINUTES: u32 = 20;
-/// The width of a day's column in the unit of `TimedItem.left` and `width`: thousandths.
 const FULL: u32 = 1000;
-/// An event that starts this many minutes or more after an event it overlaps is laid over it, not beside it (C-1).
 const OVERLAY_AFTER_MIN: u32 = 30;
-/// How far an event is moved right for each event it lies over in its column, at most (it is also at most a quarter of the column).
 const INDENT: u32 = FULL / 8;
-/// An event is moved right by at most this many steps, so its box keeps a width however many lie under it.
 const MAX_INDENT_STEPS: usize = 3;
 
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 struct ApiTime {
-    /// All-day events carry a date only.
     date: Option<String>,
     date_time: Option<String>,
 }
 
-/// The user's own answer to an invitation. `Unknown` covers a non-attendee and any value the API adds later.
+/// `Unknown` covers a non-attendee and any value the API adds later.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -75,14 +69,12 @@ struct Attendee {
     is_self: bool,
     #[serde(default, rename = "responseStatus")]
     response_status: ResponseStatus,
-    /// A room or other resource, not a person.
     #[serde(default)]
     resource: bool,
     #[serde(default)]
     email: String,
 }
 
-/// How many people are invited (rooms left out), and how many of them accepted.
 fn attendee_counts(attendees: &[Attendee]) -> (u32, u32) {
     let people = attendees.iter().filter(|a| !a.resource);
     let accepted = people
@@ -91,13 +83,12 @@ fn attendee_counts(attendees: &[Attendee]) -> (u32, u32) {
     (people.count() as u32, accepted.count() as u32)
 }
 
-/// The Meet link of the event: only an address on `meet.google.com`, so the screen never offers a link to anywhere else.
+/// Only an address on `meet.google.com`, so the screen never offers a link to anywhere else.
 fn meet_url(link: Option<&str>) -> Option<String> {
     link.filter(|l| l.starts_with("https://meet.google.com/"))
         .map(str::to_owned)
 }
 
-/// `None` for a missing or blank text.
 fn non_empty(text: Option<String>) -> Option<String> {
     text.filter(|t| !t.trim().is_empty())
 }
@@ -105,7 +96,6 @@ fn non_empty(text: Option<String>) -> Option<String> {
 /// Longest description kept, in characters; a multi-day event carries it once per day on the screen and in the cache.
 const DESCRIPTION_MAX: usize = 10_000;
 
-/// `text` cut to `DESCRIPTION_MAX` characters, never inside a character.
 fn clip_description(text: String) -> String {
     match text.char_indices().nth(DESCRIPTION_MAX) {
         Some((end, _)) => text[..end].to_owned(),
@@ -113,14 +103,11 @@ fn clip_description(text: String) -> String {
     }
 }
 
-/// The longest description that `list_events` gives Claude, in characters (C-6). The detail of the week (C-2) keeps `DESCRIPTION_MAX`.
 const CLAUDE_DESCRIPTION_MAX: usize = 1_000;
 
-/// The mark that `clip_for_claude` ends a cut text with is `CLIP_MARK_HEAD`, the number of characters left out, and `CLIP_MARK_TAIL`.
 pub(crate) const CLIP_MARK_HEAD: &str = "…（長いため、残り ";
 pub(crate) const CLIP_MARK_TAIL: &str = " 文字を省きました）";
 
-/// `text` cut to `CLAUDE_DESCRIPTION_MAX` characters, with a mark that says how many were left out; a text that fits is as it is.
 fn clip_for_claude(text: &str) -> String {
     let total = text.chars().count();
     if total <= CLAUDE_DESCRIPTION_MAX {
@@ -133,7 +120,7 @@ fn clip_for_claude(text: &str) -> String {
     )
 }
 
-/// Refuses a description that ends with the mark of `clip_for_claude`: it is what `list_events` gave, cut, and sending it back would erase the rest of the event's description.
+/// Sending back a description that `list_events` cut would erase the rest of the event's description.
 fn check_not_clipped(description: &str) -> Result<(), String> {
     let marked = description
         .strip_suffix(CLIP_MARK_TAIL)
@@ -148,20 +135,16 @@ fn check_not_clipped(description: &str) -> Result<(), String> {
     }
 }
 
-/// Who organized an event; only whether that is the user is read.
 #[derive(Deserialize, Default)]
 struct ApiOrganizer {
     #[serde(default, rename = "self")]
     is_self: bool,
 }
 
-/// Whether the user organized the event. An event that names no organizer is not the user's.
 fn organizer_is_self(organizer: &Option<ApiOrganizer>) -> bool {
     organizer.as_ref().is_some_and(|o| o.is_self)
 }
 
-/// Whether the user may change or delete an event (C-7): it is on a calendar the user owns, and the user organized it.
-/// An event the user was invited to, or one on someone else's calendar, is not.
 fn can_change(calendar_is_mine: bool, organizer_is_self: bool) -> bool {
     calendar_is_mine && organizer_is_self
 }
@@ -240,7 +223,6 @@ enum When {
     },
 }
 
-/// `None` when the event has neither a date nor a parsable dateTime.
 /// shortcut: such an event is dropped without notice, upgrade if Google ever sends one.
 fn when(start: &ApiTime, end: &ApiTime) -> Option<When> {
     if let Some(s) = &start.date {
@@ -263,16 +245,11 @@ fn when(start: &ApiTime, end: &ApiTime) -> Option<When> {
 #[derive(Debug, Clone)]
 struct RawEvent {
     account: String,
-    /// The ID of the event (of one occurrence of a repeating event), and of the calendar it is on.
     event_id: String,
     calendar_id: String,
-    /// Whether the event is on a calendar the user owns (`CalendarEntry::is_mine`).
     mine: bool,
-    /// Whether the user may change or delete it (`can_change`).
     editable: bool,
-    /// Background color of the calendar the event is on.
     color: Option<String>,
-    /// Name of the calendar the event is on.
     calendar: String,
     summary: String,
     response: ResponseStatus,
@@ -280,10 +257,8 @@ struct RawEvent {
     meet_url: Option<String>,
     location: Option<String>,
     description: Option<String>,
-    /// Invited people (rooms left out), and how many of them accepted.
     attendees: u32,
     accepted: u32,
-    /// The addresses of the invited besides the user (a room is among them), which the form of C-7 starts its guests with.
     guests: Vec<String>,
     when: When,
 }
@@ -326,7 +301,6 @@ impl RawEvent {
 
 const WEEKDAY_NAMES: [&str; 7] = ["日", "月", "火", "水", "木", "金", "土"];
 
-/// `11月2日（月）`.
 fn day_text(d: NaiveDate) -> String {
     format!(
         "{}月{}日（{}）",
@@ -336,8 +310,6 @@ fn day_text(d: NaiveDate) -> String {
     )
 }
 
-/// The time of an event as the detail shows it, in `tz`: `11月2日（月）13:00 - 14:30`, across midnight `11月2日（月）23:00 - 11月3日（火）1:00`,
-/// all day `11月3日（火）終日`, several days `11月3日（火）- 11月5日（木）`. An event that ends where it starts shows its start only.
 fn when_text<Tz: TimeZone>(tz: &Tz, when: &When) -> String {
     match when {
         When::AllDay { start, end } => {
@@ -367,67 +339,55 @@ fn when_text<Tz: TimeZone>(tz: &Tz, when: &When) -> String {
     }
 }
 
-/// What the screen needs of an event besides where it goes.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
 #[serde(rename_all = "camelCase")]
 pub struct Info {
     summary: String,
-    /// The ID of the event (of one occurrence of a repeating event), and of the calendar it is on, for `calendar_update_event` and `calendar_delete_event` (C-7).
-    /// Absent in a cache an older version wrote (empty text).
+    /// Absent in a cache an older version wrote.
     #[serde(default)]
     event_id: String,
     #[serde(default)]
     calendar_id: String,
-    /// Whether the event is on a calendar the user owns (`accessRole` is `owner`). Absent in a cache an older version wrote (`false`).
+    /// Absent in a cache an older version wrote.
     #[serde(default)]
     mine: bool,
-    /// Whether the user may change or delete the event: they organized it, on a calendar they own. Absent in a cache an older version wrote (`false`).
+    /// Absent in a cache an older version wrote.
     #[serde(default)]
     editable: bool,
-    /// `None` means the screen picks one from the account.
     color: Option<String>,
     account: String,
     /// Absent in a cache an older version wrote.
     #[serde(default)]
     response: ResponseStatus,
-    /// Name of the calendar the event is on. This and the fields below are absent in a cache an older version wrote (empty text, `None`, 0).
+    /// This and the fields below are absent in a cache an older version wrote.
     #[serde(default)]
     calendar: String,
-    /// The time as the detail shows it, e.g. `11月2日（月）13:00 - 14:30`.
     #[serde(default)]
     when_text: String,
-    /// A `https://meet.google.com/` link, else `None`.
     #[serde(default)]
     meet_url: Option<String>,
     #[serde(default)]
     location: Option<String>,
-    /// As Google sends it: plain text or a little HTML.
     #[serde(default)]
     description: Option<String>,
-    /// Invited people (rooms left out), and how many of them accepted.
     #[serde(default)]
     attendees: u32,
     #[serde(default)]
     accepted: u32,
-    /// The whole event as the form of C-5 holds it (`NewEvent`: all day, the dates or the times, the guests), which the edit of C-7 starts from.
-    /// Absent in a cache an older version wrote (`false`, empty text, none); such an event is not `editable` either.
+    /// Absent in a cache an older version wrote; such an event is not `editable` either.
     #[serde(default)]
     all_day: bool,
-    /// A date for an all-day event, else an RFC 3339 time.
     #[serde(default)]
     start: String,
-    /// Same form as `start`; the last day for an all-day event.
     #[serde(default)]
     end: String,
-    /// The addresses of the invited besides the user.
     #[serde(default)]
     guests: Vec<String>,
 }
 
 impl Info {
-    /// `tz` is the zone the times are shown in.
     fn new<Tz: TimeZone>(e: &RawEvent, tz: &Tz) -> Self {
         let (all_day, start, end) = form_of(&e.when);
         Self {
@@ -454,7 +414,6 @@ impl Info {
     }
 }
 
-/// An all-day event on one day of the week (0 = the first day). A multi-day event gets one item per day.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -465,7 +424,6 @@ pub struct AllDayItem {
     info: Info,
 }
 
-/// A timed event on one day of the week, in minutes from local midnight, with where its box lies among overlapping events (C-1).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -474,14 +432,12 @@ pub struct TimedItem {
     day: usize,
     start_min: u32,
     end_min: u32,
-    /// The box's left edge and width, in thousandths of the day column's width.
     /// Absent in a cache an older version wrote, which held `col` and `cols` instead (0 and 1000, the whole column).
     #[serde(default)]
     left: u32,
     #[serde(default = "full_width")]
     width: u32,
-    /// The stacking order among the day's events: an event that starts later is above the ones it overlaps, so a higher number is drawn later.
-    /// Absent in a cache an older version wrote (0).
+    /// Absent in a cache an older version wrote.
     #[serde(default)]
     layer: u32,
     #[serde(flatten)]
@@ -497,20 +453,15 @@ fn full_width() -> u32 {
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
 #[serde(rename_all = "camelCase")]
 pub struct Week {
-    /// Local date (YYYY-MM-DD) of the day the week starts on (the first day of the week the setting names).
     week_start: String,
     all_day: Vec<AllDayItem>,
     timed: Vec<TimedItem>,
-    /// Accounts whose events are missing because they must log in again (including: the calendar scope is not granted yet).
+    /// Includes an account whose calendar scope is not granted yet.
     needs_login: Vec<String>,
-    /// Accounts whose events are missing because loading them failed, with the error to show.
     failed: HashMap<String, String>,
-    /// Calendars whose events are missing because loading them failed, each as a whole message to show.
-    /// The other calendars of the same account are still in the week.
     calendar_failed: Vec<String>,
 }
 
-/// An event as `list_events` returns it: what the detail of C-2 shows, and what `calendar_update_event` and `calendar_delete_event` need (C-6).
 #[derive(Serialize, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct EventItem {
@@ -522,24 +473,19 @@ pub struct EventItem {
     declined: bool,
     response: ResponseStatus,
     all_day: bool,
-    /// A local date for an all-day event, else an RFC 3339 time.
     start: String,
-    /// Same form as `start`; the last day for an all-day event.
     end: String,
     location: Option<String>,
-    /// As Google sends it: plain text or a little HTML, cut to `CLAUDE_DESCRIPTION_MAX` characters.
+    /// As Google sends it: plain text or a little HTML.
     description: Option<String>,
     meet_url: Option<String>,
-    /// Invited people (rooms left out), and how many of them accepted.
     attendees: u32,
     accepted: u32,
-    /// The addresses of the invited besides the user (a room is among them), as the week's `Info.guests`; empty unless `editable`, because only a rewrite needs them.
+    /// Empty unless `editable`, because only a rewrite needs them.
     guests: Vec<String>,
-    /// Whether the event can be changed or deleted (C-7).
     editable: bool,
 }
 
-/// Whether the event is all day, and its start and end as the screen and `list_events` give them: a date for an all-day event (`end` the last day, included), else an RFC 3339 time.
 fn form_of(when: &When) -> (bool, String, String) {
     match when {
         // The API's end date is exclusive.
@@ -581,7 +527,6 @@ impl From<&RawEvent> for EventItem {
     }
 }
 
-/// Earliest first, each event once.
 /// shortcut: sorted by the text of `start`, so events with different UTC offsets can be off by the offset, upgrade if that shows.
 fn flat_events(events: &[RawEvent]) -> Vec<EventItem> {
     let mut seen = HashSet::new();
@@ -598,16 +543,11 @@ fn flat_events(events: &[RawEvent]) -> Vec<EventItem> {
 #[serde(rename_all = "camelCase")]
 pub struct Events {
     events: Vec<EventItem>,
-    /// Accounts whose events are missing because they must log in again.
     needs_login: Vec<String>,
-    /// Accounts whose events are missing because loading them failed, with the error.
     failed: HashMap<String, String>,
-    /// Calendars whose events are missing because loading them failed, each as a whole message.
-    /// The other calendars of the same account are still in `events`.
     calendar_failed: Vec<String>,
 }
 
-/// The first day of the week as the setting holds it: 0 = Sunday to 6 = Saturday.
 fn check_first_day(first_day: u8) -> Result<u8, String> {
     if first_day <= 6 {
         Ok(first_day)
@@ -616,7 +556,6 @@ fn check_first_day(first_day: u8) -> Result<u8, String> {
     }
 }
 
-/// The first day of the week (`first_day`, 0 = Sunday) on or before `date`.
 fn week_start(date: NaiveDate, first_day: u8) -> Result<NaiveDate, String> {
     let first_day = u32::from(check_first_day(first_day)?);
     let back = (date.weekday().num_days_from_sunday() + 7 - first_day) % 7;
@@ -631,7 +570,6 @@ struct SettingsFile {
     first_day: u8,
 }
 
-/// The first day a settings file holds. A file that does not say a valid one gives Sunday.
 fn parse_first_day(text: &str) -> u8 {
     serde_json::from_str::<SettingsFile>(text)
         .ok()
@@ -652,7 +590,6 @@ fn save_first_day(dir: &Path, first_day: u8) -> Result<(), String> {
     write_atomic(dir, SETTINGS_FILE, &text)
 }
 
-/// The first day of the week: 0 = Sunday (the default) to 6 = Saturday.
 #[tauri::command]
 pub async fn calendar_first_day(app: AppHandle) -> Result<u8, String> {
     let dir = config_dir(&app)?;
@@ -669,33 +606,25 @@ pub async fn set_calendar_first_day(app: AppHandle, first_day: u8) -> Result<(),
         .map_err(|e| e.to_string())?
 }
 
-/// One day of the small month calendar of the calendar screen (C-4).
 #[derive(Serialize, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
 #[serde(rename_all = "camelCase")]
 pub struct MonthDay {
-    /// Local date, "YYYY-MM-DD".
     date: String,
-    /// The day of the month.
     day: u32,
-    /// Whether the day is in the month asked for (the others fill the first and the last week).
     in_month: bool,
 }
 
-/// The small month calendar of the calendar screen (C-4): the weeks that hold the month, from the first day of the week.
 #[derive(Serialize, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
 #[serde(rename_all = "camelCase")]
 pub struct MonthGrid {
-    /// The weekday of each column, 0 = Sunday to 6 = Saturday, starting with the first day of the week.
     weekdays: Vec<u8>,
-    /// Seven days for each week of the month, in order.
     days: Vec<MonthDay>,
 }
 
-/// The weeks that hold the month `month` (1 to 12) of `year`, each starting on `first_day`.
 fn month_grid(year: i32, month: u32, first_day: u8) -> Result<MonthGrid, String> {
     let invalid = || format!("月が不正です: {year}-{month}");
     // Chrono's own range is wider, and its date arithmetic panics at the ends.
@@ -732,12 +661,10 @@ pub fn calendar_month(year: i32, month: u32, first_day: u8) -> Result<MonthGrid,
     month_grid(year, month, first_day)
 }
 
-/// How long before its start an event is told of (C-8), in minutes.
 const NOTICE_LEAD_MIN: i64 = 5;
 /// When the second stage of C-8 begins, in minutes before the start: pressing a card in the 5-minute stage still lets it appear again here.
 const NOTICE_FINAL_MIN: i64 = 1;
 
-/// An event that C-8 tells of: how many minutes are left to its start (`started` false, 1 to 5), or have passed since it (`started` true; 0 in the first minute), and which stage it is in (`5` before the last minute, `1` from 1 minute before the start onward).
 #[derive(Serialize, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -749,10 +676,6 @@ pub struct EventNotice {
     stage: u8,
 }
 
-/// The events that C-8 tells of at `now`, the one that starts first first. Only a timed event on a calendar the user owns (`mine`) is told of, so an all-day one or one on another calendar is never told of.
-/// An event that is not declined is told of from 5 minutes before its start to its start. One with a Google Meet link is told of after its start too, until its end: it stays until the owner has pressed a button of its card, and goes at its end whether or not one was pressed. One whose end cannot be read is gone at its start.
-/// Each notice carries its stage (`5` while more than 1 minute remains, `1` from 1 minute before the start onward, including after the start for a Meet event).
-/// An event that runs past midnight has an item on each day, and is told of once.
 fn event_notices(events: &[TimedItem], now: DateTime<Utc>) -> Vec<EventNotice> {
     let mut seen = HashSet::new();
     let mut found: Vec<(DateTime<FixedOffset>, EventNotice)> = Vec::new();
@@ -805,7 +728,6 @@ fn event_notices(events: &[TimedItem], now: DateTime<Utc>) -> Vec<EventNotice> {
     found.into_iter().map(|(_, notice)| notice).collect()
 }
 
-/// The events of `events` (the timed events of the week of today) that C-8 tells of at `now_ms` (epoch milliseconds).
 #[tauri::command]
 pub fn calendar_notices(events: Vec<TimedItem>, now_ms: i64) -> Result<Vec<EventNotice>, String> {
     let now = DateTime::from_timestamp_millis(now_ms)
@@ -813,7 +735,6 @@ pub fn calendar_notices(events: Vec<TimedItem>, now_ms: i64) -> Result<Vec<Event
     Ok(event_notices(&events, now))
 }
 
-/// Plays the macOS Glass alert sound when a new pre-start notice card appears (C-8).
 /// Spawns `afplay` without waiting and ignores failures so audio errors never disrupt the app.
 #[tauri::command]
 pub fn calendar_notice_sound() {
@@ -838,9 +759,7 @@ pub fn calendar_notice_sound() {
 }
 
 const NOTICES_FILE: &str = "calendar-notices.json";
-/// Longest notice key accepted, in characters (account + calendar ID + event ID + RFC 3339 start + stage).
 const NOTICE_KEY_MAX: usize = 2048;
-/// Most pressed notice entries kept in `calendar-notices.json`; oldest-ending entries are dropped past this cap.
 const NOTICE_PRESSED_MAX: usize = 500;
 
 /// Serializes read-modify-write updates to `calendar-notices.json` within the process.
@@ -857,8 +776,6 @@ fn check_notice_key(key: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Parses `calendar-notices.json`, keeping only valid keys whose RFC 3339 end time is strictly after `now`.
-/// Broken JSON or unexpected shapes yield an empty map.
 fn parse_pressed_notices(text: &str, now: DateTime<Utc>) -> BTreeMap<String, String> {
     let Ok(mut entries) = serde_json::from_str::<BTreeMap<String, String>>(text) else {
         return BTreeMap::new();
@@ -870,20 +787,16 @@ fn parse_pressed_notices(text: &str, now: DateTime<Utc>) -> BTreeMap<String, Str
     entries
 }
 
-/// Reads `calendar-notices.json` from `dir`, returning only entries whose end time is after `now`.
-/// A missing, unreadable, or broken file yields an empty map.
 fn load_pressed_notices_at(dir: &Path, now: DateTime<Utc>) -> BTreeMap<String, String> {
     std::fs::read_to_string(dir.join(NOTICES_FILE))
         .map(|text| parse_pressed_notices(&text, now))
         .unwrap_or_default()
 }
 
-/// Returns the pressed notice keys that have not yet ended at `now`.
 fn load_pressed_notice_keys_at(dir: &Path, now: DateTime<Utc>) -> Vec<String> {
     load_pressed_notices_at(dir, now).into_keys().collect()
 }
 
-/// Records `key` with its event's RFC 3339 `end` time in `calendar-notices.json`, pruning entries ended at or before `now`.
 fn record_pressed_notice_at(
     dir: &Path,
     key: &str,
@@ -918,7 +831,6 @@ fn record_pressed_notice_at(
     write_atomic(dir, NOTICES_FILE, &text)
 }
 
-/// The notice keys pressed and not yet ended, read from `calendar-notices.json` (C-8).
 #[tauri::command]
 pub async fn calendar_notices_pressed(app: AppHandle) -> Result<Vec<String>, String> {
     let dir = config_dir(&app)?;
@@ -927,7 +839,6 @@ pub async fn calendar_notices_pressed(app: AppHandle) -> Result<Vec<String>, Str
         .map_err(|e| e.to_string())
 }
 
-/// Records a pressed notice key and its event's RFC 3339 end time in `calendar-notices.json` (C-8), pruning ended entries.
 #[tauri::command]
 pub async fn calendar_notice_press(app: AppHandle, key: String, end: String) -> Result<(), String> {
     check_notice_key(&key)?;
@@ -939,10 +850,8 @@ pub async fn calendar_notice_press(app: AppHandle, key: String, end: String) -> 
 }
 
 const SELECTION_FILE: &str = "calendar-selection.json";
-/// The longest calendar ID a choice may name, in bytes.
 const CALENDAR_ID_MAX: usize = 1024;
 
-/// Which calendars the owner chose to show, as `calendar-selection.json` holds them: for each account, the calendar ID and whether it is shown.
 /// A calendar that was never chosen is not in it, and follows `selected` at Google. Google's own `selected` is never written.
 #[derive(Serialize, Deserialize, Default, Debug, PartialEq, Clone)]
 struct Selection {
@@ -959,7 +868,6 @@ impl Selection {
         self.chosen(account, &cal.id).unwrap_or(cal.selected)
     }
 
-    /// This selection with the calendar's choice set. `None` when that choice is already saved.
     fn with_shown(&self, account: &str, id: &str, shown: bool) -> Option<Self> {
         if self.chosen(account, id) == Some(shown) {
             return None;
@@ -972,7 +880,6 @@ impl Selection {
         Some(next)
     }
 
-    /// This selection without the account's choices. `None` when it holds none.
     fn without_account(&self, account: &str) -> Option<Self> {
         if !self.accounts.contains_key(account) {
             return None;
@@ -983,7 +890,6 @@ impl Selection {
     }
 }
 
-/// The calendars of one account to read events from: those shown by `selection`, in the order given.
 fn visible(
     calendars: &[CalendarEntry],
     account: &str,
@@ -996,23 +902,18 @@ fn visible(
         .collect()
 }
 
-/// One calendar of an account as the screen lists it.
 #[derive(Serialize)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
 #[serde(rename_all = "camelCase")]
 pub struct CalendarChoice {
     id: String,
-    /// The calendar's name, or its ID without one.
     name: String,
-    /// `None` means the screen picks one from the account.
     color: Option<String>,
-    /// `true` for a calendar the user owns ("マイカレンダー"), `false` for the others ("他のカレンダー").
     mine: bool,
     shown: bool,
 }
 
-/// The calendars of one account to list, in the order Google gives them.
 fn choices(
     calendars: &[CalendarEntry],
     account: &str,
@@ -1045,13 +946,10 @@ pub struct AccountCalendars {
 #[serde(rename_all = "camelCase")]
 pub struct CalendarChoices {
     accounts: Vec<AccountCalendars>,
-    /// Accounts whose calendars are missing because they must log in again.
     needs_login: Vec<String>,
-    /// Accounts whose calendars are missing because loading them failed, with the error to show.
     failed: HashMap<String, String>,
 }
 
-/// The saved selection. A missing or broken file means nothing was chosen.
 fn load_selection(dir: &Path) -> Selection {
     disk_cache::load(dir, SELECTION_FILE).unwrap_or_default()
 }
@@ -1070,7 +968,6 @@ fn check_choice(accounts: &[String], account: &str, calendar_id: &str) -> Result
     Ok(())
 }
 
-/// Keeps whether one calendar of one account is shown (C-4). The command of the screen and `calendar_set_shown` of `tsunagiai-mcp` (C-6) both call it.
 pub fn save_shown(dir: &Path, account: &str, calendar_id: &str, shown: bool) -> Result<(), String> {
     let listed = accounts::load(dir)?.unwrap_or_default();
     check_choice(&listed, account, calendar_id)?;
@@ -1084,7 +981,7 @@ pub fn save_shown(dir: &Path, account: &str, calendar_id: &str, shown: bool) -> 
     )
 }
 
-/// Forgets the account's choices. Call it inside `disk_cache::exclusive`, as `remove_account` does.
+/// Call it inside `disk_cache::exclusive`, as `remove_account` does.
 pub fn forget_selection(dir: &Path, account: &str) -> Result<(), String> {
     disk_cache::rewrite(
         dir,
@@ -1094,7 +991,6 @@ pub fn forget_selection(dir: &Path, account: &str) -> Result<(), String> {
     )
 }
 
-/// Shows or hides one calendar of one account in the week, and keeps the choice.
 #[tauri::command]
 pub async fn set_calendar_shown(
     app: AppHandle,
@@ -1108,7 +1004,6 @@ pub async fn set_calendar_shown(
         .map_err(|e| e.to_string())?
 }
 
-/// `timeMin` / `timeMax` of `[from, to)`: local midnights as UTC RFC 3339.
 fn range_bounds<Tz: TimeZone>(tz: &Tz, from: NaiveDate, to: NaiveDate) -> Option<(String, String)> {
     let midnight = |d: NaiveDate| {
         let t = tz
@@ -1122,12 +1017,10 @@ fn range_bounds<Tz: TimeZone>(tz: &Tz, from: NaiveDate, to: NaiveDate) -> Option
     Some((midnight(from)?, midnight(to)?))
 }
 
-/// `timeMin` / `timeMax` of the week from `start`.
 fn week_bounds<Tz: TimeZone>(tz: &Tz, start: NaiveDate) -> Option<(String, String)> {
     range_bounds(tz, start, start + Duration::days(7))
 }
 
-/// `timeMin` / `timeMax` of the local dates `from` to `to` (YYYY-MM-DD), `to` included.
 fn parse_range<Tz: TimeZone>(tz: &Tz, from: &str, to: &str) -> Result<(String, String), String> {
     let date = |d: &str| {
         d.parse::<NaiveDate>()
@@ -1146,12 +1039,10 @@ fn titled_first(events: &mut [RawEvent]) {
     events.sort_by_key(|e| (!e.mine, e.summary.is_empty()));
 }
 
-/// Whether `e` repeats an event already seen: the same event on several accounts has one iCalUID and time.
 fn is_duplicate(seen: &mut HashSet<(String, When)>, e: &RawEvent) -> bool {
     !e.ical_uid.is_empty() && !seen.insert((e.ical_uid.clone(), e.when.clone()))
 }
 
-/// Where the box of an event lies in its day (see `TimedItem`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Place {
     left: u32,
@@ -1159,11 +1050,6 @@ struct Place {
     layer: u32,
 }
 
-/// Where each span of one day lies, as the calendar of Google lays overlapping events out (C-1).
-/// `spans` are `(start, end)` minutes, `end` exclusive; the result follows the input order.
-/// Events that overlap in a chain make a cluster, and a cluster has as many columns as it needs.
-/// An event goes into the first column whose running events all started `OVERLAY_AFTER_MIN` minutes or more before it, else into a new column: so events that start together or close together lie side by side, and one that starts later lies over the events that run in its column, moved right.
-/// A box ends at the left edge of the first column to its right that has an event during its time, else at the right edge of the day.
 fn place_events(spans: &[(u32, u32)]) -> Vec<Place> {
     let mut order: Vec<_> = (0..spans.len()).collect();
     // The longer of two events starting together goes first, so it takes the left column.
@@ -1190,10 +1076,8 @@ fn place_events(spans: &[(u32, u32)]) -> Vec<Place> {
     out
 }
 
-/// `place_events` for one cluster: `members` are its spans in start order, and their layers count from `first_layer`.
 fn place_cluster(spans: &[(u32, u32)], members: &[usize], first_layer: u32, out: &mut [Place]) {
     let mut columns: Vec<Vec<usize>> = vec![];
-    // The column of each member, and how many events run in it when the member starts.
     let mut slots = Vec::with_capacity(members.len());
     for &i in members {
         let start = spans[i].0;
@@ -1230,8 +1114,6 @@ fn place_cluster(spans: &[(u32, u32)], members: &[usize], first_layer: u32, out:
     }
 }
 
-/// Puts the events of the week starting `start` (a local date in `tz`) on its seven days.
-/// The same event on several accounts (same iCalUID and time) is kept once.
 fn build_week<Tz: TimeZone>(
     tz: &Tz,
     start: NaiveDate,
@@ -1317,19 +1199,15 @@ fn classify(status: Option<u16>, message: &str) -> Failure {
     Failure::Message(message.to_owned())
 }
 
-/// Whether a failure concerns the whole account (re-login, Calendar API off) rather than the one calendar that hit it.
-/// `classify` rewrites exactly those.
 fn is_account_wide(status: Option<u16>, message: &str) -> bool {
     classify(status, message) != Failure::Message(message.to_owned())
 }
 
-/// The message for a calendar that could not be loaded; the calendar is named by its summary, or its ID without one.
 fn calendar_failure(account: &str, cal: &CalendarEntry, message: &str) -> String {
     let name = cal.name();
     format!("{account} のカレンダー「{name}」の予定を読み込めませんでした: {message}")
 }
 
-/// All pages of one list call. `Ok(None)` means `account` must log in again.
 async fn fetch_pages<T: DeserializeOwned>(
     dir: &Path,
     auth: &Auth,
@@ -1383,7 +1261,6 @@ impl CalendarCache {
     }
 }
 
-/// Runs the futures at once and returns their outputs in input order. A panicked task is an error.
 async fn join_all<T: Send + 'static>(
     futures: Vec<impl Future<Output = T> + Send + 'static>,
 ) -> Result<Vec<T>, ApiError> {
@@ -1395,7 +1272,7 @@ async fn join_all<T: Send + 'static>(
     Ok(out)
 }
 
-/// Every calendar of one account, not only the ones Google selected. `Ok(None)` means that account must log in again.
+/// Not only the ones Google selected.
 async fn listed_calendars(
     dir: &Path,
     auth: &Auth,
@@ -1419,7 +1296,6 @@ async fn listed_calendars(
     Ok(Some(pages.into_iter().flat_map(|p| p.items).collect()))
 }
 
-/// Every calendar of one account, from the kept list unless `refresh`. `Ok(None)` means that account must log in again.
 async fn account_calendars(
     dir: &Path,
     auth: &Auth,
@@ -1446,7 +1322,6 @@ async fn account_calendars(
     Ok(Some(c))
 }
 
-/// Events in `[min, max)` of one calendar. `Ok(None)` means `account` must log in again.
 async fn calendar_events(
     dir: &Path,
     auth: &Auth,
@@ -1481,15 +1356,11 @@ async fn calendar_events(
     ))
 }
 
-/// The events of one account, and a message for each calendar that failed to load.
 struct AccountEvents {
     events: Vec<RawEvent>,
     failed: Vec<String>,
 }
 
-/// Events in `[min, max)` of every calendar of one account that `selection` shows, the calendars fetched at once.
-/// `refresh` lists the calendars again instead of using the kept list. `Ok(None)` means that account must log in again.
-/// A failure of the whole account is an `Err`; a failure of one calendar leaves that calendar out and is listed in `failed`.
 #[allow(clippy::too_many_arguments)]
 async fn account_events(
     dir: &Path,
@@ -1535,7 +1406,6 @@ async fn account_events(
     Ok(Some(out))
 }
 
-/// What `collect_events` found: the events, and what is missing from them.
 struct Collected {
     events: Vec<RawEvent>,
     needs_login: Vec<String>,
@@ -1543,8 +1413,6 @@ struct Collected {
     calendar_failed: Vec<String>,
 }
 
-/// Events in `[min, max)` of every account, the accounts fetched at once. Accounts needing login or failing to load,
-/// and calendars failing to load, are listed, not fatal. `command` names the caller in the failure log. `fields` is the `fields` query of the event lists.
 #[allow(clippy::too_many_arguments)]
 async fn collect_events(
     dir: &Path,
@@ -1612,7 +1480,6 @@ async fn collect_events(
     })
 }
 
-/// The events of the local dates `from` to `to` (YYYY-MM-DD), `to` included, flat and without a layout.
 /// The calendars are listed on every call (no kept list), as the caller is a long-lived process.
 pub async fn list_events(dir: &Path, auth: &Auth, from: &str, to: &str) -> Result<Events, String> {
     let (min, max) = parse_range(&Local, from, to)?;
@@ -1635,7 +1502,6 @@ pub async fn list_events(dir: &Path, auth: &Auth, from: &str, to: &str) -> Resul
     })
 }
 
-/// The calendars of every account, each with whether it is shown. Accounts needing login or failing to load are listed, not fatal.
 #[tauri::command]
 pub async fn calendar_choices(
     app: AppHandle,
@@ -1645,7 +1511,6 @@ pub async fn calendar_choices(
     load_choices(&app, &auth, &cache, "calendar_choices").await
 }
 
-/// The body of `calendar_choices` and `calendar_owned`; `command` names the one that asks, for the log.
 async fn load_choices(
     app: &AppHandle,
     auth: &Auth,
@@ -1656,7 +1521,6 @@ async fn load_choices(
     list_choices(&dir, auth, cache, command).await
 }
 
-/// The calendars of every account with whether each is shown, from the config directory: what `calendar_choices` reads, and `list_calendars` of `tsunagiai-mcp` (C-6) with a list of its own.
 pub async fn list_choices(
     dir: &Path,
     auth: &Auth,
@@ -1710,9 +1574,6 @@ pub async fn list_choices(
     Ok(out)
 }
 
-/// The week containing `date` (YYYY-MM-DD, local), starting on `first_day` (0 = Sunday to 6 = Saturday), with the events of every account, the accounts fetched at once.
-/// `refresh` lists each account's calendars again instead of using the kept lists.
-/// Accounts needing login or failing to load, and calendars failing to load, are listed, not fatal.
 #[tauri::command]
 pub async fn calendar_week(
     app: AppHandle,
@@ -1769,19 +1630,16 @@ pub async fn calendar_week(
     Ok(week)
 }
 
-/// The file the last complete weeks are kept in.
 pub const CACHE_FILE: &str = "calendar-cache.json";
 /// Keep in step with `CAL_CACHE_MAX` in `ts/calendar.ts`.
 const MAX_CACHED_WEEKS: usize = 10;
 
-/// What `calendar-cache.json` holds: the weeks fetched last, oldest first.
 #[derive(Serialize, Deserialize, Default)]
 struct Cached {
     weeks: Vec<Week>,
 }
 
 impl Week {
-    /// The accounts whose events are in the week.
     fn accounts(&self) -> impl Iterator<Item = &str> {
         let all_day = self.all_day.iter().map(|i| i.info.account.as_str());
         all_day.chain(self.timed.iter().map(|i| i.info.account.as_str()))
@@ -1793,8 +1651,6 @@ fn worth_caching(week: &Week) -> bool {
     week.needs_login.is_empty() && week.failed.is_empty() && week.calendar_failed.is_empty()
 }
 
-/// `week` as the newest of `weeks`, in place of the kept week with the same start; the oldest beyond `max` are dropped.
-/// `None` when that kept week is already the same, so nothing needs writing.
 fn with_week(mut weeks: Vec<Week>, week: Week, max: usize) -> Option<Vec<Week>> {
     if weeks.contains(&week) {
         return None;
@@ -1806,7 +1662,6 @@ fn with_week(mut weeks: Vec<Week>, week: Week, max: usize) -> Option<Vec<Week>> 
     Some(weeks)
 }
 
-/// The kept weeks, to draw before `calendar_week` answers. Empty when none is kept.
 #[tauri::command]
 pub async fn calendar_cached(app: AppHandle) -> Result<Vec<Week>, String> {
     let dir = config_dir(&app)?;
@@ -1816,8 +1671,6 @@ pub async fn calendar_cached(app: AppHandle) -> Result<Vec<Week>, String> {
     Ok(cached.map(|c| c.weeks).unwrap_or_default())
 }
 
-/// The calendars an event can be created in: those of every account that the user owns.
-/// Accounts needing login or failing to load are listed, not fatal, as in `calendar_choices`.
 #[tauri::command]
 pub async fn calendar_owned(
     app: AppHandle,
@@ -1829,7 +1682,6 @@ pub async fn calendar_owned(
     Ok(found)
 }
 
-/// Drops the calendars the user does not own, and the accounts left with none.
 fn owned_only(found: &mut CalendarChoices) {
     for a in &mut found.accounts {
         a.calendars.retain(|c| c.mine);
@@ -1837,58 +1689,43 @@ fn owned_only(found: &mut CalendarChoices) {
     found.accounts.retain(|a| !a.calendars.is_empty());
 }
 
-// ---- other people: the directory and their weeks (C-9) ----
-
-/// `people.searchDirectoryPeople` of the People API: the people of the organization an account belongs to.
 const DIRECTORY_URL: &str = "https://people.googleapis.com/v1/people:searchDirectoryPeople";
-/// How many people one account answers with.
 const DIRECTORY_PAGE_SIZE: &str = "10";
-/// The longest text searched for, in characters.
 const SEARCH_MAX: usize = 100;
-/// `freebusy.query`: when a person is busy, which a calendar shared as free/busy only gives.
 const FREE_BUSY_URL: &str = "https://www.googleapis.com/calendar/v3/freeBusy";
 /// The `fields` of the events of another person: when, and the title if it is shared. Nothing else of theirs is read.
 const PERSON_EVENT_FIELDS: &str = "nextPageToken,items(id,summary,iCalUID,start,end)";
-/// The title of an event whose title the person does not share, and of a busy time.
 const BUSY_TITLE: &str = "予定あり";
 
-/// A person of an account's directory.
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
 #[serde(rename_all = "camelCase")]
 pub struct DirectoryPerson {
-    /// The account whose directory found the person, which reads their week.
     account: String,
     name: String,
     email: String,
 }
 
-/// The people that `calendar_search_people` found. Accounts needing login or failing to search are listed, not fatal.
 #[derive(Serialize, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
 #[serde(rename_all = "camelCase")]
 pub struct DirectoryPeople {
     people: Vec<DirectoryPerson>,
-    /// Accounts that must log in again (including: the directory scope is not granted yet).
+    /// Includes an account whose directory scope is not granted yet.
     needs_login: Vec<String>,
-    /// Accounts whose directory could not be searched, with the error to show.
     failed: HashMap<String, String>,
 }
 
-/// The week of another person, in the shape of `Week` without the accounts' failures.
-/// Each event is laid out among the person's own events only.
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
 #[serde(rename_all = "camelCase")]
 pub struct PersonWeek {
-    /// Local date (YYYY-MM-DD) of the day the week starts on.
     week_start: String,
     all_day: Vec<AllDayItem>,
     timed: Vec<TimedItem>,
-    /// The account that reads the week must log in again; no event is given.
     needs_login: bool,
 }
 
@@ -1928,8 +1765,6 @@ struct PeoplePage {
     people: Vec<ApiPerson>,
 }
 
-/// The person as the screen lists them: the primary address (else the first valid one) and the primary name (else the address).
-/// `None` for an entry with no valid address, which no calendar can be read of.
 fn found_person(account: &str, person: ApiPerson) -> Option<DirectoryPerson> {
     let email = person
         .email_addresses
@@ -1951,7 +1786,6 @@ fn found_person(account: &str, person: ApiPerson) -> Option<DirectoryPerson> {
     })
 }
 
-/// The people of every account in one list, a person found by several accounts once (the case of the address does not count).
 fn merge_people(lists: Vec<Vec<DirectoryPerson>>) -> Vec<DirectoryPerson> {
     let mut seen = HashSet::new();
     lists
@@ -1961,7 +1795,6 @@ fn merge_people(lists: Vec<Vec<DirectoryPerson>>) -> Vec<DirectoryPerson> {
         .collect()
 }
 
-/// The text to search for, trimmed. An empty text finds no one.
 fn check_search(text: &str) -> Result<&str, String> {
     let text = text.trim();
     if text.chars().count() > SEARCH_MAX {
@@ -1970,7 +1803,6 @@ fn check_search(text: &str) -> Result<&str, String> {
     Ok(text)
 }
 
-/// The query of `searchDirectoryPeople`: names and addresses of the organization's profiles.
 fn directory_query(text: &str) -> [(&str, &str); 4] {
     [
         ("query", text),
@@ -1986,7 +1818,6 @@ fn scope_missing(message: &str) -> bool {
         || message.contains("insufficient authentication scopes")
 }
 
-/// What a failed directory search of one account means: a re-login for an old grant, else the message.
 fn directory_failure(status: Option<u16>, message: &str) -> Failure {
     if status == Some(403) {
         if scope_missing(message) {
@@ -2002,7 +1833,6 @@ fn directory_failure(status: Option<u16>, message: &str) -> Failure {
     Failure::Message(message.to_owned())
 }
 
-/// The people of one account's directory that match `text`. `Ok(None)` means `account` must log in again.
 async fn search_account(
     dir: &Path,
     auth: &Auth,
@@ -2030,7 +1860,6 @@ async fn search_account(
     ))
 }
 
-/// The people that match `text` in the directory of every account, the accounts searched at once.
 async fn search_people(dir: &Path, auth: &Auth, text: &str) -> Result<DirectoryPeople, String> {
     let command = "calendar_search_people";
     let mut found = DirectoryPeople {
@@ -2076,8 +1905,6 @@ async fn search_people(dir: &Path, auth: &Auth, text: &str) -> Result<DirectoryP
     Ok(found)
 }
 
-/// The people of the accounts' organizations whose name or address matches `text` (C-9).
-/// Accounts needing login or failing to search are listed, not fatal. An empty text finds no one.
 #[tauri::command]
 pub async fn calendar_search_people(
     app: AppHandle,
@@ -2089,7 +1916,6 @@ pub async fn calendar_search_people(
     search_people(&dir, &auth, text).await
 }
 
-/// The calendar of a person, as `calendar_events` reads it: their address is its ID, and it is not the user's.
 fn person_entry(email: &str) -> CalendarEntry {
     CalendarEntry {
         id: email.to_owned(),
@@ -2100,7 +1926,6 @@ fn person_entry(email: &str) -> CalendarEntry {
     }
 }
 
-/// The events of a person's calendar with a title: one the person does not share is titled `BUSY_TITLE`.
 fn busy_when_untitled(mut events: Vec<RawEvent>) -> Vec<RawEvent> {
     for e in &mut events {
         if e.summary.trim().is_empty() {
@@ -2150,7 +1975,6 @@ struct FreeBusyAnswer {
     calendars: HashMap<String, FreeBusyCalendar>,
 }
 
-/// The busy times of the one calendar asked for, as events titled `BUSY_TITLE`. A time that does not parse is dropped.
 fn busy_events(
     answer: FreeBusyAnswer,
     account: &str,
@@ -2194,8 +2018,6 @@ fn busy_events(
         .collect())
 }
 
-/// Events in `[min, max)` of another person's calendar, read with the token of `account`: the events (`events.list`) when the user may see them,
-/// else when the person is busy (`freebusy.query`). `Ok(None)` means `account` must log in again.
 async fn person_events(
     dir: &Path,
     auth: &Auth,
@@ -2227,7 +2049,6 @@ async fn person_events(
     }
 }
 
-/// A person that `calendar_person_week` may read: a valid address, and an account that is logged in.
 fn check_person(accounts: &[String], account: &str, email: &str) -> Result<(), String> {
     if !valid_guest(email) {
         return Err(format!("アドレスが不正です: {email}"));
@@ -2235,8 +2056,6 @@ fn check_person(accounts: &[String], account: &str, email: &str) -> Result<(), S
     check_choice(accounts, account, email)
 }
 
-/// The week containing `date` (YYYY-MM-DD, local), starting on `first_day`, of the person whose address is `email`, read with the token of `account`, the one whose directory found them (C-9).
-/// The events are laid out among the person's own; one whose title is not shared is titled 予定あり, and a calendar that shows only when the person is busy gives those only.
 #[tauri::command]
 pub async fn calendar_person_week(
     app: AppHandle,
@@ -2282,12 +2101,8 @@ const TITLE_MAX: usize = 1024;
 /// The limit of Google's own description, in characters.
 const DESCRIPTION_INPUT_MAX: usize = 8192;
 const GUESTS_MAX: usize = 200;
-/// What `events.insert` answers with: the ID, and the Meet link if one was made.
 const INSERT_FIELDS: &str = "id,hangoutLink";
 
-/// An event to create, as the screen sends it.
-/// `all_day`: `start` and `end` are dates (YYYY-MM-DD) and `end` is the last day, included;
-/// otherwise they are RFC 3339 date-times with an offset or `Z`.
 #[derive(Deserialize, Debug)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -2299,14 +2114,11 @@ pub struct NewEvent {
     pub all_day: bool,
     pub start: String,
     pub end: String,
-    /// Email addresses; each one is invited.
     pub guests: Vec<String>,
-    /// Whether to add a Google Meet conference.
     pub meet: bool,
     pub description: String,
 }
 
-/// The part of the answer of `events.insert` that is read.
 #[derive(Deserialize, Debug)]
 #[serde(rename_all = "camelCase")]
 struct ApiCreated {
@@ -2314,14 +2126,13 @@ struct ApiCreated {
     hangout_link: Option<String>,
 }
 
-/// The event that was created.
 #[derive(Serialize, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
 #[serde(rename_all = "camelCase")]
 pub struct CreatedEvent {
     id: String,
-    /// The Meet link, when the event has one. Google may add it a moment after the answer.
+    /// Google may add it a moment after the answer.
     meet_url: Option<String>,
 }
 
@@ -2334,7 +2145,6 @@ impl From<ApiCreated> for CreatedEvent {
     }
 }
 
-/// The first 100 characters, for an error message.
 fn shown_text(s: &str) -> String {
     s.chars().take(100).collect()
 }
@@ -2344,7 +2154,6 @@ fn valid_guest(addr: &str) -> bool {
     valid_address(addr) && addr.split_once('@').is_some_and(|(_, d)| d.contains('.'))
 }
 
-/// The guests as the API takes them: trimmed, each a valid address, none twice (the case of the address does not count).
 fn check_guests(guests: &[String]) -> Result<Vec<String>, String> {
     if guests.len() > GUESTS_MAX {
         return Err(format!("ゲストは {GUESTS_MAX} 人までです"));
@@ -2373,7 +2182,6 @@ fn check_guests(guests: &[String]) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
-/// The `start` and `end` of the request body.
 fn check_times(event: &NewEvent) -> Result<(Value, Value), String> {
     let after = "開始が終了より後になっています";
     if event.all_day {
@@ -2411,7 +2219,6 @@ fn check_times(event: &NewEvent) -> Result<(Value, Value), String> {
 /// The most candidates of `calendar_show_slots` (C-6, #1063): the screen bridge writes at most 8 fields in one go.
 pub const MAX_SLOTS: usize = 8;
 
-/// One end of a candidate: exactly `YYYY-MM-DDTHH:MM` (the month, the day, the hour and the minute with two digits) and a time that exists. `n` is the number of the candidate, from 1.
 fn slot_time(n: usize, what: &str, text: &str) -> Result<NaiveDateTime, String> {
     let shaped = text.len() == 16
         && text.bytes().enumerate().all(|(i, b)| match i {
@@ -2431,7 +2238,6 @@ fn slot_time(n: usize, what: &str, text: &str) -> Result<NaiveDateTime, String> 
         })
 }
 
-/// The candidates of free time that `calendar_show_slots` draws on the week (C-6, #1063), as the fields `slot1` to `slot{n}` of the screen `calendar-slots`, each `start/end` (`YYYY-MM-DDTHH:MM`, this Mac's time). `slots` are (start, end) pairs. It takes 1 to `MAX_SLOTS` candidates, each ending after it starts and on the same day; one wrong candidate refuses them all, so the screen is given nothing.
 pub fn slot_fields(slots: &[(&str, &str)]) -> Result<Fields, String> {
     if slots.is_empty() || slots.len() > MAX_SLOTS {
         return Err(format!(
@@ -2454,12 +2260,9 @@ pub fn slot_fields(slots: &[(&str, &str)]) -> Result<Fields, String> {
     Ok(fields)
 }
 
-/// The target of the form of C-5 and C-7 that a tool of Claude fills in (`calendar_create_event` and `calendar_update_event` with a new guest, C-6): the app's screen bridge writes it, and the owner saves.
 pub const FORM_TARGET: &str = "calendar-form";
 
-/// The fields of the target `calendar-form` for `event`: `form` is JSON with `eventId` (empty for a new event), `account`, `calendarId`, `title`, `allDay`, `start`, `end`, `guests` and `meet`, and `description` is the text.
 /// The screen bridge takes 8 fields of 10,000 characters at most, so the description has a field of its own.
-/// With `keep_description` there is no `description` field, and the screen starts the form of an event with the description the event has.
 pub fn form_fields(event_id: Option<&str>, event: &NewEvent, keep_description: bool) -> Fields {
     let form = json!({
         "eventId": event_id.unwrap_or_default(),
@@ -2479,10 +2282,8 @@ pub fn form_fields(event_id: Option<&str>, event: &NewEvent, keep_description: b
     fields
 }
 
-/// The query parameters of a request.
 type Query = Vec<(&'static str, &'static str)>;
 
-/// The input of the form, checked: the title (trimmed), the `start` and `end` of the request body, and the guests.
 struct Checked<'a> {
     title: &'a str,
     start: Value,
@@ -2508,9 +2309,7 @@ fn check_input(event: &NewEvent) -> Result<Checked<'_>, String> {
     })
 }
 
-/// The query and the body of `events.insert` for `event`, after checking the input.
 /// `request_id` is new for each event: Google makes the Meet of a request ID once.
-/// The invitation goes out only when there are guests.
 fn build_insert(event: &NewEvent, request_id: &str) -> Result<(Query, Value), String> {
     let Checked {
         title,
@@ -2543,12 +2342,9 @@ fn build_insert(event: &NewEvent, request_id: &str) -> Result<(Query, Value), St
     Ok((query, body))
 }
 
-/// What the user is told when the calendar of an event to create is not theirs.
 const CREATE_REFUSAL: &str =
     "このカレンダーには予定を作れません。自分が持つカレンダーだけに作れます";
 
-/// Whether `id` is a calendar of `calendars` that the user owns. Only those take an event.
-/// `refusal` is what the user is told when it is not theirs.
 fn owned_calendar(calendars: &[CalendarEntry], id: &str, refusal: &str) -> Result<(), String> {
     match calendars.iter().find(|c| c.id == id) {
         None => Err("カレンダーが見つかりません".into()),
@@ -2559,7 +2355,6 @@ fn owned_calendar(calendars: &[CalendarEntry], id: &str, refusal: &str) -> Resul
 
 /// Reads the calendars of `account` (the kept list first; once again from Google when the kept one does not show it as owned,
 /// so a calendar made after the list was kept is found) and checks that `id` is owned.
-/// `Ok(None)` means `account` must log in again.
 async fn check_owned(
     dir: &Path,
     auth: &Auth,
@@ -2581,18 +2376,12 @@ async fn check_owned(
     unreachable!("the second round returns")
 }
 
-/// What a tool of Claude does with an event (C-6): sends it to Google, or, when it would invite someone who is not on the event yet,
-/// sends nothing and leaves the owner to save it in the form of the calendar screen.
 #[derive(Debug)]
 pub enum Outcome {
     Done(CreatedEvent),
-    /// Nothing was sent: the event passed every check, and a guest in it is new.
     AskOwner,
 }
 
-/// Creates an event in a calendar the user owns, with the invitations and the Google Meet that `event` asks for.
-/// `None` means the account must log in again (it has not granted the permission to create events yet).
-/// The screen reads the week again to draw the event.
 #[tauri::command]
 pub async fn calendar_create_event(
     app: AppHandle,
@@ -2604,14 +2393,12 @@ pub async fn calendar_create_event(
     create_event(&dir, &auth, &cache, &event).await
 }
 
-/// The request of `events.insert` or `events.patch`, checked and ready to send.
 struct Prepared {
     url: String,
     query: Query,
     body: Value,
 }
 
-/// Checks an event to create (the input, the account and the calendar, which the user must own) and builds its request. `None` means `account` must log in again.
 async fn prepare_create(
     dir: &Path,
     auth: &Auth,
@@ -2672,7 +2459,6 @@ async fn send_create(
     }
 }
 
-/// `calendar_create_event` on the config directory, for `tsunagiai-mcp` as well (C-6).
 pub async fn create_event(
     dir: &Path,
     auth: &Auth,
@@ -2685,7 +2471,7 @@ pub async fn create_event(
     send_create(dir, auth, cache, &event.account, &sending).await
 }
 
-/// `create_event` for a tool of Claude (C-6): an event with guests is checked and not sent (`Outcome::AskOwner`), because a guest is invited by the save and every guest of a new event is new.
+/// Not sent when it has guests (`Outcome::AskOwner`): a guest is invited by the save, and every guest of a new event is new.
 pub async fn create_event_for_claude(
     dir: &Path,
     auth: &Auth,
@@ -2703,16 +2489,11 @@ pub async fn create_event_for_claude(
         .map(Outcome::Done))
 }
 
-/// What the user is told when the calendar of an event to change or delete is not theirs.
 const CHANGE_REFUSAL: &str =
     "このカレンダーの予定は変更できません。自分が持つカレンダーの予定だけです";
 
-/// What `events.get` is asked for before a change: who organized the event, its Meet link, whether it repeats, and its guests as Google holds them (a guest who stays is sent back as it is).
 const CURRENT_FIELDS: &str = "organizer(self),hangoutLink,recurrence,attendees";
 
-/// An event to rewrite (C-7): `event` as the form of C-5 holds it, and the ID of the event to put it on.
-/// For a repeating event the ID is that of one occurrence (`Info.event_id`), and only that occurrence is rewritten.
-/// The guests are the whole list after the change, and `meet` says whether the event has a Meet after it.
 #[derive(Deserialize, Debug)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -2723,7 +2504,6 @@ pub struct EditedEvent {
     pub event: NewEvent,
 }
 
-/// What `events.get` answers with before a change (`CURRENT_FIELDS`).
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 struct ApiCurrent {
@@ -2732,12 +2512,10 @@ struct ApiCurrent {
     /// The rules of a repeating event; only the series itself has them, not one occurrence.
     #[serde(default)]
     recurrence: Vec<String>,
-    /// The entries of the guests as Google sent them (the user's own among them).
     #[serde(default)]
     attendees: Vec<Value>,
 }
 
-/// The address of an entry of `ApiCurrent::attendees`, empty when it has none.
 fn entry_address(entry: &Value) -> &str {
     entry
         .get("email")
@@ -2746,7 +2524,6 @@ fn entry_address(entry: &Value) -> &str {
 }
 
 impl ApiCurrent {
-    /// The addresses of every entry, the user's own included.
     fn addresses(&self) -> Vec<String> {
         self.attendees
             .iter()
@@ -2775,7 +2552,6 @@ fn event_url(calendar_id: &str, event_id: &str) -> Result<String, String> {
     Ok(url.into())
 }
 
-/// Refuses an event that the user did not organize (an invitation).
 fn check_organizer(organizer_is_self: bool) -> Result<(), String> {
     if organizer_is_self {
         Ok(())
@@ -2784,7 +2560,7 @@ fn check_organizer(organizer_is_self: bool) -> Result<(), String> {
     }
 }
 
-/// Refuses the series of a repeating event itself (it has `recurrence`): a change or a delete would reach every occurrence, and the tools and the screen take one occurrence.
+/// A change or a delete of the series would reach every occurrence, and the tools and the screen take one occurrence.
 fn check_not_series(now: &ApiCurrent) -> Result<(), String> {
     if now.recurrence.is_empty() {
         Ok(())
@@ -2796,21 +2572,17 @@ fn check_not_series(now: &ApiCurrent) -> Result<(), String> {
     }
 }
 
-/// Whether the event `now` can be changed or deleted: the user organized it, and it is one event or one occurrence.
 fn check_current(now: &ApiCurrent) -> Result<(), String> {
     check_organizer(organizer_is_self(&now.organizer))?;
     check_not_series(now)
 }
 
-/// Whether `wanted` (the guests after a change, checked) holds an address that `known` (the addresses the event has now, none for a new event) does not,
-/// the case of the address not counting. Such a guest is a new person, who is sent an invitation.
 fn has_new_guest(known: &[String], wanted: &[String]) -> bool {
     wanted
         .iter()
         .any(|w| !known.iter().any(|k| k.eq_ignore_ascii_case(w)))
 }
 
-/// The guests as the patch sends them: one who is in the event stays as Google sent the entry (`optional`, `displayName` and so on), a new address is `{"email"}`.
 fn patch_attendees(now: &ApiCurrent, guests: &[String]) -> Vec<Value> {
     guests
         .iter()
@@ -2833,12 +2605,8 @@ fn send_updates(guests: bool) -> &'static str {
     }
 }
 
-/// The query and the body of `events.patch` for `event` on the event `now`, after checking the input.
 /// A patch leaves out what the body does not name, so each field of the form is named, an empty one too (so it clears), and the form of the
 /// time that is not used is `null` (so an all-day event can become a timed one and back).
-/// The Meet is added when it is wanted and the event has none, taken off when it is not wanted and the event has one, and left alone otherwise.
-/// With `keep_guests` the body names no `attendees`, so the guests the event has stay (`event.guests` is not read).
-/// With `keep_description` it names no `description`, so the description the event has stays (`event.description` is not read).
 fn build_patch(
     event: &NewEvent,
     request_id: &str,
@@ -2894,12 +2662,10 @@ fn build_patch(
     Ok((query, body))
 }
 
-/// The query of `events.delete` of the event `now`: the guests are told when it has any.
 fn build_delete(now: &ApiCurrent) -> Query {
     vec![("sendUpdates", send_updates(now.has_guests()))]
 }
 
-/// The answer to a failed call of a change: a login again when the grant lacks the permission, else the message.
 fn change_failure<T>(
     cache: &CalendarCache,
     command: &str,
@@ -2917,8 +2683,7 @@ fn change_failure<T>(
     }
 }
 
-/// Checks that the event can be changed or deleted, reading it from Google, not from the screen: the calendar is the user's and the user organized the event.
-/// Gives the URL of the event and its state. `Ok(None)` means `account` must log in again.
+/// Reads the event from Google, not from the screen.
 async fn changeable(
     dir: &Path,
     auth: &Auth,
@@ -2961,8 +2726,6 @@ async fn changeable(
     Ok(Some((url, now)))
 }
 
-/// Checks an event to rewrite (the input, and in Google the calendar, the organizer and that it is not a series) and builds its request, with the event as Google holds it now.
-/// `None` means the account must log in again. With `keep_guests` the request leaves the guests as they are, and with `keep_description` the description.
 async fn prepare_update(
     dir: &Path,
     auth: &Auth,
@@ -3021,8 +2784,6 @@ async fn send_update(
     }
 }
 
-/// Rewrites an event that the user organized, on a calendar the user owns (C-7), with the invitations and the Google Meet that `edit` asks for.
-/// `None` means the account must log in again (it has not granted the permission to change events yet).
 pub async fn update_event(
     dir: &Path,
     auth: &Auth,
@@ -3035,9 +2796,7 @@ pub async fn update_event(
     send_update(dir, auth, cache, &edit.event.account, &sending).await
 }
 
-/// `update_event` for a tool of Claude (C-6). With `keep_description` the description stays as the event has it, and a description that `list_events` cut is refused, not sent back.
-/// With `keep_guests` the guests stay as the event has them. Otherwise, when `edit` has a guest that the event does not have now,
-/// nothing is sent (`Outcome::AskOwner`): the new guest is invited by the save. The guests who are on the event already are changed and told with no question.
+/// A guest the event does not have yet is invited by the save, so nothing is sent then (`Outcome::AskOwner`).
 pub async fn update_event_for_claude(
     dir: &Path,
     auth: &Auth,
@@ -3062,8 +2821,7 @@ pub async fn update_event_for_claude(
         .map(Outcome::Done))
 }
 
-/// Deletes an event that the user organized, on a calendar the user owns (C-7). A repeating event's `event_id` is that of one occurrence, and only it goes.
-/// `None` means the account must log in again (it has not granted the permission to change events yet).
+/// A repeating event's `event_id` is that of one occurrence, and only it goes.
 pub async fn delete_event(
     dir: &Path,
     auth: &Auth,
@@ -3098,7 +2856,6 @@ pub async fn delete_event(
     }
 }
 
-/// Rewrites an event (C-7, `update_event`). The screen reads the week again to draw it.
 #[tauri::command]
 pub async fn calendar_update_event(
     app: AppHandle,
@@ -3110,7 +2867,6 @@ pub async fn calendar_update_event(
     update_event(&dir, &auth, &cache, &event).await
 }
 
-/// Deletes an event (C-7, `delete_event`). `Some(true)` when it is gone. The screen reads the week again.
 #[tauri::command]
 pub async fn calendar_delete_event(
     app: AppHandle,
@@ -3254,14 +3010,12 @@ mod tests {
 
     #[test]
     fn month_grid_covers_the_weeks_of_the_month() {
-        // November 2026 starts on Sunday and ends on Monday the 30th.
         let sunday = month_grid(2026, 11, 0).unwrap();
         assert_eq!(sunday.weekdays, [0, 1, 2, 3, 4, 5, 6]);
         assert_eq!(sunday.days.len(), 35);
         assert_eq!(sunday.days[0].date, "2026-11-01");
         assert_eq!(sunday.days[34].date, "2026-12-05");
         assert!(sunday.days[29].in_month && !sunday.days[30].in_month);
-        // Starting on Monday, the first row begins in October, and the 30th is alone on the first day of a sixth row.
         let monday = month_grid(2026, 11, 1).unwrap();
         assert_eq!(monday.weekdays, [1, 2, 3, 4, 5, 6, 0]);
         assert_eq!(monday.days.len(), 42);
@@ -3280,7 +3034,6 @@ mod tests {
 
     #[test]
     fn month_grid_has_four_five_or_six_weeks() {
-        // February 2026 is exactly four weeks from Sunday; a 31-day month that starts late needs six.
         assert_eq!(month_grid(2026, 2, 0).unwrap().days.len(), 28);
         assert_eq!(month_grid(2026, 8, 0).unwrap().days.len(), 42);
         assert_eq!(month_grid(2026, 8, 1).unwrap().days.len(), 42);
@@ -3318,17 +3071,13 @@ mod tests {
 
     #[test]
     fn week_starts_on_the_chosen_day() {
-        // Monday 26th to Sunday Nov 1st.
         for d in ["2026-10-26", "2026-10-29", "2026-11-01"] {
             assert_eq!(week_start(date(d), 1), Ok(date("2026-10-26")), "{d}");
         }
-        // The day before the first day belongs to the week before.
         assert_eq!(week_start(date("2026-10-25"), 1), Ok(date("2026-10-19")));
-        // Saturday first: Sat 24th to Fri 30th.
         assert_eq!(week_start(date("2026-10-24"), 6), Ok(date("2026-10-24")));
         assert_eq!(week_start(date("2026-10-30"), 6), Ok(date("2026-10-24")));
         assert_eq!(week_start(date("2026-10-31"), 6), Ok(date("2026-10-31")));
-        // Whatever the first day, the week starts on that weekday and holds the date.
         for first in 0..=6u8 {
             let start = week_start(date("2026-10-29"), first).unwrap();
             assert_eq!(start.weekday().num_days_from_sunday(), u32::from(first));
@@ -3421,17 +3170,14 @@ mod tests {
             t("2026-11-02T13:00:00+09:00", "2026-11-02T14:30:00+09:00"),
             "11月2日（月）13:00 - 14:30"
         );
-        // In the viewer's zone, not the event's.
         assert_eq!(
             t("2026-11-02T04:05:00Z", "2026-11-02T05:00:00Z"),
             "11月2日（月）13:05 - 14:00"
         );
-        // Across midnight both days are named; the hour has no leading zero.
         assert_eq!(
             t("2026-11-02T23:00:00+09:00", "2026-11-03T01:00:00+09:00"),
             "11月2日（月）23:00 - 11月3日（火）1:00"
         );
-        // An event that ends where it starts shows its start only.
         assert_eq!(
             t("2026-11-01T09:00:00+09:00", "2026-11-01T09:00:00+09:00"),
             "11月1日（日）9:00"
@@ -3446,7 +3192,6 @@ mod tests {
             t("2026-11-03", "2026-11-06"),
             "11月3日（火）- 11月5日（木）"
         );
-        // An end before the start is a one-day event.
         assert_eq!(t("2026-11-03", "2026-11-03"), "11月3日（火）終日");
     }
 
@@ -3468,7 +3213,6 @@ mod tests {
         assert_eq!(i.location.as_deref(), Some("会議室"));
         assert_eq!(i.description.as_deref(), Some("説明"));
         assert_eq!((i.attendees, i.accepted), (6, 4));
-        // The detail reaches the screen in camelCase.
         let v = serde_json::to_value(&i).unwrap();
         assert_eq!(v["whenText"], "11月2日（月）13:00 - 14:30");
         assert_eq!(v["meetUrl"], "https://meet.google.com/abc-defg-hij");
@@ -3526,7 +3270,6 @@ mod tests {
         let (min, max) = parse_range(&jst(), "2026-10-29", "2026-10-30").unwrap();
         assert_eq!(min, "2026-10-28T15:00:00Z");
         assert_eq!(max, "2026-10-30T15:00:00Z");
-        // One day: from == to.
         let (min, max) = parse_range(&jst(), "2026-10-29", "2026-10-29").unwrap();
         assert_eq!(
             (min.as_str(), max.as_str()),
@@ -3583,7 +3326,6 @@ mod tests {
                 end: date("2026-10-30")
             })
         );
-        // The offset of the event, not the viewer's, is what counts.
         let w = when(
             &api_time("", "2026-10-29T10:00:00-07:00"),
             &api_time("", "2026-10-29T11:00:00-07:00"),
@@ -3616,7 +3358,6 @@ mod tests {
 
     #[test]
     fn places_timed_event_in_local_day_and_minutes() {
-        // 10:00-11:30 JST on Thursday 29th, written with a UTC offset.
         let e = timed("2026-10-29T01:00:00Z", "2026-10-29T02:30:00Z");
         let (all, segs) = build_week(&jst(), date("2026-10-25"), vec![e]);
         assert!(all.is_empty());
@@ -3659,7 +3400,6 @@ mod tests {
 
     #[test]
     fn multi_day_all_day_event_appears_in_each_day_inside_the_week() {
-        // Starts before the week and ends (exclusive) on the 27th.
         let (all, _) = build_week(
             &jst(),
             date("2026-10-25"),
@@ -3675,7 +3415,6 @@ mod tests {
         let c = timed("2026-10-29T17:00:00+09:00", "2026-10-29T17:30:00+09:00");
         let (_, segs) = build_week(&jst(), date("2026-10-25"), vec![a, b, c]);
         let got: Vec<_> = segs.iter().map(|s| (s.left, s.width, s.layer)).collect();
-        // a and b start together and lie side by side. c starts two hours after a, so it lies over a, moved right, and reaches the right edge because b is over.
         assert_eq!(got, vec![(0, 500, 0), (500, 500, 1), (125, 875, 2)]);
     }
 
@@ -3695,12 +3434,10 @@ mod tests {
 
     #[test]
     fn an_event_starting_30_minutes_later_lies_over_and_one_starting_sooner_does_not() {
-        // [0,60) and [30,90): the second starts 30 minutes later, so it lies over the first, moved right.
         assert_eq!(
             placed(&[(0, 60), (30, 90)]),
             vec![(0, 1000, 0), (125, 875, 1)]
         );
-        // [29,90) starts one minute too soon, so it takes a column of its own.
         assert_eq!(
             placed(&[(0, 60), (29, 90)]),
             vec![(0, 500, 0), (500, 500, 1)]
@@ -3709,14 +3446,12 @@ mod tests {
 
     #[test]
     fn clusters_are_placed_apart() {
-        // [0,60) and [30,90) overlap; [90,120) starts as the cluster ends, so it has the whole width.
         let got = placed(&[(0, 60), (30, 90), (90, 120)]);
         assert_eq!(got, vec![(0, 1000, 0), (125, 875, 1), (0, 1000, 2)]);
     }
 
     #[test]
     fn a_later_event_reaches_the_right_edge_when_the_columns_there_are_free() {
-        // The cluster has 3 columns, but nothing runs in the other two when the fourth event starts.
         let got = placed(&[(0, 180), (0, 60), (0, 60), (120, 180)]);
         assert_eq!(
             got,
@@ -3726,7 +3461,6 @@ mod tests {
 
     #[test]
     fn places_follow_the_input_order_and_chain_overlaps() {
-        // [0,40) and [60,100) do not overlap, but both overlap [30,70), so the three are one cluster.
         let got = placed(&[(60, 100), (0, 40), (30, 70)]);
         assert_eq!(got, vec![(125, 875, 2), (0, 1000, 0), (125, 875, 1)]);
     }
@@ -3742,7 +3476,6 @@ mod tests {
 
     #[test]
     fn short_events_are_laid_out_with_a_minimum_length() {
-        // A zero-length event still occupies MIN_MINUTES, so one starting inside it must not lie over it.
         let a = timed("2026-10-29T10:00:00+09:00", "2026-10-29T10:00:00+09:00");
         let b = timed("2026-10-29T10:10:00+09:00", "2026-10-29T11:00:00+09:00");
         let (_, segs) = build_week(&jst(), date("2026-10-25"), vec![a, b]);
@@ -3761,7 +3494,6 @@ mod tests {
         other.ical_uid = "uid-2".into();
         let (_, segs) = build_week(&jst(), date("2026-10-25"), vec![a, b, other]);
         assert_eq!(segs.len(), 2);
-        // An event with no iCalUID is never merged with another.
         let (all, _) = build_week(&jst(), date("2026-01-01"), vec![raw("x"), raw("y")]);
         assert_eq!(all.len(), 2);
     }
@@ -3798,7 +3530,6 @@ mod tests {
         assert_eq!(r.calendar, "仕事");
         assert_eq!(r.ical_uid, "u");
         assert_eq!(r.color.as_deref(), Some("#fff"));
-        // Someone else's declined does not count.
         let ev: ApiEvent = serde_json::from_str(
             r#"{"start":{"date":"2026-10-29"},"end":{"date":"2026-10-30"},
                 "attendees":[{"responseStatus":"declined"},{"self":true,"responseStatus":"accepted"}]}"#,
@@ -3850,16 +3581,13 @@ mod tests {
                 "editable": true,
             })
         );
-        // An invitation, and an event of a calendar someone else owns, are not editable.
         assert_eq!(item(r#"{}"#, "owner")["editable"], false);
         assert_eq!(item(r#"{"self":true}"#, "reader")["editable"], false);
-        // The guests are for changing the event: an event that cannot be changed has none.
         assert_eq!(item(r#"{}"#, "owner")["guests"], serde_json::json!([]));
         assert_eq!(
             item(r#"{"self":true}"#, "reader")["guests"],
             serde_json::json!([])
         );
-        // A text that is blank is none, as the screen has it.
         let ev: ApiEvent = serde_json::from_str(
             r#"{"start":{"date":"2026-10-29"},"end":{"date":"2026-10-30"},"location":" ","description":""}"#,
         )
@@ -3898,7 +3626,6 @@ mod tests {
             ResponseStatus::Unknown
         );
         assert_eq!(response("[]"), ResponseStatus::Unknown);
-        // A value the API adds later does not fail the whole event.
         assert_eq!(
             response(r#"[{"self":true,"responseStatus":"later"}]"#),
             ResponseStatus::Unknown
@@ -3938,7 +3665,6 @@ mod tests {
             classify(None, "network"),
             Failure::Message("network".into())
         );
-        // A 403 for another reason is not a re-login.
         assert_eq!(
             classify(Some(403), "forbidden"),
             Failure::Message("forbidden".into())
@@ -3953,7 +3679,6 @@ mod tests {
         ));
         assert!(is_account_wide(Some(403), "accessNotConfigured"));
         assert!(is_account_wide(Some(403), "SERVICE_DISABLED"));
-        // A deleted calendar, a forbidden one, a server error and a network error concern one calendar.
         assert!(!is_account_wide(Some(404), "notFound"));
         assert!(!is_account_wide(Some(410), "deleted"));
         assert!(!is_account_wide(Some(403), "forbidden"));
@@ -4026,7 +3751,6 @@ mod tests {
 
     #[test]
     fn an_event_is_told_of_from_five_minutes_before_its_start_to_its_start() {
-        // 10:00 JST on Thursday the 29th.
         let items = notice_items(vec![timed(
             "2026-10-29T10:00:00+09:00",
             "2026-10-29T10:30:00+09:00",
@@ -4035,11 +3759,9 @@ mod tests {
         assert_eq!(told(&items, "2026-10-29T00:55:00Z"), vec![(5, false, 5)]);
         assert_eq!(told(&items, "2026-10-29T00:55:30Z"), vec![(5, false, 5)]);
         assert_eq!(told(&items, "2026-10-29T00:56:00Z"), vec![(4, false, 5)]);
-        // 1 minute and 1 second before start is still stage 5; 1 minute before start and after is stage 1.
         assert_eq!(told(&items, "2026-10-29T00:58:59Z"), vec![(2, false, 5)]);
         assert_eq!(told(&items, "2026-10-29T00:59:00Z"), vec![(1, false, 1)]);
         assert_eq!(told(&items, "2026-10-29T00:59:59Z"), vec![(1, false, 1)]);
-        // At its start, and after it, an event with no Meet link is gone.
         assert_eq!(told(&items, "2026-10-29T01:00:00Z"), vec![]);
         assert_eq!(told(&items, "2026-10-29T01:10:00Z"), vec![]);
     }
@@ -4056,7 +3778,6 @@ mod tests {
         assert_eq!(told(&items, "2026-10-29T01:00:00Z"), vec![(0, true, 1)]);
         assert_eq!(told(&items, "2026-10-29T01:00:59Z"), vec![(0, true, 1)]);
         assert_eq!(told(&items, "2026-10-29T01:03:10Z"), vec![(3, true, 1)]);
-        // The last second before its end it stays, at its end (10:30 JST is 01:30Z) and after it, it is gone.
         assert_eq!(told(&items, "2026-10-29T01:29:59Z"), vec![(29, true, 1)]);
         assert_eq!(told(&items, "2026-10-29T01:30:00Z"), vec![]);
         assert_eq!(told(&items, "2026-10-29T14:59:00Z"), vec![]);
@@ -4069,7 +3790,6 @@ mod tests {
             "2026-10-29T23:00:00+09:00",
             "2026-10-30T01:00:00+09:00",
         ))]);
-        // 23:30 JST on the first day and 0:30 JST on the second day; the end is 1:00 JST (16:00Z).
         assert_eq!(told(&night, "2026-10-29T14:30:00Z"), vec![(30, true, 1)]);
         assert_eq!(told(&night, "2026-10-29T15:30:00Z"), vec![(90, true, 1)]);
         assert_eq!(told(&night, "2026-10-29T15:59:59Z"), vec![(119, true, 1)]);
@@ -4093,7 +3813,6 @@ mod tests {
         let mut items = notice_items(vec![declined(plain.clone()), declined(meet(plain.clone()))]);
         assert_eq!(told(&items, "2026-10-29T00:57:00Z"), vec![]);
         assert_eq!(told(&items, "2026-10-29T01:05:00Z"), vec![]);
-        // Tentative and not answered are told of as accepted ones are.
         for response in [ResponseStatus::Tentative, ResponseStatus::NeedsAction] {
             let items = notice_items(vec![RawEvent {
                 response,
@@ -4125,7 +3844,6 @@ mod tests {
             got,
             vec![("early".to_string(), 1, 1), ("nine".to_string(), 5, 5)]
         );
-        // 23:58 to 1:00: an item on each day, the same start, one notice. Told of at 23:55 JST on the first day.
         let night = RawEvent {
             event_id: "night".into(),
             ..meet(timed(
@@ -4136,7 +3854,6 @@ mod tests {
         let items = notice_items(vec![night]);
         assert_eq!(items.len(), 2);
         assert_eq!(told(&items, "2026-10-29T14:55:00Z"), vec![(3, false, 5)]);
-        // On the second day it is still the one notice, until its end at 1:00 JST (16:00Z).
         assert_eq!(told(&items, "2026-10-29T15:30:00Z"), vec![(32, true, 1)]);
         assert_eq!(told(&items, "2026-10-29T16:00:00Z"), vec![]);
     }
@@ -4171,9 +3888,7 @@ mod tests {
             .map(|n| n.event.info.event_id.clone())
             .collect();
         assert_eq!(got, vec!["mine".to_string()]);
-        // Even with a Meet link, an event on another calendar is not told of after its start.
         assert_eq!(told(&items, "2026-10-29T01:05:00Z"), vec![]);
-        // `RawEvent::from_api` sets `mine` from `accessRole == "owner"`.
         let ev: ApiEvent = serde_json::from_str(
             r#"{"id":"e1","summary":"s","start":{"dateTime":"2026-10-29T10:00:00+09:00"},"end":{"dateTime":"2026-10-29T10:30:00+09:00"}}"#,
         )
@@ -4585,7 +4300,6 @@ mod tests {
         let loaded = load_selection(&dir);
         assert!(!loaded.accounts.contains_key("a@example.com"));
         assert!(!loaded.accounts["b@example.com"]["y"]);
-        // An account with no choice leaves the file as it is.
         forget_selection(&dir, "c@example.com").unwrap();
         assert_eq!(load_selection(&dir), loaded);
         std::fs::remove_dir_all(&dir).unwrap();
@@ -4612,8 +4326,6 @@ mod tests {
         assert_eq!(load_selection(&dir), Selection::default());
         std::fs::remove_dir_all(&dir).unwrap();
     }
-
-    // ---- creating an event ----
 
     fn new_event() -> NewEvent {
         NewEvent {
@@ -4738,14 +4450,12 @@ mod tests {
             .map(|i| format!("g{i}@example.com"))
             .collect();
         let cases = vec![
-            // start after end
             NewEvent {
                 start: "2026-11-20T11:00:00+09:00".into(),
                 end: "2026-11-20T10:00:00+09:00".into(),
                 ..new_event()
             },
             all_day_event("2026-11-21", "2026-11-20"),
-            // not a date or a date and time
             all_day_event("2026-11-20", "2026-13-01"),
             all_day_event("2026-11-20T10:00:00+09:00", "2026-11-21"),
             NewEvent {
@@ -4756,7 +4466,6 @@ mod tests {
                 end: "あした".into(),
                 ..new_event()
             },
-            // guests
             guests(&[""]),
             guests(&["  "]),
             guests(&["not-an-address"]),
@@ -4773,7 +4482,6 @@ mod tests {
                 guests: many,
                 ..new_event()
             },
-            // lengths
             NewEvent {
                 title: long,
                 ..new_event()
@@ -4864,7 +4572,6 @@ mod tests {
         assert_eq!(CreatedEvent::from(other).meet_url, None);
     }
 
-    /// Serves one response and returns what it received (the request head and body) once it is done.
     fn serve_once(response: &'static str) -> (String, std::thread::JoinHandle<String>) {
         use std::io::{Read, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -5025,14 +4732,12 @@ mod tests {
                 "{bad}: {end}"
             );
         }
-        // The second candidate is the one named.
         let error = slot_fields(&pairs(&[
             ("2026-11-19T10:00", "2026-11-19T11:00"),
             ("2026-11-19T10:00", "tomorrow"),
         ]))
         .unwrap_err();
         assert!(error.contains("候補2の終了"), "{error}");
-        // A long text is cut in the message.
         let long = "x".repeat(500);
         let error = slot_fields(&pairs(&[(&long, "2026-11-19T12:00")])).unwrap_err();
         assert!(error.len() < 400, "{error}");
@@ -5059,7 +4764,6 @@ mod tests {
                 "{error}"
             );
         }
-        // Nothing is given to the screen when one candidate is wrong.
         assert!(slot_fields(&pairs(&[
             ("2026-11-19T10:00", "2026-11-19T11:00"),
             ("2026-11-19T12:00", "2026-11-19T11:00"),
@@ -5085,7 +4789,6 @@ mod tests {
     #[test]
     fn only_an_event_the_user_organized_on_their_own_calendar_can_be_changed() {
         assert!(can_change(true, true));
-        // Invited to it, or on a calendar that someone else owns.
         assert!(!can_change(true, false));
         assert!(!can_change(false, true));
         assert!(!can_change(false, false));
@@ -5122,7 +4825,6 @@ mod tests {
             r#"{{"id":"e4","organizer":{{"self":true}},{start}}}"#
         ));
         assert!(!marked(on_other, &other).editable);
-        // It reaches the screen with the event.
         let info = Info::new(
             &marked(
                 api(&format!(
@@ -5144,7 +4846,6 @@ mod tests {
                 &jst(),
             )
         };
-        // The guests are the invited besides the user, a room among them; the user's own entry and one with no address are left out.
         let timed = info(api(
             r#"{"id":"e","start":{"dateTime":"2026-11-20T13:00:00+09:00"},"end":{"dateTime":"2026-11-20T14:30:00+09:00"},
                 "attendees":[{"email":"me@example.com","self":true},{"email":"b@example.com"},
@@ -5157,7 +4858,6 @@ mod tests {
             timed.guests,
             ["b@example.com", "room@resource.calendar.google.com"]
         );
-        // An all-day event ends on its last day, not on the day after as the API says.
         let all_day = info(api(
             r#"{"id":"e","start":{"date":"2026-11-20"},"end":{"date":"2026-11-23"}}"#,
         ));
@@ -5270,7 +4970,6 @@ mod tests {
             body["start"],
             json!({"date": "2026-11-20", "dateTime": null})
         );
-        // The last day is included: the API's end is the day after.
         assert_eq!(body["end"], json!({"date": "2026-11-23", "dateTime": null}));
         let (_, body) = patch_body(&new_event(), "{}");
         assert_eq!(body["start"]["date"], Value::Null);
@@ -5292,7 +4991,6 @@ mod tests {
             json!([{"email": "b@example.com"}, {"email": "c@example.com"}])
         );
         assert!(query.contains(&("sendUpdates", "all")));
-        // Guests taken off are told too, so the invitation does not stay in their calendars.
         let (query, body) = patch_body(&new_event(), r#"{"attendees":[{"self":true},{}]}"#);
         assert_eq!(body["attendees"], json!([]));
         assert!(query.contains(&("sendUpdates", "all")));
@@ -5315,16 +5013,13 @@ mod tests {
             "hangoutsMeet"
         );
         assert!(query.contains(&("conferenceDataVersion", "1")));
-        // Already there: it is left as it is, so no second conference is made.
         let (query, body) = patch_body(&wants, has);
         assert!(body.get("conferenceData").is_none());
         assert!(!query.iter().any(|(k, _)| *k == "conferenceDataVersion"));
-        // Taken off.
         let (query, body) = patch_body(&new_event(), has);
         assert_eq!(body["conferenceData"], Value::Null);
         assert!(body.as_object().unwrap().contains_key("conferenceData"));
         assert!(query.contains(&("conferenceDataVersion", "1")));
-        // A link to anywhere else is not a Meet.
         let (_, body) = patch_body(&new_event(), r#"{"hangoutLink":"https://example.com/x"}"#);
         assert!(body.get("conferenceData").is_none());
     }
@@ -5504,7 +5199,6 @@ mod tests {
         let raw = RawEvent::from_api(ev, "a@example.com", &cal(None)).unwrap();
         let item = serde_json::to_value(EventItem::from(&raw)).unwrap();
         assert!(item["description"].as_str().unwrap().contains("5 文字"));
-        // The week's detail keeps what C-2 shows.
         assert_eq!(raw.description.as_deref(), Some(long.as_str()));
     }
 
@@ -5514,7 +5208,6 @@ mod tests {
         let e = check_current(&series).unwrap_err();
         assert!(!e.is_ascii(), "not Japanese: {e}");
         assert!(check_current(&current(r#"{"organizer":{"self":true}}"#)).is_ok());
-        // Not the user's own: the organizer is named first.
         let e = check_current(&current(r#"{"recurrence":["RRULE:FREQ=DAILY"]}"#)).unwrap_err();
         assert_eq!(e, check_organizer(false).unwrap_err());
         assert!(CURRENT_FIELDS.contains("recurrence"));
@@ -5526,10 +5219,8 @@ mod tests {
 
     #[test]
     fn a_tool_of_claude_holds_an_event_that_invites_someone_new_and_sends_the_rest() {
-        // A new event: every guest is new, and none is none.
         assert!(has_new_guest(&[], &words(&["b@example.com"])));
         assert!(!has_new_guest(&[], &[]));
-        // A rewrite: the guests who are on the event are not new, whatever the case of the address.
         let known = words(&["me@example.com", "B@Example.com", "room@example.com"]);
         assert!(!has_new_guest(&known, &words(&["b@example.com"])));
         assert!(!has_new_guest(
@@ -5578,7 +5269,6 @@ mod tests {
         assert!(!body.as_object().unwrap().contains_key("attendees"));
         assert_eq!(body["summary"], "新しい題");
         assert!(query.contains(&("sendUpdates", "all")));
-        // No guest before: no one to tell.
         let (query, body) = build_patch(&event, "r", &current("{}"), true, false).unwrap();
         assert!(!body.as_object().unwrap().contains_key("attendees"));
         assert!(query.contains(&("sendUpdates", "none")));
@@ -5605,10 +5295,8 @@ mod tests {
         assert_eq!(form["guests"], json!(["b@example.com"]));
         assert_eq!(form["meet"], true);
         assert_eq!(form["start"], "2026-11-20T10:00:00+09:00");
-        // A new event has no ID.
         let form: Value = serde_json::from_str(&form_fields(None, &event, false)["form"]).unwrap();
         assert_eq!(form["eventId"], "");
-        // Kept, the description is not a field: the screen then keeps the event's own.
         let kept = form_fields(Some("ev1"), &event, true);
         assert_eq!(
             kept.keys().map(String::as_str).collect::<Vec<_>>(),
@@ -5650,8 +5338,6 @@ mod tests {
         format!("{events_url}/{id}")
     }
 
-    // ---- other people: the directory and their weeks (C-9) ----
-
     fn person(account: &str, name: &str, email: &str) -> DirectoryPerson {
         DirectoryPerson {
             account: account.into(),
@@ -5660,7 +5346,6 @@ mod tests {
         }
     }
 
-    /// A 200 answer holding `body`, with its true length.
     fn ok_json(body: &str) -> &'static str {
         Box::leak(
             format!(
@@ -5716,17 +5401,13 @@ mod tests {
             found,
             [
                 ("山田 太郎", "yamada@example.com"),
-                // The primary entries win over the earlier ones, and the address is trimmed.
                 ("山本 花子", "hanako@example.com"),
-                // An invalid address is skipped for the next valid one.
                 ("山口 次郎", "jiro@example.com"),
-                // No name, or a blank one, shows the address; no address finds no one.
                 ("noname@example.com", "noname@example.com"),
                 ("blank@example.com", "blank@example.com"),
             ]
             .map(|(n, e)| (n.to_owned(), e.to_owned()))
         );
-        // An answer with no people at all is an empty list.
         let empty: PeoplePage = serde_json::from_str("{}").unwrap();
         assert!(empty.people.is_empty());
     }
@@ -5779,7 +5460,6 @@ mod tests {
         let request = server.join().unwrap();
         let line = request.lines().next().unwrap();
         assert!(line.starts_with("GET /calendars/c/events?"), "{line}");
-        // The text is escaped as one value, and the three fixed parameters follow.
         assert!(
             line.contains("query=%E5%B1%B1%E7%94%B0+%26+%E5%A4%AA%E9%83%8E")
                 || line.contains("query=%E5%B1%B1%E7%94%B0%20%26%20%E5%A4%AA%E9%83%8E"),
@@ -5817,12 +5497,10 @@ mod tests {
             Failure::Message(m) => assert!(m.contains("People API が有効になっていません"), "{m}"),
             other => panic!("{other:?}"),
         }
-        // A scope is a re-login whichever way Google words it.
         assert_eq!(
             directory_failure(Some(403), "Request had insufficient authentication scopes."),
             Failure::NeedsLogin
         );
-        // A 403 for another reason, and any other status, are shown as they came.
         for (status, text) in [
             (Some(403), "domain profile is not available"),
             (Some(500), "ACCESS_TOKEN_SCOPE_INSUFFICIENT"),
@@ -5852,7 +5530,6 @@ mod tests {
         ]);
         let titles: Vec<_> = events.iter().map(|e| e.summary.as_str()).collect();
         assert_eq!(titles, ["顧客訪問", "予定あり", "予定あり"]);
-        // The person's calendar is not the user's, so nothing on it can be changed, and it is named by the address.
         assert!(events.iter().all(|e| !e.editable));
         assert_eq!(events[0].calendar, "yamada@example.com");
         assert_eq!(events[0].calendar_id, "yamada@example.com");
@@ -5862,7 +5539,6 @@ mod tests {
     fn only_a_calendar_that_may_hide_its_events_falls_back_to_free_busy() {
         assert!(shows_only_busy(Some(403), "Forbidden"));
         assert!(shows_only_busy(Some(404), "Not Found"));
-        // A missing scope is a re-login, and a rate limit would hit freebusy as well.
         assert!(!shows_only_busy(
             Some(403),
             "ACCESS_TOKEN_SCOPE_INSUFFICIENT"
@@ -5894,12 +5570,10 @@ mod tests {
               {"start":"2026-11-26T05:00:00Z","end":"2026-11-26T06:30:00Z"}]}}}"#,
         );
         let events = busy_events(answer, "a@example.com", &entry).unwrap();
-        // The time that does not parse is dropped.
         assert_eq!(events.len(), 2);
         assert!(events
             .iter()
             .all(|e| e.summary == "予定あり" && !e.editable));
-        // Monday 23rd starts the week: 10:00 JST on Tuesday and 14:00 JST on Thursday.
         let (all_day, timed) = build_week(&jst(), date("2026-11-23"), events);
         assert!(all_day.is_empty());
         let spans: Vec<_> = timed
@@ -5923,7 +5597,6 @@ mod tests {
         assert!(error.contains("notFound"), "{error}");
         let none = busy_events(free_busy("{}"), "a@example.com", &entry).unwrap_err();
         assert!(none.contains("答えがありません"), "{none}");
-        // A calendar with nothing busy is an empty week, not a failure.
         let free = free_busy(r#"{"calendars":{"yamada@example.com":{"busy":[]}}}"#);
         assert!(busy_events(free, "a@example.com", &entry)
             .unwrap()
@@ -5969,7 +5642,6 @@ mod tests {
 
     #[test]
     fn the_events_of_a_person_are_asked_for_by_title_and_time_only() {
-        // The call that reads a person's calendar is the one of the week with the narrow fields.
         let fields = PERSON_EVENT_FIELDS;
         for kept in ["id", "summary", "iCalUID", "start", "end"] {
             assert!(fields.contains(kept), "{kept}");
@@ -5977,7 +5649,6 @@ mod tests {
         for never in ["description", "location", "attendees", "hangoutLink"] {
             assert!(!fields.contains(never), "{never}");
         }
-        // The address of a person is one path segment of the events URL.
         let url = events_url("yamada@example.com").unwrap();
         assert!(
             url.ends_with("/events") && url.contains("yamada@example.com"),
@@ -6020,13 +5691,11 @@ mod tests {
         let k_edge = "a@example.com\nc1\ne2\n2026-12-01T09:30:00+09:00\n1";
         let k_past = "a@example.com\nc1\ne3\n2026-12-01T09:00:00+09:00\n1";
 
-        // Writing an active entry keeps it; writing an entry ended at or before now does not keep it.
         record_pressed_notice_at(&dir, k_active, "2026-12-01T11:00:00+09:00", now).unwrap();
         record_pressed_notice_at(&dir, k_edge, "2026-12-01T10:30:00+09:00", now).unwrap();
         record_pressed_notice_at(&dir, k_past, "2026-12-01T10:00:00+09:00", now).unwrap();
         assert_eq!(load_pressed_notice_keys_at(&dir, now), vec![k_active]);
 
-        // Once time passes the active entry's end, reading excludes it and the next write removes it from disk.
         let later = DateTime::parse_from_rfc3339("2026-12-01T11:00:00+09:00")
             .unwrap()
             .with_timezone(&Utc);

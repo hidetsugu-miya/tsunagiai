@@ -1,6 +1,5 @@
 import { askScreen, boot, callsOf, claudeReady, holds, inbox, mock, release, rowOf, textsOf, threadDetail, threadLoaded, waitForCalls, waitForCount } from "../support";
 
-// M-10, M-11 (#490, #1106, #1223): an open thread has no right side; the screen of a new mail has one, which holds the Claude Code pane of A-36 (closed until the owner opens it) and the fields of the new mail that Claude Code reads and writes through the target "mail-draft".
 describe("mail: the right side and Claude Code", () => {
   const body = "10 月分の請求書の金額が、画面と 1,200 円違っています。";
   const subject = "請求書の金額が画面と合わない件";
@@ -13,14 +12,12 @@ describe("mail: the right side and Claude Code", () => {
   };
   const chips = (id: string, kind: "to" | "cc" | "bcc") => textsOf(`#${id}-${kind}-field .mail-reply-chip > span`);
 
-  // Opens the thread "First unread" with the one message `body`.
   async function openThread() {
     await mock("thread", threadDetail(subject, body, false));
     await rowOf("unread-threads", "First unread").$(".subject").click();
     await expect($("#thread-subject")).toHaveText(subject);
     await threadLoaded();
   }
-  // Presses the ✳ and waits until the pane shows the terminal.
   const openClaude = async () => {
     await $("#mail-tool-claude").click();
     await expect($(`${term}.claude-code-pane`)).toBeDisplayed();
@@ -43,7 +40,6 @@ describe("mail: the right side and Claude Code", () => {
     await expect($("#mail-split")).toBeDisplayed();
     await expect($("#mail-tabbar")).toBeDisplayed();
     for (const id of ["#mail-tools", "#mail-claude"]) await expect($(id)).not.toBeDisplayed();
-    // The panes of Claude and of Orca are gone from a thread, and so are their icons.
     for (const id of ["#mail-handoff", "#mail-tool-orca", "#thread-orca", "#thread-slack", "#mail-slack"]) await expect($(id)).not.toExist();
     await $("#mail-tabs .orca-tab-close").click();
     await expect($("#mail-side")).not.toBeDisplayed();
@@ -51,7 +47,6 @@ describe("mail: the right side and Claude Code", () => {
     await expect($("#mail-side")).toBeDisplayed();
     await expect($("#mail-split")).toBeDisplayed();
     expect(await browser.execute(() => [...document.querySelectorAll("#mail-tools > *")].map((e) => [e.id, e.getAttribute("aria-label"), e.getAttribute("aria-pressed")]))).toEqual([["mail-tool-claude", "Claude に相談", "false"]]);
-    // The first row is a place to drag the window by, as high as the header at the left, and meets its line; the pane's heading has Claude and やり直す.
     await expect($("#mail-tools")).toHaveAttribute("data-tauri-drag-region", "deep");
     expect(
       await browser.execute(() => {
@@ -65,7 +60,6 @@ describe("mail: the right side and Claude Code", () => {
       }),
     ).toEqual({ top: 0, sameBand: true, sameLine: true, head: 0 });
     await expect($("#mail-claude")).toHaveAttribute("aria-label", "Claude");
-    // Closed at first: the question and the button, no heading and no terminal.
     expect(await textsOf("#mail-claude-ask p")).toEqual(["Claude に相談しますか？"]);
     expect(await textsOf("#mail-claude-ask button")).toEqual(["相談する"]);
     await expect($("#mail-tool-claude")).toHaveAttribute("aria-pressed", "false");
@@ -144,7 +138,6 @@ describe("mail: the right side and Claude Code", () => {
     await openClaude();
     await waitForStarts();
     const close = await mock("claude_code_close", null);
-    // A thread opened meanwhile has no Claude pane, and the process goes on.
     await $("#new-mail-back").click();
     await expect($(term)).not.toBeDisplayed();
     await openThread();
@@ -153,7 +146,6 @@ describe("mail: the right side and Claude Code", () => {
     await browser.pause(500);
     expect((await starts()).length).toBe(1);
     expect(await callsOf(close)).toEqual([]);
-    // The next new mail is another draft: the process ends and the pane is closed; nothing starts until it is opened.
     await compose();
     await waitForCalls(close);
     await expect($("#mail-claude-ask")).toBeDisplayed();

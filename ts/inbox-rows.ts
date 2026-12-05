@@ -1,4 +1,3 @@
-// The rows of the inbox list: building one, its read state, and the unread count on the sidebar.
 import type { ThreadItem } from "./bindings/ThreadItem";
 import { $, span } from "./dom.js";
 import { avatarColor, formatDate, initials, unescapeHtml } from "./format.js";
@@ -17,7 +16,6 @@ export const pending = new Set<string>();
 // Threads whose Todo is being made ("account/id"); a row built meanwhile shows the spinner too, so a second press cannot make a duplicate task.
 const makingTodo = new Set<string>();
 
-// The Todo button of a row: the icon, or the spinner and disabled while its task is made.
 function showTodoButton(button: HTMLButtonElement, busy: boolean) {
   button.disabled = busy;
   button.classList.toggle("busy", busy);
@@ -35,15 +33,12 @@ async function makeTodoOf(t: ThreadItem, button: HTMLButtonElement) {
   if (now) showTodoButton(now, false);
 }
 
-// The rows on screen by "account/id": the thread data and its <li>.
 export const rows = new Map<string, { t: ThreadItem; li: HTMLLIElement }>();
 export const rowKey = (t: { account: string; id: string }) => `${t.account}/${t.id}`;
 
-// Unread threads among `rows`, minus those being archived / trashed.
 const countUnread = (rows: Map<string, { t: ThreadItem }>, pending: Set<string>) =>
   [...rows].filter(([key, r]) => r.t.unread && !pending.has(key)).length;
 
-// The inbox button shows the unread count of the list (view.ts sums it into the Dock badge); the update is skipped when the count is unchanged.
 let badge = 0;
 export function updateBadge() {
   const count = countUnread(rows, pending);
@@ -53,7 +48,6 @@ export function updateBadge() {
   syncMarkAll();
 }
 
-// The "未読" heading, with its count and "すべて既読にする", is shown while a thread is unread; the button is pressable while no run of it is on its way.
 let markAllBusy = false;
 function syncMarkAll() {
   $("unread-heading").hidden = badge === 0;
@@ -61,12 +55,9 @@ function syncMarkAll() {
   $<HTMLButtonElement>("mail-mark-all").disabled = markAllBusy;
 }
 
-// The keys of the threads the last "すべて既読にする" made read, for its "元に戻す". A newer run replaces them.
 let lastMarked: string[] = [];
-// Requests at once.
 const MARK_PARALLEL = 4;
 
-// Runs `run` on every item, `limit` at a time.
 async function pool<T>(items: T[], limit: number, run: (item: T) => Promise<void>) {
   let next = 0;
   const worker = async () => {
@@ -75,8 +66,8 @@ async function pool<T>(items: T[], limit: number, run: (item: T) => Promise<void
   await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
 }
 
-// Makes the threads of `list` read (or unread) in Gmail with `set_read`, one request each. The rows change first; a row whose request fails goes back and the failures are reported once.
-// The read box of a row stays disabled while its request is on its way, so that a sync leaves the row as it is (as for a single toggle). Returns the keys of the threads that were changed.
+// The rows change first; a row whose request fails goes back and the failures are reported once.
+// The read box of a row stays disabled while its request is on its way, so that a sync leaves the row as it is (as for a single toggle).
 async function markRows(list: { t: ThreadItem; li: HTMLLIElement }[], read: boolean) {
   const boxes = list.map(({ t, li }) => {
     const box = li.querySelector<HTMLInputElement>(".read-box")!;
@@ -114,7 +105,6 @@ async function markRows(list: { t: ThreadItem; li: HTMLLIElement }[], read: bool
   return done;
 }
 
-// Makes every unread thread of the list read. The notice offers to make the ones that were changed unread again.
 export async function markAllRead() {
   if (markAllBusy) return;
   const targets = [...rows]
@@ -130,7 +120,6 @@ export async function markAllRead() {
   if (done.length) toast(`${done.length} 件を既読にしました`, { label: "元に戻す", run: undoMarkAll });
 }
 
-// Makes the threads the last run changed unread again, those still in the list.
 async function undoMarkAll() {
   const list = lastMarked.flatMap((key) => rows.get(key) ?? []);
   lastMarked = [];
@@ -143,14 +132,12 @@ async function undoMarkAll() {
   if (done.length) toast("元に戻しました");
 }
 
-// Puts the row in its section, unread above read, in date order.
 export function place(li: HTMLLIElement, unread: boolean) {
   const list = $(unread ? "unread-threads" : "read-threads");
   const next = [...list.children].find((c) => Number((c as HTMLElement).dataset.dateMs) < Number(li.dataset.dateMs));
   list.insertBefore(li, next || null);
 }
 
-// Reflects the read state in the row: bold, dot, checkbox, and its section.
 export function setReadState(t: ThreadItem, li: HTMLLIElement, read: boolean) {
   const moves = li.isConnected && li.classList.contains("unread") === read;
   t.unread = !read;
@@ -161,7 +148,6 @@ export function setReadState(t: ThreadItem, li: HTMLLIElement, read: boolean) {
   box.setAttribute("aria-label", read ? "未読にする" : "既読にする");
 }
 
-// Updates UNREAD in Gmail; `control` is disabled while sending. On failure the row returns to its last known state.
 async function sendRead(t: ThreadItem, li: HTMLLIElement, read: boolean, control: HTMLInputElement) {
   // The row moves to the other section, which drops the focus; keyboard users keep it on the control.
   const focused = document.activeElement === control;
@@ -180,19 +166,16 @@ async function sendRead(t: ThreadItem, li: HTMLLIElement, read: boolean, control
   }
 }
 
-// Round checkbox mirroring the read state: checked = read. Toggling it updates UNREAD in Gmail.
 function readBox(t: ThreadItem, li: HTMLLIElement) {
   const box = document.createElement("input");
   box.type = "checkbox";
   box.className = "read-box";
-  // The row opens the thread on click; the checkbox must not.
   box.onclick = (e) => e.stopPropagation();
   box.onchange = () => sendRead(t, li, box.checked, box);
   return box;
 }
 
-// Icon button shown in place of the date on hover; it must not open the thread.
-// Also the row buttons of the Todo list.
+// Shown in place of the date on hover; it must not open the thread. Also the row buttons of the Todo list.
 export function rowButton(className: string, label: string, svg: string, action: (button: HTMLButtonElement) => void) {
   const button = document.createElement("button");
   button.className = `row-btn ${className}`;
@@ -214,12 +197,10 @@ export function row(t: ThreadItem) {
   const name = t.fromName || t.fromAddress;
   const avatar = span("avatar", initials(name));
   avatar.style.background = avatarColor(name);
-  // Marks which account the thread belongs to.
   const dot = span("account-dot", "");
   dot.style.background = avatarColor(t.account);
   dot.title = t.account;
   avatar.append(dot);
-  // The date and the hover buttons share one grid cell.
   const trail = span("trail", "");
   const actions = span("row-actions", "");
   const todoButton = rowButton("todo-row", "Todo にする", TODO_SVG, (button) => makeTodoOf(t, button));

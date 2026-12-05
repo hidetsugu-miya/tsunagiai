@@ -1,8 +1,4 @@
-//! A-24: the difference between a file at HEAD and the file in the working tree, as the two views of the diff tab of the Orca screen.
-//! The lines are compared with Myers' algorithm (the `similar` crate, which works in linear space and stops at a deadline), and the answer is rows for each view:
-//! side by side (a row for each line of the left, HEAD, paired with a line of the right, the working tree, or a blank) and inline (one column, the removed lines and then the added ones).
 //! A row holds the numbers of its lines, not the text: the page draws the text of the lines it gets with the rows.
-//! The blocks of changes (a run of rows that are not the same) are listed with the row each starts at in each view, for the count and the buttons to the previous and next change.
 
 use std::time::{Duration, Instant};
 
@@ -11,10 +7,9 @@ use similar::{capture_diff_slices_deadline, Algorithm, DiffOp};
 #[cfg(any(test, feature = "test-helpers"))]
 use ts_rs::TS;
 
-/// How long the comparison may take. Two texts of the size the editor takes (384 KiB) differ in a time far below this; a pair that does not is cut to a coarse answer (`similar`), which is still a correct diff.
+/// Two texts of the size the editor takes (384 KiB) differ in a time far below this; a pair that does not is cut to a coarse answer (`similar`), which is still a correct diff.
 const DEADLINE: Duration = Duration::from_secs(2);
 
-/// What a row of a view shows. `Changed` is only in the side by side view: a removed line and an added line on one row.
 #[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(any(test, feature = "test-helpers"), derive(TS))]
 #[cfg_attr(any(test, feature = "test-helpers"), ts(export, export_to = crate::BINDINGS))]
@@ -26,7 +21,6 @@ pub enum OrcaDiffKind {
     Added,
 }
 
-/// A row of a view: `old` is the number (from 1) of the line of HEAD it shows, `new` the one of the working tree; a number that is null is a blank (the other side only has a line there).
 #[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(any(test, feature = "test-helpers"), derive(TS))]
 #[cfg_attr(any(test, feature = "test-helpers"), ts(export, export_to = crate::BINDINGS))]
@@ -36,7 +30,6 @@ pub struct OrcaDiffRow {
     pub new: Option<u32>,
 }
 
-/// A block of changes: the row it starts at in the side by side view and in the inline view.
 #[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(any(test, feature = "test-helpers"), derive(TS))]
 #[cfg_attr(any(test, feature = "test-helpers"), ts(export, export_to = crate::BINDINGS))]
@@ -45,7 +38,6 @@ pub struct OrcaDiffChange {
     pub inline: u32,
 }
 
-/// The rows of both views and the blocks of changes.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct DiffRows {
     pub side: Vec<OrcaDiffRow>,
@@ -53,7 +45,7 @@ pub struct DiffRows {
     pub changes: Vec<OrcaDiffChange>,
 }
 
-/// The lines of a text, with CRLF taken as LF. A line is its text and whether a line feed ends it, so a file that lacks the line feed at its end differs from one that has it (as `git diff` says): the text `a\nb` is `a` with a feed and `b` without, and the text `a\nb\n` is both with one. An empty text has no line.
+/// A line is its text and whether a line feed ends it, so a file that lacks the line feed at its end differs from one that has it, as `git diff` says.
 pub fn lines_of(text: &str) -> Vec<(String, bool)> {
     let text = text.replace("\r\n", "\n");
     let mut lines: Vec<(String, bool)> = text
@@ -80,7 +72,6 @@ fn row(kind: OrcaDiffKind, old: Option<usize>, new: Option<usize>) -> OrcaDiffRo
     }
 }
 
-/// The rows of both views for the lines of HEAD (`old`) and of the working tree (`new`), as `lines_of` gives them.
 pub fn diff_rows(old: &[(String, bool)], new: &[(String, bool)]) -> DiffRows {
     use OrcaDiffKind::{Added, Changed, Removed, Same};
     let deadline = Instant::now().checked_add(DEADLINE);
@@ -123,7 +114,6 @@ pub fn diff_rows(old: &[(String, bool)], new: &[(String, bool)]) -> DiffRows {
                 new_index,
                 new_len,
             } => {
-                // Side by side: the lines pair up in order, and the rest of the longer side stands alone beside a blank.
                 for k in 0..old_len.max(new_len) {
                     let (o, n) = (
                         (k < old_len).then_some(old_index + k),
@@ -136,7 +126,6 @@ pub fn diff_rows(old: &[(String, bool)], new: &[(String, bool)]) -> DiffRows {
                     };
                     rows.side.push(row(kind, o, n));
                 }
-                // Inline: every removed line, then every added one.
                 for k in 0..old_len {
                     rows.inline.push(row(Removed, Some(old_index + k), None));
                 }
@@ -150,7 +139,6 @@ pub fn diff_rows(old: &[(String, bool)], new: &[(String, bool)]) -> DiffRows {
     rows
 }
 
-/// The rows each view's blocks of changes start at: a block is a run of rows that are not `Same`, and both views hold the same blocks.
 fn changes_of(side: &[OrcaDiffRow], inline: &[OrcaDiffRow]) -> Vec<OrcaDiffChange> {
     let starts = |rows: &[OrcaDiffRow]| -> Vec<u32> {
         rows.iter()
@@ -251,7 +239,6 @@ mod tests {
                 r(Same, Some(4), Some(5)),
             ]
         );
-        // Inline: the removed lines, then the added ones.
         assert_eq!(
             d.inline,
             vec![

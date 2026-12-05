@@ -8,7 +8,6 @@ pub struct ApiError {
 }
 
 impl ApiError {
-    /// A failure Todoist (or another API) answered with `status`.
     pub fn with_status(status: u16, message: String) -> Self {
         Self {
             status: Some(status),
@@ -17,7 +16,7 @@ impl ApiError {
         }
     }
 
-    /// A failure after which `SyncState` leaves the account alone for a while, as after a rate limit (an iCloud server that cannot be reached, M-13).
+    /// For an iCloud server that cannot be reached (M-13): `SyncState` backs the account off as after a rate limit.
     pub fn throttled(message: String) -> Self {
         Self {
             status: None,
@@ -55,7 +54,7 @@ impl fmt::Display for ApiError {
     }
 }
 
-/// Logs a failed command on stderr and returns the message for the UI. Tokens and mail bodies never reach it.
+/// Tokens and mail bodies never reach the log or the returned message.
 pub fn log_failure(command: &str, account: &str, e: impl Into<ApiError>) -> String {
     let e = e.into();
     let status = e.status.map_or("-".to_owned(), |s| s.to_string());
@@ -66,12 +65,10 @@ pub fn log_failure(command: &str, account: &str, e: impl Into<ApiError>) -> Stri
     e.message
 }
 
-/// How often an interactive command sends a rate-limited request again.
 pub const MAX_RETRIES: usize = 2;
-/// Upper bound of one wait, in step with the client's own 30 s timeout.
+/// In step with the client's own 30 s timeout.
 pub const MAX_RETRY_WAIT: Duration = Duration::from_secs(30);
 
-/// Wait before retry number `attempt` (from 0): the server's `Retry-After`, else 1 s, then 2 s.
 pub fn retry_wait(attempt: usize, retry_after: Option<Duration>) -> Duration {
     retry_after
         .unwrap_or(Duration::from_secs(1 << attempt))

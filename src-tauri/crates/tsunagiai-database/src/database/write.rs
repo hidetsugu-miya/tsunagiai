@@ -1,13 +1,7 @@
-//! The write of the records tab (D-4, #863): the inserts, updates and deletes that the screen has gathered, run in one transaction.
-//!
-//! `database_apply` takes the list of changes in the order the screen made them. Nothing is sent to MySQL before it: the screen holds them until its confirm button.
-//! Rust does not take the screen's word for what the table is. Inside the session it reads the columns (`information_schema.COLUMNS`) and the key (`records::read_key`) of the table, and `plan` turns the changes into statements against them:
-//! - A column that the table does not have, a binary column, a key that is not the table's key, a value that is not a number for a number column, and an update or a delete on a table with no key are refused in Japanese, before anything is run.
-//! - The names of the database, the table and the columns are put in the text between backticks (`records::quote_identifier`); every value, the key's too, is bound. NULL (`None`) and the empty text (`Some("")`) are told apart.
-//! - An update and a delete find their row by the key's columns and end with `LIMIT 1`; the rows MySQL says it matched (`CLIENT_FOUND_ROWS`, which sqlx sets) must be exactly 1, or everything is rolled back (`run_all`).
-//! - The statements run in one transaction (`BEGIN`, then `COMMIT` when every one has run; any failure, a refusal included, is `ROLLBACK`). A run that is past the time of every query (`Sessions::apply`) closes the connection, which ends the transaction on the server.
-//!
-//! The checks of the input (`check_request`, `plan`, `check_affected`) and the words of a failure (`failure`) are pure functions.
+//! Rust does not take the screen's word for what the table is: inside the session it reads the columns (`information_schema.COLUMNS`) and the key (`records::read_key`) of the table, and `plan` checks the changes against them before anything is run (D-4, #863).
+//! The names are put in the text between backticks (`records::quote_identifier`); every value, the key's too, is bound.
+//! An update and a delete end with `LIMIT 1`, and the rows MySQL says it matched (`CLIENT_FOUND_ROWS`, which sqlx sets) must be exactly 1, or everything is rolled back (`run_all`).
+//! A run that is past the time of every query (`Sessions::apply`) closes the connection, which ends the transaction on the server.
 
 use serde::{Deserialize, Serialize};
 use sqlx::{
@@ -23,19 +17,17 @@ use super::{
     records::{quote_identifier, read_key},
 };
 
-/// The changes of one call. The screen gathers them by hand, so this is far above what a person makes.
+/// The screen gathers the changes by hand, so this is far above what a person makes.
 pub const CHANGES_MAX: usize = 1000;
 /// The longest name of a database, a table or a column that MySQL has, in characters.
 const NAME_MAX: usize = 64;
-/// The longest value of a cell, in characters.
 const VALUE_MAX: usize = 1_000_000;
-/// The columns of the table bound to the two `?` (its schema and its name): the name, the type (`bigint`, `varchar`) and the full type (`bigint unsigned`), in the order of the table.
 const COLUMNS: &str = "SELECT CAST(COLUMN_NAME AS CHAR), CAST(DATA_TYPE AS CHAR), CAST(COLUMN_TYPE AS CHAR) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION";
-/// What a run that the app stopped at the time of every query tells: the transaction ended with the connection, unless the server had its `COMMIT` already.
+/// The transaction ended with the connection, unless the server had its `COMMIT` already.
 pub const TIMED_OUT: &str = "書き込みが時間内に終わらなかったため、MySQL との接続を閉じました。変更は確定していない場合が多いですが、確定している場合もあります。レコードを読み直して確かめてください";
 const ROLLED_BACK: &str = "変更はすべて取り消しました";
 
-/// A value of a column. `value` is none for NULL and the text otherwise (an empty text is `Some("")`, not NULL).
+/// An empty text is `Some("")`, not NULL.
 /// The `value` is required in the JSON (`Raw`), so that a value left out is an error and never a NULL.
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
@@ -45,7 +37,7 @@ pub struct DatabaseValue {
     pub value: Option<String>,
 }
 
-/// `DatabaseValue` as it is read: `Option::deserialize` makes the field required, which `Option` alone does not.
+/// `Option::deserialize` makes the field required, which `Option` alone does not.
 #[derive(Deserialize)]
 struct Raw {
     column: String,
@@ -60,7 +52,7 @@ impl<'de> Deserialize<'de> for DatabaseValue {
     }
 }
 
-/// One change of the table. An update and a delete name their row by the values of the table's key columns, which must be the whole key and not NULL.
+/// An update and a delete name their row by the values of the table's key columns, which must be the whole key and not NULL.
 #[derive(Deserialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -77,7 +69,6 @@ pub enum DatabaseChange {
     Delete { key: Vec<DatabaseValue> },
 }
 
-/// How many rows each kind of change wrote.
 #[derive(Serialize, Clone, Copy, Debug, Default, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -87,7 +78,6 @@ pub struct DatabaseApplied {
     pub deleted: u32,
 }
 
-/// A column of the table as the server has it: how its value is bound is decided by its type.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ColumnInfo {
     pub name: String,
@@ -105,7 +95,7 @@ fn to_info((name, data_type, column_type): ColumnRow) -> ColumnInfo {
     }
 }
 
-/// How the value of a column is bound. A number column takes its number, so that MySQL never compares or stores it through a string (a string and a number are compared as floating-point numbers, which cannot tell two large ids apart; a BIT takes a string as bytes).
+/// A number column takes its number, so that MySQL never compares or stores it through a string: a string and a number are compared as floating-point numbers, which cannot tell two large ids apart, and a BIT takes a string as bytes.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Kind {
     Signed,
@@ -128,7 +118,6 @@ fn kind_of(column: &ColumnInfo) -> Kind {
     }
 }
 
-/// A value to bind.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Bind {
     Null,
@@ -137,7 +126,6 @@ pub enum Bind {
     Text(String),
 }
 
-/// The kind of a change, for the count and the words.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Op {
     Insert,
@@ -155,7 +143,6 @@ impl Op {
     }
 }
 
-/// One statement of the transaction and the values bound to its `?`, in order.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Step {
     pub op: Op,
@@ -179,7 +166,7 @@ fn where_sql(key: &[&str]) -> String {
         .join(" AND ")
 }
 
-/// ``INSERT INTO `db`.`t` (`a`, `b`) VALUES (?, ?)``; with no column, ``() VALUES ()``, which takes every default.
+/// With no column it is ``() VALUES ()``, which takes every default.
 pub fn insert_sql(database: &str, table: &str, columns: &[&str]) -> String {
     format!(
         "INSERT INTO {} ({}) VALUES ({})",
@@ -189,7 +176,7 @@ pub fn insert_sql(database: &str, table: &str, columns: &[&str]) -> String {
     )
 }
 
-/// ``UPDATE `db`.`t` SET `a` = ?, `b` = ? WHERE `k` = ? LIMIT 1``: the values of the columns to set come first, then the key's.
+/// The values of the columns to set come first, then the key's.
 pub fn update_sql(database: &str, table: &str, set: &[&str], key: &[&str]) -> String {
     format!(
         "UPDATE {} SET {} WHERE {} LIMIT 1",
@@ -203,7 +190,6 @@ pub fn update_sql(database: &str, table: &str, set: &[&str], key: &[&str]) -> St
     )
 }
 
-/// ``DELETE FROM `db`.`t` WHERE `k` = ? LIMIT 1``.
 pub fn delete_sql(database: &str, table: &str, key: &[&str]) -> String {
     format!(
         "DELETE FROM {} WHERE {} LIMIT 1",
@@ -237,7 +223,6 @@ fn check_value(column: &str, value: &Option<String>) -> Result<(), String> {
             "列 {column} の値が長すぎます（{VALUE_MAX} 文字まで）"
         ));
     }
-    // A text may have line breaks and tabs, and no other control character (NUL included).
     if text
         .chars()
         .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
@@ -258,8 +243,6 @@ fn check_values(values: &[DatabaseValue]) -> Result<(), String> {
     Ok(())
 }
 
-/// The input of `database_apply` before anything is read from the server: the names, the number of changes, every value, and that an update has something to set and an update and a delete have a key whose values are not NULL.
-/// The first reason, in Japanese.
 pub fn check_request(
     database: &str,
     table: &str,
@@ -301,7 +284,6 @@ pub fn check_request(
     Ok(())
 }
 
-/// The value of `column` as the bind of its type; a number column that is given a text that is not its number is refused.
 fn bind_of(column: &ColumnInfo, value: &Option<String>) -> Result<Bind, String> {
     let Some(text) = value else {
         return Ok(Bind::Null);
@@ -333,7 +315,6 @@ fn binary_refused(name: &str) -> String {
     format!("列 {name} はバイナリのため、書き換えられません")
 }
 
-/// The column named `name` of the table.
 fn column_of<'a>(columns: &'a [ColumnInfo], name: &str) -> Result<&'a ColumnInfo, String> {
     columns
         .iter()
@@ -341,7 +322,6 @@ fn column_of<'a>(columns: &'a [ColumnInfo], name: &str) -> Result<&'a ColumnInfo
         .ok_or_else(|| format!("列 {name} が表にありません。レコードを読み直してください"))
 }
 
-/// The columns and the binds of `values`, each against its column of the table.
 fn bound<'a>(
     columns: &[ColumnInfo],
     values: &'a [DatabaseValue],
@@ -359,7 +339,6 @@ fn bound<'a>(
     Ok((names, binds))
 }
 
-/// The values of the key of a change, in the order of the table's key: they must be that key's columns exactly.
 fn key_binds<'a>(
     columns: &[ColumnInfo],
     table_key: &'a [String],
@@ -391,7 +370,6 @@ fn key_binds<'a>(
     Ok((names, binds))
 }
 
-/// The statements for `changes` (already through `check_request`) on a table that has `columns` and the key `table_key`, in the order of the changes, or the first refusal.
 pub fn plan(
     database: &str,
     table: &str,
@@ -449,7 +427,6 @@ fn plan_one(
     })
 }
 
-/// An update and a delete name one row: they must have matched exactly one (`index` counts from 0).
 pub fn check_affected(op: Op, index: usize, matched: u64) -> Result<(), String> {
     if op == Op::Insert || matched == 1 {
         return Ok(());
@@ -461,7 +438,6 @@ pub fn check_affected(op: Op, index: usize, matched: u64) -> Result<(), String> 
     ))
 }
 
-/// The words of a number of an error that MySQL answered, for the writes; none for one that has no words of its own.
 fn server_words(number: u16) -> Option<&'static str> {
     Some(match number {
         1062 => "同じ値がすでにあるため書き込めません（重複するキー）",
@@ -482,7 +458,6 @@ fn server_words(number: u16) -> Option<&'static str> {
     })
 }
 
-/// What a write that failed is: an error that MySQL answered is told with its words and its number, and the transaction is rolled back; the others are the words of every query (`mysql::query_failure`).
 pub fn failure(error: &sqlx::Error) -> QueryFailure {
     if let sqlx::Error::Database(db) = error {
         if let Some(e) = db.try_downcast_ref::<MySqlDatabaseError>() {
@@ -513,7 +488,6 @@ fn bind_all<'q>(sql: &'q str, binds: &'q [Bind]) -> Query<'q, MySql, MySqlArgume
     query
 }
 
-/// What runs a statement of the transaction and answers the rows MySQL says matched.
 trait Runner {
     async fn run(&mut self, step: &Step) -> Result<u64, sqlx::Error>;
 }
@@ -527,7 +501,6 @@ impl Runner for MySqlConnection {
     }
 }
 
-/// Runs the steps in order and stops at the first that fails or matches the wrong number of rows: the failure is the outer error, a refusal is the inner. Nothing after it is run.
 /// The caller commits only when this answers `Ok(Ok(_))`, and rolls back in every other case.
 async fn run_all<R: Runner>(
     runner: &mut R,
@@ -548,9 +521,6 @@ async fn run_all<R: Runner>(
     Ok(Ok(applied))
 }
 
-/// Writes `changes` to `database`.`table` on the session in one transaction (`check_request` has passed already).
-/// The columns and the key of the table are read first, and a refusal of `plan` is answered before the transaction begins.
-/// The answer is `Err` for a failure of the session or of MySQL, and `Ok(Err(_))` for a refusal and for a wrong number of rows, with the transaction rolled back in both.
 pub async fn apply(
     connection: &mut MySqlConnection,
     database: &str,
@@ -636,7 +606,6 @@ mod tests {
             delete_sql("shop", "orders", &["id"]),
             "DELETE FROM `shop`.`orders` WHERE `id` = ? LIMIT 1"
         );
-        // A name that looks like SQL stays inside its backticks, and no value is in the text.
         let sql = update_sql("shop", "orders", &["x`; DROP TABLE y; --"], &["id"]);
         assert_eq!(
             sql,
@@ -752,7 +721,6 @@ mod tests {
         ] {
             assert!(wrong(key).contains("鍵の列が、表の鍵と合いません"));
         }
-        // a key with a NULL, an empty key and an update with nothing to set are refused before the server is read
         let refuse = |change| check_request("shop", "orders", &[change]).unwrap_err();
         assert_eq!(
             refuse(DatabaseChange::Delete {
@@ -784,7 +752,6 @@ mod tests {
         assert!(why(value("qty", Some(""))).contains("列 qty は数の列ですが"));
         assert!(why(value("id", Some("-1"))).contains("列 id は数の列ですが"));
         assert!(why(value("qty", Some("2147483648.5"))).contains("列 qty は数の列ですが"));
-        // a binary column in the key is refused too
         let columns = vec![column("k", "varbinary", "varbinary(8)")];
         let key = vec!["k".to_owned()];
         let delete = DatabaseChange::Delete {
@@ -793,12 +760,10 @@ mod tests {
         assert!(plan("d", "t", &columns, &key, &[delete])
             .unwrap_err()
             .contains("列 k はバイナリのため"));
-        // a table the server does not know has no column
         assert_eq!(
             plan("d", "t", &[], &[], &[insert(value("a", None))]).unwrap_err(),
             "テーブルが見つかりません"
         );
-        // the number of the change is in the words
         let two = vec![
             insert(value("name", Some("ok"))),
             insert(value("nope", Some("x"))),
@@ -876,7 +841,6 @@ mod tests {
             bad("d", "t", value("a\tb", None)),
             "列の名前に制御文字は使えません"
         );
-        // a value may hold line breaks and tabs, and nothing else of the control characters
         assert!(check_request("d", "t", &one(value("a", Some("l1\r\nl2\t")))).is_ok());
         for text in ["a\0b", "a\u{7}", "a\u{1b}[0m", "a\u{85}"] {
             assert_eq!(
@@ -915,7 +879,6 @@ mod tests {
             .starts_with("1 件目の削除で、対象の行が 2 行ありました"));
     }
 
-    /// Answers each statement with the next number of the list and keeps what it was asked.
     struct Fake {
         matched: Vec<u64>,
         ran: Vec<String>,
@@ -978,7 +941,6 @@ mod tests {
         let done = run_all(&mut fake, &steps(&[Op::Insert, Op::Update, Op::Delete]))
             .await
             .unwrap();
-        // the caller rolls back on this answer (it commits only on Ok(Ok(_)))
         assert!(done.unwrap_err().starts_with("2 件目の更新で"));
         assert_eq!(fake.ran.len(), 2);
     }
@@ -1006,7 +968,6 @@ mod tests {
         };
         assert_eq!(values[0].value, None);
         assert_eq!(values[1].value, Some(String::new()));
-        // a value that is left out is an error, never a NULL
         assert!(serde_json::from_str::<DatabaseChange>(
             r#"{"kind":"delete","key":[{"column":"id"}]}"#
         )

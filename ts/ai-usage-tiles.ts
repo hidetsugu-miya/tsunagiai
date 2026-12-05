@@ -1,5 +1,3 @@
-// The AI weekly usage list at the bottom of the Orca list pane (#orca-dock > #ai-usage) and the popup of an account (A-48, #1763, #1810).
-// Rust answers the usage merged by account across the machines (#1762); this module reads it every 60 seconds while the window is shown and the development screen is on screen, and at once when that screen comes on screen, draws a compact row for each Claude account and for Antigravity, and a press on a row opens its popup. The popup stands in the frame of #account-popup.
 import type { AiUsageAll } from "./bindings/AiUsageAll";
 import type { DayBudget } from "./bindings/DayBudget";
 import type { MergedAntigravity } from "./bindings/MergedAntigravity";
@@ -13,49 +11,41 @@ import { invoke } from "./ipc.js";
 import { setScreen } from "./nav.js";
 
 const AI_USAGE_MS = 60_000;
-// A Week or a 5hour at or over this is drawn in orange, and its account row is coloured.
 const HOT = 80;
 const NONE = "—";
 
-// The last answer; null until the first one is back.
 let all: AiUsageAll | null = null;
 let reading = false;
-// Who has the popup open: "claude:{accountUuid}" or "antigravity"; null while it is closed.
 let openKey: string | null = null;
 // What the tiles were last drawn from, so that a read with nothing new leaves the buttons (and the focus on one) alone.
 let drawnKey = "";
 // What the open popup was last drawn from, so that a read with nothing new leaves its nodes (and the focus in it) alone.
 let popupDrawnKey = "";
-// Whether the list under the heading is shown, and the Claude accounts whose lines are shown (by key). Kept for the redraws; not saved, so the app starts with the list open and every account closed.
+// Not saved, so the app starts with the list open and every account closed.
 let usageOpen = true;
 const openAccounts = new Set<string>();
 
 const pad2 = (n: number) => String(n).padStart(2, "0");
 
-// Local `MM/DD HH:MM` from Unix seconds.
 function formatReset(unixSecs: number): string {
   const d = new Date(unixSecs * 1000);
   return `${pad2(d.getMonth() + 1)}/${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
 }
 
-// Local `HH:MM` from Unix seconds.
 function formatTime(unixSecs: number): string {
   const d = new Date(unixSecs * 1000);
   return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
 }
 
-// Whether the development screen, the one place that draws the tiles (`#orca-dock`) and the machine rows (`#orca-footer`), is on screen.
 export const orcaShown = () => !$("orca").hidden;
 
-// Runs `run` each time the development screen comes on screen (`show("orca")` takes `hidden` off `#orca`, from whichever screen and by whichever way).
+// `show("orca")` takes `hidden` off `#orca`, from whichever screen and by whichever way, so the attribute is watched.
 export function onOrcaShown(run: () => void) {
   new MutationObserver(() => {
     if (orcaShown()) run();
   }).observe($("orca"), { attributes: true, attributeFilter: ["hidden"] });
 }
 
-// Reads `ai_usage_all` and draws it; a failure leaves what was drawn. Nothing is read while the window is hidden or the read before is not back.
-// The period and the screen's coming on screen read it only for the development screen; the settings card asks for it by its own switch (A-48).
 export async function refreshAiUsage() {
   if (document.hidden || reading) return;
   reading = true;
@@ -63,17 +53,15 @@ export async function refreshAiUsage() {
     all = await invoke("ai_usage_all");
     drawUsage();
   } catch {
-    // Nothing to draw again.
+    // A failure leaves what was drawn.
   } finally {
     reading = false;
   }
 }
 
-// What a tile or a popup shows of one account.
 interface Shown {
   key: string;
   kind: "claude" | "antigravity";
-  // The tile's name: the address of a Claude account, and "Antigravity".
   name: string;
   email: string;
   plan: string | null;
@@ -105,10 +93,9 @@ const antigravityShown = (a: MergedAntigravity): Shown => ({
   dayBudget: null,
 });
 
-// The tiles in order: every Claude account, then Antigravity. An account that is gone (or expired, which Rust leaves out) has no tile.
 const shownAll = (): Shown[] => (all ? [...all.claudeAccounts.map(claudeShown), ...(all.antigravity ? [antigravityShown(all.antigravity)] : [])] : []);
 
-// The address `claude_status` names: the account the app itself uses. Empty with an API key, and while Claude cannot be used (A-4), so no tile is logged in then.
+// Empty with an API key, and while Claude cannot be used (A-4), so no tile is logged in then.
 function loggedInEmail(): string {
   const claude = getClaude();
   return claude?.state === "ready" ? claude.email.toLowerCase() : "";
@@ -118,20 +105,18 @@ const isLoggedIn = (s: Shown) => s.kind === "claude" && loggedInEmail() !== "" &
 
 const hot = (pct: number) => (pct >= HOT ? " hot" : "");
 
-// Hides #orca-dock when every section inside it is hidden, and shows it as soon as one is shown.
 export function syncOrcaDock() {
   const dock = $("orca-dock");
   dock.hidden = ![...dock.children].some((child) => !(child as HTMLElement).hidden);
 }
 
-// A line under the address: the label, the date or time (empty for none), and the percentage (`pctClass` starts with a space).
+// `pctClass` starts with a space.
 function subOf(label: string, when: string, pct: string, pctClass: string) {
   const sub = el("ai-sub");
   sub.append(span("ai-sub-label", label), span("ai-reset", when), span(`ai-pct${pctClass}`, pct));
   return sub;
 }
 
-// The Today (while it is above 0) or else the Budget (when there is a reserve) at the right end of the row, with a small label; none when the account has neither.
 function statOf(s: Shown): HTMLElement | null {
   const b = s.dayBudget;
   if (!b) return null;
@@ -150,7 +135,6 @@ function statOf(s: Shown): HTMLElement | null {
   return stat;
 }
 
-// The button of the row: it opens the popup of the account.
 function tileOf(s: Shown) {
   const tile = tag("button", "ai-tile");
   const login = isLoggedIn(s);
@@ -181,7 +165,6 @@ function tileOf(s: Shown) {
   return tile;
 }
 
-// What a Claude account shows when it is opened: the profile chips, the Week and the 5hour.
 function detailOf(s: Shown) {
   const detail = el("ai-detail");
   if (s.profiles.length) {
@@ -194,10 +177,9 @@ function detailOf(s: Shown) {
   return detail;
 }
 
-// A Week or a 5hour at or over HOT colours the whole account row.
 const isHot = (s: Shown) => s.usedPercent >= HOT || (s.session?.usedPercent ?? 0) >= HOT;
 
-// A Claude account: the opening button, the row that opens the popup (two buttons side by side, never one inside the other), and, when opened, its lines. Antigravity has the row alone.
+// The opening button and the row that opens the popup are two buttons side by side, never one inside the other.
 function accountOf(s: Shown) {
   const box = el(`ai-account${isHot(s) ? " hot" : ""}`);
   box.dataset.account = s.key;
@@ -241,7 +223,6 @@ function drawTiles(shown: Shown[]) {
   toggle.append(span("ai-head-label", "AI 使用量"));
   toggle.onclick = () => {
     usageOpen = !usageOpen;
-    // The rows go, so the popup of one of them goes too.
     if (!usageOpen) openKey = null;
     drawUsage();
   };
@@ -252,7 +233,6 @@ function drawTiles(shown: Shown[]) {
   syncOrcaDock();
 }
 
-// A row of the popup: the key and its value (as text).
 const kv = (key: string, value: Node | string) => {
   const row = el("popup-kv-row");
   row.append(span("popup-kv-key", key), typeof value === "string" ? span("popup-kv-val", value) : value);
@@ -306,7 +286,6 @@ function popupOf(s: Shown) {
   return [...head, rows, open];
 }
 
-// Puts the popup right of the Orca list pane at the tile's height, clamped inside the window.
 function placePopup() {
   const tile = document.querySelector<HTMLElement>('.ai-tile[aria-expanded="true"]');
   if (!tile) return;
@@ -316,14 +295,13 @@ function placePopup() {
   popup.style.top = `${Math.max(8, Math.min(tile.getBoundingClientRect().top, innerHeight - popup.offsetHeight - 8))}px`;
 }
 
-// Marks the tile of the open popup (the buttons are not drawn again for it).
+// The buttons are not drawn again for the open popup, so its tile is marked here.
 function markOpen() {
   for (const tile of document.querySelectorAll<HTMLElement>(".ai-tile")) tile.setAttribute("aria-expanded", String(tile.dataset.key === openKey));
 }
 
 function drawPopup(shown: Shown[]) {
   const s = openKey === null ? undefined : shown.find((x) => x.key === openKey);
-  // The account of an open popup left the answer: the popup goes with it.
   if (!s) {
     openKey = null;
     popupDrawnKey = "";
@@ -339,7 +317,6 @@ function drawPopup(shown: Shown[]) {
   placePopup();
 }
 
-// Draws the tiles and the open popup from the last answer and the usable state of Claude. Each is drawn again only when what it shows changed.
 export function drawUsage() {
   const shown = shownAll();
   const key = JSON.stringify([shown, loggedInEmail(), usageOpen, [...openAccounts]]);
@@ -361,7 +338,6 @@ export function closeUsagePopup() {
   drawUsage();
 }
 
-// Whether the popup of a tile is open.
 export const usagePopupOpen = () => openKey !== null;
 
 export function initAiUsageTiles() {

@@ -1,10 +1,7 @@
-//! A-12: the Orca screen's stream from a saved environment (a paired server), or from this machine's Orca once the owner has paired this app with it (`orca_pairing`), over the end-to-end encrypted WebSocket of `orca_link`.
-//! One stream runs for each place, this machine's Orca and the saved environment that is the target, and the commands of a terminal name the place of its tab.
-//! The list of sessions comes from `session.tabs.subscribeAll`, named by `worktree.ps`, which is read once when the connection opens and again when a worktree it did not list appears,
-//! every 10 seconds (the branch of a worktree can change with no change of the tabs) and right after the app switched a branch (`orca_switch_branch`), one read at a time;
-//! each terminal shown (one for each pane of the work pane, A-17) comes from its own `terminal.subscribe` (its size from `terminal.updateViewport`), and the keys go with `terminal.send`.
-//! A worktree's files are watched too (`files.watch`, one subscription for each worktree the screen names with `orca_stream_files`, which it cancels with `files.unwatch`): Orca sends the paths that changed, in a window of 150 to 500 milliseconds, and the screen reads again the files, the differences and the tree that they touch.
-//! Nothing else is read again by a clock. None of these methods is a public interface of Orca: they were checked on Orca 1.4.249. Nothing is stored here.
+//! A-12: the stream of the Orca screen over the end-to-end encrypted WebSocket of `orca_link`.
+//! `worktree.ps` is read again every 10 seconds because the branch of a worktree can change with no change of the tabs, and right after the app switched a branch (`orca_switch_branch`), one read at a time. Nothing else is read again by a clock.
+//! `files.watch` sends the paths that changed in a window of 150 to 500 milliseconds.
+//! None of these methods is a public interface of Orca: they were checked on Orca 1.4.249.
 //! What a terminal prints and the keys typed are in no log line, no error text and no event but the terminal's own channel; a token is in none at all.
 
 use std::{
@@ -44,10 +41,8 @@ const MIN_COLS: u16 = 20;
 const MAX_COLS: u16 = 1000;
 const MIN_ROWS: u16 = 8;
 const MAX_ROWS: u16 = 500;
-/// The longest path of a worktree that is watched.
 const MAX_PATH: usize = 4096;
 
-/// What the stream tells the screen about the list.
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -57,7 +52,6 @@ const MAX_PATH: usize = 4096;
     rename_all_fields = "camelCase"
 )]
 pub enum OrcaStreamEvent {
-    /// The list as A-6 and A-8 draw it, built again whenever Orca sent a change (and sent only when it changed).
     List {
         rows: Vec<OrcaRow>,
         worktrees: Vec<OrcaWorktree>,
@@ -68,7 +62,6 @@ pub enum OrcaStreamEvent {
     Status { live: bool, message: String },
 }
 
-/// What the stream tells the screen about a terminal shown.
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -78,7 +71,6 @@ pub enum OrcaStreamEvent {
     rename_all_fields = "camelCase"
 )]
 pub enum OrcaTermEvent {
-    /// What the terminal shows now, with the history Orca keeps, to draw in place of everything drawn before; its size when Orca says it.
     Snapshot {
         data: String,
         cols: Option<u16>,
@@ -86,7 +78,7 @@ pub enum OrcaTermEvent {
     },
     /// Bytes the terminal printed since.
     Output { data: String },
-    /// Orca's size of the terminal changed, and who holds it (`mode`): `desktop-fit` may say 0 for both sizes.
+    /// `desktop-fit` may say 0 for both sizes.
     Size {
         mode: OrcaFitMode,
         cols: u16,
@@ -96,7 +88,6 @@ pub enum OrcaTermEvent {
     Ended { message: String },
 }
 
-/// What the stream tells the screen about the files of a worktree it watches.
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -106,14 +97,14 @@ pub enum OrcaTermEvent {
     rename_all_fields = "camelCase"
 )]
 pub enum OrcaFilesEvent {
-    /// The watch is set: a change from now on is told (one that came before is not, so the screen reads what it shows once).
+    /// A change that came before the watch was set is not told, so the screen reads what it shows once.
     Ready,
-    /// What changed, as absolute paths of the worktree's machine: `directories` are those of them that are a folder or were deleted (a deleted path may have been a folder), whose files are changed too.
+    /// Absolute paths of the worktree's machine. A deleted path may have been a folder, so `directories` holds it too, and the files under it are changed too.
     Changed {
         paths: Vec<String>,
         directories: Vec<String>,
     },
-    /// The watch ended (Orca ended it, it failed, or the connection was lost; `message` says why, in Japanese, and is blank when Orca ended it): it is set again with the next connection, and not before.
+    /// The watch is set again with the next connection, and not before. `message` is blank when Orca ended it.
     Ended { message: String },
 }
 
@@ -130,7 +121,6 @@ pub enum OrcaFitMode {
 
 pub use tsunagiai_orca_fs::OrcaViewport;
 
-/// A terminal the screen shows.
 pub struct Watch {
     handle: String,
     /// The label of the window that shows it: the screen of each window counts its generations from 0, so a generation is told apart only together with this.
@@ -143,7 +133,6 @@ pub struct Watch {
     sink: Box<dyn FnMut(OrcaTermEvent) -> bool + Send>,
 }
 
-/// A worktree whose files the screen watches.
 pub struct FilesWatch {
     path: String,
     /// The number the screen gave this watch; a close of an earlier watch of the same worktree does not end this one.
@@ -152,15 +141,12 @@ pub struct FilesWatch {
     sink: Box<dyn FnMut(OrcaFilesEvent) -> bool + Send>,
 }
 
-/// What the screen asks of the stream that runs.
 pub enum StreamCommand {
-    /// Show this terminal (it is subscribed in place of one shown before with the same handle); the others shown stay.
     Terminal(Watch),
     /// Show the terminal `handle` no more: it is unsubscribed. It ends only the showing of its window (the second field) and generation (the third), so a close that comes after a later showing of the handle, or from another window, changes nothing.
     TerminalClose(String, String, u64),
-    /// Watch the files of this worktree (it is watched in place of one watched before with the same path); the others watched stay.
     Files(FilesWatch),
-    /// Watch the files of the worktree `path` no more: it ends only the watch of its generation (the second field).
+    /// It ends only the watch of its generation (the second field).
     FilesClose(String, u64),
     /// Claim the size the pane fits for the terminal `handle` (the first field), so Orca sizes the terminal to the pane.
     Viewport(String, OrcaViewport),
@@ -177,9 +163,6 @@ pub enum StreamCommand {
     Close,
 }
 
-// ---- what Orca sends ----
-
-/// What an answer of `session.tabs.subscribeAll` did to the tabs held.
 #[derive(Debug, PartialEq)]
 enum TabsChange {
     Changed,
@@ -187,7 +170,6 @@ enum TabsChange {
     Other,
 }
 
-/// Keeps the tabs of each worktree by its id: `snapshots` replaces them all, `updated` replaces one worktree's (`removed` drops it).
 fn apply_tabs(tabs: &mut HashMap<String, Value>, result: &Value) -> TabsChange {
     fn put(tabs: &mut HashMap<String, Value>, snapshot: &Value) {
         let Some(id) = text_of(snapshot, "worktree") else {
@@ -216,7 +198,6 @@ fn apply_tabs(tabs: &mut HashMap<String, Value>, result: &Value) -> TabsChange {
     }
 }
 
-/// The terminal tabs of a worktree's tabs.
 fn terminal_tabs(tabs: &Value) -> impl Iterator<Item = &Value> {
     tabs.as_array()
         .into_iter()
@@ -224,7 +205,6 @@ fn terminal_tabs(tabs: &Value) -> impl Iterator<Item = &Value> {
         .filter(|t| t["type"] == "terminal")
 }
 
-/// The worktrees that have terminals in the tabs and that `worktree.ps` (`ps`, its `result`) does not list.
 fn unknown_worktrees(ps: &Value, tabs: &HashMap<String, Value>) -> HashSet<String> {
     let known: HashSet<&str> = ps["worktrees"]
         .as_array()
@@ -238,7 +218,7 @@ fn unknown_worktrees(ps: &Value, tabs: &HashMap<String, Value>) -> HashSet<Strin
         .collect()
 }
 
-/// Whether `worktree.ps` is read again now: a worktree it does not list has terminals (`unlisted`), or the clock or a switch of the branch made it due (`due`), and never while a read of it is on its way (`pending`; what is due waits for its answer).
+/// Never while a read of it is on its way: what is due waits for its answer.
 fn reads_ps(pending: bool, unlisted: bool, due: bool) -> bool {
     !pending && (unlisted || due)
 }
@@ -247,9 +227,9 @@ fn ms_of(value: &Value) -> f64 {
     value.as_f64().unwrap_or(0.0)
 }
 
-/// The tabs as the two documents of the CLI that A-6 and A-8 read (`orca worktree ps` and `orca terminal list`), so that the same pure functions build the list.
-/// A worktree's agents are the agents of its terminal tabs (a tab's agent is its pane's own, so it is top-level), with a live pty while the tab has a terminal;
-/// its own status is left out (the stream does not refresh it), and its last activity is the latest of its own and its agents'. A terminal is each terminal tab that has a handle, with the `connected`, `writable` and `exitCause` the tab carries, so that `plain_terminals_of` marks it ended as it does for the CLI's list.
+/// The tabs shaped as the two documents of the CLI that A-6 and A-8 read (`orca worktree ps` and `orca terminal list`), so that the same pure functions build the list.
+/// A tab's agent is its pane's own, so it is top-level. A worktree's own status is left out because the stream does not refresh it.
+/// A terminal carries the `connected`, `writable` and `exitCause` of its tab, so that `plain_terminals_of` marks it ended as it does for the CLI's list.
 /// A tab that launched Claude and has a terminal but no `agentStatus` is an idle agent of its pane (`{parentTabId}:{leafId}`), so its row does not come and go with the status.
 fn documents_of(ps: &Value, tabs: &HashMap<String, Value>) -> (Value, Value) {
     let mut terminals = Vec::new();
@@ -309,7 +289,6 @@ fn documents_of(ps: &Value, tabs: &HashMap<String, Value>) -> (Value, Value) {
     )
 }
 
-/// The list the screen draws, from `worktree.ps` (its `result`) and the tabs held.
 fn list_of(ps: &Value, tabs: &HashMap<String, Value>) -> OrcaStreamEvent {
     let (worktrees_doc, terminals_doc) = documents_of(ps, tabs);
     let rows = rows_of(&worktrees_doc, &terminals_doc);
@@ -323,7 +302,7 @@ fn list_of(ps: &Value, tabs: &HashMap<String, Value>) -> OrcaStreamEvent {
     }
 }
 
-/// A list of the saved environment `environment` (`None`: this machine) with every item placed in it (A-6): the stream builds the list from one place alone, so the screen is told where each item is.
+/// Every item is placed in the saved environment `environment` (`None`: this machine), because the stream builds the list from one place alone and the screen is told where each item is (A-6).
 fn placed_in(mut event: OrcaStreamEvent, environment: Option<&str>) -> OrcaStreamEvent {
     if let OrcaStreamEvent::List {
         rows,
@@ -340,15 +319,12 @@ fn placed_in(mut event: OrcaStreamEvent, environment: Option<&str>) -> OrcaStrea
     event
 }
 
-/// Whether `handle` is the terminal of a tab held.
 fn has_terminal(tabs: &HashMap<String, Value>, handle: &str) -> bool {
     tabs.values()
         .flat_map(terminal_tabs)
         .any(|t| text_of(t, "terminal") == Some(handle))
 }
 
-/// An answer of `terminal.subscribe` (its `result`) as an event for the screen: the screen now (`scrollback`, or `subscribed` for a terminal with no pty, whose lines are all there is),
-/// the bytes since (`data`), a size Orca set (`fit-override-changed`) and the end. Anything else is of no use to the screen.
 fn term_event_of(result: &Value) -> Option<OrcaTermEvent> {
     let size = |key: &str| {
         result[key]
@@ -405,15 +381,12 @@ fn term_event_of(result: &Value) -> Option<OrcaTermEvent> {
     }
 }
 
-/// What a frame of `files.watch` (its `result`) is.
 #[derive(Debug, PartialEq)]
 enum FilesFrame {
-    /// The subscription is made: the id that `files.unwatch` takes.
     Starting(String),
     Event(OrcaFilesEvent),
 }
 
-/// A frame of `files.watch` for the screen. A frame with nothing to tell (a change with no path, a type this app does not know) is of no use to the screen.
 fn files_frame_of(result: &Value) -> Option<FilesFrame> {
     let event = match result["type"].as_str()? {
         "starting" => {
@@ -449,17 +422,14 @@ fn files_frame_of(result: &Value) -> Option<FilesFrame> {
     Some(FilesFrame::Event(event))
 }
 
-/// `files.watch` of the worktree at `path`.
 fn files_watch_params(path: &str) -> Value {
     json!({"worktree": format!("path:{path}")})
 }
 
-/// `files.unwatch` of the subscription `subscription`.
 fn files_unwatch_params(subscription: &str) -> Value {
     json!({"subscriptionId": subscription})
 }
 
-/// A worktree the screen may watch: not blank, no control character, and not longer than a path can be.
 fn check_worktree(path: &str) -> Result<(), String> {
     if path.is_empty() || path.len() > MAX_PATH || path.chars().any(char::is_control) {
         Err("ワークツリーが正しくありません".into())
@@ -468,7 +438,6 @@ fn check_worktree(path: &str) -> Result<(), String> {
     }
 }
 
-/// A size Orca takes: a pane too small or too large for it is sent at the nearest size it takes.
 pub fn clamp_viewport(viewport: OrcaViewport) -> OrcaViewport {
     OrcaViewport {
         cols: viewport.cols.clamp(MIN_COLS, MAX_COLS),
@@ -480,7 +449,7 @@ fn client_of(client: &str) -> Value {
     json!({"id": client, "type": "desktop"})
 }
 
-/// `terminal.subscribe` as a desktop viewer named `client`. `desktopViewportClaims` makes the subscription only register the pane's size: the size is taken by a claim (`terminal.updateViewport`, a send), and Orca gives the terminal back its own size after the subscription.
+/// `desktopViewportClaims` makes the subscription only register the pane's size: the size is taken by a claim (`terminal.updateViewport`, a send), and Orca gives the terminal back its own size after the subscription.
 fn subscribe_params(handle: &str, client: &str, viewport: OrcaViewport) -> Value {
     let v = clamp_viewport(viewport);
     json!({
@@ -490,7 +459,6 @@ fn subscribe_params(handle: &str, client: &str, viewport: OrcaViewport) -> Value
     })
 }
 
-/// `terminal.updateViewport`: the new size of the pane, claimed so that it is the size the terminal takes.
 fn viewport_params(handle: &str, client: &str, viewport: OrcaViewport) -> Value {
     let v = clamp_viewport(viewport);
     json!({
@@ -499,7 +467,7 @@ fn viewport_params(handle: &str, client: &str, viewport: OrcaViewport) -> Value 
     })
 }
 
-/// `terminal.unsubscribe` of the subscription made by the request `request_id` (the id of a desktop viewer's subscription is `{handle}:{client}`).
+/// The id of a desktop viewer's subscription is `{handle}:{client}`.
 fn unsubscribe_params(handle: &str, client: &str, request_id: &str) -> Value {
     json!({"subscriptionId": format!("{handle}:{client}"), "requestId": request_id})
 }
@@ -513,37 +481,30 @@ fn new_client() -> String {
     format!("tsunagiai-{hex}")
 }
 
-// ---- the stream ----
-
-/// The request that subscribed a terminal on the connection.
 struct Subscribed {
     request_id: String,
 }
 
-/// The request that watches a worktree's files on the connection, and the subscription it made (known once Orca's first frame, `starting`, came).
+/// The subscription is known once Orca's first frame, `starting`, came.
 struct FilesSub {
     request_id: String,
     subscription: Option<String>,
 }
 
-/// What one connection holds.
 struct Connection {
     ps: Value,
     /// The worktrees a read of `worktree.ps` was made for, so that one it never lists is not asked for again and again.
     asked: HashSet<String>,
     ps_request: Option<String>,
-    /// `worktree.ps` is to be read again (the clock, or a switch of the branch), once no read of it is on its way.
     ps_due: bool,
     tabs_request: String,
     tabs: HashMap<String, Value>,
     loaded: bool,
-    /// The terminals subscribed on the connection, by handle.
     terminals: HashMap<String, Subscribed>,
     /// The terminals the screen shows that have ended on this connection (not listed, refused or ended by Orca), so a change of the list does not subscribe them again; a terminal shown anew, or the next connection, does.
     ended: HashSet<String>,
     inputs: HashMap<String, oneshot::Sender<Result<(), String>>>,
     last_list: Option<OrcaStreamEvent>,
-    /// The worktrees watched on the connection, by path.
     files: HashMap<String, FilesSub>,
     /// The watches of the screen that ended on this connection (ended by Orca, or refused), so they are not made again until the next connection or a new watch of the worktree.
     files_ended: HashSet<String>,
@@ -551,11 +512,9 @@ struct Connection {
     files_retired: HashSet<String>,
 }
 
-/// What lasts over the connections: the name of the viewer and the terminals the screen shows, by handle.
 struct Stream {
     client: String,
     watches: HashMap<String, Watch>,
-    /// The worktrees whose files the screen watches, by path.
     files: HashMap<String, FilesWatch>,
     attempt: usize,
 }
@@ -568,7 +527,6 @@ impl Stream {
             .is_some_and(|w| w.generation != generation || w.window != window)
     }
 
-    /// The same for the watch of the worktree `path`.
     fn watches_later(&self, path: &str, generation: u64) -> bool {
         self.files
             .get(path)
@@ -590,10 +548,8 @@ impl Drop for Stream {
 const NOT_CONNECTED: &str = "接続先につながっていません";
 const NOT_LISTED: &str = "入力したターミナルは Orca の一覧にないため、送りませんでした";
 
-/// Where keys typed into a terminal go.
 #[derive(Debug, PartialEq)]
 enum InputRoute {
-    /// The terminal is subscribed: the send claims the pane's size.
     Subscribed,
     /// The terminal is in the list but not shown (the screen showed another meanwhile): the send names no size, as it has no pane.
     Listed,
@@ -611,7 +567,6 @@ fn input_route(subscribed: bool, shown: bool, loaded: bool, listed: bool) -> Inp
 }
 
 impl Connection {
-    /// Subscribes the terminals the screen shows that are not subscribed, once the list is held (each must be a terminal of it).
     async fn subscribe(&mut self, link: &mut WsLink, stream: &mut Stream) -> Result<(), String> {
         if !self.loaded {
             return Ok(());
@@ -663,7 +618,6 @@ impl Connection {
         Ok(())
     }
 
-    /// Ends every subscription.
     async fn unsubscribe_all(&mut self, link: &mut WsLink, client: &str) -> Result<(), String> {
         let mut handles: Vec<String> = self.terminals.keys().cloned().collect();
         handles.sort();
@@ -673,7 +627,6 @@ impl Connection {
         Ok(())
     }
 
-    /// Watches the worktrees the screen names that are not watched, and not ended on this connection.
     async fn watch_files(&mut self, link: &mut WsLink, stream: &mut Stream) -> Result<(), String> {
         let mut paths: Vec<String> = stream.files.keys().cloned().collect();
         paths.sort();
@@ -714,7 +667,6 @@ impl Connection {
         Ok(())
     }
 
-    /// Makes `worktree.ps` due and, once the list is held, asks for it (`publish`).
     async fn reread(
         &mut self,
         link: &mut WsLink,
@@ -727,7 +679,6 @@ impl Connection {
         Ok(())
     }
 
-    /// Sends the list when it changed, and asks `worktree.ps` again when a worktree it does not list has terminals or the read is due (`reads_ps`).
     async fn publish(
         &mut self,
         link: &mut WsLink,
@@ -755,7 +706,6 @@ impl Connection {
         Ok(())
     }
 
-    /// One answer of the connection.
     async fn on_response(
         &mut self,
         response: &Value,
@@ -816,7 +766,6 @@ impl Connection {
                     .get_mut(&handle)
                     .is_some_and(|w| (w.sink)(event));
                 if !taken {
-                    // The screen is gone: the terminal is let go.
                     stream.watches.remove(&handle);
                     self.unsubscribe(link, &stream.client, &handle).await?;
                 }
@@ -846,7 +795,6 @@ impl Connection {
                     }
                     let taken = stream.files.get_mut(&path).is_some_and(|w| (w.sink)(event));
                     if !taken {
-                        // The screen is gone: the worktree is let go.
                         stream.files.remove(&path);
                         self.unwatch_files(link, &path).await?;
                     }
@@ -881,7 +829,6 @@ impl Connection {
         Ok(())
     }
 
-    /// One command of the screen; `false` ends the stream.
     async fn on_command(
         &mut self,
         command: Option<StreamCommand>,
@@ -968,7 +915,6 @@ impl Connection {
     }
 }
 
-/// Serves one connection until it fails (`Err`, with the reason) or the screen closes the stream (`Ok`).
 async fn serve(
     link: &mut WsLink,
     stream: &mut Stream,
@@ -1101,8 +1047,6 @@ async fn run_loop<F, Fut>(
     }
 }
 
-// ---- the commands ----
-
 struct Active {
     task: tauri::async_runtime::JoinHandle<()>,
     commands: UnboundedSender<StreamCommand>,
@@ -1155,7 +1099,6 @@ impl<T> Streams<T> {
     }
 }
 
-/// The streams that run, one for each place.
 #[derive(Default)]
 pub struct OrcaStream(std::sync::Mutex<Streams<Active>>);
 
@@ -1269,7 +1212,6 @@ pub async fn orca_stream_terminal_close(
     generation: u64,
 ) -> Result<(), String> {
     check_handle(&handle)?;
-    // With no stream there is nothing to let go.
     let _ = state.send(
         environment.as_deref(),
         StreamCommand::TerminalClose(handle, webview.label().to_owned(), generation),
@@ -1313,7 +1255,6 @@ pub async fn orca_stream_files_close(
     generation: u64,
 ) -> Result<(), String> {
     check_worktree(&path)?;
-    // With no stream there is nothing to let go.
     let _ = state.send(
         environment.as_deref(),
         StreamCommand::FilesClose(path, generation),
@@ -1321,7 +1262,6 @@ pub async fn orca_stream_files_close(
     Ok(())
 }
 
-/// The new size of the pane of the terminal `handle` of the stream of `environment`.
 #[tauri::command]
 pub async fn orca_stream_viewport(
     state: tauri::State<'_, OrcaStream>,
@@ -1420,7 +1360,6 @@ mod tests {
             json!({"type": "updated", "worktree": "r1::/w/a", "removed": true, "tabs": []});
         assert_eq!(apply_tabs(&mut tabs, &removed), TabsChange::Changed);
         assert!(!tabs.contains_key("r1::/w/a"));
-        // A new snapshot drops what is not in it.
         let mut tabs2 = tabs.clone();
         apply_tabs(&mut tabs2, &snapshots(&[("r3::/w/c", vec![])]));
         assert_eq!(tabs2.keys().collect::<Vec<_>>(), ["r3::/w/c"]);
@@ -1428,7 +1367,6 @@ mod tests {
             apply_tabs(&mut tabs, &json!({"type": "end"})),
             TabsChange::Ended
         );
-        // Anything else, and a change with no worktree, changes nothing.
         let before = tabs.clone();
         assert_eq!(
             apply_tabs(&mut tabs, &json!({"type": "other"})),
@@ -1469,7 +1407,6 @@ mod tests {
             message: String::new(),
         };
         assert_eq!(placed_in(status.clone(), Some("Lab")), status);
-        // This machine's list has no place: the items a stream placed before are put back to this machine's.
         let OrcaStreamEvent::List { rows, .. } =
             placed_in(placed_in(list_of(&ps(), &tabs), Some("Lab")), None)
         else {
@@ -1497,7 +1434,6 @@ mod tests {
         else {
             panic!()
         };
-        // The agent of the tab, not the one `worktree.ps` had.
         assert_eq!(rows.len(), 1);
         let row = &rows[0];
         assert_eq!(row.pane_key.as_deref(), Some("t1:l1"));
@@ -1510,7 +1446,6 @@ mod tests {
         assert_eq!(terminals[0].handle, "term_s");
         assert_eq!(terminals[0].title, "zsh");
         assert_eq!(worktrees.len(), 2);
-        // The project with tabs comes first (its agent is newer), and shows its agent: the worktree's own status is not taken.
         assert_eq!(projects[0].key, "r1");
         assert_eq!(projects[0].sessions, 2);
         assert_eq!(projects[0].status, OrcaStatus::Working);
@@ -1547,7 +1482,6 @@ mod tests {
         let OrcaStreamEvent::List { rows, .. } = list_of(&ps(), &tabs) else {
             panic!()
         };
-        // `rows_of` keeps only agents of a live pty.
         assert!(rows.is_empty());
         assert!(!has_terminal(&tabs, "term_c"));
     }
@@ -1569,7 +1503,6 @@ mod tests {
         };
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].group, OrcaGroup::Done);
-        // A Claude tab is not a plain terminal.
         assert!(terminals.is_empty());
         assert!(has_terminal(&tabs, "term_c"));
     }
@@ -1615,7 +1548,6 @@ mod tests {
         assert_eq!(rows[0].group, OrcaGroup::Working);
         assert_eq!(rows[0].status, OrcaStatus::Idle);
         assert!(terminals.is_empty());
-        // The row has the pane key it has with a status, so the screen keeps the tab and its terminal.
         let with_status = held(&snapshots(&[(
             "r1::/w/a",
             vec![claude_tab("t1", Some("term_c"), "done", 2_000)],
@@ -1624,7 +1556,6 @@ mod tests {
             panic!()
         };
         assert_eq!(after[0].pane_key, rows[0].pane_key);
-        // A tab with no terminal, one that launched no agent and one of another agent get no such row.
         for (launch, handle) in [
             ("claude", None),
             ("", Some("term_c")),
@@ -1637,7 +1568,6 @@ mod tests {
             let (worktrees, _) = documents_of(&ps(), &tabs);
             assert_eq!(worktrees["worktrees"][0]["agents"], json!([]));
         }
-        // Without the ids of its pane there is no pane to name.
         let mut no_leaf = tab;
         no_leaf["leafId"] = Value::Null;
         let tabs = held(&snapshots(&[("r1::/w/a", vec![no_leaf])]));
@@ -1660,7 +1590,6 @@ mod tests {
         let OrcaStreamEvent::List { terminals, .. } = list_of(&ps(), &tabs) else {
             panic!()
         };
-        // A tab that carries none of the fields is live, as a terminal of the CLI's list is.
         let ended: Vec<_> = terminals
             .iter()
             .map(|t| (t.handle.as_str(), t.ended))
@@ -1677,7 +1606,6 @@ mod tests {
 
     #[test]
     fn a_terminal_tab_is_in_exactly_one_kind_whatever_its_status_and_launch() {
-        // The kind comes from the row that holds the handle (an agent of any kind makes one), so a tab whose `agentStatus` or `launchAgent` says Claude but that makes no row is still a plain terminal.
         let with = |status: Value, launch: Value, leaf: Value| {
             let mut tab = shell_tab("t1", "term_c", "x");
             tab["agentStatus"] = status;
@@ -1686,7 +1614,6 @@ mod tests {
             tab
         };
         let status = |agent: Value| json!({"paneKey": "t1:l2", "state": "working", "agentType": agent, "updatedAt": 2_000});
-        // (the tab, the result: (rows holding the handle, plain terminals of it))
         let cases = [
             (
                 "a Claude status",
@@ -1810,7 +1737,6 @@ mod tests {
                 rows: Some(30)
             })
         );
-        // Without the serialized screen, the lines; a terminal with no pty says only its lines.
         assert_eq!(
             term_event_of(&json!({"type": "subscribed", "lines": ["a", "b"], "streamId": null})),
             Some(OrcaTermEvent::Snapshot {
@@ -1838,7 +1764,6 @@ mod tests {
         ] {
             assert_eq!(term_event_of(&none), None, "{none}");
         }
-        // A size that is no size is left out.
         assert_eq!(
             term_event_of(&json!({"type": "scrollback", "cols": 70_000, "rows": -1})),
             Some(OrcaTermEvent::Snapshot {
@@ -1960,8 +1885,6 @@ mod tests {
         assert_eq!(viewport, OrcaViewport { cols: 80, rows: 24 });
     }
 
-    // -- the stream against a stand-in for Orca --
-
     type Seen<T> = Arc<Mutex<Vec<T>>>;
 
     async fn until<T: Clone>(seen: &Seen<T>, count: usize) -> Vec<T> {
@@ -2000,11 +1923,9 @@ mod tests {
             files: HashMap::new(),
             attempt: 0,
         };
-        // Nothing is shown: a close has nothing to spare.
         assert!(!stream.shows_later("term_s", "main", 1));
         stream.watches.insert("term_s".into(), first);
         assert!(!stream.shows_later("term_s", "main", 1));
-        // The handle is shown again (generation 2) before the close of generation 1 arrives.
         let (mut second, _) = watch("term_s", OrcaViewport { cols: 80, rows: 24 });
         second.generation = 2;
         stream.watches.insert("term_s".into(), second);
@@ -2022,12 +1943,9 @@ mod tests {
             files: HashMap::new(),
             attempt: 0,
         };
-        // The window "main" shows the handle with generation 1.
         stream.watches.insert("term_s".into(), shown);
         assert!(!stream.shows_later("term_s", "main", 1));
-        // The window "second" counts from 0 too: its late close of generation 1 is not for this showing.
         assert!(stream.shows_later("term_s", "second", 1));
-        // The window's own close of its own generation still ends it.
         assert!(!stream.shows_later("term_s", "main", 1));
     }
 
@@ -2076,7 +1994,6 @@ mod tests {
         ));
         let mut server = FakeDesktop::accept(&listener, desktop, "device-token", None).await;
 
-        // `worktree.ps` once, then the list's subscription.
         let request = server.request().await;
         assert_eq!(request["method"], "worktree.ps");
         assert_eq!(request["params"], json!({"limit": 200}));
@@ -2110,7 +2027,6 @@ mod tests {
             matches!(&events[1], OrcaStreamEvent::List { rows, terminals, .. } if rows.len() == 1 && terminals.len() == 1)
         );
 
-        // The terminal shown is subscribed with the pane's size, and its screen and bytes reach the screen.
         let (shown, term) = watch(
             "term_c",
             OrcaViewport {
@@ -2146,7 +2062,6 @@ mod tests {
             ]
         );
 
-        // A new size of the pane.
         commands
             .send(StreamCommand::Viewport(
                 "term_c".into(),
@@ -2171,7 +2086,6 @@ mod tests {
             )
         );
 
-        // Keys: Orca's answer decides, and a send Orca did not take is a failure.
         for (accepted, ok) in [(true, true), (false, false)] {
             let (reply, answer) = oneshot::channel();
             commands
@@ -2203,7 +2117,6 @@ mod tests {
             assert_eq!(answer.await.unwrap().is_ok(), ok);
         }
 
-        // Keys typed after the pane changed carry the size the pane fits now, which the stream holds from then on.
         let (reply, answer) = oneshot::channel();
         commands
             .send(StreamCommand::Input(
@@ -2265,7 +2178,6 @@ mod tests {
             .unwrap();
         assert_eq!(answer.await.unwrap(), Err(NOT_LISTED.to_owned()));
 
-        // A worktree that `worktree.ps` did not list makes it read again, once.
         let update = json!({"type": "updated", "worktree": "r9::/w/z", "tabs": [shell_tab("t9", "term_9", "zsh")]});
         streamed(&mut server, &tabs_id, update.clone()).await;
         let again = server.request().await;
@@ -2275,7 +2187,6 @@ mod tests {
             .await;
         streamed(&mut server, &tabs_id, update).await;
 
-        // Shown no more: it is let go by the request that subscribed it.
         commands
             .send(StreamCommand::TerminalClose(
                 "term_c".into(),
@@ -2291,7 +2202,6 @@ mod tests {
             unsubscribe_params("term_c", "tsunagiai-test", sub_id.as_str().unwrap())
         );
 
-        // Keys into a terminal shown no more, still in the list, are sent all the same, with no size (it has no pane), whatever size they came with.
         let (reply, answer) = oneshot::channel();
         commands
             .send(StreamCommand::Input(
@@ -2350,7 +2260,6 @@ mod tests {
             files_frame_of(&json!({"subscriptionId": "files-watch-1", "type": "ready"})),
             Some(FilesFrame::Event(OrcaFilesEvent::Ready))
         );
-        // A change lists every path; a folder and a deleted path (that may have been a folder) are also in `directories`.
         let changed = json!({"type": "changed", "worktree": "path:/w/a", "events": [
             {"absolutePath": "/w/a/x.txt", "isDirectory": false, "kind": "update"},
             {"absolutePath": "/w/a/src", "isDirectory": true, "kind": "create"},
@@ -2364,7 +2273,6 @@ mod tests {
                 directories: vec!["/w/a/src".into(), "/w/a/old".into()],
             }))
         );
-        // A change with no path says nothing.
         assert_eq!(
             files_frame_of(&json!({"type": "changed", "events": []})),
             None
@@ -2446,12 +2354,10 @@ mod tests {
             |_| {},
             "tsunagiai-test".into(),
         ));
-        // The first connection failed and the next is a second away: the watch is held for it.
         let (watch, events) = files_watch("/w/a", 1);
         commands.send(StreamCommand::Files(watch)).ok().unwrap();
         tokio::time::sleep(Duration::from_millis(200)).await;
         assert!(events.lock().unwrap().is_empty());
-        // The stream is replaced by another (`orca_stream_open` aborts it): the watch is told.
         task.abort();
         let _ = task.await;
         assert_eq!(
@@ -2477,7 +2383,6 @@ mod tests {
             |_| {},
             "tsunagiai-test".into(),
         ));
-        // Asked for before the connection: it is watched as the connection opens.
         let (first, first_events) = files_watch("/w/a", 1);
         commands.send(StreamCommand::Files(first)).ok().unwrap();
         let mut server = FakeDesktop::accept(&listener, desktop, "device-token", None).await;
@@ -2520,7 +2425,6 @@ mod tests {
             ]
         );
 
-        // Another worktree is watched beside it, and cancelled before Orca's first frame: it is cancelled when that comes.
         let (second, second_events) = files_watch("/w/b", 1);
         commands.send(StreamCommand::Files(second)).ok().unwrap();
         let watch_b = server.request().await;
@@ -2529,7 +2433,6 @@ mod tests {
             .send(StreamCommand::FilesClose("/w/b".into(), 1))
             .ok()
             .unwrap();
-        // A close of an earlier watch of /w/a (generation 0) ends nothing.
         commands
             .send(StreamCommand::FilesClose("/w/a".into(), 0))
             .ok()
@@ -2558,7 +2461,6 @@ mod tests {
         );
         assert!(second_events.lock().unwrap().is_empty());
 
-        // Orca ends a watch: the screen is told once, and the watch is not made again on this connection.
         let (third, third_events) = files_watch("/w/c", 1);
         commands.send(StreamCommand::Files(third)).ok().unwrap();
         let watch_c = server.request().await;
@@ -2583,7 +2485,6 @@ mod tests {
             matches!(&ended[0], OrcaFilesEvent::Ended { message } if message.contains("not_found") && !message.contains("secret"))
         );
 
-        // The connection is lost: every watch that is held is told.
         let (fifth, fifth_events) = files_watch("/w/e", 1);
         commands.send(StreamCommand::Files(fifth)).ok().unwrap();
         let watch_e = server.request().await;
@@ -2601,12 +2502,9 @@ mod tests {
     #[test]
     fn keys_go_to_a_subscribed_terminal_or_a_listed_one_and_to_no_other() {
         use InputRoute::{Listed, Refused, Subscribed};
-        // (subscribed, shown, loaded, listed)
         assert_eq!(input_route(true, true, true, true), Subscribed);
         assert_eq!(input_route(false, false, true, true), Listed);
-        // Not in the list: refused as before.
         assert_eq!(input_route(false, false, true, false), Refused(NOT_LISTED));
-        // Shown but not yet subscribed, or the list not yet held: the connection is not ready.
         assert_eq!(input_route(false, true, true, true), Refused(NOT_CONNECTED));
         assert_eq!(
             input_route(false, false, false, false),
@@ -2621,14 +2519,10 @@ mod tests {
     #[test]
     fn worktree_ps_is_read_again_for_an_unlisted_worktree_or_when_it_is_due_and_never_twice_at_once(
     ) {
-        // Nothing asks for it.
         assert!(!reads_ps(false, false, false));
-        // A worktree it does not list has terminals.
         assert!(reads_ps(false, true, false));
-        // The clock or a switch of the branch made it due.
         assert!(reads_ps(false, false, true));
         assert!(reads_ps(false, true, true));
-        // A read on its way is waited for, whatever asks.
         assert!(!reads_ps(true, false, false));
         assert!(!reads_ps(true, true, false));
         assert!(!reads_ps(true, false, true));
@@ -2676,7 +2570,6 @@ mod tests {
         };
         assert_eq!(branch_of(&until(&list, 2).await[1]), "rc/release");
 
-        // The branch was switched in the app: `worktree.ps` is read again, and the list says the new branch.
         commands.send(StreamCommand::Worktrees).ok().unwrap();
         let again = server.request().await;
         assert_eq!(again["method"], "worktree.ps");
@@ -2693,7 +2586,6 @@ mod tests {
         server
             .send(json!({"id": same["id"], "ok": true, "result": on("dev/release")}))
             .await;
-        // A read that fails keeps the list held.
         commands.send(StreamCommand::Worktrees).ok().unwrap();
         let failed = server.request().await;
         assert_eq!(failed["method"], "worktree.ps");
@@ -2731,7 +2623,6 @@ mod tests {
             move |event| into.lock().unwrap().push(event),
             "tsunagiai-test".into(),
         ));
-        // Asked for before the list came: it waits for the list.
         let (gone, gone_events) = watch("term_gone", OrcaViewport { cols: 80, rows: 24 });
         commands.send(StreamCommand::Terminal(gone)).ok().unwrap();
         let mut server = FakeDesktop::accept(&listener, desktop, "device-token", None).await;
@@ -2752,7 +2643,6 @@ mod tests {
         // A list that changes after the end does not say it again (the read of the new worktree is the point to wait for).
         changed_with_new_worktree(&mut server, &tabs["id"], "r9::/w/z", "term_9").await;
 
-        // Orca refuses the subscription: the terminal ends with Orca's code, and no unsubscribe follows.
         let (shown, term) = watch("term_s", OrcaViewport { cols: 80, rows: 24 });
         commands.send(StreamCommand::Terminal(shown)).ok().unwrap();
         let subscribe = server.request().await;
@@ -2770,7 +2660,6 @@ mod tests {
             matches!(&ended[0], OrcaTermEvent::Ended { message } if message.contains("no_connected_pty") && !message.contains("secret"))
         );
 
-        // A list that changes after the end does not subscribe the ended terminal again; showing a terminal anew does.
         changed_with_new_worktree(&mut server, &tabs["id"], "r8::/w/y", "term_8").await;
         let (anew, _) = watch(
             "term_s",
@@ -2788,7 +2677,6 @@ mod tests {
         );
         assert_eq!(term.lock().unwrap().len(), 1);
 
-        // The connection is lost: the screen is told, and keys are refused while it is down.
         drop(server);
         let events = until(&list, 3).await;
         assert!(
@@ -2845,7 +2733,6 @@ mod tests {
             )]),
         )
         .await;
-        // Two terminals shown: each is subscribed with its own size, and neither lets the other go.
         let (first, first_events) = watch(
             "term_c",
             OrcaViewport {
@@ -2863,7 +2750,6 @@ mod tests {
         assert_eq!(two["method"], "terminal.subscribe");
         assert_eq!(two["params"]["terminal"], "term_s");
         assert_eq!(two["params"]["viewport"], json!({"cols": 60, "rows": 20}));
-        // What each prints goes to its own screen.
         streamed(
             &mut server,
             &one["id"],
@@ -2884,7 +2770,6 @@ mod tests {
             until(&second_events, 1).await,
             [OrcaTermEvent::Output { data: "s".into() }]
         );
-        // A size is for one terminal.
         commands
             .send(StreamCommand::Viewport(
                 "term_s".into(),
@@ -2899,7 +2784,6 @@ mod tests {
             resize["params"]["viewport"],
             json!({"cols": 70, "rows": 25})
         );
-        // Keys go to the terminal they were typed in, with its own size.
         let (reply, answer) = oneshot::channel();
         commands
             .send(StreamCommand::Input(
@@ -2927,7 +2811,6 @@ mod tests {
             .send(json!({"id": send["id"], "ok": true, "result": {"send": {"accepted": true}}}))
             .await;
         assert!(answer.await.unwrap().is_ok());
-        // One shown no more is let go and the other stays: its keys still go.
         commands
             .send(StreamCommand::TerminalClose(
                 "term_c".into(),
@@ -2958,7 +2841,6 @@ mod tests {
             .send(json!({"id": send["id"], "ok": true, "result": {"send": {"accepted": true}}}))
             .await;
         assert!(answer.await.unwrap().is_ok());
-        // Closing the stream lets the terminal still shown go.
         commands.send(StreamCommand::Close).ok().unwrap();
         let last = server.request().await;
         assert_eq!(last["method"], "terminal.unsubscribe");
@@ -2977,10 +2859,8 @@ mod tests {
         let mut streams = Streams::<&str>::default();
         assert_eq!(streams.put(None, "here"), None);
         assert_eq!(streams.put(Some("Studio".into()), "studio"), None);
-        // Each place has its own stream, and a command finds the one of its place.
         assert_eq!(streams.get(None), Some(&"here"));
         assert_eq!(streams.get(Some("Studio")), Some(&"studio"));
-        // A place nothing was opened for has no stream, so its commands say it is not connected.
         assert_eq!(streams.get(Some("Other")), None);
     }
 
@@ -2989,12 +2869,10 @@ mod tests {
         let mut streams = Streams::<&str>::default();
         streams.put(None, "here");
         streams.put(Some("Studio".into()), "studio");
-        // Another saved environment takes the place of the saved one and leaves this machine's.
         assert_eq!(streams.put(Some("Lab".into()), "lab"), Some("studio"));
         assert_eq!(streams.get(Some("Studio")), None);
         assert_eq!(streams.get(Some("Lab")), Some(&"lab"));
         assert_eq!(streams.get(None), Some(&"here"));
-        // This machine's stream opened anew takes the place of its own alone.
         assert_eq!(streams.put(None, "here2"), Some("here"));
         assert_eq!(streams.get(Some("Lab")), Some(&"lab"));
     }
@@ -3004,11 +2882,9 @@ mod tests {
         let mut streams = Streams::<&str>::default();
         streams.put(None, "here");
         streams.put(Some("Studio".into()), "studio");
-        // A revoked pairing ends this machine's stream and leaves the saved environment's.
         assert_eq!(streams.take(None), Some("here"));
         assert_eq!(streams.get(Some("Studio")), Some(&"studio"));
         assert_eq!(streams.take(None), None);
-        // A close for a saved environment that is no longer the one streamed (it came late) ends nothing.
         assert_eq!(streams.take(Some("Other")), None);
         assert_eq!(streams.get(Some("Studio")), Some(&"studio"));
         assert_eq!(streams.take(Some("Studio")), Some("studio"));

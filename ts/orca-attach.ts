@@ -1,6 +1,3 @@
-// A-10: files pasted or dropped on a terminal of the Orca screen or in the pane of A-9. A file is taken as a File and kept in memory as base64; nothing is stored here.
-// A terminal puts the file in `.orca/drops/` of its worktree at once (`orca_attach_file`) and types the path of the file in itself; the pane keeps the files (an image as a thumbnail, any other by its name) until the send, which adds the paths to the instruction.
-// The file pane's tree takes a drop of its own, folders too (A-47, `listenForDrops`).
 // The window's own file drop is off (`dragDropEnabled` false), so a drop gives File objects to the page; a file dropped anywhere else must not make the webview navigate to it.
 import type { AttachedFile } from "./bindings/AttachedFile";
 import { tag } from "./dom.js";
@@ -10,9 +7,8 @@ import { invoke } from "./ipc.js";
 export interface Attachment {
   id: number;
   name: string;
-  // Whether the strip shows the file as a thumbnail (its type is an image); any other file is shown by its name.
   image: boolean;
-  // The data: URL of the file, which an image's thumbnail shows (the CSP allows data:, not blob:); its base64 is what `orca_attach_file` takes.
+  // The CSP allows data:, not blob:, so an image's thumbnail shows this URL; its base64 is what `orca_attach_file` takes.
   url: string;
   // What the upload answered, by worktree and target: a send that failed after the upload does not upload it again.
   uploaded: Map<string, AttachedFile>;
@@ -22,7 +18,6 @@ export interface Attachment {
 const MAX_FILE = 20 * 1024 * 1024;
 
 let lastId = 0;
-// The elements that take files: a file dragged anywhere else is refused.
 const zones = new Set<HTMLElement>();
 
 const hasFiles = (e: DragEvent) => e.dataTransfer?.types.includes("Files") ?? false;
@@ -40,7 +35,7 @@ function read(file: File): Promise<Attachment> {
   });
 }
 
-// `files` read; and the message of the file that could not be read (a folder cannot be), null when all were read. A file that cannot be read refuses the whole take.
+// A folder cannot be read; a file that cannot be read refuses the whole take.
 export async function readFiles(files: File[]): Promise<{ files: Attachment[]; message: string | null }> {
   try {
     return { files: await Promise.all(files.map(read)), message: null };
@@ -49,7 +44,7 @@ export async function readFiles(files: File[]): Promise<{ files: Attachment[]; m
   }
 }
 
-// Uploads each file in order to the worktree at `path` of `target` and gives what each was answered (the text for Claude, and whether it is a bracketed paste). A failure rejects with the message; the files that went are remembered.
+// A failure rejects with the message; the files that went are remembered.
 export async function uploadAttachments(attachments: Attachment[], path: string, target: string | null): Promise<AttachedFile[]> {
   const key = `${target ?? ""}\n${path}`;
   const files: AttachedFile[] = [];
@@ -64,7 +59,6 @@ export async function uploadAttachments(attachments: Attachment[], path: string,
   return files;
 }
 
-// The files of `attachments` in `strip`, an image as a thumbnail and any other file by its name, each with a button that calls `remove`. The strip is hidden when there is none.
 export function drawStrip(strip: HTMLElement, attachments: Attachment[], remove: (a: Attachment) => void) {
   strip.hidden = attachments.length === 0;
   strip.replaceChildren(
@@ -91,7 +85,7 @@ export function drawStrip(strip: HTMLElement, attachments: Attachment[], remove:
   );
 }
 
-// Makes `zone` take files: the files pasted (a paste with no file is left alone; a file copied in Finder is one) and the files dropped on it. A file dragged over it outlines it.
+// A paste with no file is left alone; a file copied in Finder is one.
 export function listenForFiles(zone: HTMLElement, take: (files: File[]) => void) {
   zones.add(zone);
   // Capturing: the terminal's own paste handler stops the event before it bubbles.
@@ -154,7 +148,7 @@ async function walk(entry: FileSystemEntry, parent: string, found: Dropped, max:
   }
 }
 
-// Reads what a drop carried, at most `max` files. The entries of a drop are valid only while its event runs, so they are taken before the first wait; a transfer that has no entries (one that cannot name a folder) gives its plain files. A file named `.DS_Store` is left out (A-47).
+// The entries of a drop are valid only while its event runs, so they are taken before the first wait; a transfer that has no entries (one that cannot name a folder) gives its plain files. A file named `.DS_Store` is left out (A-47).
 export async function readDropped(transfer: DataTransfer, max: number): Promise<Dropped> {
   const entries = [...(transfer.items ?? [])].map((item) => (item.kind === "file" ? item.webkitGetAsEntry() : null));
   const plain = [...transfer.files].filter((file) => file.name !== DS_STORE);
@@ -164,7 +158,6 @@ export async function readDropped(transfer: DataTransfer, max: number): Promise<
   return found;
 }
 
-// The bytes of `file` as base64 (an empty file is the empty string), as `orca_drop_file` takes them.
 export function fileBase64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -177,7 +170,6 @@ export function fileBase64(file: File): Promise<string> {
   });
 }
 
-// A-47: makes `zone` take the files and folders dropped on it (the walk takes at most `max` files), and tells where. `over` is told the element under the pointer while a drag is over it and answers whether a drop is taken now (a drag that is not taken is shown the "none" cursor); `leave` is told when the drag leaves the zone and when it drops; `drop` is given the element under the pointer and what the drop carried.
 export function listenForDrops(zone: HTMLElement, max: number, on: { over: (target: EventTarget | null) => boolean; leave: () => void; drop: (target: EventTarget | null, dropped: Promise<Dropped>) => void }) {
   zones.add(zone);
   zone.addEventListener("dragover", (e) => {

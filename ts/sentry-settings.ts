@@ -1,5 +1,3 @@
-// The "Sentry" card in the Slack tab of the settings screen (S-29): a row per workspace that has a Sentry Personal Token (avatar, name, the last four characters of the token, a state label, and a button that deletes it, which asks first), and the add row: a select of the workspaces without one, a password field and "追加".
-// Rust keeps the token in the keychain, and asks Sentry before it keeps one; this module only holds the list it was told.
 import type { SentryConnection } from "./bindings/SentryConnection";
 import type { Workspace } from "./bindings/Workspace";
 import { $, tag } from "./dom.js";
@@ -22,7 +20,6 @@ const SENTRY_SCOPES: Record<string, string> = {
   "project:read": "通知のプロジェクトの読み取り",
 };
 
-// The workspaces that have a token, as Rust last answered; null until the first read.
 let connections: SentryConnection[] | null = null;
 // Only the latest read, and no read that began before a save or a delete, may draw.
 let readSeq = 0;
@@ -72,7 +69,6 @@ function adopt(list: SentryConnection[]) {
   render();
 }
 
-// Reads the connections and draws them: each time the settings screen opens. Sentry is asked nothing.
 export function loadSentryCard() {
   const seq = ++readSeq;
   invoke("sentry_connections").then(

@@ -2,6 +2,6 @@
 import type { LspServerSettings } from "./LspServerSettings";
 
 /**
- * The settings of a repository. `environment` is where its project is (`None` for this machine, else the name of the saved environment) and `project` its key in Orca's list (`OrcaProject::key`). `ssh_host` is the Host of `~/.ssh/config` through which a saved environment's worktrees are reached (Orca's environments say nothing of ssh), and `servers` its language servers.
+ * `ssh_host` is the Host of `~/.ssh/config` through which a saved environment's worktrees are reached: Orca's environments say nothing of ssh.
  */
 export type LspRepoSettings = { environment?: string | null, project: string, sshHost?: string | null, servers: Array<LspServerSettings>, };

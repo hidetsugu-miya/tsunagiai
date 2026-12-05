@@ -1,13 +1,10 @@
-//! The SQL tab (D-6, #635): the text the user typed, run as it is on the open session, and its rows turned into the cells of D-4.
+//! The SQL tab (D-6, #635).
 //!
-//! The session is not read only (D-2): a write (INSERT, UPDATE, DELETE and the like) is run as it is and is committed at once (autocommit, the server's own default). This module words the errors of the server (`server_message`) and keeps the run small.
-//! The text is cut into its statements at the semicolons that are not in a quote or a comment (`statements`), and they are run one after another, each as text (`sqlx::raw_sql`, the text protocol), so that `PREPARE`, `EXECUTE` and `DEALLOCATE PREPARE` run too, which MySQL refuses inside a prepared statement (1295). Its rows come as text, which `records::text_cells_of` reads. A statement is not rewritten: only the whitespace around it is cut. The run stops at the first statement that fails.
+//! The statements are cut at the semicolons that are not in a quote or a comment (`statements`) and run one after another as text (`sqlx::raw_sql`), not as prepared statements, so that `PREPARE`, `EXECUTE` and `DEALLOCATE PREPARE` run too, which MySQL refuses inside a prepared statement (1295). Its rows come as text, which `records::text_cells_of` reads.
+//! The session is not read only (D-2): a write is run as it is and is committed at once (autocommit, the server's own default).
+//! The database the tree has selected is chosen by a `USE` of its own (the name quoted by `records::quote_identifier`), never put in the text of the user.
 //! A run that the app stops at `CLIENT_LIMIT`, or that loses the session, returns no result, so its words say which statement it stopped at and how many were done (`Progress`).
-//! The database the tree has selected is chosen before the run by a `USE` of its own (the name quoted by `records::quote_identifier`), never put in the text of the user.
-//! Before the run, one round trip (`prepare_sql`) sets the limits (`max_execution_time` stops a SELECT at `SERVER_LIMIT` and `sql_select_limit` ends a SELECT with no LIMIT one row after the limit of the rows) and selects the database.
-//! After the run, whatever came of it (a failed `USE` too), `RESTORE` turns autocommit on again and puts the limits back,
-//! a statement that gives no row is told by the rows it changed (`format_summary`),
-//! and the rows are read as a stream that stops after `ROWS_MAX` of them (`collect_limited`), so the rows past the limit are never held.
+//! The rows are read as a stream that stops after `ROWS_MAX` of them (`collect_limited`), so the rows past the limit are never held.
 
 use std::{
     io::Write,
@@ -32,41 +29,38 @@ use super::{
     session::format_rows,
 };
 
-/// The rows of a result that are kept. One row more is read, to know that the result is longer.
+/// One row more is read, to know that the result is longer.
 pub const ROWS_MAX: usize = 1000;
-/// How long MySQL lets a SELECT run.
 pub const SERVER_LIMIT: Duration = Duration::from_secs(30);
-/// How long the app waits for each step of the run (the preface, one statement, the restore) before it closes the connection: for what `SERVER_LIMIT` does not stop (a statement that is not a SELECT, a server that does not answer).
+/// What `SERVER_LIMIT` does not stop (a statement that is not a SELECT, a server that does not answer) is stopped by the app: it closes the connection when a step of the run (the preface, one statement, the restore) takes this long.
 pub const CLIENT_LIMIT: Duration = Duration::from_secs(35);
-/// The statements one run takes. A result keeps up to `ROWS_MAX` rows of cells, so this limits the memory of a run.
+/// A result keeps up to `ROWS_MAX` rows of cells, so this limits the memory of a run.
 pub const STATEMENTS_MAX: usize = 100;
-/// Turns autocommit on again and puts the limits back to the server's own, so that the reads of the tree and of the tabs after a run are as they were, and a `SET autocommit = 0` of the text of the user does not outlive its run (turning it on commits what the run left open).
+/// So that the reads of the tree and of the tabs after a run are as they were, and a `SET autocommit = 0` of the text of the user does not outlive its run (turning it on commits what the run left open).
 const RESTORE: &str =
     "SET SESSION autocommit = 1, max_execution_time = DEFAULT, sql_select_limit = DEFAULT";
 const EMPTY: &str = "SQL を入力してください";
 const TOO_MANY: &str = "文が多すぎます（100 文まで）";
 const CSV_ONE_STATEMENT: &str = "CSV に書き出せるのは文が 1 つの SQL だけです";
-/// The words of a statement that gave no row, so that there was nothing to write (a SELECT that found none too: no row, no column to name).
+/// A SELECT that found no row too has no column to name.
 pub const CSV_NO_ROWS: &str = "書き出す行がありませんでした";
 const TIMED_OUT_HEAD: &str = "実行が時間内に終わらなかったため、MySQL との接続を閉じました。";
 const TIMED_OUT_WRITE: &str = "書き込みの文は、サーバーで確定している場合があります。";
 const TIMED_OUT_TAIL: &str = "もう一度開いてください";
 
-/// The result of one statement: the columns and the rows as D-4's cells, the line under the table and the text of its tab. A statement that gives no row has no column.
+/// A statement that gives no row has no column.
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
 pub struct DatabaseSqlResult {
     pub columns: Vec<String>,
     pub rows: Vec<Vec<DatabaseCell>>,
-    /// What the tab of this result says after its number: the rows, or the rows the statement changed (`format_label`).
     pub label: String,
     pub summary: String,
-    /// The result as the copy button copies it (`records::cells_tsv`, #668).
     pub tsv: String,
 }
 
-/// The answer of a run: the results of the statements that were run, in order, and, when the statement after them failed, what MySQL answered to it (the run stopped there, so the statements after it were not run). A statement that failed is not among the results, so the number of its tab is one past the last result.
+/// When the statement after the results failed, `error` is what MySQL answered to it and the run stopped there. A statement that failed is not among the results, so the number of its tab is one past the last result.
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -75,8 +69,8 @@ pub struct DatabaseSqlRun {
     pub error: Option<String>,
 }
 
-/// The statements of `sql`, in order, each without the whitespace around it: the text is cut at the semicolons that are not in a quote (`'`, `"` and the backtick, with a backslash and a doubled quote inside) or a comment (`-- `, `#` and `/* */`). A piece that holds nothing but whitespace and comments is no statement and is left out; a `/*!` comment is not one of them, because MySQL runs what is inside it (`/*!40101 SET NAMES utf8 */`). `DELIMITER` is not known: a statement that has `;` inside (a stored program) is cut there, as a stored program needs its own delimiter, and MySQL answers the pieces with an error (1064, or 1295 for one it takes only in another way).
-/// The reason there is nothing to run, or too many statements.
+/// A `/*!` comment is not skipped as a comment, because MySQL runs what is inside it (`/*!40101 SET NAMES utf8 */`).
+/// `DELIMITER` is not known: a statement that has `;` inside (a stored program) is cut there, as a stored program needs its own delimiter, and MySQL answers the pieces with an error (1064, or 1295 for one it takes only in another way).
 pub fn statements(sql: &str) -> Result<Vec<&str>, String> {
     let bytes = sql.as_bytes();
     let mut parts = Vec::new();
@@ -127,7 +121,7 @@ pub fn statements(sql: &str) -> Result<Vec<&str>, String> {
     Ok(parts)
 }
 
-/// The one statement of `sql` that a CSV is made of (#1438): a text of more than one statement is refused, so that no statement but the one whose rows are written is run.
+/// More than one statement is refused, so that no statement but the one whose rows are written is run (#1438).
 pub fn csv_statement(sql: &str) -> Result<&str, String> {
     let parts = statements(sql)?;
     match parts[..] {
@@ -136,7 +130,7 @@ pub fn csv_statement(sql: &str) -> Result<&str, String> {
     }
 }
 
-/// The index after the quote that closes the one at `open`, or the end of the text. A backslash escapes the next byte, except in a backtick name; a doubled quote is a closing and an opening one, and ends nothing.
+/// A backslash escapes the next byte, except in a backtick name; a doubled quote is a closing and an opening one, and ends nothing.
 pub(super) fn skip_quoted(bytes: &[u8], open: usize) -> usize {
     let quote = bytes[open];
     let mut i = open + 1;
@@ -150,7 +144,6 @@ pub(super) fn skip_quoted(bytes: &[u8], open: usize) -> usize {
     bytes.len()
 }
 
-/// The index of the end of the line that `from` is in, or of the text.
 pub(super) fn skip_line(bytes: &[u8], from: usize) -> usize {
     bytes[from..]
         .iter()
@@ -158,7 +151,6 @@ pub(super) fn skip_line(bytes: &[u8], from: usize) -> usize {
         .map_or(bytes.len(), |n| from + n)
 }
 
-/// The index after the `*/` that closes the comment at `open`, or the end of the text.
 pub(super) fn skip_block(bytes: &[u8], open: usize) -> usize {
     bytes[open + 2..]
         .windows(2)
@@ -166,12 +158,11 @@ pub(super) fn skip_block(bytes: &[u8], open: usize) -> usize {
         .map_or(bytes.len(), |n| open + 2 + n + 2)
 }
 
-/// Selects the database of the tree. It is a statement of its own and never part of the text of the user.
 pub fn use_sql(database: &str) -> String {
     format!("USE {}", quote_identifier(database))
 }
 
-/// What is set on the session before a run, in one round trip: the time MySQL lets a SELECT run, the rows a SELECT with no LIMIT gives (one more than are kept), and the database of the tree.
+/// `max_execution_time` stops a SELECT at `SERVER_LIMIT`, and `sql_select_limit` ends a SELECT with no LIMIT one row after the limit of the rows.
 /// The statements stop at the first that fails, so a `USE` that fails leaves the limits set, and `RESTORE` follows every run.
 pub fn prepare_sql(database: &str) -> String {
     format!(
@@ -182,7 +173,7 @@ pub fn prepare_sql(database: &str) -> String {
     )
 }
 
-/// `elapsed` as "12 ms", and from a second on as "1.25 秒" (the hundredths cut, not rounded).
+/// The hundredths are cut, not rounded.
 pub fn format_elapsed(elapsed: Duration) -> String {
     let ms = elapsed.as_millis();
     if ms < 1000 {
@@ -191,9 +182,7 @@ pub fn format_elapsed(elapsed: Duration) -> String {
     format!("{}.{:02} 秒", ms / 1000, ms % 1000 / 10)
 }
 
-/// The line under the table: the rows and the time, and where the rows were cut, that they were and that the rest was not read.
-/// A statement that gave no row and changed some (`changed`, the rows MySQL says it affected) is told by them: "3 行を変更 / 12 ms".
-/// MySQL says 0 for a SELECT as well, so a statement that changed none reads as "0 行 / 12 ms".
+/// MySQL says 0 changed rows for a SELECT as well, so a statement that changed none reads as "0 行 / 12 ms".
 pub fn format_summary(shown: usize, truncated: bool, changed: u64, elapsed: Duration) -> String {
     let rows = format_rows(Some(shown as u64));
     let time = format_elapsed(elapsed);
@@ -206,7 +195,6 @@ pub fn format_summary(shown: usize, truncated: bool, changed: u64, elapsed: Dura
     }
 }
 
-/// What the tab of a result says after its number: the rows, or, for a statement that gave no row and changed some, the rows it changed (as `format_summary` tells them).
 pub fn format_label(shown: usize, changed: u64) -> String {
     if shown == 0 && changed > 0 {
         format!("{} 行を変更", format_rows(Some(changed)))
@@ -215,7 +203,6 @@ pub fn format_label(shown: usize, changed: u64) -> String {
     }
 }
 
-/// The words of a statement that failed, with its number in front when the text holds more than one statement (`2 文目: …`), so that the person knows which of them it was.
 pub fn numbered(number: usize, total: usize, message: &str) -> String {
     if total > 1 {
         format!("{number} 文目: {message}")
@@ -224,7 +211,7 @@ pub fn numbered(number: usize, total: usize, message: &str) -> String {
     }
 }
 
-/// What an error number of MySQL says in Japanese, with no word of the server's own message. The refusal of a write (1792, in a transaction the text started READ ONLY, and 1290 of a server that is read only) is told with the same ending.
+/// No word of the server's own message. The refusal of a write (1792, in a transaction the text started READ ONLY, and 1290 of a server that is read only) is told with the same ending.
 pub fn server_words(number: u16) -> String {
     match number {
         1792 => "読み取り専用のトランザクションの中のため、データを書き換える文は実行できません"
@@ -247,20 +234,18 @@ pub fn server_words(number: u16) -> String {
     }
 }
 
-/// An error that MySQL answered to the text of the user, in words for the person who typed it: what it is, its number and the server's message.
 pub fn server_message(number: u16, message: &str) -> String {
     format!("{} ({number}): {}", server_words(number), shorten(message))
 }
 
-/// What is said in place of the server's message when a value of the database must not leave in it (D-11).
+/// A value of the database must not leave in the server's message (D-11).
 const MESSAGE_HIDDEN: &str = "値を守るため、サーバーのメッセージは伏せています";
 
-/// The words of an error that MySQL answered, for a query whose answer hides columns: its number and the fixed words of `server_words`, and not the server's message.
 pub fn masked_message(number: u16) -> String {
     format!("{} ({number}): {MESSAGE_HIDDEN}", server_words(number))
 }
 
-/// `failure` for a query whose answer hides columns (D-11, `database/query.rs`): an error that MySQL answered tells its number and fixed words only (`masked_message`), because a message can carry a value that the statement made the server read (`EXTRACTVALUE`, `UPDATEXML`). The others are worded as `failure` words them.
+/// An error that MySQL answered tells its number and fixed words only (D-11, `database/query.rs`), because a message can carry a value that the statement made the server read (`EXTRACTVALUE`, `UPDATEXML`).
 pub fn masked_failure(error: &sqlx::Error) -> QueryFailure {
     let sqlx::Error::Database(db) = error else {
         return failure(error);
@@ -275,17 +260,15 @@ pub fn masked_failure(error: &sqlx::Error) -> QueryFailure {
     }
 }
 
-/// How far a run got, written by `run` and read by the caller that words a run which returned no result (the app stopped it, or the session was lost).
 #[derive(Default)]
 pub struct Progress {
-    /// The text of the user had been sent (the preface was over): a write may then have been committed on the server (autocommit).
+    /// After the preface, a write may have been committed on the server (autocommit).
     body_started: AtomicBool,
     /// The number (from 1) of the statement that is running or that the run stopped at; 0 before the text is sent and once every statement has been run.
     at: AtomicUsize,
 }
 
 impl Progress {
-    /// Where the run stopped, as the words that go in front of the reason: `2 文目で止まりました（それまでの 1 文は済んでいます）。`. Nothing when the text has one statement, as `numbered` does, and when no statement was running.
     fn stopped_at(&self, total: usize) -> String {
         let at = self.at.load(Ordering::Relaxed);
         if total > 1 && at > 0 {
@@ -299,7 +282,7 @@ impl Progress {
     }
 }
 
-/// The words of a run of `total` statements that the app stopped at `CLIENT_LIMIT`. A write may have been committed on the server (autocommit) once the text was sent, so the words say so; for more than one statement they say which statement it stopped at and how many were done.
+/// A write may have been committed on the server (autocommit) once the text was sent, so the words say so.
 pub fn timed_out(progress: &Progress, total: usize) -> String {
     let write = if progress.body_started.load(Ordering::Relaxed) {
         TIMED_OUT_WRITE
@@ -312,7 +295,7 @@ pub fn timed_out(progress: &Progress, total: usize) -> String {
     )
 }
 
-/// `failure` for a run of `total` statements: a session that is lost in the middle of them says which one it stopped at and how many were done, because their results are not returned.
+/// A session that is lost in the middle says which statement it stopped at and how many were done, because their results are not returned.
 pub fn run_failure(error: &sqlx::Error, progress: &Progress, total: usize) -> QueryFailure {
     let mut failed = failure(error);
     if failed.lost {
@@ -321,7 +304,7 @@ pub fn run_failure(error: &sqlx::Error, progress: &Progress, total: usize) -> Qu
     failed
 }
 
-/// What a run that failed is. An error that MySQL answered is worded by `server_message` and leaves the session as it was; the others are the words of every query (`mysql::query_failure`).
+/// An error that MySQL answered leaves the session as it was.
 pub fn failure(error: &sqlx::Error) -> QueryFailure {
     if let sqlx::Error::Database(db) = error {
         if let Some(e) = db.try_downcast_ref::<MySqlDatabaseError>() {
@@ -334,7 +317,7 @@ pub fn failure(error: &sqlx::Error) -> QueryFailure {
     query_failure(error)
 }
 
-/// At most `limit` items of `stream`, and whether there was one more. It reads that one more and stops: the rest of the stream is not read.
+/// It reads one item more and stops: the rest of the stream is not read.
 pub(super) async fn collect_limited<S, T, E>(
     mut stream: S,
     limit: usize,
@@ -357,10 +340,9 @@ pub(super) fn column_names(row: &MySqlRow) -> Vec<String> {
     row.columns().iter().map(|c| c.name().to_owned()).collect()
 }
 
-/// What a run read: the columns (those of the first row), the rows up to `ROWS_MAX` as cells, whether the rows were cut, and the rows the statement changed.
 type Read = (Vec<String>, Vec<Vec<DatabaseCell>>, bool, u64);
 
-/// The rows of `text` on the session, up to `ROWS_MAX`, as cells, and the rows it changed. The statement is sent as text, so it is no prepared statement and sqlx keeps none.
+/// The statement is sent as text, so it is no prepared statement and sqlx keeps none.
 async fn read(connection: &mut MySqlConnection, text: &str) -> Result<Read, sqlx::Error> {
     let mut columns: Option<Vec<String>> = None;
     let mut changed = 0u64;
@@ -381,7 +363,6 @@ async fn read(connection: &mut MySqlConnection, text: &str) -> Result<Read, sqlx
     Ok((columns.unwrap_or_default(), rows, truncated, changed))
 }
 
-/// What one statement read, as the result that is shown: the line under the table and the tab are made from the rows and the time.
 fn result_of(read: Read, elapsed: Duration) -> DatabaseSqlResult {
     let (columns, rows, truncated, changed) = read;
     DatabaseSqlResult {
@@ -393,16 +374,13 @@ fn result_of(read: Read, elapsed: Duration) -> DatabaseSqlResult {
     }
 }
 
-/// Runs `statements` (already cut by `statements`) in `database` on the session, one after another, under the limits of MySQL, and puts the limits back.
-/// A statement that MySQL answers with an error ends the run: its words are in the answer, after the results of the statements before it. A failure of the session itself (or of the preface) is the `sqlx::Error` that the caller words.
-/// `progress` is set once the preface is over and before each statement is sent, so that the caller that words a run which returned no result (the `Elapsed` of a step that took `CLIENT_LIMIT`, for each step alone, and a lost session) knows where it stopped (`timed_out`, `run_failure`).
+/// `progress` is set once the preface is over and before each statement is sent, so that the caller knows where a run that returned no result stopped (`timed_out`, `run_failure`).
 pub async fn run(
     connection: &mut MySqlConnection,
     database: &str,
     statements: &[&str],
     progress: &Progress,
 ) -> Result<Result<DatabaseSqlRun, sqlx::Error>, Elapsed> {
-    // The preface and the restore are run as text as the statements are.
     let prepared = timeout(
         CLIENT_LIMIT,
         sqlx::raw_sql(AssertSqlSafe(prepare_sql(database))).execute(&mut *connection),
@@ -459,7 +437,6 @@ pub async fn run(
     })
 }
 
-/// What a CSV that was saved is told as: the name of the file and the rows written, with thousands separators (`format_rows`).
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -468,14 +445,13 @@ pub struct DatabaseCsvSaved {
     pub rows: String,
 }
 
-/// The words of a CSV run that the app stopped at `CLIENT_LIMIT`: the statement was sent, so a write may have been committed.
+/// The statement was sent, so a write may have been committed.
 pub fn csv_timed_out() -> String {
     let progress = Progress::default();
     progress.body_started.store(true, Ordering::Relaxed);
     timed_out(&progress, 1)
 }
 
-/// The fields of a row, each as `csv::value` writes it.
 fn csv_fields(row: &MySqlRow) -> Vec<String> {
     row.columns()
         .iter()
@@ -489,9 +465,9 @@ fn csv_fields(row: &MySqlRow) -> Vec<String> {
         .collect()
 }
 
-/// The rows of `rows` (the stream of one statement), written to `out` as they come, with none held and no limit of rows or of characters (#1438).
-/// The first row writes the names of the columns (`names`), so a statement that gives no row is `Outcome::NoRows`: sqlx gives the columns of a result only with its rows (`Either::Left`, the end of a result, holds none), so a statement that gave no row has no column to name. The wait for each row has `CLIENT_LIMIT`, which is the time of every step of `run`; MySQL's own limit of a SELECT is not set.
-/// A row after the end of a result (a second result of a `CALL`) ends the read with `MultipleResults` before it is written, and a row that cannot be written with `WriteFailed`: the rest is left unread, as `collect_limited` leaves it, so `stopped` is given the words of the end, for the caller to word the time out of the restore that has to read the rest (`run_csv`).
+/// sqlx gives the columns of a result only with its rows (`Either::Left`, the end of a result, holds none), so a statement that gave no row is `Outcome::NoRows`: it has no column to name.
+/// The wait for each row has `CLIENT_LIMIT`; MySQL's own limit of a SELECT is not set.
+/// An early end (`MultipleResults`, `WriteFailed`) leaves the rest unread, as `collect_limited` does, and sets `stopped` (see `run_csv`).
 async fn write_rows<S, L, R, W: Write>(
     mut rows: S,
     out: &mut CsvWriter<W>,
@@ -535,8 +511,7 @@ where
     }))
 }
 
-/// Runs the statement `text` in `database` on the session and writes its rows to `out` (#1438). The database is selected by a `USE` of its own and `RESTORE` follows, as in `run`; no limit of MySQL is set.
-/// The caller words the `sqlx::Error` of a failed session and the `Elapsed` of a step that took `CLIENT_LIMIT` (the connection is then closed, as for `run`). `stopped` is the words of a read that was ended early (`write_rows`): the restore reads what was left, which may take `CLIENT_LIMIT`, and the caller words that time out with them, since they are the cause.
+/// The restore reads what an early end left, which may take `CLIENT_LIMIT`, and the caller words that time out with `stopped` (`write_rows`), since it is the cause.
 pub async fn run_csv<W: Write>(
     connection: &mut MySqlConnection,
     database: &str,
@@ -676,7 +651,6 @@ mod tests {
             statements("/*!40101 SET NAMES utf8 */; SELECT 1; /*! */ ;"),
             Ok(vec!["/*!40101 SET NAMES utf8 */", "SELECT 1", "/*! */"])
         );
-        // A comment that is not of that kind is still no statement.
         assert_eq!(
             statements("/* ! */;"),
             Err("SQL を入力してください".to_owned())
@@ -754,7 +728,6 @@ mod tests {
         assert_eq!(format_label(0, 0), "0 行");
         assert_eq!(format_label(0, 1), "1 行を変更");
         assert_eq!(format_label(0, 12_345), "12,345 行を変更");
-        // Rows that were read are told as rows, whatever the server says it affected.
         assert_eq!(format_label(2, 5), "2 行");
     }
 
@@ -778,10 +751,8 @@ mod tests {
             RESTORE,
             "SET SESSION autocommit = 1, max_execution_time = DEFAULT, sql_select_limit = DEFAULT"
         );
-        // Nothing of the run says READ ONLY: a write is run as it is.
         assert!(!prepare_sql("shop").to_uppercase().contains("READ ONLY"));
         assert!(!RESTORE.to_uppercase().contains("READ ONLY"));
-        // The name of the database is quoted in the preface too.
         assert!(prepare_sql("a`b").ends_with("USE `a``b`"));
         // The client waits longer than MySQL, so that MySQL's own stop is the one that comes first.
         assert!(CLIENT_LIMIT > SERVER_LIMIT);
@@ -814,13 +785,10 @@ mod tests {
             timed_out(&progress, 5),
             "実行が時間内に終わらなかったため、MySQL との接続を閉じました。3 文目で止まりました（それまでの 2 文は済んでいます）。書き込みの文は、サーバーで確定している場合があります。もう一度開いてください"
         );
-        // One statement has no number to tell, as an error has none.
         progress.at.store(1, Ordering::Relaxed);
         assert!(!timed_out(&progress, 1).contains("文目"));
-        // The first of several: none was done.
         assert!(timed_out(&progress, 2)
             .contains("1 文目で止まりました（それまでの 0 文は済んでいます）"));
-        // Every statement was run (the restore was the step that took the time).
         progress.at.store(0, Ordering::Relaxed);
         assert!(!timed_out(&progress, 5).contains("文目"));
 
@@ -886,13 +854,11 @@ mod tests {
             format_summary(0, false, 12_345, ms(7)),
             "12,345 行を変更 / 7 ms"
         );
-        // Rows that were read are told as rows, whatever the server says it affected.
         assert_eq!(format_summary(2, false, 5, ms(12)), "2 行 / 12 ms");
         assert_eq!(
             format_summary(ROWS_MAX, true, 5, ms(120)),
             "先頭の 1,000 行だけを表示しています（残りは読み込んでいません） / 120 ms"
         );
-        // A statement that changed none is the same line as a SELECT that found none.
         assert_eq!(format_summary(0, false, 0, ms(3)), "0 行 / 3 ms");
     }
 
@@ -942,7 +908,6 @@ mod tests {
             assert!(words.contains(&format!("({number})")), "{words}");
             assert!(words.contains("伏せています"), "{words}");
             assert!(!words.contains("example.com"), "{words}");
-            // The words in front are the ones `server_message` puts before the message.
             assert!(
                 server_message(number, secret).starts_with(&server_words(number)),
                 "{number}"
@@ -1071,7 +1036,6 @@ mod tests {
         Ok(Either::Left(()))
     }
 
-    /// The rows of a stream as `write_rows` writes them: its answer, the words of an early end and the bytes written.
     async fn written(
         items: Vec<CsvItem>,
     ) -> (Result<Outcome, sqlx::Error>, Option<String>, String) {
@@ -1126,7 +1090,6 @@ mod tests {
         assert_eq!(outcome.unwrap(), Outcome::MultipleResults);
         assert_eq!(stopped.as_deref(), Some(csv::MULTIPLE_RESULTS));
         assert_eq!(bytes, "n\r\n1\r\n");
-        // A first result with no row does not let the second one through either.
         let (outcome, _, bytes) = written(vec![end_of_result(), row(&["x"])]).await;
         assert_eq!(outcome.unwrap(), Outcome::MultipleResults);
         assert_eq!(bytes, "");

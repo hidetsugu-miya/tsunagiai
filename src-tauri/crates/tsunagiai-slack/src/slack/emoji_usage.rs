@@ -1,5 +1,4 @@
-//! The emoji the user reacted with (S-25), kept to put the ones used most first in the picker.
-//! `slack-emoji-usage.json` holds, for each workspace, the names of the last `USAGE_MAX` reactions added here, oldest first: names only, never a message, a channel or a person.
+//! Names only, never a message, a channel or a person, go into `slack-emoji-usage.json` (S-25).
 
 use std::{
     collections::{BTreeMap, HashMap},
@@ -13,14 +12,11 @@ use super::{blocking, token_key, valid_reaction_name, SlackState};
 use tsunagiai_core::{api_error::log_failure, config_dir, fs::write_atomic};
 
 const USAGE_FILE: &str = "slack-emoji-usage.json";
-/// How many uses of a workspace are kept: the oldest go first.
 const USAGE_MAX: usize = 200;
 const BAD_EMOJI: &str = "絵文字の名前か貼り付け先が不正です";
 
-/// The uses of each workspace, by `team_id`, oldest first.
 type Usage = BTreeMap<String, Vec<String>>;
 
-/// The uses in `text`. A file that is not JSON or not an object holds none; a workspace whose value is not a list, and a name that cannot be a reaction's, are left out; each list is cut to its newest `USAGE_MAX`.
 fn parse(text: &str) -> Usage {
     let Ok(Value::Object(map)) = serde_json::from_str::<Value>(text) else {
         return Usage::new();
@@ -44,7 +40,6 @@ fn parse(text: &str) -> Usage {
         .collect()
 }
 
-/// The saved uses. A file that is missing or cannot be read holds none.
 fn load(dir: &Path) -> Usage {
     std::fs::read_to_string(dir.join(USAGE_FILE)).map_or_else(|_| Usage::new(), |t| parse(&t))
 }
@@ -54,16 +49,14 @@ fn save(dir: &Path, usage: &Usage) -> Result<(), String> {
     write_atomic(dir, USAGE_FILE, &text)
 }
 
-/// `used` with `name` as the newest use; the oldest go when there are more than `USAGE_MAX`.
 fn with_used(mut used: Vec<String>, name: &str) -> Vec<String> {
     used.push(name.to_owned());
     used.drain(..used.len().saturating_sub(USAGE_MAX));
     used
 }
 
-/// The names of `used` (oldest first) by how many times each was used, most first; the same count puts the one used last first. All of them: the screen leaves out the names it cannot show and cuts the rest at 24.
+/// All the names, uncut: the screen leaves out the names it cannot show and cuts the rest at 24.
 fn frequent(used: &[String]) -> Vec<String> {
-    // Name -> (uses, index of the last use).
     let mut stats: HashMap<&str, (usize, usize)> = HashMap::new();
     for (i, name) in used.iter().enumerate() {
         let stat = stats.entry(name).or_insert((0, i));
@@ -78,7 +71,6 @@ fn frequent(used: &[String]) -> Vec<String> {
         .collect()
 }
 
-/// Takes the uses of the workspace `team_id` out of the file. Nothing is written when it has none.
 pub(super) fn forget_team(dir: &Path, team_id: &str) -> Result<(), String> {
     let mut usage = load(dir);
     if usage.remove(team_id).is_none() {
@@ -87,7 +79,7 @@ pub(super) fn forget_team(dir: &Path, team_id: &str) -> Result<(), String> {
     save(dir, &usage)
 }
 
-/// A reaction `name` was added in the workspace `team_id` (S-25): the picker's choice or a press on a reaction that was there. Taking one off is not told. Asks Slack nothing.
+/// Taking a reaction off is not recorded (S-25).
 #[tauri::command]
 pub async fn slack_emoji_used(
     app: AppHandle,
@@ -112,7 +104,6 @@ pub async fn slack_emoji_used(
     .map_err(|e| log_failure(command, &team_id, e))
 }
 
-/// The emoji of the workspace `team_id` the user reacted with, most used first (S-25), every name kept (at most the last 200 uses). None for a workspace with no use.
 #[tauri::command]
 pub async fn slack_emoji_frequent(app: AppHandle, team_id: String) -> Result<Vec<String>, String> {
     let command = "slack_emoji_frequent";
@@ -153,7 +144,6 @@ mod tests {
 
     #[test]
     fn frequent_puts_the_newer_first_on_the_same_count() {
-        // a and b are used twice; b was used last.
         let used = names(&["a", "b", "a", "b"]);
         assert_eq!(frequent(&used), names(&["b", "a"]));
         // The last use counts, not the first: a came first, but c was used after a's last use.
@@ -171,7 +161,6 @@ mod tests {
         let used: Vec<String> = (0..30).map(|i| format!("e{i}")).collect();
         let top = frequent(&used);
         assert_eq!(top.len(), 30);
-        // Every count is 1, so the newest come first.
         assert_eq!(top[0], "e29");
         assert_eq!(top[29], "e0");
     }

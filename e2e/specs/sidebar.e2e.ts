@@ -2,11 +2,10 @@ import type { AiUsageAll } from "../../ts/bindings/AiUsageAll";
 import type { MergedClaudeAccount } from "../../ts/bindings/MergedClaudeAccount";
 import { askScreen, boot, callsOf, claudeKeyReady, claudeLoggedOut, claudeMissing, claudeReady, dueToday, emitEvent, holds, inbox, mock, mocks, onceId, orcaOverview, orcaRow, rejects, release, rowOf, setClock, slackLoad, slackTs, socketStatus, task, threadDetail, threadLoaded, timeline, timelineMessage, timers, today, todoData, waitForCalls, waitForCount, waitForText, weekOfToday, CARD } from "../support";
 
-// The ids of what the sidebar's bottom group shows, top to bottom.
 const bottomGroup = () =>
   browser.execute(() => [...document.querySelectorAll<HTMLElement>("#sidebar-bottom > *")].filter((e) => e.offsetParent !== null).map((e) => e.id));
 
-// A-48 (#1763): the answer of `ai_usage_all` that the tiles of the sidebar draw. Every reset is in the future, as Rust leaves out an expired entry.
+// Every reset is in the future, as Rust leaves out an expired entry.
 const later = (days: number) => Math.floor(Date.now() / 1000) + days * 24 * 3600;
 const formatLocal = (unixSecs: number) => {
   const d = new Date(unixSecs * 1000);
@@ -48,7 +47,6 @@ describe("sidebar", () => {
     // The traffic lights sit at the top of the column (trafficLightPosition y 20, 14px high); the first icon starts under them.
     const top = await browser.execute(() => document.getElementById("nav-mail")!.getBoundingClientRect().top);
     expect(top).toBeGreaterThanOrEqual(40);
-    // A press on an icon is not a drag.
     await expect($("#nav-mail")).not.toHaveAttribute("data-tauri-drag-region");
   });
 
@@ -82,13 +80,11 @@ describe("sidebar", () => {
     await expect($("#update-pop-text")).toHaveText("入れ替えて再起動します");
     await expect($("#update-later")).toHaveText("あとで");
     await expect($("#update-go")).toHaveText("更新して再起動");
-    // 320px wide, 24px from the right and bottom edges, and it takes no focus.
     const rect = await rectOf("#update-pop");
     expect({ width: rect.width, right: await browser.execute(() => innerWidth), bottom: await browser.execute(() => innerHeight) }).toEqual({ width: 320, right: rect.right + 24, bottom: rect.bottom + 24 });
     expect(await browser.execute(() => document.getElementById("update-pop")!.contains(document.activeElement))).toBe(false);
     await expect($("#nav-settings .nav-dot")).toBeDisplayed();
     await expect($("#nav-settings")).toHaveAttribute("aria-label", "設定（v9.9.9 があります）");
-    // The sidebar has no update button any more: the bottom group is settings, then the version (the AI usage tiles stand above them when there is usage).
     expect(await bottomGroup()).toEqual(["nav-settings", "app-version"]);
     expect(await callsOf("install_update")).toEqual([]);
     const install = await mock("install_update", null);
@@ -106,7 +102,6 @@ describe("sidebar", () => {
     await expect($("#update-pop-text")).toHaveText("再起動すると v9.9.9 になります");
     await expect($("#update-go")).toHaveText("再起動");
     expect(await callsOf("restart_app")).toEqual([]);
-    // From now on the backend says the app is replaced.
     const [check, install, restart] = await mocks({ check_update: { version: "9.9.9", installed: true }, install_update: null, restart_app: null });
     await $("#update-go").click();
     expect(await waitForCalls(restart)).toEqual([null]);
@@ -190,11 +185,9 @@ describe("sidebar", () => {
     await boot({ inbox: { ...inbox(), accounts: [], threads: [], historyIds: {} }, claude_status: claudeMissing });
     await waitForCalls("claude_status");
     expect(await bottomGroup()).toEqual(["nav-settings", "app-version"]);
-    // The bottom group ends 16px above the window's bottom edge.
     expect(await browser.execute(() => Math.round(innerHeight - document.getElementById("app-version")!.getBoundingClientRect().bottom))).toBe(16);
   });
 
-  // Waits until the last set_badge call is `args`.
   const waitForBadge = (args: { count: number; upcoming: number[] }) =>
     browser.waitUntil(async () => JSON.stringify((await callsOf("set_badge")).at(-1)) === JSON.stringify(args), {
       timeoutMsg: `set_badge was not called with ${JSON.stringify(args)}`,
@@ -204,7 +197,6 @@ describe("sidebar", () => {
     const todo = todoData();
     const someday = task("k6", "Someday", "p0", "upcoming");
     todo.tasks.push(task("k5", "Late bill", "p0", "overdue"), someday);
-    // 2 unread threads, and "Write report" (today, no time) and "Late bill" (yesterday); "Someday" is due tomorrow 00:00.
     await boot({ inbox: inbox(), todoist_load: todo, claude_status: claudeReady });
     await waitForBadge({ count: 4, upcoming: [someday.dueAt!] });
   });
@@ -217,24 +209,19 @@ describe("sidebar", () => {
     // A load that never answers: only the clock can move the count from here.
     const load = await mock("todoist_load", holds);
     await setClock(`${today}T07:59:00`);
-    // 2 unread threads; "Write report", "All day" and "Yesterday" (00:00) have come; "Morning", "Noon" and "Tomorrow" are ahead.
     await waitForBadge({ count: 5, upcoming: [morning.dueAt!, noon.dueAt!, tomorrow.dueAt!] });
     await expect($("#nav-todo .nav-count")).toHaveText("3");
     await expect($("#nav-todo")).toHaveAttribute("aria-label", "Todo（期限到来 3 件）");
-    // 08:00:30 is 08:00 to the minute, and 12:00 comes on the dot.
     await setClock(`${today}T08:00:30`);
     await waitForBadge({ count: 6, upcoming: [noon.dueAt!, tomorrow.dueAt!] });
     await expect($("#nav-todo .nav-count")).toHaveText("4");
     await setClock(`${today}T12:00:00`);
     await waitForBadge({ count: 7, upcoming: [tomorrow.dueAt!] });
     await expect($("#nav-todo .nav-count")).toHaveText("5");
-    // A held load is not an answer: the count came from the remembered tasks.
     expect((await callsOf(load)).length).toBeLessThanOrEqual(1);
   });
 
-  // An unread message of the Slack list, each in a channel of its own.
   const unreadSlack = (n: number) => Array.from({ length: n }, (_, i) => timelineMessage(slackTs(i + 1, i), `Person ${i}`, "dev", `unread ${i}`, { unread: true, channel: `C${i}` }));
-  // What Orca answers with one session that waits for the user.
   const waitingOrca = () => orcaOverview([orcaRow("example-api", "main", "Task of example-api", { group: "waiting" })]);
 
   it("sets the Dock badge when only Slack has unread messages, and takes it off when they are read", async () => {
@@ -251,7 +238,6 @@ describe("sidebar", () => {
   });
 
   it("sets the Dock badge to the sum of the unread threads, the tasks that are due, the unread Slack messages and the Orca sessions that wait", async () => {
-    // 2 unread threads, "Write report" (today, no time), 3 unread Slack messages and 1 waiting session.
     await boot({ inbox: inbox(), todoist_load: todoData(), slack_load: slackLoad, slack_timeline: timeline(unreadSlack(3)), orca_overview: waitingOrca(), claude_status: claudeReady });
     await waitForBadge({ count: 7, upcoming: [] });
   });
@@ -280,10 +266,8 @@ describe("sidebar", () => {
   });
 });
 
-// A-5, #676: the sidebar's order and the screens that are off come from `side_menu_settings`, and ⌘1 to ⌘6 count the shown icons from the top.
 describe("sidebar: the saved order and the number keys (A-5)", () => {
   const menu = (...entries: [string, boolean][]) => ({ side_menu_settings: { items: entries.map(([screen, enabled]) => ({ screen, enabled })) } });
-  // The ids of the sidebar's shown parts above the bottom group, top to bottom.
   const shownIds = () =>
     browser.execute(() => [...document.querySelectorAll<HTMLElement>("#sidebar > *")].filter((e) => e.offsetParent !== null && e.id !== "sidebar-bottom").map((e) => e.id));
   const current = () => browser.execute(() => document.querySelector("#sidebar [aria-current='page']")?.id);
@@ -313,12 +297,10 @@ describe("sidebar: the saved order and the number keys (A-5)", () => {
     await boot({ inbox: inbox(), claude_status: claudeReady, ...reordered });
     await browser.waitUntil(async () => (await shownIds()).join() === "nav-slack,nav-mail,nav-database,nav-todo");
     expect(await tip("nav-slack")).toBe("Slack ⌘1");
-    // The count that the label carries stays in the tooltip, before the number.
     expect(await tip("nav-mail")).toBe("受信トレイ（未読 2 件） ⌘2");
     expect(await tip("nav-database")).toBe("データベース ⌘3");
     expect(await tip("nav-todo")).toBe("Todo ⌘4");
     expect(await browser.execute(() => document.getElementById("nav-orca")!.hasAttribute("data-shortcut"))).toBe(false);
-    // The label is not changed, so what writes it (the counts) and what reads it are as they were.
     await expect($("#nav-slack")).toHaveAttribute("aria-label", "Slack");
   });
 
@@ -367,13 +349,11 @@ describe("sidebar: the saved order and the number keys (A-5)", () => {
   });
 });
 
-// A-50, #680: a screen that is off in the menu reads nothing in the background. The reads are the commands of the screens' clocks and first reads; Rust's side (Slack's Socket Mode, the pushes of the development screen) is a unit test (`side_menu.rs`).
+// Rust's side (Slack's Socket Mode, the pushes of the development screen) is a unit test (`side_menu.rs`).
 describe("sidebar: the reads of a screen that is off (A-50)", () => {
   const SCREENS = ["mail", "calendar", "todo", "slack", "orca", "database"];
-  // The list with the screens named in `on` shown (the inbox is always shown).
   const list = (on: string[]) => ({ items: SCREENS.map((screen) => ({ screen, enabled: screen === "mail" || on.includes(screen) })) });
   const TICK = 300;
-  // What each of the four screens reads in the background, and the commands that show it: the calendar's notice (C-8), Todo's count (T-5), Slack's list (S-5) and Orca's list and its stream (A-6, A-12).
   const reads = { calendar: ["calendar_week", "calendar_notices"], todo: ["todoist_cached", "todoist_load"], slack: ["slack_load"], orca: ["orca_overview", "orca_stream_open"] };
   const data = (extra: Record<string, unknown> = {}) => ({
     inbox: inbox(),
@@ -389,7 +369,6 @@ describe("sidebar: the reads of a screen that is off (A-50)", () => {
   });
   const callsOfAll = async (screens: (keyof typeof reads)[]) => Object.fromEntries(await Promise.all(screens.flatMap((s) => reads[s]).map(async (c) => [c, (await callsOf(c)).length])));
   const switchOf = (screen: string) => $(`#menu-items [data-screen="${screen}"] .switch`);
-  // The settings screen on the メニュー tab. `saved` is what `side_menu_settings_set` answers to the next press.
   async function openMenu() {
     await $("#nav-settings").click();
     await $("#settings-tab-menu").click();
@@ -406,7 +385,6 @@ describe("sidebar: the reads of a screen that is off (A-50)", () => {
     await boot(data({ side_menu_settings: list([]) }));
     await waitForCalls("side_menu_settings");
     await waitForCalls("inbox");
-    // The notice's clock would have read by now.
     await browser.pause(TICK * 4);
     expect(await callsOfAll(["calendar", "todo", "slack", "orca"])).toEqual({ calendar_week: 0, calendar_notices: 0, todoist_cached: 0, todoist_load: 0, slack_load: 0, orca_overview: 0, orca_stream_open: 0 });
     await expect($("#nav-todo .nav-count")).not.toBeDisplayed();
@@ -459,20 +437,17 @@ describe("sidebar: the reads of a screen that is off (A-50)", () => {
 
   it("takes the Todo count out of the sidebar and the Dock badge when Todo is turned off, and reads no more", async () => {
     await boot(data({ side_menu_settings: list(SCREENS) }));
-    // Two unread mails and the one task that is due.
     await waitForText("#nav-todo .nav-count", "1");
     await openMenu();
     await press("todo", list(SCREENS.filter((s) => s !== "todo")));
     await expect($("#nav-todo .nav-count")).not.toBeDisplayed();
     const badges = (await callsOf("set_badge")) as { count: number; upcoming: number[] }[];
     expect(badges[badges.length - 1]).toEqual({ count: 2, upcoming: [] });
-    // The return of the window and the clocks read for the count while Todo is on; now they read nothing.
     await mock("todoist_load", todoData());
     await mock("todoist_cached", null);
     await visibilityChange();
     await browser.pause(300);
     expect(await callsOfAll(["todo"])).toEqual({ todoist_cached: 0, todoist_load: 0 });
-    // Turned on again, it reads and counts again.
     await press("todo", list(SCREENS));
     await waitForCalls("todoist_load");
     await waitForText("#nav-todo .nav-count", "1");
@@ -491,7 +466,6 @@ describe("sidebar: the reads of a screen that is off (A-50)", () => {
     await emitEvent("slack-socket-status", socketStatus("connected"));
     await browser.pause(500);
     expect(await callsOf(off)).toEqual([]);
-    // Turned on again, the workspaces and the list are read again.
     const loaded = await mock("slack_load", slackLoad);
     await press("slack", list(SCREENS));
     await waitForCalls(loaded);
@@ -512,7 +486,6 @@ describe("sidebar: the reads of a screen that is off (A-50)", () => {
     expect(await callsOf("orca_stream_close")).toEqual([]);
     await press("orca", list(SCREENS.filter((s) => s !== "orca")));
     expect(await waitForCalls("orca_stream_close")).toEqual([{ environment: null }]);
-    // Turned on again, the list is read and the stream is opened again.
     const overview = await mock("orca_overview", orcaOverview([], []));
     const open = await mock("orca_stream_open", null);
     await press("orca", list(SCREENS));
@@ -521,7 +494,6 @@ describe("sidebar: the reads of a screen that is off (A-50)", () => {
   });
 });
 
-// A-23: only the screens with a list at the side (Todo, Orca) and the calendar's bar (C-1, C-4) have the button that closes it.
 describe("sidebar: the button that closes a list (A-23)", () => {
   const shown = () => browser.execute(() => [...document.querySelectorAll<HTMLElement>(".list-toggle")].filter((b) => b.offsetParent !== null).length);
 
@@ -536,14 +508,12 @@ describe("sidebar: the button that closes a list (A-23)", () => {
     await expect($("#nav-calendar")).toHaveAttribute("aria-current", "page");
     await expect($("#cal-bar-toggle")).toBeDisplayed();
     expect(await shown()).toBe(1);
-    // Todo has one, so the count above is not a count of nothing.
     await $("#nav-todo").click();
     await expect($("#projects-toggle")).toBeDisplayed();
     expect(await shown()).toBe(1);
   });
 });
 
-// The sidebar draws no icon of an account (A-5): the Claude avatar is the only one, and its popup closes with the screen.
 describe("sidebar: no account icons", () => {
   const exists = (selector: string) => browser.execute((q) => document.querySelector(q) !== null, selector);
   const noTrays = async () => [await exists("#account-list"), await exists("#slack-workspace-list"), await exists("#sidebar .tray")];
@@ -594,7 +564,6 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
     await $("#nav-orca").click();
     await expect($("#orca")).toBeDisplayed();
   };
-  // The section heading and the rows in order: the address (or "Antigravity") of a row, and a dot for the login.
   const drawn = () =>
     browser.execute(() =>
       [...document.querySelectorAll<HTMLElement>("#ai-usage > *")].map((e) => {
@@ -602,7 +571,6 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
         return [e.querySelector(".ai-name-text")!.textContent, e.querySelector(".ai-login") ? "●" : ""].join(" ").trim();
       }),
     );
-  // What each account holds: the opening button's state, the colour class, the children of `.ai-row` and its Today or Budget at the right end, and, when it is opened, the profile chips and each `.ai-sub` (its label, date or time, percentage and the classes of the percentage).
   const lines = () =>
     browser.execute(() =>
       [...document.querySelectorAll<HTMLElement>(".ai-account")].map((box) => {
@@ -625,13 +593,11 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
             pct: sub.querySelector(".ai-pct")!.textContent,
             pctClasses: [...sub.querySelector(".ai-pct")!.classList],
           })),
-          // The order of the parts of the account: the row, then the lines of an opened account.
           parts: [...box.children].map((c) => c.classList[0]),
         };
       }),
     );
   const toggleOf = (key: string) => $(`.ai-account[data-account="${key}"] .ai-toggle`);
-  // Opens the lines of the accounts, one press each (every account starts closed).
   const openAccounts = async (...keys: string[]) => {
     for (const key of keys) await toggleOf(key).click();
   };
@@ -645,14 +611,12 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
     await expect($("#sidebar-bottom #ai-usage")).not.toExist();
     await expect($("#orca-dock")).toBeDisplayed();
     await expect($("#ai-usage .orca-dock-head svg")).toExist();
-    // The heading's icon is not the star of the Antigravity row.
     expect(
       await browser.execute(() => document.querySelector("#ai-usage .orca-dock-head svg")!.innerHTML !== document.querySelector('.ai-tile[data-kind="antigravity"] .ai-icon svg')!.innerHTML),
     ).toBe(true);
     expect(await browser.execute(() => document.querySelectorAll('#ai-usage .ai-tile[data-kind="claude"] .ai-icon svg').length)).toBe(3);
     expect(await browser.execute(() => document.querySelectorAll('#ai-usage .ai-tile[data-kind="antigravity"] .ai-icon svg').length)).toBe(1);
     expect(await drawn()).toEqual(["AI 使用量", "Claude@Example.com ●", "home@example.com", "only@example.com", "Antigravity"]);
-    // Every Claude account starts closed: its row alone, no chips and no lines. Antigravity has no opening button.
     expect((await lines()).map((t) => [t.key, t.toggle, t.parts, t.row])).toEqual([
       ["claude:u1", "false", ["ai-head"], ["ai-icon", "ai-name"]],
       ["claude:u2", "false", ["ai-head"], ["ai-icon", "ai-name"]],
@@ -688,7 +652,6 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
         subs: [{ order: ordered, label: "Week", when: formatLocal(r2), pct: "83%", pctClasses: ["ai-pct", "hot"] }],
         parts: ["ai-head", "ai-detail"],
       },
-      // An account that only ~/.claude holds has no profile, so no row of chips.
       {
         key: "claude:u3",
         hot: false,
@@ -702,7 +665,6 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
         subs: [{ order: ordered, label: "Week", when: formatLocal(r3), pct: "10%", pctClasses: ["ai-pct"] }],
         parts: ["ai-head", "ai-detail"],
       },
-      // Antigravity has only the Week, so it stays one line: the name, the date, then the percentage.
       {
         key: "antigravity",
         hot: false,
@@ -726,7 +688,6 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
     await waitForCount(".ai-tile", 3);
     await openAccounts("claude:u1", "claude:u2", "claude:u3");
     expect(await browser.execute(() => [...document.querySelectorAll(".ai-pct.hot")].map((n) => n.textContent))).toEqual(["80%", "95%"]);
-    // The popup says the same of the account that is pressed.
     await tileOf("claude:u2").click();
     expect(await browser.execute(() => [...document.querySelectorAll("#account-popup .popup-kv-val b.hot")].map((n) => n.textContent))).toEqual(["80%"]);
   });
@@ -761,7 +722,6 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
     await expect(popup.$(".status")).toHaveText("ログイン中");
     expect(await popupRows()).toEqual([["Week", "42%"], ["Limit", formatLocal(r1)], ["プロファイル", "work・side"], ["PC", "Studio、Laptop"]]);
     await expect(popup.$("button=設定を開く")).toBeDisplayed();
-    // The popup stands 8px right of #orca-list and is held inside the window.
     const [top, bottom, left, right, listRight, width, height] = await browser.execute(() => {
       const box = document.getElementById("account-popup")!.getBoundingClientRect();
       return [box.top, box.bottom, box.left, box.right, document.getElementById("orca-list")!.getBoundingClientRect().right, innerWidth, innerHeight];
@@ -771,7 +731,6 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
     expect(left).toBeGreaterThanOrEqual(8);
     expect(right).toBeLessThanOrEqual(width - 8 + 1);
     expect(Math.round(left - listRight)).toBe(8);
-    // When #orca-list would push the popup past the right edge, it clamps inside the window.
     const clamped = await browser.execute(() => {
       const list = document.getElementById("orca-list")!;
       list.style.width = `${innerWidth - 100}px`;
@@ -803,7 +762,6 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
     await tileOf("claude:u3").click();
     await expect($("#account-popup .popup-email")).toHaveText("only@example.com");
     expect(await popupRows()).toEqual([["Week", "10%"], ["Limit", formatLocal(r3)], ["プロファイル", "—"], ["PC", "Studio"]]);
-    // Pressing another tile moves the popup to it, and only that tile is expanded.
     expect(await browser.execute(() => [...document.querySelectorAll<HTMLElement>('.ai-tile[aria-expanded="true"]')].map((t) => t.dataset.key))).toEqual(["claude:u3"]);
   });
 
@@ -855,7 +813,6 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
     next.claudeAccounts[0] = { ...next.claudeAccounts[0], usedPercent: 91 };
     await mock("ai_usage_all", next);
     await waitForText("#ai-usage", "91%");
-    // The opened account stays opened across the redraw.
     await expect(toggleOf("claude:u1")).toHaveAttribute("aria-expanded", "true");
     expect(await popupRows()).toEqual([["Week", "91%"], ["Limit", formatLocal(r1)], ["プロファイル", "work・side"], ["PC", "Studio、Laptop"]]);
     await expect(tileOf("claude:u1")).toHaveAttribute("aria-expanded", "true");
@@ -899,7 +856,6 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
     await waitForCount(".ai-tile", 4);
     const polled = await mock("ai_usage_all", holds);
     await waitForCalls(polled);
-    // The reading that is not back is not followed by another.
     await browser.pause(300);
     expect(await callsOf(polled)).toHaveLength(1);
     await release(polled, answer());
@@ -924,7 +880,6 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
     await $("#nav-orca").click();
     await waitForCalls("ai_usage_all");
     await waitForCalls("machine_resources");
-    // Another screen stops the periods again.
     await $("#nav-mail").click();
     await expect($("#orca")).not.toBeDisplayed();
     const usage = await mock("ai_usage_all", answer());
@@ -952,7 +907,6 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
       button.click();
     });
     await expect(head).toHaveAttribute("aria-expanded", "false");
-    // Only the heading is left, still on screen, and the popup went with the rows.
     expect(await drawn()).toEqual(["AI 使用量"]);
     await expect($("#ai-usage")).toBeDisplayed();
     await expect($("#account-popup")).not.toBeDisplayed();
@@ -960,7 +914,6 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
     await expect(head).toHaveAttribute("aria-expanded", "true");
     expect(await drawn()).toHaveLength(5);
     expect((await lines()).map((t) => [t.key, t.toggle])).toEqual([["claude:u1", "true"], ["claude:u2", "false"], ["claude:u3", "false"], ["antigravity", null]]);
-    // The focus stayed on the heading across its redraws.
     expect(await browser.execute(() => (document.activeElement as HTMLElement | null)?.dataset.focus ?? null)).toBe("head");
   });
 
@@ -972,7 +925,6 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
     await expect(toggle).toHaveAttribute("aria-label", "one@example.com の詳細");
     await expect(toggle).toHaveAttribute("aria-expanded", "false");
     await expect($(".ai-detail")).not.toExist();
-    // The two buttons are side by side: none holds another.
     expect(await browser.execute(() => document.querySelectorAll("#ai-usage button button").length)).toBe(0);
     await browser.execute(() => {
       const button = document.querySelector<HTMLElement>(".ai-toggle")!;
@@ -983,10 +935,8 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
     await expect($(".ai-detail")).toBeDisplayed();
     const [row] = await lines();
     expect([row.chips, row.subs.map((x) => [x.label, x.when, x.pct])]).toEqual([["work"], [["Week", formatLocal(r1), "13%"], ["5hour", formatLocalTime(s1), "30%"]]]);
-    // The focus is on the new button of the account, and the popup is not opened by it.
     expect(await browser.execute(() => (document.activeElement as HTMLElement | null)?.dataset.focus ?? null)).toBe("toggle:claude:u1");
     await expect($("#account-popup")).not.toBeDisplayed();
-    // The address row opens the popup and leaves the lines as they are.
     await tileOf("claude:u1").click();
     await expect($("#account-popup")).toBeDisplayed();
     await expect($("#account-popup .popup-email")).toHaveText("one@example.com");
@@ -995,7 +945,6 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
     await toggle.click();
     await expect(toggle).toHaveAttribute("aria-expanded", "false");
     await expect($(".ai-detail")).not.toExist();
-    // The popup is still the account's, at the row's height.
     await expect($("#account-popup")).toBeDisplayed();
   });
 
@@ -1017,7 +966,6 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
     expect(await hots()).toEqual(["claude:u1", "claude:u2", "claude:u4", "antigravity"]);
     await openAccounts("claude:u1", "claude:u2", "claude:u3");
     expect(await hots()).toEqual(["claude:u1", "claude:u2", "claude:u4", "antigravity"]);
-    // Below 80 in both: no colour.
     await expect($('.ai-account[data-account="claude:u3"]')).not.toHaveElementClass("hot");
   });
 
@@ -1044,7 +992,6 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
       ["antigravity", []],
     ]);
 
-    // Popup shows the "5hour" row before "Week" when session is present, with .hot at >= 80%.
     await tileOf("claude:u1").click();
     expect(await popupRows()).toEqual([
       ["5hour", `85%${formatLocalTime(s1)} まで`],
@@ -1055,7 +1002,6 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
     ]);
     expect(await browser.execute(() => [...document.querySelectorAll("#account-popup .popup-kv-val b.hot")].map((n) => n.textContent))).toEqual(["85%"]);
 
-    // Session below 80% is not marked .hot.
     await tileOf("claude:u2").click();
     expect(await popupRows()).toEqual([
       ["5hour", `32%${formatLocalTime(s2)} まで`],
@@ -1066,7 +1012,6 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
     ]);
     expect(await browser.execute(() => [...document.querySelectorAll("#account-popup .popup-kv-val b.hot")].map((n) => n.textContent))).toEqual([]);
 
-    // Account without session omits the "5hour" row.
     await tileOf("claude:u3").click();
     expect(await popupRows()).toEqual([
       ["Week", "10%"],
@@ -1134,7 +1079,6 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
       ),
     });
     await waitForCount(".ai-tile", 7);
-    // At the right end of the row: the Today while it is above 0, else the Budget (a negative one too), else nothing.
     expect((await lines()).map((t) => [t.key, t.stat, t.row])).toEqual([
       ["claude:u1", { label: "Today", pct: "12%", pctClasses: ["ai-pct", "ai-level-intact"] }, ["ai-icon", "ai-name", "ai-stat"]],
       ["claude:u2", { label: "Today", pct: "8%", pctClasses: ["ai-pct", "ai-level-cutting"] }, ["ai-icon", "ai-name", "ai-stat"]],
@@ -1144,7 +1088,6 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
       ["claude:u6", null, ["ai-icon", "ai-name"]],
       ["antigravity", null, ["ai-icon", "ai-name", "ai-reset", "ai-pct"]],
     ]);
-    // The lines of an opened account hold no Today and no Budget.
     await openAccounts("claude:u1", "claude:u2", "claude:u3", "claude:u4", "claude:u5", "claude:u6");
     const tileSubs = (await lines()).map((t) => [t.key, t.subs.map((x) => ({ label: x.label, when: x.when, pct: x.pct, pctClasses: x.pctClasses }))]);
     expect(tileSubs).toEqual([
@@ -1167,7 +1110,6 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
         "claude:u4",
         [{ label: "Week", when: formatLocal(r3), pct: "100%", pctClasses: ["ai-pct", "hot"] }],
       ],
-      // Without dayBudget the account has the Week only: no Today and no Budget.
       ["claude:u5", [{ label: "Week", when: formatLocal(r3), pct: "10%", pctClasses: ["ai-pct"] }]],
       ["claude:u6", [{ label: "Week", when: formatLocal(r3), pct: "20%", pctClasses: ["ai-pct"] }]],
       ["antigravity", []],
@@ -1181,7 +1123,6 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
         }),
       );
 
-    // With session and dayBudget (no reserve): "Today" sits after "5hour" and above "Week", with no "Budget" row.
     await tileOf("claude:u1").click();
     expect(await popupRows()).toEqual([
       ["5hour", `30%${formatLocalTime(s1)} まで`],
@@ -1197,7 +1138,6 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
       ["Week", "12%", []],
     ]);
 
-    // With dayBudget and reserve (cutting / low): "Today" then "Budget" above "Week".
     await tileOf("claude:u2").click();
     expect(await popupRows()).toEqual([
       ["Today", "8%"],
@@ -1213,7 +1153,6 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
       ["Week", "38%", []],
     ]);
 
-    // With low today and low reserve.
     await tileOf("claude:u3").click();
     expect(await popupLevelVals()).toEqual([
       ["Today", "2%", ["ai-level-low"]],
@@ -1221,7 +1160,6 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
       ["Week", "55%", []],
     ]);
 
-    // With out today and negative out reserve.
     await tileOf("claude:u4").click();
     expect(await popupRows()).toEqual([
       ["Today", "0%"],
@@ -1237,7 +1175,6 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
       ["Week", "100%", ["hot"]],
     ]);
 
-    // Without dayBudget: neither "Today" nor "Budget" appears.
     await tileOf("claude:u5").click();
     expect(await popupRows()).toEqual([
       ["Week", "10%"],

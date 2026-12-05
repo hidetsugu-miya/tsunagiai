@@ -1,20 +1,14 @@
-//! A mail address header taken apart: a From header or one To entry as a display name and an address,
-//! and who a reply to a message goes to.
-
 use serde::Serialize;
 #[cfg(test)]
 use ts_rs::TS;
 
-/// A From header or one To entry as its display name and its address.
 #[derive(Debug, PartialEq, Eq)]
 pub struct SplitAddress {
-    /// The name of `Name <addr>`; empty when there is no name.
     pub name: String,
     pub address: String,
 }
 
 impl SplitAddress {
-    /// What a list shows for the sender: the name, else the address.
     pub fn display(&self) -> &str {
         if self.name.is_empty() {
             &self.address
@@ -45,8 +39,6 @@ fn is_line_end(c: char) -> bool {
     matches!(c, '\n' | '\r' | '\u{2028}' | '\u{2029}')
 }
 
-/// The address of `Name <addr>`, with the name from `name_start`, if the rest of `chars` is that form.
-/// `last` is the index of the last character that is not a space, and `after_gt` the index after the last `>` before it.
 fn name_and_address(
     chars: &[char],
     name_start: usize,
@@ -73,9 +65,7 @@ fn name_and_address(
     None
 }
 
-/// A From header or one To entry as its name and address: `Name <addr>` (the name may be in double quotes) splits,
-/// and anything else is an address with no name. This is the rule of the regular expression
-/// `/^\s*"?(.*?)"?\s*<([^>]*)>\s*$/`, and not that of `image_senders::sender_address`.
+/// This is the rule of the regular expression `/^\s*"?(.*?)"?\s*<([^>]*)>\s*$/`, and not that of `image_senders::sender_address`.
 pub fn split_address(s: &str) -> SplitAddress {
     let chars: Vec<char> = s.chars().collect();
     let found = chars.iter().rposition(|&c| !is_space(c)).and_then(|last| {
@@ -100,7 +90,6 @@ pub fn split_address(s: &str) -> SplitAddress {
     })
 }
 
-/// The entries of a To header, split at commas outside double quotes, trimmed, with the empty ones left out.
 /// shortcut: a backslash-escaped quote inside a quoted name is not understood, upgrade if such a header shows up.
 fn split_recipients(to: &str) -> Vec<&str> {
     let mut entries = Vec::new();
@@ -122,8 +111,6 @@ fn split_recipients(to: &str) -> Vec<&str> {
         .collect()
 }
 
-/// The To line of a message: "To 自分 <{account}>" when `account` is among the recipients (the addresses compare in lower case; "To 自分" alone when `account` is empty),
-/// else "To " and the recipients' names (or addresses) joined with ", "; empty with no To.
 pub fn recipients_label(to: &str, account: &str) -> String {
     let people: Vec<SplitAddress> = split_recipients(to)
         .into_iter()
@@ -145,18 +132,15 @@ pub fn recipients_label(to: &str, account: &str) -> String {
     format!("To {}", names.join(", "))
 }
 
-/// One person a reply goes to.
 #[derive(Serialize, Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
 pub struct Recipient {
-    /// What a chip shows: the name, else the address. A Reply-To address that is none of the From's shows both (`Name <addr>`), so that the chip tells where the reply really goes.
+    /// A Reply-To address that is none of the From's shows both (`Name <addr>`), so that the chip tells where the reply really goes.
     pub label: String,
-    /// The entry as its header had it (`Name <addr>` or `addr`): what `send_mail` takes.
     pub mailbox: String,
 }
 
-/// The To and the Cc of a reply.
 #[derive(Serialize, Clone, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -165,7 +149,6 @@ pub struct Recipients {
     pub cc: Vec<Recipient>,
 }
 
-/// Who a reply to a message goes to: `one` answers its sender, `all` the sender and the other recipients too.
 #[derive(Serialize, Clone, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -174,13 +157,11 @@ pub struct ReplyChoices {
     pub all: Recipients,
 }
 
-/// One entry of an address header, with its address in lower case.
 struct Entry {
     recipient: Recipient,
     address: String,
 }
 
-/// The entries of an address header; one with no address is left out.
 fn entries(header: &str) -> Vec<Entry> {
     split_recipients(header)
         .into_iter()
@@ -198,7 +179,6 @@ fn entries(header: &str) -> Vec<Entry> {
         .collect()
 }
 
-/// The entry with its address in the label too, as a chip shows an address the sender asked to be answered at.
 fn with_address(mut entry: Entry) -> Entry {
     let person = split_address(&entry.recipient.mailbox);
     if !person.name.is_empty() {
@@ -207,7 +187,6 @@ fn with_address(mut entry: Entry) -> Entry {
     entry
 }
 
-/// The entries of `lists` in order, one for each address, without the addresses in `skip`.
 fn merge<'a>(lists: &[&'a [Entry]], skip: &[&str]) -> Vec<&'a Entry> {
     let mut seen: Vec<&str> = skip.to_vec();
     let mut out = Vec::new();
@@ -224,9 +203,6 @@ fn recipients_of(list: &[&Entry]) -> Vec<Recipient> {
     list.iter().map(|e| e.recipient.clone()).collect()
 }
 
-/// The recipients of a reply to a message from `account`'s point of view, from the message's headers.
-/// A reply goes to the Reply-To, else to the From. A message the account sent is answered to the people it was sent to.
-/// The account is never a recipient, unless it is the only one the message went to.
 pub fn reply_choices(
     account: &str,
     from: &str,
@@ -317,7 +293,6 @@ mod tests {
             split(r#""Doe, John" <j@x.com>"#),
             pair("Doe, John", "j@x.com")
         );
-        // Only the quote at each end goes; one inside stays.
         assert_eq!(split(r#""A "B" C" <a@x>"#), pair(r#"A "B" C"#, "a@x"));
         assert_eq!(split(r#""Alice <a@x>"#), pair("Alice", "a@x"));
     }
@@ -342,9 +317,7 @@ mod tests {
             split("  alice@example.com\t"),
             pair("", "alice@example.com")
         );
-        // The spaces inside the brackets stay.
         assert_eq!(split("A < a@x >"), pair("A", " a@x "));
-        // The name keeps its own inner spaces, and its trailing spaces go to the `\s*` before `<`.
         assert_eq!(split("A  B  <a@x>"), pair("A  B", "a@x"));
         assert_eq!(split("\u{3000}A\u{3000}<a@x>"), pair("A", "a@x"));
     }
@@ -362,7 +335,6 @@ mod tests {
 
     #[test]
     fn a_less_than_sign_inside_the_name_or_a_quote_is_read_as_the_regex_does() {
-        // The first `<` that leaves the rest as `[^>]*>` wins; a `>` before the last one rules the earlier `<` out.
         assert_eq!(split(r#""A <B>" <a@x>"#), pair(r#"A <B>"#, "a@x"));
         assert_eq!(split("A <B <a@x>"), pair("A", "B <a@x"));
         assert_eq!(split("A <B> <a@x>"), pair("A <B>", "a@x"));
@@ -374,7 +346,6 @@ mod tests {
         assert_eq!(split("A\nB <a@x>"), pair("", "A\nB <a@x>"));
         assert_eq!(split("A\u{2028}B <a@x>"), pair("", "A\u{2028}B <a@x>"));
         assert_eq!(split("A <a\n@x>"), pair("A", "a\n@x"));
-        // Line ends that are spaces are taken before the name and after the brackets.
         assert_eq!(split("\nA <a@x>\r\n"), pair("A", "a@x"));
         assert_eq!(split("A\n<a@x>"), pair("A", "a@x"));
     }
@@ -406,12 +377,10 @@ mod tests {
             split_recipients(r#""Doe, John" <j@x.com>, Bob <b@y>"#),
             [r#""Doe, John" <j@x.com>"#, "Bob <b@y>"]
         );
-        // An unclosed quote takes the rest, commas and all.
         assert_eq!(
             split_recipients(r#""A, B <a@x>, c@y"#),
             [r#""A, B <a@x>, c@y"#]
         );
-        // A backslash does not escape a quote.
         assert_eq!(
             split_recipients(r#""A\", B" <a@x>"#),
             [r#""A\""#, r#"B" <a@x>"#]
@@ -428,7 +397,6 @@ mod tests {
             recipients_label("me@example.com", "me@example.com"),
             "To 自分 <me@example.com>"
         );
-        // The address is the account's own, as it was given, not the one the header had.
         assert_eq!(
             recipients_label("Me <ME@Example.com>", "me@EXAMPLE.com"),
             "To 自分 <me@EXAMPLE.com>"
@@ -437,7 +405,6 @@ mod tests {
             recipients_label("Bob <b@y>, Me <me@example.com>", "me@example.com"),
             "To 自分 <me@example.com>"
         );
-        // The comma inside the quotes does not make a recipient of the account's address.
         assert_eq!(
             recipients_label(r#""x, me@example.com" <q@y>"#, "me@example.com"),
             "To x, me@example.com"
@@ -456,7 +423,6 @@ mod tests {
             ),
             "To Doe, John, c@z, d@w, Eve"
         );
-        // A name with no address still names the recipient, and an empty account matches an empty address only.
         assert_eq!(recipients_label("Bob <>", "me@example.com"), "To Bob");
         assert_eq!(recipients_label("Bob <>", ""), "To 自分");
         assert_eq!(recipients_label("Bob <b@y>", ""), "To Bob");
@@ -488,25 +454,20 @@ mod tests {
         let c = reply_choices(ME, "Alice <a@x>", "List <list@x>", ME, "");
         assert_eq!(mailboxes(&c.one.to), ["List <list@x>"]);
         assert_eq!(mailboxes(&c.all.to), ["List <list@x>"]);
-        // A Reply-To of the same address as the From's changes nothing in the chip.
         let c = reply_choices(ME, "Alice <a@x>", "Alice A <A@X>", ME, "");
         assert_eq!(c.one.to[0].label, "Alice A");
-        // An empty Reply-To is as good as none.
         let c = reply_choices(ME, "Alice <a@x>", " , ", ME, "");
         assert_eq!(mailboxes(&c.one.to), ["Alice <a@x>"]);
     }
 
     #[test]
     fn a_reply_to_at_another_address_shows_the_address_in_its_chip() {
-        // The same name as the From's, another address: the chip carries the address.
         let c = reply_choices(ME, "Alice <a@x>", "Alice <evil@y>", ME, "");
         assert_eq!(c.one.to[0].label, "Alice <evil@y>");
         assert_eq!(c.one.to[0].mailbox, "Alice <evil@y>");
         assert_eq!(c.all.to[0].label, "Alice <evil@y>");
-        // An address with no name shows itself, once.
         let c = reply_choices(ME, "Alice <a@x>", "list@x", ME, "");
         assert_eq!(c.one.to[0].label, "list@x");
-        // Only the Reply-To is marked: the others of a reply to all keep their names.
         let c = reply_choices(
             ME,
             "Alice <a@x>",
@@ -516,7 +477,6 @@ mod tests {
         );
         assert_eq!(c.all.to[1].label, "Bob");
         assert_eq!(c.all.cc[0].label, "Carol");
-        // A message the account sent goes to its To, and no Reply-To is looked at.
         let c = reply_choices(ME, "Me <me@example.com>", "List <list@x>", "Bob <b@x>", "");
         assert_eq!(c.one.to[0].label, "Bob");
     }
@@ -540,7 +500,6 @@ mod tests {
         let c = reply_choices(ME, ME, "", ME, "");
         assert_eq!(mailboxes(&c.one.to), [ME]);
         assert_eq!(mailboxes(&c.all.to), [ME]);
-        // No To at all: the sender is the one to answer.
         let c = reply_choices(ME, ME, "", "", "");
         assert_eq!(mailboxes(&c.one.to), [ME]);
     }

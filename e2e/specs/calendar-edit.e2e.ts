@@ -1,11 +1,9 @@
 import type { Week } from "../../ts/bindings/Week";
 import { account, askScreen, boot, callsOf, CARD, CARDS, count, holds, inbox, isoDate, mock, ownedCalendars, rejects, release, rfc, textsOf, waitForCalls, waitForCard, waitForCount, waitForText, WARN_CARDS, weekOfToday } from "../support";
 
-// Edit and delete an event from its detail (C-7).
 const today = isoDate(new Date());
 const eventButton = (title: string) => $(`//button[contains(@class, "cal-event") or contains(@class, "cal-chip")][contains(., "${title}")]`);
 
-// The week of today where "Team sync" (10:00 - 11:00, two guests, a Meet and a description) and "Holiday" (all day, no guests) can be changed, and "Maybe lunch" cannot.
 function editableWeek(): Week {
   const week = weekOfToday();
   const sync = week.timed[0];
@@ -27,7 +25,6 @@ async function openCalendar() {
   await waitForText("#cal-body .cal-name", "Team sync");
 }
 
-// The labels of the buttons in the head of the open detail.
 const headButtons = () => browser.execute(() => [...document.querySelectorAll(".cal-pop-head button")].map((b) => b.getAttribute("aria-label")));
 
 async function openEdit(title = "Team sync") {
@@ -71,7 +68,6 @@ describe("calendar: edit an event", () => {
     expect(await textsOf(".cal-create .mail-reply-chip > span")).toEqual(["ann@example.com", "bob@example.com"]);
     await expect($(".cal-create-card")).toBeDisplayed();
     await expect($('.cal-create [aria-label="説明"]')).toHaveValue("Review the plan.\nDocs: https://example.com/plan");
-    // The calendar is shown, cannot be changed, and no list of calendars is read for it.
     await expect($('.cal-create [aria-label="カレンダー"]')).toBeDisabled();
     expect(await textsOf(".cal-create [aria-label='カレンダー'] option")).toEqual(["Work ・ me@example.com"]);
     expect(await callsOf(owned)).toEqual([]);
@@ -204,7 +200,6 @@ describe("calendar: edit an event", () => {
     await openCalendar();
     await eventButton("Team sync").click();
     await expect($(".cal-pop h2")).toHaveText("Team sync");
-    // Another event changed, so the week is drawn again with new nodes while the detail of Team sync stays.
     const changed = editableWeek();
     changed.timed[1].summary = "Maybe lunch 2";
     await mock("calendar_week", changed);
@@ -343,7 +338,6 @@ describe("calendar: delete an event", () => {
   });
 });
 
-// The form that Claude Code fills in instead of sending an event that invites someone new (C-6, C-7): the target "calendar-form" of the screen bridge. Nothing is saved until the owner presses 保存.
 const star = "#cal-bar-claude";
 const press = (target: ChainablePromiseElement) => browser.action("pointer").move({ origin: target }).down().up().perform();
 
@@ -390,7 +384,6 @@ describe("calendar: the form that Claude Code fills in", () => {
     });
     expect(beside).toBe(true);
     expect(await callsOf(create)).toEqual([]);
-    // The owner's 保存 is what sends it, as the form of the screen does.
     await saveButton().click();
     expect(await waitForCalls(create)).toEqual([
       {

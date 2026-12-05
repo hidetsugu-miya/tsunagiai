@@ -1,9 +1,4 @@
-//! The side menu (#676): the order of the six screens that can move, and whether each is shown.
-//!
-//! The choice is saved in `side-menu.json` in the app config directory, as one list that holds each of the six screens once (`MenuScreen`).
-//! The settings and the Claude and settings buttons at the bottom of the sidebar are not in it: they stay where they are.
-//! The mail screen (the inbox) is always shown; it can move, but it cannot be turned off.
-//! Rust brings every value into its shape, so a hand-edited or broken file never gives the screen a list it cannot draw: `load_settings` mends the list, and `checked` refuses a list that is not a whole one.
+//! Rust brings every value into its shape, so a hand-edited or broken file never gives the screen a list it cannot draw (#676): `load_settings` mends the list, and `checked` refuses a list that is not a whole one.
 
 use tauri::AppHandle;
 
@@ -11,7 +6,6 @@ pub use tsunagiai_core::side_menu::*;
 
 use crate::auth::config_dir;
 
-/// The order and the on and off of the sidebar's screens (#676).
 #[tauri::command]
 pub async fn side_menu_settings(app: AppHandle) -> Result<MenuSettings, String> {
     let dir = config_dir(&app)?;
@@ -20,7 +14,6 @@ pub async fn side_menu_settings(app: AppHandle) -> Result<MenuSettings, String> 
         .map_err(|e| e.to_string())
 }
 
-/// Saves the whole list and answers the settings saved (#676). A list that is not each screen once, or that turns the mail screen off, is an error and nothing is written.
 /// What Rust keeps connected for a screen follows the change at once (#680): Slack's Socket Mode is stopped when Slack is turned off and connected again when it is turned on, and the connections of pushes of the development screen are set again (they are ended while it is off).
 #[tauri::command]
 pub async fn side_menu_settings_set(
@@ -109,7 +102,6 @@ mod tests {
         };
         save_settings(&dir, &settings).unwrap();
         assert_eq!(load_settings(&dir), settings);
-        // The temporary file does not stay.
         assert!(!dir.join("side-menu.json.tmp").exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -156,7 +148,6 @@ mod tests {
             {"screen": "orca", "enabled": "no"},
         ]});
         let mended = mended(Some(&saved));
-        // The unknown, the repeated and the shapeless are gone; the missing three follow, shown, in the first order.
         assert_eq!(
             mended.items,
             vec![
@@ -230,7 +221,6 @@ mod tests {
             ],
         };
         save_settings(&dir, &saved).unwrap();
-        // The command checks before it writes.
         let mut items = saved.items.clone();
         items[1].enabled = false;
         assert!(checked(items).is_err());
@@ -244,7 +234,6 @@ mod tests {
         settings.items[2].enabled = false;
         assert!(is_on(&settings, MenuScreen::Slack));
         assert!(!is_on(&settings, MenuScreen::Todo));
-        // A list with no entry for a screen shows none of it.
         assert!(!is_on(
             &MenuSettings { items: Vec::new() },
             MenuScreen::Mail
@@ -254,7 +243,6 @@ mod tests {
     #[test]
     fn the_saved_file_decides_whether_a_screen_is_on() {
         let dir = temp_dir("on");
-        // No file: every screen is on.
         assert!(screen_on(&dir, MenuScreen::Slack));
         let mut settings = MenuSettings::default();
         settings.items[3].enabled = false;
@@ -283,7 +271,6 @@ mod tests {
             switched(&orca_off_too, &all_on),
             vec![(MenuScreen::Slack, true), (MenuScreen::Orca, true)]
         );
-        // A new order with the same screens on turns nothing on or off.
         let mut moved = slack_off.clone();
         moved.items.reverse();
         assert!(switched(&slack_off, &moved).is_empty());

@@ -2,6 +2,6 @@
 import type { JiraIssue } from "./JiraIssue";
 
 /**
- * The tickets of a sprint or of a backlog. `truncated` is true when there were more than the command reads (`MAX_ISSUES`).
+ * `truncated` is true when there were more than the command reads (`MAX_ISSUES`).
  */
 export type JiraIssues = { issues: Array<JiraIssue>, truncated: boolean, };

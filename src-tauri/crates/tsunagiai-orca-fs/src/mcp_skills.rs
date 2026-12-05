@@ -1,10 +1,3 @@
-//! Embedded MCP skills (SEP-2640) served by `tsunagiai-mcp` (D-12).
-//!
-//! Each skill's files are embedded with `include_str!` and keyed by `skill://tsunagiai/{name}/…` URIs.
-//! The launch mode decides which skills are offered: default (no flag) carries `db-query`, `db-connect`, `teammates` and `project-groups`,
-//! `--db-remote` carries `db-query` only, while `--calendar`, `--lsp` and `--lsp-local`
-//! offer none and declare no skills/resources capability.
-
 use rmcp::{
     model::{
         GetSkillResult, Implementation, ListResourcesResult, ListSkillsResult, ReadResourceResult,
@@ -16,14 +9,10 @@ use rmcp::{
 
 const MARKDOWN_MIME_TYPE: &str = "text/markdown";
 
-/// Launch mode of `tsunagiai-mcp` for deciding which embedded skills to offer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SkillMode {
-    /// Default launch (no mode flag).
     Default,
-    /// `--db-remote`: paired PC querying the app's database connections.
     DbRemote,
-    /// `--calendar`, `--lsp`, `--lsp-local`: no skills.
     None,
 }
 
@@ -120,13 +109,10 @@ fn to_skill(entry: &EmbeddedSkill) -> Skill {
     )
 }
 
-/// Whether `mode` serves any embedded skill.
 pub fn has_skills(mode: SkillMode) -> bool {
     skills_for(mode).next().is_some()
 }
 
-/// `ServerConfig` for `ServerHandler::get_info`: always enables tools, and enables resources and the
-/// MCP Skills extension only when `mode` serves skills.
 pub fn server_info(mode: SkillMode) -> ServerConfig {
     let caps = if has_skills(mode) {
         ServerCapabilities::builder()
@@ -140,17 +126,15 @@ pub fn server_info(mode: SkillMode) -> ServerConfig {
     ServerConfig::new(caps).with_server_info(Implementation::from_build_env())
 }
 
-/// Every skill served in `mode`.
 pub fn skills(mode: SkillMode) -> Vec<Skill> {
     skills_for(mode).map(to_skill).collect()
 }
 
-/// Answer to `skills/list` for `mode`.
 pub fn list_skills(mode: SkillMode) -> ListSkillsResult {
     ListSkillsResult::with_all_items(skills(mode))
 }
 
-/// Answer to `skills/get` for `mode`; `-32602` (`invalid_params`) when no skill in `mode` has `uri`.
+/// `-32602` (`invalid_params`) when no skill in `mode` has `uri`.
 pub fn get_skill(mode: SkillMode, uri: &str) -> Result<GetSkillResult, ErrorData> {
     skills_for(mode)
         .find(|s| s.uri == uri)
@@ -158,7 +142,6 @@ pub fn get_skill(mode: SkillMode, uri: &str) -> Result<GetSkillResult, ErrorData
         .ok_or_else(|| ErrorData::invalid_params(format!("unknown skill {uri}"), None))
 }
 
-/// The `SKILL.md` resource of every skill in `mode`, for `resources/list`.
 pub fn resources(mode: SkillMode) -> Vec<Resource> {
     skills_for(mode)
         .map(|s| {
@@ -175,12 +158,11 @@ pub fn resources(mode: SkillMode) -> Vec<Resource> {
         .collect()
 }
 
-/// Answer to `resources/list` for `mode`.
 pub fn list_resources(mode: SkillMode) -> ListResourcesResult {
     ListResourcesResult::with_all_items(resources(mode))
 }
 
-/// Answer to `resources/read` for `mode`; `-32602` (`invalid_params`) when no file in `mode` has `uri`.
+/// `-32602` (`invalid_params`) when no file in `mode` has `uri`.
 pub fn read_resource(mode: SkillMode, uri: &str) -> Result<ReadResourceResult, ErrorData> {
     let file = skills_for(mode)
         .flat_map(|s| s.files.iter())
@@ -414,7 +396,6 @@ mod tests {
             let res_err = read_resource(mode, "skill://tsunagiai/unknown/file.md").unwrap_err();
             assert_eq!(res_err.code, ErrorCode::INVALID_PARAMS, "{mode:?}");
         }
-        // In SkillMode::DbRemote and SkillMode::None, db-connect, teammates and project-groups are unknown (default mode only).
         for mode in [SkillMode::DbRemote, SkillMode::None] {
             for uri in [
                 "skill://tsunagiai/db-connect/SKILL.md",
@@ -433,7 +414,6 @@ mod tests {
                 );
             }
         }
-        // In SkillMode::None, even db-query is unknown.
         let err = get_skill(SkillMode::None, "skill://tsunagiai/db-query/SKILL.md").unwrap_err();
         assert_eq!(err.code, ErrorCode::INVALID_PARAMS);
         let err =

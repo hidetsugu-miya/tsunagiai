@@ -6,17 +6,13 @@ const root = slackTs(60, 1);
 const reply1 = slackTs(50, 2);
 const rootText = "Please review the deploy notes.";
 
-// A thread of the root message and one reply, as `slack_thread` answers it.
 const base = () => slackThread([threadMessage(root, "Alice Example", rootText), threadMessage(reply1, "Bob Example", "Looks fine to me.")]);
-// The root message as the list shows it.
 const listMessage = () => timelineMessage(root, "Alice Example", "dev", rootText, { replyCount: 1 });
 
-// The editable part of the rich reply field (Milkdown's ProseMirror), the send arrow, and a toolbar button by name (S-6).
 const field = () => $("#st-input .ProseMirror");
 const send = () => $("#st-send");
 const tool = (name: string) => $(`#st-tools [aria-label="${name}"]`);
 const editable = () => field().getAttribute("contenteditable");
-// Types `text` in the field, once Milkdown has made it editable.
 const write = async (text: string) => {
   await browser.waitUntil(async () => (await editable()) === "true");
   await field().click();
@@ -24,7 +20,6 @@ const write = async (text: string) => {
 };
 const selectAll = () => browser.keys(["Meta", "a"]);
 const fieldText = () => browser.execute(() => (document.querySelector("#st-input .ProseMirror") as HTMLElement).innerText.trim());
-// Replaces the text with `n` lines.
 const lines = async (n: number) => {
   await browser.waitUntil(async () => (await editable()) === "true");
   await field().click();
@@ -33,7 +28,6 @@ const lines = async (n: number) => {
 };
 const names = () => textsOf("#st-msgs .st-meta b");
 
-// The app with `messages` on the list (the root message by default), the Slack screen open, and the thread of the first row opened; `slack_thread` answers `value`.
 async function openDetail(fixtures: Record<string, unknown> = {}, value = base(), messages = [listMessage()]) {
   await boot({ inbox: inbox(), slack_load: slackLoad, slack_timeline: timeline(messages), claude_status: claudeReady, ...fixtures });
   const read = await mock("slack_thread", value);
@@ -45,7 +39,6 @@ async function openDetail(fixtures: Record<string, unknown> = {}, value = base()
   return read;
 }
 
-// Cmd+Enter (Ctrl+Enter off macOS) in the reply field, sent as the key event the app listens for.
 const pressReply = () =>
   browser.execute((id) => {
     if (!window.__e2e_once__(id)) return;
@@ -79,7 +72,6 @@ describe("slack thread", () => {
     expect(await names()).toEqual(["Alice Example", "Bob Example"]);
     expect(await textsOf("#st-msgs .st-text")).toEqual([rootText, "Looks fine to me."]);
     expect(await textsOf("#st-msgs .st-sep")).toEqual(["返信 1 件"]);
-    // The separator sits between the first message and the first reply.
     expect(await browser.execute(() => [...document.querySelector("#st-msgs")!.children].map((e) => e.className))).toEqual(["st-msg", "st-sep", "st-msg"]);
     for (const time of await textsOf("#st-msgs .st-meta time")) expect(time).toMatch(/\d{1,2}:\d{2}/);
   });
@@ -123,7 +115,6 @@ describe("slack thread", () => {
   it("tells Rust the newest reply it read, to move a watched thread's seen position, and only when the thread has replies", async () => {
     await openDetail();
     expect(await waitForCalls("slack_watch_seen")).toEqual([{ teamId: workspace.teamId, channel: "C0123ABCD", ts: root, latestTs: reply1 }]);
-    // A thread with no reply sends nothing.
     await $("#st-back").click();
     await mock("slack_watch_seen", true);
     await mock("slack_thread", slackThread([threadMessage(root, "Alice Example", rootText)]));
@@ -149,7 +140,6 @@ describe("slack thread", () => {
     await $("#slack-feed .feed-open").click();
     expect(await waitForCalls(read)).toEqual([{ cached: true }]);
     await expect($("#slack-thread")).toBeDisplayed();
-    // A thread with no reply sends nothing.
     await $("#st-back").click();
     await mock("slack_thread_seen", true);
     await mock("slack_thread", slackThread([threadMessage(root, "Alice Example", rootText)]));
@@ -160,7 +150,6 @@ describe("slack thread", () => {
   });
 
   it("goes back to the list where it was scrolled to and reads nothing again", async () => {
-    // Unread rows, each in a channel of its own: opening one takes only that row out.
     const messages = Array.from({ length: 20 }, (_, i) => timelineMessage(slackTs(i + 1, i), `Person ${i}`, "dev", `A message of the list, number ${i}`, { unread: true, channel: `C${i}` }));
     await boot({ inbox: inbox(), slack_load: slackLoad, slack_timeline: timeline(messages), claude_status: claudeReady });
     await mock("slack_thread", slackThread([threadMessage(messages[8].ts, "Person 8", "A message of the list, number 8")]));
@@ -278,7 +267,6 @@ describe("slack thread: attached files", () => {
 });
 
 describe("slack thread: where it opens", () => {
-  // A thread longer than the pane; `last` is added to its last message.
   const long = (last: Parameters<typeof threadMessage>[3] = {}) =>
     Array.from({ length: 12 }, (_, i) => threadMessage(slackTs(100 - i, i), `Person ${i}`, "a line\nanother line\nand a third line", i === 11 ? last : {}));
   // An image of 300 x 240 (the placeholder of a thumbnail is 140 high), which only has its size once it is decoded.
@@ -312,11 +300,9 @@ describe("slack thread: where it opens", () => {
     browser.execute((t) => {
       document.getElementById("st-msgs")!.scrollTop = t;
     }, top);
-  // Whether an image in the box is decoded, so that its height is in the layout.
   const imageDecoded = () => browser.execute(() => [...document.querySelectorAll<HTMLImageElement>("#st-msgs img.st-img")].some((i) => i.complete && i.naturalHeight > 0));
   const imageLoaded = () => browser.waitUntil(imageDecoded);
   const thumbThread = () => slackThread(long({ files: [slackFile("F1", "design.png", { thumbUrl: thumbUrlOf("F1") })] }));
-  // The app with the thread of a thumbnail held, opened; the thumbnail's call is waiting.
   async function openHeld() {
     await boot({ inbox: inbox(), slack_load: slackLoad, slack_timeline: timeline([listMessage()]), claude_status: claudeReady });
     await mock("slack_thread", thumbThread());
@@ -395,7 +381,6 @@ describe("slack thread: where it opens", () => {
     await browser.waitUntil(atBottom);
   });
 
-  // The long thread opened, scrolled up to 50 and left; `slack_thread` answers `value` on the next opening of the same row.
   async function leaveScrolled(value: unknown) {
     await openDetail({}, slackThread(long()));
     await browser.waitUntil(atBottom);
@@ -469,7 +454,6 @@ describe("slack thread: blocks and attachments", () => {
     { type: "divider" },
     { type: "actions", buttons: [{ text: "Docs", url: "https://docs.example.com/" }] },
   ];
-  // A thread of one message from a bot: `text` is only the alternative text.
   // (Rust sends showText false for a message whose blocks are drawn in place of the text.)
   const bot = (extra: Parameters<typeof threadMessage>[3] = {}) => slackThread([threadMessage(root, "CircleCI", "CircleCI job succeeded!", { showText: !extra.blocks?.length, ...extra })]);
   const imageMessage = () =>
@@ -480,7 +464,6 @@ describe("slack thread: blocks and attachments", () => {
       ],
       imageUrls: [imageUrl, missingUrl],
     });
-  // The messages of the list for two threads, to leave one and open the other.
   const other = slackTs(20, 3);
   const twoThreads = () => [listMessage(), timelineMessage(other, "Carol Example", "general", "Another thread")];
   const shown = () => count("#st-msgs img.st-img");
@@ -490,11 +473,9 @@ describe("slack thread: blocks and attachments", () => {
     await expect($("#st-msgs .st-bh")).toHaveText("Job succeeded");
     expect(await textsOf("#st-msgs .st-sec-main > .st-text")).toEqual(["Project: api"]);
     expect(await textsOf("#st-msgs .st-fields .st-text")).toEqual(["When\nnow", "Branch\nmain"]);
-    // Each field is one box, whatever blocks it holds.
     expect(await count("#st-msgs .st-fields > .st-field")).toBe(2);
     expect(await textsOf("#st-msgs .st-ctx")).toEqual(["built by the bot"]);
     expect(await count("#st-msgs hr.st-hr")).toBe(1);
-    // Slack's alternative text is not drawn beside them.
     expect((await textsOf("#st-msgs .st-msg"))[0]).not.toContain("CircleCI job succeeded!");
     expect(await count("#st-msgs .st-msg > div > .st-text")).toBe(0);
   });
@@ -503,7 +484,6 @@ describe("slack thread: blocks and attachments", () => {
     await openDetail({}, bot({ attachments: [attachment({ title: "Build log", text: plain("All green") })] }));
     expect(await textsOf("#st-msgs .st-msg > div > .st-text")).toEqual(["CircleCI job succeeded!"]);
     expect(await textsOf("#st-msgs .st-att .st-att-title")).toEqual(["Build log"]);
-    // The text comes before the attachment.
     expect(await browser.execute(() => document.querySelector("#st-msgs .st-msg > div > .st-text")!.compareDocumentPosition(document.querySelector("#st-msgs .st-att")!) & Node.DOCUMENT_POSITION_FOLLOWING)).toBeTruthy();
   });
 
@@ -576,7 +556,6 @@ describe("slack thread: blocks and attachments", () => {
     expect(await count("#st-msgs .st-blocks b, #st-msgs .st-blocks img, #st-msgs .st-att b, #st-msgs .st-att img")).toBe(0);
     expect((await textsOf("#st-msgs .st-sec-main > .st-text"))[0]).toBe(markup);
     expect((await textsOf("#st-msgs .st-att > .st-text"))[0]).toBe(markup);
-    // The section's text, its field, the attachment's title and its text.
     expect(await count("#st-msgs .st-blocks a, #st-msgs .st-att a")).toBe(4);
     await expect($("#st-msgs .st-sec-main > .st-text a")).toHaveAttribute("href", "https://example.com/plan");
   });
@@ -612,7 +591,6 @@ describe("slack thread: blocks and attachments", () => {
     await openDetail({}, bot({ blocks: [{ type: "header", text: "Job succeeded" }], showText: true }));
     await expect($("#st-msgs .st-bh")).toHaveText("Job succeeded");
     expect(await textsOf("#st-msgs .st-msg > div > .st-text")).toEqual(["CircleCI job succeeded!"]);
-    // The text comes after the blocks.
     expect(await browser.execute(() => document.querySelector("#st-msgs .st-blocks")!.compareDocumentPosition(document.querySelector("#st-msgs .st-msg > div > .st-text")!) & Node.DOCUMENT_POSITION_FOLLOWING)).toBeTruthy();
   });
 
@@ -700,7 +678,6 @@ describe("slack thread: blocks and attachments", () => {
     const thumbUrl = "https://images.example.com/thumb.png";
     const card = attachment({ image: { url: imageUrl, alt: "A chart" }, thumb: { url: thumbUrl, alt: "A chart" } });
     await openDetail({}, bot({ attachments: [card], imageUrls: [imageUrl, thumbUrl] }));
-    // Nothing is drawn or fetched before the press, but the attachment and the button are there.
     expect(await count("#st-msgs .st-att")).toBe(1);
     expect(await shown()).toBe(0);
     expect(await callsOf("fetch_images")).toEqual([]);
@@ -736,7 +713,6 @@ describe("slack thread: blocks and attachments", () => {
 
 describe("slack thread: styles of a text (S-12)", () => {
   const url = "https://example.com/plan";
-  // A thread of one message whose text Rust has read into `rich`.
   const withRich = (extra: Parameters<typeof threadMessage>[3] = {}) => slackThread([threadMessage(root, "Alice Example", "raw text", extra)]);
 
   it("draws bold, italic, strike and inline code as strong, em, s and code, and keeps the line breaks", async () => {
@@ -745,7 +721,6 @@ describe("slack thread: styles of a text (S-12)", () => {
     expect(await textsOf("#st-msgs .st-text em")).toEqual(["i", "all"]);
     expect(await textsOf("#st-msgs .st-text s")).toEqual(["s", "all"]);
     expect(await textsOf("#st-msgs .st-text code")).toEqual(["c"]);
-    // A nested style is one element inside another.
     expect(await count("#st-msgs .st-text strong > em > s")).toBe(1);
     expect(await textsOf("#st-msgs .st-text")).toEqual(["a b i s c\nnext all"]);
     expect(await browser.execute(() => getComputedStyle(document.querySelector("#st-msgs .st-text")!).whiteSpace)).toBe("pre-wrap");
@@ -766,7 +741,6 @@ describe("slack thread: styles of a text (S-12)", () => {
         return [getComputedStyle(pre).overflowX, pre.scrollWidth > pre.clientWidth];
       }),
     ).toEqual(["auto", true]);
-    // An address in a code is not a link.
     expect(await count("#st-msgs pre a")).toBe(0);
   });
 
@@ -783,7 +757,6 @@ describe("slack thread: styles of a text (S-12)", () => {
     await openDetail({}, withRich({ rich: [para(span("see "), linkSpan("メッセージ", shared), span(` ${url}`))] }));
     expect(await textsOf("#st-msgs .st-text a")).toEqual(["メッセージ", url]);
     await expect($("#st-msgs .st-text").$("a=メッセージ")).toHaveAttribute("href", shared);
-    // The address is the title, so the label hides nowhere.
     await expect($("#st-msgs .st-text").$("a=メッセージ")).toHaveAttribute("title", shared);
     expect(await textsOf("#st-msgs .st-text")).toEqual([`see メッセージ ${url}`]);
   });
@@ -816,12 +789,10 @@ describe("slack thread: styles of a text (S-12)", () => {
     await openDetail({}, slackThread([threadMessage(root, "CircleCI", "alt", { blocks, showText: false, attachments: [card] })]));
     expect(await textsOf("#st-msgs .st-sec-main > .st-text strong")).toEqual(["ok"]);
     expect(await textsOf("#st-msgs .st-fields blockquote")).toEqual(["quoted"]);
-    // A field of a paragraph and a quote is still one box (the attachment's fields are its own).
     expect(await count("#st-msgs .st-fields:not(.st-att .st-fields) > .st-field")).toBe(1);
     expect(await textsOf("#st-msgs .st-ctx code")).toEqual(["bot"]);
     expect(await textsOf("#st-msgs .st-att > .st-text em")).toEqual(["text"]);
     expect(await textsOf("#st-msgs .st-att .st-field pre > code")).toEqual(["x = 1"]);
-    // A header is a plain text: its marks stay.
     await expect($("#st-msgs .st-bh")).toHaveText("*Header*");
     expect(await count("#st-msgs .st-bh strong")).toBe(0);
   });
@@ -843,7 +814,6 @@ describe("slack thread: reactions (S-22)", () => {
     expect(await count("#st-msgs .reactions:not(.empty)")).toBe(1);
     expect(await count("#st-msgs .reactions.empty")).toBe(1);
     expect(await browser.execute(() => [...document.querySelectorAll("#st-msgs .reactions.empty")].map((b) => b.children.length))).toEqual([1]);
-    // Each one is a button (S-25).
     expect(await browser.execute(() => [...document.querySelectorAll("#st-msgs .reaction")].map((r) => `${r.tagName}:${r.getAttribute("type")}`))).toEqual(["BUTTON:button", "BUTTON:button", "BUTTON:button"]);
   });
 
@@ -890,7 +860,6 @@ describe("slack thread: reactions (S-22)", () => {
 
 describe("slack thread: add and take off a reaction (S-25)", () => {
   const emojiUrl = "https://emoji.slack-edge.com/T1/sutekina/abc.gif";
-  // [name, count, mine, aria-pressed, disabled] of the reactions of each message.
   const chips = () =>
     browser.execute(() =>
       [...document.querySelectorAll("#st-msgs .st-msg")].map((m) =>
@@ -934,7 +903,6 @@ describe("slack thread: add and take off a reaction (S-25)", () => {
     expect(await waitForCalls(react)).toEqual([{ teamId: workspace.teamId, channel: "C0123ABCD", ts: root, name: "eyes", add: false }]);
     await browser.waitUntil(async () => (await chips())[0].length === 2);
     expect((await chips())[0]).toEqual([["tada", "3", false, "false", false], ["ステキ", "2", false, "false", false]]);
-    // Add one and take it off again: back to what it was.
     await chip(0, "tada");
     await browser.waitUntil(async () => (await chips())[0][0][1] === "4");
     await chip(0, "tada");
@@ -998,7 +966,6 @@ describe("slack thread: add and take off a reaction (S-25)", () => {
     await chip(0, "tada");
     await browser.pause(200);
     expect(await callsOf(react)).toHaveLength(1);
-    // Nothing changes until the answer; the other reactions can be pressed.
     expect((await chips())[0][0]).toEqual(["tada", "3", false, "false", true]);
     expect((await chips())[0][1][4]).toBe(false);
     await release(react, true);
@@ -1020,7 +987,6 @@ describe("slack thread: add and take off a reaction (S-25)", () => {
     await waitForCount("#st-msgs .st-msg", 3);
     await release(react, true);
     await browser.waitUntil(async () => (await chips())[0][0][1] === "4");
-    // Another press draws the box from the message that read made: it has the first press too.
     await mock("slack_react", true);
     await chip(0, "eyes");
     await browser.waitUntil(async () => (await chips())[0].length === 2);
@@ -1065,7 +1031,6 @@ describe("slack thread: add and take off a reaction (S-25)", () => {
     await openDetail({}, thread());
     expect(await browser.execute(() => [...document.querySelectorAll<HTMLElement>("#st-msgs .reaction")].map((r) => r.tabIndex))).toEqual([0, 0, 0, 0]);
     const react = await mock("slack_react", true);
-    // The press a key makes on a focused button is its click.
     await browser.execute(() => {
       const r = document.querySelector<HTMLElement>('#st-msgs .reaction[data-name="tada"]')!;
       r.focus();
@@ -1176,14 +1141,12 @@ describe("slack thread: the emoji picker (S-25)", () => {
     expect(await cells(".emoji-pop .emoji-sec:nth-child(3) .emoji-cell")).toEqual(["grinning", "tada", "+1", "eyes", "thinking_face"]);
     expect(await textsOf(".emoji-pop .emoji-sec:nth-child(3) .emoji-cell")).toEqual(["😀", "🎉", "👍", "👀", "🤔"]);
     expect(await browser.execute(() => [...document.querySelectorAll<HTMLElement>(".emoji-pop .emoji-cell")].map((c) => c.getAttribute("aria-label")).slice(0, 3))).toEqual([":partyparrot:", ":ステキ:", ":grinning:"]);
-    // It opens under the button, inside the window.
     const where = await browser.execute(() => {
       const pop = document.querySelector(".emoji-pop")!.getBoundingClientRect();
       const add = document.querySelector("#st-msgs .reaction-add")!.getBoundingClientRect();
       return { near: Math.abs(pop.left - add.left) < 400, inside: pop.left >= 0 && pop.right <= innerWidth && pop.top >= 0 && pop.bottom <= innerHeight };
     });
     expect(where).toEqual({ near: true, inside: true });
-    // Closed and opened again: the list is not asked for again.
     await browser.keys("Escape");
     await expect($(".emoji-pop")).not.toExist();
     await addButton(1);
@@ -1256,7 +1219,6 @@ describe("slack thread: the emoji picker (S-25)", () => {
     await browser.waitUntil(async () => (await textsOf('#st-msgs .st-msg:first-child .reaction[data-name="tada"] .reaction-count'))[0] === "4");
     await expect($('#st-msgs .st-msg:first-child .reaction[data-name="tada"]')).toHaveElementClass("mine");
     expect(await count("#st-msgs .st-msg:first-child .reaction")).toBe(2);
-    // The user's own, picked again: Slack says it was so already (false), and the count stays.
     await addButton(0);
     await waitForCount(".emoji-pop .emoji-cell", 7);
     await mock("slack_react", false);
@@ -1275,7 +1237,6 @@ describe("slack thread: the emoji picker (S-25)", () => {
     expect(await waitForCalls(used)).toEqual([{ teamId: workspace.teamId, name: "ステキ" }]);
     await browser.waitUntil(async () => (await count('#st-msgs .reaction[data-name="ステキ"]')) === 1);
     await browser.waitUntil(async () => (await count('#st-msgs .reaction[data-name="ステキ"] img.reaction-img')) === 1);
-    // The picker of another message lists it first, under よく使う, before the custom and standard emoji, as an image cell like the one in the custom section.
     await mock("slack_emoji_frequent", ["ステキ"]);
     await addButton(1);
     await waitForCount(".emoji-pop .emoji-cell", 8);
@@ -1299,7 +1260,6 @@ describe("slack thread: the emoji picker (S-25)", () => {
       { teamId: workspace.teamId, name: "grinning" },
       { teamId: workspace.teamId, name: "+1" },
     ]);
-    // The order is Rust's (the number of uses), not the order of the adds; a name is listed once in the section.
     const frequent = await mock("slack_emoji_frequent", ["+1", "grinning"]);
     await addButton(0);
     await waitForCount(".emoji-pop .emoji-cell", 9);
@@ -1339,7 +1299,6 @@ describe("slack thread: the emoji picker (S-25)", () => {
     await waitForCalls(react);
     await expect($(".toast")).toHaveText(expect.stringContaining("リアクションを変えられませんでした: このメッセージにはこれ以上違う絵文字のリアクションを付けられません"));
     expect(await count("#st-msgs .st-msg:first-child .reaction")).toBe(before);
-    // A failed pick is not a use.
     expect(await callsOf(used)).toEqual([]);
     await addButton(0);
     await waitForCount(".emoji-pop .emoji-cell", 7);
@@ -1567,7 +1526,6 @@ describe("slack thread: Todo", () => {
     await expect($("#st-card .review-name")).toHaveValue(slackSummary.content);
     await expect($("#st-card .review-desc")).toHaveValue(`${slackSummary.description}\n\n${permalinkOf(root)}`);
     await expect($("#st-card .review-src")).toHaveText("Example Team の Slack のメッセージ");
-    // The card sits above the reply field and has no link to the prompt screen.
     expect(await browser.execute(() => document.getElementById("st-card")!.compareDocumentPosition(document.getElementById("st-reply")!) & Node.DOCUMENT_POSITION_FOLLOWING)).toBeTruthy();
     expect(await count("#st-card .link-btn")).toBe(0);
   });
@@ -1649,26 +1607,21 @@ describe("slack thread: Claude Code", () => {
     { name: "Alice Example", ts: root, text: rootText },
     { name: "Bob Example", ts: reply1, text: "Looks fine to me." },
   ];
-  // What `claude_thread_data` answers: Rust's text, which the screen gives to Claude Code as it is.
   const threadData = "スレッドのメッセージ（古い順）:\nBEGIN abc\nAlice Example: Please review the deploy notes.\nEND abc";
   const read = () => askScreen("read", "slack-thread");
-  // The starts of this pane's process.
   const starts = async () => ((await callsOf("claude_code_start")) as { id: string }[]).filter((c) => c.id === "slack-thread") as unknown[];
   const waitForStarts = async (n = 1) => {
     await browser.waitUntil(async () => (await starts()).length >= n, { timeoutMsg: `claude_code_start of slack-thread was not called ${n} times` });
     return starts();
   };
-  // The pane is closed when a thread is opened and shows the question; 相談する opens it and starts the process.
   const consult = () => $("#reply-claude-open").click();
 
-  // What the owner sees of the pane: the question while it is closed; open, the tabs and やり直す in the header, the terminal under it, none of the conversation of `claude -p`, and no help text.
   it("has the Claude and Orca tabs in the header and, closed, the question with 相談する under it; open, やり直す and the terminal, and none of the conversation, with no placeholder and no note", async () => {
     await openDetail();
     await expect($("#reply-chat")).toHaveAttribute("aria-label", "Claude");
     expect(await browser.execute(() => [...document.querySelectorAll("#reply-chat .chat-head > *")].map((e) => e.id))).toEqual(["reply-tabs", "reply-restart"]);
     expect(await textsOf("#reply-chat .chat-head [role=tab]")).toEqual(["Claude", "Orca"]);
     expect(await count("#reply-chat .chat-head svg")).toBe(2);
-    // Closed: the question and the button, and nothing of the open pane.
     await expect($("#reply-claude-ask p")).toHaveText("Claude に相談しますか？");
     await expect($("#reply-claude-open")).toHaveText("相談する");
     await expect($("#reply-claude-open")).toHaveElementClass("text-btn");
@@ -1720,7 +1673,6 @@ describe("slack thread: Claude Code", () => {
     await waitForStarts();
     await expect($(`${term} .xterm-helper-textarea`)).toBeFocused();
     await expect($("#reply-claude-ask")).not.toBeDisplayed();
-    // The Orca tab and back keeps the terminal and starts nothing more.
     await $("#reply-tab-orca").click();
     await expect($(term)).not.toBeDisplayed();
     await $("#reply-tab-claude").click();
@@ -1748,7 +1700,6 @@ describe("slack thread: Claude Code", () => {
     await browser.pause(500);
     expect((await starts()).length).toBe(1);
     expect(await callsOf(close)).toEqual([]);
-    // Another thread: the talk was about the one before, so the process ends and the pane is closed; a new process starts only when 相談する is pressed.
     await $("#st-back").click();
     await mock("slack_thread", slackThread([threadMessage(other, "Carol Example", "Another thread")]));
     await $$("#slack-feed .feed-open")[1].click();
@@ -1915,7 +1866,6 @@ describe("slack thread: the lines of the two sides", () => {
   beforeEach(() => resize(WIDE));
   after(() => resize(NARROW));
   const edge = (selector: string, side: "top" | "bottom") => browser.execute((s, k) => document.querySelector(s)!.getBoundingClientRect()[k], selector, side);
-  // The line under the headers is one, and what is under it (the question while the pane is closed, the terminal once it is open) starts there and goes down to the bottom with the reply field.
   const aligned = async (body: string) => {
     expect(await edge("#reply-chat .chat-head", "bottom")).toBe(await edge("#st-head", "bottom"));
     expect(await edge(body, "top")).toBe(await edge("#st-head", "bottom"));
@@ -1986,21 +1936,17 @@ describe("slack thread: the divider", () => {
   });
 });
 
-// S-7, "Under the thread": in a narrow window the pane is under the thread, down to the reply field, with the divider lying down.
 describe("slack thread: the pane under the thread", () => {
   before(rememberHeight);
   beforeEach(() => resize(NARROW));
   after(() => resize(NARROW));
-  // Where the pane is: the thread (down to its reply field) and the pane as the screen lays them out.
   const places = () =>
     browser.execute(() => {
       const rect = (s: string) => document.querySelector(s)!.getBoundingClientRect();
       const [thread, detail, split, chat, reply] = ["#slack-thread", "#st-detail", "#reply-split", "#reply-chat", "#st-reply"].map(rect);
       return {
         below: document.getElementById("slack-screen")!.classList.contains("below"),
-        // The pane is under the thread, as wide as it, and the divider is between them; the reply field is the last thing of the thread, over the divider.
         under: Math.abs(detail.bottom - split.top) <= 1 && Math.abs(split.bottom - chat.top) <= 1 && Math.abs(chat.left - detail.left) <= 1 && Math.abs(chat.width - detail.width) <= 1 && reply.bottom <= split.top + 1,
-        // The pane is on the right of the thread, with the divider between them.
         beside: Math.abs(detail.right - split.left) <= 1 && Math.abs(split.right - chat.left) <= 1 && Math.abs(chat.top - detail.top) <= 1,
         widthShare: chat.width / thread.width,
         heightShare: chat.height / thread.height,
@@ -2021,7 +1967,6 @@ describe("slack thread: the pane under the thread", () => {
     await expect($("#slack-screen")).toHaveElementClass("below");
     const at = await places();
     expect(at).toMatchObject({ below: true, under: true });
-    // The divider is 1px high (with a transparent 7px hit area) and lies down; the pane has a third of the height, the least (the divider is not in it).
     expect(at.splitHeight).toBe(1);
     expect(at.heightShare).toBeGreaterThan(0.31);
     expect(at.heightShare).toBeLessThan(0.35);
@@ -2033,7 +1978,6 @@ describe("slack thread: the pane under the thread", () => {
     await expect(split).toHaveAttribute("aria-valuemax", "50");
     await expect(split).toHaveAttribute("aria-valuenow", "33");
     await expect($("#slack-claude")).not.toExist();
-    // The pane is whole: the tabs in its header, the question under it, and, once 相談する is pressed, やり直す and the terminal down to the bottom.
     await expect($("#reply-chat .chat-head")).toBeDisplayed();
     await expect($("#reply-claude-ask")).toBeDisplayed();
     await $("#reply-claude-open").click();
@@ -2041,7 +1985,6 @@ describe("slack thread: the pane under the thread", () => {
     await expect($(`#reply-term.claude-code-pane`)).toBeDisplayed();
     const bottom = await browser.execute(() => Math.abs(document.getElementById("reply-term")!.getBoundingClientRect().bottom - document.getElementById("reply-chat")!.getBoundingClientRect().bottom) <= 1);
     expect(bottom).toBe(true);
-    // The reply field still grows without moving the pane's place.
     await lines(12);
     expect(await places()).toMatchObject({ under: true });
   });
@@ -2051,7 +1994,6 @@ describe("slack thread: the pane under the thread", () => {
     await expect($("#slack-screen")).toHaveElementClass("below");
     const split = $("#reply-split");
     const share = async () => (await places()).heightShare;
-    // The arrow keys: Up widens, Down narrows, and Left and Right do nothing while it lies down.
     await key("ArrowLeft", 5);
     await expect(split).toHaveAttribute("aria-valuenow", "33");
     await key("ArrowUp", 20);
@@ -2062,13 +2004,11 @@ describe("slack thread: the pane under the thread", () => {
     await expect(split).toHaveAttribute("aria-valuenow", "50");
     await key("ArrowDown", 30);
     await expect(split).toHaveAttribute("aria-valuenow", "33");
-    // A drag up: the pointer 80px higher than the divider widens the pane by about that.
     const before = await browser.execute(() => document.getElementById("reply-chat")!.getBoundingClientRect().height);
     await browser.action("pointer").move({ origin: split }).down().move({ origin: split, x: 0, y: -80 }).up().perform();
     await browser.waitUntil(async () => Number(await split.getAttribute("aria-valuenow")) > 33, { timeoutMsg: "the drag did not widen the pane" });
     const after = await browser.execute(() => document.getElementById("reply-chat")!.getBoundingClientRect().height);
     expect(after - before).toBeGreaterThan(50);
-    // The height is kept while the width is not touched: on the right the divider stands again at a third, and narrowing brings the height back.
     await key("ArrowDown", 30);
     await key("ArrowUp", 5);
     await expect(split).toHaveAttribute("aria-valuenow", "43");
@@ -2114,7 +2054,6 @@ describe("slack thread: a Sentry notification (S-30)", () => {
   const button = (name: string) => $("#st-msgs .st-sentry").$(`button=${name}`);
   const dialog = () => $(".sentry-dialog");
   const choices = () => textsOf(".sentry-select option");
-  // Chooses the option with that value in the select of the dialog.
   const choose = (value: string) =>
     browser.execute((v) => {
       const select = document.querySelector<HTMLSelectElement>(".sentry-select")!;

@@ -2,7 +2,4 @@
 import type { Bucket } from "./Bucket";
 import type { Due } from "./Due";
 
-/**
- * What the screen shows for a due text before Todoist answers.
- */
 export type PickedDue = { due: Due | null, bucket: Bucket, dueAt: number | null, };

@@ -1,8 +1,5 @@
-//! The labels of the projects of the development screen (A-56, #1899, #1900): a short text and a color that the owner puts next to a project's name, so that projects with the same folder name can be told apart.
-//!
-//! They are in `project-labels.json` (version 1) in the app config directory, written through `write_atomic`, under the place of the project (`None` for this machine, else the name of the saved environment) and its key in Orca's list, the key that `lsp-settings.json` (A-34) and `database-favorites.json` (A-52) use.
-//! A project has one label. The label of a project that is no longer in the list stays in the file. A text that is empty after the white space at its ends is cut means "no label": the label is taken away.
-//! A text that is too long or has a control character, a color that is not one of `COLORS`, and a key that is empty, too long or has a control character are refused with a message, and nothing is written then. A file that cannot be read is an error and is never replaced, so a save does not wipe it.
+//! The key of a project is its key in Orca's list, the key that `lsp-settings.json` (A-34) and `database-favorites.json` (A-52) use.
+//! The label of a project that is no longer in the list stays in the file. A file that cannot be read is an error and is never replaced, so a save does not wipe it.
 
 use std::{path::Path, sync::Mutex};
 
@@ -15,16 +12,13 @@ use crate::{accounts::write_atomic, auth::config_dir};
 
 const FILE: &str = "project-labels.json";
 const VERSION: u32 = 1;
-/// The longest label, in characters.
 const MAX_TEXT: usize = 20;
-/// The longest environment or project key, in characters (the same limit as the other files keyed by project).
+/// The same limit as the other files keyed by project.
 const MAX_PLACE: usize = 4096;
-/// The colors a label can have, by the name the screen draws them with.
 const COLORS: [&str; 6] = ["green", "blue", "orange", "purple", "red", "gray"];
 /// The file is read and written in turn by the commands of the screen, which may overlap.
 static LOCK: Mutex<()> = Mutex::new(());
 
-/// The label of the project `project` of `environment` (`None`: this machine); never saved with an empty `text`.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -41,7 +35,6 @@ impl ProjectLabel {
     }
 }
 
-/// What `project-labels.json` holds.
 #[derive(Serialize, Deserialize, Debug, PartialEq)]
 struct Store {
     version: u32,
@@ -77,7 +70,6 @@ fn store(dir: &Path, store: &Store) -> Result<(), String> {
     write_atomic(dir, FILE, &text)
 }
 
-/// A key: not empty, not longer than `MAX_PLACE` characters, with no control character.
 fn check_key(what: &str, text: &str) -> Result<(), String> {
     if text.is_empty() || text.chars().count() > MAX_PLACE || text.chars().any(char::is_control) {
         return Err(format!("{what}が正しくありません"));
@@ -85,7 +77,6 @@ fn check_key(what: &str, text: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// The key of a project as a command is given it.
 fn check_place(environment: Option<&str>, project: &str) -> Result<(), String> {
     if let Some(environment) = environment {
         check_key("接続先", environment)?;
@@ -93,12 +84,11 @@ fn check_place(environment: Option<&str>, project: &str) -> Result<(), String> {
     check_key("プロジェクト", project)
 }
 
-/// All the labels, in the order they were first saved.
 fn labels_of(dir: &Path) -> Result<Vec<ProjectLabel>, String> {
     Ok(load(dir)?.labels)
 }
 
-/// Gives the project `project` of `environment` the label `text` (white space at its ends cut) in `color`, or takes its label away when the text is empty, and answers all the labels as saved. A label that is there already keeps its place in the order. The read and the write are under one lock so that two changes do not lose each other, and nothing is written when the change is refused or changes nothing.
+/// The read and the write are under one lock so that two changes do not lose each other.
 fn set_label(
     dir: &Path,
     environment: Option<&str>,
@@ -146,7 +136,6 @@ fn set_label(
     Ok(saved.labels)
 }
 
-/// All the labels of the projects, of this machine and of every saved environment.
 #[tauri::command]
 pub async fn project_labels(app: AppHandle) -> Result<Vec<ProjectLabel>, String> {
     let dir = config_dir(&app)?;
@@ -158,7 +147,6 @@ pub async fn project_labels(app: AppHandle) -> Result<Vec<ProjectLabel>, String>
     .map_err(|e| e.to_string())?
 }
 
-/// Gives a project a label, or takes it away when `text` is empty, and answers all the labels as saved.
 #[tauri::command]
 pub async fn project_label_set(
     app: AppHandle,
@@ -294,7 +282,6 @@ mod tests {
         set_label(&dir, Some("pc"), "repo_1", "PC", "green").unwrap();
         set_label(&dir, Some("other"), "repo_1", "他", "gray").unwrap();
         assert_eq!(labels_of(&dir).unwrap().len(), 4);
-        // Taking one away leaves the same key of another place and the other keys of the same place.
         let answer = set_label(&dir, None, "repo_1", "", "red").unwrap();
         assert_eq!(
             answer,
@@ -304,7 +291,6 @@ mod tests {
                 label(Some("other"), "repo_1", "他", "gray"),
             ]
         );
-        // Rewriting one leaves the same key of another place.
         let answer = set_label(&dir, Some("pc"), "repo_1", "PC2", "purple").unwrap();
         assert_eq!(answer[1], label(Some("pc"), "repo_1", "PC2", "purple"));
         assert_eq!(answer[2], label(Some("other"), "repo_1", "他", "gray"));

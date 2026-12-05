@@ -1,4 +1,3 @@
-// A-53 (#1701): the Antigravity tab of the settings (local `agy` CLI detection & version check, and shared per-PC AI usage periodic fetcher switches).
 import type { AntigravityStatus } from "./bindings/AntigravityStatus";
 import { loadAiUsageLaunchd, mountAiUsageSettings } from "./ai-usage-settings.js";
 import { $, tag } from "./dom.js";
@@ -8,15 +7,11 @@ import { AGENT_SVG } from "./icons.js";
 import { invoke } from "./ipc.js";
 import { itemRow } from "./settings.js";
 
-// The last status read from Rust; null while reading or after a failure.
 let status: AntigravityStatus | null = null;
-// Why the read failed; null otherwise.
 let statusError: string | null = null;
 // Sequence counter so only the latest read draws.
 let reads = 0;
-// Whether a read is currently in flight.
 let reading = false;
-// Whether the tab has already asked once.
 let asked = false;
 
 function statusRow() {

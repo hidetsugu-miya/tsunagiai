@@ -9,7 +9,7 @@ use crate::fs::write_atomic;
 
 const FILE: &str = "side-menu.json";
 
-/// A screen of the sidebar that can move. The names are those of `Screen` in `ts/nav.ts`.
+/// The names are those of `Screen` in `ts/nav.ts`.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -23,7 +23,6 @@ pub enum MenuScreen {
     Database,
 }
 
-/// The six screens, in the order the sidebar has had them.
 pub const SCREENS: [MenuScreen; 6] = [
     MenuScreen::Mail,
     MenuScreen::Calendar,
@@ -33,7 +32,6 @@ pub const SCREENS: [MenuScreen; 6] = [
     MenuScreen::Database,
 ];
 
-/// One place of the list: the screen, and whether the sidebar shows it.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -43,7 +41,6 @@ pub struct MenuEntry {
     pub enabled: bool,
 }
 
-/// The six screens from top to bottom, each once.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -66,7 +63,6 @@ impl Default for MenuSettings {
     }
 }
 
-/// The list a saved value gives: a screen that is unknown or already listed is dropped, a screen that is missing is added at the end (shown), a `enabled` that is not a boolean is true, and the mail screen is shown.
 pub fn mended(saved: Option<&Value>) -> MenuSettings {
     let mut items: Vec<MenuEntry> = Vec::new();
     let listed = saved.and_then(|v| v.get("items")).and_then(Value::as_array);
@@ -97,7 +93,6 @@ pub fn mended(saved: Option<&Value>) -> MenuSettings {
     MenuSettings { items }
 }
 
-/// The saved settings; a missing file, one that is not JSON and a field that cannot be used give the first values.
 pub fn load_settings(dir: &Path) -> MenuSettings {
     let saved = std::fs::read_to_string(dir.join(FILE))
         .ok()
@@ -105,7 +100,7 @@ pub fn load_settings(dir: &Path) -> MenuSettings {
     mended(saved.as_ref())
 }
 
-/// Whether the sidebar shows `screen` (A-50). What a connection reads in the background, and what Rust keeps connected for it, runs only while its screen is on (#680).
+/// What a connection reads in the background, and what Rust keeps connected for it, runs only while its screen is on (A-50, #680).
 pub fn is_on(settings: &MenuSettings, screen: MenuScreen) -> bool {
     settings
         .items
@@ -113,12 +108,10 @@ pub fn is_on(settings: &MenuSettings, screen: MenuScreen) -> bool {
         .any(|entry| entry.screen == screen && entry.enabled)
 }
 
-/// Whether the saved settings show `screen`.
 pub fn screen_on(dir: &Path, screen: MenuScreen) -> bool {
     is_on(&load_settings(dir), screen)
 }
 
-/// The screens that `after` turns on or off against `before`, each with its new state, in the order of the six screens.
 pub fn switched(before: &MenuSettings, after: &MenuSettings) -> Vec<(MenuScreen, bool)> {
     SCREENS
         .iter()
@@ -134,7 +127,6 @@ pub fn save_settings(dir: &Path, settings: &MenuSettings) -> Result<(), String> 
     write_atomic(dir, FILE, &text)
 }
 
-/// The settings a list from the screen gives: it must hold each of the six screens exactly once, and the mail screen must be shown.
 pub fn checked(items: Vec<MenuEntry>) -> Result<MenuSettings, String> {
     let whole = items.len() == SCREENS.len()
         && SCREENS

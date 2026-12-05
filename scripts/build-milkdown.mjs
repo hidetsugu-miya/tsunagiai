@@ -1,4 +1,4 @@
-// Bundles Milkdown (scripts/milkdown-entry.js) into the one file src/vendor/milkdown.js, with esbuild. Run it by hand after a change of the Milkdown version: `npm run vendor:milkdown`.
+// Run it by hand after a change of the Milkdown version: `npm run vendor:milkdown`.
 // The app's own build stays tsc alone; the bundle is committed like the other files of src/vendor/, and it loads nothing from outside.
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";

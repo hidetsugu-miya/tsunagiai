@@ -1,7 +1,3 @@
-// The detail of a calendar event: a popover beside the event that was pressed, with what the week fetch already brought (no call on a press).
-// One at a time. A press on another event switches, a press on the same one closes; so do ✕, Escape, a click elsewhere, a scroll of the week, a resize,
-// a week change and a screen change. Focus moves into the popover and returns to the event on ✕ and Escape (as the pane in pane.ts does).
-// A redraw of the week (a background refresh) does not close it: `endEvents` finds the same event again in the new week and updates the popover, or closes it.
 // The same event is told by its title, time text and account, so an event whose time or title changed is a different one and the popover closes.
 import type { Info } from "./bindings/Info";
 import { $, composing, tag } from "./dom.js";
@@ -13,7 +9,7 @@ import { showFailure } from "./error-card.js";
 
 const GAP = 8;
 
-// The user's own answer as the status label shows it: [class, text]. An unknown answer (not an attendee) shows none.
+// An unknown answer (not an attendee) shows none.
 const RESPONSE_LABEL: Record<string, [string, string]> = {
   accepted: ["ok", "承諾"],
   tentative: ["warn", "未定"],
@@ -25,42 +21,34 @@ interface Target {
   info: Info;
   color: string;
   node: HTMLElement;
-  // The day of the week the item is on: a multi-day event has one item per day, all with the same key.
   day: number;
 }
 
-// The events drawn in the shown week, filled by `bindEvent` while the week is drawn.
 let targets: Target[] = [];
-// The open popover, the event it belongs to, what it was built from (to skip a rebuild when a redraw changes nothing), and the week's scroll position when it opened.
+// What it was built from, to skip a rebuild when a redraw changes nothing.
 let open: { target: Target; pop: HTMLElement; built: string; scrollTop: number } | null = null;
 
-// The same event in another draw of the week: same title, time text and account.
 const keyOf = (i: Info) => `${i.summary}\n${i.whenText}\n${i.account}`;
 const builtOf = (t: Target) => JSON.stringify([t.info, t.color]);
 
-// Before the week is drawn again: forget the events of the last draw.
 export function startEvents() {
   targets = [];
 }
 
-// Makes `node` (a button) open the detail of `info`; `color` is the event's dot and `day` the day of the week the item is on.
 export function bindEvent(node: HTMLElement, info: Info, color: string, day: number) {
   const target = { info, color, node, day };
   targets.push(target);
   node.onclick = () => (open?.target.node === node ? closeDetail(true) : show(target));
 }
 
-// The event with the IDs of the week as it is drawn now (the first day's item, for a multi-day event), or undefined when the week has none: where the form of C-7 that Claude fills in goes.
 export function eventTarget(account: string, calendarId: string, eventId: string) {
   return targets.find((t) => t.info.eventId === eventId && t.info.calendarId === calendarId && t.info.account === account);
 }
 
-// The node of the event `info` in the week as it is drawn now (the first day's, for a multi-day event), or undefined when the week has none.
 export function eventNode(info: Info) {
   return targets.find((t) => t.info.eventId === info.eventId && t.info.calendarId === info.calendarId && t.info.account === info.account)?.node;
 }
 
-// After the week is drawn: keeps the popover open on the same event of the new draw, with its content brought up to date, or closes it when the event is gone.
 export function endEvents() {
   if (!open) return;
   const key = keyOf(open.target.info);
@@ -83,7 +71,6 @@ export function endEvents() {
   place(open.pop, target.node);
 }
 
-// Closes the popover. With `restoreFocus`, focus goes back to the event (✕ and Escape).
 export function closeDetail(restoreFocus = false) {
   if (!open) return;
   const { target, pop } = open;
@@ -103,7 +90,6 @@ function show(target: Target) {
   pop.focus({ preventScroll: true });
 }
 
-// A row of the body: an icon and its content (the form of C-5 uses it too).
 export function row(icon: string, content: Node) {
   const r = tag("div", "cal-pop-row");
   r.insertAdjacentHTML("beforeend", icon);
@@ -136,7 +122,7 @@ function meetBlock(url: string) {
   return block;
 }
 
-// The description as text nodes and links: HTML goes through the mail summary's HTML-to-text, and nothing of it is inserted as markup.
+// HTML goes through the mail summary's HTML-to-text, and nothing of it is inserted as markup.
 function descriptionBlock(description: string) {
   const box = tag("div", "cal-pop-desc");
   // A plain-text "<https://example.com/a>" is a tag to the HTML parser and would vanish with its URL, so the brackets go first.
@@ -144,8 +130,6 @@ function descriptionBlock(description: string) {
   return box;
 }
 
-// The confirmation of the delete (C-7), in the popover in place of the rows: the title, a line for the guests who are told, and "キャンセル" and "削除".
-// "キャンセル" puts the rows back. A failure is a card, and "削除" can be pressed again.
 function confirmDelete(pop: HTMLElement, i: Info) {
   // The trash is still in the head while the confirmation is shown: pressing it again changes nothing.
   if (pop.querySelector(".cal-pop-confirm")) return;
@@ -203,7 +187,6 @@ function build({ info: i, color, node }: Target) {
   if (i.whenText) title.append(tag("div", "cal-pop-when", i.whenText));
   const head = tag("div", "cal-pop-head");
   head.append(tag("span", "cal-pop-dot"), title);
-  // Only an event that the user organized, on a calendar they own, can be changed (C-7).
   if (i.editable) {
     const edit = tag("button", "icon-btn");
     edit.type = "button";
@@ -236,7 +219,6 @@ function build({ info: i, color, node }: Target) {
   return pop;
 }
 
-// Beside the event: to its right, or to its left when the right has no room; inside the window vertically (the form of C-5 uses it too, beside its draft).
 export function place(pop: HTMLElement, node: HTMLElement) {
   // Not appended again when it is already there: a move would drop the focus inside it.
   if (!pop.isConnected) document.body.append(pop);

@@ -62,7 +62,6 @@ describe("orca: files and editor (A-18)", () => {
     await openFiles({ font_settings: fontSettings({ orcaPane: { family: "Menlo", size: 21 } }) });
     await openA();
     const head = () => browser.execute(() => ({ size: getComputedStyle(document.querySelector(".orca-edit-head")!).fontSize, family: getComputedStyle(document.querySelector(".orca-edit-head")!).fontFamily }));
-    // The heading is 12px of its own: 12 * 21 / 14.
     await browser.waitUntil(async () => (await head()).size === "18px", { timeoutMsg: "the heading never took the size" });
     expect((await head()).family).toContain("Menlo");
     expect(await browser.execute(() => getComputedStyle(document.querySelector(".orca-edit-body .cm-line")!).fontSize)).toBe("12.5px");
@@ -102,7 +101,6 @@ describe("orca: files and editor (A-18)", () => {
     expect(await browser.execute(() => getComputedStyle(document.querySelector(".orca-edit-body .cm-line")!).fontSize)).toBe("12.5px");
   });
 
-  // A-21: the colors of the editor. The language is Rust's (`orca_file_read` answers `language`); the tokens are the elements that CodeMirror's highlighter gives its classes `tok-*`.
   const tokens = (kind: string) => textsOf(`.orca-edit-body .tok-${kind}`);
   const rust = (content: string) => text(content, "sig-1", "rust");
 
@@ -113,7 +111,6 @@ describe("orca: files and editor (A-18)", () => {
     expect(await tokens("string")).toEqual(['"a"']);
     expect(await tokens("comment")).toEqual(["// note"]);
     expect(await editorText()).toBe('fn main() {\n    let x = "a"; // note\n}\n');
-    // The numbers are the editor's own box, apart from its text.
     await expect($(".orca-edit-body .cm-gutters")).toHaveAttribute("aria-hidden", "true");
   });
 
@@ -158,9 +155,8 @@ describe("orca: files and editor (A-18)", () => {
     expect(await editorText()).toBe('<img src=x onerror="alert(1)"> &amp;\n');
   });
 
-  // A-26: a Markdown file (the language Rust names `markdown`) opens in the rich view that Milkdown draws, and has the buttons of the source (`<>`) and the rich view (the pencil) in its heading. `markdown_split` is Rust's cut of the front matter and `markdown_patch` puts the edit of the rich view into the text: the mocks answer them, and the spec checks what the page sends, draws and saves.
   type PatchCall = { original: string; before: string; after: string };
-  // Types `t` at the end of the last paragraph of the rich view. The window of the E2E build has no focus, so a click does not focus the editor (and End does not move the caret): the script focuses it and puts the caret there, and the keys are real.
+  // The window of the E2E build has no focus, so a click does not focus the editor (and End does not move the caret): the script focuses it and puts the caret there, and the keys are real.
   async function typeRich(t: string) {
     await browser.execute(() => {
       const view = document.querySelector<HTMLElement>(".orca-edit-rich .ProseMirror")!;
@@ -192,7 +188,6 @@ describe("orca: files and editor (A-18)", () => {
     await expect(modeButton("プレビュー")).not.toBeDisplayed();
     await expect(modeButton("再読み込み")).not.toBeDisplayed();
     expect(await callsOf("markdown_split")).toEqual([{ text: mdSample }]);
-    // The unchanged export is what Rust is asked to put into the text, to know that it can.
     const [check] = (await callsOf("markdown_patch")) as PatchCall[];
     expect(check.original).toBe(mdSample);
     expect(check.before).toContain("見出し");
@@ -216,7 +211,6 @@ describe("orca: files and editor (A-18)", () => {
     expect(await browser.execute(() => document.querySelector(".orca-edit-rich")!.textContent)).not.toContain("title");
   });
 
-  // A-26: a code block of the language `mermaid` is drawn as the diagram that Pele makes, in its place; the document is the same, so what is saved is the same.
   const fence = (source: string) => `\`\`\`mermaid\n${source}\n\`\`\``;
   const flow = "flowchart LR\n  A[開始] --> B[終了]";
   const diagramBox = ".orca-edit-rich pre[data-diagram='drawn']";
@@ -232,23 +226,19 @@ describe("orca: files and editor (A-18)", () => {
     expect(await diagramText()).toContain("開始");
     expect(await count(".orca-edit-rich .orca-diagram svg")).toBe(1);
     expect(await browser.execute(() => document.querySelectorAll('script[src$="pele.global.js"]').length)).toBe(1);
-    // The code is not shown: the block is the diagram alone.
     await expect($(`${diagramBox} > code`)).not.toBeDisplayed();
     expect(await browser.execute(() => (document.querySelector(".orca-edit-rich") as HTMLElement).innerText)).not.toContain("flowchart");
-    // The document is the text of the file: the export and the patch are what they are without a diagram.
     const calls = (await callsOf("markdown_patch")) as PatchCall[];
     const check = calls[calls.length - 1];
     expect(check.original).toBe(content);
     expect(check.before).toContain(fence(flow));
     expect(check.after).toBe(check.before);
-    // Typing elsewhere in the view sends the diagram's text as it was.
     await mock("markdown_patch", patched(`${content}X`));
     await typeRich("X");
     const [call] = (await waitForCalls("markdown_patch")) as PatchCall[];
     expect(call.before).toBe(check.before);
     expect(call.after).toContain(fence(flow));
     expect(call.after).toContain("末尾X");
-    // The source is the text, with the diagram's text to edit.
     await modeButton("ソース").click();
     await waitForText(`${content}X`);
   });
@@ -275,7 +265,7 @@ describe("orca: files and editor (A-18)", () => {
     expect(check.before).toContain(fence(bad));
   });
 
-  // The caret at the start (`start`) or the end of the first element `selector` of the rich view, which gets the focus; the window of the E2E build has no focus, so the script puts it there and the keys are real.
+  // The window of the E2E build has no focus, so the script puts the caret there and the keys are real.
   const caretIn = (selector: string, start: boolean) =>
     browser.execute(
       (s, atStart) => {
@@ -300,13 +290,11 @@ describe("orca: files and editor (A-18)", () => {
     await caretIn("pre > code", false);
     await browser.keys("graph");
     await browser.keys(" TD");
-    // The text is a diagram that Pele draws, and the block is still the code that is being typed.
     await browser.waitUntil(async () => (await rich("pre > code")).join("") === "graph TD", { timeoutMsg: "the typing never reached the block" });
     expect(await count(".orca-edit-rich pre[data-diagram]")).toBe(0);
     expect(await count(".orca-edit-rich .orca-diagram")).toBe(0);
     await expect($(".orca-edit-rich pre > code")).toBeDisplayed();
     expect(await browser.execute(() => document.querySelector(".orca-edit-rich pre")!.hasAttribute("contenteditable"))).toBe(false);
-    // What the editor exports is the typed text (the patch is sent after the wait for more changes).
     await browser.waitUntil(async () => ((await callsOf("markdown_patch")) as PatchCall[]).some((c) => c.after.includes(fence("graph TD"))), { timeoutMsg: "the typed block never reached markdown_patch" });
   });
 
@@ -340,7 +328,6 @@ describe("orca: files and editor (A-18)", () => {
     expect(await browser.execute(() => document.querySelector(".orca-edit-rich")!.scrollTop)).toBe(300);
   });
 
-  // A-26: the band under the paragraph of the caret (`.orca-edit-rich-band`).
   const richBand = () =>
     browser.execute(() => {
       const b = document.querySelector<HTMLElement>(".orca-edit-rich-band")!;
@@ -352,7 +339,6 @@ describe("orca: files and editor (A-18)", () => {
       const r = document.querySelector(`.orca-edit-rich .ProseMirror ${s}`)!.getBoundingClientRect();
       return { top: r.top, bottom: r.bottom, left: r.left };
     }, selector);
-  // The caret at the start of the first element `selector` of the rich view, which has the focus (or, with `whole`, the whole content of the element selected).
   const caretInRich = (selector: string, whole = false) =>
     browser.execute(
       (s, all) => {
@@ -388,7 +374,6 @@ describe("orca: files and editor (A-18)", () => {
     await bandAt("p");
     await caretInRich("li p");
     await bandAt("li p");
-    // The band is as wide as the editor, so it reaches the marks of the list on the left of the item.
     expect((await richBand()).left).toBeLessThan((await boxOf("li p")).left);
     await caretInRich("p", true);
     await richBandHidden();
@@ -408,7 +393,6 @@ describe("orca: files and editor (A-18)", () => {
     await expect(modeButton("ソース")).toHaveAttribute("aria-pressed", "true");
     await expect(modeButton("リッチ")).toHaveAttribute("aria-pressed", "false");
     expect(await count(".orca-edit-rich .ProseMirror")).toBe(0);
-    // The typing in the source is what the rich view draws next.
     await mock("orca_file_write", saved("sig-2"));
     await type("追記\n");
     await modeButton("リッチ").click();
@@ -442,12 +426,10 @@ describe("orca: files and editor (A-18)", () => {
     const write = await mock("orca_file_write", saved("sig-2"));
     await typeRich("X");
     const [call] = (await waitForCalls("markdown_patch")) as PatchCall[];
-    // The whole file with its front matter and its own notation is the original; the editor's exports are the before and after of its body.
     expect(call.original).toBe(content);
     expect(call.before).toBe(check.before);
     expect(call.after).toContain("本文X");
     expect(call.after).not.toContain("title");
-    // What is saved is Rust's answer, not the export of the editor.
     expect(await waitForCalls(write)).toEqual([{ path: "/work/example-app", relative: "a.rs", content: edited, crlf: false, signature: "sig-1", environment: null }]);
     await expect(stateText()).toHaveText("保存しました");
     await waitForText(edited);
@@ -475,7 +457,6 @@ describe("orca: files and editor (A-18)", () => {
     await mock("markdown_patch", patched(edited));
     await mock("orca_file_write", saved("sig-2"));
     await typeRich("X");
-    // Pressed before the wait for more changes has passed: the edit is in the editor when the source is shown.
     await modeButton("ソース").click();
     await waitForText(edited);
     await expect($(".orca-edit-rich")).not.toBeDisplayed();
@@ -538,7 +519,7 @@ describe("orca: files and editor (A-18)", () => {
     expect(await count(".orca-edit-body .cm-line")).toBeLessThan(3000);
   });
 
-  // A-18: the band under the line of the caret (`.cm-activeLine`, which the editor marks only while it has the focus and nothing is selected), and where it is on the page.
+  // `.cm-activeLine` is marked only while the editor has the focus and nothing is selected.
   const band = () =>
     browser.execute(() => {
       const content = document.querySelector(".orca-edit-body .cm-content")!;
@@ -548,12 +529,11 @@ describe("orca: files and editor (A-18)", () => {
       const r = lines[at].getBoundingClientRect();
       return { shown: true, line: String(at), top: r.top, bottom: r.bottom, width: r.width, textWidth: content.getBoundingClientRect().width, background: getComputedStyle(lines[at]).backgroundColor, count: lines.filter((l) => l.classList.contains("cm-activeLine")).length };
     });
-  // The box of the letter at `index` of the text.
   const glyph = async (index: number) => {
     const [box] = await charBoxes(index);
     return { top: box!.top, bottom: box!.bottom };
   };
-  // Gives the editor the focus and puts the selection `start` to `end` in it: the caret is moved by the script (the window of the E2E build has no focus, so a click does not focus the editor).
+  // The window of the E2E build has no focus, so a click does not focus the editor: the script moves the caret.
   const caretAt = setCaret;
   // `setCaret` dispatches `selectionchange` in the same task, but an initial measurement right after opening a file can still redraw the lines: retry until `.cm-activeLine` settles on the target line.
   const bandOn = (line: string, start: number) =>
@@ -608,7 +588,7 @@ describe("orca: files and editor (A-18)", () => {
   it("keeps the band on its line while the text scrolls (A-18)", async () => {
     await openFiles();
     await openA("x\n".repeat(200));
-    // The editor puts the numbers on the lines when it has measured the text, a frame after the text is drawn: the number of a line is at that line once it has measured (`line` is the index of the line in the page).
+    // The editor puts the numbers on the lines a frame after the text is drawn, once it has measured the text.
     const numberAtLine = (n: string, line: number) =>
       browser.execute(
         (text, at) => {
@@ -636,15 +616,13 @@ describe("orca: files and editor (A-18)", () => {
     await browser.waitUntil(async () => Math.abs((await band()).top - (before - 48)) < 0.5, { timeoutMsg: "the band never followed the scroll" });
   });
 
-  // A-18: the numbers of the lines, in the editor's own box at the left of the text (`.cm-gutters`): the numbers of the lines near the window, and the widest one in a hidden element that sets the width.
   const numbers = () => browser.execute(() => [...document.querySelectorAll<HTMLElement>(".orca-edit-body .cm-lineNumbers .cm-gutterElement")].filter((e) => e.style.visibility !== "hidden").map((e) => e.textContent));
-  // The number of the last line drawn (the first element is the hidden one that sets the width, with the digits of the last number as nines).
   const lastNumber = () =>
     browser.execute(() => {
       const drawn = [...document.querySelectorAll<HTMLElement>(".orca-edit-body .cm-lineNumbers .cm-gutterElement")].filter((e) => e.style.visibility !== "hidden");
       return drawn[drawn.length - 1].textContent;
     });
-  // Scrolls the text to its end until the number `last` is the last one drawn (the heights of the lines not drawn are estimated, so the end moves while they are drawn).
+  // The heights of the lines not drawn are estimated, so the end moves while they are drawn.
   const scrollTo = (last: string) =>
     browser.waitUntil(
       async () => {
@@ -662,7 +640,6 @@ describe("orca: files and editor (A-18)", () => {
   it("numbers the lines of the text from 1, one number for each line, in the font of the text and in a fainter color (A-18)", async () => {
     await openFiles();
     await openA("fn main() {\n    run();\n}\n");
-    // The empty line after the last line break is a line of the editor, and has its number.
     expect(await numbers()).toEqual(["1", "2", "3", "4"]);
     const look = await browser.execute(() => {
       const g = getComputedStyle(document.querySelector(".orca-edit-body .cm-gutters")!);
@@ -698,10 +675,8 @@ describe("orca: files and editor (A-18)", () => {
     await browser.waitUntil(async () => (await numbers()).length === 4, { timeoutMsg: "the numbers never shrank" });
     expect(await numbers()).toEqual(countTo(4));
     expect(await gutterWidth()).toBe(narrow);
-    // Typing inside a line changes no number.
     await setText("1\n2x\n3\n");
     expect(await numbers()).toEqual(countTo(4));
-    // An empty text is one line.
     await setText("");
     await browser.waitUntil(async () => (await numbers()).length === 1, { timeoutMsg: "the numbers never came back to one" });
     expect(await numbers()).toEqual(["1"]);
@@ -730,7 +705,7 @@ describe("orca: files and editor (A-18)", () => {
           text: one.textContent,
         };
       });
-    // The editor puts the numbers on the lines when it has measured the text, a frame after the text is drawn.
+    // The editor puts the numbers on the lines a frame after the text is drawn.
     await browser.waitUntil(async () => {
       const at = await first();
       return Math.abs(at.numberTop - at.lineTop) < 0.5;
@@ -746,7 +721,6 @@ describe("orca: files and editor (A-18)", () => {
     expect(moved.left).toBe(before.left);
     expect(moved.numberLeft).toBe(before.numberLeft);
     expect(moved.numberTop).toBeCloseTo(moved.lineTop, 0);
-    // The first number of the lines in view is that of the line the text shows there.
     expect(moved.text).toBe("1");
   });
 
@@ -760,15 +734,12 @@ describe("orca: files and editor (A-18)", () => {
     expect(gutter.hidden).toBe("true");
     expect(gutter.userSelect).toBe("none");
     expect(gutter.inContent).toBe(false);
-    // What a copy of the text takes is the text and nothing of the numbers.
     expect(await editorText()).toBe("alpha\nbeta\n");
   });
 
-  // A-18: folding. The arrows are the elements `.orca-fold` of the lines that can fold, in the gutter right of the numbers; the lines drawn and the `…` are read from the page.
   const json = '{\n  "a": {\n    "b": 1\n  },\n  "c": 2\n}\n';
   const ruby = "class A\n  def b\n    1\n  end\nend\n";
   const lineTexts = () => browser.execute(() => [...document.querySelectorAll(".orca-edit-body .cm-line")].map((l) => l.textContent));
-  // The n-th arrow (from 1) of the lines that can fold; the first element of the gutter is the hidden one that sets its width.
   const arrow = (n: number) => $(`(//div[contains(@class,"cm-foldGutter")]//div[contains(@class,"cm-gutterElement")][not(contains(@style,"hidden"))]//span[contains(@class,"orca-fold")])[${n}]`);
   const arrows = () =>
     browser.execute(() =>
@@ -780,7 +751,6 @@ describe("orca: files and editor (A-18)", () => {
         }),
     );
   const waitForArrows = (n: number) => browser.waitUntil(async () => (await arrows()).length === n, { timeoutMsg: `there were never ${n} arrows of folding` });
-  // The pointer over the gutter, and away from it (over the heading of the editor).
   const overGutter = () => browser.action("pointer").move({ origin: $(".orca-edit-body .cm-foldGutter") }).perform();
   const awayFromGutter = () => browser.action("pointer").move({ origin: $(".orca-edit-head") }).perform();
   const pressOn = async (target: ChainablePromiseElement) => {
@@ -801,9 +771,8 @@ describe("orca: files and editor (A-18)", () => {
       { open: true, visibility: "hidden", title: "", sameRow: true },
       { open: true, visibility: "hidden", title: "", sameRow: true },
     ]);
-    // It is at the right of the numbers.
     expect(await browser.execute(() => document.querySelector(".orca-edit-body .cm-foldGutter")!.getBoundingClientRect().left >= document.querySelector(".orca-edit-body .cm-lineNumbers")!.getBoundingClientRect().right - 0.5)).toBe(true);
-    // :hover never matches in the E2E window (it is hidden): the rule that shows an open line's arrow is read from the stylesheet, and it is the pointer over the numbers.
+    // :hover never matches in the E2E window (it is hidden), so the rule that shows an open line's arrow is read from the stylesheet.
     const showing = await browser.execute(() => {
       for (const sheet of document.styleSheets)
         for (const rule of sheet.cssRules) if (rule instanceof CSSStyleRule && rule.selectorText.includes(".orca-fold.open") && rule.style.visibility === "visible") return rule.selectorText;
@@ -814,7 +783,6 @@ describe("orca: files and editor (A-18)", () => {
     await browser.waitUntil(async () => (await placeholders()).length === 1, { timeoutMsg: "the line never folded" });
     expect(await lineTexts()).toEqual(["{", '  "a": {…},', '  "c": 2', "}", ""]);
     expect(await placeholders()).toEqual([{ text: "…", title: null }]);
-    // A folded line keeps its arrow (right) without the pointer over the numbers.
     await awayFromGutter();
     expect((await arrows()).map((a) => [a.open, a.visibility])).toEqual([[true, "hidden"], [false, "visible"]]);
     await waitForText(json);
@@ -843,7 +811,6 @@ describe("orca: files and editor (A-18)", () => {
     expect(await lineTexts()).toEqual(["class A", "  def b…", "  end", "end", ""]);
     await pressOn(arrow(1));
     await waitForCount(".orca-edit-body .cm-foldPlaceholder", 1);
-    // The outer fold takes the inner one with the lines, and its last line, the `end` of the class, stays.
     expect(await lineTexts()).toEqual(["class A…", "end", ""]);
   });
 
@@ -884,7 +851,6 @@ describe("orca: files and editor (A-18)", () => {
     await setCaret(0);
     await pressTab();
     await waitForText("  a\n");
-    // The caret is at the end of "  a": Enter opens a line with the same indent.
     await setCaret(3);
     await pressEnter();
     await waitForText("  a\n  \n");
@@ -894,7 +860,6 @@ describe("orca: files and editor (A-18)", () => {
     await openFiles();
     await mock("orca_file_read", text("fn main() {}\n"));
     await waitForCount("#orca-files-tree .orca-file", 4);
-    // The read of the script fails, as a script that is gone does.
     await browser.execute(() => {
       const original = document.head.append.bind(document.head);
       document.head.append = (...nodes: (Node | string)[]) => {
@@ -913,7 +878,6 @@ describe("orca: files and editor (A-18)", () => {
     });
     await tabOf("file:1").$(".orca-tab-close").click();
     await expect(tabOf("file:1")).not.toBeExisting();
-    // The tree of the pane is read again when another tab is shown, and a press on a row waits for the rows.
     await waitForCount("#orca-files-tree .orca-file", 4);
     await doublePress("a.rs");
     await waitForText("fn main() {}\n");
@@ -976,16 +940,13 @@ describe("orca: files and editor (A-18)", () => {
     expect(box.workRight).toBeLessThanOrEqual(box.splitLeft + 1);
     expect(box.splitRight).toBeLessThanOrEqual(box.filesLeft + 1);
     expect(box.share).toBeCloseTo(0.25, 2);
-    // The upper row of #orca-files is as high as the tab strip and level with it; the heading is under it. The buttons sit at the right end of the row.
     expect(box.barHeight).toBe(box.tabs);
     expect(box.barTop).toBe(box.tabsTop);
     expect(box.headTop).toBeGreaterThanOrEqual(box.barTop + box.barHeight - 1);
     expect(box.lastRight).toBeLessThanOrEqual(box.filesRight);
     expect(box.filesRight - box.lastRight).toBeCloseTo(6, 0);
-    // Group tools sit at the right end of #orca-ptabbar, and pane tools sit directly under .orca-tabbar.
     expect(box.ptabRight - box.gtoolsRight).toBeCloseTo(6, 0);
     expect(box.paneToolsTop).toBeCloseTo(box.tabsBottom, 0);
-    // The pane tools never carry a pressed state (#2057): only the six buttons of #orca-files-bar do.
     await filesToggle().click();
     await expect($("#orca-files")).not.toBeDisplayed();
     await expect($("#orca-files-split")).not.toBeDisplayed();
@@ -994,7 +955,6 @@ describe("orca: files and editor (A-18)", () => {
       ["files", "ファイル", null, true],
       ["server", "言語サーバー", null, true],
     ]);
-    // body.menu-todo-off hides the Todo button in #orca-group-tools.
     await browser.execute(() => document.body.classList.add("menu-todo-off"));
     expect((await groupTools()).map(([mode]) => mode)).toEqual(["database", "jira"]);
     await browser.execute(() => document.body.classList.remove("menu-todo-off"));
@@ -1021,7 +981,6 @@ describe("orca: files and editor (A-18)", () => {
     const hidden = await pressFocused("#orca-files-mode-files");
     await expect($("#orca-files")).not.toBeDisplayed();
     expect(hidden).toEqual({ files: false, paneTools: true, groupTools: false, id: "", mode: "files" });
-    // Group tool opens and returns focus to #orca-group-tools on close.
     const dbShown = await pressFocused('#orca-group-tools .orca-group-tool[data-mode="database"]');
     await expect($("#orca-files")).toBeDisplayed();
     expect(dbShown).toEqual({ files: true, paneTools: false, groupTools: false, id: "orca-files-mode-database", mode: "" });
@@ -1037,7 +996,6 @@ describe("orca: files and editor (A-18)", () => {
     await selectProject("example-app");
     await expect(selectedTab()).toBeDisplayed();
     await expect($("#orca-files")).not.toBeDisplayed();
-    // Pressing history in .orca-pane-tools opens #orca-files on history; only #orca-files-bar shows it pressed.
     await $('.orca-pane-tools .orca-pane-tool[data-mode="history"]').click();
     await expect($("#orca-files")).toBeDisplayed();
     await expect(paneMode("履歴")).toHaveAttribute("aria-pressed", "true");
@@ -1045,10 +1003,8 @@ describe("orca: files and editor (A-18)", () => {
     await expect($('.orca-pane-tools .orca-pane-tool[data-mode="history"]')).not.toHaveAttribute("aria-pressed");
     await expect($("#orca-history")).toBeDisplayed();
     await expect($("#orca-files-tree")).not.toBeDisplayed();
-    // Pressing the active history button again closes the pane.
     await $('.orca-pane-tools .orca-pane-tool[data-mode="history"]').click();
     await expect($("#orca-files")).not.toBeDisplayed();
-    // Pressing files opens files; pressing jira switches to jira; neither toolbar shows a pressed state.
     await $('.orca-pane-tools .orca-pane-tool[data-mode="files"]').click();
     await expect($("#orca-files")).toBeDisplayed();
     await expect($("#orca-files-tree")).toBeDisplayed();
@@ -1057,7 +1013,6 @@ describe("orca: files and editor (A-18)", () => {
     await expect($("#orca-jira")).toBeDisplayed();
     await expect($('.orca-pane-tools .orca-pane-tool[data-mode="files"]')).not.toHaveAttribute("aria-pressed");
     await expect($('#orca-group-tools .orca-group-tool[data-mode="jira"]')).not.toHaveAttribute("aria-pressed");
-    // Pressing active jira in #orca-group-tools toggles #orca-files closed.
     await $('#orca-group-tools .orca-group-tool[data-mode="jira"]').click();
     await expect($("#orca-files")).not.toBeDisplayed();
     await expect($('#orca-group-tools .orca-group-tool[data-mode="jira"]')).not.toHaveAttribute("aria-pressed");
@@ -1071,7 +1026,6 @@ describe("orca: files and editor (A-18)", () => {
     await waitForCount(".orca-pane", 2);
     await expect($('.orca-pane[data-pane="p1"] .orca-pane-tools')).toBeDisplayed();
     await expect($('.orca-pane[data-pane="p2"] .orca-pane-tools')).toBeDisplayed();
-    // The three tools sit at the right end of each row: the last one (language server) ends within 6 px of the row's right edge.
     for (const p of ["p1", "p2"]) {
       const gap = await browser.execute((id: string) => {
         const row = document.querySelector(`.orca-pane[data-pane="${id}"] .orca-pane-tools`) as HTMLElement;
@@ -1083,12 +1037,10 @@ describe("orca: files and editor (A-18)", () => {
     }
     await expect($('.orca-pane[data-pane="p1"]')).toHaveAttribute("data-focused", "true");
     await expect($('.orca-pane[data-pane="p2"]')).toHaveAttribute("data-focused", "false");
-    // Open files from p1: no pane tool shows a pressed state.
     await $('.orca-pane[data-pane="p1"] .orca-pane-tool[data-mode="files"]').click();
     await expect($("#orca-files")).toBeDisplayed();
     await expect($('.orca-pane[data-pane="p1"] .orca-pane-tool[data-mode="files"]')).not.toHaveAttribute("aria-pressed");
     await expect($('.orca-pane[data-pane="p2"] .orca-pane-tool[data-mode="files"]')).not.toHaveAttribute("aria-pressed");
-    // Clicking p2's files tool focuses p2 and keeps #orca-files open (the focus moves to p2; no pressed state shows).
     const sideP2 = layout({ kind: "split", direction: "row", children: [pane("p1", [claude]), pane("p2", [zsh])], sizes: [0.5, 0.5] }, "p2");
     await mock("orca_panes", sideP2);
     await $('.orca-pane[data-pane="p2"] .orca-pane-tool[data-mode="files"]').click();
@@ -1097,7 +1049,6 @@ describe("orca: files and editor (A-18)", () => {
     await expect($('.orca-pane[data-pane="p2"]')).toHaveAttribute("data-focused", "true");
     await expect($('.orca-pane[data-pane="p1"] .orca-pane-tool[data-mode="files"]')).not.toHaveAttribute("aria-pressed");
     await expect($('.orca-pane[data-pane="p2"] .orca-pane-tool[data-mode="files"]')).not.toHaveAttribute("aria-pressed");
-    // Closing #orca-files returns DOM focus to the focused pane (p2)'s files tool.
     await $("#orca-files-mode-files").click();
     await expect($("#orca-files")).not.toBeDisplayed();
     const active = await browser.execute(() => {
@@ -1114,7 +1065,6 @@ describe("orca: files and editor (A-18)", () => {
     await waitForCount("#orca-files-tree .orca-file", 4);
     expect(await callsOf("orca_files_list")).toEqual([{ path: "/work/example-app", dir: "", ignored: false, environment: null }]);
     expect(await names()).toEqual(["src", "target", "a.rs", "b.log"]);
-    // The folder is drawn while git has not answered: nothing is marked yet, and the question is the entries of the list in its order.
     expect(await waitForCalls("orca_files_ignored")).toEqual([{ path: "/work/example-app", paths: ["src", "target", "a.rs", "b.log"], environment: null }]);
     const kinds = () => browser.execute(() => [...document.querySelectorAll<HTMLElement>(".orca-file")].map((e) => [e.dataset.kind, e.dataset.ignored]));
     expect(await kinds()).toEqual([["dir", "false"], ["dir", "false"], ["file", "false"], ["file", "false"]]);
@@ -1140,14 +1090,12 @@ describe("orca: files and editor (A-18)", () => {
     expect(await count("#orca-files-tree .orca-file-note")).toBe(0);
   });
 
-  // A-39: the entries that differ from HEAD. Rust asks git (unit tests); here the screen is checked: the question, the colors, the marks at the right end, and when they are drawn.
   const changedRoot = () => dirOf("", [["src", true], ["lib", true], ["a.rs", false], ["b.rs", false], ["c.rs", false]]);
   const changedMarks = () => [change("src", "changed"), change("lib", "new"), change("a.rs", "changed"), change("b.rs", "new")];
 
   it("asks which entries differ from HEAD after the folder is drawn, and draws them in the color of their kind with M, U and a dot at the right end, and the others as they were (A-39)", async () => {
     await openFiles({ orca_files_list: changedRoot(), orca_files_ignored: [], orca_files_changes: holds });
     await waitForCount("#orca-files-tree .orca-file", 5);
-    // The folder is drawn while git has not answered: nothing is marked yet, and the question is the entries of the list in its order.
     expect(await waitForCalls("orca_files_changes")).toEqual([{ path: "/work/example-app", paths: ["src", "lib", "a.rs", "b.rs", "c.rs"], environment: null }]);
     expect(await count(".orca-file[data-change]")).toBe(0);
     expect(await count(".orca-file-git")).toBe(0);
@@ -1155,18 +1103,15 @@ describe("orca: files and editor (A-18)", () => {
     await browser.waitUntil(async () => (await gitLook("a.rs")).change === "changed", { timeoutMsg: "the change mark never came" });
     expect(await names()).toEqual(["src", "lib", "a.rs", "b.rs", "c.rs"]);
     const [a, b, c, src, lib] = [await gitLook("a.rs"), await gitLook("b.rs"), await gitLook("c.rs"), await gitLook("src"), await gitLook("lib")];
-    // A file: the name and the icon in the color, not bold, and M or U at the right end in the same color.
     expect([a.change, a.name, a.icon, a.weight, a.git?.text, a.git?.color]).toEqual(["changed", WARN, WARN, "400", "M", WARN]);
     expect([b.change, b.name, b.icon, b.weight, b.git?.text, b.git?.color]).toEqual(["new", INS, INS, "400", "U", INS]);
     expect(a.git!.fromEnd).toBeGreaterThanOrEqual(7);
     expect(a.git!.fromEnd).toBeLessThanOrEqual(11);
-    // A folder with a difference inside: the same colors and a dot (a filled circle with no text) at the right end.
     expect([src.change, src.name, src.icon, src.git?.text, src.git?.fill]).toEqual(["changed", WARN, WARN, "", WARN]);
     expect([lib.change, lib.name, lib.icon, lib.git?.text, lib.git?.fill]).toEqual(["new", INS, INS, "", INS]);
     expect([src.git!.width, src.git!.height, src.git!.radius]).toEqual([6, 6, "50%"]);
     expect(src.git!.fromEnd).toBeGreaterThanOrEqual(7);
     expect(src.git!.fromEnd).toBeLessThanOrEqual(13);
-    // An entry with no difference has no mark and keeps the colors of every row.
     expect(c.change).toBeNull();
     expect(c.git).toBeNull();
     expect([c.name, c.icon]).not.toContain(WARN);
@@ -1182,7 +1127,6 @@ describe("orca: files and editor (A-18)", () => {
     const [a, lib] = [await gitLook("a.rs"), await gitLook("lib")];
     expect([a.name, a.icon, a.git?.color, a.background]).toEqual([WHITE, WHITE, WHITE, "rgb(30, 123, 82)"]);
     expect([lib.name, lib.icon, lib.git?.fill, lib.background]).toEqual([WHITE, WHITE, WHITE, "rgb(30, 123, 82)"]);
-    // The mark of the kind is still there under the selection.
     expect([a.change, a.git?.text, lib.change]).toEqual(["changed", "M", "new"]);
     await metaPress("a.rs");
     expect((await gitLook("a.rs")).name).toBe(WARN);
@@ -1229,12 +1173,10 @@ describe("orca: files and editor (A-18)", () => {
     expect(await waitForCalls(marks)).toEqual([{ path: "/work/example-app", paths: ["src", "target", "a.rs", "b.log"], environment: null }]);
     await settle();
     expect((await gitLook("a.rs")).change).toBe("changed");
-    // The answer replaces the marks: a.rs is no longer named.
     await release(marks, [change("src", "new")]);
     await browser.waitUntil(async () => (await gitLook("a.rs")).change === null, { timeoutMsg: "the answer never replaced the marks" });
     expect((await gitLook("src")).change).toBe("new");
     expect(await count(".orca-file-git")).toBe(1);
-    // An answer that fails leaves the kept marks.
     const failing = await mock("orca_files_changes", rejects("Orca に接続できません"));
     await focusBack();
     await waitForCalls(failing);
@@ -1248,7 +1190,6 @@ describe("orca: files and editor (A-18)", () => {
     await browser.waitUntil(async () => (await isIgnored("b.log")) === "true", { timeoutMsg: "the ignored mark never came" });
     const ignored = await mock("orca_files_ignored", rootIgnored);
     const marks = await mock("orca_files_changes", [change("a.rs", "changed")]);
-    // A file was edited outside the app: the same entries, and the mark comes with no return of the focus.
     await browser.waitUntil(async () => (await gitLook("a.rs")).change === "changed", { timeoutMsg: "the clock never asked for the differences" });
     await mock("orca_files_changes", []);
     await browser.waitUntil(async () => (await gitLook("a.rs")).change === null, { timeoutMsg: "the clock never took the mark off" });
@@ -1287,13 +1228,11 @@ describe("orca: files and editor (A-18)", () => {
     await expect($("#orca-files-title")).toHaveText("example-app ・ feat/b");
     await waitForCalls(list);
     await browser.waitUntil(async () => (await names()).join() === "target", { timeoutMsg: "the tree of the other worktree never showed" });
-    // The answer for the first worktree comes now, and names a path the new tree has too.
     await release("orca_files_changes", [change("target", "changed")]);
     await settle();
     expect((await gitLook("target")).change).toBeNull();
   });
 
-  // A-18: the icon of a file is the one Rust names (`icon`): the SVG of JetBrains' that the app holds, as an image of its own origin; a file with no icon and a folder keep the line drawing.
   it("draws the icon Rust names for a file as an image of the app's own, and the line drawing for a file with none and for a folder", async () => {
     await openFiles({ orca_files_list: dirOf("", [["src", true], ["user.rb", false, false, "ruby"], ["notes.txt", false]]), orca_files_ignored: [] });
     await waitForCount("#orca-files-tree .orca-file", 3);
@@ -1318,13 +1257,11 @@ describe("orca: files and editor (A-18)", () => {
     expect(await waitForCalls(list)).toEqual([{ path: "/work/example-app", dir: "src", ignored: false, environment: null }]);
     await expect(row("src")).toHaveAttribute("aria-expanded", "true");
     expect(await names()).toEqual(["src", "lib", "main.rs", "target", "a.rs", "b.log"]);
-    // A child is one level in.
     const depths = await browser.execute(() => ["src", "src/lib"].map((p) => document.querySelector<HTMLElement>(`.orca-file[data-path="${p}"]`)!.style.getPropertyValue("--depth")));
     expect(depths).toEqual(["0", "1"]);
     await row("src").click();
     await expect(row("src")).toHaveAttribute("aria-expanded", "false");
     expect(await names()).toEqual(["src", "target", "a.rs", "b.log"]);
-    // Opened again, it is drawn at once from the list that is held: neither the folder nor its marks are asked for again.
     const marks = await mock("orca_files_ignored", ["src/lib"]);
     await row("src").click();
     await expect(row("src")).toHaveAttribute("aria-expanded", "true");
@@ -1366,7 +1303,6 @@ describe("orca: files and editor (A-18)", () => {
     await row("src").click();
     await waitForCount("#orca-files-tree .orca-file", 6);
     const marks = await mock("orca_files_changes", [change("src/gen.rs", "new")]);
-    // The root first, alone, then `src`: each is answered with its own entries.
     const list = await mock("orca_files_list", holds);
     await focusBack();
     await waitForCalls(list);
@@ -1415,12 +1351,10 @@ describe("orca: files and editor (A-18)", () => {
     await waitForCount("#orca-files-tree .orca-file", 6);
     const list = await mock("orca_files_list", holds);
     await focusBack();
-    // Only the root is on its way while it has not been answered.
     expect(await waitForCalls(list)).toEqual([{ path: "/work/example-app", dir: "", ignored: false, environment: null }]);
     await settle();
     expect(await callsOf(list)).toHaveLength(1);
     await release(list, dirOf("", [["src", true], ["target", true]]));
-    // Both folders are on their way while neither has been answered.
     expect(await waitForCalls(list, 3)).toEqual([
       { path: "/work/example-app", dir: "", ignored: false, environment: null },
       { path: "/work/example-app", dir: "src", ignored: false, environment: null },
@@ -1450,7 +1384,6 @@ describe("orca: files and editor (A-18)", () => {
     await waitForCalls(list, 17);
     await settle();
     expect(await callsOf(list)).toHaveLength(17);
-    // One answer frees one place, and the last folder is read.
     await release(list, dirOf("d0", [["x", false]]));
     expect(await waitForCalls(list, 18)).toHaveLength(18);
   });
@@ -1466,11 +1399,9 @@ describe("orca: files and editor (A-18)", () => {
     expect(await isIgnored("b.log")).toBe("true");
     expect(await isIgnored("target")).toBe("true");
     expect(await isIgnored("a.rs")).toBe("false");
-    // The answer replaces the marks: b.log is no longer named.
     await release(marks, ["target"]);
     await browser.waitUntil(async () => (await isIgnored("b.log")) === "false", { timeoutMsg: "the answer never replaced the marks" });
     expect(await isIgnored("target")).toBe("true");
-    // An answer that fails leaves the kept marks.
     const failing = await mock("orca_files_ignored", rejects("Orca に接続できません"));
     await focusBack();
     await waitForCalls(failing);
@@ -1506,7 +1437,6 @@ describe("orca: files and editor (A-18)", () => {
     expect(await waitForCalls(list)).toEqual([{ path: "/work/example-app", dir: "target", ignored: true, environment: null }]);
     await waitForCount("#orca-files-tree .orca-file", 5);
     expect(await isIgnored("target/debug")).toBe("true");
-    // A folder in it is ignored as well, and is read as one.
     const inner = await mock("orca_files_list", dirOf("target/debug", [["x", false, true]]));
     await row("target/debug").click();
     expect(await waitForCalls(inner)).toEqual([{ path: "/work/example-app", dir: "target/debug", ignored: true, environment: null }]);
@@ -1538,7 +1468,6 @@ describe("orca: files and editor (A-18)", () => {
     await expect($("#orca-files-title")).toHaveText("example-app ・ feat/b");
     await waitForCalls(list);
     await browser.waitUntil(async () => (await names()).join() === "target", { timeoutMsg: "the tree of the other worktree never showed" });
-    // The answer for the first worktree comes now, and names a path the new tree has too.
     await release("orca_files_ignored", ["target"]);
     await settle();
     expect(await isIgnored("target")).toBe("false");
@@ -1557,7 +1486,6 @@ describe("orca: files and editor (A-18)", () => {
     await browser.waitUntil(async () => (await names()).join() === "only-b.rs", { timeoutMsg: "the tree of the other worktree never showed" });
   });
 
-  // example-idle has no session (so no tab), and lists a worktree that is not the main one before the main one; example-app has a Claude session in a worktree that is not the main one.
   const withIdle = (extra: Record<string, unknown> = {}, more: ReturnType<typeof orcaWorktree>[] = []) =>
     orcaOverview(
       [orcaRow("example-app", "feat/b", "Write the docs", { path: "/work/example-app-b" })],
@@ -1571,7 +1499,6 @@ describe("orca: files and editor (A-18)", () => {
       extra,
     );
 
-  // example-idle is not running (A-8), so the list keeps it under the link until the link is pressed.
   const pickIdle = async () => {
     await $("#orca-list .orca-stopped-toggle").click();
     await selectProject("example-idle");
@@ -1630,7 +1557,6 @@ describe("orca: files and editor (A-18)", () => {
     await filesToggle().click();
     await waitForCount("#orca-files-tree .orca-file", 4);
     expect(await callsOf("orca_files_list")).toEqual([{ path: "/work/example-app", dir: "", ignored: false, environment: "Studio" }]);
-    // The differences from HEAD (A-39) are asked at the same place.
     expect(await waitForCalls("orca_files_changes")).toEqual([{ path: "/work/example-app", paths: ["src", "target", "a.rs", "b.log"], environment: "Studio" }]);
   });
 
@@ -1639,7 +1565,6 @@ describe("orca: files and editor (A-18)", () => {
     await waitForCard("Orca に接続できません");
     expect(await count("#orca-files-tree .orca-file-note")).toBe(0);
     await mock("orca_files_list", root());
-    // The next return of the focus reads the root that failed again.
     await focusBack();
     await waitForCount("#orca-files-tree .orca-file", 4);
     await mock("orca_files_list", rejects("ファイルが見つかりません"));
@@ -1658,7 +1583,6 @@ describe("orca: files and editor (A-18)", () => {
     await openFiles();
     const read = await mock("orca_file_read", text("fn main() {}\n"));
     await waitForCount("#orca-files-tree .orca-file", 4);
-    // A single press only selects: nothing is read.
     await row("a.rs").click();
     expect(await callsOf(read)).toEqual([]);
     await expect(row("a.rs")).toHaveAttribute("data-open", "false");
@@ -1672,10 +1596,8 @@ describe("orca: files and editor (A-18)", () => {
     await expect($(".orca-edit-path")).toHaveText("a.rs");
     await expect($(".orca-term")).not.toBeDisplayed();
     await expect(row("a.rs")).toHaveAttribute("data-open", "true");
-    // The tab was asked for as one of the project's tabs.
     const asked = (await callsOf("orca_panes")).map((c) => (c as { tabs: string[] }).tabs);
     expect(asked[asked.length - 1]).toEqual([claude, "file:1"]);
-    // The heading still names the worktree, with the file selected.
     await expect($("#orca-files-title")).toHaveText("example-app ・ feat/a");
     expect(await browser.execute(() => document.activeElement?.classList.contains("cm-content"))).toBe(true);
   });
@@ -1691,7 +1613,6 @@ describe("orca: files and editor (A-18)", () => {
     expect(await count('.menu[role="menu"] > [role="separator"]')).toBe(1);
     expect(await count('.menu[role="menu"] button svg')).toBe(5);
     expect(await count('.menu[role="menu"] .pdot')).toBe(0);
-    // The split to the right is a square cut by a vertical line, the one below by a horizontal line.
     const [right, below] = await browser.execute(() => [...document.querySelectorAll('.menu[role="menu"] button')].slice(0, 2).map((b) => b.querySelector("path")!.getAttribute("d")));
     expect([right, below]).toEqual(["M12 4v16", "M3 12h18"]);
     await pickItem("パスのコピー");
@@ -1738,7 +1659,6 @@ describe("orca: files and editor (A-18)", () => {
     await openA();
     await tabOf(claude).$(".orca-tab-btn").click();
     await expect($(CONTENT)).not.toBeExisting();
-    // The file changed on the disk while its tab was not shown.
     const read = await mock("orca_file_read", text("fn main() {}\n// outside\n", "sig-2"));
     await doublePress("a.rs");
     await expect(selectedTab().$(".orca-tab-title")).toHaveText("a.rs");
@@ -1769,7 +1689,6 @@ describe("orca: files and editor (A-18)", () => {
     expect(await dirtyMarks()).toBe(0);
   });
 
-  // A-18: an image file is shown as a picture, read by Rust (`orca_file_image`, a `data:` URI), and never as text.
   describe("an image file", () => {
     const svg = (width: number, height: number) => `data:image/svg+xml;base64,${btoa(`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><rect width="100%" height="100%" fill="#2a7"/></svg>`)}`;
     const withImages = () =>
@@ -1781,7 +1700,6 @@ describe("orca: files and editor (A-18)", () => {
         ]),
         orca_files_ignored: [],
       });
-    // The picture waits for the img to load; then its natural width and the width it is drawn at, and the width the pane gives it.
     const picture = async () => {
       await browser.waitUntil(() => browser.execute(() => (document.querySelector<HTMLImageElement>(".orca-edit-picture img")?.naturalWidth ?? 0) > 0), { timeoutMsg: "the picture never loaded" });
       return browser.execute(() => {
@@ -2012,7 +1930,6 @@ describe("orca: files and editor (A-18)", () => {
     await doublePress("b.rs");
     await waitForText("pub fn b() {}\n");
     expect(await tabTitles()).toEqual(["Write the docs", "a.rs", "b.rs"]);
-    // a.rs comes back into the pane and is read again: the disk still holds the text that was read, so it stays.
     const again = await mock("orca_file_read", text("fn main() {}\n", "sig-1"));
     await tabOf("file:1").$(".orca-tab-btn").click();
     await waitForText("fn main() {}\n");
@@ -2020,7 +1937,6 @@ describe("orca: files and editor (A-18)", () => {
   });
 
 
-  // Whether the last item of the open menu is 「削除」 and is drawn in the danger color (the variable --danger), unlike the item before it.
   const deleteItemIsRed = () =>
     browser.execute(() => {
       const items = [...document.querySelectorAll<HTMLElement>('.menu[role="menu"] button')];
@@ -2043,7 +1959,6 @@ describe("orca: files and editor (A-18)", () => {
     expect(await textsOf('.menu[role="menu"] button')).toEqual(["パスのコピー", "相対パスをコピー", "差分を表示", "移動・名前の変更", "削除"]);
     expect(await count('.menu[role="menu"] button svg')).toBe(5);
     expect(await count('.menu[role="menu"] .pdot')).toBe(0);
-    // One line, before the move and the delete, which is last and in red.
     expect(await textsOf('.menu[role="menu"] > *')).toEqual(["パスのコピー", "相対パスをコピー", "差分を表示", "", "移動・名前の変更", "削除"]);
     expect(await count('.menu[role="menu"] > [role="separator"]')).toBe(1);
     expect(await deleteItemIsRed()).toBe(true);
@@ -2068,7 +1983,6 @@ describe("orca: files and editor (A-18)", () => {
     expect(await textsOf('.menu[role="menu"] button')).toEqual(["新規ファイル", "新規フォルダー", "パスのコピー", "相対パスをコピー", "移動・名前の変更", "削除"]);
     expect(await count('.menu[role="menu"] button svg')).toBe(6);
     expect(await count('.menu[role="menu"] .pdot')).toBe(0);
-    // One line between the two items that make something and the two copies, and one before the move and the delete.
     expect(await textsOf('.menu[role="menu"] > *')).toEqual(["新規ファイル", "新規フォルダー", "", "パスのコピー", "相対パスをコピー", "", "移動・名前の変更", "削除"]);
     expect(await count('.menu[role="menu"] > [role="separator"]')).toBe(2);
     expect(await deleteItemIsRed()).toBe(true);
@@ -2084,17 +1998,16 @@ describe("orca: files and editor (A-18)", () => {
     expect(await copiedTexts()).toEqual(["/work/example-app/src", "src/main.rs", "/work/example-app/src/main.rs"]);
   });
 
-  // A-18: a new file or folder. The menu of a folder (and of the empty part of the tree, for the root) asks for a name in a field that is the first row of the folder; Rust checks the name and makes it.
   const treeOrder = () =>
     browser.execute(() => [...document.querySelectorAll("#orca-files-tree > *")].map((e) => (e.classList.contains("orca-file-new") ? "[field]" : ((e as HTMLElement).dataset.path ?? e.className))));
   const fieldFocused = () => browser.execute(() => document.activeElement?.classList.contains("orca-file-input") === true);
-  // The field loses the keys inside the window. The window of an E2E run is never the front one, so the document is made to say it has the focus (a loss of the keys without it is the window going to the back, which commits nothing).
+  // The window of an E2E run is never the front one, so the document is made to say it has the focus (a loss of the keys without it is the window going to the back, which commits nothing).
   const blurField = () =>
     browser.execute(() => {
       document.hasFocus = () => true;
       (document.activeElement as HTMLElement).blur();
     });
-  // The right button on the empty part of the tree, at 20px from its left and half way down (below its four rows, and clear of the window's bottom, which would move the menu), as the page gets it.
+  // Clear of the window's bottom, which would move the menu.
   const rightClickEmpty = () =>
     browser.execute(
       (once) => {
@@ -2108,7 +2021,6 @@ describe("orca: files and editor (A-18)", () => {
       },
       onceId(),
     );
-  // The folder src opened for a new file: the menu, the read of src, and the field as the first row in it.
   async function askNameInSrc(item = "新規ファイル") {
     await openFiles();
     await waitForCount("#orca-files-tree .orca-file", 4);
@@ -2270,7 +2182,6 @@ describe("orca: files and editor (A-18)", () => {
     await waitForCount("#orca-files-tree .orca-file", 2);
   });
 
-  // A-18: the delete. 「削除」 asks first in a popup of the app, and only its red button deletes, for good.
   const confirmButtons = () => textsOf('.pop[role="alertdialog"] button');
   async function askDelete(path: string) {
     expect(await rightClickRow(path)).toBe(true);
@@ -2278,7 +2189,6 @@ describe("orca: files and editor (A-18)", () => {
     await expect($('.pop[role="alertdialog"]')).toBeDisplayed();
   }
   const pressDelete = () => $('.pop[role="alertdialog"] .text-btn.danger').click();
-  // What `orca_files_delete` answers: the entries that are gone ([path, is a folder]), and the message of the one that failed.
   const answered = (gone: [string, boolean][], error: string | null = null): OrcaDeleted => ({ deleted: gone.map(([relative, folder]) => ({ relative, folder })), error });
   const entry = (relative: string, folder = false) => ({ relative, folder });
 
@@ -2383,7 +2293,6 @@ describe("orca: files and editor (A-18)", () => {
     expect(await tabTitles()).toEqual(["Write the docs", "a.rs"]);
   });
 
-  // A-44: the git writes of the right button. Rust runs them (unit tests); here the screen is checked: the items on a row that differs from HEAD, the commands and their arguments, the confirmation of putting back, and the read again.
   const menuButtons = () => textsOf('.menu[role="menu"] button');
   const markedRoot = () => [change("src", "changed"), change("target", "new"), change("a.rs", "changed"), change("b.log", "new")];
   const git = (extra: Record<string, unknown> = {}) => openFiles({ orca_files_changes: markedRoot(), ...extra });
@@ -2496,7 +2405,6 @@ describe("orca: files and editor (A-18)", () => {
       expect(await browser.execute(() => document.activeElement?.textContent)).toBe("キャンセル");
       expect(await textsOf('.pop[role="alertdialog"] h3')).toEqual(["変更を元に戻しますか？"]);
     };
-    // A file that is changed is put back, a new one is deleted, and the words of a folder say that it may hold new files unless all of them are.
     await asked("a.rs", "a.rs の変更を捨てて、HEAD の状態に戻します。元に戻せません。");
     await pressedOnce("キャンセル");
     await expect($('.pop[role="alertdialog"]')).not.toExist();
@@ -2538,7 +2446,6 @@ describe("orca: files and editor (A-18)", () => {
     expect(await names()).toEqual(["src", "target", "a.rs"]);
     await expect($('.pop[role="alertdialog"]')).not.toExist();
     await expect($(CARDS)).not.toExist();
-    // A folder goes in one call with its own path.
     const second = await mock("orca_files_revert", null);
     expect(await rightClickRow("src")).toBe(true);
     await pickItem("変更を元に戻す");
@@ -2561,13 +2468,11 @@ describe("orca: files and editor (A-18)", () => {
     await pickItem("変更を元に戻す");
     await pressedOnce("元に戻す");
     await waitForCalls(revert);
-    // A card stays until it is closed (A-28), so the card of the first refusal is still under the new one.
     expect(await textsOf(CARD)).toEqual(["Orca がエラーを返しました（merge）", "Orca がエラーを返しました（locked）"]);
     expect(await names()).toEqual(["src", "target", "a.rs", "b.log"]);
   });
 
-  // A-18: the selection. A press on a row selects it (⌘ adds it or takes it off, Shift selects from the row pressed before), the selected rows are drawn in the accent color, and the delete takes all of them.
-  // A press as the page gets it, with ⌘ or Shift held (the WebDriver click holds none).
+  // The WebDriver click holds no ⌘ or Shift, so the press is made as the page gets it.
   const press = (path: string, keys: { metaKey?: boolean; shiftKey?: boolean } = {}) =>
     browser.execute(
       (p, held, once) => {
@@ -2579,7 +2484,6 @@ describe("orca: files and editor (A-18)", () => {
       onceId(),
     );
   const selectedPaths = () => browser.execute(() => [...document.querySelectorAll<HTMLElement>('.orca-file[data-selected="true"]')].map((e) => e.dataset.path));
-  // The color a CSS variable draws as (the variable --accent as a `color`, which is how the computed style reads it).
   const colorOf = (variable: string) =>
     browser.execute((name) => {
       const probe = document.createElement("span");
@@ -2606,7 +2510,6 @@ describe("orca: files and editor (A-18)", () => {
     expect(await selectedPaths()).toEqual(["a.rs"]);
     expect(await look("a.rs")).toEqual({ background: accent, color: onAccent, icon: onAccent });
     expect((await look("b.log")).background).not.toBe(accent);
-    // A press on another row moves the selection, and nothing is read or opened by a single press.
     await row("b.log").click();
     expect(await selectedPaths()).toEqual(["b.log"]);
     await expect($(CONTENT)).not.toExist();
@@ -2620,16 +2523,13 @@ describe("orca: files and editor (A-18)", () => {
     expect(await selectedPaths()).toEqual(["a.rs", "b.log"]);
     await press("a.rs", { metaKey: true });
     expect(await selectedPaths()).toEqual(["b.log"]);
-    // ⌘ on a folder selects it without opening it.
     await press("src", { metaKey: true });
     expect(await selectedPaths()).toEqual(["src", "b.log"]);
     await expect(row("src")).toHaveAttribute("aria-expanded", "false");
-    // Shift counts from the row pressed last without Shift: here the folder, down to b.log.
     await press("b.log", { shiftKey: true });
     expect(await selectedPaths()).toEqual(["src", "target", "a.rs", "b.log"]);
     await press("target", { shiftKey: true });
     expect(await selectedPaths()).toEqual(["src", "target"]);
-    // A press with neither key selects that row alone.
     await row("a.rs").click();
     expect(await selectedPaths()).toEqual(["a.rs"]);
   });
@@ -2642,11 +2542,9 @@ describe("orca: files and editor (A-18)", () => {
     await expect(row("src")).toHaveAttribute("aria-expanded", "true");
     expect(await selectedPaths()).toEqual(["src"]);
     await waitForCount("#orca-files-tree .orca-file", 6);
-    // A range can run through the rows of an open folder.
     await press("target", { shiftKey: true });
     expect(await selectedPaths()).toEqual(["src", "src/lib", "src/main.rs", "target"]);
     await expect(row("src")).toHaveAttribute("aria-expanded", "true");
-    // Closing the folder leaves the rows under it out of the selection.
     await row("src").click();
     await expect(row("src")).toHaveAttribute("aria-expanded", "false");
     expect(await selectedPaths()).toEqual(["src"]);
@@ -2671,7 +2569,6 @@ describe("orca: files and editor (A-18)", () => {
     expect(await itemColors()).toEqual([await colorOf("--danger")]);
     await browser.keys("Escape");
     await expect($(".menu")).not.toExist();
-    // A row that is not selected takes the selection from the others, and its menu is the usual one.
     expect(await rightClickRow("target")).toBe(true);
     expect(await selectedPaths()).toEqual(["target"]);
     expect(await menuTexts()).toEqual(["新規ファイル", "新規フォルダー", "パスのコピー", "相対パスをコピー", "移動・名前の変更", "削除"]);
@@ -2690,7 +2587,6 @@ describe("orca: files and editor (A-18)", () => {
     await expect($('.pop[role="alertdialog"] p')).toHaveText("2 件を完全に削除します。元に戻せません。");
     expect(await confirmButtons()).toEqual(["削除", "キャンセル"]);
     expect(await browser.execute(() => document.activeElement?.textContent)).toBe("キャンセル");
-    // 「キャンセル」 deletes nothing and keeps the selection.
     await $('.pop[role="alertdialog"] .text-btn:not(.danger)').click();
     await expect($('.pop[role="alertdialog"]')).not.toExist();
     await settle();
@@ -2704,7 +2600,6 @@ describe("orca: files and editor (A-18)", () => {
     await waitForCount("#orca-files-tree .orca-file", 2);
     expect(await names()).toEqual(["src", "target"]);
     expect(await selectedPaths()).toEqual([]);
-    // The tab of a deleted file closes, and nothing is said.
     expect(await tabTitles()).toEqual(["Write the docs"]);
     await expect($(CARDS)).not.toExist();
   });
@@ -2714,7 +2609,6 @@ describe("orca: files and editor (A-18)", () => {
     await waitForCount("#orca-files-tree .orca-file", 4);
     const del = await mock("orca_files_delete", answered([["a.rs", false]]));
     await mock("orca_files_list", dirOf("", [["src", true], ["target", true], ["b.log", false]]));
-    // Nothing selected: the key does nothing.
     await browser.keys("Delete");
     await expect($('.pop[role="alertdialog"]')).not.toExist();
     await row("a.rs").click();
@@ -2756,7 +2650,6 @@ describe("orca: files and editor (A-18)", () => {
     await expect($('.pop[role="alertdialog"] p')).toHaveText("2 件を完全に削除します。元に戻せません。");
     await pressDelete();
     expect(await waitForCalls(del)).toEqual([{ path: "/work/example-app", entries: [entry("src", true), entry("src/main.rs")], environment: null }]);
-    // The folders the gone entries were in: the root, once.
     expect(await waitForCalls(list)).toEqual([{ path: "/work/example-app", dir: "", ignored: false, environment: null }]);
     await waitForCount("#orca-files-tree .orca-file", 3);
     expect(await names()).toEqual(["target", "a.rs", "b.log"]);
@@ -2770,7 +2663,6 @@ describe("orca: files and editor (A-18)", () => {
     await waitForCount("#orca-files-tree .orca-file", 6);
     const del = await mock("orca_files_delete", answered([["src/main.rs", false], ["a.rs", false]], "Orca がエラーを返しました（forbidden）"));
     const list = await mock("orca_files_list", dirOf("src", [["lib", true]]));
-    // The press that opened the folder selected it: ⌘ takes it off.
     await press("src", { metaKey: true });
     await press("src/main.rs", { metaKey: true });
     await press("a.rs", { metaKey: true });
@@ -2801,19 +2693,16 @@ describe("orca: files and editor (A-18)", () => {
     expect(await selectedPaths()).toEqual(["a.rs", "b.log"]);
   });
 
-  // A-18: the move. 「移動・名前の変更」 turns the row into a field with its path from the worktree, and a row is dragged onto a folder or onto the empty part of the tree; Rust moves it.
   async function askMove(path: string) {
     expect(await rightClickRow(path)).toBe(true);
     await pickItem("移動・名前の変更");
     await waitForCount(".orca-file-new", 1);
   }
-  // The field of the path: its text, what is selected in it, its label and its placeholder.
   const moveField = () =>
     browser.execute(() => {
       const input = document.querySelector<HTMLInputElement>("#orca-files-tree .orca-file-input")!;
       return { value: input.value, selected: [input.selectionStart, input.selectionEnd], label: input.getAttribute("aria-label"), placeholder: input.placeholder, focused: document.activeElement === input };
     });
-  // Types `value` as the whole text of the field (value, then input).
   const setField = (value: string) =>
     browser.execute(
       (v, once) => {
@@ -2825,7 +2714,7 @@ describe("orca: files and editor (A-18)", () => {
       value,
       onceId(),
     );
-  // The pointer on the tree, as the page gets it (the tree listens for pointer events): for each step its kind and where it is, the row of a path (the press at its middle, a move or a release at four fifths of its width) or "empty", the part of the tree under its rows. The press goes to the row, the rest to the document.
+  // The tree listens for pointer events: the press goes to the row, the rest to the document.
   const pointer = (steps: ["pointerdown" | "pointermove" | "pointerup", string][]) =>
     browser.execute(
       (list, once) => {
@@ -2860,11 +2749,9 @@ describe("orca: files and editor (A-18)", () => {
     await openSrc();
     await askMove("src/main.rs");
     expect(await treeOrder()).toEqual(["src", "src/lib", "[field]", "target", "a.rs", "b.log"]);
-    // The name without its extension is selected: `main` of `src/main.rs`.
     expect(await moveField()).toEqual({ value: "src/main.rs", selected: [4, 8], label: "移動先のパス", placeholder: "", focused: true });
     await browser.keys("Escape");
     await waitForCount(".orca-file-new", 0);
-    // A folder's name is selected whole, and the folder stays open under the field.
     await askMove("src");
     expect(await treeOrder()).toEqual(["[field]", "src/lib", "src/main.rs", "target", "a.rs", "b.log"]);
     expect(await moveField()).toEqual({ value: "src", selected: [0, 3], label: "移動先のパス", placeholder: "", focused: true });
@@ -2875,7 +2762,6 @@ describe("orca: files and editor (A-18)", () => {
     const move = await mock("orca_file_move", null);
     const list = await mock("orca_files_list", dirOf("src", [["lib", true], ["renamed.rs", false]]));
     await askMove("src/main.rs");
-    // The keys replace the selected name.
     await browser.keys("renamed");
     await browser.keys("Enter");
     expect(await waitForCalls(move)).toEqual([{ path: HERE, from: "src/main.rs", to: "src/renamed.rs", environment: null }]);
@@ -2896,7 +2782,6 @@ describe("orca: files and editor (A-18)", () => {
     await setField("  src/new/deep/a.rs ");
     await browser.keys("Enter");
     expect(await waitForCalls(move)).toEqual([{ path: HERE, from: "a.rs", to: "src/new/deep/a.rs", environment: null }]);
-    // src/new and src/new/deep were never read: src is the nearest folder that was.
     expect((await waitForCalls(list, 2)).map((c) => (c as { dir: string }).dir)).toEqual(["", "src"]);
     await waitForCount(".orca-file-new", 0);
   });
@@ -2941,7 +2826,6 @@ describe("orca: files and editor (A-18)", () => {
     const move = await mock("orca_file_move", null);
     await askMove("a.rs");
     await setField("c.rs");
-    // The window is not the front one: the document says it has no focus.
     await browser.execute(() => {
       document.hasFocus = () => false;
       (document.activeElement as HTMLElement).blur();
@@ -3000,11 +2884,9 @@ describe("orca: files and editor (A-18)", () => {
     const list = await mock("orca_files_list", dirOf("", [["src", true], ["target", true], ["b.log", false]]));
     await dragRow("a.rs", "src");
     expect(await waitForCalls(move)).toEqual([{ path: HERE, from: "a.rs", to: "src/a.rs", environment: null }]);
-    // src is closed and was never read, so the root is what is read.
     expect(await waitForCalls(list)).toEqual([{ path: HERE, dir: "", ignored: false, environment: null }]);
     await waitForCount("#orca-files-tree .orca-file", 3);
     expect(await names()).toEqual(["src", "target", "b.log"]);
-    // The press that ended the drag opened no folder, and nothing of the drag is left.
     await expect(row("src")).toHaveAttribute("aria-expanded", "false");
     await expect($(".orca-file-drag")).not.toExist();
     expect(await dropMark("src")).toBeNull();
@@ -3024,13 +2906,11 @@ describe("orca: files and editor (A-18)", () => {
     expect(await dropMark("src")).toBe("true");
     expect(await dropMark("target")).toBeNull();
     expect(await dropMark("")).toBeNull();
-    // The pointer rests on src, which is closed: it opens, and is still the place of the drop.
     expect(await waitForCalls(list)).toEqual([{ path: HERE, dir: "src", ignored: false, environment: null }]);
     await expect(row("src")).toHaveAttribute("aria-expanded", "true");
     await waitForCount("#orca-files-tree .orca-file", 6);
     expect(await dropMark("src")).toBe("true");
     expect(await callsOf(move)).toEqual([]);
-    // A folder inside it is a place too.
     await pointer([["pointermove", "src/lib"]]);
     expect(await dropMark("src/lib")).toBe("true");
     expect(await dropMark("src")).toBeNull();
@@ -3058,7 +2938,6 @@ describe("orca: files and editor (A-18)", () => {
   it("does nothing for a row dropped on the folder it is in, on itself, inside itself, on a file and outside the tree", async () => {
     await openSrc();
     const move = await mock("orca_file_move", null);
-    // a.rs is in the root already, and src/main.rs in src.
     await pointer([
       ["pointerdown", "a.rs"],
       ["pointermove", "empty"],
@@ -3067,7 +2946,6 @@ describe("orca: files and editor (A-18)", () => {
     expect(await dropMark("")).toBeNull();
     await pointer([["pointerup", "empty"]]);
     await dragRow("src/main.rs", "src");
-    // A folder on itself and on a folder inside it.
     await dragRow("src", "src");
     await pointer([
       ["pointerdown", "src"],
@@ -3075,9 +2953,7 @@ describe("orca: files and editor (A-18)", () => {
     ]);
     expect(await dropMark("src/lib")).toBeNull();
     await pointer([["pointerup", "src/lib"]]);
-    // A file's row is no place.
     await dragRow("a.rs", "b.log");
-    // Escape ends a drag: the release after it moves nothing.
     await pointer([
       ["pointerdown", "a.rs"],
       ["pointermove", "src"],
@@ -3105,7 +2981,6 @@ describe("orca: files and editor (A-18)", () => {
     await setField("c.rs");
     await browser.keys("Enter");
     await waitForCalls(move);
-    // Typing while the move is on its way waits: nothing is saved to the path the file leaves.
     await type("// x\n");
     await browser.pause(400);
     expect(await callsOf(write)).toEqual([]);
@@ -3116,7 +2991,6 @@ describe("orca: files and editor (A-18)", () => {
     await waitForText("fn main() {}\n// x\n");
     expect(await waitForCalls(write)).toEqual([{ path: HERE, relative: "c.rs", content: "fn main() {}\n// x\n", crlf: false, signature: "sig-1", environment: null }]);
     await expect(stateText()).toHaveText("保存しました");
-    // The moved file is the one drawn as open.
     await expect(row("c.rs")).toHaveAttribute("data-open", "true");
   });
 

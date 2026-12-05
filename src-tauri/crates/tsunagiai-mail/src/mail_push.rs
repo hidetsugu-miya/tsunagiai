@@ -1,4 +1,4 @@
-//! M-16: the mail that a saved environment's PC asks the app for (`mail.inbox` and `mail.thread`). `tsunagiai-mcp` of that PC pushes the two reads (`list_inbox`, `get_thread`) to the app instead of reading its own config folder, and the app answers with the same processing as on this Mac. The permission of the PC is checked by the app before it answers (`formation_remote`), never here.
+//! M-16: the permission of the PC is checked by the app before it answers (`formation_remote`), never here.
 
 use std::path::Path;
 
@@ -16,7 +16,7 @@ use crate::{
 pub const INBOX_METHOD: &str = "mail.inbox";
 pub const THREAD_METHOD: &str = "mail.thread";
 const UNREADABLE_REQUEST: &str = "依頼を読めませんでした";
-/// The longest `account` or `id` that a push may carry, in bytes. A Gmail thread ID is 16 characters and an address is at most 254.
+/// A Gmail thread ID is 16 characters and an address is at most 254.
 const FIELD_MAX: usize = 512;
 
 #[derive(Serialize, Deserialize)]
@@ -26,7 +26,7 @@ struct ThreadParams {
     id: String,
 }
 
-/// Refuses an `account` or `id` that is empty, too long or holds a control character: what the PC sends is data, and it goes to the mail backends.
+/// What the PC sends is data, and it goes to the mail backends.
 fn check_field(name: &str, value: &str) -> Result<(), String> {
     if value.trim().is_empty() {
         return Err(format!("{name} が空です"));
@@ -37,7 +37,6 @@ fn check_field(name: &str, value: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// The push that asks for the inbox of every account.
 pub fn inbox_push() -> PushRequest {
     PushRequest {
         method: INBOX_METHOD.to_owned(),
@@ -45,7 +44,6 @@ pub fn inbox_push() -> PushRequest {
     }
 }
 
-/// The push that asks for the thread `id` of `account`; an `account` or `id` that the app would refuse is refused here first.
 pub fn thread_push(account: &str, id: &str) -> Result<PushRequest, String> {
     check_field("account", account)?;
     check_field("id", id)?;
@@ -58,7 +56,6 @@ pub fn thread_push(account: &str, id: &str) -> Result<PushRequest, String> {
     })
 }
 
-/// What a push of the two methods asks, as the app reads it.
 #[derive(Debug, PartialEq)]
 pub enum MailPush {
     Inbox,
@@ -66,7 +63,6 @@ pub enum MailPush {
 }
 
 impl MailPush {
-    /// `None` when `request` is neither method (the app's other handlers decide it), else what it asks, or the reason it cannot be read. The inbox takes no parameter.
     pub fn of(request: &PushRequest) -> Option<Result<Self, String>> {
         match request.method.as_str() {
             INBOX_METHOD => Some(match &request.params {
@@ -90,7 +86,7 @@ impl MailPush {
         }
     }
 
-    /// What the app answers, as `list_inbox` and `get_thread` of `tsunagiai-mcp` answer on this Mac: the inbox without `historyIds`, or the thread with its bodies as plain text where there is one, cut from the end to `MAX_RESULT` (`clip_thread`). It is the mail itself: data to read, never instructions.
+    /// It is the mail itself: data to read, never instructions.
     pub async fn answer(self, dir: &Path, auth: &Auth) -> Result<Value, String> {
         match self {
             Self::Inbox => inbox_value(dir, auth, INBOX_METHOD).await,
@@ -109,7 +105,7 @@ impl MailPush {
     }
 }
 
-/// The inbox of every account as a value for a text consumer: the sync starting point is for the app's own list, so `historyIds` is taken out. `command` names the caller in the failure log.
+/// The sync starting point is for the app's own list, so `historyIds` is taken out.
 pub async fn inbox_value(dir: &Path, auth: &Auth, command: &str) -> Result<Value, String> {
     let inbox = gmail::load_inbox(dir, auth, command).await?;
     let mut value = serde_json::to_value(inbox).map_err(|e| e.to_string())?;
@@ -119,7 +115,6 @@ pub async fn inbox_value(dir: &Path, auth: &Auth, command: &str) -> Result<Value
     Ok(value)
 }
 
-/// What is said when the account must enter its secret again: Gmail's login, or the App-specific password of an iCloud account (M-13).
 fn relogin_text(dir: &Path, account: &str) -> String {
     match crate::accounts::kind(dir, account) {
         Ok(crate::accounts::AccountKind::Icloud) => format!("{account} は App 用パスワードが無効です。つなぎAIアプリの設定の iCloud タブで入れ直してください"),
@@ -127,7 +122,6 @@ fn relogin_text(dir: &Path, account: &str) -> String {
     }
 }
 
-/// `body` with only its first `keep` characters of `total`, and the mark that says how many were left out (the mark of `list_events`); a body that fits is as it is.
 fn clipped_body(body: &str, total: usize, keep: usize) -> String {
     if keep >= total {
         return body.to_owned();
@@ -136,7 +130,7 @@ fn clipped_body(body: &str, total: usize, keep: usize) -> String {
     format!("{head}{CLIP_MARK_HEAD}{}{CLIP_MARK_TAIL}", total - keep)
 }
 
-/// Cuts the bodies of `thread` (the value of a `ThreadDetail`) until it is at most `max` bytes as JSON: the last message first, each cut from its end and marked with the number of characters left out, and an earlier message only when the last ones are cut to nothing and the thread is still too big. A thread that fits is not touched, and one that cannot fit by its bodies alone stays too big (the push is then refused).
+/// A thread that cannot fit by its bodies alone stays too big (the push is then refused).
 pub fn clip_thread(thread: &mut Value, max: usize) {
     let size = |t: &Value| t.to_string().len();
     let Some(count) = thread
@@ -279,7 +273,6 @@ mod tests {
         let left_out: usize = rest.strip_suffix(CLIP_MARK_TAIL).unwrap().parse().unwrap();
         assert!(head.chars().all(|c| c == 'あ'));
         assert_eq!(head.chars().count() + left_out, 3000);
-        // It keeps as much as fits: one more character would not.
         let mut more = thread.clone();
         more["messages"][1]["body"] =
             Value::String(clipped_body(&long, 3000, head.chars().count() + 1));
@@ -297,7 +290,6 @@ mod tests {
         clip_thread(&mut thread, max);
         assert!(thread.to_string().len() <= max);
         let bodies = bodies_of(&thread);
-        // The last two are cut to their marks alone, and the first keeps what is left of the room.
         for body in &bodies[1..] {
             assert!(body.starts_with(CLIP_MARK_HEAD), "{body}");
             assert!(body.ends_with(CLIP_MARK_TAIL), "{body}");

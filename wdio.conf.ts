@@ -2,7 +2,6 @@ import { existsSync, readFileSync } from "node:fs";
 import { createServer, type AddressInfo, type Server } from "node:net";
 import { resolve } from "node:path";
 
-// `npm run e2e:build` puts the E2E binary here; Windows adds .exe. The exit code of `wdio run` (non-zero on a failed spec) is the result `npm run e2e` answers.
 const binary = resolve("src-tauri/target/debug", process.platform === "win32" ? "tsunagiai.exe" : "tsunagiai");
 
 // `tauri dev` writes its binary to the same place, so tell the E2E build apart by its identifier (src-tauri/tauri.e2e.conf.json), which Tauri embeds in the binary.
@@ -46,12 +45,10 @@ const appCapability = (specs: { "wdio:specs": string[] } | { "wdio:exclude": str
   browserName: "tauri",
   "tauri:options": { application: binary },
   "wdio:maxInstances": 1,
-  // onPrepare fills in `embeddedPort`.
   "wdio:tauriServiceOptions": {} as { embeddedPort?: number },
   ...specs,
 });
 
-// `run-e2e.sh --only {name}` sets E2E_ONLY and runs `e2e/specs/{name}.e2e.ts` in one app, to run a failed spec again alone (`.agents/rules/e2e.md`).
 // It narrows the capabilities to one, so the spec runs once; `--spec` would run it in every capability.
 const only = process.env.E2E_ONLY;
 if (only !== undefined && !/^[a-z0-9][a-z0-9-]*$/.test(only)) throw new Error(`E2E_ONLY must be a spec name such as "inbox", got "${only}"`);

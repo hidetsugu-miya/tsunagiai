@@ -1,22 +1,16 @@
-//! A-18: the files of a worktree on the Orca screen: the list of its folders, and the text of a file read and saved by the editor.
-//! The calls are Orca's runtime (`files.readDir`, `files.read`, `files.writeIfUnchanged`, `files.createFile`, `files.createDir`, `files.delete`, `files.rename`, `git.checkIgnored`), on this machine over its unix socket and on a paired server over its WebSocket (the connection of A-10).
-//! The folder is answered from `files.readDir` alone, and what git ignores is asked after it (`orca_files_ignored`, `git.checkIgnored`), as Orca's own window does.
-//! What differs from HEAD is asked after it too (`orca_files_changes`, `git.status`): a file that is `modified`, `renamed` or `copied` is a change, one that is `untracked` or `added` is new, a `deleted` one marks nothing (it has no row, so a folder's mark would point at nothing), and a folder is what the files below it are. Those statuses were read in `git-status-porcelain-parser.js` in the `app.asar.unpacked` of Orca 1.4.x (a conflicted file has a status of its own, read as a change); it was not run against a real Orca.
-//! They are not a public interface of Orca: this was read in the `app.asar` of Orca 1.4.253 and tried on this machine's Orca. A token is in no log line, no error text and no return value, and the text of a file is in no log line.
+//! A-18: the files of a worktree on the Orca screen, read and written through Orca's runtime on this machine (its unix socket) and on a paired server (its WebSocket, the connection of A-10).
+//! Orca's calls are not a public interface: they were read in the `app.asar` of Orca 1.4.253 and tried on this machine's Orca, except where a line below says it was never run on a real Orca.
+//! A token is in no log line, no error text and no return value, and the text of a file, a subject, an author and a path are held in memory only and are in no log line.
+//! The folder is answered from `files.readDir` alone, and what git ignores (`git.checkIgnored`) and what differs from HEAD (`git.status`) are asked after it, as Orca's own window does.
+//! A `deleted` file marks nothing, because it has no row and a folder's mark would point at nothing. Those statuses were read in `git-status-porcelain-parser.js` in the `app.asar.unpacked` of Orca 1.4.x (a conflicted file has a status of its own, read as a change) and not run against a real Orca.
 //!
 //! A file is saved with `files.writeIfUnchanged`: Orca writes only when the disk still holds the text that was read, by a signature of it (`disk_signature`, the one of Orca's `disk-baseline-signature.js`), and answers `diskConflict` when it does not, so a file changed elsewhere is never overwritten.
 //! The editor holds the text with LF line ends (a lone CR would be a line end of its own there), so only a file with no CR or with a CRLF at every line end is opened (`line_ending`), and a CRLF file is written back with CRLF.
-//! The time of the automatic save is saved in `editor-settings.json` in the app config directory.
-//! The difference of a file from HEAD (A-24, `orca_file_diff`) is Orca's `git.diff` (`staged` false, `compareAgainstHead` true): the text at HEAD and the text in the working tree, which `orca_diff.rs` turns into rows.
-//! The branches of a worktree (`orca_local_branches`, `git.localBranches`) and the remote branches found by a text (`orca_remote_branches`, `repo.searchRefs` with `namespace` `remote`) are read here too, for the branch button of the file pane. The remote branches picked in the list are remembered for each repository of each Orca (`orca_branch_used`, `orca-branch-recent.json`), and `orca_remote_branches` puts them first when the text is empty.
-//! The branch of a worktree is switched here too (`orca_switch_branch`, `git.switchBranch`): a local or a remote branch, never a new one, and Orca's refusal is shown in its own words.
-//! The commits of a worktree (`orca_git_history`, `git.history`: HEAD first, the newest first, read `limit` at a time with `skip`, on the history that the token of the first answer pins) and the files a commit changed (`orca_commit_files`, `git.commitCompare`) are read here too, for the history of the file pane. Both only read; a subject, an author and a path are held in memory only and are in no log line. They were tried on this machine's Orca 1.4.258 over its unix socket (a saved environment was not tried).
-//! The difference of one file of a commit (`orca_commit_file_diff`, `git.commitDiff`: the text at the first parent and at the commit, in the shape of `git.diff`) is drawn as A-24's diff is (`parse_diff`). The text is held in memory only and is in no log line.
-//! A new file or folder is made in a folder of the tree (`orca_file_create`, `files.createFile` and `files.createDir`): Rust checks that the name is one name, and a name that is taken is refused (`files.createFile` never overwrites). They were read in the `app.asar` of Orca 1.4.258 and never run on a real Orca.
-//! Files and folders are deleted for good, several at once (`orca_files_delete`, `files.delete` for each, which skips the Trash and makes a path that is not there no error): Rust refuses the root of the worktree and a path that is not inside it, drops an entry that is under a folder that is deleted too, and stops at the first that fails. It was read in the `app.asar` of Orca 1.4.258 and never run on a real Orca.
-//! A file or a folder is moved or renamed inside the worktree (`orca_file_move`, `files.rename`, which does not overwrite: a target that is there is refused): Rust refuses the root, a path that is not inside the worktree, a target that is the source and a target inside the source. `files.rename` makes no folder, so when it answers `ENOENT` and the source is there (`files.stat`) the missing folders of the target are made one by one (`files.createDir`, which makes one level) and the rename is tried once more. A change of the case of the name alone goes through a temporary name in the same folder (two `files.rename`), because a disk that ignores case would have Orca refuse the target as taken. It was read in the `app.asar` of Orca 1.4.258 and never run on a real Orca.
-//! The scratchpad of A-29 is a file in `.orca/scratchpad` of a worktree (`orca_scratchpad_create`): the same `files.createFile`, and a name that is taken is answered as the existing file, not as a failure.
-//! A file is also copied to this PC (`download`): `files.stat` gives its size, then `files.readChunk` is called until `eof` (and never past the size), or `files.readPreview` once on a host that lacks either, and the bytes go to a temporary file beside the destination, which is moved onto it when all have come. It was tried on Orca 1.4.254 on this machine (a chunk may be at most 512 KiB). An image file (png, jpg, jpeg, gif or webp by the name) is read by the same `fetch_into` and answered as a `data:` URI for the picture of the editor (`orca_file_image`, `read_image`, prepared by `formation_image::prepare`, #1088). The same read (`fetch_into`) gives the bytes to the preview server of A-31 (`orca_preview.rs`), through a `Sink`.
+//! The commits of a worktree are read `limit` at a time with `skip`, on the history that the token of the first answer pins. They were tried on this machine's Orca 1.4.258 over its unix socket (a saved environment was not tried).
+//! `files.createFile` never overwrites, so a name that is taken is refused. `files.delete` skips the Trash and makes a path that is not there no error, so Rust refuses the root of the worktree and a path outside it, and stops at the first that fails.
+//! `files.rename` does not overwrite and makes no folder, so when it answers `ENOENT` and the source is there (`files.stat`) the missing folders of the target are made one by one (`files.createDir` makes one level) and the rename is tried once more. A change of the case of the name alone goes through a temporary name in the same folder, because a disk that ignores case would have Orca refuse the target as taken.
+//! The create, delete and rename calls were read in the `app.asar` of Orca 1.4.258 and never run on a real Orca.
+//! A download calls `files.stat` for the size, then `files.readChunk` until `eof` (and never past the size), or `files.readPreview` once on a host that lacks either, and the bytes go to a temporary file beside the destination, which is moved onto it when all have come. It was tried on Orca 1.4.254 on this machine (a chunk may be at most 512 KiB). `fetch_into` also gives the bytes to the image of the editor and to the preview server of A-31 (`orca_preview.rs`), through a `Sink`.
 
 use std::{
     cmp::Ordering,
@@ -50,18 +44,17 @@ use crate::{
 };
 
 const SETTINGS_FILE: &str = "editor-settings.json";
-/// The time of the automatic save: the range, the step and the first value, in milliseconds.
 const AUTOSAVE_MIN: u32 = 100;
 const AUTOSAVE_MAX: u32 = 3000;
 const AUTOSAVE_STEP: u32 = 100;
 const AUTOSAVE_DEFAULT: u32 = 1000;
-/// The most entries one `files.readDir` answers (Orca's page limit).
+/// Orca's page limit of `files.readDir`.
 pub const LIST_LIMIT: usize = 5000;
-/// The most paths one `git.checkIgnored` takes. `orca_files_ignored` takes as many as one list holds (`LIST_LIMIT`) and sends them in chunks of this size.
+/// The most paths one `git.checkIgnored` takes.
 const IGNORE_CHUNK: usize = 2000;
 /// The most bytes of a file the editor opens or saves. Orca reads 512 KiB at most, and a larger frame closes the WebSocket of a paired server (it takes 1 MiB), so a text is kept well under both.
 pub const MAX_TEXT: usize = 384 * 1024;
-/// The longest relative path, in bytes (the limit of a path on the file systems Orca runs on).
+/// The limit of a path, in bytes, on the file systems Orca runs on.
 pub const MAX_PATH: usize = 4096;
 /// The bytes one `files.readChunk` asks for (the size Orca's own client reads at a time; Orca refuses more than 512 KiB).
 const CHUNK: usize = 384 * 1024;
@@ -69,16 +62,13 @@ const CHUNK: usize = 384 * 1024;
 const MAX_NAME: usize = 255;
 /// What the name of the temporary file adds to the name of the destination: the `.` before, the `.{n}` of a retry (n below `TEMP_TRIES`) and the `.part` after.
 const TEMP_AFFIX: usize = 1 + 4 + 5;
-/// How many names of a temporary file are tried before the download gives up.
 const TEMP_TRIES: u32 = 1000;
 const DIFF_TOO_LARGE: &str = "差分が大きすぎて表示できません";
-/// The folder of the scratchpad files (A-29), from the worktree.
 const SCRATCHPAD_DIR: &str = ".orca/scratchpad";
 pub const BAD_NAME: &str = "名前が正しくありません";
 pub const NAME_TAKEN: &str = "同じ名前があります";
 pub const NOT_CREATED: &str = "作成できませんでした";
 pub const NOT_DELETED: &str = "削除できませんでした";
-/// The message for a delete of nothing.
 const NOTHING_TO_DELETE: &str = "削除するものがありません";
 pub const NOT_MOVED: &str = "移動できませんでした";
 pub const SAME_PLACE: &str = "移動先が元の場所と同じです";
@@ -93,28 +83,21 @@ const UPDATE_ORCA: &str =
     "この Orca は、ブランチの切り替えに対応していません。Orca を更新してください";
 const NOT_HISTORY: &str = "コミットの一覧を読めません";
 const NOT_COMMIT_FILES: &str = "コミットの変更ファイルを読めません";
-/// The most commits one `git.history` answers (Orca refuses a `limit` above it).
+/// Orca refuses a `limit` of `git.history` above it.
 const HISTORY_MAX: u32 = 200;
-/// The most files of one commit that are returned (a page of `files.readDir` holds as many); `OrcaCommitFiles::total` says how many the commit changed.
+/// As many as a page of `files.readDir` holds.
 const COMMIT_FILES_MAX: usize = LIST_LIMIT;
-/// The most remote branches one search asks for (the number of Orca's own branch picker).
+/// The number of Orca's own branch picker.
 const BRANCH_LIMIT: u32 = 50;
-/// The longest text of a search, in bytes (Orca's limit for a search text).
+/// Orca's limit for a search text, in bytes.
 const MAX_QUERY: usize = 2048;
-/// The longest repository id, in bytes.
 const MAX_REPO: usize = 256;
-/// The longest remote branch name that is remembered, in bytes.
 const MAX_BRANCH_NAME: usize = 512;
-/// The file of the remote branches picked in the list of branches (A-25), in the app config directory.
 const RECENT_FILE: &str = "orca-branch-recent.json";
-/// How many remote branches are remembered for one repository of one Orca, which is how many the list shows first.
 const RECENT_BRANCHES: usize = 5;
-/// How many repositories (of one Orca each) are remembered; the ones picked from longest ago are dropped, so the file does not grow without end.
+/// The ones picked from longest ago are dropped, so the file does not grow without end.
 const RECENT_PAIRS: usize = 50;
 
-// ---- what the screen gets ----
-
-/// An entry of a folder. `path` is relative to the worktree, and `ignored` is whether git ignores it (Orca draws such an entry faint and in italics). `icon` is the name of the icon of a file of a kind that has one (`orca_icon.rs`), none for a folder and for a kind with none.
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -137,7 +120,6 @@ pub enum OrcaGitMark {
     New,
 }
 
-/// An entry that differs from HEAD. `path` is relative to the worktree, as the path that was asked for.
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -146,7 +128,7 @@ pub struct OrcaGitChange {
     pub mark: OrcaGitMark,
 }
 
-/// A folder: its entries, the folders first and each group in natural order of the names, and how many it holds (more than the entries when Orca's page was full).
+/// `total` is more than the entries when Orca's page was full.
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -155,7 +137,7 @@ pub struct OrcaDir {
     pub total: u32,
 }
 
-/// A file, or a folder with what is in it (`folder`), that the file pane deletes (A-18): `relative` is its path from the worktree. It comes from the page, and what is deleted is what `delete_plan` makes of the list.
+/// It comes from the page, so what is deleted is what `delete_plan` makes of the list.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -164,7 +146,7 @@ pub struct OrcaDeleteEntry {
     pub folder: bool,
 }
 
-/// What a delete of several entries did (A-18): the entries that are gone, in the order they were deleted, and the message of the one that failed (the delete stops there, so the entries after it are untouched).
+/// The delete stops at the first failure, so the entries after it are untouched.
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -173,7 +155,6 @@ pub struct OrcaDeleted {
     pub error: Option<String>,
 }
 
-/// The text of a file for the editor, with LF line ends (`crlf` says the file has CRLF, which the write brings back), and the signature of the text as the disk holds it.
 /// `language` is the name Orca's editor gives the file (A-21), which the editor takes its grammar by.
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
@@ -185,7 +166,6 @@ pub struct OrcaFileText {
     pub language: String,
 }
 
-/// The difference of a file from HEAD for the diff tab (A-24): the lines of HEAD and of the working tree (LF, no line end; the rows hold the numbers of the lines), the rows of the side by side view and of the inline view, the blocks of changes, and the language of the file as `OrcaFileText` has it.
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -200,7 +180,7 @@ pub struct OrcaFileDiff {
     pub highlight: Option<String>,
 }
 
-/// A local branch of a worktree: `current` is the one checked out in it, and `in_use` is whether another worktree has it checked out (git cannot switch to it).
+/// `in_use`: another worktree has it checked out, and git cannot switch to it.
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -228,7 +208,6 @@ pub struct OrcaRemoteBranch {
 #[serde(rename_all = "camelCase")]
 pub struct OrcaGitWorktree {
     pub path: String,
-    /// The name of its folder.
     pub name: String,
     /// The git branch it is on (without `refs/heads/`; empty for a detached HEAD).
     pub git_branch: String,
@@ -245,7 +224,7 @@ pub struct OrcaBranchSwitched {
     pub warning: Option<String>,
 }
 
-/// A commit of the history: the full id and the short one, the first line of the message, the author's name, the time of the commit in milliseconds since the epoch, and the ids of its parents (the first one is the side a merge is read against).
+/// The first of the parents is the side a merge is read against.
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -285,7 +264,6 @@ pub enum OrcaCommitFileStatus {
     Copied,
 }
 
-/// A file a commit changed: `old_path` is where a renamed or copied file came from, and the numbers of lines added and removed are none for a binary file.
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -298,7 +276,6 @@ pub struct OrcaCommitFile {
     pub removed: Option<u32>,
 }
 
-/// The files a commit changed against its first parent (`parent_id`, none for the first commit of the history), at most `COMMIT_FILES_MAX` of them; `total` is how many it changed.
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -321,7 +298,7 @@ pub enum OrcaSaveState {
     NotUtf8,
 }
 
-/// The answer to the making of a scratchpad file (A-29): its path from the worktree, and whether the file was there already (nothing was written then).
+/// Nothing was written when the file was there already.
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -339,32 +316,24 @@ pub struct OrcaSaved {
     pub signature: String,
 }
 
-/// The settings of the editor (the card of the settings screen).
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
 #[serde(rename_all = "camelCase")]
 pub struct EditorSettings {
-    /// How long after the typing stops the file is saved, in milliseconds.
     pub autosave_ms: u32,
-    /// The least time `autosave_ms` can be, in milliseconds.
     pub autosave_min: u32,
-    /// The greatest time `autosave_ms` can be, in milliseconds.
     pub autosave_max: u32,
-    /// The step of `autosave_ms`, in milliseconds.
     pub autosave_step: u32,
 }
 
-/// What `editor-settings.json` holds.
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct StoredSettings {
     autosave_ms: u32,
 }
 
-// ---- paths ----
-
-/// A path relative to the worktree that Orca may be asked for: no blank (`allow_empty` lets the worktree's own folder through), no control character, nothing absolute, no `.` or `..` element and no empty one.
+/// `allow_empty` lets the worktree's own folder through.
 pub fn check_relative(relative: &str, allow_empty: bool) -> Result<(), String> {
     if relative.is_empty() {
         return if allow_empty {
@@ -394,7 +363,6 @@ pub fn check_written(relative: &str, allow_empty: bool) -> Result<(), String> {
     Ok(())
 }
 
-/// The path of the entry `name` in the folder `dir` (both relative to the worktree; the worktree's own folder is the empty one).
 fn join(dir: &str, name: &str) -> String {
     if dir.is_empty() {
         name.to_owned()
@@ -403,7 +371,6 @@ fn join(dir: &str, name: &str) -> String {
     }
 }
 
-/// The name of a new file or folder: one name, trimmed, that is not empty, `.` or `..`, holds no `/`, `\` or control character, and is at most 255 bytes.
 pub fn check_new_name(name: &str) -> Result<&str, String> {
     let name = name.trim();
     let bad = name.is_empty()
@@ -419,7 +386,6 @@ pub fn check_new_name(name: &str) -> Result<&str, String> {
     }
 }
 
-/// The path from the worktree of the new entry `name` in the folder `dir` (the worktree's own folder is the empty one), when both are fit to ask Orca for.
 fn new_relative(dir: &str, name: &str) -> Result<String, String> {
     check_written(dir, true)?;
     let relative = join(dir, check_new_name(name)?);
@@ -427,7 +393,6 @@ fn new_relative(dir: &str, name: &str) -> Result<String, String> {
     Ok(relative)
 }
 
-/// The source and the target of a move (both relative to the worktree): each is a path inside the worktree and not its root, the source holds no `\` (`check_written`), no part of the target holds a `\` or is over 255 bytes, the target is not the source, and it is not inside the source (a folder cannot go into itself).
 fn check_move(from: &str, to: &str) -> Result<(), String> {
     check_written(from, false)?;
     check_relative(to, false)?;
@@ -448,8 +413,6 @@ fn check_move(from: &str, to: &str) -> Result<(), String> {
     }
     Ok(())
 }
-
-// ---- the list ----
 
 /// The order of Orca's file list: a number inside a name counts by its value (`2` before `10`), other characters by their lower case, and a tie by the plain order of the names.
 pub fn natural_cmp(a: &str, b: &str) -> Ordering {
@@ -486,7 +449,6 @@ pub fn natural_cmp(a: &str, b: &str) -> Ordering {
     }
 }
 
-/// The folders first, then the files, each group in natural order.
 fn sort_entries(entries: &mut [OrcaFileEntry]) {
     entries.sort_by(|a, b| {
         b.is_directory
@@ -495,7 +457,7 @@ fn sort_entries(entries: &mut [OrcaFileEntry]) {
     });
 }
 
-/// The entries of an answer of `files.readDir` (the bare array of an old Orca, or a page `{entries, total, hasMore}`) in `dir`, and how many the folder holds. An entry with no usable name is left out.
+/// An old Orca answers a bare array, a newer one a page `{entries, total, hasMore}`. An entry with no usable name is left out.
 pub fn parse_dir(result: &Value, dir: &str) -> Result<(Vec<OrcaFileEntry>, u32), String> {
     let list = result
         .as_array()
@@ -525,7 +487,7 @@ pub fn parse_dir(result: &Value, dir: &str) -> Result<(Vec<OrcaFileEntry>, u32),
     Ok((entries, total))
 }
 
-/// The paths of `paths` that git ignores, in the order they were asked in. A failed check (a folder that is no repository) marks nothing: the list is still the list. Only a path that was asked for can be answered.
+/// A failed check (a folder that is no repository) marks nothing: the list is still the list. Only a path that was asked for can be answered.
 async fn ignored_in(rpc: &mut impl Rpc, path: &str, paths: &[String]) -> Vec<String> {
     let mut ignored = HashSet::new();
     for chunk in paths.chunks(IGNORE_CHUNK) {
@@ -554,7 +516,6 @@ async fn ignored_in(rpc: &mut impl Rpc, path: &str, paths: &[String]) -> Vec<Str
         .collect()
 }
 
-/// The paths `orca_files_ignored` and `orca_files_changes` are asked about: as many as a list holds at most, each a path inside the worktree (the checks of a file's path).
 fn check_ignore_paths(paths: &[String]) -> Result<(), String> {
     if paths.len() > LIST_LIMIT {
         return Err(format!("一度に調べられるのは {LIST_LIMIT} 件までです"));
@@ -562,7 +523,7 @@ fn check_ignore_paths(paths: &[String]) -> Result<(), String> {
     paths.iter().try_for_each(|p| check_relative(p, false))
 }
 
-/// The mark of one entry of `git.status`: Orca's `untracked` and `added` are new, every other status (`modified`, `renamed`, `copied`, and the one a conflict has) is a change. `deleted` is not asked here: `changes_in` skips it.
+/// `deleted` is not asked here: `changes_in` skips it.
 fn mark_of_status(status: &str) -> OrcaGitMark {
     match status {
         "untracked" | "added" => OrcaGitMark::New,
@@ -570,7 +531,7 @@ fn mark_of_status(status: &str) -> OrcaGitMark {
     }
 }
 
-/// The marks of `paths` (entries of one list, relative to the worktree) from the answer of `git.status` (its `entries`, each with a `status` and a `path`). A path is marked by the entries at it and under it, except an entry that is `deleted`, which marks nothing (the file has no row, so a folder's mark would point at nothing), and a modified, added, renamed or copied entry of a path that has a `deleted` entry too (git's `MD` and `AD`: staged and then deleted from the working tree), which marks nothing either; a path that has an untracked entry too is `New` by that entry: a file by its own entries (`New` as soon as one of them is untracked or added, so a file that was added and edited again, git's `AM`, is `New`), a folder by the files below it, and `Changed` wins when both kinds are there. An untracked folder that git does not list file by file (its entry ends in `/`) marks everything under it `New`. A path with no difference is not in the answer, and the answer is in the order of `paths`. An answer with no `entries` marks nothing.
+/// A path is marked by the entries at it and under it. Git's `MD` and `AD` (staged and then deleted from the working tree) mark nothing, and a file that was added and edited again (`AM`) is `New`. An untracked folder that git does not list file by file (its entry ends in `/`) marks everything under it `New`.
 fn changes_in(status: &Value, paths: &[String]) -> Vec<OrcaGitChange> {
     let mut marks: HashMap<&str, OrcaGitMark> = HashMap::new();
     let mut new_folders: HashSet<&str> = HashSet::new();
@@ -639,7 +600,7 @@ fn changes_in(status: &Value, paths: &[String]) -> Vec<OrcaGitChange> {
         .collect()
 }
 
-/// The entries of `paths` that differ from HEAD, from `git.status` of the worktree at `path`. A failed call (a folder that is no repository) marks nothing: the list is still the list.
+/// A failed call (a folder that is no repository) marks nothing: the list is still the list.
 async fn changes_of(rpc: &mut impl Rpc, path: &str, paths: &[String]) -> Vec<OrcaGitChange> {
     if paths.is_empty() {
         return Vec::new();
@@ -653,7 +614,6 @@ async fn changes_of(rpc: &mut impl Rpc, path: &str, paths: &[String]) -> Vec<Orc
     }
 }
 
-/// The message of a failed read of the files.
 fn reason(error: CallError) -> String {
     if error.detail.starts_with("ENOENT") {
         NOT_FOUND.into()
@@ -668,7 +628,7 @@ fn reason(error: CallError) -> String {
     }
 }
 
-/// The entries of `dir`, from `files.readDir` alone, at most `limit` of them (the file pane asks for `LIST_LIMIT`). `ignored` is whether git ignores the folder `dir` itself: what it holds is then ignored too, and every entry is marked so. Otherwise no entry is marked, and `orca_files_ignored` is asked after it.
+/// `ignored` is whether git ignores the folder `dir` itself: what it holds is then ignored too, and every entry is marked so.
 pub async fn list(
     rpc: &mut impl Rpc,
     path: &str,
@@ -690,8 +650,6 @@ pub async fn list(
     }
     Ok(OrcaDir { entries, total })
 }
-
-// ---- the text ----
 
 /// Orca's signature of a text (`getDiskBaselineSignature`): two FNV lanes over the UTF-16 code units, and their count, each in lower case hex. Orca compares it with the text on the disk before it writes.
 fn disk_signature(text: &str) -> String {
@@ -720,12 +678,10 @@ fn line_ending(text: &str) -> Result<bool, String> {
     }
 }
 
-/// The refusal of a file that is larger than the editor takes.
 pub fn too_large() -> String {
     format!("{} KiB を超えるファイルは開けません", MAX_TEXT / 1024)
 }
 
-/// The text the editor gets from an answer of `files.read`: Orca's reply must be the whole file, as text, in the size the editor takes.
 fn parse_text(result: &Value, relative: &str) -> Result<OrcaFileText, String> {
     let too_big = result["byteLength"]
         .as_u64()
@@ -744,7 +700,6 @@ fn parse_text(result: &Value, relative: &str) -> Result<OrcaFileText, String> {
     editor_text(content, relative, disk_signature(content))
 }
 
-/// The text of the file `relative` for the editor, from the text the disk holds (`content`, with one kind of line end) and the signature of it.
 pub fn editor_text(
     content: &str,
     relative: &str,
@@ -775,9 +730,7 @@ pub async fn read(rpc: &mut impl Rpc, path: &str, relative: &str) -> Result<Orca
     parse_text(&answer, relative)
 }
 
-// ---- the diff ----
-
-/// The diff tab's data from an answer of `git.diff`: the text at HEAD against the text in the working tree. An answer for a binary file, one Orca marks as too large to draw, a side the editor would not take (over `MAX_TEXT`) or a side that is not UTF-8 is refused with the reason, and no text is returned. A file that is not in the working tree any more (`modifiedDeleted`) is its HEAD text against nothing, and one that git does not know has no text at HEAD.
+/// A file that is not in the working tree any more (`modifiedDeleted`) is its HEAD text against nothing, and one that git does not know has no text at HEAD.
 fn parse_diff(result: &Value, relative: &str) -> Result<OrcaFileDiff, String> {
     let marked = |key: &str| !matches!(result[key], Value::Null | Value::Bool(false));
     if result["kind"] == "binary"
@@ -824,7 +777,6 @@ fn parse_diff(result: &Value, relative: &str) -> Result<OrcaFileDiff, String> {
     })
 }
 
-/// Asks Orca for the file's text at HEAD and in the working tree.
 async fn git_diff(rpc: &mut impl Rpc, path: &str, relative: &str) -> Result<Value, String> {
     rpc.call(
         "git.diff",
@@ -850,7 +802,6 @@ fn save_state(result: &Value) -> OrcaSaveState {
     }
 }
 
-/// The text as it goes to the disk: with the file's own line ends.
 pub fn disk_text(content: &str, crlf: bool) -> String {
     if crlf {
         content.replace('\n', "\r\n")
@@ -859,7 +810,7 @@ pub fn disk_text(content: &str, crlf: bool) -> String {
     }
 }
 
-/// Saves `content` over the text whose signature is `signature`. A host that lacks `files.writeIfUnchanged` answers `method_not_found`, and nothing is written then.
+/// A host that lacks `files.writeIfUnchanged` answers `method_not_found`, and nothing is written then.
 async fn write(
     rpc: &mut impl Rpc,
     path: &str,
@@ -908,9 +859,7 @@ async fn write(
     })
 }
 
-// ---- the new file or folder ----
-
-/// The message of a failed create: a name that is taken (`EEXIST` of a file, "already exists" of a folder) is said so, anything else as a failed read is.
+/// A name that is taken is `EEXIST` for a file and "already exists" for a folder.
 fn create_reason(error: CallError) -> String {
     if taken(&error) {
         NAME_TAKEN.into()
@@ -919,7 +868,7 @@ fn create_reason(error: CallError) -> String {
     }
 }
 
-/// Makes the file or folder `relative` (checked by `new_relative`) with `files.createFile` or `files.createDir`, and answers its path. Orca makes the missing folders of a file, never overwrites one, and answers `{ok: true}`.
+/// Orca makes the missing folders of a file, never overwrites one, and answers `{ok: true}`.
 async fn create(
     rpc: &mut impl Rpc,
     path: &str,
@@ -945,7 +894,7 @@ async fn create(
     Ok(relative.to_owned())
 }
 
-/// Deletes the file or, with `folder`, the folder and everything in it, `relative` (checked by `check_written`, never empty) with `files.delete`: `recursive` is the folder's alone. Orca deletes for good, and a path that is not there is no error.
+/// Orca deletes for good, and a path that is not there is no error.
 async fn delete(
     rpc: &mut impl Rpc,
     path: &str,
@@ -970,7 +919,7 @@ async fn delete(
     Ok(())
 }
 
-/// What a delete of `entries` deletes: every path is checked as `delete` takes it (never empty, none outside the worktree, no `\`), a path named twice is one (a folder if either says so), and an entry under a folder that is deleted too is dropped, because the folder takes it along. The order of the rest is the order given. A list with nothing in it is refused.
+/// A path named twice is one (a folder if either says so), and an entry under a folder that is deleted too is dropped, because the folder takes it along.
 fn delete_plan(entries: &[OrcaDeleteEntry]) -> Result<Vec<OrcaDeleteEntry>, String> {
     if entries.is_empty() {
         return Err(NOTHING_TO_DELETE.into());
@@ -986,7 +935,6 @@ fn delete_plan(entries: &[OrcaDeleteEntry]) -> Result<Vec<OrcaDeleteEntry>, Stri
     let mut plan: Vec<OrcaDeleteEntry> = Vec::new();
     let mut at: HashMap<&str, usize> = HashMap::new();
     for entry in entries {
-        // The folders above the path are its prefixes that end before a `/`.
         let inside = entry
             .relative
             .match_indices('/')
@@ -1005,7 +953,7 @@ fn delete_plan(entries: &[OrcaDeleteEntry]) -> Result<Vec<OrcaDeleteEntry>, Stri
     Ok(plan)
 }
 
-/// Deletes the entries of `plan` one after another and stops at the first that fails: the answer holds the ones that are gone and that failure's message, so the page draws what changed and says why the rest did not.
+/// The answer holds the ones that are gone and the message of the one that failed, so the page draws what changed and says why the rest did not.
 async fn delete_all(
     rpc: &mut impl Rpc,
     path: &str,
@@ -1030,15 +978,12 @@ async fn delete_all(
     }
 }
 
-// ---- the move ----
-
 /// Whether a failed call says that a name is taken (`EEXIST`, or Orca's own "already exists").
 fn taken(error: &CallError) -> bool {
     let detail = error.detail.to_lowercase();
     detail.contains("eexist") || detail.contains("already exists")
 }
 
-/// One `files.rename` of `from` to `to`.
 async fn rename(
     rpc: &mut impl Rpc,
     path: &str,
@@ -1065,7 +1010,7 @@ async fn rename(
     Ok(())
 }
 
-/// Makes the folders on the way to `to` that are missing, from the worktree down, one `files.createDir` for each (it makes one level and refuses a name that is there, which is no failure here). Answers whether one was made.
+/// `files.createDir` makes one level and refuses a name that is there, which is no failure here.
 pub async fn make_parents(
     rpc: &mut impl Rpc,
     path: &str,
@@ -1098,7 +1043,6 @@ fn rename_reason(error: CallError) -> String {
     }
 }
 
-/// Whether `to` is `from` with only the case of its name changed, in the same folder (`a.md` to `A.md`).
 fn case_only(from: &str, to: &str) -> bool {
     let (from_dir, from_name) = from.rsplit_once('/').unwrap_or(("", from));
     let (to_dir, to_name) = to.rsplit_once('/').unwrap_or(("", to));
@@ -1128,7 +1072,7 @@ async fn rename_case(
     Ok(())
 }
 
-/// Moves `from` to `to` (both checked by `check_move`) with `files.rename`, which never overwrites: a target that is there is said so. A change of the case of the name alone is `rename_case`. Orca's rename makes no folder, so on `ENOENT` the source is looked for (`files.stat`): when it is gone that is said and nothing is made; else the missing folders of the target are made and the rename is tried once more; when none was missing nothing is tried again. A `files.stat` that fails any other way does not stop the move.
+/// On `ENOENT` the source is looked for (`files.stat`): when it is gone that is said and nothing is made; else the missing folders of the target are made and the rename is tried once more; when none was missing nothing is tried again. A `files.stat` that fails any other way does not stop the move.
 async fn move_entry(
     rpc: &mut impl Rpc,
     path: &str,
@@ -1163,7 +1107,7 @@ async fn move_entry(
         .map_err(rename_reason)
 }
 
-/// Makes the scratchpad file `name` in `.orca/scratchpad` (Orca makes the folder when it is missing). A name that is taken is no failure: the file is the existing one, and `existed` says so.
+/// Orca makes the folder when it is missing. A name that is taken is no failure: the file is the existing one, and `existed` says so.
 async fn create_scratchpad(
     rpc: &mut impl Rpc,
     path: &str,
@@ -1183,8 +1127,6 @@ async fn create_scratchpad(
         Err(reason) => Err(reason),
     }
 }
-
-// ---- the download ----
 
 /// The bytes and the end of an answer of `files.readChunk`: `{contentBase64, bytesRead, eof}`, where the decoded bytes must be as many as `bytesRead` and no more than were asked for. The text of a bad answer holds none of its bytes.
 fn parse_chunk(result: &Value, length: usize) -> Result<(Vec<u8>, bool), String> {
@@ -1233,7 +1175,6 @@ async fn on_disk<T: Send + 'static>(
         .map_err(|_| "この PC にファイルを書けません".to_owned())?
 }
 
-/// The temporary file being written, shared with the threads that write it.
 type Out = Arc<Mutex<std::fs::File>>;
 
 /// Where the bytes of a file that is read go, in the order they are read: the temporary file of a download, or the answer of the preview server (A-31). `total` is how many bytes the whole file has, as far as the read knows (the size `files.stat` gave, or the length of a preview).
@@ -1255,7 +1196,6 @@ impl Sink for Out {
     }
 }
 
-/// The whole file by one `files.readPreview`, written to `out`. Answers the size.
 async fn fetch_preview(
     rpc: &mut impl Rpc,
     path: &str,
@@ -1276,7 +1216,7 @@ async fn fetch_preview(
     Ok(length)
 }
 
-/// The size of the file `relative` of the worktree at `path`, by `files.stat`; `None` on a host that lacks `files.stat`.
+/// `None` on a host that lacks `files.stat`.
 pub async fn stat_size(
     rpc: &mut impl Rpc,
     path: &str,
@@ -1295,7 +1235,7 @@ pub async fn stat_size(
     }
 }
 
-/// Reads the file `relative` of the worktree at `path` and writes it to `out`. `files.stat` gives the size first, and the reading stops with an error when Orca sends more than that, so an Orca that never says `eof` cannot fill the disk. Then `files.readChunk` is called, `CHUNK` bytes at a time until `eof`. A host that lacks `files.stat`, or answers `method_not_found` to the first `files.readChunk`, has the file read whole with `files.readPreview` (a host that lacks `files.stat` has no size to hold the preview to). Answers the size.
+/// `files.stat` gives the size first, and the reading stops with an error when Orca sends more than that, so an Orca that never says `eof` cannot fill the disk. A host that lacks `files.stat`, or answers `method_not_found` to the first `files.readChunk`, has the file read whole with `files.readPreview` (a host that lacks `files.stat` has no size to hold the preview to).
 pub async fn fetch_into(
     rpc: &mut impl Rpc,
     path: &str,
@@ -1342,7 +1282,6 @@ pub async fn fetch_into(
     }
 }
 
-/// `text` cut to at most `max` bytes, at the boundary of a character.
 fn cut(text: &str, max: usize) -> &str {
     let mut end = text.len().min(max);
     while !text.is_char_boundary(end) {
@@ -1351,7 +1290,7 @@ fn cut(text: &str, max: usize) -> &str {
     &text[..end]
 }
 
-/// The `attempt`th name of the temporary file beside `dest`, in the same folder so that the move onto `dest` is a rename: `.{name}.part`, then `.{name}.{attempt}.part`, with `name` cut so that the whole name fits `MAX_NAME`.
+/// In the same folder as `dest`, so that the move onto `dest` is a rename, with `name` cut so that the whole name fits `MAX_NAME`.
 fn temp_path(dest: &Path, attempt: u32) -> Result<PathBuf, String> {
     let name = dest
         .file_name()
@@ -1383,7 +1322,7 @@ fn create_temp(dest: &Path) -> Result<(std::fs::File, PathBuf), String> {
     Err("保存先に一時ファイルを作れません".into())
 }
 
-/// Copies the file `relative` of the worktree at `path` to `dest` on this PC, and answers its size in bytes. `dest` is written whole or not at all: the bytes go to a temporary file in its folder (a new file, never one that was there), which is moved onto `dest` when every chunk has come, and is deleted when anything fails (an old `dest` stays as it was). `dest` is not checked here: the caller gives it, never the page.
+/// `dest` is written whole or not at all: the bytes go to a temporary file in its folder (a new file, never one that was there), which is moved onto `dest` when every chunk has come, and is deleted when anything fails (an old `dest` stays as it was). `dest` is not checked here: the caller gives it, never the page.
 pub async fn download(
     rpc: &mut impl Rpc,
     path: &str,
@@ -1419,17 +1358,14 @@ pub async fn download(
     done
 }
 
-// ---- the image ----
-
 /// The most bytes of an image file that is read to be shown (it is made smaller before it goes to the screen, `formation_image::prepare`).
 const IMAGE_READ_LIMIT: u64 = formation_image::FILE_LIMIT;
 
-/// The type of an image that the editor shows, by the extension of `relative` (any case): png, jpg, jpeg, gif and webp. An SVG is text and the editor opens it as text; any other file is no image.
+/// An SVG is text and the editor opens it as text; any other file is no image.
 pub fn image_mime(relative: &str) -> Option<&'static str> {
     formation_image::mime_of(relative).filter(|mime| *mime != "image/svg+xml")
 }
 
-/// The bytes of an image that are read, kept in memory up to `IMAGE_READ_LIMIT`.
 struct Gathered(Vec<u8>);
 
 impl Sink for Gathered {
@@ -1449,7 +1385,7 @@ impl Sink for Gathered {
     }
 }
 
-/// The image `relative` of the worktree at `path` as a `data:` URI for the editor (A-18). It is read as a download reads it (`fetch_into`) and prepared as the images of a decision page are (`formation_image::prepare`: as it is up to 3 MiB, else a JPEG that fits, and a picture of too many pixels is refused). A file with no image extension is refused before anything is read.
+/// Prepared as the images of a decision page are (`formation_image::prepare`: as it is up to 3 MiB, else a JPEG that fits, and a picture of too many pixels is refused). A file with no image extension is refused before anything is read.
 pub async fn read_image(rpc: &mut impl Rpc, path: &str, relative: &str) -> Result<String, String> {
     let mime = image_mime(relative).ok_or("画像のファイルではありません")?;
     let mut gathered = Gathered(Vec::new());
@@ -1458,9 +1394,7 @@ pub async fn read_image(rpc: &mut impl Rpc, path: &str, relative: &str) -> Resul
     Ok(formation_image::data_uri(image.mime, &image.bytes))
 }
 
-// ---- the branches ----
-
-/// The local branches of an answer of `git.localBranches` (`{current, branches, committedAt, worktreePaths}`) for the worktree at `path`: the current one first, then the newest commit first. `worktreePaths` names the worktree that has a branch checked out; one other than `path` makes the branch `in_use`.
+/// `worktreePaths` names the worktree that has a branch checked out; one other than `path` makes the branch `in_use`.
 fn parse_local_branches(result: &Value, path: &str) -> Result<Vec<OrcaLocalBranch>, String> {
     let list = result["branches"].as_array().ok_or(NOT_BRANCHES)?;
     let here = path.trim_end_matches('/');
@@ -1533,7 +1467,7 @@ fn parse_remote_branches(result: &Value) -> Result<Vec<OrcaRemoteBranch>, String
     }
 }
 
-/// The arguments of `repo.searchRefs`: the repository by its id (`id:`, so that a name or a path never matches), the text, and the remote branches only.
+/// The repository is given by its id (`id:`), so that a name or a path never matches.
 fn remote_params(repo: &str, query: &str) -> Value {
     json!({"repo": format!("id:{repo}"), "query": query, "limit": BRANCH_LIMIT, "namespace": "remote"})
 }
@@ -1557,7 +1491,6 @@ struct DetectedWorktree {
     host_id: String,
 }
 
-/// The name of the folder of `path`: its last part, without a trailing `/`.
 fn folder_name(path: &str) -> &str {
     path.trim_end_matches('/')
         .rsplit('/')
@@ -1565,7 +1498,7 @@ fn folder_name(path: &str) -> &str {
         .unwrap_or(path)
 }
 
-/// The worktrees of an answer of `worktree.detectedList` (`{worktrees: [{path, branch, hostId, isBare}]}`), in Orca's order. A worktree with no path, a bare one and one on an SSH host are left out. `git_only` is true for the path that `listed` (the paths of Orca's own list for the repository) lacks.
+/// A worktree with no path, a bare one and one on an SSH host are left out. `git_only` is true for the path that `listed` (the paths of Orca's own list for the repository) lacks.
 fn parse_git_worktrees(result: &Value, listed: &[String]) -> Result<Vec<DetectedWorktree>, String> {
     let list = result["worktrees"].as_array().ok_or(NOT_WORKTREES)?;
     Ok(list
@@ -1590,7 +1523,7 @@ fn parse_git_worktrees(result: &Value, listed: &[String]) -> Result<Vec<Detected
         .collect())
 }
 
-/// The arguments of `worktree.detectedList`: the repository by its id (`id:`, so that a name or a path never matches).
+/// The repository is given by its id (`id:`), so that a name or a path never matches.
 fn detected_params(repo: &str) -> Value {
     json!({"repo": format!("id:{repo}")})
 }
@@ -1601,7 +1534,6 @@ async fn detected_list(rpc: &mut impl Rpc, repo: &str) -> Result<Value, String> 
         .map_err(branch_reason)
 }
 
-/// The id of a repository (`OrcaProject::key`) that Orca may be asked for: not blank, not an SSH host's (`ssh:`), no control character, and not longer than `MAX_REPO`.
 fn check_repo(repo: &str) -> Result<(), String> {
     if repo.is_empty()
         || repo.len() > MAX_REPO
@@ -1614,7 +1546,7 @@ fn check_repo(repo: &str) -> Result<(), String> {
     }
 }
 
-/// The text of a search: at most `MAX_QUERY` bytes and no control character (blank is allowed and finds the first branches).
+/// Blank is allowed and finds the first branches.
 pub fn check_query(query: &str) -> Result<(), String> {
     if query.len() > MAX_QUERY || query.chars().any(char::is_control) {
         Err("検索する文字が正しくありません".into())
@@ -1623,7 +1555,6 @@ pub fn check_query(query: &str) -> Result<(), String> {
     }
 }
 
-/// A remote branch name to remember: not blank, no control character, and not longer than `MAX_BRANCH_NAME`.
 fn check_branch_name(name: &str) -> Result<(), String> {
     if name.trim().is_empty() || name.len() > MAX_BRANCH_NAME || name.chars().any(char::is_control)
     {
@@ -1633,7 +1564,7 @@ fn check_branch_name(name: &str) -> Result<(), String> {
     }
 }
 
-/// The name of a saved environment, as the commands of this module take it (`None` is this machine): not blank, no control character, and not longer than `MAX_REPO`. Only its shape is checked, because the name is kept as a key and no connection is opened.
+/// Only its shape is checked, because the name is kept as a key and no connection is opened.
 fn check_environment(environment: Option<&str>) -> Result<(), String> {
     match environment {
         Some(e) if e.trim().is_empty() || e.len() > MAX_REPO || e.chars().any(char::is_control) => {
@@ -1643,7 +1574,6 @@ fn check_environment(environment: Option<&str>) -> Result<(), String> {
     }
 }
 
-/// The remote branches picked in the list of branches of one repository of one Orca, the newest pick first (`orca-branch-recent.json`, A-25).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 struct RecentPair {
     environment: Option<String>,
@@ -1651,13 +1581,11 @@ struct RecentPair {
     names: Vec<String>,
 }
 
-/// The file as it is saved: the pairs, the one picked from last first.
 #[derive(Serialize, Deserialize, Default)]
 struct RecentFile {
     pairs: Vec<RecentPair>,
 }
 
-/// The pairs of the file's text. A text that is not the shape of the file gives none, and a file with more than the limits is cut to them.
 fn parse_recent(text: &str) -> Vec<RecentPair> {
     let Ok(mut file) = serde_json::from_str::<RecentFile>(text) else {
         return Vec::new();
@@ -1669,7 +1597,6 @@ fn parse_recent(text: &str) -> Vec<RecentPair> {
     file.pairs
 }
 
-/// `pairs` with `name` put first among the branches of the pair (`environment`, `repo`), which is itself put first: a name picked again moves up, at most `RECENT_BRANCHES` names are kept for a pair, and the pairs that fall past `RECENT_PAIRS` are the ones picked from longest ago.
 fn remember_branch(
     mut pairs: Vec<RecentPair>,
     environment: Option<&str>,
@@ -1693,7 +1620,6 @@ fn remember_branch(
     pairs
 }
 
-/// The names remembered for the pair (`environment`, `repo`), the newest first.
 fn recent_names(pairs: &[RecentPair], environment: Option<&str>, repo: &str) -> Vec<String> {
     pairs
         .iter()
@@ -1702,7 +1628,7 @@ fn recent_names(pairs: &[RecentPair], environment: Option<&str>, repo: &str) -> 
         .unwrap_or_default()
 }
 
-/// The remembered branches (`recent`, the newest first) that an answer of the empty text lacks, because Orca gives only its first `BRANCH_LIMIT`: each is asked of Orca by its name, and it is added to `found` only when Orca answers a branch of exactly that name (a branch that is gone is not added). A name that cannot be asked, or a question that fails, adds nothing and does not fail the list. At most `RECENT_BRANCHES` questions are asked (A-25).
+/// Orca gives only its first `BRANCH_LIMIT` for the empty text, so each remembered branch the answer lacks is asked of Orca by its name, and added only when Orca answers a branch of exactly that name (a branch that is gone is not added). A failed question adds nothing and does not fail the list.
 async fn add_missing_recent(
     rpc: &mut impl Rpc,
     repo: &str,
@@ -1722,7 +1648,6 @@ async fn add_missing_recent(
     }
 }
 
-/// The answer of a search with the remembered branches first (A-25). With a text in `query` the answer is left as Orca gave it. With none, the branches of `recent` (the newest first) that the answer holds come first in that order, and the others follow in Orca's order; a remembered branch that the answer lacks is not added.
 fn recent_first(
     branches: Vec<OrcaRemoteBranch>,
     query: &str,
@@ -1742,14 +1667,13 @@ fn recent_first(
     first
 }
 
-/// The pairs saved in `dir`: a file that is missing, cannot be read or is not the shape of the file gives none.
 fn load_recent(dir: &Path) -> Vec<RecentPair> {
     std::fs::read_to_string(dir.join(RECENT_FILE))
         .map(|text| parse_recent(&text))
         .unwrap_or_default()
 }
 
-/// Remembers that `name` was picked in the list of branches of `repo` of `environment`. One write at a time reads the file again, changes it and writes it all.
+/// One write at a time reads the file again, changes it and writes it all.
 fn use_branch(dir: &Path, environment: Option<&str>, repo: &str, name: &str) -> Result<(), String> {
     static WRITING: Mutex<()> = Mutex::new(());
     let _one_at_a_time = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
@@ -1758,7 +1682,6 @@ fn use_branch(dir: &Path, environment: Option<&str>, repo: &str, name: &str) -> 
     write_atomic(dir, RECENT_FILE, &text)
 }
 
-/// The message of a failed read of the branches: a worktree or a repository Orca does not know says so, any other failure is `reason`'s.
 fn branch_reason(error: CallError) -> String {
     match error.detail.as_str() {
         "selector_not_found" => "worktree が見つかりません".into(),
@@ -1767,7 +1690,7 @@ fn branch_reason(error: CallError) -> String {
     }
 }
 
-/// What a switch asks for: `kind` is `local` or `remote` (never `new`, which makes a branch), and the name, trimmed, is not empty, does not start with `-` (git would read it as an option) and has no control character.
+/// A name that starts with `-` is refused because git would read it as an option. `kind` `new` is refused, because it makes a branch.
 fn check_switch(kind: &str, name: &str) -> Result<(&'static str, String), String> {
     let kind = match kind {
         "local" => "local",
@@ -1781,7 +1704,6 @@ fn check_switch(kind: &str, name: &str) -> Result<(&'static str, String), String
     Ok((kind, name.to_owned()))
 }
 
-/// An answer of `git.switchBranch` (`{ok, branch, head}`, with `warning` when the switch worked but a later step failed).
 fn parse_switched(result: &Value) -> Result<OrcaBranchSwitched, String> {
     let branch = result["branch"]
         .as_str()
@@ -1807,7 +1729,7 @@ fn switch_reason(error: CallError) -> String {
     }
 }
 
-/// Switches the worktree at `path` (on `host_id`) to the branch `name` of `kind` (`local`, or `remote` for a name like `origin/a`). `git.switchBranch` refuses when the checkout is not clean, so nothing is lost by a switch.
+/// `git.switchBranch` refuses when the checkout is not clean, so nothing is lost by a switch.
 async fn switch_branch(
     rpc: &mut impl Rpc,
     path: &str,
@@ -1829,25 +1751,18 @@ async fn switch_branch(
     parse_switched(&answer)
 }
 
-// ---- the git writes (A-44) ----
-
 const NOT_GIT_STATUS: &str = "変更の一覧を読めません";
 const NOT_GIT_WRITTEN: &str = "変更できませんでした";
 const UPDATE_ORCA_GIT: &str =
     "この Orca は、変更を戻す操作とステージの操作に対応していません。Orca を更新してください";
 
-/// What a git write does to the files it is asked for.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum GitWrite {
-    /// Puts the changes of the paths in the index.
     Stage,
-    /// Takes the changes of the paths out of the index.
     Unstage,
-    /// Puts the paths back as HEAD has them: the index first, then the working tree.
     Revert,
 }
 
-/// The paths a git write is asked for: at least one and at most `LIST_LIMIT`, each inside the worktree and not its root (`check_written`: no blank, no control character, nothing absolute, no `.` or `..` element, no `\\`).
 fn check_git_paths(paths: &[String]) -> Result<(), String> {
     if paths.is_empty() || paths.len() > LIST_LIMIT {
         return Err(format!(
@@ -1857,7 +1772,7 @@ fn check_git_paths(paths: &[String]) -> Result<(), String> {
     paths.iter().try_for_each(|p| check_written(p, false))
 }
 
-/// Whether `path` is the folder `folder` or lies under it (`ab` is not under `a`).
+/// `ab` is not under `a`.
 fn inside(path: &str, folder: &str) -> bool {
     path == folder
         || path
@@ -1865,7 +1780,6 @@ fn inside(path: &str, folder: &str) -> bool {
             .is_some_and(|rest| rest.starts_with('/'))
 }
 
-/// One change that `git.status` lists at or under an asked path: the file (or the untracked folder) it is, its old path when it was renamed, and whether it is the staged side of the file.
 #[derive(Debug, PartialEq)]
 struct Touched {
     path: String,
@@ -1880,7 +1794,7 @@ impl Touched {
     }
 }
 
-/// The changes of `git.status` (its `entries`, each with a `path`, a `status`, an `area` and, for a rename, an `oldPath`) that are at or under one of `paths`, in the order of the answer. An entry that is an untracked folder (its path ends in `/`, which git does not list file by file) stands for the asked path inside it. A path of an entry that the checks of a path refuse is an error, so that a write never leaves a file out without saying so; an answer with no `entries` is one too, and never read as no change.
+/// An entry that is an untracked folder (its path ends in `/`, which git does not list file by file) stands for the asked path inside it. A path of an entry that the checks of a path refuse is an error, so that a write never leaves a file out without saying so; an answer with no `entries` is one too, and never read as no change.
 fn touched(status: &Value, paths: &[String]) -> Result<Vec<Touched>, String> {
     let entries = status["entries"].as_array().ok_or(NOT_GIT_STATUS)?;
     let mut found = Vec::new();
@@ -1915,7 +1829,6 @@ fn touched(status: &Value, paths: &[String]) -> Result<Vec<Touched>, String> {
     Ok(found)
 }
 
-/// The paths of `names` once each, in the order met.
 fn unique<'a>(names: impl Iterator<Item = &'a str>) -> Vec<String> {
     let mut seen = HashSet::new();
     names
@@ -1935,7 +1848,7 @@ fn git_write_reason(error: CallError) -> String {
     }
 }
 
-/// Asks Orca's `method` (`git.bulkStage`, `git.bulkUnstage` or `git.bulkDiscard`) to write the `files` of the worktree at `path` (on `host_id`). Orca hands them to git as literal paths in a file it reads, with no shell.
+/// Orca hands them to git as literal paths in a file it reads, with no shell.
 async fn git_files(
     rpc: &mut impl Rpc,
     method: &str,
@@ -1956,7 +1869,7 @@ async fn git_files(
     Ok(())
 }
 
-/// Runs `write` on `paths` (checked) of the worktree at `path`. A stage hands the paths to git as they are: a folder is its whole content. An unstage and a revert read `git.status` first, so that a folder is the changes under it (an untracked file too, which git's restore of a folder leaves) and a rename is both of its paths: an unstage takes the staged side out of the index, and a revert does that for every change and then has Orca discard them (`git.bulkDiscard`: a tracked path is restored, an untracked one is deleted, ignored files inside an untracked folder with it). With no change under the paths nothing is written.
+/// A stage hands the paths to git as they are: a folder is its whole content. An unstage and a revert read `git.status` first, so that a folder is the changes under it (an untracked file too, which git's restore of a folder leaves) and a rename is both of its paths: an unstage takes the staged side out of the index, and a revert does that for every change and then has Orca discard them (`git.bulkDiscard`: a tracked path is restored, an untracked one is deleted, ignored files inside an untracked folder with it).
 async fn git_write(
     rpc: &mut impl Rpc,
     path: &str,
@@ -2003,14 +1916,11 @@ async fn git_command(
     done
 }
 
-// ---- the history ----
-
 /// A full git object id (40 hex digits, or 64 for SHA-256), the form Orca takes and no other.
 fn is_object_id(id: &str) -> bool {
     matches!(id.len(), 40 | 64) && id.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-/// The range of one read of the history: `limit` from 1 to `HISTORY_MAX`.
 fn check_history_limit(limit: u32) -> Result<(), String> {
     if (1..=HISTORY_MAX).contains(&limit) {
         Ok(())
@@ -2033,7 +1943,7 @@ fn check_history_token(token: &str) -> Result<(), String> {
     }
 }
 
-/// The arguments of `git.history`: the commits reachable from HEAD, `limit` of them after the first `skip`; with `history_token`, the commits of the history that token stands for (the one HEAD was at when the first page was read).
+/// `history_token` stands for the history HEAD was at when the first page was read.
 fn history_params(limit: u32, skip: u32, history_token: Option<&str>) -> Value {
     let mut params = json!({"refs": "head", "limit": limit, "skip": skip});
     if let Some(token) = history_token {
@@ -2042,7 +1952,7 @@ fn history_params(limit: u32, skip: u32, history_token: Option<&str>) -> Value {
     params
 }
 
-/// The commits of an answer of `git.history` (`{items: [{id, displayId, subject, message, author, timestamp, parentIds}], hasMore, historyToken, historyChanged, ...}`). An item with no full id cannot be told from another, and a page with one is refused as a whole, so that `skip` by the number read never lands in the wrong place.
+/// An item with no full id cannot be told from another, and a page with one is refused as a whole, so that `skip` by the number read never lands in the wrong place.
 fn parse_history(result: &Value) -> Result<OrcaCommitList, String> {
     let items = result["items"].as_array().ok_or(NOT_HISTORY)?;
     let commits = items
@@ -2117,7 +2027,7 @@ fn commit_file_status(status: &str) -> OrcaCommitFileStatus {
     }
 }
 
-/// The files of an answer of `git.commitCompare` (`{summary: {status, parentOid, changedFiles, errorMessage}, entries: [{path, status, oldPath, added, removed}]}`). A summary that is not `ready` is a commit Orca could not read; an entry with no path is refused.
+/// A summary that is not `ready` is a commit Orca could not read; an entry with no path is refused.
 fn parse_commit_files(result: &Value) -> Result<OrcaCommitFiles, String> {
     match result["summary"]["status"].as_str() {
         Some("ready") => {}
@@ -2175,7 +2085,7 @@ async fn commit_files(
     parse_commit_files(&answer)
 }
 
-/// Asks Orca for one file of a commit: its text at the first parent (`parent_id`; none for the first commit, which is compared with nothing) and at the commit. `old_relative` is the path the file had at the parent, for a file that was renamed.
+/// `parent_id` is none for the first commit, which is compared with nothing. `old_relative` is the path the file had at the parent, for a file that was renamed.
 async fn commit_diff(
     rpc: &mut impl Rpc,
     path: &str,
@@ -2196,7 +2106,6 @@ async fn commit_diff(
         .map_err(branch_reason)
 }
 
-/// What `orca_commit_file_diff` is asked for: full ids (the parent only when there is one) and paths inside the worktree.
 fn check_commit_diff(
     commit_id: &str,
     parent_id: Option<&str>,
@@ -2209,8 +2118,6 @@ fn check_commit_diff(
     check_relative(relative, false)?;
     old_relative.map_or(Ok(()), |old| check_relative(old, false))
 }
-
-// ---- the commands ----
 
 /// An SSH host has no file calls (its `hostId` is `ssh:{id}`), as A-10 found.
 fn check_host(host_id: &str) -> Result<(), String> {
@@ -2238,7 +2145,6 @@ pub async fn cached_host_of(path: &str, environment: Option<&str>) -> Result<Str
         .map(|(host_id, _)| host_id)
 }
 
-/// `cached_host_of` with the project key (`OrcaProject::key`) of the worktree, as the same confirmation holds it.
 async fn cached_host_and_project_of(
     path: &str,
     environment: Option<&str>,
@@ -2283,7 +2189,7 @@ fn forgetting<T>(
     result
 }
 
-/// The entries of the folder `dir` of the worktree at `path` (A-18). The worktree's own folder is the empty `dir`. `ignored` is whether the list marked `dir` as ignored. No entry is marked otherwise: `orca_files_ignored` answers that.
+/// No entry is marked unless `ignored` says the folder `dir` is: `orca_files_ignored` answers that.
 #[tauri::command]
 pub async fn orca_files_list(
     path: String,
@@ -2300,7 +2206,7 @@ pub async fn orca_files_list(
     forgetting(read.await, &path, environment.as_deref())
 }
 
-/// Which of `paths` (entries of one list, relative to the worktree at `path`) git ignores (A-18). It is asked after the list is drawn. A check that fails answers none; a worktree that is not one of the target's list, and a path that is not inside the worktree, are refused as for the list.
+/// A check that fails answers none; a worktree that is not one of the target's list, and a path that is not inside the worktree, are refused as for the list.
 #[tauri::command]
 pub async fn orca_files_ignored(
     path: String,
@@ -2314,7 +2220,7 @@ pub async fn orca_files_ignored(
     Ok(ignored_in(&mut connection, &path, &paths).await)
 }
 
-/// Which of `paths` (entries of one list, relative to the worktree at `path`) differ from HEAD, and how: `changed` or `new` (A-18). The entries that do not differ are not in the answer. It is asked after the list is drawn, as `orca_files_ignored` is; a check that fails answers none, and a worktree that is not one of the target's list, and a path that is not inside the worktree, are refused as for the list.
+/// A check that fails answers none; a worktree that is not one of the target's list, and a path that is not inside the worktree, are refused as for the list.
 #[tauri::command]
 pub async fn orca_files_changes(
     path: String,
@@ -2328,7 +2234,6 @@ pub async fn orca_files_changes(
     Ok(changes_of(&mut connection, &path, &paths).await)
 }
 
-/// The text of the file `relative` of the worktree at `path`, for the editor (A-18).
 #[tauri::command]
 pub async fn orca_file_read(
     path: String,
@@ -2344,7 +2249,6 @@ pub async fn orca_file_read(
     forgetting(opened.await, &path, environment.as_deref())
 }
 
-/// The image `relative` of the worktree at `path` as a `data:` URI, for the editor (A-18): only a file with the extension of an image (`image_mime`).
 #[tauri::command]
 pub async fn orca_file_image(
     path: String,
@@ -2361,7 +2265,7 @@ pub async fn orca_file_image(
     forgetting(opened.await, &path, environment.as_deref())
 }
 
-/// The difference of the file `relative` of the worktree at `path` from HEAD, for the diff tab (A-24). The comparison runs off the async threads, because it is work for the processor.
+/// The comparison runs off the async threads, because it is work for the processor.
 #[tauri::command]
 pub async fn orca_file_diff(
     path: String,
@@ -2380,7 +2284,6 @@ pub async fn orca_file_diff(
         .map_err(|e| e.to_string())?
 }
 
-/// The local branches of the worktree at `path`, the current one first (the branch button of the file pane). A worktree that is not one of the target's list is refused as for the list.
 #[tauri::command]
 pub async fn orca_local_branches(
     path: String,
@@ -2394,7 +2297,7 @@ pub async fn orca_local_branches(
     forgetting(asked.await, &path, environment.as_deref())
 }
 
-/// The git worktrees of the repository `repo` (`OrcaProject::key`) of the target, for the worktree section of the list of branches (A-25): those of Orca's list and those of git that Orca's list lacks (`git_only`). The repository must be one of the target's list, read just now. The ones git alone has are held for a while, so that the file calls of the pane accept their path (`remember_git_worktree`).
+/// The ones git alone has are held for a while, so that the file calls of the pane accept their path (`remember_git_worktree`).
 #[tauri::command]
 pub async fn orca_git_worktrees(
     repo: String,
@@ -2428,8 +2331,7 @@ pub async fn orca_git_worktrees(
     Ok(found.into_iter().map(|d| d.worktree).collect())
 }
 
-/// The remote branches whose names hold `query`, at most 50, of the repository `repo` (`OrcaProject::key`) of the worktree at `path`. The worktree must be one of the target's list, as for the list, and `repo` its project.
-/// With an empty `query` the branches picked before in the list (`orca_branch_used`) come first, the newest first (`recent_first`); one that the first 50 lack is asked of Orca by its name (`add_missing_recent`). A file that cannot be read changes nothing.
+/// With an empty `query` the branches picked before come first (`recent_first`); one that the first 50 lack is asked of Orca by its name (`add_missing_recent`).
 #[tauri::command]
 pub async fn orca_remote_branches(
     app: AppHandle,
@@ -2457,7 +2359,6 @@ pub async fn orca_remote_branches(
     Ok(recent_first(found, &query, &recent))
 }
 
-/// The names remembered for the repository `repo` of `environment` (the newest first); none when the config folder or the file cannot be read.
 async fn remembered(app: &AppHandle, environment: Option<&str>, repo: &str) -> Vec<String> {
     let Ok(dir) = config_dir(app) else {
         return Vec::new();
@@ -2471,7 +2372,7 @@ async fn remembered(app: &AppHandle, environment: Option<&str>, repo: &str) -> V
     .unwrap_or_default()
 }
 
-/// Remembers that the remote branch `name` (as Orca names it) was picked in the list of branches of the repository `repo` (`OrcaProject::key`) of `environment` (`None` is this machine), so that `orca_remote_branches` shows it first (A-25). It only writes `orca-branch-recent.json`: nothing is asked of Orca.
+/// It only writes `orca-branch-recent.json`: nothing is asked of Orca.
 #[tauri::command]
 pub async fn orca_branch_used(
     app: AppHandle,
@@ -2488,7 +2389,7 @@ pub async fn orca_branch_used(
         .map_err(|e| e.to_string())?
 }
 
-/// Switches the worktree at `path` to a local branch, or to a remote one (`kind` `remote`, `name` like `origin/feature/a`; Orca makes the local branch). `kind` `new` is refused. This writes to the worktree, so the target's list is read each time, as a save does, and what was believed of the worktree is thrown away after the call, whatever it answered. Orca's refusal comes back in its own words.
+/// This writes to the worktree, so the target's list is read each time, as a save does, and what was believed of the worktree is thrown away after the call, whatever it answered.
 /// The stream of the list (A-12) of that place, a saved environment's or this machine's, is told to read the worktrees again, whatever the call answered, because the list it sends says the branch.
 #[tauri::command]
 pub async fn orca_switch_branch(
@@ -2510,7 +2411,6 @@ pub async fn orca_switch_branch(
     switched
 }
 
-/// Puts the changes of `paths` (files and folders of the worktree at `path`; a folder is its whole content) in the index (A-44). A path that is not inside the worktree, the root of the worktree and an empty list are refused before anything is asked.
 #[tauri::command]
 pub async fn orca_files_stage(
     path: String,
@@ -2520,7 +2420,6 @@ pub async fn orca_files_stage(
     git_command(GitWrite::Stage, path, paths, environment).await
 }
 
-/// Takes the changes of `paths` out of the index and leaves the files as they are (A-44). The checks are those of `orca_files_stage`.
 #[tauri::command]
 pub async fn orca_files_unstage(
     path: String,
@@ -2530,7 +2429,7 @@ pub async fn orca_files_unstage(
     git_command(GitWrite::Unstage, path, paths, environment).await
 }
 
-/// Puts `paths` back as HEAD has them (A-44): the staged changes are taken out of the index, a changed file is restored, and an untracked or added file is deleted, for good. A folder is the changes under it. The checks are those of `orca_files_stage`.
+/// An untracked or added file is deleted, for good.
 #[tauri::command]
 pub async fn orca_files_revert(
     path: String,
@@ -2540,7 +2439,6 @@ pub async fn orca_files_revert(
     git_command(GitWrite::Revert, path, paths, environment).await
 }
 
-/// The commits of the worktree at `path` from HEAD, the newest first: `limit` (1 to 200) of them after the first `skip`, on the history `history_token` stands for when it is given (the history of the file pane). A worktree that is not one of the target's list is refused as for the list.
 #[tauri::command]
 pub async fn orca_git_history(
     path: String,
@@ -2568,7 +2466,6 @@ pub async fn orca_git_history(
     forgetting(asked.await, &path, environment.as_deref())
 }
 
-/// The files the commit `commit_id` (a full id) of the worktree at `path` changed against its first parent. A worktree that is not one of the target's list is refused as for the list.
 #[tauri::command]
 pub async fn orca_commit_files(
     path: String,
@@ -2586,7 +2483,7 @@ pub async fn orca_commit_files(
     forgetting(asked.await, &path, environment.as_deref())
 }
 
-/// The difference of the file `relative` in the commit `commit_id` (a full id) from the commit `parent_id` (its first parent, a full id; none for the first commit, which is compared with nothing), of the worktree at `path`, as the diff tab draws it (A-24, the answer of `orca_file_diff`). `old_relative` is the path the file had at the parent, for a file that was renamed. A file that is not in the parent is compared with nothing, and so is one that the commit deleted. A worktree that is not one of the target's list is refused as for the list. The comparison runs off the async threads, as in `orca_file_diff`.
+/// A file that is not in the parent is compared with nothing, and so is one that the commit deleted. The comparison runs off the async threads, as in `orca_file_diff`.
 #[tauri::command]
 pub async fn orca_commit_file_diff(
     path: String,
@@ -2621,7 +2518,7 @@ pub async fn orca_commit_file_diff(
         .map_err(|e| e.to_string())?
 }
 
-/// Saves the text of the editor over the file it was read from, if the disk still holds what was read (`signature`), and answers what happened (A-18). It is not tried again: a failure carries its message.
+/// It is not tried again: a failure carries its message.
 #[tauri::command]
 pub async fn orca_file_write(
     path: String,
@@ -2646,7 +2543,7 @@ pub async fn orca_file_write(
     .await
 }
 
-/// Makes a file or, with `folder`, a folder named `name` in the folder `dir` of the worktree at `path` (A-18), and answers its path from the worktree. The name is checked first, and a name that is taken is refused: nothing is overwritten. This writes to the worktree, so the target's list is read each time, as a save does.
+/// A name that is taken is refused: nothing is overwritten. This writes to the worktree, so the target's list is read each time, as a save does.
 #[tauri::command]
 pub async fn orca_file_create(
     path: String,
@@ -2661,7 +2558,7 @@ pub async fn orca_file_create(
     create(&mut connection, &path, &host_id, &relative, folder).await
 }
 
-/// Makes the scratchpad file `name` in `.orca/scratchpad` of the worktree at `path` (A-29), and answers its path from the worktree; a file of that name that is there already is answered as it is, with `existed` true, and left as it is. The name is checked first. This writes to the worktree, so the target's list is read each time, as a save does.
+/// A file of that name that is there already is answered as it is, with `existed` true, and left as it is. This writes to the worktree, so the target's list is read each time, as a save does.
 #[tauri::command]
 pub async fn orca_scratchpad_create(
     path: String,
@@ -2674,7 +2571,7 @@ pub async fn orca_scratchpad_create(
     create_scratchpad(&mut connection, &path, &host_id, &name).await
 }
 
-/// Deletes the files and folders `entries` (a folder with its contents) in the worktree at `path` (A-18), for good: Orca's `files.delete` skips the Trash. What is deleted is `delete_plan` of the list: an entry under a folder that is in the list too goes with the folder, and the root of the worktree and a path that is not inside it are refused before anything is asked. It deletes one after another and stops at the first that fails, and answers what is gone and that failure's message. This writes to the worktree, so the target's list is read each time, as a save does, and what was believed of the worktree is thrown away after the call.
+/// Orca's `files.delete` skips the Trash. This writes to the worktree, so the target's list is read each time, as a save does, and what was believed of the worktree is thrown away after the call.
 #[tauri::command]
 pub async fn orca_files_delete(
     path: String,
@@ -2692,7 +2589,7 @@ pub async fn orca_files_delete(
     deleted
 }
 
-/// Moves or renames the file or folder `from` of the worktree at `path` to `to` (A-18; both are paths from the worktree). The root of the worktree, a path that is not inside it, a target that is the source and a target inside the source are refused before anything is asked, and a target that is there is refused by Orca: nothing is overwritten. The folders of the target that are missing are made. This writes to the worktree, so the target's list is read each time, as a save does, and what was believed of the worktree is thrown away after the call.
+/// A target that is there is refused by Orca: nothing is overwritten. This writes to the worktree, so the target's list is read each time, as a save does, and what was believed of the worktree is thrown away after the call.
 #[tauri::command]
 pub async fn orca_file_move(
     path: String,
@@ -2711,12 +2608,11 @@ pub async fn orca_file_move(
     moved
 }
 
-/// The name the save dialog starts with: the last part of the file's path from the worktree.
 fn suggested_name(relative: &str) -> &str {
     relative.rsplit('/').next().unwrap_or(relative)
 }
 
-/// Copies the file `relative` of the worktree at `path` to this PC, to the place the owner picks in the save dialog (A-22), and answers the name of the file saved, or `None` when the dialog was cancelled. The place is the dialog's alone: the page gives none.
+/// The place is the dialog's alone: the page gives none.
 #[tauri::command]
 pub async fn orca_file_download(
     app: AppHandle,
@@ -2753,9 +2649,6 @@ pub async fn orca_file_download(
     Ok(Some(name))
 }
 
-// ---- the settings ----
-
-/// The time of the automatic save a value gives: into the range, to the nearest step.
 fn clamp_autosave(ms: i64) -> u32 {
     let step = i64::from(AUTOSAVE_STEP);
     let ms = ms.clamp(i64::from(AUTOSAVE_MIN), i64::from(AUTOSAVE_MAX));
@@ -2763,7 +2656,6 @@ fn clamp_autosave(ms: i64) -> u32 {
     u32::try_from(stepped).unwrap_or(AUTOSAVE_DEFAULT)
 }
 
-/// The settings Rust answers: the time and the range it is kept in.
 fn settings_of(autosave_ms: u32) -> EditorSettings {
     EditorSettings {
         autosave_ms,
@@ -2773,7 +2665,6 @@ fn settings_of(autosave_ms: u32) -> EditorSettings {
     }
 }
 
-/// The saved settings; a missing or unreadable file gives the first value, and a value out of the range is brought into it.
 fn load_settings(dir: &Path) -> EditorSettings {
     let saved = std::fs::read_to_string(dir.join(SETTINGS_FILE))
         .ok()
@@ -2791,7 +2682,6 @@ fn save_settings(dir: &Path, autosave_ms: i64) -> Result<EditorSettings, String>
     Ok(settings_of(autosave_ms))
 }
 
-/// The settings of the editor (A-18).
 #[tauri::command]
 pub async fn editor_settings(app: AppHandle) -> Result<EditorSettings, String> {
     let dir = config_dir(&app)?;
@@ -2800,7 +2690,6 @@ pub async fn editor_settings(app: AppHandle) -> Result<EditorSettings, String> {
         .map_err(|e| e.to_string())
 }
 
-/// Saves the time of the automatic save, brought into 100 to 3000 ms in steps of 100, and answers the settings saved (A-18).
 #[tauri::command]
 pub async fn editor_settings_set(
     app: AppHandle,
@@ -3115,7 +3004,6 @@ mod tests {
         let files = parse_commit_files(&big).unwrap();
         assert_eq!(files.files.len(), COMMIT_FILES_MAX);
         assert_eq!(files.total as usize, COMMIT_FILES_MAX + 3);
-        // A parent that is not a full id is not believed.
         let mut odd = compare(json!([]));
         odd["summary"]["parentOid"] = json!("cfabd25");
         assert!(parse_commit_files(&odd).unwrap().parent_id.is_none());
@@ -3191,7 +3079,6 @@ mod tests {
                 json!({"worktree": "path:/work/a", "commitOid": ID_A, "parentOid": ID_B, "filePath": "n.rs", "oldPath": "o.rs"})
             )]
         );
-        // The first commit has no parent, and a file that was not renamed has no old path: neither is sent.
         let mut orca = fake(vec![("git.commitDiff", Ok(answer))]);
         commit_diff(&mut orca, "/work/a", ID_A, None, "n.rs", None)
             .await
@@ -3226,7 +3113,6 @@ mod tests {
         assert_eq!(changed.new_lines, vec!["a", "c"]);
         assert_eq!(changed.changes.len(), 1);
         assert_eq!(changed.language, "rust");
-        // A file the commit added is compared with nothing (no parent, or not in it), and one it deleted has no text at the commit.
         let added = parse_diff(
             &json!({"kind": "text", "originalContent": "", "modifiedContent": "x\n"}),
             "a.rs",
@@ -3239,7 +3125,6 @@ mod tests {
         )
         .unwrap();
         assert!(deleted.new_lines.is_empty() && deleted.old_lines == ["x"]);
-        // What Orca marks for a binary file, one it cannot draw, and a side over 384 KiB is refused as in A-24.
         let binary = json!({"kind": "binary", "originalContent": "", "modifiedContent": "", "originalIsBinary": false, "modifiedIsBinary": true});
         assert_eq!(
             parse_diff(&binary, "a.bin").unwrap_err(),
@@ -3345,7 +3230,6 @@ mod tests {
                 .map(|n| entry(n, false))
                 .collect();
         sort_entries(&mut entries);
-        // `.` and `_` come before letters, case does not decide, a number counts by its value, and a tie falls to the plain order (`A` before `a`, `a01` before `a1`).
         assert_eq!(
             names(&entries),
             [".git", "_x", "A", "a", "a01", "a1", "B2", "b2", "b10"]
@@ -3381,7 +3265,6 @@ mod tests {
         assert_eq!(total, 9);
         let bare = json!([{"name": "a", "isDirectory": false}]);
         assert_eq!(parse_dir(&bare, "").unwrap(), (vec![entry("a", false)], 1));
-        // A total below what was listed is not believed.
         let short = json!({"entries": [{"name": "a"}, {"name": "b"}], "total": 1});
         assert_eq!(parse_dir(&short, "").unwrap().1, 2);
         assert!(parse_dir(&json!({"error": 1}), "").is_err());
@@ -3420,7 +3303,6 @@ mod tests {
         assert_eq!(names(&dir.entries), ["src", "target", "b.log"]);
         assert!(dir.entries.iter().all(|e| !e.ignored));
         assert_eq!(dir.total, 3);
-        // The list does not wait for git: it is the only call.
         assert_eq!(
             orca.calls,
             [(
@@ -3499,7 +3381,6 @@ mod tests {
         for bad in ["", "/etc", "../x", "a/../b", "a//b", "a/", "a\nb"] {
             assert!(check_ignore_paths(&[bad.to_owned()]).is_err(), "{bad:?}");
         }
-        // One bad path among good ones refuses all.
         assert!(check_ignore_paths(&["a".to_owned(), "..".to_owned()]).is_err());
         let most: Vec<String> = (0..LIST_LIMIT).map(|i| format!("f{i}")).collect();
         assert!(check_ignore_paths(&most).is_ok());
@@ -3654,7 +3535,6 @@ mod tests {
             let found = changes_in(&status_of(entries), &["d".to_owned()]);
             assert_eq!(found, [change("d", OrcaGitMark::Changed)]);
         }
-        // The deeper folders keep their own kind.
         let status = status_of(json!([
             {"status": "untracked", "path": "d/e/n"},
             {"status": "modified", "path": "d/m"},
@@ -3671,7 +3551,6 @@ mod tests {
 
     #[test]
     fn a_file_with_a_staged_and_an_unstaged_entry_is_one_mark() {
-        // A file that HEAD has not got is new, edited after the add or not (git's `AM`).
         for entries in [
             json!([{"status": "added", "path": "a", "area": "staged"}, {"status": "modified", "path": "a", "area": "unstaged"}]),
             json!([{"status": "modified", "path": "a", "area": "unstaged"}, {"status": "added", "path": "a", "area": "staged"}]),
@@ -3681,7 +3560,6 @@ mod tests {
                 [change("a", OrcaGitMark::New)]
             );
         }
-        // A file that HEAD has, staged and then edited again, is changed.
         let status = status_of(json!([
             {"status": "modified", "path": "b", "area": "staged"},
             {"status": "modified", "path": "b", "area": "unstaged"},
@@ -3690,7 +3568,6 @@ mod tests {
             changes_in(&status, &["b".to_owned()]),
             [change("b", OrcaGitMark::Changed)]
         );
-        // The folder above an added and edited file is changed, as it is for any mix.
         let status = status_of(json!([
             {"status": "added", "path": "d/a", "area": "staged"},
             {"status": "modified", "path": "d/a", "area": "unstaged"},
@@ -3731,7 +3608,6 @@ mod tests {
                 change("other", OrcaGitMark::Changed),
             ]
         );
-        // The folder's parents hold something new too.
         let nested = status_of(json!([{"status": "untracked", "path": "a/b/"}]));
         assert_eq!(
             changes_in(&nested, &["a".to_owned()]),
@@ -3748,7 +3624,6 @@ mod tests {
             json!([{"status": "modified"}, {"path": 3}, {"status": "modified", "path": ""}, {"status": "modified", "path": "/"}]),
         );
         assert!(changes_in(&odd, &asked).is_empty());
-        // An entry with no status is a change.
         assert_eq!(
             changes_in(&status_of(json!([{"path": "a"}])), &asked),
             [change("a", OrcaGitMark::Changed)]
@@ -3783,8 +3658,6 @@ mod tests {
         let asked = vec!["a".to_owned()];
         assert!(changes_of(&mut orca, "/work/a", &asked).await.is_empty());
     }
-
-    // ---- the git writes (A-44) ----
 
     fn touch(path: &str, old_path: Option<&str>, staged: bool) -> Touched {
         Touched {
@@ -3893,9 +3766,7 @@ mod tests {
             touched(&status, &strings(&["tmp/deep/x.rs"])).unwrap(),
             [touch("tmp/deep/x.rs", None, false)]
         );
-        // A folder above it holds it; a name that only starts the same does not.
         assert!(touched(&status, &strings(&["tm"])).unwrap().is_empty());
-        // A tracked folder entry (a path with no slash at its end) is no stand-in.
         let tracked = status_entries(json!([{"path": "tmp", "status": "modified"}]));
         assert!(touched(&tracked, &strings(&["tmp/x"])).unwrap().is_empty());
     }
@@ -3905,13 +3776,11 @@ mod tests {
         let asked = strings(&["a"]);
         assert_eq!(touched(&json!({}), &asked).unwrap_err(), NOT_GIT_STATUS);
         assert!(touched(&json!({"entries": "x"}), &asked).is_err());
-        // An entry under an asked path that the checks refuse stops the write.
         let odd = status_entries(json!([{"path": "a/b\u{7}c", "status": "modified"}]));
         assert!(touched(&odd, &asked).is_err());
         let odd_old =
             status_entries(json!([{"path": "a/n", "status": "renamed", "oldPath": "../o"}]));
         assert!(touched(&odd_old, &asked).is_err());
-        // An entry of another path is not looked at, and an entry with no path is left out.
         let other =
             status_entries(json!([{"path": "z/b\u{7}c"}, {"status": "modified"}, {"path": 3}]));
         assert!(touched(&other, &asked).unwrap().is_empty());
@@ -4032,7 +3901,6 @@ mod tests {
                 .unwrap();
             assert_eq!(orca.calls.len(), 1, "{write:?}");
         }
-        // A revert of a file that is only unstaged does not unstage.
         let status =
             status_entries(json!([{"path": "a", "status": "modified", "area": "unstaged"}]));
         let mut orca = fake(vec![
@@ -4264,7 +4132,6 @@ mod tests {
             {"refName": "origin/z", "localBranchName": ""},
         ]}))
         .unwrap();
-        // A missing local name is the guess of Orca's old client, without `origin/` or `upstream/`.
         assert_eq!(
             found,
             [
@@ -4351,7 +4218,6 @@ mod tests {
                 ("odd", "", true, "local"),
             ]
         );
-        // The trailing `/` of a path is dropped, so that it matches the list's.
         assert_eq!(found[1].worktree.path, "/work/app/.claude/worktrees/work");
     }
 
@@ -4435,7 +4301,6 @@ mod tests {
             remote_branches(&mut orca, "gone", "").await.unwrap_err(),
             "プロジェクトが見つかりません"
         );
-        // Any other failure keeps the message of the files.
         let mut orca = fake(vec![(
             "repo.searchRefs",
             Err(("Orca がエラーを返しました（runtime_error）", "boom")),
@@ -4527,7 +4392,6 @@ mod tests {
                 warning: Some(warning.into())
             }
         );
-        // An empty warning is none, and an answer with no branch is not a switch that can be told.
         assert_eq!(
             parse_switched(&json!({"branch": "a", "warning": ""})).unwrap(),
             OrcaBranchSwitched {
@@ -4553,7 +4417,6 @@ mod tests {
                 .unwrap_err(),
             message
         );
-        // A failed connection has no message of Orca's, so its own text is shown.
         let mut orca = fake(vec![(
             "git.switchBranch",
             Err(("Orca が起動していません", "")),
@@ -4643,7 +4506,6 @@ mod tests {
                 language: "plaintext".into(),
             }
         );
-        // A CRLF file reaches the editor with LF, and its signature is of the bytes on the disk.
         let text = parse_text(&json!({"content": "a\r\nb\r\n"}), "a.txt").unwrap();
         assert_eq!((text.content.as_str(), text.crlf), ("a\nb\n", true));
         assert_eq!(text.signature, disk_signature("a\r\nb\r\n"));
@@ -4653,7 +4515,6 @@ mod tests {
     fn a_read_names_the_language_of_the_file() {
         let text = parse_text(&json!({"content": "fn main() {}\n"}), "src/main.rs").unwrap();
         assert_eq!(text.language, "rust");
-        // A name decides, and so does a `#!` line of a name with no extension.
         let text = parse_text(&json!({"content": "FROM x\n"}), "docker/Dockerfile").unwrap();
         assert_eq!(text.language, "dockerfile");
         let text = parse_text(&json!({"content": "#!/bin/sh\n"}), "bin/run").unwrap();
@@ -4850,7 +4711,6 @@ mod tests {
             save_state(&json!({"ok": true, "unchanged": true})),
             OrcaSaveState::Saved
         );
-        // An old host answers with nothing, or with a bare value, and the write was made.
         assert_eq!(save_state(&Value::Null), OrcaSaveState::Saved);
         assert_eq!(save_state(&json!({})), OrcaSaveState::Saved);
         let refused = |why: Value| save_state(&json!({"ok": false, "diskConflict": why}));
@@ -5201,7 +5061,6 @@ mod tests {
         assert_eq!(orca.calls[2].1["relativePath"], "x");
         assert_eq!(orca.calls[3].1["relativePath"], "x/y");
         assert_eq!(orca.calls[4].1, orca.calls[0].1);
-        // A `files.stat` that fails another way does not stop the move.
         let mut orca = script(vec![
             enoent(),
             denied(),
@@ -5258,7 +5117,6 @@ mod tests {
             orca.calls[1].1,
             json!({"worktree": "path:/work/a", "expectedExecutionHostId": "local", "oldRelativePath": temp, "newRelativePath": "src/A.md"})
         );
-        // The first rename fails: nothing else is called.
         let mut orca = script(vec![enoent()]);
         assert_eq!(
             move_entry(&mut orca, "/work/a", "local", "a.md", "A.md")
@@ -5289,7 +5147,6 @@ mod tests {
 
     #[tokio::test]
     async fn a_source_that_is_gone_is_said_so_and_the_rename_is_not_tried_a_third_time() {
-        // Every folder of the target is there: it is the source that is missing.
         let mut orca = script(vec![enoent(), Ok(json!({"size": 1})), exists()]);
         assert_eq!(
             move_entry(&mut orca, "/work/a", "local", "a.md", "x/a.md")
@@ -5301,7 +5158,6 @@ mod tests {
             methods(&orca.calls),
             ["files.rename", "files.stat", "files.createDir"]
         );
-        // A target at the root has no folder to make.
         let mut orca = script(vec![enoent(), enoent()]);
         assert_eq!(
             move_entry(&mut orca, "/work/a", "local", "x/a.md", "a.md")
@@ -5310,7 +5166,6 @@ mod tests {
             "ファイルが見つかりません"
         );
         assert_eq!(methods(&orca.calls), ["files.rename", "files.stat"]);
-        // The second rename fails the same way.
         let mut orca = script(vec![
             enoent(),
             Ok(json!({"size": 1})),
@@ -5343,7 +5198,6 @@ mod tests {
                 .unwrap_err(),
             "Orca がエラーを返しました（forbidden）"
         );
-        // A folder that cannot be made ends the move with its reason.
         let mut orca = script(vec![enoent(), Ok(json!({"size": 1})), denied()]);
         assert_eq!(
             move_entry(&mut orca, "/work/a", "local", "a.md", "x/a.md")
@@ -5370,7 +5224,6 @@ mod tests {
         }
         assert!(check_written("src/lib", false).is_ok());
         assert!(check_written(".git", false).is_ok());
-        // A read may name a file whose name holds a `\`.
         assert!(check_relative("a\\b", false).is_ok());
     }
 
@@ -5561,7 +5414,6 @@ mod tests {
                 error: Some("Orca がエラーを返しました（forbidden）".into())
             }
         );
-        // The third was never asked.
         assert_eq!(orca.calls.len(), 2);
         let mut orca = script(vec![Ok(json!({"ok": false}))]);
         let answer = delete_all(&mut orca, "/work/a", "local", &plan).await;
@@ -5609,7 +5461,6 @@ mod tests {
                 existed: true
             }
         );
-        // Another failure is a failure, and a bad name asks Orca nothing.
         let mut orca = fake(vec![(
             "files.createFile",
             Err((
@@ -5744,7 +5595,6 @@ mod tests {
         assert_eq!(parse_chunk(&answer, 3).unwrap(), (bytes.to_vec(), false));
         let end = json!({"contentBase64": "", "bytesRead": 0, "eof": true});
         assert_eq!(parse_chunk(&end, 3).unwrap(), (Vec::new(), true));
-        // a count that differs from the bytes, more than was asked for, bad base64 and a missing key are all refused
         let secret = STANDARD.encode("secret text");
         for bad in [
             json!({"contentBase64": secret, "bytesRead": 3, "eof": true}),
@@ -5838,7 +5688,6 @@ mod tests {
         ] {
             assert_eq!(image_mime(name), Some(mime), "{name}");
         }
-        // an SVG is text (the editor opens it), and a name with no extension is no image
         for name in ["a.svg", "a.txt", "a.png.bak", "png", "dir.png/a", "a."] {
             assert_eq!(image_mime(name), None, "{name}");
         }
@@ -5857,7 +5706,6 @@ mod tests {
         );
         let chunk = CHUNK as u64;
         assert_eq!(orca.chunk_calls(), vec![(0, chunk), (chunk, chunk)]);
-        // a host with no `files.readChunk` gives the image by `files.readPreview`
         let mut orca = Remote::new(pattern(5));
         orca.has_chunks = false;
         orca.preview = Some(json!({"content": STANDARD.encode(pattern(5)), "isBinary": true}));
@@ -5878,16 +5726,13 @@ mod tests {
 
     #[tokio::test]
     async fn an_image_that_cannot_be_made_to_fit_or_is_too_large_to_read_is_refused() {
-        // over the size the screen gets, and no picture, so it cannot be made smaller
         let mut orca = Remote::new(vec![7_u8; formation_image::IMAGE_LIMIT + 1]);
         let message = read_image(&mut orca, "/work/a", "a.png").await.unwrap_err();
         assert!(message.starts_with("画像が大きすぎます"), "{message}");
-        // a file over the limit of the read is refused at the first chunk, whatever it says it holds
         let mut orca = Remote::new(pattern(5));
         orca.stat = Some(Ok(json!({"size": IMAGE_READ_LIMIT + 1})));
         let message = read_image(&mut orca, "/work/a", "a.png").await.unwrap_err();
         assert!(message.starts_with("画像が大きすぎます"), "{message}");
-        // a failed read is the read's own error
         let mut orca = Remote::new(pattern(5));
         orca.stat = Some(Err((
             "Orca がエラーを返しました（runtime_error）",
@@ -5933,10 +5778,8 @@ mod tests {
             "Orca に接続できません"
         );
         assert_eq!(orca.chunk_calls().len(), 3);
-        // the old file stays as it was, and the temporary file is gone
         assert_eq!(std::fs::read(&dest).unwrap(), b"old");
         assert_eq!(left_in(&dir), ["out.bin"]);
-        // nothing is made when the first call fails
         let dest = dir.join("new.bin");
         let mut orca = Remote::new(pattern(5));
         orca.fail_on_chunk = Some(0);
@@ -5950,9 +5793,7 @@ mod tests {
         let dest = dir.join("out.bin");
         let secret = STANDARD.encode("secret text");
         for answer in [
-            // bytes that differ from the count
             json!({"contentBase64": secret, "bytesRead": 1, "eof": true}),
-            // no bytes and no end, which would be asked for again for ever
             json!({"contentBase64": "", "bytesRead": 0, "eof": false}),
             json!({"contentBase64": "***", "bytesRead": 0, "eof": true}),
         ] {
@@ -5993,7 +5834,6 @@ mod tests {
             orca.calls[2].1,
             json!({"worktree": "path:/work/a", "relativePath": "a.txt"})
         );
-        // a binary file comes in base64
         let dest = dir.join("out.bin");
         orca.preview = Some(
             json!({"content": STANDARD.encode([0_u8, 255]), "isBinary": true, "isImage": true, "mimeType": "image/png"}),
@@ -6002,7 +5842,6 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(std::fs::read(&dest).unwrap(), vec![0_u8, 255]);
-        // a preview that is cut short, or a failed one, leaves nothing
         let dest = dir.join("cut.txt");
         orca.preview = Some(json!({"content": "he", "isBinary": false, "truncated": true}));
         assert!(download(&mut orca, "/work/a", "a", &dest).await.is_err());
@@ -6022,11 +5861,9 @@ mod tests {
                 Err(("Orca がエラーを返しました（method_not_found）", "")),
             ),
         ]);
-        // the first call lacks the method and the preview is not there either: its failure is the answer
         assert!(download(&mut orca, "/work/a", "a", &dest).await.is_err());
         assert_eq!(orca.calls.len(), 3);
         assert!(left_in(&dir).is_empty());
-        // a missing file is not a missing method
         let mut orca = fake(vec![
             ("files.stat", Ok(json!({"size": 5}))),
             (
@@ -6058,10 +5895,8 @@ mod tests {
                 .unwrap_err(),
             "ファイルを読めません"
         );
-        // the chunk that goes past the size is not written, and nothing is left
         assert_eq!(orca.chunk_calls().len(), 2);
         assert!(left_in(&dir).is_empty());
-        // a file that is exactly its size is read
         let mut orca = Remote::new(pattern(CHUNK));
         assert_eq!(
             download(&mut orca, "/work/a", "a", &dest).await.unwrap(),
@@ -6073,11 +5908,9 @@ mod tests {
     async fn the_size_comes_from_stat_and_a_stat_that_fails_is_reported() {
         let dir = temp_dir("download-stat");
         let dest = dir.join("out.bin");
-        // a size smaller than the bytes the file gives
         let mut orca = Remote::new(pattern(10));
         orca.stat = Some(Ok(json!({"size": 4})));
         assert!(download(&mut orca, "/work/a", "a", &dest).await.is_err());
-        // no usable size
         for answer in [json!({}), json!({"size": "5"}), json!({"size": -1})] {
             let mut orca = Remote::new(pattern(5));
             orca.stat = Some(Ok(answer));
@@ -6089,7 +5922,6 @@ mod tests {
             );
             assert!(orca.chunk_calls().is_empty());
         }
-        // a missing file, and any other failure, are the stat's
         let mut orca = Remote::new(pattern(5));
         orca.stat = Some(Err((
             "Orca がエラーを返しました（runtime_error）",
@@ -6159,7 +5991,6 @@ mod tests {
         let dir = temp_dir("download-taken");
         let dest = dir.join("out.bin");
         let file = pattern(100);
-        // a `.part` the owner already has stays as it is, on success and on failure
         std::fs::write(dir.join(".out.bin.part"), b"mine").unwrap();
         std::fs::write(dir.join(".out.bin.1.part"), b"mine too").unwrap();
         let mut orca = Remote::new(file.clone());
@@ -6235,7 +6066,6 @@ mod tests {
         assert!(download(&mut orca, "/work/a", "a", Path::new("/"))
             .await
             .is_err());
-        // a folder that is not there cannot hold the file
         assert!(
             download(&mut orca, "/work/a", "a", &dir.join("none").join("x"))
                 .await
@@ -6263,7 +6093,6 @@ mod tests {
         assert_eq!(clamp_autosave(3001), 3000);
         assert_eq!(clamp_autosave(i64::MAX), 3000);
         assert_eq!(clamp_autosave(i64::MIN), 100);
-        // Between two steps, the nearer one, and the upper one from the middle.
         assert_eq!(clamp_autosave(149), 100);
         assert_eq!(clamp_autosave(150), 200);
         assert_eq!(clamp_autosave(2949), 2900);
@@ -6309,7 +6138,6 @@ mod tests {
             std::fs::write(dir.join(SETTINGS_FILE), text).unwrap();
             assert_eq!(load_settings(&dir).autosave_ms, 1000, "{text}");
         }
-        // A value out of the range is brought into it.
         std::fs::write(dir.join(SETTINGS_FILE), "{\"autosaveMs\": 50}").unwrap();
         assert_eq!(load_settings(&dir).autosave_ms, 100);
         std::fs::write(dir.join(SETTINGS_FILE), "{\"autosaveMs\": 9000}").unwrap();
@@ -6338,7 +6166,6 @@ mod tests {
             names_of(&ordered),
             ["origin/d", "origin/b", "origin/a", "origin/c", "origin/e"]
         );
-        // The rest of a branch is its own: the local name goes with it.
         assert_eq!(ordered[0], remote("origin/d", "origin/d"));
     }
 
@@ -6399,7 +6226,6 @@ mod tests {
         let mut found = answer(&["origin/a", "origin/b"]);
         let recent = strings(&["origin/gone", "origin/b", "origin/old", "origin/err"]);
         add_missing_recent(&mut orca, "repo-1", &mut found, &recent).await;
-        // The one the answer holds is not asked; a name Orca does not answer exactly, and a failed question, add nothing.
         assert_eq!(orca.asked, ["origin/gone", "origin/old", "origin/err"]);
         assert_eq!(
             names_of(&recent_first(found, "", &recent)),
@@ -6490,7 +6316,6 @@ mod tests {
         assert!(recent_names(&pairs, None, "repo-0").is_empty());
         assert!(recent_names(&pairs, None, "repo-2").is_empty());
         assert_eq!(recent_names(&pairs, None, "repo-3"), ["origin/a"]);
-        // A pick in an old pair makes it the newest, so it stays when the next one is added.
         pairs = remember_branch(pairs, None, "repo-3", "origin/b");
         pairs = remember_branch(pairs, None, "repo-new", "origin/a");
         assert_eq!(
@@ -6517,7 +6342,6 @@ mod tests {
             std::fs::write(dir.join(RECENT_FILE), text).unwrap();
             assert!(load_recent(&dir).is_empty(), "{text}");
         }
-        // A folder where the file should be cannot be read either.
         std::fs::remove_file(dir.join(RECENT_FILE)).unwrap();
         std::fs::create_dir(dir.join(RECENT_FILE)).unwrap();
         assert!(load_recent(&dir).is_empty());

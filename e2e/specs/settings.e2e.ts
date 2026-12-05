@@ -6,7 +6,6 @@ import { filesToggle, openOrca, selectProject, selectedTab } from "../orca-suppo
 
 type Tab = "google" | "icloud" | "calendar" | "todoist" | "slack" | "notion" | "claude" | "antigravity" | "orca" | "menu" | "font" | "update" | "log";
 
-// Presses a tab of the settings screen.
 const openTab = (tab: Tab) => $(`#settings-tab-${tab}`).click();
 
 // A-48 (#1763, #1810): the one Claude account that `claudeReady` names, so that its row in the Orca list dock can show the login dot (`loginDot`).
@@ -18,7 +17,6 @@ const withUsage = { ai_usage_all: usageOfClaude };
 const tile = () => $(".ai-tile");
 const loginDot = () => $(".ai-tile .ai-login");
 
-// The app with one Slack workspace whose token `slack_check` judges as given, and the settings screen open on `tab` (it opens on Google). `extra` adds answers to the fixtures.
 async function openSettings(missingScopes: string[], claude: unknown = claudeMissing, tab: Tab = "google", extra: Record<string, unknown> = {}) {
   await boot({ inbox: inbox(), slack_load: slackLoad, slack_check: checked(missingScopes), claude_status: claude, ...extra });
   await $("#nav-settings").click();
@@ -61,7 +59,6 @@ describe("settings: Google", () => {
     await waitForCalls("inbox");
     await waitForCalls("icloud_accounts");
     await waitForCount("#google-accounts .item", 0);
-    // No account is left, yet the settings screen stays; switching to the mail screen shows the login screen (#1904).
     await expect($("#settings")).toBeDisplayed();
     await expect($("#login")).not.toBeDisplayed();
     await $("#nav-mail").click();
@@ -124,7 +121,6 @@ describe("settings: calendar", () => {
     expect(await textsOf("#calendar-items .text-btn")).toEqual(["日", "月", "火", "水", "木", "金", "土"]);
     await expect(dayButton("水")).toHaveAttribute("aria-pressed", "true");
     await expect(dayButton("日")).toHaveAttribute("aria-pressed", "false");
-    // The card follows the iCloud card, the tab after Google (A-3).
     expect(await browser.execute(() => document.querySelector("#icloud-accounts")?.closest(".card")?.nextElementSibling?.contains(document.getElementById("calendar-items")))).toBe(true);
   });
 
@@ -140,7 +136,6 @@ describe("settings: calendar", () => {
     await $("#nav-calendar").click();
     const calls = (await waitForCalls(week)) as { firstDay: number; refresh: boolean }[];
     expect(calls.every((c) => c.firstDay === 1)).toBe(true);
-    // Only the weeks are dropped: the calendar lists are not asked for again.
     expect(calls.every((c) => !c.refresh)).toBe(true);
   });
 
@@ -261,7 +256,6 @@ describe("settings: Todoist", () => {
     await openTodoistSettings({ todoist_connected: true, todoist_load: todoData() });
     await waitForText("#nav-todo .nav-count", "1");
     const disconnect = await mock("todoist_disconnect", null);
-    // With no token, Todoist has nothing to load.
     await mock("todoist_load", null);
 
     await unlink().click();
@@ -354,7 +348,6 @@ describe("settings: Slack", () => {
     await expect(status).toHaveElementClass("ok");
     await expect($("#slack-workspaces .item-meta")).not.toHaveElementClass("warn");
     await expect($("#slack-workspaces .item-meta")).toHaveText(expect.stringContaining("users:read（送信者の名前とアイコン）、files:read（添付画像）はありません"));
-    // Nothing to fix in a pane: the label is no button.
     await expect($("#slack-workspaces button.status")).not.toExist();
   });
 
@@ -363,7 +356,6 @@ describe("settings: Slack", () => {
     await $("#slack-help").click();
     const scopes = await $$('[role="dialog"][aria-label="Slack の接続方法"] .scopes code').map((code) => code.getText());
     expect(scopes).toEqual(["chat:write", "channels:read", "groups:read", "channels:history", "groups:history", "im:history", "mpim:history", "users:read", "files:read", "channels:write", "groups:write", "im:read", "mpim:read", "im:write", "mpim:write", "emoji:read", "reactions:write", "usergroups:read"]);
-    // The sentence on the optional scopes names it as well, outside the list.
     const named = await $$('[role="dialog"][aria-label="Slack の接続方法"] code').map((code) => code.getText());
     expect(named.filter((name) => name === "usergroups:read")).toHaveLength(2);
     expect(named.filter((name) => name === "emoji:read")).toHaveLength(2);
@@ -505,7 +497,6 @@ describe("settings: Notion (N-1)", () => {
 });
 
 describe("settings: Slack リアルタイム更新", () => {
-  // The workspace's row of the card, and the label of its state.
   const label = () => $("#slack-socket-items .status");
   const tokenField = () => $("#slack-socket-token");
 
@@ -516,7 +507,6 @@ describe("settings: Slack リアルタイム更新", () => {
     await expect(label()).toHaveElementClass("off");
     await expect($("#slack-socket-items .item-meta")).toHaveText("未登録の間は、2 分ごとに読み直します");
     await expect($("#slack-socket-items button")).not.toExist();
-    // The field takes the token without showing it.
     await expect(tokenField()).toHaveAttribute("type", "password");
     expect(await textsOf("#slack-socket-team option")).toEqual(["Example Team"]);
   });
@@ -872,7 +862,6 @@ describe("settings: Claude API key", () => {
   const radio = (n: number) => row(n).$('input[type="radio"]');
   const key = "sk-ant-api03-example";
   const keyReady = { state: "ready", workspaceId: "wrkspc_01" } as const;
-  // The app with the key stored (and the subscription in use unless `method` says otherwise), settings open on the Claude tab.
   async function withKey(method: "subscription" | "apiKey", apiKey: Parameters<typeof connection>[2] = keyReady) {
     const usable = method === "apiKey" ? claudeKeyReady : claudeReady;
     await boot({ inbox: inbox(), slack_load: slackLoad, slack_check: checked([]), claude_status: usable, claude_connection: connection(method, claudeReady, apiKey), ...withUsage });
@@ -898,7 +887,6 @@ describe("settings: Claude API key", () => {
     await expect(row(2).$('input[type="radio"]')).toBeSelected();
     await expect(row(1).$('input[type="radio"]')).not.toBeSelected();
     await expect(row(1).$(".status")).toHaveText("ログイン中");
-    // No address is logged in with a key: the tile stays, and carries no dot.
     await $("#nav-orca").click();
     await expect(tile()).toBeDisplayed();
     await expect(loginDot()).not.toExist();
@@ -925,7 +913,6 @@ describe("settings: Claude API key", () => {
     expect(await callsOf("claude_method_set")).toEqual([]);
     expect(await callsOf("claude_key_save")).toEqual([]);
     await expect(row(1).$('input[type="radio"]')).toBeSelected();
-    // The press checked the radio of the row; the redraw sets it back to the method really in use.
     await expect(radio(2)).not.toBeSelected();
   });
 
@@ -1002,7 +989,6 @@ describe("settings: Claude API key", () => {
     await expect(row(1).$(".item-meta")).toHaveText(expect.stringContaining("接続の確認に失敗しました"));
     await row(1).click();
     expect(await callsOf("claude_method_set")).toEqual([]);
-    // The usable state could not be read either: Claude counts as failed.
     await $("#nav-orca").click();
     await expect(tile()).toBeDisplayed();
     await expect(loginDot()).not.toExist();
@@ -1026,7 +1012,6 @@ describe("settings: Claude API key", () => {
     await expect(row(2).$('input[type="radio"]')).toBeSelected();
     await expect(row(2).$(".status")).toHaveText("確認済み");
     await expect(row(1).$(".status")).toHaveText("未ログイン");
-    // The key is in use: no address is logged in, so the tile loses its dot and stays.
     await $("#nav-orca").click();
     await expect(tile()).toBeDisplayed();
     await expect(loginDot()).not.toExist();
@@ -1119,7 +1104,6 @@ describe("settings: Claude API key", () => {
     await types(key);
     await $("#claude-key button").click();
     expect(await waitForCalls(save)).toEqual([{ key, switch: true }]);
-    // The field stays open after a refusal; closing it and opening it again with 貼り直す changes what a save does.
     await row(2).$(".text-btn").click();
     await row(2).$(".text-btn").click();
     await expect($("#claude-key")).toBeDisplayed();
@@ -1241,7 +1225,7 @@ describe("settings: Claude model and effort", () => {
     ["orcaHandoff", "Orca に渡す要約", "Orca に渡すペインで、渡す内容を要約するとき"],
   ];
   const selectOf = (purpose: Purpose, kind: "model" | "effort") => $(`#claude-models select[data-purpose="${purpose}"][data-kind="${kind}"]`);
-  // Sets a select as the user does (value, then change); the real WebView's select popup is not driven.
+  // Value, then `change`: the real WebView's select popup is not driven.
   const choose = (purpose: Purpose, kind: "model" | "effort", value: string) =>
     browser.execute(
       (id, p, k, v) => {
@@ -1352,7 +1336,6 @@ describe("settings: Claude model and effort", () => {
       await expect(selectOf("mailSummary", "effort")).toHaveValue(effort);
       await expect(selectOf("mailSummary", "effort")).toHaveAttribute("data-effort", effort);
     }
-    // The other purposes keep their own effort.
     await expect(selectOf("orcaHandoff", "effort")).toHaveValue("medium");
   });
 
@@ -1409,16 +1392,13 @@ describe("settings: Claude model and effort", () => {
       await expect(selectOf("slackSummary", "effort")).toHaveAttribute("data-effort", "low");
       await expect(selectOf("mailSummary", "effort")).toHaveAttribute("data-effort", "medium");
       await expect(selectOf("orcaHandoff", "effort")).toHaveAttribute("data-effort", "xhigh");
-      // The model selects carry none.
       await expect(selectOf("slackSummary", "model")).not.toHaveAttribute("data-effort");
-      // A change is followed at once, while the save is still on its way.
       const save = await mock("claude_model_settings_save", holds);
       await choose("slackSummary", "effort", "max");
       await waitForCalls(save);
       await expect(selectOf("slackSummary", "effort")).toHaveAttribute("data-effort", "max");
       await release(save, { ...claudeSettings, slackSummary: { model: "sonnet", effort: "max" } });
       await expect(selectOf("slackSummary", "effort")).toHaveAttribute("data-effort", "max");
-      // A failed save puts the value, and its mark, back.
       await mock("claude_model_settings_save", rejects("effort が不正です"));
       await choose("slackSummary", "effort", "low");
       await expect($(CARD)).toHaveText(expect.stringContaining("effort が不正です"));
@@ -1447,7 +1427,6 @@ describe("settings: Claude model and effort", () => {
         seen.add(`${bg}/${fg}`);
       }
       expect(seen.size).toBe(3);
-      // xhigh differs from the three above.
       const save = await mock("claude_model_settings_save", { ...claudeSettings, orcaHandoff: { model: "sonnet", effort: "xhigh" } });
       await choose("orcaHandoff", "effort", "xhigh");
       await waitForCalls(save);
@@ -1589,7 +1568,6 @@ describe("settings: update", () => {
   });
 });
 
-// A-37 (#893): the PCs that the owner agreed to put tsunagiai-mcp on, in the Orca tab.
 describe("settings: the PCs with the server of the orchestration (the Orca tab)", () => {
   async function openOrcaTab(fixtures: Record<string, unknown> = {}) {
     await boot({ inbox: inbox(), slack_load: slackLoad, slack_check: checked([]), claude_status: claudeMissing, ...fixtures });
@@ -1656,7 +1634,6 @@ describe("settings: the PCs with the server of the orchestration (the Orca tab)"
     await waitForLog("formation-remote.json を読めません");
   });
 
-  // M-16: the switch 「メールを読ませる」 of each PC.
   const mailSwitch = (environment: string) => $(`#formation-consent-items button.switch[data-formation-mail="${environment}"]`);
 
   it("draws the mail switch of each PC as it is saved, off by default, named for the PC", async () => {
@@ -1702,7 +1679,6 @@ describe("settings: the PCs with the server of the orchestration (the Orca tab)"
     await expect(mailSwitch("box")).toHaveAttribute("aria-checked", "false");
   });
 
-  // #1926: the button at the head of the card gives a consent to a saved environment that has none.
   const addButton = () => $("#formation-consent-add");
   const menuNames = () => textsOf('.menu button[role="menuitem"]');
   const dialog = () => $(".formation-consent-pop");
@@ -1791,7 +1767,6 @@ describe("settings: the 開発 tab (the tab `orca`) has no card of the target (A
   });
 });
 
-// A-12: the card 「このマシンの Orca」 of the 開発 tab: the pairing link that Orca makes for "This computer".
 describe("settings: the pairing of this machine's Orca (the 開発 tab, A-12)", () => {
   async function openPairing(fixtures: Record<string, unknown> = {}) {
     await boot({ inbox: inbox(), slack_load: slackLoad, slack_check: checked([]), claude_status: claudeMissing, ...fixtures });
@@ -1882,7 +1857,6 @@ describe("settings: the pairing of this machine's Orca (the 開発 tab, A-12)", 
 });
 
 describe("settings: terminal colors (the Orca tab, A-14, A-15)", () => {
-  // The app with `fixtures` added, and the settings screen open on the Orca tab.
   async function openOrcaTab(fixtures: Record<string, unknown> = {}) {
     await boot({ inbox: inbox(), slack_load: slackLoad, slack_check: checked([]), claude_status: claudeMissing, ...fixtures });
     await $("#nav-settings").click();
@@ -1891,7 +1865,6 @@ describe("settings: terminal colors (the Orca tab, A-14, A-15)", () => {
   }
 
   const names = (id: string) => textsOf(`#${id} option`);
-  // The background, the text color and the number of colors of the swatch in the row of `slot`.
   const swatch = (slot: "light" | "dark") =>
     browser.execute(
       (s) => {
@@ -1993,7 +1966,6 @@ describe("settings: terminal colors (the Orca tab, A-14, A-15)", () => {
   });
 });
 
-// A-18: the editor card, below the card of the colors. Rust brings the value into 100 to 3000 ms in steps of 100 (unit tests); here the field shows what Rust answers, and sends what was typed.
 describe("settings: editor (the Orca tab, A-18)", () => {
   async function openOrcaTab(fixtures: Record<string, unknown> = {}) {
     await boot({ inbox: inbox(), slack_load: slackLoad, slack_check: checked([]), claude_status: claudeMissing, ...fixtures });
@@ -2002,7 +1974,6 @@ describe("settings: editor (the Orca tab, A-18)", () => {
     await expect($("#settings-panel-orca")).toBeDisplayed();
   }
 
-  // Types `text` into the field and commits it, as the user does (value, then change).
   const typeMs = (text: string) =>
     browser.execute(
       (id, t) => {
@@ -2074,7 +2045,6 @@ describe("settings: editor (the Orca tab, A-18)", () => {
   });
 });
 
-// A-20: the Font tab. Rust brings every value into its range and checks the family against the Mac's (unit tests); here the selects show what Rust answers, send what was chosen, and the screens take the choice at once.
 describe("settings: fonts (the Font tab, A-20)", () => {
   async function openFontTab(fixtures: Record<string, unknown> = {}) {
     await boot({ inbox: inbox(), slack_load: slackLoad, slack_check: checked([]), claude_status: claudeMissing, ...fixtures });
@@ -2083,7 +2053,6 @@ describe("settings: fonts (the Font tab, A-20)", () => {
     await expect($("#settings-panel-font")).toBeDisplayed();
   }
 
-  // The computed font of the root of a screen: the size and the first family.
   const fontOf = (selector: string) =>
     browser.execute((s) => {
       const style = getComputedStyle(document.querySelector(s)!);
@@ -2104,7 +2073,6 @@ describe("settings: fonts (the Font tab, A-20)", () => {
       html,
       selector,
     );
-  // The body of a text mail (`.plain`: the mail screen's family, else Gmail's, M-2), and the code in a popup.
   const plainFamily = () => familyOfNew('<div class="plain">text</div>', ".plain");
   const codeFamily = () => familyOfNew('<div class="pop"><code>x</code></div>', "code");
   const options = (id: string) => browser.execute((i) => [...(document.getElementById(i) as HTMLSelectElement).options].map((o) => o.textContent), id);
@@ -2126,7 +2094,6 @@ describe("settings: fonts (the Font tab, A-20)", () => {
       "エディタ",
       "書体のみ",
     ]);
-    // A family and a size for every row, but the monospace text: it has a family only.
     expect(await count("#font-items select")).toBe(21);
     expect(await count("#font-mono-size")).toBe(0);
     expect(await count("#font-mono-family")).toBe(1);
@@ -2174,7 +2141,6 @@ describe("settings: fonts (the Font tab, A-20)", () => {
     expect((await fontOf("#calendar")).family).toContain("Menlo");
     expect(await rootVar("--ff-calendar")).toBe('"Menlo", var(--ff-base)');
     expect(await rootVar("--fs-calendar")).toBe("1.5");
-    // Only the choice is read at the start: the list of families and the selects wait for the Font tab.
     expect(await callsOf("font_settings")).toEqual([null]);
     expect(await callsOf("font_families")).toEqual([]);
     expect(await count("#font-items select")).toBe(0);
@@ -2200,7 +2166,6 @@ describe("settings: fonts (the Font tab, A-20)", () => {
 
   it("draws a plain button of the screen with the family and size chosen too", async () => {
     await boot({ inbox: inbox(), slack_load: slackLoad, slack_check: checked([]), claude_status: claudeMissing, font_settings: fontSettings({ calendar: { family: "Menlo", size: 21 } }) });
-    // 11px of its own, times 21 / 14.
     await browser.waitUntil(async () => (await fontOf("#cal-today")).size === "16.5px", { timeoutMsg: "the button never took the size" });
     expect((await fontOf("#cal-today")).family).toContain("Menlo");
   });
@@ -2220,10 +2185,8 @@ describe("settings: fonts (the Font tab, A-20)", () => {
     expect(await waitForCalls(set)).toEqual([{ area: "mail", family: "Hiragino Sans", size: 14 }]);
     await browser.waitUntil(async () => (await fontOf("#mail-area")).family.includes("Hiragino Sans"), { timeoutMsg: "the mail never took the family" });
     expect((await fontOf("#inbox-header")).family).toContain("Hiragino Sans");
-    // The body of a text mail takes the family chosen for the mail screen in place of Gmail's.
     expect(await plainFamily()).toContain("Hiragino Sans");
     expect(await plainFamily()).not.toContain("Arial");
-    // The other screens keep the system's.
     expect((await fontOf("#calendar")).family).not.toContain("Hiragino Sans");
     expect(await selectedText("font-mail-family")).toBe("Hiragino Sans");
     await expect($(CARDS)).not.toExist();
@@ -2237,7 +2200,6 @@ describe("settings: fonts (the Font tab, A-20)", () => {
     await chooseOption("font-calendar-size", "21");
     expect(await waitForCalls(set)).toEqual([{ area: "calendar", family: null, size: 21 }]);
     await browser.waitUntil(async () => (await fontOf("#calendar")).size === "21px", { timeoutMsg: "the calendar never took the size" });
-    // #cal-title is 20px of its own: 20 * 21 / 14.
     expect(before).toBe(20);
     expect(await browser.execute(() => getComputedStyle(document.getElementById("cal-title")!).fontSize)).toBe("30px");
     expect((await fontOf("#mail-area")).size).toBe("14px");
@@ -2308,7 +2270,6 @@ describe("settings: fonts (the Font tab, A-20)", () => {
     expect((await fontOf("body")).size).toBe("14px");
     expect((await fontOf("#orca-work")).size).toBe("14px");
     expect((await fontOf("#orca-files")).size).toBe("14px");
-    // The first family of the app, and the monospace stack as it was.
     expect((await fontOf("body")).family.replace(/"/g, "")).toBe("-apple-system, sans-serif");
     expect(await plainFamily()).toBe("Arial, Helvetica, sans-serif");
     expect(await selectedText("font-app-family")).toBe("システム標準");
@@ -2323,7 +2284,6 @@ describe("settings: fonts (the Font tab, A-20)", () => {
     expect(await waitForCalls(set)).toEqual([{ area: "app", family: "Menlo", size: 14 }]);
     await browser.waitUntil(async () => (await fontOf("body")).family.includes("Menlo"), { timeoutMsg: "the app never took the family" });
     expect(await rootVar("--ff-app")).toBe('"Menlo", -apple-system, sans-serif');
-    // A place at the system's family follows it; a place with a family of its own keeps it.
     expect((await fontOf("#calendar")).family).toContain("Menlo");
     expect((await fontOf("#orca-list")).family).toContain("Menlo");
     expect((await fontOf("#orca-work")).family).toContain("Menlo");
@@ -2338,9 +2298,7 @@ describe("settings: fonts (the Font tab, A-20)", () => {
     expect(await waitForCalls(set)).toEqual([{ area: "app", family: null, size: 21 }]);
     await browser.waitUntil(async () => (await fontOf("body")).size === "21px", { timeoutMsg: "the app never took the size" });
     expect(await rootVar("--fs-app")).toBe("1.5");
-    // The hint of a row (12px of its own) is outside the places: 12 * 21 / 14.
     expect(await browser.execute(() => getComputedStyle(document.querySelector("#font-items .item-meta")!).fontSize)).toBe("18px");
-    // The places keep their own sizes: the first 14 px, and the one chosen.
     for (const selector of ["#mail-area", "#calendar", "#projects", "#todo-body", "#orca-list", "#orca-work", "#orca-files"]) expect((await fontOf(selector)).size).toBe("14px");
     expect((await fontOf("#slack-list")).size).toBe("16px");
   });
@@ -2375,10 +2333,8 @@ describe("settings: fonts (the Font tab, A-20)", () => {
       expect((await fontOf(selector)).family).toContain("Menlo");
       expect((await fontOf(selector)).size).toBe("21px");
     }
-    // The list of projects keeps its own.
     expect((await fontOf("#orca-list")).size).toBe("14px");
     expect((await fontOf("#orca-list")).family).not.toContain("Menlo");
-    // The file pane's heading is 12px of its own: 12 * 21 / 14.
     expect(await browser.execute(() => getComputedStyle(document.getElementById("orca-files-title")!).fontSize)).toBe("18px");
   });
 
@@ -2389,10 +2345,8 @@ describe("settings: fonts (the Font tab, A-20)", () => {
     expect(await waitForCalls(set)).toEqual([{ area: "mono", family: "Menlo", size: 14 }]);
     await browser.waitUntil(async () => (await rootVar("--ff-mono")) !== "", { timeoutMsg: "the monospace never took the family" });
     expect(await rootVar("--ff-mono")).toBe('"Menlo",');
-    // The text of a mail is not a monospace stack: it keeps Gmail's family.
     expect(await plainFamily()).toBe("Arial, Helvetica, sans-serif");
     expect(await codeFamily()).toBe("Menlo, ui-monospace, monospace");
-    // Nothing else takes it, and no size is set for it.
     expect(await rootVar("--fs-mono")).toBe("");
     expect((await fontOf("body")).family).not.toContain("Menlo");
     expect(await count("#font-mono-size")).toBe(0);
@@ -2460,7 +2414,6 @@ describe("settings: menu (the メニュー tab, A-50)", () => {
   type Entry = [string, boolean];
   const list = (...entries: Entry[]) => ({ items: entries.map(([screen, enabled]) => ({ screen, enabled })) });
   const FIRST: Entry[] = [["mail", true], ["calendar", true], ["todo", true], ["slack", true], ["orca", true], ["database", true]];
-  // Slack, the inbox, the database and Todo are on, the calendar and 開発 are off.
   const SAVED: Entry[] = [["slack", true], ["mail", true], ["database", true], ["calendar", false], ["todo", true], ["orca", false]];
 
   async function openMenuTab(fixtures: Record<string, unknown> = {}) {
@@ -2470,7 +2423,6 @@ describe("settings: menu (the メニュー tab, A-50)", () => {
     await expect($("#settings-panel-menu")).toBeDisplayed();
   }
 
-  // What each row shows, top to bottom: the screen, the name, the key, the switch (null when there is none), and whether the row is dimmed.
   const rows = () =>
     browser.execute(() =>
       [...document.querySelectorAll<HTMLElement>("#menu-items .menu-row")].map((r) => ({
@@ -2482,7 +2434,6 @@ describe("settings: menu (the メニュー tab, A-50)", () => {
       })),
     );
   const order = async () => (await rows()).map((r) => r.screen);
-  // The sidebar's shown buttons above the bottom group, top to bottom, with the key each carries.
   const sidebar = () =>
     browser.execute(() =>
       [...document.querySelectorAll<HTMLElement>("#sidebar > .nav-item")].filter((e) => e.offsetParent !== null).map((e) => [e.id, e.dataset.shortcut]),
@@ -2522,7 +2473,6 @@ describe("settings: menu (the メニュー tab, A-50)", () => {
       { screen: "todo", name: "Todo", key: "⌘4", on: "true", dimmed: false },
       { screen: "orca", name: "開発", key: "—", on: "false", dimmed: true },
     ]);
-    // The inbox has no switch, and says it is always shown.
     await expect($('#menu-items [data-screen="mail"] .menu-always')).toHaveText("常に表示");
     expect(await count("#menu-items .switch")).toBe(5);
     expect(await count("#menu-items .menu-icon svg")).toBe(6);
@@ -2556,14 +2506,11 @@ describe("settings: menu (the メニュー tab, A-50)", () => {
     await openMenuTab();
     await waitForCount("#menu-items .menu-row", 6);
     const set = await mock("side_menu_settings_set", list(...FIRST));
-    // Released on its own row: the order is the same.
     await drag("todo", "todo", "before");
-    // Moved, then Escape: the rows are as saved.
     await drag("todo", "mail", "before", false);
     await browser.waitUntil(async () => (await order())[0] === "todo");
     await browser.execute((once) => window.__e2e_once__(once) && document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })), onceId());
     await browser.waitUntil(async () => (await order()).join() === "mail,calendar,todo,slack,orca,database");
-    // The pointer released after that goes nowhere.
     await browser.execute((once) => window.__e2e_once__(once) && document.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerId: 6 })), onceId());
     expect(await callsOf(set)).toEqual([]);
     expect(await order()).toEqual(["mail", "calendar", "todo", "slack", "orca", "database"]);
@@ -2639,7 +2586,6 @@ describe("settings: iCloud (M-13)", () => {
   const second = { address: "taro@me.com" };
   const ok = { state: "ok" };
   const lapsed = { state: "needsLogin" };
-  // The list of mail as the inbox gives it with an iCloud thread of `first` added to the Google ones.
   const withIcloud = () => ({ ...inbox(), threads: [...inbox().threads, thread("i1", "iCloud unread", true, first.address)], historyIds: { ...inbox().historyIds, [first.address]: "1700:5" } });
   const openIcloud = async (list: unknown[], check: unknown = ok, mail: unknown = inbox()) => {
     await boot({ inbox: mail, slack_load: slackLoad, slack_check: checked([]), claude_status: claudeMissing, icloud_accounts: list, icloud_check: check });
@@ -2729,7 +2675,6 @@ describe("settings: iCloud (M-13)", () => {
     const add = await mock("icloud_add_account", holds);
     await addForm("hanako@icloud.com", "abcd-efgh-ijkl-mnop");
     expect(await waitForCalls(add)).toEqual([{ address: "hanako@icloud.com", password: "abcd-efgh-ijkl-mnop" }]);
-    // The password leaves the field when it is read, before iCloud has answered.
     await expect($("#icloud-password")).toHaveValue("");
     await expect($("#icloud-address")).toBeDisabled();
     await expect($("#icloud-password")).toBeDisabled();
@@ -2745,7 +2690,6 @@ describe("settings: iCloud (M-13)", () => {
     await expect($("#icloud-add-button")).toBeEnabled();
     await expect($("#icloud-add-button .spin")).not.toExist();
     await expect($("#icloud-add-button")).toHaveText("追加");
-    // The login just accepted needs no second login to draw the state.
     expect(await callsOf("icloud_check")).toEqual([]);
   });
 
@@ -2847,7 +2791,6 @@ describe("settings: tabs", () => {
   const tab = (name: Tab) => $(`#settings-tab-${name}`);
   const panel = (name: Tab) => $(`#settings-panel-${name}`);
   const selected = () => browser.execute(() => [...document.querySelectorAll('#settings-tabs [role="tab"]')].filter((t) => t.getAttribute("aria-selected") === "true").map((t) => t.id));
-  // Up, down, Home or End pressed on the selected tab, as the key event the app listens for.
   const pressKey = (key: "ArrowUp" | "ArrowDown" | "Home" | "End" | "ArrowLeft" | "ArrowRight") =>
     browser.execute(
       (id, k) => {
@@ -3035,7 +2978,6 @@ describe("settings: Slack channels kept off the list", () => {
     const [unhide] = await mocks({ slack_unhide_channel: true, slack_hidden_list: [hiddenChannel("C2", "random")], slack_timeline: timeline([]) });
     await $('button[aria-label="#general を一覧に戻す"]').click();
     expect(await waitForCalls(unhide)).toEqual([{ teamId: "T1", channel: "C0123ABCD" }]);
-    // The Slack list is made again from Rust's cache, with no read of Slack.
     expect(await waitForCalls("slack_timeline")).toEqual([{ cached: true }]);
     await browser.pause(300);
     expect(await callsOf("slack_timeline")).toEqual([{ cached: true }]);
@@ -3051,7 +2993,6 @@ describe("settings: Slack channels kept off the list", () => {
 });
 
 describe("settings: log (the ログ tab, A-3, A-28)", () => {
-  // The lines the table shows: the cells of each row.
   const cells = () => browser.execute(() => [...document.querySelectorAll("#log-body tbody tr")].map((tr) => [...tr.children].map((c) => c.textContent?.trim() ?? "")));
   const pressed = () => browser.execute(() => [...document.querySelectorAll(".log-filters button")].filter((b) => b.getAttribute("aria-pressed") === "true").map((b) => b.textContent));
   const lines = [
@@ -3061,7 +3002,6 @@ describe("settings: log (the ログ tab, A-3, A-28)", () => {
     logLine("2026-11-14T12:52:03.000Z", "info", "Orca", "接続先につながりました"),
   ];
 
-  // The app with the log `read` answers and the ログ tab open.
   async function openLog(read: unknown = lines, fixtures: Record<string, unknown> = {}) {
     await boot({ inbox: inbox(), slack_load: slackLoad, slack_check: checked([]), claude_status: claudeMissing, log_read: read, ...fixtures });
     await $("#nav-settings").click();
@@ -3236,7 +3176,6 @@ describe("settings: Antigravity (A-53)", () => {
     expect(await waitForCalls(set)).toEqual([{ environment: null, enabled: true }]);
     await expect(agyLocal).toHaveAttribute("aria-checked", "true");
 
-    // Switching to Claude tab reflects the toggled state immediately (even before reload returns).
     const holdList = await mock("ai_usage_launchd_list", holds);
     await openTab("claude");
     const claudeLocal = $('#claude-ai-usage button.switch[data-ai-usage-env="local"]');

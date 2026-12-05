@@ -1,12 +1,7 @@
-//! The colors of the terminals of the Orca screen, chosen in the settings (A-14).
-//!
-//! The themes are Orca's built-in ones, which this app holds in `orca_themes.json`: 31 themes, each with the background, foreground, cursor, cursor text, selection colors and the 16 ANSI colors.
-//! The table was taken from Orca 1.4.250 (`/Applications/Orca.app`): `app.asar` was extracted (`npx @electron/asar extract /Applications/Orca.app/Contents/Resources/app.asar DIR`) and
+//! The themes are Orca's built-in ones, held in `orca_themes.json`. The table was taken from Orca 1.4.250 (`/Applications/Orca.app`): `app.asar` was extracted (`npx @electron/asar extract /Applications/Orca.app/Contents/Resources/app.asar DIR`) and
 //! `TERMINAL_THEME_CATALOG` of `DIR/out/shared/terminal-themes/terminal-theme-catalog.js` (the themes of `defaults.js`, `popular-dark*.js`, `popular-light.js` and `classic.js`, in that order) was written out with `node`,
 //! its `black` to `brightWhite` as `ansi` (the palette colors 0 to 15). A later Orca can add themes or change colors; then the table is taken again.
-//!
-//! The selection (a theme for the light appearance and one for the dark) is saved in `terminal-theme.json` in the app config directory.
-//! Until it is saved, the first time the settings of the Orca on this Mac can be read, they give it: `terminalThemeLight` and `terminalThemeDark` of the `settings` document in
+//! Until a selection is saved, the first time the settings of the Orca on this Mac can be read, they give it: `terminalThemeLight` and `terminalThemeDark` of the `settings` document in
 //! `profiles/local-default/profile-state.db` of Orca's settings folder, a SQLite file of Orca 1.4.250 that is not a public interface. It is opened read-only and never written.
 //! A theme that is not built in (one the owner added to Orca, `custom:...`, or a name this table lacks) is replaced by the app's default for its slot.
 
@@ -24,7 +19,6 @@ use ts_rs::TS;
 
 use crate::{accounts::write_atomic, auth::config_dir, orca_link::orca_dir};
 
-/// One color of the palette (0 to 255) as `#rrggbb`.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -33,7 +27,6 @@ pub struct PaletteColor {
     pub color: String,
 }
 
-/// The colors of a terminal, each `#rrggbb`; a color that is `None` stays the app's.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -45,19 +38,17 @@ pub struct TerminalColors {
     pub cursor_accent: Option<String>,
     pub selection_background: Option<String>,
     pub selection_foreground: Option<String>,
-    /// Sorted by index.
     pub palette: Vec<PaletteColor>,
 }
 
 const SELECTION_FILE: &str = "terminal-theme.json";
 const CATALOG: &str = include_str!("orca_themes.json");
 
-/// The app's default for the light appearance, which is also Orca's.
+/// Also Orca's default for the light appearance.
 pub const DEFAULT_LIGHT: &str = "Builtin Tango Light";
-/// The app's default for the dark appearance, which is also Orca's.
+/// Also Orca's default for the dark appearance.
 pub const DEFAULT_DARK: &str = "Ghostty Default Style Dark";
 
-/// A theme of `orca_themes.json`.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Entry {
@@ -68,11 +59,9 @@ struct Entry {
     cursor_accent: String,
     selection_background: String,
     selection_foreground: String,
-    /// The palette colors 0 to 15.
     ansi: Vec<String>,
 }
 
-/// A built-in theme of Orca: its name and its colors, all set.
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -81,7 +70,6 @@ pub struct TerminalTheme {
     pub colors: TerminalColors,
 }
 
-/// Which theme the terminals draw: the one for the system's appearance, or always the light one or the dark one (A-15).
 #[derive(Serialize, Clone, Copy, Debug, Default, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -93,7 +81,6 @@ pub enum Appearance {
     Dark,
 }
 
-/// Anything but `"light"` and `"dark"` (a missing, unknown or mistyped value) follows the system.
 impl<'de> Deserialize<'de> for Appearance {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         Ok(
@@ -106,7 +93,6 @@ impl<'de> Deserialize<'de> for Appearance {
     }
 }
 
-/// The theme of each appearance, by name, and which of them the terminals draw.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -117,7 +103,6 @@ pub struct ThemeSelection {
     pub appearance: Appearance,
 }
 
-/// The themes to choose from, and the choice.
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -126,7 +111,6 @@ pub struct TerminalThemes {
     pub selection: ThemeSelection,
 }
 
-/// The app's default choice.
 fn default_selection() -> ThemeSelection {
     ThemeSelection {
         light: DEFAULT_LIGHT.into(),
@@ -154,7 +138,6 @@ fn to_theme(entry: Entry) -> TerminalTheme {
     }
 }
 
-/// The built-in themes, in Orca's order.
 pub fn catalog() -> &'static [TerminalTheme] {
     static THEMES: OnceLock<Vec<TerminalTheme>> = OnceLock::new();
     THEMES.get_or_init(|| {
@@ -166,7 +149,6 @@ pub fn catalog() -> &'static [TerminalTheme] {
     })
 }
 
-/// The choice with every name that is not a built-in theme replaced by the default of its slot.
 fn normalize(selection: ThemeSelection) -> ThemeSelection {
     let built_in = |name: &str| catalog().iter().any(|t| t.name == name);
     let or_default = |name: String, default: &str| {
@@ -183,7 +165,6 @@ fn normalize(selection: ThemeSelection) -> ThemeSelection {
     }
 }
 
-/// The choice Orca's `settings` document makes, `None` when the text is not a JSON object.
 /// The flag `terminalUseSeparateLightTheme` and the appearance `theme` of Orca are not looked at: the app has its own.
 fn from_orca_settings(payload: &str) -> Option<ThemeSelection> {
     let document: serde_json::Value = serde_json::from_str(payload).ok()?;
@@ -203,7 +184,6 @@ fn from_orca_settings(payload: &str) -> Option<ThemeSelection> {
     }))
 }
 
-/// The `settings` document of the profile-state database, `None` when the file, the table or the row is not there or the file is not a database. The file is opened read-only.
 fn read_orca_settings(db: &Path) -> Option<String> {
     let connection = Connection::open_with_flags(
         db,
@@ -221,7 +201,6 @@ fn read_orca_settings(db: &Path) -> Option<String> {
         .ok()
 }
 
-/// The saved choice, `None` before the first (or when the file cannot be used). A name that is no longer built in is replaced by its slot's default.
 fn load(dir: &Path) -> Option<ThemeSelection> {
     let text = std::fs::read_to_string(dir.join(SELECTION_FILE)).ok()?;
     serde_json::from_str(&text).ok().map(normalize)
@@ -232,7 +211,7 @@ fn save(dir: &Path, selection: &ThemeSelection) -> Result<(), String> {
     write_atomic(dir, SELECTION_FILE, &text)
 }
 
-/// The choice in use: the saved one, else the one Orca's settings make (saved then), else the default (not saved, so that the next start reads Orca again).
+/// The default is not saved, so that the next start reads Orca again.
 fn resolve(dir: &Path, orca_db: Option<&Path>) -> Result<ThemeSelection, String> {
     if let Some(saved) = load(dir) {
         return Ok(saved);
@@ -249,7 +228,6 @@ fn resolve(dir: &Path, orca_db: Option<&Path>) -> Result<ThemeSelection, String>
     }
 }
 
-/// Saves a choice of built-in themes.
 fn set(dir: &Path, selection: ThemeSelection) -> Result<ThemeSelection, String> {
     let built_in = |name: &str| catalog().iter().any(|t| t.name == name);
     if let Some(name) = [&selection.light, &selection.dark]
@@ -266,7 +244,6 @@ fn orca_db() -> Option<PathBuf> {
     orca_dir().map(|d| d.join("profiles/local-default/profile-state.db"))
 }
 
-/// The built-in themes and the choice (A-14). The first time Orca's settings can be read they give the choice.
 #[tauri::command]
 pub async fn terminal_themes(app: AppHandle) -> Result<TerminalThemes, String> {
     let dir = config_dir(&app)?;
@@ -280,7 +257,6 @@ pub async fn terminal_themes(app: AppHandle) -> Result<TerminalThemes, String> {
     .map_err(|e| e.to_string())?
 }
 
-/// Saves the choice of a theme for each appearance (A-14).
 #[tauri::command]
 pub async fn terminal_theme_set(
     app: AppHandle,
@@ -430,7 +406,6 @@ mod tests {
             from_orca_settings(payload),
             Some(selection("Solarized Light", DEFAULT_DARK))
         );
-        // A plugin's palette, and a name in another case, are not built in either.
         let payload = r#"{"terminalThemeLight":"plugin:x","terminalThemeDark":"dracula"}"#;
         assert_eq!(from_orca_settings(payload), Some(default_selection()));
     }
@@ -452,7 +427,6 @@ mod tests {
             normalize(selection("One Light", "Nope")),
             selection("One Light", DEFAULT_DARK)
         );
-        // A light theme may be chosen for the dark appearance and the other way round.
         assert_eq!(
             normalize(selection("Dracula", "One Light")),
             selection("Dracula", "One Light")
@@ -487,7 +461,6 @@ mod tests {
         assert!(!path.exists());
         std::fs::write(&path, "not a database, just text").unwrap();
         assert_eq!(read_orca_settings(&path), None);
-        // A database of another shape has no such table.
         let other = dir.join("other.db");
         Connection::open(&other)
             .unwrap()
@@ -524,7 +497,6 @@ mod tests {
             json,
             serde_json::json!({"light": "One Light", "dark": "Dracula", "appearance": "system"})
         );
-        // A file that cannot be used is as good as none.
         std::fs::write(dir.join(SELECTION_FILE), "{").unwrap();
         assert_eq!(load(&dir), None);
         let _ = std::fs::remove_dir_all(&dir);
@@ -567,7 +539,6 @@ mod tests {
             std::fs::write(dir.join(SELECTION_FILE), text).unwrap();
             assert_eq!(load(&dir), expected, "{text}");
         }
-        // A bad name still falls back by slot, and the appearance is kept.
         std::fs::write(
             dir.join(SELECTION_FILE),
             r#"{"light":"Gone","dark":"Nord","appearance":"dark"}"#,
@@ -592,7 +563,6 @@ mod tests {
                 .appearance,
             Appearance::System
         );
-        // The appearance chosen in the app is not lost when a name is replaced.
         let chosen = ThemeSelection {
             appearance: Appearance::Light,
             ..selection("custom:a", "Nord")
@@ -610,7 +580,6 @@ mod tests {
             selection("One Light", "Nord")
         );
         assert!(!missing.exists());
-        // A saved name that is no longer built in is replaced by the default of its slot.
         std::fs::write(
             dir.join(SELECTION_FILE),
             r#"{"light":"Gone","dark":"Nord"}"#,
@@ -635,7 +604,6 @@ mod tests {
             selection("Rose Pine Dawn", "Kanagawa")
         );
         assert_eq!(load(&dir), Some(selection("Rose Pine Dawn", "Kanagawa")));
-        // Orca changes later: the app keeps what it took.
         db.execute(
             "UPDATE profile_state_documents SET payload = ?1 WHERE domain = 'settings'",
             [r#"{"terminalThemeLight":"One Light","terminalThemeDark":"Nord"}"#],
@@ -670,13 +638,11 @@ mod tests {
         let missing = dir.join("none.db");
         assert_eq!(resolve(&dir, Some(&missing)).unwrap(), default_selection());
         assert_eq!(load(&dir), None);
-        // Orca can be read at a later start: it gives the choice then.
         let (path, _db) = orca_db_with(&dir, Some(r#"{"terminalThemeDark":"Nord"}"#));
         assert_eq!(
             resolve(&dir, Some(&path)).unwrap(),
             selection(DEFAULT_LIGHT, "Nord")
         );
-        // A document that is not an object is not readable either.
         let dir2 = temp_dir("unreadable2");
         let (path2, _db2) = orca_db_with(&dir2, Some("[]"));
         assert_eq!(resolve(&dir2, Some(&path2)).unwrap(), default_selection());
@@ -689,7 +655,6 @@ mod tests {
     fn a_failed_save_of_the_first_choice_is_an_error() {
         let dir = temp_dir("nosave");
         let (path, _db) = orca_db_with(&dir, Some("{}"));
-        // The config folder is a file, so nothing can be saved in it.
         let blocked = dir.join("blocked");
         std::fs::write(&blocked, "").unwrap();
         assert!(resolve(&blocked, Some(&path)).is_err());

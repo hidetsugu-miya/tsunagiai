@@ -1,40 +1,25 @@
-// The rich field for writing a message: the Slack posts of S-21, the thread reply of S-6 and the body of a mail reply (M-10). One frame that holds a toolbar of the styles, the Milkdown editor under it (src/vendor/milkdown.js, A-26) and, unless `arrow` is off, the round send arrow at the right end of the row below.
-// The owner puts `el` in its pane and keeps the text itself (the Markdown of the field, `markdown()`); Rust turns it into mrkdwn (`markdown: true` of `slack_channel_post`, S-21) or into the HTML of a mail (`markdown: true` of `send_mail`, M-10) when it sends.
-// Milkdown is read the first time `ensure()` is called. Until it is there the frame is drawn with the field off and the arrow off, and `ensure()` says when it is ready. The field has no placeholder (`.agents/rules/frontend.md`).
 import { composing, isMac, tag } from "./dom.js";
 import { BOLD_SVG, BULLET_LIST_SVG, CODE_BLOCK_SVG, FORMAT_LINK_SVG, INLINE_CODE_SVG, ITALIC_SVG, ORDERED_LIST_SVG, QUOTE_SVG, SEND_SVG, STRIKE_SVG } from "./icons.js";
 import { loadMilkdown } from "./vendor-load.js";
 
 export interface RichEditorOptions {
-  // Ids of the parts are `{prefix}-input` (the field), `{prefix}-send` (the arrow) and `{prefix}-tools` (the toolbar).
   prefix: string;
-  // The accessible name of the field.
   label: string;
-  // Whether the frame has the send arrow (default true). The owner of a field with its own send button turns it off.
   arrow?: boolean;
-  // The accessible name of the arrow (default "投稿").
   sendLabel?: string;
-  // The text changed by typing or by a toolbar button (not by `set`).
   onChange: () => void;
-  // Cmd+Enter (Ctrl+Enter off macOS) in the field, or the arrow pressed.
   onSubmit: () => void;
 }
 
 export interface RichEditor {
   el: HTMLElement;
-  // Reads Milkdown if it is not read yet and makes the editor; resolves when it is ready. A failed read is tried again at the next call.
   ensure(): Promise<void>;
   ready(): boolean;
-  // Puts the cursor in the field (nothing before it is ready).
   focus(): void;
   markdown(): string;
-  // True when the field holds no text but spaces.
   blank(): boolean;
-  // Replaces the content with `markdown` (calls no `onChange`).
   set(markdown: string): void;
-  // The field and the toolbar are off while busy.
   setBusy(busy: boolean): void;
-  // Nothing when the frame has no arrow.
   setSendDisabled(disabled: boolean): void;
 }
 
@@ -56,7 +41,6 @@ export function createRichEditor({ prefix, label, arrow = true, sendLabel = "投
   let view: MilkdownComposer | null = null;
   let loading: Promise<void> | null = null;
   let busy = false;
-  // True while `set` replaces the content, whose change is not the user's.
   let silent = false;
 
   const frame = tag("div", "composer rich-composer");
@@ -85,7 +69,7 @@ export function createRichEditor({ prefix, label, arrow = true, sendLabel = "投
     href.hidden = true;
     href.value = "";
   };
-  // Runs a command on the selection of the editor, and tells the owner the text changed (the editor calls `onChange` for a change of the document, so nothing is told here).
+  // The editor calls `onChange` for a change of the document, so nothing is told here.
   const run = (name: MilkdownCommand) => {
     if (!view || busy) return;
     if (name === "link") {
@@ -130,7 +114,7 @@ export function createRichEditor({ prefix, label, arrow = true, sendLabel = "投
   frame.append(tools, host);
   if (arrow) frame.append(foot);
 
-  // Cmd+Enter (Ctrl+Enter off macOS) sends and is kept from the editor, unless it only confirms an IME conversion. Enter alone is the editor's own line break.
+  // Cmd+Enter is kept from the editor, unless it only confirms an IME conversion.
   host.addEventListener(
     "keydown",
     (e) => {

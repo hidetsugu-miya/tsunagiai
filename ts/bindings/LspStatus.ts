@@ -2,12 +2,4 @@
 import type { LspState } from "./LspState";
 import type { LspStopReason } from "./LspStopReason";
 
-export type LspStatus = { state: LspState, 
-/**
- * Only when `state` is `stopped`.
- */
-reason?: LspStopReason | null, 
-/**
- * A line of Japanese for the screen, when the reason is `failed` or `containerDown`.
- */
-message?: string | null, };
+export type LspStatus = { state: LspState, reason?: LspStopReason | null, message?: string | null, };

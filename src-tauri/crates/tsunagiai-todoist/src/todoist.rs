@@ -27,9 +27,8 @@ use crate::{
 const API_URL: &str = "https://api.todoist.com/api/v1";
 const WEB_TASK_URL: &str = "https://app.todoist.com/app/task";
 const GMAIL_URL: &str = "https://mail.google.com/mail/u/";
-/// The link of a thread of an iCloud account (M-13): `tsunagiai://mail/{account}/{thread}`. iCloud has no web page to point at, so the link is the app's own.
+/// iCloud has no web page to point at, so the link is the app's own (M-13).
 const ICLOUD_LINK: &str = "tsunagiai://mail/";
-/// The keychain user name (and the `account=` of the logs) of the personal API token.
 pub const TOKEN_USER: &str = "todoist";
 /// The token has a service of its own: under the Gmail accounts' one, a name from outside could reach it as an account.
 const TOKEN_SERVICE: &str = "jp.mysis.tsunagiai.todoist";
@@ -38,7 +37,6 @@ const CONTENT_LIMIT: usize = 500;
 const PAGE_LIMIT: &str = "200";
 // shortcut: past these many pages (200 items each) the rest is dropped, upgrade if the list ever grows that long.
 const MAX_DONE_PAGES: usize = 5;
-/// The Sync API's `resource_types`: the active tasks, the projects, the personal labels and the reminders.
 const SYNC_RESOURCES: &str = r#"["items","projects","labels","reminders"]"#;
 /// The completed-tasks endpoint takes a range of up to 3 months; completed subtasks older than that are not counted.
 const DONE_DAYS: i64 = 90;
@@ -78,7 +76,6 @@ struct ApiDue {
     is_recurring: bool,
 }
 
-/// An active or completed task; the completed-tasks endpoint returns the same shape.
 #[derive(Deserialize, Clone)]
 struct ApiTask {
     id: String,
@@ -94,21 +91,18 @@ struct ApiTask {
     due: Option<ApiDue>,
     #[serde(default)]
     child_order: i64,
-    /// Where the task stands among its siblings (the same project, section and parent), as a fractional index that sorts as text (T-2); `None` for a task Todoist has not given one yet.
+    /// A fractional index that sorts as text (T-2); `None` for a task Todoist has not given one yet.
     #[serde(default)]
     order_key: Option<String>,
-    /// The section of a top-level task; the task list does not show sections.
     #[serde(default)]
     section_id: Option<String>,
-    /// Completed. The Sync API sends a task that was completed or deleted since the last sync.
+    /// The Sync API sends a task that was completed or deleted since the last sync.
     #[serde(default)]
     checked: bool,
     #[serde(default)]
     is_deleted: bool,
-    /// The names of its labels, personal or shared.
     #[serde(default)]
     labels: Vec<String>,
-    /// How many comments the task has (T-1, the comment count of a subtask row).
     #[serde(default)]
     note_count: usize,
 }
@@ -135,7 +129,7 @@ struct ApiProject {
     is_deleted: bool,
 }
 
-/// A personal label. Shared labels are not in the sync answer; they appear only in a task's `labels`.
+/// Shared labels are not in the sync answer; they appear only in a task's `labels`.
 #[derive(Deserialize, Clone)]
 struct ApiLabel {
     id: String,
@@ -149,7 +143,7 @@ struct ApiLabel {
     is_deleted: bool,
 }
 
-/// A reminder on a task. Location reminders (`type == "location"`) are skipped when building `Todo`.
+/// Location reminders (`type == "location"`) are skipped when building `Todo`.
 #[derive(Deserialize, Clone)]
 struct ApiReminder {
     id: String,
@@ -196,7 +190,6 @@ impl SyncResponse {
 struct SyncData {
     /// The token the data was fetched with: another one means another account, whose data this is not.
     owner: Option<String>,
-    /// `None` asks for a full sync.
     sync_token: Option<String>,
     tasks: Vec<ApiTask>,
     projects: Vec<ApiProject>,
@@ -204,7 +197,6 @@ struct SyncData {
     reminders: Vec<ApiReminder>,
 }
 
-/// Puts `changed` into `list` by id: a known one is replaced in place (so the order stays), an unknown one is added, and one that is `gone` is removed.
 fn upsert<T>(
     list: &mut Vec<T>,
     changed: Vec<T>,
@@ -224,8 +216,6 @@ fn upsert<T>(
     }
 }
 
-/// Brings `data` up to date with a sync answer. Completed and deleted tasks, archived and deleted projects and deleted labels drop out.
-/// `done` (the completed subtasks) follows the tasks that were completed, reopened or deleted since.
 fn apply_sync(data: &mut SyncData, done: &mut Vec<ApiTask>, res: SyncResponse) {
     let task_gone = |t: &ApiTask| t.checked || t.is_deleted;
     let project_gone = |p: &ApiProject| p.is_archived || p.is_deleted;
@@ -270,7 +260,7 @@ fn apply_sync(data: &mut SyncData, done: &mut Vec<ApiTask>, res: SyncResponse) {
     data.sync_token = Some(res.sync_token);
 }
 
-/// One page of a cursor-paginated list; the completed-tasks endpoint calls its list `items`.
+/// The completed-tasks endpoint calls its list `items`.
 #[derive(Deserialize)]
 struct Page<T> {
     #[serde(alias = "items")]
@@ -282,9 +272,7 @@ struct Page<T> {
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
 pub struct Due {
-    /// Local date, `YYYY-MM-DD`.
     date: String,
-    /// Local time, `HH:MM`; `None` for a due date without a time.
     time: Option<String>,
     /// Todoist's human-readable form ("every day", "明日"); the due chip shows it only for a repeating task.
     string: String,
@@ -301,7 +289,6 @@ pub enum Bucket {
     Overdue,
     Today,
     Upcoming,
-    /// No due date.
     #[serde(rename = "none")]
     NoDue,
 }
@@ -315,7 +302,7 @@ pub struct Subtask {
     content: String,
     done: bool,
     due: Option<Due>,
-    /// What its row shows (T-1): the description, the names of the labels, the number of comments, and the subtasks of the subtask. Empty or 0 in a cache written before these fields existed.
+    /// Empty or 0 in a cache written before these fields existed.
     #[serde(default)]
     description: String,
     #[serde(default)]
@@ -328,7 +315,6 @@ pub struct Subtask {
     sub_total: usize,
 }
 
-/// The mail thread a task's description links to (a Gmail thread, or one of an iCloud account, M-13).
 #[derive(Serialize, Deserialize, Debug, PartialEq, Clone)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -338,7 +324,6 @@ pub struct MailRef {
     thread_id: String,
 }
 
-/// The task whose detail lists a subtask row: the subtask's own parent.
 #[derive(Serialize, Deserialize, Debug, PartialEq, Clone)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -347,7 +332,6 @@ pub struct ParentRef {
     content: String,
 }
 
-/// A reminder on a task (T-1): `"relative"` (`minute_offset` minutes before the task's due time) or `"absolute"` (`due_date`, with optional `due_time`).
 #[derive(Serialize, Deserialize, Debug, PartialEq, Clone)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -374,25 +358,22 @@ pub struct TaskItem {
     priority: u8,
     due: Option<Due>,
     bucket: Bucket,
-    /// When the due falls, in epoch milliseconds: its local date and time, 00:00 of the date when it has no time. `None` with no due date.
     /// Set again when a cache is read, so a cache written before this field existed gets it.
     #[serde(default)]
     #[cfg_attr(test, ts(type = "number | null"))]
     due_at: Option<i64>,
-    /// Active subtasks first, then the completed ones.
     subtasks: Vec<Subtask>,
     sub_done: usize,
     sub_total: usize,
     mail: Option<MailRef>,
-    /// Set on the row of a subtask; `None` on a top-level task.
     parent: Option<ParentRef>,
-    /// The task in Todoist's web app, for "copy link". Empty in a cache written before this field existed, and for an ID `task_web_url` refuses.
+    /// Empty in a cache written before this field existed, and for an ID `task_web_url` refuses.
     #[serde(default)]
     url: String,
-    /// The names of its labels. Empty in a cache written before this field existed.
+    /// Empty in a cache written before this field existed.
     #[serde(default)]
     labels: Vec<String>,
-    /// The task's reminders (relative and absolute; location reminders are skipped). Empty in a cache written before this field existed.
+    /// Location reminders are skipped. Empty in a cache written before this field existed.
     #[serde(default)]
     reminders: Vec<ReminderItem>,
 }
@@ -404,22 +385,17 @@ pub struct TaskItem {
 pub struct ProjectItem {
     id: String,
     name: String,
-    /// `#RRGGBB`.
     color: String,
     inbox: bool,
-    /// The project this one is nested in; `None` at the top.
     parent_id: Option<String>,
-    /// How deep it is nested; 0 at the top.
     depth: u32,
 }
 
-/// A label to pick for a task.
 #[derive(Serialize, Deserialize, Debug, PartialEq, Clone)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
 pub struct LabelItem {
     name: String,
-    /// `#RRGGBB`.
     color: String,
 }
 
@@ -428,29 +404,24 @@ pub struct LabelItem {
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
 pub struct Todo {
     projects: Vec<ProjectItem>,
-    /// The labels to pick from: the personal ones by their order, then the names only active tasks carry (shared labels), by name. Empty in a cache written before this field existed.
+    /// Empty in a cache written before this field existed.
     #[serde(default)]
     labels: Vec<LabelItem>,
-    /// Every active task whose parent is active too (a subtask has `parent` set), by due date.
     tasks: Vec<TaskItem>,
     /// Set only when Todoist could not be reached and this is the last fetched content; never stored in the cache.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     offline: Option<Offline>,
 }
 
-/// Why and since when a `Todo` is the cached one.
 #[derive(Serialize, Deserialize, Debug, PartialEq, Clone)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
 #[serde(rename_all = "camelCase")]
 pub struct Offline {
-    /// RFC 3339, UTC: when the content was fetched.
     fetched_at: String,
-    /// The failure shown to the user.
     reason: String,
 }
 
-/// What `todoist-cache.json` holds: the last successfully fetched `Todo` and when.
 #[derive(Serialize, Deserialize, Clone)]
 struct CacheFile {
     fetched_at: String,
@@ -488,7 +459,6 @@ fn rebucket<Tz: TimeZone>(todo: &mut Todo, today: NaiveDate, tz: &Tz) {
     }
 }
 
-/// The answer to a failed fetch: the cached `Todo` marked with `reason`, or the failure itself when nothing is cached.
 fn offline_todo<Tz: TimeZone>(
     cached: Option<CacheFile>,
     reason: String,
@@ -518,7 +488,6 @@ fn valid_id(id: &str, what: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// `#RRGGBB` of a Todoist color name.
 fn color_hex(name: &str) -> &'static str {
     COLORS
         .iter()
@@ -531,7 +500,6 @@ fn flip_priority(p: u8) -> u8 {
     5 - p.clamp(1, 4)
 }
 
-/// The local date, and the local time if the due date has one, of a due `date`: `YYYY-MM-DD`, a floating `YYYY-MM-DDTHH:MM:SS`, or an RFC 3339 instant.
 fn parse_due<Tz: TimeZone>(tz: &Tz, date: &str) -> Option<(NaiveDate, Option<NaiveTime>)> {
     if let Ok(d) = date.parse::<NaiveDate>() {
         return Some((d, None));
@@ -546,7 +514,6 @@ fn parse_due<Tz: TimeZone>(tz: &Tz, date: &str) -> Option<(NaiveDate, Option<Nai
     Some((t.date(), Some(t.time())))
 }
 
-/// When `due` falls, in epoch milliseconds: its date and time in `tz`, 00:00 of the date when it has no time. `None` when it cannot be read.
 /// A time the clock skips (the hour a daylight saving change jumps over) is read as an hour later, and one it passes twice as the first.
 fn due_at<Tz: TimeZone>(tz: &Tz, due: &Due) -> Option<i64> {
     let time = match &due.time {
@@ -561,7 +528,6 @@ fn due_at<Tz: TimeZone>(tz: &Tz, due: &Due) -> Option<i64> {
     Some(at.timestamp_millis())
 }
 
-/// What the screen shows for a due text before Todoist answers.
 #[derive(Serialize, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -573,7 +539,6 @@ pub struct PickedDue {
     due_at: Option<i64>,
 }
 
-/// The due a text from the calendar (`YYYY-MM-DD`, with ` HH:MM` for a time) makes, or no due date for an empty one, judged against `today` in `tz`.
 /// `None` for other text: Todoist reads it, and the task stays as it is until the reload.
 fn picked_due<Tz: TimeZone>(text: &str, today: NaiveDate, tz: &Tz) -> Option<PickedDue> {
     let text = text.trim();
@@ -612,8 +577,6 @@ fn bucket_of(due: Option<NaiveDate>, today: NaiveDate) -> Bucket {
     }
 }
 
-/// The link tsunagiai writes into a task's description to point at a thread: Gmail's URL for a Gmail account, and `tsunagiai://mail/{account}/{thread}` for an iCloud one.
-/// The account must be one of `accounts`, the registered ones, of any kind.
 fn mail_url(accounts: &[Account], account: &str, thread_id: &str) -> Result<String, String> {
     let Some(registered) = accounts.iter().find(|a| a.address == account) else {
         return Err("登録されていないアカウントです".into());
@@ -636,7 +599,6 @@ fn icloud_address(account: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || "._+-@".contains(c))
 }
 
-/// The thread a description links to with a link `mail_url` made; links of any other form are not tsunagiai's.
 fn mail_of(description: &str) -> Option<MailRef> {
     gmail_mail_of(description).or_else(|| icloud_mail_of(description))
 }
@@ -696,7 +658,7 @@ fn comment_api_url(id: &str) -> Result<String, String> {
     Ok(format!("/comments/{id}"))
 }
 
-/// The URL and body that move task `id` under `parent_id`, as its last subtask. Both IDs come from the frontend, and a task cannot be its own parent.
+/// Both IDs come from the frontend, and a task cannot be its own parent.
 fn move_under_request(id: &str, parent_id: &str) -> Result<(String, Value), String> {
     let url = task_api_url(id, Some("move"))?;
     task_api_url(parent_id, None)?;
@@ -708,7 +670,6 @@ fn move_under_request(id: &str, parent_id: &str) -> Result<(String, Value), Stri
 
 /// The digits of Todoist's `order_key`, a fractional index (the scheme of the `fractional-indexing` library) in base 62: in order, so that keys sort as text.
 const KEY_DIGITS: &[u8; 62] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
-/// The smallest key there is; nothing sorts before it.
 const SMALLEST_KEY: &str = "A00000000000000000000000000";
 const KEY_UNREADABLE: &str = "並び順を読めません。読み込み直してください";
 
@@ -725,7 +686,6 @@ fn key_integer_length(head: u8) -> Option<usize> {
     }
 }
 
-/// Splits a key into its integer part and its fraction (which does not end in `0`), and refuses text that is no key.
 fn split_key(key: &str) -> Result<(&str, &str), String> {
     let integer = key
         .bytes()
@@ -744,7 +704,6 @@ fn split_key(key: &str) -> Result<(&str, &str), String> {
     }
 }
 
-/// The integer that sorts right after the integer `x`, or `None` after the last one.
 fn key_increment(x: &str) -> Option<String> {
     let (head, digits) = x.split_at(1);
     let mut head = head.as_bytes()[0];
@@ -780,7 +739,6 @@ fn key_increment(x: &str) -> Option<String> {
     ))
 }
 
-/// The integer that sorts right before the integer `x`, or `None` before the first one.
 fn key_decrement(x: &str) -> Option<String> {
     let (head, digits) = x.split_at(1);
     let mut head = head.as_bytes()[0];
@@ -817,10 +775,8 @@ fn key_decrement(x: &str) -> Option<String> {
     ))
 }
 
-/// A fraction between the fractions `a` and `b` (`None`: no upper bound), where `a` sorts before `b` and neither ends in `0`.
 fn key_midpoint(a: &str, b: Option<&str>) -> String {
     if let Some(b) = b {
-        // The digits they share stay; a missing digit of `a` counts as 0.
         let shared = b
             .bytes()
             .enumerate()
@@ -838,7 +794,6 @@ fn key_midpoint(a: &str, b: Option<&str>) -> String {
     if digit_b > digit_a + 1 {
         return char::from(KEY_DIGITS[(digit_a + digit_b).div_ceil(2)]).to_string();
     }
-    // The first digits are next to each other.
     match b {
         Some(b) if b.len() > 1 => b[..1].to_owned(),
         _ => format!(
@@ -849,7 +804,7 @@ fn key_midpoint(a: &str, b: Option<&str>) -> String {
     }
 }
 
-/// A key that sorts between `a` and `b` (`None`: the start or the end of the list), by the rules of the `fractional-indexing` library, which Todoist's `order_key` follows.
+/// By the rules of the `fractional-indexing` library, which Todoist's `order_key` follows.
 fn generate_key_between(a: Option<&str>, b: Option<&str>) -> Result<String, String> {
     let parts_a = a.map(split_key).transpose()?;
     let parts_b = b.map(split_key).transpose()?;
@@ -883,16 +838,12 @@ fn generate_key_between(a: Option<&str>, b: Option<&str>) -> Result<String, Stri
     }
 }
 
-/// What `todoist_place` sends for a task (T-2).
 #[derive(Debug, PartialEq)]
 struct Placement {
-    /// The body of `POST /tasks/{id}/move`: the new parent, or the project when the task goes to the top; `None` when the task is there already.
     move_body: Option<Value>,
-    /// The key that puts the task before its sibling `before_id` (last when there is none), between the keys of its new neighbours.
     order_key: String,
 }
 
-/// Works out the move and the key that put task `id` under `parent_id`, or at the top of `project_id` when there is no parent, before the sibling `before_id` (the last one when `None`).
 /// The values come from the frontend and `tasks` is the last sync's: a task cannot go under itself or under one of its own subtasks, and the neighbours must have keys.
 fn place_task(
     tasks: &[ApiTask],
@@ -941,7 +892,6 @@ fn place_task(
         .filter(|t| t.id != id)
         .filter(|t| match project {
             None => t.parent_id.as_deref() == parent_id,
-            // The top level of a project: its tasks outside sections.
             Some(project) => {
                 t.parent_id.is_none() && t.section_id.is_none() && t.project_id == project
             }
@@ -982,7 +932,7 @@ fn place_task(
     })
 }
 
-/// The `commands` of the Sync API that give task `id` the order key `order_key` (`item_update`; the documentation names it the way to reorder a task, and its reorder by `child_order` is deprecated).
+/// `item_update` is the way the documentation names to reorder a task: its reorder by `child_order` is deprecated.
 fn task_order_commands(id: &str, order_key: &str, uuid: &str) -> Result<String, String> {
     valid_id(id, "タスク ID")?;
     Ok(json!([{
@@ -993,7 +943,7 @@ fn task_order_commands(id: &str, order_key: &str, uuid: &str) -> Result<String, 
     .to_string())
 }
 
-/// The `commands` of the Sync API that move project `id` under `parent_id`, as its last sub-project, or to the top when `None` (T-8; `project_move`). Both IDs come from the frontend, and a project cannot be its own parent.
+/// Both IDs come from the frontend, and a project cannot be its own parent (T-8; `project_move`).
 fn project_move_commands(id: &str, parent_id: Option<&str>, uuid: &str) -> Result<String, String> {
     valid_id(id, "プロジェクト ID")?;
     if let Some(parent_id) = parent_id {
@@ -1013,7 +963,6 @@ fn project_move_commands(id: &str, parent_id: Option<&str>, uuid: &str) -> Resul
 /// Maximum relative reminder offset: 365 days in minutes.
 const MAX_REMINDER_OFFSET: i64 = 365 * 24 * 60;
 
-/// Normalizes an absolute reminder's due date text (`YYYY-MM-DD`, `YYYY-MM-DD HH:MM`, `YYYY-MM-DDTHH:MM`, or `YYYY-MM-DDTHH:MM:SS`) into Todoist's Sync API form (`YYYY-MM-DD` or `YYYY-MM-DDTHH:MM:SS`).
 fn normalize_reminder_due(raw: &str) -> Result<String, String> {
     let raw = raw.trim();
     if raw.len() == 10 && NaiveDate::parse_from_str(raw, "%Y-%m-%d").is_ok() {
@@ -1035,7 +984,6 @@ fn normalize_reminder_due(raw: &str) -> Result<String, String> {
     )
 }
 
-/// The `commands` of the Sync API that add a relative or absolute reminder on `item_id` (`reminder_add`).
 fn reminder_add_commands(
     item_id: &str,
     kind: &str,
@@ -1081,7 +1029,6 @@ fn reminder_add_commands(
     .to_string())
 }
 
-/// The `commands` of the Sync API that delete reminder `id` (`reminder_delete`).
 fn reminder_delete_commands(id: &str, uuid: &str) -> Result<String, String> {
     valid_id(id, "リマインダー ID")?;
     Ok(json!([{
@@ -1107,7 +1054,6 @@ fn uuid_v4(mut b: [u8; 16]) -> String {
     )
 }
 
-/// Reads the result of the command `uuid` in a Sync API answer: `"ok"` is a success, and an error object is Todoist's refusal, worded with its message and its explanation.
 fn check_sync_status(text: &str, uuid: &str) -> Result<(), String> {
     let answer: Value =
         serde_json::from_str(text).map_err(|e| format!("Todoist の応答を読めません: {e}"))?;
@@ -1178,14 +1124,12 @@ fn update_body(
     Ok(Value::Object(body))
 }
 
-/// The ID of a task Quick Add created outside `wanted`, the project the user was in; it is moved there.
 fn task_to_move(created: &Value, wanted: Option<&str>) -> Option<String> {
     let id = created.get("id")?.as_str()?;
     let wanted = wanted?;
     (created.get("project_id")?.as_str()? != wanted).then(|| id.to_owned())
 }
 
-/// The ID of a task Quick Add created with no due date (`due` missing or null).
 fn task_without_due(created: &Value) -> Option<String> {
     let id = created.get("id")?.as_str()?;
     created
@@ -1209,8 +1153,6 @@ pub fn with_plain_due(mut summary: Summary) -> Summary {
     summary
 }
 
-/// The body of `POST /tasks` for a task made from a Slack message, from what the user confirmed. The name is cut at Todoist's limit and must not be empty.
-/// `description` is sent trimmed as given (omitted when blank). `due` is the user's own text for Todoist to read; when it is empty the task is due today if `today`.
 fn slack_task_body(
     content: &str,
     description: &str,
@@ -1242,9 +1184,8 @@ fn slack_task_body(
     Ok(body)
 }
 
-/// The body of `POST /tasks` for a task the user confirmed from a proposal of Claude (the Todo pane): its name, its date and its project, exactly as given.
 /// The name goes to `content`, which Todoist does not read for dates (Quick Add would), and the date to `due_string` only in the plain forms of `is_plain_due`.
-/// A blank date or project means none. A name past `CONTENT_LIMIT` characters, a date of another form and a project not in `projects` are refused, not cut or dropped.
+/// A name past `CONTENT_LIMIT` characters, a date of another form and a project not in `projects` are refused, not cut or dropped.
 fn proposal_task_body(
     content: &str,
     due: Option<&str>,
@@ -1286,7 +1227,7 @@ fn due_of<Tz: TimeZone>(tz: &Tz, due: &Option<ApiDue>) -> Option<Due> {
     })
 }
 
-/// Converts a Sync API reminder into a `ReminderItem`. Location reminders (and unknown kinds) are skipped.
+/// Location reminders (and unknown kinds) are skipped.
 fn reminder_of<Tz: TimeZone>(tz: &Tz, r: &ApiReminder) -> Option<ReminderItem> {
     match r.kind.as_str() {
         "relative" => Some(ReminderItem {
@@ -1310,8 +1251,8 @@ fn reminder_of<Tz: TimeZone>(tz: &Tz, r: &ApiReminder) -> Option<ReminderItem> {
     }
 }
 
-/// Projects in tree order with their depth: each one is followed by its descendants, siblings by `child_order`. A project whose parent
-/// is not among `projects` (archived or deleted) is at the top, with its `parent_id` cleared.
+/// A project whose parent is not among `projects` (archived or deleted) is at the top,
+/// with its `parent_id` cleared.
 fn order_projects(mut projects: Vec<ApiProject>) -> Vec<(ApiProject, u32)> {
     projects.sort_by_key(|p| p.child_order);
     let ids: HashSet<String> = projects.iter().map(|p| p.id.clone()).collect();
@@ -1336,7 +1277,6 @@ fn order_projects(mut projects: Vec<ApiProject>) -> Vec<(ApiProject, u32)> {
     out
 }
 
-/// The labels to pick from: the personal ones by `item_order`, then the names found on active tasks that are not among them, by name.
 /// Todoist's sync answer leaves out shared labels, which show only in a task's `labels`; they are drawn in `charcoal`, as is a personal label with an unknown color.
 fn label_items(mut personal: Vec<ApiLabel>, tasks: &[ApiTask]) -> Vec<LabelItem> {
     personal.sort_by_key(|l| l.item_order);
@@ -1362,9 +1302,8 @@ fn label_items(mut personal: Vec<ApiLabel>, tasks: &[ApiTask]) -> Vec<LabelItem>
     out
 }
 
-/// Top-level active tasks, then every active subtask whose parent is active, with their subtasks and counts. A subtask is a row of its
-/// own (with `parent` set), so a list can nest it and its detail can open. `completed` are the recently completed tasks: those under an
-/// active task count as its done subtasks. Dates are judged in `tz`.
+/// A subtask is a row of its own (with `parent` set), so a list can nest it and its detail can open.
+/// `completed` under an active task count as its done subtasks.
 fn build_todo<Tz: TimeZone>(
     projects: Vec<ApiProject>,
     labels: Vec<ApiLabel>,
@@ -1398,7 +1337,6 @@ fn build_todo<Tz: TimeZone>(
             }
         }
     }
-    // The due of each active subtask, read once for its parent's list and for its own row.
     let dues: HashMap<&str, Option<Due>> = tasks
         .iter()
         .filter(|t| t.parent_id.is_some())
@@ -1507,17 +1445,12 @@ pub struct HitSpan {
 #[serde(rename_all = "camelCase")]
 pub struct TaskHit {
     task_id: String,
-    /// The name of the project the task is in; empty when the project is not known.
     project: String,
-    /// The hits in the task's name, in order and apart from each other.
     name: Vec<HitSpan>,
-    /// The hits in the task's description.
     description: Vec<HitSpan>,
-    /// The hits in each of the task's labels, one list for each label, in the same order.
     labels: Vec<Vec<HitSpan>>,
 }
 
-/// `text` in lower case, one entry for each lower-case character with the UTF-16 range of the character it came from.
 fn fold(text: &str) -> Vec<(char, u32, u32)> {
     let mut at = 0;
     let mut folded = Vec::new();
@@ -1529,7 +1462,6 @@ fn fold(text: &str) -> Vec<(char, u32, u32)> {
     folded
 }
 
-/// Where `word` (folded, not empty) occurs in `text`, apart from each other.
 fn word_spans(text: &[(char, u32, u32)], word: &[char]) -> Vec<HitSpan> {
     let mut spans = Vec::new();
     let mut i = 0;
@@ -1551,7 +1483,6 @@ fn word_spans(text: &[(char, u32, u32)], word: &[char]) -> Vec<HitSpan> {
     spans
 }
 
-/// Puts the spans in order and joins those that overlap or touch.
 fn merge_spans(mut spans: Vec<HitSpan>) -> Vec<HitSpan> {
     spans.sort_by_key(|s| (s.start, s.end));
     let mut merged: Vec<HitSpan> = Vec::new();
@@ -1564,8 +1495,6 @@ fn merge_spans(mut spans: Vec<HitSpan>) -> Vec<HitSpan> {
     merged
 }
 
-/// The tasks of `todo` whose name, description or labels hold every word of `query` (words are split at white space; capitals do not matter),
-/// in the order of `todo`. A word may hit in any of the three; a query with no word finds nothing.
 fn search_todo(todo: &Todo, query: &str) -> Vec<TaskHit> {
     let words: Vec<Vec<char>> = query
         .split_whitespace()
@@ -1582,7 +1511,6 @@ fn search_todo(todo: &Todo, query: &str) -> Vec<TaskHit> {
     todo.tasks
         .iter()
         .filter_map(|t| {
-            // The name, the description, then the labels.
             let texts: Vec<_> = [t.content.as_str(), t.description.as_str()]
                 .into_iter()
                 .chain(t.labels.iter().map(String::as_str))
@@ -1634,7 +1562,6 @@ pub struct TodoistState {
 }
 
 impl TodoistState {
-    /// The projects (ID and name, in tree order) of the last load; empty until one.
     pub(crate) fn projects(&self) -> Arc<Vec<(String, String)>> {
         Arc::clone(&self.projects.lock().unwrap())
     }
@@ -1669,10 +1596,8 @@ impl TodoistState {
     }
 }
 
-/// What reading the token does with the entry the first versions kept under the Gmail accounts' service.
 struct Migration {
     token: Option<String>,
-    /// Copy `token` to the new entry.
     copy: bool,
     delete_old: bool,
 }
@@ -1685,7 +1610,6 @@ fn migration(new: Option<String>, old: Option<String>) -> Migration {
     }
 }
 
-/// The stored token. An old entry is moved to the new one and deleted.
 fn read_token() -> Result<Option<String>, String> {
     let m = migration(
         keychain::read(TOKEN_SERVICE, TOKEN_USER)?,
@@ -1755,7 +1679,6 @@ fn token_rejected() -> ApiError {
     )
 }
 
-/// The Sync API's active tasks and projects: all of them for a `None` `sync_token`, else what changed since it.
 async fn fetch_sync(
     http: &reqwest::Client,
     token: &str,
@@ -1780,12 +1703,11 @@ fn parse<T: DeserializeOwned>(text: &str) -> Result<T, ApiError> {
     serde_json::from_str(text).map_err(|e| format!("Todoist の応答を読めません: {e}").into())
 }
 
-/// Whether Todoist rejected the token.
 fn rejected(e: &ApiError) -> bool {
     e.status == Some(reqwest::StatusCode::UNAUTHORIZED.as_u16())
 }
 
-/// Every item of a paginated list, following `next_cursor` for up to `max_pages` pages. A rejected token is an `Err` ([`rejected`]), so a join of fetches stops at once.
+/// A rejected token is an `Err` ([`rejected`]), so a join of fetches stops at once.
 async fn fetch_all<T: DeserializeOwned>(
     http: &reqwest::Client,
     token: &str,
@@ -1812,7 +1734,7 @@ async fn fetch_all<T: DeserializeOwned>(
     Ok(items)
 }
 
-/// Sends one request with `token` and reads the answer as JSON, logging a failure. `Ok(None)` means Todoist rejected the token.
+/// `Ok(None)` means Todoist rejected the token.
 async fn send_json(
     http: &reqwest::Client,
     token: &str,
@@ -1848,7 +1770,7 @@ async fn send_json_at(
         .map_err(|e| log_failure(command, TOKEN_USER, e))
 }
 
-/// Sends one request with the stored token, logging a failure. `Ok(None)` means a token is needed: none is stored, or Todoist rejected it.
+/// `Ok(None)` means a token is needed: none is stored, or Todoist rejected it.
 async fn request(
     auth: &Auth,
     state: &TodoistState,
@@ -1871,9 +1793,7 @@ async fn request(
     Ok(sent)
 }
 
-/// The active tasks and the projects (through the Sync API: all of them the first time, then only what changed), and the recently completed tasks. `None` means a token is needed.
-/// Without `with_done` the completed tasks of the last load are reused, brought up to date by the changes the sync reports.
-/// A fetch that succeeds is kept in `todoist-cache.json`; when one fails, the kept content comes back marked `offline`, if there is any.
+/// `None` means a token is needed.
 #[tauri::command]
 pub async fn todoist_load(
     app: AppHandle,
@@ -2013,7 +1933,6 @@ pub async fn todoist_load(
     Ok(Some(todo))
 }
 
-/// The content `todoist_load` kept last, to draw before it answers: fetches nothing, and is not marked `offline`. `None` when none is kept.
 #[tauri::command]
 pub async fn todoist_cached(app: AppHandle) -> Result<Option<Todo>, String> {
     let Ok(dir) = config_dir(&app) else {
@@ -2028,7 +1947,7 @@ pub async fn todoist_cached(app: AppHandle) -> Result<Option<Todo>, String> {
     }))
 }
 
-/// Searches the active tasks the last online `todoist_load` left in memory for the words of `query` (T-9); asks Todoist nothing and never waits for a load. Empty until a load, and for a query with no word.
+/// Asks Todoist nothing and never waits for a load (T-9).
 #[tauri::command]
 pub async fn todoist_search(
     state: State<'_, TodoistState>,
@@ -2041,7 +1960,7 @@ pub async fn todoist_search(
     Ok(todo.map_or_else(Vec::new, |todo| search_todo(&todo, &query)))
 }
 
-/// Whether a token is stored. Asks Todoist nothing, so a settings screen can show it at once.
+/// Asks Todoist nothing, so a settings screen can show it at once.
 #[tauri::command]
 pub async fn todoist_connected(state: State<'_, TodoistState>) -> Result<bool, String> {
     let token = state
@@ -2051,7 +1970,7 @@ pub async fn todoist_connected(state: State<'_, TodoistState>) -> Result<bool, S
     Ok(token.is_some())
 }
 
-/// Stores the personal API token in the keychain. It is never logged or returned.
+/// It is never logged or returned.
 #[tauri::command]
 pub async fn todoist_save_token(
     state: State<'_, TodoistState>,
@@ -2072,7 +1991,7 @@ pub async fn todoist_save_token(
     Ok(())
 }
 
-/// Removes the stored token (the old entry too, or the next read would move it back), and the sync data, the completed tasks and the cache file kept with it.
+/// The old entry is removed too, or the next read would move it back.
 #[tauri::command]
 pub async fn todoist_disconnect(
     app: AppHandle,
@@ -2108,8 +2027,6 @@ pub async fn todoist_disconnect(
     cleared.map_err(|e| log_failure("todoist_disconnect", TOKEN_USER, e))
 }
 
-/// Adds a task from natural language (Quick Add). Inside a project (`project_id`) the task is moved there.
-/// With `today`, a task the text gave no date gets today as its due date; a date in the text is kept.
 /// `Some(false)` means the task was created but the move or the due date failed (logged, a rejected token included), so it stays as Quick Add left it;
 /// the caller must not retry. `None` means a token is needed and nothing was created.
 #[tauri::command]
@@ -2182,7 +2099,6 @@ async fn move_task(
     Ok(done.map(|_| true))
 }
 
-/// Adds a task under `parent_id`.
 #[tauri::command]
 pub async fn todoist_add_subtask(
     auth: State<'_, Auth>,
@@ -2201,7 +2117,6 @@ pub async fn todoist_add_subtask(
     Ok(done.map(|_| true))
 }
 
-/// Adds a task to the inbox that points at a mail thread (Gmail or iCloud): the subject is its name, the link of the thread its description.
 #[tauri::command]
 pub async fn todoist_task_from_mail(
     app: AppHandle,
@@ -2229,7 +2144,6 @@ pub async fn todoist_task_from_mail(
     Ok(done.map(|_| true))
 }
 
-/// Reads the Slack message `url` points at with its whole thread and has Claude summarise it into a task's name, description, due date and the project that fits it; nothing is created.
 /// `None` means a token is needed and nothing was read. The thread's messages (a long one in several calls) and the names of the projects are sent to Anthropic through Claude Code.
 impl TodoistState {
     pub async fn has_token(&self) -> Result<bool, String> {
@@ -2241,9 +2155,8 @@ impl TodoistState {
     }
 }
 
-/// Adds the task the user confirmed after `todoist_summarize_slack`: `content` is its name, `description` its text as confirmed by the user (the message's URL starts in the field, and `url` is validated).
-/// It goes to `project_id` (the inbox for `None`); `due` is Todoist's date text, and when it is empty a task is due today if `today`.
-/// Returns the task's name; `None` means a token is needed and nothing was created.
+/// `description` is its text as confirmed by the user (the message's URL starts in the field, and `url` is validated).
+/// `None` means a token is needed and nothing was created.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn todoist_add_from_slack(
@@ -2268,7 +2181,7 @@ pub async fn todoist_add_from_slack(
     Ok(created.map(|_| content.trim().to_owned()))
 }
 
-/// Creates one task from values that were confirmed, with `token`: `content` is its name, `due` its date (`YYYY-MM-DD` or `YYYY-MM-DD HH:MM`, none for no date)
+/// Unlike `todoist_add`, nothing in the name is read as a date. The values are checked first (`proposal_task_body`), and a refusal is logged and returned.
 /// and `project_id` the ID of one of `projects` (none for the inbox). Unlike `todoist_add`, nothing in the name is read as a date. The values are checked first (`proposal_task_body`), and a refusal is logged and returned.
 /// `Ok(None)` means Todoist rejected the token and nothing was created. The command `todoist_add_task` and the tool of `tsunagiai-mcp` (`add_now`) both create a task here.
 async fn add_task(
@@ -2287,7 +2200,7 @@ async fn add_task(
 }
 
 /// Adds one task from values that were confirmed: `content` is its name, `due` its date (`YYYY-MM-DD` or `YYYY-MM-DD HH:MM`, none for no date)
-/// and `project_id` the ID of a project of the last load (none for the inbox). Unlike `todoist_add`, nothing in the name is read as a date.
+/// Unlike `todoist_add`, nothing in the name is read as a date.
 /// `None` means a token is needed and nothing was created; the screen reloads the list afterwards, as for any change.
 #[tauri::command]
 pub async fn todoist_add_task(
@@ -2321,7 +2234,7 @@ pub async fn todoist_add_task(
     Ok(created)
 }
 
-/// The token in the keychain, read off the async threads, for a caller that holds no `TodoistState` (`tsunagiai-mcp`): the entry the app writes. `None` means not connected.
+/// For a caller that holds no `TodoistState` (`tsunagiai-mcp`). `None` means not connected.
 async fn stored_token(command: &str) -> Result<Option<String>, String> {
     tokio::task::spawn_blocking(read_token)
         .await
@@ -2329,7 +2242,7 @@ async fn stored_token(command: &str) -> Result<Option<String>, String> {
         .map_err(|e| log_failure(command, TOKEN_USER, e))
 }
 
-/// The projects and the tasks as Todoist has them now: one full sync with `token`, kept nowhere. `None` means Todoist rejected the token.
+/// Kept nowhere. `None` means Todoist rejected the token.
 async fn read_with(
     http: &reqwest::Client,
     token: &str,
@@ -2353,7 +2266,7 @@ async fn read_with(
     )))
 }
 
-/// Reads the projects and the tasks for a caller that holds no `TodoistState` (`tsunagiai-mcp`), with the token of the keychain. `None` means a token is needed: none is stored, or Todoist rejected it.
+/// For a caller that holds no `TodoistState` (`tsunagiai-mcp`). `None` means a token is needed: none is stored, or Todoist rejected it.
 pub async fn read_now(http: &reqwest::Client) -> Result<Option<Todo>, String> {
     let command = "todoist_read";
     let Some(token) = stored_token(command).await? else {
@@ -2362,7 +2275,6 @@ pub async fn read_now(http: &reqwest::Client) -> Result<Option<Todo>, String> {
     read_with(http, &token, command).await
 }
 
-/// The projects (ID and name, in tree order) of `todo`: what the app's command checks a task's project against (the last load).
 fn listed_projects(todo: &Todo) -> Vec<(String, String)> {
     todo.projects
         .iter()
@@ -2370,7 +2282,7 @@ fn listed_projects(todo: &Todo) -> Vec<(String, String)> {
         .collect()
 }
 
-/// Adds one task for a caller that holds no `TodoistState` (`tsunagiai-mcp`), with the token of the keychain, checking the values as `todoist_add_task` does.
+/// For a caller that holds no `TodoistState` (`tsunagiai-mcp`), checking the values as `todoist_add_task` does.
 /// The projects are those Todoist has now, read only when a project is named. `None` means a token is needed and nothing was created.
 pub async fn add_now(
     http: &reqwest::Client,
@@ -2394,13 +2306,10 @@ pub async fn add_now(
     add_task(http, &token, command, content, due, project_id, &projects).await
 }
 
-/// The projects of `todo` as `todoist_projects` of `tsunagiai-mcp` answers them, in tree order: `id`, `name`, `color`, `inbox`, `parentId` and `depth`.
 pub fn projects_answer(todo: &Todo) -> Value {
     json!(todo.projects)
 }
 
-/// The active tasks of `todo` as `todoist_tasks` of `tsunagiai-mcp` answers them, by due date with no date last: `id`, `content`, `description`, `projectId`, `parentId` (a subtask is a row of its own; `null` for a task),
-/// `priority` (as the Todoist apps number it: 1 is the most urgent, 4 the natural one), `due` (`date`, `time`, `string`, `recurring`, or `null`) and `labels`.
 pub fn tasks_answer(todo: &Todo) -> Value {
     Value::Array(
         todo.tasks
@@ -2421,7 +2330,6 @@ pub fn tasks_answer(todo: &Todo) -> Value {
     )
 }
 
-/// Completes (`close`) or reopens a task.
 #[tauri::command]
 pub async fn todoist_set_done(
     auth: State<'_, Auth>,
@@ -2463,8 +2371,7 @@ pub async fn todoist_update(
     Ok(done.map(|_| true))
 }
 
-/// The due a text makes on the task, which the screen puts on it at once while `todoist_update` is on its way: the text a day picked in the calendar writes (`YYYY-MM-DD`, with ` HH:MM`), or an empty one. `None` for other text, which Todoist reads.
-/// Asks Todoist nothing.
+/// The screen puts it on the task at once while `todoist_update` is on its way; `None` for other text, which Todoist reads.
 #[tauri::command]
 pub async fn todoist_picked_due(text: String) -> Option<PickedDue> {
     picked_due(&text, Local::now().date_naive(), &Local)
@@ -2473,7 +2380,6 @@ pub async fn todoist_picked_due(text: String) -> Option<PickedDue> {
 /// Todoist refuses a label name longer than this many characters (`POST /api/v1/labels`).
 const LABEL_LIMIT: usize = 128;
 
-/// The name of a new label, trimmed; refused when empty or longer than Todoist takes.
 fn label_name(name: &str) -> Result<&str, String> {
     let name = name.trim();
     if name.is_empty() {
@@ -2485,7 +2391,6 @@ fn label_name(name: &str) -> Result<&str, String> {
     Ok(name)
 }
 
-/// Creates the personal label `name`, then sets the task's labels to `labels` (its whole list, the new name in it).
 /// The label stays created when the update fails; the screen's reload shows what Todoist has.
 #[tauri::command]
 pub async fn todoist_create_label(
@@ -2526,7 +2431,7 @@ pub async fn todoist_move(
     move_task(&auth, &state, "todoist_move", &id, Some(&project_id)).await
 }
 
-/// Moves a task under another task, as that task's last subtask. Todoist refuses a parent that is below the task, or a tree that would be too deep.
+/// Todoist refuses a parent that is below the task, or a tree that would be too deep.
 #[tauri::command]
 pub async fn todoist_move_under(
     auth: State<'_, Auth>,
@@ -2541,8 +2446,6 @@ pub async fn todoist_move_under(
     Ok(done.map(|_| true))
 }
 
-/// Puts a task in its place among its siblings (T-2): under `parent_id`, or at the top of `project_id` when there is no parent, before the sibling `before_id` (the last one when there is none).
-/// It sends `POST /tasks/{id}/move` unless the task is under that parent (or at that top) already, and then the key that puts it there (`item_update` of the Sync API).
 /// The siblings are those of the last load; the screen draws the place from the same load. A failure after the move leaves the task last: the reload shows it.
 #[tauri::command]
 pub async fn todoist_place(
@@ -2594,7 +2497,7 @@ pub async fn todoist_place(
     .await
 }
 
-/// Deletes a task for good; Todoist cannot undo it, so the screen asks twice.
+/// Todoist cannot undo it, so the screen asks twice.
 #[tauri::command]
 pub async fn todoist_delete(
     auth: State<'_, Auth>,
@@ -2607,7 +2510,7 @@ pub async fn todoist_delete(
     Ok(done.map(|_| true))
 }
 
-/// Archives a project (T-8; `POST /projects/{id}/archive`). Todoist keeps its tasks, and its sub-projects go with it; the next sync drops them from the list.
+/// Todoist keeps its tasks, and its sub-projects go with it; the next sync drops them from the list (T-8).
 #[tauri::command]
 pub async fn todoist_archive_project(
     auth: State<'_, Auth>,
@@ -2621,7 +2524,7 @@ pub async fn todoist_archive_project(
     Ok(done.map(|_| true))
 }
 
-/// Deletes a project for good with its sections and tasks (T-8; `DELETE /projects/{id}`); Todoist cannot undo it, so the screen asks first.
+/// Todoist cannot undo it, so the screen asks first (T-8).
 #[tauri::command]
 pub async fn todoist_delete_project(
     auth: State<'_, Auth>,
@@ -2634,7 +2537,7 @@ pub async fn todoist_delete_project(
     Ok(done.map(|_| true))
 }
 
-/// Moves a project under another project, as its last sub-project, or to the top when `parent_id` is `None` (T-8). Todoist refuses a parent that is below the project, or a tree that would be too deep; its refusal is the error.
+/// Todoist refuses a parent that is below the project, or a tree that would be too deep; its refusal is the error.
 #[tauri::command]
 pub async fn todoist_move_project(
     auth: State<'_, Auth>,
@@ -2649,7 +2552,6 @@ pub async fn todoist_move_project(
     .await
 }
 
-/// Adds a relative or absolute reminder on a task via the Sync API (`reminder_add`, T-1).
 #[tauri::command]
 pub async fn todoist_add_reminder(
     auth: State<'_, Auth>,
@@ -2676,7 +2578,6 @@ pub async fn todoist_add_reminder(
     .await
 }
 
-/// Deletes a reminder via the Sync API (`reminder_delete`, T-1).
 #[tauri::command]
 pub async fn todoist_delete_reminder(
     auth: State<'_, Auth>,
@@ -2690,7 +2591,7 @@ pub async fn todoist_delete_reminder(
     .await
 }
 
-/// Sends one command of the Sync API, written by `build` from the UUID that names it, and reads its status. `Ok(None)` means a token is needed.
+/// `Ok(None)` means a token is needed.
 async fn sync_command(
     auth: &Auth,
     state: &TodoistState,
@@ -2733,9 +2634,7 @@ async fn sync_command(
 const MAX_COMMENT_PAGES: usize = 5;
 /// Todoist refuses a comment longer than this many characters.
 const COMMENT_LIMIT: usize = 15000;
-/// What the author is called when Todoist's lists do not name them.
 const UNKNOWN_AUTHOR: &str = "不明";
-/// What a file is called when Todoist names neither the file nor its address.
 const UNNAMED_FILE: &str = "添付ファイル";
 /// The header of `todoist_upload` that carries the file's name, percent-encoded: the body is the file's bytes alone.
 const FILE_NAME_HEADER: &str = "x-file-name";
@@ -2752,11 +2651,9 @@ struct ApiComment {
     file_attachment: Option<Value>,
     #[serde(default)]
     is_deleted: bool,
-    /// RFC 3339.
     posted_at: Option<String>,
 }
 
-/// `GET /user`: the user the token belongs to.
 #[derive(Deserialize)]
 struct ApiUser {
     id: String,
@@ -2771,18 +2668,14 @@ struct ApiCollaborator {
     name: String,
 }
 
-/// When a comment was posted, in local time.
 #[derive(Serialize, Debug, PartialEq, Clone)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
 pub struct Posted {
-    /// `YYYY-MM-DD`.
     date: String,
-    /// `HH:MM`.
     time: Option<String>,
 }
 
-/// The file of a comment.
 #[derive(Serialize, Debug, PartialEq, Clone)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -2798,14 +2691,12 @@ pub struct CommentFile {
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
 pub struct Comment {
     id: String,
-    /// The author's name, or "不明".
     author: String,
     posted: Option<Posted>,
     content: String,
     attachment: Option<CommentFile>,
 }
 
-/// The file a comment carries; `None` when Todoist names neither its file nor its address.
 fn file_of(attachment: &Value) -> Option<CommentFile> {
     let text = |key: &str| {
         attachment
@@ -2823,7 +2714,6 @@ fn file_of(attachment: &Value) -> Option<CommentFile> {
     })
 }
 
-/// The comments that were not deleted, oldest first (one with no readable time comes first).
 fn live_comments(comments: Vec<ApiComment>) -> Vec<ApiComment> {
     let mut live: Vec<ApiComment> = comments.into_iter().filter(|c| !c.is_deleted).collect();
     live.sort_by_key(|c| {
@@ -2834,14 +2724,12 @@ fn live_comments(comments: Vec<ApiComment>) -> Vec<ApiComment> {
     live
 }
 
-/// Whether the collaborators are needed to name the authors of `comments`: someone wrote one who is not the user (`me`, unknown when `None`).
 fn needs_collaborators(comments: &[ApiComment], me: Option<&str>) -> bool {
     comments
         .iter()
         .any(|c| c.posted_uid.as_deref().is_some_and(|uid| Some(uid) != me))
 }
 
-/// Author names by user ID: the collaborators', then the user's own.
 fn author_names(
     me: Option<ApiUser>,
     collaborators: Vec<ApiCollaborator>,
@@ -2876,7 +2764,7 @@ fn comment_of<Tz: TimeZone>(tz: &Tz, c: &ApiComment, names: &HashMap<String, Str
     }
 }
 
-/// The body of `POST /comments`. Blank text with a file sends the file's name as the text, since Todoist wants at least one character.
+/// Blank text with a file sends the file's name as the text, since Todoist wants at least one character.
 fn comment_body(task_id: &str, content: &str, attachment: Option<&Value>) -> Result<Value, String> {
     if attachment.is_some_and(|a| !a.is_object()) {
         return Err("添付ファイルが不正です".into());
@@ -2902,7 +2790,6 @@ fn comment_body(task_id: &str, content: &str, attachment: Option<&Value>) -> Res
     Ok(body)
 }
 
-/// The body of `POST /comments/{id}`. Trims the text and refuses a blank one or one over `COMMENT_LIMIT`.
 fn update_comment_body(content: &str) -> Result<Value, String> {
     let content = content.trim();
     if content.is_empty() {
@@ -2916,7 +2803,7 @@ fn update_comment_body(content: &str) -> Result<Value, String> {
     Ok(json!({ "content": content }))
 }
 
-/// The name and the bytes of an upload: the body must be the file's raw bytes, and the header its name, percent-encoded.
+/// The body must be the file's raw bytes, and the header its name, percent-encoded.
 fn upload_parts<'a>(
     name: Option<&str>,
     body: &'a tauri::ipc::InvokeBody,
@@ -2932,7 +2819,6 @@ fn upload_parts<'a>(
     Ok((name.to_owned(), bytes))
 }
 
-/// A GET that answers one JSON object.
 async fn get_json<T: DeserializeOwned>(
     http: &reqwest::Client,
     api_url: &str,
@@ -2945,8 +2831,7 @@ async fn get_json<T: DeserializeOwned>(
     parse(&text)
 }
 
-/// The names of the people who wrote `comments`: the user's own (`GET /user`) and, only when someone else wrote one and the project is known,
-/// the project's collaborators. A failure is logged and leaves those names out; the comments still show, their authors as "不明".
+/// A failure is logged and leaves those names out; the comments still show, their authors as "不明".
 async fn comment_names(
     http: &reqwest::Client,
     token: &str,
@@ -2986,7 +2871,6 @@ async fn comment_names_at(
     author_names(me, collaborators)
 }
 
-/// The comments of a task, oldest first, deleted ones left out. `project_id` is the task's project, whose collaborators name the authors.
 /// `None` means a token is needed.
 #[tauri::command]
 pub async fn todoist_comments(
@@ -3034,7 +2918,6 @@ pub async fn todoist_comments(
     ))
 }
 
-/// Uploads the file the body holds (raw bytes; `x-file-name` is its name, percent-encoded) and answers Todoist's description of it, which `todoist_add_comment` takes as the attachment.
 /// The name goes to Todoist as a field too, so that a Japanese name survives. `None` means a token is needed.
 #[tauri::command]
 pub async fn todoist_upload(
@@ -3084,7 +2967,7 @@ pub async fn todoist_upload(
         .map_err(|e| log_failure(command, TOKEN_USER, e))
 }
 
-/// Adds a comment to a task and answers it as the list shows it. `attachment` is what `todoist_upload` answered. `None` means a token is needed and nothing was added.
+/// `None` means a token is needed and nothing was added.
 #[tauri::command]
 pub async fn todoist_add_comment(
     auth: State<'_, Auth>,
@@ -3168,7 +3051,7 @@ async fn update_comment<Tz: TimeZone>(
     Ok(Some(comment_of(tz, &updated, &names)))
 }
 
-/// Updates a comment's text (T-3; `POST /comments/{id}`) and answers it as the list shows it. `None` means a token is needed and nothing was updated.
+/// `None` means a token is needed and nothing was updated.
 #[tauri::command]
 pub async fn todoist_update_comment(
     auth: State<'_, Auth>,
@@ -3193,7 +3076,7 @@ pub async fn todoist_update_comment(
     Ok(updated)
 }
 
-/// Deletes a comment for good (T-3; `DELETE /comments/{id}`), the user's own or another's; Todoist cannot undo it, so the screen asks twice.
+/// Todoist cannot undo it, so the screen asks twice.
 /// Todoist's refusal comes back as the error. `None` means a token is needed.
 #[tauri::command]
 pub async fn todoist_delete_comment(
@@ -3207,7 +3090,6 @@ pub async fn todoist_delete_comment(
     Ok(done.map(|_| true))
 }
 
-/// Opens the task in the browser (Todoist's web app).
 #[tauri::command]
 pub fn todoist_open(app: AppHandle, id: String) -> Result<(), String> {
     let url = task_web_url(&id).map_err(|e| log_failure("todoist_open", TOKEN_USER, e))?;
@@ -3317,7 +3199,6 @@ mod tests {
     fn unknown_color_is_charcoal() {
         assert_eq!(color_hex("teal2"), DEFAULT_COLOR);
         assert_eq!(color_hex(""), DEFAULT_COLOR);
-        // Names are exact, as the API's are.
         assert_eq!(color_hex("Berry_Red"), DEFAULT_COLOR);
     }
 
@@ -3778,7 +3659,6 @@ mod tests {
             .unwrap_err()
             .contains("Invalid temporary id"));
 
-        // The status of another command, no status, and text that is not JSON are all failures.
         assert!(check_sync_status(r#"{"sync_status":{"u2":"ok"}}"#, "u1").is_err());
         assert!(check_sync_status(r#"{"sync_token":"t"}"#, "u1").is_err());
         assert!(check_sync_status("not json", "u1").is_err());
@@ -3916,11 +3796,9 @@ mod tests {
     #[test]
     fn a_task_placed_before_a_sibling_gets_a_key_between_its_neighbours() {
         let tasks = placed();
-        // C before B, between A and B.
         let p = place_task(&tasks, "C", None, Some("P1"), Some("B")).unwrap();
         assert_eq!(p.order_key, "a0V");
         assert_eq!(p.move_body, None);
-        // First: before A, nothing before it.
         let p = place_task(&tasks, "C", None, Some("P1"), Some("A")).unwrap();
         assert_eq!(p.order_key, "Zz");
         // Last: no sibling to go before; the moved task itself does not count as a sibling.
@@ -3935,11 +3813,9 @@ mod tests {
         let p = place_task(&tasks, "C", Some("A"), None, Some("A2")).unwrap();
         assert_eq!(p.move_body, Some(json!({"parent_id": "A"})));
         assert_eq!(p.order_key, "a0V");
-        // Under a task with no subtask yet, the first key.
         let p = place_task(&tasks, "A1", Some("B"), None, None).unwrap();
         assert_eq!(p.move_body, Some(json!({"parent_id": "B"})));
         assert_eq!(p.order_key, "a0");
-        // Already under that parent: no move, only the order.
         let p = place_task(&tasks, "A2", Some("A"), None, Some("A1")).unwrap();
         assert_eq!(p.move_body, None);
         assert_eq!(p.order_key, "Zz");
@@ -3951,7 +3827,6 @@ mod tests {
         let p = place_task(&tasks, "A1", None, Some("P1"), Some("B")).unwrap();
         assert_eq!(p.move_body, Some(json!({"project_id": "P1"})));
         assert_eq!(p.order_key, "a0V");
-        // Another project's list: the task moves there too.
         let p = place_task(&tasks, "X", None, Some("P1"), None).unwrap();
         assert_eq!(p.move_body, Some(json!({"project_id": "P1"})));
         assert_eq!(p.order_key, "a3");
@@ -3985,7 +3860,6 @@ mod tests {
             place_task(&deep, "A", Some("A11"), None, Some("A11")).unwrap_err(),
             "タスクを自分のサブタスクの下には入れられません"
         );
-        // A loop in the data does not hang the walk.
         let looped = vec![
             keyed("A", None, 1, "a0"),
             keyed("P", Some("Q"), 1, "a0"),
@@ -4027,7 +3901,6 @@ mod tests {
             say(place_task(&tasks, "A", None, Some("P1"), Some("A"))),
             "タスクを自分自身の前には置けません"
         );
-        // A task of another parent is no place to go before.
         assert_eq!(
             say(place_task(&tasks, "C", Some("A"), None, Some("B"))),
             "並べる位置のタスクが、移動先にありません"
@@ -4289,7 +4162,6 @@ mod tests {
     #[test]
     fn a_created_task_is_never_reported_as_needing_a_token() {
         assert!(moved(Ok(Some(true))));
-        // The move was rejected with 401 or failed: the task exists all the same.
         assert!(!moved(Ok(None)));
         assert!(!moved(Err("x".into())));
     }
@@ -4362,9 +4234,7 @@ mod tests {
         assert_eq!(b.description, "https://example.com/pr/1\n二行目");
         assert_eq!(b.labels, ["進行中"]);
         assert_eq!(b.comment_count, 3);
-        // Its own subtasks: two open and one done.
         assert_eq!((b.sub_done, b.sub_total), (1, 3));
-        // A subtask with nothing of these has them empty.
         let f = &t.tasks[0].subtasks[1];
         assert_eq!(f.id, "F");
         assert_eq!(
@@ -4461,7 +4331,6 @@ mod tests {
             })
         );
         assert!(b.subtasks.is_empty());
-        // The parent still lists all its subtasks and is not itself a subtask row.
         assert_eq!(t.tasks[3].parent, None);
         assert_eq!(t.tasks[3].sub_total, 4);
     }
@@ -4473,7 +4342,6 @@ mod tests {
                 task(json!({"id": "A", "content": "親"})),
                 task(json!({"id": "B", "parent_id": "A", "content": "子"})),
                 task(json!({"id": "C", "parent_id": "B", "due": {"date": "2026-10-29"}})),
-                // Its parent is not among the active tasks: nothing opens it, so it is not a row.
                 task(json!({"id": "D", "parent_id": "Z", "due": {"date": "2026-10-29"}})),
             ],
             vec![],
@@ -4625,7 +4493,6 @@ mod tests {
             child("a1", "a1x", 1),
             child("a", "a1", 1),
             project("a", "A", "", false, 1),
-            // Its parent is not among the projects (archived): it goes to the top.
             child("gone", "orphan", 3),
         ])
         .into_iter()
@@ -4925,7 +4792,6 @@ mod tests {
         assert!(!dir.join("todoist-cache.json.tmp").exists());
         remove_cache(&dir).unwrap();
         assert!(load_cache(&dir).is_none());
-        // Removing what is not there is not a failure.
         remove_cache(&dir).unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -4952,7 +4818,6 @@ mod tests {
             vec![],
         );
         assert_eq!(t.tasks[0].url, "https://app.todoist.com/app/task/6XGg");
-        // An ID the web URL refuses leaves the url empty, which hides "copy link".
         assert_eq!(t.tasks[1].url, "");
     }
 
@@ -5063,7 +4928,6 @@ mod tests {
         }
     }
 
-    /// `slack_task_body` with the confirmed values of the common case; each test changes the one it is about.
     fn body(
         content: &str,
         description: &str,
@@ -5366,9 +5230,7 @@ mod tests {
             api_comment("b", Some("8"), None),
         ];
         assert!(needs_collaborators(&others, Some("7")));
-        // The user could not be read: nobody is known to be the user.
         assert!(needs_collaborators(&mine, None));
-        // No author at all names nobody.
         assert!(!needs_collaborators(&[api_comment("a", None, None)], None));
     }
 
@@ -5486,7 +5348,6 @@ mod tests {
     fn a_comment_body_refuses_text_over_the_limit_counted_in_characters() {
         let at_limit = "あ".repeat(COMMENT_LIMIT);
         assert!(comment_body("k1", &at_limit, None).is_ok());
-        // Spaces around the text do not count.
         assert!(comment_body("k1", &format!(" {at_limit} "), None).is_ok());
         let over = comment_body("k1", &format!("{at_limit}あ"), None);
         assert!(over.unwrap_err().contains("15000"));
@@ -5509,7 +5370,6 @@ mod tests {
         assert!(over.unwrap_err().contains("15000"));
     }
 
-    /// Serves HTTP answers one after another on a local port and returns the `/api/v1` base URL and each raw request received.
     async fn serve_api(answers: Vec<String>) -> (String, tokio::task::JoinHandle<Vec<String>>) {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -5623,7 +5483,6 @@ mod tests {
         let http = reqwest::Client::new();
         let url = comment_api_url("c1").unwrap();
 
-        // 401 -> Ok(None), no follow-up request.
         let (api_url, seen) = serve_api(vec![http_response("401 Unauthorized", "")]).await;
         let res = update_comment(
             &http,
@@ -5638,7 +5497,6 @@ mod tests {
         assert_eq!(res, Ok(None));
         assert_eq!(seen.await.unwrap().len(), 1);
 
-        // 403 -> Err carrying status and body.
         let (api_url, seen) = serve_api(vec![http_response("403 Forbidden", "denied")]).await;
         let err = update_comment(
             &http,
@@ -5654,7 +5512,6 @@ mod tests {
         assert!(err.contains("403") && err.contains("denied"));
         assert_eq!(seen.await.unwrap().len(), 1);
 
-        // 200 with a JSON object missing `id` -> Err.
         let (api_url, seen) = serve_api(vec![http_response("200 OK", "{}")]).await;
         let err = update_comment(
             &http,
@@ -5670,7 +5527,6 @@ mod tests {
         assert!(err.contains("Todoist の応答を読めません"));
         assert_eq!(seen.await.unwrap().len(), 1);
 
-        // `GET /user` failure still returns the comment with `UNKNOWN_AUTHOR`.
         let updated = json!({"id": "c1", "posted_uid": "7", "content": "hi"}).to_string();
         let (api_url, seen) = serve_api(vec![
             http_response("200 OK", &updated),

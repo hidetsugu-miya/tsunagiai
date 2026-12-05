@@ -1,9 +1,7 @@
-//! A-34: the language server processes that stay, one for each worktree (the place of its project and its path) and language, their state, and the questions to them.
-//!
-//! A server is the one of a language of its repository (`lsp::LspServerSettings`), and every command is given that language as the server's key. A server is started by `lsp_start` (or replaced by `lsp_restart`) and stays until `lsp_stop`, the death of its process, or the end of the app (`LspServers::close_all`, from `lib.rs`). One task owns it: it reads how to start it (`lsp::plan_for`), starts the process (`/bin/sh -c`, a `docker compose exec -T` in it, or the `ssh` in front: `spawn_of`), talks LSP over its standard input and output (`session`), and ends when the process does. Whether the screen still needs a server is the screen's to decide: it calls `lsp_stop`.
-//! The state is `indexing` from the start to the end of the progress the server shows (`protocol::Progress`), `running` after it, and `stopped` with a reason when the process is gone. A service of compose whose container does not run is told as `containerDown`, so that the screen can offer to start it; starting the container is not done here. Each change of the state is told by the event `lsp-status` (`LspStatusEvent`, with the server's name), and `lsp_status` answers the state as it is.
+//! A-34: Whether the screen still needs a server is the screen's to decide: it calls `lsp_stop`. A server stays until `lsp_stop`, the death of its process, or the end of the app (`LspServers::close_all`, from `lib.rs`).
+//! A service of compose whose container does not run is told as `containerDown`, so that the screen can offer to start it; starting the container is not done here.
 //! A server is stopped by `shutdown` and `exit`, and then by closing its standard input, which ends the server, through `docker compose exec` and `ssh` as well; a process that is still there after a moment is killed.
-//! What a file holds is not kept: `lsp_definition` is given the text of the editor and sends it as the whole text of the file (`didOpen` the first time, `didChange` when it is not the text last sent, found by a hash), and only that hash is kept. The paths that the server answered outside the worktree (a gem) are remembered for each server (`LspServers::outside_way`): they are the only ones that are read from outside the worktree, and the way the server was started (`Way`) is the way they are read. Before each question the app tells the server which files of its languages changed on the disk (`LspServers::refresh`, `watch`), and a file is closed again once its question is answered (but for the one file that the question of the underline keeps open, until another file is asked about by it or the files change on the disk).
+//! What a file holds is not kept: `lsp_definition` sends the text of the editor as the whole text of the file and keeps only its hash. The paths that the server answered outside the worktree (a gem) are the only ones that are read from outside the worktree, and the way the server was started (`Way`) is the way they are read. A file is closed again once its question is answered, but for the one file that the question of the underline keeps open, until another file is asked about by it or the files change on the disk.
 
 use std::{
     collections::{hash_map::DefaultHasher, HashMap, HashSet},
@@ -47,21 +45,13 @@ use crate::{
     ssh::{failure, shared_control, Ran},
 };
 
-/// The event that tells the screen each change of a state (`LspStatusEvent`).
 const EVENT: &str = "lsp-status";
-/// How long `lsp_definition` waits for the answer of the server.
 const DEFINITION_TIMEOUT: Duration = Duration::from_secs(10);
-/// How long a stop waits for the task of a server before it ends it.
 const STOP_WAIT: Duration = Duration::from_secs(6);
-/// The most bytes of the standard error of the process that are kept (the end of it).
 const STDERR_KEEP: usize = 16 * 1024;
-/// The most questions that wait for an answer at once.
 const MAX_PENDING: usize = 32;
-/// The longest text of a file that is sent.
 const MAX_DOC: usize = 1024 * 1024;
-/// How long the look at the files of the disk before a question is waited for.
 const REFRESH_TIMEOUT: Duration = Duration::from_secs(5);
-/// The most paths outside the worktree that are remembered for a server.
 const MAX_OUTSIDE: usize = 10_000;
 
 const NOT_STARTED: &str = "言語サーバーが起動していません";
@@ -80,9 +70,6 @@ const WRITE_FAILED: &str = "に送れません";
 const WRITE_TIMEOUT: &str = "が時間内に受け取りませんでした";
 const CONTAINER_DOWN: &str = "サービスのコンテナが動いていません";
 
-// ---- what the screen gets ----
-
-/// Where a server is: `Indexing` from its start to the end of its progress, `Running` after it, `Stopped` when it is gone.
 #[derive(Serialize, Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -93,7 +80,6 @@ pub enum LspState {
     Stopped,
 }
 
-/// Why a server is stopped: `NotStarted` (none was started, or it was stopped by `lsp_stop`), `ContainerDown` (the container of the service does not run), `Failed` (it could not be started, or it ended; the `message` says how).
 #[derive(Serialize, Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -110,10 +96,8 @@ pub enum LspStopReason {
 #[serde(rename_all = "camelCase")]
 pub struct LspStatus {
     pub state: LspState,
-    /// Only when `state` is `stopped`.
     #[cfg_attr(test, ts(optional = nullable))]
     pub reason: Option<LspStopReason>,
-    /// A line of Japanese for the screen, when the reason is `failed` or `containerDown`.
     #[cfg_attr(test, ts(optional = nullable))]
     pub message: Option<String>,
 }
@@ -147,12 +131,10 @@ impl LspStatus {
     }
 }
 
-/// What is said of the server `name`: its name, then `what` (one of the texts above, which goes on from the name).
 fn named(name: &str, what: &str) -> String {
     format!("{name} {what}")
 }
 
-/// A change of the state of the server `server` of a worktree: the event `lsp-status`.
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -165,9 +147,7 @@ pub struct LspStatusEvent {
     pub status: LspStatus,
 }
 
-// ---- the state from the end of a process ----
-
-/// Whether the standard error of `docker compose exec` says that the container of the service does not run (`service "app" is not running` of compose v2, `No container found` of the older ones, and the daemon's `... is not running`). Only its last line is read: that is where `docker compose exec` says it, and a server that ended for another reason may have said it earlier.
+/// Matches `service "app" is not running` of compose v2, `No container found` of the older ones, and the daemon's `... is not running`. Only its last line is read: that is where `docker compose exec` says it, and a server that ended for another reason may have said it earlier.
 pub fn container_down(stderr: &str) -> bool {
     let last = stderr
         .lines()
@@ -178,7 +158,6 @@ pub fn container_down(stderr: &str) -> bool {
     last.contains("is not running") || last.contains("no container found")
 }
 
-/// The state of a server whose process ended (or never ran): `reason` is what ended it, `code` the exit code of the process and `stderr` what it printed on its standard error.
 fn stopped_status(reason: &str, code: Option<i32>, stderr: &str) -> LspStatus {
     if container_down(stderr) {
         return LspStatus::stopped(LspStopReason::ContainerDown, Some(CONTAINER_DOWN.into()));
@@ -191,7 +170,6 @@ fn stopped_status(reason: &str, code: Option<i32>, stderr: &str) -> LspStatus {
     LspStatus::failed(failure(&ran, reason))
 }
 
-/// Adds `chunk` to the end of `kept`, and cuts the front off so that at most `cap` bytes are held.
 fn push_tail(kept: &mut Vec<u8>, chunk: &[u8], cap: usize) {
     kept.extend_from_slice(chunk);
     if kept.len() > cap {
@@ -207,21 +185,14 @@ fn status_of(progress: &Progress, initialized: bool) -> LspStatus {
     }
 }
 
-// ---- the talk with one server ----
-
-/// The times a server is given. Every wait of a session is one of these, so that a server that says nothing ends it.
+/// Every wait of a session is one of these, so that a server that says nothing ends it.
 pub struct Timing {
-    /// From the start to the answer to `initialize`: ruby-lsp may set up its own bundle at its first start.
+    /// ruby-lsp may set up its own bundle at its first start.
     init: Duration,
-    /// How long after `initialized` a server that has shown no progress is waited for.
     grace: Duration,
-    /// The answer to `shutdown`.
     shutdown: Duration,
-    /// One write to the server.
     write: Duration,
-    /// How long a process that has lost its standard input is given to end.
     child: Duration,
-    /// How long the standard error is read after the process has ended.
     stderr: Duration,
 }
 
@@ -236,25 +207,21 @@ impl Timing {
     };
 }
 
-/// What a question to the server can be.
 pub enum Cmd {
-    /// The definition at a position of the file `uri`, whose language is `language` and whole text is `text`. The answer is the `result` of the server, as it came.
     Definition {
         uri: String,
         language: String,
         text: String,
         line: u32,
         character: u32,
-        /// Whether the file stays open once it is answered (the question of the underline, which comes again and again for the same file: `session` keeps one such file open).
+        /// Set by the question of the underline, which comes again and again for the same file: `session` keeps one such file open.
         keep: bool,
         reply: oneshot::Sender<Result<Value, String>>,
     },
-    /// Files of the worktree that changed on the disk (`watch::message`): the notice `workspace/didChangeWatchedFiles`, as it is to be sent.
     Changed(Value),
     Stop,
 }
 
-/// How a session ended: on purpose (`Stop`, or the channel of the questions was dropped), or by the server (the reason).
 #[derive(Debug, PartialEq)]
 pub enum End {
     Closed,
@@ -276,7 +243,7 @@ async fn send<W: AsyncWrite + Unpin>(
     .map_err(|_| WRITE_FAILED.to_owned())
 }
 
-/// The language id that LSP gives a file (`languageId` of `didOpen`), from the name of A-21 of its language and its path: the names are the same but for `shell` (`shellscript`) and the React files, which A-21 does not tell from plain TypeScript and JavaScript (`typescriptreact`, `javascriptreact`).
+/// The names of A-21 are the same but for `shell` (`shellscript`) and the React files, which A-21 does not tell from plain TypeScript and JavaScript (`typescriptreact`, `javascriptreact`).
 fn language_id(relative: &str, language: &str) -> String {
     let extension = relative
         .rsplit('/')
@@ -298,7 +265,6 @@ fn text_hash(text: &str) -> u64 {
     hasher.finish()
 }
 
-/// Tells the server the text of the file `uri`, whose language is `language` (A-21): `didOpen` the first time, `didChange` with the whole text when it is not the text sent last, nothing when it is. Only the version and the hash of the text are kept.
 async fn sync_document<W: AsyncWrite + Unpin>(
     writer: &mut W,
     docs: &mut HashMap<String, (i64, u64)>,
@@ -328,10 +294,9 @@ async fn sync_document<W: AsyncWrite + Unpin>(
     send(writer, &message, limit).await
 }
 
-/// The questions that wait for an answer: the file each is about, and where the answer goes.
 type Pending = HashMap<i64, (String, oneshot::Sender<Result<Value, String>>)>;
 
-/// Tells the server that the editor no longer has the file `uri` open (`didClose`), unless it is open and a question about it is still waiting: the server answers from the text it was given, and an open file is not re-read from the disk when it changes there (`workspace/didChangeWatchedFiles`), so a file is kept open only while it is asked about.
+/// The server answers from the text it was given, and an open file is not re-read from the disk when it changes there (`workspace/didChangeWatchedFiles`), so a file is kept open only while it is asked about.
 async fn close_unused<W: AsyncWrite + Unpin>(
     writer: &mut W,
     docs: &mut HashMap<String, (i64, u64)>,
@@ -349,7 +314,7 @@ async fn close_unused<W: AsyncWrite + Unpin>(
     send(writer, &message, limit).await
 }
 
-/// `shutdown` and `exit`, each as far as the server takes them: a server that does not answer in time is left to the closing of its standard input.
+/// A server that does not answer in time is left to the closing of its standard input.
 async fn say_goodbye<W: AsyncWrite + Unpin>(
     writer: &mut W,
     frames: &mut mpsc::Receiver<Result<Value, String>>,
@@ -373,7 +338,7 @@ async fn say_goodbye<W: AsyncWrite + Unpin>(
     let _ = send(writer, &notification("exit", Value::Null), timing.write).await;
 }
 
-/// The talk with one server over `reader` and `writer` (its standard output and input): `initialize`, `initialized`, the progress it shows, the answers to its requests, the questions of `rx`, and at the end `shutdown` and `exit`. `publish` is called with each state that follows from it. A frame that cannot be read, an end of the stream, a write that does not go through and a server that does not answer `initialize` in time end the session as `Died`; the writer is dropped when the function returns, which closes the standard input of the process.
+/// The writer is dropped when the function returns, which closes the standard input of the process.
 pub async fn session<R, W, P>(
     reader: R,
     mut writer: W,
@@ -514,7 +479,6 @@ where
                         let _ = reply.send(Err(NOT_READY.into()));
                         continue;
                     }
-                    // A question that nobody waits for any more is dropped, and its file is closed when no other question needs it.
                     let abandoned: Vec<String> = pending
                         .values()
                         .filter(|(_, reply)| reply.is_closed())
@@ -561,9 +525,6 @@ where
     }
 }
 
-// ---- the process ----
-
-/// Reads the standard error of the process into `kept`, the end of it.
 async fn collect_stderr(mut stderr: impl AsyncRead + Unpin, kept: Arc<Mutex<Vec<u8>>>) {
     let mut buffer = [0_u8; 1024];
     while let Ok(n @ 1..) = stderr.read(&mut buffer).await {
@@ -575,7 +536,6 @@ async fn collect_stderr(mut stderr: impl AsyncRead + Unpin, kept: Arc<Mutex<Vec<
     }
 }
 
-/// Starts the process `spawn`, talks to it (`session`) and, when it ended, tells how: the process is waited for (a moment, then killed), and a session that the server ended gives the state from the exit code and the standard error. `mount` is the path the worktree has where the server runs.
 async fn run_spawn(ctx: &mut Ctx, spawn: &Spawn, mount: &str, timing: &Timing) {
     let mut command = Command::new(&spawn.program);
     command
@@ -643,7 +603,7 @@ async fn run_spawn(ctx: &mut Ctx, spawn: &Spawn, mount: &str, timing: &Timing) {
     }
 }
 
-/// How a server was started, as it was decided when it started: where its worktree is, the path the worktree has where it runs, the method and the service, and the extensions of the files of its languages (`orca_language::extensions_of`). What it needs later (reading a file of its side, looking at the disk) goes by this and not by what the worktree or the settings say then, which may have changed.
+/// What it needs later (reading a file of its side, looking at the disk) goes by this and not by what the worktree or the settings say then, which may have changed.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Way {
     pub mount: String,
@@ -653,7 +613,6 @@ pub struct Way {
     pub extensions: Vec<String>,
 }
 
-/// The extensions of the files of `languages`, each once.
 fn extensions_of(languages: &[String]) -> Vec<String> {
     let mut found: Vec<String> = languages
         .iter()
@@ -664,7 +623,7 @@ fn extensions_of(languages: &[String]) -> Vec<String> {
     found
 }
 
-/// How the server `server` of a worktree is started, read from the worktree: the process, and how it was decided. Blocking (it runs the commands of `lsp::plan_for`).
+/// Blocking: it runs the commands of `lsp::plan_for`.
 fn plan(
     dir: &Path,
     environment: Option<&str>,
@@ -696,7 +655,6 @@ fn plan(
     ))
 }
 
-/// The whole life of the server of a worktree: how it is started, the process, the talk and the end.
 async fn run_server(mut ctx: Ctx, dir: PathBuf, key: Key, project: String) {
     let planned = tokio::task::spawn_blocking(move || {
         plan(
@@ -720,9 +678,6 @@ async fn run_server(mut ctx: Ctx, dir: PathBuf, key: Key, project: String) {
     }
 }
 
-// ---- the servers ----
-
-/// A server is known by the place of its project (`None`: this machine, else the name of the saved environment), its worktree and its language (the language of its entry in the settings of its repository).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Key {
     environment: Option<String>,
@@ -732,7 +687,6 @@ pub struct Key {
 
 type Emit = Arc<dyn Fn(LspStatusEvent) + Send + Sync>;
 
-/// Writes the state of one server and tells it, when it changed.
 #[derive(Clone)]
 pub struct Publisher {
     key: Key,
@@ -758,17 +712,13 @@ impl Publisher {
     }
 }
 
-/// What the task of a server is given.
 pub struct Ctx {
     rx: mpsc::UnboundedReceiver<Cmd>,
     publisher: Publisher,
-    /// How the server is started, set by the task once it is known.
     way: Arc<Mutex<Option<Way>>>,
-    /// What the app knows of the files of the worktree on the disk; the task takes the first look at `initialized`.
     watch: Arc<tokio::sync::Mutex<Watch>>,
 }
 
-/// What the app knows of the files of the worktree on the disk: when it last looked, and the `*.rb` files it saw then (`None` before the first look).
 struct Watch {
     at: Instant,
     known: Option<HashSet<String>>,
@@ -779,7 +729,6 @@ struct Server {
     way: Arc<Mutex<Option<Way>>>,
     commands: mpsc::UnboundedSender<Cmd>,
     task: Mutex<Option<JoinHandle<()>>>,
-    /// The paths outside the worktree that the server answered as a definition.
     outside: Mutex<HashSet<String>>,
     watch: Arc<tokio::sync::Mutex<Watch>>,
 }
@@ -792,12 +741,10 @@ impl Server {
             .clone()
     }
 
-    /// How the server was started; none until the task has read it.
     fn way(&self) -> Option<Way> {
         self.way.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
-    /// Asks the task to stop, and waits for it for a while; a task that is still there is ended (its process is killed with it).
     async fn finish(&self) {
         let _ = self.commands.send(Cmd::Stop);
         let task = self.task.lock().unwrap_or_else(|e| e.into_inner()).take();
@@ -809,14 +756,12 @@ impl Server {
     }
 }
 
-/// The servers of the app, one for each worktree and language (managed state).
 #[derive(Default)]
 pub struct LspServers {
     inner: tokio::sync::Mutex<HashMap<Key, Arc<Server>>>,
 }
 
 impl LspServers {
-    /// Starts the server of `key` with `run`, which is given what the task needs. A server that is there and not stopped is left as it is; one that is stopped is replaced. Answers the state.
     pub async fn start_with<F, Fut>(&self, key: Key, emit: Emit, run: F) -> LspStatus
     where
         F: FnOnce(Ctx) -> Fut,
@@ -825,7 +770,7 @@ impl LspServers {
         self.start_carrying(key, emit, run, HashSet::new()).await
     }
 
-    /// Stops the server of `key` if there is one, and starts it again with `run` (the restart of the screen). The places outside the worktree that the one it replaces gave stay known to the new one, because the list of definitions that shows them is still on the screen. Answers the state.
+    /// The places outside the worktree that the one it replaces gave stay known to the new one, because the list of definitions that shows them is still on the screen.
     pub async fn restart_with<F, Fut>(&self, key: Key, emit: Emit, run: F) -> LspStatus
     where
         F: FnOnce(Ctx) -> Fut,
@@ -840,7 +785,6 @@ impl LspServers {
         self.start_carrying(key, emit, run, outside).await
     }
 
-    /// `start_with`, where `outside` are the places outside the worktree that the server to be started knows from the start.
     async fn start_carrying<F, Fut>(
         &self,
         key: Key,
@@ -862,7 +806,6 @@ impl LspServers {
                 return status;
             }
         }
-        // The places that the server of a definition gave stay known to the one that replaces it: the list that shows them is still on the screen.
         if let Some(old) = servers.remove(&key) {
             if let Some(task) = old.task.lock().unwrap_or_else(|e| e.into_inner()).take() {
                 task.abort();
@@ -907,7 +850,6 @@ impl LspServers {
         self.inner.lock().await.get(key).cloned()
     }
 
-    /// The state of the server of `key`; one that is not there is stopped, `NotStarted`.
     pub async fn status(&self, key: &Key) -> LspStatus {
         match self.get(key).await {
             Some(server) => server.status(),
@@ -915,7 +857,6 @@ impl LspServers {
         }
     }
 
-    /// Stops the server of `key` and takes it away.
     pub async fn stop(&self, key: &Key) {
         let server = self.inner.lock().await.remove(key);
         if let Some(server) = server {
@@ -923,13 +864,12 @@ impl LspServers {
         }
     }
 
-    /// Stops every server, all at once, so that the end of the app waits for the slowest and not for the sum.
+    /// All at once, so that the end of the app waits for the slowest and not for the sum.
     pub async fn close_all(&self) {
         let servers: Vec<Arc<Server>> = self.inner.lock().await.drain().map(|(_, s)| s).collect();
         futures_util::future::join_all(servers.iter().map(|server| server.finish())).await;
     }
 
-    /// The places that the server of `key` gives as the definition of the name at a position of the file `relative` of the worktree, whose text is `text` (the whole of it, as the editor holds it now). The paths of the places are from the worktree, or, when `outside`, the server's (and remembered, for `outside_way`).
     pub async fn definition(
         &self,
         key: &Key,
@@ -950,7 +890,7 @@ impl LspServers {
         Ok(found)
     }
 
-    /// Whether the server of `key` has a definition for the name at the position (the question of `definition`, which keeps no place outside the worktree: nothing is shown). Only a server that is `running` is asked; one that is indexing is `NOT_READY`, and one that is stopped or not there is refused, so that nothing is asked of a server that cannot answer yet and nothing is started (A-34).
+    /// Keeps no place outside the worktree, as nothing is shown. Only a server that is `running` is asked: one that is indexing is `NOT_READY`, and one that is stopped or not there is refused, so that nothing is asked of a server that cannot answer yet and nothing is started (A-34).
     pub async fn definition_exists(
         &self,
         key: &Key,
@@ -965,7 +905,6 @@ impl LspServers {
         Ok(!found.is_empty())
     }
 
-    /// The server of `key` and the places it gives for the question of `definition`; with `running_only` a server that is not `running` is refused.
     async fn locate(
         &self,
         key: &Key,
@@ -1009,7 +948,7 @@ impl LspServers {
         Ok((server, found))
     }
 
-    /// How the server `server` of the worktree was started, when it gave `path` as a definition outside the worktree: only such a path may be read from the server's side, and it is read the way the server was started (`Way`), not the way the worktree says now.
+    /// Only such a path may be read from the server's side, and it is read the way the server was started (`Way`), not the way the worktree says now.
     pub async fn outside_way(
         &self,
         environment: Option<&str>,
@@ -1026,7 +965,7 @@ impl LspServers {
         known.then(|| server.way()).flatten()
     }
 
-    /// Tells the server of `key` which files of its languages in the worktree changed on the disk since the last look (`look`): `run` runs the listing in the worktree by the route of the server. A look that fails is left out and tried again at the next question, and the question goes on without it.
+    /// A look that fails is left out and tried again at the next question, and the question goes on without it.
     pub async fn refresh<F>(&self, key: &Key, run: F)
     where
         F: FnOnce(&Route, &str, &str, usize) -> Result<Ran, String> + Send + 'static,
@@ -1044,7 +983,7 @@ impl LspServers {
     }
 }
 
-/// One look at the `*.rb` files of the worktree on the disk (`state`: what was seen at the last one): one run of `run`, within `REFRESH_TIMEOUT`, and the changes since then. A run that fails, is cut or is late, or a script that did not run (`cd` or ssh failed), tells nothing, and the time and the known files stay. Otherwise the time of the look is kept, and the known files too when the full list ended well (`--end`): a `find` that met a folder it cannot read has an exit code of 1, and the files it listed are still the answer.
+/// A run that fails, is cut or is late, or a script that did not run (`cd` or ssh failed), tells nothing, and the time and the known files stay. Otherwise the time of the look is kept, and the known files too when the full list ended well (`--end`): a `find` that met a folder it cannot read has an exit code of 1, and the files it listed are still the answer.
 async fn look<F>(
     state: &tokio::sync::Mutex<Watch>,
     way: &Way,
@@ -1099,9 +1038,6 @@ fn emitter(app: AppHandle) -> Emit {
     })
 }
 
-// ---- the commands ----
-
-/// Starts the server `server` for `worktree` of the project `project` of `environment` (`None`: this machine), and answers its state, `indexing`. A server that is there and not stopped is left as it is, a stopped one is started again. How it is started is read from the worktree by the task, and a failure of that, or of the process, is its state `stopped` with the message, told by the event `lsp-status` (A-34).
 #[tauri::command]
 pub async fn lsp_start(
     app: AppHandle,
@@ -1124,7 +1060,7 @@ pub async fn lsp_start(
         .await)
 }
 
-/// Stops the server `server` of `worktree` and starts it again, as `lsp_start` does (the restart of the screen), and answers the state, `indexing`. The places outside the worktree that the stopped one gave stay known to the new one, which `lsp_stop` and `lsp_start` one after the other would lose (A-34).
+/// The places outside the worktree that the stopped one gave stay known to the new one, which `lsp_stop` and `lsp_start` one after the other would lose (A-34).
 #[tauri::command]
 pub async fn lsp_restart(
     app: AppHandle,
@@ -1147,7 +1083,6 @@ pub async fn lsp_restart(
         .await)
 }
 
-/// Stops the server `server` of `worktree`: `shutdown` and `exit`, then its standard input is closed, which ends the process. Nothing to stop is no error (A-34).
 #[tauri::command]
 pub async fn lsp_stop(
     servers: State<'_, LspServers>,
@@ -1161,7 +1096,6 @@ pub async fn lsp_stop(
     Ok(())
 }
 
-/// The state of the server `server` of `worktree`, `stopped` with the reason `notStarted` when there is none (A-34).
 #[tauri::command]
 pub async fn lsp_status(
     servers: State<'_, LspServers>,
@@ -1174,7 +1108,7 @@ pub async fn lsp_status(
         .await)
 }
 
-/// The places of the definition of the name at `line` and `character` (UTF-16 units, as the index of a string of the editor) of the file `relative` of `worktree`, whose text now is `text`, asked of the server `server` (A-34). A place inside the worktree has its path from the worktree; one outside has the server's absolute path and `outside`.
+/// `line` and `character` are UTF-16 units, as the index of a string of the editor (A-34).
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn lsp_definition(
@@ -1194,7 +1128,7 @@ pub async fn lsp_definition(
         .await
 }
 
-/// Whether the name at `line` and `character` of the file `relative` of `worktree` (its text now `text`) has a definition for the server `server`: the question that draws the underline while the Command key is down (A-34). It reads no change of the disk, and a server that is not `running` is refused with its reason, not started and not asked.
+/// It reads no change of the disk, and a server that is not `running` is refused with its reason, not started and not asked (A-34).
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn lsp_definition_exists(
@@ -1225,18 +1159,12 @@ mod tests {
 
     type Log = Arc<Mutex<Vec<Value>>>;
 
-    /// How the stand-in for ruby-lsp behaves.
     #[derive(Clone)]
     struct Plan {
-        /// Answers `initialize`.
         initialize: bool,
-        /// Shows its progress after `initialized`: a `workDoneProgress/create`, a `begin`, and the `end` when `end` is notified.
         progress: bool,
-        /// Answers `shutdown`.
         shutdown: bool,
-        /// Ends (drops its streams) when it is told `initialized`.
         dies: bool,
-        /// What it answers to a definition.
         definition: Arc<Mutex<Value>>,
         end: Arc<Notify>,
     }
@@ -1262,7 +1190,6 @@ mod tests {
         writer.flush().await.unwrap();
     }
 
-    /// The stand-in for ruby-lsp: reads each frame the client sends, keeps it in `log`, and answers as `plan` says.
     async fn serve(io: DuplexStream, log: Log, plan: Plan) {
         let (reader, writer) = split(io);
         let writer: Writer = Arc::new(tokio::sync::Mutex::new(writer));
@@ -1322,7 +1249,6 @@ mod tests {
         stderr: Duration::from_millis(100),
     };
 
-    /// A session of the client against the stand-in: the commands, the states it published, what the stand-in received, and the end.
     struct Run {
         commands: mpsc::UnboundedSender<Cmd>,
         states: Arc<Mutex<Vec<LspStatus>>>,
@@ -1386,7 +1312,6 @@ mod tests {
             self.ask(uri, language, text, line, character, false).await
         }
 
-        /// A question of the underline: the file stays open once it is answered.
         async fn probe(&self, uri: &str, text: &str) -> Result<Value, String> {
             self.ask(uri, "ruby", text, 0, 0, true).await
         }
@@ -1415,7 +1340,6 @@ mod tests {
             answer.await.map_err(|_| "dropped".to_owned())?
         }
 
-        /// What the stand-in received that has a method (the answers to its own requests are left out).
         fn calls(&self) -> Vec<Value> {
             self.log
                 .lock()
@@ -1442,7 +1366,6 @@ mod tests {
                 .collect()
         }
 
-        /// Waits until the client has published `count` states.
         async fn until_states(&self, count: usize) {
             for _ in 0..1000 {
                 if self.states.lock().unwrap().len() >= count {
@@ -1458,8 +1381,6 @@ mod tests {
             self.ended.await.unwrap()
         }
     }
-
-    // ---- the pure parts ----
 
     #[test]
     fn a_container_that_does_not_run_is_told_from_its_standard_error() {
@@ -1481,7 +1402,6 @@ mod tests {
         ] {
             assert!(!container_down(stderr), "{stderr}");
         }
-        // The last line that has text is the one read.
         assert!(container_down("warn\nservice \"app\" is not running\n\n"));
     }
 
@@ -1534,8 +1454,6 @@ mod tests {
         assert_eq!(status_of(&progress, false), LspStatus::indexing());
     }
 
-    // ---- the talk ----
-
     #[tokio::test]
     async fn the_client_initializes_then_is_indexing_until_the_progress_ends() {
         let run = run(Plan::new());
@@ -1579,7 +1497,6 @@ mod tests {
         run.stop().await;
     }
 
-    /// Waits until the stand-in has received `count` calls that have a method.
     async fn until_calls(run: &Run, count: usize) {
         for _ in 0..1000 {
             if run.calls().len() >= count {
@@ -1637,7 +1554,6 @@ mod tests {
             log[4]["params"],
             json!({"textDocument": {"uri": "file:///app/a.rb"}})
         );
-        // The file is opened again with its new text, not changed.
         assert_eq!(
             log[5]["params"]["textDocument"],
             json!({"uri": "file:///app/a.rb", "languageId": "ruby", "version": 1, "text": "x = 2\n"})
@@ -1701,7 +1617,6 @@ mod tests {
         run.until_states(2).await;
         run.probe("file:///app/a.rb", "x = 1\n").await.unwrap();
         run.probe("file:///app/a.rb", "x = 1\n").await.unwrap();
-        // The text of the editor changed: it is told as a change, not opened again.
         run.probe("file:///app/a.rb", "x = 2\n").await.unwrap();
         until_calls(&run, 2 + 5).await;
         assert_eq!(
@@ -1714,7 +1629,6 @@ mod tests {
                 "textDocument/definition",
             ]
         );
-        // Another file takes its place: the first is closed, and only one is kept.
         run.probe("file:///app/b.rb", "y\n").await.unwrap();
         until_calls(&run, 2 + 8).await;
         assert_eq!(
@@ -1725,7 +1639,6 @@ mod tests {
                 "textDocument/definition",
             ]
         );
-        // A change of the files on the disk closes the kept one before it is told.
         let notice = crate::lsp::watch::message(
             "/app",
             &[crate::lsp::watch::Change {
@@ -1735,7 +1648,6 @@ mod tests {
         )
         .unwrap();
         run.commands.send(Cmd::Changed(notice)).unwrap();
-        // A question that is not the underline's opens the file again, and closes it once it is answered.
         run.definition("file:///app/b.rb", "y\n", 0, 0)
             .await
             .unwrap();
@@ -1784,7 +1696,6 @@ mod tests {
         .unwrap();
         assert!(written.is_empty());
         assert!(docs.contains_key(uri));
-        // Another file's question does not keep it open.
         pending.clear();
         let (third, _keep) = oneshot::channel();
         pending.insert(6, ("file:///app/b.rb".into(), third));
@@ -1804,7 +1715,6 @@ mod tests {
         );
         assert!(text.contains(r#""uri":"file:///app/a.rb""#), "{text}");
         assert!(docs.is_empty());
-        // A file that is not open is not closed.
         written.clear();
         close_unused(
             &mut written,
@@ -1822,7 +1732,6 @@ mod tests {
     async fn an_error_of_the_server_for_a_definition_is_the_answer_and_the_session_goes_on() {
         let plan = Plan::new();
         let (client, server) = tokio::io::duplex(64 * 1024);
-        // A server that answers the definition with an error.
         let (reader, writer) = split(server);
         let writer: Writer = Arc::new(tokio::sync::Mutex::new(writer));
         tokio::spawn({
@@ -1877,7 +1786,6 @@ mod tests {
             run.definition("file:///app/a.rb", "a", 0, 0).await,
             Err(NOT_READY.to_owned())
         );
-        // A server that never answers `initialize` ends the session when `init` is over.
         assert_eq!(run.ended.await.unwrap(), End::Died(INIT_TIMEOUT.into()));
     }
 
@@ -1936,7 +1844,6 @@ mod tests {
             })
             .unwrap();
         assert_eq!(run.ended.await.unwrap(), End::Died(EXITED.into()));
-        // Either refused (not initialized yet) or dropped: it never waits.
         assert!(answer.await.map_or(true, |result| result.is_err()));
     }
 
@@ -1990,8 +1897,6 @@ mod tests {
         assert_eq!(ended.await.unwrap(), End::Closed);
     }
 
-    // ---- the servers ----
-
     fn key(worktree: &str) -> Key {
         key_of(None, worktree, "ruby-lsp")
     }
@@ -2015,7 +1920,6 @@ mod tests {
         }
     }
 
-    /// The task of a server that talks to the stand-in, with `/app` as its mount.
     fn standin(
         plan: Plan,
         started: Arc<AtomicUsize>,
@@ -2138,7 +2042,6 @@ mod tests {
                 .reason,
             Some(LspStopReason::NotStarted)
         );
-        // The other server of the same worktree is another server, and keeps running.
         servers.stop(&key_of(None, "/w", "ts")).await;
         assert_eq!(
             servers.status(&key_of(None, "/w", "ts")).await.reason,
@@ -2166,7 +2069,6 @@ mod tests {
         assert_eq!(status.reason, Some(LspStopReason::Failed));
         assert_eq!(status.message.as_deref(), Some(EXITED));
         assert_eq!(events.lock().unwrap().last().unwrap().status, status);
-        // A question to a server that is stopped is refused, not waited for.
         assert_eq!(
             servers.definition(&k, "a.rb", "a".into(), 0, 0).await,
             Err(STOPPED.to_owned())
@@ -2238,7 +2140,6 @@ mod tests {
             ]
         );
         let gem = "/usr/local/bundle/gems/rack-3.1.0/lib/rack.rb";
-        // The way it was started by comes with the path.
         assert_eq!(
             servers.outside_way(None, "/w/a", "ruby-lsp", gem).await,
             Some(way_of("/app"))
@@ -2280,7 +2181,6 @@ mod tests {
         servers
             .start_with(k.clone(), emit, standin(plan.clone(), Arc::default()))
             .await;
-        // Indexing: nothing is asked.
         assert_eq!(ask("User\n").await, Err(NOT_READY.to_owned()));
         plan.end.notify_one();
         wait_for(&servers, &k, LspState::Running).await;
@@ -2362,7 +2262,6 @@ mod tests {
                 .await,
             LspStatus::indexing()
         );
-        // The new server is the one that is there, and it knows what the old one gave.
         until(|| started.load(Ordering::SeqCst) == 2).await;
         again.end.notify_one();
         wait_for(&servers, &k, LspState::Running).await;
@@ -2391,8 +2290,6 @@ mod tests {
         until(|| started.load(Ordering::SeqCst) == 1).await;
         servers.close_all().await;
     }
-
-    // ---- the look at the disk ----
 
     fn new_watch() -> Arc<tokio::sync::Mutex<Watch>> {
         Arc::new(tokio::sync::Mutex::new(Watch {
@@ -2434,7 +2331,6 @@ mod tests {
         )
         .await;
         assert_eq!(got, vec![change("a.rb", 2)]);
-        // The list was cut, so it says nothing of the files that are gone.
         assert_eq!(state.lock().await.known, None);
     }
 
@@ -2475,7 +2371,6 @@ mod tests {
     #[tokio::test]
     async fn the_first_look_is_the_start_for_the_files_that_are_gone_by_the_first_question() {
         let state = new_watch();
-        // The look at `initialized`: nothing is told, the list is kept.
         look(
             &state,
             &way_of("/app"),
@@ -2483,7 +2378,6 @@ mod tests {
             printed(0, "--\n./a.rb\n./b.rb\n--end\n"),
         )
         .await;
-        // At the first question `b.rb` is gone: it is told as deleted.
         let got = look(
             &state,
             &way_of("/app"),
@@ -2538,7 +2432,6 @@ mod tests {
             servers.definition(&k, "a.rb", "a".into(), 0, 0).await,
             Err(NOT_READY.to_owned())
         );
-        // A task that does not end for `Stop` is ended after `STOP_WAIT`.
         servers.stop(&k).await;
     }
 
@@ -2564,8 +2457,6 @@ mod tests {
             );
         }
     }
-
-    // ---- a real process ----
 
     fn sh(script: &str) -> Spawn {
         Spawn {
@@ -2646,7 +2537,6 @@ mod tests {
         // With `Stop` queued, the session ends at once: no `initialize` was answered, so no shutdown is said.
         run_spawn(&mut ctx, &sh("cat >/dev/null"), "/app", &FAST).await;
         assert!(began.elapsed() < FAST.child, "{:?}", began.elapsed());
-        // A stop on purpose is no failure: no state of `stopped` was told.
         assert!(events.lock().unwrap().is_empty());
     }
 

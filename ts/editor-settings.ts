@@ -1,5 +1,3 @@
-// The card of the editor in the Orca tab of the settings screen (A-18): how long after the typing stops a file is saved. Rust holds the value (`editor-settings.json`) and the range it is brought into (`autosaveMin`, `autosaveMax`, `autosaveStep`);
-// this module draws the field and the hint from what Rust answered, and hands the value to the editor (`ts/orca-editor.ts`).
 import type { EditorSettings } from "./bindings/EditorSettings";
 import { $, onEnter, tag } from "./dom.js";
 import { hintPopup, toggleHint } from "./hint.js";
@@ -7,9 +5,7 @@ import { invoke } from "./ipc.js";
 import { setAutosaveMs } from "./orca-editor.js";
 import { logError, showFailure } from "./error-card.js";
 
-// What Rust answered last, null until read.
 let settings: EditorSettings | null = null;
-// A save is on its way: the field waits.
 let saving = false;
 
 function render() {

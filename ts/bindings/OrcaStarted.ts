@@ -3,12 +3,4 @@
 /**
  * The session a launch or a handoff reached (A-9), as far as Orca's reply says: a field the reply lacks (or holds in a shape that is not one) is `None`.
  */
-export type OrcaStarted = { 
-/**
- * The agent's pane (`{tabId}:{leafId}`), which names its tab (A-12).
- */
-paneKey: string | null, 
-/**
- * The terminal that takes the next send.
- */
-handle: string | null, };
+export type OrcaStarted = { paneKey: string | null, handle: string | null, };

@@ -1,13 +1,5 @@
-//! The records of a table (D-4, #633): one page of ``SELECT * FROM `db`.`table` LIMIT ? OFFSET ?``, and each value of it turned into text here.
-//!
-//! The names of the database and of the table are put in the SQL text between backticks (a backtick inside is doubled, `quote_identifier`), and the limit and the offset are bound.
 //! The statement is a prepared one, so the rows come in the binary protocol: the value of a column is its type's binary form (an integer is its little-endian bytes, a DATETIME is a length and its parts, a DECIMAL and a JSON are their text).
-//! `cell_of` is the one place that turns it into what the screen draws, from the name of the column's type (`TypeInfo::name`) and the bytes, and it never fails: bytes that do not fit their type are told as binary.
-//! A NULL is the text "NULL", a binary value is its length only, and a text longer than `TEXT_MAX` characters is cut with "…" (the rest is kept nowhere).
 //! The SQL tab (#635) draws its result with the same cells, but it sends each statement as text, so its rows come in the text protocol: `text_cell_of` turns a value that came as text (a number or a date is the characters MySQL wrote) into the same cells, and takes the bytes of a binary value and of a BIT as `cell_of` does.
-//!
-//! The answer also tells what the screen may write back (#863): the columns that name one row (`key`, chosen by `choose_key` from the unique indexes of `information_schema.STATISTICS`),
-//! and for each row which cells can be written (`is_editable`: not binary, not a text that was cut) and whether the row can be updated or deleted at all (`row_edit`: the table has a key, and the cell of each key column can be written).
 
 use std::borrow::Cow;
 
@@ -27,16 +19,12 @@ use super::{
 
 /// The rows of a page. One more is read to know that a next page exists.
 pub const PAGE_SIZE: u64 = 100;
-/// The characters of a text that a cell keeps.
 pub const TEXT_MAX: usize = 200;
-/// The columns of the unique indexes of the table bound to the two `?` (its schema and its name), one row for each column of an index: the name of the index, the place of the column in it, the column (none for an expression of MySQL 8) and `NULLABLE` (`YES` or empty).
+/// The column is none for an expression of MySQL 8, and `NULLABLE` is `YES` or empty.
 const KEYS: &str = "SELECT CAST(INDEX_NAME AS CHAR), CAST(SEQ_IN_INDEX AS UNSIGNED), CAST(COLUMN_NAME AS CHAR), CAST(NULLABLE AS CHAR) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND NON_UNIQUE = 0";
-/// The name MySQL gives the primary key.
 const PRIMARY: &str = "PRIMARY";
-/// The estimated number of rows of the table bound to the two `?`: its schema and its name.
 const ESTIMATE: &str = "SELECT CAST(TABLE_ROWS AS UNSIGNED) FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?";
 
-/// How the screen draws a value: a number is at the right, NULL and binary are in a quiet color.
 #[derive(Serialize, Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -48,7 +36,6 @@ pub enum DatabaseCellKind {
     Binary,
 }
 
-/// A value as text, ready to draw.
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -57,7 +44,6 @@ pub struct DatabaseCell {
     pub text: String,
 }
 
-/// One page of a table. `page` counts from 0; `summary` is the range and the estimated rows, worded for the footer.
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -67,40 +53,31 @@ pub struct DatabaseRecords {
     pub rows: Vec<Vec<DatabaseCell>>,
     pub page: u32,
     pub has_more: bool,
-    /// The estimated rows of the table (none for a view). Read with the page 0 only; a later page is given the one the screen holds (`read`'s `known`) and answers it again.
+    /// Read with the page 0 only; a later page is given the one the screen holds (`read`'s `known`) and answers it again.
     #[cfg_attr(test, ts(type = "number | null"))]
     pub estimate: Option<u64>,
     pub summary: String,
-    /// The last page (from 0) that the estimate gives; none for a view, a stale estimate and a page with no row (`last_page`).
     pub last_page: Option<u32>,
-    /// The number of pages worded for the footer, "/ 約 12" (`format_pages`); empty when `last_page` is none.
     pub pages: String,
-    /// The page as the copy button copies it (`cells_tsv`, #668).
     pub tsv: String,
-    /// The columns that name one row: the primary key, else the columns of a unique key that none of them may be NULL; empty when the table has neither (`choose_key`).
     pub key: Vec<String>,
-    /// What can be written back, one for each row of `rows` (`row_edit`).
     pub edits: Vec<DatabaseRowEdit>,
 }
 
-/// What can be written back of one row (#863).
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
 #[serde(rename_all = "camelCase")]
 pub struct DatabaseRowEdit {
-    /// The row can be updated and deleted: the table has a key, and the cell of each of its columns is whole (not cut, not binary).
     pub can_change: bool,
-    /// For each cell of the row: its value can be written. A text cut at `TEXT_MAX` characters and a binary value cannot, as their full values are kept nowhere.
+    /// A text cut at `TEXT_MAX` characters and a binary value cannot, as their full values are kept nowhere.
     pub cells: Vec<bool>,
 }
 
-/// A name of the database or of a table or column, quoted for the SQL text: between backticks, a backtick inside doubled.
 pub fn quote_identifier(name: &str) -> String {
     format!("`{}`", name.replace('`', "``"))
 }
 
-/// The statement of a page. Its two `?` are the limit and the offset.
 pub fn records_sql(database: &str, table: &str) -> String {
     format!(
         "SELECT * FROM {}.{} LIMIT ? OFFSET ?",
@@ -120,7 +97,6 @@ fn binary_cell(length: usize) -> DatabaseCell {
     )
 }
 
-/// `text` cut to `TEXT_MAX` characters, with "…" where it was cut.
 pub fn cut_text(text: &str) -> String {
     match text.char_indices().nth(TEXT_MAX) {
         Some((end, _)) => format!("{}…", &text[..end]),
@@ -128,8 +104,6 @@ pub fn cut_text(text: &str) -> String {
     }
 }
 
-/// Whether `cell` holds the whole value, so that it can be written back: a NULL, a number and a text that was not cut can; binary and a cut text (`TEXT_MAX` characters and the "…") cannot.
-/// An uncut text has at most `TEXT_MAX` characters, so one with more was cut.
 pub fn is_editable(cell: &DatabaseCell) -> bool {
     match cell.kind {
         DatabaseCellKind::Binary => false,
@@ -138,8 +112,6 @@ pub fn is_editable(cell: &DatabaseCell) -> bool {
     }
 }
 
-/// What can be written back of `row`, whose cells are those of `columns`, when the table's key is `key`.
-/// A row can be changed only when the table has a key and the cell of each key column is there, whole and not NULL.
 pub fn row_edit(columns: &[String], key: &[String], row: &[DatabaseCell]) -> DatabaseRowEdit {
     let cells: Vec<bool> = row.iter().map(is_editable).collect();
     let can_change = !key.is_empty()
@@ -152,11 +124,9 @@ pub fn row_edit(columns: &[String], key: &[String], row: &[DatabaseCell]) -> Dat
     DatabaseRowEdit { can_change, cells }
 }
 
-/// One column of a unique index, as `KEYS` answers it: the name of the index, the place of the column in it, the column and `NULLABLE`.
 pub type KeyRow = (String, u64, Option<String>, Option<String>);
 
-/// The columns that name one row, from the columns of the unique indexes: the primary key, else the unique key with the fewest columns (the first by name when they are as many) that none of them may be NULL; empty for none.
-/// An index with an expression in it (no column name) or a column that may be NULL does not name a row: two rows may hold NULL there. The columns are in the order of the index.
+/// An index with an expression in it (no column name) or a column that may be NULL does not name a row: two rows may hold NULL there.
 pub fn choose_key(rows: &[KeyRow]) -> Vec<String> {
     let mut names: Vec<&str> = rows.iter().map(|r| r.0.as_str()).collect();
     names.sort_unstable();
@@ -188,7 +158,7 @@ pub fn choose_key(rows: &[KeyRow]) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// The key of `database`.`table` (`choose_key`), read on the session. A view has no index, so no key.
+/// A view has no index, so no key.
 pub async fn read_key(
     connection: &mut MySqlConnection,
     database: &str,
@@ -206,7 +176,6 @@ fn array<const N: usize>(bytes: &[u8]) -> Option<[u8; N]> {
     bytes.try_into().ok()
 }
 
-/// A number type's binary form as its decimal text; none for another type or for bytes that are not its size.
 fn number_text(type_name: &str, bytes: &[u8]) -> Option<String> {
     Some(match type_name {
         "BOOLEAN" | "TINYINT" => i8::from_le_bytes(array(bytes)?).to_string(),
@@ -230,7 +199,6 @@ fn number_text(type_name: &str, bytes: &[u8]) -> Option<String> {
     })
 }
 
-/// The seconds' fraction of a DATETIME or a TIME as ".123", the trailing zeros cut; empty for none.
 fn fraction(micros: u32) -> String {
     if micros == 0 {
         return String::new();
@@ -331,7 +299,6 @@ fn is_binary_type(type_name: &str) -> bool {
     )
 }
 
-/// The value of one column as the screen draws it. `type_name` is sqlx's name of the column's type (`TINYINT UNSIGNED`, `DATETIME`, `VARCHAR` and so on) and `bytes` its value in the binary protocol, none for NULL.
 pub fn cell_of(type_name: &str, bytes: Option<&[u8]>) -> DatabaseCell {
     let Some(bytes) = bytes else {
         return cell(DatabaseCellKind::Null, "NULL".to_owned());
@@ -378,8 +345,8 @@ fn is_number_type(type_name: &str) -> bool {
     )
 }
 
-/// The value of one column that came in the text protocol (the SQL tab sends its statements as text, so that `PREPARE` and `EXECUTE` run), as the screen draws it: the same cell as `cell_of` makes of the same value.
-/// A number type is the characters that came, as a number. BIT and the binary types are the same bytes in both protocols, so `cell_of` reads them. Every other type is text, cut as `cell_of` cuts it, and bytes that are not UTF-8 are told as binary. It never fails.
+/// The SQL tab sends its statements as text, so that `PREPARE` and `EXECUTE` run.
+/// BIT and the binary types are the same bytes in both protocols, so `cell_of` reads them.
 pub fn text_cell_of(type_name: &str, bytes: Option<&[u8]>) -> DatabaseCell {
     let Some(bytes) = bytes else {
         return cell(DatabaseCellKind::Null, "NULL".to_owned());
@@ -399,7 +366,6 @@ pub fn text_cell_of(type_name: &str, bytes: Option<&[u8]>) -> DatabaseCell {
     }
 }
 
-/// The text under the table: the rows that are shown (1 based, with thousands separators) and the estimated rows of the table.
 /// An estimate that is below the last row shown is stale and is left out.
 pub fn format_summary(offset: u64, shown: usize, estimate: Option<u64>) -> String {
     if shown == 0 {
@@ -417,8 +383,6 @@ pub fn format_summary(offset: u64, shown: usize, estimate: Option<u64>) -> Strin
     text
 }
 
-/// The page (from 0) that the text typed in the page field names: the number counted from 1.
-/// A text that is not made of digits only (empty, a sign, a separator, a letter) and a number below 1 are the first page; a number past what a page number holds is the last page that `u32` holds, which shows no row.
 pub fn page_of_input(text: &str) -> u32 {
     let text = text.trim();
     if text.is_empty() || !text.bytes().all(|b| b.is_ascii_digit()) {
@@ -428,21 +392,18 @@ pub fn page_of_input(text: &str) -> u32 {
     u32::try_from(number.saturating_sub(1)).unwrap_or(u32::MAX)
 }
 
-/// The last page (from 0) that the estimate gives, for the page that starts at `offset` and shows `shown` rows.
-/// The estimate is left out as `format_summary` leaves it out (below the last row shown), and so is a page with no row.
 pub fn last_page(offset: u64, shown: usize, estimate: Option<u64>) -> Option<u32> {
     let total = estimate.filter(|total| shown > 0 && *total >= offset + shown as u64)?;
     Some(u32::try_from(total.div_ceil(PAGE_SIZE) - 1).unwrap_or(u32::MAX))
 }
 
-/// The text beside the page field: "/ 約 {pages}", with thousands separators; empty when there is no last page.
 pub fn format_pages(last_page: Option<u32>) -> String {
     last_page.map_or_else(String::new, |last| {
         format!("/ 約 {}", format_rows(Some(u64::from(last) + 1)))
     })
 }
 
-/// A field of a copied text: as it is, or, when it holds a tab, a line break or a quote, between quotes with each quote doubled, which is how a spreadsheet reads a field that holds them.
+/// Quoted when it holds a tab, a line break or a quote, which is how a spreadsheet reads a field that holds them.
 fn tsv_field(text: &str) -> Cow<'_, str> {
     if text.contains(['\t', '\n', '\r', '"']) {
         Cow::Owned(format!("\"{}\"", text.replace('"', "\"\"")))
@@ -451,7 +412,6 @@ fn tsv_field(text: &str) -> Cow<'_, str> {
     }
 }
 
-/// The text that the copy button puts in the clipboard (#668): the header and the rows as lines of tab separated fields, with no line break after the last (`tsv_field` quotes what would break a line or a field). No column is no text.
 pub fn tsv<H: AsRef<str>, C: AsRef<str>>(header: &[H], rows: &[Vec<C>]) -> String {
     if header.is_empty() {
         return String::new();
@@ -467,7 +427,6 @@ pub fn tsv<H: AsRef<str>, C: AsRef<str>>(header: &[H], rows: &[Vec<C>]) -> Strin
     lines.join("\n")
 }
 
-/// `tsv` of the columns and the cells of a page or of a result, with the text of each cell as the screen shows it.
 pub fn cells_tsv(columns: &[String], rows: &[Vec<DatabaseCell>]) -> String {
     let texts: Vec<Vec<&str>> = rows
         .iter()
@@ -480,7 +439,6 @@ pub(super) fn cells_of(row: &MySqlRow) -> Vec<DatabaseCell> {
     cells_with(row, cell_of)
 }
 
-/// The cells of a row that came in the text protocol (`text_cell_of`).
 pub(super) fn text_cells_of(row: &MySqlRow) -> Vec<DatabaseCell> {
     cells_with(row, text_cell_of)
 }
@@ -497,12 +455,11 @@ fn cells_with(row: &MySqlRow, make: fn(&str, Option<&[u8]>) -> DatabaseCell) -> 
         .collect()
 }
 
-/// Whether the estimate is read for `page`: the first page reads it (a press on the table, and a reload of that page), a later one uses the one the screen holds (`known`), so the walk through the pages costs one round trip each; a screen that holds none (a read failed meanwhile) has it read again.
+/// The first page reads it, a later one uses the one the screen holds (`known`), so the walk through the pages costs one round trip each; a screen that holds none (a read failed meanwhile) has it read again.
 pub fn reads_estimate(page: u32, known: Option<u64>) -> bool {
     page == 0 || known.is_none()
 }
 
-/// The page `page` (from 0) of `database`.`table` on the session, and the estimated rows of the table (`known` is the one the screen holds, used for a page that does not read it).
 /// The rows are turned into cells one by one as they come, and the 101st is only counted, so no more than a page is held.
 pub async fn read(
     connection: &mut MySqlConnection,
@@ -512,7 +469,6 @@ pub async fn read(
     known: Option<u64>,
 ) -> Result<DatabaseRecords, sqlx::Error> {
     let offset = u64::from(page) * PAGE_SIZE;
-    // The names are quoted by `quote_identifier`; the limit and the offset are bound.
     let sql = records_sql(database, table);
     let mut columns: Option<Vec<String>> = None;
     let stream = sqlx::query(sqlx::AssertSqlSafe(sql))
@@ -828,7 +784,6 @@ mod tests {
                 "{name}"
             );
         }
-        // Valid UTF-8 in a binary column is still binary.
         assert_eq!(
             text_cell_of("VARBINARY", Some(b"abc")).kind,
             DatabaseCellKind::Binary
@@ -872,7 +827,6 @@ mod tests {
         }
         assert_eq!(cell_of("BLOB", Some(&[])).text, "バイナリ 0 B");
         assert_eq!(cell_of("BLOB", Some(&[0u8; 1536])).text, "バイナリ 1.5 KB");
-        // text that is valid UTF-8 is still binary in a binary column
         assert_eq!(
             cell_of("VARBINARY", Some(b"abc")).kind,
             DatabaseCellKind::Binary
@@ -927,7 +881,6 @@ mod tests {
             "1,101–1,103 行目 / 約 1,103 行"
         );
         assert_eq!(format_summary(0, 7, None), "1–7 行目");
-        // an estimate below the last row shown is stale
         assert_eq!(format_summary(0, 100, Some(0)), "1–100 行目");
         assert_eq!(format_summary(100, 50, Some(149)), "101–150 行目");
         assert_eq!(format_summary(0, 0, Some(1200)), "0 行");
@@ -940,13 +893,11 @@ mod tests {
         assert_eq!(page_of_input("2"), 1);
         assert_eq!(page_of_input("15062"), 15061);
         assert_eq!(page_of_input("  7 "), 6);
-        // below 1, not a number, empty, a sign, a separator, a fraction, other digits
         for text in [
             "0", "00", "", "   ", "-3", "+5", "abc", "1a", "1,000", "2.5", "１２", "٣",
         ] {
             assert_eq!(page_of_input(text), 0, "{text:?}");
         }
-        // a number past every page is read as it is (it shows no row), and one past u32 is the last page u32 has
         assert_eq!(page_of_input("4294967296"), u32::MAX);
         assert_eq!(page_of_input("99999999999999999999999999"), u32::MAX);
     }
@@ -959,7 +910,6 @@ mod tests {
         assert_eq!(last_page(0, 7, Some(7)), Some(0));
         assert_eq!(last_page(0, 1, Some(100)), Some(0));
         assert_eq!(last_page(0, 1, Some(101)), Some(1));
-        // none for a view, an estimate below the last row shown (as the summary leaves it out), and a page with no row
         assert_eq!(last_page(0, 7, None), None);
         assert_eq!(last_page(0, 100, Some(0)), None);
         assert_eq!(last_page(100, 50, Some(149)), None);
@@ -979,13 +929,11 @@ mod tests {
         let columns = vec!["id".to_owned(), "name".to_owned()];
         let rows = vec![cells(&["1", "Alice"]), cells(&["2", ""])];
         assert_eq!(cells_tsv(&columns, &rows), "id\tname\n1\tAlice\n2\t");
-        // NULL and a binary value are copied as the screen shows them
         let shown = vec![vec![
             cell(DatabaseCellKind::Null, "NULL".to_owned()),
             binary_cell(16),
         ]];
         assert_eq!(cells_tsv(&columns, &shown), "id\tname\nNULL\tバイナリ 16 B");
-        // no row is the header alone, and no column is nothing at all
         assert_eq!(cells_tsv(&columns, &[]), "id\tname");
         assert_eq!(cells_tsv(&[], &[]), "");
     }
@@ -1001,13 +949,11 @@ mod tests {
             cells_tsv(&columns, &rows),
             "\"a\tb\"\tc\n\"x\ty\"\t\"line1\nline2\"\n\"say \"\"hi\"\"\"\t\"cr\rlf\""
         );
-        // a quote alone, and other whitespace or Japanese, are left as they are
         assert_eq!(tsv(&["q"], &[vec!["\""]]), "q\n\"\"\"\"");
         assert_eq!(
             tsv(&["q"], &[vec![" 日本語 \u{3000}"]]),
             "q\n 日本語 \u{3000}"
         );
-        // a field is quoted once, not again when it is copied
         assert_eq!(tsv(&["q"], &[vec!["a\tb"]]), "q\n\"a\tb\"");
     }
 
@@ -1056,13 +1002,11 @@ mod tests {
 
     #[test]
     fn an_index_with_a_nullable_column_or_an_expression_names_no_row_and_no_index_is_no_key() {
-        // one nullable column in a composite index is enough to leave it out
         let mixed = vec![
             key_row("pair", 1, Some("x"), ""),
             key_row("pair", 2, Some("y"), "YES"),
         ];
         assert_eq!(choose_key(&mixed), Vec::<String>::new());
-        // an expression of MySQL 8 has no column name
         let expression = vec![key_row("by_lower", 1, None, "")];
         assert_eq!(choose_key(&expression), Vec::<String>::new());
         assert_eq!(choose_key(&[]), Vec::<String>::new());
@@ -1084,7 +1028,6 @@ mod tests {
         assert!(!is_editable(&cell_of("BLOB", Some(b"abc"))));
         assert!(!is_editable(&cell_of("INT", Some(&[1, 2, 3]))));
         assert!(is_editable(&cell_of("DATETIME", Some(&[0]))));
-        // a text that is not cut and ends with the sign of a cut is still whole
         assert!(is_editable(&texts(DatabaseCellKind::Text, "wait…")));
     }
 
@@ -1105,11 +1048,9 @@ mod tests {
                 cells: vec![true, true, false]
             }
         );
-        // a table with no key can change no row, and the cells are still told
         let none = row_edit(&columns, &[], &whole);
         assert!(!none.can_change);
         assert_eq!(none.cells, vec![true, true, false]);
-        // a key cell that is cut, binary or NULL, and a key column that is not in the page
         let cut = "x".repeat(TEXT_MAX + 1);
         let text_key = strings(&["note"]);
         let long = vec![
@@ -1126,7 +1067,6 @@ mod tests {
         ];
         assert!(!row_edit(&columns, &key, &null).can_change);
         assert!(!row_edit(&columns, &strings(&["hidden"]), &whole).can_change);
-        // one of two key columns that is not whole is enough
         let pair = strings(&["id", "photo"]);
         assert!(!row_edit(&columns, &pair, &whole).can_change);
     }

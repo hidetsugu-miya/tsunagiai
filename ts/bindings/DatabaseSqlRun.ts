@@ -2,6 +2,6 @@
 import type { DatabaseSqlResult } from "./DatabaseSqlResult";
 
 /**
- * The answer of a run: the results of the statements that were run, in order, and, when the statement after them failed, what MySQL answered to it (the run stopped there, so the statements after it were not run). A statement that failed is not among the results, so the number of its tab is one past the last result.
+ * When the statement after the results failed, `error` is what MySQL answered to it and the run stopped there. A statement that failed is not among the results, so the number of its tab is one past the last result.
  */
 export type DatabaseSqlRun = { results: Array<DatabaseSqlResult>, error: string | null, };

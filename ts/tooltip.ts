@@ -1,4 +1,4 @@
-// Tooltip for icon-only controls. The native title is slow or missing in WKWebView, so the text is the control's aria-label (and its `data-shortcut`, when it has one).
+// The native title is slow or missing in WKWebView.
 import { el } from "./dom.js";
 
 const TIP_DELAY_MS = 300;
@@ -10,7 +10,7 @@ function hideTip() {
   tip.hidden = true;
 }
 
-// Right of a sidebar control, below any other; kept inside the window. A target that `covered` names shows none (the main window passes the avatars of the sidebar while the account popup, which covers that area, is open).
+// A target that `covered` names shows none (the main window passes the avatars of the sidebar while the account popup, which covers that area, is open).
 let covered: (target: Element) => boolean = () => false;
 
 function showTip(target: Element) {
@@ -18,7 +18,6 @@ function showTip(target: Element) {
   const inSidebar = target.closest("#sidebar");
   if (covered(target)) return;
   tipTimer = setTimeout(() => {
-    // A sidebar button that a number key reaches (A-5) adds it: "Slack ⌘3".
     const key = (target as HTMLElement).dataset.shortcut;
     tip.textContent = key ? `${target.getAttribute("aria-label")} ${key}` : target.getAttribute("aria-label");
     tip.hidden = false;

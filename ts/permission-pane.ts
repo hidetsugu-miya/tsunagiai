@@ -1,4 +1,3 @@
-// The pane for a Slack workspace whose token lacks the scopes to read messages, and the scope list the hints share.
 import type { Workspace } from "./bindings/Workspace";
 import { showFailure } from "./error-card.js";
 import { tag } from "./dom.js";
@@ -10,7 +9,6 @@ import { renderWorkspaces } from "./settings.js";
 import { forgetEmojiCatalogs } from "./slack-emoji-picker.js";
 import { getSlackWorkspaces } from "./slack-workspaces.js";
 
-// The history scopes, each with the conversations it reads.
 const HISTORY_KINDS: Record<string, string> = {
   "channels:history": "公開チャンネル",
   "groups:history": "非公開チャンネル",
@@ -34,14 +32,13 @@ export const OPTIONAL_KINDS: Record<string, string> = {
 // `usergroups:read` is optional as well, but it is not in `OPTIONAL_KINDS`: settings does not show it as lacking.
 export const SLACK_SCOPES = ["chat:write", "channels:read", "groups:read", ...HISTORY_SCOPES, ...Object.keys(OPTIONAL_KINDS), "usergroups:read"];
 
-// The Slack apps page (a link the default browser opens, by Rust's on_navigation) and a scope list with its copy button.
+// Opened in the default browser by Rust's on_navigation.
 export function appsLink() {
   const link = tag("a", "", "api.slack.com/apps");
   link.href = "https://api.slack.com/apps";
   return link;
 }
 
-// `notes` (scope -> text) puts a short explanation after each scope.
 export function scopesBlock(list: string[], notes?: Record<string, string>) {
   const copy = tag("button", "text-btn");
   copy.type = "button";
@@ -69,7 +66,6 @@ export function scopesBlock(list: string[], notes?: Record<string, string>) {
   return [scopes, copy];
 }
 
-// The pane for a workspace whose token lacks the scopes `missing` for reading messages: what to do in Slack, and a field for the new token.
 export function openPermissionPane(w: Workspace, missing: string[]) {
   const input = tag("input");
   input.type = "password";
@@ -89,7 +85,6 @@ export function openPermissionPane(w: Workspace, missing: string[]) {
     try {
       const list = await invoke("slack_add_workspace", { token });
       forgetEmojiCatalogs();
-      // Another workspace's token is added as it is (the list grows, or this workspace is gone); the pane says so and stays.
       const other = list.length > getSlackWorkspaces()!.length || !list.some((x) => x.teamId === w.teamId);
       renderWorkspaces(list);
       if (other) {

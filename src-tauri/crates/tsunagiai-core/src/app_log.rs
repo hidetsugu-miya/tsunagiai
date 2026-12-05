@@ -1,10 +1,5 @@
-//! The log of the app (A-28): what happened, kept in a file of the config directory, written from Rust and from the screen and read by the screen.
-//!
-//! `app-log.jsonl` holds one JSON object a line: the time, the weight (`error`, `warn`, `info`), the place and the text.
-//! What goes in is only what the caller says happened, in a few words: never a token, a mail, a message, what a terminal printed or what was typed.
+//! What goes in is only what the caller says happened, in a few words: never a token, a mail, a message, what a terminal printed or what was typed (A-28).
 //! The module helps that and does not promise it: the text is cut to `MESSAGE_MAX` characters, a line break becomes a space, and a word that has the shape of a token, or is long enough to be one, is masked (`redact`).
-//! Old lines are dropped (`MAX_AGE_DAYS`) and the file is kept under `MAX_BYTES`, the newest lines staying (`compact`).
-//! The decisions are pure functions that take the time as an argument; the commands and `write` only read the clock and the file.
 
 use std::{
     io::Write,
@@ -23,24 +18,16 @@ use ts_rs::TS;
 use crate::{accounts::write_atomic, auth::config_dir};
 
 const FILE: &str = "app-log.jsonl";
-/// The most characters of the text of one line; the rest is cut.
 const MESSAGE_MAX: usize = 500;
-/// The most characters of the place of one line.
 const SOURCE_MAX: usize = 64;
-/// The file is kept at this size or under.
 const MAX_BYTES: usize = 1024 * 1024;
-/// A line older than this many days is dropped.
 const MAX_AGE_DAYS: i64 = 30;
-/// How often a write reads the file to drop old lines (a write also does it when the file passes `MAX_BYTES`).
 const PRUNE_EVERY: Duration = Duration::from_secs(60 * 60);
-/// What replaces a secret.
 const MASK: &str = "***";
 /// A write appends, and a compaction replaces the file: two at once would meet.
 static WRITING: Mutex<()> = Mutex::new(());
-/// When the file was last read to drop old lines in this run; `None` before the first write.
 static LAST_PRUNE: Mutex<Option<Instant>> = Mutex::new(None);
 
-/// How much a line matters.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -51,20 +38,17 @@ pub enum LogLevel {
     Info,
 }
 
-/// One line of the log.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
 pub struct LogEntry {
-    /// When it was written: UTC, RFC 3339 with milliseconds (`2026-11-14T03:04:05.678Z`), so the lines sort by time as text.
+    /// UTC, RFC 3339 with milliseconds (`2026-11-14T03:04:05.678Z`), so the lines sort by time as text.
     pub time: String,
     pub level: LogLevel,
-    /// Where it happened: a command, a module or a screen, as the caller names it.
     pub source: String,
     pub message: String,
 }
 
-/// Words that are a secret when they start a word or follow `Bearer`.
 const SECRET_PREFIXES: [&str; 13] = [
     "xoxb-",
     "xoxp-",
@@ -81,10 +65,8 @@ const SECRET_PREFIXES: [&str; 13] = [
     "github_pat_",
     "AIza",
 ];
-/// A run of this many characters or more of letters, digits, `_` and `-` that holds a digit is masked as a token whatever service it is of
-/// (a Todoist token is 40 hexadecimal digits, a base64url one is longer). Without a digit it is a word of text, as a long name is.
+/// A Todoist token is 40 hexadecimal digits, and a base64url one is longer. Without a digit a run is a word of text, as a long name is.
 const LONG_RUN: usize = 32;
-/// A name before `=` or `:` whose value is a secret.
 const SECRET_NAMES: [&str; 7] = [
     "token",
     "secret",
@@ -95,16 +77,14 @@ const SECRET_NAMES: [&str; 7] = [
     "authorization",
 ];
 
-/// The most bytes the file is cut down to when it is compacted, so that the next write does not compact it again.
+/// Under `MAX_BYTES`, so that the next write does not compact it again.
 const COMPACT_TO: usize = MAX_BYTES / 10 * 9;
 
-/// A character that never shows in the log: a control character, a zero-width one or a bidirectional formatting one.
 fn is_hidden(c: char) -> bool {
     c.is_control()
         || matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}')
 }
 
-/// `text` with line breaks and hidden characters made spaces, the spaces collapsed, the secret-shaped words masked and the result cut to `max` characters (`…` takes the last of them at a cut).
 /// The secrets are masked before the cut, so one cut in half is not left unrecognised.
 pub fn clean_text(text: &str, max: usize) -> String {
     let spaced: String = text
@@ -121,12 +101,10 @@ pub fn clean_text(text: &str, max: usize) -> String {
     }
 }
 
-/// A character a token is made of.
 fn is_token_char(c: char) -> bool {
     c.is_ascii_alphanumeric() || "._~+/=-".contains(c)
 }
 
-/// `word` with every secret of a known service (`SECRET_PREFIXES` and the characters that follow) masked.
 fn mask_prefixes(word: &str) -> String {
     let mut out = word.to_owned();
     for prefix in SECRET_PREFIXES {
@@ -148,7 +126,6 @@ fn mask_prefixes(word: &str) -> String {
     out
 }
 
-/// Adds `run` to `out`, masked when it is a long run with a digit (`LONG_RUN`), and empties it.
 fn flush_run(out: &mut String, run: &mut String) {
     if run.len() >= LONG_RUN && run.bytes().any(|b| b.is_ascii_digit()) {
         out.push_str(MASK);
@@ -158,7 +135,7 @@ fn flush_run(out: &mut String, run: &mut String) {
     run.clear();
 }
 
-/// `word` with every long run of token characters masked (`LONG_RUN`). A `.`, `/` or `:` ends a run, so a path or an address is not one.
+/// A `.`, `/` or `:` ends a run, so a path or an address is not one.
 fn mask_long_runs(word: &str) -> String {
     let mut out = String::with_capacity(word.len());
     let mut run = String::new();
@@ -174,7 +151,6 @@ fn mask_long_runs(word: &str) -> String {
     out
 }
 
-/// Where the value of a secret name starts in `word` (just after its `=` or `:`) and the name, for the earliest one.
 /// `name`, `name=`, `"name":` and `name:` count; `name` alone does not.
 fn secret_value(word: &str) -> Option<(usize, &'static str)> {
     let lower = word.to_ascii_lowercase();
@@ -195,8 +171,7 @@ fn secret_value(word: &str) -> Option<(usize, &'static str)> {
     best
 }
 
-/// `text` with the words that look like a secret masked: a token of a known service, a long run of token characters, the value of `token=`, `secret:`, `password=` and the like (the next word when the value is apart), and the word after `Bearer`.
-/// The spaces are collapsed. It is a net for what slips through, not a promise: callers do not pass secrets (`write`).
+/// A net for what slips through, not a promise: callers do not pass secrets (`write`).
 fn redact(text: &str) -> String {
     let mut pending = 0;
     let mut out: Vec<String> = Vec::new();
@@ -226,7 +201,6 @@ fn redact(text: &str) -> String {
     out.join(" ")
 }
 
-/// The entry for what the caller reported at `now`; an error in Japanese when the text is empty once cleaned.
 pub fn make_entry(
     now: DateTime<Utc>,
     level: LogLevel,
@@ -250,14 +224,12 @@ pub fn make_entry(
     })
 }
 
-/// The line of the file for `entry`, with its line break.
 fn render_line(entry: &LogEntry) -> String {
     let mut line = serde_json::to_string(entry).unwrap_or_default();
     line.push('\n');
     line
 }
 
-/// The entries of the file's text, in the file's order; a line that is not an entry (or has a time that is not one) is left out.
 fn parse_lines(text: &str) -> Vec<LogEntry> {
     text.lines()
         .filter_map(|line| serde_json::from_str::<LogEntry>(line).ok())
@@ -265,7 +237,6 @@ fn parse_lines(text: &str) -> Vec<LogEntry> {
         .collect()
 }
 
-/// What of `entries` (oldest first) is kept at `now`: nothing older than `MAX_AGE_DAYS`, and the newest that fit in `max_bytes` of lines.
 fn compact(entries: Vec<LogEntry>, now: DateTime<Utc>, max_bytes: usize) -> Vec<LogEntry> {
     let oldest = now - chrono::Duration::days(MAX_AGE_DAYS);
     let mut kept: Vec<LogEntry> = entries
@@ -285,14 +256,12 @@ fn compact(entries: Vec<LogEntry>, now: DateTime<Utc>, max_bytes: usize) -> Vec<
     kept
 }
 
-/// What a read shows: the entries of the file's text that `compact` keeps, the newest first.
 fn visible(text: &str, now: DateTime<Utc>) -> Vec<LogEntry> {
     let mut entries = compact(parse_lines(text), now, MAX_BYTES);
     entries.reverse();
     entries
 }
 
-/// Whether a write reads the file to drop old lines: the first write of the run, then every `PRUNE_EVERY`.
 fn prune_due(since_last: Option<Duration>) -> bool {
     since_last.is_none_or(|d| d >= PRUNE_EVERY)
 }
@@ -301,8 +270,6 @@ fn log_path(dir: &Path) -> PathBuf {
     dir.join(FILE)
 }
 
-/// Appends a line for what the caller reported, now. The log is in `dir`, the config directory.
-///
 /// The caller must not pass a secret (a token, a key, a password, the text of a mail or a message): that is the contract.
 /// The masking of the text (`redact`) is a net for what slips through and does not keep the contract for the caller.
 pub fn write(dir: &Path, level: LogLevel, source: &str, message: &str) -> Result<(), String> {
@@ -343,7 +310,6 @@ fn write_at(
     Ok(())
 }
 
-/// The entries now in the file, the newest first. A file that is missing is an empty list.
 pub fn read(dir: &Path) -> Result<Vec<LogEntry>, String> {
     read_at(dir, Utc::now())
 }
@@ -357,7 +323,6 @@ fn read_at(dir: &Path, now: DateTime<Utc>) -> Result<Vec<LogEntry>, String> {
     }
 }
 
-/// Writes a line of the log for the screen (A-28). An empty text is an error; nothing else is refused.
 #[tauri::command]
 pub async fn log_write(
     app: AppHandle,
@@ -371,7 +336,6 @@ pub async fn log_write(
         .map_err(|e| e.to_string())?
 }
 
-/// The log, the newest line first.
 #[tauri::command]
 pub async fn log_read(app: AppHandle) -> Result<Vec<LogEntry>, String> {
     let dir = config_dir(&app)?;
@@ -380,7 +344,7 @@ pub async fn log_read(app: AppHandle) -> Result<Vec<LogEntry>, String> {
         .map_err(|e| e.to_string())?
 }
 
-/// Opens the folder that holds the log (the config directory) in the file manager. The page gives no path: Rust knows it.
+/// The page gives no path: Rust knows it.
 #[tauri::command]
 pub async fn log_open_folder(app: AppHandle) -> Result<(), String> {
     let dir = config_dir(&app)?;
@@ -458,7 +422,6 @@ mod tests {
         assert_eq!(redact(base64url), "***");
         assert_eq!(redact(&format!("({hex})")), "(***)");
         assert_eq!(redact(&format!("t={hex}&x=1")), "t=***&x=1");
-        // The edge: 32 is masked and 31 is not.
         assert_eq!(redact(&"a1".repeat(16)), "***");
         assert_eq!(
             redact(&format!("{}1", "a".repeat(30))),

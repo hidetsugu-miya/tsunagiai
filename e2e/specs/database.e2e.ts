@@ -7,7 +7,6 @@ const direct = databaseProfile("p1", "Example direct");
 const still = timers({ databaseProfiles: 600000 });
 const tunnel = databaseProfile("p2", "Example tunnel", { script: "exec forward-port \"$TSUNAGIAI_PORT\"", dbHost: "db.internal.example.com", passwordSaved: true });
 
-// The app with `profiles` saved, and the database screen open.
 async function openDatabase(profiles = [direct, tunnel], fixtures: Record<string, unknown> = {}) {
   await boot({ inbox: inbox(), database_profiles: profiles, ...fixtures });
   await $("#nav-database").click();
@@ -18,7 +17,6 @@ async function openDatabase(profiles = [direct, tunnel], fixtures: Record<string
 const names = () => textsOf("#database-side-feed .database-btn");
 // The plus pressed in the page: the driver's click focuses the element it clicked after the handler ran, which would take the focus from the first field that the edit pane gives it (a real press focuses the plus before the handler runs).
 const pressAdd = () => browser.execute((once) => window.__e2e_once__(once) && document.getElementById("database-add")!.click(), onceId());
-// The page's own right button on the row of `id`, at `at` (the pointer; the middle of the row when none).
 const rightPress = (id: string, at?: { x: number; y: number }) =>
   browser.execute(
     (key, point, once) => {
@@ -31,13 +29,11 @@ const rightPress = (id: string, at?: { x: number; y: number }) =>
     at,
     onceId(),
   );
-// Opens the menu of the row of `id` with a right press, and then picks the item (1 edit, 2 delete; 2 disconnect and 3 delete while the connection is open).
 const pickFromMenu = async (id: string, item: 1 | 2 | 3) => {
   await rightPress(id);
   await $(`.menu button[role="menuitem"]:nth-child(${item})`).click();
 };
 const field = (name: string) => $(`#database-form [name="${name}"]`);
-// The profile that the edit pane sends when it is filled in as a connection with no script.
 const typed = { id: "", name: "Example new", username: "reader", script: "", dbHost: "db.example.com", dbPort: 3306 };
 const fillDirect = async () => {
   await field("name").setValue("Example new");
@@ -389,7 +385,6 @@ describe("database: edit pane, the Claude tab and reload", () => {
   const pane = () => $("#database-terminal");
   const tab = () => $("#database-claude-tab");
   const tabClose = () => $('#database-terminal-tabs [role="presentation"]:first-child .icon-btn');
-  // The commands of the Orca terminals (D-7) and of the choice of a worktree, none of which the Claude tab calls.
   const orcaCommands = ["orca_terminal_create", "orca_stream_terminal", "orca_terminal_read", "orca_stream_input"];
   const noOrca = async () => {
     for (const command of orcaCommands) expect(await callsOf(command)).toEqual([]);
@@ -857,7 +852,6 @@ describe("database: test the connection", () => {
 describe("database: tree", () => {
   const row = (key: string) => $(`#database-side-feed [data-key="${key}"]`);
   const dot = (id: string) => $(`#database-side-feed [data-key="${id}"] .database-dot`);
-  // The keys of the rows of the tree, in order, without the buttons of the menus.
   const keys = () =>
     browser.execute(() => [...document.querySelectorAll("#database-side-feed .database-btn")].map((e) => e.getAttribute("data-key")));
   const notes = () => textsOf("#database-side-feed .database-note");
@@ -865,10 +859,8 @@ describe("database: tree", () => {
     browser.execute(() => [...document.querySelectorAll("#database-work tbody tr")].map((tr) => [...tr.children].map((td) => td.textContent)));
   const tables = [databaseTable("orders"), databaseTable("users", { rows: "30", size: "16.0 KB", engine: "MyISAM" }), databaseTable("v_orders", { rows: "", size: "", engine: "" })];
   const lost = "MySQL との接続が切れました。もう一度開いてください: broken pipe";
-  // The widths of the cells of the data column `column` (from 1, skipping the leading `.rn` row-number column) of the grid in the work pane, the header first.
   const columnWidths = (column: number) =>
     browser.execute((n) => [...document.querySelectorAll(`#database-work .database-grid tr > :nth-child(${n + 1})`)].map((c) => Math.round(c.getBoundingClientRect().width)), column);
-  // The grip of the header of the data column `column` (from 1, skipping `.rn`), pressed and moved by `dx` pixels.
   const dragGrip = (column: number, dx: number) =>
     browser
       .action("pointer")
@@ -877,7 +869,7 @@ describe("database: tree", () => {
       .move({ origin: "pointer", x: dx, y: 0 })
       .up()
       .perform();
-  // The four borders of a header and a cell of each column, the border of the table, and the grounds and colors of the header and of the body. The header and the last row are read (`tr:first-child` alone would also take the first row of the body, the first child of its own parent). The colors are read through a probe, which the computed style turns into rgb as it does for the borders.
+  // `tr:first-child` alone would also take the first row of the body, the first child of its own parent, so the header and the last row are read by position. The colors go through a probe, which the computed style turns into rgb as it does for the borders.
   const lines = () =>
     browser.execute(() => {
       const paint = (name: string) => {
@@ -916,7 +908,6 @@ describe("database: tree", () => {
     expect(all.headColor).toBe(all.tableColor);
   };
 
-  // The app with the connection p1 open on its database shop (tables mocked), and the tree drawn.
   async function openTree(shopTables = tables) {
     await openDatabase();
     await mock("database_connect", ["information_schema", "shop"]);
@@ -970,11 +961,9 @@ describe("database: tree", () => {
     expect(await notes()).toEqual(["<b>Port 3307</b> opened"]);
     expect(await count("#database-side-feed .database-note b")).toBe(0);
     await expect(dot("p1")).toHaveAttribute("data-state", "connecting");
-    // A line is put into the note in place: the tree is not made again for each line.
     await browser.execute(() => {
       (document.querySelector("#database-side-feed .database-note") as HTMLElement & { kept?: boolean }).kept = true;
     });
-    // A line of a connection that is not opening shows nowhere.
     await emitEvent("database-script-output", { id: "p2", line: "of another connection" });
     await emitEvent("database-script-output", { id: "p1", line: "second" });
     await browser.waitUntil(async () => (await notes())[0] === "second");
@@ -983,7 +972,6 @@ describe("database: tree", () => {
     await release("database_connect", ["shop"]);
     await waitForCount('#database-side-feed [data-key^="p1/d/"]', 1);
     expect(await notes()).toEqual([]);
-    // A line that comes after the opening ended is dropped.
     await emitEvent("database-script-output", { id: "p1", line: "late" });
     await emitEvent("database-script-output", { id: "p2", line: "late" });
     expect(await notes()).toEqual([]);
@@ -994,7 +982,6 @@ describe("database: tree", () => {
     await mock("database_connect", ["shop"]);
     await row("p1").click();
     await waitForCount('#database-side-feed [data-key^="p1/d/"]', 1);
-    // The tree closes and the screen still holds the connection open (Rust may have closed it meanwhile).
     await row("p1").click();
     await waitForCount('#database-side-feed [data-key^="p1/d/"]', 0);
     const again = await mock("database_connect", holds);
@@ -1022,7 +1009,6 @@ describe("database: tree", () => {
     await release("database_connect", rejects(message));
     await waitForCard(message);
     expect(await notes()).toEqual([]);
-    // The next opening starts with no line of the one before, and the card goes.
     const again = await mock("database_connect", holds);
     await row("p1").click();
     await waitForCalls(again);
@@ -1218,13 +1204,11 @@ describe("database: tree", () => {
       browser.execute(() => [...document.querySelectorAll("#database-work .database-grid tbody tr")].map((tr) => [...tr.querySelectorAll("td.database-cell")].map((td) => td.textContent)));
     const button = (key: string) => $(`#database-work [data-key="${key}"]`);
     const pageInput = () => $("#database-work .database-pager input");
-    // Types `text` in the page field and presses Enter.
     async function typePage(text: string) {
       await pageInput().setValue(text);
       await browser.keys("Enter");
     }
 
-    // The app with the table users of the database shop pressed, and its first page drawn.
     async function openTable(first = page0) {
       await openTree();
       await row("p1/d/shop").click();
@@ -1332,7 +1316,6 @@ describe("database: tree", () => {
       expect([await columnWidths(1), await columnWidths(2), await columnWidths(4)]).toEqual(others);
       await dragGrip(3, -wider[0]);
       for (const w of await columnWidths(3)) near(w, 48);
-      // The text is still cut in the narrow cell, with its title.
       await expect($("#database-work .database-grid tbody tr:first-child td:nth-child(4)")).toHaveAttribute("title", long);
     });
 
@@ -1631,9 +1614,7 @@ describe("database: tree", () => {
       expect(await count("#database-work textarea, #database-work [contenteditable]")).toBe(0);
     });
 
-    // D-10: rewrite cells and mark rows, gather them, and write them with ✓.
     describe("edit the records", () => {
-      // The row 1 has a cut text and a binary cell; the row 2 a NULL; the row 3 cannot be changed (its key cell is not whole).
       const edits = databaseRecords(
         ["id", "name", "note", "avatar"],
         [
@@ -1681,7 +1662,6 @@ describe("database: tree", () => {
         await field().setValue(text);
         await browser.keys("Enter");
       }
-      // The table with the page that can be written, and ✓'s answer mocked.
       async function openEdits() {
         const calls = await openTable(edits);
         const apply = await mock("database_apply", { inserted: 0, updated: 1, deleted: 1 });
@@ -1894,7 +1874,6 @@ describe("database: tree", () => {
 
       it("shows the refusal of ✓ on a card and keeps every change, so that ✓ can be pressed again", async () => {
         const { calls } = await openEdits();
-        // The connection is still open on Rust's side, so the refusal closes nothing (D-3).
         await mock("database_connections", ["p1"]);
         const failing = await mock("database_apply", rejects("1 件目の更新で、対象の行が 0 行ありました。変更はすべて取り消しました"));
         await rewrite(1, 2, "Alicia");
@@ -1904,7 +1883,6 @@ describe("database: tree", () => {
         await expect(cell(1, 2)).toHaveText("Alicia");
         await expect(changes()).toHaveText("変更 1 件");
         await expect(button("apply")).toBeEnabled();
-        // Only the read that opened the table: the refusal reads nothing again.
         expect(await callsOf(calls)).toEqual([read(0)]);
         const again = await mock("database_apply", { inserted: 0, updated: 1, deleted: 0 });
         await mock("database_records", fresh);
@@ -1912,7 +1890,6 @@ describe("database: tree", () => {
         expect(await waitForCalls(again)).toHaveLength(1);
       });
 
-      // #865: ＋ adds a row at the end of the page; its cells start as 自動 and ✓ inserts only the columns that were filled.
       const rowsOf = () => count("#database-work .database-grid tbody tr");
       const addedOf = () => count("#database-work .database-grid tbody tr.added");
       const backgroundOf = (r: number, c: number) => browser.execute((rr, cc) => getComputedStyle(document.querySelector(`#database-work .database-grid tbody tr:nth-child(${rr}) td:nth-child(${cc + 1})`)!).backgroundColor, r, c);
@@ -1969,7 +1946,6 @@ describe("database: tree", () => {
         await field().setValue("Zed");
         await browser.keys("Escape");
         await expect(cell(4, 2)).toHaveText("Dave");
-        // The field starts with its text selected, so one Backspace empties it.
         await startEdit(4, 2);
         await browser.keys("Backspace");
         expect(await field().getValue()).toBe("");
@@ -1985,7 +1961,6 @@ describe("database: tree", () => {
         expect(await field().getValue()).toBe("");
         await browser.keys("Backspace");
         await expect(cell(4, 2)).toHaveText("自動");
-        // A key column of an added row can be filled too.
         await rewrite(4, 1, "99");
         await expect(cell(4, 1)).toHaveText("99");
         await expect(changes()).toHaveText("変更 1 件");
@@ -2046,7 +2021,6 @@ describe("database: tree", () => {
 
       it("keeps the width of a column in the cells of an added row", async () => {
         await openEdits();
-        // The width of a column is set on its header and its cells, as a drag of its grip does.
         await browser.execute(() => {
           for (const cellNode of document.querySelectorAll<HTMLElement>("#database-work .database-grid tr > :nth-child(3)")) cellNode.style.width = cellNode.style.minWidth = cellNode.style.maxWidth = "200px";
         });
@@ -2149,7 +2123,6 @@ describe("database: tree", () => {
         await expect(pageInput()).toHaveElementProperty("readOnly", true);
         await pageInput().click();
         await browser.keys("Enter");
-        // Only the read that opened the table: nothing was read while something is gathered.
         expect(await callsOf(calls)).toEqual([read(0)]);
         await button("revert").click();
         for (const key of ["reload", "next", "last"]) await expect(button(key)).toBeEnabled();
@@ -2182,7 +2155,6 @@ describe("database: tree", () => {
         await rewrite(1, 2, "Alicia");
         await startEdit(2, 2);
         await field().setValue("Robert");
-        // The press does not blur the field: the footer is not drawn again between the press and the release.
         const prevented = await browser.execute(() => {
           const e = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
           document.querySelector('#database-work [data-key="apply"]')!.dispatchEvent(e);
@@ -2304,7 +2276,6 @@ describe("database: tree", () => {
     });
   });
 
-  // D-9: the strip of the open tabs over the work pane.
   describe("tabs of the tables", () => {
     const users = databaseRecords(["id", "name"], [[databaseCell("1", "number"), databaseCell("Alice")]], { summary: "1–1 行目", tsv: "id\tname\n1\tAlice" });
     const orders = databaseRecords(["id", "total"], [[databaseCell("7", "number"), databaseCell("980", "number")]], { summary: "7–7 行目", tsv: "id\ttotal\n7\t980" });
@@ -2316,13 +2287,11 @@ describe("database: tree", () => {
     const selectedTabs = () => browser.execute((s) => [...document.querySelectorAll(`${s} [role="tab"][aria-selected="true"]`)].map((e) => e.textContent), strip);
     const cells = () => browser.execute(() => [...document.querySelectorAll("#database-work .database-grid tbody tr")].map((tr) => [...tr.querySelectorAll("td.database-cell")].map((td) => td.textContent)));
 
-    // The connection p1 open on its database shop, pressed, with its table list drawn.
     async function openShop() {
       await openTree();
       await row("p1/d/shop").click();
       await waitForCount("#database-work tbody tr", 3);
     }
-    // Presses the table in the tree and waits for its records.
     async function pressTable(name: string, records: typeof users, summary: string) {
       const command = await mock("database_records", records);
       await row(`p1/d/shop/t/${name}`).click();
@@ -2515,7 +2484,6 @@ describe("database: tree", () => {
     const cells = () =>
       browser.execute(() => [...document.querySelectorAll("#database-work .database-structure tbody tr")].map((tr) => [...tr.querySelectorAll("td.database-cell")].map((td) => td.textContent)));
 
-    // The app with the table users of the database shop pressed and its first page drawn.
     async function openTable() {
       await openTree();
       await row("p1/d/shop").click();
@@ -2759,7 +2727,6 @@ describe("database: tree", () => {
         value,
       );
     const fieldHeight = () => browser.execute(() => Math.round(document.querySelector("#database-work .database-sql-text")!.getBoundingClientRect().height));
-    // The field reaches the bottom of the pane (within its padding): nothing is drawn under it.
     const fieldFillsPane = () =>
       browser.execute(() => {
         const field = document.querySelector("#database-work .database-sql-text")!.getBoundingClientRect();
@@ -2769,7 +2736,6 @@ describe("database: tree", () => {
     const closeOutput = () => $('#database-work [data-key="close-output"]');
     const dragSplit = (dy: number) => browser.action("pointer").move({ origin: split() }).down().move({ origin: "pointer", x: 0, y: dy }).up().perform();
 
-    // The connection p1 open, its database shop pressed with its table list drawn, and the plus pressed: a query tab on shop is selected.
     async function openQuery() {
       await openTree();
       await row("p1/d/shop").click();
@@ -2779,7 +2745,6 @@ describe("database: tree", () => {
       await waitForSqlEditor();
     }
 
-    // Types the text and presses 実行.
     async function runText(sql = text) {
       await setSqlText(sql);
       await run().click();
@@ -3367,7 +3332,6 @@ describe("database: tree", () => {
       expect(await sqlText()).toBe('SELECT "unclosed');
     });
 
-    // #1703: the completion of the SQL editor. The tables of the database are read for the field (`database_schema`), and the editor offers them, their columns and MySQL's keywords.
     describe("completion", () => {
       const schema = databaseSchema(
         databaseSchemaTable("users", [
@@ -3380,8 +3344,8 @@ describe("database: tree", () => {
         ]),
       );
       const popup = "#database-work .database-sql-text .cm-tooltip-autocomplete";
-      // The query tab on shop, with `database_schema` mocked before the field is made; answers the command's name.
-      // `open` is what `database_connections` answers from then on (the connections Rust still holds); it is set after the page was booted, which forgets every mock.
+      // `database_schema` is mocked before the field is made.
+      // `open` is set after the page was booted, which forgets every mock.
       async function startQueryWithSchema(answer: unknown, open?: string[]) {
         await openTree();
         await row("p1/d/shop").click();
@@ -3396,7 +3360,6 @@ describe("database: tree", () => {
         await waitForSqlEditor();
         return command;
       }
-      // Puts the text in the field with the caret at its end, which gives the field the focus.
       const typeAtEnd = async (value: string) => {
         await setSqlText(value);
         await browser.execute((once) => {
@@ -3407,7 +3370,6 @@ describe("database: tree", () => {
           editor.goTo(lines.length - 1, lines[lines.length - 1].length);
         }, onceId());
       };
-      // Ctrl+Space in the field.
       const complete = () =>
         browser.execute((once) => {
           if (!window.__e2e_once__(once)) return;
@@ -3525,7 +3487,6 @@ describe("database: tree", () => {
       });
 
       it("closes the tree of a connection that the read of the tables shows lost, with its query tabs, and says why on a card", async () => {
-        // The failed read closes the tab, so the editor is not waited for.
         const command = await startQueryWithSchema(rejects(lost), []);
         await waitForCalls(command);
         await waitForCount('#database-side-feed [data-key^="p1/d/"]', 0);
@@ -3852,12 +3813,10 @@ describe("database: tree", () => {
     const strip = "#database-work-tabs";
     const stripTabs = () => textsOf(`${strip} [role="tab"]`);
     const selectedTabs = () => browser.execute((s) => [...document.querySelectorAll(`${s} [role="tab"][aria-selected="true"]`)].map((e) => e.textContent), strip);
-    // Picks the item (1 新規クエリ, 2 データベースを閉じる) of the menu of the database row `key`.
     const pickDb = async (key: string, item: 1 | 2) => {
       await rightPress(key);
       await $(`.menu button[role="menuitem"]:nth-child(${item})`).click();
     };
-    // The tree of p1 with the tables of shop read, and the database shop pressed.
     async function openShop() {
       await openTree();
       await row("p1/d/shop").click();
@@ -3997,7 +3956,6 @@ describe("database: tree", () => {
     await expect(dot("p1")).toHaveAttribute("data-state", "closed");
     expect(await count("#database-work > *")).toBe(0);
     await expect($("#database-work-tabs")).not.toBeDisplayed();
-    // A press opens it again, with a new call of database_connect.
     await row("p1").click();
     await waitForCalls("database_connect", 2);
   });
@@ -4020,7 +3978,6 @@ describe("database: tree", () => {
     await expect(row("p1")).toHaveAttribute("aria-expanded", "false");
     expect(await notes()).toEqual([]);
     expect(await keys()).toEqual(["p1", "p2"]);
-    // A line that comes after the disconnect is dropped.
     await emitEvent("database-script-output", { id: "p1", line: "late" });
     await browser.pause(200);
     expect(await notes()).toEqual([]);
@@ -4034,13 +3991,11 @@ describe("database: tree", () => {
     const closed = await mock("database_disconnect", null);
     await pickFromMenu("p1", 2);
     await waitForCalls(closed);
-    // The answer of an opening that was already done.
     await release("database_connect", ["information_schema", "shop"]);
     await browser.pause(300);
     expect(await keys()).toEqual(["p1", "p2"]);
     await expect(dot("p1")).toHaveAttribute("data-state", "closed");
     expect(await notes()).toEqual([]);
-    // The answer of an opening that Rust stopped.
     await row("p1").click();
     await waitForCalls(connect, 2);
     await pickFromMenu("p1", 2);
@@ -4050,7 +4005,6 @@ describe("database: tree", () => {
     expect(await notes()).toEqual([]);
     expect(await count(CARDS)).toBe(0);
     await expect(dot("p1")).toHaveAttribute("data-state", "closed");
-    // The next press opens it, and only its own answer is drawn.
     await mock("database_connect", ["shop"]);
     await row("p1").click();
     await waitForCount('#database-side-feed [data-key^="p1/d/"]', 1);
@@ -4108,10 +4062,8 @@ describe("database: tree", () => {
 
 describe("database: terminal pane", () => {
   const toggle = () => $("#database-terminal-toggle");
-  // The share of #database that `id` takes, and the pane's place against the work pane and the divider.
   const share = (id: string) => browser.execute((i) => document.getElementById(i)!.getBoundingClientRect().width / document.getElementById("database")!.getBoundingClientRect().width, id);
   const press = (key: string) => browser.execute((k) => document.getElementById("database-terminal-split")!.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true })), key);
-  // A drag of the divider (pointer events, as the divider listens for them) that ends with the pointer at `fraction` of #database's width from its left edge.
   const drag = (fraction: number) =>
     browser.execute((f) => {
       const box = document.getElementById("database")!.getBoundingClientRect();
@@ -4151,7 +4103,6 @@ describe("database: terminal pane", () => {
       return left("database-pane") < left("database-terminal-split") && left("database-terminal-split") < left("database-terminal");
     });
     expect(order).toBe(true);
-    // The pane starts Claude Code: the Claude tab is the only tab, and its box the only child of the body.
     expect(await textsOf('#database-terminal-tabs [role="tab"]')).toEqual(["Claude"]);
     expect(await count("#database-terminal-body > *")).toBe(1);
     await toggle().click();
@@ -4211,11 +4162,9 @@ describe("database: terminal pane, terminals", () => {
   const zsh = "term_example-api_zsh";
   const created: OrcaStarted = { paneKey: null, handle: zsh };
   const worktreesOf = () => [orcaWorktree("example-app", "feat/a"), orcaWorktree("example-api", "main")];
-  // The list of Orca with a plain terminal of example-api in it, and without.
   const listed = () => orcaOverview([], worktreesOf(), { terminals: [orcaTerminal("example-api", "zsh")] });
   const unlisted = () => orcaOverview([], worktreesOf());
   const fast = timers({ orcaMirror: 250, orcaClock: 600 });
-  // The app with the database screen open and the pane open, Orca answering `list`.
   async function openPane(list = listed(), fixtures: Record<string, unknown> = {}) {
     await boot({ inbox: inbox(), database_profiles: [direct], orca_overview: list, ...fast, ...fixtures });
     await $("#nav-database").click();
@@ -4227,12 +4176,10 @@ describe("database: terminal pane, terminals", () => {
     await plus().click();
     await $(`.orca-dest-pop button[data-path="${path}"]`).click();
   };
-  // The tabs of the terminals: the fixed Claude tab, the first of the strip, is left out.
   const termTab = '#database-terminal-tabs [role="tab"]:not(#database-claude-tab)';
   const tabs = () => textsOf(termTab);
   const screenText = () => $(".database-terminal-term .xterm-rows").getText();
   const waitScreen = (text: string) => browser.waitUntil(async () => (await screenText()).includes(text), { timeoutMsg: `the terminal never showed "${text}"` });
-  // The terminal opened in example-api, and mirrored.
   async function openTerminal() {
     await openPane();
     const create = await mock("orca_terminal_create", created);
@@ -4351,7 +4298,6 @@ describe("database: terminal pane, terminals", () => {
     await openTerminal();
     await $("#nav-mail").click();
     await expect($("#database")).not.toBeDisplayed();
-    // The tick that lets the terminal go comes within a period of the mirror.
     await browser.pause(400);
     const read = await mock("orca_terminal_read", ["$ back"]);
     await browser.pause(400);
@@ -4433,12 +4379,10 @@ describe("database: terminal pane, terminals", () => {
   const app = "term_example-app_zsh";
   const appPath = "/work/example-app";
   const bothListed = () => orcaOverview([], worktreesOf(), { terminals: [orcaTerminal("example-api", "zsh"), orcaTerminal("example-app", "zsh")] });
-  // The Claude tab is the first of the strip, so the n-th terminal tab is the (n + 1)-th child.
   const tabButton = (n: number) => $(`#database-terminal-tabs [role="presentation"]:nth-child(${n + 1}) [role="tab"]`);
   const closeButton = (n: number) => $(`#database-terminal-tabs [role="presentation"]:nth-child(${n + 1}) .icon-btn`);
   const selection = () => browser.execute(() => [...document.querySelectorAll('#database-terminal-tabs [role="tab"]:not(#database-claude-tab)')].map((e) => e.getAttribute("aria-selected")));
   const readHandles = async () => [...new Set(((await callsOf("orca_terminal_read")) as { handle: string }[]).map((c) => c.handle))];
-  // The two terminals, example-api first and example-app second (selected), mirrored.
   async function openTwo(list = bothListed()) {
     await openPane(list);
     await mock("orca_terminal_create", created);

@@ -1,7 +1,4 @@
-//! The structure of a table (D-5, #634): the columns of `information_schema.COLUMNS` as text, and the engine and the character set of the table under them.
-//!
-//! The schema and the table are bound values, never put in the SQL text, and every column is cast in the SQL (`CAST … AS CHAR`) so that it decodes on MySQL 5.7, 8.0 and 8.4 alike.
-//! The words of the cells (`format_default`) and of the footer (`format_summary`, `charset_of`) are pure functions here, so the screen only draws them.
+//! D-5, #634: every column is cast in the SQL (`CAST … AS CHAR`) so that it decodes on MySQL 5.7, 8.0 and 8.4 alike, and the schema and the table are bound values, never put in the SQL text.
 //! Indexes, foreign keys and triggers are not read.
 
 use serde::Serialize;
@@ -11,15 +8,14 @@ use ts_rs::TS;
 
 use super::records::tsv;
 
-/// The columns of the table bound to the two `?` (its schema and its name), in the order of the table.
 const COLUMNS: &str = "SELECT CAST(COLUMN_NAME AS CHAR), CAST(COLUMN_TYPE AS CHAR), CAST(IS_NULLABLE AS CHAR), CAST(COLUMN_KEY AS CHAR), CAST(COLUMN_DEFAULT AS CHAR), CAST(COLUMN_COMMENT AS CHAR) \
 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION";
-/// The engine and the collation of the table bound to the two `?`; a view has neither.
+/// A view has neither an engine nor a collation.
 const TABLE: &str = "SELECT CAST(ENGINE AS CHAR), CAST(TABLE_COLLATION AS CHAR) FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?";
 
 type ColumnRow = (String, String, String, String, Option<String>, String);
 
-/// A column of a table as the structure draws it. `key` is MySQL's own (`PRI`, `UNI`, `MUL` or empty); `default` and `comment` are text, empty for none.
+/// `key` is MySQL's own (`PRI`, `UNI`, `MUL` or empty); `default` and `comment` are text, empty for none.
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -33,14 +29,12 @@ pub struct DatabaseColumn {
     pub comment: String,
 }
 
-/// The structure of a table: its columns, and `summary` (the number of columns, the engine and the character set), worded for the footer.
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
 pub struct DatabaseStructure {
     pub columns: Vec<DatabaseColumn>,
     pub summary: String,
-    /// The columns as the copy button copies them (`columns_tsv`, #668).
     pub tsv: String,
 }
 
@@ -54,12 +48,10 @@ pub fn format_default(nullable: bool, default: Option<&str>) -> String {
     }
 }
 
-/// The character set of a collation: the name up to its first underscore (`utf8mb4_0900_ai_ci` is `utf8mb4`, `binary` is `binary`).
 pub fn charset_of(collation: &str) -> &str {
     collation.split('_').next().unwrap_or(collation)
 }
 
-/// The text under the table: the number of columns, then the engine and the character set when the table has them (a view has neither).
 pub fn format_summary(columns: usize, engine: Option<&str>, collation: Option<&str>) -> String {
     let mut parts = vec![format!("{columns} 列")];
     if let Some(engine) = engine.filter(|e| !e.is_empty()) {
@@ -71,10 +63,8 @@ pub fn format_summary(columns: usize, engine: Option<&str>, collation: Option<&s
     parts.join(" / ")
 }
 
-/// The header of the grid of the structure, which the copy has too.
 const HEADER: [&str; 6] = ["名前", "型", "NULL", "キー", "既定値", "注釈"];
 
-/// The text that the copy button puts in the clipboard (`records::tsv`): the header of the grid and a line for each column, with "YES" or "NO" for NULL as the grid shows. No column is no text.
 pub fn columns_tsv(columns: &[DatabaseColumn]) -> String {
     if columns.is_empty() {
         return String::new();
@@ -107,7 +97,6 @@ fn to_column((name, column_type, nullable, key, default, comment): ColumnRow) ->
     }
 }
 
-/// The structure of `database`.`table` on the session.
 pub async fn read(
     connection: &mut MySqlConnection,
     database: &str,
@@ -212,7 +201,6 @@ mod tests {
             columns_tsv(&[id, note]),
             "名前\t型\tNULL\tキー\t既定値\t注釈\nid\tbigint unsigned\tNO\tPRI\t\t\"注文の\tID\"\nnote\tvarchar(255)\tYES\t\tNULL\t"
         );
-        // a table with no column has nothing to copy
         assert_eq!(columns_tsv(&[]), "");
     }
 

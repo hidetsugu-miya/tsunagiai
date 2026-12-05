@@ -1,8 +1,3 @@
-// The Slack screen's side menu (S-19): a column at the left of the list and of the thread, like the Orca screen's list of projects.
-// The two sections of the list ("未読メッセージ" with the number of unread messages, "ウォッチ"), and under them each workspace's joined channels by name, bold when unread.
-// A channel shows the button that keeps it off the list (S-9) while it is hovered or has the focus. Pressing a channel opens its history (S-20), reads it as S-15 does, and the channel stays pressed.
-// A workspace's heading is a button that folds the workspace: the channels with no unread message go, the unread ones and the one whose history is shown stay.
-// Drawing only: what is held and what each press does belong to slack-list.ts. It is drawn again only when what it shows changes, and the focus stays.
 import type { SideChannel } from "./bindings/SideChannel";
 import type { SideWorkspace } from "./bindings/SideWorkspace";
 import { $, tag } from "./dom.js";
@@ -14,14 +9,10 @@ export type SlackSection = "unread" | "watch";
 
 export interface SideState {
   section: SlackSection;
-  // The unread messages (the Slack button's badge counts them too).
   unread: number;
-  // The channel whose history is shown (S-20), as `{teamId}/{channel}`; none while a section is.
   channel: string | null;
   workspaces: SideWorkspace[];
-  // The `teamId`s of the folded workspaces.
   folded: string[];
-  // The `teamId`s whose direct-message subsection is folded (S-31, memory only).
   dmFolded: string[];
 }
 
@@ -66,7 +57,7 @@ function modeButton(section: SlackSection, state: SideState, actions: SideAction
   return button;
 }
 
-// A channel or DM: a button (pressed while its history is shown) with its mark, its name and its unread number, and beside it (not in it: a button is not put in a button) the one that keeps it off the list.
+// The button that keeps it off the list is beside the row's button, not in it: a button is not put in a button.
 function channelNode(state: SideState, w: SideWorkspace, c: SideChannel, actions: SideActions) {
   const teamId = w.teamId;
   const dm = isDm(c);
@@ -91,7 +82,6 @@ function channelNode(state: SideState, w: SideWorkspace, c: SideChannel, actions
   return item;
 }
 
-// A workspace's heading: a button (`aria-expanded` is true while its channels are all shown) with the turn mark, the workspace's dot and its name.
 function groupNode(state: SideState, w: SideWorkspace, actions: SideActions) {
   const group = tag("button", "slack-side-group");
   group.type = "button";
@@ -104,7 +94,6 @@ function groupNode(state: SideState, w: SideWorkspace, actions: SideActions) {
   return group;
 }
 
-// The DM subheading inside a workspace (S-31): a collapsible heading and a "+" button to start a new DM.
 function dmHeadNode(state: SideState, w: SideWorkspace, actions: SideActions) {
   const row = tag("div", "slack-side-subrow");
   const toggle = tag("button", "slack-side-sub");

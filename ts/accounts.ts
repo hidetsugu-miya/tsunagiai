@@ -1,4 +1,3 @@
-// The accounts: the Google card of the settings, logging in and removing an account.
 import { calendarNeedsLogin, loadCalendar, resetCalendar } from "./calendar.js";
 import { syncCalendarNotice } from "./calendar-notice.js";
 import { $, tag } from "./dom.js";
@@ -14,17 +13,14 @@ import { closeAccountTabs } from "./thread.js";
 import { clearRelogin, setRelogin, showFailure } from "./error-card.js";
 import { show } from "./view.js";
 
-// Per account, what the last load could not do; the Google card reads it.
 let inboxIssues: { needsLogin: string[]; failed: Record<string, string> } = { needsLogin: [], failed: {} };
-// The Google accounts, as the inbox last answered.
 let accounts: string[] = [];
 
 export const accountList = () => accounts;
 
-// Every account whose mail the list shows: the Google accounts, and the iCloud accounts the list syncs (M-13: `Inbox.accounts` holds the Google ones only, and `historyIds` has an entry for each account that loaded; an unlink takes its entry out).
+// `Inbox.accounts` holds the Google accounts only, and `historyIds` has an entry for each account that loaded (an unlink takes its entry out), so the iCloud accounts are read from it (M-13).
 export const mailAccountSet = () => new Set([...accounts, ...historyIds.keys()]);
 
-// Every account's row in the settings' Google card, and a card for each account that must log in again. An account that failed to load is told by the card of the list (`inbox:load`, inbox.ts).
 export function renderAccounts({ accounts: list, needsLogin, failed }: { accounts: string[]; needsLogin: string[]; failed: Record<string, string> }) {
   inboxIssues = { needsLogin, failed };
   const changed = list.join("\n") !== accounts.join("\n");
@@ -33,11 +29,9 @@ export function renderAccounts({ accounts: list, needsLogin, failed }: { account
   // The minutes of the cards go with the clock of C-8; only a change of the accounts asks for a read and a draw at once.
   if (changed) syncCalendarNotice();
   renderGoogleCard();
-  // An account that must log in again is told by a card, once, until it has logged in.
   setRelogin("mail", needsLogin, (a) => `${a} は再ログインが必要です`, addAccount);
 }
 
-// What the settings card says about an account: what is wrong with it, whether it needs a login, and its unread count.
 function accountState(a: string) {
   const lines: string[] = [];
   if (a in inboxIssues.failed) lines.push(`受信トレイの読み込みに失敗しました: ${inboxIssues.failed[a]}`);
@@ -48,7 +42,6 @@ function accountState(a: string) {
   return { lines, relogin, unread };
 }
 
-// The settings' Google card: one row per account. It is drawn only while the settings screen is shown, and redrawn only when a row changes.
 let googleKey = "";
 export function renderGoogleCard() {
   if (currentScreen() !== "settings") return;
@@ -80,7 +73,6 @@ export function renderGoogleCard() {
   );
 }
 
-// Logs in (the account chosen in the browser, or `hint` preselected) and reloads the list.
 export async function addAccount(hint: string | null, button: HTMLButtonElement) {
   button.disabled = true;
   try {
@@ -98,7 +90,6 @@ export async function addAccount(hint: string | null, button: HTMLButtonElement)
   }
 }
 
-// Removes the account in the backend (revokes Google's grant, deletes its token), then drops what the screen kept of it.
 async function removeAccount(account: string, button: HTMLButtonElement) {
   button.disabled = true;
   try {
@@ -114,14 +105,12 @@ async function removeAccount(account: string, button: HTMLButtonElement) {
   }
   historyIds.delete(account);
   forgetRemoved(account);
-  // Any open tabs of this account cannot be acted on any more; close them without leaving the settings screen.
   closeAccountTabs(account);
   resetCalendar(true);
   clearRelogin("calendar", account);
   updateBadge();
   await load();
   if (currentScreen() !== "calendar") return;
-  // With no account left there is no calendar to show: back to the mail screen, which shows the login.
   if (accounts.length === 0) {
     setScreen("mail");
     show("login");

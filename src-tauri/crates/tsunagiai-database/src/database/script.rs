@@ -1,16 +1,13 @@
-//! The script that opens the way to a database before MySQL is logged in to (D-1, D-2, D-3, #718).
-//!
 //! A connection with a script runs it as a child process, with no shell: the body is written to a file of its own (the owner only, in a folder of its own, deleted when the script has ended)
 //! and that file is run, so the first line decides the interpreter (`#!/bin/sh` is put before a body that has no `#!` line).
-//! The port is the one the connection names (its host and its port, D-1); it is given to the script as `TSUNAGIAI_PORT` (and, for the scripts saved before the rename, as `COOKAPPS_PORT` too, with the same value), and the script is to listen there, for instance with a port forward.
+//! The port is given to the script as `TSUNAGIAI_PORT` (and, for the scripts saved before the rename, as `COOKAPPS_PORT` too, with the same value), and the script is to listen there.
 //! A port that something answers on before the script is run is an error, and the script is not run.
 //! The script is ready when a TCP connection to `{host}:{TSUNAGIAI_PORT}` succeeds. It fails when the script ends before that (an exit code of 0 too), when it is not ready in two minutes,
 //! and, once it was ready, when it ends: the connection is then closed. The error holds the last lines of the script's standard error.
-//! While it is awaited, the lines of its standard output and standard error go to the caller (`OnLine`, `screen_line`: the control and hidden characters taken out, each cut short; a line is read up to 4,096 bytes and the rest of it is dropped), and after it is ready nothing more is given on (the output is still read, so that the script never waits for a pipe).
+//! After it is ready nothing more is given on, but the output is still read, so that the script never waits for a pipe. A line is read up to 4,096 bytes and the rest of it is dropped.
 //! The script runs in a process group of its own, which is sent SIGTERM when the connection is closed and the app exits, and SIGKILL when it is still there after a few seconds.
 //!
-//! `start` takes the folder for the script file as a `&Path`, so that `tsunagiai-mcp` can start a script the same way. `Scripts` keeps the scripts that are open for the app (`lib.rs`).
-//! The decisions (the shebang, the lines kept, the words of an error) are pure functions.
+//! `start` takes the folder for the script file as a `&Path`, so that `tsunagiai-mcp` can start a script the same way.
 
 use std::{
     collections::{HashMap, VecDeque},
@@ -35,17 +32,15 @@ use tokio::{
 
 use super::mysql::shorten;
 
-/// The words of a connection that was stopped while it opened (D-3). The screen drops them, because it asked for the stop.
+/// The screen drops them, because it asked for the stop.
 pub const STOPPED: &str = "接続を切断しました";
 
-/// The signal that stops a connection that is opening: it holds `true` once sent, and stays so. `Sessions::begin` makes one for each attempt.
 pub type Cancel = watch::Receiver<bool>;
 
 fn is_cancelled(cancel: &Option<Cancel>) -> bool {
     cancel.as_ref().is_some_and(|c| *c.borrow())
 }
 
-/// Resolves when the signal is sent; never when there is none.
 pub async fn cancelled(cancel: &mut Option<Cancel>) {
     if let Some(cancel) = cancel {
         if cancel.wait_for(|sent| *sent).await.is_ok() {
@@ -55,29 +50,21 @@ pub async fn cancelled(cancel: &mut Option<Cancel>) {
     std::future::pending::<()>().await;
 }
 
-/// The environment variable that gives the script the port it is to listen on.
 pub const PORT_ENV: &str = "TSUNAGIAI_PORT";
 /// The name that the variable had before the app was renamed. It is given the same value, so that a saved script that reads it keeps working.
 pub const OLD_PORT_ENV: &str = "COOKAPPS_PORT";
 const SCRIPT_FILE: &str = "script";
 /// The most bytes of one line of the output that are kept; the rest of a longer line is dropped up to its line feed, so that an output with no line feed never grows a buffer.
 const LINE_MAX: usize = 4096;
-/// How many of the last lines of the standard error an error shows.
 const TAIL_LINES: usize = 5;
-/// How often the port is tried while the script is not ready.
 const POLL: Duration = Duration::from_millis(100);
-/// One try of the port.
 const PROBE_TIMEOUT: Duration = Duration::from_millis(500);
-/// One lookup of the host's name.
 const RESOLVE_TIMEOUT: Duration = Duration::from_secs(5);
-/// How long the addresses found are kept while the port does not answer, before the name is looked up again.
 const RELOOKUP: Duration = Duration::from_secs(2);
-/// How long the end of the script waits for the last of its standard error.
 const STDERR_WAIT: Duration = Duration::from_secs(1);
 /// `ETXTBSY`: the file is still open for writing in another thread that forked meanwhile.
 const TEXT_BUSY: i32 = 26;
 
-/// How long a script may take to be ready, and how long the group has to end after SIGTERM before SIGKILL.
 #[derive(Clone, Copy, Debug)]
 pub struct Timing {
     pub ready: Duration,
@@ -89,7 +76,6 @@ pub const TIMING: Timing = Timing {
     grace: Duration::from_secs(5),
 };
 
-/// How a script ended: its exit code (none when a signal ended it) and the last lines of its standard error.
 #[derive(Clone, Debug, PartialEq)]
 struct Exit {
     code: Option<i32>,
@@ -98,15 +84,11 @@ struct Exit {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Stage {
-    /// Ended before the port answered.
     Early,
-    /// The port did not answer in time.
     Slow,
-    /// Ended after the port answered.
     Late,
 }
 
-/// `body` with the interpreter line a file that is run needs: a body that has none is run by `/bin/sh`.
 fn with_shebang(body: &str) -> String {
     if body.starts_with("#!") {
         body.to_owned()
@@ -115,11 +97,8 @@ fn with_shebang(body: &str) -> String {
     }
 }
 
-/// Where the lines of a script's output go while the script is awaited (the connection that opens shows the last one, D-3, #1027).
-/// It is called with a line that `screen_line` made, never an empty one.
 pub type OnLine = Arc<dyn Fn(String) + Send + Sync>;
 
-/// What a line of the output is on the screen: the control characters taken out (a tab becomes a space), the hidden characters too (zero-width, bidirectional formatting and tag characters, the ones A-9 takes out of a card), and the line cut to `shorten`'s length; none when no text is left.
 fn screen_line(raw: &str) -> Option<String> {
     let text: String = raw
         .chars()
@@ -130,7 +109,7 @@ fn screen_line(raw: &str) -> Option<String> {
     (!text.is_empty()).then_some(text)
 }
 
-/// Gives the lines of the output on while `awaited` holds, and nothing after that: a script that stays up writes for as long as it runs.
+/// A script that stays up writes for as long as it runs, so the lines go on only while `awaited` holds.
 #[derive(Clone)]
 struct Sink {
     on_line: OnLine,
@@ -148,7 +127,6 @@ impl Sink {
     }
 }
 
-/// Ends the wait for the script when `start` returns, by any way.
 struct Awaiting(Arc<AtomicBool>);
 
 impl Drop for Awaiting {
@@ -157,7 +135,6 @@ impl Drop for Awaiting {
     }
 }
 
-/// Keeps the last `TAIL_LINES` lines that have text, each cut short.
 fn push_tail(tail: &mut VecDeque<String>, line: &str) {
     let line = line.trim();
     if line.is_empty() {
@@ -185,7 +162,6 @@ fn limit_text(limit: Duration) -> String {
     }
 }
 
-/// What the screen is told of a script that failed, in Japanese, with the last lines of its standard error.
 fn failure_text(stage: Stage, exit: &Exit, limit: Duration) -> String {
     let head = match stage {
         Stage::Early => format!(
@@ -208,20 +184,18 @@ fn failure_text(stage: Stage, exit: &Exit, limit: Duration) -> String {
     }
 }
 
-/// How the text of `in_use_text` ends (the part that does not hold the host and the port).
 const IN_USE_TAIL: &str = "使っているものを止めるか、別のポートにしてください";
 
-/// What the screen is told when something already answers on the port the script is to listen on.
 fn in_use_text(host: &str, port: u16) -> String {
     format!("{host}:{port} は、スクリプトを実行する前から使われています。{IN_USE_TAIL}")
 }
 
-/// Whether `text` is the error of a port that was in use before the script was run (`tsunagiai-mcp` adds its own hint to it).
+/// `tsunagiai-mcp` adds its own hint to this error.
 pub fn is_in_use_text(text: &str) -> bool {
     text.ends_with(IN_USE_TAIL)
 }
 
-/// The addresses of `host:port`; none when the name cannot be looked up (a host that only a running script makes known, such as one behind a VPN, has none yet).
+/// None when the name cannot be looked up: a host that only a running script makes known, such as one behind a VPN, has none yet.
 async fn resolve(host: &str, port: u16) -> Vec<SocketAddr> {
     match tokio::time::timeout(RESOLVE_TIMEOUT, tokio::net::lookup_host((host, port))).await {
         Ok(Ok(found)) => found.collect(),
@@ -229,14 +203,12 @@ async fn resolve(host: &str, port: u16) -> Vec<SocketAddr> {
     }
 }
 
-/// Whether a TCP connection to one of `addrs` succeeds now: the port is in use before the script is run, and it is ready after.
 async fn answers(addrs: &[SocketAddr]) -> bool {
     tokio::time::timeout(PROBE_TIMEOUT, TcpStream::connect(addrs))
         .await
         .is_ok_and(|connected| connected.is_ok())
 }
 
-/// A folder of its own in `dir` (the owner only) with the script in it, made to be run. Deleted by `supervise`.
 fn make_folder(dir: &Path, body: &str) -> std::io::Result<PathBuf> {
     let mut random = [0u8; 8];
     getrandom::fill(&mut random).map_err(std::io::Error::other)?;
@@ -274,8 +246,7 @@ async fn spawn(command: &mut Command) -> std::io::Result<Child> {
     }
 }
 
-/// Reads `stream` to its end, line by line, and gives each to `each`. Text that is not UTF-8 is read with replacement characters.
-/// A line keeps its first `LINE_MAX` bytes: the rest of it is read and dropped up to its line feed, so an output with no line feed holds no more than `LINE_MAX` bytes.
+/// Text that is not UTF-8 is read with replacement characters.
 async fn read_lines<R: AsyncRead + Unpin>(stream: R, mut each: impl FnMut(&str)) {
     let mut reader = BufReader::new(stream);
     let mut line = Vec::new();
@@ -301,7 +272,7 @@ async fn read_lines<R: AsyncRead + Unpin>(stream: R, mut each: impl FnMut(&str))
     }
 }
 
-/// Reads the standard output and the standard error to their ends (the script must never wait for a pipe to be emptied): the lines of both go to `sink`, and the last lines of the standard error are kept in `tail`.
+/// The script must never wait for a pipe to be emptied.
 async fn read_output(
     stdout: Option<ChildStdout>,
     stderr: Option<ChildStderr>,
@@ -332,7 +303,7 @@ async fn read_output(
     tokio::join!(out, err);
 }
 
-/// Sends `signal` to every process of the group. False when the group has no process left (or the OS has no groups).
+/// False when the group has no process left (or the OS has no groups).
 #[cfg(unix)]
 fn signal_group(pgid: i32, signal: i32) -> bool {
     // SAFETY: `kill` with a negative pid only sends a signal to a group; it touches no memory of ours.
@@ -353,7 +324,6 @@ const TERM: i32 = 15;
 #[cfg(not(unix))]
 const KILL: i32 = 9;
 
-/// Ends what is left of the group once its first process is gone: SIGTERM, and SIGKILL when something is still there after `grace`.
 async fn end_group(pgid: i32, grace: Duration) {
     if !signal_group(pgid, TERM) {
         return;
@@ -369,7 +339,6 @@ async fn end_group(pgid: i32, grace: Duration) {
     signal_group(pgid, KILL);
 }
 
-/// Owns the child until it ends: by itself, or when `stop` comes (or the `Script` is dropped). Then it ends the group, waits for the last of the standard error, deletes the folder and tells how it ended.
 #[allow(clippy::too_many_arguments)]
 async fn supervise(
     mut child: Child,
@@ -418,7 +387,6 @@ async fn supervise(
     }));
 }
 
-/// A script that is running and ready.
 pub struct Script {
     /// The process group of the script (0 when its id could not be read: no signal is sent then).
     pgid: i32,
@@ -428,7 +396,6 @@ pub struct Script {
 }
 
 impl Script {
-    /// The words of the failure when the script has ended (after it was ready); none while it runs.
     pub fn exited(&self) -> Option<String> {
         self.done
             .borrow()
@@ -436,7 +403,6 @@ impl Script {
             .map(|exit| failure_text(Stage::Late, exit, TIMING.ready))
     }
 
-    /// Ends the script: SIGTERM to its group, SIGKILL after the grace, and the folder is deleted when this has returned.
     pub async fn stop(self) {
         self.finish().await;
     }
@@ -460,10 +426,6 @@ impl Drop for Script {
     }
 }
 
-/// Starts the script `body` written in a folder of `dir`, with `port` given as `TSUNAGIAI_PORT` and `COOKAPPS_PORT`, and answers when `host:port` answers, or why it does not.
-/// A port that answers before the script is run is an error, and nothing is run.
-/// While the script is awaited, each line of its output goes to `on_line` (none: the output is read and dropped).
-/// When `cancel` is sent while the script is awaited (or before), its group is ended as it is when the wait runs out, and the answer is `STOPPED`; before the script is run nothing is run.
 pub async fn start(
     dir: &Path,
     host: &str,
@@ -554,7 +516,6 @@ pub async fn start(
         if !addrs.is_empty() && answers(&addrs).await {
             return Ok(script);
         }
-        // The name is looked up again while it has no address, and when the addresses found do not answer (every `RELOOKUP`).
         if addrs.is_empty() || looked_up.elapsed() >= RELOOKUP {
             let left = deadline.saturating_duration_since(Instant::now());
             let lookup = tokio::select! {
@@ -587,7 +548,7 @@ pub async fn start(
     }
 }
 
-/// The scripts that are open. Managed by Tauri (`lib.rs`), so that the app's exit ends them.
+/// Managed by Tauri (`lib.rs`), so that the app's exit ends them.
 #[derive(Default)]
 pub struct Scripts {
     next: AtomicU64,
@@ -595,8 +556,6 @@ pub struct Scripts {
 }
 
 impl Scripts {
-    /// Starts the script `body`, in a folder of the system's temporary folder, and answers its id (what `close` takes) once `host:port` answers. The error is in Japanese.
-    /// The lines of its output go to `on_line` until then, and `cancel` stops the wait (`start`).
     pub async fn open(
         &self,
         host: &str,
@@ -620,12 +579,10 @@ impl Scripts {
         Ok(id)
     }
 
-    /// The words of the failure when the script of `id` has ended since it was ready; none while it runs, and none for an id that is not open.
     pub async fn exited(&self, id: u64) -> Option<String> {
         self.open.lock().await.get(&id)?.exited()
     }
 
-    /// Keeps a script that was started by `start`, for the tests of the sessions.
     #[cfg(test)]
     pub(super) async fn insert(&self, script: Script) -> u64 {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
@@ -633,7 +590,6 @@ impl Scripts {
         id
     }
 
-    /// Ends the script of `id`. An id that is not open is ended already.
     pub async fn close(&self, id: u64) {
         let script = self.open.lock().await.remove(&id);
         if let Some(script) = script {
@@ -641,14 +597,12 @@ impl Scripts {
         }
     }
 
-    /// Ends every script that is open (the app's exit), all at once.
     pub async fn close_all(&self) {
         let scripts: Vec<Script> = self.open.lock().await.drain().map(|(_, s)| s).collect();
         futures_util::future::join_all(scripts.into_iter().map(Script::stop)).await;
     }
 }
 
-/// What the tests of the scripts and of the sessions share: a port that is free now, and a listener that comes up after the script is run, as a script's own does.
 #[cfg(test)]
 pub(super) mod support {
     use std::{
@@ -661,7 +615,6 @@ pub(super) mod support {
         time::Duration,
     };
 
-    /// The ports of `free_port`: 10000 to 29999, in `WINDOWS` windows of `WINDOW` ports.
     const FIRST_PORT: u16 = 10_000;
     const WINDOW: u16 = 100;
     const WINDOWS: u32 = 200;
@@ -702,7 +655,6 @@ pub(super) mod support {
         })
     }
 
-    /// Listens on `port` from when it is told to until it is dropped.
     pub struct Later {
         stop: Option<mpsc::Sender<()>>,
         thread: Option<thread::JoinHandle<()>>,
@@ -793,7 +745,6 @@ mod tests {
 
     #[test]
     fn a_line_of_the_output_loses_its_hidden_characters() {
-        // Zero-width, bidirectional formatting, word joiner, BOM and tag characters (the ones A-9 takes out of a card) do not reach the screen.
         assert_eq!(
             screen_line("a\u{200b}b\u{202e}c\u{2066}d\u{2069}e\u{2060}f\u{feff}g\u{e0041}h")
                 .as_deref(),
@@ -830,7 +781,6 @@ mod tests {
         assert_eq!(got[0], "before\n");
         assert_eq!(got[1], "x".repeat(LINE_MAX));
         assert_eq!(got[2], "after\n");
-        // A line of exactly the limit with its line feed, and a long last line with none.
         let mut exact = vec![b'y'; LINE_MAX - 1];
         exact.push(b'\n');
         exact.extend(std::iter::repeat_n(b'z', LINE_MAX * 2));
@@ -895,7 +845,6 @@ mod tests {
 
         const HOST: &str = "127.0.0.1";
 
-        /// A folder of the test's own for the files of the scripts, deleted at the end.
         struct Dir(PathBuf);
 
         impl Dir {
@@ -988,7 +937,6 @@ mod tests {
                 }
                 tokio::time::sleep(Duration::from_millis(50)).await;
             }
-            // The variable of the new name, and the old name with the same value for a saved script.
             assert_eq!(
                 std::fs::read_to_string(&out).unwrap().trim(),
                 format!("{port} {port}")
@@ -1022,7 +970,6 @@ mod tests {
             script.stop().await;
         }
 
-        /// A place for the lines that a script's output gives while it is awaited.
         fn collect() -> (OnLine, Arc<StdMutex<Vec<String>>>) {
             let lines = Arc::new(StdMutex::new(Vec::new()));
             let into = lines.clone();
@@ -1044,7 +991,6 @@ mod tests {
             )
             .await;
             assert_eq!(*lines.lock().unwrap(), ["one", "two", "xy"]);
-            // The standard error is still the error's tail, and the standard output is not.
             assert_eq!(
                 result.err().as_deref(),
                 Some("接続のスクリプトが、準備ができる前に終了しました（終了コード 1）。標準エラーの最後の行: two")
@@ -1310,7 +1256,6 @@ mod tests {
             assert_eq!(dir.leftovers(), 0, "no file of the script is made");
             tokio::time::sleep(Duration::from_millis(300)).await;
             assert!(!ran.exists(), "the script is not run");
-            // The same port, once it is free, is taken by the script.
             // A script that another test forks at the moment of the drop holds the listener's file until its `exec`: the port is free when nothing answers.
             drop(listener);
             let addr = std::net::SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, port));

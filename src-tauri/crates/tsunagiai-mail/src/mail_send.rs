@@ -1,6 +1,3 @@
-//! Sends a mail with Gmail's `users.messages.send`: builds the RFC 5322 message, checks what goes into its headers
-//! and, for a reply, takes the threading headers from the thread's last message.
-
 use std::path::Path;
 
 use base64::{
@@ -28,12 +25,11 @@ const WORD_BYTES: usize = 42;
 const FOLD_AT: usize = 76;
 /// A plain subject longer than this is sent as encoded-words too, so that its line stays under the 998 of RFC 5322.
 const MAX_PLAIN_SUBJECT: usize = 900;
-/// The files of one mail may be this many bytes in all (Gmail's limit of 25 MB, M-12).
+/// Gmail's limit of 25 MB (M-12).
 pub(crate) const MAX_ATTACHMENTS: u64 = 25 * 1024 * 1024;
 /// The bytes of a file name (`NAME_MAX`).
 const MAX_NAME_BYTES: usize = 255;
 
-/// A mail to send, as the screen gives it. `to`, `cc` and `bcc` hold one mailbox each: `addr` or `Name <addr>`.
 #[derive(Deserialize, Debug, Clone, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -45,23 +41,18 @@ pub struct OutgoingMail {
     #[serde(default)]
     pub bcc: Vec<String>,
     pub subject: String,
-    /// Plain text, or Markdown when `markdown` is true.
     pub body: String,
-    /// `true`: `body` is Markdown, and the mail goes out as `multipart/alternative`, the Markdown as it is and the HTML made from it.
     #[serde(default)]
     #[cfg_attr(test, ts(optional))]
     pub markdown: Option<bool>,
-    /// The thread this mail answers: it gets the thread's ID, `In-Reply-To`, `References` and a `Re:` subject.
     #[serde(default)]
     #[cfg_attr(test, ts(optional))]
     pub reply_thread_id: Option<String>,
-    /// The files to attach (M-12): the mail then goes out as `multipart/mixed`.
     #[serde(default)]
     #[cfg_attr(test, ts(optional))]
     pub attachments: Option<Vec<OutgoingAttachment>>,
 }
 
-/// A file of a mail to send, as the screen holds it: its name, and its bytes as base64.
 #[derive(Deserialize, Debug, Clone, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -70,14 +61,12 @@ pub struct OutgoingAttachment {
     pub data: String,
 }
 
-/// A file that passed the checks: its bytes are decoded.
 #[derive(Debug)]
 struct Attachment {
     name: String,
     bytes: Vec<u8>,
 }
 
-/// What of a mail passed the checks, ready to go into the headers.
 #[derive(Debug)]
 pub(crate) struct Checked {
     from: String,
@@ -90,7 +79,6 @@ pub(crate) struct Checked {
     attachments: Vec<Attachment>,
 }
 
-/// The headers that put a reply in its thread.
 #[derive(Debug, PartialEq)]
 pub(crate) struct ReplyHeaders {
     pub(crate) in_reply_to: String,
@@ -102,7 +90,6 @@ fn has_break_or_control(s: &str) -> bool {
         .any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
 }
 
-/// The first 100 characters, for an error message.
 fn shown(s: &str) -> String {
     s.chars().take(100).collect()
 }
@@ -129,7 +116,6 @@ pub(crate) fn valid_address(addr: &str) -> bool {
     local_ok && domain_ok
 }
 
-/// `text` as RFC 2047 encoded-words (UTF-8, base64), folded between the words.
 fn encode_words(text: &str) -> String {
     let mut words = Vec::new();
     let mut chunk = String::new();
@@ -149,7 +135,6 @@ fn encode_words(text: &str) -> String {
         .join("\r\n ")
 }
 
-/// One recipient as a header-ready mailbox. A name that is not ASCII is encoded, any other is quoted.
 fn format_mailbox(entry: &str) -> Result<String, String> {
     if has_break_or_control(entry) {
         return Err("宛先に改行や制御文字は使えません".into());
@@ -174,7 +159,6 @@ fn format_mailboxes(entries: &[String]) -> Result<Vec<String>, String> {
     entries.iter().map(|e| format_mailbox(e)).collect()
 }
 
-/// The subject as a header value, encoded when it is not plain ASCII.
 fn format_subject(subject: &str) -> Result<String, String> {
     if has_break_or_control(subject) {
         return Err("件名に改行や制御文字は使えません".into());
@@ -188,7 +172,6 @@ fn format_subject(subject: &str) -> Result<String, String> {
     )
 }
 
-/// `Re: ` in front of the subject, unless it has one already.
 fn reply_subject(subject: &str) -> String {
     let trimmed = subject.trim_start();
     if trimmed
@@ -201,7 +184,6 @@ fn reply_subject(subject: &str) -> String {
     }
 }
 
-/// Whether a file may be attached: it has a name that fits a header and some bytes, and it keeps the files of the mail (`held` bytes already) within `limit`, the total that the account's backend takes (`mail::attachment_limit`).
 pub(crate) fn check_attachment(name: &str, size: u64, held: u64, limit: u64) -> Result<(), String> {
     if name.trim().is_empty() {
         return Err("ファイル名がありません".into());
@@ -225,7 +207,6 @@ fn too_large(limit: u64) -> String {
     format!("添付の合計は {} MB までです", limit / 1024 / 1024)
 }
 
-/// The files the screen gave, decoded and checked one by one against the limit of the whole.
 fn check_attachments(files: &[OutgoingAttachment], limit: u64) -> Result<Vec<Attachment>, String> {
     // Four characters are three bytes: refuse before any decode makes a copy.
     let base64_limit = limit / 3 * 4 + 4;
@@ -249,7 +230,6 @@ fn check_attachments(files: &[OutgoingAttachment], limit: u64) -> Result<Vec<Att
     Ok(out)
 }
 
-/// Checks everything the screen gave, before anything is asked of the mail service. `limit` is the total of the files that the account's backend takes.
 pub(crate) fn check(account: &str, mail: &OutgoingMail, limit: u64) -> Result<Checked, String> {
     let from =
         format_mailbox(account).map_err(|_| "差出人のアドレスが正しくありません".to_owned())?;
@@ -276,7 +256,6 @@ pub(crate) fn check(account: &str, mail: &OutgoingMail, limit: u64) -> Result<Ch
     })
 }
 
-/// `<id>` of a Message-ID: ASCII with no space, control character or inner angle bracket.
 fn valid_message_id(id: &str) -> bool {
     id.len() > 2
         && id.starts_with('<')
@@ -286,7 +265,6 @@ fn valid_message_id(id: &str) -> bool {
             .all(|c| c.is_ascii_graphic() && c != '<' && c != '>')
 }
 
-/// The IDs of a References header that are well formed; the rest are left out.
 fn valid_ids(references: &str) -> impl Iterator<Item = &str> {
     references
         .split_whitespace()
@@ -330,8 +308,7 @@ impl ReplyMessage {
     }
 }
 
-/// The headers of a reply to the last message of the thread that is not a draft: its Message-ID,
-/// and its References followed by that Message-ID. The values come from a received mail, so each is checked.
+/// The values come from a received mail, so each is checked.
 fn reply_headers(messages: &[ReplyMessage]) -> Result<ReplyHeaders, String> {
     let last = messages
         .iter()
@@ -341,7 +318,6 @@ fn reply_headers(messages: &[ReplyMessage]) -> Result<ReplyHeaders, String> {
     threading_headers(last.header("Message-ID"), last.header("References"))
 }
 
-/// The headers of a reply to a message that has the Message-ID `message_id` (`<id>`) and the header `references`: its Message-ID, and its References followed by that Message-ID.
 /// The values come from a received mail (Gmail's or iCloud's), so each is checked.
 pub(crate) fn threading_headers(
     message_id: Option<&str>,
@@ -363,7 +339,6 @@ pub(crate) fn threading_headers(
     })
 }
 
-/// The IDs after `References: `, folded between IDs so that no line is longer than `FOLD_AT`.
 fn fold_ids(ids: &[String]) -> String {
     let mut out = String::new();
     let mut line = "References:".len();
@@ -381,12 +356,10 @@ fn fold_ids(ids: &[String]) -> String {
     out
 }
 
-/// A recipient header: one mailbox on each line.
 fn recipients(name: &str, list: &[String]) -> Option<String> {
     (!list.is_empty()).then(|| format!("{name}: {}\r\n", list.join(",\r\n ")))
 }
 
-/// The body with CRLF line ends, as base64 in lines of 76 characters.
 fn encode_body(body: &str) -> String {
     let mut text = String::with_capacity(body.len());
     let mut chars = body.chars().peekable();
@@ -403,7 +376,6 @@ fn encode_body(body: &str) -> String {
     wrap_base64(&STANDARD.encode(text))
 }
 
-/// Base64 in lines of 76 characters, each ending in CRLF.
 fn wrap_base64(encoded: &str) -> String {
     encoded
         .as_bytes()
@@ -414,7 +386,7 @@ fn wrap_base64(encoded: &str) -> String {
 
 /// The boundary of `multipart/alternative`. The parts are base64, whose lines never hold a `-`, so no body can contain it.
 const BOUNDARY: &str = "tsunagiai-alternative";
-/// The boundary of `multipart/mixed`, the text and then the files (M-12). The same: the parts are base64 and no line of one begins with `--`.
+/// The parts are base64 and no line of one begins with `--`, so no body can contain it.
 const MIXED_BOUNDARY: &str = "tsunagiai-mixed";
 
 fn escape_html(text: &str, out: &mut String) {
@@ -438,8 +410,7 @@ fn link_allowed(url: &str) -> bool {
         .any(|scheme| url.starts_with(scheme))
 }
 
-/// The HTML part: Markdown with strikethrough, and a raw HTML tag in it written out as text, not passed on as a tag.
-/// An image is left as its alt text.
+/// A raw HTML tag in the Markdown is written out as text, not passed on as a tag, and an image is left as its alt text.
 fn markdown_to_html(markdown: &str) -> String {
     let mut out = String::from("<html><body>");
     let mut link_open = false;
@@ -517,7 +488,6 @@ fn plain_text(markdown: &str) -> String {
     out
 }
 
-/// One MIME part: its headers, a blank line and the text as base64.
 fn text_part(subtype: &str, text: &str) -> String {
     format!(
         "Content-Type: text/{subtype}; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n{}",
@@ -525,7 +495,6 @@ fn text_part(subtype: &str, text: &str) -> String {
     )
 }
 
-/// The text of the mail with its own headers: one `text/plain` part, or `multipart/alternative` when it is Markdown.
 fn text_entity(c: &Checked) -> String {
     if !c.markdown {
         return text_part("plain", &c.body);
@@ -543,7 +512,6 @@ fn text_entity(c: &Checked) -> String {
     m
 }
 
-/// The bytes of `text` as `%XX`, except the characters that RFC 5987 lets stand in a parameter value.
 fn percent_encode(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for b in text.bytes() {
@@ -556,8 +524,7 @@ fn percent_encode(text: &str) -> String {
     out
 }
 
-/// The parameters of `Content-Disposition` that carry the file name, each on a line of its own: `filename` in quotes, with every character that is not a printable ASCII one (or is `"` or `\`) turned into `_`, and, when that changed the name,
-/// `filename*` (RFC 2231) with the real name percent-encoded as UTF-8. Nothing of the name stands in a header as it is, so no line break in it can start another header.
+/// Nothing of the name stands in a header as it is, so no line break in it can start another header.
 fn filename_parameters(name: &str) -> String {
     let plain: String = name
         .chars()
@@ -576,7 +543,6 @@ fn filename_parameters(name: &str) -> String {
     out
 }
 
-/// One attached file as a MIME part: an opaque type, base64 and the name.
 fn attachment_part(file: &Attachment) -> String {
     format!(
         "Content-Type: application/octet-stream\r\nContent-Transfer-Encoding: base64\r\nContent-Disposition: attachment;{}\r\n\r\n{}",
@@ -585,7 +551,7 @@ fn attachment_part(file: &Attachment) -> String {
     )
 }
 
-/// The headers that SMTP leaves to the sender (Gmail's API adds them itself): the time, and the Message-ID by which the copy of the mail in the sent folder is found again (M-13).
+/// SMTP leaves these to the sender; Gmail's API adds them itself.
 pub(crate) struct SmtpHeaders {
     pub message_id: String,
     pub date: String,
@@ -596,7 +562,7 @@ fn render(c: &Checked, reply: Option<&ReplyHeaders>) -> String {
     render_with(c, reply, None)
 }
 
-/// The message that goes over SMTP: with `Date` and `Message-ID`, and with no `Bcc` header, because SMTP sends the headers as they are and every recipient would read it (the Bcc addresses are only in the envelope).
+/// No `Bcc` header: SMTP sends the headers as they are and every recipient would read it (the Bcc addresses are only in the envelope).
 pub(crate) fn render_smtp(c: &Checked, reply: Option<&ReplyHeaders>, smtp: &SmtpHeaders) -> String {
     render_with(c, reply, Some(smtp))
 }
@@ -630,7 +596,7 @@ fn render_with(c: &Checked, reply: Option<&ReplyHeaders>, smtp: Option<&SmtpHead
     m
 }
 
-/// The addresses of every recipient (To, Cc and Bcc) as the SMTP envelope names them, each once (the case is ignored). Call it after `check`, which has checked each entry.
+/// Call it after `check`, which has checked each entry.
 pub(crate) fn envelope_addresses(mail: &OutgoingMail) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for entry in mail.to.iter().chain(&mail.cc).chain(&mail.bcc) {
@@ -642,7 +608,6 @@ pub(crate) fn envelope_addresses(mail: &OutgoingMail) -> Vec<String> {
     out
 }
 
-/// The body of the `messages.send` request.
 fn send_body(message: &str, thread_id: Option<&str>) -> Value {
     let mut body = json!({"raw": URL_SAFE.encode(message)});
     if let Some(id) = thread_id {
@@ -651,7 +616,6 @@ fn send_body(message: &str, thread_id: Option<&str>) -> Value {
     body
 }
 
-/// `Ok(None)` means `account` must log in again.
 async fn fetch_reply_headers(
     dir: &Path,
     auth: &Auth,
@@ -673,7 +637,6 @@ async fn fetch_reply_headers(
     Ok(Some(reply_headers(&thread.messages)?))
 }
 
-/// Sends the mail from `account`. `Ok(None)` means `account` must log in again.
 pub async fn send(
     dir: &Path,
     auth: &Auth,
@@ -749,7 +712,6 @@ mod tests {
         m
     }
 
-    /// The parts of a `multipart/mixed` message: each one's unfolded header lines and its body (the text up to the next delimiter, as it is).
     fn mixed_parts(message: &str) -> Vec<(Vec<String>, String)> {
         let body = message.split_once("\r\n\r\n").unwrap().1;
         let delimiter = format!("--{MIXED_BOUNDARY}");
@@ -784,7 +746,6 @@ mod tests {
             .unwrap()
     }
 
-    /// The mail parts of a multipart message: each one's unfolded header lines and its decoded body.
     fn parts(message: &str, boundary: &str) -> Vec<(Vec<String>, String)> {
         let body = message.split_once("\r\n\r\n").unwrap().1;
         let delimiter = format!("--{boundary}");
@@ -817,7 +778,6 @@ mod tests {
         Ok(render(&check(account, m, MAX_ATTACHMENTS)?, reply))
     }
 
-    /// The lines of the header part, unfolded.
     fn headers(message: &str) -> Vec<String> {
         let head = message.split("\r\n\r\n").next().unwrap();
         let mut out: Vec<String> = Vec::new();
@@ -841,7 +801,6 @@ mod tests {
         String::from_utf8(STANDARD.decode(b64).unwrap()).unwrap()
     }
 
-    /// Reads encoded-words back (UTF-8, base64), as a mail reader does.
     fn decode_words(value: &str) -> String {
         value
             .split_whitespace()
@@ -1130,13 +1089,11 @@ mod tests {
 
     #[test]
     fn ids_from_a_received_mail_cannot_inject_a_header() {
-        // A References token that is not one well-formed ID is dropped.
         let messages = vec![reply_message(json!({"payload": {"headers": [
             {"name": "Message-ID", "value": "<1@x>"},
             {"name": "References", "value": "<ok@x> <a>b@x> <x@y>\r\nBcc: evil@example.com <z@x>"}]}}))];
         let h = reply_headers(&messages).unwrap();
         assert_eq!(h.references, ["<ok@x>", "<x@y>", "<z@x>", "<1@x>"]);
-        // A Message-ID that is not one is an error.
         for bad in [
             "<1@x>\r\nBcc: evil@example.com",
             "<1@x> <2@x>",
@@ -1187,7 +1144,6 @@ mod tests {
         assert!(send_body("x", None).get("threadId").is_none());
     }
 
-    /// Accepts one connection, answers `response`, and returns the request it read.
     fn serve_once(response: &'static str) -> (String, std::thread::JoinHandle<String>) {
         use std::io::{Read, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();

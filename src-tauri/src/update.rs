@@ -17,7 +17,6 @@ const FILE: &str = "update-settings.json";
 // Releases carry only the Apple Silicon macOS build, so elsewhere every check would fail.
 const UPDATABLE: bool = cfg!(all(target_os = "macos", target_arch = "aarch64"));
 
-/// Whether the app replaces itself with a newer version by itself (`Auto`) or only when the update button is pressed (`Manual`).
 #[derive(Serialize, Deserialize, Default, Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -33,7 +32,6 @@ struct SettingsFile {
     mode: UpdateMode,
 }
 
-/// The mode a settings file holds. A file that does not say one gives the default.
 fn parse_mode(text: &str) -> UpdateMode {
     serde_json::from_str::<SettingsFile>(text)
         .map(|f| f.mode)
@@ -51,7 +49,6 @@ fn save(dir: &Path, mode: UpdateMode) -> Result<(), String> {
     write_atomic(dir, FILE, &text)
 }
 
-/// The running version, and whether this build can update itself.
 #[derive(Serialize)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -60,7 +57,6 @@ pub struct AppInfo {
     pub updatable: bool,
 }
 
-/// The newer version GitHub Releases offers. `installed`: the app is already replaced, and only a restart is left.
 #[derive(Serialize)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -98,7 +94,7 @@ pub async fn set_update_mode(app: tauri::AppHandle, mode: UpdateMode) -> Result<
         .map_err(|e| e.to_string())?
 }
 
-/// The newer release for this platform, or `None` when this one is the latest. The signature of `latest.json` is checked at the install, not here.
+/// The signature of `latest.json` is checked at the install, not here.
 async fn find(app: &tauri::AppHandle, command: &str) -> Result<Option<Update>, String> {
     let fail = |e: tauri_plugin_updater::Error| {
         log_failure(command, "-", format!("更新を確認できません: {e}"))
@@ -106,7 +102,6 @@ async fn find(app: &tauri::AppHandle, command: &str) -> Result<Option<Update>, S
     app.updater().map_err(fail)?.check().await.map_err(fail)
 }
 
-/// Whether `version` is newer than the version the app was replaced with (`installed`), or nothing replaced it yet.
 /// A version that cannot be read is never newer: the updater has parsed both before this.
 fn needs_install(installed: Option<&str>, version: &str) -> bool {
     let Some(done) = installed else { return true };
@@ -119,12 +114,11 @@ fn needs_install(installed: Option<&str>, version: &str) -> bool {
     }
 }
 
-/// Whether `install_update` has nothing to ask GitHub for: no update was kept by a check, and the app is already replaced, so only the restart is left.
 fn restart_only(kept: bool, installed: Option<&str>) -> bool {
     !kept && installed.is_some()
 }
 
-/// The result of replacing the app with `update`. A failure puts `update` back in `slot`, so the update button still has it and asks GitHub for nothing.
+/// A failure puts `update` back in `slot`, so the update button still has it and asks GitHub for nothing.
 fn keep_on_failure<T, E>(
     slot: &Mutex<Option<T>>,
     update: T,
@@ -139,8 +133,6 @@ fn keep_on_failure<T, E>(
     }
 }
 
-/// What a check reports, from the version the app was replaced with (`installed`) and the newest release newer than the running app (`latest`).
-/// A release newer than the replaced one is still to be installed (`installed: false`); anything else leaves only the restart.
 fn report(installed: Option<&str>, latest: Option<&str>) -> Option<UpdateInfo> {
     match (installed, latest) {
         (_, Some(v)) if needs_install(installed, v) => Some(UpdateInfo {
@@ -155,7 +147,6 @@ fn report(installed: Option<&str>, latest: Option<&str>) -> Option<UpdateInfo> {
     }
 }
 
-/// Whether a newer version is out. The sidebar shows its update button only for `Some`. The found update is kept for `install_update`.
 /// Once the app is replaced it still asks GitHub, so a release newer than the replaced one is reported as not yet installed; the same version stays "restart only". A check that fails is an error, and the screen keeps what it showed.
 #[tauri::command]
 pub async fn check_update(
@@ -173,9 +164,7 @@ pub async fn check_update(
     Ok(info)
 }
 
-/// Downloads the newer version, checks its signature and replaces the app, without restarting it (`restart_app` does).
-/// A failed replacement keeps the found update for the next call.
-/// Does nothing when there is none, or when the app is already replaced and no check kept a newer one (so it asks GitHub for nothing, and works offline), or with that version or a later one.
+/// When the app is already replaced and no check kept a newer one, it asks GitHub for nothing, so it works offline.
 #[tauri::command]
 pub async fn install_update(
     app: tauri::AppHandle,
@@ -202,7 +191,6 @@ pub async fn install_update(
     Ok(())
 }
 
-/// The `.app` bundle a running binary `Contents/MacOS/<exe>` belongs to; `None` for any other shape of path.
 #[cfg(target_os = "macos")]
 fn bundle_path(exe: &Path) -> Option<PathBuf> {
     let macos = exe.parent()?;
@@ -214,7 +202,6 @@ fn bundle_path(exe: &Path) -> Option<PathBuf> {
     is_bundle.then(|| bundle.to_path_buf())
 }
 
-/// Starts a shell that waits (up to 10 seconds) for this process to end and then opens the bundle again.
 /// If this process is still alive after the wait, it opens a new instance with `open -n`, as Tauri does, since a plain `open` would only bring this one to the front.
 /// Tauri's own `restart()` opens the new app with `open -n` while this process is still alive, which puts a second tile in the Dock.
 #[cfg(target_os = "macos")]
@@ -236,7 +223,6 @@ fn spawn_reopen(bundle: &Path) -> std::io::Result<()> {
         .map(drop)
 }
 
-/// Restarts the app, which then runs the version `install_update` put in place.
 /// On macOS the new app is opened only after this process has ended (U-1).
 #[tauri::command]
 pub async fn restart_app(app: tauri::AppHandle) -> Result<(), String> {

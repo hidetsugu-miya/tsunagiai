@@ -12,27 +12,18 @@ export type TaskItem = { id: string, content: string, description: string, proje
  */
 priority: number, due: Due | null, bucket: Bucket, 
 /**
- * When the due falls, in epoch milliseconds: its local date and time, 00:00 of the date when it has no time. `None` with no due date.
  * Set again when a cache is read, so a cache written before this field existed gets it.
  */
-dueAt: number | null, 
+dueAt: number | null, subtasks: Array<Subtask>, subDone: number, subTotal: number, mail: MailRef | null, parent: ParentRef | null, 
 /**
- * Active subtasks first, then the completed ones.
- */
-subtasks: Array<Subtask>, subDone: number, subTotal: number, mail: MailRef | null, 
-/**
- * Set on the row of a subtask; `None` on a top-level task.
- */
-parent: ParentRef | null, 
-/**
- * The task in Todoist's web app, for "copy link". Empty in a cache written before this field existed, and for an ID `task_web_url` refuses.
+ * Empty in a cache written before this field existed, and for an ID `task_web_url` refuses.
  */
 url: string, 
 /**
- * The names of its labels. Empty in a cache written before this field existed.
+ * Empty in a cache written before this field existed.
  */
 labels: Array<string>, 
 /**
- * The task's reminders (relative and absolute; location reminders are skipped). Empty in a cache written before this field existed.
+ * Location reminders are skipped. Empty in a cache written before this field existed.
  */
 reminders: Array<ReminderItem>, };

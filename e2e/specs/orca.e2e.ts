@@ -28,14 +28,11 @@ const aMinutePasses = () => {
 describe("orca", () => {
   it("shows the count of what needs the user on the sidebar, and the active sessions in the list", async () => {
     await boot({ inbox: inbox(), orca_overview: orcaOverview(sample(), worktrees()) });
-    // The count follows the first read, with the screen not shown: the waiting agent only, not the working ones and not the one done before the start.
     await expect($("#nav-orca .nav-count")).toHaveText("1");
-    // The two working agents (the one with no pane too) are in the label and mark the icon, not in the count.
     await expect($("#nav-orca")).toHaveAttribute("aria-label", "開発（確認待ち 1 件、作業中 2 件）");
     expect(await marked()).toBe(true);
     await $("#nav-orca").click();
     await expect($("#orca")).toBeDisplayed();
-    // The list pane always shows the active sessions (A-8); no bell and no search button.
     await expect($("#orca-projects-title")).toHaveText("作業中");
     await expect($("#orca-bell")).not.toExist();
     await expect($("#orca-search-open")).not.toExist();
@@ -54,7 +51,6 @@ describe("orca", () => {
           last: last.id,
         };
       });
-    // The last two children are the region of the projects that are not running (A-8) and the dock (A-48), pinned at the bottom: none is a footer, label or menu.
     expect(await absent()).toEqual({ gone: [], prev: "orca-stopped", last: "orca-dock" });
     await mock("orca_overview", orcaOverview([], [], { state: "failed", message: "Orca is not running", ...studio }));
     await showAgain();
@@ -136,7 +132,6 @@ describe("orca", () => {
     expect(await marked()).toBe(false);
     await $("#nav-mail").click();
     await expect($("#orca")).not.toBeDisplayed();
-    // The clock reads the count alone once a minute on another screen: a minute later the next tick does.
     const started = await mock("orca_overview", orcaOverview([working("example-app")], worktrees()));
     const at = (ms: number) => {
       const later = new Date(Date.now() + ms);
@@ -187,12 +182,10 @@ describe("orca", () => {
   });
 
   it("counts an agent that was stopped in the read before too, when its stop time is newer", async () => {
-    // The work began and stopped between two reads: both reads show it stopped, and only its time (`atMs`) differs.
     await openOrca(orcaOverview([finished("example-app")], worktrees()));
     await expectCount(0);
     await reread([finished("example-app", { atMs: STOPPED_AT + 15_000 })]);
     await expectCount(1);
-    // The same time again is the same stop: the notice is not counted twice.
     await reread([finished("example-app", { atMs: STOPPED_AT + 15_000 })]);
     await expectCount(1);
   });
@@ -217,7 +210,6 @@ describe("orca", () => {
     await expectCount(2);
     await select("example-app");
     await expectCount(1);
-    // The session stays done, and is not noticed again by the next read.
     await reread([finished("example-app"), finished("example-api")]);
     await expectCount(1);
   });
@@ -255,7 +247,6 @@ describe("orca", () => {
     await expectCount(1);
     await reread([working("example-app")]);
     await expectCount(0);
-    // It stops again: a new notice.
     await reread([finished("example-app")]);
     await expectCount(1);
   });
@@ -289,12 +280,10 @@ describe("orca", () => {
     await openOrca(orcaOverview([working("example-app"), working("example-api")], worktrees()));
     await reread([finished("example-app"), working("example-api")]);
     await expectCount(1);
-    // It leaves the list: its notice goes, and the app remembers that it was stopped.
     await reread([working("example-api")]);
     await expectCount(0);
     await reread([finished("example-app"), working("example-api")]);
     await expectCount(0);
-    // A pane the app never saw stopped still has a notice when it first appears stopped.
     await reread([finished("example-app"), working("example-api"), finished("example-lib")]);
     await expectCount(1);
   });
@@ -304,7 +293,6 @@ describe("orca", () => {
     await openOrca(orcaOverview([working("example-app")], worktrees(), { target: "Studio", environments }));
     await reread([finished("example-app")], { target: "Studio", environments });
     await expectCount(1);
-    // The target changed without the card (for example the saved one was changed): the rows of the other target are only the base.
     await reread([finished("lab-app")], { target: "Lab", environments });
     await expectCount(0);
     await reread([finished("lab-app"), finished("lab-lib")], { target: "Lab", environments });
@@ -322,7 +310,6 @@ describe("orca", () => {
     await waitForCount("#slack-feed .feed-row", 1);
     await $("#slack-feed .feed-open").click();
     await waitForCount("#st-msgs .st-msg", 1);
-    // The Orca tab of the thread reads the list when it opens, and that read finds the selected session done.
     const overview = await mock("orca_overview", orcaOverview([finished("example-app"), working("example-api")], worktrees()));
     await $("#reply-tab-orca").click();
     await waitForCalls(overview);
@@ -362,18 +349,15 @@ describe("orca", () => {
     expect(box.share).toBeCloseTo(0.19, 2);
     expect(box.header).toBe(44);
     expect(box.tabs).toBe(44);
-    // A-57: the row of project tabs is level with the header of the list, and the tab bar of the sessions is the row under it.
     expect(box.projectsHeight).toBe(44);
     expect(box.projectsTop).toBe(box.headerTop);
     expect(box.tabsTop).toBe(box.projectsBottom);
     expect(box.buttons).toEqual([28]);
-    // No label, no 「新規」 and no reload button: the button of the list (A-23) is the only one in the header.
     expect(await count("#orca-heading")).toBe(0);
     expect(await count("#orca-new")).toBe(0);
     expect(await count("#orca-refresh")).toBe(0);
     const order = await browser.execute(() => [...document.querySelectorAll("#orca-header button")].map((b) => b.id));
     expect(order).toEqual(["orca-list-toggle"]);
-    // The plus is in the tab bar, after the strip of tabs (the button that opens the list is before the strip, and hidden while the list is open); it is a menu button, and waits for a project.
     await expect($(".orca-plus")).toHaveAttribute("aria-label", "セッションを始める");
     await expect($(".orca-plus")).toHaveAttribute("aria-haspopup", "menu");
     await expect($(".orca-plus")).toBeDisabled();
@@ -382,11 +366,9 @@ describe("orca", () => {
     expect(box.plusRight).toBeLessThanOrEqual(box.barRight);
     const barOrder = await browser.execute(() => [...document.querySelector(".orca-tabbar")!.children].map((e) => e.className));
     expect(barOrder).toEqual(["icon-btn list-toggle", "orca-tabs", "icon-btn orca-plus"]);
-    // Nothing selected: no tab, no terminal, and a line that says what to do.
     expect(await count(".orca-tabs .orca-tab")).toBe(0);
     await expect($(".orca-term")).not.toBeDisplayed();
     await expect($(".orca-empty")).toHaveText("プロジェクトを選んでください");
-    // No composer on this screen.
     expect(await count("#orca-input")).toBe(0);
   });
 
@@ -399,9 +381,7 @@ describe("orca", () => {
     await expect($(".orca-term")).toBeDisplayed();
     expect((await waitForCalls(read))[0]).toEqual({ handle: "term_example-app" });
     await browser.waitUntil(async () => (await screenText()).includes("Write the docs"), { timeoutMsg: "the screen of the session never showed" });
-    // This machine has no stream.
     expect(await callsOf("orca_stream_terminal")).toEqual([]);
-    // Another session takes the selection and its terminal.
     await mock("orca_terminal_read", ["$"]);
     await select("example-lib");
     expect(await pressed("example-app")).toBe("false");
@@ -426,14 +406,11 @@ describe("orca", () => {
     await pressPlus();
     await expect($('.menu[role="menu"] > .orca-start-project')).toHaveText("example-api");
     expect(await menuItems()).toEqual([TERMINAL, SCRATCHPAD, CLAUDE]);
-    // The project switcher row is at the top, then a line, then the two icons only (no text), then a line, and Claude under it.
     expect(await textsOf(".menu-icons button")).toEqual(["", ""]);
     expect(await count('.menu[role="menu"] > .orca-start-project + [role="separator"] + .menu-icons + [role="separator"] + button')).toBe(1);
     expect(await count('.menu-icons button[role="menuitem"]')).toBe(2);
-    // Each action item draws its own icon in place of the dot.
     expect(await count('.menu[role="menu"] button:not(.orca-start-project) svg')).toBe(3);
     expect(await count('.menu[role="menu"] .pdot')).toBe(0);
-    // Only the Claude icon is in the Claude color; the other two keep the color of the line.
     const colors = await browser.execute(() => {
       const probe = document.createElement("i");
       probe.style.color = "var(--claude)";
@@ -446,7 +423,6 @@ describe("orca", () => {
     expect(colors.icons[1]).not.toBe(colors.claude);
     expect(colors.icons[2]).toBe(colors.claude);
     await expect($(".orca-plus")).toHaveAttribute("aria-expanded", "true");
-    // Escape closes it, and nothing was started.
     await browser.keys("Escape");
     await expect($(".menu")).not.toExist();
     expect(await callsOf("orca_start")).toHaveLength(0);
@@ -503,7 +479,6 @@ describe("orca", () => {
     await pickProject("example-api");
     await pressPlus();
     expect(await menuItems()).toEqual([TERMINAL, SCRATCHPAD]);
-    // Nothing was listed and nothing failed: no line says so, and no separator follows the icons.
     expect(await count(".menu-empty")).toBe(0);
     expect(await count('.menu[role="menu"] > .menu-icons + [role="separator"]')).toBe(0);
   });
@@ -606,19 +581,16 @@ describe("orca", () => {
     expect(await menuItems()).toEqual([TERMINAL, SCRATCHPAD]);
     expect(await count(".menu .menu-empty")).toBe(0);
     expect(await count(".menu .menu-icons")).toBe(1);
-    // The icons work as always.
     const create = await mock("orca_terminal_create", noPane);
     await pickItem(TERMINAL);
     expect(await waitForCalls(create)).toEqual([{ path: "/work/example-api", environment: null }]);
   });
 
   it("reads the AI CLIs of this machine and of the saved environment that is the target, each once, and gives a project the list of its own place", async () => {
-    // example-api is a project of Studio; example-app is on this machine.
     await openOrca(onThisMachine(orcaOverview(sample(), worktrees(), studio), "example-app"));
     const read = await mock("orca_agents_installed", holds);
     await aMinutePasses();
     await showAgain();
-    // This machine's first, then the target's; the clock asks for no more.
     expect(await waitForCalls(read, 2)).toEqual([{ environment: null }, { environment: "Studio" }]);
     await release(read, [claudeAgent, antigravity]);
     await release(read, [claudeAgent, codex]);
@@ -641,7 +613,6 @@ describe("orca", () => {
     await release("orca_agents_installed", [antigravity]);
     await expect($('.menu[role="menu"]')).toBeDisplayed();
     expect(await menuItems()).toEqual([TERMINAL, SCRATCHPAD, ANTIGRAVITY]);
-    // One read served the wait: the press did not ask again.
     expect(await callsOf("orca_agents_installed")).toHaveLength(1);
   });
 
@@ -659,18 +630,15 @@ describe("orca", () => {
   it("reads the AI CLIs when the screen is shown, and neither by the clock nor while another screen is shown, nor again within a minute", async () => {
     await openOrca(orcaOverview(sample(), worktrees()), timers({ orcaClock: 250 }));
     await waitForCalls("orca_agents_installed");
-    // The clock reads the list a few times: no read of the AI CLIs comes with it.
     await browser.pause(650);
     expect(await callsOf("orca_agents_installed")).toEqual([{ environment: null }]);
     await $("#nav-mail").click();
     await browser.pause(650);
     expect(await callsOf("orca_agents_installed")).toHaveLength(1);
-    // Shown again within the minute: the list that was read is trusted.
     await $("#nav-orca").click();
     await expect($("#orca")).toBeDisplayed();
     await settle();
     expect(await callsOf("orca_agents_installed")).toHaveLength(1);
-    // A minute later it is read again.
     await $("#nav-mail").click();
     await aMinutePasses();
     await $("#nav-orca").click();
@@ -695,7 +663,6 @@ describe("orca", () => {
     await $("#nav-mail").click();
     await release("orca_agents_installed", rejects("読み込めません"));
     await settle();
-    // Nothing is shown for it: no card.
     expect(await count("#error-cards .error-card")).toBe(0);
     await $("#nav-orca").click();
     await expect($("#orca")).toBeDisplayed();
@@ -711,11 +678,9 @@ describe("orca", () => {
     const start = await mock("orca_start", noPane);
     const create = await mock("orca_terminal_create", noPane);
     await plus("example-api", CLAUDE);
-    // One worktree: no dialog.
     expect(await waitForCalls(start)).toEqual([{ path: "/work/example-api", environment: null }]);
     await expect($(".orca-dest-pop")).not.toExist();
     expect(await callsOf(create)).toHaveLength(0);
-    // Orca named neither its pane nor its terminal: nothing can be followed, and the plus starts another.
     await expect($(".toast")).toHaveText("セッションを始めました。Orca の画面で開けます。");
     await expect($(".orca-plus")).toBeEnabled();
     await expect($(".toast .spin")).not.toExist();
@@ -744,7 +709,6 @@ describe("orca", () => {
     await plus("example-app", CLAUDE);
     const pop = $(".orca-dest-pop");
     await expect(pop).toBeDisplayed();
-    // Only the worktrees of the selected project, not example-api's.
     expect(await textsOf(".orca-dest-pop button b")).toEqual(["example-app", "example-app"]);
     expect(await textsOf(".orca-dest-pop button span")).toEqual(["feat/a", "feat/b"]);
     expect(await callsOf(start)).toHaveLength(0);
@@ -752,7 +716,6 @@ describe("orca", () => {
     await expect(pop).not.toExist();
     expect(await waitForCalls(start)).toEqual([{ path: "/work/example-app-b", environment: null }]);
     expect(await callsOf(create)).toHaveLength(0);
-    // The same dialog serves the terminal.
     await plusIn("example-app", TERMINAL, "/work/example-app");
     expect(await waitForCalls(create)).toEqual([{ path: "/work/example-app", environment: null }]);
   });
@@ -764,10 +727,8 @@ describe("orca", () => {
     await expect(pop).toHaveAttribute("role", "dialog");
     const filter = $('.orca-dest-pop input[aria-label="worktree を絞り込む"]');
     await expect(filter).toBeFocused();
-    // A row has the repository on its first line and the branch on its second.
     expect(await textsOf(".orca-dest-pop button b")).toEqual(["example-app", "example-app"]);
     expect(await textsOf(".orca-dest-pop button span")).toEqual(["feat/a", "feat/b"]);
-    // Case-insensitive, on `{repo} ・ {branch}`.
     await filter.setValue("B");
     expect(await textsOf(".orca-dest-pop button span")).toEqual(["feat/b"]);
     await filter.setValue("app ・ FEAT/A");
@@ -790,7 +751,6 @@ describe("orca", () => {
     await pressPlus();
     await pickItem(TERMINAL);
     await waitForCalls(create);
-    // A text that differs makes a second card, put above the first.
     await expect($$(CARD)[0]).toHaveText("起動先の worktree が見つかりません。一覧を読み直してください");
     expect(await textsOf(CARD)).toEqual(["起動先の worktree が見つかりません。一覧を読み直してください", "Worktree not found"]);
     await expect($(".toast")).not.toBeDisplayed();
@@ -821,19 +781,15 @@ describe("orca", () => {
     const TOAST = 300;
     await openOrca(undefined, timers({ toast: TOAST }));
     const start = await mock("orca_start", reply);
-    // The read after the launch does not hold the session yet.
     await mock("orca_overview", orcaOverview(sample(), worktrees()));
     await plus("example-api", CLAUDE);
     await waitForCalls(start);
     await expect($(".toast")).toHaveText("セッションを始めました。一覧に現れるのを待っています…");
     await expect($(".toast .spin")).toBeDisplayed();
     await expect($(".orca-plus")).toBeDisabled();
-    // The note is at the bottom right and no timer hides it: it is still there after the 4 seconds of a toast.
     await browser.pause(TOAST * 1.2);
     await expect($(".toast")).toBeDisplayed();
-    // The project stays selected while the session is waited for.
     await expect(projectTab("example-api")).toHaveAttribute("aria-selected", "true");
-    // The row appears in a later read: its project and tab are selected, and its terminal shows.
     const read = await mock("orca_terminal_read", ["$"]);
     await mock("orca_overview", orcaOverview([...sample(), startedRow()], worktrees()));
     await showAgain();
@@ -866,7 +822,6 @@ describe("orca", () => {
     expect(await waitForCalls(create)).toEqual([{ path: "/work/example-api", environment: null }]);
     await expect($(".toast")).toHaveText("セッションを始めました。一覧に現れるのを待っています…");
     await expect($(".orca-plus")).toBeDisabled();
-    // The terminal appears in a later read: it is a plain terminal, so its tab is selected and its screen shows.
     const read = await mock("orca_terminal_read", ["$ pwd"]);
     await mock("orca_overview", orcaOverview(sample(), worktrees(), { terminals: [createdTerminal()] }));
     await showAgain();
@@ -898,7 +853,6 @@ describe("orca", () => {
     const create = await mock("orca_terminal_create", holds);
     await plus("example-api", TERMINAL);
     await waitForCalls(create);
-    // The list with the new terminal comes first, and no event comes after the reply.
     await sendStream(streamList(sample(), worktrees(), [createdTerminal()]));
     await release(create, created);
     await expect($('.orca-tabs [data-tab="orca:term_new_sh"] [role="tab"]')).toHaveAttribute("aria-selected", "true");
@@ -943,7 +897,6 @@ describe("orca", () => {
     await plus("example-api", CLAUDE);
     await waitForCalls(start);
     await expect($(".toast")).toBeDisplayed();
-    // Choosing a project drops the wait, and a row that appears later does not take the selection.
     await pickProject("example-app");
     await expect($(".toast")).not.toBeDisplayed();
     await expect($(".orca-plus")).toBeEnabled();
@@ -970,16 +923,13 @@ describe("orca", () => {
   });
 
   it("says the command is missing, and does not read again by the clock", async () => {
-    // The base answer is the one with no orca command.
     await boot({ inbox: inbox(), ...timers({ orcaClock: 250 }) });
     await $("#nav-orca").click();
     await expect($(CARD)).toHaveText(expect.stringContaining("orca コマンドが見つかりません"));
     await expect($(".orca-plus")).toBeDisabled();
-    // The start and showing the screen read; the clock (every 10 seconds on this screen, 250 ms here) reads no more.
     const before = (await callsOf("orca_overview")).length;
     await browser.pause(350);
     expect(await callsOf("orca_overview")).toHaveLength(before);
-    // Showing the screen again looks again.
     await showAgain();
     await waitForCalls("orca_overview", before + 1);
   });
@@ -1003,12 +953,10 @@ describe("orca", () => {
     expect(await count(CARDS)).toBe(1);
     expect(await count(WARN_CARDS)).toBe(0);
     await expect($(`${CARDS} .error-card-log`)).toHaveText("ログを見る");
-    // The clock reads again and fails with the same text: one card, one line of the log.
     const again = await failed();
     await waitForCalls(again);
     expect(await count(CARDS)).toBe(1);
     expect((await logged()).filter((l) => l.message === text)).toEqual([{ level: "error", source: "orca", message: text }]);
-    // A card that was closed is not drawn again by the next failed read.
     await $(`${CARDS} .error-card-close`).click();
     const closed = await failed();
     await waitForCalls(closed);
@@ -1044,7 +992,6 @@ describe("orca", () => {
     await expect($(`${box} .xterm-screen canvas:not(.xterm-link-layer)`)).toExist();
     expect(await count(`${box} .xterm-rows`)).toBe(0);
     expect(await errors()).toEqual([]);
-    // The GPU takes the context away: xterm.js draws with the DOM renderer again, and the screen is still there.
     await browser.execute((selector) => {
       document.querySelector<HTMLCanvasElement>(selector)!.getContext("webgl2")!.getExtension("WEBGL_lose_context")!.loseContext();
     }, `${box} .xterm-screen canvas:not(.xterm-link-layer)`);
@@ -1064,14 +1011,12 @@ describe("orca", () => {
     await select("example-app");
     await expect($(`${box} ${canvas}`)).toExist();
     await browser.execute((selector) => document.querySelector(selector)!.setAttribute("data-mark", "a"), box);
-    // Another terminal takes the pane: the first one waits in the stash, with no WebGL canvas, drawn by the DOM renderer, and with its text.
     await select("example-api");
     await expect($(`${box}:not([data-mark]) ${canvas}`)).toExist();
     const stashed = '#orca-stash .orca-term-box[data-mark="a"]';
     await browser.waitUntil(async () => (await count(`${stashed} .xterm-rows`)) === 1, { timeoutMsg: "the terminal in the stash never went back to the DOM renderer" });
     expect(await count(`#orca-stash ${canvas}`)).toBe(0);
     expect(await $(`${stashed} .xterm-rows`).getText()).toContain("first frame");
-    // Shown again: it has its WebGL canvas again.
     await select("example-app");
     await expect($(`${box}[data-mark="a"] ${canvas}`)).toExist();
     expect(await count(`${box}[data-mark="a"] .xterm-rows`)).toBe(0);
@@ -1084,7 +1029,6 @@ describe("orca", () => {
     await select("example-app");
     await browser.waitUntil(async () => (await screenText()).includes("first frame"), { timeoutMsg: "the first frame never showed" });
     await browser.execute(() => document.querySelector(".orca-term .orca-term-box:not([hidden])")!.setAttribute("data-mark", "same"));
-    // The clock reads again within 10 seconds (the first read of this screen was at its opening).
     const overview = await mock("orca_overview", orcaOverview([...sample(), orcaRow("example-new", "main", "Fresh", { minutes: 1 })], worktrees()));
     await waitForCalls(overview);
     await waitForCount("#orca-feed .orca-active", 4);
@@ -1101,7 +1045,6 @@ describe("orca", () => {
     await mock("orca_overview", orcaOverview([orcaRow("example-api", "main", "Fix the parser")], worktrees()));
     await showAgain();
     await waitForCount("#orca-feed .orca-active", 1);
-    // The project is still selected, with no session left in it.
     await expect($(".orca-empty")).toHaveText("セッションはありません");
     expect(await count(".orca-tabs .orca-tab")).toBe(0);
     await expect($(".orca-term")).not.toBeDisplayed();
@@ -1111,9 +1054,7 @@ describe("orca", () => {
   it("reads everything when the screen is shown, and the clock only the agents of this machine", async () => {
     await openOrca();
     const scopes = async () => (await callsOf("orca_overview")).map((c) => (c as { scope: string }).scope);
-    // The first read and showing the screen.
     expect(await scopes()).toEqual(["full", "full"]);
-    // The clock, within 10 seconds on this screen.
     const overview = await mock("orca_overview", orcaOverview(sample(), worktrees()));
     expect(await waitForCalls(overview)).toEqual([{ scope: "screen", target: null }]);
     await showAgain();
@@ -1134,12 +1075,10 @@ describe("orca", () => {
   it("does not pick another target for a saved one that is gone", async () => {
     await openOrca(orcaOverview([], [], { state: "failed", message: "保存した接続先が見つかりません", target: "Gone", environments: ["Studio"] }));
     await expect($(CARD)).toHaveText("Gone を読み込めませんでした: 保存した接続先が見つかりません");
-    // A target that is not listed is not streamed.
     expect(await callsOf("orca_stream_open")).toEqual([]);
   });
 });
 
-// A-23: the list of projects is closed and opened by a button. Where the button is, what hides with the list, and the width the work pane takes.
 describe("orca: closing the list (A-23)", () => {
   const rect = (selector: string) => browser.execute((q) => {
     const r = document.querySelector(q)!.getBoundingClientRect();
@@ -1154,9 +1093,7 @@ describe("orca: closing the list (A-23)", () => {
     await expect(button).toHaveAttribute("aria-expanded", "true");
     expect(await classOf("#orca-list-toggle")).toContain("icon-btn");
     const [toggle, header] = await Promise.all(["#orca-list-toggle", "#orca-header"].map(rect));
-    // At the left end of the header.
     expect(toggle.left - header.left).toBeLessThan(10);
-    // The button of the tab strip is for the closed list only.
     await expect($(".orca-tabbar .list-toggle")).not.toBeDisplayed();
   });
 
@@ -1169,10 +1106,8 @@ describe("orca: closing the list (A-23)", () => {
     await $("#orca-list-toggle").click();
     await expect($("#orca-list")).not.toBeDisplayed();
     await expect($("#orca-split")).not.toBeDisplayed();
-    // The work pane takes the width up to the green column.
     const [screen, work] = await Promise.all(["#orca", "#orca-work"].map(rect));
     expect(work.left).toBeCloseTo(screen.left, 0);
-    // The button is now at the left end of the tab strip of the pane at the left edge.
     const closed = $(".orca-tabbar .list-toggle");
     await expect(closed).toBeDisplayed();
     await expect(closed).toHaveAttribute("aria-expanded", "false");
@@ -1180,11 +1115,9 @@ describe("orca: closing the list (A-23)", () => {
     const [button, tabs, bar] = await Promise.all([".orca-tabbar .list-toggle", ".orca-tabs", ".orca-tabbar"].map(rect));
     expect(button.left).toBeGreaterThanOrEqual(bar.left);
     expect(button.right).toBeLessThanOrEqual(tabs.left + 1);
-    // The button is at the same x as it was in the header of the open list (both start just right of the green column).
     expect(Math.abs(button.left - openLeft)).toBeLessThanOrEqual(1);
     expect(await browser.execute(() => document.querySelector(".orca-tabbar")!.firstElementChild!.classList.contains("list-toggle"))).toBe(true);
     await expect(closed).not.toHaveAttribute("data-tauri-drag-region");
-    // The green column stays.
     await expect($("#sidebar")).toBeDisplayed();
     await closed.click();
     await expect($("#orca-list")).toBeDisplayed();
@@ -1203,7 +1136,6 @@ describe("orca: closing the list (A-23)", () => {
     await $("#nav-orca").click();
     await expect($("#orca")).toBeDisplayed();
     await expect($("#orca-list")).not.toBeDisplayed();
-    // Nothing is saved: a start gives the open list.
     await openOrca();
     await expect($("#orca-list")).toBeDisplayed();
     await expect($("#orca-list-toggle")).toHaveAttribute("aria-expanded", "true");
@@ -1220,13 +1152,11 @@ describe("orca: closing the list (A-23)", () => {
     await browser.execute(() => (document.activeElement as HTMLElement).click());
     await expect($("#orca-list")).not.toBeDisplayed();
     expect(await browser.execute(() => document.activeElement?.classList.contains("list-toggle"))).toBe(true);
-    // The focus is on the button that is shown, not on the one the press hid.
     expect(await browser.execute(() => (document.activeElement as HTMLElement).offsetParent !== null)).toBe(true);
   });
 });
 
 describe("orca: the divider", () => {
-  // The list pane's share of #orca.
   const share = () => browser.execute(() => document.getElementById("orca-list")!.getBoundingClientRect().width / document.getElementById("orca")!.getBoundingClientRect().width);
   const drag = dragDivider;
   const press = (key: string) =>
@@ -1285,13 +1215,11 @@ describe("orca: projects", () => {
       terminals: [orcaTerminal("example-app", "zsh")],
     });
 
-  // The link under the active sessions (A-8): the projects whose icon is the gray dot, with no session and no terminal, are left out until it is pressed.
   const stoppedLink = () => $("#orca-list .orca-stopped-toggle");
   const stoppedListed = () => browser.execute(() => [...document.querySelectorAll("#orca-stopped .orca-stopped-toggle, #orca-stopped-feed .orca-project-name")].map((n) => n.textContent));
 
   it("leaves out the projects that are not running, and draws under the active sessions a link with their number", async () => {
     await openOrca(withTerminals());
-    // The three agents' sessions and the shell of example-app (a terminal is in the list of the work too, A-8).
     expect(await count("#orca-feed .orca-active")).toBe(4);
     expect(await stoppedListed()).toEqual(["起動していない 1 件"]);
     await expect(stoppedLink()).toHaveAttribute("aria-expanded", "false");
@@ -1303,7 +1231,6 @@ describe("orca: projects", () => {
     await stoppedLink().click();
     await expect(stoppedLink()).toHaveAttribute("aria-expanded", "true");
     expect(await stoppedListed()).toEqual(["起動していないものを隠す", "example-idle"]);
-    // A read of the clock draws the list again, and it stays open.
     const overview = await mock("orca_overview", withTerminals());
     await waitForCalls(overview);
     await settle();
@@ -1332,7 +1259,6 @@ describe("orca: projects", () => {
     await stoppedLink().click();
     await expect($("#orca-stopped-feed")).toBeDisplayed();
     const open = await boxes();
-    // The link stays at the bottom of the list (directly above the dock when shown), the opened projects are under it, and the active sessions are still above.
     const openBottom = open.dock.height > 0 ? open.dock.top : open.list.bottom;
     expect(open.stopped.bottom).toBeLessThanOrEqual(openBottom + 1);
     expect(open.stopped.bottom).toBeGreaterThan(openBottom - 12);
@@ -1351,7 +1277,6 @@ describe("orca: projects", () => {
     expect(open.stopped.height).toBeLessThanOrEqual(open.list.height / 2 + 1);
     expect(open.scrolls).toBe(true);
     expect(open.feed.height).toBeGreaterThan(0);
-    // The scroll is the region's own: the active list does not move with it.
     const moved = await browser.execute(() => {
       const region = document.getElementById("orca-stopped-feed")!;
       const feed = document.getElementById("orca-feed")!;
@@ -1377,9 +1302,7 @@ describe("orca: projects", () => {
     await stoppedLink().click();
     await project("example-idle").click();
     await expect(projectTab("example-idle")).toHaveAttribute("aria-selected", "true");
-    // The selected project is no longer counted as stopped, so the link hides.
     await expect(stoppedLink()).not.toExist();
-    // Another selection puts it back in the stopped list, open as it was.
     await selectProject("example-lib");
     expect(await stoppedListed()).toEqual(["起動していないものを隠す", "example-idle"]);
   });
@@ -1403,7 +1326,6 @@ describe("orca: projects", () => {
   it("does not draw the list again when only the time of activity of a project moved", async () => {
     await openOrca(withTerminals(), timers({ orcaClock: 1000 }));
     await browser.execute(() => document.querySelector("#orca-feed .orca-active")!.setAttribute("data-marker", "kept"));
-    // The clock reads it (every second here).
     const overview = await mock("orca_overview", { ...withTerminals(), projects: withTerminals().projects.map((p) => ({ ...p, atMs: 99_000 })) });
     await waitForCalls(overview);
     await settle();
@@ -1423,7 +1345,6 @@ describe("orca: projects", () => {
         statuses.map((status) => orcaWorktree(`example-${status}`, "main", { status })),
       ),
     );
-    // The icon is the status of each session row in `#orca-feed`, newest first.
     const icons = await browser.execute(() => [...document.querySelectorAll<HTMLElement>("#orca-feed .orca-active .orca-ic")].map((i) => [i.dataset.status, i.getAttribute("aria-label")]));
     expect(icons).toEqual([
       ["working", "作業中"],
@@ -1433,7 +1354,6 @@ describe("orca: projects", () => {
       ["interrupted", "中断"],
       ["done", "完了"],
     ]);
-    // The ring turns.
     const ring = await browser.execute(() => getComputedStyle(document.querySelector("#orca-feed .orca-mark.working")!).animationName);
     expect(ring).toBe("spin");
   });
@@ -1443,7 +1363,6 @@ describe("orca: projects", () => {
     const read = await mock("orca_terminal_read", ["$ ls"]);
     await selectProject("example-app");
     await expect(projectTab("example-app")).toHaveAttribute("aria-selected", "true");
-    // The Claude session first, then the shell of Orca; a tab has its title only.
     expect(await tabTitles()).toEqual(["Write the docs", "zsh"]);
     expect(await count(".orca-tabs .orca-tab-sub")).toBe(0);
     await expect(selectedTab()).toHaveAttribute("title", expect.stringContaining("Write the docs"));
@@ -1451,7 +1370,6 @@ describe("orca: projects", () => {
       ["working", "作業中"],
       ["done", "起動中"],
     ]);
-    // A Claude session is a terminal too.
     await expect($(".orca-term")).toBeDisplayed();
     expect((await waitForCalls(read))[0]).toEqual({ handle: "term_example-app" });
     await tabOf("orca:term_example-app_zsh").$(".orca-tab-btn").click();
@@ -1462,7 +1380,6 @@ describe("orca: projects", () => {
     await expect(selectedTab()).toHaveAttribute("title", expect.stringContaining("zsh"));
   });
 
-  // Where the last tab, the plus and the bar end, and whether the strip of tabs scrolls.
   const edges = () =>
     browser.execute(() => {
       const r = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
@@ -1508,7 +1425,6 @@ describe("orca: projects", () => {
     await select("example-app");
     expect(await tabTitles()).toEqual(["Write the docs", "zsh"]);
     await expect(projectTab("example-app")).toHaveAttribute("aria-selected", "true");
-    // A read that lists the new terminal before the old one does not move the tabs: they stay in the order they were first seen.
     await mock("orca_overview", orcaOverview(sample(), worktrees(), { terminals: [orcaTerminal("example-app", "bash"), orcaTerminal("example-app", "zsh")] }));
     await showAgain();
     await browser.waitUntil(async () => (await tabTitles()).length === 3, { timeoutMsg: "the new terminal never became a tab" });
@@ -1519,7 +1435,6 @@ describe("orca: projects", () => {
   describe("the work (A-8)", () => {
     const THIS = "このマシン";
     const tabId = (repo: string) => claudeTab(repo);
-    // The rows of the work: the tab id, the title, the time, the latest message (null: none), the project and the branch.
     const works = () =>
       browser.execute(() =>
         [...document.querySelectorAll<HTMLElement>("#orca-feed .orca-active")].map((r) => [
@@ -1534,7 +1449,6 @@ describe("orca: projects", () => {
     const pressedWorks = () => browser.execute(() => [...document.querySelectorAll<HTMLElement>("#orca-feed .orca-active")].filter((r) => r.getAttribute("aria-pressed") === "true").map((r) => r.dataset.session));
     const expectPressed = (want: string[]) => browser.waitUntil(async () => JSON.stringify(await pressedWorks()) === JSON.stringify(want), { timeoutMsg: `the marked rows never became ${want.join()}` });
     const activeOf = (repo: string) => $(`#orca-feed .orca-active[data-session="${tabId(repo)}"]`);
-    // Sessions in several projects, a Codex one among them, with the times 3, 8, 40 and 90 minutes ago, and one whose time is unknown; the rows that have no tab are left out.
     const read = () =>
       orcaOverview(
         [
@@ -1569,11 +1483,9 @@ describe("orca: projects", () => {
         [tabId("example-api"), "Fix the parser", "8 分", "どちらにしますか？", "example-api", "feat/x"],
         ["orca:term_example-lib", "Run the tests", "40 分前", null, "example-lib", "fix/y"],
         [tabId("example-db"), "Check the data", "1 時間前", null, "example-db", "main"],
-        // A session whose time is unknown goes last, with no time.
         [tabId("example-web"), "No time yet", "", null, "example-web", "dev"],
       ]);
       expect(await browser.execute(() => [...document.querySelectorAll<HTMLElement>("#orca-feed .orca-active .orca-ic")].map((i) => i.dataset.status))).toEqual(["working", "question", "done", "failed", "working"]);
-      // The lines of a row: the head (icon, title, pencil and time), the latest message, and the foot (AI, project, branch); no latest line when there is none.
       expect(await browser.execute(() => [...document.querySelectorAll("#orca-feed .orca-active")].map((r) => [...r.children].map((c) => c.className.split(" ")[0])))).toEqual([
         ["orca-active-head", "orca-active-latest", "orca-active-foot"],
         ["orca-active-head", "orca-active-latest", "orca-active-foot"],
@@ -1583,7 +1495,6 @@ describe("orca: projects", () => {
       ]);
       expect(await browser.execute(() => [...document.querySelectorAll("#orca-feed .orca-active-foot .orca-worktree-agent")].map((a) => a.getAttribute("aria-label")))).toEqual(["Claude", "Claude", "codex", "Claude", "Claude"]);
       expect(await count("#orca-feed .orca-works-toggle, #orca-feed .orca-tag, #orca-feed .orca-card")).toBe(0);
-      // One step in from the heading, and a row is no card: no border, no ground.
       const look = await browser.execute(() => {
         const rows = document.querySelector<HTMLElement>("#orca-feed .orca-actives")!;
         const row = getComputedStyle(document.querySelector("#orca-feed .orca-active")!);
@@ -1689,7 +1600,6 @@ describe("orca: projects", () => {
         await pencil();
         await opened();
         expect(await fieldState()).toEqual({ value: "Write the docs", selected: [0, "Write the docs".length], focused: true });
-        // The pencil and the field do not select the session.
         expect(await pressedWorks()).toEqual([]);
         await $(field).setValue("My title");
         await browser.keys("Enter");
@@ -1784,7 +1694,6 @@ describe("orca: projects", () => {
         await pencil();
         await opened();
         await $(field).setValue("a b c");
-        // A mark on the element tells a new element from the same one.
         await browser.execute((selector) => {
           const input = document.querySelector<HTMLInputElement>(selector)!;
           input.dataset.mark = "kept";
@@ -1797,12 +1706,10 @@ describe("orca: projects", () => {
           }, field);
         const before = { mark: "kept", value: "a b c", selected: [1, 3], focused: true };
         expect(await kept()).toEqual(before);
-        // A read that changes the row (a new latest message) draws the list again.
         await mock("orca_overview", orcaOverview([orcaRow("example-app", "feat/a", "Write the docs", { latest: "next" }), orcaRow("example-api", "main", "Fix the parser", { group: "waiting" })], worktrees()));
         await browser.waitUntil(async () => (await count("#orca-feed .orca-active-latest")) === 1, { timeoutMsg: "the row was not drawn again" });
         expect(await kept()).toEqual(before);
         expect(await count(field)).toBe(1);
-        // The field still saves and cancels as before: Escape closes it with nothing saved.
         await browser.keys("Escape");
         await browser.waitUntil(async () => (await count(field)) === 0, { timeoutMsg: "Escape did not close the moved field" });
         expect(await callsOf("orca_title_set")).toEqual([]);
@@ -1826,7 +1733,6 @@ describe("orca: projects", () => {
         const shown = await callsOf("orca_titles_forget");
         expect(shown.length).toBeLessThanOrEqual(2);
         for (const call of shown) expect(call).toEqual(sent);
-        // Reads of the list go on (the clock, 1.2 periods of 250 ms twice), and none sends it again.
         await browser.pause(650);
         expect(await callsOf("orca_titles_forget")).toHaveLength(shown.length);
         expect(await titleText()).toEqual(["Mine"]);
@@ -1847,7 +1753,6 @@ describe("orca: projects", () => {
   describe("the worktrees under a stopped project (A-8)", () => {
     it("selects a project that has no session by its worktree's row, and says it has none", async () => {
       await openOrca(orcaOverview([], [orcaWorktree("example-lib", "main")]));
-      // A project with no session is not running, so its rows are under the link (A-8).
       await $("#orca-stopped .orca-stopped-toggle").click();
       const row = $('#orca-stopped-feed .orca-worktree[data-worktree="/work/example-lib"]');
       await expect(row).toHaveAttribute("aria-pressed", "false");
@@ -1867,11 +1772,9 @@ describe("orca: projects", () => {
     await selectProject("example-app");
     const close = await mock("orca_close", null);
     const overview = await mock("orca_overview", withTerminals());
-    // The plain terminal's close button is beside its tab: it does not select it.
     await tabOf("orca:term_example-app_zsh").$(".orca-tab-close").click();
     expect(await waitForCalls(close)).toEqual([{ handle: "term_example-app_zsh", environment: null }]);
     await expect(selectedTab()).toHaveAttribute("title", expect.stringContaining("Write the docs"));
-    // The list is read at once, and the tab leaves when the read no longer holds it.
     await waitForCalls(overview);
     await tabOf(claudeTab("example-app")).$(".orca-tab-close").click();
     expect(await waitForCalls(close, 2)).toEqual([
@@ -1902,12 +1805,10 @@ describe("orca: projects", () => {
     const overview = await mock("orca_overview", withTerminals());
     await tabOf("orca:term_example-app_zsh").$(".orca-tab-close").click();
     await waitForCalls(close);
-    // The list is read again after the failure.
     await waitForCalls(overview);
     await expect($(CARDS)).toBeDisplayed();
     await expect($(CARD)).toHaveText("Orca が時間内に応答しませんでした");
     expect(await tabTitles()).toHaveLength(2);
-    // The button works again.
     await expect(tabOf("orca:term_example-app_zsh").$(".orca-tab-close")).toBeEnabled();
   });
 
@@ -1967,7 +1868,6 @@ describe("orca: projects", () => {
       await selectProject("example-api");
       await mock("orca_terminal_read", ["$"]);
       await browser.pause(300);
-      // Only the terminal shown is read.
       expect((await callsOf("orca_terminal_read")).every((c) => (c as { handle: string }).handle === "term_example-api")).toBe(true);
     });
 
@@ -2026,7 +1926,6 @@ describe("orca: projects", () => {
       await $(".orca-term .orca-term-box:not([hidden]) .xterm-screen").click();
       await browser.keys(["c", "d"]);
       await browser.pause(350);
-      // The project's first tab is the session `sample()` has (its own handle), which is mirrored until the zsh tab is chosen: only the ended terminal's handle must never be read.
       expect((await callsOf(read)).filter((c) => (c as { handle: string }).handle === "term_example-app_zsh")).toEqual([]);
       expect(await callsOf(input)).toEqual([]);
       expect(await count(CARD)).toBe(0);
@@ -2056,7 +1955,6 @@ describe("orca: a saved environment's stream", () => {
   // The calls of a command that takes a channel, with the channel (which cannot cross the driver as it is) as `true`.
   const channelCalls = (command: string) =>
     browser.execute((c) => ((window as unknown as { __e2e_calls__: Record<string, { channel?: unknown }[]> }).__e2e_calls__[c] ?? []).map((call) => ({ ...call, channel: !!call.channel })), command);
-  // The Orca screen with Studio as the target, its list streamed once.
   async function openStudio(rows = sample(), terminals: ReturnType<typeof orcaTerminal>[] = []) {
     await openOrca(orcaOverview([], [], studioOnly));
     await waitForCalls("orca_stream_open");
@@ -2069,12 +1967,9 @@ describe("orca: a saved environment's stream", () => {
     expect(await channelCalls("orca_stream_open")).toEqual([{ environment: "Studio", channel: true }]);
     await sendStream(streamList(sample(), worktrees()));
     await waitForCount("#orca-feed .orca-active", 3);
-    // The row that waits, and the finished one: the first read of Studio (at startup) had no rows, so it first appeared in a later read already stopped.
     await expect($("#nav-orca .nav-count")).toHaveText("2");
-    // The next list replaces it.
     await sendStream(streamList([working("example-app"), finished("example-api")], worktrees()));
     await waitForCount("#orca-feed .orca-active", 2);
-    // The clock reads this screen every 10 seconds (250 ms here); a streamed list is not read.
     const overview = await mock("orca_overview", orcaOverview([], [], studioOnly));
     await browser.pause(350);
     expect(await callsOf(overview)).toEqual([]);
@@ -2097,7 +1992,6 @@ describe("orca: a saved environment's stream", () => {
     expect(viewportOf(call).cols).toBeGreaterThan(20);
     expect(viewportOf(call).rows).toBeGreaterThan(8);
     expect((await channelCalls("orca_stream_terminal"))[0].channel).toBe(true);
-    // No mirror for a streamed terminal.
     expect(await callsOf("orca_terminal_read")).toEqual([]);
     await sendTerm({ kind: "snapshot", data: "$ claude\r\n> Write the docs", cols: 80, rows: 24 });
     await browser.waitUntil(async () => (await screenText()).includes("Write the docs"), { timeoutMsg: "the screen never showed" });
@@ -2119,7 +2013,6 @@ describe("orca: a saved environment's stream", () => {
     await $(".orca-term .orca-term-box:not([hidden]) .xterm-screen").click();
     await browser.keys(["1"]);
     await waitForCalls(input);
-    // Typed while the first send is on its way: they wait for it.
     await browser.keys(["2", "Enter"]);
     await settle();
     expect(await callsOf(input)).toHaveLength(1);
@@ -2127,10 +2020,8 @@ describe("orca: a saved environment's stream", () => {
     await waitForCalls("orca_stream_terminal", 2);
     await release(input, null);
     await browser.waitUntil(async () => (await callsOf(input)).length === 2, { timeoutMsg: "the keys typed before the tab changed were not sent" });
-    // All of them go to the terminal they were typed in, not to the one now shown.
     expect(await callsOf(input)).toEqual([
       { environment: "Studio", handle: "term_example-app", text: "1", viewport: PANE },
-      // The terminal is not shown any more: its keys name no size.
       { environment: "Studio", handle: "term_example-app", text: "2\r", viewport: null },
     ]);
     await release(input, null);
@@ -2147,9 +2038,7 @@ describe("orca: a saved environment's stream", () => {
     await expect($(CARD)).toHaveText("接続先につながっていません");
   });
 
-  // The OSC 52 request of a program (the ESC ] 52 ; target ; base64 BEL), as Claude Code makes it for what its mouse selection covers.
   const osc52 = (text: string, target = "c") => `\x1b]52;${target};${Buffer.from(text).toString("base64")}\x07`;
-  // The streamed terminal of example-app shown, with the clipboard stubbed.
   async function openCopy() {
     await openStudio();
     await selectProject("example-app");
@@ -2217,7 +2106,6 @@ describe("orca: a saved environment's stream", () => {
       });
     });
   const refusals = () => browser.execute(() => (window as unknown as { __e2e_refused__: number }).__e2e_refused__);
-  // A copy event on the terminal shown, as ⌘C makes it (the event holds a stand-in for the clipboard): what was put in it, and whether the page took the copy.
   const copyEvent = () =>
     browser.execute(() => {
       const data: Record<string, string> = {};
@@ -2274,7 +2162,6 @@ describe("orca: a saved environment's stream", () => {
     expect(await copyEvent()).toEqual({ data: {}, taken: false });
   });
 
-  // The terminal of example-app shown and its pane's size (what it subscribed with), with the pane's rows drawn.
   async function openSized() {
     await openStudio();
     await selectProject("example-app");
@@ -2293,7 +2180,6 @@ describe("orca: a saved environment's stream", () => {
     await browser.waitUntil(async () => (await screenText()).includes("from the snapshot"), { timeoutMsg: "the screen never showed" });
     await drawnRows(pane.rows);
     expect(await waitForCalls(claim)).toMatchObject([{ environment: "Studio", handle: "term_example-app", viewport: pane }]);
-    // A snapshot at the pane's size claims nothing.
     await sendTerm({ kind: "snapshot", data: "same size", cols: pane.cols, rows: pane.rows });
     await browser.waitUntil(async () => (await screenText()).includes("same size"), { timeoutMsg: "the screen never showed" });
     await settle();
@@ -2319,7 +2205,6 @@ describe("orca: a saved environment's stream", () => {
     await sendTerm({ kind: "size", mode: "desktop-fit", cols: 0, rows: 0 });
     await drawnRows(pane.rows);
     expect(await waitForCalls(claim)).toMatchObject([{ environment: "Studio", handle: "term_example-app", viewport: pane }]);
-    // Orca has the pane's size now: nothing to claim (a size that is not the pane's is claimed once more, after a second).
     await sendTerm({ kind: "size", mode: "desktop-fit", cols: pane.cols, rows: pane.rows });
     await browser.pause(300);
     expect(await callsOf(claim)).toHaveLength(1);
@@ -2331,14 +2216,12 @@ describe("orca: a saved environment's stream", () => {
     await sendTerm({ kind: "size", mode: "remote-desktop-fit", cols: 90, rows: pane.rows + 5 });
     await drawnRows(pane.rows + 5);
     const claim = await mock("orca_stream_viewport", null);
-    // The list narrows to 15%, so the terminal widens: the pane's size is claimed.
     await dragDivider(0.15);
     const [sent] = await waitForCalls(claim);
     expect(viewportOf(sent).cols).toBeGreaterThan(pane.cols);
     await drawnRows(viewportOf(sent).rows);
     await browser.pause(300);
     const claimed = (await callsOf(claim)).length;
-    // A phone holds it: the pane changes, and the terminal stays at the phone's size.
     await sendTerm({ kind: "size", mode: "mobile-fit", cols: 40, rows: pane.rows + 2 });
     await drawnRows(pane.rows + 2);
     await dragDivider(0.3);
@@ -2353,7 +2236,6 @@ describe("orca: a saved environment's stream", () => {
     const [call] = await waitForCalls("orca_stream_terminal");
     await focusWindow();
     const viewport = await mock("orca_stream_viewport", null);
-    // The list narrows to 15%, so the terminal widens.
     await dragDivider(0.15);
     const [sent] = await waitForCalls(viewport);
     expect(viewportOf(sent).cols).toBeGreaterThan(viewportOf(call).cols);
@@ -2370,11 +2252,9 @@ describe("orca: a saved environment's stream", () => {
     await tabOf("orca:term_example-app_zsh").$(".orca-tab-btn").click();
     expect(await waitForCalls(subscribe)).toMatchObject([{ handle: "term_example-app_zsh" }]);
     expect(await waitForCalls(close)).toEqual([{ environment: "Studio", handle: "term_example-app", generation: expect.any(Number) }]);
-    // Another screen.
     await $("#nav-mail").click();
     await waitForCalls(close, 2);
     expect((await callsOf(close))[1]).toEqual({ environment: "Studio", handle: "term_example-app_zsh", generation: expect.any(Number) });
-    // Back on the screen the stream starts again, and a hidden window ends it. Showing the screen reads the list once with the CLI, which holds what the stream sent.
     await mock("orca_overview", orcaOverview(sample(), worktrees(), { ...studioOnly, terminals: [orcaTerminal("example-app", "zsh")] }));
     await $("#nav-orca").click();
     await waitForCalls(subscribe, 2);
@@ -2390,7 +2270,6 @@ describe("orca: a saved environment's stream", () => {
     await waitForCalls("orca_stream_terminal");
     const close = await mock("orca_stream_terminal_close", null);
     const subscribe = await mock("orca_stream_terminal", null);
-    // The Claude row of the tab shown goes and the project keeps a shell: the tab and its terminal are dropped, with a close of its stream, and the shell is subscribed.
     await sendStream(streamList(sample().slice(1), worktrees(), [orcaTerminal("example-app", "zsh")]));
     expect(await waitForCalls(subscribe)).toMatchObject([{ handle: "term_example-app_zsh" }]);
     expect(await waitForCalls(close)).toEqual([{ environment: "Studio", handle: "term_example-app", generation: expect.any(Number) }]);
@@ -2424,14 +2303,12 @@ describe("orca: a saved environment's stream", () => {
     await mock("orca_overview", orcaOverview(sample(), worktrees(), { environments: ["Studio"] }));
     await showAgain();
     await waitForCalls(close);
-    // An event of the old stream is not drawn.
     await sendStream(streamList([], worktrees()));
     await settle();
     expect(await count("#orca-feed .orca-active")).toBe(3);
   });
 });
 
-// The terminal of the Claude session of example-app (this machine's mirror), shown with the given fixtures; the answer of the command that takes its keys is the returned name.
 async function openTerminal(fixtures: Record<string, unknown> = {}) {
   await openOrca(orcaOverview(sample(), worktrees()), fixtures);
   await mock("orca_terminal_read", ["$ ls"]);
@@ -2441,7 +2318,6 @@ async function openTerminal(fixtures: Record<string, unknown> = {}) {
   return input;
 }
 
-// What xterm.js draws the terminal with (the only one made), and the pane around it.
 const look = () =>
   browser.execute(() => {
     const rows = document.querySelector(".orca-term-box .xterm-rows")!;
@@ -2456,12 +2332,10 @@ const look = () =>
     };
   });
 
-// A-12: this machine's Orca streams its list and its terminals once the owner has paired the app with it; without a pairing, or while its stream cannot connect, the list is read by the clock and the terminals are mirrors.
 describe("orca: this machine's stream once it is paired (A-12)", () => {
   const pairing = { orca_pairing_status: { paired: true } };
   const channelCalls = (command: string) =>
     browser.execute((c) => ((window as unknown as { __e2e_calls__: Record<string, { channel?: unknown }[]> }).__e2e_calls__[c] ?? []).map((call) => ({ ...call, channel: !!call.channel })), command);
-  // The Orca screen of this machine with its list streamed once; `fixtures` is added to the paired one.
   async function openPaired(fixtures: Record<string, unknown> = {}) {
     await openOrca(orcaOverview([], []), { ...pairing, ...fixtures });
     await waitForCalls("orca_stream_open");
@@ -2577,7 +2451,6 @@ describe("orca: this machine's stream once it is paired (A-12)", () => {
 });
 
 describe("orca: terminal keys", () => {
-  // A keydown on the terminal shown, as the key event xterm.js listens for.
   const press = (init: KeyboardEventInit) =>
     browser.execute(
       (id, i) => {
@@ -2595,7 +2468,6 @@ describe("orca: terminal keys", () => {
   });
 });
 
-// A-20: the fonts chosen in the settings.
 describe("orca: the fonts of the screens (A-20)", () => {
   const menlo = fontSettings({ orcaWork: { family: "Menlo", size: 18 } });
 
@@ -2634,7 +2506,6 @@ describe("orca: the fonts of the screens (A-20)", () => {
     expect(await browser.execute(() => getComputedStyle(document.getElementById("orca-list")!).fontFamily)).toContain("Menlo");
   });
 
-  // The family and the size (in pixels) the page draws the element `id` with.
   const drawn = (id: string) =>
     browser.execute((i) => {
       const style = getComputedStyle(document.getElementById(i)!);
@@ -2647,7 +2518,6 @@ describe("orca: the fonts of the screens (A-20)", () => {
     await browser.waitUntil(async () => (await drawn("orca-work")).size === "21px", { timeoutMsg: "the work pane never took the size" });
     expect((await drawn("orca-work")).family).toContain("Menlo");
     expect(await drawn("orca-files")).toEqual(await drawn("orca-work"));
-    // The heading of the file pane is 12px of its own: 12 * 21 / 14.
     expect((await drawn("orca-files-title")).size).toBe("18px");
     expect(await drawn("orca-list")).toMatchObject({ size: "14px" });
     expect((await drawn("orca-list")).family).not.toContain("Menlo");
@@ -2664,14 +2534,12 @@ describe("orca: the fonts of the screens (A-20)", () => {
   it("draws the work pane with the family of the whole app when none is chosen for it, and not its size", async () => {
     await openOrca(orcaOverview(sample(), worktrees()), { font_settings: fontSettings({ app: { family: "Menlo", size: 20 } }) });
     await browser.waitUntil(async () => (await drawn("orca-work")).family.includes("Menlo"), { timeoutMsg: "the work pane never took the family of the app" });
-    // The size of the whole app does not reach a place.
     expect((await drawn("orca-work")).size).toBe("14px");
     expect((await drawn("orca-list")).family).toContain("Menlo");
   });
 });
 
 describe("orca: the terminal colors (A-14, A-15)", () => {
-  // The light theme is on a cream ground, the dark one on a dark violet.
   const light = { pane: "rgb(253, 246, 227)", color: "rgb(101, 123, 131)" };
   const dark = { pane: "rgb(40, 42, 54)", color: "rgb(248, 248, 242)" };
   const chosen = terminalThemes({ light: "One Light", dark: "Dracula" });
@@ -2704,7 +2572,6 @@ describe("orca: the terminal colors (A-14, A-15)", () => {
     expect(await waitForCalls(set)).toEqual([{ selection: { light: "One Light", dark: "Ghostty Default Style Dark", appearance: "system" } }]);
     await $("#nav-orca").click();
     await browser.waitUntil(async () => (await look()).pane === "rgb(16, 32, 58)", { timeoutMsg: "the terminal never took the chosen theme" });
-    // The theme of the other appearance is unchanged.
     await setDark(false);
     await browser.waitUntil(async () => (await look()).pane === light.pane, { timeoutMsg: "the terminal never took the light theme" });
   });
@@ -2714,7 +2581,6 @@ describe("orca: the terminal colors (A-14, A-15)", () => {
     await setDark(true);
     await browser.waitUntil(async () => (await look()).pane === light.pane, { timeoutMsg: "the terminal never took the light theme" });
     expect(await colorsNow()).toEqual(light);
-    // A change of the system's appearance does not move it, and the pane keeps its ground.
     await setDark(false);
     await setDark(true);
     expect(await colorsNow()).toEqual(light);
@@ -2760,7 +2626,6 @@ describe("orca: files on a terminal (A-10)", () => {
   const area = ".orca-term";
   const inputs = (command: string) => callsOf(command).then((calls) => calls.map((c) => (c as { text: string }).text));
 
-  // The screen with the terminal of the project example-app shown: the mirror of this machine, else the stream of Studio.
   async function openMirror() {
     await openOrca(orcaOverview(sample(), worktrees(), { terminals: [orcaTerminal("example-app", "zsh")] }));
     await mock("orca_terminal_read", ["$"]);
@@ -2852,7 +2717,6 @@ describe("orca: files on a terminal (A-10)", () => {
     expect(await fire("dragover", "document", [image()])).toBe(true);
     expect(await fire("drop", "document", [image()])).toBe(true);
     expect(await fire("drop", "#orca-feed", [image()])).toBe(true);
-    // A drag that holds no file is not touched.
     expect(await fire("drop", "document", [])).toBe(false);
     expect(await browser.execute(() => location.href)).toBe(before);
     expect(await callsOf(attach)).toEqual([]);

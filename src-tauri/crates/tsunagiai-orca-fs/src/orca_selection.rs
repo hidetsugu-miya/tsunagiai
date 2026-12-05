@@ -1,8 +1,4 @@
-//! The last selected project (none when the tabs are open and none is selected), and the projects open as tabs, on the Orca development screen (A-8, #1786, A-57).
-//!
-//! Kept in `orca-selection.json` in the app config directory via `write_atomic`, so restarting the app restores the last chosen project when it still exists, and the project tabs of the upper row with it.
-//! A file that an older version wrote has no list of open projects: it is read as an empty one.
-//! A file that is missing, cannot be read, or does not hold a valid selection gives `None`, and the next save replaces it. A file that an older version wrote for a running plugin (`"kind": "plugin"`, A-51, retired) is not a valid selection: it gives `None` too.
+//! A file that an older version wrote for a running plugin (`"kind": "plugin"`, A-51, retired) is not a valid selection: it gives `None`, and the next save replaces it.
 
 use std::{
     path::Path,
@@ -17,12 +13,9 @@ use ts_rs::TS;
 use crate::{accounts::write_atomic, auth::config_dir};
 
 const FILE: &str = "orca-selection.json";
-/// Characters of an environment name or a project key.
 const NAME_LIMIT: usize = 256;
-/// Projects that can be open as tabs at once.
 const OPEN_LIMIT: usize = 64;
 
-/// A project with its place: `None` for this machine, `Some(name)` for a saved environment.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(any(test, feature = "test-helpers"), derive(TS))]
 #[cfg_attr(any(test, feature = "test-helpers"), ts(export, export_to = crate::BINDINGS))]
@@ -32,7 +25,6 @@ pub struct OrcaProjectRef {
     pub project_key: String,
 }
 
-/// What was last selected on the development screen (A-8): a project (with its place; none when no tab is selected), and the projects open as tabs of the upper row (A-57), in their order.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(any(test, feature = "test-helpers"), derive(TS))]
 #[cfg_attr(any(test, feature = "test-helpers"), ts(export, export_to = crate::BINDINGS))]
@@ -44,7 +36,6 @@ pub struct OrcaProjectRef {
 pub enum OrcaSelection {
     Project {
         environment: Option<String>,
-        /// The project selected; `None` when the tabs are open and none is selected.
         #[serde(default)]
         project_key: Option<String>,
         /// The tabs of the upper row (A-57). A file of an older version has none.
@@ -125,7 +116,6 @@ fn set(dir: &Path, selection: Option<OrcaSelection>) -> Result<(), String> {
     Ok(())
 }
 
-/// The last selected project on the Orca development screen (A-8, #1786).
 #[tauri::command]
 pub async fn orca_selection_get(app: AppHandle) -> Result<Option<OrcaSelection>, String> {
     let dir = config_dir(&app)?;
@@ -134,7 +124,6 @@ pub async fn orca_selection_get(app: AppHandle) -> Result<Option<OrcaSelection>,
         .map_err(|e| e.to_string())
 }
 
-/// Saves the last selected project on the Orca development screen, or clears it when `selection` is `None` (A-8, #1786).
 #[tauri::command]
 pub async fn orca_selection_set(
     app: AppHandle,
@@ -252,7 +241,6 @@ mod tests {
     #[test]
     fn setting_none_clears_the_saved_selection() {
         let dir = temp_dir("clear");
-        // Clearing when no file exists is a no-op.
         set(&dir, None).unwrap();
         assert_eq!(load(&dir), None);
 

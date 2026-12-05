@@ -1,30 +1,21 @@
-// The emoji picker under the "add a reaction" button of a message (S-25): a search field, then the emoji the user reacted with most (よく使う), the workspace's custom emoji (S-26) and the standard emoji.
-// Rust lists the emoji (`slack_emoji_catalog`); the list is kept here per workspace for an hour, in memory only, so it is not asked for again each time the picker opens.
-// Rust gives the names of the most used ones (`slack_emoji_frequent`) at each opening, and the cells of that section are made from the list with them.
-// The images of the custom emoji are fetched for the cells that are in view only, as they scroll in.
-// The cells of a workspace are made once with its list and kept with it, so that opening the picker again makes none.
 import type { EmojiCatalog } from "./bindings/EmojiCatalog";
 import { composing, tag } from "./dom.js";
 import { showFailure } from "./error-card.js";
 import { invoke } from "./ipc.js";
 import { closeMenu, showMenu } from "./menu.js";
 
-// An emoji chosen in the picker: Slack's name of it, what a reaction draws (the Unicode emoji, or `:name:` for a custom one) and, for a custom emoji, its image address (as `Reaction` has them).
 export type PickedEmoji = { name: string; emoji: string; image: string | null };
 
 export type PickerOptions = {
   onPick: (picked: PickedEmoji) => void;
-  // Fetches the images of these slots (the address and the node waiting for it) and paints them (`loadIcons` of slack-view).
   loadImages: (images: { url: string; node: HTMLElement }[]) => unknown;
 };
 
-// How long a workspace's list is kept (Rust keeps the custom emoji for as long).
+// Rust keeps the custom emoji for as long.
 const CATALOG_TTL = 60 * 60 * 1000;
 
-// How many cells よく使う holds (8 in a row, 3 rows).
 const FREQUENT_MAX = 24;
 
-// The cells of one section: the grid, which is moved from one picker to the next, and the cells with their names in lower case.
 type Cell = { name: string; node: HTMLElement };
 type Part = { grid: HTMLElement; cells: Cell[] };
 type Built = { custom: Part; standard: Part; byName: Map<string, PickedEmoji> };
@@ -38,7 +29,6 @@ function partOf(list: PickedEmoji[]): Part {
   return { grid, cells };
 }
 
-// The workspace's cells are made once, with the list: opening the picker again moves the grids and makes no cell.
 function catalogOf(teamId: string) {
   const kept = catalogs.get(teamId);
   if (kept && Date.now() - kept.at < CATALOG_TTL) return kept.got;
@@ -65,7 +55,7 @@ function catalogOf(teamId: string) {
   return entry.got;
 }
 
-// Forgets the lists of every workspace: a token was pasted again or a workspace was removed, so what Rust lists may differ now.
+// A token was pasted again or a workspace was removed, so what Rust lists may differ now.
 export function forgetEmojiCatalogs() {
   catalogs.clear();
 }
@@ -82,7 +72,6 @@ function cellOf(picked: PickedEmoji) {
     return cell;
   }
   cell.dataset.image = picked.image;
-  // The image is put here once it is fetched (`awaitEmoji` of slack-view, asked when the cell comes into view).
   const slot = tag("span", "reaction-emoji");
   slot.dataset.emojiImage = picked.image;
   cell.append(slot);
@@ -96,10 +85,9 @@ function sectionOf(title: string) {
   return { section, heading, cells: [] as Cell[] };
 }
 
-// The observer of the picker that is open: the next opening ends it (cells of the grids are moved to the next picker).
+// The next opening ends it, because the cells of the grids are moved to the next picker.
 let watching: IntersectionObserver | null = null;
 
-// Opens the picker under `anchor`. A pick closes it and calls `onPick`; Escape and a press elsewhere close it (`menu.ts`).
 export function openEmojiPicker(anchor: Element, teamId: string, options: PickerOptions) {
   const pop = tag("div", "menu menu-searchable emoji-pop");
   pop.setAttribute("role", "dialog");
@@ -120,7 +108,7 @@ export function openEmojiPicker(anchor: Element, teamId: string, options: Picker
   scroll.append(...sections.map((s) => s.section), status, none);
   pop.append(input, scroll);
 
-  // The custom cells whose images are asked for, a little after they come into view (one request for the cells of a scroll).
+  // Asked a little after they come into view, so a scroll makes one request.
   let wanted: { url: string; node: HTMLElement }[] = [];
   let timer: number | undefined;
   watching?.disconnect();
@@ -156,7 +144,6 @@ export function openEmojiPicker(anchor: Element, teamId: string, options: Picker
     for (const { node } of part.cells) if (node.dataset.image && (node.firstElementChild as HTMLElement | null)?.dataset.emojiImage) observer.observe(node);
   };
 
-  // The cells the text leaves: a part of the name, case ignored. A section with none is hidden. Only a cell whose state changes is written.
   const filter = () => {
     const q = input.value.trim().toLowerCase();
     for (const s of sections) {

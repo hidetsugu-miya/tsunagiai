@@ -1,11 +1,8 @@
-// The page of the window of a tab (A-46; `popout.html`, made by `orca_popout_open` of `orca_popout.rs`): a header with the tab's icon and name, the pin and the button that puts the tab back in its pane, and the tab under it.
-// It is a page of its own, since `index.html` would start every screen again and answer the questions of the screen bridge twice. It loads only what draws a terminal (`orca-terminal.ts`), and the window has no permission of its own: what it does goes through the commands `orca_popout_*`.
-// What the tab shows comes from Rust (`orca_popout_attach`) and again each time the Orca screen knows more of the tab (the channel it gives); the red button of the window is not here: Rust stops it and asks the Orca screen to close the tab,
-// except for a file, whose text and save this page holds: Rust tells this page (the channel), which closes the file as the × of a pane does and then asks for the close (`orca_popout_close`).
-// A kind of tab that this page can show has a function in `shows`; the terminal of a Claude session and of a plain terminal is shown as the Orca screen shows it (the owner of its terminals is this window), with the font and the colors the settings give the terminals.
-// A diff, a definition and a database tab (A-24, A-34, A-43) are opened here with the modules of the Orca screen, from the conditions of the tab (the file of the difference and its commit, the question of the definition, the table with its tab, page and SQL); a diff is read again by the clock too, and a place that a definition tab opens is shown by the Orca screen in its own pane.
-// A task of the Todo screen (T-11) is drawn here by `ts/todo-window.ts`: the detail of the Todo screen, which reads and writes the task through the `todoist_*` commands.
-// A file (A-18, A-29) is opened here with the editor of the Orca screen (`ts/orca-editor.ts`), read from the disk again: nothing of the editor it left (the undo history, the scroll, the caret) comes with it. Its disk is read by the clock (the watch of the disk belongs to the Orca screen), its language server is the one that screen started, and what its editor opens next (a definition, A-34) is shown by the Orca screen in its own pane (`orca_popout_definition`).
+// A-46: a page of its own, since `index.html` would start every screen again and answer the questions of the screen bridge twice.
+// It loads only what draws a terminal, and the window has no permission of its own: what it does goes through the commands `orca_popout_*`.
+// The red button is not handled here: Rust stops it and asks the Orca screen to close the tab, except for a file, whose text and save this page holds.
+// A file is read from the disk again: nothing of the editor it left (the undo history, the scroll, the caret) comes with it. Its disk is read by the clock, because the watch of the disk belongs to the Orca screen.
+// A place that a definition tab opens (A-34) is shown by the Orca screen in its own pane (`orca_popout_definition`).
 import type { OrcaTermPath } from "./bindings/OrcaTermPath";
 import type { PopoutPage } from "./bindings/PopoutPage";
 import type { PopoutTab } from "./bindings/PopoutTab";
@@ -55,12 +52,10 @@ const GROUP_MODES: readonly [FilesMode, string, string][] = [
   ["todo", "Todo", TODO_SVG],
 ];
 
-// The tab the window shows now, as the screen last said it.
 let current: PopoutTab | null = null;
-// A worktree picked in the branch list of the right pane (A-25), kept for this window until another project or target is shown.
 let pickedWorktree: FilesContext | null = null;
 
-// A failure is written to the log and shown as a card (A-28), as `error-card.ts` does for the screens (which is not loaded here).
+// `error-card.ts` is not loaded in this page, so a failure is written to the log and shown as a card here (A-28).
 function fail(e: unknown) {
   const text = String(e);
   invoke("log_write", { level: "error", source: "orca-popout", message: text }).catch(() => {});
@@ -78,7 +73,6 @@ function fail(e: unknown) {
   $("error-cards").prepend(card);
 }
 
-// The kinds of tab this page shows.
 const shows: { [K in PopoutTab["content"]["kind"]]: (tab: PopoutTab & { content: { kind: K } }) => void } = {
   claude: (tab) => showTerminal(tab),
   terminal: (tab) => showTerminal(tab),
@@ -129,7 +123,7 @@ const shows: { [K in PopoutTab["content"]["kind"]]: (tab: PopoutTab & { content:
   },
 };
 
-// The diff, the definition or the database tab that this page opened from the conditions of its tab: it is opened again only when the tab's conditions are other than the ones it was opened with (the screen gives the tab at each change of its name or status too).
+// It is opened again only when the tab's conditions are other than the ones it was opened with, because the screen gives the tab at each change of its name or status too.
 let opened: { key: string; id: string; close: (id: string) => void } | null = null;
 
 function showDocument(tab: PopoutTab, open: () => string, close: (id: string) => void, show: (placements: { id: string; host: HTMLElement }[]) => void) {
@@ -142,7 +136,6 @@ function showDocument(tab: PopoutTab, open: () => string, close: (id: string) =>
   show([{ id: opened.id, host: $("popout-file") }]);
 }
 
-// The body is the terminal, the editor (a file, a diff, a definition, a database), the detail of a task, the detail of a mail thread, or a group's work-pane tree.
 function showBody(shown: "term" | "file" | "todo" | "mail" | "group") {
   $("popout-term").hidden = shown !== "term";
   $("popout-file").hidden = shown !== "file";
@@ -166,7 +159,7 @@ function showTerminal(tab: PopoutTab & { content: { kind: "claude" | "terminal" 
   showTerminals([{ id: handle, source, host: $("popout-term") }], handle, OWNER);
 }
 
-// A `file:` link ⌘+clicked in a terminal (A-8, A-46, #1692, #1796): Rust gives its path inside the worktree of the terminal; outside the worktree, this machine opens via `orca_link_open`, and a saved environment opens HTML links via `orca_remote_html_open` while refusing non-HTML links. Inside the worktree, an HTML file (`.html` or `.htm`) opens in the default browser (A-31), and any other file opens in the main window's work pane (`orca_popout_open_file`).
+// Outside the worktree, a saved environment opens only HTML links (`orca_remote_html_open`) and refuses the others (#1692, #1796).
 async function openTerminalLink(source: TermSource, uri: string) {
   const { path, environment } = source;
   let relative: string;
@@ -186,7 +179,6 @@ async function openTerminalLink(source: TermSource, uri: string) {
   else await invoke("orca_popout_open_file", { path, relative });
 }
 
-// A plain-text file path in a popped-out terminal (A-8, A-46, #1759, #1796).
 async function openTerminalPath(source: TermSource, target: OrcaTermPath, action: TermPathAction) {
   if (target.kind === "outside") {
     if (target.html) await invoke("orca_remote_html_open", { path: target.path, environment: source.environment });
@@ -200,7 +192,6 @@ async function openTerminalPath(source: TermSource, target: OrcaTermPath, action
   }
 }
 
-// The icon of the header: the one the tab has in its pane.
 function iconOf(tab: PopoutTab) {
   const { content } = tab;
   if (content.kind === "file") return content.server === null ? fileIcon() : lockIcon();
@@ -269,7 +260,6 @@ function drawModeButtons() {
   }
 }
 
-// The newest Todo list load in this window's right pane: an older answer is dropped.
 let popoutTodoSeq = 0;
 
 function applyPopoutTodo(data: Todo) {
@@ -280,7 +270,6 @@ function applyPopoutTodo(data: Todo) {
   drawOrcaTodoList();
 }
 
-// Loads Todoist tasks for the right pane's Todo mode (A-49): reads the cache first for fast display (and quietly on updates or visibility return), then fetches live tasks when opening the mode.
 async function loadPopoutTodo(cachedOnly: boolean) {
   if (!screenOn("todo")) return;
   const seq = ++popoutTodoSeq;
@@ -335,7 +324,6 @@ function closeRightPane(from: FilesMode) {
   document.querySelector<HTMLElement>(`#popout-modes .orca-tab-mode[data-mode="${from}"]`)?.focus({ preventScroll: true });
 }
 
-// Draws the header, and the tab under it.
 function draw(tab: PopoutTab) {
   current = tab;
   $("popout-icon").replaceChildren(iconOf(tab));
@@ -346,10 +334,8 @@ function draw(tab: PopoutTab) {
   syncRightPane();
 }
 
-// The font and the colors that the Orca screen gives its terminals (A-14, A-20), read again each time the page is made.
 async function drawLook() {
   const [themes, fonts, editor] = await Promise.all([invoke("terminal_themes"), invoke("font_settings"), invoke("editor_settings")]);
-  // The editor of a file takes the wait of its save and its font (A-18, A-20) as the Orca screen gives them.
   setAutosaveMs(editor.autosaveMs);
   const root = document.documentElement.style;
   if (fonts.editor.family) root.setProperty("--editor-family", `${JSON.stringify(fonts.editor.family)}, ui-monospace, Menlo, monospace`);
@@ -366,14 +352,12 @@ async function drawLook() {
   applyTerminalFont({ family: pick.family, size: pick.size });
 }
 
-// The red button: a file (or group window with open editors) is closed here as the × of a pane closes it (its typing saved first), and a save that fails keeps the window, with its message.
 async function closeWindow() {
   if (current?.content.kind === "file" && !(await closeFile(current.tab))) return;
   if (current?.content.kind === "group" && !(await cleanupGroup())) return;
   invoke("orca_popout_close").catch(fail);
 }
 
-// The button at the right end. A file is saved first and closed here, and a save that failed or was refused keeps it in the window; the screen then opens it again in its pane. When the screen cannot be asked, the file is opened here again.
 async function restore() {
   const tab = current;
   if (tab?.content.kind === "group") {
@@ -553,7 +537,6 @@ async function init() {
       };
     },
   });
-  // What a definition tab opens, and a connection that a database tab found lost, are the screen's to show (A-46): the window tells it (or opens locally in a group window).
   initDefinition({
     open: (place) => {
       if (current?.content.kind === "group") return openGroupPlace(place);
@@ -562,7 +545,6 @@ async function init() {
   });
   const lost = (connection: string, error: string) => void invoke("orca_popout_lost", { connection, error }).catch(fail);
   initDatabaseTabs({ lost });
-  // A read of the tables for the completion of a SQL tab failed (D-6): the screen asks Rust whether it closed the connection, and closes its tabs when it did.
   onSchemaFailed(lost);
   setCsvReport({ saved: (text) => toast(text), failed: fail });
   setCopy(async (text) => {
@@ -572,7 +554,7 @@ async function init() {
       fail(e);
     }
   });
-  // The files, the diffs and the right pane are read again by the clock while the window is seen, and once when it is seen again (the main screen does the same, A-18). In files mode, the clock refreshes only git change marks (`rereadChanges`) instead of re-listing every open folder; focus return reloads the tree.
+  // In files mode, the clock refreshes only git change marks (`rereadChanges`) instead of re-listing every open folder; focus return reloads the tree.
   const reread = () => {
     if (document.hidden) return;
     refreshEditors();
@@ -596,7 +578,6 @@ async function init() {
       fail(e);
     });
   };
-  // A window made again when the app started may be pinned already (A-46, #1895).
   try {
     pin.setAttribute("aria-pressed", String(await invoke("orca_popout_pinned")));
   } catch (e) {
@@ -617,13 +598,12 @@ async function init() {
       }
       return;
     }
-    // The screen has read the tasks (T-11, A-49): the window of a task reads what that read kept, a right pane that shows Todo does so only while the window is seen (the visibilitychange below reads when it is seen again), and any other window does nothing.
+    // A right pane that shows Todo reads only while the window is seen: the visibilitychange below reads when it is seen again (T-11, A-49).
     if (page.kind === "todoRead") {
       if (current?.content.kind === "todo") rereadTodo();
       else if (!document.hidden && hasRightPane(current) && orcaTodoShown()) void loadPopoutTodo(true);
       return;
     }
-    // The same tab again is no news: nothing is drawn and no Todo is read.
     if (JSON.stringify(page.tab) === JSON.stringify(current)) return;
     draw(page.tab);
     if (!document.hidden && hasRightPane(current) && orcaTodoShown()) void loadPopoutTodo(true);

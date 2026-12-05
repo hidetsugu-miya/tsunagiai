@@ -1,5 +1,3 @@
-// The page of the window of a mail thread (M-15; Rust: `orca_popout.rs`, the page: `ts/popout.ts`): the detail of one mail thread, drawn into `#popout-mail > #thread`.
-// Reads the thread (`thread_held`, `thread`, `thread_refresh`), marks unread threads read (`set_read`), summarizes with Claude (`claude_status`, `claude_summarize_mail`), creates a Todoist task (`todoist_task_from_mail`), replies with attachments (`send_mail`, `mail_attach_pick`, `mail_attach_check`), and closes the window on trash/archive (`trash`, `archive`, then `orca_popout_close`).
 import type { ThreadDetail } from "./bindings/ThreadDetail";
 import { $ } from "./dom.js";
 import { logError } from "./error-card.js";
@@ -10,7 +8,6 @@ import { loadingMessage, makeMailTodo, type OpenThread, renderMessage } from "./
 import { bindReply, initReply, resetReply, type ReplyTarget } from "./mail-reply.js";
 import { clearSummary, initSummary, renderSummary, summaryPressed } from "./mail-summary.js";
 
-// What the page of the window gives: a failure to show, the subject to put in the header, and the end of the window (trashed or archived).
 export interface MailWindowPage {
   fail: (e: unknown) => void;
   named: (name: string) => void;

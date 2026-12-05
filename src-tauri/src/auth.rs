@@ -9,7 +9,6 @@ use crate::{
     gmail::{self, HeldThreads, InlineCache, SyncState},
 };
 
-/// Removes an account from tsunagiai: revokes its grant at Google and drops every trace of it kept here.
 #[tauri::command]
 pub async fn remove_account(
     app: AppHandle,
@@ -37,7 +36,6 @@ pub async fn remove_account(
                     [gmail::CACHE_FILE, calendar::CACHE_FILE]
                         .into_iter()
                         .try_for_each(|file| disk_cache::remove(dir, file))?;
-                    // And the calendars the account had chosen to show.
                     calendar::forget_selection(dir, &account)
                 })
             })

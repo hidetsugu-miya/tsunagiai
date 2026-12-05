@@ -2,6 +2,5 @@
 
 /**
  * An attached file of a thread's message. `thumb_url` is set only for an image Slack serves a 360px preview of;
- * `permalink` opens the file in Slack.
  */
 export type ThreadFile = { id: string, name: string, mimetype: string, thumbUrl: string | null, permalink: string | null, };

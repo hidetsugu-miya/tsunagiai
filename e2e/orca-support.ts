@@ -6,8 +6,6 @@ import type { OrcaCommitFiles } from "../ts/bindings/OrcaCommitFiles";
 import type { OrcaCommitList } from "../ts/bindings/OrcaCommitList";
 import type { OrcaDiffRow } from "../ts/bindings/OrcaDiffRow";
 import type { OrcaFileDiff } from "../ts/bindings/OrcaFileDiff";
-// What the two specs of the Orca screen share (`specs/orca.e2e.ts` and `specs/orca-files.e2e.ts`): the sample list, how the screen is opened, and how its tabs, projects and menus are found.
-// A helper that only one of them uses stays in that spec. The mocks stay in `support.ts`; `orcaOverview` and `streamList` here put each item where the list was read from, on top of those of `support.ts`.
 import type { OrcaLocal } from "../ts/bindings/OrcaLocal";
 import type { OrcaOverview } from "../ts/bindings/OrcaOverview";
 import type { OrcaRow } from "../ts/bindings/OrcaRow";
@@ -24,9 +22,8 @@ import type { PaneLayout } from "../ts/bindings/PaneLayout";
 import type { PaneNode } from "../ts/bindings/PaneNode";
 import { boot, count, inbox, mock, onceId, orcaOverview as readOf, orcaRow, orcaWorktree, streamList as streamOf, textsOf, waitForCalls, waitForCount } from "./support";
 
-// A finished agent has one stop time that every read of it repeats, as Orca's `updatedAt` does (A-6: a stopped row with a newer time is a new notice), so the done row of `sample` keeps its time.
+// A finished agent has one stop time that every read of it repeats, as Orca's `updatedAt` does: a stopped row with a newer time is a new notice (A-6).
 const DONE_AT = Date.now() - 18 * 60_000 - 5_000;
-// A running, a waiting and a done agent, and a second running one that has no pane (its session has no tab). Each has its own project (`proj_{repo}`).
 export const sample = () => [
   orcaRow("example-app", "feat/a", "Write the docs", { minutes: 2 }),
   orcaRow("example-api", "main", "Fix the parser", { group: "waiting", minutes: 5 }),
@@ -35,47 +32,39 @@ export const sample = () => [
 ];
 export const worktrees = () => [orcaWorktree("example-app", "feat/a"), orcaWorktree("example-api", "main")];
 
-// Rust says where each item of a list is (`environment`: the name of the saved environment the list was read from, none for this machine). An item that names no place is put in `environment`; one that names it (null: this machine's) stays.
 const placed = <T extends { environment?: string | null }>(items: T[], environment: string | null): T[] => (environment === null ? items : items.map((item) => (item.environment === undefined ? { ...item, environment } : item)));
 
-// `orcaOverview` of `support.ts`, with every item put where the target is, as Rust does.
 export const orcaOverview = (rows: OrcaRow[], worktrees: OrcaWorktree[] = [], extra: Partial<OrcaOverview> = {}): OrcaOverview => {
   const read = readOf(rows, worktrees, extra);
   const at = read.target;
   return { ...read, rows: placed(read.rows, at), worktrees: placed(read.worktrees, at), projects: placed(read.projects, at), terminals: placed(read.terminals, at) };
 };
 
-// `streamList` of `support.ts`, with every item put in the saved environment that streams it (`Studio`, as the specs stream it), as Rust does; `null` is this machine's Orca (A-12), whose items name no place.
 export const streamList = (rows: OrcaRow[], worktrees: OrcaWorktree[] = [], terminals: OrcaTerminal[] = [], environment: string | null = "Studio"): OrcaStreamEvent => {
   const event = streamOf(rows, worktrees, terminals);
   if (event.kind !== "list") return event;
   return { ...event, rows: placed(event.rows, environment), worktrees: placed(event.worktrees, environment), projects: placed(event.projects, environment), terminals: placed(event.terminals, environment) };
 };
 
-// The list `read` with the projects of `repos` (and their rows, worktrees and terminals) on this machine, while the rest of it stays where it is: a list of a saved environment that holds this machine's items too.
 export const onThisMachine = (read: OrcaOverview, ...repos: string[]): OrcaOverview => {
   const keys = repos.map((repo) => `proj_${repo}`);
   const move = <T extends { environment?: string | null }>(items: T[], keyOf: (item: T) => string): T[] => items.map((item) => (keys.includes(keyOf(item)) ? { ...item, environment: null } : item));
   return { ...read, rows: move(read.rows, (r) => r.projectKey), worktrees: move(read.worktrees, (w) => w.projectKey), projects: move(read.projects, (p) => p.key), terminals: move(read.terminals, (t) => t.projectKey) };
 };
 
-// `local` of `orca_overview` (A-6, A-33): this machine's lists beside those of a saved environment, which has its own state. Its items name no place (this machine's); `extra` gives another state or lists.
 export const beside = (rows: OrcaRow[], worktrees: OrcaWorktree[] = [], extra: Partial<OrcaLocal> = {}): OrcaLocal => {
   const { state, message, rows: held, worktrees: trees, projects, terminals } = readOf(rows, worktrees);
   return { state, message, rows: held, worktrees: trees, projects, terminals, ...extra };
 };
 
-// A saved environment as the target: its list is streamed.
 export const studio = { target: "Studio", environments: ["Studio", "Lab"] };
 
-// The app with `value` as what Orca answers, and the Orca screen open.
 export async function openOrca(value = orcaOverview(sample(), worktrees()), fixtures: Record<string, unknown> = {}) {
   await boot({ inbox: inbox(), orca_overview: value, ...fixtures });
   await $("#nav-orca").click();
   await expect($("#orca")).toBeDisplayed();
 }
 
-// Leaves the Orca screen and shows it again: showing the screen reads the list (with the environments), whatever read is on its way.
 export async function showAgain() {
   await $("#nav-mail").click();
   await $("#nav-orca").click();
@@ -83,12 +72,11 @@ export async function showAgain() {
 }
 
 export const selectedTab = () => $('.orca-tabs [role="tab"][aria-selected="true"]');
-// The message of each session tab is the `title` of its button, and a document tab (or a session tab with no project badge) draws it in `.orca-tab-title` (A-57, #2005).
 export const tabTitles = () => browser.execute(() => [...document.querySelectorAll<HTMLElement>(".orca-tabs .orca-tab-btn")].map((b) => b.querySelector(".orca-tab-title")?.textContent ?? b.title));
 export const tabOf = (id: string) => $(`.orca-tabs [data-tab="${id}"]`);
 export const claudeTab = (repo: string) => `claude:tab_${repo}:leaf_1`;
 
-// The page's own press of an item of a menu, found by its text, or by its aria-label for an icon button (the driver's click focuses the button after the page's handler ran, which no real press does).
+// The driver's click focuses the button after the page's handler ran, which no real press does, so the press is made by the page.
 export async function pickItem(label: string) {
   await browser.execute(
     (id, text) => {
@@ -100,14 +88,12 @@ export async function pickItem(label: string) {
   );
 }
 
-// The button that opens or closes the file pane: the "ファイル" mode icon in the corner pane's strip while hidden, or the active mode icon in the pane's top row while shown.
 const FILES_TOGGLE =
   '#orca-body:has(#orca-files[hidden]) .orca-pane[data-focused="true"] .orca-pane-tool[data-mode="files"], #orca-body:has(#orca-files[hidden]):not(:has(.orca-pane[data-focused="true"])) .orca-pane .orca-pane-tool[data-mode="files"], #orca-files:not([hidden]) .orca-files-mode[aria-pressed="true"]';
 export const filesToggle = () => $(FILES_TOGGLE);
 
 export const project = (name: string) => $(`//*[@id="orca-list"]//button[contains(@class,"orca-project")][.//span[@class="orca-project-name"][. = "${name}"]]`);
 
-// Selects a project by name: clicks its open tab in the upper row, else its row in the stopped list when open, else opens the upper-row `+` picker, types the name (the picker draws no row for an empty field), checks the row and presses 「開く」.
 export async function selectProject(name: string) {
   const openTab = $(`//*[@id="orca-ptabs"]//div[contains(@class,"orca-ptab")][.//span[@class="orca-ptab-title"][. = "${name}"]]//button[contains(@class,"orca-ptab-btn")]`);
   const pickerItem = $(`//div[contains(@class,"project-picker")]//button[contains(@class,"orca-project")][.//span[@class="orca-project-name"][. = "${name}"]]`);
@@ -150,17 +136,16 @@ export async function selectProject(name: string) {
   await $(".project-picker .picker-open").click();
 }
 
-// The source view of a file in the editor (A-18) is CodeMirror 6, so a spec reads and drives its DOM: the lines are `.cm-line` in `.cm-content`, and only the lines near the window are drawn (a spec that reads or moves the caret by an offset keeps to the lines at the top).
+// CodeMirror 6 draws only the lines near the window, so a spec that reads or moves the caret by an offset keeps to the lines at the top.
 export const CONTENT = ".orca-edit-body .cm-content";
 
-// The text of the editor now, all of it: read from the editor (`window.__e2e_editors__`, e2e/fixtures.js), because the page draws only the lines near the window.
+// Read from the editor (`window.__e2e_editors__`), because the page draws only the lines near the window.
 export const editorText = () =>
   browser.execute(() => {
     const dom = document.querySelector(".orca-edit-body .cm-editor");
     return window.__e2e_editors__.find((editor) => editor.dom === dom)?.text() ?? "";
   });
 
-// Waits until the editor holds `content`, and says what it holds when it never does.
 export async function waitForText(content: string) {
   let last = "";
   try {
@@ -173,7 +158,6 @@ export async function waitForText(content: string) {
   }
 }
 
-// The box on the page of the character at each of `offsets` of the text of the editor (null: it is not drawn, or the offset is a line end).
 export const charBoxes = (...offsets: number[]) =>
   browser.execute((list) => {
     const lines = [...(document.querySelector(".orca-edit-body .cm-content")?.querySelectorAll(".cm-line") ?? [])];
@@ -210,7 +194,6 @@ export const claimFocus = () =>
     document.hasFocus = () => true;
   });
 
-// Gives the editor the focus as the owner's click does (the page says its window has it).
 export const focusEditor = (body = ".orca-edit-body") =>
   browser.execute((selector) => {
     document.hasFocus = () => true;
@@ -219,7 +202,6 @@ export const focusEditor = (body = ".orca-edit-body") =>
     content.dispatchEvent(new FocusEvent("focus"));
   }, body);
 
-// Takes the focus from the editor, and the page says its window has none again.
 export const blurEditor = () =>
   browser.execute(() => {
     delete (document as { hasFocus?: unknown }).hasFocus;
@@ -230,7 +212,7 @@ export const blurEditor = () =>
 
 const frames = () => browser.execute("return new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))");
 
-// Gives the editor the focus and puts the selection from offset `start` to `end` of its text in it (the lines drawn are the ones that can hold it). The editor takes the selection of the page at the `selectionchange` that follows.
+// The editor takes the selection of the page at the `selectionchange` that follows.
 export async function setCaret(start: number, end = start) {
   await focusEditor();
   await browser.execute(
@@ -271,7 +253,7 @@ export async function setCaret(start: number, end = start) {
   await frames();
 }
 
-// Where the caret of the editor is in its text (the end of the selection), null while the page has no selection in it. The editor puts its selection in the page only while it has the focus (`claimFocus`).
+// The editor puts its selection in the page only while it has the focus (`claimFocus`).
 export const caretOffset = () =>
   browser.execute(() => {
     const content = document.querySelector(".orca-edit-body .cm-content")!;
@@ -288,14 +270,12 @@ export const caretOffset = () =>
     return before + range.toString().length;
   });
 
-// The keys of WebDriver: Command, Enter, Tab, Backspace and the arrow down.
 const META = "\u{E03D}";
 const ENTER = "\u{E007}";
 const TAB = "\u{E004}";
 const BACKSPACE = "\u{E003}";
 const ARROW_DOWN = "\u{E015}";
 
-// Types `text` with real keys, a line feed as Enter and a tab as Tab (the editor indents by them).
 async function typeKeys(text: string) {
   for (const part of text.split(/(\n|\t)/)) {
     if (part === "\n") await browser.keys(ENTER);
@@ -304,7 +284,7 @@ async function typeKeys(text: string) {
   }
 }
 
-// Types `add` at the end of the text of the editor, as the owner does (the keys go to the editor, which has the focus); the page says its window has the focus until the keys are typed. `body` is the selector of the editor's body.
+// The page says its window has the focus until the keys are typed.
 export async function typeIn(add: string, body = ".orca-edit-body") {
   await focusEditor(body);
   await browser.keys([META, ARROW_DOWN]);
@@ -314,7 +294,6 @@ export async function typeIn(add: string, body = ".orca-edit-body") {
   });
 }
 
-// Takes the whole text of the editor out and types `value` in its place (select all, Backspace and the keys).
 export async function setText(value: string) {
   await focusEditor();
   await browser.keys([META, "a"]);
@@ -325,16 +304,12 @@ export async function setText(value: string) {
   });
 }
 
-// The keys that fold and open the range at the caret: Option and Command with [ and with ] (A-18).
 const ALT = "\u{E00A}";
 export const pressFold = () => browser.keys([ALT, META, "["]);
 export const pressUnfold = () => browser.keys([ALT, META, "]"]);
 
-// The key Tab and Enter at the caret, with nothing typed before them.
 export const pressTab = () => browser.keys(TAB);
 export const pressEnter = () => browser.keys(ENTER);
-
-// --- Shared helpers for orca.e2e.ts and orca-panes.e2e.ts ---
 
 export const twoWorktrees = () => [orcaWorktree("example-app", "feat/a"), orcaWorktree("example-app", "feat/b", { path: "/work/example-app-b" }), orcaWorktree("example-api", "main")];
 export const reply: OrcaStarted = { paneKey: "tab_new:leaf_1", handle: "term_new" };
@@ -422,8 +397,6 @@ export const dragDivider = (fraction: number) =>
     document.dispatchEvent(new PointerEvent("pointerup", at(f)));
   }, fraction);
 
-// --- Shared helpers for orca-files.e2e.ts and orca-files-views.e2e.ts ---
-
 export const filePaneNode = (id: string, tabs: string[], selected = tabs[0]): PaneNode => ({ kind: "pane", id, tabs, selected });
 export const filePaneLayout = (root: PaneNode, focus: string): PaneLayout => ({ root, focus });
 export const dirOf = (dir: string, entries: [string, boolean, boolean?, string?][]): OrcaDir => ({
@@ -449,7 +422,7 @@ export const fileDirtyMarks = () => count(".orca-tab-dirty");
 export async function openOrcaFiles(fixtures: Record<string, unknown> = {}, value = orcaOverview(sample(), worktrees())) {
   await openOrca(value, { orca_terminal_read: ["$"], orca_files_list: fileRoot(), orca_files_ignored: fileRootIgnored, editor_settings: { autosaveMs: 100 }, ...fixtures });
   await selectProject("example-app");
-  // One round trip: wait until the selected tab is drawn, then press the file pane's toggle once (the id keeps a repeated run from pressing it twice).
+  // The id keeps a repeated run from pressing the toggle twice.
   const once = onceId();
   await browser.waitUntil(() =>
     browser.execute(

@@ -1,12 +1,6 @@
-//! The connection profiles of the database screen (D-1): where a connection goes and how it logs in, saved one by one.
-//!
-//! The profiles are in `database-profiles.json` in the app config directory, written through `write_atomic`.
-//! The password of a profile is in the OS keychain (service `KEYRING_SERVICE`, user the profile's id), never in the file and never in the answer of a command:
-//! the screen is told only whether one is saved (`DatabaseProfileView::password_saved`).
+//! The password of a profile is in the OS keychain (service `KEYRING_SERVICE`, user the profile's id), never in the file and never in the answer of a command.
 //! The id is made here at the first save and never changes, so that renaming a connection leaves its password where it is.
-//! The connections that are open (D-3) are in `session::Sessions`: `database_connect` opens one (the script of the connection when it has one, then the MySQL session) and reads the databases, `database_tables` reads the tables of one, `database_records` reads a page of a table's records (D-4, `records.rs`), `database_apply` writes the changes the records tab has gathered in one transaction (D-4, `write.rs`, #863), `database_structure` reads the columns of a table (D-5, `structure.rs`), `database_schema` reads every table of a database with its columns for the completion of the SQL editor (D-6, `schema.rs`, #1703), `database_sql` runs the text of the SQL tab (D-6, `sql.rs`), `database_sql_csv` writes the rows of one statement of it to a CSV file (D-6, `csv.rs`, #1438), `database_disconnect` closes it and ends its script (`script.rs`: the script that opens the way to the database, #718).
-//! `tsunagiai-mcp` saves a connection (`save_without_password`) and tests a saved one (`test_saved`) through the same functions (D-8), and reads and saves the columns that a query for the AI hides (`masks.rs`, `database-masks.json`, D-11): a delete of the connection takes them away.
-//! The checks of an input (`check`, `upsert`, `password_change`) are pure functions; the keychain is behind `PasswordStore` so that the flows can be tried without it.
+//! The keychain is behind `PasswordStore` so that the flows can be tried without it.
 
 pub mod csv;
 pub mod favorites;
@@ -39,33 +33,29 @@ const FILE: &str = "database-profiles.json";
 const KEYRING_SERVICE: &str = "jp.mysis.tsunagiai.database";
 const NAME_MAX: usize = 100;
 const PORT_MAX: u32 = 65535;
-/// The event that tells the screen a line of the output of the script of a connection that opens (D-3, #1027).
 const SCRIPT_OUTPUT_EVENT: &str = "database-script-output";
 /// A save reads the file, changes it and writes it again by a temporary name beside it: two at once would lose a change.
 static SAVING: Mutex<()> = Mutex::new(());
 
-/// One connection: the fields saved in the file, and the ones the screen sends. The password is not here.
+/// The password is not here.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
 #[serde(rename_all = "camelCase")]
 pub struct DatabaseProfile {
-    /// Empty when the screen sends a new connection; made at the first save.
     pub id: String,
     pub name: String,
     pub username: String,
-    /// The body of the script that opens the way to the database (D-1): it runs before MySQL is logged in to, gets the port of the connection as `TSUNAGIAI_PORT` (`COOKAPPS_PORT` too, for the scripts saved before the rename) and listens there.
-    /// Empty when the connection goes straight to the host and the port. Old files have none (`default`).
+    /// `COOKAPPS_PORT` is set too, for the scripts saved before the rename.
     #[serde(default)]
     pub script: String,
-    /// The host MySQL is logged in to, with a script or without one (a script opens the way to it).
     pub db_host: String,
     /// A number wider than a port, so that a value out of range reaches `check` and is refused in Japanese.
     /// A file saved while a connection with a script needed none (#719) may hold 0, which `check_address` refuses until the owner puts a port in.
     pub db_port: u32,
 }
 
-/// A line of the output of the script of the connection `id`, as the event `database-script-output` carries it. It is shown on the screen while the connection opens, and goes to no log and no file.
+/// Goes to no log and no file.
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -74,7 +64,6 @@ pub struct DatabaseScriptOutput {
     pub line: String,
 }
 
-/// Tells the screen each line of the output of the script of the connection `id`.
 fn script_output_to_screen(app: &AppHandle, id: &str) -> script::OnLine {
     let (app, id) = (app.clone(), id.to_owned());
     Arc::new(move |line| {
@@ -89,7 +78,6 @@ fn script_output_to_screen(app: &AppHandle, id: &str) -> script::OnLine {
     })
 }
 
-/// A profile as the screen gets it.
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -106,10 +94,8 @@ struct ProfilesFile {
     profiles: Vec<DatabaseProfile>,
 }
 
-/// What a save does with the keychain.
 #[derive(Debug, PartialEq)]
 enum PasswordChange {
-    /// The stored password stays as it is (an edit that left the field empty, or a new connection with none).
     Keep,
     Set(String),
 }
@@ -126,8 +112,7 @@ fn has_control(text: &str) -> bool {
     text.chars().any(char::is_control)
 }
 
-/// The port of `host` and `port` (the host trimmed already), or the first reason, in Japanese.
-/// Every connection needs both, with a script or without one: `check` calls it, and so does the opening of a connection, which reads a profile that was saved with none (#745).
+/// The opening of a connection calls it too, because a profile may have been saved with none (#745).
 fn check_address(host: &str, port: u32) -> Result<u16, String> {
     if host.is_empty() {
         return Err("DB のホストを入力してください".to_owned());
@@ -141,9 +126,6 @@ fn check_address(host: &str, port: u32) -> Result<u16, String> {
         .ok_or_else(|| format!("ポートは 1 から {PORT_MAX} の間で入力してください"))
 }
 
-/// `profile` trimmed and checked against the other profiles of `profiles` (the ones with another id), or the first reason, in Japanese.
-/// The script is trimmed and its line breaks are `\n`; a control character in it is refused, but line feeds and tabs are not.
-/// The host and the port are needed with a script or without one (D-1), and are checked by `check_address`.
 fn check(
     profile: DatabaseProfile,
     profiles: &[DatabaseProfile],
@@ -184,8 +166,7 @@ fn check(
     Ok(p)
 }
 
-/// `profiles` with `input` saved, and the profile as saved. An empty id is a new connection and gets `fresh_id` (added at the end);
-/// any other id must be one of `profiles` (so that a connection deleted meanwhile does not come back) and is replaced where it stands.
+/// An id must be one of `profiles`, so that a connection deleted meanwhile does not come back.
 fn upsert(
     mut profiles: Vec<DatabaseProfile>,
     input: DatabaseProfile,
@@ -230,24 +211,20 @@ fn store(dir: &Path, profiles: &[DatabaseProfile]) -> Result<(), String> {
     write_atomic(dir, FILE, &render(profiles)?)
 }
 
-/// 16 random bytes in hex.
 fn new_id() -> Result<String, String> {
     let mut random = [0u8; 16];
     getrandom::fill(&mut random).map_err(|_| "乱数を作れません".to_owned())?;
     Ok(random.iter().map(|b| format!("{b:02x}")).collect())
 }
 
-/// Where the passwords are kept, by the id of a profile.
 pub trait PasswordStore {
     fn exists(&self, id: &str) -> Result<bool, String>;
-    /// The saved password; none when there is none.
     fn get(&self, id: &str) -> Result<Option<String>, String>;
     fn set(&self, id: &str, password: &str) -> Result<(), String>;
     /// A missing password counts as deleted.
     fn delete(&self, id: &str) -> Result<(), String>;
 }
 
-/// The OS keychain.
 pub struct Keychain;
 
 impl PasswordStore for Keychain {
@@ -278,13 +255,12 @@ fn view(
     })
 }
 
-/// The profiles by name, without regard to case. Equal names (which differ only in case or not at all in a file edited by hand) keep the order they were made in.
 fn sorted_by_name(mut profiles: Vec<DatabaseProfile>) -> Vec<DatabaseProfile> {
     profiles.sort_by_cached_key(|p| p.name.to_lowercase());
     profiles
 }
 
-/// The saved profiles, by name. The file keeps the order they were made in.
+/// The file keeps the order they were made in.
 pub fn list(
     dir: &Path,
     passwords: &impl PasswordStore,
@@ -295,7 +271,7 @@ pub fn list(
         .collect()
 }
 
-/// Whether each connection has a saved password, remembered by its id for the login it was read for (#866: the screen reads the list every 2 seconds, and a read of the keychain for each connection each time is the cost).
+/// Remembered by its id for the login it was read for, because the screen reads the list every 2 seconds and a read of the keychain for each connection each time is the cost (#866).
 /// The saved password is the one for one login (`same_login`), and `tsunagiai-mcp` deletes it when a save moves the login, so a connection whose login differs from the remembered one is read again.
 /// The app's own save and delete set or forget the mark, so that a password they change is never taken from here.
 #[derive(Default)]
@@ -322,17 +298,14 @@ impl SavedMarks {
         self.lock().remove(id);
     }
 
-    /// Drops the marks of the connections that are gone from the list.
     fn keep(&self, profiles: &[DatabaseProfile]) {
         self.lock()
             .retain(|id, _| profiles.iter().any(|p| p.id == *id));
     }
 }
 
-/// The marks of the app's own list (`database_profiles`).
 static MARKS: LazyLock<SavedMarks> = LazyLock::new(SavedMarks::default);
 
-/// `list`, asking the keychain only for a connection that has no mark for its login.
 fn list_marked(
     dir: &Path,
     passwords: &impl PasswordStore,
@@ -359,7 +332,6 @@ fn list_marked(
         .collect()
 }
 
-/// Saves a connection (new with an empty id, else the one of that id) and, when `password` is not empty, its password.
 /// The file is written first: a keychain that refuses then leaves a connection to edit, not a password that belongs to no connection.
 pub fn save(
     dir: &Path,
@@ -382,7 +354,7 @@ pub fn save(
     view(passwords, saved)
 }
 
-/// `save` with no password and with the lock of the app's own save (D-8: `tsunagiai-mcp` saves a connection and never sets its password). The lock covers this process only; the file is replaced whole through `write_atomic`, so the other process never reads a half written file.
+/// The lock covers this process only; the file is replaced whole through `write_atomic`, so the other process (`tsunagiai-mcp`, D-8) never reads a half written file.
 /// The saved password is kept only while the connection logs in as the saved one does (`same_login`); an edit of the user, the script, the host or the port deletes it first,
 /// so that a test of the connection never sends it to another place than the one it was saved for (D-2). The input is checked before the deletion, so a refused save deletes nothing.
 pub fn save_without_password(
@@ -404,7 +376,7 @@ pub fn save_without_password(
     save(dir, passwords, profile, None)
 }
 
-/// Deletes a connection, its password and its hidden columns (D-11). The password goes first: a failure then leaves the connection, and no password is left that no connection shows.
+/// The password goes first: a failure then leaves the connection, and no password is left that no connection shows.
 /// The hidden columns go last. A failure to take them away (the file cannot be read) is not the result of the delete, which is done: it goes to the app's log (A-28), and a delete again (an id that is not saved is already deleted) tries to take them away once more.
 pub fn delete(dir: &Path, passwords: &impl PasswordStore, id: &str) -> Result<(), String> {
     let mut profiles = load(dir)?;
@@ -424,8 +396,7 @@ pub fn delete(dir: &Path, passwords: &impl PasswordStore, id: &str) -> Result<()
     Ok(())
 }
 
-/// Whom a connection logs in as and where: the user, and the place, which is its script, its host and its port, with a script or without one. The name is not part of it.
-/// A session keeps the login it was opened with (`Sessions::opened_login`), and the saved password is the one for one login and for no other (`same_login`).
+/// The name is not part of it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Login {
     username: String,
@@ -445,13 +416,11 @@ impl Login {
     }
 }
 
-/// Whether `typed` logs in as the same user at the same place as `saved`: the saved password is the one for that login and for no other.
-/// The place of a connection is its script, its host and its port, with a script or without one: any of them changed is another place.
+/// The saved password is the one for that login and for no other.
 fn same_login(saved: &DatabaseProfile, typed: &DatabaseProfile) -> bool {
     Login::of(saved) == Login::of(typed)
 }
 
-/// Whether `typed` logs in as the same user, script and host as `saved` (ignoring `db_port`).
 /// Used by `test_password` so that a port-only change in the app's connection test keeps using the saved password (#1662).
 fn same_test_login(saved: &DatabaseProfile, typed: &DatabaseProfile) -> bool {
     saved.username == typed.username
@@ -459,9 +428,8 @@ fn same_test_login(saved: &DatabaseProfile, typed: &DatabaseProfile) -> bool {
         && saved.db_host == typed.db_host
 }
 
-/// The password a test of `profile` (already checked) logs in with: the one typed, else the one saved for its id,
-/// but only when the profile still has the saved one's user, script and host (`same_test_login`; a port-only change keeps the saved password, #1662),
-/// so that the saved password is never sent to another host, script or user than the one it was saved for. A new connection has no saved password, and an empty password is a login with none.
+/// The saved one is used only when the profile still has its user, script and host (`same_test_login`; a port-only change keeps it, #1662),
+/// so that the saved password is never sent to another host, script or user than the one it was saved for.
 fn test_password(
     passwords: &impl PasswordStore,
     saved: &[DatabaseProfile],
@@ -483,10 +451,7 @@ fn test_password(
     Ok(passwords.get(&profile.id)?.unwrap_or_default())
 }
 
-/// Starts the script of `profile` when it has one (D-1) and answers where MySQL is reached, and the id of the script to end (none when there is no script).
-/// The host and the port are the connection's own, and are checked here too: a profile saved with none (#719) is refused until they are put in.
-/// The test of a connection (D-2) and the opening of one (D-3) both go through this.
-/// `on_line` gets the lines of the script's output while it is awaited (D-3), and `cancel` stops the wait (D-3, `Sessions::stop`).
+/// The host and the port are checked here too: a profile saved with none (#719) is refused until they are put in.
 async fn open_endpoint(
     scripts: &script::Scripts,
     profile: &DatabaseProfile,
@@ -511,8 +476,6 @@ async fn open_endpoint(
     Ok((endpoint, script))
 }
 
-/// Tests `profile` as typed (not as saved): starts its script when it has one, logs in, reads `SELECT VERSION()` and ends the script.
-/// `profile` goes through the same checks as a save, apart from the name's being another connection's.
 pub async fn test_connection(
     scripts: &script::Scripts,
     profile: DatabaseProfile,
@@ -527,18 +490,15 @@ pub async fn test_connection(
     tested
 }
 
-/// How a test of `typed` reaches MySQL, given the login its connection was opened with in the app (`opened`; none when it is not open).
 #[derive(Debug, PartialEq)]
 enum TestWay {
-    /// Starts the script of the profile (when it has one) and ends it again.
     OwnScript,
-    /// The connection is open and logs in as the typed one does: its script already listens on the port, so the test logs in there and runs nothing.
+    /// Its script already listens on the port, so the test logs in there and runs nothing.
     OpenWay,
 }
 
-/// The way a test of `typed` goes (D-2). An open connection holds the port of its script, so a test that started the script again would meet its own connection's script on that port.
+/// An open connection holds the port of its script, so a test that started the script again would meet its own connection's script on that port.
 /// What is open is the session, not the saved file: `tsunagiai-mcp` may have saved another script, host or port since it was opened, and the saved file then says nothing of what listens.
-/// A typed connection with no script has no script to start, so it is tested as any other.
 fn test_way(opened: Option<&Login>, typed: &DatabaseProfile) -> Result<TestWay, String> {
     let Some(opened) = opened else {
         return Ok(TestWay::OwnScript);
@@ -552,7 +512,6 @@ fn test_way(opened: Option<&Login>, typed: &DatabaseProfile) -> Result<TestWay, 
     Err("この接続は開いています。切断してからテストしてください".to_owned())
 }
 
-/// Tests `profile` through the way that its open connection already holds: logs in at its host and port, reads `SELECT VERSION()`, and starts and ends nothing.
 async fn test_open_way(profile: &DatabaseProfile, password: &str) -> Result<String, String> {
     let port = check_address(&profile.db_host, profile.db_port)?;
     let endpoint = mysql::Endpoint {
@@ -563,7 +522,6 @@ async fn test_open_way(profile: &DatabaseProfile, password: &str) -> Result<Stri
     mysql::server_version(&endpoint, &profile.username, password).await
 }
 
-/// Tests the connection of `id` as saved, with the password saved for it (D-8), through `test_connection`, the function of the test of D-2.
 pub async fn test_saved(
     dir: &Path,
     passwords: &impl PasswordStore,
@@ -574,7 +532,6 @@ pub async fn test_saved(
     test_connection(scripts, profile, &password).await
 }
 
-/// The saved connection of `id` and the password saved for it (none is an empty password, as in a test), or the reason it cannot be opened.
 fn saved_login(
     dir: &Path,
     passwords: &impl PasswordStore,
@@ -588,7 +545,6 @@ fn saved_login(
     Ok((profile, password))
 }
 
-/// Whether the login read again (`now`) is the one a session was opened with: a connection that was edited or deleted while it opened is not (the answer is then what the screen is told).
 /// A login that could not be read again (the keychain, the file) is told as its own error, never as a change.
 fn login_unchanged(
     opened: &(DatabaseProfile, String),
@@ -601,8 +557,7 @@ fn login_unchanged(
     }
 }
 
-/// Starts the script and opens the session of `profile` and keeps it in `sessions`. A script started for a session that cannot be logged in to is ended again.
-/// When `opening` is stopped (`Sessions::stop`) while the script is awaited or the login is on its way, the script is ended and the answer is `script::STOPPED`; one stopped after the login is not kept (`Sessions::add`).
+/// A script started for a session that cannot be logged in to is ended again.
 async fn open_session(
     sessions: &session::Sessions,
     scripts: &script::Scripts,
@@ -638,7 +593,6 @@ async fn open_session(
         .await
 }
 
-/// Opens the saved connection of `id` with its saved password and keeps its session (D-3, and the query for the AI of D-11): `open_session`, then a second look at the file.
 /// A save or a delete that came while it opened found no session to close, so a session opened with a login that is gone is closed here.
 async fn open_saved(
     dir: &Path,
@@ -676,7 +630,6 @@ async fn open_saved(
     Ok(())
 }
 
-/// The saved connections, each with whether its password is saved.
 #[tauri::command]
 pub async fn database_profiles(app: AppHandle) -> Result<Vec<DatabaseProfileView>, String> {
     let dir = config_dir(&app)?;
@@ -689,8 +642,7 @@ pub async fn database_profiles(app: AppHandle) -> Result<Vec<DatabaseProfileView
     .map_err(|e| e.to_string())?
 }
 
-/// Saves a connection and answers it as saved. An empty `password` leaves the saved password as it is.
-/// An edited connection that is open is closed (D-3): its session was made with what is saved no more.
+/// An edited connection that is open is closed: its session was made with what is saved no more.
 #[tauri::command]
 pub async fn database_profile_save(
     app: AppHandle,
@@ -719,7 +671,6 @@ pub async fn database_profile_save(
     Ok(saved)
 }
 
-/// Tests a connection as typed in the popup and answers the version of the server. An empty `password` is the saved one of `profile.id`.
 #[tauri::command]
 pub async fn database_test(
     app: AppHandle,
@@ -754,7 +705,6 @@ pub async fn database_test(
     }
 }
 
-/// Deletes a connection and its password. A connection that is open is closed first (D-3).
 #[tauri::command]
 pub async fn database_profile_delete(
     app: AppHandle,
@@ -778,9 +728,6 @@ pub async fn database_profile_delete(
     Ok(())
 }
 
-/// Opens the connection of `id` when it is not open (the script, then the session with the saved password) and answers the names of its databases.
-/// A connection whose databases cannot be read is closed again.
-/// `database_disconnect` of the same `id` while it opens (the script awaited, the login, the read of the databases) stops it: the script is ended, no session is kept, and the answer is `script::STOPPED` (D-3).
 #[tauri::command]
 pub async fn database_connect(
     app: AppHandle,
@@ -808,7 +755,6 @@ pub async fn database_connect(
     }
 }
 
-/// The tables of `database` on the open connection `id`, with the estimated rows, the size and the engine of each.
 #[tauri::command]
 pub async fn database_tables(
     sessions: tauri::State<'_, session::Sessions>,
@@ -819,9 +765,7 @@ pub async fn database_tables(
     sessions.tables(&scripts, &id, &database).await
 }
 
-/// One page of the records of `table` in `database` on the open connection `id` (D-4): `page` counts from 0, and each value is already text.
 /// The estimated rows are read with the page 0, or when `estimate` is none; `estimate` is the one the screen holds from it, which a later page answers again.
-/// `typed` is the text of the page field: when it is given, it names the page (`records::page_of_input`) and `page` is not used.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn database_records(
@@ -840,7 +784,6 @@ pub async fn database_records(
         .await
 }
 
-/// The inserts, updates and deletes `changes` of `table` in `database` on the open connection `id` (D-4), written in one transaction: any failure, and an update or a delete that does not match exactly one row, rolls all of them back.
 /// A table with no key takes inserts only. The values are bound, and NULL and the empty text are told apart (`write.rs`).
 #[tauri::command]
 pub async fn database_apply(
@@ -856,7 +799,6 @@ pub async fn database_apply(
         .await
 }
 
-/// The columns of `table` in `database` on the open connection `id` (D-5), with the number of columns, the engine and the character set of the table.
 #[tauri::command]
 pub async fn database_structure(
     sessions: tauri::State<'_, session::Sessions>,
@@ -868,7 +810,6 @@ pub async fn database_structure(
     sessions.structure(&scripts, &id, &database, &table).await
 }
 
-/// Every table of `database` with the name and the data type of its columns, on the open connection `id`, for the completion of the SQL editor (D-6, #1703).
 #[tauri::command]
 pub async fn database_schema(
     sessions: tauri::State<'_, session::Sessions>,
@@ -879,7 +820,7 @@ pub async fn database_schema(
     sessions.schema(&scripts, &id, &database).await
 }
 
-/// The statements of the text `sql` run one after another in `database` on the open connection `id` (D-6): for each, at most 1,000 rows, each value already text, and the line with the rows and the time; the run stops at the first that fails, and its words are in the answer.
+/// At most 1,000 rows for each statement.
 #[tauri::command]
 pub async fn database_sql(
     sessions: tauri::State<'_, session::Sessions>,
@@ -891,8 +832,8 @@ pub async fn database_sql(
     sessions.sql(&scripts, &id, &database, &sql).await
 }
 
-/// The rows of the one statement `sql` run in `database` on the open connection `id`, written to a CSV file (D-6, #1438): every row and every character, none cut, with no limit of MySQL's.
-/// The place is the save dialog's alone (the page gives none), and nothing is run when it is cancelled (`None`). The rows go to a temporary file beside the place, which is renamed onto it when the run is done and deleted when it is not.
+/// Every row and every character, none cut, with no limit of MySQL's.
+/// The place is the save dialog's alone (the page gives none). The rows go to a temporary file beside the place, which is renamed onto it when the run is done and deleted when it is not.
 #[tauri::command]
 pub async fn database_sql_csv(
     app: AppHandle,
@@ -936,7 +877,6 @@ pub async fn database_sql_csv(
     }))
 }
 
-/// Closes the connection of `id` and ends its script. A connection that is still opening is stopped (`Sessions::stop`, D-3). A connection that is not open is closed already.
 #[tauri::command]
 pub async fn database_disconnect(
     sessions: tauri::State<'_, session::Sessions>,
@@ -947,7 +887,6 @@ pub async fn database_disconnect(
     Ok(())
 }
 
-/// The ids of the connections that are open now.
 #[tauri::command]
 pub async fn database_connections(
     sessions: tauri::State<'_, session::Sessions>,
@@ -969,12 +908,11 @@ mod tests {
         );
     }
 
-    /// The passwords in memory, so that no test reaches the keychain.
+    /// So that no test reaches the keychain.
     #[derive(Default)]
     struct Memory {
         passwords: Mutex<HashMap<String, String>>,
         refuse_set: bool,
-        /// How many times `exists` was asked.
         asked: Mutex<usize>,
     }
 
@@ -1169,7 +1107,6 @@ mod tests {
                 "ポートは 1 から 65535 の間で入力してください"
             );
         }
-        // A blank script is none, and the host and the port are the same as before.
         let blank = DatabaseProfile {
             script: " \n".to_owned(),
             ..scripted("a")
@@ -1507,11 +1444,9 @@ mod tests {
         assert_eq!(list(&dir, &passwords).unwrap(), vec![b.clone()]);
         assert_eq!(passwords.get(&a.profile.id), None);
         assert_eq!(passwords.get(&b.profile.id).as_deref(), Some("pb"));
-        // Deleted already: nothing to do, and the other connection is not touched.
         delete(&dir, &passwords, &a.profile.id).unwrap();
         delete(&dir, &passwords, "").unwrap();
         assert_eq!(list(&dir, &passwords).unwrap(), vec![b]);
-        // The name can be used again.
         assert!(save(&dir, &passwords, direct("a"), None).is_ok());
     }
 
@@ -1610,7 +1545,6 @@ mod tests {
                 test_password(&passwords, &saved, profile, typed)
             };
             assert_eq!(of(&stored, None), Ok("saved".to_owned()));
-            // Each of the fields that say where and as whom the login goes (other than the port) refuses the saved password.
             let other_script = if stored.script.is_empty() {
                 "exec other-forward".to_owned()
             } else {
@@ -1640,10 +1574,8 @@ mod tests {
                     told, "接続先やユーザーを変えたときは、パスワードを入力してください",
                     "{profile:?}"
                 );
-                // A password typed goes where it was typed for.
                 assert_eq!(of(profile, Some("typed")), Ok("typed".to_owned()));
             }
-            // The name and a port-only change still reuse the saved password (#1662).
             let renamed = DatabaseProfile {
                 name: "renamed".to_owned(),
                 ..stored.clone()
@@ -1716,7 +1648,6 @@ mod tests {
             login_unchanged(&opened, &saved_login(&dir, &passwords, &id)),
             Ok(())
         );
-        // Edited: another host, or only the password.
         let moved = DatabaseProfile {
             db_host: "10.0.0.9".to_owned(),
             ..a.profile.clone()
@@ -1733,7 +1664,6 @@ mod tests {
             login_unchanged(&now, &saved_login(&dir, &passwords, &id)),
             Err(changed.to_owned())
         );
-        // Deleted: the file no longer has it, which is a change.
         delete(&dir, &passwords, &id).unwrap();
         let gone = saved_login(&dir, &passwords, &id);
         assert!(gone.is_err());
@@ -1889,7 +1819,6 @@ mod tests {
         assert_eq!(told, Err(script::STOPPED.to_owned()));
         assert!(opening.stopped());
         assert!(!sessions.has(&scripts, "a").await);
-        // The group of the script is ended (SIGKILL 0 only asks whether the process is there).
         let mut alive = true;
         for _ in 0..100 {
             // SAFETY: signal 0 only asks whether the process exists.
@@ -1901,7 +1830,6 @@ mod tests {
         }
         assert!(!alive);
         let _ = std::fs::remove_file(&pid_file);
-        // The same id opens again with an attempt of its own.
         assert!(!sessions.begin("a").stopped());
     }
 
@@ -1930,7 +1858,6 @@ mod tests {
                 .unwrap_err(),
             expected
         );
-        // With no script, a port in use is the connection's own place: nothing is refused for it.
         let plain = DatabaseProfile {
             script: String::new(),
             ..profile
@@ -1940,19 +1867,16 @@ mod tests {
 
     #[test]
     fn a_test_of_an_open_connection_uses_its_open_way_or_is_refused() {
-        // What the session was opened with.
         let opened_with = DatabaseProfile {
             id: "a".to_owned(),
             ..scripted("a")
         };
         let opened = Login::of(&opened_with);
-        // The name alone is not the login.
         let renamed = DatabaseProfile {
             name: "renamed".to_owned(),
             ..opened_with.clone()
         };
         assert_eq!(test_way(Some(&opened), &renamed), Ok(TestWay::OpenWay));
-        // Not open: the script is started as before.
         assert_eq!(test_way(None, &opened_with), Ok(TestWay::OwnScript));
         // Open, and the user, the script, the host or the port is not the open one's: the script would meet the open connection's.
         // This includes a file that `tsunagiai-mcp` saved after the session was opened, with the pane reading it and the test going out as typed (#720): the typed login is the saved one, and not the open one.
@@ -1969,7 +1893,6 @@ mod tests {
                 test_way(Some(&opened), &typed),
                 Err("この接続は開いています。切断してからテストしてください".to_owned())
             );
-            // The same typed login with no script has nothing to start, so the open connection is no obstacle.
             let plain = DatabaseProfile {
                 script: String::new(),
                 ..typed
@@ -2097,9 +2020,7 @@ mod tests {
         save_without_password(&dir, &passwords, moved).unwrap();
         let after = list_marked(&dir, &passwords, &marks).unwrap();
         assert!(!after[0].password_saved);
-        // The save asks once to answer, and the next read asks once again.
         assert_eq!(asked() - base, 3);
-        // A connection that is gone from the file has no mark left.
         delete(&dir, &passwords, &saved.profile.id).unwrap();
         assert!(list_marked(&dir, &passwords, &marks).unwrap().is_empty());
         assert!(marks.of(&saved.profile).is_none());
@@ -2123,14 +2044,12 @@ mod tests {
         assert_eq!(second.profile.name, "b");
         assert_eq!(passwords.get(&first.profile.id).as_deref(), Some("secret"));
         assert_eq!(list(&dir, &passwords).unwrap(), vec![second]);
-        // Only the checks of a save: a name another connection has is refused, and nothing is written.
         let taken = save_without_password(&dir, &passwords, direct("b")).unwrap_err();
         assert_eq!(taken, "同じ名前の接続があります: b");
         assert_eq!(list(&dir, &passwords).unwrap().len(), 1);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    /// A saved password and the connection that holds it, saved without a password.
     fn saved_with_password(
         name: &str,
         profile: DatabaseProfile,
@@ -2167,7 +2086,6 @@ mod tests {
     fn a_save_without_a_password_of_a_script_connection_deletes_it_when_the_script_the_host_or_the_port_changes(
     ) {
         let (dir, passwords, saved) = saved_with_password("mcp-away-scripted", scripted("a"));
-        // Only the name is not where the login goes.
         let renamed = DatabaseProfile {
             name: "renamed".to_owned(),
             ..saved.profile.clone()

@@ -3,10 +3,8 @@ import type { PersonWeek } from "../../ts/bindings/PersonWeek";
 import type { Week } from "../../ts/bindings/Week";
 import { account, boot, calendarChoices, callsOf, copiedTexts, count, holds, inbox, isoDate, meetUrl, mock, ownedCalendars, rejects, release, rfc, setClock, stubClipboard, textsOf, waitForCalls, waitForCard, waitForCount, waitForText, weekOfToday, CARD, CARDS, WARN_CARDS } from "../support";
 
-// The button of the event (a timed box or an all-day chip) with `title`.
 const eventButton = (title: string) => $(`//button[contains(@class, "cal-event") or contains(@class, "cal-chip")][contains(., "${title}")]`);
 
-// The calendar open on the week of today.
 async function openCalendar() {
   await boot({ inbox: inbox(), calendar_week: weekOfToday() });
   await $("#nav-calendar").click();
@@ -16,7 +14,6 @@ async function openCalendar() {
 describe("calendar", () => {
   it("shows the week's events when opened from the sidebar", async () => {
     await boot({ inbox: inbox(), calendar_week: weekOfToday() });
-    // The calendar button is enabled once the inbox has an account.
     await expect($("#nav-calendar")).toBeEnabled();
     await $("#nav-calendar").click();
     await expect($("#calendar")).toBeDisplayed();
@@ -81,7 +78,6 @@ describe("calendar", () => {
   });
 });
 
-// The checkbox of the calendar named `name` in the panel.
 const choiceBox = (name: string) => $(`//label[contains(@class, "cal-side-item")][contains(., "${name}")]/input`);
 
 describe("calendar: calendar panel", () => {
@@ -94,7 +90,6 @@ describe("calendar: calendar panel", () => {
 
   it("lists the calendars under the account, as mine and others, left of the week", async () => {
     await openPanel();
-    // The panel has no heading, and the month calendar is at its top.
     expect(await count("#cal-side-bar, #cal-side-head, #cal-side-toggle")).toBe(0);
     expect(await browser.execute(() => document.getElementById("cal-side")!.firstElementChild!.id)).toBe("cal-month");
     expect(await count("#cal-side h1, #cal-side h2, #cal-side h3")).toBe(0);
@@ -108,7 +103,6 @@ describe("calendar: calendar panel", () => {
     });
     expect(width).toBe(248);
     expect(side).toBeLessThanOrEqual(scroll);
-    // The box takes the calendar's color.
     expect(await browser.execute(() => getComputedStyle(document.querySelector(".cal-side-item input")!).accentColor)).toBe("rgb(30, 123, 82)");
   });
 
@@ -152,7 +146,6 @@ describe("calendar: calendar panel", () => {
     });
     const open = await scrollWidth();
     const place = await toggleAt();
-    // One toggle on the screen, in the bar, first.
     expect(await browser.execute(() => [...document.querySelectorAll<HTMLElement>("#calendar .list-toggle")].map((b) => b.id))).toEqual(["cal-bar-toggle"]);
     expect(await browser.execute(() => document.getElementById("cal-bar")!.firstElementChild!.id)).toBe("cal-bar-toggle");
     await expect($("#cal-bar-toggle")).toHaveAttribute("aria-expanded", "true");
@@ -217,7 +210,6 @@ describe("calendar: calendar panel", () => {
   });
 });
 
-// The week is fetched again and answers `week`, which draws it anew if it differs from the shown one.
 async function redrawWith(week: Week) {
   await mock("calendar_week", week);
   await browser.execute(async () => {
@@ -227,17 +219,15 @@ async function redrawWith(week: Week) {
   });
 }
 
-// A press as a mouse makes it: pointerdown, mouseup and click. WebDriver's element click only calls el.click() and then el.focus(), so it sends no pointerdown and takes the focus back.
+// Not WebDriver's element click: it only calls el.click() and then el.focus(), so it sends no pointerdown and takes the focus back.
 const press = (target: ChainablePromiseElement) => browser.action("pointer").move({ origin: target }).down().up().perform();
 
-// The title the bar shows for the week of `weekOfToday`: the year and the month of its middle day, "2026年11月".
 function weekTitle(firstDay = 0) {
   const [y, m, d] = weekOfToday(firstDay).weekStart.split("-").map(Number);
   const middle = new Date(y, m - 1, d + 3);
   return `${middle.getFullYear()}年${middle.getMonth() + 1}月`;
 }
 
-// Waits until the week holding `date` ("YYYY-MM-DD") was asked for since the week was mocked again (which forgets the calls).
 const weekAsked = (date: string) =>
   browser.waitUntil(async () => ((await callsOf("calendar_week")) as { date: string }[]).some((c) => c.date === date), { timeoutMsg: `the week of ${date} was not asked for` });
 
@@ -268,7 +258,6 @@ describe("calendar: header", () => {
     expect(bar.order).toEqual(["cal-bar-toggle", "cal-today", "cal-prev", "cal-next", "cal-title"]);
     expect(bar.background).not.toBe("rgba(0, 0, 0, 0)");
     expect(bar.underline).toBe("2px");
-    // The bar spans the screen's width, and the panel and the week are under it.
     expect(bar.bar.left).toBe(bar.screen.left);
     expect(bar.bar.right).toBe(bar.screen.right);
     expect(bar.side.top).toBeGreaterThanOrEqual(bar.bar.bottom);
@@ -308,7 +297,6 @@ describe("calendar: month calendar", () => {
     const d = new Date();
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
   };
-  // The second day of a week of the grid other than the one shown, as "YYYY-MM-DD" (the first is what the weeks around the shown one are fetched ahead by).
   const otherWeek = (host: string) =>
     browser.execute((h) => {
       const current = document.querySelector(`${h} .cal-mini-row.current`)!;
@@ -321,14 +309,11 @@ describe("calendar: month calendar", () => {
     await expect($("#cal-month .cal-mini-title")).toHaveText(weekTitle(1));
     expect(await textsOf("#cal-month .cal-mini-row:first-child .cal-mini-wd")).toEqual(["月", "火", "水", "木", "金", "土", "日"]);
     await expect($("#cal-month .cal-mini-day.today")).toHaveAttribute("data-date", today());
-    // The row of the week shown starts on the week's first day, and holds today.
     expect(await textsOf("#cal-month .cal-mini-row.current .cal-mini-day.today")).toHaveLength(1);
     expect(await browser.execute(() => (document.querySelector("#cal-month .cal-mini-row.current .cal-mini-day") as HTMLElement).dataset.date)).toBe(weekOfToday(1).weekStart);
     expect(await count("#cal-month .cal-mini-row.current")).toBe(1);
     expect(await browser.execute(() => getComputedStyle(document.querySelector("#cal-month .cal-mini-day.today")!).backgroundColor)).toBe("rgb(30, 123, 82)");
-    // Days of the months before and after are lighter.
     expect(await browser.execute(() => Number(getComputedStyle(document.querySelector("#cal-month .cal-mini-day.other:not(.today)") ?? document.body).opacity))).toBeLessThan(1);
-    // It is left of the calendars' list.
     expect(await browser.execute(() => document.getElementById("cal-month")!.getBoundingClientRect().bottom <= document.getElementById("cal-side-feed")!.getBoundingClientRect().top)).toBe(true);
   });
 
@@ -338,7 +323,6 @@ describe("calendar: month calendar", () => {
     const title = await $("#cal-month .cal-mini-title").getText();
     await $('#cal-month button[aria-label="次の月"]').click();
     await browser.waitUntil(async () => (await $("#cal-month .cal-mini-title").getText()) !== title);
-    // The week drawn is of the old month, and the title of the bar stays.
     await expect($("#cal-title")).toHaveText(weekTitle());
     await $('#cal-month button[aria-label="前の月"]').click();
     await expect($("#cal-month .cal-mini-title")).toHaveText(title);
@@ -369,7 +353,6 @@ describe("calendar: month calendar", () => {
     await expect($("#cal-month-pop")).toBeDisplayed();
     await expect($("#cal-title")).toHaveAttribute("aria-expanded", "true");
     await expect($("#cal-month-pop .cal-mini-title")).toHaveText(weekTitle());
-    // Under the bar, over the week.
     expect(await browser.execute(() => document.getElementById("cal-month-pop")!.getBoundingClientRect().top >= document.getElementById("cal-bar")!.getBoundingClientRect().bottom)).toBe(true);
     const date = await otherWeek("#cal-month-pop");
     await $(`#cal-month-pop .cal-mini-day[data-date="${date}"]`).click();
@@ -407,7 +390,6 @@ describe("calendar: event detail", () => {
     await expect(pop.$(".cal-pop-when")).toHaveText("11月2日（月）10:00 - 11:00");
     await expect(pop.$(".meet-join")).toHaveAttribute("href", meetUrl);
     await expect(pop.$(".meet-join")).toHaveText("Meet に参加");
-    // The .text-btn.primary look is not squeezed by the small buttons of popups.
     expect(
       await browser.execute(() => {
         const s = getComputedStyle(document.querySelector(".meet-join")!);
@@ -422,7 +404,6 @@ describe("calendar: event detail", () => {
     await expect(pop).toHaveText(expect.stringContaining("参加者 6人（承諾 4）"));
     await expect(pop.$(".cal-pop-cal")).toHaveText("Work ・ me@example.com");
     await expect(pop.$(".status.ok")).toHaveText("承諾");
-    // Beside the event, not over it, and wholly in the window.
     const { box, frame, win } = await browser.execute(() => {
       const rect = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
       const [b, f] = [rect(".cal-event.selected"), rect(".cal-pop")];
@@ -458,12 +439,10 @@ describe("calendar: event detail", () => {
     await boot({ inbox: inbox(), calendar_week: week });
     await $("#nav-calendar").click();
     await waitForText("#cal-allday .cal-chip", "Offsite");
-    // The index of the day cell (after the label) holding the selected chip.
     const selectedDay = () =>
       browser.execute(() => [...document.querySelectorAll("#cal-allday > *")].findIndex((cell) => cell.querySelector(".cal-chip.selected")));
     await $$("#cal-allday .cal-chip")[1].click();
     expect(await selectedDay()).toBe(3);
-    // A fetch that brings a change draws the week again.
     await redrawWith({ ...week, allDay: [...week.allDay, { ...week.allDay[0], day: 4, summary: "Extra" }] });
     await waitForText("#cal-allday", "Extra");
     await expect($(".cal-pop h2")).toHaveText("Offsite");
@@ -567,7 +546,6 @@ describe("calendar: event detail", () => {
     await expect(pop.$("h2")).toHaveText("Holiday");
     await expect(pop.$(".cal-pop-when")).toHaveText("11月3日（火）終日");
     await expect(pop.$(".cal-pop-cal")).toHaveText("Holidays ・ me@example.com");
-    // No answer of the user's own: no status label.
     expect(await count(".cal-pop .status")).toBe(0);
   });
 
@@ -588,7 +566,6 @@ describe("calendar: event detail", () => {
     await openCalendar();
     await press(eventButton("Team sync"));
     await expect($(".cal-pop")).toBeDisplayed();
-    // The focus moved into the popover.
     expect(await browser.execute(() => document.activeElement?.classList.contains("cal-pop"))).toBe(true);
     await browser.keys("Escape");
     await waitForCount(".cal-pop", 0);
@@ -641,7 +618,6 @@ describe("calendar: event detail", () => {
 });
 
 describe("calendar: create an event", () => {
-  // The column of the day after today (the day before when today is the last day of the week), which holds no event: the events are today's.
   const slotDay = new Date().getDay() === 6 ? 5 : new Date().getDay() + 1;
   const slotDate = () => {
     const d = new Date();
@@ -655,7 +631,6 @@ describe("calendar: create an event", () => {
     await waitForText("#cal-body .cal-name", "Team sync");
   }
 
-  // A press as a mouse makes it at the hour of the day's column, `minutes` into the hour.
   async function pressSlot(day: number, hour: number, minutes = 20) {
     const at = await browser.execute(
       (d, h, m) => {
@@ -670,10 +645,9 @@ describe("calendar: create an event", () => {
     await browser.action("pointer").move({ x: at.x, y: at.y }).down().up().perform();
   }
 
-  // An empty place of the day's cell of the all-day band.
   const pressBand = (day: number) => browser.action("pointer").move({ origin: $(`#cal-allday > :nth-child(${day + 2})`), x: 0, y: 8 }).down().up().perform();
 
-  // Sets a field of the form as a person does (the "input" event), for the date and time fields that a key cannot fill.
+  // A key cannot fill the date and time fields, so they are set as a person does (the "input" event).
   const setField = (label: string, value: string) =>
     browser.execute(
       (l, v) => {
@@ -695,7 +669,6 @@ describe("calendar: create an event", () => {
     await expect($(".cal-draft")).toBeDisplayed();
     await expect($(".cal-draft")).toHaveText(expect.stringContaining("(件名なし)"));
     await expect($(".cal-draft")).toHaveText(expect.stringContaining("10:00 - 11:00"));
-    // The draft is an hour tall, from the hour line, in the column of the day pressed.
     const look = await browser.execute(() => {
       const draft = document.querySelector(".cal-draft") as HTMLElement;
       const col = draft.parentElement!;
@@ -710,7 +683,6 @@ describe("calendar: create an event", () => {
     await expect(pop.$('[aria-label="開始時刻"]')).toHaveValue("10:00");
     await expect(pop.$('[aria-label="終了日"]')).toHaveValue(slotDate());
     await expect(pop.$('[aria-label="終了時刻"]')).toHaveValue("11:00");
-    // The calendar waits for the read of the owned calendars, and starts on the primary one of the account.
     await browser.waitUntil(async () => (await pop.$('[aria-label="カレンダー"]').getValue()) !== "", { timeoutMsg: "no calendar" });
     expect(await textsOf(".cal-create [aria-label='カレンダー'] option")).toEqual(["Work", "Me"]);
     expect(await browser.execute(() => (document.querySelector(".cal-create select") as HTMLSelectElement).selectedIndex)).toBe(1);
@@ -743,7 +715,6 @@ describe("calendar: create an event", () => {
     await expect($('.cal-create [aria-label="終了日"]')).toHaveValue(slotDate());
     await expect($(`#cal-allday > :nth-child(${slotDay + 2}) .cal-draft-chip`)).toHaveText("(件名なし)");
     expect(await count("#cal-body .cal-draft")).toBe(0);
-    // Taken off, it becomes an event of an hour from the time fields.
     await box.click();
     await expect($('.cal-create [aria-label="開始時刻"]')).toBeDisplayed();
     await waitForCount("#cal-allday .cal-draft", 0);
@@ -829,7 +800,6 @@ describe("calendar: create an event", () => {
     ]);
     await waitForCount(".cal-create", 0);
     await waitForCount(".cal-draft", 0);
-    // The events only: the calendar lists are not listed again.
     expect(await waitForCalls(week)).toContainEqual({ date: expect.any(String), firstDay: 0, refresh: false });
   });
 
@@ -1009,7 +979,6 @@ describe("calendar: create an event", () => {
 });
 
 describe("calendar: events that have ended", () => {
-  // Today is the fourth column (day 3), so a day lies before it and a day after it; the page's clock reads today at 12:00.
   const first = (new Date().getDay() + 4) % 7;
   const dayDate = (day: number) => {
     const d = new Date();
@@ -1057,7 +1026,6 @@ describe("calendar: events that have ended", () => {
     await openPastWeek();
     await expect(eventButton("Yesterday off")).toHaveElementClass("past");
     await expect(eventButton("Holiday")).not.toHaveElementClass("past");
-    // The chip of the day before today, of an event whose last day is tomorrow.
     await expect(eventButton("Trip")).not.toHaveElementClass("past");
   });
 
@@ -1070,7 +1038,6 @@ describe("calendar: events that have ended", () => {
   it("fades an event that ends by the time a week is drawn again", async () => {
     await openPastWeek();
     await expect(eventButton("Maybe lunch")).not.toHaveElementClass("past");
-    // Another week is drawn, and then the week kept for today is drawn again at the later time.
     await mock("calendar_week", { ...weekOfToday(first), weekStart: dayDate(7), allDay: [], timed: [] });
     await $("#cal-next").click();
     await waitForCount("#cal-body .cal-event", 0);
@@ -1084,7 +1051,6 @@ describe("calendar: events that have ended", () => {
 });
 
 describe("calendar: overlapping events", () => {
-  // The first two events of the week of today, 10:00 and 12:00 of one day, with the places Rust gives them: "Team sync" is on the left half and above, "Maybe lunch" is moved right and reaches the right edge.
   const overlapWeek = (): Week => {
     const base = weekOfToday();
     const [sync, lunch] = base.timed;
@@ -1124,13 +1090,11 @@ describe("calendar: overlapping events", () => {
   });
 });
 
-// C-9: the guests of the calendar screen.
 describe("calendar: guests", () => {
   const yamada = { account, name: "山田 太郎", email: "yamada@example.com" };
   const yamamoto = { account, name: "山本 花子", email: "yamamoto@example.com" };
   const directory = (...people: (typeof yamada)[]): DirectoryPeople => ({ people, needsLogin: [], failed: {} });
 
-  // The week of today's column of a person: a titled event, one whose title is not shared, and an all-day event.
   const guestWeek = (): PersonWeek => {
     const mine = weekOfToday();
     const { day, ...event } = mine.timed[0];
@@ -1210,7 +1174,6 @@ describe("calendar: guests", () => {
     expect(own.right).toBeLessThanOrEqual(guest.left + 1);
     const colors = await browser.execute(() => [".cal-event:not(.cal-guest)", ".cal-guest"].map((s) => (document.querySelector(`#cal-body ${s}`) as HTMLElement).style.getPropertyValue("--c")));
     expect(colors[0]).not.toBe(colors[1]);
-    // A guest's event is not a button: it opens no detail.
     expect(await count("#cal-body button.cal-guest, #cal-allday button.cal-guest")).toBe(0);
     await eventButton("Team sync").click();
     await expect($(".cal-pop")).toBeDisplayed();

@@ -1,10 +1,8 @@
 import { callsOf, CARD, CARDS, WARN_CARDS, count, holds, jiraBoard, jiraDetail, jiraIssue, jiraIssues, jiraIssueType, jiraProject, jiraSprint, logged, mock, mocks, onceId, rejects, release, textsOf, waitForCalls, waitForCard, waitForCount, waitForLog } from "../support";
 import { filesToggle, openOrca, orcaOverview, sample, selectedTab, selectProject, tabOf, worktrees } from "../orca-support";
 
-// J-2: the Jira part of the file pane (#870). Rust reads the boards, the sprints and the tickets (unit tests); here the screen is checked: what it asks of Rust, and how it draws the answers.
 describe("orca: the Jira part of the file pane (J-2)", () => {
   const connected = { site: "https://example.atlassian.net", email: "me@example.com", hasToken: true, boardId: null };
-  // The project that the file pane shows (the example-app of the list, on this machine): every command takes its environment and its project (#1394).
   const here = { environment: null, project: "proj_example-app" };
   const board = jiraBoard(1, "Example board");
   const sprint12 = jiraSprint(12, "Sprint 12");
@@ -14,20 +12,16 @@ describe("orca: the Jira part of the file pane (J-2)", () => {
     13: jiraIssues([jiraIssue("EX-4", "Draft the next step", "To Do")]),
   };
   const backlog = jiraIssues([jiraIssue("EX-5", "Clean up the old code", "To Do"), jiraIssue("EX-6", "Remove the flag", "In Review", "indeterminate")]);
-  // The same sprint with a ticket that is done: the list leaves it out until 「すべてのステータス」 is chosen (J-2, #1543).
   const withDone = jiraIssues([jiraIssue("EX-1", "Write the page", "In Progress", "indeterminate"), jiraIssue("EX-2", "Fix the list", "Done", "done"), jiraIssue("EX-3", "Plan the work", "To Do")]);
   const OPEN = "::open::";
   const NONE = "::none::";
-  // The tickets of a sprint with two people and one that no one has, and the credential's user as `jira_myself` answers it (J-2, #1544).
   const mia = { assignee: "Mia", assigneeAccountId: "acc-mia" };
   const ken = { assignee: "Ken", assigneeAccountId: "acc-ken" };
   const owned = jiraIssues([jiraIssue("EX-1", "Write the page", "In Progress", "indeterminate", mia), jiraIssue("EX-2", "Fix the list", "To Do", "new", ken), jiraIssue("EX-3", "Plan the work", "To Do"), jiraIssue("EX-7", "Review it", "In Review", "indeterminate", mia)]);
   const me = { accountId: "acc-mia", displayName: "Mia", emailAddress: null };
-  // A connection with one scrum board, two sprints and a backlog.
   const jiraFixtures = (extra: Record<string, unknown> = {}) => ({ jira_settings: connected, jira_myself: { accountId: null, displayName: "", emailAddress: null }, jira_boards: [board, jiraBoard(2, "Example kanban", "kanban")], jira_sprints: [sprint12, sprint13], jira_issues_of: issuesOf, jira_backlog: backlog, ...extra });
 
   const paneMode = (label: string) => $(`#orca-files-bar [aria-label="${label}"]`);
-  // The app with the file pane open on the example-app project.
   async function openFiles(fixtures: Record<string, unknown> = {}) {
     await openOrca(orcaOverview(sample(), worktrees()), { orca_terminal_read: ["$"], orca_files_list: { entries: [], total: 0 }, orca_files_ignored: [], editor_settings: { autosaveMs: 100 }, ...fixtures });
     await selectProject("example-app");
@@ -40,7 +34,6 @@ describe("orca: the Jira part of the file pane (J-2)", () => {
     await paneMode("Jira").click();
     await expect($("#orca-jira")).toBeDisplayed();
   }
-  // The sections drawn: the key of each, with the keys of its tickets.
   const sectionsOf = () =>
     browser.execute(() =>
       [...document.querySelectorAll<HTMLElement>("#orca-jira-list .orca-jira-section")].map((s) => [s.dataset.key, ...[...s.querySelectorAll<HTMLElement>(".orca-jira-issue")].map((i) => i.dataset.key)]),
@@ -55,7 +48,7 @@ describe("orca: the Jira part of the file pane (J-2)", () => {
       key,
     );
   const select = (id: string) => $(`#${id}`);
-  // Chooses an option as the page does: the driver's choice of an option of a select sends no `change` in this WebView.
+  // The driver's choice of an option of a select sends no `change` in this WebView, so the option is chosen in the page.
   const pick = (id: string, value: string) =>
     browser.execute(
       (i, v) => {
@@ -85,7 +78,6 @@ describe("orca: the Jira part of the file pane (J-2)", () => {
     await expect($("#orca-files-head")).toBeDisplayed();
   });
 
-  // J-1 (#1395): the connection is registered, changed and deleted in the pane.
   const empty = { site: "", email: "", hasToken: false, boardId: null };
   const user = { displayName: "Example User", emailAddress: "me@example.com" };
   const field = (name: string) => $(`#orca-jira-conn [aria-label="${name}"]`);
@@ -215,7 +207,6 @@ describe("orca: the Jira part of the file pane (J-2)", () => {
     expect(await count("#orca-jira-list .orca-jira-issue")).toBe(3);
     expect(await callsOf("jira_settings")).toHaveLength(1);
     expect(await callsOf("jira_boards")).toHaveLength(1);
-    // What was typed is not kept: the gear shows what is saved.
     await gear().click();
     await expect(field("メールアドレス")).toHaveValue(connected.email);
   });
@@ -276,7 +267,6 @@ describe("orca: the Jira part of the file pane (J-2)", () => {
     await expect(field("サイトの URL")).toHaveValue("");
   });
 
-  // J-1 (#1425): the connections of the other projects above the form of a project with none, and 「使う」 that copies one.
   const copyRows = () =>
     browser.execute(() =>
       [...document.querySelectorAll<HTMLElement>("#orca-jira-copy .orca-jira-copy-row")].map((r) => [".orca-jira-copy-name", ".orca-jira-copy-chip", ".orca-jira-copy-meta", ".text-btn"].map((s) => r.querySelector(s)!.textContent)),
@@ -291,7 +281,6 @@ describe("orca: the Jira part of the file pane (J-2)", () => {
     await openJira(jiraFixtures({ jira_settings: empty, jira_connections: others }));
     await waitForCount("#orca-jira-copy .orca-jira-copy-row", 2);
     expect(await callsOf("jira_connections")).toEqual([null]);
-    // The name is the list's (the project of this machine), else the key (the project of the saved environment, which this list does not hold).
     expect(await copyRows()).toEqual([
       ["example-webこのマシン", "このマシン", "example.atlassian.net ・ me@example.com", "使う"],
       ["proj_example-apiStudio", "Studio", "client.atlassian.net", "使う"],
@@ -329,7 +318,6 @@ describe("orca: the Jira part of the file pane (J-2)", () => {
     expect(await callsOf("jira_boards")).toEqual([]);
     const boards = await mock("jira_boards", holds);
     await release(copy, connected);
-    // The form and the rows are gone while the boards are on their way, and the part shows the reading.
     expect(await waitForCalls(boards)).toEqual([here]);
     await expect($("#orca-jira-conn")).not.toBeDisplayed();
     await expect($("#orca-jira-copy")).not.toBeDisplayed();
@@ -421,7 +409,6 @@ describe("orca: the Jira part of the file pane (J-2)", () => {
     await pick("orca-jira-board", "2");
     expect(await waitForCalls(set)).toEqual([{ ...here, boardId: 2 }]);
     await expect(gear()).toBeDisplayed();
-    // The next time, with the board that Rust holds.
     await mock("jira_settings", { ...connected, boardId: 2 });
     await mock("jira_sprints", [sprint13]);
     await $("#orca-jira-reload").click();
@@ -470,7 +457,6 @@ describe("orca: the Jira part of the file pane (J-2)", () => {
     await expect(select("orca-jira-sprint")).not.toBeDisplayed();
     await expect(plus()).toBeDisplayed();
     expect(await count(CARDS)).toBe(1);
-    // A failed read of the sprints of a scrum board is still the failure of the board, with the button that reads again on its card.
     await mock("jira_boards", [board]);
     await mock("jira_settings", { ...connected, boardId: 1 });
     await $("#orca-jira-reload").click();
@@ -485,11 +471,9 @@ describe("orca: the Jira part of the file pane (J-2)", () => {
     expect(await callsOf("jira_boards")).toEqual([here]);
     expect(await callsOf("jira_sprints")).toEqual([{ ...here, boardId: 1 }]);
     expect(await callsOf("jira_sprint_issues")).toEqual([{ ...here, sprintId: 12 }]);
-    // The backlog is read only when it is chosen.
     expect(await callsOf("jira_backlog")).toEqual([]);
     expect(await sectionsOf()).toEqual([["s12", "EX-1", "EX-2", "EX-3"]]);
     expect(await textsOf(".orca-jira-head")).toEqual(["Sprint 12進行中3 件"]);
-    // Only the scrum board is read, so there is nothing to choose between.
     await expect(select("orca-jira-board")).not.toBeDisplayed();
     await expect(select("orca-jira-sprint")).toBeDisplayed();
     expect(await rowOf("EX-1")).toMatchObject({ key: "EX-1", summary: "Write the page", status: "In Progress", assignee: "未割り当て", category: "indeterminate", summaryLine: "none" });
@@ -509,12 +493,10 @@ describe("orca: the Jira part of the file pane (J-2)", () => {
       const line = (k: string) => getComputedStyle(row(k)).borderTopWidth;
       return { longHeight: box("EX-1", "summary").height, shortHeight: box("EX-2", "summary").height, metaBelow: box("EX-1", "meta").top >= box("EX-1", "summary").bottom, order: [...row("EX-1").querySelectorAll(".orca-jira-meta > *")].map((n) => n.className), lines: [line("EX-1"), line("EX-2")] };
     });
-    // The summary is cut at two lines (a short one is one line high), and the key, the status and the assignee are on the line under it.
     expect(layout.longHeight).toBeLessThanOrEqual(layout.shortHeight * 2 + 1);
     expect(layout.longHeight).toBeGreaterThan(layout.shortHeight);
     expect(layout.metaBelow).toBe(true);
     expect(layout.order).toEqual(["orca-jira-key", "orca-jira-status", "orca-jira-assignee"]);
-    // Each row has a line of its own.
     expect(layout.lines).toEqual(["1px", "1px"]);
   });
 
@@ -594,7 +576,6 @@ describe("orca: the Jira part of the file pane (J-2)", () => {
     expect(await textsOf(".orca-jira-head")).toEqual(["バックログ2 件"]);
     expect(await callsOf("jira_sprint_issues")).toEqual([{ ...here, sprintId: 12 }, { ...here, sprintId: 13 }]);
     expect(await callsOf("jira_backlog")).toEqual([{ ...here, boardId: 1 }]);
-    // The backlog that was read is not read again by a new choice.
     await pick("orca-jira-sprint", "12");
     await pick("orca-jira-sprint", "backlog");
     await waitForCount("#orca-jira-list .orca-jira-issue", 2);
@@ -657,7 +638,6 @@ describe("orca: the Jira part of the file pane (J-2)", () => {
     expect(await browser.execute(() => (document.getElementById("orca-jira-assignee") as HTMLSelectElement).value)).toBe("");
     expect(await optionsOf("orca-jira-assignee")).toEqual([["", "すべての担当者"], ["acc-mia", "Mia"], ["acc-ken", "Ken"], [NONE, "未割り当て"]]);
     expect(await textsOf(".orca-jira-count")).toEqual(["4 件"]);
-    // A user with no account id: every assignee, and nothing in the log.
     await mock("jira_myself", { accountId: null, displayName: "", emailAddress: null });
     await selectProject("example-api");
     await waitForCalls("jira_myself");
@@ -690,7 +670,6 @@ describe("orca: the Jira part of the file pane (J-2)", () => {
     await pick("orca-jira-assignee", "");
     await waitForCount("#orca-jira-list .orca-jira-issue", 5);
     expect(await textsOf(".orca-jira-count")).toEqual(["4 件", "1 件"]);
-    // The two filters work together.
     await pick("orca-jira-assignee", "acc-mia");
     await pick("orca-jira-status", "In Review");
     await waitForCount("#orca-jira-list .orca-jira-issue", 1);
@@ -833,7 +812,6 @@ describe("orca: the Jira part of the file pane (J-2)", () => {
     expect(await callsOf("jira_sprint_issues")).toHaveLength(2);
   });
 
-  // J-2 (#871): the ticket in a tab of the work pane.
   const detailOf = {
     "EX-1": jiraDetail("EX-1", {
       summary: "Write the page",
@@ -853,7 +831,6 @@ describe("orca: the Jira part of the file pane (J-2)", () => {
     "EX-2": jiraDetail("EX-2", { summary: "Fix the list", status: "Done", statusCategory: "done" }),
   };
   const withTickets = () => jiraFixtures({ jira_details: detailOf });
-  // The page's own press on a row of the list.
   const openTicket = (key: string) =>
     browser.execute(
       (k, once) => {
@@ -885,7 +862,6 @@ describe("orca: the Jira part of the file pane (J-2)", () => {
     await expect(tabOf("jira:1").$(".orca-file-tab-ic svg")).toExist();
     expect(await waitForCalls("jira_issue")).toEqual([{ ...here, key: "EX-1" }]);
     await expect($(".orca-jira-tab .orca-jira-title")).toHaveText("Write the page");
-    // The tickets of the list stay where they were: the part is still shown.
     await expect($("#orca-jira")).toBeDisplayed();
   });
 
@@ -900,7 +876,6 @@ describe("orca: the Jira part of the file pane (J-2)", () => {
     expect(html).toContain("<strong>the ticket</strong>");
     expect(html).toContain("<li>one</li>");
     expect(html).toContain('href="https://example.com/spec"');
-    // What the sanitizer of the Todo comments drops: an address that is not http(s), and a form.
     expect(html).not.toContain("javascript:");
     expect(await count(".orca-jira-main .orca-jira-desc > .md form, .orca-jira-main .orca-jira-desc > .md input")).toBe(0);
     expect(await textsOf(".orca-jira-comments-head")).toEqual(["コメント 2 件"]);
@@ -977,20 +952,17 @@ describe("orca: the Jira part of the file pane (J-2)", () => {
     await $('.orca-tab[data-jira="true"] .orca-tab-close').click();
     await expect($('.orca-tab[data-jira="true"]')).not.toExist();
     expect(await count(".orca-jira-tab")).toBe(0);
-    // The tab was kept in memory only: nothing was called for the close, and a second press opens a new one.
     expect(await callsOf("jira_issue")).toHaveLength(1);
     await openTicket("EX-1");
     await expect($(".orca-jira-tab .orca-jira-title")).toHaveText("Write the page");
     expect(await callsOf("jira_issue")).toHaveLength(2);
   });
 
-  // J-2 (#872): the status, the assignee, the sprint and the priority are changed in the right column.
   const FIELD = { status: 1, assignee: 2, sprint: 3, priority: 4 };
   const editButton = (field: number) => $(`.orca-jira-side-row:nth-child(${field}) .orca-jira-edit`);
   const sideTexts = () => textsOf(".orca-jira-side-row");
   const menuTexts = () => textsOf('.menu[role="menu"] [role="menuitem"]');
   const menuItem = async (index: number) => (await $$('.menu[role="menu"] [role="menuitem"]'))[index];
-  // The ticket EX-1 open in its tab, with the tickets of the list drawn.
   async function openEditable() {
     await openJira(withTickets());
     await waitForCount("#orca-jira-list .orca-jira-issue", 3);
@@ -1008,7 +980,6 @@ describe("orca: the Jira part of the file pane (J-2)", () => {
     expect(await count(".orca-jira-side .orca-jira-edit")).toBe(4);
     expect(await count(".orca-jira-side-row:nth-child(5) button, .orca-jira-side-row:nth-child(6) button")).toBe(0);
     expect(await sideTexts()).toEqual(["ステータスIn Progress", "担当Mia", "スプリントSprint 12", "優先度High", "ラベルuiready", "親EX-100The epic"]);
-    // The options are asked when a button is pressed, not when the ticket is read.
     expect(await callsOf("jira_transitions")).toEqual([]);
     expect(await callsOf("jira_assignable")).toEqual([]);
     expect(await callsOf("jira_priorities")).toEqual([]);
@@ -1026,7 +997,6 @@ describe("orca: the Jira part of the file pane (J-2)", () => {
     expect(await waitForCalls("jira_transition")).toEqual([{ ...here, key: "EX-1", transitionId: "21" }]);
     await expect($(".orca-jira-side-row:nth-child(1) .orca-jira-pill")).toHaveText("Done");
     await expect($(".orca-jira-side-row:nth-child(1) .orca-jira-pill")).toHaveAttribute("data-category", "done");
-    // The ticket is done now, so the list, which starts with 未完了, leaves it out until every status is chosen.
     await waitForCount('.orca-jira-issue[data-key="EX-1"]', 0);
     await pick("orca-jira-status", "");
     await waitForCount('.orca-jira-issue[data-key="EX-1"]', 1);
@@ -1051,7 +1021,6 @@ describe("orca: the Jira part of the file pane (J-2)", () => {
     await expect($(".orca-jira-side-row:nth-child(1) .orca-jira-pill")).toHaveAttribute("data-category", "indeterminate");
     expect(await textsOf(CARD)).toEqual(["Jira が 400 を返しました: resolution is required"]);
     expect((await logged()).some((l) => l.level === "error" && l.source === "orca-jira")).toBe(true);
-    // The list still has the old value, and the fields work again.
     expect(await rowOf("EX-1")).toMatchObject({ status: "In Progress", category: "indeterminate" });
     for (const field of Object.values(FIELD)) await expect(editButton(field)).toBeEnabled();
   });
@@ -1079,7 +1048,6 @@ describe("orca: the Jira part of the file pane (J-2)", () => {
     await waitForCount('.menu[role="menu"]', 1);
     expect(await menuTexts()).toEqual(["未割り当て", "Ann", "Mia"]);
     await expect($('.menu .menu-search[aria-label="担当を探す"]')).toBeDisplayed();
-    // Mia has it already: nothing is sent.
     await (await menuItem(2)).click();
     expect(await callsOf("jira_assign")).toEqual([]);
     await editButton(FIELD.assignee).click();
@@ -1149,7 +1117,6 @@ describe("orca: the Jira part of the file pane (J-2)", () => {
     expect(await waitForCalls("jira_set_sprint")).toEqual([{ ...here, key: "EX-1", sprintId: 13 }]);
     await expect(editButton(FIELD.sprint)).toHaveText("Sprint 13");
     await waitForCalls("jira_sprint_issues", before.sprint + 1);
-    // The backlog was not read, so it is not read again: it is read when it is chosen.
     expect(await callsOf("jira_backlog")).toEqual([]);
     await editButton(FIELD.sprint).click();
     await waitForCount('.menu[role="menu"]', 1);
@@ -1175,22 +1142,18 @@ describe("orca: the Jira part of the file pane (J-2)", () => {
     expect(await rowOf("EX-1")).toMatchObject({ status: "To Do", category: "new" });
     expect(await rowOf("EX-3")).toMatchObject({ status: "To Do", category: "new" });
     expect(await rowOf("EX-2")).toMatchObject({ status: "In Review", category: "indeterminate" });
-    // The change is taken as it is: the ticket is not read again.
     expect(await callsOf("jira_issue")).toEqual([{ ...here, key: "EX-1" }]);
   });
 
-  // J-2 (#873): the description and the comments are edited in the rich Markdown editor of A-26.
   const descField = () => $("#orca-jira-desc-input .ProseMirror");
   const commentField = () => $("#orca-jira-comment-input .ProseMirror");
   const descText = () => browser.execute(() => document.querySelector<HTMLElement>(".orca-jira-main .orca-jira-desc > .md")?.innerText.trim() ?? null);
-  // Replaces the text of a field of the editor (once Milkdown has made it editable) with `text`.
   const typeInto = async (field: () => ChainablePromiseElement, text: string) => {
     await browser.waitUntil(async () => (await field().getAttribute("contenteditable")) === "true");
     await field().click();
     await browser.keys(["Meta", "a"]);
     await browser.keys(text.split(""));
   };
-  // Cmd+Enter (Ctrl+Enter off macOS) in a field, as the key event the page listens for.
   const pressSubmit = (selector: string) =>
     browser.execute(
       (s, once) => {
@@ -1233,7 +1196,6 @@ describe("orca: the Jira part of the file pane (J-2)", () => {
     await waitForCount("#orca-jira-desc-input", 0);
     expect(await descText()).toBe("The new description");
     expect(await $(".orca-jira-main .orca-jira-desc > .md strong").getText()).toBe("description");
-    // The ticket is not read again, and the description is what Rust gave back for the next edit.
     expect(await callsOf("jira_issue")).toEqual([{ ...here, key: "EX-1" }]);
     await $(".orca-jira-desc-edit").click();
     await browser.waitUntil(async () => (await descField().getText()).includes("The new description"));
@@ -1253,7 +1215,6 @@ describe("orca: the Jira part of the file pane (J-2)", () => {
     await reload.click();
     await waitForCalls("jira_issue");
     await expect(reload).toBeDisabled();
-    // The pencil and the button of a new comment work while the read is on its way.
     await mock("jira_set_description", "The new **description**");
     await $(".orca-jira-desc-edit").click();
     await typeInto(descField, "The new description");
@@ -1270,7 +1231,6 @@ describe("orca: the Jira part of the file pane (J-2)", () => {
     await waitForCalls("jira_add_comment");
     await waitForCount("#orca-jira-comment-input", 0);
     expect(await textsOf(".orca-jira-comments-head")).toEqual(["コメント 3 件"]);
-    // The read answers late with the ticket as it was: the tab keeps the description and the comment that Jira has taken.
     await release("jira_issue", detailOf["EX-1"]);
     await expect($(".orca-jira-tab .orca-jira-title")).toBeDisplayed();
     expect(await descText()).toBe("The new description");
@@ -1293,12 +1253,10 @@ describe("orca: the Jira part of the file pane (J-2)", () => {
     await waitForCount(CARDS, 1);
     expect(await textsOf(CARD)).toEqual(["説明が Jira で変更されています。読み直してください"]);
     expect((await logged()).some((l) => l.level === "error" && l.source === "orca-jira")).toBe(true);
-    // Still editing, with the typing in the editor and the buttons working again.
     await expect($(".orca-jira-save")).toBeEnabled();
     await expect(descField()).toHaveAttribute("contenteditable", "true");
     expect(await descField().getText()).toBe("Typed text");
     await expect(editButton(FIELD.status)).toBeEnabled();
-    // The ticket shows the description it had.
     await $(".orca-jira-cancel").click();
     expect(await descText()).toContain("Show the ticket.");
   });
@@ -1343,7 +1301,6 @@ describe("orca: the Jira part of the file pane (J-2)", () => {
     expect(await commentField().getText()).toBe("");
   });
 
-  // J-2, "Closing": a draft of the description or of a comment asks before the tab is closed.
   const closeButton = '.orca-tab[data-jira="true"] .orca-tab-close';
   // The page's own press: the driver's click focuses the button after the handler, which would take the focus back from the popup.
   const pressClose = () =>
@@ -1415,7 +1372,6 @@ describe("orca: the Jira part of the file pane (J-2)", () => {
     expect(await callsOf("jira_set_description")).toEqual([]);
   });
 
-  // J-2 (#874): the tab of a new ticket, opened by the plus of the list.
   const created = jiraDetail("EX-9", { summary: "Brand new", sprint: "Sprint 13" });
   const projectsOf = [jiraProject("10000", "EX", "Example"), jiraProject("10001", "AB", "Alpha")];
   const typesOf = { 10000: [jiraIssueType("10001", "Task"), jiraIssueType("10002", "Bug")], 10001: [jiraIssueType("10003", "Story")] };
@@ -1424,7 +1380,6 @@ describe("orca: the Jira part of the file pane (J-2)", () => {
   const newField = (name: string) => $(`.orca-jira-new [aria-label="${name}"]`);
   const newDescField = () => $("#orca-jira-new-desc-input .ProseMirror");
   const newOptions = (name: string) => browser.execute((n) => [...document.querySelectorAll<HTMLOptionElement>(`.orca-jira-new [aria-label="${n}"] option`)].map((o) => [o.value, o.textContent]), name);
-  // Chooses an option of a select of the form as the page does.
   const pickNew = (name: string, value: string) =>
     browser.execute(
       (n, v) => {
@@ -1436,7 +1391,6 @@ describe("orca: the Jira part of the file pane (J-2)", () => {
       value,
     );
   const submitNew = () => $(".orca-jira-new-submit");
-  // The list read, and the tab of a new ticket opened with its first options read.
   async function openNew(fixtures: Record<string, unknown> = withNew()) {
     await openJira(fixtures);
     await waitForCount("#orca-jira-list .orca-jira-issue", 3);
@@ -1461,7 +1415,6 @@ describe("orca: the Jira part of the file pane (J-2)", () => {
     expect(await callsOf("jira_issue")).toEqual([]);
     expect(await newOptions("プロジェクト")).toEqual([["10000", "Example (EX)"], ["10001", "Alpha (AB)"]]);
     expect(await newOptions("種類")).toEqual([["10001", "Task"], ["10002", "Bug"]]);
-    // The sprint of the list is the one chosen, and the backlog is the first choice.
     expect(await newOptions("スプリント")).toEqual([["", "バックログ"], ["12", "Sprint 12"], ["13", "Sprint 13"]]);
     expect(await newField("スプリント").getValue()).toBe("12");
     await expect(newField("件名")).toHaveValue("");
@@ -1481,7 +1434,6 @@ describe("orca: the Jira part of the file pane (J-2)", () => {
     await waitForCalls("jira_projects", 2);
     await expect(tabOf("jira:2")).not.toExist();
     expect(await count(".orca-jira-new")).toBe(1);
-    // What was typed and chosen stays through the read of the options.
     await expect(newField("件名")).toHaveValue("Typed first");
     expect(await newField("プロジェクト").getValue()).toBe("10001");
   });
@@ -1539,7 +1491,6 @@ describe("orca: the Jira part of the file pane (J-2)", () => {
     await expect(submitNew()).toBeEnabled();
     await submitNew().click();
     expect(await waitForCalls("jira_create_issue")).toEqual([{ ...here, projectId: "10000", issueTypeId: "10001", summary: "Brand new", markdown: expect.any(String), sprintId: null }]);
-    // The card goes with the form of the tab that made the ticket. A tab that is still a new one reads the sprints again with 「読み直す」.
     await plus().click();
     await mock("jira_sprints", [sprint12, sprint13]);
     await $('.orca-jira-tab-head .icon-btn[aria-label="読み直す"]').click();

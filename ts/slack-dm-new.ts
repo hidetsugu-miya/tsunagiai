@@ -1,4 +1,3 @@
-// New direct message popover (S-31): picks 1 to 8 active non-bot members of a workspace (`slack_users`) and opens or resumes a DM / group DM (`slack_open_dm`).
 import type { SideChannel } from "./bindings/SideChannel";
 import type { WorkspaceUser } from "./bindings/WorkspaceUser";
 import { tag } from "./dom.js";

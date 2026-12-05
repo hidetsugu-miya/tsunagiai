@@ -1,4 +1,3 @@
-// The card 「このマシンの Orca」 of the 開発 tab (the tab `orca`) of the settings screen (A-12): the pairing link that Orca makes for "This computer", a save, and the button that takes the pairing back.
 // The link holds a token, so it is never shown again: the field is emptied as soon as it is read, and Rust keeps the token in the keychain and answers only whether a pairing is kept.
 import type { OrcaPairing } from "./bindings/OrcaPairing";
 import { $, tag } from "./dom.js";
@@ -8,11 +7,8 @@ import { pairingChanged } from "./orca.js";
 import { itemRow } from "./settings.js";
 import { logError, showFailure } from "./error-card.js";
 
-// Whether a pairing is kept, as last read, or null until the first read.
 let saved: OrcaPairing | null = null;
-// Only the latest read may draw, and none that began before a save or a revoke.
 let readSeq = 0;
-// A save or a revoke is on its way.
 let busy = false;
 
 const input = () => $<HTMLInputElement>("orca-pairing-link");
@@ -27,7 +23,6 @@ function draw() {
   $<HTMLButtonElement>("orca-pairing-save").disabled = busy;
 }
 
-// Runs a save or a revoke, and tells the Orca screen, which streams this machine's list only while a pairing is kept.
 async function run(call: () => Promise<OrcaPairing>) {
   if (busy) return;
   busy = true;
@@ -43,7 +38,6 @@ async function run(call: () => Promise<OrcaPairing>) {
   draw();
 }
 
-// Reads whether a pairing is kept and draws the row: each time the 開発 tab is shown. Orca is asked nothing.
 export function showOrcaPairingCard() {
   const seq = ++readSeq;
   invoke("orca_pairing_status").then(

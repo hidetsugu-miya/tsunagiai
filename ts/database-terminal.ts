@@ -1,8 +1,4 @@
-// The terminal pane of the database screen (D-7): a pane at the right of the work pane that the icon at the right end of the work pane's header opens and closes, and a divider between them that is dragged.
-// Whether it is open is the `aria-pressed` of the icon, and its width is the divider's (ts/split.ts); both are kept in memory only.
-// Its head is a strip of tabs with a plus. The first tab is the fixed "Claude" tab (A-36): opening the pane starts Claude Code in it when none runs (the built-in tools on, as the database screen runs `aws`), and it goes when the process ends by itself with the exit code 0 or its close button is pressed (an end with an exit code or a signal keeps it, with the message in its box); closing the pane, leaving the screen and closing the edit pane do not end it. The plus asks Orca for its worktrees, lets the user pick one (the dialog of A-16) and opens a plain terminal there (`orca_terminal_create`); the terminal is drawn by ts/orca-terminal.ts (A-8, A-12), with this pane as its owner.
-// Each terminal the plus opened has a tab, in the order they were opened, and the newest is selected. A tab is pressed to show its terminal, and its close button (the one of the tabs of the Orca screen) closes the terminal in Orca (`orca_close`).
-// Only the selected terminal is shown: a tick (every second) shows it when the pane is in view, and lets the others go (`hideTerminals`: their streams or reads end), as it lets all of them go when the pane is closed, the screen is left or the window is hidden. It also reads Orca's list, as long as the pane is in view, to see that each terminal is still there: first until the list holds it, then at the period of the Orca clock; a terminal the list lacks is forgotten, with its tab.
+// The tick shows only the selected terminal and lets the others go (`hideTerminals`: their streams or reads end), as it lets all go when the pane is closed, the screen is left or the window is hidden (D-7).
 import type { OrcaOverview } from "./bindings/OrcaOverview";
 import type { OrcaWorktree } from "./bindings/OrcaWorktree";
 import { closeClaudeCode, hideClaudeCode, isClaudeCodeShowing, showClaudeCode } from "./claude-code.js";
@@ -16,17 +12,14 @@ import { openWorktreeDialog } from "./orca-start-menu.js";
 import { hideTerminals, isShowing, type Placement, releaseTerminal, showTerminals } from "./orca-terminal.js";
 import { initSplit } from "./split.js";
 
-// The owner of the terminal in `ts/orca-terminal.ts`.
 const OWNER = "database-terminal";
-// The id of the Claude Code pane (Rust names the process by it), its owner in `ts/orca-terminal.ts`, and the key that `selected` holds while its tab is the selected one.
+// Rust names the process of Claude Code by this id (A-36).
 const CLAUDE_ID = "database-claude";
 const CLAUDE_OWNER = "database-claude";
 const TICK_MS = 1000;
 const LIST_MS = 10_000;
-// How long the list may take to hold a terminal that Orca has just opened.
 const WAIT_MS = 30_000;
 
-// A terminal the pane holds: where it is (`environment`: null for this machine), the worktree's path, the title of its tab, when it was opened, whether the list has held it, and when the list was last read for it.
 interface Held {
   handle: string;
   environment: string | null;
@@ -37,29 +30,23 @@ interface Held {
   readAt: number;
 }
 
-// The terminals in the order they were opened, and the handle of the one the pane shows.
 const terminals: Held[] = [];
-// The handle of the terminal the pane shows, or CLAUDE_ID while the Claude tab is the selected one.
 let selected: string | null = null;
-// Whether the Claude tab is there (its process runs, or its start failed and the message is drawn), and the element its terminal is drawn in.
 let claude = false;
 let claudeHost: HTMLElement | null = null;
-// The handles whose close is on its way.
 const closing = new Set<string>();
-// The element the selected terminal is drawn in (there while a terminal is held).
 let host: HTMLElement | null = null;
 let timer: number | null = null;
-// The press of the plus is on its way (the list is read, or the terminal is opened).
 let busy = false;
 let checking = false;
-// What the strip of tabs was drawn from, so that a tick that changes nothing does not draw it again under the pointer.
+// A tick that changes nothing must not draw the strip again under the pointer.
 let drawn = "";
 
 const body = () => $("database-terminal-body");
 const plus = () => $("database-terminal-plus") as HTMLButtonElement;
 const selectedTerminal = () => terminals.find((t) => t.handle === selected) ?? null;
 
-// A tab, as the tabs of the Orca screen are: the close button is beside the tab, not in it, so that pressing it never selects the tab.
+// The close button is beside the tab, not in it, so that pressing it never selects the tab.
 function makeTab(title: string, key: string, onSelect: () => void, onClose: () => void, closeOff: boolean) {
   const wrap = tag("div", "database-terminal-tab");
   wrap.setAttribute("role", "presentation");
@@ -81,7 +68,6 @@ function makeTab(title: string, key: string, onSelect: () => void, onClose: () =
 
 const tabOf = (terminal: Held) => makeTab(terminal.title, terminal.handle, () => choose(terminal.handle), () => void closeTab(terminal), closing.has(terminal.handle)).wrap;
 
-// The fixed tab of Claude Code, the first of the strip.
 function claudeTabOf() {
   const { wrap, select } = makeTab("Claude", CLAUDE_ID, () => choose(CLAUDE_ID), closeClaude, false);
   select.id = "database-claude-tab";
@@ -90,7 +76,6 @@ function claudeTabOf() {
 
 function draw() {
   plus().disabled = busy;
-  // Only the selected tab's terminal takes room in the body.
   if (host) host.hidden = selected === CLAUDE_ID;
   if (claudeHost) claudeHost.hidden = selected !== CLAUDE_ID;
   const key = [claude ? `claude\n${selected === CLAUDE_ID}` : "", ...terminals.map((t) => `${t.handle}\n${t.title}\n${t.handle === selected}\n${closing.has(t.handle)}`)].join("\n\n");
@@ -108,7 +93,6 @@ function startWatch() {
   if (timer === null) timer = window.setInterval(() => void tick(), periodMs("orcaMirror", TICK_MS));
 }
 
-// Shows the terminal of the tab pressed, and lets the one shown before go.
 function choose(handle: string) {
   if (selected === handle) return;
   selected = handle;
@@ -116,7 +100,7 @@ function choose(handle: string) {
   void tick();
 }
 
-// Forgets a terminal (the terminal itself stays in Orca unless it was closed there): its stream or reads end, and its tab goes. The tab that followed it is selected, else the one before; with no terminal left the box goes and the tick stops.
+// The terminal itself stays in Orca unless it was closed there.
 function forget(handle: string) {
   const at = terminals.findIndex((t) => t.handle === handle);
   if (at < 0) return;
@@ -134,10 +118,8 @@ function forget(handle: string) {
   void tick();
 }
 
-// The list of Orca that holds the terminals of `environment`: the screen's own while it is the target, else a read of that Orca alone (as the pane of A-9 does).
 const listOf = (environment: string | null): Promise<OrcaOverview | null> => (heldOrca()?.target === environment ? refreshOrca(false) : readDestination(environment, false));
 
-// Reads the lists for the terminals that are due (one read for each place): a terminal is listed once its list holds it; it is forgotten when a ready list that held it no longer does, or when the list has not held it in WAIT_MS.
 async function check() {
   if (checking) return;
   const due = terminals.filter((t) => !t.listed || Date.now() - t.readAt >= periodMs("orcaClock", LIST_MS));
@@ -164,7 +146,6 @@ async function check() {
   }
 }
 
-// Shows the terminal of Claude Code in its box; the process starts with the first show, and a show of a running one starts nothing.
 function showClaude() {
   if (claudeHost === null || isClaudeCodeShowing(claudeHost, CLAUDE_ID, CLAUDE_OWNER)) return;
   showClaudeCode(claudeHost, { id: CLAUDE_ID, builtinTools: true, onEnd: closeClaude }, CLAUDE_OWNER);
@@ -186,7 +167,6 @@ async function tick() {
   hideClaudeCode(CLAUDE_OWNER);
   await check();
   const terminal = selectedTerminal();
-  // Only the selected terminal is shown, and only once the list holds it: the others read and stream nothing.
   if (terminal === null || !terminal.listed || host === null) return hideTerminals(OWNER);
   const placement: Placement = {
     id: terminal.handle,
@@ -196,7 +176,7 @@ async function tick() {
   if (!isShowing(placement, OWNER)) showTerminals([placement], terminal.handle, OWNER);
 }
 
-// Closes the terminal in Orca, as the close button of a tab of the Orca screen does (`orca_close`): its tab goes once Orca has closed it. A failure keeps the tab, says why on a card (A-28), and reads the list again, so that a terminal Orca no longer holds goes at once.
+// A failure keeps the tab and reads the list again, so that a terminal Orca no longer holds goes at once.
 async function closeTab(terminal: Held) {
   if (closing.has(terminal.handle)) return;
   closing.add(terminal.handle);
@@ -214,7 +194,6 @@ async function closeTab(terminal: Held) {
   forget(terminal.handle);
 }
 
-// Opens a plain terminal in `worktree`, with a tab of its own that is selected.
 async function open(worktree: OrcaWorktree) {
   if (busy) return;
   busy = true;
@@ -243,7 +222,6 @@ async function open(worktree: OrcaWorktree) {
   }
 }
 
-// The plus: Orca's worktrees are read, and the one picked in the dialog under the plus gets the terminal.
 async function press() {
   if (busy) return;
   busy = true;
@@ -259,10 +237,8 @@ async function press() {
   }
 }
 
-// Whether the pane is open: the `aria-pressed` of the icon of the work pane's header.
 export const isDatabaseTerminalOpen = () => $("database-terminal-toggle").getAttribute("aria-pressed") === "true";
 
-// Puts the Claude tab first and selects it; the process starts when the tick shows it.
 function startClaude() {
   claude = true;
   selected = CLAUDE_ID;
@@ -272,7 +248,6 @@ function startClaude() {
   draw();
 }
 
-// Takes the Claude tab away (its process ended, or its close button was pressed): its process and what it started end. The first tab is selected; with no tab left the pane closes.
 function closeClaude() {
   if (!claude) return;
   claude = false;
@@ -286,7 +261,6 @@ function closeClaude() {
   void tick();
 }
 
-// Opens or closes the pane, and keeps the icon of the work pane's header and the icon of the edit pane (both open and close this pane) in step. Opening it starts Claude Code when no process runs; closing it ends nothing.
 function setDatabaseTerminalOpen(open: boolean) {
   for (const id of ["database-terminal-toggle", "database-edit-terminal"]) document.getElementById(id)?.setAttribute("aria-pressed", String(open));
   $("database-terminal").hidden = !open;
@@ -302,7 +276,6 @@ function setDatabaseTerminalOpen(open: boolean) {
   void tick();
 }
 
-// The press of the icon of the work pane's header or of the edit pane's.
 export const toggleDatabaseTerminal = () => setDatabaseTerminalOpen(!isDatabaseTerminalOpen());
 
 export function initDatabaseTerminal() {

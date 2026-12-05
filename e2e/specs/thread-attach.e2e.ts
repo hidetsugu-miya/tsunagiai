@@ -1,7 +1,6 @@
 import { account, boot, callsOf, fire, holds, icloudAccount, icloudInbox, image, inbox, mock, mocks, note, PNG, rejects, release, rowOf, textsOf, threadDetail, threadLoaded, waitForCalls, waitForCount, CARD, CARDS } from "../support";
 import type { PickedAttachment } from "../../ts/bindings/PickedAttachment";
 
-// M-12 (#491): the files of a reply and of a new mail: the clip beside "送信" (the open dialog, which Rust opens), a file dropped on the field or pasted in it, the chips under the text (name, size, ×) and the files that go with `send_mail`.
 describe("mail: attaching files", () => {
   const subject = "請求書の件";
   // What `mail_attach_pick` answers for a file: the file's own bytes are `text`.
@@ -30,7 +29,6 @@ describe("mail: attaching files", () => {
       const older = threadDetail(subject, "Hello from Alice", false);
       return { ...older, messages: [...older.messages, { ...older.messages[0], id: "m2", from: "me@example.com", fromName: "", fromAddress: "me@example.com", body: "Thanks", snippet: "Thanks" }] };
     };
-    // Opens the thread and the reply field.
     async function openReply() {
       await mock("thread", threadDetail(subject, "Hello from Alice", false));
       await rowOf("unread-threads", "First unread").$(".subject").click();
@@ -50,7 +48,6 @@ describe("mail: attaching files", () => {
       await expect($(strip)).not.toBeDisplayed();
       await expect($("#mail-reply-attach-open")).toHaveAttribute("aria-label", "ファイルを添付");
       expect(await browser.execute(() => [...document.querySelectorAll(".mail-reply-foot > button:not([hidden])")].map((b) => b.id))).toEqual(["mail-reply-send", "mail-reply-attach-open", "mail-reply-discard"]);
-      // The chips are between the text and the foot.
       expect(
         await browser.execute(() => {
           const box = (s: string) => document.querySelector(s)!.getBoundingClientRect();
@@ -105,7 +102,6 @@ describe("mail: attaching files", () => {
       await waitForChips(strip, 1);
       expect(await callsOf(check)).toEqual([{ account, name: "shot.png", size: PNG_SIZE, held: 0 }]);
       expect(await names(strip)).toEqual(["shot.png"]);
-      // The next file is checked against the first.
       await fire("drop", "#mail-reply", [note]);
       await waitForChips(strip, 2);
       expect(await callsOf(check)).toEqual([
@@ -168,7 +164,6 @@ describe("mail: attaching files", () => {
       ]);
       await waitForCount("#messages article", 2);
       await expect($("#mail-reply")).not.toBeDisplayed();
-      // The next reply starts with no file.
       await $("#mail-reply-open").click();
       await expect($(strip)).not.toBeDisplayed();
       expect(await names(strip)).toEqual([]);
@@ -396,6 +391,5 @@ describe("mail: attaching files", () => {
     });
   });
 
-  // The number of chips of a strip, without waiting.
   const count0 = (strip: string) => browser.execute((s) => document.querySelectorAll(`${s} .mail-attach-chip`).length, strip);
 });

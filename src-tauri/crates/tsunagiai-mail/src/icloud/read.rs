@@ -1,4 +1,3 @@
-//! Reading the mail of an iCloud account over an IMAP session that is logged in (M-13): the inbox as a list of threads, and one thread.
 //! Every read is `EXAMINE` (read-only) and `BODY.PEEK`, so that reading changes nothing on iCloud: a mail that is only opened stays unread.
 
 use std::{collections::HashSet, fmt};
@@ -17,21 +16,15 @@ use super::{
 };
 use crate::gmail::{ThreadDetail, ThreadItem};
 
-/// The newest mails of the inbox that the list is made of (Gmail's `maxResults`).
 const INBOX_LIMIT: u32 = 50;
-/// How many of the newest mails of the sent folder are looked at for the replies to the threads of the list.
 const SENT_WINDOW: u32 = 100;
-/// How many searches follow the replies of a thread: each one looks for the mails that name the mails the last one found.
 const ROUNDS: usize = 3;
-/// How many Message-IDs one search asks for, and how many mails one thread takes.
 const IDS_PER_ROUND: usize = 20;
 const MAX_THREAD_MAILS: usize = 200;
 
-/// The whole mail with its flags and time: what opening a thread needs.
 const FULL: &str = "(UID FLAGS INTERNALDATE BODY.PEEK[])";
-/// What a row of the list needs of a mail: its flags and time, all its header, and the first 8192 bytes of its text for the snippet (a mail is not downloaded whole for its row).
+/// A mail is not downloaded whole for its row: its header and the first 8192 bytes of its text are enough for the snippet.
 pub(super) const ROW: &str = "(UID FLAGS INTERNALDATE BODY.PEEK[HEADER] BODY.PEEK[TEXT]<0.8192>)";
-/// Only what threads need: the Message-ID, the mails it answers, and the subject that decides whether the names join.
 pub(super) const HEADERS: &str =
     "(UID INTERNALDATE BODY.PEEK[HEADER.FIELDS (MESSAGE-ID IN-REPLY-TO REFERENCES SUBJECT)])";
 
@@ -42,7 +35,6 @@ pub(super) fn failed(e: Error) -> String {
     format!("iCloud のメールを読めません: {e}")
 }
 
-/// The folder opened read-only; `None` when iCloud has no such folder.
 async fn examine<S: Io>(
     session: &mut Session<S>,
     folder: Folder,
@@ -54,7 +46,7 @@ async fn examine<S: Io>(
     }
 }
 
-/// What a FETCH said of one mail; `None` when it carries no UID or no bytes. A mail asked for by `ROW` is its header followed by the head of its text, which reads as the mail cut short.
+/// A mail asked for by `ROW` is its header followed by the head of its text, which reads as the mail cut short.
 fn raw_of(folder: Folder, validity: u32, fetch: &async_imap::types::Fetch) -> Option<Raw> {
     Some(Raw {
         folder,
@@ -69,7 +61,6 @@ fn raw_of(folder: Folder, validity: u32, fetch: &async_imap::types::Fetch) -> Op
     })
 }
 
-/// The mails of `set` in the folder that is open: message numbers, or UIDs when `by_uid`.
 pub(super) async fn fetch<S: Io>(
     session: &mut Session<S>,
     folder: Folder,
@@ -112,7 +103,6 @@ pub(super) fn nodes_of(parser: &MessageParser, raws: &[Raw]) -> Vec<Node> {
     raws.iter().map(|r| node(r, &parse(parser, r))).collect()
 }
 
-/// The threads of the newest mails of the inbox, newest first, each with the mails of the sent folder that belong to it.
 pub async fn inbox_threads<S: Io>(
     session: &mut Session<S>,
     account: &str,
@@ -179,7 +169,6 @@ pub async fn inbox_threads<S: Io>(
     Ok(list_items(account, &mails, in_inbox))
 }
 
-/// The rows for the threads that hold one of the first `in_inbox` mails of `mails`, newest first.
 fn list_items(account: &str, mails: &[Raw], in_inbox: usize) -> Vec<ThreadItem> {
     let parser = MessageParser::new();
     let parsed: Vec<Mail> = mails
@@ -215,7 +204,6 @@ fn any_of(criteria: &[String]) -> String {
     }
 }
 
-/// The search for the mails that are one of `ids` or name one of them.
 /// iCloud's IMAP matches `HEADER` on Message-ID, References and In-Reply-To only with the angle brackets (`<...>`), so each ID is wrapped in them before quoting; what it finds is checked again by `threads`.
 fn search_for(ids: &[String]) -> String {
     let criteria: Vec<String> = ids
@@ -229,13 +217,11 @@ fn search_for(ids: &[String]) -> String {
     any_of(&criteria)
 }
 
-/// The mails of the thread whose root key is `key`, from the inbox and the sent folder: the ones that are it or name it, then the ones that name those, a few rounds deep.
 /// What comes back may hold mails of other threads that a search matched by chance; `thread` picks the thread out.
 pub async fn thread_mails<S: Io>(session: &mut Session<S>, key: &str) -> Result<Vec<Raw>, String> {
     thread_mails_in(session, key, &[Folder::Inbox, Folder::Sent], FULL).await
 }
 
-/// How many of the newest mails of `folder` are scanned when `UID SEARCH` finds no thread.
 fn scan_window(folder: Folder) -> u32 {
     match folder {
         Folder::Sent => SENT_WINDOW,
@@ -243,7 +229,7 @@ fn scan_window(folder: Folder) -> u32 {
     }
 }
 
-/// Matches `key` against `raws` using header-only parsing (avoiding cloning `Raw` or full MIME body parsing), returning the `(folder, uid)` pairs of the matched thread.
+/// Header-only parsing, so `Raw` is not cloned and no MIME body is parsed.
 fn match_thread_uids<'a>(
     parser: &MessageParser,
     key: &str,
@@ -268,8 +254,7 @@ fn match_thread_uids<'a>(
     )
 }
 
-/// Fallback when `UID SEARCH HEADER` found no matching thread for `key`: scans `HEADERS` of the newest window of each folder,
-/// matches the thread locally, and fetches `what` for the matched UIDs when `what != HEADERS`.
+/// Fallback for when `UID SEARCH HEADER` found no matching thread for `key`.
 async fn scan_thread_in<S: Io>(
     session: &mut Session<S>,
     parser: &MessageParser,
@@ -357,7 +342,6 @@ async fn scan_thread_in<S: Io>(
     Ok(())
 }
 
-/// `thread_mails` over the folders `folders`, asking for `what` (a FETCH item list) of each mail found (`HEADERS` is enough to know which mails a thread holds).
 pub(super) async fn thread_mails_in<S: Io>(
     session: &mut Session<S>,
     key: &str,
@@ -421,7 +405,6 @@ pub(super) async fn thread_mails_in<S: Io>(
     Ok(mails)
 }
 
-/// The mails read, their original nodes, their nodes with only the names that the subject let join (`linked`), and the threads they make.
 fn parsed_threads(mails: &[Raw]) -> (Vec<Mail<'_>>, Vec<Node>, Vec<Node>, Vec<Group>) {
     let parser = MessageParser::new();
     let parsed: Vec<Mail> = mails
@@ -436,8 +419,7 @@ fn parsed_threads(mails: &[Raw]) -> (Vec<Mail<'_>>, Vec<Node>, Vec<Node>, Vec<Gr
     (parsed, raw_nodes, nodes, groups)
 }
 
-/// The thread that `key` names among `mails` (from `thread_mails`), made into what the screen draws by `make`, which is given the thread's ID and its mails, oldest first.
-/// A mail that names `key` under another subject is not of it when a thread of `key` itself exists; when a subject mismatch cut the reference, falls back to the pre-`linked` reference. `None` when none of the mails belongs to it.
+/// A mail that names `key` under another subject is not of it when a thread of `key` itself exists; when a subject mismatch cut the reference, falls back to the pre-`linked` reference.
 pub(super) fn with_thread<T>(
     key: &str,
     mails: &[Raw],
@@ -449,7 +431,6 @@ pub(super) fn with_thread<T>(
     Some(make(thread_id(&found.key), &members))
 }
 
-/// Every thread among `mails` that holds a mail for which `wanted` (given the mail and its node) says yes, made as `with_thread` makes one.
 pub(super) fn with_threads<T>(
     mails: &[Raw],
     wanted: impl Fn(&Mail, &Node) -> bool,
@@ -466,7 +447,6 @@ pub(super) fn with_threads<T>(
         .collect()
 }
 
-/// The thread `id` (as `inbox_threads` made it) as the screen draws it, from the mails `thread_mails` found. `None` when none of them belongs to it.
 pub fn thread(id: &str, account: &str, mails: &[Raw], prefer_plain: bool) -> Option<ThreadDetail> {
     let key = key_of(id)?;
     with_thread(&key, mails, |_, members| {
@@ -484,7 +464,6 @@ mod tests {
         task::JoinHandle,
     };
 
-    /// A mail of the fake server: its UID, flags, INTERNALDATE and bytes.
     struct Stored {
         uid: u32,
         flags: &'static str,
@@ -520,7 +499,6 @@ mod tests {
         text + &format!("From: {from}\r\nTo: {to}\r\nSubject: {subject}\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n{body}\r\n")
     }
 
-    /// The numbers of a set such as `3:5` or `7,9`.
     fn numbers(set: &str) -> Vec<u32> {
         set.split(',')
             .flat_map(|part| match part.split_once(':') {
@@ -530,7 +508,6 @@ mod tests {
             .collect()
     }
 
-    /// The strings between double quotes of an IMAP command, unescaped.
     fn quoted(command: &str) -> Vec<String> {
         let (mut out, mut current, mut inside, mut escaped) =
             (Vec::new(), String::new(), false, false);
@@ -552,12 +529,10 @@ mod tests {
         out
     }
 
-    /// A server of one connection with the mailboxes `boxes`, that speaks the few commands the reading uses. What it was sent is the value of the join handle.
     async fn serve(boxes: Vec<Box>) -> (TcpStream, JoinHandle<Vec<String>>) {
         serve_with(boxes, true).await
     }
 
-    /// Like `serve`, with `search_enabled = false` making every `UID SEARCH` return 0 hits.
     async fn serve_with(
         boxes: Vec<Box>,
         search_enabled: bool,
@@ -604,7 +579,6 @@ mod tests {
                                 continue;
                             }
                             let head_end = m.raw.find("\r\n\r\n").unwrap() + 4;
-                            // What the query asks for, as the server writes it: the sections, and the head of the text cut at its limit.
                             let (section, data) = if query.contains("HEADER.FIELDS") {
                                 (
                                     "BODY[HEADER.FIELDS (MESSAGE-ID IN-REPLY-TO REFERENCES SUBJECT)]"
@@ -685,7 +659,6 @@ mod tests {
     const ALICE: &str = "Alice <alice@example.com>";
     const ME: &str = "me@icloud.com";
 
-    /// A root mail in the inbox, my reply in the sent folder, Alice's answer to both, a later answer that names only hers, an unrelated mail with no Message-ID, and an unrelated sent mail.
     fn boxes() -> Vec<Box> {
         let inbox = vec![
             Stored {
@@ -769,7 +742,6 @@ mod tests {
         ]
     }
 
-    /// The commands a read must never send: nothing marks a mail, moves it, or deletes it, and a read is never a plain `BODY[`.
     fn assert_read_only(seen: &[String]) {
         for line in seen {
             for forbidden in ["SELECT", "STORE", "COPY", "EXPUNGE", "APPEND", "MOVE"] {
@@ -788,7 +760,6 @@ mod tests {
         let seen = server.await.unwrap();
 
         assert_eq!(items.len(), 2, "{items:?}");
-        // Newest first: the thread of the plan has Alice's last answer (14:00), the lunch mail has 13:00.
         let plan = &items[0];
         assert_eq!(plan.id, thread_id("root@x"));
         assert_eq!(plan.account, ME);
@@ -809,20 +780,17 @@ mod tests {
             seen.iter().any(|l| l.contains("EXAMINE \"INBOX\"")),
             "{seen:?}"
         );
-        // The whole inbox is asked for by number, newest 50 of 4 mails: 1:4.
         assert!(
             seen.iter().any(|l| l.contains(
                 "FETCH 1:4 (UID FLAGS INTERNALDATE BODY.PEEK[HEADER] BODY.PEEK[TEXT]<0.8192>)"
             )),
             "{seen:?}"
         );
-        // Of the sent folder only the headers of its window, and then the reply of the thread (UID 5), never the unrelated mail (UID 6).
         assert!(
             seen.iter()
                 .any(|l| l.contains("FETCH 1:2 (UID INTERNALDATE BODY.PEEK[HEADER.FIELDS")),
             "{seen:?}"
         );
-        // The list never downloads a whole mail: no FETCH of the list asks for BODY.PEEK[].
         assert!(!seen.iter().any(|l| l.contains("BODY.PEEK[]")), "{seen:?}");
         let full: Vec<&String> = seen.iter().filter(|l| l.contains("UID FETCH")).collect();
         assert_eq!(full.len(), 1, "{seen:?}");
@@ -854,7 +822,6 @@ mod tests {
 
     #[tokio::test]
     async fn a_long_mail_is_asked_for_by_its_head_and_its_row_still_has_the_snippet_of_its_text() {
-        // The text part comes first and the html part is far past the limit that the row asks for.
         let big = "<p>x</p>".repeat(5000);
         let raw = format!(
             "Message-ID: <big@x>\r\nFrom: {ALICE}\r\nTo: {ME}\r\nSubject: Big\r\nMIME-Version: 1.0\r\nContent-Type: multipart/alternative; boundary=\"b\"\r\n\r\n--b\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nthe plain words\r\n--b\r\nContent-Type: text/html; charset=utf-8\r\n\r\n{big}\r\n--b--\r\n"
@@ -886,7 +853,6 @@ mod tests {
         );
     }
 
-    /// A thread of Alice's, and a mail of someone else that names its root's Message-ID under another subject and arrives last.
     fn boxes_with_an_outsider() -> Vec<Box> {
         let inbox = vec![
             Stored {
@@ -932,7 +898,6 @@ mod tests {
         let _ = session.logout().await;
         server.await.unwrap();
 
-        // Newest first: the outsider's mail is a thread of its own, and the unread mark of the plan is not its.
         assert_eq!(items.len(), 2, "{items:?}");
         assert_eq!(items[0].id, thread_id("evil@x"));
         assert_eq!(items[0].subject, "You won");
@@ -940,12 +905,10 @@ mod tests {
         assert_eq!(items[1].snippet, "second");
         assert!(!items[1].unread);
 
-        // The thread has Alice's two mails only, and a reply goes to Alice, not to the mail that came last.
         let detail = thread(&thread_id("root@x"), ME, &mails, false).unwrap();
         let bodies: Vec<&str> = detail.messages.iter().map(|m| m.body.trim()).collect();
         assert_eq!(bodies, ["first", "second"]);
         assert_eq!(detail.reply.one.to[0].label, "Alice");
-        // The outsider's thread is its own.
         let own = thread(&thread_id("evil@x"), ME, &mails, false).unwrap();
         assert_eq!(own.messages.len(), 1);
         assert_eq!(own.messages[0].body.trim(), "click here");
@@ -986,7 +949,6 @@ mod tests {
         let detail = thread(&id, ME, &mails, false).unwrap();
         assert_eq!(detail.subject, "Plan");
         assert!(detail.unread);
-        // Root, my reply, Alice's answer, and the answer that names only Alice's (found in the second round): oldest first. Not the unrelated mails.
         let bodies: Vec<&str> = detail.messages.iter().map(|m| m.body.trim()).collect();
         assert_eq!(
             bodies,
@@ -997,9 +959,7 @@ mod tests {
         assert_eq!(detail.messages[1].id, "s-1800-5");
         assert_eq!(detail.messages[0].to_label, "To 自分 <me@icloud.com>");
         assert!(detail.pending_images.is_empty());
-        // A reply goes to the sender of the latest mail.
         assert_eq!(detail.reply.one.to[0].label, "Alice");
-        // A thread that none of the mails belongs to is not one.
         assert!(thread(&thread_id("nothing@x"), ME, &mails, false).is_none());
         assert!(thread("not hex", ME, &mails, false).is_none());
     }
@@ -1039,7 +999,6 @@ mod tests {
             bodies,
             ["first", "my answer", "it's <b>fine</b> & done", "last word"]
         );
-        // Fallback for `FULL` scanned headers by sequence number and then fetched only the matched UIDs with `BODY.PEEK[]`.
         assert!(
             seen.iter()
                 .any(|l| l.contains("FETCH 1:4 (UID INTERNALDATE BODY.PEEK[HEADER.FIELDS")),
@@ -1055,7 +1014,6 @@ mod tests {
                 .any(|l| l.contains("UID FETCH 5 (UID FLAGS INTERNALDATE BODY.PEEK[])")),
             "{seen:?}"
         );
-        // Fallback for `HEADERS` reuses the scanned headers and does not issue a redundant `UID FETCH`.
         let uid_fetches_for_headers = seen
             .iter()
             .filter(|l| l.contains("UID FETCH") && l.contains("HEADER.FIELDS"))
@@ -1072,7 +1030,6 @@ mod tests {
             date: "27-Nov-2026 10:00:00 +0900",
             raw: mail(Some("solo@x"), &[], ALICE, ME, "Solo", "solo body"),
         };
-        // Case 1: Sent Messages exists with 0 messages.
         let (stream, server) = serve_with(
             vec![
                 Box {
@@ -1097,7 +1054,6 @@ mod tests {
         assert_eq!(detail.messages.len(), 1);
         assert_eq!(detail.messages[0].body.trim(), "solo body");
 
-        // Case 2: Sent Messages does not exist (EXAMINE returns NO).
         let (stream, server) = serve_with(
             vec![Box {
                 name: "INBOX",
@@ -1150,11 +1106,9 @@ mod tests {
         let _ = session.logout().await;
         server.await.unwrap();
 
-        // Opening by `parent@x` prefers the group whose own ID is `parent@x`.
         let parent_detail = thread(&thread_id("parent@x"), ME, &mails, false).unwrap();
         assert_eq!(parent_detail.subject, "Old topic");
         assert_eq!(parent_detail.messages.len(), 1);
-        // Opening by `child@x` gets the child thread.
         let child_detail = thread(&thread_id("child@x"), ME, &mails, false).unwrap();
         assert_eq!(child_detail.subject, "New topic");
         assert_eq!(child_detail.messages.len(), 1);
@@ -1170,7 +1124,6 @@ mod tests {
         let two = search_for(&["a@x".to_owned(), "b@x".to_owned()]);
         assert_eq!(two.matches("OR ").count(), 5, "{two}");
         assert_eq!(quote(r#"a"b\c"#), r#""a\"b\\c""#);
-        // An id that cannot be written safely is left out; with none left the search is for every mail.
         assert_eq!(search_for(&["a b".to_owned(), "é".to_owned()]), "ALL");
     }
 }

@@ -1,6 +1,3 @@
-// C-4: the small calendar of a month. It is in the panel at the left of the week and, opened by the title of the bar, over the week; `monthCalendar` makes both.
-// The days come from Rust (`calendar_month`: the weeks that hold the month, from the first day of the week). A press on a day shows the week that holds it.
-// The month shown is one for both; it follows the week drawn (the month of its middle day, as the title says), and ‹ › in either moves it.
 import type { MonthGrid } from "./bindings/MonthGrid";
 import type { MonthDay } from "./bindings/MonthDay";
 import { $, composing, tag } from "./dom.js";
@@ -11,10 +8,8 @@ import { logError } from "./error-card.js";
 
 const today = new Date();
 let view = { year: today.getFullYear(), month: today.getMonth() + 1 };
-// The first day of the week shown (the day the week starts on, C-3), and the date it falls on.
 let weekStart = "";
 let first = 0;
-// The middle day of the week shown, and the date the calendars were drawn on (today's circle follows it).
 let middleDay = today;
 let drawnOn = "";
 let pick: (date: string) => void = () => {};
@@ -33,7 +28,6 @@ function dayButton(d: MonthDay, todayDate: string) {
   return b;
 }
 
-// The weekday names, then a row for each week; the row of the week shown has the `current` mark.
 function rowsOf(grid: MonthGrid) {
   const todayDate = isoDate(new Date());
   const rows = [tag("div", "cal-mini-row")];
@@ -89,7 +83,6 @@ function monthCalendar() {
 
 const popOpen = () => !$("cal-month-pop").hidden;
 
-// Hides the month calendar over the week. With `restoreFocus`, the focus goes back to the title (Escape and a day).
 export function closeMonthPop(restoreFocus = false) {
   if (!popOpen()) return;
   $("cal-month-pop").hidden = true;
@@ -106,7 +99,6 @@ function openMonthPop() {
   title.setAttribute("aria-expanded", "true");
 }
 
-// The week of `start` ("YYYY-MM-DD") is drawn, and `middle` is the day in the middle of it: the calendars show its month and are drawn again when the week is not the one they show.
 export function showCalendarMonth(start: string, middle: Date) {
   if (start === weekStart) return;
   weekStart = start;
@@ -116,19 +108,16 @@ export function showCalendarMonth(start: string, middle: Date) {
   redraw();
 }
 
-// Brings the calendars back to the month of the week shown, when they were moved to another one.
 export function followCalendarWeek() {
   if (view.year === middleDay.getFullYear() && view.month === middleDay.getMonth() + 1) return;
   view = { year: middleDay.getFullYear(), month: middleDay.getMonth() + 1 };
   redraw();
 }
 
-// Draws the calendars again when the date changed since they were drawn, so that today's circle moves.
 export function refreshCalendarDay() {
   if (weekStart && drawnOn !== isoDate(new Date())) redraw();
 }
 
-// `pickDate` shows the week that holds the date pressed.
 export function initCalendarMonth(pickDate: (date: string) => void) {
   pick = (date) => {
     closeMonthPop(popOpen());

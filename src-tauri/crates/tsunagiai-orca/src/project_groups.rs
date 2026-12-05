@@ -1,9 +1,8 @@
-//! The groups of the projects of the development screen (A-58, #1928): a name and a color that the owner or Claude Code gives to projects that work together (a workflow across several repositories), so that the screen shows them as one.
-//!
-//! They are in `project-groups.json` (version 1) in the app config directory, written through `write_atomic`: a group has a name, one of the colors of `COLORS` and its projects, each told by its place (`None` for this machine, else the name of the saved environment) and the absolute path of a worktree or of the repository, as Orca lists them. The screen finds the project that has that path (A-58); a path that no project has stays in the file.
-//! A project is in at most one group: a project put in a group leaves the group it was in, and a group left with no project is gone. A group has at most `MAX_PROJECTS` projects (the projects of every place counted) and there are at most `MAX_GROUPS` groups. A color that is not given is the first color no group has (the colors are used again in turn when every one is taken).
-//! Both the app and `tsunagiai-mcp` change the file, so the read, the change and the write are under one lock of the process and one `flock` on `project-groups.json.lock`. A value that is wrong is refused with a message, and nothing is written then. A file that cannot be read is an error and is never replaced, so a change does not wipe it.
-//! A call of `tsunagiai-mcp` on this machine changes the projects of the place it names (this machine unless it names a saved environment), and tells the screen through `screen-bridge.sock`. A call from the PC of a saved environment (`Caller::Pc`) comes through `push.sock` and the app's connection to that PC: the place is the connection's and never a value of the request, it changes and reads only the projects of that PC, it takes as the same name only a group it sees (a name that only a group of the others has is refused), and it never dissolves a group of the others.
+//! Both the app and `tsunagiai-mcp` change `project-groups.json`, so the read, the change and the write are under one lock of the process and one `flock` on `project-groups.json.lock` (A-58, #1928).
+//! A file that cannot be read is an error and is never replaced, so a change does not wipe it.
+//! A path that no project has stays in the file.
+//! A call from the PC of a saved environment (`Caller::Pc`) takes its place from the connection and never from the request, and it changes and reads only the projects of that PC.
+//! It takes as the same name only a group it sees (a name that only a group of the others has is refused), and it never dissolves a group of the others.
 
 use std::{path::Path, sync::Mutex};
 
@@ -18,24 +17,17 @@ use crate::{accounts::write_atomic, auth::config_dir, formation_server::PushRequ
 const FILE: &str = "project-groups.json";
 const LOCK_FILE: &str = "project-groups.json.lock";
 const VERSION: u32 = 1;
-/// The most groups.
 const MAX_GROUPS: usize = 32;
-/// The most projects of one group.
 const MAX_PROJECTS: usize = 64;
-/// The longest name of a group, in characters.
 const MAX_NAME: usize = 64;
-/// The longest path or name of a place, in characters.
 const MAX_PATH: usize = 4096;
-/// The colors a group can have, by the name the screen draws them with.
 pub const COLORS: [&str; 6] = ["blue", "purple", "green", "orange", "red", "teal"];
-/// What the screens are told when the groups changed (a name of `screen_bridge::RULES.changes`).
 pub const CHANGED: &str = "project-groups";
-/// The method of the push that carries a `GroupOp` from the PC of a saved environment to the app.
 pub const PUSH_METHOD: &str = "project_groups.apply";
-/// The file is read and written in turn by the commands of the screen and the pushes, which may overlap. This is the lock of this process; `FileLock` holds the other processes apart.
+/// This process's own commands and pushes may overlap; `FileLock` holds the other processes apart.
 static LOCK: Mutex<()> = Mutex::new(());
 
-/// An exclusive `flock` on `LOCK_FILE`, for as long as it lives (closing the file frees it, so a process that dies frees it too). `tsunagiai-mcp` and the app are separate processes that read, change and write the same file, and `LOCK` does not reach between them.
+/// Closing the file frees the lock, so a process that dies frees it too. `LOCK` does not reach between the app and `tsunagiai-mcp`, which are separate processes.
 struct FileLock(#[allow(dead_code)] std::fs::File);
 
 fn lock_file(dir: &Path) -> Result<FileLock, String> {
@@ -64,7 +56,6 @@ fn lock_file(dir: &Path) -> Result<FileLock, String> {
     Ok(FileLock(file))
 }
 
-/// A project of a group: its place (`None` for this machine, else the name of the saved environment) and the absolute path of a worktree or of the repository.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -73,7 +64,6 @@ pub struct GroupProject {
     pub path: String,
 }
 
-/// A group: its name (the key), its color (one of `COLORS`) and its projects, in the order they were put in.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -83,7 +73,6 @@ pub struct ProjectGroup {
     pub projects: Vec<GroupProject>,
 }
 
-/// What `project-groups.json` holds.
 #[derive(Serialize, Deserialize, Debug, PartialEq)]
 struct Store {
     version: u32,
@@ -123,9 +112,6 @@ fn store(dir: &Path, groups: Vec<ProjectGroup>) -> Result<(), String> {
     write_atomic(dir, FILE, &text)
 }
 
-// ---- the checks ----
-
-/// A text: not empty, not longer than `max` characters, with no control character.
 fn check_text(what: &str, text: &str, max: usize) -> Result<(), String> {
     if text.is_empty() || text.chars().count() > max || text.chars().any(char::is_control) {
         return Err(format!("{what}が正しくありません"));
@@ -133,7 +119,6 @@ fn check_text(what: &str, text: &str, max: usize) -> Result<(), String> {
     Ok(())
 }
 
-/// The name of a group with the white space at its ends cut: 1 to `MAX_NAME` characters with no control character.
 pub fn clean_name(name: &str) -> Result<String, String> {
     let name = name.trim();
     check_text("グループ名", name, MAX_NAME)?;
@@ -148,7 +133,6 @@ fn check_color(color: &str) -> Result<(), String> {
     }
 }
 
-/// An absolute path as it is kept: it starts with `/`, has no control character, no `.` or `..` part and is not too long, and the `/` at its end is cut (the path `/` stays).
 pub fn clean_path(path: &str) -> Result<String, String> {
     check_text("プロジェクトのパス", path, MAX_PATH)?;
     if !path.starts_with('/') {
@@ -168,9 +152,6 @@ fn check_environment(environment: Option<&str>) -> Result<(), String> {
     }
 }
 
-// ---- the calls ----
-
-/// What a call does to the groups.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum GroupOp {
@@ -194,7 +175,6 @@ pub enum GroupOp {
 }
 
 impl GroupOp {
-    /// Checks the values of the call, as `run` does before it reads the file.
     pub fn check(&self) -> Result<(), String> {
         match self {
             GroupOp::Set {
@@ -228,12 +208,10 @@ impl GroupOp {
         }
     }
 
-    /// Whether the call changes the groups.
     pub fn writes(&self) -> bool {
         !matches!(self, GroupOp::List)
     }
 
-    /// The push that carries this call from the PC of a saved environment to the app.
     pub fn to_push(&self) -> PushRequest {
         PushRequest {
             method: PUSH_METHOD.to_owned(),
@@ -241,7 +219,7 @@ impl GroupOp {
         }
     }
 
-    /// The call a push carries: `None` for another push, else the call or the reason it cannot be read (which quotes nothing of the request: what the PC sent is data).
+    /// The error quotes nothing of the request: what the PC sent is data.
     pub fn of_push(request: &PushRequest) -> Option<Result<GroupOp, String>> {
         (request.method == PUSH_METHOD).then(|| {
             serde_json::from_value::<GroupOp>(request.params.clone())
@@ -250,12 +228,9 @@ impl GroupOp {
     }
 }
 
-/// Who makes a call, which decides the place of the projects it names and what it can see.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Caller<'a> {
-    /// `tsunagiai-mcp` on the app's own PC: the projects are of `environment` (`None`: this machine), and it sees and dissolves every group.
     This { environment: Option<&'a str> },
-    /// A push through the connection to the saved environment `0`: the projects are of that PC, and only they are seen and changed.
     Pc(&'a str),
 }
 
@@ -285,7 +260,6 @@ impl Caller<'_> {
     }
 }
 
-/// The groups as the caller may see them: all of them for this PC, and for a PC of a saved environment the groups that hold a project of it, with only those projects.
 fn visible(groups: &[ProjectGroup], caller: Caller) -> Vec<ProjectGroup> {
     match caller {
         Caller::This { .. } => groups.to_vec(),
@@ -305,7 +279,6 @@ fn visible(groups: &[ProjectGroup], caller: Caller) -> Vec<ProjectGroup> {
     }
 }
 
-/// The first color that no group has, else the colors in turn.
 fn auto_color(groups: &[ProjectGroup]) -> &'static str {
     COLORS
         .iter()
@@ -314,7 +287,6 @@ fn auto_color(groups: &[ProjectGroup]) -> &'static str {
         .unwrap_or(COLORS[groups.len() % COLORS.len()])
 }
 
-/// Takes `project` out of every group but `except`, and drops the groups that are left with none.
 fn take_out(groups: &mut Vec<ProjectGroup>, project: &GroupProject, except: &str) {
     for g in groups.iter_mut().filter(|g| g.name != except) {
         g.projects.retain(|p| p != project);
@@ -326,7 +298,7 @@ fn missing(name: &str) -> String {
     format!("グループ「{name}」はありません")
 }
 
-/// The place of the group `name` in `groups`, or `None` when there is none. A caller takes as the same name only a group it sees: a name that only a group it does not see has is refused, so a PC can neither join nor learn of the groups of the others.
+/// A caller takes as the same name only a group it sees: a name that only a group it does not see has is refused, so a PC can neither join nor learn of the groups of the others.
 fn find(groups: &[ProjectGroup], caller: Caller, name: &str) -> Result<Option<usize>, String> {
     match groups.iter().position(|g| g.name == name) {
         None => Ok(None),
@@ -335,7 +307,6 @@ fn find(groups: &[ProjectGroup], caller: Caller, name: &str) -> Result<Option<us
     }
 }
 
-/// Refuses a group that holds more than `MAX_PROJECTS` projects, the projects of other places included.
 fn check_size(group: &ProjectGroup) -> Result<(), String> {
     if group.projects.len() > MAX_PROJECTS {
         return Err(format!("プロジェクトは {MAX_PROJECTS} 件までです"));
@@ -343,7 +314,6 @@ fn check_size(group: &ProjectGroup) -> Result<(), String> {
     Ok(())
 }
 
-/// Does `op` on `groups`; true when they changed. On an error `groups` are as they were.
 fn apply(groups: &mut Vec<ProjectGroup>, caller: Caller, op: &GroupOp) -> Result<bool, String> {
     op.check()?;
     check_environment(caller.environment())?;
@@ -447,7 +417,6 @@ fn apply(groups: &mut Vec<ProjectGroup>, caller: Caller, op: &GroupOp) -> Result
     Ok(true)
 }
 
-/// Does `op` for `caller` and answers the groups it may see, as saved. The read, the change and the write are under one lock, and nothing is written when the call is refused or changes nothing.
 pub fn run(dir: &Path, caller: Caller, op: &GroupOp) -> Result<Vec<ProjectGroup>, String> {
     op.check()?;
     check_environment(caller.environment())?;
@@ -463,7 +432,6 @@ pub fn run(dir: &Path, caller: Caller, op: &GroupOp) -> Result<Vec<ProjectGroup>
     Ok(visible(&groups, caller))
 }
 
-/// The projects of the group `name` among `groups` (the groups a caller sees, as `run` answers them), or that there is no such group (A-59, #1941).
 pub fn projects_in(groups: &[ProjectGroup], name: &str) -> Result<Vec<GroupProject>, String> {
     let name = clean_name(name)?;
     groups
@@ -473,17 +441,14 @@ pub fn projects_in(groups: &[ProjectGroup], name: &str) -> Result<Vec<GroupProje
         .ok_or_else(|| missing(&name))
 }
 
-/// The projects of the group `name` that `caller` sees: all of them for this PC, and for a PC of a saved environment its own (A-59, #1941).
 pub fn group_projects(dir: &Path, caller: Caller, name: &str) -> Result<Vec<GroupProject>, String> {
     projects_in(&run(dir, caller, &GroupOp::List)?, name)
 }
 
-/// All the groups, for the screen.
 fn groups_of(dir: &Path) -> Result<Vec<ProjectGroup>, String> {
     Ok(load(dir)?.groups)
 }
 
-/// What the app answers a push of the groups that came through the connection of `environment`: the groups that PC may see, as the value the tool answers. The screens are told when the call changed them.
 pub async fn answer_push(
     app: &AppHandle,
     config: std::path::PathBuf,
@@ -500,7 +465,6 @@ pub async fn answer_push(
     Ok(json!(groups))
 }
 
-/// Runs `change` on the saved groups under the process lock and `flock`, writing only when `change` returns `true`.
 fn mutate<F>(dir: &Path, change: F) -> Result<(Vec<ProjectGroup>, bool), String>
 where
     F: FnOnce(&mut Vec<ProjectGroup>) -> Result<bool, String>,
@@ -523,7 +487,6 @@ fn clean_group_project(project: GroupProject) -> Result<GroupProject, String> {
     })
 }
 
-/// Renames a group and/or changes its color (A-58 UI). Refuses a duplicate `new_name` or a missing group.
 fn update_group(
     dir: &Path,
     name: &str,
@@ -550,7 +513,6 @@ fn update_group(
     })
 }
 
-/// Creates a new group with `projects` (A-58 UI), moving any project out of its previous group and dropping emptied groups.
 fn create_group(
     dir: &Path,
     name: &str,
@@ -598,7 +560,6 @@ fn create_group(
     })
 }
 
-/// Adds `project` to an existing group (A-58 UI), moving it from any other group and dropping an emptied group.
 fn add_project_to_group(
     dir: &Path,
     name: &str,
@@ -625,7 +586,6 @@ fn add_project_to_group(
     })
 }
 
-/// Removes `project` from an existing group (A-58 UI), dropping the group when it becomes empty.
 fn remove_project_from_group(
     dir: &Path,
     name: &str,
@@ -652,7 +612,6 @@ fn remove_project_from_group(
     })
 }
 
-/// All the groups, of this machine and of every saved environment.
 #[tauri::command]
 pub async fn project_groups(app: AppHandle) -> Result<Vec<ProjectGroup>, String> {
     let dir = config_dir(&app)?;
@@ -661,7 +620,6 @@ pub async fn project_groups(app: AppHandle) -> Result<Vec<ProjectGroup>, String>
         .map_err(|e| e.to_string())?
 }
 
-/// Renames an existing group and/or updates its color, notifying the screens when changed.
 #[tauri::command]
 pub async fn project_group_update(
     app: AppHandle,
@@ -680,7 +638,6 @@ pub async fn project_group_update(
     Ok(groups)
 }
 
-/// Creates a new group with the given projects, notifying the screens.
 #[tauri::command]
 pub async fn project_group_create(
     app: AppHandle,
@@ -699,7 +656,6 @@ pub async fn project_group_create(
     Ok(groups)
 }
 
-/// Adds a project to an existing group (moving it from any previous group), notifying the screens when changed.
 #[tauri::command]
 pub async fn project_group_add_project(
     app: AppHandle,
@@ -717,7 +673,6 @@ pub async fn project_group_add_project(
     Ok(groups)
 }
 
-/// Removes a project from an existing group (dropping the group when empty), notifying the screens.
 #[tauri::command]
 pub async fn project_group_remove_project(
     app: AppHandle,
@@ -735,7 +690,6 @@ pub async fn project_group_remove_project(
     Ok(groups)
 }
 
-/// Dissolves the group `name` in every place (this Mac and the saved environments), as `tsunagiai-mcp`'s `project_group_remove` does with no project, and answers the groups left. A group that is not there is refused.
 fn delete_group(dir: &Path, name: &str) -> Result<Vec<ProjectGroup>, String> {
     run(
         dir,
@@ -747,7 +701,6 @@ fn delete_group(dir: &Path, name: &str) -> Result<Vec<ProjectGroup>, String> {
     )
 }
 
-/// Dissolves a group, notifying the screens.
 #[tauri::command]
 pub async fn project_group_delete(
     app: AppHandle,
@@ -874,7 +827,6 @@ mod tests {
             group_projects(&dir, Caller::Pc("pc"), "g").unwrap(),
             vec![project(Some("pc"), "/srv/b")]
         );
-        // A PC sees only the groups that hold one of its projects.
         assert!(group_projects(&dir, Caller::Pc("pc"), "other").is_err());
         assert_eq!(
             group_projects(&dir, HERE, "none").unwrap_err(),
@@ -921,7 +873,6 @@ mod tests {
         }
         let answer = run(&dir, HERE, &add("g6", "/w/6")).unwrap();
         assert_eq!(answer[6].color, COLORS[COLORS.len() % COLORS.len()]);
-        // A color that a group gave up is free again.
         run(&dir, HERE, &remove("g1", None)).unwrap();
         let answer = run(&dir, HERE, &add("fresh", "/w/f")).unwrap();
         assert_eq!(answer.last().unwrap().color, "purple");
@@ -955,7 +906,6 @@ mod tests {
         run(&dir, named("pc"), &set("g", &["/w/pc1", "/w/pc2"], None)).unwrap();
         run(&dir, named("other"), &set("g", &["/w/o"], None)).unwrap();
         let answer = run(&dir, Caller::Pc("pc"), &set("g", &["/w/pc3"], None)).unwrap();
-        // The PC sees only its own projects.
         assert_eq!(
             answer,
             vec![group("g", "blue", vec![project(Some("pc"), "/w/pc3")])]
@@ -968,7 +918,6 @@ mod tests {
                 project(Some("pc"), "/w/pc3"),
             ]
         );
-        // The same path of another place is another project.
         run(&dir, named("pc"), &add("g", "/w/mac")).unwrap();
         assert_eq!(list(&dir, HERE)[0].projects.len(), 4);
         std::fs::remove_dir_all(&dir).unwrap();
@@ -979,11 +928,9 @@ mod tests {
         let dir = temp_dir("move");
         run(&dir, HERE, &set("one", &["/w/a", "/w/b"], None)).unwrap();
         run(&dir, HERE, &set("two", &["/w/c"], None)).unwrap();
-        // A set moves a project of another group.
         let answer = run(&dir, HERE, &set("two", &["/w/b"], None)).unwrap();
         assert_eq!(answer[0].projects, vec![project(None, "/w/a")]);
         assert_eq!(answer[1].projects, vec![project(None, "/w/b")]);
-        // An add moves it too, and the group it leaves is gone when it was the last one.
         let answer = run(&dir, HERE, &add("two", "/w/a")).unwrap();
         assert_eq!(answer.len(), 1);
         assert_eq!(answer[0].name, "two");
@@ -1030,7 +977,6 @@ mod tests {
             run(&dir, HERE, &remove("nope", None)).unwrap_err(),
             "グループ「nope」はありません"
         );
-        // The last project takes the group with it, and a dissolve takes the group and no other.
         let answer = run(&dir, HERE, &remove("g", Some("/w/b"))).unwrap();
         assert_eq!(
             answer.iter().map(|g| g.name.as_str()).collect::<Vec<_>>(),
@@ -1059,13 +1005,11 @@ mod tests {
         )
         .unwrap();
         run(&dir, Caller::Pc("other"), &add("secret", "/w/o")).unwrap();
-        // It sees the groups that hold a project of it, with that project only.
         let seen = list(&dir, Caller::Pc("pc"));
         assert_eq!(
             seen,
             vec![group("g", "blue", vec![project(Some("pc"), "/w/pc")])]
         );
-        // A group it holds nothing of is not there for it, and neither are the projects of the others.
         assert_eq!(
             run(&dir, Caller::Pc("pc"), &remove("secret", None)).unwrap_err(),
             "グループ「secret」はありません"
@@ -1074,7 +1018,6 @@ mod tests {
             run(&dir, Caller::Pc("pc"), &remove("g", Some("/w/mac"))).unwrap_err(),
             "グループ「g」にそのプロジェクトは入っていません"
         );
-        // A dissolve takes its own projects out and leaves the group of the others.
         let answer = run(&dir, Caller::Pc("pc"), &remove("g", None)).unwrap();
         assert_eq!(answer, vec![]);
         let all = list(&dir, HERE);
@@ -1098,7 +1041,6 @@ mod tests {
             }
         }
         assert_eq!(std::fs::read_to_string(dir.join(FILE)).unwrap(), text);
-        // A group it holds a project of is the same name for it.
         run(&dir, Caller::Pc("other"), &add("theirs", "/w/o2")).unwrap();
         assert_eq!(list(&dir, HERE)[1].projects.len(), 2);
         std::fs::remove_dir_all(&dir).unwrap();
@@ -1183,9 +1125,7 @@ mod tests {
         );
         run(&dir, HERE, &set("g", &refs[..MAX_PROJECTS], None)).unwrap();
         let full = std::fs::read_to_string(dir.join(FILE)).unwrap();
-        // A project that the group holds is not a second one, so a full group takes it again.
         run(&dir, HERE, &add("g", &paths[0])).unwrap();
-        // A 65th project is refused by an add, and by a set that keeps the projects of the other places.
         let over = format!("プロジェクトは {MAX_PROJECTS} 件までです");
         assert_eq!(
             run(&dir, HERE, &add("g", &paths[MAX_PROJECTS])).unwrap_err(),
@@ -1199,7 +1139,6 @@ mod tests {
             over
         );
         assert_eq!(std::fs::read_to_string(dir.join(FILE)).unwrap(), full);
-        // Over the count of groups.
         for n in 0..MAX_GROUPS - 1 {
             run(&dir, HERE, &add(&format!("n{n}"), &format!("/x/{n}"))).unwrap();
         }
@@ -1336,24 +1275,20 @@ mod tests {
         run(&dir, HERE, &set("alpha", &["/w/a"], Some("blue"))).unwrap();
         run(&dir, HERE, &set("beta", &["/w/b"], Some("purple"))).unwrap();
 
-        // Color-only change with the same name.
         let (groups, changed) = update_group(&dir, "alpha", " alpha ", "green").unwrap();
         assert!(changed);
         assert_eq!(groups[0].name, "alpha");
         assert_eq!(groups[0].color, "green");
 
-        // No-op writes nothing.
         let (_, changed) = update_group(&dir, "alpha", "alpha", "green").unwrap();
         assert!(!changed);
 
-        // Rename and recolor.
         let (groups, changed) = update_group(&dir, "alpha", "gamma", "orange").unwrap();
         assert!(changed);
         assert_eq!(groups[0].name, "gamma");
         assert_eq!(groups[0].color, "orange");
         assert_eq!(groups_of(&dir).unwrap(), groups);
 
-        // Duplicate name and missing group are refused.
         assert_eq!(
             update_group(&dir, "gamma", "beta", "red").unwrap_err(),
             "グループ名「beta」はすでに使われています"
@@ -1391,7 +1326,6 @@ mod tests {
             )]
         );
 
-        // Moving all members from an existing group drops the emptied group; auto color picks the first free color.
         let (groups, changed) = create_group(
             &dir,
             "second",
@@ -1409,7 +1343,6 @@ mod tests {
             )]
         );
 
-        // Refusals: duplicate name, empty projects, bad path, bad color.
         assert_eq!(
             create_group(&dir, "second", None, vec![project(None, "/w/c")]).unwrap_err(),
             "グループ名「second」はすでに使われています"
@@ -1429,7 +1362,6 @@ mod tests {
         create_group(&dir, "one", Some("blue"), vec![project(None, "/w/a")]).unwrap();
         create_group(&dir, "two", Some("purple"), vec![project(None, "/w/b")]).unwrap();
 
-        // Adding a project from another group moves it and drops the emptied group.
         let (groups, changed) = add_project_to_group(&dir, "one", project(None, "/w/b/")).unwrap();
         assert!(changed);
         assert_eq!(
@@ -1441,17 +1373,14 @@ mod tests {
             )]
         );
 
-        // Re-adding the same project is a no-op.
         let (_, changed) = add_project_to_group(&dir, "one", project(None, "/w/b")).unwrap();
         assert!(!changed);
 
-        // Adding to a missing group is refused.
         assert_eq!(
             add_project_to_group(&dir, "none", project(None, "/w/c")).unwrap_err(),
             "グループ「none」はありません"
         );
 
-        // Removing a project leaves the rest; removing the last drops the group.
         let (groups, changed) =
             remove_project_from_group(&dir, "one", project(None, "/w/a")).unwrap();
         assert!(changed);

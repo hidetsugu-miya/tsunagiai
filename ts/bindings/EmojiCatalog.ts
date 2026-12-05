@@ -2,7 +2,4 @@
 import type { CatalogCustom } from "./CatalogCustom";
 import type { CatalogEmoji } from "./CatalogEmoji";
 
-/**
- * What the emoji picker lists for a workspace (S-25): the standard emoji in the order of the Unicode groups, and the workspace's custom emoji by name.
- */
 export type EmojiCatalog = { standard: Array<CatalogEmoji>, custom: Array<CatalogCustom>, };

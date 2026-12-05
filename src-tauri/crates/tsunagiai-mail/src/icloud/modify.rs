@@ -1,4 +1,3 @@
-//! Changing the mail of an iCloud account (M-13): marking a thread read or unread, archiving it, deleting it, and taking either back.
 //! iCloud has no MOVE (its CAPABILITY lists UIDPLUS but not MOVE), so a thread is moved by `UID COPY` into the other folder, then `UID STORE +FLAGS (\\Deleted)` and `UID EXPUNGE` of the same UIDs in the folder it left.
 //! The expunge names the UIDs (UIDPLUS), so it never takes away a mail that something else marked deleted, and nothing is flagged or expunged unless the copy was accepted.
 //! The thread is found again by its Message-ID in the folder it is in, as a thread is opened (`read::thread_mails_in`), so an undo needs no state: it asks for the thread in the folder it went to.
@@ -12,7 +11,6 @@ use super::{
     read::{thread_mails_in, uid_set, with_thread, Io, HEADERS},
 };
 
-/// A move of the mails of a thread between two folders.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Move {
     Archive,
@@ -22,7 +20,7 @@ pub enum Move {
 }
 
 impl Move {
-    /// The folder the mails leave and the folder they go to. Only the mails that are in the first folder move: the replies in Sent Messages stay.
+    /// Only the mails that are in the first folder move: the replies in Sent Messages stay.
     pub fn route(self) -> (Folder, Folder) {
         match self {
             Move::Archive => (Folder::Inbox, Folder::Archive),
@@ -33,11 +31,9 @@ impl Move {
     }
 }
 
-/// What can be done to a thread of an iCloud account.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Change {
     Move(Move),
-    /// `true` marks the mails of the thread in INBOX read (`\\Seen` on), `false` unread.
     Read(bool),
 }
 
@@ -49,7 +45,7 @@ fn not_found() -> String {
     "スレッドが見つかりません".into()
 }
 
-/// The flag change that marks mails read or unread. `.SILENT` asks the server not to send the mails back.
+/// `.SILENT` asks the server not to send the mails back.
 fn seen_query(read: bool) -> &'static str {
     if read {
         "+FLAGS.SILENT (\\Seen)"
@@ -58,7 +54,6 @@ fn seen_query(read: bool) -> &'static str {
     }
 }
 
-/// The UIDs, ascending, of the mails of the thread `key` that are in `folder`.
 async fn thread_uids<S: Io>(
     session: &mut Session<S>,
     key: &str,
@@ -117,7 +112,6 @@ async fn move_thread<S: Io>(session: &mut Session<S>, key: &str, how: Move) -> R
 
 async fn set_read<S: Io>(session: &mut Session<S>, key: &str, read: bool) -> Result<(), String> {
     let uids = thread_uids(session, key, Folder::Inbox).await?;
-    // A thread that has no mail in INBOX (it was archived somewhere else) has nothing to mark.
     if uids.is_empty() {
         return Ok(());
     }
@@ -128,7 +122,6 @@ async fn set_read<S: Io>(session: &mut Session<S>, key: &str, read: bool) -> Res
     store(session, &uid_set(&uids), seen_query(read)).await
 }
 
-/// Does `change` to the thread whose root key is `key` over a session that is logged in.
 pub async fn apply<S: Io>(
     session: &mut Session<S>,
     key: &str,
@@ -192,7 +185,6 @@ mod tests {
             .collect()
     }
 
-    /// The strings between double quotes of an IMAP command.
     fn quoted(command: &str) -> Vec<String> {
         command
             .split('"')
@@ -202,13 +194,11 @@ mod tests {
             .collect()
     }
 
-    /// A server of one connection with the mailboxes `boxes`, that speaks the commands the changes use and really moves, flags and expunges.
-    /// SELECT opens a folder for writing and EXAMINE read-only, where STORE and EXPUNGE are refused. The value of the join handle is what it was sent and the mailboxes as they ended.
+    /// SELECT opens a folder for writing and EXAMINE read-only, where STORE and EXPUNGE are refused.
     async fn serve(boxes: Vec<Mailbox>) -> (TcpStream, JoinHandle<(Vec<String>, Vec<Mailbox>)>) {
         serve_with(boxes, true).await
     }
 
-    /// Like `serve`, with `search_enabled = false` making every `UID SEARCH` return 0 hits.
     async fn serve_with(
         mut boxes: Vec<Mailbox>,
         search_enabled: bool,
@@ -379,7 +369,6 @@ mod tests {
         (TcpStream::connect(addr).await.unwrap(), server)
     }
 
-    /// INBOX: the thread of root@x (UIDs 10, 11 and 13; 10 is read) and an unrelated mail (12). Sent Messages: my reply to the thread (5). Archive: an old mail of another thread (3). Nothing in the trash.
     fn boxes() -> Vec<Mailbox> {
         vec![
             Mailbox {
@@ -410,7 +399,6 @@ mod tests {
         ]
     }
 
-    /// Runs `change` on the thread of `key` over a fake server holding `boxes`.
     async fn run(
         boxes: Vec<Mailbox>,
         key: &str,
@@ -502,11 +490,9 @@ mod tests {
     ) {
         let (done, seen, after) = run(boxes(), "root@x", Change::Move(Move::Archive)).await;
         assert_eq!(done, Ok(()));
-        // The thread left INBOX; the unrelated mail stayed, and so did my reply in Sent Messages.
         assert_eq!(uids(&after, "INBOX"), [12]);
         assert_eq!(uids(&after, "Sent Messages"), [5]);
         assert_eq!(ids(&after, "Archive"), ["a2@x", "a3@x", "old@x", "root@x"]);
-        // The copy comes first, and only then is the original marked and removed, by the same UIDs and never by a plain EXPUNGE.
         let (select, copy, store, expunge) = (
             at(&seen, "SELECT \"INBOX\""),
             at(&seen, "UID COPY 10,11,13 \"Archive\""),
@@ -515,7 +501,6 @@ mod tests {
         );
         assert!(select < copy && copy < store && store < expunge, "{seen:?}");
         assert!(seen.iter().all(|l| !l.ends_with(" EXPUNGE")), "{seen:?}");
-        // Before the SELECT the mails are only looked up (EXAMINE, SEARCH and header fetches).
         none_sent(&seen[..select], &["STORE", "COPY", "EXPUNGE"]);
     }
 
@@ -536,7 +521,6 @@ mod tests {
             (Move::Untrash, "Deleted Messages", "Archive"),
         ] {
             let mut b = boxes();
-            // The thread went to `name` earlier; a later reply of it (a3@x) arrived in INBOX, and the unrelated old mail waits in the same folder.
             let inbox = &mut b[0].mails;
             let moved: Vec<Stored> = inbox.drain(..2).collect();
             let target = b.iter_mut().find(|m| m.name == name).unwrap();
@@ -552,7 +536,6 @@ mod tests {
                 "{how:?}"
             );
             assert!(!ids(&after, name).contains(&"root@x".to_owned()), "{how:?}");
-            // Only what was in the folder moved: the reply that was in INBOX is not copied again.
             assert_eq!(
                 after[0]
                     .mails
@@ -592,7 +575,6 @@ mod tests {
         assert_eq!(done, Err("スレッドが見つかりません".into()));
         assert_eq!(uids(&after, "INBOX"), [10, 11, 12, 13]);
         none_sent(&seen, &["SELECT", "COPY", "STORE", "EXPUNGE"]);
-        // The thread is in INBOX, so taking it out of the archive finds nothing there either.
         let (done, _, after) = run(boxes(), "root@x", Change::Move(Move::Unarchive)).await;
         assert_eq!(done, Err("スレッドが見つかりません".into()));
         assert_eq!(uids(&after, "INBOX"), [10, 11, 12, 13]);

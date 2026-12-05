@@ -1,15 +1,6 @@
-//! A-54: Browser OAuth authentication for Claude Code MCP servers via `tsunagiai-mcp`.
-//!
-//! Never accepts an arbitrary URL from a caller. Instead, `tsunagiai-mcp` itself spawns
-//! `claude mcp login --no-browser <server>`
-//! inside a pseudo-terminal, extracts and validates the `https://` authorization URL whose
-//! `redirect_uri` points to `http://localhost:<port>/...` or `http://127.0.0.1:<port>/...`,
-//! and asks the app to open it in the default browser:
-//! - On this Mac (local): `screen-bridge.sock` (`Request::OpenAuthUrl`) opens the browser;
-//!   the redirect hits `claude`'s own loopback listener directly.
-//! - On a saved environment (remote PC): `push.sock` (`mcp.auth_browser`) asks the Mac app to
-//!   bind `localhost:<port>` temporarily, open the browser, capture the redirect URL and return
-//!   it in the push response; the remote `tsunagiai-mcp` writes that URL back to the PTY prompt.
+//! A-54: Never accepts an arbitrary URL from a caller. `tsunagiai-mcp` itself spawns `claude mcp login --no-browser <server>` inside a pseudo-terminal and validates the `https://` authorization URL it prints, whose `redirect_uri` must point to `http://localhost:<port>/...` or `http://127.0.0.1:<port>/...`.
+//! On this Mac the redirect hits `claude`'s own loopback listener directly.
+//! On a saved environment's PC the Mac app binds `localhost:<port>` temporarily and returns the captured redirect URL in the push response (`mcp.auth_browser`), which the remote `tsunagiai-mcp` writes back to the PTY prompt.
 
 use std::{
     io::{Read, Write},
@@ -37,19 +28,14 @@ use crate::{
     screen_bridge::{self, Request as ScreenRequest},
 };
 
-/// Push method sent from a saved environment's `tsunagiai-mcp` to the Mac app.
 pub const PUSH_METHOD: &str = "mcp.auth_browser";
 
-/// Maximum wait for the owner to complete browser OAuth authorization.
 pub const AUTH_TIMEOUT: Duration = Duration::from_secs(300);
 
-/// Maximum wait for `claude mcp login --no-browser` to emit the authorization URL.
 const URL_WAIT_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// Maximum wait for `claude mcp login` to exchange the token and exit after the redirect URL is written.
 const FINISH_WAIT_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// Maximum wait for reading HTTP request headers on the temporary callback listener.
 const CALLBACK_READ_TIMEOUT: Duration = Duration::from_secs(5);
 
 const MAX_SERVER_NAME: usize = 128;
@@ -61,7 +47,6 @@ const MAX_HTTP_HEADER_LINES: usize = 64;
 
 const CALLBACK_OK_HTML: &str = "<!doctype html><html lang=\"ja\"><head><meta charset=\"utf-8\"><title>つなぎAI</title></head><body style=\"font-family:-apple-system,sans-serif;padding:32px;text-align:center\"><h2>認証情報を受け取りました</h2><p>このタブを閉じて、つなぎAIへ戻ってください。</p></body></html>";
 
-/// A validated OAuth authorization URL emitted by `claude mcp login --no-browser`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ValidatedAuthUrl {
     pub url: String,
@@ -71,7 +56,6 @@ pub struct ValidatedAuthUrl {
     pub expected_state: Option<String>,
 }
 
-/// Checks an MCP server name passed to `mcp_auth`: non-empty, no leading `-`, no control characters, at most 128 characters.
 pub fn validate_server_name(server: &str) -> Result<&str, String> {
     let trimmed = server.trim();
     if trimmed.is_empty() {
@@ -92,8 +76,6 @@ pub fn validate_server_name(server: &str) -> Result<&str, String> {
     Ok(server)
 }
 
-/// Validates an OAuth authorization URL: `https://` only, no userinfo, and a single `redirect_uri`
-/// pointing to `http://localhost:<port>/<path>` or `http://127.0.0.1:<port>/<path>` with port >= 1024.
 pub fn validate_auth_url(raw: &str) -> Result<ValidatedAuthUrl, String> {
     if raw.is_empty() || raw.len() > MAX_URL_LEN || raw.chars().any(char::is_control) {
         return Err("認可 URL の形式が正しくありません".to_owned());
@@ -158,7 +140,6 @@ pub fn validate_auth_url(raw: &str) -> Result<ValidatedAuthUrl, String> {
     })
 }
 
-/// Strips ANSI CSI / OSC escape sequences from PTY output.
 pub fn strip_ansi(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut chars = text.chars().peekable();
@@ -197,10 +178,7 @@ pub fn strip_ansi(text: &str) -> String {
     out
 }
 
-/// Extracts the first valid OAuth authorization URL from PTY output.
-/// When `include_trailing` is `false` (streaming while the process is still running), only lines
-/// terminated by `\n` or `\r` are inspected so a URL split across PTY read boundaries is never
-/// extracted prematurely.
+/// When `include_trailing` is `false` (streaming while the process is still running), only lines terminated by `\n` or `\r` are inspected so a URL split across PTY read boundaries is never extracted prematurely.
 pub fn extract_auth_url(output: &str, include_trailing: bool) -> Option<ValidatedAuthUrl> {
     let scope = if include_trailing {
         output
@@ -220,7 +198,6 @@ pub fn extract_auth_url(output: &str, include_trailing: bool) -> Option<Validate
     None
 }
 
-/// Builds the arguments for `claude`: `mcp login --no-browser <server>`.
 pub fn claude_login_args(server: &str) -> Vec<String> {
     vec![
         "mcp".to_owned(),
@@ -230,7 +207,6 @@ pub fn claude_login_args(server: &str) -> Vec<String> {
     ]
 }
 
-/// Builds the push request sent by a remote PC's `tsunagiai-mcp` to the Mac app.
 pub fn auth_push(url: &str) -> Result<PushRequest, String> {
     let validated = validate_auth_url(url)?;
     Ok(PushRequest {
@@ -239,8 +215,6 @@ pub fn auth_push(url: &str) -> Result<PushRequest, String> {
     })
 }
 
-/// Parses and re-validates an incoming `mcp.auth_browser` push on the Mac app.
-/// Returns `None` for any other push method.
 pub fn parse_auth_push(request: &PushRequest) -> Option<Result<ValidatedAuthUrl, String>> {
     if request.method != PUSH_METHOD {
         return None;
@@ -251,8 +225,6 @@ pub fn parse_auth_push(request: &PushRequest) -> Option<Result<ValidatedAuthUrl,
     Some(validate_auth_url(url))
 }
 
-/// Validates a callback URL returned from the Mac app against the expected loopback host, port,
-/// path, and (when present in the authorization URL) OAuth `state`.
 pub fn validate_callback_url(raw: &str, expected: &ValidatedAuthUrl) -> Result<String, String> {
     if raw.is_empty() || raw.len() > MAX_URL_LEN || raw.chars().any(char::is_control) {
         return Err("コールバック URL の形式が正しくありません".to_owned());
@@ -286,7 +258,6 @@ pub fn validate_callback_url(raw: &str, expected: &ValidatedAuthUrl) -> Result<S
     Ok(raw.to_owned())
 }
 
-/// Extracts and validates the `callbackUrl` field from a push response.
 pub fn parse_callback_result(
     value: Option<Value>,
     expected: &ValidatedAuthUrl,
@@ -299,7 +270,7 @@ pub fn parse_callback_result(
     validate_callback_url(raw, expected)
 }
 
-/// Checks that the HTTP `Host` header matches the expected loopback host and port (DNS rebinding guard).
+/// A guard against DNS rebinding.
 pub fn is_allowed_callback_host(host_header: &str, expected: &ValidatedAuthUrl) -> bool {
     let host = host_header.trim();
     let port = expected.callback_port;
@@ -312,8 +283,6 @@ pub fn is_allowed_callback_host(host_header: &str, expected: &ValidatedAuthUrl) 
     host.eq_ignore_ascii_case(&localhost) || host == ipv4 || host == ipv6
 }
 
-/// Parses an HTTP request line (`GET /callback?code=... HTTP/1.1`) into the full callback URL.
-/// Returns `None` for unrelated paths (e.g. `/favicon.ico`) or non-GET requests.
 pub fn parse_callback_request(request_line: &str, expected: &ValidatedAuthUrl) -> Option<String> {
     let mut parts = request_line.split_whitespace();
     let method = parts.next()?;
@@ -329,15 +298,13 @@ pub fn parse_callback_request(request_line: &str, expected: &ValidatedAuthUrl) -
     validate_callback_url(&full, expected).ok()
 }
 
-/// Temporary loopback listener bound on the Mac app while waiting for the browser's OAuth redirect.
 pub struct CallbackListener {
     v4: TcpListener,
     v6: Option<TcpListener>,
 }
 
 impl CallbackListener {
-    /// Binds `127.0.0.1:<port>` (required) and `[::1]:<port>` (best-effort, for browsers resolving
-    /// `localhost` to IPv6).
+    /// `127.0.0.1:<port>` is required and `[::1]:<port>` is best-effort, for browsers resolving `localhost` to IPv6.
     pub async fn bind(port: u16) -> Result<Self, String> {
         let v4_addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
         let v4 = TcpListener::bind(v4_addr).await.map_err(|e| {
@@ -363,8 +330,6 @@ impl CallbackListener {
         }
     }
 
-    /// Waits up to `limit` for a matching OAuth callback request, responds with a short completion page,
-    /// and returns the full callback URL.
     pub async fn wait(
         self,
         expected: &ValidatedAuthUrl,
@@ -454,8 +419,7 @@ async fn handle_callback_connection(
     None
 }
 
-/// Redacts query strings from `http://` and `https://` URLs so OAuth codes, states or tokens
-/// echoed in PTY output never leak into error messages.
+/// So that OAuth codes, states or tokens echoed in PTY output never leak into error messages.
 fn redact_url_queries(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
@@ -692,8 +656,6 @@ impl Drop for LoginSession {
     }
 }
 
-/// Runs MCP browser authentication on this Mac (local): opens the authorization URL via
-/// `screen-bridge.sock` and waits for `claude mcp login` to receive the loopback callback and exit.
 pub async fn run_local(dir: &Path, server: &str) -> Result<String, String> {
     let server = validate_server_name(server)?.to_owned();
     let (mut session, validated) = tokio::task::spawn_blocking({
@@ -722,9 +684,6 @@ pub async fn run_local(dir: &Path, server: &str) -> Result<String, String> {
     Ok(format!("{server} の認証が完了しました"))
 }
 
-/// Runs MCP browser authentication on a saved environment (remote PC): pushes the authorization URL
-/// to the Mac app via `push.sock`, receives the callback URL from the Mac app's temporary listener,
-/// writes it back into the PTY prompt and waits for `claude mcp login` to complete.
 /// Never falls back to a local socket.
 pub async fn run_remote(dir: &Path, server: &str) -> Result<String, String> {
     let server = validate_server_name(server)?.to_owned();
@@ -835,7 +794,6 @@ mod tests {
         let partial = "Visit this URL to authorize:\r\n  https://example.com/oauth/mcp?response_type=code&redirect_uri=http%3A%2F%2Flocalhost%3A59138%2Fcallback";
         assert!(extract_auth_url(partial, false).is_none());
 
-        // Once terminated by newline, extraction succeeds with the complete URL including state.
         let complete = format!(
             "\x1b[1mStarting authentication…\x1b[0m\r\nVisit this URL to authorize:\r\n  \x1b[4m{SAMPLE_URL}\x1b[0m\r\n"
         );
@@ -844,7 +802,6 @@ mod tests {
         assert_eq!(found.callback_port, 59138);
         assert_eq!(found.expected_state.as_deref(), Some("xyz"));
 
-        // After EOF (`include_trailing = true`), an unterminated trailing line is also accepted.
         assert!(extract_auth_url(partial, true).is_some());
     }
 
@@ -865,7 +822,6 @@ mod tests {
             ),
             Some("http://localhost:59138/callback?error=access_denied&state=xyz".to_owned())
         );
-        // Mismatched or missing state must be rejected.
         assert_eq!(
             parse_callback_request(
                 "GET /callback?code=abc123&state=wrong HTTP/1.1\r\n",
@@ -951,7 +907,6 @@ mod tests {
                 .await
         });
 
-        // 1. Rebound Host header -> 400 Bad Request, keeps waiting.
         let mut s0 = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
         s0.write_all(
             format!(
@@ -965,7 +920,6 @@ mod tests {
         s0.read_to_string(&mut resp0).await.unwrap();
         assert!(resp0.starts_with("HTTP/1.1 400"));
 
-        // 2. /favicon.ico -> 404 Not Found, keeps waiting.
         let mut s1 = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
         s1.write_all(
             format!("GET /favicon.ico HTTP/1.1\r\nHost: localhost:{port}\r\n\r\n").as_bytes(),
@@ -976,7 +930,6 @@ mod tests {
         s1.read_to_string(&mut resp1).await.unwrap();
         assert!(resp1.starts_with("HTTP/1.1 404"));
 
-        // 3. Mismatched state -> 404 Not Found, keeps waiting.
         let mut s2 = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
         s2.write_all(
             format!(
@@ -990,7 +943,6 @@ mod tests {
         s2.read_to_string(&mut resp2).await.unwrap();
         assert!(resp2.starts_with("HTTP/1.1 404"));
 
-        // 4. Valid Host + state -> 200 OK and returns full URL.
         let mut s3 = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
         s3.write_all(
             format!("GET /callback?code=ok99&state=s1 HTTP/1.1\r\nHost: localhost:{port}\r\n\r\n")

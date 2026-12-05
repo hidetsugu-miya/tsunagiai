@@ -7,26 +7,14 @@ import type { OrcaTerminal } from "./OrcaTerminal";
 import type { OrcaWorktree } from "./OrcaWorktree";
 
 /**
- * What the screen draws. `target` is the saved environment's name, `None` for this machine; `environments` are the saved ones, listed even when a read failed.
+ * The saved environments are listed even when a read failed.
  */
-export type OrcaOverview = { state: OrcaState, message: string, target: string | null, environments: Array<string>, 
-/**
- * Newest first.
- */
-rows: Array<OrcaRow>, worktrees: Array<OrcaWorktree>, 
-/**
- * The repositories of this machine (A-8), newest activity first.
- */
-projects: Array<OrcaProject>, 
-/**
- * The plain terminals (A-8).
- */
-terminals: Array<OrcaTerminal>, 
+export type OrcaOverview = { state: OrcaState, message: string, target: string | null, environments: Array<string>, rows: Array<OrcaRow>, worktrees: Array<OrcaWorktree>, projects: Array<OrcaProject>, terminals: Array<OrcaTerminal>, 
 /**
  * Whether this read says what the target and the environments are. A poll of the screen or of the badge does not read them, and a failed `environment list` cannot: the screen then keeps the ones it had.
  */
 known: boolean, 
 /**
- * This machine's lists, read at the same time when `target` is a saved environment (`None` when `target` is this machine, whose lists are the ones above). Its state is its own: a failed read of one side does not stop the other. Every item of it has no `environment`, and every item above has the target's name.
+ * Its state is its own: a failed read of one side does not stop the other. Every item of it has no `environment`, and every item above has the target's name.
  */
 local?: OrcaLocal | null, };

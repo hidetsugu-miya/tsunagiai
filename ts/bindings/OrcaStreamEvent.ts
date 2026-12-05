@@ -4,7 +4,4 @@ import type { OrcaRow } from "./OrcaRow";
 import type { OrcaTerminal } from "./OrcaTerminal";
 import type { OrcaWorktree } from "./OrcaWorktree";
 
-/**
- * What the stream tells the screen about the list.
- */
 export type OrcaStreamEvent = { "kind": "list", rows: Array<OrcaRow>, worktrees: Array<OrcaWorktree>, projects: Array<OrcaProject>, terminals: Array<OrcaTerminal>, } | { "kind": "status", live: boolean, message: string, };

@@ -2,15 +2,11 @@ import type { EventNotice } from "../../ts/bindings/EventNotice";
 import type { Week } from "../../ts/bindings/Week";
 import { boot, callsOf, count, inbox, isoDate, meetUrl, mock, rfc, textsOf, timers, waitForCalls, waitForText, weekOfToday } from "../support";
 
-// C-8: the notice of an event before it starts. Which events are told of is Rust's (`calendar_notices`, checked by cargo test); the spec mocks its answer and checks what the screen asks and draws.
-
 const TICK = 150;
-// The week is read once in this many ticks (READ_TICKS in ts/calendar-notice.ts).
 const READ = TICK * 5;
 const COUNT = "#nav-calendar .nav-count";
 const NOTICE = "#error-cards .event-card";
 
-// The week of today, with an ID and a start for each timed event: "Team sync" 10:00-11:00 has a Meet link, "Maybe lunch" has none.
 function week(): Week {
   const w = weekOfToday();
   const today = isoDate(new Date());
@@ -28,16 +24,14 @@ const notice = (summary: string, over: Partial<EventNotice> = {}): EventNotice =
 
 const start = (answer: EventNotice[]) => boot({ inbox: inbox(), calendar_week: week(), calendar_notices: answer, ...timers({ calendarNotice: TICK }) });
 
-// Waits the period of the clock times 1.2.
 const tick = () => browser.pause(TICK * 1.2);
 
-// Stops the page's clock at `at` (milliseconds): `Date.now()` answers it, and `new Date()` stays real, so the day the week was read on does not change.
+// `new Date()` stays real, so the day the week was read on does not change.
 const freezeNow = (at: number) =>
   browser.execute((t) => {
     Date.now = () => t;
   }, at);
 
-// The reads of the week that began on `date`.
 const readsOf = async (date: string) => ((await callsOf("calendar_week")) as { date: string }[]).filter((r) => r.date === date);
 
 describe("calendar: notice of an event before it starts", () => {
@@ -60,7 +54,6 @@ describe("calendar: notice of an event before it starts", () => {
     expect(await textsOf(`${NOTICE} .event-card-actions .text-btn`)).toEqual(["参加", "予定を開く"]);
     await expect($(`${NOTICE} .error-card-close`)).toHaveAttribute("aria-label", "閉じる");
     await expect($(`${NOTICE} .event-card-join`)).toHaveAttribute("href", meetUrl);
-    // The bar at the left is the color of the notice, not the red of a failure.
     const bar = await browser.execute(() => getComputedStyle(document.querySelector("#error-cards .event-card")!).borderLeftColor);
     expect(bar).toBe("rgb(26, 115, 232)");
     const place = await browser.execute(() => {
@@ -101,18 +94,15 @@ describe("calendar: notice of an event before it starts", () => {
     await $(`${NOTICE} .error-card-close`).click();
     await expect($(NOTICE)).not.toExist();
     await expect($(COUNT)).not.toBeDisplayed();
-    // Still in stage 5: the card does not come back.
     await mock("calendar_notices", [notice("Team sync", { minutes: 4, stage: 5 })]);
     await tick();
     await tick();
     expect(await count(NOTICE)).toBe(0);
     await expect($(COUNT)).not.toBeDisplayed();
-    // Entering stage 1 (1 minute before start): the card appears again.
     await mock("calendar_notices", [notice("Team sync", { minutes: 1, stage: 1 })]);
     await browser.waitUntil(async () => (await count(NOTICE)) === 1, { timeoutMsg: "the card did not appear again at 1 minute" });
     await expect($(`${NOTICE} .event-card-when`)).toHaveText("1 分後 · 10:00–11:00");
     await expect($(COUNT)).toHaveText("1");
-    // Closing in stage 1 keeps it off through the start and until the end.
     await $(`${NOTICE} .error-card-close`).click();
     await expect($(NOTICE)).not.toExist();
     await expect($(COUNT)).not.toBeDisplayed();
@@ -131,7 +121,6 @@ describe("calendar: notice of an event before it starts", () => {
     await expect($(NOTICE)).not.toExist();
     await expect($(COUNT)).not.toBeDisplayed();
     await expect($("#calendar")).not.toBeDisplayed();
-    // Rust still answers it, and the card does not come again.
     await tick();
     await tick();
     expect(await count(NOTICE)).toBe(0);
@@ -141,7 +130,6 @@ describe("calendar: notice of an event before it starts", () => {
   it("takes the card off for good with 「参加」, which is the link to the meeting", async () => {
     await start([notice("Team sync")]);
     await expect($(COUNT)).toHaveText("1");
-    // The press follows the link in the app; the page keeps the window where it is.
     await browser.execute(() => document.addEventListener("click", (e) => (e.target as Element).closest("a")?.addEventListener("click", (c) => c.preventDefault(), { once: true }), true));
     await $(`${NOTICE} .event-card-join`).click();
     await expect($(NOTICE)).not.toExist();
@@ -178,7 +166,6 @@ describe("calendar: notice of an event before it starts", () => {
     await expect($("#calendar")).toBeDisplayed();
     await expect($(".cal-pop h2")).toHaveText("Team sync");
     await expect($(NOTICE)).not.toExist();
-    // On the calendar screen itself, with its detail closed first.
     await mock("calendar_notices", [notice("Maybe lunch")]);
     await $('.cal-pop .icon-btn[aria-label="閉じる"]').click();
     await expect($(".cal-pop")).not.toExist();
@@ -197,11 +184,9 @@ describe("calendar: notice of an event before it starts", () => {
     await tick();
     expect(await readsOf(next)).toEqual([]);
     await mock("calendar_week", week());
-    // 23:56 of the last day of the week: the events of 0:00 to 0:04 of the next one are told of now.
     await freezeNow(new Date(y, m - 1, d + 6, 23, 56).getTime());
     await browser.waitUntil(async () => (await readsOf(next)).length > 0, { timeoutMsg: "the week after was not read" });
     expect(await readsOf(next)).toEqual([{ date: next, firstDay: 0, refresh: false }]);
-    // The mock answers the same week twice, so its events come twice.
     await browser.waitUntil(async () => ((await callsOf("calendar_notices")) as { events: unknown[] }[]).some((a) => a.events.length === week().timed.length * 2), { timeoutMsg: "both weeks were not asked about" });
   });
 
@@ -211,7 +196,6 @@ describe("calendar: notice of an event before it starts", () => {
     await browser.execute(() => {
       Object.defineProperty(document, "hidden", { get: () => true, configurable: true });
     });
-    // The clock is 10 minutes on, so the read of the week is due.
     await freezeNow(Date.now() + 10 * 60_000);
     const asks = (await callsOf("calendar_notices")).length;
     const reads = (await callsOf("calendar_week")).length;
@@ -246,7 +230,6 @@ describe("calendar: notice of an event before it starts", () => {
   it("asks about the notices when the accounts change, and not at every load of the inbox", async () => {
     await boot({ inbox: inbox(), calendar_week: week(), calendar_notices: [notice("Team sync")], sync: { kind: "needsLogin" } });
     await waitForCalls("calendar_notices");
-    // The sync round says that a login is needed, and the list is read again.
     await waitForCalls("inbox", 2);
     await browser.pause(300);
     expect(await callsOf("calendar_notices")).toHaveLength(1);
@@ -257,20 +240,16 @@ describe("calendar: notice of an event before it starts", () => {
     await expect($(`${NOTICE} .event-card-when`)).toHaveText("5 分後 · 10:00–11:00");
     await waitForCalls("calendar_notice_sound", 1);
     expect(await callsOf("calendar_notice_sound")).toHaveLength(1);
-    // Redrawing the same stage (remaining minutes updated) does not play the sound again.
     await mock("calendar_notices", [notice("Team sync", { minutes: 4, stage: 5 })]);
     await browser.waitUntil(async () => (await textsOf(`${NOTICE} .event-card-when`))[0] === "4 分後 · 10:00–11:00");
     await tick();
     expect(await callsOf("calendar_notice_sound")).toHaveLength(1);
-    // Entering stage 1 (1 minute before start) opens a new card and plays the sound once more.
     await mock("calendar_notices", [notice("Team sync", { minutes: 1, stage: 1 })]);
     await browser.waitUntil(async () => (await textsOf(`${NOTICE} .event-card-when`))[0] === "1 分後 · 10:00–11:00");
     await waitForCalls("calendar_notice_sound", 2);
     expect(await callsOf("calendar_notice_sound")).toHaveLength(2);
-    // Updating to started on the same stage does not play the sound again.
     await mock("calendar_notices", [notice("Team sync", { minutes: 2, started: true, stage: 1 })]);
     await browser.waitUntil(async () => (await textsOf(`${NOTICE} .event-card-when`))[0] === "開始から 2 分 · 10:00–11:00");
-    // A brand-new card for an event that has already started does not play the sound either.
     await mock("calendar_notices", [notice("Team sync", { minutes: 2, started: true, stage: 1 }), notice("Maybe lunch", { minutes: 3, started: true, stage: 1 })]);
     await browser.waitUntil(async () => (await count(NOTICE)) === 2);
     await tick();

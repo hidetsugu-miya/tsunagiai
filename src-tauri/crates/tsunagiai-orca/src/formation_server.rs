@@ -1,15 +1,11 @@
-//! The server mode of `tsunagiai-mcp` (A-33, #890): it runs on the PC of a saved environment and lets the app connect to it over a WebSocket of its own (the pushes of the PC's `tsunagiai-mcp`, `html.read` and the AI usage).
-//! Orca's `files.*` do not reach the config folder, so the records are served here instead.
+//! Orca's `files.*` do not reach the config folder, so the records are served here instead (A-33, #890).
 //!
-//! The pieces, from the bottom up.
 //! - The frame: XSalsa20-Poly1305 under a key for each direction, with a nonce that is the direction and a counter, so that a replayed, reordered or reused frame does not open.
 //! - The handshake: each side sends an ephemeral public key, and the keys are derived from the DH of the ephemeral keys and the DH of the two pinned (static) keys together with the transcript, so that one who does not know its static key cannot derive them.
-//! - The API: JSON inside a frame (`version`, `children.read`, `children.drop`, `pages.read`, `messages.read`, `asked.read`, `asked.clear`, `page.read`, `image.read`, `dpage.read`, `dpage.image`, `html.read`, `page.answer`, `attach.begin`, `attach.write`, `attach.commit`, `ai_usage.read`, `ai_usage.launchd_status`, `ai_usage.launchd_set`, `subscribe`, `stop`).
-//! - The pushes (#983): `subscribe` turns the connection into one that the daemon pushes requests through, so the PC can ask something of the app without a port on the app's PC. `Hub` is the daemon's end (`Hub::push`, fed by `push.sock` of `remote/`, which a `tsunagiai-mcp` of that PC reaches with `push_to_daemon_result`), `Pushes` is the app's end.
-//! - The server (`serve`, the daemon of `--serve`) and the client (`Client`), which the app uses.
+//! - The pushes (#983): `subscribe` turns the connection into one that the daemon pushes requests through, so the PC can ask something of the app without a port on the app's PC.
 //!
 //! A key is in no error text and no `Debug` output (the types that hold one derive none).
-//! The files are in `remote/` of the config folder: `server.key` (secret, 0600), `server.pub`, `client.pub` (the app's key, pinned by `--client-key`), `version` (written by whoever puts the program there; `0.0.0` when missing), `pid` and `push.sock` (the socket of the pushes, for this user only).
+//! The files are in `remote/` of the config folder: `server.key` (secret, 0600), `client.pub` (the app's key, pinned by `--client-key`), `version` (written by whoever puts the program there; `0.0.0` when missing) and `push.sock` (for this user only).
 
 use std::{
     future::Future,
@@ -43,91 +39,74 @@ use tokio_tungstenite::{
 };
 use x25519_dalek::{x25519, X25519_BASEPOINT_BYTES};
 
-/// The one port the server listens on, at the address `--bind` names.
 pub const PORT: u16 = 47823;
 const PROTOCOL: &str = "tsunagiai-formation/v1";
 const HANDSHAKE_VERSION: u8 = 1;
-/// The most a frame carries before it is sealed (a request or a reply).
 pub use tsunagiai_core::push::{PushRequest, MAX_PAYLOAD, MAX_RESULT};
 const TAG_LENGTH: usize = 16;
-/// A sealed frame: the tag, then the payload.
 const MAX_FRAME: usize = MAX_PAYLOAD + TAG_LENGTH;
-/// From the open of the socket to the first sealed frame.
 pub const HANDSHAKE_DEADLINE: Duration = Duration::from_secs(10);
-/// How long a connection may stay silent before the server closes it.
 const IDLE_LIMIT: Duration = Duration::from_secs(60);
-/// One call of the client.
 const CALL_TIMEOUT: Duration = Duration::from_secs(15);
-/// Connections served at once; more are closed at once.
 const MAX_CONNECTIONS: usize = 16;
-/// How often the daemon sends a frame on a connection of pushes that has nothing to push, so that the app hears a connection that was cut without a close.
+/// Sent on a connection of pushes that has nothing to push, so that the app hears a connection that was cut without a close.
 #[cfg(not(test))]
 const HEARTBEAT: Duration = Duration::from_secs(20);
 #[cfg(test)]
 const HEARTBEAT: Duration = Duration::from_millis(100);
-/// How long the app waits for any frame of a connection of pushes before it takes the connection for lost (three heartbeats).
+/// Three heartbeats of silence.
 const PUSH_SILENCE: Duration = Duration::from_secs(60);
-/// How long the daemon waits for the app's answer to one push.
 #[cfg(not(test))]
 const PUSH_ACK_TIMEOUT: Duration = Duration::from_secs(10);
 #[cfg(test)]
 const PUSH_ACK_TIMEOUT: Duration = Duration::from_millis(300);
-/// How long `Hub::push` takes in all: the wait for the line, the push and the answer.
 const PUSH_WAIT: Duration = Duration::from_secs(15);
-/// How long the daemon waits for the app's answer to a `db.query` (D-11, #1730): the longest run of the app (`database::query::RUN_LIMIT`: the script of a connection that is not open, 120 seconds, its login, 15, the connection of the query, 15, and the statement, 35) fits, with room to spare.
+/// The longest run of the app (`database::query::RUN_LIMIT`: the script of a connection that is not open, 120 seconds, its login, 15, the connection of the query, 15, and the statement, 35) fits, with room to spare (D-11, #1730).
 const DB_QUERY_ACK: Duration = Duration::from_secs(190);
 #[cfg(not(test))]
 const DB_QUERY_ACK_TIMEOUT: Duration = DB_QUERY_ACK;
 #[cfg(test)]
 const DB_QUERY_ACK_TIMEOUT: Duration = Duration::from_secs(2);
-/// How long `Hub::push` takes in all for a `db.query`.
 const DB_QUERY_WAIT: Duration = Duration::from_secs(195);
-/// How long the daemon waits for the app's answer to a `mcp.auth_browser` (A-54): covers `mcp_auth::AUTH_TIMEOUT` (300 seconds) with room to spare so the app's own timeout message arrives first.
+/// Covers `mcp_auth::AUTH_TIMEOUT` (300 seconds) with room to spare so the app's own timeout message arrives first (A-54).
 const MCP_AUTH_ACK: Duration = Duration::from_secs(310);
 #[cfg(not(test))]
 const MCP_AUTH_ACK_TIMEOUT: Duration = MCP_AUTH_ACK;
 #[cfg(test)]
 const MCP_AUTH_ACK_TIMEOUT: Duration = Duration::from_secs(2);
-/// How long `Hub::push` takes in all for a `mcp.auth_browser`.
 const MCP_AUTH_WAIT: Duration = Duration::from_secs(315);
-/// How long the daemon waits for the app's answer to a `teammate.start` (A-59, #1940, #2051) and to the pushes of the talk, the state and the folders (`teammate::TALK_PUSH_METHODS`): the lists of Orca of the environment (`orca::READ_TIMEOUT`, twice at most), the creation of the worktree of a `branch` or a folder and the launch (`orca::WRITE_TIMEOUT` each) fit, with room to spare.
+/// The lists of Orca of the environment (`orca::READ_TIMEOUT`, twice at most), the creation of the worktree of a `branch` or a folder and the launch (`orca::WRITE_TIMEOUT` each) fit, with room to spare. It serves the pushes of the talk, the state and the folders too (`teammate::TALK_PUSH_METHODS`, A-59, #1940, #2051).
 const TEAMMATE_ACK: Duration = Duration::from_secs(210);
 #[cfg(not(test))]
 const TEAMMATE_ACK_TIMEOUT: Duration = TEAMMATE_ACK;
 #[cfg(test)]
 const TEAMMATE_ACK_TIMEOUT: Duration = Duration::from_secs(2);
-/// How long `Hub::push` takes in all for a `teammate.start` and those pushes.
 const TEAMMATE_WAIT: Duration = Duration::from_secs(215);
-/// How long the daemon waits for the app's answer to a `teammate.stop` (A-59, #1996): the check of the environment and the two runs of the CLI of `orca::close` (`orca::READ_TIMEOUT` each) fit, with room to spare.
+/// The check of the environment and the two runs of the CLI of `orca::close` (`orca::READ_TIMEOUT` each) fit, with room to spare (A-59, #1996).
 const TEAMMATE_STOP_ACK: Duration = Duration::from_secs(50);
 #[cfg(not(test))]
 const TEAMMATE_STOP_ACK_TIMEOUT: Duration = TEAMMATE_STOP_ACK;
 #[cfg(test)]
 const TEAMMATE_STOP_ACK_TIMEOUT: Duration = Duration::from_secs(2);
-/// How long `Hub::push` takes in all for a `teammate.stop`.
 const TEAMMATE_STOP_WAIT: Duration = Duration::from_secs(55);
-/// How long the daemon waits for the app's answer to a `project_group.start` (A-59, #1941): the app begins no list or launch after `teammate::GROUP_BUDGET`, and the last one takes the check of the environment, the list and the launch.
+/// The app begins no list or launch after `teammate::GROUP_BUDGET`, and the last one takes the check of the environment, the list and the launch (A-59, #1941).
 const GROUP_START_ACK: Duration = crate::teammate::GROUP_TIMEOUT;
 #[cfg(not(test))]
 const GROUP_START_ACK_TIMEOUT: Duration = GROUP_START_ACK;
 #[cfg(test)]
 const GROUP_START_ACK_TIMEOUT: Duration = Duration::from_secs(2);
-/// How long `Hub::push` takes in all for a `project_group.start`.
 const GROUP_START_WAIT: Duration = Duration::from_secs(335);
-/// How long the daemon waits for the app's answer to a `mail.inbox` and a `mail.thread` (M-16, #2107): the app reads Gmail with up to `MAX_RETRIES` retries on a rate limit, each waiting at most 30 seconds (`Retry-After`), so the three requests and the two waits fit, with room to spare.
+/// The app reads Gmail with up to `MAX_RETRIES` retries on a rate limit, each waiting at most 30 seconds (`Retry-After`), so the three requests and the two waits fit, with room to spare (M-16, #2107).
 const MAIL_ACK: Duration = Duration::from_secs(75);
 #[cfg(not(test))]
 const MAIL_ACK_TIMEOUT: Duration = MAIL_ACK;
 #[cfg(test)]
 const MAIL_ACK_TIMEOUT: Duration = Duration::from_secs(2);
-/// How long `Hub::push` takes in all for a `mail.inbox` and a `mail.thread`.
 const MAIL_WAIT: Duration = Duration::from_secs(80);
-/// The pushes that wait for the connection at once.
 const PUSH_QUEUE: usize = 8;
 
-/// The most bytes of an HTML file `html.read` reads (A-31, #1795).
 pub const HTML_LIMIT: usize = 10 * 1024 * 1024;
-/// The bytes of an HTML file one `html.read` reply carries (base64 in a frame of 1 MiB).
+/// One reply carries it as base64 in a frame of 1 MiB.
 const HTML_CHUNK: usize = 512 * 1024;
 const UNKNOWN_METHOD: &str = "その要求はありません";
 const UPDATE_MCP_FOR_HTML: &str = "接続先の tsunagiai-mcp がこの機能に対応していません。接続先 PC の tsunagiai-mcp を更新してください";
@@ -142,18 +121,16 @@ const PID_FILE: &str = "pid";
 const PUSH_SOCKET_FILE: &str = "push.sock";
 const DEFAULT_VERSION: &str = "0.0.0";
 
-/// The line `--serve` prints when the server is up: this prefix, the server's public key (base64) and its version, each after a space. The app reads it from the screen of a terminal, so it stays short.
+/// The app reads it from the screen of a terminal, so it stays short.
 const READY_PREFIX: &str = "TSUNAGIAI-SERVE ";
-/// The line `--serve` and `--serve-stop` print when they fail: this prefix and the reason, in one line.
 const ERROR_PREFIX: &str = "TSUNAGIAI-SERVE-ERROR ";
-/// The line `--serve-stop` prints when no server runs any more.
 pub const STOPPED_LINE: &str = "TSUNAGIAI-SERVE-STOPPED";
 
 fn equal(left: &[u8], right: &[u8]) -> bool {
     left.len() == right.len() && left.iter().zip(right).fold(0, |d, (l, r)| d | (l ^ r)) == 0
 }
 
-/// A 32-byte value in canonical padded base64 (`None` for anything else, so one value has one spelling).
+/// `None` for anything but canonical padded base64, so one value has one spelling.
 pub fn canonical_32(value: &str) -> Option<[u8; 32]> {
     let bytes = STANDARD.decode(value).ok()?;
     if STANDARD.encode(&bytes) != value {
@@ -172,15 +149,12 @@ pub fn public_of(secret: &[u8; 32]) -> [u8; 32] {
     x25519(*secret, X25519_BASEPOINT_BYTES)
 }
 
-// ---- the frame ----
-
 #[derive(Clone, Copy)]
 enum Role {
     Client,
     Server,
 }
 
-/// The keyed connection: a key and a counter for each direction.
 pub struct Channel {
     send_key: [u8; 32],
     receive_key: [u8; 32],
@@ -198,7 +172,6 @@ fn nonce_of(direction: u8, counter: u64) -> [u8; 24] {
 }
 
 impl Channel {
-    /// The frame of `payload`: the tag, then the sealed payload. An error when the payload is over `MAX_PAYLOAD`, or the counter is spent.
     pub fn seal(&mut self, payload: &[u8]) -> Result<Vec<u8>, String> {
         if payload.len() > MAX_PAYLOAD {
             return Err("送る内容が大きすぎます".to_owned());
@@ -216,7 +189,7 @@ impl Channel {
         Ok([tag.as_slice(), &body].concat())
     }
 
-    /// The payload of `frame` when it is the next frame of the other side: `None` for a frame that is too big or too short, that does not open (another key, a change in it), or that is a replay or out of order. A frame that does not open leaves the counter where it was.
+    /// A frame that does not open leaves the counter where it was.
     pub fn open(&mut self, frame: &[u8]) -> Option<Vec<u8>> {
         if frame.len() < TAG_LENGTH || frame.len() > MAX_FRAME {
             return None;
@@ -238,8 +211,6 @@ impl Channel {
     }
 }
 
-// ---- the handshake ----
-
 fn field(name: &str, value: &[u8]) -> Vec<u8> {
     let length = |bytes: &[u8]| u32::try_from(bytes.len()).unwrap_or(u32::MAX).to_be_bytes();
     [
@@ -251,7 +222,6 @@ fn field(name: &str, value: &[u8]) -> Vec<u8> {
     .concat()
 }
 
-/// The keys of a connection, from this side's ephemeral and static secrets and the other side's two public keys.
 fn derive(
     role: Role,
     ephemeral_secret: &[u8; 32],
@@ -310,7 +280,6 @@ fn derive(
     })
 }
 
-/// The one message of each side of the handshake: the version and the ephemeral public key.
 fn handshake_message(ephemeral_public: &[u8; 32]) -> Vec<u8> {
     [&[HANDSHAKE_VERSION][..], ephemeral_public].concat()
 }
@@ -323,7 +292,6 @@ fn ephemeral_of(message: &[u8]) -> Result<[u8; 32], String> {
     }
 }
 
-/// The client's half before the ready: its ephemeral key, its static secret and the server key it is pinned to.
 pub struct ClientHandshake {
     ephemeral_secret: [u8; 32],
     static_secret: [u8; 32],
@@ -351,12 +319,10 @@ impl ClientHandshake {
         }
     }
 
-    /// The first message to send.
     pub fn hello(&self) -> Vec<u8> {
         handshake_message(&public_of(&self.ephemeral_secret))
     }
 
-    /// The channel, from the server's message.
     pub fn accept_ready(&self, ready: &[u8]) -> Result<Channel, String> {
         derive(
             Role::Client,
@@ -368,7 +334,7 @@ impl ClientHandshake {
     }
 }
 
-/// The server's answer to a hello, and its channel. `client_public` is the key the app pinned: one who does not hold its secret derives other keys, and its first frame does not open.
+/// `client_public` is the key the app pinned: one who does not hold its secret derives other keys, and its first frame does not open.
 fn accept_hello(
     static_secret: &[u8; 32],
     client_public: &[u8; 32],
@@ -394,8 +360,6 @@ fn answer_hello(
     Ok((handshake_message(&public_of(ephemeral_secret)), channel))
 }
 
-// ---- the API ----
-
 #[derive(Deserialize)]
 struct Request {
     method: String,
@@ -403,10 +367,9 @@ struct Request {
     params: Value,
 }
 
-/// How many served remote HTML files are held in memory for subsequent chunks.
 const SERVED_MAX: usize = 4;
 
-/// `html.read`: reads a regular HTML file (`.html` / `.htm`, also after symlink resolution) on this PC in chunks of `HTML_CHUNK` bytes (A-31, #1795).
+/// Only a regular HTML file (`.html` / `.htm`, also after symlink resolution) is read (A-31, #1795).
 #[derive(Deserialize)]
 struct HtmlParams {
     path: String,
@@ -441,8 +404,6 @@ fn html_too_large() -> String {
     )
 }
 
-/// Validates an absolute HTML file path for `html.read` and `orca_remote_html_open` (A-31, #1795).
-/// Rejects relative paths, control characters, `..` / `.` / empty path components, U+FFFD, paths over `MAX_PATH`, and non-HTML names.
 pub fn check_html_path(path: &str) -> Result<(), String> {
     if path.len() > crate::orca_files::MAX_PATH
         || path.chars().any(char::is_control)
@@ -460,7 +421,7 @@ pub fn check_html_path(path: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Reads a validated regular HTML file (verifying `.html`/`.htm` and regular file even after symlink resolution) up to `HTML_LIMIT` bytes. Never logs the path or body.
+/// Never logs the path or body.
 fn read_html_file(path: &str) -> Result<Vec<u8>, String> {
     use std::io::Read;
     check_html_path(path)?;
@@ -532,11 +493,9 @@ struct AiUsageLaunchdSetParams {
     enabled: bool,
 }
 
-/// The answer to one request, and whether the server stops after sending it.
 struct Reply {
     body: Value,
     stop: bool,
-    /// The connection becomes a connection of pushes after this reply.
     subscribe: bool,
 }
 
@@ -614,16 +573,13 @@ fn dispatch(version: &str, request: &[u8]) -> Reply {
     }
 }
 
-// ---- the pushes ----
-
-/// How long a push waits: for the app's answer (`ack`), and in all (`whole`: the wait for the line, the push and the answer).
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct PushWaits {
     ack: Duration,
     whole: Duration,
 }
 
-/// The waits of `request`: `PUSH_ACK_TIMEOUT` and `PUSH_WAIT`, except for `db.query` (D-11, #1730), which may run a script/query, `mcp.auth_browser`, `teammate.start` (A-59, #1940), which starts a session, and the pushes of the talk, the state and the folders of A-59 (#2051), which run Orca of the environment, `teammate.stop` (A-59, #1996), which closes one, and `project_group.start` (A-59, #1941), which starts one in each project of a group, and `mail.inbox` and `mail.thread` (M-16, #2107), which the app answers with the retries of a rate limit. The daemon reads the method for this and nothing else of the request.
+/// The daemon reads the method for this and nothing else of the request.
 fn waits(request: &PushRequest) -> PushWaits {
     if request.method == crate::database::query::QUERY_METHOD {
         PushWaits {
@@ -667,13 +623,12 @@ fn waits(request: &PushRequest) -> PushWaits {
     }
 }
 
-/// One push on its way to the app, and where the answer of the app goes.
 struct Delivery {
     request: PushRequest,
     done: oneshot::Sender<Result<Option<Value>, String>>,
 }
 
-/// The daemon's end of the pushes: the one connection of the app that is open now (the newest `subscribe` replaces the one before it, which is closed).
+/// The newest `subscribe` replaces the connection before it, which is closed.
 #[derive(Default)]
 pub struct Hub {
     app: Mutex<Option<mpsc::Sender<Delivery>>>,
@@ -690,7 +645,6 @@ impl Hub {
         receiver
     }
 
-    /// Pushes `request` to the app and waits for its answer: Ok when the app's handler took it (with the value it gave back, if any), the handler's reason when it refused, and an error when no app is connected or the push did not reach it.
     pub async fn push(&self, request: PushRequest) -> Result<Option<Value>, String> {
         let sender = self
             .app
@@ -713,7 +667,7 @@ impl Hub {
     }
 }
 
-/// One push on the connection and the app's answer to it (the value the handler gave back is the `result` of the answer). The outer error is a connection that failed (it ends); the inner one is the app's handler refusing the request.
+/// The outer error is a connection that failed (it ends); the inner one is the app's handler refusing the request.
 async fn deliver<S>(
     socket: &mut WebSocketStream<S>,
     channel: &mut Channel,
@@ -745,7 +699,6 @@ where
     })
 }
 
-/// A connection after `subscribe`, to its end: the pushes that come to `deliveries` go out one at a time, each with the app's answer waited for, and a heartbeat goes out while there is none. Anything else the app sends ends it. It ends too when a newer `subscribe` took the place of this one (`deliveries` is closed).
 async fn push_loop<S>(
     socket: &mut WebSocketStream<S>,
     channel: &mut Channel,
@@ -781,14 +734,12 @@ where
     }
 }
 
-// ---- the socket of the pushes ----
-
-/// The socket that the daemon listens on for the requests of the `tsunagiai-mcp` of its PC, in `remote/` (a folder for this user only).
+/// In `remote/`, a folder for this user only.
 pub fn push_socket(config: &Path) -> PathBuf {
     remote_dir(config).join(PUSH_SOCKET_FILE)
 }
 
-/// Whether this PC is a saved environment's PC where `--serve` was placed (has `remote/push.sock` or `remote/client.pub`): a tool that must act on the owner's Mac (such as `mcp_auth`) pushes to the app and never falls back to writing locally on that PC.
+/// A tool that must act on the owner's Mac (such as `mcp_auth`) pushes to the app on such a PC and never falls back to writing locally.
 pub fn is_remote_pc(config: &Path) -> bool {
     push_socket(config).exists() || remote_dir(config).join(CLIENT_PUB_FILE).exists()
 }
@@ -827,7 +778,7 @@ async fn local_handle(mut stream: tokio::net::UnixStream, hub: &Hub) -> Option<(
     stream.shutdown().await.ok()
 }
 
-/// Listens on `socket` and hands what comes to `hub`, until the task ends. A file left by a daemon that is gone is replaced; the socket is for this user only.
+/// A file left by a daemon that is gone is replaced; the socket is for this user only.
 #[cfg(unix)]
 fn serve_local(socket: &Path, hub: Arc<Hub>) -> Result<tokio::task::JoinHandle<()>, String> {
     use std::os::unix::fs::PermissionsExt;
@@ -861,7 +812,6 @@ fn serve_local(_: &Path, _: Arc<Hub>) -> Result<tokio::task::JoinHandle<()>, Str
     Err("unix のみ対応しています".to_owned())
 }
 
-/// What a `tsunagiai-mcp` of the PC calls to ask something of the app: the daemon pushes `request` to the app that is connected and gives its answer, with the value that the app's handler gave back, if any. An error when no daemon runs, no app is connected or the app refused.
 #[cfg(unix)]
 pub async fn push_to_daemon_result(
     config: &Path,
@@ -901,9 +851,6 @@ pub async fn push_to_daemon_result(_: &Path, _: &PushRequest) -> Result<Option<V
     Err("unix のみ対応しています".to_owned())
 }
 
-// ---- the server ----
-
-/// What a server needs to serve: its static secret, the app's pinned public key and the version it answers.
 pub struct Setup {
     pub secret: [u8; 32],
     pub client_public: [u8; 32],
@@ -916,7 +863,6 @@ fn socket_config() -> WebSocketConfig {
         .max_frame_size(Some(MAX_FRAME))
 }
 
-/// The next binary message; `None` when the peer closed, sent text, or broke the protocol (a message over the size limit included).
 async fn next_binary<S>(socket: &mut WebSocketStream<S>) -> Option<Vec<u8>>
 where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
@@ -930,7 +876,6 @@ where
     }
 }
 
-/// The sealed reply: the answer itself, or an error when it is too big to send.
 fn sealed_reply(channel: &mut Channel, body: &Value) -> Option<Vec<u8>> {
     let bytes = serde_json::to_vec(body).ok()?;
     if bytes.len() > MAX_PAYLOAD {
@@ -940,7 +885,7 @@ fn sealed_reply(channel: &mut Channel, body: &Value) -> Option<Vec<u8>> {
     channel.seal(&bytes).ok()
 }
 
-/// One connection, to its end. Anything that is not right (a frame that does not open included) ends it with no answer. A `subscribe` turns it into a connection of pushes (`push_loop`), which it stays until it ends.
+/// Anything that is not right (a frame that does not open included) ends it with no answer.
 async fn handle<S>(stream: S, setup: &Setup, hub: &Hub, stop: &Notify) -> Option<()>
 where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
@@ -986,13 +931,12 @@ where
     }
 }
 
-/// Serves `listener` until a client sends `stop`, with a hub of its own.
 #[cfg(test)]
 pub async fn serve(listener: TcpListener, setup: Setup) {
     serve_with(listener, setup, Hub::new()).await;
 }
 
-/// Serves with the hub that the pushes of the daemon go through. The connections end when this does.
+/// The connections end when this does.
 pub async fn serve_with(listener: TcpListener, setup: Setup, hub: Arc<Hub>) {
     let setup = Arc::new(setup);
     let stop = Arc::new(Notify::new());
@@ -1020,9 +964,6 @@ pub async fn serve_with(listener: TcpListener, setup: Setup, hub: Arc<Hub>) {
     }
 }
 
-// ---- the client ----
-
-/// A connection to a server, for the app. Each call is one request and one answer.
 pub struct Client {
     socket: WebSocketStream<TcpStream>,
     channel: Channel,
@@ -1040,7 +981,7 @@ impl Client {
         Self::connect_within(host, port, client_secret, server_public, HANDSHAKE_DEADLINE).await
     }
 
-    /// `connect` with its own limit for the connection and the handshake together, for a caller that has less time than `HANDSHAKE_DEADLINE`.
+    /// For a caller that has less time than `HANDSHAKE_DEADLINE`.
     pub async fn connect_within(
         host: &str,
         port: u16,
@@ -1123,8 +1064,7 @@ impl Client {
             .ok_or_else(|| "サーバーの答えの形式が正しくありません".to_owned())
     }
 
-    /// Reads a regular HTML file (`.html` / `.htm`) at `path` on that PC chunk by chunk (A-31, #1795).
-    /// When the remote `tsunagiai-mcp` does not support `html.read` yet, returns a Japanese error prompting an update.
+    /// When the remote `tsunagiai-mcp` does not support `html.read` yet, it returns a Japanese error prompting an update (A-31, #1795).
     pub async fn html_read(&mut self, path: &str) -> Result<Vec<u8>, String> {
         check_html_path(path)?;
         let bad = || "サーバーの答えの形式が正しくありません".to_owned();
@@ -1158,14 +1098,12 @@ impl Client {
         }
     }
 
-    /// Reads the PC's `~/.local/share/tsunagiai/ai-usage.json` snapshot (A-48, #1700).
     pub async fn ai_usage_read(&mut self) -> Result<crate::ai_usage::AiUsage, String> {
         let result = self.call("ai_usage.read", Value::Null).await?;
         serde_json::from_value(result)
             .map_err(|_| "サーバーの答えの形式が正しくありません".to_owned())
     }
 
-    /// Reads whether the macOS `launchd` periodic AI usage fetcher is installed on that PC (A-48, #1700).
     pub async fn ai_usage_launchd_status(&mut self) -> Result<bool, String> {
         let result = self.call("ai_usage.launchd_status", Value::Null).await?;
         result["enabled"]
@@ -1173,7 +1111,6 @@ impl Client {
             .ok_or_else(|| "サーバーの答えの形式が正しくありません".to_owned())
     }
 
-    /// Installs or removes the macOS `launchd` periodic AI usage fetcher on that PC (A-48, #1700).
     pub async fn ai_usage_launchd_set(&mut self, enabled: bool) -> Result<bool, String> {
         let result = self
             .call("ai_usage.launchd_set", json!({"enabled": enabled}))
@@ -1183,13 +1120,12 @@ impl Client {
             .ok_or_else(|| "サーバーの答えの形式が正しくありません".to_owned())
     }
 
-    /// Stops the server.
     #[cfg(test)]
     pub async fn stop(&mut self) -> Result<(), String> {
         self.call("stop", Value::Null).await.map(|_| ())
     }
 
-    /// Turns the connection into one that the daemon pushes requests through (`Pushes::run`). The one that was subscribed before, if any, is closed by the daemon.
+    /// The one that was subscribed before, if any, is closed by the daemon.
     pub async fn subscribe(mut self) -> Result<Pushes, String> {
         self.call("subscribe", Value::Null).await?;
         Ok(Pushes {
@@ -1199,21 +1135,18 @@ impl Client {
     }
 }
 
-/// What the app does with one push: Ok when it took the request, with a value for whoever asked if it has one (the request that wants none gives `None`), the reason when it refuses it (the daemon passes the value or the reason to whoever asked).
 pub type PushHandler = Arc<
     dyn Fn(PushRequest) -> Pin<Box<dyn Future<Output = Result<Option<Value>, String>> + Send>>
         + Send
         + Sync,
 >;
 
-/// The app's end of a connection of pushes.
 pub struct Pushes {
     socket: WebSocketStream<TcpStream>,
     channel: Channel,
 }
 
 impl Pushes {
-    /// Takes the pushes of the daemon one at a time, answers each with what `handler` says, and goes on until the connection ends: closed, silent for `PUSH_SILENCE` (the daemon's heartbeat did not come), or broken. The reason it ended.
     pub async fn run(mut self, handler: &PushHandler) -> String {
         const BAD: &str = "サーバーの答えの形式が正しくありません";
         loop {
@@ -1261,8 +1194,6 @@ impl Pushes {
     }
 }
 
-// ---- the files of remote/ ----
-
 pub fn remote_dir(config: &Path) -> PathBuf {
     config.join(REMOTE_DIR)
 }
@@ -1278,7 +1209,7 @@ fn private_dir(dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Writes `text` to `file` in `dir` through a temporary file and a rename, readable by this user only.
+/// Written through a temporary file and a rename, readable by this user only.
 fn write_private(dir: &Path, file: &str, text: &str) -> Result<(), String> {
     use std::io::Write;
     let (path, tmp) = (dir.join(file), dir.join(format!("{file}.tmp")));
@@ -1309,7 +1240,6 @@ fn read_key(dir: &Path, file: &str) -> Result<Option<[u8; 32]>, String> {
     }
 }
 
-/// The server's key pair, made and kept when it is not there yet.
 fn load_or_create_keys(dir: &Path) -> Result<([u8; 32], [u8; 32]), String> {
     let secret = match read_key(dir, SERVER_KEY_FILE)? {
         Some(secret) => secret,
@@ -1324,7 +1254,6 @@ fn load_or_create_keys(dir: &Path) -> Result<([u8; 32], [u8; 32]), String> {
     Ok((secret, public))
 }
 
-/// Pins the app's public key when `--client-key` gives one; whether it changed what was pinned. Without one, a key pinned before stands, and none pinned is an error.
 fn pin_client_key(dir: &Path, given: Option<&str>) -> Result<bool, String> {
     let pinned = read_key(dir, CLIENT_PUB_FILE)?;
     let Some(given) = given else {
@@ -1340,7 +1269,6 @@ fn pin_client_key(dir: &Path, given: Option<&str>) -> Result<bool, String> {
     Ok(true)
 }
 
-/// The text of the `version` file, or `0.0.0` when it is missing or is not a single word.
 fn read_version(dir: &Path) -> String {
     std::fs::read_to_string(dir.join(VERSION_FILE))
         .ok()
@@ -1354,7 +1282,6 @@ pub fn bind_address(bind: &str) -> Result<IpAddr, String> {
         .map_err(|_| "--bind には IP アドレスを指定してください".to_owned())
 }
 
-/// What the `pid` file holds: the process, the version it serves and the address it listens on.
 #[derive(Debug, PartialEq)]
 struct Running {
     pid: i32,
@@ -1379,9 +1306,7 @@ fn parse_pid_line(text: &str) -> Option<Running> {
 
 #[derive(Debug, PartialEq)]
 enum Plan {
-    /// The server that runs is the one asked for.
     Keep,
-    /// Another version, address or key: stop it and start again.
     Restart,
     Start,
 }
@@ -1394,14 +1319,10 @@ fn plan(running: Option<&Running>, version: &str, bind: &str, key_changed: bool)
     }
 }
 
-// ---- the lines `--serve` prints ----
-
-/// The line of a started server.
 pub fn ready_line(public_key_b64: &str, version: &str) -> String {
     format!("{READY_PREFIX}{public_key_b64} {version}")
 }
 
-/// The public key and the version of a line `ready_line` made; `None` for any other line (an error line included).
 pub fn parse_ready_line(line: &str) -> Option<(String, String)> {
     let mut words = line.trim().strip_prefix(READY_PREFIX)?.split(' ');
     let (key, version) = (words.next()?, words.next()?);
@@ -1409,18 +1330,14 @@ pub fn parse_ready_line(line: &str) -> Option<(String, String)> {
         .then(|| (key.to_owned(), version.to_owned()))
 }
 
-/// The line of a failure, with the reason in one line.
 pub fn error_line(reason: &str) -> String {
     let one_line: Vec<&str> = reason.split_whitespace().collect();
     format!("{ERROR_PREFIX}{}", one_line.join(" "))
 }
 
-/// The reason of a line `error_line` made; `None` for any other line.
 pub fn parse_error_line(line: &str) -> Option<String> {
     line.trim().strip_prefix(ERROR_PREFIX).map(str::to_owned)
 }
-
-// ---- the processes ----
 
 #[cfg(unix)]
 mod process {
@@ -1431,7 +1348,7 @@ mod process {
         unsafe { libc::kill(pid, 0) == 0 }
     }
 
-    /// Whether `pid` is a `tsunagiai-mcp` that runs the server, so that a pid the system gave to another program is left alone.
+    /// A pid that the system gave to another program is left alone.
     pub fn is_server(pid: i32) -> bool {
         std::process::Command::new("ps")
             .args(["-p", &pid.to_string(), "-o", "args="])
@@ -1454,7 +1371,6 @@ mod process {
         !alive(pid)
     }
 
-    /// Ends the server: SIGTERM, and SIGKILL when it does not go.
     pub fn terminate(pid: i32) -> bool {
         // SAFETY: a signal to a process that `is_server` named.
         unsafe { libc::kill(pid, libc::SIGTERM) };
@@ -1466,7 +1382,6 @@ mod process {
         wait_gone(pid, 60)
     }
 
-    /// Starts `exe --serve-run --bind {bind}` as a daemon: a session of its own, and no standard input or output.
     pub fn spawn(exe: &Path, bind: &str) -> std::io::Result<std::process::Child> {
         use std::os::unix::process::CommandExt;
         let mut command = std::process::Command::new(exe);
@@ -1507,7 +1422,6 @@ mod process {
     }
 }
 
-/// The server that the `pid` file names, when it runs.
 fn running_server(dir: &Path) -> Option<Running> {
     let running = parse_pid_line(&std::fs::read_to_string(dir.join(PID_FILE)).ok()?)?;
     (process::alive(running.pid) && process::is_server(running.pid)).then_some(running)
@@ -1522,7 +1436,7 @@ fn stop_running(dir: &Path, running: &Running) -> Result<(), String> {
     Ok(())
 }
 
-/// Starts the daemon, and returns when it listens (it writes its `pid` file once it has bound the port).
+/// Returns when the daemon listens: it writes its `pid` file once it has bound the port.
 fn start_daemon(dir: &Path, exe: &Path, bind: &str) -> Result<(), String> {
     let _ = std::fs::remove_file(dir.join(PID_FILE));
     let mut child =
@@ -1543,7 +1457,6 @@ fn start_daemon(dir: &Path, exe: &Path, bind: &str) -> Result<(), String> {
     ))
 }
 
-/// `--serve`: makes the keys, pins the app's key, starts the daemon unless one of this version already runs, and gives the line to print.
 pub fn serve_command(
     config: &Path,
     exe: &Path,
@@ -1570,7 +1483,6 @@ pub fn serve_command(
     Ok(ready_line(&STANDARD.encode(public), &version))
 }
 
-/// `--serve-stop`: ends the server that runs, if one does.
 pub fn serve_stop(config: &Path) -> Result<(), String> {
     let dir = remote_dir(config);
     if let Some(running) = running_server(&dir) {
@@ -1579,7 +1491,6 @@ pub fn serve_stop(config: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// `--serve-run`, the daemon itself: binds, writes the `pid` file and serves until a client sends `stop`.
 pub async fn run_daemon(config: &Path, bind: &str) -> Result<(), String> {
     let address = bind_address(bind)?;
     let dir = remote_dir(config);
@@ -1593,7 +1504,7 @@ pub async fn run_daemon(config: &Path, bind: &str) -> Result<(), String> {
     let pid = std::process::id();
     let hub = Hub::new();
     let local = serve_local(&push_socket(config), hub.clone())?;
-    // A-48 (#2039): bring the LaunchAgent of this PC's usage fetch to the interval of this build; a failure is only logged (see `ai_usage::sync_fetch_script_if_installed`).
+    // A failure is only logged (A-48, #2039; see `ai_usage::sync_fetch_script_if_installed`).
     #[cfg(all(target_os = "macos", not(feature = "e2e")))]
     tokio::task::spawn_blocking(crate::ai_usage::sync_fetch_script_if_installed);
     write_private(&dir, PID_FILE, &pid_line(pid, &version, bind))?;
@@ -1620,8 +1531,6 @@ pub async fn run_daemon(config: &Path, bind: &str) -> Result<(), String> {
     Ok(())
 }
 
-// ---- the arguments of tsunagiai-mcp ----
-
 #[derive(Debug, PartialEq)]
 pub enum Mode {
     /// `--serve --bind {host} [--client-key {key}]`
@@ -1635,7 +1544,7 @@ pub enum Mode {
     Stop,
 }
 
-/// The server mode that `args` ask for, or none when the first argument is no `--serve*` flag: a `--serve-stop` that is the value of another flag (`--calendar --serve-stop`) is no mode. A flag with no value, or `--serve` with no `--bind`, is an error.
+/// A `--serve-stop` that is the value of another flag (`--calendar --serve-stop`) is no mode.
 pub fn mode_of(args: impl IntoIterator<Item = String>) -> Result<Option<Mode>, String> {
     let args: Vec<String> = args.into_iter().collect();
     let has = |flag: &str| args.first().is_some_and(|a| a == flag);
@@ -1664,7 +1573,7 @@ pub fn mode_of(args: impl IntoIterator<Item = String>) -> Result<Option<Mode>, S
     }
 }
 
-/// Does what `mode` asks, prints its line and gives the exit code. A line is on standard output, which the app reads from a terminal; the daemon prints nothing (its standard output is gone).
+/// A line is on standard output, which the app reads from a terminal; the daemon prints nothing (its standard output is gone).
 pub fn run(mode: Mode) -> i32 {
     let finish = |done: Result<Option<String>, String>| match done {
         Ok(line) => {
@@ -1719,7 +1628,6 @@ mod tests {
         (secret, public_of(&secret))
     }
 
-    /// Both ends of a handshake with the keys each side holds: the client's static secret and the server key it pins, the server's static secret and the client key it pins.
     fn channels(
         client_secret: [u8; 32],
         pinned_server: [u8; 32],
@@ -1737,8 +1645,6 @@ mod tests {
         let (server_secret, server_public) = pair(2);
         channels(client_secret, server_public, server_secret, client_public)
     }
-
-    // ---- the frame ----
 
     #[test]
     fn frames_go_both_ways_in_order() {
@@ -1801,8 +1707,6 @@ mod tests {
         assert!(client.seal(b"x").is_err());
     }
 
-    // ---- the handshake ----
-
     #[test]
     fn a_client_with_another_static_key_derives_other_keys() {
         let (_, client_public) = pair(1);
@@ -1862,8 +1766,6 @@ mod tests {
         assert!(answer_hello(&[9; 32], &secret, &[0; 32], &hello).is_err());
     }
 
-    // ---- the lines ----
-
     #[test]
     fn the_ready_line_goes_round() {
         let key = STANDARD.encode(public_of(&[5; 32]));
@@ -1917,8 +1819,6 @@ mod tests {
         assert_eq!(parse_error_line(STOPPED_LINE), None);
     }
 
-    // ---- the arguments and the decisions ----
-
     fn args(list: &[&str]) -> Vec<String> {
         list.iter().map(|a| (*a).to_owned()).collect()
     }
@@ -1954,7 +1854,6 @@ mod tests {
         assert_eq!(mode_of(args(&["--serve-stop"])), Ok(Some(Mode::Stop)));
         assert_eq!(mode_of(args(&["--calendar"])), Ok(None));
         assert_eq!(mode_of(args(&[])), Ok(None));
-        // Only the first argument names a mode: the same words further on are the values of other flags.
         for other in [
             &["--calendar", "--serve-stop"][..],
             &["--calendar", "--serve-run"],
@@ -2025,8 +1924,6 @@ mod tests {
         assert_eq!(plan(Some(&running), "1.0", "10.0.0.2", true), Plan::Restart);
     }
 
-    // ---- the files ----
-
     #[test]
     fn the_keys_are_made_once_and_kept_private() {
         let config = temp_dir("keys");
@@ -2083,8 +1980,6 @@ mod tests {
         std::fs::remove_dir_all(&config).unwrap();
     }
 
-    // ---- the API ----
-
     fn call(method: &str, params: Value) -> Reply {
         let request = serde_json::to_vec(&json!({"method": method, "params": params})).unwrap();
         dispatch("1.2.3", &request)
@@ -2103,7 +1998,6 @@ mod tests {
         assert_eq!(unknown.body["ok"], false);
         assert!(!unknown.stop);
         assert_eq!(dispatch("1", b"not json").body["ok"], false);
-        // Arguments of another shape are refused.
         assert_eq!(call("html.read", json!({"x": 1})).body["ok"], false);
     }
 
@@ -2112,7 +2006,6 @@ mod tests {
         let served = served("net-ok").await;
         let mut client = served.client().await;
         assert_eq!(client.version().await.unwrap(), "9.9.9");
-        // A second connection works while the first is open, and the first still does.
         let mut other = served.client().await;
         assert_eq!(other.version().await.unwrap(), "9.9.9");
         assert_eq!(client.version().await.unwrap(), "9.9.9");
@@ -2131,7 +2024,6 @@ mod tests {
             .await
             .unwrap();
         assert!(stranger.version().await.is_err());
-        // The server is still there for the right key.
         assert_eq!(served.client().await.version().await.unwrap(), "9.9.9");
         served.task.abort();
         std::fs::remove_dir_all(&served.config).unwrap();
@@ -2146,8 +2038,6 @@ mod tests {
         assert_eq!(answer["ok"], false);
         assert_eq!(answer["error"], "答えが大きすぎます");
     }
-
-    // ---- both ends over a local socket ----
 
     struct Served {
         config: PathBuf,
@@ -2208,7 +2098,6 @@ mod tests {
         std::fs::remove_dir_all(&served.config).unwrap();
     }
 
-    /// A raw socket that did the handshake with the right keys, so that frames can be sent as the test likes.
     async fn raw(served: &Served) -> (WebSocketStream<TcpStream>, Channel) {
         let stream = TcpStream::connect(("127.0.0.1", served.port))
             .await
@@ -2315,8 +2204,6 @@ mod tests {
         std::fs::remove_dir_all(&served.config).unwrap();
     }
 
-    // ---- the pushes ----
-
     fn request(method: &str) -> PushRequest {
         PushRequest {
             method: method.to_owned(),
@@ -2324,7 +2211,6 @@ mod tests {
         }
     }
 
-    /// A handler that keeps what it is given and answers with `refuse` (a refusal) or Ok.
     fn recording(seen: &Arc<Mutex<Vec<PushRequest>>>, refuse: Option<&'static str>) -> PushHandler {
         let seen = seen.clone();
         Arc::new(move |request| {
@@ -2341,7 +2227,6 @@ mod tests {
     #[tokio::test]
     async fn a_request_of_the_daemon_is_pushed_to_the_app_and_its_answer_comes_back() {
         let served = served("net-push").await;
-        // Nobody is connected yet.
         assert_eq!(
             served.hub.push(request("preview.open")).await,
             Err(NOT_CONNECTED.to_owned())
@@ -2354,17 +2239,14 @@ mod tests {
             *seen.lock().unwrap(),
             [request("preview.open"), request("other")]
         );
-        // The connection stays: a push after some heartbeats arrives too.
         tokio::time::sleep(HEARTBEAT * 3).await;
         served.hub.push(request("late")).await.unwrap();
         assert_eq!(seen.lock().unwrap().len(), 3);
-        // The server still answers the calls of other connections.
         assert_eq!(served.client().await.version().await.unwrap(), "9.9.9");
         served.task.abort();
         std::fs::remove_dir_all(&served.config).unwrap();
     }
 
-    /// A handler that answers every request with `result`.
     fn answering(result: Value) -> PushHandler {
         Arc::new(move |_| {
             let result = result.clone();
@@ -2380,7 +2262,6 @@ mod tests {
             served.hub.push(request("lsp.settings")).await,
             Ok(Some(json!({"servers": ["ruby-lsp"]})))
         );
-        // A value that is too big is a refusal, and the connection goes on.
         let big = answering(json!("x".repeat(MAX_RESULT)));
         let _bigger = subscribed(&served, big).await;
         assert_eq!(
@@ -2391,7 +2272,6 @@ mod tests {
         std::fs::remove_dir_all(&served.config).unwrap();
     }
 
-    /// A handler that answers every request with `result` after `pause`.
     fn answering_after(pause: Duration, result: Value) -> PushHandler {
         Arc::new(move |_| {
             let result = result.clone();
@@ -2417,35 +2297,31 @@ mod tests {
         let query = waits(&request("db.query"));
         assert!(query.ack > other.ack && query.whole > other.whole);
         assert!(query.whole > query.ack);
-        // The longest run of the app fits in the wait for its answer (the one of production, not the short one of the tests), and that in the wait in all.
+        // The wait of production, not the short one of the tests.
         let run = crate::database::query::RUN_LIMIT;
         assert!(DB_QUERY_ACK > run);
         assert!(DB_QUERY_WAIT > DB_QUERY_ACK);
-        // `mcp.auth_browser` waits long enough for the owner to complete browser OAuth (`mcp_auth::AUTH_TIMEOUT`).
         let auth = waits(&request(crate::mcp_auth::PUSH_METHOD));
         assert!(auth.ack > other.ack && auth.whole > other.whole);
         assert!(auth.whole > auth.ack);
         assert!(MCP_AUTH_ACK > crate::mcp_auth::AUTH_TIMEOUT);
         assert!(MCP_AUTH_WAIT > MCP_AUTH_ACK);
-        // `teammate.start` waits for the lists of Orca (twice at most) and the launch.
         let start = waits(&request(crate::teammate::PUSH_METHOD));
         assert!(start.ack > other.ack && start.whole > other.whole);
         assert!(start.whole > start.ack);
         assert!(TEAMMATE_ACK > crate::orca::READ_TIMEOUT * 2 + crate::orca::WRITE_TIMEOUT);
         assert!(TEAMMATE_WAIT > TEAMMATE_ACK);
-        // The talk, the state and the folders of A-59 (#2051) wait as a start does: each runs Orca of the environment, and a folder makes a worktree (a start with a `branch` makes one before it launches: the same two writes).
+        // A folder makes a worktree, as a start with a `branch` does before it launches: the same two writes.
         for method in crate::teammate::TALK_PUSH_METHODS {
             assert_eq!(waits(&request(method)), start, "{method}");
         }
         assert!(TEAMMATE_ACK > crate::orca::READ_TIMEOUT * 2 + crate::orca::WRITE_TIMEOUT * 2);
-        // `teammate.stop` waits for the check of the environment and the two runs of the CLI, and less than a start.
         let stop = waits(&request(crate::teammate::STOP_PUSH_METHOD));
         assert!(stop.ack > other.ack && stop.whole > other.whole);
         assert!(stop.whole > stop.ack);
         assert!(TEAMMATE_STOP_ACK > crate::orca::READ_TIMEOUT * 3);
         assert!(TEAMMATE_STOP_WAIT > TEAMMATE_STOP_ACK);
         assert!(TEAMMATE_STOP_ACK < TEAMMATE_ACK);
-        // `project_group.start` waits for the longest start of a group: the budget and the last list and launch.
         let group = waits(&request(crate::teammate::GROUP_PUSH_METHOD));
         assert!(group.ack >= start.ack && group.whole > start.whole);
         assert!(GROUP_START_ACK > TEAMMATE_ACK);
@@ -2457,7 +2333,6 @@ mod tests {
                     + crate::orca::WRITE_TIMEOUT
         );
         assert!(GROUP_START_WAIT > GROUP_START_ACK);
-        // `mail.inbox` and `mail.thread` wait for the app's reads of Gmail with the retries of a rate limit: `MAX_RETRIES` retries, each waiting at most 30 seconds.
         for method in [
             crate::mail_push::INBOX_METHOD,
             crate::mail_push::THREAD_METHOD,
@@ -2495,7 +2370,6 @@ mod tests {
 
     #[tokio::test]
     async fn a_db_query_may_take_longer_to_answer_than_another_push_may() {
-        // The app answers after more than the other pushes wait for.
         let slow = PUSH_ACK_TIMEOUT * 2;
         let served = served("net-push-long").await;
         let _app = subscribed(&served, answering_after(slow, json!("{\"rows\":[]}"))).await;
@@ -2531,7 +2405,6 @@ mod tests {
             served.hub.push(request("preview.open")).await,
             Err("html ではありません".to_owned())
         );
-        // A refusal is the answer to one request and the connection goes on.
         assert_eq!(
             served.hub.push(request("preview.open")).await,
             Err("html ではありません".to_owned())
@@ -2569,19 +2442,16 @@ mod tests {
         let served = served("net-push-keys").await;
         let seen = Arc::new(Mutex::new(Vec::new()));
         let _app = subscribed(&served, recording(&seen, None)).await;
-        // A client that holds another static key is not answered, so it cannot subscribe.
         let stranger = Client::connect("127.0.0.1", served.port, [3; 32], served.server_public)
             .await
             .unwrap();
         assert!(stranger.subscribe().await.is_err());
-        // A server that does not hold the pinned key is not believed either.
         let (_, other_public) = pair(5);
         let believed =
             Client::connect("127.0.0.1", served.port, served.client_secret, other_public)
                 .await
                 .unwrap();
         assert!(believed.subscribe().await.is_err());
-        // Neither displaced the app: its connection still takes the pushes.
         served.hub.push(request("preview.open")).await.unwrap();
         assert_eq!(seen.lock().unwrap().len(), 1);
         served.task.abort();
@@ -2603,11 +2473,9 @@ mod tests {
             .open(&next_binary(&mut socket).await.unwrap())
             .unwrap();
         assert_eq!(serde_json::from_slice::<Value>(&reply).unwrap()["ok"], true);
-        // The daemon's frames while there is nothing to push are heartbeats.
         let frame = next_binary(&mut socket).await.unwrap();
         let beat: Value = serde_json::from_slice(&channel.open(&frame).unwrap()).unwrap();
         assert_eq!(beat, json!({"heartbeat": true}));
-        // A push that is not answered ends the connection and fails.
         let hub = served.hub.clone();
         let pushed = tokio::spawn(async move { hub.push(request("preview.open")).await });
         let mut pushes = 0;
@@ -2620,7 +2488,6 @@ mod tests {
         assert_eq!(pushes, 1);
         let error = pushed.await.unwrap().unwrap_err();
         assert!(error.contains("答えませんでした"), "{error}");
-        // The connection is gone, so nobody is connected.
         assert_eq!(
             served.hub.push(request("preview.open")).await,
             Err(NOT_CONNECTED.to_owned())
@@ -2647,12 +2514,10 @@ mod tests {
                 & 0o777,
             0o600
         );
-        // No app is connected.
         assert_eq!(
             push_to_daemon_result(&config, &request("preview.open")).await,
             Err(NOT_CONNECTED.to_owned())
         );
-        // The app subscribes on a server that shares the hub.
         let (client_secret, client_public) = pair(1);
         let (server_secret, server_public) = pair(2);
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -2681,7 +2546,6 @@ mod tests {
             Ok(None)
         );
         assert_eq!(seen.lock().unwrap().len(), 2);
-        // The value the app's handler gives back comes through the socket of the daemon.
         app.abort();
         let pushes = Client::connect("127.0.0.1", port, client_secret, server_public)
             .await
@@ -2696,7 +2560,6 @@ mod tests {
             Ok(Some(json!({"ok": 1})))
         );
         seen.lock().unwrap().truncate(1);
-        // Something that is not a request is refused, and nothing reaches the app.
         let refused = {
             use tokio::io::{AsyncReadExt, AsyncWriteExt};
             let mut stream = tokio::net::UnixStream::connect(push_socket(&config))
@@ -2710,7 +2573,6 @@ mod tests {
         };
         assert_eq!(refused["ok"], false);
         assert_eq!(seen.lock().unwrap().len(), 1);
-        // A file left where the socket goes is replaced, and a daemon that has gone leaves nothing to push to.
         local.abort();
         let _ = local.await;
         std::fs::remove_file(push_socket(&config)).unwrap();
@@ -2751,7 +2613,6 @@ mod tests {
             .await
             .unwrap();
 
-        // ai_usage.read and ai_usage.launchd_status succeed over the encrypted channel.
         let usage = client.ai_usage_read().await.unwrap();
         let expected_usage = crate::ai_usage::read_ai_usage().unwrap();
         assert_eq!(usage, expected_usage);
@@ -2846,7 +2707,6 @@ mod tests {
             read_html_file(alias.to_str().unwrap()),
             Ok(b"<!doctype html><h1>ok</h1>".to_vec())
         );
-        // Symlink to non-HTML, directory named .html, symlink to directory, missing file, and oversized file are refused without leaking paths.
         for (path, expected) in [
             (fake.to_str().unwrap(), "HTML のファイルだけを読めます"),
             (

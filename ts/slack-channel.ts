@@ -1,8 +1,4 @@
-// The history of a channel (S-20, S-21): the body of the Slack screen while a channel of the side menu is chosen.
-// A header with the channel (# or a lock, and its name) and the workspace (muted) only, then the newest messages (`slack_channel_history`) oldest first under the day they were sent, each drawn as a row of the unread list is (slack-list.ts) with "スレッドに返信済み: …" above the text of a reply also sent to the channel, its reactions (S-22), its "N 件の返信" and its bookmark.
-// Pressing a message or its replies opens the thread (slack-thread.ts), whose back button returns here at the same scroll position. Nothing here reads a channel: the read position is set from the unread list only.
-// The history is read when the channel is pressed, and again when it is pressed once more; a read that fails shows the error and "再読み込み" on a card. Everything is held in memory only.
-// Under the history is a field to post to the channel (S-21, `slack_channel_post`): what is written is kept per channel in memory, and a post that works empties it and reads the history again.
+// Nothing here reads a channel: the read position is set from the unread list only.
 import type { ConversationKind } from "./bindings/ConversationKind";
 import type { SideChannel } from "./bindings/SideChannel";
 import type { TimelineMessage } from "./bindings/TimelineMessage";
@@ -18,7 +14,6 @@ import { applyReactionChange, decorateAvatar, loadIcons, onReactionChange, react
 import { toast } from "./toast.js";
 import { show } from "./view.js";
 
-// The channel or DM whose history is chosen; null while a section of the list is.
 interface Chosen {
   teamId: string;
   team: string;
@@ -31,24 +26,20 @@ interface Chosen {
   selfDm?: boolean;
 }
 let chosen: Chosen | null = null;
-// The messages last read for `chosen` (null until the first read ends) and the error of the last read that failed.
 let messages: TimelineMessage[] | null = null;
 let error: string | null = null;
 // Only the latest read may draw.
 let readSeq = 0;
-// What is drawn now, so that nothing is drawn again when nothing changed; where the history was scrolled to (it is hidden while a thread is shown, which forgets the position).
+// The history is hidden while a thread is shown, which forgets the scroll position.
 let drawn = "";
 let scroll = 0;
 
-// What is written for each channel (`{teamId}/{channel}`) as the Markdown of the rich field (a blank text is not kept), and the channel whose post is on its way.
 const drafts = new Map<string, string>();
 let posting: string | null = null;
-// The channel whose text the field holds now (null: none, the field is empty).
 let shownKey: string | null = null;
 // True while the field holds an edit that `drafts` has not taken yet: typing only marks it, and the Markdown is taken (`syncDraft`) when it is needed.
 let dirty = false;
 
-// Takes the field's Markdown into the draft of the channel whose text it holds (a blank text is not kept).
 function syncDraft() {
   if (!dirty) return;
   dirty = false;
@@ -70,7 +61,6 @@ const editor = createRichEditor({
   onSubmit: () => post(),
 });
 
-// The chosen channel as `{teamId}/{channel}`, for the side menu.
 export const selectedChannel = () => (chosen ? `${chosen.teamId}/${chosen.channel}` : null);
 
 export function closeSlackChannel() {
@@ -82,13 +72,12 @@ export function closeSlackChannel() {
   drawNotice();
 }
 
-// The card of a history that could not be read (A-28), while the history is shown: with a button to read it again. It goes when the history is read well, or is left (another screen, a section, a thread), and its × is forgotten with it.
 function drawNotice() {
   const on = chosen !== null && error !== null && !$("slack-channel").hidden;
   setNotice("slack-channel:history", on ? { text: `読み込めませんでした: ${error}`, actions: [{ label: "再読み込み", run: () => read() }] } : null);
 }
 
-// Draws the field and the arrow for the chosen channel: its own text, off while its post is on its way, and the arrow off while any post is (a post is never sent twice) or the text is blank.
+// A post is never sent twice, so the arrow is off while any post is on its way.
 // The field is put right only when another channel's text is in it, or after a post emptied the draft; typing never rewrites it.
 function drawReply() {
   syncDraft();
@@ -102,12 +91,10 @@ function drawReply() {
   editor.setSendDisabled(posting !== null || !text);
 }
 
-// Reads the rich field the first time the channel screen is shown, and draws the text of the channel in it when it is there.
 function loadReply() {
   editor.ensure().then(drawReply, (e) => showFailure("slack-channel", `エディターを読み込めませんでした: ${e}`));
 }
 
-// Posts the chosen channel's text. A failure shows the error as a card (a toast when the channel is no longer on screen) and keeps the text; a success empties the field and reads the history again, at its newest message.
 async function post() {
   if (!chosen || posting !== null) return;
   const { teamId, channel, name, kind } = chosen;
@@ -135,7 +122,6 @@ async function post() {
   drawReply();
 }
 
-// Opens a message's thread, leaving the history where it is.
 function openThread(m: TimelineMessage) {
   scroll = feed().scrollTop;
   openSlackThread(m);
@@ -154,10 +140,8 @@ function messageNodes(rows: TimelineMessage[]) {
       nodes.push(sep);
     }
     const item = historyItem(m, `c/${m.ts}`, openThread);
-    // The reactions (S-22, S-25) sit under the text, above "N 件の返信".
     const reactions = reactionsNode(m, { teamId: m.teamId, channel: m.channel });
     item.querySelector(".feed-main > .feed-text")?.after(reactions);
-    // A reply also sent to the channel says which thread it answered, above its text (#467).
     if (m.threadReply) item.querySelector(".feed-main > .feed-text")?.before(tag("div", "feed-thread-reply", m.threadReply.parent === null ? "スレッドに返信済み" : `スレッドに返信済み: ${m.threadReply.parent}`));
     nodes.push(item);
   }
@@ -174,7 +158,6 @@ function stateNodes() {
   return nodes;
 }
 
-// Draws the header and the messages when the history is on screen and something changed (the bookmarks follow the watched threads). `end`: go to the newest message (the first time a channel's messages are drawn).
 function draw(end = false) {
   drawNotice();
   if (!chosen || $("slack-channel").hidden) return;
@@ -212,7 +195,7 @@ function draw(end = false) {
   loadIcons((messages ?? []).flatMap((m) => [m.iconUrl, ...m.repliers.map((r) => r.iconUrl)]).concat(reactionImages(messages ?? [])));
 }
 
-// Reads the history of the chosen channel (`toEnd`: and goes to its newest message). Only the latest read draws; a read that fails keeps the messages held.
+// Only the latest read draws; a read that fails keeps the messages held.
 async function read(toEnd = false) {
   if (!chosen) return;
   const { teamId, channel } = chosen;
@@ -231,7 +214,6 @@ async function read(toEnd = false) {
   draw((first || toEnd) && messages !== null);
 }
 
-// A channel or DM of the side menu was pressed: its history fills the body, also when a thread is shown. The same channel again reads it once more and keeps the position.
 export function openSlackChannel(teamId: string, team: string, c: Pick<SideChannel, "id" | "name" | "private" | "kind" | "iconUrl" | "memberCount" | "selfDm">) {
   if (selectedChannel() !== `${teamId}/${c.id}`) {
     messages = null;
@@ -258,7 +240,6 @@ export function openSlackChannel(teamId: string, team: string, c: Pick<SideChann
   read();
 }
 
-// The history is shown again where it was (back from a thread).
 export function revealSlackChannel() {
   show("slack-channel");
   drawn = "";
@@ -267,14 +248,12 @@ export function revealSlackChannel() {
   feed().scrollTop = scroll;
 }
 
-// Draws what the history shows again when the lists it depends on changed (the bookmarks).
 export function redrawSlackChannel() {
   draw();
 }
 
 export function initSlackChannel() {
   $("sc-reply").append(editor.el);
-  // The card goes at once when the history is left for a thread or another screen (nothing draws it then).
   new MutationObserver(drawNotice).observe($("slack-channel"), { attributes: true, attributeFilter: ["hidden"] });
   // A reaction changed on the message in a thread opened from here: the history shown when the thread is left holds it too (S-25).
   onReactionChange((target, ts, change, done) => {

@@ -1,10 +1,8 @@
-//! Markdown written back as ADF (J-2, #873): what the ticket's tab saves when the description is edited, and when a comment is added.
-//!
-//! The description was read as Markdown (`adf::adf_to_markdown`), which cannot say everything ADF can: a mention, a status, a date, a file, a panel, an expand, a merged cell, an underline or a color is written as the text it shows, or as a note, or not at all. So the Markdown is not turned into a whole new document. `merged` puts it back into the document that Jira holds now:
-//! every block of that document is read as Markdown again, by the same function and the same parser as the new text, and the two lists are matched (the longest common run). A block that the owner did not change is kept as Jira has it, whatever Markdown could not say about it. A block that was changed is made again from the Markdown, and the mentions, emoji, dates, statuses and cards that were in the old line come back where their text still stands. Inside a list or a quote the match goes on item by item, so editing one item leaves the others as they are. A block that renders as nothing (a macro, an empty paragraph) is not in the editor and is always kept.
+//! The description was read as Markdown (`adf::adf_to_markdown`), which cannot say everything ADF can: a mention, a status, a date, a file, a panel, an expand, a merged cell, an underline or a color is written as the text it shows, or as a note, or not at all. So the Markdown is not turned into a whole new document: `merged` puts it back into the document that Jira holds now (J-2, #873).
+//! Every block of that document is read as Markdown again, by the same function and the same parser as the new text, so that a block the owner did not change is kept as Jira has it, whatever Markdown could not say about it. A block that renders as nothing (a macro, an empty paragraph) is not in the editor and is always kept.
 //! A block that was changed loses what Markdown cannot say, besides the elements above: the underline, the color, the size, the alignment, a panel's kind, the merged cells and the colors of a table, and the rows of a task list that are not tasks. Those are written in `requirements/jira.md`.
 //!
-//! The functions are pure and never fail. What the new text holds is the owner's own, and still only `http` and `https` links are kept, as when ADF is read. A node is made to fit the place it stands in (the schema of `@atlaskit/adf-schema`, read on 2026-11-25: a list item and a quote hold no heading, a list item no quote, and a quote no task list), by writing a heading as a bold paragraph and a quote as its content.
+//! What the new text holds is the owner's own, and still only `http` and `https` links are kept, as when ADF is read. A node is made to fit the place it stands in (the schema of `@atlaskit/adf-schema`, read on 2026-11-25: a list item and a quote hold no heading, a list item no quote, and a quote no task list), by writing a heading as a bold paragraph and a quote as its content.
 
 use std::collections::{HashMap, HashSet};
 
@@ -13,15 +11,14 @@ use serde_json::{json, Value};
 
 use super::adf::{self, attr_str, card_url, content, date_text, kind, web_url};
 
-/// How deep lists and quotes are followed; what lies deeper is dropped. The same as the reading of ADF.
+/// The same limit as the reading of ADF.
 const MAX_DEPTH: usize = 40;
-/// The largest product of two lengths that the match of blocks works out in full; above it a changed region is taken as replaced whole.
+/// Above it a changed region is taken as replaced whole.
 const MATCH_LIMIT: usize = 1_000_000;
-/// The marks of a task item in the Markdown that the reading writes (`adf`).
+/// The mark that the reading (`adf`) writes for a task item.
 const TODO: char = '☐';
 const DONE: char = '☑';
 
-/// Where a block stands: the document, a list item or a quote. What each may hold is the schema's.
 #[derive(Clone, Copy, PartialEq)]
 enum Ctx {
     Doc,
@@ -29,7 +26,6 @@ enum Ctx {
     Quote,
 }
 
-/// The ADF blocks of a Markdown text.
 pub(super) fn markdown_to_blocks(markdown: &str) -> Vec<Value> {
     let options =
         Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
@@ -40,12 +36,12 @@ pub(super) fn markdown_to_blocks(markdown: &str) -> Vec<Value> {
     builder.blocks(Ctx::Doc, 0)
 }
 
-/// The blocks of the new description: `markdown` put into `old`, the blocks of the document that Jira holds (see the top of this file). The ids that a task needs are not here; `with_ids` gives them.
+/// The ids that a task needs are not here; `with_ids` gives them.
 pub(super) fn merged(old: &[Value], markdown: &str) -> Vec<Value> {
     merge(old, markdown_to_blocks(markdown), &norm_block, 0)
 }
 
-/// Gives each task list and task item that has no `localId` one (the schema requires it), different from every id the nodes hold.
+/// The schema requires a `localId`; each one given is different from every id the nodes hold.
 pub(super) fn with_ids(nodes: &mut [Value]) {
     fn collect(node: &Value, used: &mut HashSet<String>) {
         if let Some(id) = node
@@ -91,7 +87,6 @@ struct Builder<'a> {
     pos: usize,
 }
 
-/// A mark that is open while the inline events are read.
 #[derive(Clone, PartialEq)]
 enum Mark {
     Strong,
@@ -147,7 +142,6 @@ fn is_br(html: &str) -> bool {
     matches!(html.as_str(), "<br>" | "<br/>" | "<br />")
 }
 
-/// Adjacent text nodes with the same marks become one, and a line break at either end of a line is dropped.
 fn finish_line(nodes: Vec<Value>) -> Vec<Value> {
     let mut out: Vec<Value> = Vec::new();
     for node in nodes {
@@ -188,14 +182,12 @@ impl<'a> Builder<'a> {
         self.events.get(self.pos)
     }
 
-    /// Takes the end of the block that was entered, if it is next.
     fn end(&mut self) {
         if matches!(self.peek(), Some(Event::End(_))) {
             self.pos += 1;
         }
     }
 
-    /// Takes the rest of the block that was entered, up to and with its end.
     fn skip(&mut self) {
         let mut depth = 1;
         while let Some(event) = self.events.get(self.pos) {
@@ -213,7 +205,6 @@ impl<'a> Builder<'a> {
         }
     }
 
-    /// The blocks up to the end of the block that holds them (its end is left to the caller).
     fn blocks(&mut self, ctx: Ctx, depth: usize) -> Vec<Value> {
         let mut out = Vec::new();
         while let Some(event) = self.peek().cloned() {
@@ -244,7 +235,6 @@ impl<'a> Builder<'a> {
         out
     }
 
-    /// One block whose start was taken.
     fn block(&mut self, tag: Tag<'a>, ctx: Ctx, depth: usize, out: &mut Vec<Value>) {
         match tag {
             Tag::Paragraph => {
@@ -321,7 +311,6 @@ impl<'a> Builder<'a> {
         }
     }
 
-    /// A table whose start was taken: the first row is the header.
     fn table(&mut self) -> Value {
         let mut rows: Vec<Vec<Vec<Value>>> = Vec::new();
         while let Some(event) = self.peek().cloned() {
@@ -358,7 +347,6 @@ impl<'a> Builder<'a> {
         json!({"type": "table", "attrs": {"isNumberColumnEnabled": false, "layout": "default"}, "content": rows})
     }
 
-    /// The nodes of a line, up to the first event that is not part of one.
     fn inlines(&mut self) -> Vec<Value> {
         let mut out = Vec::new();
         let mut open: Vec<Mark> = Vec::new();
@@ -434,7 +422,6 @@ fn code_block(code: &str, code_kind: &CodeBlockKind) -> Value {
     node
 }
 
-/// The state of a task that the text of an item starts with (`☐ ` or `☑ `), when its first block is a paragraph.
 fn prefix_state(blocks: &[Value]) -> Option<bool> {
     let first = blocks.first().filter(|b| kind(b) == "paragraph")?;
     let text = content(first).first()?.get("text")?.as_str()?;
@@ -447,7 +434,6 @@ fn prefix_state(blocks: &[Value]) -> Option<bool> {
         .map(|(_, done)| done)
 }
 
-/// The line of a paragraph without the two characters of a task mark at its start.
 fn without_prefix(line: &[Value]) -> Vec<Value> {
     let mut line = line.to_vec();
     if let Some(text) = line
@@ -465,7 +451,7 @@ fn without_prefix(line: &[Value]) -> Vec<Value> {
     line
 }
 
-/// A list from its items (each with the state of its task mark, when the Markdown had one). A list whose items are all tasks, and have one line each, is a task list where the place may hold one; any other is a bullet or an ordered list, in which a task mark that Markdown had stays as its character.
+/// Any other list is a bullet or an ordered list, in which a task mark that Markdown had stays as its character.
 fn list_node(first: Option<u64>, items: Vec<(Option<bool>, Vec<Value>)>, ctx: Ctx) -> Value {
     let states: Vec<Option<bool>> = items
         .iter()
@@ -537,7 +523,7 @@ fn list_node(first: Option<u64>, items: Vec<(Option<bool>, Vec<Value>)>, ctx: Ct
     }
 }
 
-/// A block as the place it stands in takes it: the document takes every block, a list item and a quote take fewer. A heading there is a bold paragraph, a quote is its content, a table is the paragraphs of its cells, and a rule is dropped.
+/// A heading there is a bold paragraph, a quote is its content, a table is the paragraphs of its cells, and a rule is dropped.
 fn degrade(node: Value, ctx: Ctx) -> Vec<Value> {
     if ctx == Ctx::Doc {
         return vec![node];
@@ -567,14 +553,11 @@ fn degrade(node: Value, ctx: Ctx) -> Vec<Value> {
     }
 }
 
-// ---- The new text put into the old document ----
-
-/// What a block of the old document is once it is Markdown and Markdown again: the blocks that the new text would hold if the owner had not touched it.
 fn norm_block(unit: &[Value]) -> Vec<Value> {
     markdown_to_blocks(&adf::blocks(unit, 0))
 }
 
-/// The same for an item of a list: it is written as the only item of a list, read again, and the items of the list that comes out are its norm (none when the list did not come out, which keeps the item as it is).
+/// It is written as the only item of a list and read again; none when the list did not come out, which keeps the item as it is.
 fn norm_item(unit: &[Value]) -> Vec<Value> {
     let wrap = if unit.first().is_some_and(|i| kind(i) == "taskItem") {
         "taskList"
@@ -594,7 +577,6 @@ enum Op {
     Ins(usize),
 }
 
-/// The operations that turn `a` into `b`: what the two share at the start and at the end, and the longest common run of the middle.
 fn diff(a: &[&Value], b: &[&Value]) -> Vec<Op> {
     let head = a.iter().zip(b).take_while(|(x, y)| x == y).count();
     let tail = a[head..]
@@ -642,7 +624,6 @@ fn diff(a: &[&Value], b: &[&Value]) -> Vec<Op> {
     ops
 }
 
-/// The new blocks `new` put into the old ones `old` (`norm` gives what an old block is as the new text would hold it). An old block whose norm is all in the new text is kept as it is; the rest of the new blocks are used, a block that replaces one old block getting what it can from it (`replace`). An old block with no norm is kept where it stands.
 fn merge(
     old: &[Value],
     new: Vec<Value>,
@@ -688,7 +669,6 @@ fn merge(
     let mut out = Vec::new();
     let mut emitted = vec![false; units.len()];
     let mut empty_from = 0;
-    // The old blocks that are nothing as Markdown, before the owner `upto`.
     let mut flush_empty = |upto: usize, out: &mut Vec<Value>| {
         while empty_from < upto {
             if groups[empty_from].is_empty() {
@@ -720,7 +700,7 @@ fn merge(
     out
 }
 
-/// Which blocks the Markdown puts in one list when they stand one after another: bullet, task and decision lists (all written with `- `) are one, and ordered lists are one. The ranges of `old` that are read, kept and dropped together: such a run, or one block.
+/// Bullet, task and decision lists (all written with `- `) are one list in Markdown when they stand one after another, and ordered lists are one.
 fn units_of(old: &[Value]) -> Vec<std::ops::Range<usize>> {
     let family = |node: &Value| match kind(node) {
         "bulletList" | "taskList" | "decisionList" => 1,
@@ -747,7 +727,7 @@ fn is_plain_list(kind: &str) -> bool {
     matches!(kind, "bulletList" | "orderedList")
 }
 
-/// The new block `new` that replaces the old blocks `old` of one unit (`units_of`), as the blocks that take its place. One old block is `replace`d. Lists that stood together are one list in Markdown, so when `new` has as many items as they held, each list gets its items back by position and is matched item by item, as a list of its own kind: a task list gets a task list when its items still carry the task mark. When the number of items differs, `new` stands as the Markdown made it.
+/// Lists that stood together are one list in Markdown, so when `new` has as many items as they held, each list gets its items back by position and is matched item by item, as a list of its own kind: a task list gets a task list when its items still carry the task mark. When the number of items differs, `new` stands as the Markdown made it.
 fn replace_run(old: &[Value], new: Value, depth: usize) -> Vec<Value> {
     if let [one] = old {
         return vec![replace(one, new, depth)];
@@ -795,7 +775,6 @@ fn replace_run(old: &[Value], new: Value, depth: usize) -> Vec<Value> {
         .collect()
 }
 
-/// The new block `new` that replaces the old block `old`, with what the old one held that Markdown could not say: a list is matched item by item, a quote and an item block by block, and a line gets back its mentions, emoji, dates, statuses and cards.
 fn replace(old: &Value, mut new: Value, depth: usize) -> Value {
     if depth >= MAX_DEPTH {
         return new;
@@ -815,7 +794,7 @@ fn replace(old: &Value, mut new: Value, depth: usize) -> Value {
     new
 }
 
-/// The text that stands for an inline node that Markdown cannot say, as the reading writes it (`adf`) before its escapes.
+/// As the reading (`adf`) writes it, before its escapes.
 fn atom_text(node: &Value) -> Option<String> {
     match kind(node) {
         "mention" => Some(attr_str(node, "text").unwrap_or("@ユーザー").to_owned()),
@@ -830,7 +809,7 @@ fn atom_text(node: &Value) -> Option<String> {
     .filter(|t| !t.is_empty())
 }
 
-/// Puts the mentions, emoji, dates, statuses and cards of the old line into the new one, each where its text stands after the one before it: a text node is split there. A card comes back only for a node that is its address as a link, as the reading wrote it. What the owner took out of the text is not put back.
+/// A card comes back only for a node that is its address as a link, as the reading wrote it. What the owner took out of the text is not put back.
 fn restore_atoms(old: &Value, new: &mut Value) {
     let atoms: Vec<(String, &Value)> = content(old)
         .iter()
@@ -871,7 +850,6 @@ fn restore_atoms(old: &Value, new: &mut Value) {
     }
 }
 
-/// Where the text of an atom stands in a text node (a card: the node is the address as a link), unless the node is code.
 fn locate(node: &Value, text: &str, card: bool) -> Option<usize> {
     if kind(node) != "text" {
         return None;
@@ -1104,7 +1082,6 @@ mod tests {
         assert_eq!(nodes[1]["content"][0]["attrs"]["state"], "DONE");
     }
 
-    /// A description with what Markdown cannot say: a mention and a status in a line, a panel, a file and a macro that shows nothing.
     fn rich_doc() -> Vec<Value> {
         vec![
             para(json!([
@@ -1214,7 +1191,6 @@ mod tests {
         assert_eq!(line[0]["text"], "Look at ");
         assert_eq!(line[1], old[0]["content"][1]);
         assert_eq!(line[7], old[0]["content"][7]);
-        // The owner took the mention out of the text: it is not put back.
         let out = merged(&old, &edited.replace("@Taro", "someone"));
         assert!(content(&out[0]).iter().all(|n| kind(n) != "mention"));
     }
@@ -1236,7 +1212,6 @@ mod tests {
         assert!(out.iter().all(|n| kind(n) != "panel"));
         assert_eq!(out.len(), old.len() - 1);
         assert_eq!(out[0], old[0]);
-        // The macro that shows nothing is still there.
         assert!(out.contains(&old[4]));
         let added = format!("New first.\n\n{text}\n\nNew last.");
         let out = merged(&old, &added);

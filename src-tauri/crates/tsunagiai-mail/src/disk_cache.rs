@@ -1,5 +1,4 @@
-//! Kept copies of the last fetched calendar weeks in the settings folder.
-//! The screen draws them first at startup, then the fetch redraws; they are only a head start, so a broken file is as good as none.
+//! Only a head start for the screen, so a broken file is as good as none.
 
 use std::{path::Path, sync::Mutex};
 
@@ -15,19 +14,15 @@ fn write<T: Serialize>(dir: &Path, file: &str, value: &T) -> Result<(), String> 
     write_atomic(dir, file, &text)
 }
 
-/// Whether every account in `used` is in `listed`.
 fn all_listed<'a>(listed: &[String], used: impl IntoIterator<Item = &'a str>) -> bool {
     used.into_iter().all(|u| listed.iter().any(|l| l == u))
 }
 
-/// Whether `used` are all registered now. Called under the lock: a save that began before `remove_account` must not bring a removed account's data back.
-/// An unreadable account list counts as no.
+/// Called under the lock: a save that began before `remove_account` must not bring a removed account's data back.
 fn registered<'a>(dir: &Path, used: impl IntoIterator<Item = &'a str>) -> bool {
     matches!(accounts::load(dir), Ok(Some(listed)) if all_listed(&listed, used))
 }
 
-/// Replaces the kept value (a default one when none is readable) with `change` of it; `None` leaves the file alone.
-/// Nothing is kept when an account in `used` has been removed meanwhile.
 pub fn update<'a, T: Serialize + DeserializeOwned + Default>(
     dir: &Path,
     file: &str,
@@ -37,7 +32,6 @@ pub fn update<'a, T: Serialize + DeserializeOwned + Default>(
     update_and_remove(dir, file, used, change, &[])
 }
 
-/// Like `update`, and when `change` gave a value that was written, deletes `stale` under the same lock (a missing file counts as deleted).
 pub fn update_and_remove<'a, T: Serialize + DeserializeOwned + Default>(
     dir: &Path,
     file: &str,
@@ -52,7 +46,7 @@ pub fn update_and_remove<'a, T: Serialize + DeserializeOwned + Default>(
     rewrite(dir, file, change, stale)
 }
 
-/// `update` without the lock and the account check, for use inside `exclusive`.
+/// Not `update`: that takes the lock which `exclusive` already holds.
 pub fn rewrite<T: Serialize + DeserializeOwned + Default>(
     dir: &Path,
     file: &str,
@@ -74,12 +68,10 @@ pub fn exclusive<R>(f: impl FnOnce() -> R) -> R {
     f()
 }
 
-/// `None` when the file is missing or unreadable.
 pub fn load<T: DeserializeOwned>(dir: &Path, file: &str) -> Option<T> {
     serde_json::from_str(&std::fs::read_to_string(dir.join(file)).ok()?).ok()
 }
 
-/// A missing file counts as removed.
 pub fn remove(dir: &Path, file: &str) -> Result<(), String> {
     match std::fs::remove_file(dir.join(file)) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
@@ -104,7 +96,6 @@ mod tests {
 
     const A: &str = "a@example.com";
 
-    /// Keeps `value` as `update` does, from nothing.
     fn save<'a, T: Serialize + DeserializeOwned + Default>(
         dir: &Path,
         file: &str,
@@ -163,7 +154,6 @@ mod tests {
         assert!(!dir.join("a.json.tmp").exists());
         remove(&dir, "a.json").unwrap();
         assert_eq!(load::<Vec<u32>>(&dir, "a.json"), None);
-        // Removing what is already gone is not an error.
         remove(&dir, "a.json").unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -194,7 +184,6 @@ mod tests {
         })
         .unwrap();
         assert_eq!(load::<Vec<u32>>(&dir, "a.json"), Some(vec![1, 2]));
-        // A file that cannot be read starts over from the default.
         std::fs::write(dir.join("a.json"), "{").unwrap();
         update(&dir, "a.json", [A], |mut v: Vec<u32>| {
             v.push(3);

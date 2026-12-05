@@ -1,4 +1,3 @@
-// The plus of the Orca work pane (A-16, A-29): its menu (the project switcher, the icons of the terminal and the scratchpad, the rows of the AI CLIs of the place), the AI CLIs each place can start and the dialog of the worktrees. What follows a start (the new tab followed, the group joined, the scratchpad's name asked for) is the screen's, handed over by `initStartMenu`.
 import type { OrcaAgent } from "./bindings/OrcaAgent";
 import type { OrcaWorktree } from "./bindings/OrcaWorktree";
 import { tag } from "./dom.js";
@@ -10,22 +9,15 @@ import { openProjectPicker, type ProjectRow } from "./orca-project-picker.js";
 export type StartKind = "claude" | "terminal" | "agent";
 
 export interface StartMenuHost {
-  // The places whose AI CLI lists are held (null: this machine, else the name of a saved environment): none while the screen has no read or the command is missing.
   places(): (string | null)[];
-  // The Orca screen is shown: nothing is read or kept otherwise.
   listShown(): boolean;
-  // The key of the selected project, null when the screen has no read or no project is selected.
   selected(): string | null;
-  // The project the plus acts on by default: the selected tab's, else the selected project's (of the group's).
   active(): { key: string; environment: string | null } | null;
   projectName(key: string, environment: string | null): string;
-  // The rows of the project picker, in the order of the list.
   projects(): ProjectRow[];
-  // The worktrees of a project, null when the screen has no read.
   worktrees(key: string, environment: string | null): OrcaWorktree[] | null;
   start(kind: StartKind, worktree: OrcaWorktree, agent?: string): unknown;
   scratchpad(anchor: Element, worktree: OrcaWorktree, targetKey: string): unknown;
-  // The read of a place's AI CLI list failed: its card says so already, or the failure is shown.
   readFailed(place: string | null, error: unknown): void;
 }
 
@@ -37,16 +29,11 @@ export function initStartMenu(on: StartMenuHost) {
 
 export const worktreeLabel = (w: { repo: string; branch: string }) => `${w.repo} ・ ${w.branch}`;
 
-// The AI CLIs that each place can start (A-16), by place (null: this machine, else the name of a saved environment): the list, or null when it could not be read. Held only for the places of the screen's lists, and read when the screen is shown (a list read less than a minute ago is trusted), not by the clock.
 const agentLists = new Map<string | null, OrcaAgent[] | null>();
-// When each list of `agentLists` was read, and how long a list that was read is trusted when the screen is shown again.
 const agentReadAt = new Map<string | null, number>();
 const AGENTS_TRUST_MS = 60_000;
-// The reads on their way, by place: the plus waits for the one of its place when that place was never read, and a read that is not in this map any more (its place left the lists, or a newer read took its turn) is dropped when it ends.
 const agentReads = new Map<string | null, Promise<void>>();
 
-// Reads the AI CLIs of the places of the lists (A-16): this machine, and the target when it is a saved environment that is listed. A place that left the lists is forgotten and its read is dropped; nothing is read while another screen is shown, or the command is missing.
-// A place that was read (well or not) is read again only by `force` (the screen being shown), never by the clock, and then only when its list could not be read or was read a minute ago or more.
 export function readAgents(force: boolean) {
   const want = host.places();
   for (const place of [...agentLists.keys(), ...agentReads.keys()]) {
@@ -62,10 +49,8 @@ export function readAgents(force: boolean) {
 
 function readAgentsOf(place: string | null) {
   const take = (agents: OrcaAgent[] | null, error?: unknown) => {
-    // Dropped: the place left the lists, or a newer read of it took its turn.
     if (agentReads.get(place) !== read) return;
     agentReads.delete(place);
-    // The screen was left meanwhile: nothing is kept or shown.
     if (!host.listShown()) return;
     agentLists.set(place, agents);
     agentReadAt.set(place, Date.now());
@@ -78,15 +63,12 @@ function readAgentsOf(place: string | null) {
   agentReads.set(place, read);
 }
 
-// The AI CLIs a place can start (A-16): the list read for it, which is waited for when its read is on its way or was never made; none when it failed.
 export async function agentsOfPlace(place: string | null): Promise<OrcaAgent[]> {
   if (!agentLists.has(place) && !agentReads.has(place)) readAgentsOf(place);
   await agentReads.get(place);
   return agentLists.get(place) ?? [];
 }
 
-// The plus (A-16, A-29): at the top a project switcher row (`.orca-start-project`) that defaults to the active tab's project (or the group's representative project), then a separator, then the row of the icons of "ターミナルを開く" and "スクラッチパッド" above a line and the rows of the AI CLIs that the target project's place can start ("Claude を起動" first, when it is listed).
-// A place whose list was never read is waited for first.
 export async function openStartMenu(anchor: Element, chosen?: { key: string; environment: string | null }) {
   const from = host.selected();
   if (from === null) return;
@@ -130,7 +112,6 @@ export async function openStartMenu(anchor: Element, chosen?: { key: string; env
   });
 }
 
-// A project with one worktree acts in it at once; with none or more than one, the dialog of the worktrees narrowed to the project's asks (a project with none says so there).
 function chooseWorktree(anchor: Element, key: string, environment: string | null, act: (worktree: OrcaWorktree) => unknown) {
   const mine = host.worktrees(key, environment);
   if (mine === null) return;
@@ -138,7 +119,6 @@ function chooseWorktree(anchor: Element, key: string, environment: string | null
   else openWorktreeDialog(anchor, mine, null, act);
 }
 
-// The dialog of the worktrees, narrowed by a filter on `{repo} ・ {branch}`, under the plus of the work pane and under the chip of the side pane of A-9. A pick closes it.
 export function openWorktreeDialog(anchor: Element, worktrees: OrcaWorktree[], chosen: string | null, pick: (worktree: OrcaWorktree) => unknown) {
   const pop = tag("div", "menu orca-dest-pop");
   pop.setAttribute("role", "dialog");

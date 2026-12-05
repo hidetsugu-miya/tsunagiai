@@ -1,10 +1,10 @@
 //! A-46, T-11, M-15 (#1895): the windows that are in a window of their own when the app ends are made again when it starts.
 //!
-//! The list is kept in `orca-popouts.json` in the app config directory (`write_atomic`), one row for each window: the tab, the frame (logical coordinates) and whether the window is pinned.
-//! It is read once, at the start of the app, so a write before the windows are made again can never replace it with an empty list.
-//! A diff, a definition and a database tab are never in it (their conditions live in the memory of the screen), and a row that is unreadable, does not pass `check`, repeats a tab or is over the limit is dropped.
-//! A change is written 500 ms after the first one that no write has taken yet (not at each move of a window). The app's end (the main window's Destroyed, `RunEvent::ExitRequested` and `RunEvent::Exit`) freezes the list and writes what is left,
-//! so the windows that the end destroys are not taken out of it. A window leaves the list only by `orca_popout_end` (the screen did what the owner asked: the tab was closed or put back).
+//! The list is read once, at the start of the app: a write before the windows are made again would otherwise replace it with an empty list.
+//! A diff, a definition and a database tab are never in it, because their conditions live in the memory of the screen.
+//! A change is written 500 ms after the first one that no write has taken yet, not at each move of a window.
+//! The app's end freezes the list and writes what is left, so the windows that the end destroys are not taken out of it.
+//! A window leaves the list only by `orca_popout_end`.
 
 use std::{
     path::{Path, PathBuf},
@@ -19,20 +19,17 @@ use super::{check, PopoutContent, PopoutTab, MAX_WINDOWS};
 use crate::accounts::write_atomic;
 
 const FILE: &str = "orca-popouts.json";
-/// The most rows that the list holds: as many as the windows.
 const MAX_SAVED: usize = MAX_WINDOWS;
-/// The smallest and the largest size of a window that is restored (logical pixels). The smallest is the window's own `min_inner_size`.
+/// Logical pixels. The smallest is the window's own `min_inner_size`.
 const MIN_WIDTH: f64 = 360.0;
 const MIN_HEIGHT: f64 = 240.0;
 const MAX_SIZE: f64 = 16384.0;
-/// The size of a window that has no frame to be restored to.
 const DEFAULT_WIDTH: f64 = 960.0;
 const DEFAULT_HEIGHT: f64 = 640.0;
 /// The header of a window (`#popout-head`) is 40 px tall, and it is what the owner takes hold of: it must show at least this much on one monitor.
 const HEADER: f64 = 40.0;
 const GRAB_WIDTH: f64 = 100.0;
 const GRAB_HEIGHT: f64 = 20.0;
-/// A change is written this long after the first one that no write has taken yet.
 const SETTLE: Duration = Duration::from_millis(500);
 
 /// A window's place and size in logical coordinates: the outer position, and the inner size.
@@ -45,7 +42,6 @@ pub struct Frame {
 }
 
 impl Frame {
-    /// The frame of a window from what the OS says (physical pixels) and the scale of its monitor; none for a scale that is not a positive number.
     pub fn from_physical(position: (i32, i32), size: (u32, u32), scale: f64) -> Option<Frame> {
         if !scale.is_finite() || scale <= 0.0 {
             return None;
@@ -58,7 +54,6 @@ impl Frame {
         })
     }
 
-    /// The frame with a size inside the limits, or none when a number is not finite.
     pub fn sane(self) -> Option<Frame> {
         [self.x, self.y, self.width, self.height]
             .iter()
@@ -71,7 +66,7 @@ impl Frame {
     }
 }
 
-/// Whether the header of a window at `frame` is on a monitor enough to be taken hold of. No monitor is known (the display sleeps): the frame is taken as it is.
+/// With no monitor known (the display sleeps) the frame is taken as it is.
 pub fn on_screen(frame: &Frame, monitors: &[Frame]) -> bool {
     if monitors.is_empty() {
         return true;
@@ -85,15 +80,12 @@ pub fn on_screen(frame: &Frame, monitors: &[Frame]) -> bool {
     })
 }
 
-/// Where and how large a window is made.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Place {
-    /// None leaves the position to the OS.
     pub position: Option<(f64, f64)>,
     pub size: (f64, f64),
 }
 
-/// The place of a window made from `frame`: the default size and no position when there is no frame; the saved size, and the saved position only when its header is on a monitor.
 pub fn place(frame: Option<Frame>, monitors: &[Frame]) -> Place {
     match frame {
         None => Place {
@@ -107,7 +99,6 @@ pub fn place(frame: Option<Frame>, monitors: &[Frame]) -> Place {
     }
 }
 
-/// One window of the list.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Entry {
     pub tab: PopoutTab,
@@ -117,7 +108,6 @@ pub struct Entry {
     pub pinned: bool,
 }
 
-/// Whether the window of a tab of this kind is kept: a diff, a definition and a database tab are held by the screen's memory only.
 fn restorable(content: &PopoutContent) -> bool {
     !matches!(
         content,
@@ -125,7 +115,6 @@ fn restorable(content: &PopoutContent) -> bool {
     )
 }
 
-/// Why the file gave no list.
 #[derive(Debug, PartialEq)]
 pub enum ReadError {
     /// The file is there and cannot be read: it is left as it is, and nothing is written this run.
@@ -134,7 +123,6 @@ pub enum ReadError {
     Broken(String),
 }
 
-/// The rows of the file that are kept (in order): each is checked as the screen's tab is, and a row of a kind that is not kept, a repeated tab and what is over the limit are dropped.
 pub fn parse(text: &str) -> Result<Vec<Entry>, String> {
     let rows: Vec<serde_json::Value> =
         serde_json::from_str(text).map_err(|e| format!("{FILE} の形式が正しくありません: {e}"))?;
@@ -158,7 +146,6 @@ pub fn parse(text: &str) -> Result<Vec<Entry>, String> {
     Ok(entries)
 }
 
-/// The list in `dir`; a file that is not there is an empty list.
 pub fn read(dir: &Path) -> Result<Vec<Entry>, ReadError> {
     let path = dir.join(FILE);
     match std::fs::read_to_string(&path) {
@@ -175,17 +162,14 @@ fn render(entries: &[Entry]) -> Result<String, String> {
     serde_json::to_string_pretty(entries).map_err(|e| e.to_string())
 }
 
-/// The list in memory. Every change says whether it changed anything, and none changes a frozen list.
 #[derive(Default)]
 pub struct Book {
     entries: Vec<Entry>,
-    /// Where it is written; none writes nothing (the E2E build, or a file that could not be read).
+    /// None in the E2E build and when the file could not be read: nothing is written.
     dir: Option<PathBuf>,
     frozen: bool,
     dirty: bool,
-    /// A timer of `SETTLE` is running.
     timer: bool,
-    /// The windows of the list were made again (once in a run).
     restored: bool,
 }
 
@@ -199,7 +183,6 @@ impl Book {
         true
     }
 
-    /// A window was made for the tab (replaces the row of the same tab). A kind that is not kept, a new row over the limit and a frozen list change nothing.
     pub fn upsert(&mut self, tab: PopoutTab, frame: Option<Frame>, pinned: bool) -> bool {
         if self.frozen || !restorable(&tab.content) {
             return false;
@@ -214,7 +197,6 @@ impl Book {
         self.changed()
     }
 
-    /// The tab `was` is now `tab` (its id may be new): the frame and the pin stay. A tab that is not kept any more leaves the list.
     pub fn rename(&mut self, was: &str, tab: PopoutTab) -> bool {
         if self.frozen {
             return false;
@@ -261,7 +243,7 @@ impl Book {
         }
     }
 
-    /// The screen ended the window of the tab (or the window could not be made again).
+    /// Also called when the window could not be made again.
     pub fn remove(&mut self, tab: &str) -> bool {
         match self.index(tab) {
             Some(i) if !self.frozen => {
@@ -272,14 +254,12 @@ impl Book {
         }
     }
 
-    /// Whether a timer is to be started for the change just made (one at a time, and none when nothing is written).
     fn want_timer(&mut self) -> bool {
         let start = self.dirty && self.dir.is_some() && !self.timer;
         self.timer |= start;
         start
     }
 
-    /// What is to be written now: the folder and the rows, once for each change.
     fn take_snapshot(&mut self) -> Option<(PathBuf, Vec<Entry>)> {
         self.timer = false;
         let dir = self.dir.clone()?;
@@ -287,7 +267,6 @@ impl Book {
     }
 }
 
-/// The list of the windows to be made again, in the app's state.
 #[derive(Default)]
 pub struct Saved {
     book: Mutex<Book>,
@@ -300,7 +279,6 @@ impl Saved {
         self.book.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Reads the file once, at the start of the app; and says what to put in the app's log when it could not be read as a list.
     pub fn load(&self, dir: &Path) -> Option<String> {
         let (entries, write, failure) = match read(dir) {
             Ok(entries) => (entries, true, None),
@@ -313,17 +291,14 @@ impl Saved {
         failure
     }
 
-    /// The rows now, in order.
     pub fn entries(&self) -> Vec<Entry> {
         self.book().entries.clone()
     }
 
-    /// True the first time in a run: the windows of the list are to be made now.
     pub fn begin_restore(&self) -> bool {
         !std::mem::replace(&mut self.book().restored, true)
     }
 
-    /// Changes the list, and starts the timer that writes it when something changed.
     pub fn apply(&self, app: &AppHandle, change: impl FnOnce(&mut Book) -> bool) {
         let start = {
             let mut book = self.book();
@@ -341,13 +316,11 @@ impl Saved {
         }
     }
 
-    /// The end of the app has begun: the windows it destroys stay in the list. What was changed and not written yet is written now.
     pub fn freeze(&self) {
         self.book().frozen = true;
         self.flush_logged();
     }
 
-    /// Writes the list if it changed since it was written.
     pub fn flush(&self) -> Result<(), String> {
         let _one_at_a_time = self.io.lock().unwrap_or_else(|e| e.into_inner());
         let snapshot = self.book().take_snapshot();
@@ -591,7 +564,6 @@ mod tests {
         assert!(kept[0].pinned);
         assert_eq!((kept[1].frame, kept[1].pinned), (None, false));
         assert_eq!(kept[2].frame, None);
-        // A number that is not finite is no frame.
         let nan = Frame {
             x: f64::NAN,
             ..frame(0.0, 0.0)
@@ -637,9 +609,7 @@ mod tests {
     fn a_header_that_is_on_a_monitor_is_on_screen_on_any_of_them() {
         let m = monitors();
         assert!(on_screen(&frame(100.0, 100.0), &m));
-        // On the monitor at the left, which has negative coordinates.
         assert!(on_screen(&frame(-1000.0, 50.0), &m));
-        // On the monitor above.
         assert!(on_screen(&frame(100.0, -900.0), &m));
         // Half of the window is off the right edge of the screen, and its header still shows 400 px.
         assert!(on_screen(&frame(1520.0, 100.0), &m));
@@ -648,7 +618,6 @@ mod tests {
     #[test]
     fn a_header_that_is_on_no_monitor_is_off_screen() {
         let m = monitors();
-        // Far away, as when a monitor was unplugged.
         assert!(!on_screen(&frame(5000.0, 100.0), &m));
         assert!(!on_screen(&frame(-1500.0, -200.0), &m));
         assert!(!on_screen(&frame(2600.0, 300.0), &m));
@@ -763,17 +732,14 @@ mod tests {
             entry(shell("claude:1"), Some(frame(1.0, 2.0)), true)
         );
         assert!(book.index("orca:term_a").is_none());
-        // The same tab again, and a tab the list does not know, change nothing.
         assert!(!book.rename("claude:1", shell("claude:1")));
         assert!(!book.rename("orca:term_a", shell("claude:2")));
-        // The new id is the id of another row: the list keeps one row for it.
         assert!(book.rename("claude:1", shell("orca:other")));
         assert_eq!(book.entries.len(), 1);
         assert_eq!(
             book.entries[0],
             entry(shell("orca:other"), Some(frame(1.0, 2.0)), true)
         );
-        // A tab that is not kept any more leaves the list.
         assert!(book.rename("orca:other", diff()));
         assert!(book.entries.is_empty());
     }
@@ -819,7 +785,6 @@ mod tests {
         assert!(book.take_snapshot().is_none(), "no change since the write");
         book.set_pinned("orca:a", true);
         assert!(book.want_timer(), "a new timer after the write");
-        // A list with no folder writes nothing and starts no timer.
         let mut none = book_with(None);
         none.upsert(shell("orca:a"), None, false);
         assert!(!none.want_timer());
@@ -845,7 +810,6 @@ mod tests {
                 entry(task("T1"), None, false)
             ]
         );
-        // The end: a change not written yet is written by the freeze, and nothing changes after it (the windows that the end destroys stay).
         saved.book().set_pinned("orca:a", false);
         saved.freeze();
         {
@@ -945,7 +909,6 @@ mod tests {
             read(&dir).unwrap(),
             vec![entry(group.clone(), Some(frame(200.0, 150.0)), true)]
         );
-        // Invalid group entry (empty projects) is dropped on parse while valid group stays.
         let mut bad = group.clone();
         bad.tab = "group:empty".into();
         bad.content = PopoutContent::Group(PopoutGroup {

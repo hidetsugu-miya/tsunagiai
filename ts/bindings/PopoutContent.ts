@@ -8,7 +8,4 @@ import type { PopoutMail } from "./PopoutMail";
 import type { PopoutTerminal } from "./PopoutTerminal";
 import type { PopoutTodo } from "./PopoutTodo";
 
-/**
- * What a window shows, by the kind of the tab.
- */
 export type PopoutContent = { "kind": "claude" } & PopoutTerminal | { "kind": "terminal" } & PopoutTerminal | { "kind": "file" } & PopoutFile | { "kind": "diff" } & PopoutDiff | { "kind": "definition" } & PopoutDefinition | { "kind": "database" } & PopoutDatabase | { "kind": "todo" } & PopoutTodo | { "kind": "mail" } & PopoutMail | { "kind": "group" } & PopoutGroup;

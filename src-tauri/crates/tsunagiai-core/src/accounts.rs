@@ -4,7 +4,6 @@ use serde::{Deserialize, Serialize};
 
 const FILE: &str = "accounts.json";
 
-/// The kind of a mail account. It picks the backend that runs the account's mail operations (`mail::backend`).
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum AccountKind {
@@ -35,7 +34,7 @@ impl Account {
     }
 }
 
-/// One row of `accounts`. A row that is only an address is a Gmail account (the file as it was before kinds existed),
+/// A row that is only an address is a Gmail account (the file as it was before kinds existed),
 /// and a Gmail account is written that way still, so a file without other kinds is the same as it always was.
 #[derive(Serialize, Deserialize)]
 #[serde(untagged)]
@@ -74,8 +73,7 @@ struct AccountsFile {
     accounts: Vec<Entry>,
 }
 
-/// The addresses of the Gmail accounts: the Google side (login, the calendar, the kept copies) knows no other kind.
-/// `None` means accounts.json does not exist yet.
+/// Gmail only: the Google side (login, the calendar, the kept copies) knows no other kind.
 pub fn load(dir: &Path) -> Result<Option<Vec<String>>, String> {
     Ok(load_accounts(dir)?.map(|list| gmail_addresses(&list)))
 }
@@ -87,7 +85,6 @@ fn gmail_addresses(list: &[Account]) -> Vec<String> {
         .collect()
 }
 
-/// The accounts of every kind, with their kinds. `None` means accounts.json does not exist yet.
 pub fn load_accounts(dir: &Path) -> Result<Option<Vec<Account>>, String> {
     let path = dir.join(FILE);
     match std::fs::read_to_string(&path) {
@@ -99,7 +96,7 @@ pub fn load_accounts(dir: &Path) -> Result<Option<Vec<Account>>, String> {
     }
 }
 
-/// The kind of `address`. An address that is not listed counts as Gmail, as it did before kinds existed:
+/// An address that is not listed counts as Gmail, as it did before kinds existed:
 /// the Gmail side then answers that the account must log in again.
 pub fn kind(dir: &Path, address: &str) -> Result<AccountKind, String> {
     Ok(kind_of(&load_accounts(dir)?.unwrap_or_default(), address))
@@ -135,7 +132,7 @@ fn render(accounts: &[Account]) -> Result<String, String> {
     .map_err(|e| e.to_string())
 }
 
-/// Appends `account` unless its address is already listed (re-login of the same account keeps one entry, with the kind it has).
+/// Re-login of the same account keeps one entry, with the kind it has.
 pub fn with_account(mut accounts: Vec<Account>, account: Account) -> Vec<Account> {
     if !accounts.iter().any(|a| a.address == account.address) {
         accounts.push(account);
@@ -143,7 +140,6 @@ pub fn with_account(mut accounts: Vec<Account>, account: Account) -> Vec<Account
     accounts
 }
 
-/// Drops `address`; an address not listed leaves the list as it is.
 pub fn without_account(accounts: Vec<Account>, address: &str) -> Vec<Account> {
     accounts
         .into_iter()
@@ -249,7 +245,6 @@ mod tests {
         .unwrap();
         assert_eq!(kind(&dir, "b@icloud.com"), Ok(AccountKind::Icloud));
         assert_eq!(kind(&dir, "a@example.com"), Ok(AccountKind::Gmail));
-        // `load` lists the Gmail accounts only; `load_accounts` lists every kind.
         assert_eq!(load(&dir), Ok(Some(vec!["a@example.com".to_string()])));
         assert_eq!(load_accounts(&dir).unwrap().unwrap().len(), 2);
         let list = load_accounts(&dir).unwrap().unwrap();

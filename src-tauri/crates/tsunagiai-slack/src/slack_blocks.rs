@@ -1,9 +1,4 @@
-//! A Slack message's `blocks` (Block Kit) and `attachments` as the structure the thread screen draws (S-11).
-//!
-//! Pure functions from Slack's JSON: nothing here calls Slack. The text is plain text (`plain_text`), never markup; a mrkdwn text is a `Rich` (S-12).
 //! A button's address is http or https, an image's address is https, and anything else is left out here, so the screen does not decide.
-//! A part that works only in Slack (a button with no address, a menu) is not drawn; `needs_slack` says whether a message has one.
-//! The buttons and the menu to assign of a Sentry notification are the exception for a workspace with a Sentry token: `sentry_issue` reads the issue, the buttons and the menu the screen presses (S-30).
 
 use std::collections::HashSet;
 
@@ -16,10 +11,8 @@ use url::Url;
 use crate::slack::{emojify, mention_ids, plain_text, unescape, UNKNOWN_NAME};
 use crate::slack_mrkdwn::{parse, plain, rich_plain, user_link, Rich, RichBlock, Span};
 
-/// Looks a user or a user group up by ID, as `plain_text` does for a mention.
 type NameOf<'a> = &'a dyn Fn(&str) -> Option<String>;
 
-/// A button with an address: a link. A button with none cannot be used here and is not drawn (`needs_slack`).
 #[derive(Serialize, Debug, PartialEq, Clone)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -29,7 +22,6 @@ pub struct ThreadButton {
     url: String,
 }
 
-/// An image. `url` is an https address that may be fetched when the user asks for the images; without it only `alt` is drawn.
 #[derive(Serialize, Debug, PartialEq, Clone)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -39,7 +31,6 @@ pub struct ThreadImage {
     alt: String,
 }
 
-/// What a section has at its right.
 #[derive(Serialize, Debug, PartialEq, Clone)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -49,7 +40,6 @@ pub enum ThreadAccessory {
     Image(ThreadImage),
 }
 
-/// An element of a context block: a small text or a small image.
 #[derive(Serialize, Debug, PartialEq, Clone)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -59,7 +49,6 @@ pub enum ThreadContext {
     Image(ThreadImage),
 }
 
-/// A block of a message, as drawn. A `rich_text` block is flattened to a `Section`.
 #[derive(Serialize, Debug, PartialEq, Clone)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -86,7 +75,6 @@ pub enum ThreadBlock {
     },
 }
 
-/// A field of an attachment.
 #[derive(Serialize, Debug, PartialEq, Clone)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -96,8 +84,6 @@ pub struct ThreadField {
     value: Rich,
 }
 
-/// An attachment, as drawn. `color` is `#rrggbb` (or `#rgb`); `fallback` is set only when nothing else of the attachment can be drawn.
-/// `text_short` is the first lines of a long `text` (`fold_rich`), set only when `text` is long enough to be folded; the screen draws it with a button that swaps in `text` (S-11).
 #[derive(Serialize, Debug, PartialEq, Clone)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -114,17 +100,14 @@ pub struct ThreadAttachment {
     footer: Option<String>,
     actions: Vec<ThreadButton>,
     blocks: Vec<ThreadBlock>,
-    /// The attachment's own `image_url` and `thumb_url`, with the `fallback` as their description.
     image: Option<ThreadImage>,
     thumb: Option<ThreadImage>,
     fallback: Option<String>,
 }
 
-/// The blocks to draw for the message, and whether its `text` is drawn too.
 /// Slack's `text` is the alternative text of a message with blocks, so it is left out when a block other than `rich_text` can be drawn; but a person's ordinary post carries a `rich_text` block that repeats it,
 /// so `rich_text` is flattened only when there is such a block or `draw_rich_text` (the post is a bot's, or has no text). Nothing is flattened otherwise.
-/// The text is drawn too when there are no blocks to draw, and when the message has a block that could not be (the text may stand for it).
-/// `workspace` is the checked address of the message's workspace, where a mention of a user opens (`user_link`, S-12); with `None` a mention is text.
+/// The text stays drawn when a block could not be drawn: it may stand for it.
 pub(crate) fn message_blocks(
     blocks: &Value,
     draw_rich_text: bool,
@@ -162,17 +145,15 @@ pub(crate) fn message_blocks(
     (out, show_text)
 }
 
-/// The elements of a JSON array; none for anything else.
 fn items(v: &Value) -> &[Value] {
     v.as_array().map_or(&[], Vec::as_slice)
 }
 
-/// `Some(text)` unless it is blank.
 fn not_blank(text: String) -> Option<String> {
     (!text.trim().is_empty()).then_some(text)
 }
 
-/// The text of a Block Kit text object (`mrkdwn` or `plain_text`) or of a plain string, as plain text. A `plain_text` object is not mrkdwn: its `<` is a `<` (only `&amp; &lt; &gt;` are undone), and its emoji codes are converted only when it says `emoji`.
+/// A `plain_text` object is not mrkdwn: its `<` is a `<` (only `&amp; &lt; &gt;` are undone), and its emoji codes are converted only when it says `emoji`.
 fn text_of(v: &Value, name_of: NameOf) -> Option<String> {
     let (raw, plain) = match v {
         Value::String(s) => (s.as_str(), false),
@@ -186,7 +167,6 @@ fn text_of(v: &Value, name_of: NameOf) -> Option<String> {
     })
 }
 
-/// A text as `Rich`: a mrkdwn object is read for its styles (S-12), a `plain_text` object is not. A plain string is read when `string_is_mrkdwn`.
 fn rich_of(
     v: &Value,
     name_of: NameOf,
@@ -198,13 +178,12 @@ fn rich_of(
         _ => (v["text"].as_str()?, v["type"] != "plain_text"),
     };
     if formatted {
-        // Read once; nothing to draw is no text.
         return Some(parse(raw, name_of, &[], workspace)).filter(|rich| !rich.is_empty());
     }
     text_of(v, name_of).map(plain)
 }
 
-/// `url` as it is when it is an http or https address, else `None`: a button never opens another scheme.
+/// A button never opens another scheme.
 /// The app's own origin on Windows and Android (`tauri.localhost`) is left out too: the navigation hook lets it through to the window itself.
 pub(crate) fn http_url(url: Option<&str>) -> Option<String> {
     let url = url?;
@@ -221,7 +200,6 @@ fn image_url(url: Option<&str>) -> Option<String> {
     (parsed.scheme() == "https" && host != "files.slack.com").then(|| url.to_owned())
 }
 
-/// A button that can be drawn: one with a name and an http or https address.
 fn button(b: &Value, name_of: NameOf) -> Option<ThreadButton> {
     (b["type"] == "button").then_some(())?;
     Some(ThreadButton {
@@ -230,9 +208,6 @@ fn button(b: &Value, name_of: NameOf) -> Option<ThreadButton> {
     })
 }
 
-/// Whether the message has a part that can be used only in Slack, which the screen does not draw (S-11): a button with no address, a select menu, an overflow menu, a date picker or any other part that is not a button with an address or an image,
-/// as the accessory of a section or among the actions of the message's blocks, of the blocks of an attachment, or of an attachment's own actions. The screen then offers a link to the message in Slack.
-/// `sentry` is true when the screen presses the buttons of a Sentry notification (`sentry_issue` found them): those buttons and the menu to assign are not such a part.
 pub(crate) fn needs_slack(message: &Value, name_of: NameOf, sentry: bool) -> bool {
     let in_blocks = |blocks: &Value| {
         items(blocks).iter().any(|b| match b["type"].as_str() {
@@ -258,7 +233,7 @@ pub(crate) fn needs_slack(message: &Value, name_of: NameOf, sentry: bool) -> boo
         })
 }
 
-/// A button of a Sentry notification that the screen presses (S-30): its name, and Sentry's own `value` for it (`resolve_dialog`, `archive_dialog`, `resolved` or `unresolved:ongoing`).
+/// Sentry's own `value` of a button: `resolve_dialog`, `archive_dialog`, `resolved` or `unresolved:ongoing` (S-30).
 #[derive(Serialize, Debug, PartialEq, Clone)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -268,8 +243,7 @@ pub struct SentryButton {
     value: String,
 }
 
-/// The Sentry issue that a notification is about (S-30): `org` is the organization's name in the address of the title (`https://{org}.sentry.io/issues/{issue_id}/`), `project_id` the project's ID from the `action_id` of the buttons, `buttons` the buttons the screen presses,
-/// and `assign` the text of the menu to assign when the notification has one (its chosen option, else its placeholder).
+/// `org` is the organization's name in the address of the title (`https://{org}.sentry.io/issues/{issue_id}/`), `project_id` the project's ID from the `action_id` of the buttons (S-30).
 #[derive(Serialize, Debug, PartialEq, Clone)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -282,12 +256,12 @@ pub struct SentryIssue {
     assign: Option<String>,
 }
 
-/// An ID or a name of Sentry (an organization, an issue, a project): letters, digits and hyphens only, so that it goes into an address as it is.
+/// Letters, digits and hyphens only, so that it goes into an address as it is.
 pub(crate) fn sentry_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 64 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
 
-/// The organization and the issue that the first link of the first section's text names, when it is `https://{org}.sentry.io/issues/{issue_id}/`: the host ends with `.sentry.io` and has nothing else in front of it than the organization's name.
+/// The host ends with `.sentry.io` and has nothing else in front of it than the organization's name.
 fn sentry_title(blocks: &Value) -> Option<(String, String)> {
     let text = items(blocks).iter().find(|b| b["type"] == "section")?["text"]["text"].as_str()?;
     let link = text.split('<').nth(1)?.split(['|', '>']).next()?;
@@ -307,7 +281,7 @@ fn sentry_title(blocks: &Value) -> Option<(String, String)> {
         .then(|| (org.to_owned(), id.to_owned()))
 }
 
-/// The action and the IDs of an element of an `actions` block of a Sentry notification: its `action_id` is `{action}::{organization ID}::{project ID}`, with `|…` after it when Sentry tracks the click.
+/// `action_id` is `{action}::{organization ID}::{project ID}`, with `|…` after it when Sentry tracks the click.
 fn sentry_action(e: &Value) -> Option<(&str, &str, &str)> {
     let routing = e["action_id"].as_str()?.split('|').next()?;
     let mut parts = routing.split("::");
@@ -326,7 +300,7 @@ fn sentry_action(e: &Value) -> Option<(&str, &str, &str)> {
     .then_some((action, org, project))
 }
 
-/// A button that Sentry puts in its notification for Resolve, Archive, Unresolve and Mark as Ongoing (the button of an archived issue), with the value it gives each.
+/// Mark as Ongoing is the button that an archived issue shows.
 fn sentry_button(e: &Value, name_of: NameOf) -> Option<SentryButton> {
     (e["type"] == "button").then_some(())?;
     let (action, _, _) = sentry_action(e)?;
@@ -346,7 +320,7 @@ fn sentry_button(e: &Value, name_of: NameOf) -> Option<SentryButton> {
     })
 }
 
-/// The menu to assign of a Sentry notification (`external_select`, `action_id` `assign::…`) and the text it shows: its chosen option, else its placeholder. One with no text is not pressed.
+/// An `external_select` whose `action_id` is `assign::…`; it shows its chosen option, else its placeholder.
 fn sentry_menu(e: &Value, name_of: NameOf) -> Option<String> {
     (e["type"] == "external_select").then_some(())?;
     let (action, _, _) = sentry_action(e)?;
@@ -354,8 +328,7 @@ fn sentry_menu(e: &Value, name_of: NameOf) -> Option<String> {
     text_of(&e["initial_option"]["text"], name_of).or_else(|| text_of(&e["placeholder"], name_of))
 }
 
-/// The issue of a Sentry notification and the buttons that the screen can press, or `None` when the message is not one (S-30): its blocks have a title that links to an issue, and an `actions` block of Sentry's `action_id`s
-/// (the buttons only count when there is one; the menu to assign is read for its IDs, which every element of the block must share with the first). Sentry's blocks are the message's own: nothing in an attachment is read.
+/// The buttons only count when there is an `actions` block; the menu to assign is read for its IDs, which every element of the block must share with the first. Nothing in an attachment is read: Sentry's blocks are the message's own.
 pub(crate) fn sentry_issue(message: &Value, name_of: NameOf) -> Option<SentryIssue> {
     let blocks = &message["blocks"];
     let (org, issue_id) = sentry_title(blocks)?;
@@ -386,7 +359,6 @@ pub(crate) fn sentry_issue(message: &Value, name_of: NameOf) -> Option<SentryIss
     })
 }
 
-/// An image with an address it may be fetched from, a description, or both.
 fn image(v: &Value) -> Option<ThreadImage> {
     let url = image_url(v["image_url"].as_str());
     let alt = v["alt_text"].as_str().unwrap_or_default().trim().to_owned();
@@ -411,7 +383,6 @@ fn context_element(e: &Value, name_of: NameOf, workspace: Option<&str>) -> Optio
     }
 }
 
-/// A text as a section with nothing else in it.
 fn paragraph(text: Rich) -> ThreadBlock {
     ThreadBlock::Section {
         text: Some(text),
@@ -420,7 +391,6 @@ fn paragraph(text: Rich) -> ThreadBlock {
     }
 }
 
-/// A block as drawn; `None` for a type that is not drawn (a menu, an input, a video, an unknown one) and for a block with nothing in it.
 fn block(b: &Value, name_of: NameOf, workspace: Option<&str>) -> Option<ThreadBlock> {
     match b["type"].as_str()? {
         "header" => Some(ThreadBlock::Header {
@@ -471,7 +441,6 @@ fn block(b: &Value, name_of: NameOf, workspace: Option<&str>) -> Option<ThreadBl
     }
 }
 
-/// Adds `text` to the spans, into the last span when that is no link, so that a text with no mention is one span.
 fn push_text(spans: &mut Vec<Span>, text: &str) {
     if text.is_empty() {
         return;
@@ -485,7 +454,6 @@ fn push_text(spans: &mut Vec<Span>, text: &str) {
     }
 }
 
-/// Adds the spans of `more`, joining text to text.
 fn push_spans(spans: &mut Vec<Span>, more: Vec<Span>) {
     for s in more {
         match s.link {
@@ -495,7 +463,6 @@ fn push_spans(spans: &mut Vec<Span>, more: Vec<Span>) {
     }
 }
 
-/// The inline elements of a `rich_text` section as spans with no style: one text, cut only by the mentions of users that `user_link` gives an address (S-12), each a link.
 fn inline(elements: &Value, name_of: NameOf, workspace: Option<&str>) -> Vec<Span> {
     let name = |id: &Value| {
         name_of(id.as_str().unwrap_or_default()).unwrap_or_else(|| UNKNOWN_NAME.to_owned())
@@ -536,7 +503,6 @@ fn inline(elements: &Value, name_of: NameOf, workspace: Option<&str>) -> Vec<Spa
     out
 }
 
-/// The spans with `> ` at the start of each line (a line break at the very end starts no line).
 fn quote_lines(spans: Vec<Span>) -> Vec<Span> {
     let (mut out, mut at_start) = (Vec::new(), true);
     for s in spans {
@@ -561,7 +527,6 @@ fn quote_lines(spans: Vec<Span>) -> Vec<Span> {
     out
 }
 
-/// One top-level element of a `rich_text` block as spans.
 fn rich_element(e: &Value, name_of: NameOf, workspace: Option<&str>) -> Vec<Span> {
     let lines = |marker: &dyn Fn(usize) -> String, indent: usize| {
         let mut out = Vec::new();
@@ -591,7 +556,6 @@ fn rich_element(e: &Value, name_of: NameOf, workspace: Option<&str>) -> Vec<Span
     }
 }
 
-/// A `rich_text` block as one paragraph: its elements one under another, a list item to a line. Its text has no style; a mention of a user is a link (`inline`).
 fn rich_text(b: &Value, name_of: NameOf, workspace: Option<&str>) -> Option<Rich> {
     let mut out: Vec<Span> = Vec::new();
     for e in b["elements"].as_array()? {
@@ -604,7 +568,6 @@ fn rich_text(b: &Value, name_of: NameOf, workspace: Option<&str>) -> Option<Rich
         }
         push_spans(&mut out, part);
     }
-    // The white space at the end is not drawn.
     while let Some(last) = out.last_mut() {
         let kept = last.text.trim_end().len();
         last.text.truncate(kept);
@@ -618,7 +581,6 @@ fn rich_text(b: &Value, name_of: NameOf, workspace: Option<&str>) -> Option<Rich
         .then(|| vec![RichBlock::Paragraph { spans: out }])
 }
 
-/// `#rrggbb` or `#rgb` for a hex colour (the `#` is optional) and for Slack's three words; anything else is no colour.
 fn color(c: Option<&str>) -> Option<String> {
     match c? {
         "good" => Some("#2eb67d".to_owned()),
@@ -636,7 +598,6 @@ fn color(c: Option<&str>) -> Option<String> {
 const FOLD_LINES: usize = 5;
 const FOLD_CHARS: usize = 700;
 
-/// How much of a text is still shown: the line breaks and the characters seen so far, and the most characters that are shown.
 struct Fold {
     breaks: usize,
     chars: usize,
@@ -658,7 +619,6 @@ impl Fold {
         }
     }
 
-    /// Counts `c` and says whether it is still shown. A line break that would be the 5th, and any character past the most shown, is not.
     fn admit(&mut self, c: char) -> bool {
         if self.chars >= self.max_chars || (c == '\n' && self.breaks + 1 >= FOLD_LINES) {
             return false;
@@ -668,7 +628,6 @@ impl Fold {
         true
     }
 
-    /// The part of `text` that is shown, and whether all of it is.
     fn take(&mut self, text: &str) -> (String, bool) {
         let mut kept = String::new();
         for c in text.chars() {
@@ -681,7 +640,6 @@ impl Fold {
     }
 }
 
-/// The characters of a text, the break between two blocks counted as one.
 fn rich_chars(rich: &Rich) -> usize {
     let chars = |spans: &[Span]| spans.iter().map(|s| s.text.chars().count()).sum::<usize>();
     let blocks: usize = rich
@@ -694,7 +652,6 @@ fn rich_chars(rich: &Rich) -> usize {
     blocks + rich.len().saturating_sub(1)
 }
 
-/// The first 5 lines, and at most 700 characters, of a text of 5 line breaks or 700 characters or more, with its styles and blocks; `None` when nothing is cut.
 /// The break between two blocks is a line break too. Pure, so the screen decides nothing (S-11).
 pub(crate) fn fold_rich(rich: &Rich) -> Option<Rich> {
     let mut fold = Fold::new(rich_chars(rich));
@@ -828,7 +785,7 @@ fn slack_url(url: &str) -> Option<String> {
     .then_some(url)
 }
 
-/// The addresses of the messages that the attachments of a message unfurl (`is_msg_unfurl`, with `from_url` and `original_url`, S-11), once each, only those that are https addresses of Slack (`slack_url`). The text of the same message draws a link to one of them as a link labeled "メッセージ"; any other stays the address.
+/// The text of the same message draws a link to one of them as a link labeled "メッセージ"; any other stays the address.
 pub(crate) fn unfurled_urls(attachments: &Value) -> Vec<String> {
     let mut urls: Vec<String> = Vec::new();
     for a in attachments.as_array().into_iter().flatten() {
@@ -846,8 +803,6 @@ pub(crate) fn unfurled_urls(attachments: &Value) -> Vec<String> {
     urls
 }
 
-/// The attachments that can be drawn.
-/// `workspace` is as for `message_blocks`.
 pub(crate) fn message_attachments(
     attachments: &Value,
     name_of: NameOf,
@@ -861,7 +816,6 @@ pub(crate) fn message_attachments(
         .collect()
 }
 
-/// The https addresses of the images of `blocks` and `attachments`, once each, in order.
 pub(crate) fn image_urls(blocks: &[ThreadBlock], attachments: &[ThreadAttachment]) -> Vec<String> {
     let mut seen = HashSet::new();
     blocks
@@ -873,7 +827,6 @@ pub(crate) fn image_urls(blocks: &[ThreadBlock], attachments: &[ThreadAttachment
         .collect()
 }
 
-/// The addresses of an attachment's own images, then those of its blocks.
 fn attachment_images(a: &ThreadAttachment) -> Vec<&str> {
     [&a.image, &a.thumb]
         .into_iter()
@@ -917,7 +870,6 @@ const DRAWN_KEYS: [&str; 9] = [
     "value",
 ];
 
-/// Every mention in the drawn parts of `v`: `<@U1>` in a text, and the `user` elements of `rich_text`.
 fn collect_mentions(v: &Value, out: &mut Vec<String>) {
     match v {
         Value::String(s) => out.extend(mention_ids(s)),
@@ -934,14 +886,12 @@ fn collect_mentions(v: &Value, out: &mut Vec<String>) {
     }
 }
 
-/// The users that the blocks and the attachments of `message` mention, each once.
 /// An attachment's `fallback` is drawn only when nothing else of it is, so it is read only then.
 pub(crate) fn mentioned_users(message: &Value) -> Vec<String> {
     let mut found = Vec::new();
     collect_mentions(&message["blocks"], &mut found);
     for a in items(&message["attachments"]) {
         collect_mentions(a, &mut found);
-        // The actions count only when one is drawn (a button with an address).
         let other = [
             "pretext",
             "author_name",
@@ -967,17 +917,14 @@ pub(crate) fn mentioned_users(message: &Value) -> Vec<String> {
     found
 }
 
-/// A button as text: its name and its address.
 fn button_line(b: &ThreadButton) -> String {
     format!("{} ({})", b.text, b.url)
 }
 
-/// The description of an image, when it has one.
 fn alt_line(i: &ThreadImage) -> Option<String> {
     (!i.alt.is_empty()).then(|| i.alt.clone())
 }
 
-/// The text of a block, a line to an item, for Claude (S-7). A divider has none.
 fn block_lines(b: &ThreadBlock, out: &mut Vec<String>) {
     match b {
         ThreadBlock::Header { text } => out.push(text.clone()),
@@ -1011,7 +958,6 @@ fn block_lines(b: &ThreadBlock, out: &mut Vec<String>) {
     }
 }
 
-/// The text of an attachment, a line to an item, for Claude (S-7).
 fn attachment_lines(a: &ThreadAttachment, out: &mut Vec<String>) {
     out.extend(a.pretext.iter().map(rich_plain));
     out.extend(a.author_name.clone());
@@ -1042,8 +988,6 @@ fn attachment_lines(a: &ThreadAttachment, out: &mut Vec<String>) {
     out.extend(a.fallback.clone());
 }
 
-/// What the screen shows of a message, as plain text for Claude (S-7): the message's text (only while the screen draws it, `show_text`), then its blocks and its attachments, a line to an item.
-/// A block or an attachment that is not drawn has no text here either; an image is its description.
 pub(crate) fn message_plain(
     text: &str,
     show_text: bool,
@@ -1071,12 +1015,10 @@ mod tests {
         message_blocks(&v, false, &|_| None, None).0
     }
 
-    /// A text with no style.
     fn p(text: &str) -> Rich {
         plain(text.to_owned())
     }
 
-    /// A paragraph of spans: `(text, bold)`.
     fn styled(spans: &[(&str, bool)]) -> Rich {
         vec![RichBlock::Paragraph {
             spans: spans
@@ -1124,9 +1066,7 @@ mod tests {
             drawn(json!([rich_section("hi")]), true),
             (vec![section("hi")], false)
         );
-        // A rich text with nothing in it leaves the text.
         assert_eq!(drawn(json!([rich_section(" ")]), true), (vec![], true));
-        // A person's ordinary post stays text, and its rich text is not even flattened.
         assert_eq!(drawn(json!([rich_section("hi")]), false), (vec![], true));
     }
 
@@ -1143,7 +1083,6 @@ mod tests {
             drawn(json!([header.clone(), {"type": "divider"}]), false),
             (vec![head.clone(), ThreadBlock::Divider], false)
         );
-        // A block that could not be drawn (an unknown type, an empty section) sits among drawn ones: both are shown.
         assert_eq!(
             drawn(json!([header.clone(), {"type": "input"}]), false),
             (vec![head.clone()], true)
@@ -1152,7 +1091,6 @@ mod tests {
             drawn(json!([header, {"type": "section"}]), false),
             (vec![head], true)
         );
-        // Nothing drawable at all: the text.
         assert_eq!(drawn(json!([{"type": "input"}]), false), (vec![], true));
     }
 
@@ -1214,10 +1152,8 @@ mod tests {
             blocks(json!([{"type": "input"}, {"type": "video"}])),
             vec![]
         );
-        // A section with nothing in it is nothing to draw.
         assert_eq!(blocks(json!([{"type": "section"}])), vec![]);
         assert_eq!(blocks(json!([{"type": "context", "elements": []}])), vec![]);
-        // Only a select menu: nothing to draw, so the text stays.
         assert_eq!(
             blocks(json!([{"type": "actions", "elements": [{"type": "static_select"}]}])),
             vec![]
@@ -1270,7 +1206,6 @@ mod tests {
                     }
                     text
                 }),
-                // A `plain_text` field is not read for styles.
                 fields: vec![
                     styled(&[("When", true), ("\nnow", false)]),
                     p("<b>raw</b> :fire:")
@@ -1310,7 +1245,6 @@ mod tests {
                 text: "*not bold*".into()
             }
         );
-        // A `rich_text` block and a `markdown` block are not mrkdwn: their marks stay.
         assert_eq!(
             blocks(json!([{"type": "markdown", "text": "*x*"}])),
             vec![section("*x*")]
@@ -1334,7 +1268,6 @@ mod tests {
         assert_eq!(a.footer.as_deref(), Some("*footer*"));
         assert_eq!(a.fields[0].title, "*t*");
         assert_eq!(a.fields[0].value, styled(&[("v", true)]));
-        // Without `mrkdwn_in` nothing is read.
         let off =
             attachments(json!([{"text": "*text*", "fields": [{"title": "t", "value": "*v*"}]}]));
         assert_eq!(off[0].text, Some(p("*text*")));
@@ -1391,7 +1324,6 @@ mod tests {
             ..Span::default()
         };
         let para = |spans: Vec<Span>| vec![RichBlock::Paragraph { spans }];
-        // A section's mrkdwn text, and a context's.
         let list = message_blocks(
             &json!([
                 {"type": "section", "text": {"type": "mrkdwn", "text": "hi <@U1>"}},
@@ -1415,7 +1347,6 @@ mod tests {
                         ThreadContext::Text {
                             text: para(vec![link("@不明", "U2")])
                         },
-                        // A `plain_text` object is not mrkdwn: no mention is read in it.
                         ThreadContext::Text {
                             text: para(vec![text("<@U1>")])
                         },
@@ -1423,7 +1354,6 @@ mod tests {
                 },
             ]
         );
-        // A `rich_text` block: a user is a link, in a section, a quote and a list; a user group, a broadcast, an ID of another shape and a user in a code block stay text.
         let rich = json!([{"type": "rich_text", "elements": [
             {"type": "rich_text_section", "elements": [
                 {"type": "text", "text": "to "}, {"type": "user", "user_id": "U1"},
@@ -1456,12 +1386,10 @@ mod tests {
                 accessory: None,
             }]
         );
-        // With no workspace address the same block is one text, as before.
         assert_eq!(
             message_blocks(&rich, true, &names, None).0,
             vec![section(&plain_text)]
         );
-        // An attachment's text, the value of a field and its blocks.
         let attachments = message_attachments(
             &json!([{
                 "text": "<@U1>", "mrkdwn_in": ["text", "fields"],
@@ -1536,7 +1464,6 @@ mod tests {
             go("https://a.example/x?y=1")
         );
         assert_eq!(one(json!("http://a.example/x")), go("http://a.example/x"));
-        // A button that cannot be a link is not drawn, and the block with it.
         for bad in [
             json!("javascript:alert(1)"),
             json!("slack://channel?id=C1"),
@@ -1550,7 +1477,6 @@ mod tests {
         ] {
             assert_eq!(one(bad.clone()), vec![], "{bad}");
         }
-        // A button with no name is dropped; the one beside it with an address stays.
         let nameless = json!([{"type": "actions", "elements": [{"type": "button", "url": "https://a.example"}, {"type": "button", "text": {"type": "plain_text", "text": "Go"}, "url": "https://a.example/go"}]}]);
         assert_eq!(blocks(nameless), go("https://a.example/go"));
     }
@@ -1560,7 +1486,6 @@ mod tests {
         let needs = |m: Value| needs_slack(&m, &|_| None, false);
         let go = json!({"type": "button", "text": {"type": "plain_text", "text": "Go"}, "url": "https://a.example/go"});
         let rerun = json!({"type": "button", "text": {"type": "plain_text", "text": "Rerun"}});
-        // Buttons with an address and images are drawn: nothing to do in Slack.
         assert!(!needs(
             json!({"blocks": [{"type": "actions", "elements": [go]}]})
         ));
@@ -1574,7 +1499,6 @@ mod tests {
             json!({"attachments": [{"text": "t", "actions": [go]}]})
         ));
         assert!(!needs(json!({})));
-        // A button with no address, a menu of any kind, in the actions or as the accessory.
         assert!(needs(
             json!({"blocks": [{"type": "actions", "elements": [go, rerun]}]})
         ));
@@ -1602,14 +1526,12 @@ mod tests {
         assert!(needs(
             json!({"blocks": [{"type": "section", "text": {"type": "mrkdwn", "text": "x"}, "accessory": rerun}]})
         ));
-        // The same in an attachment: its own actions, and its blocks.
         assert!(needs(
             json!({"attachments": [{"text": "t", "actions": [rerun]}]})
         ));
         assert!(needs(
             json!({"attachments": [{"blocks": [{"type": "actions", "elements": [{"type": "static_select"}]}]}]})
         ));
-        // A button of the app's own origin is not drawn either.
         assert!(needs(
             json!({"blocks": [{"type": "actions", "elements": [{"type": "button", "text": {"type": "plain_text", "text": "Go"}, "url": "https://tauri.localhost/x"}]}]})
         ));
@@ -1705,7 +1627,6 @@ mod tests {
             }))),
             Some("#backend".into())
         );
-        // A menu of another project is left out like a button of one.
         let other = json!({"type": "external_select", "action_id": "assign::11::33", "placeholder": {"type": "plain_text", "text": "x"}});
         assert_eq!(read(other), None);
     }
@@ -1713,7 +1634,6 @@ mod tests {
     #[test]
     fn a_message_that_only_looks_like_sentrys_is_not_one() {
         let read = |m: Value| sentry_issue(&m, &|_| None);
-        // The address of the title: an https address of an organization's subdomain of sentry.io, and `/issues/{id}/` alone.
         for link in [
             "https://acme.example.com/issues/1/",
             "https://acme.sentry.io.example.com/issues/1/",
@@ -1730,7 +1650,6 @@ mod tests {
         ] {
             assert_eq!(read(sentry_message(link, sentry_buttons())), None, "{link}");
         }
-        // The `action_id`: Sentry's actions, and both IDs.
         for id in [
             "resolve_dialog",
             "resolve_dialog::11",
@@ -1742,7 +1661,6 @@ mod tests {
             let button = json!([{"type": "button", "action_id": id, "text": {"type": "plain_text", "text": "Resolve"}, "value": "resolve_dialog"}]);
             assert_eq!(read(sentry_message(SENTRY_LINK, button)), None, "{id}");
         }
-        // The value of the button must be the one of its action.
         for (action, value) in [
             ("resolve_dialog", "archive_dialog"),
             ("status", "resolve_dialog"),
@@ -1756,7 +1674,6 @@ mod tests {
                 "{action} {value}"
             );
         }
-        // No button to press (the menu to assign alone), a button with no name, no actions, and a title that is not the first section's first link.
         let menu = json!([{"type": "external_select", "action_id": "assign::11::22"}]);
         assert_eq!(read(sentry_message(SENTRY_LINK, menu)), None);
         let nameless = json!([{"type": "button", "action_id": "resolve_dialog::11::22", "value": "resolve_dialog"}]);
@@ -1800,11 +1717,9 @@ mod tests {
         );
         assert!(needs_slack(&buttons_only, &name, false));
         assert!(!needs_slack(&buttons_only, &name, true));
-        // The menu to assign is pressed here too, and it needs Slack without the flag.
         let with_menu = sentry_message(SENTRY_LINK, sentry_buttons());
         assert!(needs_slack(&with_menu, &name, false));
         assert!(!needs_slack(&with_menu, &name, true));
-        // A menu with no text to show, one that is not Sentry's and one of another type are not pressed.
         for menu in [
             json!({"type": "external_select", "action_id": "assign::11::22"}),
             json!({"type": "external_select", "action_id": "other", "placeholder": {"type": "plain_text", "text": "x"}}),
@@ -1813,7 +1728,6 @@ mod tests {
             let message = sentry_message(SENTRY_LINK, json!([sentry_buttons()[0], menu]));
             assert!(needs_slack(&message, &name, true), "{menu}");
         }
-        // A button that is not Sentry's is not helped by the flag.
         let other = sentry_message(
             SENTRY_LINK,
             json!([{"type": "button", "action_id": "x", "text": {"type": "plain_text", "text": "Go"}, "value": "go"}]),
@@ -1891,7 +1805,6 @@ mod tests {
             json!({"type": "image", "slack_file": {"url": "https://files.slack.com/x.png"}, "alt_text": "chart"}),
         );
         assert_eq!(got.url, None);
-        // Neither an address nor a description: nothing to draw.
         assert_eq!(
             blocks(
                 json!([{"type": "image", "image_url": "http://a.example/i.png"}, {"type": "divider"}])
@@ -1916,7 +1829,6 @@ mod tests {
                 })),
             }]
         );
-        // A menu as accessory is left out; the text stays.
         let menu = blocks(
             json!([{"type": "section", "text": {"type": "mrkdwn", "text": "x"}, "accessory": {"type": "static_select"}}]),
         );
@@ -2028,7 +1940,6 @@ mod tests {
                     },
                 ],
                 footer: Some("via CI".into()),
-                // "Rerun" has no address and is not drawn.
                 actions: vec![ThreadButton {
                     text: "Open".into(),
                     url: "https://a.example/open".into()
@@ -2083,7 +1994,6 @@ mod tests {
         );
         assert_eq!(link("javascript:alert(1)"), None);
         assert_eq!(link("slack://x"), None);
-        // A link with no title is not drawn.
         assert_eq!(
             attachments(json!([{"title_link": "https://a.example"}])),
             vec![]
@@ -2127,7 +2037,6 @@ mod tests {
             url: Some(url.to_owned()),
             alt: alt.to_owned(),
         };
-        // An attachment of nothing but an image is not dropped, and its fallback is the description, not a text.
         let only =
             attachments(json!([{"image_url": "https://a.example/i.png", "fallback": "A chart"}]));
         assert_eq!(
@@ -2137,19 +2046,16 @@ mod tests {
                 ..bare()
             }]
         );
-        // Both are kept when both are given, and with no fallback the description is empty.
         let both = attachments(
             json!([{"image_url": "https://a.example/i.png", "thumb_url": "https://a.example/t.png"}]),
         );
         assert_eq!(both[0].image, Some(image("https://a.example/i.png", "")));
         assert_eq!(both[0].thumb, Some(image("https://a.example/t.png", "")));
-        // The same address rules as a block's image: https, and not the host that needs the token.
         let bad = attachments(
             json!([{"title": "t", "image_url": "http://a.example/i.png", "thumb_url": "https://files.slack.com/x.png"}]),
         );
         assert_eq!(bad[0].image, None);
         assert_eq!(bad[0].thumb, None);
-        // An address that cannot be used still leaves the description, once.
         let alt_only = attachments(
             json!([{"image_url": "http://a.example/i.png", "thumb_url": "http://a.example/t.png", "fallback": "A chart"}]),
         );
@@ -2173,7 +2079,6 @@ mod tests {
 
     #[test]
     fn a_text_of_five_line_breaks_or_700_characters_or_more_is_folded() {
-        // 4 breaks and 699 characters stay whole; 5 breaks fold to the first 5 lines, and 700 characters or more fold to at most 700, with something always left for the button.
         assert_eq!(fold_rich(&p(&lines(5))), None);
         assert_eq!(fold_rich(&p(&lines(6))), Some(p(&lines(5))));
         assert_eq!(fold_rich(&p(&"a".repeat(699))), None);
@@ -2182,7 +2087,6 @@ mod tests {
         // Characters, not bytes.
         assert_eq!(fold_rich(&p(&"日".repeat(700))), Some(p(&"日".repeat(699))));
         assert_eq!(fold_rich(&p(&"日".repeat(701))), Some(p(&"日".repeat(700))));
-        // Both limits at once: the cut is where the first of them is reached.
         let text = format!(
             "{}\n{}\n{}",
             "a".repeat(300),
@@ -2216,7 +2120,6 @@ mod tests {
                 spans: vec![span("never reached", false)],
             },
         ];
-        // The break between blocks is a line too: 1 in the paragraph, 1 between, and the code is cut before its 3rd break.
         assert_eq!(
             fold_rich(&rich),
             Some(vec![
@@ -2226,7 +2129,6 @@ mod tests {
                 },
             ])
         );
-        // A cut inside a span leaves the style of its first part, and a block the cut reaches first is dropped.
         let long = vec![RichBlock::Paragraph {
             spans: vec![span(&"a".repeat(699), true), span("bc", false)],
         }];
@@ -2331,13 +2233,11 @@ mod tests {
         let mut found = mentioned_users(&m);
         found.sort();
         assert_eq!(found, vec!["U1", "U2", "U3", "U4", "U5"]);
-        // Only the drawn parts are read: not an ID or a URL, and a fallback only when it is what is drawn.
         let m = json!({
             "blocks": [{"type": "actions", "block_id": "<@U6>", "elements": [{"type": "button", "text": {"type": "plain_text", "text": "Go"}, "url": "https://a.example/<@U7>"}]}],
             "attachments": [
                 {"text": "x", "fallback": "<@U8>", "callback_id": "<@U9>"},
                 {"fallback": "<@U10>"},
-                // Actions that are not drawn (no address) leave the fallback as what is drawn; a button with an address is drawn beside it.
                 {"fallback": "<@U11>", "actions": [{"type": "button", "text": "Rerun"}]},
                 {"fallback": "<@U12>", "actions": [{"type": "button", "text": "Go", "url": "https://a.example/go"}]}
             ]
@@ -2348,7 +2248,6 @@ mod tests {
         assert_eq!(mentioned_users(&json!({"text": "x"})), Vec::<String>::new());
     }
 
-    /// What `message_plain` reads from a whole message of Slack's JSON, with the text the screen would show.
     fn plain_of(m: Value, text: &str) -> String {
         let draw_rich_text = m["bot"] == true;
         let (b, show_text) = message_blocks(&m["blocks"], draw_rich_text, &|_| None, None);
@@ -2416,7 +2315,6 @@ mod tests {
             plain_of(json!({"blocks": [header.clone()]}), "alt text"),
             "Deploy done"
         );
-        // A block that could not be drawn sits beside a drawn one: the text is shown too.
         assert_eq!(
             plain_of(json!({"blocks": [header, {"type": "input"}]}), "alt text"),
             "alt text\nDeploy done"
@@ -2435,7 +2333,6 @@ mod tests {
             {"type": "image", "image_url": "https://a.example/p.png", "alt_text": "chart", "title": {"type": "plain_text", "text": "Sales"}},
             {"type": "actions", "elements": [{"type": "button", "text": {"type": "plain_text", "text": "Ok"}, "url": "https://a.example/ok"}, {"type": "button", "text": {"type": "plain_text", "text": "Rerun"}}]},
         ]});
-        // A button with no address is not drawn, so it is not here either.
         assert_eq!(
             plain_of(m, "alt"),
             "H\nbold body\nf1\nf2\nOpen (https://a.example/x)\nctx\nicon\nchart\nSales\nOk (https://a.example/ok)"
@@ -2468,7 +2365,6 @@ mod tests {
             plain_of(json!({"attachments": [{"fallback": "only this"}]}), "t"),
             "t\nonly this"
         );
-        // An attachment with nothing to draw adds nothing.
         assert_eq!(
             plain_of(json!({"attachments": [{"color": "good"}]}), "t"),
             "t"

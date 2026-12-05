@@ -1,5 +1,3 @@
-// The card of the terminal colors in the Orca tab of the settings screen (A-14, A-15): which appearance the terminals draw, and a theme for the light appearance and one for the dark, each with a swatch of its colors.
-// Rust holds the themes (Orca's built-in ones) and the choice (`terminal-theme.json`); this module draws them and hands the colors of the choice to the terminals (`ts/orca-terminal.ts`), which take those of the system's appearance, or of the one the appearance fixes (A-15).
 import type { Appearance } from "./bindings/Appearance";
 import type { TerminalTheme } from "./bindings/TerminalTheme";
 import type { ThemeSelection } from "./bindings/ThemeSelection";
@@ -11,28 +9,23 @@ import { logError, showFailure } from "./error-card.js";
 
 type Slot = "light" | "dark";
 
-// The appearances the terminals can draw: the value and the name.
 const APPEARANCES: [Appearance, string][] = [
   ["system", "システムに合わせる"],
   ["light", "ライト"],
   ["dark", "ダーク"],
 ];
 
-// The rows: the key of the choice, the name, and when it is used.
 const SLOTS: [Slot, string, string][] = [
   ["light", "ライト", "ライトの外観で使うテーマ"],
   ["dark", "ダーク", "ダークの外観で使うテーマ"],
 ];
 
-// The themes to choose from and the choice; empty and null until read.
 let themes: TerminalTheme[] = [];
 let selection: ThemeSelection | null = null;
-// A save is on its way: the selects wait.
 let saving = false;
 
 const themeOf = (name: string) => themes.find((theme) => theme.name === name);
 
-// The background of the theme with a sample of its text, and its 16 colors under it.
 function swatch(theme: TerminalTheme) {
   const { colors } = theme;
   const box = tag("div", "theme-swatch");
@@ -49,7 +42,6 @@ function swatch(theme: TerminalTheme) {
   return box;
 }
 
-// The row that chooses which appearance the terminals draw.
 function appearanceRow(chosen: Appearance) {
   const select = tag("select", "theme-select");
   select.id = "terminal-theme-appearance";
@@ -83,14 +75,12 @@ function render() {
   $("terminal-theme-items").replaceChildren(...(selection === null ? [] : [appearanceRow(selection.appearance), ...SLOTS.map(([slot, label, when]) => row(slot, label, when, selection![slot]))]));
 }
 
-// Gives the terminals the colors of the choice for both appearances, and which of them to draw.
 function applyChoice() {
   const light = selection && themeOf(selection.light)?.colors;
   const dark = selection && themeOf(selection.dark)?.colors;
   applyTerminalTheme(selection && light && dark ? { light, dark, appearance: selection.appearance } : null);
 }
 
-// Saves a change of the choice (the appearance, or the theme of one appearance). The selects show the saved choice again when the save fails, and wait while it is on its way; the select `focusId` has the focus again.
 async function choose(change: Partial<ThemeSelection>, focusId: string) {
   if (saving || selection === null) return;
   saving = true;

@@ -1,8 +1,7 @@
-//! A-36: the shared part of the Claude Code panes. tsunagiai opens a pseudo terminal itself (`portable-pty`, no Orca in between) and runs Claude Code in it; the screen draws it with xterm.js (`ts/claude-code.ts`).
-//! Claude Code runs in a folder of its own, `claude-code/` in the app config directory, which holds a launch script and the `--mcp-config` file. The script is written by the app in a fixed form
-//! (only paths the app decided are in it: nothing that comes from a mail, a message or a Todo), and it starts `claude --tools '' --permission-mode manual --setting-sources user --strict-mcp-config --mcp-config {the file}` (the built-in tools stay on when the screen asks, as the database screen does).
+//! A-36: the app opens the pseudo terminal itself (`portable-pty`), with no Orca in between.
+//! The launch script is written by the app in a fixed form (only paths the app decided are in it: nothing that comes from a mail, a message or a Todo).
 //! `manual` asks for every tool that writes, whatever `defaultMode` the owner's settings hold, and `--setting-sources user` leaves out the project and local settings of the shared folder, so an "always allow" chosen in one pane does not reach the others.
-//! The calendar pane (C-6) starts in `auto` (#1074, `start-auto.sh`): it runs with no built-in tools and with an MCP config (`mcp-calendar.json`) that starts `tsunagiai-mcp --calendar`, which offers only the tools of the calendar screen (`CALENDAR_TOOLS`), so that no other tool that writes runs unasked.
+//! The calendar pane (C-6) starts in `auto` (#1074, `start-auto.sh`) with no built-in tools and an MCP config (`mcp-calendar.json`) that starts `tsunagiai-mcp --calendar`, which offers only the tools of the calendar screen (`CALENDAR_TOOLS`), so that no other tool that writes runs unasked.
 //! The MCP config names `tsunagiai-mcp` next to the app's own executable (`Contents/MacOS/` in the bundle) and nothing else; the child is started as an argument array, with no shell of ours in between except `/bin/sh` running the script.
 //! A session is a process group of its own (the pseudo terminal makes the child a session leader): closing a pane, the end of the app, and a screen that no longer takes the output stop the whole group.
 //! What the terminal prints and the keys typed are only in the channel of the pane: no log line, no error text.
@@ -29,31 +28,24 @@ use crate::{
     OrcaViewport,
 };
 
-/// The folder of Claude Code in the app config directory, which `claude` runs in.
 const FOLDER: &str = "claude-code";
 const MCP_FILE: &str = "mcp.json";
 const SCRIPT_FILE: &str = "start.sh";
 const SCRIPT_WITH_TOOLS_FILE: &str = "start-with-tools.sh";
-/// #1074: the script and the MCP config of a pane in the `auto` permission mode.
 const SCRIPT_AUTO_FILE: &str = "start-auto.sh";
 const MCP_CALENDAR_FILE: &str = "mcp-calendar.json";
-/// The argument that makes `tsunagiai-mcp` offer the tools of the calendar pane only (`CALENDAR_TOOLS`, C-6).
 const CALENDAR_MCP_ARG: &str = "--calendar";
 /// The name the MCP server has in Claude Code (`mcp__tsunagiai__...`), as in `.mcp.json` of the repository.
 const MCP_NAME: &str = "tsunagiai";
 const MCP_BINARY: &str = "tsunagiai-mcp";
-/// The characters one send of keys may carry (the screen sends at most half of it).
+/// The screen sends at most half of it.
 const INPUT_LIMIT: usize = 100_000;
-/// The most cells a side of the terminal may have.
 const SIZE_LIMIT: u16 = 1000;
-/// How long a process group may take to end after SIGTERM before SIGKILL.
 const GRACE: Duration = Duration::from_secs(2);
 const POLL: Duration = Duration::from_millis(25);
 const READ_BUFFER: usize = 16 * 1024;
-/// The id of a pane, as the screen names it.
 const ID_LIMIT: usize = 200;
 
-/// What a pane's channel carries.
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -63,14 +55,10 @@ const ID_LIMIT: usize = 200;
     rename_all_fields = "camelCase"
 )]
 pub enum ClaudeCodeEvent {
-    /// What the terminal printed.
     Output { data: String },
-    /// The process ended (`message` says how, in Japanese; `clean` is true only when it ended by itself with the exit code 0). Nothing follows.
     Ended { message: String, clean: bool },
 }
 
-/// How the pane's Claude Code asks for a tool (#1074): `manual` asks the owner for every tool that writes, `auto` runs the tools with no question (without Claude Code's own tools).
-/// The screen names one of the two, and any other text is refused when the argument is read.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -81,7 +69,6 @@ pub enum ClaudeCodePermissionMode {
     Auto,
 }
 
-/// Whether `agy` (Antigravity CLI) is installed on this Mac, its path and version (A-53, #1701).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -92,14 +79,10 @@ pub struct AntigravityStatus {
     pub version: Option<String>,
 }
 
-// ---- the files Claude Code starts from ----
-
-/// `claude-code/` in the config directory.
 pub fn claude_code_dir(config: &Path) -> PathBuf {
     config.join(FOLDER)
 }
 
-/// The text of `mcp.json`: the one MCP server, `tsunagiai-mcp` at `mcp`, started with `args`.
 pub fn mcp_config(mcp: &Path, args: &[&str]) -> String {
     serde_json::to_string_pretty(&serde_json::json!({
         "mcpServers": { MCP_NAME: { "command": mcp.to_string_lossy(), "args": args } }
@@ -107,7 +90,6 @@ pub fn mcp_config(mcp: &Path, args: &[&str]) -> String {
     .unwrap_or_default()
 }
 
-/// `text` as one word of a POSIX shell: in single quotes, a quote in it closed, escaped and opened again.
 pub fn sh_quote(text: &str) -> String {
     format!("'{}'", text.replace('\'', r"'\''"))
 }
@@ -127,7 +109,6 @@ fn launch_script(claude: &Path, mcp_config: &Path, builtin_tools: bool) -> Strin
     )
 }
 
-/// The launch script of a pane in the `auto` permission mode (#1074): the same shape as `launch_script` without the built-in tools, with `--permission-mode auto`, and the MCP config that offers the calendar tools only.
 fn auto_launch_script(claude: &Path, mcp_config: &Path) -> String {
     format!(
         "#!/bin/sh\n\
@@ -139,7 +120,7 @@ fn auto_launch_script(claude: &Path, mcp_config: &Path) -> String {
     )
 }
 
-/// What a start may ask for: `auto` runs tools with no question, so it is never given Claude Code's own tools (Bash would run unasked).
+/// `auto` runs tools with no question, so it is never given Claude Code's own tools (Bash would run unasked).
 fn check_permission_mode(
     builtin_tools: bool,
     mode: ClaudeCodePermissionMode,
@@ -150,7 +131,7 @@ fn check_permission_mode(
     Ok(())
 }
 
-/// The arguments of `/bin/sh`: the script, then the first instruction `prompt`. A pane's is given as `--append-system-prompt {prompt}` (A-36, #1293): it is the system prompt, so it is not shown in the terminal as a first message that Claude answers (measured: a value that starts with `-` stays the one value of the flag, also after `--mcp-config`). The shell is not asked to read the prompt: it is one element of the list, and the script passes it on as `"$@"`.
+/// The first instruction goes as `--append-system-prompt {prompt}` (A-36, #1293): it is the system prompt, so it is not shown in the terminal as a first message that Claude answers (measured: a value that starts with `-` stays the one value of the flag, also after `--mcp-config`). The shell is not asked to read the prompt: it is one element of the list, and the script passes it on as `"$@"`.
 fn launch_args(script: &Path, prompt: Option<String>) -> Vec<String> {
     let mut args = vec![script.to_string_lossy().into_owned()];
     if let Some(prompt) = prompt {
@@ -160,7 +141,6 @@ fn launch_args(script: &Path, prompt: Option<String>) -> Vec<String> {
     args
 }
 
-/// `tsunagiai-mcp` next to the executable `exe`: in the app bundle it is `Contents/MacOS/tsunagiai-mcp`.
 fn mcp_binary(exe: &Path) -> PathBuf {
     let name = if cfg!(windows) {
         format!("{MCP_BINARY}.exe")
@@ -170,7 +150,7 @@ fn mcp_binary(exe: &Path) -> PathBuf {
     exe.with_file_name(name)
 }
 
-/// `tsunagiai-mcp` for `exe`, or why there is none (a development build has it only after `cargo build --bin tsunagiai-mcp`).
+/// A development build has it only after `cargo build --bin tsunagiai-mcp`.
 pub fn checked_mcp_binary(exe: &Path) -> Result<PathBuf, String> {
     let path = mcp_binary(exe);
     if path.is_file() {
@@ -182,7 +162,6 @@ pub fn checked_mcp_binary(exe: &Path) -> Result<PathBuf, String> {
     ))
 }
 
-/// Where `claude` is: the first of `candidates` that is a file, a name with no folder searched in `path_dirs`.
 fn find_claude(
     candidates: &[PathBuf],
     path_dirs: &[PathBuf],
@@ -199,7 +178,7 @@ fn find_claude(
     })
 }
 
-/// The folders `claude` is searched in: the app's own PATH (a GUI app has a short one), then the two folders a package manager puts it in.
+/// A GUI app has a short PATH, so the two folders a package manager puts `claude` in are searched too.
 fn search_dirs() -> Vec<PathBuf> {
     std::env::var_os("PATH")
         .map(|path| std::env::split_paths(&path).collect::<Vec<_>>())
@@ -218,7 +197,7 @@ pub fn claude_path() -> Result<PathBuf, String> {
     .ok_or_else(|| "Claude Code が見つかりません。入れてから、もう一度試してください".to_owned())
 }
 
-/// Where `agy` (Antigravity CLI) is looked for, matching `claude::locations`: `~/.local/bin/agy` first, then `PATH`, `/usr/local/bin` and `/opt/homebrew/bin`.
+/// Kept in line with `claude::locations`.
 fn agy_locations(home: Option<PathBuf>, windows: bool) -> Vec<PathBuf> {
     let file = if windows { "agy.exe" } else { "agy" };
     home.map(|h| h.join(".local").join("bin").join(file))
@@ -239,8 +218,6 @@ fn agy_path() -> Result<PathBuf, String> {
 /// Two panes may start together and write the same files: one at a time (the files are replaced whole, with the same text for the same choice).
 static FILES: Mutex<()> = Mutex::new(());
 
-/// Writes `mcp.json` and the launch script in `claude-code/` of `config` and answers the script's path.
-/// In the `auto` mode it writes `mcp-calendar.json` (`--calendar`) and `start-auto.sh`.
 fn write_files(
     config: &Path,
     claude: &Path,
@@ -277,9 +254,6 @@ fn write_files(
     Ok(dir.join(script))
 }
 
-// ---- the pseudo terminal ----
-
-/// What to run in a pseudo terminal, and the size it starts with.
 struct Spec {
     program: String,
     args: Vec<String>,
@@ -291,7 +265,7 @@ struct Spec {
 
 type Sink = Box<dyn FnMut(ClaudeCodeEvent) -> bool + Send>;
 
-/// The text of `bytes` after what is held from before: a character cut at the end waits in `pending` for the next read, a byte that is not UTF-8 becomes U+FFFD.
+/// A character cut at the end of a read waits in `pending` for the next one.
 fn take_text(pending: &mut Vec<u8>, bytes: &[u8]) -> String {
     pending.extend_from_slice(bytes);
     let mut text = String::new();
@@ -320,7 +294,7 @@ fn take_text(pending: &mut Vec<u8>, bytes: &[u8]) -> String {
     }
 }
 
-/// The end of the process as the pane gets it: the words, and whether it was an exit with the code 0 (a failed read of the status, an exit code and a signal are not).
+/// Only an exit with the code 0 is clean: a failed read of the status, another exit code and a signal are not.
 fn ended_event(status: std::io::Result<portable_pty::ExitStatus>) -> ClaudeCodeEvent {
     let clean = matches!(&status, Ok(status) if status.success());
     ClaudeCodeEvent::Ended {
@@ -329,7 +303,6 @@ fn ended_event(status: std::io::Result<portable_pty::ExitStatus>) -> ClaudeCodeE
     }
 }
 
-/// How the process ended, for the pane.
 fn ended_text(status: std::io::Result<portable_pty::ExitStatus>) -> String {
     match status {
         Ok(status) if status.success() => "Claude Code が終わりました".to_owned(),
@@ -364,7 +337,7 @@ const TERM: i32 = 15;
 #[cfg(not(unix))]
 const KILL: i32 = 9;
 
-/// Ends the process groups: SIGTERM to each, then SIGKILL to each that has not ended after `grace` (a group also holds what the process started, which a process that ended by itself does not take with it).
+/// A group also holds what the process started, which a process that ended by itself does not take with it.
 /// `ended` is set once the leader has been waited for. A pgid is not used again while a process of the group is there, and the signal is sent only after this has sent SIGTERM to the same group.
 fn stop_groups(groups: &[(i32, Arc<AtomicBool>)], grace: Duration) {
     let groups: Vec<_> = groups.iter().filter(|(pgid, _)| *pgid > 0).collect();
@@ -381,12 +354,11 @@ fn stop_groups(groups: &[(i32, Arc<AtomicBool>)], grace: Duration) {
     }
 }
 
-/// `stop_groups` for one group on a thread of its own, so that a close does not wait for the grace.
+/// On a thread of its own, so that a close does not wait for the grace.
 fn stop_later(pgid: i32, ended: Arc<AtomicBool>) {
     std::thread::spawn(move || stop_groups(&[(pgid, ended)], GRACE));
 }
 
-/// A pane's process. Dropping it closes the terminal.
 struct Session {
     seq: u64,
     master: Box<dyn MasterPty + Send>,
@@ -395,7 +367,6 @@ struct Session {
     ended: Arc<AtomicBool>,
 }
 
-/// What reads the terminal until the process ends.
 struct Reader {
     reader: Box<dyn Read + Send>,
     child: Box<dyn portable_pty::Child + Send + Sync>,
@@ -415,7 +386,7 @@ impl Inner {
         self.sessions.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Forgets the session `seq` of `id` once its process has ended (a newer session of the same id stays).
+    /// A newer session of the same id stays.
     fn forget(&self, id: &str, seq: u64) {
         let mut sessions = self.lock();
         if sessions.get(id).is_some_and(|s| s.seq == seq) {
@@ -425,7 +396,6 @@ impl Inner {
 }
 
 impl Reader {
-    /// Gives what the terminal prints to the sink until the end of the output, then waits for the process and tells the sink how it ended.
     /// A sink that takes no more (the screen is gone) ends the group.
     fn run(mut self, inner: &Inner, id: &str, seq: u64) {
         let mut buffer = vec![0u8; READ_BUFFER];
@@ -464,7 +434,6 @@ fn is_orca_env(name: &str) -> bool {
     name.starts_with("ORCA_") || name.starts_with("CLAUDE_CODE_MESSAGING_")
 }
 
-/// Takes the variables of Orca out of what `command` inherits.
 fn remove_orca_env(command: &mut CommandBuilder) {
     let names: Vec<String> = command
         .iter_full_env_as_str()
@@ -477,10 +446,10 @@ fn remove_orca_env(command: &mut CommandBuilder) {
     }
 }
 
-/// The locale a child gets when the app has none (A-36). An app started from Finder or the Dock has no `LANG`, and without one macOS `pbcopy` (which Claude Code runs on a selection) leaves the clipboard empty for text that is not ASCII.
+/// An app started from Finder or the Dock has no `LANG`, and without one macOS `pbcopy` (which Claude Code runs on a selection) leaves the clipboard empty for text that is not ASCII (A-36).
 const DEFAULT_LANG: &str = "en_US.UTF-8";
 
-/// `LANG=en_US.UTF-8` when none of `LC_ALL`, `LC_CTYPE` and `LANG` of the app's environment has a value, else nothing, so a locale that is there is never changed. An empty value is no value, and a value that is not UTF-8 is one.
+/// A locale that is there is never changed. An empty value is no value, and a value that is not UTF-8 is one.
 fn default_locale_env(
     lc_all: Option<std::ffi::OsString>,
     lc_ctype: Option<std::ffi::OsString>,
@@ -495,7 +464,6 @@ fn default_locale_env(
     }
 }
 
-/// `default_locale_env` for the environment of this app.
 fn app_default_locale_env() -> Option<EnvChange> {
     default_locale_env(
         std::env::var_os("LC_ALL"),
@@ -504,7 +472,7 @@ fn app_default_locale_env() -> Option<EnvChange> {
     )
 }
 
-/// The command of a local pane's child: `TERM` and `COLORTERM`, then `locale` (the default of `default_locale_env`), then the changes of `spec`, which win over the locale.
+/// The changes of `spec` win over the locale.
 fn child_command(spec: &Spec, locale: Option<EnvChange>) -> CommandBuilder {
     let mut command = CommandBuilder::new(&spec.program);
     command.args(&spec.args);
@@ -521,7 +489,6 @@ fn child_command(spec: &Spec, locale: Option<EnvChange>) -> CommandBuilder {
     command
 }
 
-/// Opens the pseudo terminal and starts the process in it.
 fn open(spec: &Spec, seq: u64, sink: Sink) -> Result<(Session, Reader), String> {
     let size = PtySize {
         rows: spec.rows,
@@ -585,14 +552,13 @@ fn open(spec: &Spec, seq: u64, sink: Sink) -> Result<(Session, Reader), String> 
     Ok((session, reader))
 }
 
-/// The sessions of the panes, by the id the screen gave each.
 #[derive(Default, Clone)]
 pub struct ClaudeCode {
     inner: Arc<Inner>,
 }
 
 impl ClaudeCode {
-    /// Starts the process of `spec` for `id` (one that `id` had is ended first); its output and its end go to `sink`. The answer is the number of this start, which only a close of the same number ends.
+    /// The answer is the number of this start, which only a close of the same number ends.
     fn start(&self, id: &str, spec: &Spec, sink: Sink) -> Result<u64, String> {
         let seq = self.inner.seq.fetch_add(1, Ordering::SeqCst) + 1;
         let (session, reader) = open(spec, seq, sink)?;
@@ -607,14 +573,12 @@ impl ClaudeCode {
         Ok(seq)
     }
 
-    /// Types `text` into the terminal of `id`; nothing happens when it has ended.
     fn input(&self, id: &str, text: String) {
         if let Some(session) = self.inner.lock().get(id) {
             let _ = session.input.send(text);
         }
     }
 
-    /// Gives the terminal of `id` a new size; nothing happens when it has ended.
     fn resize(&self, id: &str, cols: u16, rows: u16) -> Result<(), String> {
         let sessions = self.inner.lock();
         let Some(session) = sessions.get(id) else {
@@ -631,7 +595,7 @@ impl ClaudeCode {
             .map_err(|e| format!("疑似端末の大きさを変えられません: {e}"))
     }
 
-    /// Ends the process group of `id` started as `launch` (pane closed). A close that comes late, after the pane started `id` again, finds another number and ends nothing.
+    /// A close that comes late, after the pane started `id` again, finds another number and ends nothing.
     fn close(&self, id: &str, launch: u64) {
         let session = {
             let mut sessions = self.inner.lock();
@@ -646,15 +610,12 @@ impl ClaudeCode {
         }
     }
 
-    /// Ends every process group and waits for them (the app ends).
     pub fn close_all(&self) {
         let sessions: Vec<Session> = self.inner.lock().drain().map(|(_, s)| s).collect();
         let groups: Vec<_> = sessions.iter().map(|s| (s.pgid, s.ended.clone())).collect();
         stop_groups(&groups, GRACE);
     }
 }
-
-// ---- the commands ----
 
 fn check_id(id: &str) -> Result<(), String> {
     if id.is_empty() || id.chars().count() > ID_LIMIT || id.chars().any(char::is_control) {
@@ -679,7 +640,6 @@ fn check_size(viewport: OrcaViewport) -> Result<(u16, u16), String> {
     Err("ターミナルの大きさが正しくありません".to_owned())
 }
 
-/// The first instruction that a screen gives a pane (A-36, #976): none, or the text as `formation::check_prompt` lets it through (1 to 20,000 characters, hidden and control characters taken out, no NUL), the refusal in Japanese.
 fn pane_prompt(prompt: Option<String>) -> Result<Option<String>, String> {
     prompt
         .as_deref()
@@ -687,7 +647,6 @@ fn pane_prompt(prompt: Option<String>) -> Result<Option<String>, String> {
         .transpose()
 }
 
-/// What a start needs: the files written and the sign-in read.
 fn prepare(
     config: &Path,
     exe: &Path,
@@ -711,12 +670,9 @@ fn prepare(
     })
 }
 
-/// How long `agy --version` may take before giving up and reporting no version (A-53, #1701).
 const AGY_VERSION_TIMEOUT: Duration = Duration::from_secs(5);
-/// Most bytes read from `agy --version` stdout.
 const AGY_VERSION_LIMIT: usize = 4096;
 
-/// First trimmed non-empty line of `agy --version` output.
 fn parse_agy_version(out: &str) -> Option<String> {
     out.lines()
         .map(str::trim)
@@ -724,7 +680,6 @@ fn parse_agy_version(out: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// Builds `AntigravityStatus` from an optional resolved path and a version reader.
 fn build_antigravity_status(
     path: Option<PathBuf>,
     read_version: impl FnOnce(&Path) -> Option<String>,
@@ -762,7 +717,6 @@ fn read_agy_version(agy: &Path) -> Option<String> {
     parse_agy_version(&String::from_utf8_lossy(&ran.stdout))
 }
 
-/// Checks whether `agy` (Antigravity CLI) is installed on this Mac and reads its version (A-53, #1701).
 #[tauri::command]
 pub async fn antigravity_status() -> AntigravityStatus {
     tokio::task::spawn_blocking(|| build_antigravity_status(agy_path().ok(), read_agy_version))
@@ -774,8 +728,6 @@ pub async fn antigravity_status() -> AntigravityStatus {
         })
 }
 
-/// Starts Claude Code in a pseudo terminal for the pane `id`: its output and its end go through `channel`. `builtin_tools` leaves Claude Code's own tools on (the screens give it only the tools of `tsunagiai-mcp` otherwise), `permission_mode` is `manual` or `auto` (#1074: for the calendar pane, with the calendar tools only); `auto` with `builtin_tools` is refused,
-/// and `prompt` is its first instruction (A-36, #976, #1293: passed as `--append-system-prompt {prompt}`, so it is not shown in the terminal). A failure is the message the pane shows. An `id` that has a process is ended first. The answer is the number of this start, which `claude_code_close` takes with the id.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn claude_code_start(
@@ -803,7 +755,6 @@ pub async fn claude_code_start(
     .map_err(|e| e.to_string())?
 }
 
-/// Types `text` into the pane `id`, as it is (no Enter is added).
 #[tauri::command]
 pub async fn claude_code_input(
     sessions: State<'_, ClaudeCode>,
@@ -816,7 +767,6 @@ pub async fn claude_code_input(
     Ok(())
 }
 
-/// The new size of the pane `id` in cells.
 #[tauri::command]
 pub async fn claude_code_resize(
     sessions: State<'_, ClaudeCode>,
@@ -828,7 +778,6 @@ pub async fn claude_code_resize(
     sessions.resize(&id, cols, rows)
 }
 
-/// Ends the process of the pane `id` that `launch` (the answer of `claude_code_start`) started (the pane is closed); a process that a later start made stays.
 #[tauri::command]
 pub async fn claude_code_close(
     sessions: State<'_, ClaudeCode>,
@@ -1046,7 +995,6 @@ mod tests {
                 "args": ["--calendar"]
             }}})
         );
-        // The manual script and `mcp.json` are as they were, and name no calendar flag.
         assert_eq!(std::fs::read_to_string(&manual).unwrap(), manual_text);
         assert!(manual_text.contains(" --permission-mode manual "));
         let mcp = std::fs::read_to_string(config.join("claude-code/mcp.json")).unwrap();
@@ -1066,7 +1014,6 @@ mod tests {
                 prompt
             ]
         );
-        // A text that starts with `-` is still the value of the flag, and nothing follows it.
         let dashed = "--bogus -p x".to_owned();
         assert_eq!(
             launch_args(Path::new("/c/start.sh"), Some(dashed.clone())).last(),
@@ -1081,7 +1028,6 @@ mod tests {
             pane_prompt(Some("> 環境: local\n調べてください\n".to_owned())),
             Ok(Some("> 環境: local\n調べてください\n".to_owned()))
         );
-        // What hides or controls in a terminal is taken out before it is an argument.
         assert_eq!(
             pane_prompt(Some("a\u{200b}b\u{1b}c\u{85}d".to_owned())),
             Ok(Some("abcd".to_owned()))
@@ -1172,7 +1118,6 @@ mod tests {
         assert!(!std::fs::read_to_string(&with_tools)
             .unwrap()
             .contains("--tools"));
-        // The first script stays as it was written.
         assert!(std::fs::read_to_string(&script)
             .unwrap()
             .contains("--tools ''"));
@@ -1297,8 +1242,6 @@ mod tests {
         assert_eq!(find_claude(&candidates, &dirs, |_| false), None);
     }
 
-    // ---- real pseudo terminals, running short commands (never `claude`) ----
-
     const WAIT: Duration = Duration::from_secs(10);
 
     fn spec(script: &str) -> Spec {
@@ -1317,7 +1260,6 @@ mod tests {
         (Box::new(move |event| tx.send(event).is_ok()), rx)
     }
 
-    /// Reads the events until one holds `needle` in the output so far (the text so far), or the end (then the text and the message).
     fn until(rx: &mpsc::Receiver<ClaudeCodeEvent>, needle: &str) -> (String, Option<String>) {
         let deadline = Instant::now() + WAIT;
         let mut text = String::new();

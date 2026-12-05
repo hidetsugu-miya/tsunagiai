@@ -1,25 +1,23 @@
-//! What the Orca screens and the server of a saved environment's PC share (A-6, A-9, A-33): the name of this Mac's environment (`LOCAL`), the saved environments of `orca environment list`, the checks of a first instruction, of a Claude Code profile name and of an id that Orca gave, and the arguments that close a terminal.
-//! Every command of Orca is run with an argument list, never through a shell, and what it prints is data.
+//! Every command of Orca is run with an argument list, never through a shell, and what it prints is data (A-6, A-9, A-33).
 
 use serde_json::Value;
 
 use crate::orca;
 
-/// The environment of this Mac: the CLI's own `--environment=local`, which is this machine's Orca whatever `ORCA_ENVIRONMENT` holds. A saved environment is named by its name (or its id) in `orca environment list`.
+/// `--environment=local` is this machine's Orca whatever `ORCA_ENVIRONMENT` holds.
 pub const LOCAL: &str = "local";
-/// Orca's floating terminal: it belongs to no repository and opens in the home folder of its PC. The terminals that place and start the server of a saved environment's PC are made in it (`formation_remote`).
+/// Orca's floating terminal belongs to no repository and opens in the home folder of its PC.
 pub const FLOATING_WORKTREE: &str = "global-floating-terminal";
 
 pub use tsunagiai_orca_fs::check_prompt;
 
-/// A saved environment of `orca environment list`: the name and the id the CLI takes as `--environment`.
 #[derive(Debug, Clone, PartialEq)]
 struct Environment {
     id: String,
     name: String,
 }
 
-/// The saved environments of `orca environment list` (its `result`): an entry is a name, or an object with a `name` and an `id`, either of which stands for the other when it is missing.
+/// An entry of `result` is a name, or an object with a `name` and an `id`, either of which stands for the other when it is missing.
 fn environments_listed(result: &Value) -> Vec<Environment> {
     result["environments"]
         .as_array()
@@ -42,7 +40,7 @@ fn environments_listed(result: &Value) -> Vec<Environment> {
         .collect()
 }
 
-/// Whether no saved environment has the name or the id `wanted` (an environment that is not `local` and is in none of `saved`), as against one that fits two of them.
+/// An environment that fits two of `saved` is not gone, only one that fits none.
 fn environment_is_gone(saved: &[Environment], wanted: &str) -> bool {
     wanted != LOCAL
         && !saved
@@ -55,12 +53,12 @@ fn environment_list_args() -> Vec<String> {
     orca::args_of(&["environment", "list", "--json"])
 }
 
-/// Every command is run against its environment: `--environment=NAME` after its own arguments, `local` for this Mac.
+/// `--environment` goes after the command's own arguments.
 fn on(args: Vec<String>, environment: &str) -> Vec<String> {
     orca::with_environment(args, Some(environment))
 }
 
-/// Whether `id` is an id that Orca's orchestration gave (`run_...`, `task_...`, `ctx_...`): a letter or a digit first, then letters, digits, `_` and `-`, at most 64. The ids come back from the CLI or from the environment of a terminal, so they are checked again before they go into an argument.
+/// Ids come back from the CLI or from the environment of a terminal, so they are checked again before they go into an argument.
 pub fn check_orca_id(id: &str) -> Result<(), String> {
     if id.starts_with(|c: char| c.is_ascii_alphanumeric())
         && id.len() <= 64
@@ -86,13 +84,12 @@ pub fn orca_read(args: &[String]) -> Result<Value, String> {
     orca::call(args, orca::READ_TIMEOUT).map_err(orca::message_of)
 }
 
-/// Whether `environment` is gone from `orca environment list` (a list that cannot be read does not say it is).
+/// A list that cannot be read does not say that the environment is gone.
 fn environment_gone(read: &dyn Fn(&[String]) -> Result<Value, String>, environment: &str) -> bool {
     read(&environment_list_args())
         .is_ok_and(|list| environment_is_gone(&environments_listed(&list), environment))
 }
 
-/// Whether `environment` is gone from `orca environment list` now (a list that cannot be read does not say it is).
 pub fn environment_gone_now(environment: &str) -> bool {
     environment_gone(&orca_read, environment)
 }
@@ -124,7 +121,6 @@ mod tests {
         .unwrap();
         assert_eq!(sent, "一行目\n\t二行目[31mxyz");
         assert_eq!(check_prompt("  go  ").unwrap(), "  go  ");
-        // A text that is only hidden is blank.
         for blank in ["\u{1b}", "\u{85}\u{200b}", " \u{9f} "] {
             assert!(
                 check_prompt(blank).unwrap_err().contains("書いてください"),

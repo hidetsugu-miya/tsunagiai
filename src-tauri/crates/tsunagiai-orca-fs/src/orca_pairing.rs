@@ -1,6 +1,6 @@
-//! A-12: the pairing of this machine's Orca. Orca's WebSocket takes only the token of a paired device (`validateToken` of its device registry), so the owner makes a pairing link for "This computer" in Orca's settings
-//! (`orca://pair?code=...`) and pastes it into the settings of this app. The link is read, its ticket is exchanged for a token of ours as Orca's own client does (`pairing.exchangeTicket`, when the host says `pairing.ticket-exchange.v1`),
-//! and the token and the host's public key are kept in the OS keychain, never in a file. Nothing is written to Orca's files.
+//! Orca's WebSocket takes only the token of a paired device (`validateToken` of its device registry), so the owner makes a pairing link for "This computer" in Orca's settings
+//! (`orca://pair?code=...`) and pastes it into the settings of this app. The link's ticket is exchanged for a token of ours as Orca's own client does (`pairing.exchangeTicket`, when the host says `pairing.ticket-exchange.v1`).
+//! The token and the host's public key are kept in the OS keychain, never in a file. Nothing is written to Orca's files.
 //! The address is never kept: each connect reads the WebSocket of `orca-runtime.json` (the port can change), and only an address on this machine is used.
 //! A token, a key or a link is in no return value, log line or error text (the types that hold one derive no `Debug`).
 
@@ -27,7 +27,6 @@ use crate::{
     text_of,
 };
 
-/// The keychain service and user name of the pairing.
 const SERVICE: &str = "jp.mysis.tsunagiai.orca";
 const USER: &str = "this-machine";
 /// What Orca takes of a link (`mobile-pairing-protocol-limits.js`): the code, the whole input, and the fields of the offer.
@@ -36,14 +35,11 @@ const INPUT_MAX: usize = CODE_MAX + 1024;
 const ENDPOINT_MAX: usize = 16 * 1024;
 const TOKEN_MAX: usize = 64 * 1024;
 const KEY_MAX: usize = 4 * 1024;
-/// The capability of a host that takes `pairing.exchangeTicket`, and the method.
 const TICKET_EXCHANGE: &str = "pairing.ticket-exchange.v1";
-/// The time one call of the exchange may take (`EXCHANGE_TIMEOUT_MS` of Orca).
+/// Orca's `EXCHANGE_TIMEOUT_MS`.
 const CALL_TIMEOUT: Duration = Duration::from_secs(10);
-/// The message when none is kept.
 pub const NO_PAIRING: &str = "このマシンの Orca とのペアリングがありません";
 
-/// Whether a pairing of this machine's Orca is kept.
 #[derive(Serialize, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -52,7 +48,6 @@ pub struct OrcaPairing {
     pub paired: bool,
 }
 
-/// What the keychain holds: the token of this app as a device of Orca, and the host's public key it is pinned to.
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Record {
@@ -60,15 +55,12 @@ pub struct Record {
     public_key_b64: String,
 }
 
-/// What a link carries, taken as far as it is usable: the address it names (on this machine), the token and the key.
 struct Offer {
     url: String,
     record: Record,
 }
 
-// ---- the link ----
-
-/// The bytes of a pairing code as Orca reads them (`normalizePairingBase64`): the URL-safe and the standard alphabet alike, with or without the padding, and the unused trailing bits allowed.
+/// As Orca reads a code (`normalizePairingBase64`): the URL-safe and the standard alphabet alike, with or without the padding, and the unused trailing bits allowed.
 fn decode_code(code: &str) -> Result<Vec<u8>, String> {
     const BAD: &str = "ペアリングリンクの形が正しくありません";
     let alphabet_ok = |c: char| c.is_ascii_alphanumeric() || matches!(c, '+' | '/' | '_' | '-');
@@ -96,7 +88,6 @@ fn decode_code(code: &str) -> Result<Vec<u8>, String> {
     ENGINE.decode(standard).map_err(|_| BAD.into())
 }
 
-/// The code of `orca://pair?code=...` (the host is exactly `pair`, there is no path, and the code is the query's `code` or else the fragment), or the input itself when it is a bare code.
 fn code_of(input: &str) -> Result<&str, String> {
     const BAD: &str = "orca://pair のリンクか、ペアリングコードを貼ってください";
     let input = input.trim();
@@ -124,7 +115,7 @@ fn code_of(input: &str) -> Result<&str, String> {
         .ok_or_else(|| BAD.into())
 }
 
-/// The address `endpoint` names, when it is on this machine: `ws://` with the host `localhost` or a loopback address (an unspecified address, `0.0.0.0` or `::`, which Orca's server shows when it listens on every address, is this machine too when `wildcard` is set, and is reached as the loopback of its own family) and a port.
+/// An unspecified address (`0.0.0.0` or `::`) is what Orca's server shows when it listens on every address.
 /// The frames are end-to-end encrypted, but TLS is not built in, so `wss://` is refused too. The path is dropped.
 fn loopback_url(endpoint: &str, wildcard: bool) -> Result<String, String> {
     let url = Url::parse(endpoint.trim()).map_err(|_| "リンクの宛先を読めません".to_owned())?;
@@ -153,7 +144,7 @@ fn loopback_url(endpoint: &str, wildcard: bool) -> Result<String, String> {
     }
 }
 
-/// A pairing link (or a bare code) as an offer for this machine: the version 2 offer that Orca makes, not a phone's (`scope` `mobile`), with a token, a key that pins a host, and an address on this machine.
+/// The version 2 offer that Orca makes, not a phone's (`scope` `mobile`).
 fn parse_link(input: &str) -> Result<Offer, String> {
     if input.len() > INPUT_MAX {
         return Err("ペアリングリンクが長すぎます".into());
@@ -178,26 +169,21 @@ fn parse_link(input: &str) -> Result<Offer, String> {
         device_token: field("deviceToken", TOKEN_MAX)?,
         public_key_b64: field("publicKeyB64", KEY_MAX)?,
     };
-    // The key that pins the host must be a key.
     Handshake::new(&record.public_key_b64).map_err(str::to_owned)?;
     Ok(Offer { url, record })
 }
 
-// ---- the exchange ----
-
-/// A token that Orca takes for an exchange: 24 random bytes in hex, 48 characters.
 fn new_token() -> Result<String, String> {
     let mut bytes = [0u8; 24];
     getrandom::fill(&mut bytes).map_err(|_| "乱数を作れません".to_owned())?;
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
 
-/// Whether the host (the `result` of `status.get`) is of a phone's grant (`deviceScope` `mobile`), which is no use here.
+/// A phone's grant (`deviceScope` `mobile`) is no use here.
 fn is_mobile_only(status: &Value) -> bool {
     status["deviceScope"] == "mobile"
 }
 
-/// Whether the host takes `pairing.exchangeTicket`.
 fn takes_exchange(status: &Value) -> bool {
     status["capabilities"]
         .as_array()
@@ -213,8 +199,7 @@ async fn call(link: &mut WsLink, method: &str, params: Value) -> Result<Value, S
         .map_err(reason_of)
 }
 
-/// The record to keep for the offer, as Orca's own client does (`exchangeRemotePairingTicket`): connect with the link's token, ask `status.get`, and, when the host takes it, swap the link's token for one made here, which only this app holds,
-/// then sign in once with it so that the host retires the link. A host that does not take the exchange, or that refuses it, leaves the link's own token to be kept; any failure of the exchange does.
+/// As Orca's own client does (`exchangeRemotePairingTicket`). A host that does not take the exchange, or that refuses it, and any failure of the exchange, leave the link's own token to be kept.
 async fn exchange(url: &str, record: Record) -> Result<Record, String> {
     let mut link = WsLink::connect(url, &record.device_token, &record.public_key_b64).await?;
     let status = call(&mut link, "status.get", json!({})).await?;
@@ -245,8 +230,6 @@ async fn exchange(url: &str, record: Record) -> Result<Record, String> {
     })
 }
 
-// ---- the keychain ----
-
 fn read_record() -> Result<Option<Record>, String> {
     keychain::read(SERVICE, USER)?
         .map(|text| {
@@ -274,10 +257,7 @@ fn status_of(record: Option<&Record>) -> OrcaPairing {
     }
 }
 
-// ---- the connection ----
-
-/// Where this machine's stream connects and with what: the pairing kept, and the WebSocket of `orca-runtime.json` (`runtime`, or why it could not be read). The route is none without a pairing, without a WebSocket
-/// in the runtime file, or when the address is not on this machine; the stream then does not run and the screen goes on with the CLI and the mirror (A-6, A-8).
+/// With no route the stream does not run, and the screen goes on with the CLI and the mirror (A-6, A-8).
 fn local_route(
     record: Option<Record>,
     runtime: Result<Value, String>,
@@ -294,7 +274,6 @@ fn local_route(
     Ok((loopback_url(endpoint, true)?, record))
 }
 
-/// A WebSocket to this machine's Orca, with the pairing read from the keychain and the address read from Orca's file now (A-12 streams the Orca screen over it).
 pub async fn connect_local() -> Result<WsLink, String> {
     let (url, record) = blocking(|| {
         let runtime = orca_dir()
@@ -311,20 +290,17 @@ pub async fn connect_local() -> Result<WsLink, String> {
     WsLink::connect(&url, &record.device_token, &record.public_key_b64).await
 }
 
-/// Whether a pairing of this machine's Orca is kept.
 pub async fn is_paired() -> Result<bool, String> {
     blocking(|| Ok(read_record()?.is_some())).await
 }
 
-// ---- the commands ----
-
-/// Whether a pairing is kept. It asks Orca nothing.
+/// It asks Orca nothing.
 #[tauri::command]
 pub async fn orca_pairing_status() -> Result<OrcaPairing, String> {
     blocking(|| Ok(status_of(read_record()?.as_ref()))).await
 }
 
-/// Keeps the pairing of a link made for "This computer" in Orca's settings: the link is read, its ticket exchanged with Orca (which must be running), and the token and the key stored in the keychain, replacing a pairing kept before.
+/// Orca must be running for the exchange.
 #[tauri::command]
 pub async fn orca_pairing_save(link: String) -> Result<OrcaPairing, String> {
     let Offer { url, record } = parse_link(&link)?;
@@ -336,7 +312,7 @@ pub async fn orca_pairing_save(link: String) -> Result<OrcaPairing, String> {
     .await
 }
 
-/// Forgets the pairing: the keychain's item is deleted. Orca keeps the device in its own list, where it is revoked.
+/// Orca keeps the device in its own list, where it is revoked.
 #[tauri::command]
 pub async fn orca_pairing_revoke() -> Result<OrcaPairing, String> {
     blocking(|| {
@@ -396,7 +372,6 @@ mod tests {
         assert!(parse_link(&format!("  {code}\n")).is_ok());
         assert!(parse_link(&format!("ORCA://pair#{code}")).is_ok());
         assert!(parse_link(&format!("orca://pair/?x=1&code={code}")).is_ok());
-        // The code with the padding and with the standard alphabet.
         let standard = STANDARD.encode(offer.to_string());
         assert!(parse_link(&standard).is_ok());
         assert!(parse_link(&format!("orca://pair?code={standard}")).is_ok());
@@ -419,20 +394,16 @@ mod tests {
         ] {
             assert!(parse_link(input).is_err(), "{input}");
         }
-        // Not JSON, and a version other than 2.
         assert!(parse_link(&URL_SAFE_NO_PAD.encode("hello")).is_err());
         let mut old = offer_json("ws://127.0.0.1:1");
         old["v"] = json!(1);
         assert!(refused(&link(&old)).contains("版"));
-        // A phone's grant.
         let mut mobile = offer_json("ws://127.0.0.1:1");
         mobile["scope"] = json!("mobile");
         assert!(refused(&link(&mobile)).contains("モバイル"));
-        // A runtime scope is fine.
         let mut runtime = offer_json("ws://127.0.0.1:1");
         runtime["scope"] = json!("runtime");
         assert!(parse_link(&link(&runtime)).is_ok());
-        // Fields missing, blank or too long, and a key that is no key.
         for key in ["endpoint", "deviceToken", "publicKeyB64"] {
             let mut missing = offer_json("ws://127.0.0.1:1");
             missing.as_object_mut().unwrap().remove(key);
@@ -462,7 +433,6 @@ mod tests {
         ] {
             assert_eq!(loopback_url(endpoint, false).unwrap(), wanted, "{endpoint}");
         }
-        // Another machine, an unspecified address, another scheme, a user, a fragment and no port.
         for endpoint in [
             "ws://192.168.1.20:6768",
             "ws://100.64.0.1:6768",
@@ -519,16 +489,13 @@ mod tests {
             (kept.device_token.as_str(), kept.public_key_b64.as_str()),
             ("tok", "key")
         );
-        // No pairing says so, whatever the runtime file holds.
         assert_eq!(local_route(None, Ok(both)).err().unwrap(), NO_PAIRING);
-        // The runtime file cannot be read: its reason.
         assert_eq!(
             local_route(Some(record()), Err("Orca が起動していません".into()))
                 .err()
                 .unwrap(),
             "Orca が起動していません"
         );
-        // No WebSocket, an empty or odd transport, and an address that is not this machine's.
         for transports in [
             json!([{"kind": "unix", "endpoint": "/tmp/o.sock"}]),
             json!([{"kind": "websocket"}]),
@@ -626,7 +593,6 @@ mod tests {
         server
             .send(json!({"id": request["id"], "ok": true, "result": {}}))
             .await;
-        // The client signs in once with the new token.
         let mut again = FakeDesktop::accept(&listener, Desktop::new(SECRET), &token, None).await;
         let request = again.request().await;
         assert_eq!(request["method"], "status.get");
@@ -690,7 +656,6 @@ mod tests {
         served.await.unwrap();
         assert!(e.contains("モバイル"));
 
-        // The host refuses the link's token.
         let (listener, url) = bind().await;
         let refusing = tokio::spawn(async move {
             FakeDesktop::accept(
@@ -705,7 +670,6 @@ mod tests {
         refusing.await.unwrap();
         assert!(!e.contains("link-token") && !e.contains(&key()));
 
-        // Nothing listens.
         let (listener, url) = bind().await;
         drop(listener);
         let e = exchange(&url, offered()).await.err().unwrap();

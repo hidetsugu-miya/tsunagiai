@@ -2,7 +2,4 @@
 import type { TerminalTheme } from "./TerminalTheme";
 import type { ThemeSelection } from "./ThemeSelection";
 
-/**
- * The themes to choose from, and the choice.
- */
 export type TerminalThemes = { themes: Array<TerminalTheme>, selection: ThemeSelection, };

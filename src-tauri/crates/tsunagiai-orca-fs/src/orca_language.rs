@@ -1,14 +1,4 @@
-//! The language of a file open in the editor of the Orca screen (A-21): the name of the language Orca's own editor would give it, and the name the highlighter of the page (`src/vendor/highlight.min.js`) knows it by.
-//!
-//! The decision is Orca 1.4.254's `detectLanguage` (`out/shared/editor-language/editor-language-detect.js` of `app.asar`, extracted with `npx @electron/asar extract /Applications/Orca.app/Contents/Resources/app.asar DIR`),
-//! written again here: the tables `EXT_TO_LANGUAGE`, `FILENAME_TO_LANGUAGE` and `SHEBANG_INTERPRETER_TO_LANGUAGE` are copied from it, and `orca_language_associations.json` is its `monaco-language-associations.json` (the extensions and file names that Monaco's languages claim; `monaco-filename-language.js` reads it).
-//! In this order, the first that gives a language wins:
-//! 1. the file's name as it is in `FILENAME_TO_LANGUAGE` (`Dockerfile`), then the name in lower case in the same table (`dockerfile`);
-//! 2. the extension in lower case (from the last dot of the name, a name that starts with a dot being all extension) in `EXT_TO_LANGUAGE`;
-//! 3. Monaco's file names (`Gemfile`, `Rakefile`), then its extensions, the longest that the lower-case name ends with (a later language wins an extension two claim);
-//! 4. a name that starts with `jenkinsfile.` (groovy), then `.env` or a name that starts with `.env.` (dotenv);
-//! 5. else `plaintext`, and for a name with no extension only, the `#!` line of the text (its first 256 characters): the interpreter, with the directory, `.exe` and the digits and dots at its end taken off, and `env` and its flags skipped.
-//!
+//! Orca 1.4.254's `detectLanguage` (`out/shared/editor-language/editor-language-detect.js` of `app.asar`, extracted with `npx @electron/asar extract /Applications/Orca.app/Contents/Resources/app.asar DIR`), written again here: the tables `EXT_TO_LANGUAGE`, `FILENAME_TO_LANGUAGE` and `SHEBANG_INTERPRETER_TO_LANGUAGE` are copied from it, and `orca_language_associations.json` is its `monaco-language-associations.json` (`monaco-filename-language.js` reads it).
 //! Orca decides again at each key; the editor of this app decides once, when the file is read. A later Orca can change the tables; then they are taken again.
 
 use std::{collections::HashMap, sync::OnceLock};
@@ -184,7 +174,6 @@ const SHEBANG_INTERPRETER_TO_LANGUAGE: &[(&str, &str)] = &[
     ("groovy", "groovy"),
 ];
 
-/// Monaco's associations: the file names and the extensions (in lower case) that name a language, and the extensions longest first.
 struct Associations {
     filenames: HashMap<String, String>,
     extensions: HashMap<String, String>,
@@ -228,12 +217,11 @@ fn lookup(table: &'static [(&'static str, &'static str)], key: &str) -> Option<&
     table.iter().find(|(name, _)| *name == key).map(|(_, v)| *v)
 }
 
-/// The extension of a name, with its dot, or "" when it has none (a dot at the very start is an extension, `.gitignore`).
+/// A dot at the very start is an extension (`.gitignore`).
 fn extension(filename: &str) -> &str {
     filename.rfind('.').map_or("", |dot| &filename[dot..])
 }
 
-/// The language of Monaco's own associations for the name: its file names, then the longest extension the name ends with.
 fn monaco_language(filename: &str) -> Option<&'static str> {
     let table = associations();
     let lower = filename.to_lowercase();
@@ -247,7 +235,6 @@ fn monaco_language(filename: &str) -> Option<&'static str> {
     table.extensions.get(suffix).map(String::as_str)
 }
 
-/// The basename of an interpreter token: the part after the last `/` or `\`, in lower case, without `.exe`.
 fn executable_basename(token: &str) -> String {
     let lower = token
         .replace('\\', "/")
@@ -258,7 +245,6 @@ fn executable_basename(token: &str) -> String {
     lower.strip_suffix(".exe").unwrap_or(&lower).to_owned()
 }
 
-/// The language a `#!` line on the first line of the text names, with the version of an interpreter (`python3.11`) taken off.
 fn shebang_language(content: &str) -> Option<&'static str> {
     let prefix: String = content.chars().take(256).collect();
     let first = prefix.split('\n').next().unwrap_or("");
@@ -271,7 +257,6 @@ fn shebang_language(content: &str) -> Option<&'static str> {
     lookup(SHEBANG_INTERPRETER_TO_LANGUAGE, interpreter)
 }
 
-/// The language of Orca's editor for the file at `path` with the text `content`: Orca's name for it, `plaintext` when it has none.
 pub fn detect_language(path: &str, content: &str) -> &'static str {
     let filename = path.rsplit(['/', '\\']).next().unwrap_or("");
     if let Some(language) = lookup(FILENAME_TO_LANGUAGE, filename) {
@@ -296,7 +281,6 @@ pub fn detect_language(path: &str, content: &str) -> &'static str {
     language
 }
 
-/// Whether `name` is a language that `detect_language` can answer (`plaintext` too): the names of A-21 that a language server may be given as the language it takes.
 pub fn is_language(name: &str) -> bool {
     let table = associations();
     name == "plaintext"
@@ -311,7 +295,6 @@ pub fn is_language(name: &str) -> bool {
         || table.extensions.values().any(|language| language == name)
 }
 
-/// Every language that `is_language` accepts (`plaintext` too), each once, sorted: the languages that the cards of the language servers know how to draw (A-34).
 pub fn languages() -> Vec<String> {
     let table = associations();
     let mut found: Vec<String> = [
@@ -330,7 +313,7 @@ pub fn languages() -> Vec<String> {
     found
 }
 
-/// The extensions (with their dot, sorted) that give a file the language `language`, read back from the tables of `detect_language`: those of `EXT_TO_LANGUAGE`, then Monaco's that the first does not decide. A name that is not made of letters, digits and `._+-` is left out, so that an extension is safe in a `find -name`. A language that only file names or a `#!` line give has none.
+/// A name that is not made of letters, digits and `._+-` is left out, so that an extension is safe in a `find -name`.
 pub fn extensions_of(language: &str) -> Vec<String> {
     let monaco = associations()
         .extensions
@@ -358,8 +341,6 @@ pub fn extensions_of(language: &str) -> Vec<String> {
     found
 }
 
-/// The name the page's highlighter knows an Orca language by, or None when it has no grammar for it (the text is then drawn plain).
-/// Every name here is in `src/vendor/highlight.min.js` or `src/vendor/highlight-languages.js` (a test checks it).
 pub fn highlight_name(language: &str) -> Option<&'static str> {
     HIGHLIGHT_NAMES
         .iter()
@@ -367,7 +348,7 @@ pub fn highlight_name(language: &str) -> Option<&'static str> {
         .map(|(_, name)| *name)
 }
 
-/// Orca's language to the highlighter's: the same name for most, another for those the highlighter calls differently or covers with a close grammar (HTML and the component formats as XML, Apex as Java, CUDA as C++).
+/// A close grammar stands in where the highlighter has none: HTML and the component formats as XML, Apex as Java, CUDA as C++.
 const HIGHLIGHT_NAMES: &[(&str, &str)] = &[
     ("typescript", "typescript"),
     ("javascript", "javascript"),
@@ -441,7 +422,7 @@ const HIGHLIGHT_NAMES: &[(&str, &str)] = &[
 mod tests {
     use super::*;
 
-    /// (path, text, language) as Orca 1.4.254's own `detectLanguage` answers them, taken by running its `editor-language-detect.js` under node on each pair.
+    /// Answers of Orca 1.4.254's own `detectLanguage`, taken by running its `editor-language-detect.js` under node on each pair.
     const ORACLE: &[(&str, &str, &str)] = &[
         ("src/main.rs", "", "rust"),
         ("ts/a.tsx", "", "typescript"),
@@ -685,7 +666,7 @@ mod tests {
         assert_eq!(detect_language("run", "echo"), "plaintext");
     }
 
-    /// The names of the grammars the vendored highlighter holds: the common build (`grmr_{name}`) and the added ones (`registerLanguage("{name}"`).
+    /// The vendored highlighter names a grammar `grmr_{name}` in the common build and `registerLanguage("{name}"` in the added ones.
     fn holds(name: &str) -> bool {
         let common = include_str!("../../../../src/vendor/highlight.min.js");
         let added = include_str!("../../../../src/vendor/highlight-languages.js");
@@ -731,7 +712,6 @@ mod tests {
         for name in ["", "Ruby", "ruby-lsp", "cobol-2000", " ruby"] {
             assert!(!is_language(name), "{name:?}");
         }
-        // Every name that detect_language answers for the pairs of the oracle is one.
         for (path, content, language) in ORACLE {
             assert!(is_language(language), "{path:?} {content:?} {language}");
         }
@@ -748,7 +728,6 @@ mod tests {
             "sorted, no twin"
         );
         assert!(all.iter().all(|name| is_language(name)));
-        // The names that only an extension of Monaco's table gives are there too.
         assert!(all.iter().any(|language| language == "liquid"));
     }
 
@@ -762,7 +741,6 @@ mod tests {
             extensions_of("typescript"),
             vec![".cts", ".mts", ".ts", ".tsx"]
         );
-        // Every extension answers the language it was read back from.
         for language in ["ruby", "python", "rust", "javascript", "json"] {
             for extension in extensions_of(language) {
                 assert_eq!(

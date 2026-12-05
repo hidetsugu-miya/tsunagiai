@@ -1,7 +1,5 @@
-//! A-10: a file pasted or dropped on a terminal of the Orca screen or in the pane of A-9. The file is put in `.orca/drops/` of the worktree of the session through Orca's runtime (`files.*`), on this machine over its unix socket and on a paired server over its WebSocket,
-//! under its own name, and the screen types the path of the file in the terminal, or adds it to the instruction, so Claude reads the file from that path.
-//! A-47 puts a file in a folder of the worktree that the file pane names (`orca_drop_file`, with `orca_drop_taken` and `orca_drop_dir`), by the same upload.
-//! The `files.*` calls are not a public interface of Orca: this was written against Orca 1.4.248, and the names and the typed text follow Orca 1.4.253. A token is in no log line, no error text and no return value; the file is in no log line either.
+//! A-10, A-47: The `files.*` calls are not a public interface of Orca: this was written against Orca 1.4.248, and the names and the typed text follow Orca 1.4.253.
+//! A token is in no log line, no error text and no return value; the file is in no log line either.
 
 use std::collections::HashSet;
 
@@ -17,23 +15,18 @@ use crate::{
     orca_link::{CallError, Connection},
 };
 
-/// The most a file may be, in bytes of the decoded file.
 pub const MAX_FILE: usize = 20 * 1024 * 1024;
-/// The bytes of a file one `files.writeBase64Chunk` carries: a larger frame closes the host's socket.
+/// A larger frame closes the host's socket.
 const CHUNK: usize = 384 * 1024;
-/// Where the files go, inside the worktree.
 const DROPS: &str = ".orca/drops";
-/// The bytes of a file name (`NAME_MAX`), the name of a copy included.
 const NAME_MAX: usize = 255;
-/// How many names `{name} copy`, `{name} copy 2`, ... are tried (Orca stops at 9999).
+/// Orca stops at 9999.
 pub const COPIES: usize = 9999;
-/// The characters a shell reads as more than a name: Orca's own paste of an image path (`shared/image-path-paste.js`) escapes the same ones.
+/// The same characters as Orca's own paste of an image path (`shared/image-path-paste.js`) escapes.
 const SHELL_SPECIAL: &str = " \"'`$;&|<>(){}[]*?!#\\";
 const NAME_TOO_LONG: &str = "ファイル名が長すぎます（255 バイトまで）";
-/// A-47: how many names one `orca_drop_taken` asks about (the most files one drop holds).
 const MAX_DROP_NAMES: usize = 1000;
 
-/// A-47: what a drop on the file pane does with a name that is taken: put the file over it (the old one is deleted just before the new one is committed), or under the first free name of `first_free`.
 #[derive(Deserialize, Clone, Copy, Debug, PartialEq)]
 #[serde(rename_all = "lowercase")]
 pub enum OnTaken {
@@ -41,7 +34,7 @@ pub enum OnTaken {
     Copy,
 }
 
-/// What the screen types for a file put in the worktree: the text, and whether the terminal gets it as a bracketed paste (an image path, which a program like Claude reads as an attachment) or as typed text.
+/// An image path goes as a bracketed paste, which a program like Claude reads as an attachment.
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -50,7 +43,7 @@ pub struct AttachedFile {
     pub bracketed: bool,
 }
 
-/// The call of one Orca, so that the upload is the same code for a unit test and for the real connection (A-18's files and editor use it too).
+/// So that the upload is the same code for a unit test and for the real connection (A-18's files and editor use it too).
 #[allow(async_fn_in_trait)]
 pub trait Rpc {
     async fn call(&mut self, method: &str, params: Value) -> Result<Value, CallError>;
@@ -62,9 +55,7 @@ impl Rpc for Connection {
     }
 }
 
-// ---- the file ----
-
-/// The extension of the image the bytes are, by their magic bytes: PNG, JPEG, GIF and WebP only. SVG and the rest are `None`, whatever name was given.
+/// SVG and the rest are `None`, whatever name was given.
 fn image_ext(bytes: &[u8]) -> Option<&'static str> {
     if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         Some("png")
@@ -79,12 +70,11 @@ fn image_ext(bytes: &[u8]) -> Option<&'static str> {
     }
 }
 
-/// The decoded file of A-10: base64 that is not too long, decoded, not empty, not over the limit.
 fn decode(data: &str) -> Result<Vec<u8>, String> {
     decode_bytes(data, false)
 }
 
-/// `decode`; with `allow_empty` a file of no bytes is a file (A-47 puts the empty files of a dropped folder too).
+/// A-47 puts the empty files of a dropped folder too, so `allow_empty` takes a file of no bytes.
 fn decode_bytes(data: &str, allow_empty: bool) -> Result<Vec<u8>, String> {
     let too_large = || format!("ファイルは {} MiB までです", MAX_FILE / 1024 / 1024);
     // Four characters are three bytes: refuse before the decode makes the copy.
@@ -103,13 +93,12 @@ fn decode_bytes(data: &str, allow_empty: bool) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-/// A character a name or a path may not hold: a control character (NUL included), or a bidirectional formatting character (U+200E and U+200F, U+202A to U+202E, U+2066 to U+2069), which would make the terminal show another name than the file's.
+/// A control character (NUL included) is refused, and so is a bidirectional formatting character (U+200E and U+200F, U+202A to U+202E, U+2066 to U+2069), which would make the terminal show another name than the file's.
 fn is_refused_char(c: char) -> bool {
     c.is_control()
         || matches!(c, '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
 }
 
-/// The file name from the name the screen gave (a value from outside): kept as it is, but it must be one name in the folder: not empty, not `.` or `..`, with no `/`, `\`, control character (NUL included) or bidirectional formatting character, and at most 255 bytes.
 pub fn check_name(name: &str) -> Result<(), String> {
     if name.is_empty() || name == "." || name == ".." {
         return Err("ファイル名に使えない名前です".into());
@@ -126,7 +115,7 @@ pub fn check_name(name: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// The name and the extension (with its dot), split at the last dot as Orca does: a dot at the start is no extension (`.env`).
+/// As Orca does: split at the last dot, and a dot at the start is no extension (`.env`).
 fn split_ext(name: &str) -> (&str, &str) {
     match name.rfind('.') {
         Some(i) if i > 0 => name.split_at(i),
@@ -134,7 +123,7 @@ fn split_ext(name: &str) -> (&str, &str) {
     }
 }
 
-/// The name the file is put under: the given name checked, and for an image whose name has no extension the extension of its kind (`image_ext`), as Orca names an image pasted with none.
+/// As Orca names an image pasted with no extension.
 fn placed_name(name: &str, image_ext: Option<&str>) -> Result<String, String> {
     check_name(name)?;
     let named = match image_ext {
@@ -145,8 +134,7 @@ fn placed_name(name: &str, image_ext: Option<&str>) -> Result<String, String> {
     Ok(named)
 }
 
-/// The `n`th choice of a name that is taken (Orca's rule, 1.4.253): `n` 0 is the name, 1 is `{stem} copy{ext}` and from 2 `{stem} copy {n}{ext}`.
-/// The stem is cut, on a character, so that the name stays within 255 bytes; an extension too long to leave a stem is refused.
+/// Orca's rule (1.4.253) for a name that is taken: `{stem} copy{ext}`, then `{stem} copy {n}{ext}` from 2.
 pub fn numbered(name: &str, n: usize) -> Result<String, String> {
     if n == 0 {
         return Ok(name.to_owned());
@@ -168,7 +156,7 @@ pub fn numbered(name: &str, n: usize) -> Result<String, String> {
     Ok(format!("{}{suffix}{ext}", &stem[..end]))
 }
 
-/// The path as the text for Claude of an image: the bare path, each blank and shell character with a backslash before it (Claude reads the image from such a path).
+/// Claude reads an image from a path with each blank and shell character backslash-escaped.
 fn escape_path(path: &str) -> String {
     let mut out = String::with_capacity(path.len());
     for c in path.chars() {
@@ -180,12 +168,10 @@ fn escape_path(path: &str) -> String {
     out
 }
 
-/// The path of a file that is not an image as one POSIX shell word: in single quotes, a `'` inside written `'\''`.
 fn quote_posix(path: &str) -> String {
     format!("'{}'", path.replace('\'', "'\\''"))
 }
 
-/// What the screen types for the file at `path`: an image is a backslash-escaped path and a bracketed paste, any other file a quoted path typed as it is, each followed by one blank.
 /// A path with a control or bidirectional formatting character is refused, for a control character would end the line or the command and the other would make the terminal show another path.
 pub fn typed_text(path: &str, image: bool) -> Result<AttachedFile, String> {
     if path.chars().any(is_refused_char) {
@@ -211,7 +197,6 @@ fn check_host(host_id: &str) -> Result<(), String> {
     }
 }
 
-/// A-47: the same refusal for a drop on the file pane.
 fn check_drop_host(host_id: &str) -> Result<(), String> {
     if host_id.starts_with("ssh:") {
         Err("SSH の接続先の worktree にはファイルを置けません".into())
@@ -232,13 +217,10 @@ fn reason(error: CallError) -> String {
     }
 }
 
-// ---- the upload ----
-
 fn is_missing(error: &CallError) -> bool {
     error.detail.starts_with("ENOENT")
 }
 
-/// The parameters every call takes: the worktree by its path, and for a change the host Orca runs it on.
 pub fn worktree_params(path: &str, host_id: Option<&str>, mut params: Value) -> Value {
     params["worktree"] = json!(format!("path:{path}"));
     if let Some(host_id) = host_id {
@@ -247,7 +229,6 @@ pub fn worktree_params(path: &str, host_id: Option<&str>, mut params: Value) -> 
     params
 }
 
-/// Whether the file exists: `files.stat` answers, or says `ENOENT`; any other failure is the upload's.
 async fn exists(rpc: &mut impl Rpc, path: &str, relative: &str) -> Result<bool, String> {
     match rpc
         .call(
@@ -286,7 +267,6 @@ async fn write_chunk(
     .map(|_| ())
 }
 
-/// The first name from `name` that is not in `taken`: `name`, else `{stem} copy{ext}`, `{stem} copy 2{ext}`, and so on (`numbered`).
 fn first_free(taken: &HashSet<String>, name: &str) -> Result<String, String> {
     for n in 0..=COPIES {
         let candidate = numbered(name, n)?;
@@ -297,7 +277,6 @@ fn first_free(taken: &HashSet<String>, name: &str) -> Result<String, String> {
     Err("同じ名前のファイルが多すぎます".into())
 }
 
-/// The names the folder `dir` of the worktree holds, from one `files.readDir` (`.orca/drops/` for A-10; the folder of a drop for A-47). A folder that is not there yet (`ENOENT`) holds none; any other failure is the upload's.
 /// A name taken after this read, or beyond the page of the answer, is refused by `files.commitUpload`, so nothing is overwritten.
 async fn taken_names(rpc: &mut impl Rpc, path: &str, dir: &str) -> Result<HashSet<String>, String> {
     match rpc
@@ -321,8 +300,7 @@ async fn taken_names(rpc: &mut impl Rpc, path: &str, dir: &str) -> Result<HashSe
     }
 }
 
-/// Puts `bytes` in `.orca/drops/` of the worktree at `path` under `name` (checked by `placed_name`), or the first free name of `first_free` (against the one `taken_names` read) when that exists, and gives the absolute path of the file.
-/// `.orca/drops/.gitignore` (`*`) is written first when it is missing, so the files do not show as changes, and a failure of that is ignored. The rest is `place`.
+/// `.orca/drops/.gitignore` (`*`) is written first when it is missing, so the files do not show as changes, and a failure of that is ignored.
 async fn upload(
     rpc: &mut impl Rpc,
     path: &str,
@@ -349,7 +327,6 @@ async fn upload(
     Ok(format!("{}/{DROPS}/{name}", path.trim_end_matches('/')))
 }
 
-/// The path of `name` in the folder `dir` (both from the worktree; its own folder is the empty one).
 fn in_dir(dir: &str, name: &str) -> String {
     if dir.is_empty() {
         name.to_owned()
@@ -401,7 +378,7 @@ async fn place(
     Ok(name)
 }
 
-/// Sends `bytes` to `temporary` and copies it to `relative`; with `replace`, the file that is at `relative` is deleted between the two (`files.delete` makes a path that is not there no error, and a folder of that name is refused, as `recursive` is false).
+/// With `replace`, the file at `relative` is deleted between the two: `files.delete` makes a path that is not there no error, and a folder of that name is refused, as `recursive` is false.
 async fn send_and_commit(
     rpc: &mut impl Rpc,
     path: &str,
@@ -453,20 +430,18 @@ fn random_hex() -> Result<String, String> {
     Ok(random.iter().map(|b| format!("{b:02x}")).collect())
 }
 
-/// The file of `data` (base64) checked: the name it is put under, whether it is an image (by its magic bytes, whatever the name), and the bytes.
 pub fn prepare(name: &str, data: &str) -> Result<(String, bool, Vec<u8>), String> {
     let bytes = decode(data)?;
     let (placed, image) = placed_of(name, &bytes)?;
     Ok((placed, image, bytes))
 }
 
-/// The name the decoded file `bytes` is put under, and whether it is an image.
 pub fn placed_of(name: &str, bytes: &[u8]) -> Result<(String, bool), String> {
     let ext = image_ext(bytes);
     Ok((placed_name(name, ext)?, ext.is_some()))
 }
 
-/// A-9: puts the first prompt of a launch in `.orca/drops/` of the worktree at `path` (one of the target's list, whose host is `host_id`) as a file `prompt-{random}.txt`, on this machine or on the PC of the saved environment `environment`, and gives the absolute path of the file. The launch's command reads the file and deletes it, so the text (which can come from a mail, a message or a Todo) is never typed into a shell. An SSH host takes no file (`check_host`).
+/// The launch's command reads the file and deletes it, so the text (which can come from a mail, a message or a Todo) is never typed into a shell. (A-9)
 pub async fn drop_prompt(
     path: &str,
     host_id: &str,
@@ -487,11 +462,10 @@ pub async fn drop_prompt(
     .await
 }
 
-/// The file of Claude Code's local settings that A-59 (#2031, #2051) puts the folders of `add_dirs` in, from the worktree.
 const SETTINGS_DIR: &str = ".claude";
 const SETTINGS_NAME: &str = "settings.local.json";
 
-/// The text of `.claude/settings.local.json` as Orca's `files.read` answered it: the whole file as UTF-8, or a refusal, so that a file this app cannot read back whole is never written over.
+/// A file this app cannot read back whole is refused, so that it is never written over.
 fn settings_text(answer: &Value) -> Result<String, String> {
     let unreadable = || format!("{SETTINGS_DIR}/{SETTINGS_NAME} を読めないので、書き換えません");
     if answer["truncated"].as_bool() == Some(true) {
@@ -503,7 +477,7 @@ fn settings_text(answer: &Value) -> Result<String, String> {
     }
 }
 
-/// Puts `add_dirs` in `permissions.additionalDirectories` of `.claude/settings.local.json` of the worktree at `path` on the PC that `rpc` talks to (A-59, #2051), as `teammate::write_additional_dirs` does on this Mac: the file is read (a missing one is none, `files.stat`), merged by `teammate::merge_additional_dirs` (the other keys kept, a file that is not a JSON object refused and left as it is), and written over through a temporary file (`place` with `Overwrite`).
+/// The other keys are kept, and a file that is not a JSON object is refused and left as it is (`teammate::merge_additional_dirs`). (A-59, #2051)
 async fn write_additional_dirs(
     rpc: &mut impl Rpc,
     path: &str,
@@ -539,7 +513,6 @@ async fn write_additional_dirs(
     .map(|_| ())
 }
 
-/// A-59 (#2051): `write_additional_dirs` on the PC of the saved environment `environment`, for the worktree at `path` (one that this start made, whose host is `host_id`). An SSH host takes no file (`check_host`).
 pub async fn put_additional_dirs(
     path: &str,
     host_id: &str,
@@ -551,8 +524,7 @@ pub async fn put_additional_dirs(
     write_additional_dirs(&mut connection, path, host_id, add_dirs).await
 }
 
-/// A-10: puts the file `data` (base64) in `.orca/drops/` of the worktree at `path` (one of the target's list read just now) under `name` and answers what the screen types: the absolute path of the file, as `typed_text` writes it for an image and for any other file.
-/// `name` is a value from outside: it must be one file name (`check_name`), and the folder is fixed, so nothing is written outside it. Whether the file is an image is read from its bytes.
+/// `name` is a value from outside: it must be one file name (`check_name`), and the folder is fixed, so nothing is written outside it.
 #[tauri::command]
 pub async fn orca_attach_file(
     path: String,
@@ -585,9 +557,7 @@ pub async fn orca_attach_file(
     typed_text(&file, image)
 }
 
-// ---- A-47: files dropped on the file pane ----
-
-/// `host_of` for a drop (A-47): the worktree at `path` is confirmed against the target's list once and believed for a while after (`worktree_host_cached`, as the reads of A-18 are), because a drop is one call for each of up to 1,000 files and a read of the list starts the CLI; an SSH host is refused.
+/// A drop is one call for each of up to 1,000 files and a read of the list starts the CLI, so the worktree is confirmed against the target's list once and believed for a while after (`worktree_host_cached`, as the reads of A-18 are).
 async fn drop_host(path: &str, environment: Option<&str>) -> Result<String, String> {
     check_path(path)?;
     let (path, environment) = (path.to_owned(), environment.map(str::to_owned));
@@ -599,7 +569,6 @@ async fn drop_host(path: &str, environment: Option<&str>) -> Result<String, Stri
     Ok(host_id)
 }
 
-/// The names of `names` (each one file name, `check_name`; at most `MAX_DROP_NAMES`) that are taken in the folder `dir` of the worktree at `path`, in the order given, each by one `files.stat` (a file or a folder of that name; any failure but `ENOENT` is the call's).
 async fn taken_among(
     rpc: &mut impl Rpc,
     path: &str,
@@ -615,14 +584,13 @@ async fn taken_among(
     Ok(taken)
 }
 
-/// Makes the folder `dir` (not the worktree's own) and the folders on the way that are missing, one `files.createDir` for each; one that is there is no failure.
 async fn make_dir(rpc: &mut impl Rpc, path: &str, host_id: &str, dir: &str) -> Result<(), String> {
     make_parents(rpc, path, host_id, &format!("{dir}/"))
         .await
         .map(|_| ())
 }
 
-/// A-47: which of `names` the folder `dir` of the worktree at `path` (one of the target's list; `dir` is from the worktree, empty for its own folder) holds already, for the question the screen asks before a drop. The path is checked as A-18's paths are (`check_written`: nothing outside the worktree, no `.` or `..`), and each name as A-10's are (`check_name`). It reads only.
+/// The path is checked as A-18's paths are (`check_written`: nothing outside the worktree, no `.` or `..`), and each name as A-10's are (`check_name`).
 #[tauri::command]
 pub async fn orca_drop_taken(
     path: String,
@@ -645,7 +613,6 @@ pub async fn orca_drop_taken(
     taken_among(&mut connection, &path, &dir, &names).await
 }
 
-/// A-47: makes the folder `dir` of the worktree at `path` (checked by `check_written`, never empty), with the folders on the way, and does nothing when it is there.
 #[tauri::command]
 pub async fn orca_drop_dir(
     path: String,
@@ -658,7 +625,7 @@ pub async fn orca_drop_dir(
     make_dir(&mut connection, &path, &host_id, &dir).await
 }
 
-/// A-47: puts the file `data` (base64, at most 20 MiB, and an empty one is a file) under `name` in the folder `dir` of the worktree at `path` (one of the target's list; `dir` is from the worktree, empty for its own folder) and answers its path from the worktree. `on_taken` says what a name that is there gets (`place`). `name` (`check_name`) and `dir` (`check_written`) are values from outside, so nothing is written outside the worktree, and a file is never named by what its bytes are.
+/// `name` (`check_name`) and `dir` (`check_written`) are values from outside, so nothing is written outside the worktree, and a file is never named by what its bytes are.
 #[tauri::command]
 pub async fn orca_drop_file(
     path: String,
@@ -704,7 +671,6 @@ mod tests {
         }
     }
 
-    /// Orca's side of the calls: the files it has, the calls it was given, and the calls that fail (the method, which call of it counting from 0, and the error it gives).
     #[derive(Default)]
     struct Fake {
         files: HashSet<String>,
@@ -817,7 +783,6 @@ mod tests {
         let (name, image, bytes) = prepare("photo.jpeg", &png).unwrap();
         assert_eq!((name.as_str(), image), ("photo.jpeg", true));
         assert_eq!(bytes.len(), 12);
-        // A file of any other kind is taken, whatever its name says.
         for (name, data, want) in [
             ("notes.txt", &b"hello"[..], "notes.txt"),
             ("fake.png", b"<svg/>", "fake.png"),
@@ -831,7 +796,6 @@ mod tests {
                 (want, false, data)
             );
         }
-        // An image whose name has no extension gets the one of its kind.
         assert_eq!(prepare("image", &png).unwrap().0, "image.png");
         assert_eq!(prepare(".shot", &png).unwrap().0, ".shot.png");
         assert_eq!(prepare("a.b", &png).unwrap().0, "a.b");
@@ -889,7 +853,6 @@ mod tests {
             check_name(&"a".repeat(NAME_MAX + 1)).unwrap_err(),
             NAME_TOO_LONG
         );
-        // The extension added to an image may not push the name past the limit.
         let long = "a".repeat(NAME_MAX);
         assert!(placed_name(&long, Some("png")).is_err());
         assert_eq!(placed_name(&long, None).unwrap(), long);
@@ -945,7 +908,6 @@ mod tests {
             assert!(name.len() <= NAME_MAX);
             assert!(name.ends_with(".txt"));
         }
-        // An extension that leaves no room for a stem is refused.
         let ext = format!("a.{}", "b".repeat(NAME_MAX - 3));
         assert_eq!(numbered(&ext, 0).unwrap(), ext);
         assert_eq!(numbered(&ext, 1).unwrap_err(), NAME_TOO_LONG);
@@ -965,7 +927,6 @@ mod tests {
             escape_path("/a\"b'c`d$e;f&g|h<i>j(k)l{m}n[o]p*q?r!s#t\\u/x.png"),
             "/a\\\"b\\'c\\`d\\$e\\;f\\&g\\|h\\<i\\>j\\(k\\)l\\{m\\}n\\[o\\]p\\*q\\?r\\!s\\#t\\\\u/x.png"
         );
-        // Characters that are not special stay: `~`, `=`, `%`, `,`, `@`, `+`, `:` and non-ASCII.
         assert_eq!(escape_path("/~=%,@+:/é.png"), "/~=%,@+:/é.png");
     }
 
@@ -1004,7 +965,6 @@ mod tests {
                 bracketed: false
             }
         );
-        // Each ends with exactly one blank.
         assert!(image.text.ends_with("png ") && !image.text.ends_with("  "));
         assert!(file.text.ends_with("' ") && !file.text.ends_with("  "));
         for image in [true, false] {
@@ -1046,7 +1006,6 @@ mod tests {
     #[tokio::test]
     async fn a_new_file_is_sent_in_chunks_and_committed_and_the_temporary_file_goes() {
         let mut fake = Fake::default();
-        // Two full chunks and one byte.
         let bytes = vec![7u8; CHUNK * 2 + 1];
         let file = run(&mut fake, &bytes).await.unwrap();
         assert_eq!(file, "/work/a/.orca/drops/shot.png");
@@ -1064,7 +1023,6 @@ mod tests {
             ]
         );
         let call = |n: usize| &fake.calls[n].1;
-        // The ignore file first, `*` and a newline, a new file.
         assert_eq!(call(0)["relativePath"], ".orca/drops/.gitignore");
         assert_eq!(call(0)["worktree"], "path:/work/a");
         assert!(call(0).get("expectedExecutionHostId").is_none());
@@ -1080,7 +1038,6 @@ mod tests {
         assert_eq!(call(2)["relativePath"], ".orca/drops");
         assert_eq!(call(2)["worktree"], "path:/work/a");
         assert_eq!(call(2)["limit"], LIST_LIMIT);
-        // Chunks of the temporary file: the first creates it, the others append.
         let temporary = ".orca/drops/.orca-upload-r4nd";
         let sizes: Vec<(usize, bool)> = (3..6)
             .map(|n| {
@@ -1136,7 +1093,6 @@ mod tests {
     #[tokio::test]
     async fn a_failed_write_of_the_ignore_file_is_ignored() {
         let mut fake = Fake::default();
-        // The first write is the ignore file: only that one fails, and the image goes on.
         fake.fail.push((
             "files.writeBase64Chunk",
             0,
@@ -1234,7 +1190,6 @@ mod tests {
             first_free(&taken(&["a.png", "a copy.png"]), "a.png").unwrap(),
             "a copy 2.png"
         );
-        // A gap is filled: the first free one, not the one after the last.
         assert_eq!(
             first_free(&taken(&["a.png", "a copy 2.png"]), "a.png").unwrap(),
             "a copy.png"
@@ -1269,7 +1224,6 @@ mod tests {
             .unwrap();
         assert_eq!(file, format!("/work/a/.orca/drops/{name}"));
         for (m, params) in &fake.calls {
-            // The read of the folder names the folder itself.
             if m == "files.readDir" {
                 assert_eq!(params["relativePath"], ".orca/drops");
                 continue;
@@ -1368,8 +1322,6 @@ mod tests {
         assert_ne!(a, b);
     }
 
-    // ---- A-47: files dropped on the file pane ----
-
     async fn put(
         fake: &mut Fake,
         dir: &str,
@@ -1419,7 +1371,6 @@ mod tests {
             call_of(&fake, "files.commitUpload", 0)["finalRelativePath"],
             "src/ui/a.txt"
         );
-        // No ignore file is made outside `.orca/drops/`.
         assert!(!methods(&fake).contains(&"files.stat"));
     }
 
@@ -1443,7 +1394,6 @@ mod tests {
 
     #[tokio::test]
     async fn a_taken_name_gets_a_copy_name_in_that_folder_only() {
-        // `a.txt` of another folder does not count.
         let mut fake = with_files(&["src/a.txt", "other/a.txt", "other/a copy.txt"]);
         assert_eq!(
             put(&mut fake, "src", "a.txt", OnTaken::Copy).await.unwrap(),
@@ -1453,7 +1403,6 @@ mod tests {
             call_of(&fake, "files.commitUpload", 0)["finalRelativePath"],
             "src/a copy.txt"
         );
-        // Nothing is deleted but the temporary file.
         assert_eq!(
             call_of(&fake, "files.delete", 0)["relativePath"],
             "src/.orca-upload-r4nd"
@@ -1521,7 +1470,6 @@ mod tests {
     #[tokio::test]
     async fn a_failed_delete_of_the_old_file_stops_the_overwrite_before_the_commit() {
         let mut fake = with_files(&["src/a.txt"]);
-        // The first delete is the old file's, the second the temporary file's.
         fake.fail.push((
             "files.delete",
             0,
@@ -1550,13 +1498,11 @@ mod tests {
         );
         assert_eq!(methods(&fake), ["files.stat"; 3]);
         assert_eq!(call_of(&fake, "files.stat", 1)["relativePath"], "d/c.txt");
-        // The worktree's own folder.
         let mut fake = with_files(&["c.txt"]);
         assert_eq!(
             taken_among(&mut fake, "/work/a", "", &names).await.unwrap(),
             ["c.txt"]
         );
-        // A stat that fails for another reason is the call's failure.
         let mut fake = Fake::default();
         fake.fail.push((
             "files.stat",
@@ -1572,7 +1518,6 @@ mod tests {
     #[tokio::test]
     async fn a_folder_is_made_level_by_level_and_one_that_is_there_is_no_failure() {
         let mut fake = Fake::default();
-        // The first level is there already.
         fake.fail.push((
             "files.createDir",
             0,
@@ -1650,7 +1595,6 @@ mod tests {
                 "{dir:?}"
             );
         }
-        // The worktree's own folder is no folder to make.
         assert!(orca_drop_dir("/work/a".into(), String::new(), None)
             .await
             .is_err());
@@ -1697,10 +1641,8 @@ mod tests {
     fn a_drop_takes_a_file_of_no_bytes_and_a_pasted_one_does_not() {
         assert_eq!(decode_bytes("", true).unwrap(), Vec::<u8>::new());
         assert_eq!(decode_bytes("", false).unwrap_err(), "ファイルを読めません");
-        // A-10's own checks are the same as before.
         assert!(decode("").is_err());
         assert!(prepare("empty.txt", "").is_err());
-        // Anything else that is wrong is wrong for a drop too.
         assert!(decode_bytes("not base64!", true).is_err());
         assert!(decode_bytes(&"A".repeat(MAX_FILE / 3 * 4 + 12), true)
             .unwrap_err()
@@ -1793,7 +1735,6 @@ mod tests {
         assert!(serde_json::from_value::<OnTaken>(json!("skip")).is_err());
     }
 
-    /// Orca's side of the settings file of a worktree (#2051): the text it holds, the calls it was given and what was written to a temporary file.
     #[derive(Default)]
     struct Settings {
         existing: Option<String>,
@@ -1827,7 +1768,6 @@ mod tests {
 
     #[tokio::test]
     async fn the_folders_are_put_in_the_settings_of_a_worktree_of_a_saved_environment() {
-        // No file yet: the folder `.claude` is made and the file is written through a temporary name over the final one.
         let mut orca = Settings::default();
         write_additional_dirs(&mut orca, "/srv/a", "local", &dirs(&["/srv/data"]))
             .await
@@ -1860,7 +1800,6 @@ mod tests {
             .as_str()
             .unwrap()
             .starts_with(".claude/.orca-upload-"));
-        // Every write names the worktree and the host it runs on.
         for (method, params) in &orca.calls {
             assert_eq!(params["worktree"], "path:/srv/a", "{method}");
             if method != "files.stat" && method != "files.read" {
@@ -1897,7 +1836,6 @@ mod tests {
     #[tokio::test]
     async fn a_settings_file_that_cannot_be_read_back_whole_is_left_as_it_is() {
         for orca in [
-            // Not a JSON object, a `permissions` of another kind, and a text Orca cut or decoded with a replacement character.
             Settings {
                 existing: Some("[1]".to_owned()),
                 ..Settings::default()

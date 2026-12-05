@@ -1,8 +1,6 @@
-//! The favorite tables of the database part of the Orca screen (A-52, #1539): the tables that a project shows above the tree of connections.
-//!
-//! They are in `database-favorites.json` (version 1) in the app config directory, written through `write_atomic`, under the place of the project (`None` for this machine, else the name of the saved environment) and its key in Orca's list, the key that `lsp-settings.json` (A-34) and `jira-connections.json` (J-1) use.
-//! A project holds its favorites in the order they were added, each as the connection, the database and the table, all three texts that this module only checks and keeps: whether the connection or the table still exists is the screen's to decide, so a favorite of a connection that is gone stays in the file.
-//! A text that is empty or too long, a control character, and a hundred and first favorite of a project are refused with a message, and nothing is written then. A file that cannot be read is an error and is never replaced, so a save does not wipe it.
+//! Keyed by the place of the project and its key in Orca's list, the key that `lsp-settings.json` (A-34) and `jira-connections.json` (J-1) use.
+//! The connection, the database and the table are only checked and kept here: whether they still exist is the screen's to decide, so a favorite of a connection that is gone stays in the file.
+//! A file that cannot be read is an error and is never replaced, so a save does not wipe it.
 
 use std::{path::Path, sync::Mutex};
 
@@ -15,16 +13,13 @@ use crate::{accounts::write_atomic, auth::config_dir};
 
 const FILE: &str = "database-favorites.json";
 const VERSION: u32 = 1;
-/// The most favorites of one project.
 const MAX_FAVORITES: usize = 100;
-/// The longest connection, database or table, in characters.
 const MAX_TEXT: usize = 256;
-/// The longest environment or project key, in characters (the same limit as the other files keyed by project).
+/// The same limit as the other files keyed by project.
 const MAX_PLACE: usize = 4096;
 /// The file is read and written in turn by the commands of the screen, which may overlap.
 static LOCK: Mutex<()> = Mutex::new(());
 
-/// A favorite table: `connection` is the id of the saved connection (D-1), `database` the database under it and `table` the table (D-3).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -34,14 +29,13 @@ pub struct DatabaseFavorite {
     pub table: String,
 }
 
-/// What `database-favorites.json` holds.
 #[derive(Serialize, Deserialize, Debug, PartialEq)]
 struct Store {
     version: u32,
     projects: Vec<ProjectFavorites>,
 }
 
-/// The favorites of the project `project` of `environment`; never saved empty.
+/// Never saved empty.
 #[derive(Serialize, Deserialize, Debug, PartialEq)]
 struct ProjectFavorites {
     environment: Option<String>,
@@ -84,7 +78,6 @@ fn store(dir: &Path, store: &Store) -> Result<(), String> {
     write_atomic(dir, FILE, &text)
 }
 
-/// A text that is a key or a name: not empty, not longer than `limit` characters, with no control character.
 fn check_text(what: &str, text: &str, limit: usize) -> Result<(), String> {
     if text.is_empty() || text.chars().count() > limit || text.chars().any(char::is_control) {
         return Err(format!("{what}が正しくありません"));
@@ -92,7 +85,6 @@ fn check_text(what: &str, text: &str, limit: usize) -> Result<(), String> {
     Ok(())
 }
 
-/// The key of a project as a command is given it, and the favorite.
 fn check(
     environment: Option<&str>,
     project: &str,
@@ -107,7 +99,7 @@ fn check(
     check_text("テーブル", &favorite.table, MAX_TEXT)
 }
 
-/// The favorites of the project `project` of `environment`, in the order they were added; none when nothing is saved for it. The key is not checked: a key that nothing was saved under has none.
+/// The key is not checked: a key that nothing was saved under has none.
 fn favorites_of(
     dir: &Path,
     environment: Option<&str>,
@@ -121,7 +113,7 @@ fn favorites_of(
         .unwrap_or_default())
 }
 
-/// Adds `favorite` after the others of the project (`on`; one that is there already stays where it is), or takes it away (not `on`; one that is not there changes nothing), and answers the favorites as saved. The read and the write are under one lock so that two changes do not lose each other, and nothing is written when the change is refused or changes nothing.
+/// The read and the write are under one lock so that two changes do not lose each other, and nothing is written when the change is refused or changes nothing.
 fn set_favorite(
     dir: &Path,
     environment: Option<&str>,
@@ -168,7 +160,6 @@ fn set_favorite(
     Ok(favorites)
 }
 
-/// The favorite tables of the project `project` of `environment` (`None`: this machine), in the order they were added.
 #[tauri::command]
 pub async fn database_favorites(
     app: AppHandle,
@@ -184,7 +175,6 @@ pub async fn database_favorites(
     .map_err(|e| e.to_string())?
 }
 
-/// Adds a table to the favorites of a project (`on`) or takes it away, and answers the favorites as saved.
 #[tauri::command]
 pub async fn database_favorite_set(
     app: AppHandle,
@@ -332,7 +322,6 @@ mod tests {
         assert_eq!(favorites_of(&dir, Some("pc"), "p").unwrap(), vec![c]);
         assert_eq!(favorites_of(&dir, Some("other"), "p").unwrap(), vec![d]);
         assert_eq!(favorites_of(&dir, Some("pc"), "q").unwrap(), vec![]);
-        // Taking one away from a project leaves the same table of another project.
         set_favorite(&dir, Some("pc"), "p", a.clone(), true).unwrap();
         set_favorite(&dir, None, "p", a.clone(), false).unwrap();
         assert_eq!(favorites_of(&dir, None, "p").unwrap(), vec![]);
@@ -365,7 +354,6 @@ mod tests {
             }
         }
         assert!(!dir.join(FILE).exists());
-        // A value at the limit is taken.
         let longest = "あ".repeat(MAX_TEXT);
         set_favorite(&dir, None, "p", fav("c", &longest, "t"), true).unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
@@ -382,10 +370,8 @@ mod tests {
         assert!(err.contains("100"), "{err}");
         assert_eq!(std::fs::read_to_string(dir.join(FILE)).unwrap(), text);
         assert_eq!(favorites_of(&dir, None, "p").unwrap().len(), MAX_FAVORITES);
-        // One that is there already is not a new one, and another project has its own count.
         set_favorite(&dir, None, "p", fav("c", "db", "t0"), true).unwrap();
         set_favorite(&dir, None, "q", fav("c", "db", "over"), true).unwrap();
-        // Taking one away makes room.
         set_favorite(&dir, None, "p", fav("c", "db", "t0"), false).unwrap();
         set_favorite(&dir, None, "p", fav("c", "db", "over"), true).unwrap();
         std::fs::remove_dir_all(&dir).unwrap();

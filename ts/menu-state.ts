@@ -1,12 +1,9 @@
-// Which screens of the side menu are on (A-5, A-50), and the work that runs for a screen only while it is on (#680).
-// `ts/nav.ts` hands the saved list to `applyMenu` when it is read and each time the menu tab saves one. A part registered with `whileOn` starts when its screen is on (once the list has been read, so an off screen never starts) and stops when the screen goes off.
-// The inbox cannot be turned off, so no part of it is registered here.
+// A part registered with `whileOn` starts only once the list has been read, so an off screen never starts. The inbox cannot be turned off, so no part of it is registered here (A-5, A-50, #680).
 import type { MenuEntry } from "./bindings/MenuEntry";
 import type { MenuScreen } from "./bindings/MenuScreen";
 
 const SCREENS: MenuScreen[] = ["mail", "calendar", "todo", "slack", "orca", "database"];
 
-// The screens that are on. Every screen until the saved list has been read.
 let on = new Set<MenuScreen>(SCREENS);
 let read = false;
 
@@ -30,14 +27,12 @@ function settle(part: Part) {
   else part.stop();
 }
 
-// Registers work for `screen`: `start` runs when the screen is on (after the saved list is read, and each time it is turned on again), `stop` when it is turned off.
 export function whileOn(screen: MenuScreen, start: () => void, stop: () => void) {
   const part: Part = { screen, start, stop, running: null };
   parts.push(part);
   settle(part);
 }
 
-// Runs `run` every `ms` while `screen` is on, and not at all while it is off.
 export function everyWhileOn(screen: MenuScreen, run: () => void, ms: number) {
   let timer: number | null = null;
   whileOn(
@@ -52,7 +47,6 @@ export function everyWhileOn(screen: MenuScreen, run: () => void, ms: number) {
   );
 }
 
-// Takes the list as it is now (Rust's answer, or every screen on when it could not be read) and starts and stops the parts that it changes.
 export function applyMenu(items: MenuEntry[]) {
   on = new Set(items.filter((entry) => entry.enabled).map((entry) => entry.screen));
   on.add("mail");
@@ -60,5 +54,4 @@ export function applyMenu(items: MenuEntry[]) {
   for (const part of parts) settle(part);
 }
 
-// The list when the saved one cannot be read: every screen on, as the first values are.
 export const everyScreenOn = (): MenuEntry[] => SCREENS.map((screen) => ({ screen, enabled: true }));

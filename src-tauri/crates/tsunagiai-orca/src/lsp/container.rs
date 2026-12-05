@@ -1,6 +1,4 @@
-//! A-34: starting the container of the service that a language server runs in, when it does not run (the state `containerDown`).
-//!
-//! The app never starts a container by itself: this runs only when the owner presses 「コンテナを起動」. The way of the server of the language named in the call is read from the worktree again (`lsp::plan_for`, the settings of the server applied) and the command is `docker compose up -d {service}`, run in the worktree by the route the server is started by (`run_on`): this machine's `/bin/sh -c`, or, for a saved environment, the ssh in front. Only the method `compose` has a container; any other method, even with a `command` in the settings, is an error before anything is run. The screen starts the server again once this has ended.
+//! The app never starts a container by itself: this runs only when the owner presses 「コンテナを起動」. The way of the server is read from the worktree again (`lsp::plan_for`, the settings applied). Only the method `compose` has a container; any other method, even with a `command` in the settings, is an error before anything is run. The screen starts the server again once this has ended.
 
 use std::{path::Path, time::Duration};
 
@@ -24,7 +22,6 @@ const UP_OUTPUT: usize = 4096;
 const NO_CONTAINER: &str = "コンテナを起動する方法が見つかりません";
 const NOT_UP: &str = "コンテナを起動できません";
 
-/// The command, run in the worktree, that starts the container of the service the server runs in: `docker compose up -d {service}`, with the service quoted. Only for the method `compose` with a service.
 fn up_command(launch: &LspLaunch) -> Result<String, String> {
     match (launch.method, launch.service.as_deref()) {
         (LspMethod::Compose, Some(service)) => {
@@ -34,7 +31,7 @@ fn up_command(launch: &LspLaunch) -> Result<String, String> {
     }
 }
 
-/// Whether `docker compose up -d` ended well; else its message, with the last line of what it printed (ssh's own failure is told as a failed connection).
+/// ssh's own failure is told as a failed connection.
 fn up_result(ran: &Ran) -> Result<(), String> {
     if ran.code == Some(0) {
         Ok(())
@@ -43,7 +40,6 @@ fn up_result(ran: &Ran) -> Result<(), String> {
     }
 }
 
-/// Starts the container of the server of the language `server` for the worktree `worktree` of the project `project` of `environment`. `read` runs the commands that decide the way (as `lsp::launches_for` does) and `up` runs the start; each is given the route, the worktree, the command and the most bytes to keep.
 fn start_container(
     dir: &Path,
     environment: Option<&str>,
@@ -58,7 +54,6 @@ fn start_container(
     up_result(&up(&planned.route, worktree, &command, UP_OUTPUT)?)
 }
 
-/// `run_on` with the time that a start of a container is given.
 fn run_up(route: &Route, worktree: &str, command: &str, limit: usize) -> Result<Ran, String> {
     let control = match route {
         Route::Local => None,
@@ -68,7 +63,7 @@ fn run_up(route: &Route, worktree: &str, command: &str, limit: usize) -> Result<
     run_process(&spawn.program, &spawn.args, Vec::new(), limit, UP_TIMEOUT)
 }
 
-/// Starts the container of the service that the server `server` runs in for `worktree` of the project `project` of `environment` (`None`: this machine): `docker compose up -d {service}` (A-34). The server is not started here.
+/// The server is not started here (A-34).
 #[tauri::command]
 pub async fn lsp_container_start(
     app: AppHandle,
@@ -139,8 +134,6 @@ mod tests {
         .to_string()
     }
 
-    // ---- the command ----
-
     #[test]
     fn the_container_of_the_service_is_started_detached() {
         assert_eq!(
@@ -174,8 +167,6 @@ mod tests {
             Err(NO_CONTAINER.into())
         );
     }
-
-    // ---- the end of the command ----
 
     #[test]
     fn a_command_that_ended_well_is_done() {
@@ -211,9 +202,7 @@ mod tests {
         assert!(err.starts_with("接続できません"), "{err}");
     }
 
-    // ---- the whole start ----
-
-    /// Saves the one ruby-lsp that these tests start the container of (a repository with nothing saved has no server, #1243).
+    /// A repository with nothing saved has no server (#1243).
     fn save_ruby(dir: &std::path::Path) {
         set_settings(
             dir,

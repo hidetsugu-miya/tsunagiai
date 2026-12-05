@@ -1,7 +1,4 @@
-//! A-34: finding the language servers that a worktree can have, from the table of the languages the app knows (the files that mark a language, and the commands of its servers).
-//!
-//! One read of the worktree answers all of it: a script of `sh` that prints a line for each mark file that is there (`mark {file}`), for each command of the table that exists (`have {command}`: `command -v` on the host, or the file of `node_modules/.bin`) and for each line of the `Gemfile.lock` that holds `ruby-lsp` (`lock {line}`). It is run in the worktree on the route of the project (this machine, or the ssh in front), and, when a service of compose mounts the worktree, again by `docker compose exec -T` in the service, where the server would run (the container that does not run is told as `containerDown`). What the script printed is read by `parse_probe` and `found_from`, which are pure.
-//! The start of a server of a language whose settings hold no `command` uses the same table and the same script (`auto_command`), without the marks.
+//! One read of the worktree answers all of it, by a script of `sh` run in the worktree on the route of the project. When a service of compose mounts the worktree, it is run again by `docker compose exec -T` in the service, where the server would run (the container that does not run is told as `containerDown`). The start of a server of a language whose settings hold no `command` uses the same table and script (`auto_command`), without the marks.
 
 use std::collections::HashMap;
 
@@ -25,14 +22,13 @@ const NOT_PROBED: &str = "言語サーバーを調べられません";
 const TOO_LARGE: &str = "言語サーバーの調べが大きすぎます";
 const NOT_UTF8: &str = "言語サーバーの調べが UTF-8 ではありません";
 
-/// A server of the table: `name` is how the screen calls it, `probe` the test (a shell condition, run in the worktree) that the command exists, none when it is not tested (ruby-lsp: the `Gemfile.lock` says it), and `command` what is run to start it.
+/// `probe` is none when the command is not tested (ruby-lsp: the `Gemfile.lock` says it).
 pub struct Tool {
     pub name: &'static str,
     pub probe: Option<&'static str>,
     pub command: &'static str,
 }
 
-/// A language of the table: its `title` (how the screen calls it), the files whose presence says that the worktree has it, and its servers in the order they are tried.
 pub struct Known {
     pub language: &'static str,
     pub title: &'static str,
@@ -53,7 +49,6 @@ const TYPESCRIPT_SERVERS: &[Tool] = &[
     },
 ];
 
-/// The table (A-34), in the order the screen shows it. A ruby-lsp that the `Gemfile.lock` lists is the mark of ruby; the other languages are marked by their files.
 pub const TABLE: &[Known] = &[
     Known {
         language: RUBY,
@@ -116,28 +111,24 @@ pub const TABLE: &[Known] = &[
     },
 ];
 
-/// The row of the table for `language`.
 pub fn known(language: &str) -> Option<&'static Known> {
     TABLE.iter().find(|known| known.language == language)
 }
 
-/// How the screen calls a language: the title of the table (`Ruby`, `TypeScript`), else the name of A-21 as it is.
 fn title_of(language: &str) -> &str {
     known(language).map_or(language, |known| known.title)
 }
 
 impl Known {
-    /// The name the screen gives the server of this language when its settings have none: the name of the first server of the table.
     pub fn default_name(&self) -> &'static str {
         self.tools[0].name
     }
 
-    /// Whether the command has to be looked for (a server with no `probe` has the one command, and nothing is asked of the worktree).
     fn needs_probe(&self) -> bool {
         self.tools.iter().any(|tool| tool.probe.is_some())
     }
 
-    /// The server to start, from what the place answered: the first of the table that exists there. In a container that does not run nothing can be asked, so the first one is taken, and the start says that the container is down.
+    /// In a container that does not run nothing can be asked, so the first one is taken, and the start says that the container is down.
     fn pick(&self, reach: &Reach) -> Option<&'static Tool> {
         match reach {
             Reach::Down => self.tools.first(),
@@ -148,14 +139,12 @@ impl Known {
     }
 }
 
-/// Where a server is looked for and run: on the host of the worktree, or in a service of compose with the path the worktree has there.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Place {
     Host,
     Compose { service: String, mount: String },
 }
 
-/// What the script printed.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Probe {
     marks: Vec<String>,
@@ -163,14 +152,13 @@ pub struct Probe {
     lock: String,
 }
 
-/// What a place answered: the container does not run (`Down`), or the script ran.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Reach {
     Down,
     Up(Probe),
 }
 
-/// The script, for `sh -c`, that prints what `parse_probe` reads. With `marks` it also tells which mark files are there and the lines of the `Gemfile.lock` that hold ruby-lsp. Only text of the table is in it.
+/// Only text of the table is in it.
 fn probe_script(marks: bool) -> String {
     let mut parts: Vec<String> = Vec::new();
     if marks {
@@ -203,7 +191,6 @@ fn probe_script(marks: bool) -> String {
     format!("{{ {}; true; }}", parts.join("; "))
 }
 
-/// What the script printed, as `Probe`. A line it does not know is left out.
 fn parse_probe(text: &str) -> Probe {
     let mut probe = Probe::default();
     for line in text.lines() {
@@ -220,7 +207,7 @@ fn parse_probe(text: &str) -> Probe {
     probe
 }
 
-/// Whether the standard error of `docker compose exec` says that the Docker daemon cannot be reached (`Cannot connect to the Docker daemon`, `Is the docker daemon running?`): nothing runs then, as with a container that is down. Only the last line is read, as `container_down` does.
+/// Matches `Cannot connect to the Docker daemon` and `Is the docker daemon running?`: nothing runs then, as with a container that is down. Only the last line is read, as `container_down` does.
 fn docker_unreachable(stderr: &str) -> bool {
     let last = stderr
         .lines()
@@ -231,7 +218,6 @@ fn docker_unreachable(stderr: &str) -> bool {
     last.contains("cannot connect to the docker daemon") || last.contains("docker daemon running")
 }
 
-/// Runs the script in `place`: `run` runs a command in the worktree on its route. A container that does not run is `Reach::Down`; any other failure is an error.
 pub fn probe(
     run: &mut impl FnMut(&str, usize) -> Result<Ran, String>,
     place: &Place,
@@ -263,7 +249,7 @@ pub fn probe(
     Ok(Reach::Up(parse_probe(&text)))
 }
 
-/// The command that starts the server of `settings` when its settings have none, as the table says (without the `docker compose exec` in front, which `resolve` puts on): none for a language that is not in the table, for a way that is not decided (`Launch::Unavailable`), and when the settings have a command. `cache` keeps what each place answered, so that servers of one worktree ask it once.
+/// The command has no `docker compose exec` in front: `resolve` puts it on. `cache` keeps what each place answered, so that servers of one worktree ask it once.
 pub fn auto_command(
     run: &mut impl FnMut(&str, usize) -> Result<Ran, String>,
     launch: &Launch,
@@ -299,9 +285,6 @@ pub fn auto_command(
         .map(|tool| tool.command.to_owned()))
 }
 
-// ---- what the screen gets ----
-
-/// Where the server found would run: on the host, or in a service of compose.
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -311,7 +294,6 @@ pub enum LspFoundPlace {
     Compose { service: String },
 }
 
-/// What was found for a language: `found` (a server of the table exists there), `missing` (the language is in the worktree and no server of the table is), `containerDown` (the service that mounts the worktree does not run, so nothing could be asked).
 #[derive(Serialize, Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -322,7 +304,6 @@ pub enum LspFoundState {
     ContainerDown,
 }
 
-/// A language that the worktree has, with the server the table gives it: its `name`, the `command` to run in the worktree (with the `docker compose exec` in front when it runs in a service; none unless `found`), the `place` it runs in and the `mount`, the path that the worktree has there (the worktree's own path on the host).
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -337,7 +318,6 @@ pub struct LspFound {
     pub state: LspFoundState,
 }
 
-/// How the screen draws the card of a language (A-34): its `title` and the `icon`, the name of one of the files of `src/vendor/jetbrains-icons/` (none: the screen keeps its own line drawing).
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -349,7 +329,6 @@ pub struct LspLanguageLook {
     pub icon: Option<String>,
 }
 
-/// The look of each of `languages`, in their order.
 fn looks_of(languages: Vec<String>) -> Vec<LspLanguageLook> {
     languages
         .into_iter()
@@ -361,13 +340,11 @@ fn looks_of(languages: Vec<String>) -> Vec<LspLanguageLook> {
         .collect()
 }
 
-/// The look of every language of A-21 (each once, sorted, `plaintext` too): the cards of the language servers draw a language by it. Read once with the settings.
 #[tauri::command]
 pub fn lsp_language_looks() -> Vec<LspLanguageLook> {
     looks_of(crate::orca_language::languages())
 }
 
-/// Whether `known` is in the worktree: ruby by a `Gemfile.lock` that lists ruby-lsp, the others by one of their files.
 fn marked(known: &Known, host: &Probe) -> bool {
     if known.language == RUBY {
         has_ruby_lsp(&host.lock)
@@ -379,7 +356,7 @@ fn marked(known: &Known, host: &Probe) -> bool {
     }
 }
 
-/// The languages of the table that the worktree has (`host`: what the script printed on the host) and the server each has. The servers run in the first service of `compose` (the services that mount the worktree) when there is one, and `container` is what that service answered; else on the host. The marks are the files of the worktree, which the service mounts, so they are read once, on the host.
+/// The servers run in the first service of `compose` when there is one, else on the host. The marks are the files of the worktree, which the service mounts, so they are read once, on the host.
 pub fn found_from(
     worktree: &str,
     compose: &[LspCandidate],
@@ -435,7 +412,6 @@ pub fn found_from(
         .collect()
 }
 
-/// The languages that `worktree` of the project `project` of `environment` has, and the server each could have, read from the worktree by `run` (a route, a command, its folder and the most bytes to keep): the compose configuration, the script on the host, and, when a service mounts the worktree, the script in it.
 pub fn detect_with(
     dir: &std::path::Path,
     environment: Option<&str>,
@@ -475,7 +451,7 @@ pub fn detect_with(
     Ok(found_from(worktree, &services, &host, container.as_ref()))
 }
 
-/// The languages of the worktree (A-34) and the server of the table for each, read from the worktree just now, on this machine or through the ssh host of the project's settings. A language that the worktree does not show is not answered.
+/// Read from the worktree just now, on this machine or through the ssh host of the project's settings.
 #[tauri::command]
 pub async fn lsp_detect(
     app: AppHandle,
@@ -529,8 +505,6 @@ mod tests {
     fn language_of<'a>(found: &'a [LspFound], language: &str) -> &'a LspFound {
         found.iter().find(|f| f.language == language).unwrap()
     }
-
-    // ---- the table ----
 
     #[test]
     fn every_language_of_the_table_is_a_language_of_a21_with_a_name_and_a_mark() {
@@ -597,7 +571,6 @@ mod tests {
         ] {
             assert!(script.contains(&format!("'have {command}'")), "{command}");
         }
-        // A command shared by two languages is asked once.
         assert_eq!(
             script
                 .matches("'have typescript-language-server --stdio'")
@@ -605,13 +578,10 @@ mod tests {
             1
         );
         assert!(script.starts_with("{ ") && script.ends_with("; true; }"));
-        // Without the marks it asks about the commands only.
         let tools = probe_script(false);
         assert!(!tools.contains("mark ") && !tools.contains("Gemfile.lock"));
         assert!(tools.contains("'have gopls'"));
     }
-
-    // ---- what the script printed ----
 
     #[test]
     fn the_lines_of_the_script_are_read_and_the_others_are_left_out() {
@@ -628,8 +598,6 @@ mod tests {
         );
         assert_eq!(parse_probe(""), Probe::default());
     }
-
-    // ---- what is found ----
 
     #[test]
     fn a_language_is_found_by_its_mark_and_the_first_command_of_the_table_that_the_host_has() {
@@ -656,7 +624,6 @@ mod tests {
             language_of(&found, "javascript").command.as_deref(),
             Some("typescript-language-server --stdio")
         );
-        // The command of node_modules comes first, and python takes the first of its two that exists.
         let host = probe_of(
             &["package.json", "requirements.txt"],
             &[
@@ -731,7 +698,6 @@ mod tests {
             language_of(&found, "ruby").command.as_deref(),
             Some("docker compose exec -T -w /app app bundle exec ruby-lsp")
         );
-        // What the host has is not what the service has.
         let host_has = probe_of(&["Cargo.toml"], &["rust-analyzer"], "");
         let none = Reach::Up(Probe::default());
         let found = found_from(WT, &services, &host_has, Some(&none));
@@ -779,8 +745,6 @@ mod tests {
             json!({"kind": "host"})
         );
     }
-
-    // ---- reading the worktree ----
 
     fn temp_dir(name: &str) -> PathBuf {
         let dir =
@@ -862,7 +826,6 @@ mod tests {
         assert!(docker_unreachable("Is the docker daemon running?\n\n"));
         assert!(!docker_unreachable(""));
         assert!(!docker_unreachable("OCI runtime exec failed\n"));
-        // Said earlier by a command that ended for another reason.
         assert!(!docker_unreachable(
             "Is the docker daemon running?\nOCI runtime exec failed\n"
         ));
@@ -884,7 +847,6 @@ mod tests {
         assert_eq!(commands.len(), 2);
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].place, LspFoundPlace::Host);
-        // A worktree that shows no language answers nothing.
         let none = detect_with(&dir, None, "repo-1", WT, |_, _, _, _| Ok(ran(0, "", ""))).unwrap();
         assert_eq!(none, vec![]);
     }
@@ -915,7 +877,6 @@ mod tests {
         })
         .unwrap_err();
         assert!(err.contains("OCI runtime exec failed"), "{err}");
-        // A Docker daemon that cannot be reached is a container that is down, not an error that takes the other languages' answers.
         let found = detect_with(&dir, None, "repo-1", WT, |_, _, command, _| {
             Ok(if command.contains("docker compose config") {
                 ran(0, &config, "")
@@ -931,7 +892,6 @@ mod tests {
         })
         .unwrap();
         assert_eq!(found[0].state, LspFoundState::ContainerDown);
-        // A host that fails is an error too (the container is told only for a service).
         let err = detect_with(&dir, None, "repo-1", WT, |_, _, _, _| {
             Ok(ran(1, "", "service \"app\" is not running\n"))
         })
@@ -974,8 +934,6 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    // ---- the command of a server with none ----
-
     fn settings_of_language(language: &str) -> LspServerSettings {
         LspServerSettings {
             language: language.into(),
@@ -1013,7 +971,6 @@ mod tests {
             auto_command(&mut run, &Launch::Unavailable, &rust, &mut cache),
             Ok(None)
         );
-        // Ruby has the one command, which nothing is asked for.
         let ruby = settings_of_language("ruby");
         assert_eq!(
             auto_command(&mut run, &Launch::Host, &ruby, &mut cache),
@@ -1045,7 +1002,6 @@ mod tests {
         assert_eq!(go, Ok(Some("gopls".into())));
         assert_eq!(python, Ok(Some("pylsp".into())));
         assert_eq!(commands.borrow().len(), 1);
-        // The service of the settings is the place when it is one of the services that mount the worktree.
         let services = Launch::Compose(vec![cand("app", "/app"), cand("worker", "/srv")]);
         let worker = LspServerSettings {
             service: Some("worker".into()),
@@ -1056,8 +1012,6 @@ mod tests {
         assert_eq!(commands.borrow().len(), 2);
         assert!(commands.borrow()[1].starts_with("docker compose exec -T -w /srv worker sh -c '"));
     }
-
-    // ---- how the screen draws a language ----
 
     #[test]
     fn the_languages_of_the_table_have_their_titles_and_any_other_keeps_its_name() {

@@ -1,9 +1,5 @@
-//! The Sentry connection of a Slack workspace (S-29, #1447, a part of #1444): a Personal Token of Sentry for each connected workspace, kept in the OS keychain (service `TOKEN_SERVICE`, user name the workspace's `team_id`), and the list of the workspaces that have one in `sentry-connections.json` of the app config directory (team IDs only).
 //! A token is never shown, logged, written to a file or returned: the screen gets the last four characters (`SentryConnection::tail`) to tell one from another.
 //! It goes to `https://sentry.io/api/0` alone, as a Bearer credential, with a timeout and no redirect followed. A token is kept only once Sentry accepts it (`GET /organizations/`).
-//! Removing the Slack workspace removes its Sentry token with it (`forget_workspace`, called by `slack_remove_workspace`).
-//! The token is used to set the status of the issue of a Sentry notification (S-30, #1448): `sentry_set_status` sends one of a fixed list of values to `PUT /organizations/{org}/issues/{issue_id}/`, and `has_token` tells the thread whether the buttons can be pressed.
-//! It also assigns the issue (S-30, #1449): `sentry_assignees` reads the teams and the members of the issue's project, and `sentry_assign` sends `user:{id}` or `team:{id}` as `assignedTo`.
 
 use std::{
     collections::BTreeMap,
@@ -57,7 +53,6 @@ const STATUS_VALUES: [&str; 9] = [
     "ignored:archived_forever",
 ];
 
-/// A team or a member that an issue can be assigned to: the name to show, and Sentry's own value for it (`team:{id}` or `user:{id}`).
 #[derive(Serialize, Debug, PartialEq, Clone)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -67,7 +62,6 @@ pub struct SentryAssignee {
     value: String,
 }
 
-/// The teams and the members of the project of an issue, as Sentry's own menu to assign has them.
 #[derive(Serialize, Debug, PartialEq, Clone)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -77,7 +71,6 @@ pub struct SentryAssignees {
     members: Vec<SentryAssignee>,
 }
 
-/// A workspace that has a Sentry token, and the last four characters of the token.
 #[derive(Serialize, Debug, PartialEq, Clone)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -87,7 +80,6 @@ pub struct SentryConnection {
     tail: String,
 }
 
-/// The workspaces that have a token, in the order they were added.
 #[derive(Serialize, Deserialize, Default)]
 struct ConnectionsFile {
     teams: Vec<String>,
@@ -110,7 +102,6 @@ fn save(dir: &Path, teams: Vec<String>) -> Result<(), String> {
     write_atomic(dir, FILE, &text)
 }
 
-/// Adds `team_id` unless it is listed.
 fn with_team(mut teams: Vec<String>, team_id: &str) -> Vec<String> {
     if !teams.iter().any(|t| t == team_id) {
         teams.push(team_id.to_owned());
@@ -122,18 +113,16 @@ fn without_team(teams: Vec<String>, team_id: &str) -> Vec<String> {
     teams.into_iter().filter(|t| t != team_id).collect()
 }
 
-/// A token as it can be sent: not empty, and printable ASCII only (no space, and no line break that could end the header).
+/// Printable ASCII only: no space, and no line break that could end the header.
 fn valid_token(token: &str) -> bool {
     !token.is_empty() && token.chars().all(|c| c.is_ascii_graphic())
 }
 
-/// The last four characters of the token (all of it when it is shorter).
 fn tail_of(token: &str) -> String {
     let chars: Vec<char> = token.chars().collect();
     chars[chars.len().saturating_sub(4)..].iter().collect()
 }
 
-/// What an answer of `GET /organizations/` says about the token.
 fn verdict(status: u16) -> Result<(), String> {
     match status {
         200..=299 => Ok(()),
@@ -143,7 +132,6 @@ fn verdict(status: u16) -> Result<(), String> {
     }
 }
 
-/// What an answer of `PUT /organizations/{org}/issues/{issue_id}/` says.
 fn put_verdict(status: u16) -> Result<(), String> {
     match status {
         200..=299 => Ok(()),
@@ -154,7 +142,7 @@ fn put_verdict(status: u16) -> Result<(), String> {
     }
 }
 
-/// The body that Sentry's own button of that value sends to update the issue (`on_status` of Sentry's Slack integration), or `None` for a value that is not in `STATUS_VALUES`.
+/// The body that `on_status` of Sentry's Slack integration sends for the value.
 fn status_body(value: &str) -> Option<Value> {
     if !STATUS_VALUES.contains(&value) {
         return None;
@@ -186,7 +174,7 @@ fn assignee_value(value: &str) -> bool {
     })
 }
 
-/// A project's slug as it goes into an address: letters, digits, hyphens and underscores.
+/// It goes into an address, so letters, digits, hyphens and underscores only.
 fn project_slug(slug: &str) -> bool {
     !slug.is_empty()
         && slug.len() <= 100
@@ -195,7 +183,6 @@ fn project_slug(slug: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
-/// A Sentry ID as digits, from a string or a number.
 fn digits_of(v: &Value) -> Option<String> {
     let id = match v {
         Value::String(s) => s.clone(),
@@ -212,7 +199,6 @@ fn project_of(issue: &Value) -> Option<(String, String)> {
     Some((digits_of(&project["id"])?, slug.to_owned()))
 }
 
-/// The first of the texts that is not blank.
 fn first_text<'a>(texts: &[&'a Value]) -> Option<&'a str> {
     texts
         .iter()
@@ -274,7 +260,7 @@ fn client() -> Result<reqwest::Client, String> {
     build_client()
 }
 
-/// The tokens that were read from the keychain, kept in memory for the commands of S-30 (the key is the workspace's `token_key`). `sentry_save`, `sentry_delete` and `forget_workspace` drop the token of their workspace, and an answer of 401 drops the one it was sent with (`with_token`). Never written to a file or logged.
+/// Never written to a file or logged.
 /// `generation` rises at each drop, so that a read of the keychain that began before a drop is not kept after it (`put`).
 struct Tokens {
     by_team: BTreeMap<String, String>,
@@ -297,7 +283,6 @@ impl Tokens {
         self.by_team.get(team).cloned()
     }
 
-    /// Keeps `token` unless something was dropped after `seen` (the generation before it was read).
     fn put(&mut self, team: &str, token: String, seen: u64) -> bool {
         if seen != self.generation {
             return false;
@@ -318,7 +303,7 @@ fn locked(tokens: &Mutex<Tokens>) -> MutexGuard<'_, Tokens> {
     tokens.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Runs `op` with the token of the workspace `team`: the kept one, else the one `read` gives (the keychain), which is kept. When a call that used the kept token is answered 401 (`BAD_TOKEN`), the token is dropped, read again and `op` runs once more, since it may have been changed outside the app. A token that was just read is not tried twice. `op` may run twice, so it must be safe to repeat after a 401 (Sentry did nothing then).
+/// An answer of 401 to the kept token may mean it was changed outside the app, so the token is dropped, read again and `op` runs once more; a token that was just read is not tried twice. `op` may run twice, so it must be safe to repeat after a 401 (Sentry did nothing then).
 async fn with_token<T, R, RFut, O, OFut>(
     tokens: &Mutex<Tokens>,
     team: &str,
@@ -351,7 +336,6 @@ where
     result
 }
 
-/// Drops the token kept for a workspace, after its token was replaced or deleted.
 fn forget_token(team: &str) {
     locked(&TOKENS).forget(team);
 }
@@ -364,7 +348,6 @@ fn bearer(token: &str) -> Result<HeaderValue, String> {
     Ok(header)
 }
 
-/// Asks Sentry (`base` is `API_URL`, a local port in the tests) whether it accepts the token.
 async fn check_token(http: &reqwest::Client, base: &str, token: &str) -> Result<(), String> {
     let answer = http
         .get(format!("{base}/organizations/"))
@@ -375,7 +358,7 @@ async fn check_token(http: &reqwest::Client, base: &str, token: &str) -> Result<
     verdict(answer.status().as_u16())
 }
 
-/// Sets the status of an issue (`base` is `API_URL`, a local port in the tests). `org` and `issue_id` are IDs that go into the address as they are (`sentry_id`).
+/// `org` and `issue_id` go into the address as they are, so they are checked (`sentry_id`).
 async fn put_issue(
     http: &reqwest::Client,
     base: &str,
@@ -394,7 +377,6 @@ async fn put_issue(
     put_verdict(answer.status().as_u16())
 }
 
-/// What an answer of a `GET` that reads an issue, a project's teams or its members says.
 fn get_verdict(status: u16) -> Result<(), String> {
     match status {
         200..=299 => Ok(()),
@@ -405,7 +387,7 @@ fn get_verdict(status: u16) -> Result<(), String> {
     }
 }
 
-/// Reads `path` (it starts with `/`, and holds IDs that were checked) of Sentry (`base` is `API_URL`, a local port in the tests) as JSON.
+/// `path` starts with `/` and holds IDs that were checked.
 async fn get_json(
     http: &reqwest::Client,
     base: &str,
@@ -422,7 +404,6 @@ async fn get_json(
     answer.json().await.map_err(|_| BAD_ANSWER.to_owned())
 }
 
-/// The teams and the members of the project that the issue belongs to, which Sentry says in the issue itself.
 async fn read_assignees(
     http: &reqwest::Client,
     base: &str,
@@ -461,7 +442,7 @@ async fn delete_secret(team_id: String) -> Result<(), String> {
     blocking(move || keychain::delete(TOKEN_SERVICE, &team_id)).await
 }
 
-/// The workspaces of the file that have a token in the keychain. A listed workspace with no token (it was deleted by hand) is left out.
+/// A listed workspace with no token (it was deleted by hand) is left out.
 /// The caller holds the lock of `SlackState::files`.
 async fn connections(dir: &Path) -> Result<Vec<SentryConnection>, String> {
     let dir = dir.to_owned();
@@ -478,7 +459,7 @@ async fn connections(dir: &Path) -> Result<Vec<SentryConnection>, String> {
     Ok(list)
 }
 
-/// Deletes the workspace's token and its entry. A failure is logged, not returned: the workspace is gone already, and a token left behind is not worth failing for.
+/// A failure is logged, not returned: the workspace is gone already, and a token left behind is not worth failing for.
 /// The caller holds the lock of `SlackState::files`.
 pub(crate) async fn forget_workspace(app: &AppHandle, team_id: &str) {
     let command = "sentry_forget";
@@ -497,14 +478,13 @@ pub(crate) async fn forget_workspace(app: &AppHandle, team_id: &str) {
     }
 }
 
-/// Whether the workspace has a Sentry token: it is in the list and in the keychain. Asks Sentry nothing, and a failure to read is "no" (S-30).
+/// Asks Sentry nothing, and a failure to read is "no" (S-30).
 pub(crate) async fn has_token(dir: &Path, team_id: &str) -> bool {
     let (dir, team) = (dir.to_owned(), team_id.to_owned());
     let listed = blocking(move || load(&dir).map(|teams| teams.contains(&team))).await;
     matches!(listed, Ok(true)) && matches!(read_secret(team_id.to_owned()).await, Ok(Some(_)))
 }
 
-/// Sets the status of the issue of a Sentry notification with the workspace's token (S-30): `value` is one of Sentry's own (`STATUS_VALUES`), `org` and `issue_id` are the ones in the address of the notification's title.
 #[tauri::command]
 pub async fn sentry_set_status(
     team_id: String,
@@ -529,7 +509,6 @@ pub async fn sentry_set_status(
     .map_err(|e| log_failure(command, &team_id, e))
 }
 
-/// The teams and the members that the issue of a Sentry notification can be assigned to (S-30): those of the project that Sentry says the issue belongs to. `org` and `issue_id` are the ones in the address of the notification's title.
 #[tauri::command]
 pub async fn sentry_assignees(
     team_id: String,
@@ -553,7 +532,6 @@ pub async fn sentry_assignees(
     .map_err(|e| log_failure(command, &team_id, e))
 }
 
-/// Assigns the issue of a Sentry notification (S-30): `assignee` is `user:{id}` or `team:{id}` as `sentry_assignees` gave it.
 #[tauri::command]
 pub async fn sentry_assign(
     team_id: String,
@@ -582,7 +560,6 @@ pub async fn sentry_assign(
     .map_err(|e| log_failure(command, &team_id, e))
 }
 
-/// The workspaces that have a Sentry token, with the last four characters of each. Asks Sentry nothing.
 #[tauri::command]
 pub async fn sentry_connections(
     app: AppHandle,
@@ -596,7 +573,7 @@ pub async fn sentry_connections(
         .map_err(|e| log_failure(command, "-", e))
 }
 
-/// Keeps the token of a connected workspace once Sentry accepts it, and replaces one kept already. The token is never logged or returned. Answers the connections.
+/// The token is never logged or returned.
 #[tauri::command]
 pub async fn sentry_save(
     app: AppHandle,
@@ -639,7 +616,6 @@ pub async fn sentry_save(
         .map_err(|e| log_failure(command, &team_id, e))
 }
 
-/// Deletes the workspace's token and its entry. Answers the connections.
 #[tauri::command]
 pub async fn sentry_delete(
     app: AppHandle,
@@ -739,7 +715,6 @@ mod tests {
         assert_eq!(verdict(500), Err("Sentry に確かめられません（500）".into()));
     }
 
-    /// Serves the answers one after another on a local port, one to each connection, and returns the base URL and what each request said.
     async fn serve_each(answers: Vec<String>) -> (String, tokio::task::JoinHandle<Vec<String>>) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
@@ -749,7 +724,6 @@ mod tests {
                 let (mut socket, _) = listener.accept().await.unwrap();
                 let mut request = Vec::new();
                 let mut buf = [0u8; 1024];
-                // The head, and then the body that its `content-length` announces.
                 loop {
                     let text = String::from_utf8_lossy(&request).to_ascii_lowercase();
                     if let Some((head, body)) = text.split_once("\r\n\r\n") {
@@ -777,7 +751,6 @@ mod tests {
         (base, seen)
     }
 
-    /// Serves one answer on a local port, and returns the base URL and what the request said.
     async fn serve_once(answer: &'static str) -> (String, tokio::task::JoinHandle<String>) {
         let (base, seen) = serve_each(vec![answer.to_owned()]).await;
         (
@@ -858,7 +831,6 @@ mod tests {
             body("resolved:inCurrentRelease"),
             json!({"status": "resolved", "statusDetails": {"inRelease": "latest"}})
         );
-        // The second part is a sub-status of an archived issue only.
         assert_eq!(body("unresolved:ongoing"), json!({"status": "unresolved"}));
         assert_eq!(
             body("ignored:archived_until_escalating"),
@@ -1055,7 +1027,6 @@ mod tests {
                 ],
             }
         );
-        // An answer that is not a list gives no choice.
         assert_eq!(
             assignees_of(&json!({}), &json!(null)),
             SentryAssignees {
@@ -1142,7 +1113,6 @@ mod tests {
                 Err(want.into())
             );
         }
-        // An answer that is not JSON.
         let (base, _seen) = serve_each(vec![
             "HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\nabc".to_owned(),
         ])

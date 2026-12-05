@@ -1,4 +1,3 @@
-// The card of the Notion tab of the settings screen (N-1): the connected workspaces (`notion_accounts`), each with its state and the button that unlinks it (`notion_disconnect`), and the button that starts the consent in the browser (`notion_connect`).
 // A token is never shown; Rust keeps it in the keychain.
 import type { NotionAccount } from "./bindings/NotionAccount";
 import { $, tag } from "./dom.js";
@@ -9,7 +8,6 @@ import { invoke } from "./ipc.js";
 import { itemRow } from "./settings.js";
 import { logError, showFailure } from "./error-card.js";
 
-// The workspaces as last read, or null until the first read.
 let accounts: NotionAccount[] | null = null;
 // Only the latest read, and no read that began before an unlink or a connection, may draw.
 let readSeq = 0;
@@ -46,7 +44,6 @@ function draw() {
   $("notion-accounts").replaceChildren(...(accounts.length ? accounts.map(row) : [tag("div", "card-empty", "ワークスペースはまだありません")]));
 }
 
-// Reads the workspaces and draws them: each time the Notion tab is shown. Notion is asked nothing.
 export function showNotionTab() {
   const seq = ++readSeq;
   invoke("notion_accounts").then(
@@ -59,7 +56,7 @@ export function showNotionTab() {
   );
 }
 
-// Opens the browser for the consent of one workspace. Connecting a workspace again replaces its token, which is how a workspace that needs a new connection is fixed.
+// Connecting a workspace again replaces its token, which is how a workspace that needs a new connection is fixed.
 async function addWorkspace(button: HTMLButtonElement) {
   button.disabled = true;
   try {

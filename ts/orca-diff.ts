@@ -1,7 +1,4 @@
-// The diff tab of the Orca screen (A-24): the difference of a file of a worktree from HEAD, as a tab of the work pane, side by side (HEAD on the left, the working tree on the right, the number of each line at the left end of its column) or in one column. A file of a commit in the history (A-27) opens the same tab: the parent on the left, the commit on the right, and the short id of the commit in the heading.
-// Rust reads the two texts and compares them (`orca_file_diff`, and `orca_commit_file_diff` for a commit): the rows of both views, the blocks of changes and the language to color by; this module draws them, colors the text with highlight.js, which the editor no longer uses (the editor is CodeMirror, A-18), and takes the presses of the buttons of the tab.
-// A tab of a difference from HEAD that a pane shows is read again by the clock of the Orca screen (whether the file pane is shown or not), at once when the watch of the disk tells a change of its file (`rereadDiffs`, A-24), and when it is shown again after it was out of the page (`refreshDiffs`, `showDiffs`): the rows are drawn again only when the answer is not the one held, and a read that fails keeps what is shown. A file of a commit does not change and is not read again.
-// The tabs are kept in memory only, by target and project, as the tabs of the work pane (their ids are `diff:{n}`), as the files of the editor are (`file:{n}`). The view chosen (side by side or in one column) is one choice for all the tabs.
+// Colors with highlight.js, which the editor no longer uses (CodeMirror, A-18).
 import type { OrcaDiffRow } from "./bindings/OrcaDiffRow";
 import type { OrcaFileDiff } from "./bindings/OrcaFileDiff";
 import { tag } from "./dom.js";
@@ -10,7 +7,6 @@ import { COLUMNS_SVG, DOWN_SVG, LINES_SVG, RELOAD_SVG, UP_SVG } from "./icons.js
 import { invoke } from "./ipc.js";
 import { highlightReady, loadHighlight } from "./vendor-load.js";
 
-// The commit a tab shows a file of (A-27): its full id and short one, its first parent (null for the first commit), and the path the file had at the parent when it was renamed.
 export interface DiffCommit {
   id: string;
   shortId: string;
@@ -22,26 +18,19 @@ interface DiffTab {
   id: string;
   target: string | null;
   project: string;
-  // The worktree, and the file in it (relative).
   path: string;
   relative: string;
   commit: DiffCommit | null;
   read: "loading" | "ready" | "failed";
-  // The answer of Rust, and the lines of both sides as HTML (colored, else escaped), found when the answer comes.
   diff: OrcaFileDiff | null;
   oldHtml: string[];
   newHtml: string[];
-  // The block of changes the buttons moved to last (-1: none yet), and the scroll of the rows, which a tab taken out of the page and put back keeps.
   current: number;
   scroll: number;
-  // Set while the tab is out of the page: the rows are drawn in the other view (stale), or the first answer came and has not scrolled to the first block yet (pending); showDiffs does it when the tab is put back.
   stale: boolean;
   pending: boolean;
-  // Counts the reads, so that an answer of an earlier read than the last is dropped; the wait before the colors of a long text are drawn.
   seq: number;
-  // The quiet read (`reread`) is on its way; the tab was put in a pane once, and was taken out of the page after that (it is read again when it is put back).
   rereading: boolean;
-  // A change that the watch of the disk told (A-24) came while the quiet read was on its way: it is read once more when that ends.
   again: boolean;
   placed: boolean;
   out: boolean;
@@ -55,7 +44,6 @@ interface DiffTab {
   reload: HTMLButtonElement;
 }
 
-// Up to this many characters both sides are colored before the rows are drawn; for more, the rows are drawn plain at once and colored after COLOR_WAIT_MS.
 const COLOR_NOW_MAX = 30000;
 const COLOR_WAIT_MS = 150;
 
@@ -63,12 +51,11 @@ const MARKS = { removed: "−", added: "+", same: "", changed: "" };
 
 const diffs = new Map<string, DiffTab>();
 let lastId = 0;
-// Whether the tabs show one column (the choice of the button in their heads); the first view is side by side.
 let inline = false;
 
 const escapeText = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
-// The HTML of each line of `lines`: colored by the grammar `language` (null: none, the text is escaped). The text is colored as a whole, so a token of several lines (a comment, a string) is colored on each of its lines: the elements open at the end of a line are closed there and opened again at the start of the next.
+// The text is colored as a whole, so a token of several lines (a comment, a string) is closed at the end of each line and opened again at the next.
 function htmlLines(lines: string[], language: string | null): string[] {
   if (lines.length === 0) return [];
   if (!language) return lines.map(escapeText);
@@ -93,7 +80,7 @@ function htmlLines(lines: string[], language: string | null): string[] {
   return out;
 }
 
-// Whether two answers of Rust are the same, by their lengths and then their fields in loops that stop at the first difference (a read every 10 seconds of a large file does not build two JSON texts to compare).
+// Not JSON.stringify: a read every 10 seconds of a large file would build two JSON texts to compare.
 const sameLines = (a: string[], b: string[]) => {
   if (a.length !== b.length) return false;
   for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
@@ -114,7 +101,6 @@ function sameDiff(a: OrcaFileDiff, b: OrcaFileDiff) {
 
 const lineOf = (html: string[], n: number | null) => (n === null ? "" : (html[n - 1] ?? ""));
 
-// The HTML of one row. Side by side: the number and the line of HEAD, the number and the line of the working tree (a side with no line is a blank). In one column: the two numbers, the mark and the line (a removed line is HEAD's, any other the working tree's).
 function rowHtml(d: DiffTab, row: OrcaDiffRow): string {
   const number = (n: number | null) => `<span class="odf-num">${n ?? ""}</span>`;
   if (inline) {
@@ -127,7 +113,6 @@ function rowHtml(d: DiffTab, row: OrcaDiffRow): string {
 
 const viewRows = (d: DiffTab) => (d.diff === null ? [] : inline ? d.diff.inline : d.diff.side);
 
-// Scrolls the rows to the block of changes `index`, and brings the buttons up to date.
 function goTo(d: DiffTab, index: number) {
   const changes = d.diff?.changes ?? [];
   if (index < 0 || index >= changes.length) return;
@@ -150,7 +135,6 @@ function syncHead(d: DiffTab) {
   d.reload.disabled = d.read === "loading";
 }
 
-// Draws the rows of the view chosen.
 function render(d: DiffTab) {
   d.rows.innerHTML = viewRows(d)
     .map((row) => rowHtml(d, row))
@@ -159,7 +143,6 @@ function render(d: DiffTab) {
   d.stale = false;
 }
 
-// Draws the view chosen again, and goes to the block last moved to.
 function redraw(d: DiffTab) {
   render(d);
   syncHead(d);
@@ -171,7 +154,6 @@ function cancelColor(d: DiffTab) {
   d.cancelColor = null;
 }
 
-// Finds the HTML of both sides: colored at once for a short text; a long one is plain at once and colored, and the rows drawn again, after COLOR_WAIT_MS.
 function paint(d: DiffTab, diff: OrcaFileDiff) {
   cancelColor(d);
   const size = diff.oldLines.reduce((n, l) => n + l.length, 0) + diff.newLines.reduce((n, l) => n + l.length, 0);
@@ -190,7 +172,6 @@ function paint(d: DiffTab, diff: OrcaFileDiff) {
       const id = window.setTimeout(color, COLOR_WAIT_MS);
       d.cancelColor = () => clearTimeout(id);
     } else {
-      // highlight.js is read the first time a file is colored; a text that fails to load stays plain.
       let live = true;
       loadHighlight().then(() => live && color(), () => {});
       d.cancelColor = () => {
@@ -203,7 +184,6 @@ function paint(d: DiffTab, diff: OrcaFileDiff) {
   }
 }
 
-// Draws an answer of Rust as what the tab shows. The first one goes to the first change; one after that keeps the place in the rows.
 function adopt(d: DiffTab, diff: OrcaFileDiff, first: boolean) {
   d.diff = diff;
   paint(d, diff);
@@ -220,7 +200,6 @@ function adopt(d: DiffTab, diff: OrcaFileDiff, first: boolean) {
   } else d.rows.scrollTop = top;
 }
 
-// Reads the difference from HEAD again without a word (the clock, and a tab shown again): an answer that is the one held draws nothing, another is drawn in place, and a failure keeps what is shown. Nothing is asked for a file of a commit, while a read of the tab is on its way, or twice at once; an answer that a later read of the tab overtook is dropped.
 async function reread(d: DiffTab, again = false) {
   if (d.commit !== null || d.read === "loading") return;
   if (d.rereading) {
@@ -235,7 +214,6 @@ async function reread(d: DiffTab, again = false) {
     if (d.diff !== null && sameDiff(diff, d.diff)) return;
     adopt(d, diff, d.diff === null);
   } catch {
-    // What is shown stays.
   } finally {
     d.rereading = false;
     if (d.again) {
@@ -245,7 +223,6 @@ async function reread(d: DiffTab, again = false) {
   }
 }
 
-// Reads the difference again, and draws it. The first read goes to the first change; a read after that keeps the place in the rows.
 async function load(d: DiffTab) {
   const mine = ++d.seq;
   const first = d.diff === null;
@@ -298,7 +275,6 @@ function create(id: string, target: string | null, project: string, path: string
   reload.onclick = () => void load(d);
   view.onclick = () => {
     inline = !inline;
-    // Every tab shows the view chosen, at its block of changes: a tab on the page is drawn now, one out of the page when it is put back.
     for (const other of diffs.values()) {
       if (other.diff === null) continue;
       if (other.el.isConnected) redraw(other);
@@ -312,7 +288,6 @@ function create(id: string, target: string | null, project: string, path: string
   return d;
 }
 
-// Opens the difference of the file as a tab of the project and gives its id (with `commit`, the file as that commit changed it); a file whose difference is open already (in the same commit) is read again, not opened twice.
 export function openDiff(target: string | null, project: string, path: string, relative: string, commit: DiffCommit | null = null) {
   const open = [...diffs.values()].find((d) => d.target === target && d.project === project && d.path === path && d.relative === relative && (d.commit?.id ?? null) === (commit?.id ?? null));
   if (open) {
@@ -325,13 +300,10 @@ export function openDiff(target: string | null, project: string, path: string, r
   return d.id;
 }
 
-// Whether a difference of a file of the worktree at `path` is open in any project (A-34: a tab of the worktree).
 export const hasDiffIn = (target: string | null, path: string) => [...diffs.values()].some((d) => d.target === target && d.path === path);
 
-// The open diffs of the project, in the order they were opened.
 export const diffsOf = (target: string | null, project: string) => [...diffs.values()].filter((d) => d.target === target && d.project === project);
 
-// The reason a diff cannot be read is a card (A-28), made while the tab holds it, and gone when it is read well or its tab is closed.
 const noticeKey = (d: DiffTab) => `orca-diff:${d.id}`;
 
 export function closeDiff(id: string) {
@@ -344,23 +316,19 @@ export function closeDiff(id: string) {
   diffs.delete(id);
 }
 
-// Reads again, without a word, the differences that the panes show now (the clock of the Orca screen, and a branch that changed).
 export function refreshDiffs() {
   for (const d of diffs.values()) if (d.el.isConnected) void reread(d);
 }
 
-// The worktrees (target and path) whose differences the panes show now, whose disk the watch of Orca tells about (A-24). A difference of a commit does not change.
 export function diffWorktrees() {
   return [...diffs.values()].filter((d) => d.el.isConnected && d.commit === null).map((d) => ({ target: d.target, path: d.path }));
 }
 
-// Reads again, without a word, the differences of the worktree that the panes show now and that `touched` names (it is given the absolute path of each file), because the watch of the disk told a change (A-24).
 export function rereadDiffs(target: string | null, path: string, touched: (absolute: string) => boolean) {
   const root = path.replace(/\/+$/, "");
   for (const d of diffs.values()) if (d.el.isConnected && d.target === target && d.path === path && touched(`${root}/${d.relative}`)) void reread(d, true);
 }
 
-// Shows each diff of `placements` in its host element and takes every other diff out of the page (it keeps its rows). A diff that was out of the page and is put back is read again.
 export function showDiffs(placements: { id: string; host: HTMLElement }[]) {
   const shown = new Set(placements.map((p) => p.id));
   for (const [id, d] of diffs) {

@@ -2,7 +2,6 @@
 import type { Method } from "./Method";
 
 /**
- * What `claude` is here: usable (logged in, or given an API key), not logged in, not installed, or unreadable.
  * With the API key `method`, `email` and `plan` are empty: a key says nothing about who owns it.
  */
 export type Claude = { "state": "ready", email: string, plan: string, version: string, method: Method, } | { "state": "loggedOut", version: string, } | { "state": "missing" } | { "state": "failed", message: string, };

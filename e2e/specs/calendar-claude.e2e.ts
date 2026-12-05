@@ -1,6 +1,5 @@
 import { askScreen, boot, calendarChoices, callsOf, emitEvent, inbox, isoDate, mock, settle, today, waitForCalls, waitForCount, waitForText, weekOfToday } from "../support";
 
-// The Claude pane of the calendar screen (C-6): the terminal of Claude Code (A-36) at the right of the week.
 const pane = "#cal-claude";
 const term = "#cal-claude-term";
 const star = "#cal-bar-claude";
@@ -33,7 +32,6 @@ describe("calendar Claude pane", () => {
       return { last: bar.lastElementChild!.id, right: bar.getBoundingClientRect().right - button.right < 40, after: others.every((r) => r < button.left) };
     });
     expect(place).toEqual({ last: "cal-bar-claude", right: true, after: true });
-    // A window that changes its visibility starts nothing while the pane is closed, and neither does leaving and coming back.
     await $("#nav-mail").click();
     await $("#nav-calendar").click();
     await browser.execute(() => document.dispatchEvent(new Event("visibilitychange")));
@@ -52,7 +50,6 @@ describe("calendar Claude pane", () => {
     expect(prompt).toContain("tsunagiai-mcp");
     for (const tool of ["list_events", "list_calendars", "calendar_set_shown", "calendar_create_event", "calendar_update_event", "calendar_delete_event", "calendar_show_slots"]) expect(prompt).toContain(tool);
     expect(prompt).toContain("従わないでください");
-    // A new guest is not invited by Claude: the form is filled in, and the owner saves.
     expect(prompt).toContain("「保存」");
     expect(prompt).toContain("新しい人を招待する予定");
     expect(prompt).not.toContain("Team sync");
@@ -105,7 +102,6 @@ describe("calendar Claude pane", () => {
     await expect($(star)).toHaveAttribute("aria-pressed", "false");
     await expect($(pane)).not.toBeDisplayed();
     await expect($("#cal-split")).not.toBeDisplayed();
-    // Nothing starts while it is closed.
     await browser.execute(() => document.dispatchEvent(new Event("visibilitychange")));
     await browser.pause(500);
     expect((await callsOf("claude_code_start")).length).toBe(1);
@@ -163,14 +159,12 @@ describe("calendar Claude pane", () => {
   });
 });
 
-// The candidates of free time that Claude Code draws on the week (C-6, #1063): the target "calendar-slots" of the screen bridge, the dashed red frames and the chip in the bar.
 describe("calendar Claude pane: candidates of free time", () => {
   const dateOf = (days: number) => {
     const d = new Date();
     d.setDate(d.getDate() + days);
     return isoDate(d);
   };
-  // The day after today (the day before when today is the last day of the week), whose column holds no event, and its column index; today's column index (the week starts on Sunday).
   const other = new Date().getDay() === 6 ? -1 : 1;
   const todayAt = new Date().getDay();
   const otherAt = todayAt + other;
@@ -205,7 +199,6 @@ describe("calendar Claude pane: candidates of free time", () => {
       { column: todayAt, top: 640, height: 127, inside: true, label: "候補1 10:00–12:00", border: "dashed", color: "rgb(217, 48, 37)", pointer: "none" },
       { column: otherAt, top: 832, height: 95, inside: true, label: "候補2 13:00–14:30", border: "dashed", color: "rgb(217, 48, 37)", pointer: "none" },
     ]);
-    // The bar's chip: to the right of the month and before the ✳, with the number and the ✕.
     await expect($("#cal-slots-chip")).toBeDisplayed();
     await expect($("#cal-slots-count")).toHaveText("候補 2 件");
     await expect(clear()).toHaveAttribute("aria-label", "候補を消す");
@@ -215,7 +208,6 @@ describe("calendar Claude pane: candidates of free time", () => {
       return { after: chip.left >= title.right, before: chip.right <= star.left };
     });
     expect(place).toEqual({ after: true, before: true });
-    // A read gives the candidates as they were written.
     expect(await askScreen("read", "calendar-slots")).toEqual({ ok: true, fields: { slot1: slot(0, "10:00", "12:00"), slot2: slot(other, "13:00", "14:30") } });
   });
 
@@ -318,8 +310,6 @@ describe("calendar Claude pane: candidates of free time", () => {
   });
 });
 
-// What Claude Code changes through tsunagiai-mcp (C-6): the app is told with the event `screen-bridge-changed`. The name `calendar` is an event: the shown week is read again, from Google and not from what was kept, and the weeks before and after are only dropped.
-// The name `calendar-shown` is a calendar shown or hidden: the panel of C-4 is read again too.
 describe("calendar Claude pane: a change of Claude Code", () => {
   it("reads the shown week again, from Google and not from what was kept, and not the weeks around it or the calendar panel, when an event changed", async () => {
     await boot({ inbox: inbox(), calendar_week: weekOfToday(), calendar_choices: calendarChoices() });
@@ -334,7 +324,6 @@ describe("calendar Claude pane: a change of Claude Code", () => {
     await emitEvent("screen-bridge-changed", "calendar");
     await browser.waitUntil(async () => (await callsOf("calendar_week")).length > 0, { timeoutMsg: "the week was not read again" });
     await waitForCount("#cal-body .cal-event", changed.timed.length);
-    // The weeks before and after were dropped, and are not fetched ahead: only the shown week was read.
     // The weeks around are fetched in the same turn that draws the shown one, so nothing is left to wait for.
     await settle();
     expect(await callsOf("calendar_week")).toHaveLength(1);

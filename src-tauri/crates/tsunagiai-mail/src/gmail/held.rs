@@ -1,5 +1,4 @@
-//! The threads `thread` has answered, held in memory for the run (never in a file), so that a thread opened again
-//! is drawn at once while Gmail is asked again (M-2).
+//! Held in memory only, never in a file (M-2).
 
 use std::{
     collections::{HashMap, VecDeque},
@@ -13,12 +12,10 @@ use ts_rs::TS;
 use super::{inline_key, InlineCache, MessageDetail, ThreadDetail};
 use crate::images::{cid_refs, replace_cids};
 
-/// Cap of `HeldThreads`, in bytes of the text they hold. A body carries its inlined images as data: URIs, up to
-/// 27 MB a thread (`INLINE_CACHE_BYTES`), so this holds at least two threads of the largest size, and several
-/// hundred threads of ordinary mail (about 100 KB each). It is the cap of the two image caches.
+/// A body carries its inlined images as data: URIs, up to 27 MB a thread (`INLINE_CACHE_BYTES`), so this holds at least two threads of the largest size,
+/// and several hundred of ordinary mail (about 100 KB each). It is the cap of the two image caches.
 pub(super) const HELD_THREAD_BYTES: usize = 64 * 1024 * 1024;
 
-/// Which thread: (account, thread ID).
 type Key = (String, String);
 
 struct Entry {
@@ -30,7 +27,6 @@ struct Entry {
 
 #[derive(Default)]
 struct Entries {
-    /// The stamp of the last entry put.
     last: u32,
     /// Advanced by every `forget`: an answer fetched before one is not held after it.
     generation: u32,
@@ -40,17 +36,14 @@ struct Entries {
     order: VecDeque<Key>,
 }
 
-/// The last answer of `thread` (or `thread_refresh`) for each thread, capped in bytes. When a new one does not fit, the oldest go first.
 #[derive(Default)]
 pub struct HeldThreads(Mutex<Entries>);
 
 impl HeldThreads {
-    /// What `put` takes as `since`, read before the fetch whose answer is put.
     pub(super) fn generation(&self) -> u32 {
         self.0.lock().unwrap().generation
     }
 
-    /// Holds `detail` as the thread's last answer. One larger than `limit` is not held, and what was held of the thread goes.
     /// `since` is the `generation` read before the fetch: after a `forget` meanwhile (the account may be the removed one), nothing is held.
     pub(super) fn put(
         &self,
@@ -95,14 +88,12 @@ impl HeldThreads {
         );
     }
 
-    /// What is held of the thread, with its stamp.
     pub(super) fn get(&self, account: &str, id: &str) -> Option<(u32, Arc<ThreadDetail>)> {
         let e = self.0.lock().unwrap();
         let entry = e.threads.get(&(account.to_owned(), id.to_owned()))?;
         Some((entry.stamp, Arc::clone(&entry.detail)))
     }
 
-    /// Drops every thread of `account`.
     pub fn forget(&self, account: &str) {
         let e = &mut *self.0.lock().unwrap();
         e.generation = e.generation.wrapping_add(1);
@@ -112,7 +103,6 @@ impl HeldThreads {
     }
 }
 
-/// The bytes of text in `d`: what it costs to hold.
 fn size(d: &ThreadDetail) -> usize {
     let messages: usize = d
         .messages
@@ -147,8 +137,6 @@ fn size(d: &ThreadDetail) -> usize {
     d.subject.len() + messages + pending
 }
 
-/// `held` as `thread` would answer it now: the images it left to fetch that are in the cache meanwhile
-/// (`thread_images` fetched them) are inlined, as `fetch_thread` inlines them, and only the others stay pending.
 pub(super) fn with_cached_images(
     cache: &InlineCache,
     account: &str,
@@ -189,7 +177,7 @@ pub(super) fn with_cached_images(
     })
 }
 
-/// `m` with an empty body, so that a body about to be replaced is not copied first.
+/// Not a clone of `m`: a body about to be replaced is not copied first.
 fn without_body(m: &MessageDetail) -> MessageDetail {
     MessageDetail {
         id: m.id.clone(),
@@ -206,8 +194,7 @@ fn without_body(m: &MessageDetail) -> MessageDetail {
     }
 }
 
-/// Whether the screen that drew `shown` would draw the same from `fresh`: the subject, the messages and the images
-/// left to fetch. `unread` is not drawn, and Gmail may hand out a new attachment ID at every read, so neither counts.
+/// `unread` is not drawn, and Gmail may hand out a new attachment ID at every read, so neither counts.
 fn same_drawing(shown: &ThreadDetail, fresh: &ThreadDetail) -> bool {
     fn images(d: &ThreadDetail) -> Vec<(&String, &String, &String, &Vec<String>)> {
         d.pending_images
@@ -220,7 +207,6 @@ fn same_drawing(shown: &ThreadDetail, fresh: &ThreadDetail) -> bool {
         && images(shown) == images(fresh)
 }
 
-/// What `thread_held` answers: the held copy to draw at once, and the stamp to give `thread_refresh`.
 #[derive(Serialize)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -230,19 +216,16 @@ pub struct HeldThread {
     pub(super) thread: Arc<ThreadDetail>,
 }
 
-/// What `thread_refresh` answers once Gmail has answered.
 #[derive(Serialize, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
 #[serde(rename_all = "camelCase")]
 pub struct ThreadRefresh {
-    /// Some message of the thread carries the UNREAD label now (the held copy's own `unread` is from the earlier read).
+    /// The held copy's own `unread` is from the earlier read.
     unread: bool,
-    /// The thread to draw in place of the held copy; `None` when the screen already shows the same.
     pub(super) thread: Option<Arc<ThreadDetail>>,
 }
 
-/// `shown` is what the screen drew (`None` when it is not known any more): `fresh` goes to the screen only when it draws differently.
 pub(super) fn refresh_answer(
     shown: Option<&ThreadDetail>,
     fresh: Arc<ThreadDetail>,
@@ -299,17 +282,14 @@ mod tests {
         }
     }
 
-    /// A thread of one message whose body is `n` bytes.
     fn sized(n: usize) -> Arc<ThreadDetail> {
         Arc::new(detail(&[&"x".repeat(n)]))
     }
 
-    /// Puts an answer whose fetch no `forget` crossed.
     fn put(held: &HeldThreads, limit: usize, account: &str, id: &str, detail: Arc<ThreadDetail>) {
         held.put(limit, held.generation(), account, id, detail);
     }
 
-    /// The cost of a thread with an empty body.
     fn overhead() -> usize {
         size(&detail(&[""]))
     }
@@ -336,14 +316,12 @@ mod tests {
         for id in ["t1", "t2", "t3"] {
             put(&held, limit, "a", id, sized(100));
         }
-        // Put again, t1 is the newest: t2 is the oldest now.
         put(&held, limit, "a", "t1", sized(100));
         put(&held, limit, "a", "t4", sized(100));
         assert!(held.get("a", "t2").is_none());
         for id in ["t1", "t3", "t4"] {
             assert!(held.get("a", id).is_some(), "{id}");
         }
-        // One that takes the whole cap leaves only itself.
         put(&held, limit, "a", "t5", sized(limit - overhead()));
         for id in ["t1", "t3", "t4"] {
             assert!(held.get("a", id).is_none(), "{id}");
@@ -381,14 +359,12 @@ mod tests {
     fn does_not_hold_an_answer_fetched_before_a_forget() {
         let held = HeldThreads::default();
         let before = held.generation();
-        // Another account's removal crosses the fetch too: the answer is only not held.
         held.forget("b");
         held.put(10_000, before, "a", "t1", sized(100));
         assert!(held.get("a", "t1").is_none());
         let e = held.0.lock().unwrap();
         assert_eq!((e.bytes, e.order.len()), (0, 0));
         drop(e);
-        // A fetch that started after the forget is held.
         held.put(10_000, held.generation(), "a", "t1", sized(100));
         assert!(held.get("a", "t1").is_some());
     }
@@ -417,14 +393,12 @@ mod tests {
             pending("m1", "one", "a3"),
         ];
         let held = Arc::new(d);
-        // Nothing cached: the held copy itself, not a copy of it.
         assert!(Arc::ptr_eq(
             &with_cached_images(&cache, "acc", &held),
             &held
         ));
         cache.put(1000, inline_key("acc", "m0", "two"), Arc::from("data:2"));
         cache.put(1000, inline_key("acc", "m1", "one"), Arc::from("data:3"));
-        // Another account's image of the same message and Content-ID is not this one's.
         cache.put(1000, inline_key("other", "m0", "one"), Arc::from("data:x"));
         let now = with_cached_images(&cache, "acc", &held);
         assert_eq!(
@@ -443,7 +417,6 @@ mod tests {
         shown.unread = true;
         shown.pending_images = vec![pending("m0", "one", "old")];
         let mut fresh = detail(&["<p>hello</p>"]);
-        // Read since, and Gmail handed out a new attachment ID: neither is drawn.
         fresh.pending_images = vec![pending("m0", "one", "new")];
         assert_eq!(
             refresh_answer(Some(&shown), Arc::new(fresh)),
@@ -460,13 +433,11 @@ mod tests {
         let mut d = detail(&[r#"<img src="cid:one">"#]);
         d.pending_images = vec![pending("m0", "one", "old")];
         let shown = Arc::new(d);
-        // Gmail's answer was read while the image was still to fetch, and `thread_images` cached it since.
         let mut d = detail(&[r#"<img src="cid:one">"#]);
         d.pending_images = vec![pending("m0", "one", "new")];
         let fresh = Arc::new(d);
         cache.put(1000, inline_key("acc", "m0", "one"), Arc::from("data:1"));
         let shown = with_cached_images(&cache, "acc", &shown);
-        // The fresh one as fetched draws differently from the copy on screen; with the same cache it does not.
         assert!(refresh_answer(Some(&shown), Arc::clone(&fresh))
             .thread
             .is_some());

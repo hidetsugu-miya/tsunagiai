@@ -10,47 +10,7 @@ import type { UnreadReplies } from "./UnreadReplies";
 import type { WatchMark } from "./WatchMark";
 
 /**
- * A message of the timeline as the screen draws it. `text` is plain text (`plain_text`), never markup; `rich`, `blocks`, `show_text` and `attachments` are what the thread draws of the message (S-11, S-12).
+ * `text` is plain text (`plain_text`), never markup.
  * `thread_ts` is set only for a reply that was also sent to the channel; open its thread with `thread_ts ?? ts`.
  */
-export type TimelineMessage = { teamId: string, team: string, workspaceUrl: string | null, channel: string, channelName: string, 
-/**
- * Direct message kind (`im` / `mpim`, S-31); omitted for public and private channels.
- */
-channelKind?: ConversationKind, 
-/**
- * Avatar URL of the 1-to-1 DM peer (S-31).
- */
-channelIconUrl?: string, 
-/**
- * Number of other participants in a group DM (S-31).
- */
-channelMemberCount?: number, ts: string, threadTs: string | null, user: string | null, name: string, iconUrl: string | null, text: string, rich: Array<RichBlock>, blocks: Array<ThreadBlock>, showText: boolean, attachments: Array<ThreadAttachment>, reactions: Array<Reaction>, replyCount: number, 
-/**
- * The people who replied in the thread (`reply_users` of the parent message, S-5), at most `REPLIERS_MAX`, in Slack's order; empty when Slack gave none or none could be named.
- */
-repliers: Array<Replier>, 
-/**
- * The `ts` of the thread's newest reply (`latest_reply`), when Slack gave a usable one.
- */
-latestReply: string | null, permalink: string, 
-/**
- * The message's address in Slack, set only when the message has a part that works only in Slack and is not drawn (`needs_slack`, S-11).
- */
-slackLink: string | null, hasFiles: boolean, 
-/**
- * Whether the message is past the channel's `last_read` (`is_unread`).
- */
-unread: boolean, 
-/**
- * Set only for a row of the watch section (S-13): the thread's own message, with what is new in the thread.
- */
-watch: WatchMark | null, 
-/**
- * The replies of the thread that are unread (S-14). Never set in the watch section.
- */
-unreadReplies: UnreadReplies | null, 
-/**
- * Set only for a row of a channel's history (S-20) that is a reply also sent to the channel (`thread_broadcast`).
- */
-threadReply: ThreadReply | null, };
+export type TimelineMessage = { teamId: string, team: string, workspaceUrl: string | null, channel: string, channelName: string, channelKind?: ConversationKind, channelIconUrl?: string, channelMemberCount?: number, ts: string, threadTs: string | null, user: string | null, name: string, iconUrl: string | null, text: string, rich: Array<RichBlock>, blocks: Array<ThreadBlock>, showText: boolean, attachments: Array<ThreadAttachment>, reactions: Array<Reaction>, replyCount: number, repliers: Array<Replier>, latestReply: string | null, permalink: string, slackLink: string | null, hasFiles: boolean, unread: boolean, watch: WatchMark | null, unreadReplies: UnreadReplies | null, threadReply: ThreadReply | null, };

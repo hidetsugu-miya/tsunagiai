@@ -1,12 +1,5 @@
-//! The sessions that the database screen keeps open (D-3, #632): one MySQL session for each connection that is open, reused until it is closed, and the reads the tree and the table list make on it.
-//!
-//! A session is opened by `database::open_session` (the script of the connection when it has one, then `mysql::connect`) and put here under the id of the connection.
-//! It lives until `disconnect` (the menu of the row, a save of the connection, a delete, a query that shows the stream broken, a script that has ended) or the app's exit (`close_all`, called from `lib.rs` before the scripts are ended).
-//! `disconnect` also ends the script of the session (`script::Scripts::close`).
-//! A connection that is still opening (the script awaited, the login) has no session yet: `begin` registers each attempt (`Opening`) with a signal of its own, and `stop` (the "切断" of a connection that is opening) sends it and then closes the session, so the attempt ends its script, answers `STOPPED` and `add` puts no session in. The signal is of one attempt: a connection opened again afterwards has its own and is not stopped by the old one.
-//! A script that ends after it was ready closes its session (D-1): `reap` looks for such sessions before a session is looked up or listed, and a query that fails because of it is told with the words of the script's end.
-//! The databases are read from `information_schema.SCHEMATA` and the tables from `information_schema.TABLES`, the name of the database as a bound value, never put in the SQL text.
-//! The format of the row count and of the size (`format_rows`, `format_size`) are pure functions.
+//! `begin` registers each attempt to open a connection (`Opening`) with a signal of its own, and `stop` sends it before it closes the session, so the attempt ends its script, answers `STOPPED` and `add` puts no session in. The signal is of one attempt: a connection opened again afterwards has its own and is not stopped by the old one.
+//! The name of the database is a bound value, never put in the SQL text.
 
 use std::{
     collections::HashMap,
@@ -35,15 +28,13 @@ use super::{
     Login,
 };
 
-/// One query on an open session. A query that is past it leaves the stream in an unknown state, so the session is closed.
+/// A query that is past it leaves the stream in an unknown state, so the session is closed.
 const QUERY_TIMEOUT: Duration = Duration::from_secs(30);
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(3);
 const NOT_OPEN: &str = "接続が開いていません。もう一度開いてください";
 const TIMED_OUT: &str = "MySQL への問い合わせが時間内に終わりませんでした。もう一度開いてください";
-/// The names of the databases the user may see.
 const DATABASES: &str =
     "SELECT CAST(SCHEMA_NAME AS CHAR) FROM information_schema.SCHEMATA ORDER BY SCHEMA_NAME";
-/// The name, the engine, the estimated rows, the data and the index length of each table (and view) of the database bound to `?`.
 const TABLES: &str = "SELECT CAST(TABLE_NAME AS CHAR), CAST(ENGINE AS CHAR), CAST(TABLE_ROWS AS UNSIGNED), CAST(DATA_LENGTH AS UNSIGNED), CAST(INDEX_LENGTH AS UNSIGNED) \
 FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? ORDER BY TABLE_NAME";
 
@@ -55,7 +46,7 @@ type TableRow = (
     Option<u64>,
 );
 
-/// A table of a database as the table list draws it. `rows`, `size` and `engine` are text, empty for what the server does not know (a view has none of them).
+/// `rows`, `size` and `engine` are empty for what the server does not know (a view has none of them).
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -66,7 +57,6 @@ pub struct DatabaseTable {
     pub size: String,
 }
 
-/// `1234567` as `1,234,567`.
 fn group_digits(n: u64) -> String {
     let digits = n.to_string();
     let mut out = String::with_capacity(digits.len() + digits.len() / 3);
@@ -79,12 +69,11 @@ fn group_digits(n: u64) -> String {
     out
 }
 
-/// The estimated number of rows with thousands separators; empty when the server gives none.
 pub fn format_rows(rows: Option<u64>) -> String {
     rows.map(group_digits).unwrap_or_default()
 }
 
-/// `bytes` as `512 B`, or with one decimal in KB, MB, GB or TB (1024 each; a value that rounds to 1024.0 is shown in the next unit).
+/// A value that rounds to 1024.0 is shown in the next unit.
 pub(super) fn format_bytes(bytes: u64) -> String {
     const UNITS: [&str; 4] = ["KB", "MB", "GB", "TB"];
     if bytes < 1024 {
@@ -101,7 +90,6 @@ pub(super) fn format_bytes(bytes: u64) -> String {
     unreachable!("the last unit always returns")
 }
 
-/// The size of a table, its data and its index together; empty when the server gives neither.
 pub fn format_size(data: Option<u64>, index: Option<u64>) -> String {
     if data.is_none() && index.is_none() {
         return String::new();
@@ -119,18 +107,15 @@ fn to_table((name, engine, rows, data, index): TableRow) -> DatabaseTable {
 }
 
 struct Session {
-    /// The login the session was opened with (not the saved file's, which `tsunagiai-mcp` may change meanwhile): what the script of the session listens for.
+    /// Not the saved file's login, which `tsunagiai-mcp` may change meanwhile: what the script of the session listens for.
     login: Login,
-    /// The script to end with the session; none when the connection goes straight to its host.
     script: Option<u64>,
-    /// None once closed. A query holds the lock for its whole run, so two queries never share the stream.
+    /// A query holds the lock for its whole run, so two queries never share the stream.
     connection: Mutex<Option<MySqlConnection>>,
 }
 
-/// The attempts to open a connection that are on their way, by the id of the connection: the serial of each and the sender of its signal.
 type Pending = Arc<StdMutex<HashMap<String, Vec<(u64, watch::Sender<bool>)>>>>;
 
-/// One attempt to open a connection (D-3), made by `Sessions::begin` and forgotten when it is dropped.
 pub struct Opening {
     id: String,
     serial: u64,
@@ -139,12 +124,10 @@ pub struct Opening {
 }
 
 impl Opening {
-    /// The signal that `Sessions::stop` sends to this attempt, for the script's wait and the login.
     pub fn signal(&self) -> Cancel {
         self.stopped.clone()
     }
 
-    /// Whether the connection was stopped while this attempt was on its way.
     pub fn stopped(&self) -> bool {
         *self.stopped.borrow()
     }
@@ -162,7 +145,7 @@ impl Drop for Opening {
     }
 }
 
-/// The open sessions by the id of the connection. Managed by Tauri (`lib.rs`), so that the app's exit closes them.
+/// Managed by Tauri (`lib.rs`), so that the app's exit closes them.
 #[derive(Default)]
 pub struct Sessions {
     open: Mutex<HashMap<String, Arc<Session>>>,
@@ -180,13 +163,11 @@ impl Sessions {
         self.open.lock().await.contains_key(id)
     }
 
-    /// The login the open session of `id` was opened with; none when it is not open.
     pub async fn opened_login(&self, scripts: &Scripts, id: &str) -> Option<Login> {
         self.reap(scripts).await;
         self.open.lock().await.get(id).map(|s| s.login.clone())
     }
 
-    /// The ids of the connections that are open, in order.
     pub async fn ids(&self, scripts: &Scripts) -> Vec<String> {
         self.reap(scripts).await;
         let mut ids: Vec<String> = self.open.lock().await.keys().cloned().collect();
@@ -194,7 +175,6 @@ impl Sessions {
         ids
     }
 
-    /// Registers an attempt to open the connection of `id`, which `stop` can reach until it is dropped.
     pub fn begin(&self, id: &str) -> Opening {
         let serial = self.serial.fetch_add(1, Ordering::Relaxed);
         let (sender, stopped) = watch::channel(false);
@@ -212,7 +192,7 @@ impl Sessions {
         }
     }
 
-    /// Stops the attempts to open the connection of `id` that are on their way, and closes its session and its script (`disconnect`): the signal goes first, so that `add`, which looks at it under the lock of the sessions, either sees it or has put its session in before `disconnect` takes the lock.
+    /// The signal goes first, so that `add`, which looks at it under the lock of the sessions, either sees it or has put its session in before `disconnect` takes the lock.
     pub async fn stop(&self, scripts: &Scripts, id: &str) {
         {
             let pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
@@ -223,8 +203,6 @@ impl Sessions {
         self.disconnect(scripts, id).await;
     }
 
-    /// Keeps `connection` under `id`. When another press opened one first, that one stays and this one is closed with its script.
-    /// When `opening` was stopped, nothing is kept: the connection and its script are closed and the answer is `STOPPED`.
     pub async fn add(
         &self,
         scripts: &Scripts,
@@ -259,7 +237,6 @@ impl Sessions {
         Ok(())
     }
 
-    /// Closes every session whose script has ended since it was ready, and answers the id of each with the words of the end.
     async fn reap(&self, scripts: &Scripts) -> Vec<(String, String)> {
         let candidates: Vec<(String, Arc<Session>)> = self
             .open
@@ -299,7 +276,6 @@ impl Sessions {
             .ok_or_else(|| NOT_OPEN.to_owned())
     }
 
-    /// Closes the session of `id` and its script; an id that is not open is already closed.
     /// A query on its way holds the connection and is not waited for: ending the script ends it (a connection with no script is dropped when the query is done).
     pub async fn disconnect(&self, scripts: &Scripts, id: &str) {
         let Some(session) = self.open.lock().await.remove(id) else {
@@ -308,7 +284,6 @@ impl Sessions {
         Self::close_session(scripts, &session).await;
     }
 
-    /// Closes `session` (already out of `open`) and its script.
     async fn close_session(scripts: &Scripts, session: &Session) {
         if let Ok(mut guard) = session.connection.try_lock() {
             if let Some(connection) = guard.take() {
@@ -335,7 +310,7 @@ impl Sessions {
         }
     }
 
-    /// Closes every session (the app's exit), all at once, so that the exit waits for the slowest and not for the sum. The scripts are ended by `Scripts::close_all` after it.
+    /// All at once, so that the exit waits for the slowest and not for the sum. The scripts are ended by `Scripts::close_all` after it.
     pub async fn close_all(&self) {
         let sessions: Vec<Arc<Session>> = self.open.lock().await.drain().map(|(_, s)| s).collect();
         futures_util::future::join_all(sessions.iter().map(|session| async move {
@@ -348,9 +323,7 @@ impl Sessions {
         .await;
     }
 
-    /// What a query answered. A session that the failure shows lost is closed with its script, so that the next press opens a new one.
-    /// When the script has ended, that is what the failure is told as.
-    /// `session` is the one the query ran on.
+    /// A session that the failure shows lost is closed with its script, so that the next press opens a new one.
     async fn settle<T>(
         &self,
         scripts: &Scripts,
@@ -362,7 +335,7 @@ impl Sessions {
             .await
     }
 
-    /// `settle` with the words of the failure and of the time out given: the SQL tab words what MySQL answered itself (D-6).
+    /// The SQL tab words what MySQL answered itself (D-6), so it gives its own words of the failure and of the time out.
     async fn settle_with<T>(
         &self,
         scripts: &Scripts,
@@ -391,7 +364,6 @@ impl Sessions {
         Err(failure.message)
     }
 
-    /// The names of the databases, in order.
     pub async fn databases(&self, scripts: &Scripts, id: &str) -> Result<Vec<String>, String> {
         let session = self.session(scripts, id).await?;
         let read = {
@@ -408,7 +380,6 @@ impl Sessions {
         self.settle(scripts, id, &session, read).await
     }
 
-    /// The tables of `database`, by name.
     pub async fn tables(
         &self,
         scripts: &Scripts,
@@ -437,7 +408,6 @@ impl Sessions {
             .collect())
     }
 
-    /// The page `page` (from 0) of the records of `table` in `database` (D-4).
     pub async fn records(
         &self,
         scripts: &Scripts,
@@ -462,7 +432,7 @@ impl Sessions {
         self.settle(scripts, id, &session, read).await
     }
 
-    /// The `changes` of `table` in `database` written in one transaction (D-4, #863). The input is checked before the session is looked at.
+    /// The input is checked before the session is looked at.
     pub async fn apply(
         &self,
         scripts: &Scripts,
@@ -495,7 +465,6 @@ impl Sessions {
         .await?
     }
 
-    /// The statements of the text of the user run one after another in `database` (D-6), each under its own time limit, in one hold of the session.
     pub async fn sql(
         &self,
         scripts: &Scripts,
@@ -524,7 +493,6 @@ impl Sessions {
         .await
     }
 
-    /// The rows of the one `statement` run in `database`, written to `out` one by one (D-6, #1438), in one hold of the session.
     pub async fn sql_csv<W: std::io::Write + Send>(
         &self,
         scripts: &Scripts,
@@ -548,7 +516,6 @@ impl Sessions {
             .await
     }
 
-    /// The structure of `table` in `database` (D-5).
     pub async fn structure(
         &self,
         scripts: &Scripts,
@@ -567,7 +534,6 @@ impl Sessions {
         self.settle(scripts, id, &session, read).await
     }
 
-    /// Every table of `database` with its columns (#1703), for the completion of the SQL editor.
     pub async fn schema(
         &self,
         scripts: &Scripts,
@@ -693,11 +659,9 @@ mod tests {
                 std::io::Error::new(std::io::ErrorKind::BrokenPipe, "broken pipe"),
             )))
         };
-        // The query began on `old`, which was closed and replaced by `new` meanwhile: `new` stays.
         let told = sessions.settle(&scripts, "a", &old, broken()).await;
         assert!(told.unwrap_err().starts_with("MySQL との接続が切れました"));
         assert!(sessions.has(&scripts, "a").await);
-        // A query on the session that is open is told lost, and it is closed.
         let _ = sessions.settle(&scripts, "a", &new, broken()).await;
         assert!(!sessions.has(&scripts, "a").await);
     }
@@ -718,7 +682,6 @@ mod tests {
         assert!(!old.stopped());
         sessions.stop(&scripts, "a").await;
         assert!(old.stopped());
-        // The login was done before the stop was seen: the session is closed and not kept.
         let (connection, _server) = logged_in().await;
         let told = sessions
             .add(
@@ -732,7 +695,6 @@ mod tests {
             .await;
         assert_eq!(told, Err(STOPPED.to_owned()));
         assert!(!sessions.has(&scripts, "a").await);
-        // The connection is opened again: its attempt has its own signal.
         let new = sessions.begin("a");
         assert!(!new.stopped());
         let (connection, _server) = logged_in().await;
@@ -748,7 +710,6 @@ mod tests {
             .await
             .unwrap();
         assert!(sessions.has(&scripts, "a").await);
-        // The old attempt, late, closes neither the session of the new one nor itself into it.
         let (connection, _server) = logged_in().await;
         assert_eq!(
             sessions
@@ -764,10 +725,8 @@ mod tests {
             Err(STOPPED.to_owned())
         );
         assert!(sessions.has(&scripts, "a").await);
-        // A stop of another connection reaches neither.
         sessions.stop(&scripts, "b").await;
         assert!(!new.stopped());
-        // The close of an open connection is as it was: the session goes, and the attempt that put it in is stopped too.
         sessions.stop(&scripts, "a").await;
         assert!(!sessions.has(&scripts, "a").await);
         assert!(new.stopped());
@@ -820,12 +779,10 @@ mod tests {
                 .await,
             Err(NOT_OPEN.to_owned())
         );
-        // No change is told before the connection is looked at.
         assert_eq!(
             sessions.apply(&scripts, "a", "shop", "orders", &[]).await,
             Err("変更がありません".to_owned())
         );
-        // Nothing to run is told before the connection is looked at.
         assert_eq!(
             sessions.sql(&scripts, "a", "shop", " ; ").await,
             Err("SQL を入力してください".to_owned())

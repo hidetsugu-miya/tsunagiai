@@ -12,7 +12,6 @@ const settled = () =>
     return statuses.length === 3 && !statuses.includes("確認中");
   });
 
-// The app with the settings open and the prompt screen opened from its row; `state` is what `claude_todo_prompt` answers.
 async function openPrompt(claude: unknown = claudeReady, state = todoPrompt) {
   await boot({ inbox: inbox(), slack_load: slackLoad, claude_status: claude, claude_todo_prompt: state });
   await $("#nav-settings").click();
@@ -61,7 +60,6 @@ describe("todo prompt screen", () => {
     expect(await callsOf(save)).toEqual([]);
     await $("#prompt-save").click();
     expect(await waitForCalls(save)).toEqual([{ body: "My body" }]);
-    // What the file now holds: the settings read it again.
     await mock("claude_todo_prompt", edited);
     await expect($("#prompt-status")).not.toBeDisplayed();
     await expect($("#prompt-save")).toBeDisabled();
@@ -129,7 +127,6 @@ describe("todo prompt screen", () => {
     const reads = (await callsOf("claude_todo_prompt")).length;
     await $("#prompt-back").click();
     await expect($("#settings")).toBeDisplayed();
-    // The settings read the instructions again; opening the screen does not.
     await waitForCalls("claude_todo_prompt", reads + 1);
     await settled();
     await $("#claude-prompt .text-btn").click();
@@ -140,7 +137,6 @@ describe("todo prompt screen", () => {
 });
 
 describe("todo prompt screen: Claude Code", () => {
-  // What the owner sees of the pane: no conversation of `claude -p` is left (no log, request field, model selects or clear button), and no help text.
   it("has the terminal and やり直す in the pane and none of the conversation, with no placeholder and no note", async () => {
     await openPrompt();
     await expect($(`${term}.claude-code-pane`)).toBeDisplayed();

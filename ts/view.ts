@@ -1,4 +1,3 @@
-// Which part of the window is shown, and the counts on the sidebar buttons (and their sum on the Dock).
 import type { MenuScreen } from "./bindings/MenuScreen";
 import { $ } from "./dom.js";
 import { showFailure } from "./error-card.js";
@@ -8,7 +7,6 @@ import { screenOn, whileOn } from "./menu-state.js";
 import { syncMailSide } from "./thread.js";
 import { toast } from "./toast.js";
 
-// Whether `claude` can be used: the AI summary button is shown only then, in a thread.
 let claudeReady = false;
 export const syncSummaryButton = () => {
   $("thread-summary").hidden = $("thread").hidden || !claudeReady;
@@ -18,7 +16,6 @@ export function setClaudeReady(ready: boolean) {
   syncSummaryButton();
 }
 
-// "slack-list", "slack-channel" and "slack-thread" are the Slack screen's list, the history of a channel and the detail of a message.
 export type View = "list" | "login" | "calendar" | "todo" | "settings" | "prompt" | "slack-list" | "slack-channel" | "slack-thread" | "orca" | "database" | "new-mail";
 
 // #main scrolls the inbox list and the new mail compose screen, so the list keeps its own position.
@@ -26,7 +23,6 @@ let listScroll = 0;
 
 export function show(view: View) {
   if (!$("threads").hidden) listScroll = $("main").scrollTop;
-  // The calendar, Todo, settings, prompt, Slack, Orca (with its orchestration) and database screens bring their own header.
   const own = ["calendar", "todo", "settings", "prompt", "slack-list", "slack-channel", "slack-thread", "orca", "database"].includes(view);
   $("calendar").hidden = view !== "calendar";
   $("todo").hidden = view !== "todo";
@@ -38,9 +34,7 @@ export function show(view: View) {
   $("slack-thread").hidden = view !== "slack-thread";
   $("orca").hidden = view !== "orca";
   $("database").hidden = view !== "database";
-  // The inbox has its own header; the login screen has none.
   $("inbox-header").hidden = view !== "list";
-  // The screen that writes a new mail (M-11) has a header of its own, and takes the place of the list in #main.
   $("new-mail-header").hidden = view !== "new-mail";
   $("new-mail").hidden = view !== "new-mail";
   $("main").hidden = own;
@@ -50,11 +44,9 @@ export function show(view: View) {
   $("threads").hidden = view !== "list";
   syncMailSide(view === "list" ? "list" : view === "new-mail" ? "new-mail" : "other");
   $("main").scrollTop = view === "list" ? listScroll : 0;
-  // The terminal of the right side is shown while it is in view, and hidden (its process goes on) when it is not.
   syncMailClaude();
 }
 
-// Writes `text` to the clipboard and says `done`; false (with the failure shown as a card) when it is refused.
 // Call it straight from the click: nothing may be awaited before writeText, or WKWebView refuses it.
 export async function copyText(text: string, done: string) {
   try {
@@ -67,12 +59,11 @@ export async function copyText(text: string, done: string) {
   return true;
 }
 
-// The counts of the sidebar buttons (inbox, calendar, Todo, Slack, Orca) by id, the due moments (epoch milliseconds) of the open tasks still ahead, and what was last sent to the Dock badge.
 const navCounts: Record<string, number> = {};
 let upcoming: number[] = [];
 let sentToDock = "0:";
 
-// The screen of the menu that each count belongs to. The inbox is always on, so its count is not here.
+// The inbox is always on, so its count is not here.
 const NAV_SCREEN: Record<string, MenuScreen> = { "nav-calendar": "calendar", "nav-todo": "todo", "nav-slack": "slack", "nav-orca": "orca" };
 // What each button's count was last set to, so that turning its screen off sets it to 0 with the same name.
 const lastCounts = new Map<string, { count: number; name: string; kind: string; ahead?: number[]; cap: number }>();
@@ -87,9 +78,8 @@ for (const [id, screen] of Object.entries(NAV_SCREEN)) {
   );
 }
 
-// The count on a sidebar button (99+ from 100, or `cap`+ above `cap`; none for 0). The label carries it too: the tooltip shows the label, e.g. "受信トレイ（未読 3 件）".
+// The label carries the count too: the tooltip shows the label, e.g. "受信トレイ（未読 3 件）".
 // The Dock badge shows the sum of the buttons' counts (the numbers themselves, not what a button shows above its cap), and Rust adds the `upcoming` moments as the clock passes them (they are the Todo button's; the mail button leaves them as they are).
-// The call is skipped when neither the sum nor the moments changed.
 export function setNavCount(id: string, count: number, name: string, kind: string, ahead?: number[], cap = 99) {
   lastCounts.set(id, { count, name, kind, ahead, cap });
   // The count of a screen that is off is 0, whoever sets it (#680): the Dock badge adds up the counts of the screens that are on only.

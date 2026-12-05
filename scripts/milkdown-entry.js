@@ -1,5 +1,3 @@
-// The entry of src/vendor/milkdown.js (A-26): Milkdown with the CommonMark and GFM presets and the history, under one global, `TsunagiaiMilkdown`.
-// An editor is read only until `edit` is called on it; the page decides, from `normalize`, whether the text may be edited.
 import { defaultValueCtx, Editor, editorViewCtx, editorViewOptionsCtx, rootCtx } from "@milkdown/kit/core";
 import { history } from "@milkdown/kit/plugin/history";
 import {
@@ -19,7 +17,6 @@ import { DOMSerializer } from "@milkdown/kit/prose/model";
 import { Plugin } from "@milkdown/kit/prose/state";
 import { $prose, $view, callCommand, getMarkdown, replaceAll } from "@milkdown/kit/utils";
 
-// The diagram of a `mermaid` code block (A-26): the SVG that Pele draws (the page's `pele` and `DOMPurify`, read before the file is drawn), or null when Pele is not there or cannot draw the text.
 // Pele makes no HTML label and no script, and draws with no link and no image; its SVG goes through DOMPurify's SVG profile all the same, as the diagrams of a decision page do (ts/formation-page-blocks.ts).
 let drawn = 0;
 function draw(source, root) {
@@ -40,8 +37,8 @@ function draw(source, root) {
   }
 }
 
-// The look of a code block, and only that: the document is the same, so the export and the text that is saved are the same. A `mermaid` block shows its diagram in place of its text (the text stays in the block, hidden, and is what the source shows);
-// a diagram that cannot be drawn leaves the block as it is for any other language. The diagram is drawn when the block is made (when the view is drawn) and never again: once the text of the block changes (a key typed in it, a paragraph joined to it) the diagram goes and the block is code, which can be edited, until the view is drawn again.
+// Only the look of a code block changes: the document is the same, so the export and the saved text are the same.
+// The diagram is drawn when the block is made and never again: once the text of the block changes the diagram goes and the block is code.
 const isDiagram = (node) => node.attrs.language === "mermaid";
 function diagramView(root) {
   return $view(codeBlockSchema.node, () => (initial) => {
@@ -76,7 +73,6 @@ function diagramView(root) {
 }
 
 function make(root, markdown, state, editable = false, diagrams = false) {
-  // Tells the page, at once and without the text, that the document changed (the page asks for the text when it needs it).
   const watch = $prose(
     () =>
       new Plugin({
@@ -102,7 +98,6 @@ function make(root, markdown, state, editable = false, diagrams = false) {
   return editor.create();
 }
 
-// Draws `markdown` in `root`, read only. `markdown()` is what the editor exports now, `edit(onEdit)` makes it editable and calls `onEdit` after each change of the document, and `destroy` takes the editor out of `root`.
 export async function mount(root, markdown) {
   const state = { onEdit: null };
   const editor = await make(root, markdown, state, false, true);
@@ -116,7 +111,7 @@ export async function mount(root, markdown) {
   };
 }
 
-// What an editor exports for `markdown`, drawn nowhere. The page exports the export again, to know that loading and exporting a text twice gives the same text.
+// The page exports the export again, to know that loading and exporting a text twice gives the same text.
 export async function normalize(markdown) {
   const editor = await make(document.createElement("div"), markdown, { onEdit: null });
   const exported = editor.action(getMarkdown());
@@ -136,9 +131,6 @@ const COMPOSE_COMMANDS = {
   codeBlock: createCodeBlockCommand,
 };
 
-// An editable editor for writing a message (S-21), empty to begin with. `onChange` is called after each change of the document, also one made by `set`.
-// `markdown()` is what it exports, `blank()` whether it holds no text but spaces, `set(markdown)` replaces its content, `run(name, payload)` runs one command of the toolbar
-// (bold, italic, strike, link with `{href}`, orderedList, bulletList, quote, code, codeBlock) and gives the focus back to the text, `focus()` focuses it, `setEditable(on)` turns the typing on or off, and `destroy` takes the editor out of `root`.
 export async function compose(root, onChange) {
   const state = { onEdit: onChange };
   const editor = await make(root, "", state, true);

@@ -1,15 +1,7 @@
-//! A-48 (#1652, #1655, #1697): reads Claude Code and Antigravity weekly usage from
-//! `~/.local/share/tsunagiai/ai-usage.json`, provides `run_fetch` for
-//! `tsunagiai-mcp --fetch-ai-usage`, and manages the macOS `launchd` agent
-//! (`jp.mysis.tsunagiai.ai-usage`) that runs `tsunagiai-mcp --fetch-ai-usage`
-//! every 3 minutes (`StartInterval = 180`) only while the `claude` or `agy`
-//! CLI process is running.
-//! Claude Code usage is read once for each account (#1761): the config folders are
-//! `~/.claude` (its `~/.claude.json`) and each profile `~/.config/claude/profiles/{name}`,
-//! and the folders whose `.claude.json` holds the same `oauthAccount.accountUuid` share one
+//! The app itself never executes `claude -p /usage` or `agy -p /usage`; it only reads the JSON file and manages the user's LaunchAgent plist.
+//! The agent runs `tsunagiai-mcp --fetch-ai-usage` every 3 minutes (`StartInterval = 180`), and the fetch queries a CLI only while its process (`claude`, `agy`) is running.
+//! Claude Code usage is read once for each account (#1761): the folders whose `.claude.json` holds the same `oauthAccount.accountUuid` share one
 //! `claude -p /usage` run (`CLAUDE_CONFIG_DIR` is set for a profile and removed for `~/.claude`).
-//! The app itself never executes `claude -p /usage` or `agy -p /usage`; it only reads the JSON
-//! file and manages the user's LaunchAgent plist.
 
 use std::ffi::{OsStr, OsString};
 use std::io::Read;
@@ -29,21 +21,14 @@ use serde_json::Value;
 #[cfg(test)]
 use ts_rs::TS;
 
-/// Timeout for reading AI usage or launchd status from a remote PC over RPC.
 const REMOTE_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
-/// Timeout for installing or removing the launchd agent on a remote PC over RPC.
 const REMOTE_WRITE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
-/// Timeout for a single `claude` or `agy` CLI usage query.
 const CLI_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
-/// Maximum stdout bytes captured from a single CLI usage query (1 MiB).
 const CLI_STDOUT_LIMIT: usize = 1024 * 1024;
-/// How long to wait for the stdout reader thread after the CLI process exits.
 const CLI_OUTPUT_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 
-/// CLI flag passed to `tsunagiai-mcp` by the LaunchAgent to refresh `ai-usage.json`.
 pub const FETCH_ARG: &str = "--fetch-ai-usage";
 
-/// Relative path components of the data directory under `$HOME`.
 const DATA_FOLDERS: [&str; 3] = [".local", "share", "tsunagiai"];
 const USAGE_FILE: &str = "ai-usage.json";
 #[cfg(any(target_os = "macos", test))]
@@ -57,7 +42,6 @@ const PLIST_FILE: &str = "jp.mysis.tsunagiai.ai-usage.plist";
 #[cfg(any(target_os = "macos", test))]
 const START_INTERVAL_SECS: u32 = 180;
 
-/// Weekly usage of one AI provider read from `~/.local/share/tsunagiai/ai-usage.json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AiUsageEntry {
@@ -70,7 +54,6 @@ pub struct AiUsageEntry {
     pub updated_at: i64,
 }
 
-/// 5-hour session usage of one Claude account (A-48, #1916).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -81,10 +64,7 @@ pub struct SessionUsage {
     pub resets_at: i64,
 }
 
-/// Weekly usage of one Claude account (A-48, #1761), from the config folders whose
-/// `.claude.json` holds its `oauthAccount.accountUuid`. `profiles` names the profiles of
-/// `~/.config/claude/profiles/` that hold it (`~/.claude` has no name and adds none), and `plan`
-/// is `planDisplayName`, or `Team` for an `organizationType` of `claude_team` without one.
+/// `plan` is `planDisplayName`, or `Team` for an `organizationType` of `claude_team` without one.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ClaudeAccountUsage {
@@ -97,14 +77,10 @@ pub struct ClaudeAccountUsage {
     /// As `AiUsageEntry::updated_at`: when this account's usage was really fetched (#1877).
     #[serde(default)]
     pub updated_at: i64,
-    /// 5-hour session limit usage (`Current session`), if present (#1916).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<SessionUsage>,
 }
 
-/// Snapshot of AI weekly usage read from `~/.local/share/tsunagiai/ai-usage.json`.
-/// Missing or corrupt files return `AiUsage { updated_at: 0, claude_accounts: [], antigravity: None }`.
-/// An expired entry (`resets_at <= now`) is returned as `None` (an expired account is left out).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct AiUsage {
@@ -115,7 +91,6 @@ pub struct AiUsage {
     pub antigravity: Option<AiUsageEntry>,
 }
 
-/// AI weekly usage for one machine: this Mac (`environment: None`) or a pinned remote PC (`Some(env)`).
 /// `merge_ai_usage` takes these in; they are not sent to the screen.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -125,7 +100,6 @@ pub struct MachineAiUsage {
     pub usage: AiUsage,
 }
 
-/// Remaining level of today's Claude weekly budget allocation (A-48, #1931).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -137,7 +111,6 @@ pub enum TodayLevel {
     Out,
 }
 
-/// Remaining level of the 16% reserve pool of Claude weekly usage (A-48, #1931).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -147,8 +120,6 @@ pub enum ReserveLevel {
     Out,
 }
 
-/// Today's remaining budget and optional reserve pool computed from a Claude account's weekly usage
-/// (A-48, #1931).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -204,8 +175,6 @@ pub struct MergedAntigravity {
     pub machines: Vec<String>,
 }
 
-/// What `ai_usage_all` returns (A-48, #1762): the usage merged across machines by `accountUuid`
-/// (Claude) and into one entry (Antigravity).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -215,7 +184,6 @@ pub struct AiUsageAll {
     pub antigravity: Option<MergedAntigravity>,
 }
 
-/// LaunchAgent periodic fetcher state for one machine (A-48, #1700).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -227,7 +195,6 @@ pub struct AiUsageLaunchdTarget {
     pub error: Option<String>,
 }
 
-/// Whether `--fetch-ai-usage` is among `args` (`tsunagiai-mcp --fetch-ai-usage`, #1697).
 pub fn requested(args: impl IntoIterator<Item = String>) -> bool {
     args.into_iter().any(|arg| arg == FETCH_ARG)
 }
@@ -405,8 +372,6 @@ fn write_atomic_file(dir: &Path, file: &str, text: &str, mode: Option<u32>) -> R
     }
     Ok(())
 }
-
-// ---- Timezone resolution (TZif / FixedOffset / Local) ----
 
 enum ResetTz {
     Local,
@@ -606,8 +571,6 @@ impl ResetTz {
     }
 }
 
-// ---- Claude & Antigravity CLI output parsing ----
-
 fn strip_ansi(text: &str) -> String {
     let bytes = text.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
@@ -715,7 +678,6 @@ fn parse_time_tokens(tokens: &[&str]) -> Option<(u32, u32)> {
     Some((hour, minute))
 }
 
-/// Strips a trailing `(<tz>)` from `reset_str`, returning `(remaining, Some(tz_name))`.
 fn split_trailing_tz(reset_str: &str) -> (&str, Option<&str>) {
     let trimmed = reset_str.trim_end();
     let Some(without_close) = trimmed.strip_suffix(')') else {
@@ -751,7 +713,6 @@ fn parse_reset_str(reset_str: &str, now_utc: DateTime<Utc>) -> Option<i64> {
 
     let now_tz = tz.utc_to_naive(now_utc)?;
 
-    // Pattern 1: Month Day [Year] [Time]
     if let Some(month) = month_number(tokens[0]) {
         if tokens.len() < 2 {
             return None;
@@ -826,7 +787,6 @@ fn extract_percent_and_reset(text: &str, single_line: bool) -> Option<(u32, Stri
         let pct_idx = search_from + rel_pct;
         search_from = pct_idx + 1;
 
-        // Scan backwards from '%' for digits and optional single '.'
         let mut num_start = pct_idx;
         let mut saw_dot = false;
         let mut saw_digit = false;
@@ -853,7 +813,6 @@ fn extract_percent_and_reset(text: &str, single_line: bool) -> Option<(u32, Stri
             continue;
         }
 
-        // After '%', skip horizontal/any whitespace and expect "used"
         let mut after_pct = pct_idx + 1;
         while after_pct < lower_bytes.len() {
             let b = lower_bytes[after_pct];
@@ -868,7 +827,6 @@ fn extract_percent_and_reset(text: &str, single_line: bool) -> Option<(u32, Stri
         }
         let after_used = after_pct + 4;
 
-        // Search for "resets" followed by whitespace
         let rest_region = if single_line {
             let end = lower[after_used..]
                 .find('\n')
@@ -928,10 +886,8 @@ fn extract_usage_section(
         .unwrap_or(clean.len());
     let region = &clean[idx..end_limit];
 
-    // First try single-line match starting at `needle`
     let line_end = region.find('\n').unwrap_or(region.len());
     let found = extract_percent_and_reset(&region[..line_end], true).or_else(|| {
-        // Fallback: up to 300 characters starting from `needle` within this section
         let snippet: String = region.chars().take(300).collect();
         extract_percent_and_reset(&snippet, false)
     })?;
@@ -1035,9 +991,6 @@ fn parse_antigravity_usage(raw_json: &str, now_secs: i64) -> Option<AiUsageEntry
     })
 }
 
-// ---- Claude Code config folders and accounts (#1761) ----
-
-/// Relative path components of the Claude Code profiles under `$HOME`.
 const CLAUDE_PROFILES_FOLDERS: [&str; 3] = [".config", "claude", "profiles"];
 const CLAUDE_STATE_FILE: &str = ".claude.json";
 
@@ -1051,7 +1004,6 @@ struct ClaudeConfig {
     state_file: PathBuf,
 }
 
-/// The account of `oauthAccount` in a `.claude.json`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ClaudeAccount {
     uuid: String,
@@ -1059,8 +1011,6 @@ struct ClaudeAccount {
     plan: Option<String>,
 }
 
-/// One `claude -p /usage` run: an account, the profiles that hold it, and the config folder
-/// it runs with (`None`: `~/.claude`, no `CLAUDE_CONFIG_DIR`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct AccountQuery {
     account: ClaudeAccount,
@@ -1068,15 +1018,12 @@ struct AccountQuery {
     config_dir: Option<PathBuf>,
 }
 
-/// `~/.config/claude/profiles` under `home`.
 pub fn claude_profiles_dir(home: &Path) -> PathBuf {
     CLAUDE_PROFILES_FOLDERS
         .iter()
         .fold(home.to_path_buf(), |dir, name| dir.join(name))
 }
 
-/// The profiles of `~/.config/claude/profiles/` under `home`, each with its folder, by name (a hidden name,
-/// a file and a name that is not UTF-8 are left out). A missing profiles folder lists none.
 pub fn claude_profile_dirs_in(home: &Path) -> Vec<(String, PathBuf)> {
     let profiles_dir = claude_profiles_dir(home);
     let mut profiles: Vec<(String, PathBuf)> = std::fs::read_dir(&profiles_dir)
@@ -1095,7 +1042,6 @@ pub fn claude_profile_dirs_in(home: &Path) -> Vec<(String, PathBuf)> {
     profiles
 }
 
-/// `~/.claude` first, then each folder of `~/.config/claude/profiles/` by name (`claude_profile_dirs_in`).
 fn claude_configs_in(home: &Path) -> Vec<ClaudeConfig> {
     let mut configs = vec![ClaudeConfig {
         profile: None,
@@ -1114,8 +1060,6 @@ fn claude_configs_in(home: &Path) -> Vec<ClaudeConfig> {
     configs
 }
 
-/// The plan shown for an `oauthAccount`: `planDisplayName`, else `Team` for an
-/// `organizationType` of `claude_team`, else none.
 fn plan_of(oauth: &serde_json::Map<String, Value>) -> Option<String> {
     if let Some(name) = oauth
         .get("planDisplayName")
@@ -1129,7 +1073,6 @@ fn plan_of(oauth: &serde_json::Map<String, Value>) -> Option<String> {
         .then(|| "Team".to_owned())
 }
 
-/// The account of a `.claude.json`, or none when it has no `oauthAccount.accountUuid`.
 fn parse_claude_account_state(text: &str) -> Option<ClaudeAccount> {
     let payload: Value = serde_json::from_str(text).ok()?;
     let oauth = payload.get("oauthAccount")?.as_object()?;
@@ -1148,8 +1091,7 @@ fn parse_claude_account_state(text: &str) -> Option<ClaudeAccount> {
     })
 }
 
-/// One query for each account, in the order the accounts first appear: the profiles that hold
-/// it, and the config folder of its first appearance (so `~/.claude` wins when it holds it).
+/// The config folder of an account's first appearance is the one queried, so `~/.claude` wins when it holds it.
 fn group_by_account(found: Vec<(ClaudeConfig, ClaudeAccount)>) -> Vec<AccountQuery> {
     let mut queries: Vec<AccountQuery> = Vec::new();
     for (config, account) in found {
@@ -1171,8 +1113,6 @@ fn group_by_account(found: Vec<(ClaudeConfig, ClaudeAccount)>) -> Vec<AccountQue
     queries
 }
 
-/// The queries of the config folders under `home`; a folder whose `.claude.json` is missing,
-/// unreadable or has no `oauthAccount` is skipped.
 fn account_queries_in(home: &Path) -> Vec<AccountQuery> {
     let found = claude_configs_in(home)
         .into_iter()
@@ -1185,10 +1125,7 @@ fn account_queries_in(home: &Path) -> Vec<AccountQuery> {
     group_by_account(found)
 }
 
-/// The accounts to write: each query with its fresh usage, or the usage the file held for the
-/// same account, with the time it was fetched, when its run failed (an account with neither is left
-/// out). Accounts no longer
-/// found in any config folder are dropped.
+/// An account whose run failed keeps the usage the file held, with the time it was fetched; an account with neither is left out, and accounts no longer found in any config folder are dropped.
 fn merge_claude_accounts(
     queries: &[AccountQuery],
     fetched: Vec<Option<ClaudeParsedUsage>>,
@@ -1225,8 +1162,6 @@ fn merge_claude_accounts(
         .collect()
 }
 
-// ---- Fetch execution and atomic JSON merge ----
-
 fn extended_path(home: &Path, existing: Option<&OsStr>) -> OsString {
     let mut dirs = vec![
         home.join(".local").join("bin"),
@@ -1250,7 +1185,6 @@ fn process_running(name: &str, path_env: &OsStr) -> bool {
         .is_ok_and(|s| s.success())
 }
 
-/// `envs`: each variable set to its value, or removed for `None`.
 fn run_cli_stdout_with(
     program: &str,
     args: &[&str],
@@ -1401,17 +1335,11 @@ fn run_fetch_in(home: &Path, path_env: &OsStr, now_utc: DateTime<Utc>) -> Result
     merge_and_write_usage_in(home, now_utc.timestamp(), claude_accounts, antigravity)
 }
 
-/// A-48 (#1697): invoked by `tsunagiai-mcp --fetch-ai-usage` from the LaunchAgent.
-/// Checks `pgrep -x claude` and `pgrep -x agy`, queries running CLIs (`claude` once for each
-/// account of `~/.claude` and the profiles, #1761), and atomically updates
-/// `~/.local/share/tsunagiai/ai-usage.json` (mode `0600`).
 pub fn run_fetch() -> Result<(), String> {
     let home = home_dir()?;
     let path_env = extended_path(&home, std::env::var_os("PATH").as_deref());
     run_fetch_in(&home, &path_env, Utc::now())
 }
-
-// ---- macOS LaunchAgent plist management ----
 
 #[cfg(any(target_os = "macos", test))]
 fn xml_escape(text: &str) -> String {
@@ -1503,10 +1431,7 @@ fn remove_if_exists(path: &Path) -> Result<(), String> {
     }
 }
 
-/// Updates the LaunchAgent plist when installed and its content differs from the expected
-/// `tsunagiai-mcp --fetch-ai-usage` plist (e.g. migrating from legacy `/bin/sh` + `fetch-ai-usage.sh`
-/// or when the app path changed), reloads launchd via `reload`, and removes the legacy script if present.
-/// Returns `Ok(true)` when the plist was rewritten and reloaded, `Ok(false)` otherwise.
+/// Migrates a legacy `/bin/sh` + `fetch-ai-usage.sh` plist and follows a change of the app path; the legacy script is removed if present.
 #[cfg(any(all(target_os = "macos", not(feature = "e2e")), test))]
 fn sync_plist_in(
     home: &Path,
@@ -1528,9 +1453,6 @@ fn sync_plist_in(
     Ok(true)
 }
 
-/// A-48 (#1655, #1697): on macOS, updates an outdated LaunchAgent plist at app startup when
-/// already installed (migrating legacy `/bin/sh` plists to `tsunagiai-mcp --fetch-ai-usage`
-/// with `AssociatedBundleIdentifiers`) and removes legacy `fetch-ai-usage.sh`.
 #[cfg(all(target_os = "macos", not(feature = "e2e")))]
 pub fn sync_fetch_script_if_installed() {
     let result = home_dir().and_then(|home| {
@@ -1579,15 +1501,11 @@ fn launchctl_bootstrap(uid: u32, plist_path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// A-48 (#1652, #1655, #1700): reads Claude Code and Antigravity weekly usage from
-/// `~/.local/share/tsunagiai/ai-usage.json` on this machine.
 pub fn read_ai_usage() -> Result<AiUsage, String> {
     let home = home_dir()?;
     Ok(read_ai_usage_in(&home, Utc::now().timestamp()))
 }
 
-/// A-48 (#1652, #1700): returns whether the macOS `launchd` agent for AI usage collection is
-/// installed on this machine.
 pub fn launchd_status() -> Result<bool, String> {
     #[cfg(target_os = "macos")]
     {
@@ -1619,7 +1537,6 @@ fn install_plist_in(
     remove_if_exists(&legacy_script_path_in(home))
 }
 
-/// A-48 (#1652, #1697, #1700): installs or removes the macOS `launchd` agent on this machine.
 pub fn set_launchd(enabled: bool) -> Result<bool, String> {
     #[cfg(target_os = "macos")]
     {
@@ -1655,10 +1572,6 @@ fn pinned_environments_in(config: &Path) -> Vec<(String, crate::formation_remote
 /// Weekly reserve pool percentage (100% − 84% across the 8 slots).
 const WEEKLY_RESERVE_PERCENT: i64 = 16;
 
-/// A-48 (#1931): computes today's remaining budget and optional reserve pool for one Claude
-/// account from its weekly usage (`used_percent`, `resets_at`) at `now` in the local timezone
-/// `tz_offset_secs` (seconds east of UTC).
-///
 /// The 7-day cycle is split into 8 local-calendar-day slots (slots 2..=7 are 10% each; slot 8
 /// before reset gets the reset hour rounded up `0..=24`, slot 1 after reset gets `24 - slot 8`,
 /// and the remaining 16% is the reserve). Returns `None` if `resets_at <= 0` or any timestamp /
@@ -1814,10 +1727,7 @@ pub fn merge_ai_usage(machines: Vec<MachineAiUsage>) -> AiUsageAll {
     }
 }
 
-/// A-48 (#1652, #1655, #1700, #1762): reads Claude Code and Antigravity weekly usage for this Mac
-/// (`environment: None`) and each pinned remote PC (`formation-remote.json`) concurrently, and
-/// merges them across machines (`merge_ai_usage`). Unreachable remote PCs return an empty
-/// `AiUsage::default()`, and the machines that could be read are still returned.
+/// Unreachable remote PCs return an empty `AiUsage::default()`, and the machines that could be read are still returned.
 #[tauri::command]
 pub async fn ai_usage_all(app: tauri::AppHandle) -> AiUsageAll {
     let config = crate::auth::config_dir(&app).ok();
@@ -1879,8 +1789,6 @@ pub async fn ai_usage_all(app: tauri::AppHandle) -> AiUsageAll {
     merged
 }
 
-/// A-48 (#1652, #1700): reads the `launchd` periodic fetcher status for this Mac
-/// (`environment: None`) and each pinned remote PC (`formation-remote.json`) concurrently.
 /// Unreachable remote PCs return `enabled: false` with `error: Some(...)`.
 #[tauri::command]
 pub async fn ai_usage_launchd_list(app: tauri::AppHandle) -> Vec<AiUsageLaunchdTarget> {
@@ -1956,8 +1864,6 @@ pub async fn ai_usage_launchd_list(app: tauri::AppHandle) -> Vec<AiUsageLaunchdT
     all
 }
 
-/// A-48 (#1652, #1697, #1700): installs or removes the macOS `launchd` agent on this Mac
-/// (`environment: None`) or a pinned remote PC (`Some(env)`).
 #[tauri::command]
 pub async fn ai_usage_launchd_set(
     app: tauri::AppHandle,
@@ -2189,24 +2095,20 @@ mod tests {
         let sibling_mcp = exe_dir.join("tsunagiai-mcp");
         let fallback_mcp = local_bin.join("tsunagiai-mcp");
 
-        // Neither exists -> error
         assert!(resolve_mcp_program_path_from(Some(&fake_exe), &home).is_err());
 
-        // Only fallback exists -> fallback
         std::fs::write(&fallback_mcp, "").unwrap();
         assert_eq!(
             resolve_mcp_program_path_from(Some(&fake_exe), &home).unwrap(),
             fallback_mcp
         );
 
-        // Sibling also exists -> sibling wins
         std::fs::write(&sibling_mcp, "").unwrap();
         assert_eq!(
             resolve_mcp_program_path_from(Some(&fake_exe), &home).unwrap(),
             sibling_mcp
         );
 
-        // No current_exe -> fallback
         assert_eq!(
             resolve_mcp_program_path_from(None, &home).unwrap(),
             fallback_mcp
@@ -2229,7 +2131,6 @@ mod tests {
         assert!(launchd_status_in(&home));
 
         remove_if_exists(&plist_path).unwrap();
-        // Removing again ignores NotFound.
         remove_if_exists(&plist_path).unwrap();
         assert!(!launchd_status_in(&home));
         let _ = std::fs::remove_dir_all(&home);
@@ -2244,7 +2145,6 @@ mod tests {
         let program = Path::new("/Applications/tsunagiai.app/Contents/MacOS/tsunagiai-mcp");
         write_atomic_file(&data_dir, LEGACY_SCRIPT_FILE, "#!/bin/sh\n", Some(0o700)).unwrap();
 
-        // A failed registration leaves no plist, so the status stays off, and gives the error back.
         let err = install_plist_in(&home, program, |p| {
             assert_eq!(p, plist_path);
             assert!(p.is_file());
@@ -2256,7 +2156,6 @@ mod tests {
         assert!(!launchd_status_in(&home));
         assert!(legacy_script.exists());
 
-        // A successful registration keeps the plist and removes the legacy script.
         install_plist_in(&home, program, |_| Ok(())).unwrap();
         assert_eq!(
             std::fs::read_to_string(&plist_path).unwrap(),
@@ -2277,7 +2176,6 @@ mod tests {
         let legacy_script = legacy_script_path_in(&home);
         let program = Path::new("/Applications/tsunagiai.app/Contents/MacOS/tsunagiai-mcp");
 
-        // 1. Without plist, does nothing and does not reload.
         let mut reloads = 0;
         assert!(!sync_plist_in(&home, program, |_| {
             reloads += 1;
@@ -2287,7 +2185,6 @@ mod tests {
         assert_eq!(reloads, 0);
         assert!(!plist_path.exists());
 
-        // 2. With legacy /bin/sh plist and legacy script, rewrites plist, reloads, and removes script.
         write_atomic_file(&data_dir, LEGACY_SCRIPT_FILE, "#!/bin/sh\n", Some(0o700)).unwrap();
         write_atomic_file(
             &agents_dir,
@@ -2309,7 +2206,6 @@ mod tests {
         );
         assert!(!legacy_script.exists());
 
-        // 3. With up-to-date plist, does not rewrite or reload, but still cleans up stray legacy script.
         write_atomic_file(&data_dir, LEGACY_SCRIPT_FILE, "#!/bin/sh\n", Some(0o700)).unwrap();
         #[cfg(unix)]
         let ino_before = {
@@ -2338,7 +2234,6 @@ mod tests {
             .unwrap()
             .with_timezone(&Utc);
 
-        // Standard single-line with ANSI escapes and explicit year + Asia/Tokyo
         let raw = r#"{"result":"\u001b[1mCurrent session\u001b[0m: 5% used · resets 3pm (Asia/Tokyo)\n\u001b[32mCurrent week (all models)\u001b[0m: 20% used · resets Dec 4, 2026, 11am (Asia/Tokyo)"}"#;
         let parsed = parse_claude_usage(raw, now).unwrap();
         assert_eq!(parsed.weekly.used_percent, 20);
@@ -2357,7 +2252,6 @@ mod tests {
             })
         );
 
-        // Multi-line fallback with "at", fractional percent, no year, year rollover (Dec -> Jan), no Current session
         let dec_now = DateTime::parse_from_rfc3339("2026-12-28T10:00:00Z")
             .unwrap()
             .with_timezone(&Utc);
@@ -2371,7 +2265,6 @@ mod tests {
         assert_eq!(parsed2.weekly.resets_at, expected_ts);
         assert_eq!(parsed2.session, None);
 
-        // Time-only format: if earlier than now_tz, rolls to next day
         let raw_time_only =
             r#"{"result":"Current week (all models): 10% used · resets 9am (UTC)"}"#;
         let parsed3 = parse_claude_usage(raw_time_only, dec_now).unwrap();
@@ -2382,7 +2275,6 @@ mod tests {
         assert_eq!(parsed3.weekly.resets_at, expected_next_day);
         assert_eq!(parsed3.session, None);
 
-        // Current session with date+time ("resets Dec 4 at 9:59am (Asia/Tokyo)")
         let raw_session_date = r#"{"result":"Current session: 85% used · resets Dec 4 at 9:59am (Asia/Tokyo)\nCurrent week (all models): 20% used · resets Dec 4 at 10:59am (Asia/Tokyo)"}"#;
         let parsed4 = parse_claude_usage(raw_session_date, now).unwrap();
         assert_eq!(parsed4.weekly.used_percent, 20);
@@ -2398,15 +2290,12 @@ mod tests {
             })
         );
 
-        // Current session with unparseable / missing reset does not bleed into Current week
         let raw_bad_session = r#"{"result":"Current session: 5% used\nCurrent week (all models): 20% used · resets Dec 4, 2026, 11am (Asia/Tokyo)"}"#;
         let parsed5 = parse_claude_usage(raw_bad_session, now).unwrap();
         assert_eq!(parsed5.weekly.used_percent, 20);
         assert_eq!(parsed5.session, None);
 
-        // Missing "Current week (all models)" -> None
         assert!(parse_claude_usage(r#"{"result":"Current session: 5% used"}"#, now).is_none());
-        // Invalid JSON -> None
         assert!(parse_claude_usage("{bad", now).is_none());
     }
 
@@ -2418,25 +2307,20 @@ mod tests {
         assert_eq!(entry.resets_at, 1_796_441_400);
         assert_eq!(entry.updated_at, 1_795_933_000);
 
-        // Naive ISO timestamp treated as UTC
         let naive_iso = r#"{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-weekly","remaining_fraction":0.0,"reset_time":"2026-12-05T03:30:00.123456"}]}]}}}"#;
         let entry_naive = parse_antigravity_usage(naive_iso, 1_795_933_000).unwrap();
         assert_eq!(entry_naive.used_percent, 100);
         assert_eq!(entry_naive.resets_at, 1_796_441_400);
 
-        // Out-of-range remaining_fraction -> None
         let out_of_range = r#"{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-weekly","remaining_fraction":1.5,"reset_time":"2026-12-06T00:00:00Z"}]}]}}}"#;
         assert!(parse_antigravity_usage(out_of_range, 1_795_933_000).is_none());
 
-        // Weekly entry directly under groups[] (no buckets) -> None
         let flat = r#"{"command":{"data":{"groups":[{"id":"gemini-weekly","remaining_fraction":0.35,"reset_time":"2026-12-05T03:30:00Z"}]}}}"#;
         assert!(parse_antigravity_usage(flat, 1_795_933_000).is_none());
 
-        // Negative remaining_fraction -> None
         let negative = r#"{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-weekly","remaining_fraction":-0.1,"reset_time":"2026-12-06T00:00:00Z"}]}]}}}"#;
         assert!(parse_antigravity_usage(negative, 1_795_933_000).is_none());
 
-        // Boolean remaining_fraction -> None
         let bool_rem = r#"{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-weekly","remaining_fraction":true,"reset_time":"2026-12-06T00:00:00Z"}]}]}}}"#;
         assert!(parse_antigravity_usage(bool_rem, 1_795_933_000).is_none());
     }
@@ -2557,7 +2441,6 @@ mod tests {
             ]
         );
 
-        // Without ~/.claude, the first profile's folder runs the query.
         let got = group_by_account(vec![
             (config(Some("private")), acct("a1")),
             (config(Some("studio")), acct("a1")),
@@ -2643,8 +2526,6 @@ mod tests {
             ],
             &previous,
         );
-        // The fetched account takes the time of its fetch; the one kept after a failed run keeps the
-        // time it had (#1877).
         let mut fresh = account("a1", "a1@example.com", Some("Max"), &["private"], 12);
         fresh.updated_at = 1_795_933_000;
         let mut old = account("b2", "b2@example.com", Some("Max"), &[], 40);
@@ -2668,8 +2549,6 @@ mod tests {
             .with_timezone(&Utc);
         let path_env = extended_path(&home, Some(OsStr::new("/usr/bin:/bin")));
 
-        // ~/.claude and the profile "private" share one account, "work" has another,
-        // and "no-oauth" has none.
         let profiles = home.join(".config/claude/profiles");
         for name in ["no-oauth", "private", "work"] {
             std::fs::create_dir_all(profiles.join(name)).unwrap();
@@ -2696,7 +2575,6 @@ mod tests {
         )
         .unwrap();
 
-        // Pre-populate another provider key and the old single claude entry.
         std::fs::write(
             usage_path_in(&home),
             r#"{"updatedAt": 100, "antigravity": {"usedPercent": 42, "resetsAt": 1999999999}, "claude": {"usedPercent": 1, "resetsAt": 1999999999}, "custom": 1}"#,
@@ -2728,7 +2606,6 @@ mod tests {
             serde_json::from_str(&std::fs::read_to_string(usage_path_in(&home)).unwrap()).unwrap()
         };
 
-        // 1. When neither claude nor agy is running, existing file is untouched and claude is not run.
         write_exe("pgrep", "#!/bin/sh\nexit 1\n");
         write_exe("claude", &fake_claude("55"));
         write_exe("agy", "#!/bin/sh\nexit 1\n");
@@ -2769,7 +2646,6 @@ mod tests {
             & 0o777;
         assert_eq!(mode, 0o600);
 
-        // 3. An account whose query fails keeps the usage it had, and the time it was fetched at (#1877).
         write_exe("claude", &fake_claude("fail"));
         let later = now + chrono::Duration::seconds(100);
         run_fetch_in(&home, &path_env, later).unwrap();
@@ -2782,7 +2658,6 @@ mod tests {
         assert_eq!(v["claudeAccounts"][1]["updatedAt"], now.timestamp());
         assert_eq!(v["updatedAt"], later.timestamp());
 
-        // 4. When only agy is running, antigravity is updated and the accounts are preserved.
         write_exe("pgrep", "#!/bin/sh\n[ \"$2\" = \"agy\" ]\n");
         write_exe(
             "agy",
@@ -2802,7 +2677,6 @@ printf '%s' '{"num_turns":0,"command":{"data":{"groups":[{"name":"Gemini Models"
         assert_eq!(v["antigravity"]["resetsAt"], 1_796_441_400);
         assert_eq!(v["antigravity"]["updatedAt"], now.timestamp());
 
-        // 5. Out-of-range remaining_fraction from agy does not overwrite existing entries.
         write_exe(
             "agy",
             r#"#!/bin/sh
@@ -3021,7 +2895,6 @@ printf '%s' '{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"
         let pick = |machines: Vec<MachineAiUsage>| {
             merge_ai_usage(machines).claude_accounts[0].used_percent
         };
-        // A value with a time beats one with none, whatever the file's times are.
         assert_eq!(
             pick(vec![
                 machine("my-mac", 500, vec![timed(10, 0)], None),
@@ -3036,7 +2909,6 @@ printf '%s' '{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"
             ]),
             10
         );
-        // With no time on either, the file's time decides, and the first machine on a tie.
         assert_eq!(
             pick(vec![
                 machine("my-mac", 100, vec![timed(10, 0)], None),
@@ -3051,7 +2923,6 @@ printf '%s' '{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"
             ]),
             10
         );
-        // The same value time: the newer file wins, then the first machine.
         assert_eq!(
             pick(vec![
                 machine("my-mac", 100, vec![timed(10, 70)], None),
@@ -3067,7 +2938,6 @@ printf '%s' '{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"
             10
         );
 
-        // Antigravity is compared the same way.
         let ag = |file: i64, t: i64, percent: u32| {
             let mut m = machine("m", file, vec![], Some(percent));
             m.usage.antigravity.as_mut().unwrap().updated_at = t;
@@ -3101,7 +2971,6 @@ printf '%s' '{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"
             resets_at: resets,
             updated_at: t,
         };
-        // The other PC fetched both at 1796299953.
         merge_and_write_usage_in(
             &there,
             1_796_299_953,
@@ -3109,7 +2978,6 @@ printf '%s' '{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"
             Some(ag(1_796_299_953, 46)),
         )
         .unwrap();
-        // This Mac fetched both earlier, then only Claude later.
         merge_and_write_usage_in(
             &here,
             1_796_290_000,
@@ -3143,7 +3011,6 @@ printf '%s' '{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"
         let merged_ag = merged.antigravity.unwrap();
         assert_eq!(merged_ag.used_percent, 46);
         assert_eq!(merged_ag.machines, ["my-mac", "PC 1"]);
-        // Claude was fetched last on this Mac.
         assert_eq!(merged.claude_accounts[0].used_percent, 25);
 
         let _ = std::fs::remove_dir_all(&here);
@@ -3171,7 +3038,6 @@ printf '%s' '{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"
             session: None,
         };
         let here = temp_home("stale-claude-here");
-        // This Mac had both accounts at 1796290000.
         let mut first = merge_claude_accounts(
             &[query("a1"), query("b2")],
             vec![
@@ -3183,7 +3049,6 @@ printf '%s' '{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"
         assert_eq!(first[0].updated_at, 1_796_290_000);
         merge_and_write_usage_in(&here, 1_796_290_000, Some(std::mem::take(&mut first)), None)
             .unwrap();
-        // Later only b2 answers; a1 is kept with the time it had.
         let previous = read_ai_usage_in(&here, 1_796_300_000).claude_accounts;
         let second = merge_claude_accounts(
             &[query("a1"), query("b2")],
@@ -3325,13 +3190,10 @@ printf '%s' '{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"
                 resets_at: 1_795_940_000,
             })
         );
-        // Expired session (resetsAt == now_secs) is dropped while the account stays.
         assert_eq!(got.claude_accounts[1].used_percent, 30);
         assert_eq!(got.claude_accounts[1].session, None);
-        // Invalid session is dropped while the account stays.
         assert_eq!(got.claude_accounts[2].used_percent, 40);
         assert_eq!(got.claude_accounts[2].session, None);
-        // Old JSON without session field deserializes cleanly with session: None.
         assert_eq!(got.claude_accounts[3].used_percent, 50);
         assert_eq!(got.claude_accounts[3].session, None);
     }
@@ -3364,7 +3226,6 @@ printf '%s' '{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"
             })
         );
 
-        // When the winning machine has no session, the merged account has session: None.
         let mut newer_no_session = account("a1", "me@example.com", Some("Max"), &["work"], 35);
         newer_no_session.updated_at = 300;
         let merged_none = merge_ai_usage(vec![
@@ -3373,7 +3234,6 @@ printf '%s' '{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"
         ]);
         assert_eq!(merged_none.claude_accounts[0].session, None);
 
-        // Serialization omits session when None and uses camelCase when Some.
         let v_some = serde_json::to_value(&merged.claude_accounts[0]).unwrap();
         assert_eq!(v_some["session"]["usedPercent"], 85);
         assert_eq!(v_some["session"]["resetsAt"], 1_796_010_000);

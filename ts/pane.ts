@@ -1,5 +1,3 @@
-// A pane slides in from the right over a dimmed screen; ✕, Escape or a click on the dimmed part closes it. Focus goes into it and returns to what opened it.
-// The screen behind is inert while it is open, so Tab stays inside. When a redraw removed the opener, focus goes to the Slack token field.
 import { $, tag } from "./dom.js";
 import { closeHint } from "./hint.js";
 import { CLOSE_SVG } from "./icons.js";

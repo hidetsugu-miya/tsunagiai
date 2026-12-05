@@ -3,6 +3,6 @@ import type { JiraComment } from "./JiraComment";
 import type { JiraParent } from "./JiraParent";
 
 /**
- * A ticket as its tab draws it (J-2, #871). `description` and the `body` of a comment are Markdown (read from Jira's ADF), `sprint` is the name of the sprint the ticket is in now (`null` for none), `created` is Jira's time as `YYYY-MM-DD HH:MM` in the offset it gave, and `commentsTruncated` is true when there were more comments than the command reads (`MAX_COMMENTS`).
+ * `description` and the `body` of a comment are Markdown (read from Jira's ADF), `created` is Jira's time as `YYYY-MM-DD HH:MM` in the offset it gave, and `commentsTruncated` is true when there were more comments than the command reads (`MAX_COMMENTS`; J-2, #871).
  */
 export type JiraIssueDetail = { key: string, summary: string, description: string, status: string, statusCategory: string, assignee: string | null, priority: string | null, sprint: string | null, labels: Array<string>, parent: JiraParent | null, comments: Array<JiraComment>, commentsTruncated: boolean, };

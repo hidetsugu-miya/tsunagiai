@@ -1,5 +1,4 @@
-// The load of the machines in the development screen's footer (A-48, #1700, #1811, #2117): inside `#orca-footer > #orca-resources`, CPU and memory of this Mac and each saved environment on one line; pressed, opens the pane "リソース" from the right with them and their details.
-// Rust reads Orca (`machine_resources` every 5 seconds); this module only reads `machine_resources` and draws, as text. A read by the period does not start while the window is hidden, while neither the development screen nor the pane is on screen, or while the one before it is not back; one starts at once when the development screen comes on screen, and the machines drawn are always the last answer, so a saved environment that left the list is not drawn or read again.
+// Rust reads Orca every 5 seconds (`machine_resources`); this module only reads that. The machines drawn are always the last answer, so a saved environment that left the list is not drawn or read again.
 import { onOrcaShown, orcaShown } from "./ai-usage-tiles.js";
 import type { MachineResources } from "./bindings/MachineResources";
 import { $, el, span, tag } from "./dom.js";
@@ -8,11 +7,9 @@ import { MONITOR_SVG, SERVER_PC_SVG } from "./icons.js";
 import { invoke } from "./ipc.js";
 
 const RESOURCES_MS = 5_000;
-// A number at or over this is drawn in orange.
 const HOT = 80;
 const NONE = "—";
 
-// The last answers; null until the first one is back.
 let resources: MachineResources[] | null = null;
 let readingResources = false;
 
@@ -51,7 +48,6 @@ function dockKeyOf(list: MachineResources[] | null): string {
   return JSON.stringify(list.map((m) => [m.name, m.error === null, m.cpuPercent, m.memoryPercent]));
 }
 
-// With no machine the footer is hidden with its row of machines.
 function drawFooter() {
   const key = dockKeyOf(resources);
   if (key === dockKey) return;
@@ -63,7 +59,6 @@ function drawFooter() {
   box.replaceChildren(...list.map(machineRow));
 }
 
-// A line of the pane: the key, the number, and under them the small text (the load and the cores, the bytes) when there is one.
 function row(label: string, value: number | null, sub = "") {
   const node = el("res-row");
   node.append(span("res-key", label), num(value));
@@ -101,7 +96,6 @@ async function readResources() {
     resources = await invoke("machine_resources");
     draw();
   } catch {
-    // Nothing to draw again.
   } finally {
     readingResources = false;
   }

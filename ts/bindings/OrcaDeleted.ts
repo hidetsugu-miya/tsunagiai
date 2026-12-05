@@ -2,6 +2,6 @@
 import type { OrcaDeleteEntry } from "./OrcaDeleteEntry";
 
 /**
- * What a delete of several entries did (A-18): the entries that are gone, in the order they were deleted, and the message of the one that failed (the delete stops there, so the entries after it are untouched).
+ * The delete stops at the first failure, so the entries after it are untouched.
  */
 export type OrcaDeleted = { deleted: Array<OrcaDeleteEntry>, error: string | null, };

@@ -1,6 +1,3 @@
-// The card of the menu in the Menu tab of the settings screen (A-50): one row for each screen of the sidebar, in the saved order, with the key that opens it and the switch that shows or hides it.
-// Rust holds the list (`side-menu.json`, `ts/nav.ts` reads it too) and refuses a list that is not each screen once or that turns the inbox off; this module draws the rows, takes the drag of a row and the press of a switch,
-// saves the whole list at once, and hands the saved list to the sidebar (`drawMenu` of `ts/nav.ts`), so the sidebar and the numbers of the keys change in place.
 import type { MenuEntry } from "./bindings/MenuEntry";
 import type { MenuScreen } from "./bindings/MenuScreen";
 import type { MenuSettings } from "./bindings/MenuSettings";
@@ -11,7 +8,6 @@ import { CALENDAR_SVG, DATABASE_SVG, DEVELOP_SVG, GRIP_SVG, INBOX_SVG, SLACK_SVG
 import { invoke } from "./ipc.js";
 import { drawMenu } from "./nav.js";
 
-// The name and the icon of each screen, as the sidebar's button has them.
 const SCREENS: Record<MenuScreen, { name: string; icon: string }> = {
   mail: { name: "受信トレイ", icon: INBOX_SVG },
   calendar: { name: "カレンダー", icon: CALENDAR_SVG },
@@ -21,9 +17,7 @@ const SCREENS: Record<MenuScreen, { name: string; icon: string }> = {
   database: { name: "データベース", icon: DATABASE_SVG },
 };
 
-// What Rust answered last, null until read.
 let settings: MenuSettings | null = null;
-// A save is on its way: the rows wait.
 let saving = false;
 
 function row(entry: MenuEntry, key: string) {
@@ -59,14 +53,11 @@ function row(entry: MenuEntry, key: string) {
   return item;
 }
 
-// Draws `items`. The key of a screen that is on is its place among the screens that are on, counted from the top (the numbers of `ts/nav.ts`); a screen that is off has none.
 function render(items: MenuEntry[]) {
   let place = 0;
   $("menu-items").replaceChildren(...items.map((entry) => row(entry, entry.enabled ? `${isMac ? "⌘" : "Ctrl+"}${++place}` : "—")));
 }
 
-// Saves the whole list. The rows show `next` while it is on its way, and the saved list after it: a failed save shows its card and puts the rows back as they were saved.
-// `focus` is the screen whose switch was pressed; its new switch has the focus again.
 async function save(next: MenuEntry[], focus?: MenuScreen) {
   if (saving || settings === null) return;
   saving = true;
@@ -83,8 +74,7 @@ async function save(next: MenuEntry[], focus?: MenuScreen) {
   }
 }
 
-// A drag of a row by its grip, by pointer events (not HTML5 drag and drop, which clashes with the window's file drop): the row goes up and down with the pointer, and the list is saved when the pointer is released.
-// A press that hardly moves is not a drag. Escape, or a cancelled pointer, puts the rows back.
+// By pointer events, not HTML5 drag and drop, which clashes with the window's file drop.
 function pressDrag(e: PointerEvent, item: HTMLElement) {
   const pointer = e.pointerId;
   const list = $("menu-items");
@@ -101,7 +91,6 @@ function pressDrag(e: PointerEvent, item: HTMLElement) {
       started = true;
       item.classList.add("dragging");
     }
-    // The row goes before the first other row whose middle is below the pointer, or last.
     const before = [...list.children].find((r) => r !== item && middle(r) > e.clientY) ?? null;
     if (item.nextElementSibling !== before) list.insertBefore(item, before);
   });
@@ -117,7 +106,6 @@ function pressDrag(e: PointerEvent, item: HTMLElement) {
     if (!started || settings === null) return;
     const order = [...list.children].map((r) => (r as HTMLElement).dataset.screen);
     const items = order.map((screen) => settings!.items.find((x) => x.screen === screen)!);
-    // Rows that were dropped where they were, or put back, are drawn from the saved list again.
     if (!release || items.every((x, i) => x.screen === settings!.items[i]!.screen)) render(settings.items);
     else void save(items);
   };

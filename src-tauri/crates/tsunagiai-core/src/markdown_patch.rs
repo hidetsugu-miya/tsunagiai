@@ -1,7 +1,4 @@
-//! #381: apply the edit made in the rich Markdown editor to the original text.
-//! The editor rewrites the notation even when nothing is edited (bullet marks, table alignment, indentation), so its export is not saved as it is.
-//! The export before the edit and the export after it are compared by lines, and only the lines that differ are put into the original text; every other line of the original stays as it was.
-//! The front matter (a block at the top between two `---` or two `+++` lines) is cut off the text the editor gets and goes back as it was.
+//! #381: the editor rewrites the notation even when nothing is edited (bullet marks, table alignment, indentation), so its export is not saved as it is.
 //! Nothing here reads a file or talks to a service.
 
 use std::time::{Duration, Instant};
@@ -14,19 +11,16 @@ use ts_rs::TS;
 /// The largest text taken, in bytes: the size of the file the editor of A-18 opens.
 pub const MAX_TEXT: usize = 384 * 1024;
 
-/// How long a comparison may take. A text of `MAX_TEXT` differs in a time far below this; a pair that does not gets a coarse answer, which is still a correct diff.
+/// A text of `MAX_TEXT` differs in a time far below this; a pair that does not gets a coarse answer, which is still a correct diff.
 const DEADLINE: Duration = Duration::from_secs(2);
 
-/// Why an edit could not be applied.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PatchError {
-    /// A text is over `MAX_TEXT`.
     TooLarge,
-    /// A line the editor changed cannot be found in the original text, or its place there is not certain (the original was changed after the editor read it, or the editor rewrote the surroundings of the line beyond what can be paired). Nothing is applied.
+    /// The original was changed after the editor read it, or the editor rewrote the surroundings of a line beyond what can be paired.
     NoMatch,
 }
 
-/// A line of a text and the line end that follows it (`"\n"`, `"\r\n"`, or empty for a last line that has none).
 #[derive(Clone, Copy)]
 struct Line<'a> {
     text: &'a str,
@@ -53,14 +47,13 @@ fn check_size(text: &str) -> Result<(), PatchError> {
     }
 }
 
-/// Whether an HTML block of the Markdown is an empty paragraph of the editor: Milkdown writes a paragraph with nothing in it as `<br />`, alone in its block, and a reader of the Markdown (a mail, a Slack post) takes it as a blank line, not as the text of a tag.
+/// Milkdown writes a paragraph with nothing in it as `<br />`, alone in its block, and a reader of the Markdown (a mail, a Slack post) takes it as a blank line, not as the text of a tag.
 pub fn is_empty_paragraph(html: &str) -> bool {
     ["<br>", "<br/>", "<br />"]
         .iter()
         .any(|tag| html.trim().eq_ignore_ascii_case(tag))
 }
 
-/// Cuts the front matter off the top of a text: `(front matter, body)`, which join back into the text. The front matter is the lines from an opening `---` (or `+++`) to the next line that is the same mark, both included with their line ends. A text that does not begin with the mark, or whose block is never closed, has none.
 pub fn split_front_matter(text: &str) -> (&str, &str) {
     let mark = if text.starts_with("---") {
         "---"
@@ -84,7 +77,7 @@ pub fn split_front_matter(text: &str) -> (&str, &str) {
     ("", text)
 }
 
-/// The key two lines are paired by when the original is lined up with the editor's export: the letters and digits of the line, or, for a line with none, its non-blank characters. A line the editor only re-marked (`* a` to `- a`, a table padded) keeps its key.
+/// The editor re-marks lines (`* a` to `- a`, a table padded), so the key leaves the marks out: the letters and digits of the line, or, for a line with none, its non-blank characters.
 fn loose_key(text: &str) -> String {
     let key: String = text.chars().filter(|c| c.is_alphanumeric()).collect();
     if key.is_empty() {
@@ -94,7 +87,6 @@ fn loose_key(text: &str) -> String {
     }
 }
 
-/// For each boundary between lines of `before` (0 to its length), the smallest and the largest boundary of the original it can stand for. A boundary inside a stretch that the two do not pair line by line has none.
 struct Boundaries {
     lo: Vec<Option<usize>>,
     hi: Vec<Option<usize>>,
@@ -151,21 +143,19 @@ impl Boundaries {
         self.hi[k] = Some(self.hi[k].map_or(o, |v| v.max(o)));
     }
 
-    /// `len` lines of `before` from `b` paired one by one with the lines of the original from `o`.
     fn pair(&mut self, b: usize, o: usize, len: usize) {
         for j in 0..=len {
             self.note(b + j, o + j);
         }
     }
 
-    /// A stretch of `b_len` lines at `b` against `o_len` lines at `o`, not paired: only its two ends are certain.
+    /// Only the two ends of an unpaired stretch are certain.
     fn edges(&mut self, b: usize, b_len: usize, o: usize, o_len: usize) {
         self.note(b, o);
         self.note(b + b_len, o + o_len);
     }
 }
 
-/// A change the editor made: the lines `from..to` of `before` become `lines`.
 struct Hunk {
     from: usize,
     to: usize,
@@ -216,7 +206,6 @@ fn hunks(before: &[Line], after: &[Line]) -> Vec<Hunk> {
         .collect()
 }
 
-/// The line end new lines get: CRLF when the original has more of those than bare line feeds.
 fn style_eol(original: &[Line]) -> &'static str {
     let crlf = original.iter().filter(|l| l.eol == "\r\n").count();
     let lf = original.iter().filter(|l| l.eol == "\n").count();
@@ -245,7 +234,7 @@ fn patch_body(original: &str, before: &str, after: &str) -> Result<String, Patch
         };
     }
 
-    // Each change as a range of the original lines and the lines that replace them. The start of a replaced range skips lines only the original has, and its end stops before them, so those stay; an insertion goes right after the line before it.
+    // The start of a replaced range skips lines only the original has, and its end stops before them, so those stay; an insertion goes right after the line before it.
     let mut edits: Vec<(usize, usize, &[String])> = Vec::new();
     let mut floor = 0;
     for h in &changes {
@@ -302,7 +291,7 @@ fn patch_body(original: &str, before: &str, after: &str) -> Result<String, Patch
     Ok(text)
 }
 
-/// Puts the edit of the editor into the original text. `before` and `after` are what the editor exported for the body (the original without its front matter) when it was loaded and when it is saved. An edit that changed nothing gives the original as it is, when its lines can be paired with the export's (`before == after` is the check that the page makes when it opens a file).
+/// `before` and `after` are what the editor exported for the body (the original without its front matter) when it was loaded and when it is saved. With nothing changed, the answer still tells whether the original and the export line up (`before == after` is the check that the page makes when it opens a file).
 pub fn patch_markdown(original: &str, before: &str, after: &str) -> Result<String, PatchError> {
     check_size(original)?;
     check_size(before)?;
@@ -317,7 +306,6 @@ pub fn patch_markdown(original: &str, before: &str, after: &str) -> Result<Strin
     Ok(format!("{front}{patched}"))
 }
 
-/// A text cut into its front matter and the body the editor is given.
 #[derive(Serialize, Debug, PartialEq, Eq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -326,7 +314,7 @@ pub struct MarkdownParts {
     pub body: String,
 }
 
-/// The answer of `markdown_patch`: the new text, or that the edit could not be put into the original (`conflict`), so the page can say so and keep the editor's text.
+/// `Conflict` lets the page say so and keep the editor's text.
 #[derive(Serialize, Debug, PartialEq, Eq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -357,7 +345,6 @@ fn patch(original: &str, before: &str, after: &str) -> Result<MarkdownPatchResul
     }
 }
 
-/// Cuts the front matter off a Markdown text. The page gives the body to the editor.
 #[tauri::command]
 pub async fn markdown_split(text: String) -> Result<MarkdownParts, String> {
     tokio::task::spawn_blocking(move || split(&text))
@@ -365,7 +352,6 @@ pub async fn markdown_split(text: String) -> Result<MarkdownParts, String> {
         .map_err(|e| e.to_string())?
 }
 
-/// Puts the editor's edit into the original text (`patch_markdown`). It reads no file and calls no service.
 #[tauri::command]
 pub async fn markdown_patch(
     original: String,
@@ -518,7 +504,6 @@ mod tests {
 
     #[test]
     fn edits_a_line_the_editor_rewrote_by_replacing_that_line() {
-        // The table is padded by the editor; a cell is edited. The line is replaced as the editor wrote it, the rest stays.
         let original = "intro\n\n|a|b|\n|-|-|\n|1|2|\n\nend\n";
         let before = "intro\n\n| a | b |\n| - | - |\n| 1 | 2 |\n\nend\n";
         let after = "intro\n\n| a | b |\n| - | - |\n| 1 | 3 |\n\nend\n";
@@ -541,7 +526,6 @@ mod tests {
 
     #[test]
     fn keeps_lines_only_the_original_has() {
-        // A comment the editor drops is not in `before`; it stays.
         let original = "a\n<!-- note -->\nb\n";
         assert_eq!(
             patch_markdown(original, "a\nb\n", "a\nB\n").unwrap(),
@@ -551,13 +535,11 @@ mod tests {
 
     #[test]
     fn no_match_for_an_edit_over_a_line_only_the_original_has() {
-        // The comment lies inside the replaced range: replacing the range would drop it.
         let original = "a\n<!-- c -->\nb\n";
         assert_eq!(
             patch_markdown(original, "a\nb\n", "A\nB\n"),
             Err(PatchError::NoMatch)
         );
-        // An edit on one side of it leaves it.
         assert_eq!(
             patch_markdown(original, "a\nb\n", "A\nb\n").unwrap(),
             "A\n<!-- c -->\nb\n"
@@ -566,7 +548,6 @@ mod tests {
 
     #[test]
     fn no_edit_is_no_match_when_the_lines_cannot_be_paired() {
-        // The answer of the open-time check: the original and the export do not line up.
         assert_eq!(
             patch_markdown("x\ny\nz\n", "a\nb\nc\nd\n", "a\nb\nc\nd\n"),
             Err(PatchError::NoMatch)
@@ -597,7 +578,6 @@ mod tests {
 
     #[test]
     fn is_no_match_inside_an_unpaired_stretch() {
-        // Three lines of `before` face four of the original, none alike: which of them the edit means is not certain.
         let original = "top\n* p\n* q\n* r\n* s\nbottom\n";
         let before = "top\n- x\n- y\n- z\nbottom\n";
         let after = "top\n- x\n- w\n- z\nbottom\n";
