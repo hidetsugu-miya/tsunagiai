@@ -24,6 +24,9 @@ export interface GroupTab {
   projects: GroupTabProject[];
 }
 
+// What the edit reads of a tab: the window of a group (A-46) has no more than this of it.
+export type GroupEditTab = Pick<GroupTab, "id" | "name" | "color">;
+
 type GroupEdit = { id: string; pop: HTMLElement; anchor: HTMLElement; close: () => void };
 let edit: GroupEdit | null = null;
 
@@ -45,7 +48,7 @@ export function syncGroupEdit(root: ParentNode) {
   placeEdit(edit.pop, anchor);
 }
 
-export function openGroupEdit(tab: GroupTab, anchor: HTMLElement, onSave: (tab: GroupTab, name: string, color: GroupColor) => Promise<void>) {
+export function openGroupEdit<T extends GroupEditTab>(tab: T, anchor: HTMLElement, onSave: (tab: T, name: string, color: GroupColor) => Promise<void>) {
   closeGroupEdit();
   let color: GroupColor = tab.color ?? nextGroupColor();
   const pop = tag("div", "pop project-group-pop");

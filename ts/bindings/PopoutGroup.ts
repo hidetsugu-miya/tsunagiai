@@ -4,7 +4,11 @@ import type { OrcaProjectRef } from "./OrcaProjectRef";
 /**
  * The project group (or ungrouped single-project group tab, A-46, A-57, A-58) that a group popout window shows.
  */
-export type PopoutGroup = { groupId: string, groupName: string | null, projects: Array<OrcaProjectRef>, 
+export type PopoutGroup = { groupId: string, groupName: string | null, 
+/**
+ * The color of the group (one of `project_groups::COLORS`) that the dot before the title shows, null for a single project's window that is no group yet. A row saved before this field had none reads as null.
+ */
+color: string | null, projects: Array<OrcaProjectRef>, 
 /**
  * The places whose terminals stream (the name of a saved environment, null for this machine), as the main window knows them when it builds the window. A terminal of a place not in it is mirrored. A row saved before this field had none reads as an empty list.
  */

@@ -99,6 +99,20 @@ pub fn place(frame: Option<Frame>, monitors: &[Frame]) -> Place {
     }
 }
 
+/// A window that the owner let go of at `at` (the point the pointer was released at) takes the point as its upper left, when its header would show on a monitor; else the OS places it. The size is the default one, as for a window with no saved frame.
+pub fn place_at(at: (f64, f64), monitors: &[Frame]) -> Option<(f64, f64)> {
+    let frame = Frame {
+        x: at.0,
+        y: at.1,
+        width: DEFAULT_WIDTH,
+        height: DEFAULT_HEIGHT,
+    };
+    frame
+        .sane()
+        .filter(|f| on_screen(f, monitors))
+        .map(|f| (f.x, f.y))
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Entry {
     pub tab: PopoutTab,
@@ -632,6 +646,22 @@ mod tests {
     }
 
     #[test]
+    fn a_window_let_go_of_on_a_monitor_takes_the_point_as_its_upper_left() {
+        let m = monitors();
+        assert_eq!(place_at((300.0, 200.0), &m), Some((300.0, 200.0)));
+        assert_eq!(place_at((-1000.0, 50.0), &m), Some((-1000.0, 50.0)));
+    }
+
+    #[test]
+    fn a_window_let_go_of_off_every_monitor_is_left_to_the_os() {
+        let m = monitors();
+        assert_eq!(place_at((5000.0, 100.0), &m), None);
+        assert_eq!(place_at((100.0, 1075.0), &m), None);
+        assert_eq!(place_at((f64::NAN, 100.0), &m), None);
+        assert_eq!(place_at((100.0, f64::INFINITY), &m), None);
+    }
+
+    #[test]
     fn with_no_monitor_known_the_frame_is_taken_as_it_is() {
         assert!(on_screen(&frame(99999.0, -99999.0), &[]));
         assert_eq!(
@@ -880,6 +910,7 @@ mod tests {
             content: PopoutContent::Group(PopoutGroup {
                 group_id: "group:feature-dev".into(),
                 group_name: Some("feature-dev".into()),
+                color: Some("green".into()),
                 projects: vec![
                     OrcaProjectRef {
                         environment: None,
@@ -914,6 +945,7 @@ mod tests {
         bad.content = PopoutContent::Group(PopoutGroup {
             group_id: "group:empty".into(),
             group_name: Some("empty".into()),
+            color: None,
             projects: vec![],
             streamed: vec![],
         });

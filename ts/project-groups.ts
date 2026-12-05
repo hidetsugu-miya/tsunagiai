@@ -101,6 +101,8 @@ export function initProjectGroups() {
   void loadProjectGroups();
 }
 
+export const projectGroupNames = () => groups.map((g) => g.name);
+
 export const groupKey = (environment: string | null, project: string) => `${environment ?? ""}\n${project}`;
 
 // A project that two groups reach through two of its worktrees is in the first.

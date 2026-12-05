@@ -109,7 +109,8 @@ const answers = {
   project_labels: [],
   project_groups: [],
   project_group_update: ({ newName, color }) => [{ name: newName.trim(), color, projects: [] }],
-  project_group_create: ({ name, color, projects }) => [{ name: name.trim(), color: color ?? "blue", projects }],
+  // Held: the answer of the screen's own request for a group (A-58, #2158) never comes, so a spec that does not mock it sees what it saw before: the single tabs and 「グループなし」.
+  project_group_create: { __e2e_hold__: true },
   project_group_add_project: ({ name, project }) => [{ name: name.trim(), color: "blue", projects: [project] }],
   project_group_remove_project: () => [],
   project_group_delete: ({ name }) => answers.project_groups.filter((g) => g.name !== name),
@@ -194,6 +195,7 @@ const answers = {
   orca_popout_open_jira: null,
   orca_popout_open_jira_new: null,
   orca_popout_open_todo: null,
+  orca_popout_group_edit: null,
   orca_stream_viewport: null,
   orca_stream_input: null,
   claude_code_start: 1,

@@ -10,10 +10,11 @@ import type { Todo } from "./bindings/Todo";
 import { $, tag } from "./dom.js";
 import { periodMs } from "./e2e-timers.js";
 import { initHint } from "./hint.js";
-import { BRANCH_SVG, CLOSE_SVG, DATABASE_SVG, fillIcons, FOLDER_SVG, SERVER_SVG, TICKET_SVG, TODO_SVG } from "./icons.js";
+import { BRANCH_SVG, CLOSE_SVG, DATABASE_SVG, EDIT_SVG, fillIcons, FOLDER_SVG, SERVER_SVG, TICKET_SVG, TODO_SVG } from "./icons.js";
 import { invoke } from "./ipc.js";
-import { initMenu } from "./menu.js";
+import { initMenu, openMenu } from "./menu.js";
 import { applyMenu, everyScreenOn, screenOn } from "./menu-state.js";
+import { GROUP_COLORS } from "./project-groups.js";
 import { initSplit } from "./split.js";
 import { initToast, toast } from "./toast.js";
 import { initTooltip } from "./tooltip.js";
@@ -26,6 +27,7 @@ import { closeDatabaseTab, initDatabaseTabs, restoreDatabaseTab, showDatabaseTab
 import { closeDefinition, initDefinition, openDefinition, showDefinitions } from "./orca-definition.js";
 import { closeDiff, openDiff, refreshDiffs, showDiffs } from "./orca-diff.js";
 import { type FilesContext, type FilesMode, filesMode, filesShown, initOrcaFiles, openFilesAs, refreshFiles, rereadChanges, syncFiles, toggleFiles, treeWatch } from "./orca-files.js";
+import { openGroupEdit } from "./orca-project-tabs.js";
 import { initOrcaJira, refreshOrcaJira, syncOrcaJira } from "./orca-jira.js";
 import { initLsp } from "./orca-lsp.js";
 import { databaseIcon, definitionIcon, diffIcon, fileIcon, lockIcon, mailIcon, statusIcon, todoIcon } from "./orca-status.js";
@@ -324,8 +326,28 @@ function closeRightPane(from: FilesMode) {
   document.querySelector<HTMLElement>(`#popout-modes .orca-tab-mode[data-mode="${from}"]`)?.focus({ preventScroll: true });
 }
 
+// The dot of the group's color before the title, as the tab of the main window has it (A-58): neutral for a single project's window that is no group yet.
+function drawGroupDot(tab: PopoutTab) {
+  const dot = $("popout-dot");
+  dot.hidden = tab.content.kind !== "group";
+  const color = tab.content.kind === "group" ? tab.content.color : null;
+  if (color === null) delete dot.dataset.groupColor;
+  else dot.dataset.groupColor = color;
+}
+
+// The window reads no group (A-58), so the edit of its title only asks the screen to save it, and the window gets the new title with the next tab (A-46, #2159).
+function editGroupTitle() {
+  if (current?.content.kind !== "group") return;
+  const wasColor = current.content.color;
+  const color = GROUP_COLORS.find(([name]) => name === wasColor)?.[0] ?? null;
+  openGroupEdit({ id: current.tab, name: current.title, color }, $("popout-title"), async (_tab, name, picked) => {
+    await invoke("orca_popout_group_edit", { name, color: picked });
+  });
+}
+
 function draw(tab: PopoutTab) {
   current = tab;
+  drawGroupDot(tab);
   $("popout-icon").replaceChildren(iconOf(tab));
   $("popout-name").textContent = tab.title;
   document.title = tab.title;
@@ -587,6 +609,12 @@ async function init() {
     fail(e);
   }
   $("popout-restore").onclick = () => void restore();
+  $("popout-title").ondblclick = editGroupTitle;
+  $("popout-title").oncontextmenu = (e) => {
+    if (current?.content.kind !== "group") return;
+    e.preventDefault();
+    openMenu($("popout-title"), [{ label: "グループを編集", color: "var(--accent)", icon: EDIT_SVG, current: false, pick: editGroupTitle }], { at: { x: e.clientX, y: e.clientY } });
+  };
   const channel = new window.__TAURI__.core.Channel<PopoutPage>();
   channel.onmessage = (page) => {
     if (page.kind === "close") {

@@ -110,6 +110,7 @@ import type { PaneLayout } from "./bindings/PaneLayout";
 import type { PaneOp } from "./bindings/PaneOp";
 import type { PopoutCommit } from "./bindings/PopoutCommit";
 import type { PopoutDefinition } from "./bindings/PopoutDefinition";
+import type { PopoutPosition } from "./bindings/PopoutPosition";
 import type { PopoutTab } from "./bindings/PopoutTab";
 import type { PickedDue } from "./bindings/PickedDue";
 import type { PendingImage } from "./bindings/PendingImage";
@@ -500,7 +501,7 @@ export interface Commands {
   // A-17: the layout of the work pane of the project `project` of `environment` (null: this machine): the saved one, mended against the tabs the screen shows now (`tabs`), after `op` when there is one. Rust saves it.
   orca_panes: { args: { environment: string | null; project: string; tabs: string[]; away: string[]; handles: Record<string, string>; was: Record<string, string>; op: PaneOp | null }; result: PaneLayout };
   // A-46: the window of a tab of the Orca screen. `orca_popout_open` answers the label of the window; the channel of `orca_popout_main` carries what the owner did in a window (`PopoutAction`) and answers the tabs in a window; the channel of `orca_popout_attach` carries the tab as the screen knows it now.
-  orca_popout_open: { args: { tab: PopoutTab }; result: string };
+  orca_popout_open: { args: { tab: PopoutTab; position?: PopoutPosition }; result: string };
   orca_popout_focus: { args: { tab: string }; result: null };
   orca_popout_end: { args: { tab: string }; result: null };
   orca_popout_main: { args: { channel: unknown }; result: PopoutTab[] };
@@ -528,6 +529,7 @@ export interface Commands {
   orca_popout_open_jira: { args: { key: string; boardId: number }; result: null };
   orca_popout_open_jira_new: { args: { boardId: number; sprintId: number | null }; result: null };
   orca_popout_open_todo: { args: { id: string }; result: null };
+  orca_popout_group_edit: { args: { name: string; color: string }; result: null };
   orca_popout_lsp_changed: { args: { target: string | null; project: string }; result: null };
   orca_popout_lsp_started: { args: { paneKey: string | null; handle: string | null; target: string | null }; result: null };
   // A-18: the entries of the folder `dir` (relative to the worktree; "" is its own folder) of the worktree at `path` of the target `environment`: the folders first, each with whether git ignores it. Not tried again: a failure carries its message.

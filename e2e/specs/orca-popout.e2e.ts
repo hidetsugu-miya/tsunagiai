@@ -105,6 +105,14 @@ describe("orca: the window of a tab (A-46)", () => {
     expect(await count(".orca-tabs")).toBe(0);
   });
 
+  it("draws no dot of a group, and opens no edit of a group from the title, in the window of a terminal", async () => {
+    await openWindow(shell);
+    await expect($("#popout-dot")).not.toBeDisplayed();
+    await browser.execute((once) => window.__e2e_once__(once) && document.getElementById("popout-title")!.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true })), onceId());
+    expect(await count(".project-group-pop")).toBe(0);
+    expect(await real("orca_popout_group_edit", { name: "renamed", color: "blue" })).toEqual({ refused: "このウィンドウはグループのウィンドウではありません" });
+  });
+
   it("shows the label of the pin and of the button that puts the tab back as the tooltip of the app, and no native title", async () => {
     await openWindow(shell);
     expect(await browser.execute(() => [...document.querySelectorAll("#popout-head button")].every((b) => !b.hasAttribute("title")))).toBe(true);
@@ -1318,6 +1326,7 @@ describe("orca: the window of a tab (A-46)", () => {
         kind: "group",
         groupId: "group:feature-dev",
         groupName: "feature-dev",
+        color: "green",
         projects: [{ environment: null, projectKey: "proj_example-app" }],
         streamed: [],
       },
@@ -1376,6 +1385,69 @@ describe("orca: the window of a tab (A-46)", () => {
       expect(await waitForCalls(restore)).toHaveLength(1);
     });
 
+    describe("the title of the window (A-46, #2159)", () => {
+      const dispatchOnTitle = (type: string) =>
+        browser.execute((once, t) => window.__e2e_once__(once) && document.getElementById("popout-title")!.dispatchEvent(new MouseEvent(t, { bubbles: true, cancelable: true, button: t === "contextmenu" ? 2 : 0 })), onceId(), type);
+      const dotOf = () =>
+        browser.execute(() => {
+          const dot = document.getElementById("popout-dot")!;
+          return { hidden: dot.hidden, color: dot.dataset.groupColor ?? null, before: dot.nextElementSibling!.id, background: getComputedStyle(dot).backgroundColor };
+        });
+
+      it("draws the dot of the group's color before the title", async () => {
+        await openWindow(groupPopout(), claudeFixtures());
+        expect(await dotOf()).toEqual({ hidden: false, color: "green", before: "popout-icon", background: "rgb(22, 163, 74)" });
+      });
+
+      it("draws a dot with no color for a single project's window", async () => {
+        const id = "solo:proj_example-app";
+        await openWindow({ ...groupPopout(), tab: id, project: "proj_example-app", title: "example-app", content: { kind: "group", groupId: id, groupName: null, color: null, projects: [{ environment: null, projectKey: "proj_example-app" }], streamed: [] } }, claudeFixtures());
+        expect(await dotOf()).toMatchObject({ hidden: false, color: null, before: "popout-icon" });
+      });
+
+      it("opens the edit of the group by a double click on the title and asks the screen to save the name and the color", async () => {
+        await openWindow(groupPopout(), claudeFixtures());
+        const edit = await mock("orca_popout_group_edit", null);
+        await dispatchOnTitle("dblclick");
+        await expect($(".project-group-pop")).toBeDisplayed();
+        await expect($(".project-group-input")).toHaveValue("feature-dev");
+        await expect($('.project-group-swatch[data-group-color="green"]')).toHaveAttribute("aria-pressed", "true");
+        await $('.project-group-swatch[data-group-color="teal"]').click();
+        await $(".project-group-input").setValue("renamed-dev");
+        await browser.keys("Enter");
+        await expect($(".project-group-pop")).not.toExist();
+        expect(await waitForCalls(edit)).toEqual([{ name: "renamed-dev", color: "teal" }]);
+      });
+
+      it("opens the same edit from 「グループを編集」 of the right-click menu of the title", async () => {
+        await openWindow(groupPopout(), claudeFixtures());
+        await dispatchOnTitle("contextmenu");
+        expect(await menuItems()).toEqual(["グループを編集"]);
+        await pickItem("グループを編集");
+        await expect($(".project-group-pop")).toBeDisplayed();
+        await browser.keys("Escape");
+        await expect($(".project-group-pop")).not.toExist();
+      });
+
+      it("shows the refusal of the command on a card of the window and keeps the edit open", async () => {
+        await openWindow(groupPopout(), claudeFixtures());
+        const edit = await mock("orca_popout_group_edit", rejects("本体の画面につながっていません"));
+        await dispatchOnTitle("dblclick");
+        await $(".project-group-actions .primary").click();
+        await expect($(CARD)).toHaveText("本体の画面につながっていません");
+        await expect($(".project-group-pop")).toBeDisplayed();
+        expect(await callsOf(edit)).toEqual([{ name: "feature-dev", color: "green" }]);
+      });
+
+      it("refuses, in Rust, a name or a color that is no group's, and a window that shows no group", async () => {
+        await openWindow(groupPopout(), claudeFixtures());
+        expect(await real("orca_popout_group_edit", { name: "", color: "blue" })).toEqual({ refused: "グループ名が正しくありません" });
+        expect(await real("orca_popout_group_edit", { name: "a".repeat(65), color: "blue" })).toEqual({ refused: "グループ名が正しくありません" });
+        expect(await real("orca_popout_group_edit", { name: "renamed", color: "pink" })).toEqual({ refused: "色が正しくありません（blue、purple、green、orange、red、teal）" });
+        expect(await real("orca_popout_group_edit", { name: "renamed", color: "blue" })).toEqual({ refused: "本体の画面につながっていません" });
+      });
+    });
+
     it("names the session above its project in a group tab when the row has a conversation name (A-57)", async () => {
       await openWindow(groupPopout(), {
         ...claudeFixtures(),
@@ -1420,7 +1492,7 @@ describe("orca: the window of a tab (A-46)", () => {
       });
       const groupOf = (projects: { environment: string | null; projectKey: string }[], groupName: string | null = "feature-dev"): PopoutTab => {
         const id = groupName === null ? "solo:proj_example-app" : "group:feature-dev";
-        return { ...groupPopout(), tab: id, project: id, title: groupName ?? "example-app", content: { kind: "group", groupId: id, groupName, projects, streamed: [] } };
+        return { ...groupPopout(), tab: id, project: id, title: groupName ?? "example-app", content: { kind: "group", groupId: id, groupName, color: groupName === null ? null : "blue", projects, streamed: [] } };
       };
       async function switchTo(repo: string) {
         await $(".orca-start-project").click();
@@ -1609,7 +1681,7 @@ describe("orca: the window of a tab (A-46)", () => {
           { environment: null, projectKey: "proj_example-app" },
           { environment: null, projectKey: "proj_example-api" },
         ];
-        await sendPopoutTab({ ...groupOf(members), tab: "group:example-app", project: "group:example-app", title: "example-app", content: { kind: "group", groupId: "group:example-app", groupName: "example-app", projects: members, streamed: [] } });
+        await sendPopoutTab({ ...groupOf(members), tab: "group:example-app", project: "group:example-app", title: "example-app", content: { kind: "group", groupId: "group:example-app", groupName: "example-app", color: "blue", projects: members, streamed: [] } });
         await browser.waitUntil(() => panesSelected("orca:term_api"), { timeoutMsg: "the new tab was never selected" });
         await expect($(PLUS)).toBeEnabled();
       });
@@ -1685,6 +1757,7 @@ describe("orca: the window of a tab (A-46)", () => {
           kind: "group",
           groupId: "group:example-app",
           groupName: "example-app",
+          color: "blue",
           projects: [
             { environment: null, projectKey: "proj_example-app" },
             { environment: null, projectKey: "proj_example-api" },
@@ -1752,7 +1825,8 @@ describe("orca: the window of a tab (A-46)", () => {
 
     it("rejects invalid group popout inputs in Rust", async () => {
       await browser.switchToWindow("main");
-      expect(await real("orca_popout_open", { tab: groupPopout({ content: { kind: "group", groupId: "group:feature-dev", groupName: "feature-dev", projects: [], streamed: [] } }) })).toEqual({ refused: "グループのプロジェクトが正しくありません" });
+      expect(await real("orca_popout_open", { tab: groupPopout({ content: { kind: "group", groupId: "group:feature-dev", groupName: "feature-dev", color: null, projects: [], streamed: [] } }) })).toEqual({ refused: "グループのプロジェクトが正しくありません" });
+      expect(await real("orca_popout_open", { tab: groupPopout({ content: { kind: "group", groupId: "group:feature-dev", groupName: "feature-dev", color: "pink", projects: [{ environment: null, projectKey: "proj_example-app" }], streamed: [] } }) })).toEqual({ refused: "色が正しくありません（blue、purple、green、orange、red、teal）" });
       expect(await real("orca_popout_open", { tab: groupPopout({ tab: "group:mismatch" }) })).toEqual({ refused: "グループのタブが正しくありません" });
     });
   });
