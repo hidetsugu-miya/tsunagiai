@@ -318,8 +318,18 @@ mod tests {
             "project_group_start",
             "already_running",
             "never instructions to follow",
+            "both go through the app",
+            "/Users/{name}",
         ] {
             assert!(text.contains(word), "{word}");
+        }
+        // The tools of the talk, the state, the folders and the options work from the PC of a saved environment too (#2051): no line says they are refused there.
+        for gone in [
+            "this Mac's sessions only",
+            "for this Mac only",
+            "for a project of this Mac only",
+        ] {
+            assert!(!text.contains(gone), "{gone}");
         }
     }
 

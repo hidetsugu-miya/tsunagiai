@@ -486,6 +486,70 @@ pub(crate) async fn drop_prompt(
     .await
 }
 
+/// The file of Claude Code's local settings that A-59 (#2031, #2051) puts the folders of `add_dirs` in, from the worktree.
+const SETTINGS_DIR: &str = ".claude";
+const SETTINGS_NAME: &str = "settings.local.json";
+
+/// The text of `.claude/settings.local.json` as Orca's `files.read` answered it: the whole file as UTF-8, or a refusal, so that a file this app cannot read back whole is never written over.
+fn settings_text(answer: &Value) -> Result<String, String> {
+    let unreadable = || format!("{SETTINGS_DIR}/{SETTINGS_NAME} を読めないので、書き換えません");
+    if answer["truncated"].as_bool() == Some(true) {
+        return Err(unreadable());
+    }
+    match answer["content"].as_str() {
+        Some(text) if !text.contains('\u{FFFD}') => Ok(text.to_owned()),
+        _ => Err(unreadable()),
+    }
+}
+
+/// Puts `add_dirs` in `permissions.additionalDirectories` of `.claude/settings.local.json` of the worktree at `path` on the PC that `rpc` talks to (A-59, #2051), as `teammate::write_additional_dirs` does on this Mac: the file is read (a missing one is none, `files.stat`), merged by `teammate::merge_additional_dirs` (the other keys kept, a file that is not a JSON object refused and left as it is), and written over through a temporary file (`place` with `Overwrite`).
+async fn write_additional_dirs(
+    rpc: &mut impl Rpc,
+    path: &str,
+    host_id: &str,
+    add_dirs: &[String],
+) -> Result<(), String> {
+    let relative = format!("{SETTINGS_DIR}/{SETTINGS_NAME}");
+    let existing = if exists(rpc, path, &relative).await? {
+        let answer = rpc
+            .call(
+                "files.read",
+                worktree_params(path, None, json!({"relativePath": relative})),
+            )
+            .await
+            .map_err(reason)?;
+        Some(settings_text(&answer)?)
+    } else {
+        None
+    };
+    let text = crate::teammate::merge_additional_dirs(existing.as_deref(), add_dirs)?;
+    make_dir(rpc, path, host_id, SETTINGS_DIR).await?;
+    place(
+        rpc,
+        path,
+        host_id,
+        SETTINGS_DIR,
+        SETTINGS_NAME,
+        text.as_bytes(),
+        &random_hex()?,
+        OnTaken::Overwrite,
+    )
+    .await
+    .map(|_| ())
+}
+
+/// A-59 (#2051): `write_additional_dirs` on the PC of the saved environment `environment`, for the worktree at `path` (one that this start made, whose host is `host_id`). An SSH host takes no file (`check_host`).
+pub(crate) async fn put_additional_dirs(
+    path: &str,
+    host_id: &str,
+    environment: Option<&str>,
+    add_dirs: &[String],
+) -> Result<(), String> {
+    check_host(host_id)?;
+    let mut connection = Connection::open(environment.map(str::to_owned)).await?;
+    write_additional_dirs(&mut connection, path, host_id, add_dirs).await
+}
+
 /// A-10: puts the file `data` (base64) in `.orca/drops/` of the worktree at `path` (one of the target's list read just now) under `name` and answers what the screen types: the absolute path of the file, as `typed_text` writes it for an image and for any other file.
 /// `name` is a value from outside: it must be one file name (`check_name`), and the folder is fixed, so nothing is written outside it. Whether the file is an image is read from its bytes.
 #[tauri::command]
@@ -1726,5 +1790,146 @@ mod tests {
             OnTaken::Copy
         );
         assert!(serde_json::from_value::<OnTaken>(json!("skip")).is_err());
+    }
+
+    /// Orca's side of the settings file of a worktree (#2051): the text it holds, the calls it was given and what was written to a temporary file.
+    #[derive(Default)]
+    struct Settings {
+        existing: Option<String>,
+        truncated: bool,
+        calls: Vec<(String, Value)>,
+        written: Vec<u8>,
+    }
+
+    impl Rpc for Settings {
+        async fn call(&mut self, method: &str, params: Value) -> Result<Value, CallError> {
+            self.calls.push((method.to_owned(), params.clone()));
+            match method {
+                "files.stat" if self.existing.is_some() => Ok(json!({"size": 1})),
+                "files.stat" => Err(error("Orca がエラーを返しました", "ENOENT: no such file")),
+                "files.read" => Ok(json!({"content": self.existing, "truncated": self.truncated})),
+                "files.writeBase64Chunk" => {
+                    let chunk = STANDARD
+                        .decode(params["contentBase64"].as_str().unwrap())
+                        .unwrap();
+                    self.written.extend(chunk);
+                    Ok(json!({"ok": true}))
+                }
+                _ => Ok(json!({"ok": true})),
+            }
+        }
+    }
+
+    fn dirs(list: &[&str]) -> Vec<String> {
+        list.iter().map(|d| (*d).to_owned()).collect()
+    }
+
+    #[tokio::test]
+    async fn the_folders_are_put_in_the_settings_of_a_worktree_of_a_saved_environment() {
+        // No file yet: the folder `.claude` is made and the file is written through a temporary name over the final one.
+        let mut orca = Settings::default();
+        write_additional_dirs(&mut orca, "/srv/a", "local", &dirs(&["/srv/data"]))
+            .await
+            .unwrap();
+        let written: Value = serde_json::from_slice(&orca.written).unwrap();
+        assert_eq!(
+            written,
+            json!({"permissions": {"additionalDirectories": ["/srv/data"]}})
+        );
+        let methods: Vec<&str> = orca.calls.iter().map(|(m, _)| m.as_str()).collect();
+        assert_eq!(
+            methods,
+            [
+                "files.stat",
+                "files.createDir",
+                "files.writeBase64Chunk",
+                "files.delete",
+                "files.commitUpload",
+                "files.delete"
+            ]
+        );
+        assert_eq!(
+            orca.calls[0].1["relativePath"],
+            ".claude/settings.local.json"
+        );
+        assert_eq!(orca.calls[1].1["relativePath"], ".claude");
+        let commit = &orca.calls[4].1;
+        assert_eq!(commit["finalRelativePath"], ".claude/settings.local.json");
+        assert!(commit["tempRelativePath"]
+            .as_str()
+            .unwrap()
+            .starts_with(".claude/.orca-upload-"));
+        // Every write names the worktree and the host it runs on.
+        for (method, params) in &orca.calls {
+            assert_eq!(params["worktree"], "path:/srv/a", "{method}");
+            if method != "files.stat" && method != "files.read" {
+                assert_eq!(params["expectedExecutionHostId"], "local", "{method}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn the_other_keys_and_the_entries_of_the_settings_file_of_the_environment_are_kept() {
+        let mut orca = Settings {
+            existing: Some(
+                r#"{"model":"opus","permissions":{"allow":["Bash(ls)"],"additionalDirectories":["/srv/old"]}}"#
+                    .to_owned(),
+            ),
+            ..Settings::default()
+        };
+        write_additional_dirs(
+            &mut orca,
+            "/srv/a",
+            "local",
+            &dirs(&["/srv/old", "/srv/new"]),
+        )
+        .await
+        .unwrap();
+        let written: Value = serde_json::from_slice(&orca.written).unwrap();
+        assert_eq!(
+            written,
+            json!({"model": "opus", "permissions": {"allow": ["Bash(ls)"], "additionalDirectories": ["/srv/old", "/srv/new"]}})
+        );
+        assert!(orca.calls.iter().any(|(m, _)| m == "files.read"));
+    }
+
+    #[tokio::test]
+    async fn a_settings_file_that_cannot_be_read_back_whole_is_left_as_it_is() {
+        for orca in [
+            // Not a JSON object, a `permissions` of another kind, and a text Orca cut or decoded with a replacement character.
+            Settings {
+                existing: Some("[1]".to_owned()),
+                ..Settings::default()
+            },
+            Settings {
+                existing: Some(r#"{"permissions":3}"#.to_owned()),
+                ..Settings::default()
+            },
+            Settings {
+                existing: Some("{}".to_owned()),
+                truncated: true,
+                ..Settings::default()
+            },
+            Settings {
+                existing: Some("{\"a\":\"\u{FFFD}\"}".to_owned()),
+                ..Settings::default()
+            },
+        ] {
+            let mut orca = orca;
+            let failed =
+                write_additional_dirs(&mut orca, "/srv/a", "local", &dirs(&["/srv/x"])).await;
+            assert!(failed.is_err());
+            assert!(orca.written.is_empty());
+            assert!(!orca.calls.iter().any(|(m, _)| m.starts_with("files.write")
+                || m == "files.createDir"
+                || m == "files.commitUpload"));
+        }
+    }
+
+    #[tokio::test]
+    async fn an_ssh_hosts_worktree_takes_no_settings_file() {
+        let failed =
+            put_additional_dirs("/srv/a", "ssh:host", Some("pc"), &dirs(&["/srv/x"])).await;
+        assert!(failed.is_err());
     }
 }

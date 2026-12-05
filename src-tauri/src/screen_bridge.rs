@@ -112,16 +112,16 @@ pub enum Request {
         /// The AI of the teammate (A-59, #2002): `claude` (left out) or `antigravity`, which a project of this Mac only may have.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         agent: Option<String>,
-        /// The branch whose worktree is made in the project for the teammate (A-59, #2031); this Mac only.
+        /// The branch whose worktree is made in the project for the teammate (A-59, #2031, #2051).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         branch: Option<String>,
         /// The ref a new `branch` is made from (#2031); only with `branch`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         base: Option<String>,
-        /// The `claude --effort` level of the teammate (#2031); Claude on this Mac only.
+        /// The `claude --effort` level of the teammate (#2031, #2051); Claude only.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         effort: Option<String>,
-        /// The folders for `permissions.additionalDirectories` of the teammate's worktree (#2031); Claude on this Mac only.
+        /// The folders for `permissions.additionalDirectories` of the teammate's worktree (#2031, #2051); Claude only.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         add_dirs: Option<Vec<String>>,
     },
@@ -2155,12 +2155,10 @@ mod tests {
         );
         assert_eq!(serde_json::to_string(&with(None, None)).unwrap(), json);
         assert_eq!(check(&with(None, None), &RULES), Ok(()));
-        // This Mac only, and effort and folders for Claude only.
-        assert_eq!(
-            check(&with(Some("pc"), None), &RULES),
-            Err(crate::teammate::THIS_MAC_ONLY.to_owned())
-        );
+        // A project of a saved environment takes them too (#2051); effort and folders are for Claude only, and Antigravity is for this Mac only.
+        assert_eq!(check(&with(Some("pc"), None), &RULES), Ok(()));
         assert!(check(&with(None, Some("antigravity")), &RULES).is_err());
+        assert!(check(&with(Some("pc"), Some("antigravity")), &RULES).is_err());
         let refused = |change: fn(&mut Request)| {
             let mut request = with(None, None);
             change(&mut request);

@@ -1508,8 +1508,14 @@ fn agent_launch_args_with(
 /// The types of a message of A-59 (#2029) that `orca orchestration send --type` takes here.
 const MESSAGE_TYPES: [&str; 3] = ["question", "worker_done", "status"];
 
-/// The message of A-59 (#2003) from the terminal `from` to the terminal `to` of this Mac: `orca orchestration send --type {kind}` (#2029; `worker_done` adds `--outcome succeeded`, which Orca asks of it), the body read from standard input (`--body-file -`, so it is in no argument and no shell reads it). The subject is joined to its flag (`--subject={subject}`), so one that begins with `-` is not read as an option.
-fn orchestration_send_args(to: &str, from: &str, subject: &str, kind: &str) -> Vec<String> {
+/// The message of A-59 (#2003) from the terminal `from` to the terminal `to` of this Mac, or of the saved environment `environment` (#2051; the handles belong to the Orca that issued them): `orca orchestration send --type {kind}` (#2029; `worker_done` adds `--outcome succeeded`, which Orca asks of it), the body read from standard input (`--body-file -`, so it is in no argument and no shell reads it). The subject is joined to its flag (`--subject={subject}`), so one that begins with `-` is not read as an option.
+fn orchestration_send_args(
+    to: &str,
+    from: &str,
+    subject: &str,
+    kind: &str,
+    environment: Option<&str>,
+) -> Vec<String> {
     let mut args = args_of(&["orchestration", "send", "--to", to, "--from", from]);
     args.extend(["--type".into(), kind.into()]);
     if kind == "worker_done" {
@@ -1521,12 +1527,15 @@ fn orchestration_send_args(to: &str, from: &str, subject: &str, kind: &str) -> V
         "-".into(),
         "--json".into(),
     ]);
-    args
+    with_environment(args, environment)
 }
 
-/// The messages that wait for the terminal `terminal` of this Mac: `orca orchestration check` takes the oldest unread batch and marks it handled.
-fn orchestration_check_args(terminal: &str) -> Vec<String> {
-    args_of(&["orchestration", "check", "--terminal", terminal, "--json"])
+/// The messages that wait for the terminal `terminal` of this Mac, or of the saved environment `environment`: `orca orchestration check` takes the oldest unread batch and marks it handled.
+fn orchestration_check_args(terminal: &str, environment: Option<&str>) -> Vec<String> {
+    with_environment(
+        args_of(&["orchestration", "check", "--terminal", terminal, "--json"]),
+        environment,
+    )
 }
 
 /// The plugin that a launch gives `claude` (`--plugin-dir`).
@@ -2121,7 +2130,7 @@ fn read_lines(handle: &str, environment: Option<&str>) -> Result<Vec<String>, St
     }
 }
 
-/// Starts Claude in the worktree at `path`, with `prompt` as its first prompt when there is one (A-9; the Orca screen starts it with none), an optional plugin `kind` (`Some(PluginKind::Lsp)` for A-34, `None` for normal launches without `--plugin-dir`), the session name `name` when there is one (`claude -n`, A-59), the effort `effort` (`claude --effort`, A-59, #2031) and the folders `add_dirs` that go into `.claude/settings.local.json` of the worktree before it starts (this machine only, and only a worktree that this start has just made, #2031). The prompt goes in a file of the worktree that the command reads and deletes (`launch_command`), never into the command line.
+/// Starts Claude in the worktree at `path`, with `prompt` as its first prompt when there is one (A-9; the Orca screen starts it with none), an optional plugin `kind` (`Some(PluginKind::Lsp)` for A-34, `None` for normal launches without `--plugin-dir`), the session name `name` when there is one (`claude -n`, A-59), the effort `effort` (`claude --effort`, A-59, #2031) and the folders `add_dirs` that go into `.claude/settings.local.json` of the worktree before it starts (only a worktree that this start has just made, #2031: on this machine the file is written here, on the PC of a saved environment through Orca's runtime). The prompt goes in a file of the worktree that the command reads and deletes (`launch_command`), never into the command line.
 fn launch(
     path: &str,
     prompt: Option<&str>,
@@ -2142,14 +2151,20 @@ fn launch(
         check_start(path, environment)?;
     }
     if !add_dirs.is_empty() {
-        if environment.is_some() {
-            return Err(crate::teammate::THIS_MAC_ONLY.to_owned());
-        }
         // The folders go only into the worktree that this start made, never into a project's own settings.
         if !made {
             return Err(crate::teammate::ADD_DIRS_NEED_BRANCH.to_owned());
         }
-        crate::teammate::write_additional_dirs(path, add_dirs)?;
+        match environment {
+            None => crate::teammate::write_additional_dirs(path, add_dirs)?,
+            // The worktree is on the PC of a saved environment: its file is read and written through Orca's runtime (`files.*`), as the first prompt's file is.
+            Some(_) => {
+                let (host_id, _) = worktree_host_cached(path, environment)?;
+                tokio::runtime::Handle::current().block_on(
+                    crate::orca_attach::put_additional_dirs(path, &host_id, environment, add_dirs),
+                )?;
+            }
+        }
     }
     let command = launch_command(path, prompt, environment, kind, name, effort)?;
     write(&launch_args(path, &command, environment)).map(|result| launched_of(&result))
@@ -2203,8 +2218,9 @@ pub(crate) fn create_teammate_worktree_args(
     name: &str,
     branch: Option<&str>,
     base: Option<&str>,
+    environment: Option<&str>,
 ) -> Vec<String> {
-    worktree_create_args(format!("path:{project}"), name, branch, base, None)
+    worktree_create_args(format!("path:{project}"), name, branch, base, environment)
 }
 
 /// The arguments of `git` that ask whether the local branch `branch` exists in the repository at `project` (`show-ref --verify --quiet`: exit 0 when it does, 1 when it does not).
@@ -2237,31 +2253,27 @@ fn base_for(exists: bool, base: Option<&str>) -> Option<&str> {
     }
 }
 
-/// Makes the worktree of a teammate's `branch` in the repository at `project` of this Mac (A-59, #2031) and gives its path: an existing local branch is opened as it is (no `base`), a new one starts from `base`. The project must be in Orca's list, and the branch and the base are checked again. Call it in a thread of `blocking`.
+/// Makes the worktree of a teammate's `branch` in the repository at `project` of this Mac, or of the saved environment `environment` (A-59, #2031, #2051) and gives its path: an existing local branch is opened as it is (no `base`), a new one starts from `base`. The project must be in Orca's list, and the branch and the base are checked again. Call it in a thread of `blocking`.
 pub(crate) fn create_teammate_worktree(
     project: &str,
     branch: &str,
     base: Option<&str>,
+    environment: Option<&str>,
 ) -> Result<String, String> {
     let branch = check_ref("ブランチ名", Some(branch))?
         .ok_or_else(|| "ブランチ名を入力してください".to_owned())?;
     let name = teammate_worktree_name(branch);
-    create_worktree_here(project, &name, Some(branch), base).map(|(path, _)| path)
+    create_worktree_here(project, &name, Some(branch), base, environment).map(|(path, _)| path)
 }
 
-/// Makes the worktree named `name` in the repository at `project` of this Mac and gives its path and its git branch (A-59, #2031, #2032): on `branch` when given (an existing local branch is opened as it is, so `base` is dropped for it; a new one starts from `base`), else on the branch Orca makes. The project must be in Orca's list, and the name, the branch and the base are checked again. Call it in a thread of `blocking`.
-fn create_worktree_here(
+/// Whether the local branch `branch` is in the repository at `project`: this Mac asks `git` (`show-ref`), a saved environment asks its Orca (`git.localBranches`, as A-25 does), because the repository is on that PC. Call it in a thread of `blocking`.
+fn local_branch_exists(
     project: &str,
-    name: &str,
-    branch: Option<&str>,
-    base: Option<&str>,
-) -> Result<(String, Option<String>), String> {
-    let branch = check_ref("ブランチ名", branch)?;
-    let base = check_ref("作成元", base)?;
-    let name = check_worktree_name(name)?;
-    check_start(project, None)?;
-    let exists = match branch {
-        Some(branch) => {
+    branch: &str,
+    environment: Option<&str>,
+) -> Result<bool, String> {
+    match environment {
+        None => {
             let code = Command::new("git")
                 .args(branch_exists_args(project, branch))
                 .stdin(Stdio::null())
@@ -2270,8 +2282,33 @@ fn create_worktree_here(
                 .status()
                 .map_err(|e| format!("git を起動できません: {e}"))?
                 .code();
-            branch_exists_of(code)?
+            branch_exists_of(code)
         }
+        Some(name) => {
+            let branches = tokio::runtime::Handle::current().block_on(async {
+                let mut connection =
+                    crate::orca_link::Connection::open(Some(name.to_owned())).await?;
+                crate::orca_files::local_branches(&mut connection, project).await
+            })?;
+            Ok(branches.iter().any(|b| b.name == branch))
+        }
+    }
+}
+
+/// Makes the worktree named `name` in the repository at `project` of this Mac, or of the saved environment `environment`, and gives its path and its git branch (A-59, #2031, #2032, #2051): on `branch` when given (an existing local branch is opened as it is, so `base` is dropped for it; a new one starts from `base`), else on the branch Orca makes. The project must be in Orca's list, and the name, the branch and the base are checked again. Call it in a thread of `blocking`.
+fn create_worktree_here(
+    project: &str,
+    name: &str,
+    branch: Option<&str>,
+    base: Option<&str>,
+    environment: Option<&str>,
+) -> Result<(String, Option<String>), String> {
+    let branch = check_ref("ブランチ名", branch)?;
+    let base = check_ref("作成元", base)?;
+    let name = check_worktree_name(name)?;
+    check_start(project, environment)?;
+    let exists = match branch {
+        Some(branch) => local_branch_exists(project, branch, environment)?,
         None => false,
     };
     let result = write(&create_teammate_worktree_args(
@@ -2279,48 +2316,55 @@ fn create_worktree_here(
         name,
         branch,
         base_for(exists, base),
+        environment,
     ))?;
     let path = created_worktree_path_of(&result)?;
-    made_worktree().put(None, &path, Instant::now());
+    made_worktree().put(environment, &path, Instant::now());
     let made = Some(git_branch_of(&result["worktree"]))
         .filter(|b| !b.is_empty())
         .or_else(|| branch.map(str::to_owned));
     Ok((path, made))
 }
 
-/// The folder of `teammate_folder` (A-59, #2032): the worktree `name` of the repository at `project` on this Mac, made as a teammate's worktree is (`create_worktree_here`); its path and git branch. Call it in a thread of `blocking`.
+/// The folder of `teammate_folder` (A-59, #2032, #2051): the worktree `name` of the repository at `project` on this Mac or on the saved environment `environment`, made as a teammate's worktree is (`create_worktree_here`); its path and git branch. Call it in a thread of `blocking`.
 pub(crate) fn create_folder_worktree(
     project: &str,
     name: &str,
     branch: Option<&str>,
     base: Option<&str>,
+    environment: Option<&str>,
 ) -> Result<(String, Option<String>), String> {
-    create_worktree_here(project, name, branch, base)
+    create_worktree_here(project, name, branch, base, environment)
 }
 
-/// Whether the worktree at `path` is in the list of this Mac's Orca, read just now (A-59, #2032).
-pub(crate) fn worktree_listed(path: &str) -> Result<bool, String> {
+/// Whether the worktree at `path` is in the list of this Mac's Orca, or of the saved environment `environment`, read just now (A-59, #2032, #2051).
+pub(crate) fn worktree_listed(path: &str, environment: Option<&str>) -> Result<bool, String> {
     check_path(path)?;
-    let (ps, _) = read_lists(None, false);
+    check_listed(environment)?;
+    let (ps, _) = read_lists(environment, false);
     let ps = ps.map_err(message_of)?;
     Ok(worktrees_of(&ps).iter().any(|w| w.path == path))
 }
 
 /// The arguments of `orca worktree rm` for the worktree at `path` (A-59, #2032): no `--force`, and no `--delete-branch`, so the branch stays.
-fn worktree_rm_args(path: &str) -> Vec<String> {
-    vec![
-        "worktree".into(),
-        "rm".into(),
-        "--worktree".into(),
-        format!("path:{path}"),
-        "--json".into(),
-    ]
+fn worktree_rm_args(path: &str, environment: Option<&str>) -> Vec<String> {
+    with_environment(
+        vec![
+            "worktree".into(),
+            "rm".into(),
+            "--worktree".into(),
+            format!("path:{path}"),
+            "--json".into(),
+        ],
+        environment,
+    )
 }
 
-/// Removes the worktree at `path` of this Mac from Orca and from disk, once (A-59, #2032): the branch stays and nothing is forced. The caller (`teammate`) checked that the app made it. Call it in a thread of `blocking`.
-pub(crate) fn remove_worktree(path: &str) -> Result<(), String> {
+/// Removes the worktree at `path` of this Mac, or of the saved environment `environment`, from Orca and from disk, once (A-59, #2032, #2051): the branch stays and nothing is forced. The caller (`teammate`) checked that the app made it. Call it in a thread of `blocking`.
+pub(crate) fn remove_worktree(path: &str, environment: Option<&str>) -> Result<(), String> {
     check_path(path)?;
-    write(&worktree_rm_args(path)).map(|_| ())
+    check_listed(environment)?;
+    write(&worktree_rm_args(path, environment)).map(|_| ())
 }
 
 /// Starts the AI CLI `agent` (not Claude) as the teammate of A-59 in the worktree at `path` of this Mac, with `prompt` as its first instruction (#2002): `orca agent launch --surface terminal --prompt`, once, with the checks of a launch (the project must be in Orca's list). Orca must answer the terminal's handle, which the app records and which `teammate_send` takes later, so an answer with none is a failure. The caller (`teammate`) checked `prompt`. Call it in a thread of `blocking`.
@@ -2347,6 +2391,7 @@ pub(crate) fn orchestration_send(
     subject: &str,
     body: &str,
     kind: &str,
+    environment: Option<&str>,
 ) -> Result<(), String> {
     check_handle(to)?;
     check_handle(from)?;
@@ -2355,8 +2400,9 @@ pub(crate) fn orchestration_send(
             "メッセージの type は question、worker_done、status のどれかにしてください".into(),
         );
     }
+    check_listed(environment)?;
     let out = run_with_stdin(
-        &orchestration_send_args(to, from, subject, kind),
+        &orchestration_send_args(to, from, subject, kind, environment),
         Some(body.as_bytes()),
         WRITE_TIMEOUT,
     )
@@ -2365,9 +2411,17 @@ pub(crate) fn orchestration_send(
 }
 
 /// The `result` of `orca orchestration check` for the terminal `terminal` of this Mac (A-59, #2003): the oldest unread batch, which Orca marks handled. Call it in a thread of `blocking`.
-pub(crate) fn orchestration_check(terminal: &str) -> Result<Value, String> {
+pub(crate) fn orchestration_check(
+    terminal: &str,
+    environment: Option<&str>,
+) -> Result<Value, String> {
     check_handle(terminal)?;
-    call(&orchestration_check_args(terminal), READ_TIMEOUT).map_err(message_of)
+    check_listed(environment)?;
+    call(
+        &orchestration_check_args(terminal, environment),
+        READ_TIMEOUT,
+    )
+    .map_err(message_of)
 }
 
 /// What `orca worktree ps` says of the agent of a terminal (A-59, #2030): its `state` (as Orca names it) and when that state began (epoch milliseconds, 0 when unknown). Orca's list has no item for what the agent waits for, so none is given.
@@ -2392,14 +2446,18 @@ pub(crate) fn agent_state_of(ps: &Value, handle: &str) -> Option<AgentState> {
         })
 }
 
-/// The state of the agent of the terminal `handle` of this Mac, and the lines on its screen (A-59, #2030): `orca worktree ps` first, and the screen (`terminal.read` with `screen: true`, what `orca terminal read --screen` asks) only when the list has a live agent there. `None` when it has none. Call it in a thread of `blocking`.
-pub(crate) fn teammate_screen(handle: &str) -> Result<Option<(AgentState, Vec<String>)>, String> {
+/// The state of the agent of the terminal `handle` of this Mac, or of the saved environment `environment`, and the lines on its screen (A-59, #2030, #2051): `orca worktree ps` first, and the screen (`terminal.read` with `screen: true`, what `orca terminal read --screen` asks) only when the list has a live agent there. `None` when it has none. Call it in a thread of `blocking`.
+pub(crate) fn teammate_screen(
+    handle: &str,
+    environment: Option<&str>,
+) -> Result<Option<(AgentState, Vec<String>)>, String> {
     check_handle(handle)?;
-    let ps = call(&ps_args(None), READ_TIMEOUT).map_err(message_of)?;
+    check_listed(environment)?;
+    let ps = call(&ps_args(environment), READ_TIMEOUT).map_err(message_of)?;
     let Some(state) = agent_state_of(&ps, handle) else {
         return Ok(None);
     };
-    Ok(Some((state, read_lines(handle, None)?)))
+    Ok(Some((state, read_lines(handle, environment)?)))
 }
 
 /// The paths of the worktrees where a Claude session runs (a row of `rows_of` whose agent is `claude`), with no `/` at their end: the sessions of A-59 `project_group_start` finds to leave alone.
@@ -7343,7 +7401,7 @@ mod tests {
     #[test]
     fn a_message_is_sent_with_its_subject_as_one_word_and_its_body_from_stdin() {
         assert_eq!(
-            orchestration_send_args("term_to", "term_from", "hello", "question"),
+            orchestration_send_args("term_to", "term_from", "hello", "question", None),
             [
                 "orchestration",
                 "send",
@@ -7360,23 +7418,48 @@ mod tests {
             ]
         );
         // A subject that looks like an option, or holds shell words, stays inside its one argument, and no body is in the arguments.
-        let args = orchestration_send_args("term_to", "term_from", "--json; $(x) 'y'", "question");
+        let args =
+            orchestration_send_args("term_to", "term_from", "--json; $(x) 'y'", "question", None);
         assert_eq!(args[8], "--subject=--json; $(x) 'y'");
         assert_eq!(args.len(), 12);
         // A `worker_done` carries the outcome that Orca asks of it, and a `status` only its type.
-        let done = orchestration_send_args("term_to", "term_from", "s", "worker_done");
+        let done = orchestration_send_args("term_to", "term_from", "s", "worker_done", None);
         assert_eq!(
             done[6..10],
             ["--type", "worker_done", "--outcome", "succeeded"]
         );
         assert_eq!(done.len(), 14);
-        let status = orchestration_send_args("term_to", "term_from", "s", "status");
+        let status = orchestration_send_args("term_to", "term_from", "s", "status", None);
         assert_eq!(status[6..8], ["--type", "status"]);
         assert!(!status.iter().any(|a| a == "--outcome"));
         assert_eq!(
-            orchestration_check_args("term_me"),
+            orchestration_check_args("term_me", None),
             ["orchestration", "check", "--terminal", "term_me", "--json"]
         );
+    }
+
+    #[test]
+    fn the_talk_and_the_check_of_a_saved_environment_run_in_its_orca() {
+        let sent = orchestration_send_args("term_to", "term_from", "s", "question", Some("pc"));
+        assert_eq!(sent[sent.len() - 2..], ["--json", "--environment=pc"]);
+        assert_eq!(sent[8], "--subject=s");
+        let done = orchestration_send_args("term_to", "term_from", "s", "worker_done", Some("pc"));
+        assert_eq!(done.last().unwrap(), "--environment=pc");
+        assert_eq!(
+            orchestration_check_args("term_me", Some("pc")),
+            [
+                "orchestration",
+                "check",
+                "--terminal",
+                "term_me",
+                "--json",
+                "--environment=pc"
+            ]
+        );
+        // This Mac's arguments carry no environment.
+        assert!(!orchestration_check_args("term_me", None)
+            .iter()
+            .any(|a| a.starts_with("--environment")));
     }
 
     #[test]
@@ -7414,18 +7497,23 @@ mod tests {
             assert_eq!(agent_state_of(&ps, handle), None, "{handle:?}");
         }
         assert_eq!(agent_state_of(&json!({}), "term_a"), None);
-        assert!(teammate_screen("not-a-handle").is_err());
+        assert!(teammate_screen("not-a-handle", None).is_err());
+        assert!(teammate_screen("not-a-handle", Some("pc")).is_err());
     }
 
     #[test]
     fn a_message_with_a_wrong_handle_is_refused_before_it_asks_orca() {
-        assert!(orchestration_send("--json", "term_from", "s", "b", "question").is_err());
-        assert!(orchestration_send("term_to", "x y", "s", "b", "question").is_err());
+        assert!(orchestration_send("--json", "term_from", "s", "b", "question", None).is_err());
+        assert!(orchestration_send("term_to", "x y", "s", "b", "question", None).is_err());
+        assert!(
+            orchestration_send("--json", "term_from", "s", "b", "question", Some("pc")).is_err()
+        );
         // A type that Orca would take but A-59 does not offer is refused too, and nothing is run.
         for kind in ["handoff", "question --x", ""] {
-            assert!(orchestration_send("term_to", "term_from", "s", "b", kind).is_err());
+            assert!(orchestration_send("term_to", "term_from", "s", "b", kind, None).is_err());
         }
-        assert!(orchestration_check("not-a-handle").is_err());
+        assert!(orchestration_check("not-a-handle", None).is_err());
+        assert!(orchestration_check("not-a-handle", Some("pc")).is_err());
     }
 
     #[test]
@@ -8489,7 +8577,7 @@ mod tests {
         assert_eq!(teammate_worktree_name("feat/A-59/x"), "feat-A-59-x");
         assert_eq!(teammate_worktree_name("fix"), "fix");
         assert_eq!(
-            create_teammate_worktree_args("/w/repo", "feat-a", Some("feat/a"), None),
+            create_teammate_worktree_args("/w/repo", "feat-a", Some("feat/a"), None, None),
             [
                 "worktree",
                 "create",
@@ -8502,7 +8590,7 @@ mod tests {
         );
         // The folder of #2032 may leave the branch to Orca.
         assert_eq!(
-            create_teammate_worktree_args("/w/repo", "work", None, None),
+            create_teammate_worktree_args("/w/repo", "work", None, None, None),
             [
                 "worktree",
                 "create",
@@ -8513,7 +8601,13 @@ mod tests {
             ]
         );
         assert_eq!(
-            create_teammate_worktree_args("/w/repo", "feat-a", Some("feat/a"), Some("origin/main")),
+            create_teammate_worktree_args(
+                "/w/repo",
+                "feat-a",
+                Some("feat/a"),
+                Some("origin/main"),
+                None
+            ),
             [
                 "worktree",
                 "create",
@@ -8523,6 +8617,20 @@ mod tests {
                 "--base-branch=origin/main",
                 "--no-parent",
                 "--json",
+            ]
+        );
+        // On the PC of a saved environment the same arguments run in its Orca (#2051).
+        assert_eq!(
+            create_teammate_worktree_args("/w/repo", "feat-a", Some("feat/a"), None, Some("pc")),
+            [
+                "worktree",
+                "create",
+                "--repo=path:/w/repo",
+                "--name=feat-a",
+                "--branch=feat/a",
+                "--no-parent",
+                "--json",
+                "--environment=pc",
             ]
         );
         // The worktree of A-9 still names its repository by id.
@@ -8535,7 +8643,7 @@ mod tests {
     #[test]
     fn a_folder_is_removed_by_its_path_without_force_and_the_branch_stays() {
         assert_eq!(
-            worktree_rm_args("/w/repo-work"),
+            worktree_rm_args("/w/repo-work", None),
             [
                 "worktree",
                 "rm",
@@ -8544,12 +8652,18 @@ mod tests {
                 "--json"
             ]
         );
-        assert!(!worktree_rm_args("/w/a")
+        assert!(!worktree_rm_args("/w/a", Some("pc"))
             .iter()
             .any(|a| a == "--force" || a == "--delete-branch"));
+        assert_eq!(
+            worktree_rm_args("/w/a", Some("pc")).last().unwrap(),
+            "--environment=pc"
+        );
         // A path that is not absolute is refused before Orca is asked.
-        assert!(remove_worktree("work").is_err());
-        assert!(worktree_listed("work").is_err());
+        assert!(remove_worktree("work", None).is_err());
+        assert!(worktree_listed("work", None).is_err());
+        assert!(remove_worktree("work", Some("pc")).is_err());
+        assert!(worktree_listed("work", Some("pc")).is_err());
     }
 
     #[test]
