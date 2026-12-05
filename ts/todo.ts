@@ -448,7 +448,7 @@ export async function ensureTodoData() {
   return true;
 }
 
-// Verifies a newly saved Todoist token by fetching the tasks: returns false when Todoist rejects it (`null`), else clears `countOff`, updates the held data and the sidebar's count, and returns true.
+// Verifies a newly saved Todoist token by fetching the tasks: returns false when Todoist rejects it (`null`), else clears `countOff`, updates the held data and the sidebar's count, takes the token form away (the timed read skips while it is up, so the Orca screen's tasks would stop, A-49) and returns true.
 export async function verifyTodoistToken(): Promise<boolean> {
   const seq = ++todoState.seq;
   const data = await invoke("todoist_load", { withDone: true });
@@ -462,6 +462,8 @@ export async function verifyTodoistToken(): Promise<boolean> {
   todoState.projectById = new Map(data.projects.map((p) => [p.id, p]));
   todoState.taskById = new Map(data.tasks.map((t) => [t.id, t]));
   setTodoCount(data.tasks);
+  todoMode("list");
+  drawOrcaTodo();
   return true;
 }
 
