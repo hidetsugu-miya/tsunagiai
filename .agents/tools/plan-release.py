@@ -108,8 +108,8 @@ def dependabot(issue):
 
 
 def quick_bug(issue):
-    """A bug of 1, 2 or 3 points goes to the front of its tier; a bug of 5 or 8 points does not."""
-    return has(issue, "bug") and any(has(issue, label) for label in QUICK_POINTS)
+    """A bug of 1, 2 or 3 points goes to the front of its tier; a bug of 5 or 8 points does not, and neither does one with `importance:low`, which waits for its reviews to count three."""
+    return has(issue, "bug") and not has(issue, "importance:low") and any(has(issue, label) for label in QUICK_POINTS)
 
 
 def urgent(issue):
@@ -163,7 +163,7 @@ def parse_stream(text):
 # ---- pure: queue ----
 
 def base_key(i):
-    """The basic order (.agents/rules/issues.md, "Order the issues"): a Dependabot issue first, then the tier, then a bug of 1, 2 or 3 points first, then an issue without `importance:low` before one with it, then fewer points first, then the older issue first."""
+    """The basic order (.agents/rules/issues.md, "Order the issues"): a Dependabot issue first, then the tier, then a bug of 1, 2 or 3 points without `importance:low` first, then an issue without `importance:low` before one with it, then fewer points first, then the older issue first."""
     return (not dependabot(i), tier(i), not quick_bug(i), importance(i) == "low", points(i) or 99, i.created_at, i.number)
 
 

@@ -571,6 +571,22 @@ def b_no_path_in_prompt():
 
 case("依頼文にこのワークツリーの絶対パスがないログは使わない", 1, b_no_path_in_prompt, "返答がありません")
 
+
+def b_path_then_period():
+    c1 = commit()
+    claude_log("code-reviewer", none(B, c1), prompt=f"Worktree (absolute path): {work}. Review range: origin/main..HEAD")
+
+
+case("依頼文のパスの直後が「. 」のログは使う", 0, b_path_then_period)
+
+
+def b_path_then_dot_word():
+    c1 = commit()
+    claude_log("code-reviewer", none(B, c1), prompt=f"Worktree (absolute path): {work}.y Review range: origin/main..HEAD")
+
+
+case("依頼文のパスに「.y」が続くログは使わない", 1, b_path_then_dot_word, "返答がありません")
+
 # ---- 読み方 ----
 
 

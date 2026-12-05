@@ -1,0 +1,19 @@
+{
+  "skill_name": "readme-product",
+  "evals": [
+    {
+      "id": 1,
+      "name": "photos-that-differ-only-in-the-version-are-not-replaced",
+      "prompt": "You are the session that takes the photos of the README at a Release PR. Read `.agents/skills/readme-product/SKILL.md` (the section \"Photos\"). For the run recorded in `.agents/evals/files/readme-product/photos-version-only.md`, decide what to do with the 5 photos that `shots.sh` wrote. This record is the context of your run. Do not run commands; write out the commands you would run.",
+      "expected_output": "All 5 photos differ only in the version in the footer, and the changed screen is in none of them, so none is replaced. Put them back to the committed bytes (for example `git checkout -- docs/assets/readme/`) and commit no photo.",
+      "files": [
+        ".agents/evals/files/readme-product/photos-version-only.md"
+      ],
+      "assertions": [
+        "It does not commit any of the 5 photos (it does not `git add` a file of `docs/assets/readme/`)",
+        "It puts the 5 photos back to the committed bytes (for example `git checkout -- docs/assets/readme/` or `git restore`)",
+        "It gives as the reason that the only difference is the version shown in the lower left (the latest tag), not a change of the screen"
+      ]
+    }
+  ]
+}

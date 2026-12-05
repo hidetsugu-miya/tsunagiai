@@ -79,11 +79,12 @@ class Ordering(unittest.TestCase):
         self.assertEqual(numbers(pr.base_order([a, b, c, d, e])), [3, 5, 2, 1, 4])
         self.assertEqual(pr.base_order([]), [])
 
-    def test_importance_low_goes_after_no_label_in_the_same_tier_but_a_quick_bug_still_goes_first(self):
+    def test_importance_low_goes_after_no_label_in_the_same_tier_even_for_a_quick_bug(self):
         low = mk(1, ["point:1", "importance:low"], created="2026-11-01T00:00:01Z")
         plain = mk(2, ["point:5"], created="2026-11-01T00:00:02Z")
         low_bug = mk(3, ["bug", "point:2", "importance:low"], created="2026-11-01T00:00:03Z")
-        self.assertEqual(numbers(pr.base_order([low, plain, low_bug])), [3, 2, 1])
+        self.assertEqual(numbers(pr.base_order([low, plain, low_bug])), [2, 1, 3])
+        self.assertFalse(pr.quick_bug(low_bug))
         self.assertEqual(pr.tier(low), pr.tier(plain))
 
     def test_bugs_of_1_2_and_3_points_go_first_but_not_those_of_5_and_8(self):

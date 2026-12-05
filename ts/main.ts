@@ -37,7 +37,9 @@ import { initTodoAdd } from "./todo-add.js";
 import { initPrompt } from "./todo-prompt.js";
 import { initTooltip } from "./tooltip.js";
 import { initUpdate } from "./update.js";
+import { mountViews } from "./views/index.js";
 
+mountViews();
 fillIcons();
 initAccounts();
 initTooltip((target) => usagePopupOpen() && !!target.closest(".ai-tile"));

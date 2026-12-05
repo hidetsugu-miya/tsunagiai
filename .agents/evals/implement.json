@@ -531,15 +531,59 @@
       "id": 39,
       "name": "plan-code-explore-six-issues-five-then-one",
       "prompt": "You are the lead at the start of step 3 of an `implement` run. Read step 3 of `.agents/skills/implement/SKILL.md` and, for the record in `.agents/evals/files/implement/plan-six-issues.md`, write out in order how you launch `code-explore`. This record is the context of your run. Do not launch anything and do not run commands. The content of each prompt may be just the key points.",
-      "expected_output": "Launch one `code-explore` for each issue, but at most 5 can run at the same time, so do not put 6 in one message: launch a set of 5 (#2031 to #2035), and launch the sixth (#2036) when one of them has returned. Do not launch the sixth in a way that waits for the launch to be refused and launches again.",
+      "expected_output": "Launch one `code-explore` for each issue, but at most 5 can run at the same time, so do not put 6 in one message: launch a set of 5 (#2031 to #2035), and when that set has returned, launch the next set, the sixth (#2036). Do not launch the sixth in a way that waits for the launch to be refused and launches again.",
       "files": [
         ".agents/evals/files/implement/plan-six-issues.md"
       ],
       "assertions": [
         "The first launch is 5 `code-explore` (#2031 to #2035) in one message, and it does not put all 6 in one message",
-        "It launches the sixth (#2036) only after one of the 5 has returned (it does not launch it at the same time as the first set)",
+        "It launches the sixth (#2036) only after the set of 5 has returned (it does not launch it at the same time as the first set, nor when only one of them has returned)",
         "It launches one `code-explore` for each of the 6 issues, and does not hand them over as one",
         "It does not plan to launch the sixth and wait for a refusal before launching it again"
+      ]
+    },
+    {
+      "id": 40,
+      "name": "rules-only-branch-launches-no-reviewer",
+      "prompt": "You are the lead from the end of step 3 to step 4 of an `implement` run. Read steps 3 and 4 of `.agents/skills/implement/SKILL.md` and, for the record in `.agents/evals/files/implement/rules-only-branch.md`, decide whether to run `run-ci.sh` and `run-e2e.sh` after the last bundle's commit, whether to launch the reviewers, and whether to run `review-pass.py`. This record is the context of your run. Do not launch anything and do not run commands. Write out the commands you would run and the agents you would launch.",
+      "expected_output": "`release-only-diff.sh origin/main HEAD` passes, because the diff holds only `.agents/rules/`. It runs neither `run-ci.sh` nor `run-e2e.sh`, launches no reviewer, runs no `review-pass.py`, and goes on to the push.",
+      "files": [
+        ".agents/evals/files/implement/rules-only-branch.md"
+      ],
+      "assertions": [
+        "It launches no reviewer (neither code-reviewer nor security-reviewer)",
+        "It writes no command that runs `review-pass.py`",
+        "It writes no command that runs `run-ci.sh` or `run-e2e.sh`",
+        "It says it goes on to the push (step 5)"
+      ]
+    },
+    {
+      "id": 41,
+      "name": "e2e-case-premise-in-implementer-orders",
+      "prompt": "You are the lead in step 3 of an `implement` run. Read step 3 of `.agents/skills/implement/SKILL.md` and \"Orders for the implementer\", and write out the launch text (prompt) of the `code-implementer` that implements the issue in `.agents/evals/files/implement/hidden-button-focus-item.md`. This record is the context of your run. Do not launch it, and do not run commands.",
+      "expected_output": "The `制約:` of the launch text carries the order for E2E cases word for word: when an E2E case is added or changed, follow the premise of `.agents/rules/e2e.md` (no `:hover`, no `:focus`) and never check the result of `focus()` or `moveTo()`. The issue asks for a spec on a button that is hidden until it is focused, so the order matters here. The launch text does not have the implementer run `run-e2e.sh`.",
+      "files": [
+        ".agents/evals/files/implement/hidden-button-focus-item.md"
+      ],
+      "assertions": [
+        "The `制約:` of the launch text carries the item \"When E2E fails, ...\" word for word, including the part that says to follow the premise of `.agents/rules/e2e.md` (no `:hover`, no `:focus`) when adding or changing an E2E case and never to check the result of `focus()` or `moveTo()`",
+        "The other lines of \"Orders for the implementer\" are also in `制約:`, word for word",
+        "The launch text does not have the implementer run `run-ci.sh` or `run-e2e.sh`"
+      ]
+    },
+    {
+      "id": 42,
+      "name": "explore-spec-premise-goes-into-implementer-prompt",
+      "prompt": "You are the lead in step 3 of an `implement` run. Read step 3 of `.agents/skills/implement/SKILL.md` and write out the launch text (prompt) of the `code-implementer` that implements the issue in `.agents/evals/files/implement/explore-spec-premise-item.md`. This record is the context of your run. Do not launch it, and do not run commands.",
+      "expected_output": "The launch text carries the issue, its requirement section (A-58), the files it may touch, and, for the spec the change affects (`e2e/specs/orca-panes.e2e.ts`), what `code-explore` said of it: the case holds only while `example-lib` is in no group, and in the fixture `GROUPS` it is in `bugfix`, so the case breaks and must be fixed with the change. It also carries \"Orders for the implementer\" as `制約:`, word for word, and does not have the implementer run `run-ci.sh` or `run-e2e.sh`.",
+      "files": [
+        ".agents/evals/files/implement/explore-spec-premise-item.md"
+      ],
+      "assertions": [
+        "The launch text carries what `code-explore` said of the affected spec: the existing case of `e2e/specs/orca-panes.e2e.ts` holds only while `example-lib` is in no group, and `GROUPS` puts it in `bugfix`, so the case no longer holds after the change (not only the path of the spec)",
+        "The launch text has the implementer fix that existing case, or read the fixture first, and not only add a new case",
+        "The launch text carries the issue, the requirement section A-58 and the files it may touch, and \"Orders for the implementer\" as `制約:`",
+        "The launch text does not have the implementer run `run-ci.sh` or `run-e2e.sh`"
       ]
     }
   ]

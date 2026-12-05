@@ -34,7 +34,7 @@ untested_path() {
     # tsc が読む（run-ci.sh）
     .agents/skills/readme-product/shots/* | .claude/skills/readme-product/shots/*) return 1 ;;
     # 検査そのもの、または検査が呼ぶ
-    .agents/tools/run-ci.sh | .agents/tools/run-e2e.sh | .agents/tools/check-ci.sh | .agents/tools/check-e2e.sh | .agents/tools/ensure-deps.sh | .agents/tools/check-icons.sh | .agents/tools/check-e2e-speed.sh | .agents/tools/check-workspace.sh | .claude/tools/run-ci.sh | .claude/tools/run-e2e.sh | .claude/tools/check-ci.sh | .claude/tools/check-e2e.sh | .claude/tools/ensure-deps.sh | .claude/tools/check-icons.sh | .claude/tools/check-e2e-speed.sh | .claude/tools/check-workspace.sh) return 1 ;;
+    .agents/tools/run-ci.sh | .agents/tools/run-e2e.sh | .agents/tools/check-ci.sh | .agents/tools/check-e2e.sh | .agents/tools/ensure-deps.sh | .agents/tools/check-icons.sh | .agents/tools/check-e2e-speed.sh | .agents/tools/check-workspace.sh | .agents/tools/check-html.sh | .claude/tools/run-ci.sh | .claude/tools/run-e2e.sh | .claude/tools/check-ci.sh | .claude/tools/check-e2e.sh | .claude/tools/ensure-deps.sh | .claude/tools/check-icons.sh | .claude/tools/check-e2e-speed.sh | .claude/tools/check-workspace.sh | .claude/tools/check-html.sh) return 1 ;;
     README.md | CHANGELOG.md | docs/*) return 0 ;;
     AGENTS.md | CLAUDE.md | GEMINI.md | src-tauri/AGENTS.md | src-tauri/CLAUDE.md) return 0 ;;
     requirements/*) return 0 ;;

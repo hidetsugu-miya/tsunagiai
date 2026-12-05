@@ -125,6 +125,12 @@ export async function boot(fixtures: Record<string, unknown> = {}) {
     (window as unknown as { __e2e_old_page__: boolean }).__e2e_old_page__ = true;
     return (window as unknown as { __TAURI_INTERNALS__?: { metadata?: { currentWebview?: { label?: string } } } }).__TAURI_INTERNALS__?.metadata?.currentWebview?.label ?? "main";
   }, fixtures);
+  // A window opened a moment ago may not have had its first Finished written yet; a `before` read ahead of it would make that write look like the reload's and end the wait early.
+  const firstLoadDeadline = Date.now() + 15_000;
+  while (readLoadToken(label) === null) {
+    if (Date.now() > firstLoadDeadline) break;
+    await new Promise((done) => setTimeout(done, 5));
+  }
   const before = readLoadToken(label);
   await browser.refresh();
   // Wait for WKWebView's PageLoadEvent::Finished via the E2E plugin's generation file instead of a fixed 200 ms sleep, avoiding JS execution during navigation teardown (#1965).

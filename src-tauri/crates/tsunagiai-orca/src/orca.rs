@@ -1566,6 +1566,7 @@ fn launch_command(
     kind: Option<PluginKind>,
     name: Option<&str>,
     effort: Option<&str>,
+    listed: Option<&PlaceLists>,
 ) -> Result<String, String> {
     let plugin_dir = match (kind, environment) {
         (Some(kind), None) => {
@@ -1580,7 +1581,10 @@ fn launch_command(
             Some(text) => {
                 // The file's path is a word of the command line: refuse a worktree path that cannot be one before the file is put.
                 command_word(path)?;
-                let host_id = worktree_host(path, environment)?;
+                let host_id = match listed {
+                    Some(listed) => listed.host(path)?,
+                    None => worktree_host(path, environment)?,
+                };
                 Some(tokio::runtime::Handle::current().block_on(
                     crate::orca_attach::drop_prompt(path, &host_id, environment, text),
                 )?)
@@ -2030,7 +2034,8 @@ impl AddDirs<'_> {
     }
 }
 
-/// The prompt goes in a file of the worktree that the command reads and deletes (`launch_command`), never into the command line. The folders `add_dirs` go only into a worktree that this start has just made (#2031), or a folder of `teammate_folder` (#2072).
+/// The prompt goes in a file of the worktree that the command reads and deletes (`launch_command`), never into the command line. The folders `add_dirs` go only into a worktree that this start has just made (#2031), or a folder of `teammate_folder` (#2072). With `listed`, the lists of the place were read just before (`read_place`), so the launch checks the path in them and asks neither the saved environments nor Orca's list again.
+#[allow(clippy::too_many_arguments)]
 fn launch(
     path: &str,
     prompt: Option<&str>,
@@ -2039,6 +2044,7 @@ fn launch(
     name: Option<&str>,
     effort: Option<&str>,
     add_dirs: AddDirs,
+    listed: Option<&PlaceLists>,
 ) -> Result<OrcaStarted, String> {
     if let Some(text) = prompt {
         check_text(text)?;
@@ -2047,6 +2053,8 @@ fn launch(
     let made = made_worktree().take(environment, path, Instant::now());
     if made {
         check_path(path)?;
+    } else if let Some(listed) = listed {
+        listed.check_start(path)?;
     } else {
         check_start(path, environment)?;
     }
@@ -2064,7 +2072,7 @@ fn launch(
             }
         }
     }
-    let command = launch_command(path, prompt, environment, kind, name, effort)?;
+    let command = launch_command(path, prompt, environment, kind, name, effort, listed)?;
     write(&launch_args(path, &command, environment)).map(|result| launched_of(&result))
 }
 
@@ -2082,6 +2090,7 @@ pub fn launch_lsp(
         None,
         None,
         AddDirs::NONE,
+        None,
     )
 }
 
@@ -2093,6 +2102,7 @@ pub fn launch_teammate(
     environment: Option<&str>,
     effort: Option<&str>,
     add_dirs: AddDirs,
+    listed: Option<&PlaceLists>,
 ) -> Result<OrcaStarted, String> {
     launch(
         path,
@@ -2102,6 +2112,7 @@ pub fn launch_teammate(
         Some(name),
         effort,
         add_dirs,
+        listed,
     )
 }
 
@@ -2357,12 +2368,39 @@ fn claude_paths_of(rows: &[OrcaRow]) -> BTreeSet<String> {
         .collect()
 }
 
+/// One read of the lists of a place: the paths where a Claude session runs, and `orca worktree ps` itself, which a launch in this place checks its path against (`launch`).
+pub struct PlaceLists {
+    claude: BTreeSet<String>,
+    ps: Value,
+}
+
+impl PlaceLists {
+    pub fn claude(&self) -> &BTreeSet<String> {
+        &self.claude
+    }
+
+    fn check_start(&self, path: &str) -> Result<(), String> {
+        check_path(path)?;
+        check_worktree(&worktrees_of(&self.ps), path)
+    }
+
+    fn host(&self, path: &str) -> Result<String, String> {
+        confirmed_of(&self.ps, path)
+            .map(|(host_id, _)| host_id)
+            .ok_or_else(|| "Orca が worktree のホストを答えませんでした".into())
+    }
+}
+
 /// A list that cannot be read is the error, so that nothing is started on a guess. Call it in a thread of `blocking`.
-pub fn claude_paths(environment: Option<&str>) -> Result<BTreeSet<String>, String> {
+pub fn read_place(environment: Option<&str>) -> Result<PlaceLists, String> {
     check_listed(environment)?;
     let (ps, terminals) = read_lists(environment, true);
-    let rows = rows_of(&ps.map_err(message_of)?, &terminals.map_err(message_of)?);
-    Ok(claude_paths_of(&rows))
+    let ps = ps.map_err(message_of)?;
+    let rows = rows_of(&ps, &terminals.map_err(message_of)?);
+    Ok(PlaceLists {
+        claude: claude_paths_of(&rows),
+        ps,
+    })
 }
 
 /// A list that cannot be read, or a handle that is none, is no: the caller then starts afresh, and that start says why it cannot.
@@ -2731,6 +2769,7 @@ fn handoff(
         None,
         None,
         AddDirs::NONE,
+        None,
     )
 }
 
@@ -3250,6 +3289,7 @@ pub async fn orca_start(path: String, environment: Option<String>) -> Result<Orc
             None,
             None,
             AddDirs::NONE,
+            None,
         )
     })
     .await?
@@ -7980,6 +8020,26 @@ mod tests {
             ["/work/a", "/work/e"]
         );
         assert!(claude_paths_of(&rows_of(&Value::Null, &Value::Null)).is_empty());
+    }
+
+    #[test]
+    fn a_launch_checks_its_path_and_takes_its_host_from_the_lists_already_read() {
+        let doc = json!({"worktrees": [
+            {"path": "/work/a", "repo": "alpha", "repoId": "ra", "displayName": "main", "hostId": "host-a",
+             "isArchived": false, "sidebarStatus": "inactive", "lastActivityAt": 1_000, "agents": []},
+        ]});
+        let listed = PlaceLists {
+            claude: BTreeSet::new(),
+            ps: doc,
+        };
+        assert_eq!(listed.check_start("/work/a"), Ok(()));
+        assert_eq!(listed.host("/work/a"), Ok("host-a".to_owned()));
+        assert!(listed.check_start("/work/gone").is_err());
+        assert!(
+            listed.check_start("work/a").is_err(),
+            "a relative path is refused"
+        );
+        assert!(listed.host("/work/gone").is_err());
     }
 
     #[test]

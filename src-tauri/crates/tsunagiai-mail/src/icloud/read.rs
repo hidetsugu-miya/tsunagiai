@@ -219,7 +219,14 @@ fn search_for(ids: &[String]) -> String {
 
 /// What comes back may hold mails of other threads that a search matched by chance; `thread` picks the thread out.
 pub async fn thread_mails<S: Io>(session: &mut Session<S>, key: &str) -> Result<Vec<Raw>, String> {
-    thread_mails_in(session, key, &[Folder::Inbox, Folder::Sent], FULL).await
+    thread_mails_in(
+        session,
+        key,
+        &[Folder::Inbox, Folder::Sent],
+        FULL,
+        &mut None,
+    )
+    .await
 }
 
 fn scan_window(folder: Folder) -> u32 {
@@ -254,15 +261,19 @@ fn match_thread_uids<'a>(
     )
 }
 
-/// Fallback for when `UID SEARCH HEADER` found no matching thread for `key`.
-async fn scan_thread_in<S: Io>(
+/// The headers that a scan read, kept by the caller for the rest of one sync round: every changed thread that falls back to the scan reads the same newest mails, so the scan runs once for the round.
+pub(super) struct Scanned {
+    folders: Vec<Folder>,
+    headers: Vec<Raw>,
+}
+
+pub(super) type ScanCache = Option<Scanned>;
+
+/// The newest mails of each folder, and the folder that EXAMINE left selected with its UIDVALIDITY.
+async fn scan_headers<S: Io>(
     session: &mut Session<S>,
-    parser: &MessageParser,
-    key: &str,
     folders: &[Folder],
-    what: &str,
-    mails: &mut Vec<Raw>,
-) -> Result<(), String> {
+) -> Result<(Vec<Raw>, Option<(Folder, u32)>), String> {
     let mut scanned: Vec<Raw> = Vec::new();
     let mut last_examined: Option<(Folder, u32)> = None;
     for &folder in folders {
@@ -281,25 +292,55 @@ async fn scan_thread_in<S: Io>(
             .exists
             .saturating_sub(scan_window(folder) - 1)
             .max(1);
-        let headers = fetch(
-            session,
-            folder,
-            validity,
-            &format!("{first}:{}", mailbox.exists),
-            false,
-            HEADERS,
-        )
-        .await?;
-        for raw in headers {
-            if !mails
-                .iter()
-                .chain(&scanned)
-                .any(|m| m.folder == raw.folder && m.uid == raw.uid)
-            {
-                scanned.push(raw);
-            }
-        }
+        scanned.extend(
+            fetch(
+                session,
+                folder,
+                validity,
+                &format!("{first}:{}", mailbox.exists),
+                false,
+                HEADERS,
+            )
+            .await?,
+        );
     }
+    Ok((scanned, last_examined))
+}
+
+/// Fallback for when `UID SEARCH HEADER` found no matching thread for `key`.
+async fn scan_thread_in<S: Io>(
+    session: &mut Session<S>,
+    parser: &MessageParser,
+    key: &str,
+    folders: &[Folder],
+    what: &str,
+    mails: &mut Vec<Raw>,
+    cache: &mut ScanCache,
+) -> Result<(), String> {
+    // A hit leaves no mailbox known as selected, so the fetch below examines again.
+    let mut last_examined: Option<(Folder, u32)> = None;
+    let headers: &[Raw] = match cache {
+        Some(kept) if kept.folders == folders => &kept.headers,
+        _ => {
+            let (headers, last) = scan_headers(session, folders).await?;
+            last_examined = last;
+            &cache
+                .insert(Scanned {
+                    folders: folders.to_vec(),
+                    headers,
+                })
+                .headers
+        }
+    };
+    let scanned: Vec<Raw> = headers
+        .iter()
+        .filter(|raw| {
+            !mails
+                .iter()
+                .any(|m| m.folder == raw.folder && m.uid == raw.uid)
+        })
+        .cloned()
+        .collect();
     if scanned.is_empty() {
         return Ok(());
     }
@@ -347,6 +388,7 @@ pub(super) async fn thread_mails_in<S: Io>(
     key: &str,
     folders: &[Folder],
     what: &str,
+    cache: &mut ScanCache,
 ) -> Result<Vec<Raw>, String> {
     if let Some((tag, validity, uid)) = made_up_parts(key) {
         // A mail with no Message-ID is a thread by itself, found by its place; a UIDVALIDITY that changed makes the place mean another mail.
@@ -400,7 +442,7 @@ pub(super) async fn thread_mails_in<S: Io>(
         frontier = next;
     }
     if match_thread_uids(&parser, key, mails.iter()).is_none() {
-        scan_thread_in(session, &parser, key, folders, what, &mut mails).await?;
+        scan_thread_in(session, &parser, key, folders, what, &mut mails, cache).await?;
     }
     Ok(mails)
 }
@@ -986,9 +1028,10 @@ mod tests {
         let (stream, server) = serve_with(boxes(), false).await;
         let mut session = login_session(stream, ME, "pw").await.unwrap();
         let mails = thread_mails(&mut session, "root@x").await.unwrap();
-        let headers_only = thread_mails_in(&mut session, "root@x", &[Folder::Inbox], HEADERS)
-            .await
-            .unwrap();
+        let headers_only =
+            thread_mails_in(&mut session, "root@x", &[Folder::Inbox], HEADERS, &mut None)
+                .await
+                .unwrap();
         let _ = session.logout().await;
         let seen = server.await.unwrap();
         assert_read_only(&seen);
@@ -1020,6 +1063,57 @@ mod tests {
             .count();
         assert_eq!(uid_fetches_for_headers, 0, "{seen:?}");
         assert_eq!(headers_only.len(), 3);
+    }
+
+    #[tokio::test]
+    async fn threads_of_one_round_that_fall_back_to_the_scan_read_the_headers_once() {
+        let folders = [Folder::Inbox, Folder::Sent];
+        let keys = ["root@x", "a2@x"];
+        let mut counts = Vec::new();
+        let mut results = Vec::new();
+        for shared in [true, false] {
+            let (stream, server) = serve_with(boxes(), false).await;
+            let mut session = login_session(stream, ME, "pw").await.unwrap();
+            let mut cache: ScanCache = None;
+            let mut found = Vec::new();
+            for key in keys {
+                let mut own: ScanCache = None;
+                let mails = thread_mails_in(
+                    &mut session,
+                    key,
+                    &folders,
+                    ROW,
+                    if shared { &mut cache } else { &mut own },
+                )
+                .await
+                .unwrap();
+                let mut places: Vec<(Folder, u32)> =
+                    mails.iter().map(|m| (m.folder, m.uid)).collect();
+                places.sort_by_key(|&(f, u)| (f.tag(), u));
+                found.push(places);
+            }
+            let _ = session.logout().await;
+            let seen = server.await.unwrap();
+            assert_read_only(&seen);
+            counts.push(
+                seen.iter()
+                    .filter(|l| !l.contains("UID FETCH") && l.contains("HEADER.FIELDS"))
+                    .count(),
+            );
+            results.push(found);
+        }
+        // One scan of INBOX and of Sent Messages for the round, against one for each thread.
+        assert_eq!(counts, [2, 4]);
+        assert_eq!(results[0], results[1]);
+        assert_eq!(
+            results[0][0],
+            [
+                (Folder::Inbox, 10),
+                (Folder::Inbox, 11),
+                (Folder::Inbox, 13),
+                (Folder::Sent, 5)
+            ]
+        );
     }
 
     #[tokio::test]

@@ -461,16 +461,33 @@ pub fn check(project: &str, prompt: &str, name: Option<&str>) -> Result<Checked,
 pub fn start(
     checked: &Checked,
     environment: Option<&str>,
-    leader: Option<&str>,
+    leader: Option<Leader>,
 ) -> Result<Teammate, String> {
-    start_with(checked, environment, leader, &Options::default())
+    start_with(checked, environment, leader, &Options::default(), None)
+}
+
+/// A start in a group: the project is checked against the lists of its place that `orca::read_place` read for the group, so the start reads none again.
+pub fn start_listed(
+    checked: &Checked,
+    environment: Option<&str>,
+    leader: Option<Leader>,
+    listed: &orca::PlaceLists,
+) -> Result<Teammate, String> {
+    start_with(
+        checked,
+        environment,
+        leader,
+        &Options::default(),
+        Some(listed),
+    )
 }
 
 fn start_with(
     checked: &Checked,
     environment: Option<&str>,
-    leader: Option<&str>,
+    leader: Option<Leader>,
     options: &Options,
+    listed: Option<&orca::PlaceLists>,
 ) -> Result<Teammate, String> {
     if options.branch.is_none() && !options.add_dirs.is_empty() && !options.own_folder {
         return Err(ADD_DIRS_NO_OWN_FOLDER.to_owned());
@@ -486,6 +503,7 @@ fn start_with(
             dirs: &options.add_dirs,
             own_folder: options.own_folder,
         },
+        listed,
     )
     .map_err(|reason| made_but_failed(branch.as_deref(), &path, reason))?;
     let mut teammate = started_teammate(
@@ -531,11 +549,11 @@ pub fn start_agent(
     checked: &Checked,
     agent: Agent,
     environment: Option<&str>,
-    leader: Option<&str>,
+    leader: Option<Leader>,
     options: &Options,
 ) -> Result<Teammate, String> {
     if agent == Agent::Claude {
-        return start_with(checked, environment, leader, options);
+        return start_with(checked, environment, leader, options, None);
     }
     check_agent(Some(agent.id()), environment)?;
     if options.effort.is_some() || !options.add_dirs.is_empty() {
@@ -562,19 +580,19 @@ fn started_teammate(
     agent: Agent,
     environment: Option<&str>,
     launched: orca::OrcaStarted,
-    leader: Option<&str>,
+    leader: Option<Leader>,
 ) -> Teammate {
     let terminal = launched
         .handle
         .filter(|handle| crate::orca_preview::check_terminal(handle).is_ok());
-    let leader = leader.filter(|l| crate::orca_preview::check_terminal(l).is_ok());
+    let leader = leader.filter(|l| crate::orca_preview::check_terminal(l.handle).is_ok());
     if let Some(handle) = &terminal {
         book.record(handle, environment, leader);
     }
     Teammate {
         path: Some(checked.project.clone()),
         branch: None,
-        leader: leader.map(str::to_owned),
+        leader: leader.map(|l| l.handle.to_owned()),
         agent,
         name: checked.name.clone(),
         project: checked.project.clone(),
@@ -588,7 +606,26 @@ fn started_teammate(
 struct Record {
     environment: Option<String>,
     leader: Option<String>,
+    /// The place of the Orca that issued `leader`, which is not always `environment`: a teammate that this Mac starts in a saved environment has a leader of this Mac. A row written before it has none, and is read as this Mac's, so the leader of such a row is reached from this Mac only (#2054).
+    #[serde(default)]
+    leader_environment: Option<String>,
     started_at: u64,
+}
+
+/// The terminal that asked for a start, and the place of the Orca that issued its handle (`None`: this Mac), because a handle is no destination in another Orca (#2054).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Leader<'a> {
+    handle: &'a str,
+    environment: Option<&'a str>,
+}
+
+impl<'a> Leader<'a> {
+    pub fn new(handle: &'a str, environment: Option<&'a str>) -> Self {
+        Self {
+            handle,
+            environment,
+        }
+    }
 }
 
 const STARTED_FILE: &str = "teammates.json";
@@ -616,10 +653,13 @@ fn sound_row(terminal: &str, record: &Record) -> bool {
             .leader
             .as_deref()
             .is_none_or(|l| crate::orca_preview::check_terminal(l).is_ok())
-        && record
-            .environment
-            .as_deref()
-            .is_none_or(|e| !e.is_empty() && !e.chars().any(char::is_control))
+        && [&record.environment, &record.leader_environment]
+            .into_iter()
+            .all(|place| {
+                place
+                    .as_deref()
+                    .is_none_or(|e| !e.is_empty() && !e.chars().any(char::is_control))
+            })
 }
 
 fn parse_started(text: &str) -> Result<(HashMap<String, Record>, usize), String> {
@@ -728,7 +768,7 @@ impl Started {
         }
     }
 
-    fn record(&self, terminal: &str, environment: Option<&str>, leader: Option<&str>) {
+    fn record(&self, terminal: &str, environment: Option<&str>, leader: Option<Leader>) {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
@@ -740,7 +780,7 @@ impl Started {
         &self,
         terminal: &str,
         environment: Option<&str>,
-        leader: Option<&str>,
+        leader: Option<Leader>,
         started_at: u64,
     ) {
         let mut book = self.book.lock().unwrap();
@@ -748,7 +788,8 @@ impl Started {
             terminal.to_owned(),
             Record {
                 environment: environment.map(str::to_owned),
-                leader: leader.map(str::to_owned),
+                leader: leader.map(|l| l.handle.to_owned()),
+                leader_environment: leader.and_then(|l| l.environment.map(str::to_owned)),
                 started_at,
             },
         );
@@ -766,7 +807,7 @@ impl Started {
         self.save(&book);
     }
 
-    /// Anything else (a tab of the owner's, a closed teammate, a teammate of another place, a caller that has no leader, a caller that is a teammate of another place) is refused, so a handle of one Orca is never asked of another.
+    /// Anything else (a tab of the owner's, a closed teammate, a teammate of another place, a caller that has no leader, a caller that is a teammate of another place, a leader whose handle another place's Orca issued) is refused, so a handle of one Orca is never asked of another.
     fn route(
         &self,
         environment: Option<&str>,
@@ -778,6 +819,7 @@ impl Started {
         let leader = book
             .get(caller)
             .filter(|r| in_place(r))
+            .filter(|r| r.leader_environment.as_deref() == environment)
             .and_then(|r| r.leader.clone());
         match terminal {
             None => leader.ok_or_else(|| NO_LEADER.to_owned()),
@@ -969,7 +1011,7 @@ pub async fn start_here(
             &checked,
             agent,
             environment.as_deref(),
-            leader.as_deref(),
+            leader.as_deref().map(|handle| Leader::new(handle, None)),
             &options,
         )
     })
@@ -1009,7 +1051,10 @@ pub async fn answer_push(
                 let dir = crate::identity::config_dir()?;
                 let options =
                     with_recorded_folder(&dir, &checked.project, environment, options.clone())?;
-                start_with(checked, environment, leader.as_deref(), &options)
+                let leader = leader
+                    .as_deref()
+                    .map(|handle| Leader::new(handle, environment));
+                start_with(checked, environment, leader, &options, None)
             },
             |payload| {
                 let _ = tauri::Emitter::emit(&app, STARTED_EVENT, payload);
@@ -1023,6 +1068,8 @@ pub const SUBJECT_LIMIT: usize = 200;
 /// The longest body of a message that `teammate_check` gives back, in characters: a longer one is cut (`cut_body`), so that the answer fits the line of the socket.
 pub const MESSAGE_BODY_LIMIT: usize = 20_000;
 const BODY_CUT: &str = "…（長いので、ここで切りました）";
+/// The most bytes that the JSON of all the messages of one `teammate_check` may take. Far under `screen_bridge`'s `MAX_LINE` (1 MiB), because the JSON goes into a text field and is escaped a second time on the line (at most twice as long), and Orca has already marked the batch handled when the answer is made, so an answer that is too big could not be asked for again.
+pub const MESSAGES_LIMIT: usize = 256 * 1024;
 const NOT_STARTED_SEND: &str =
     "このターミナルは、この Mac でつなぎAIが立ち上げたチームメイトでも、あなたを立ち上げたリーダーでもないので、送りません";
 /// The same refusal for a push of a saved environment's PC, so that it learns nothing of where the others run.
@@ -1153,12 +1200,61 @@ fn cut_body(body: &str) -> String {
     format!("{kept}{BODY_CUT}")
 }
 
+/// The bytes that a character takes inside a JSON string, as `serde_json` writes it.
+fn escaped_len(c: char) -> usize {
+    match c {
+        '"' | '\\' | '\n' | '\r' | '\t' | '\u{8}' | '\u{c}' => 2,
+        c if c < ' ' => 6,
+        c => c.len_utf8(),
+    }
+}
+
+fn cut_to_bytes(body: &str, allowed: usize) -> String {
+    let room = allowed.saturating_sub(BODY_CUT.chars().map(escaped_len).sum());
+    let mut used = 0;
+    let mut kept = String::new();
+    for c in body.chars() {
+        used += escaped_len(c);
+        if used > room {
+            break;
+        }
+        kept.push(c);
+    }
+    format!("{kept}{BODY_CUT}")
+}
+
+/// Holds the JSON of the whole batch to `limit` bytes by cutting the bodies: each message may take an equal share of what the rest leave, so a short message is kept whole and the long ones give up the difference.
+fn fit_messages(mut messages: Vec<Message>, limit: usize) -> Vec<Message> {
+    let size = |all: &[Message]| serde_json::to_string(all).map_or(0, |json| json.len());
+    if size(&messages) <= limit {
+        return messages;
+    }
+    let bodies: Vec<String> = messages
+        .iter_mut()
+        .map(|message| std::mem::take(&mut message.body))
+        .collect();
+    let mut remaining = limit.saturating_sub(size(&messages));
+    let count = messages.len();
+    for (i, (message, body)) in messages.iter_mut().zip(bodies).enumerate() {
+        let allowed = remaining / (count - i);
+        let own: usize = body.chars().map(escaped_len).sum();
+        message.body = if own <= allowed {
+            body
+        } else {
+            cut_to_bytes(&body, allowed)
+        };
+        let used: usize = message.body.chars().map(escaped_len).sum();
+        remaining = remaining.saturating_sub(used);
+    }
+    messages
+}
+
 pub fn messages_of(result: &Value) -> Result<Vec<Message>, String> {
     let rows = result["messages"]
         .as_array()
         .ok_or_else(|| "Orca の答えにメッセージの一覧がありません".to_owned())?;
     let text = |row: &Value, key: &str| row[key].as_str().unwrap_or_default().to_owned();
-    Ok(rows
+    let messages = rows
         .iter()
         .filter(|row| row.is_object())
         .map(|row| Message {
@@ -1168,7 +1264,8 @@ pub fn messages_of(result: &Value) -> Result<Vec<Message>, String> {
             subject: text(row, "subject"),
             body: cut_body(&text(row, "body")),
         })
-        .collect())
+        .collect();
+    Ok(fit_messages(messages, MESSAGES_LIMIT))
 }
 
 pub fn messages_to_fields(messages: &[Message]) -> Fields {
@@ -2023,7 +2120,7 @@ pub async fn answer_folder_remove_push(
 }
 
 pub const GROUP_PUSH_METHOD: &str = "project_group.start";
-/// How long a client (and the daemon, for the push) waits for the answer to a start in a group: the app begins no list and no launch after `GROUP_BUDGET`, and the last one takes at most the check of the environment, the list and the launch (`orca::READ_TIMEOUT` twice and `orca::WRITE_TIMEOUT`).
+/// How long a client (and the daemon, for the push) waits for the answer to a start in a group: the app begins no list and no launch after `GROUP_BUDGET`, and the last one to begin takes at most the check of the environment and the list (`orca::READ_TIMEOUT` twice) or the launch (`orca::WRITE_TIMEOUT`).
 pub const GROUP_TIMEOUT: Duration = Duration::from_secs(330);
 pub const GROUP_BUDGET: Duration = Duration::from_secs(180);
 const OUT_OF_TIME: &str = "時間が足りず立ち上げていません";
@@ -2133,33 +2230,78 @@ fn failed(project: &GroupProject, reason: &str) -> Failed {
     }
 }
 
-/// Starts a teammate with `prompt` in each of `projects` where `running_in` (the paths where a Claude session runs in a place: `None` for this Mac, else a saved environment) does not list its path, with names that do not overlap. A place whose list cannot be read starts nothing there, and a project that `check` or `start` refuses is a failure with its reason: the others go on.
-pub fn start_projects(
+/// What `start_projects` reads of the lists of a place.
+pub trait Listed {
+    /// The paths where a Claude session runs in the place.
+    fn claude(&self) -> &BTreeSet<String>;
+}
+
+impl Listed for orca::PlaceLists {
+    fn claude(&self) -> &BTreeSet<String> {
+        orca::PlaceLists::claude(self)
+    }
+}
+
+/// Starts a teammate with `prompt` in each of `projects` where `running_in` (the lists of a place: `None` for this Mac, else a saved environment, read once for each) does not show a Claude session at its path, with names that do not overlap. A place whose list cannot be read starts nothing there, and a project that `check` or `start` refuses is a failure with its reason: the others go on. The places start side by side, and the projects of one place one after another, because Orca's CLI of a place answers one launch at a time. `start` gets the lists of its project's place.
+pub fn start_projects<L: Listed + Sync>(
     projects: &[GroupProject],
     prompt: &str,
-    mut running_in: impl FnMut(Option<&str>) -> Result<BTreeSet<String>, String>,
-    mut start: impl FnMut(&Checked, Option<&str>) -> Result<Teammate, String>,
+    mut running_in: impl FnMut(Option<&str>) -> Result<L, String>,
+    start: impl Fn(&Checked, Option<&str>, &L) -> Result<Teammate, String> + Sync,
 ) -> GroupStart {
     let mut answer = GroupStart::default();
-    let mut lists: BTreeMap<Option<String>, Result<BTreeSet<String>, String>> = BTreeMap::new();
-    let mut to_start: Vec<&GroupProject> = Vec::new();
+    let mut lists: BTreeMap<Option<String>, Result<L, String>> = BTreeMap::new();
     for project in projects {
-        let list = lists
+        lists
             .entry(project.environment.clone())
             .or_insert_with(|| running_in(project.environment.as_deref()));
-        match list {
-            Ok(paths) if paths.contains(&project.path) => answer.running.push(project.clone()),
-            Ok(_) => to_start.push(project),
+    }
+    let mut to_start: Vec<(&GroupProject, &L)> = Vec::new();
+    for project in projects {
+        match &lists[&project.environment] {
+            Ok(list) if list.claude().contains(&project.path) => {
+                answer.running.push(project.clone());
+            }
+            Ok(list) => to_start.push((project, list)),
             Err(reason) => answer.failed.push(failed(project, reason)),
         }
     }
-    let paths: Vec<&str> = to_start.iter().map(|p| p.path.as_str()).collect();
-    for (project, name) in to_start.iter().zip(unique_names(&paths)) {
-        match check(&project.path, prompt, Some(&name))
-            .and_then(|checked| start(&checked, project.environment.as_deref()))
-        {
+    let paths: Vec<&str> = to_start.iter().map(|(p, _)| p.path.as_str()).collect();
+    let jobs: Vec<(&GroupProject, &L, Result<Checked, String>)> = to_start
+        .iter()
+        .zip(unique_names(&paths))
+        .map(|((project, list), name)| (*project, *list, check(&project.path, prompt, Some(&name))))
+        .collect();
+    let mut by_place: BTreeMap<Option<&str>, Vec<usize>> = BTreeMap::new();
+    for (i, (project, ..)) in jobs.iter().enumerate() {
+        by_place
+            .entry(project.environment.as_deref())
+            .or_default()
+            .push(i);
+    }
+    let run = |i: usize| {
+        let (project, list, checked) = &jobs[i];
+        let checked = checked.as_ref().map_err(String::clone)?;
+        start(checked, project.environment.as_deref(), list)
+    };
+    let run = &run;
+    let mut done: Vec<(usize, Result<Teammate, String>)> = std::thread::scope(|scope| {
+        let threads: Vec<_> = by_place
+            .into_values()
+            .map(|indexes| {
+                scope.spawn(move || indexes.into_iter().map(|i| (i, run(i))).collect::<Vec<_>>())
+            })
+            .collect();
+        threads
+            .into_iter()
+            .flat_map(|thread| thread.join().unwrap())
+            .collect()
+    });
+    done.sort_by_key(|(i, _)| *i);
+    for (i, result) in done {
+        match result {
             Ok(teammate) => answer.started.push(teammate),
-            Err(reason) => answer.failed.push(failed(project, &reason)),
+            Err(reason) => answer.failed.push(failed(jobs[i].0, &reason)),
         }
     }
     answer
@@ -2173,9 +2315,16 @@ pub fn start_group(
     prompt: &str,
     leader: Option<&str>,
 ) -> Result<GroupStart, String> {
+    let leader_place = match caller {
+        Caller::This { environment } => environment,
+        Caller::Pc(environment) => Some(environment),
+    };
+    let leader = leader.map(|handle| Leader::new(handle, leader_place));
     let (group, prompt) = check_group(group, prompt)?;
     let projects = project_groups::group_projects(dir, caller, &group)?;
     let begun = Instant::now();
+    // The starts run in threads of their own, which have no runtime of theirs (`orca::launch_teammate` blocks on it to put the prompt file).
+    let runtime = tokio::runtime::Handle::current();
     let in_time = || {
         if begun.elapsed() < GROUP_BUDGET {
             Ok(())
@@ -2188,11 +2337,12 @@ pub fn start_group(
         &prompt,
         |environment| {
             in_time()?;
-            orca::claude_paths(environment)
+            orca::read_place(environment)
         },
-        |checked, environment| {
+        |checked, environment, listed| {
             in_time()?;
-            start(checked, environment, leader)
+            let _entered = runtime.enter();
+            start_listed(checked, environment, leader, listed)
         },
     ))
 }
@@ -2236,6 +2386,7 @@ pub async fn answer_group_push(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     #[test]
     fn a_name_is_one_to_sixty_four_characters_without_control_characters_backslashes_or_a_leading_dash(
@@ -2605,6 +2756,12 @@ mod tests {
         }
     }
 
+    impl Listed for BTreeSet<String> {
+        fn claude(&self) -> &BTreeSet<String> {
+            self
+        }
+    }
+
     fn paths(list: &[&str]) -> BTreeSet<String> {
         list.iter().map(|p| (*p).to_owned()).collect()
     }
@@ -2641,7 +2798,7 @@ mod tests {
             at(None, "/w/c"),
         ];
         let mut asked = Vec::new();
-        let mut started = Vec::new();
+        let started = Mutex::new(Vec::new());
         let answer = start_projects(
             &projects,
             "do it",
@@ -2653,8 +2810,16 @@ mod tests {
                     Some(_) => Err("つながっていません".to_owned()),
                 }
             },
-            |checked, environment| {
-                started.push((checked.name.clone(), environment.map(str::to_owned)));
+            |checked, environment, list| {
+                assert_eq!(
+                    list.contains("/w/a"),
+                    environment.is_none(),
+                    "{checked:?} got the list of another place"
+                );
+                started
+                    .lock()
+                    .unwrap()
+                    .push((checked.name.clone(), environment.map(str::to_owned)));
                 if checked.project == "/w/c" {
                     return Err("Orca の一覧にありません".to_owned());
                 }
@@ -2674,6 +2839,8 @@ mod tests {
             asked,
             [None, Some("pc".to_owned()), Some("down".to_owned())]
         );
+        let mut started = started.into_inner().unwrap();
+        started.sort();
         assert_eq!(
             started,
             [
@@ -2726,36 +2893,103 @@ mod tests {
     }
 
     #[test]
+    fn a_group_starts_its_places_side_by_side_and_the_projects_of_one_place_one_after_another() {
+        let projects = [
+            at(None, "/w/a"),
+            at(None, "/w/b"),
+            at(Some("pc"), "/srv/a"),
+            at(Some("pc"), "/srv/b"),
+        ];
+        let in_flight = Mutex::new((Vec::<Option<String>>::new(), 0));
+        let answer = start_projects(
+            &projects,
+            "p",
+            |_| Ok(BTreeSet::new()),
+            |checked, environment, _| {
+                let place = environment.map(str::to_owned);
+                let mut state = in_flight.lock().unwrap();
+                assert!(
+                    !state.0.contains(&place),
+                    "two starts ran at once in {place:?}"
+                );
+                state.0.push(place.clone());
+                state.1 = state.1.max(state.0.len());
+                drop(state);
+                std::thread::sleep(Duration::from_millis(200));
+                in_flight.lock().unwrap().0.retain(|p| *p != place);
+                Ok(Teammate {
+                    agent: Agent::Claude,
+                    name: checked.name.clone(),
+                    project: checked.project.clone(),
+                    environment: place,
+                    terminal: None,
+                    path: None,
+                    branch: None,
+                    leader: None,
+                })
+            },
+        );
+        assert_eq!(
+            in_flight.into_inner().unwrap().1,
+            2,
+            "the two places overlapped"
+        );
+        assert_eq!(
+            answer
+                .started
+                .iter()
+                .map(|t| t.project.as_str())
+                .collect::<Vec<_>>(),
+            ["/w/a", "/w/b", "/srv/a", "/srv/b"],
+            "the answer keeps the order of the group"
+        );
+    }
+
+    #[test]
     fn a_group_with_every_project_running_starts_nothing_and_a_bad_path_is_a_failure() {
-        let mut calls = 0;
+        let calls = AtomicUsize::new(0);
         let all = start_projects(
             &[at(None, "/w/a"), at(None, "/w/b")],
             "p",
             |_| Ok(paths(&["/w/a", "/w/b"])),
-            |_, _| {
-                calls += 1;
+            |_, _, _| {
+                calls.fetch_add(1, Ordering::SeqCst);
                 Err("never".to_owned())
             },
         );
-        assert_eq!((calls, all.running.len(), all.started.len()), (0, 2, 0));
+        assert_eq!(
+            (
+                calls.load(Ordering::SeqCst),
+                all.running.len(),
+                all.started.len()
+            ),
+            (0, 2, 0)
+        );
         assert!(all.failed.is_empty());
         let bad = start_projects(
             &[at(None, "w/relative")],
             "p",
             |_| Ok(BTreeSet::new()),
-            |_, _| {
-                calls += 1;
+            |_, _, _| {
+                calls.fetch_add(1, Ordering::SeqCst);
                 Err("never".to_owned())
             },
         );
-        assert_eq!(calls, 0, "a path that fails the check is never started");
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            0,
+            "a path that fails the check is never started"
+        );
         assert_eq!(bad.failed.len(), 1);
         assert_eq!(bad.failed[0].path, "w/relative");
-        assert!(
-            start_projects(&[], "p", |_| Ok(BTreeSet::new()), |_, _| Err(String::new()))
-                .started
-                .is_empty()
-        );
+        assert!(start_projects(
+            &[],
+            "p",
+            |_| Ok(BTreeSet::new()),
+            |_, _, _| Err(String::new())
+        )
+        .started
+        .is_empty());
     }
 
     #[test]
@@ -3055,7 +3289,7 @@ mod tests {
             Agent::Claude,
             None,
             launched(Some("term_mate")),
-            Some("term_lead"),
+            Some(Leader::new("term_lead", None)),
         );
         assert_eq!(mate.terminal.as_deref(), Some("term_mate"));
         // The leader is not a teammate of the app, and is reached only by the session it started.
@@ -3072,6 +3306,7 @@ mod tests {
         assert_eq!(no_leader, Err(NO_LEADER.to_owned()));
         assert!(sent.is_empty());
         for leader in [None, Some("bad"), Some("term_")] {
+            let leader = leader.map(|handle| Leader::new(handle, None));
             started_teammate(
                 &book,
                 &checked("/w/b"),
@@ -3091,7 +3326,7 @@ mod tests {
             Agent::Claude,
             Some("pc"),
             launched(Some("term_pc")),
-            Some("term_pcleader"),
+            Some(Leader::new("term_pcleader", Some("pc"))),
         );
         let (from_pc, sent) = sent_by(&book, None, "term_pc", None);
         assert_eq!(from_pc, Err(NO_LEADER.to_owned()));
@@ -3170,6 +3405,67 @@ mod tests {
         assert_eq!(messages_of(&json!({"messages": []})), Ok(vec![]));
         assert!(messages_of(&json!({})).is_err());
         assert!(messages_of(&Value::Null).is_err());
+    }
+
+    fn batch(count: usize, filler: &str) -> Value {
+        let rows: Vec<Value> = (0..count)
+            .map(|i| json!({"id": format!("msg_{i}"), "type": "status", "from": "term_a", "subject": "s", "body": filler.repeat(MESSAGE_BODY_LIMIT)}))
+            .collect();
+        json!({ "messages": rows })
+    }
+
+    #[test]
+    fn a_batch_of_long_messages_is_cut_so_that_its_answer_fits_the_line_of_the_socket() {
+        for filler in ["x", "\"", "あ", "\n"] {
+            let messages = messages_of(&batch(100, filler)).unwrap();
+            assert_eq!(messages.len(), 100, "{filler}");
+            assert!(
+                serde_json::to_string(&messages).unwrap().len() <= MESSAGES_LIMIT,
+                "{filler}"
+            );
+            assert!(
+                messages.iter().all(|m| m.body.ends_with(BODY_CUT)),
+                "{filler}"
+            );
+            assert!(
+                messages
+                    .iter()
+                    .enumerate()
+                    .all(|(i, m)| m.id == format!("msg_{i}")),
+                "{filler}"
+            );
+            let line = serde_json::to_string(&messages_to_fields(&messages)).unwrap();
+            assert!(line.len() < 1024 * 1024 / 2, "{filler}: {}", line.len());
+        }
+    }
+
+    #[test]
+    fn a_short_message_stays_whole_when_the_long_ones_are_cut_to_the_limit() {
+        let message = |id: &str, body: String| Message {
+            id: id.into(),
+            kind: "status".into(),
+            from: "term_a".into(),
+            subject: "s".into(),
+            body,
+        };
+        let fitted = fit_messages(
+            vec![
+                message("short", "done".into()),
+                message("long_1", "x".repeat(5_000)),
+                message("long_2", "y".repeat(5_000)),
+            ],
+            2_000,
+        );
+        assert_eq!(fitted[0].body, "done");
+        for long in &fitted[1..] {
+            assert!(long.body.ends_with(BODY_CUT));
+            assert!(long
+                .body
+                .starts_with(if long.id == "long_1" { 'x' } else { 'y' }));
+        }
+        assert!(serde_json::to_string(&fitted).unwrap().len() <= 2_000);
+        let small = vec![message("a", "b".into())];
+        assert_eq!(fit_messages(small.clone(), 2_000), small);
     }
 
     #[test]
@@ -3492,7 +3788,14 @@ mod tests {
             ..Options::default()
         };
         assert_eq!(
-            start_with(&checked(project.to_str().unwrap()), None, None, &options).map(|_| ()),
+            start_with(
+                &checked(project.to_str().unwrap()),
+                None,
+                None,
+                &options,
+                None
+            )
+            .map(|_| ()),
             Err(ADD_DIRS_NO_OWN_FOLDER.to_owned())
         );
         assert!(!project.join(".claude").exists());
@@ -3857,7 +4160,7 @@ mod tests {
             Agent::Claude,
             None,
             launched(Some("term_t")),
-            Some("term_lead"),
+            Some(Leader::new("term_lead", None)),
         );
         assert_eq!(mate.path.as_deref(), Some("/w/repo"));
         assert_eq!(mate.branch, None);
@@ -3884,7 +4187,7 @@ mod tests {
             Agent::Claude,
             None,
             launched(Some("term_u")),
-            Some("not a handle"),
+            Some(Leader::new("not a handle", None)),
         );
         assert_eq!(no_leader.leader, None);
         assert!(!no_leader.to_fields().contains_key(LEADER_FIELD));
@@ -4777,9 +5080,13 @@ mod tests {
     #[test]
     fn a_message_goes_only_within_the_place_of_the_caller() {
         let book = Started::default();
-        book.record("term_pc", Some("pc-a"), Some("term_lead_pc"));
+        book.record(
+            "term_pc",
+            Some("pc-a"),
+            Some(Leader::new("term_lead_pc", Some("pc-a"))),
+        );
         book.record("term_pcb", Some("pc-b"), None);
-        book.record("term_mac", None, Some("term_lead_mac"));
+        book.record("term_mac", None, Some(Leader::new("term_lead_mac", None)));
         let pc = Some("pc-a");
         assert_eq!(
             book.route(pc, Some("term_pc"), "term_lead_pc"),
@@ -4819,9 +5126,60 @@ mod tests {
     }
 
     #[test]
+    fn the_leader_of_a_teammate_started_from_this_mac_in_an_environment_is_not_reached_from_that_environment(
+    ) {
+        let book = Started::default();
+        let leader = Leader::new("term_lead_mac", None);
+        book.record("term_pc", Some("pc-a"), Some(leader));
+        let pc = Some("pc-a");
+        assert_eq!(book.route(pc, None, "term_pc"), Err(NO_LEADER.to_owned()));
+        assert_eq!(
+            book.route(pc, Some("term_lead_mac"), "term_pc"),
+            Err(NOT_STARTED_SEND_PC.to_owned())
+        );
+        // The same teammate still answers its own place's calls that name it.
+        assert_eq!(
+            book.route(pc, Some("term_pc"), "term_other"),
+            Ok("term_pc".to_owned())
+        );
+    }
+
+    #[test]
+    fn the_place_of_a_leader_is_kept_in_the_file_and_a_row_without_it_is_a_leader_of_this_mac() {
+        let dir = started_dir("leader-place");
+        let (pc_led, mac_led, old) = (handle(1), handle(2), handle(3));
+        let (pc_leader, mac_leader, old_leader) = (handle(4), handle(5), handle(6));
+        let book = Started::open(&dir);
+        book.record(
+            &pc_led,
+            Some("pc-a"),
+            Some(Leader::new(&pc_leader, Some("pc-a"))),
+        );
+        book.record(&mac_led, Some("pc-a"), Some(Leader::new(&mac_leader, None)));
+        drop(book);
+        let mut file: Value =
+            serde_json::from_str(&std::fs::read_to_string(dir.join(STARTED_FILE)).unwrap())
+                .unwrap();
+        file["teammates"][old.as_str()] =
+            json!({"environment": "pc-a", "leader": old_leader, "startedAt": 1});
+        std::fs::write(dir.join(STARTED_FILE), file.to_string()).unwrap();
+
+        let book = Started::open(&dir);
+        let pc = Some("pc-a");
+        assert_eq!(book.route(pc, None, &pc_led), Ok(pc_leader));
+        assert_eq!(book.route(pc, None, &mac_led), Err(NO_LEADER.to_owned()));
+        assert_eq!(book.route(pc, None, &old), Err(NO_LEADER.to_owned()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn a_send_for_an_environment_gives_the_environment_to_the_send_and_refuses_before_it() {
         let book = Started::default();
-        book.record("term_pc", Some("pc-a"), Some("term_lead_pc"));
+        book.record(
+            "term_pc",
+            Some("pc-a"),
+            Some(Leader::new("term_lead_pc", Some("pc-a"))),
+        );
         let sent = std::cell::RefCell::new(Vec::new());
         let send = |to: &str, from: &str, _: &str, _: &str, _: MessageType| {
             sent.borrow_mut().push((to.to_owned(), from.to_owned()));
@@ -5010,7 +5368,7 @@ mod tests {
         let dir = started_dir("again");
         let (here, pc, leader) = (handle(1), handle(2), handle(3));
         let book = Started::open(&dir);
-        book.record(&here, None, Some(&leader));
+        book.record(&here, None, Some(Leader::new(&leader, None)));
         book.record(&pc, Some("work-pc"), None);
         drop(book);
 
