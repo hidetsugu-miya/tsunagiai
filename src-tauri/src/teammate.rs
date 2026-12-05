@@ -574,35 +574,204 @@ fn started_teammate(
     }
 }
 
-/// What the app keeps of a teammate it started: the saved environment it runs in (`None`: this Mac) and its leader, the terminal of the session that asked for it (#2029).
+/// What the app keeps of a teammate it started: the saved environment it runs in (`None`: this Mac), its leader, the terminal of the session that asked for it (#2029), and when it started, in epoch milliseconds (#2070: the oldest is dropped at `STARTED_LIMIT`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Record {
     environment: Option<String>,
     leader: Option<String>,
+    started_at: u64,
 }
 
-/// The teammates this run of the app started (#1995): the terminal handle of each with its `Record`. It is in memory only, so a teammate of an earlier run is closed with the × of its tab.
+/// The file of the config folder that keeps `Started` over a restart of the app (#2070).
+const STARTED_FILE: &str = "teammates.json";
+const STARTED_VERSION: u32 = 1;
+/// The most teammates `Started` keeps: one more drops the one with the oldest `started_at`, so the file does not grow for ever.
+const STARTED_LIMIT: usize = 256;
+const STARTED_SOURCE: &str = "teammate:started";
+
+/// The file as it is written: the handle of each teammate with its `Record`.
+#[derive(Serialize)]
+struct StartedOut<'a> {
+    version: u32,
+    teammates: BTreeMap<&'a str, &'a Record>,
+}
+
+/// The file as it is read: a row is read apart, so that one that is not a `Record` is dropped alone.
+#[derive(Deserialize)]
+struct StartedIn {
+    version: u32,
+    teammates: BTreeMap<String, Value>,
+}
+
+/// Whether a row read from the file may enter `Started`: the handle and the leader have the shape of a terminal handle (`orca_preview::check_terminal`) and the environment is a name.
+fn sound_row(terminal: &str, record: &Record) -> bool {
+    crate::orca_preview::check_terminal(terminal).is_ok()
+        && record
+            .leader
+            .as_deref()
+            .is_none_or(|l| crate::orca_preview::check_terminal(l).is_ok())
+        && record
+            .environment
+            .as_deref()
+            .is_none_or(|e| !e.is_empty() && !e.chars().any(char::is_control))
+}
+
+/// The teammates of the text of `teammates.json`, and how many rows were dropped for not being sound. A text that is not the file of this version is an error, with the words for the log.
+fn parse_started(text: &str) -> Result<(HashMap<String, Record>, usize), String> {
+    let file: StartedIn = serde_json::from_str(text)
+        .map_err(|_| format!("{STARTED_FILE} を読めない形式なので、空の一覧から始めます"))?;
+    if file.version != STARTED_VERSION {
+        return Err(format!(
+            "{STARTED_FILE} の version が {} ではないので、空の一覧から始めます",
+            STARTED_VERSION
+        ));
+    }
+    let total = file.teammates.len();
+    let kept: HashMap<String, Record> = file
+        .teammates
+        .into_iter()
+        .filter_map(|(terminal, row)| {
+            let record: Record = serde_json::from_value(row).ok()?;
+            sound_row(&terminal, &record).then_some((terminal, record))
+        })
+        .collect();
+    let dropped = total - kept.len();
+    Ok((kept, dropped))
+}
+
+/// The text of `teammates.json` for `book`.
+fn render_started(book: &HashMap<String, Record>) -> Result<String, String> {
+    let out = StartedOut {
+        version: STARTED_VERSION,
+        teammates: book.iter().map(|(k, r)| (k.as_str(), r)).collect(),
+    };
+    let mut text = serde_json::to_string_pretty(&out).map_err(|e| e.to_string())?;
+    text.push('\n');
+    Ok(text)
+}
+
+/// Writes `text` to `file` in `dir` with the mode 0600, through a temporary file and a rename (`accounts::write_atomic` sets no mode).
+fn write_private(dir: &Path, file: &str, text: &str) -> Result<(), String> {
+    use std::io::Write;
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let (path, tmp) = (dir.join(file), dir.join(format!("{file}.tmp")));
+    let written = (|| {
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let mut handle = options.open(&tmp)?;
+        handle.write_all(text.as_bytes())?;
+        handle.sync_all()?;
+        std::fs::rename(&tmp, &path)
+    })();
+    written.map_err(|e| format!("{} を書けません: {e}", path.display()))
+}
+
+/// The teammates this app started (#1995): the terminal handle of each with its `Record`. With a folder (`Started::open`, #2070) it is kept in `teammates.json` there and read again at the next start, so a teammate of an earlier run keeps its place; `Started::default()` is in memory only.
 #[derive(Default)]
-pub struct Started(Mutex<HashMap<String, Record>>);
+pub struct Started {
+    book: Mutex<HashMap<String, Record>>,
+    dir: Option<PathBuf>,
+}
 
 impl Started {
+    /// What the folder `dir` keeps. A file that is missing, cannot be read, is not the file of this version or is not JSON gives an empty list (the last three are logged); a row that is not sound is dropped (logged).
+    pub fn open(dir: &Path) -> Self {
+        let log = |level, message: &str| {
+            let _ = crate::app_log::write(dir, level, STARTED_SOURCE, message);
+        };
+        let book = match std::fs::read_to_string(dir.join(STARTED_FILE)) {
+            Ok(text) => match parse_started(&text) {
+                Ok((book, 0)) => book,
+                Ok((book, dropped)) => {
+                    log(
+                        crate::app_log::LogLevel::Warn,
+                        &format!("{STARTED_FILE} の {dropped} 件は形が合わないので捨てました"),
+                    );
+                    book
+                }
+                Err(e) => {
+                    log(crate::app_log::LogLevel::Warn, &e);
+                    HashMap::new()
+                }
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => HashMap::new(),
+            Err(e) => {
+                log(
+                    crate::app_log::LogLevel::Warn,
+                    &format!("{STARTED_FILE} を読めないので、空の一覧から始めます: {e}"),
+                );
+                HashMap::new()
+            }
+        };
+        Self {
+            book: Mutex::new(book),
+            dir: Some(dir.to_owned()),
+        }
+    }
+
+    /// Writes `book` (the list under the lock) to the file. A failure is logged and changes nothing in memory, so the teammates that run now stay reachable.
+    fn save(&self, book: &HashMap<String, Record>) {
+        let Some(dir) = &self.dir else { return };
+        let written = render_started(book).and_then(|text| write_private(dir, STARTED_FILE, &text));
+        if let Err(e) = written {
+            let _ = crate::app_log::write(
+                dir,
+                crate::app_log::LogLevel::Error,
+                STARTED_SOURCE,
+                &format!("チームメイトの一覧を保存できませんでした: {e}"),
+            );
+        }
+    }
+
     fn record(&self, terminal: &str, environment: Option<&str>, leader: Option<&str>) {
-        self.0.lock().unwrap().insert(
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+        self.record_at(terminal, environment, leader, now);
+    }
+
+    /// `record` at the time `started_at`. Over `STARTED_LIMIT` the one with the oldest time goes (never the one just recorded).
+    fn record_at(
+        &self,
+        terminal: &str,
+        environment: Option<&str>,
+        leader: Option<&str>,
+        started_at: u64,
+    ) {
+        let mut book = self.book.lock().unwrap();
+        book.insert(
             terminal.to_owned(),
             Record {
                 environment: environment.map(str::to_owned),
                 leader: leader.map(str::to_owned),
+                started_at,
             },
         );
+        while book.len() > STARTED_LIMIT {
+            let oldest = book
+                .iter()
+                .filter(|(handle, _)| handle.as_str() != terminal)
+                .min_by(|(ha, ra), (hb, rb)| (ra.started_at, ha).cmp(&(rb.started_at, hb)))
+                .map(|(handle, _)| handle.clone());
+            match oldest {
+                Some(handle) => book.remove(&handle),
+                None => break,
+            };
+        }
+        self.save(&book);
     }
 
-    /// Where a message from `caller` goes (#2029, #2051): `terminal` when it is a teammate that the app started in `environment` (this Mac when `None`: the Orca the caller's terminal belongs to) or the leader of `caller`, and, when `terminal` is left out, the leader of `caller`. Anything else (a tab of the owner's, a teammate of an earlier run, a closed teammate, a teammate of another place, a caller that has no leader, a caller that is a teammate of another place) is refused, so a handle of one Orca is never asked of another.
+    /// Where a message from `caller` goes (#2029, #2051): `terminal` when it is a teammate that the app started in `environment` (this Mac when `None`: the Orca the caller's terminal belongs to) or the leader of `caller`, and, when `terminal` is left out, the leader of `caller`. Anything else (a tab of the owner's, a closed teammate, a teammate of another place, a caller that has no leader, a caller that is a teammate of another place) is refused, so a handle of one Orca is never asked of another.
     fn route(
         &self,
         environment: Option<&str>,
         terminal: Option<&str>,
         caller: &str,
     ) -> Result<String, String> {
-        let book = self.0.lock().unwrap();
+        let book = self.book.lock().unwrap();
         let in_place = |r: &Record| r.environment.as_deref() == environment;
         let leader = book
             .get(caller)
@@ -627,7 +796,7 @@ impl Started {
 
     /// The environment of the teammate `terminal`, or the refusal when the app did not start it.
     fn environment_of(&self, terminal: &str) -> Result<Option<String>, String> {
-        self.0
+        self.book
             .lock()
             .unwrap()
             .get(terminal)
@@ -637,7 +806,7 @@ impl Started {
 
     /// Whether `terminal` is a teammate that the app started in `environment` (this Mac when `None`; #2030, #2051): the state of anything else is not read.
     fn started_in(&self, environment: Option<&str>, terminal: &str) -> Result<(), String> {
-        let book = self.0.lock().unwrap();
+        let book = self.book.lock().unwrap();
         if book
             .get(terminal)
             .is_some_and(|r| r.environment.as_deref() == environment)
@@ -653,11 +822,17 @@ impl Started {
     }
 
     fn forget(&self, terminal: &str) {
-        self.0.lock().unwrap().remove(terminal);
+        let mut book = self.book.lock().unwrap();
+        if book.remove(terminal).is_some() {
+            self.save(&book);
+        }
     }
 }
 
-static STARTED: LazyLock<Started> = LazyLock::new(Started::default);
+static STARTED: LazyLock<Started> = LazyLock::new(|| match crate::identity::config_dir() {
+    Ok(dir) => Started::open(&dir),
+    Err(_) => Started::default(),
+});
 const NOT_STARTED: &str =
     "このターミナルは、つなぎAIが立ち上げたチームメイトではないので、閉じません";
 /// What a push of a saved environment's PC is told when the teammate runs in another place: the same words as `NOT_STARTED` for the PC, so that it learns nothing of where the others run.
@@ -4206,6 +4381,189 @@ mod tests {
         )
         .unwrap();
         assert_eq!(read_folders(&dir), Err(FOLDERS_BROKEN.to_owned()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // ---- the teammates kept over a restart (#2070) ----
+
+    fn started_dir(name: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("tsunagiai-started-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn handle(n: u32) -> String {
+        format!("term_{n:08}-0000-0000-0000-000000000000")
+    }
+
+    #[test]
+    fn a_started_made_again_from_the_folder_keeps_where_each_teammate_runs() {
+        let dir = started_dir("again");
+        let (here, pc, leader) = (handle(1), handle(2), handle(3));
+        let book = Started::open(&dir);
+        book.record(&here, None, Some(&leader));
+        book.record(&pc, Some("work-pc"), None);
+        drop(book);
+
+        let book = Started::open(&dir);
+        assert_eq!(book.started_in(None, &here), Ok(()));
+        assert_eq!(book.started_in(Some("work-pc"), &pc), Ok(()));
+        // Where a teammate runs is as before: the other place still refuses it.
+        assert_eq!(
+            book.started_in(None, &pc),
+            Err(NOT_STARTED_STATUS.to_owned())
+        );
+        assert_eq!(book.environment_of(&pc), Ok(Some("work-pc".to_owned())));
+        // The leader of a teammate is kept too, so the teammate can still report to it.
+        assert_eq!(book.route(None, None, &here), Ok(leader.clone()));
+        assert_eq!(book.route(None, Some(&leader), &here), Ok(leader));
+        // A handle that was never recorded is refused as before.
+        assert_eq!(
+            book.started_in(None, &handle(9)),
+            Err(NOT_STARTED_STATUS.to_owned())
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_file_of_the_teammates_is_readable_by_the_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = started_dir("mode");
+        Started::open(&dir).record(&handle(1), None, None);
+        let mode = std::fs::metadata(dir.join(STARTED_FILE))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_forgotten_teammate_is_refused_after_the_next_start() {
+        let dir = started_dir("forget");
+        let (closed, kept) = (handle(1), handle(2));
+        let book = Started::open(&dir);
+        book.record(&closed, None, None);
+        book.record(&kept, None, None);
+        book.forget(&closed);
+        drop(book);
+
+        let book = Started::open(&dir);
+        assert_eq!(
+            book.started_in(None, &closed),
+            Err(NOT_STARTED_STATUS.to_owned())
+        );
+        assert_eq!(book.started_in(None, &kept), Ok(()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_used_gives_an_empty_list_and_a_line_in_the_log() {
+        let good = handle(1);
+        for (name, text) in [
+            ("garbage", "not json".to_owned()),
+            ("empty", String::new()),
+            ("version", r#"{"version":2,"teammates":{}}"#.to_owned()),
+            ("no-version", r#"{"teammates":{}}"#.to_owned()),
+            (
+                "not-an-object",
+                r#"{"version":1,"teammates":[1]}"#.to_owned(),
+            ),
+        ] {
+            let dir = started_dir(name);
+            std::fs::write(dir.join(STARTED_FILE), text).unwrap();
+            let book = Started::open(&dir);
+            assert_eq!(
+                book.started_in(None, &good),
+                Err(NOT_STARTED_STATUS.to_owned()),
+                "{name}"
+            );
+            let log = crate::app_log::read(&dir).unwrap();
+            assert_eq!(log.len(), 1, "{name}");
+            assert_eq!(log[0].source, STARTED_SOURCE, "{name}");
+            // The list works from then on, and the next record replaces the broken file.
+            book.record(&good, None, None);
+            assert_eq!(
+                Started::open(&dir).started_in(None, &good),
+                Ok(()),
+                "{name}"
+            );
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+        // No file is the first start: an empty list and nothing in the log.
+        let dir = started_dir("missing");
+        let book = Started::open(&dir);
+        assert_eq!(
+            book.started_in(None, &good),
+            Err(NOT_STARTED_STATUS.to_owned())
+        );
+        assert!(crate::app_log::read(&dir).unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_row_of_a_wrong_shape_is_dropped_and_the_rest_of_the_file_is_read() {
+        let dir = started_dir("rows");
+        let (ok, with_leader) = (handle(1), handle(2));
+        let text = serde_json::to_string(&json!({
+            "version": 1,
+            "teammates": {
+                ok.clone(): {"environment": null, "leader": null, "startedAt": 5},
+                with_leader.clone(): {"environment": "work-pc", "leader": handle(7), "startedAt": 6},
+                "not-a-terminal": {"environment": null, "leader": null, "startedAt": 1},
+                "term_": {"environment": null, "leader": null, "startedAt": 1},
+                handle(3): {"environment": null, "leader": "../leader", "startedAt": 1},
+                handle(4): {"environment": "", "leader": null, "startedAt": 1},
+                handle(5): {"environment": "a\nb", "leader": null, "startedAt": 1},
+                handle(6): {"environment": 7, "leader": null, "startedAt": 1},
+                handle(8): {"environment": null, "leader": null},
+                handle(9): "text",
+            }
+        }))
+        .unwrap();
+        std::fs::write(dir.join(STARTED_FILE), text).unwrap();
+
+        let book = Started::open(&dir);
+        assert_eq!(book.book.lock().unwrap().len(), 2);
+        assert_eq!(book.started_in(None, &ok), Ok(()));
+        assert_eq!(book.started_in(Some("work-pc"), &with_leader), Ok(()));
+        let log = crate::app_log::read(&dir).unwrap();
+        assert_eq!(log.len(), 1);
+        assert!(log[0].message.contains("8 件"), "{}", log[0].message);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_oldest_teammate_goes_when_one_more_than_the_limit_is_recorded() {
+        let dir = started_dir("limit");
+        let book = Started::open(&dir);
+        for n in 1..=STARTED_LIMIT as u32 {
+            book.record_at(&handle(n), None, None, u64::from(n) + 10);
+        }
+        assert_eq!(book.book.lock().unwrap().len(), STARTED_LIMIT);
+
+        // The 257th: the one with the oldest time (the first) goes, the rest stay.
+        book.record_at(&handle(1000), None, None, 5_000);
+        assert_eq!(book.book.lock().unwrap().len(), STARTED_LIMIT);
+        let refused = Err(NOT_STARTED_STATUS.to_owned());
+        assert_eq!(book.started_in(None, &handle(1)), refused);
+        assert_eq!(book.started_in(None, &handle(2)), Ok(()));
+        assert_eq!(book.started_in(None, &handle(STARTED_LIMIT as u32)), Ok(()));
+        assert_eq!(book.started_in(None, &handle(1000)), Ok(()));
+
+        // One with a time older than all the others is still the one just recorded, so it stays and the oldest of the others goes.
+        book.record_at(&handle(1001), None, None, 0);
+        assert_eq!(book.book.lock().unwrap().len(), STARTED_LIMIT);
+        assert_eq!(book.started_in(None, &handle(1001)), Ok(()));
+        assert_eq!(book.started_in(None, &handle(2)), refused);
+        assert_eq!(book.started_in(None, &handle(3)), Ok(()));
+
+        // The file holds the same list.
+        let again = Started::open(&dir);
+        assert_eq!(*again.book.lock().unwrap(), *book.book.lock().unwrap());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
