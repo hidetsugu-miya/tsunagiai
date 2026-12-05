@@ -107,15 +107,6 @@ pub(crate) fn orca_read(args: &[String]) -> Result<Value, String> {
     orca::call(args, orca::READ_TIMEOUT).map_err(orca::message_of)
 }
 
-fn read_saved_environments() -> Result<Vec<Environment>, String> {
-    orca_read(&environment_list_args()).map(|result| environments_listed(&result))
-}
-
-/// The names of the saved environments (`orca environment list`), for the connections of pushes (`formation_remote::sync_pushes`).
-pub(crate) fn saved_environment_names() -> Result<Vec<String>, String> {
-    read_saved_environments().map(|saved| saved.into_iter().map(|e| e.name).collect())
-}
-
 /// Whether `environment` is gone from `orca environment list` (a list that cannot be read does not say it is).
 fn environment_gone(read: &dyn Fn(&[String]) -> Result<Value, String>, environment: &str) -> bool {
     read(&environment_list_args())
@@ -206,5 +197,26 @@ mod tests {
         );
         assert!(environments_listed(&Value::Null).is_empty());
         assert!(environments_listed(&json!({"environments": {}})).is_empty());
+    }
+
+    #[test]
+    fn the_file_and_the_cli_list_the_same_names_for_the_environments_that_have_a_pairing() {
+        // `orca-environments.json` (read by `orca_link::environment_labels`, which the screens and the pushes use) and the `result` of `orca environment list` (read by `environments_listed`) name an environment alike: the name, else the id.
+        let doc = json!({"environments": [
+            {"id": "e1", "name": "mac-studio", "endpoints": []},
+            {"id": "only-id", "endpoints": []},
+            {"id": "e3", "name": "lab"},
+            {"id": "e4", "name": "", "endpoints": []},
+        ]});
+        let cli: Vec<String> = environments_listed(&doc)
+            .into_iter()
+            .map(|e| e.name)
+            .collect();
+        assert_eq!(cli, ["mac-studio", "only-id", "lab", "e4"]);
+        assert_eq!(crate::orca_link::environment_labels(&doc), cli);
+        // They differ only where the file has no pairing to use: a bare name is left out, and a name given twice is one.
+        let odd = json!({"environments": ["plain", {"name": "lab"}, {"name": "lab"}]});
+        assert_eq!(environments_listed(&odd).len(), 3);
+        assert_eq!(crate::orca_link::environment_labels(&odd), ["lab"]);
     }
 }

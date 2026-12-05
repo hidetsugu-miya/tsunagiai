@@ -884,22 +884,6 @@ fn confirmed_of(ps: &Value, path: &str) -> Option<(String, String)> {
     Some((host_id, project_key_of(worktree).unwrap_or_default()))
 }
 
-/// The names of the saved environments of `orca environment list` (its `result`): an entry is a name, or an object with a `name` (else an `id`).
-pub fn environments_of(result: &Value) -> Vec<String> {
-    result["environments"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|e| match e {
-            Value::String(name) if !name.trim().is_empty() => Some(name.clone()),
-            Value::Object(_) => text_of(e, "name")
-                .or_else(|| text_of(e, "id"))
-                .map(str::to_owned),
-            _ => None,
-        })
-        .collect()
-}
-
 /// The worktrees that count in the project list: not archived, with a path and a project, and not on an SSH host.
 fn live_worktrees(ps: &Value) -> impl Iterator<Item = (&Value, String)> {
     ps["worktrees"]
@@ -1837,9 +1821,9 @@ pub(crate) fn call(args: &[String], timeout: Duration) -> Result<Value, RunError
     parse_output(&run(args, timeout)?).map_err(RunError::Failed)
 }
 
+/// The saved environments, read from Orca's own file (`orca_link::environment_names`: the label of each pairing, once each), so that no `orca` process is started for them. A failed read of the file is a failed read of the list.
 fn read_environments() -> Result<Vec<String>, RunError> {
-    call(&args_of(&["environment", "list", "--json"]), READ_TIMEOUT)
-        .map(|result| environments_of(&result))
+    crate::orca_link::environment_names().map_err(RunError::Failed)
 }
 
 /// The answers of `orca worktree ps` and `orca terminal list`.
@@ -1883,14 +1867,9 @@ fn failed_overview(
 
 fn overview(dir: &Path, scope: OrcaScope, held: Option<String>) -> OrcaOverview {
     // Only a full read asks for the environments and resolves the target; the others use the one the screen holds.
-    let (target, environments, known, early) = if scope == OrcaScope::Full {
+    let (target, environments, known) = if scope == OrcaScope::Full {
         let saved = load_target(dir);
-        // This machine's lists are read at the same time as the environments, whichever target is resolved: they are the target's own, or the lists beside it.
-        let (listed, early) = std::thread::scope(|threads| {
-            let lists = threads.spawn(|| read_lists(None, true));
-            (read_environments(), lists.join().unwrap())
-        });
-        let environments = match listed {
+        let environments = match read_environments() {
             Ok(environments) => environments,
             Err(RunError::Missing) => return OrcaOverview::empty(OrcaState::Missing),
             // The target and the environments are not learned: the screen keeps the ones it had.
@@ -1904,45 +1883,43 @@ fn overview(dir: &Path, scope: OrcaScope, held: Option<String>) -> OrcaOverview 
         worktree_hosts().retain_environments(&environments);
         git_worktrees().retain_environments(&environments);
         match resolve_target(&saved, &environments) {
-            Ok(target) => (target, environments, true, Some(early)),
+            Ok(target) => (target, environments, true),
             Err(message) => return failed_overview(message, saved_name(&saved), environments),
         }
     } else {
-        (held, Vec::new(), false, None)
+        (held, Vec::new(), false)
     };
-    read_both(target, environments, known, scope, early)
+    read_both(target, environments, known, scope)
 }
 
-/// The lists of `target`, and, when it is a saved environment, this machine's beside them, read side by side (`local`). `early` is the pair `read_lists(None, ...)` gave for this machine and `scope`, when it was read already.
+/// The lists of `target`, and, when it is a saved environment, this machine's beside them, read side by side (`local`).
 fn read_both(
     target: Option<String>,
     environments: Vec<String>,
     known: bool,
     scope: OrcaScope,
-    early: Option<Lists>,
 ) -> OrcaOverview {
     if target.is_none() {
-        return read_overview(target, environments, known, scope, early);
+        return read_overview(target, environments, known, scope);
     }
     let (view, local) = std::thread::scope(|threads| {
-        let local = threads.spawn(|| read_overview(None, Vec::new(), false, scope, early));
+        let local = threads.spawn(|| read_overview(None, Vec::new(), false, scope));
         (
-            read_overview(target, environments, known, scope, None),
+            read_overview(target, environments, known, scope),
             local.join().unwrap(),
         )
     });
     view.with_local(local)
 }
 
-/// The lists of `target` (the agents with their terminals, the worktrees, the projects), drawn as `scope` asks. `early` is the pair `read_lists` gave for the same target and scope, when it was read already.
+/// The lists of `target` (the agents with their terminals, the worktrees, the projects), drawn as `scope` asks.
 fn read_overview(
     target: Option<String>,
     environments: Vec<String>,
     known: bool,
     scope: OrcaScope,
-    early: Option<Lists>,
 ) -> OrcaOverview {
-    let lists = early.unwrap_or_else(|| read_lists(target.as_deref(), scope != OrcaScope::Badge));
+    let lists = read_lists(target.as_deref(), scope != OrcaScope::Badge);
     if let (Ok(ps), Ok(_)) = &lists {
         worktree_hosts().sync(target.as_deref(), ps, &git_worktrees(), Instant::now());
     }
@@ -2032,31 +2009,34 @@ fn already_checked(last: &Option<Option<String>>, environment: Option<&str>, for
 /// A-9: the lists of the destination the pane chose, whatever the Orca screen holds. The target saved for the screen is not read or changed.
 /// The saved environments are asked for (and the name checked against them) unless `already_checked`; then the answer holds none.
 fn destination_overview(environment: Option<&str>, force: bool) -> OrcaOverview {
-    let mut last = CHECKED_DESTINATION
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner);
-    let environments = if already_checked(&last, environment, force) {
-        Vec::new()
-    } else {
-        match destination_check(environment, read_environments()) {
-            Ok(environments) => {
-                *last = Some(environment.map(str::to_owned));
-                environments
-            }
-            Err(view) => {
-                *last = None;
-                return *view;
-            }
-        }
-    };
-    drop(last);
+    let environments =
+        match destination_environments(&CHECKED_DESTINATION, environment, force, read_environments)
+        {
+            Ok(environments) => environments,
+            Err(view) => return *view,
+        };
     read_overview(
         environment.map(str::to_owned),
         environments,
         false,
         OrcaScope::Screen,
-        None,
     )
+}
+
+/// The saved environments for `destination_overview` (none when `already_checked`), and the record in `checked` of what was checked. `checked` is locked only to look at the record and to set it: `read` runs with no lock held, so a poll never waits for another read of the list.
+fn destination_environments(
+    checked: &Mutex<Option<Option<String>>>,
+    environment: Option<&str>,
+    force: bool,
+    read: impl FnOnce() -> Result<Vec<String>, RunError>,
+) -> Result<Vec<String>, Box<OrcaOverview>> {
+    let lock = || checked.lock().unwrap_or_else(PoisonError::into_inner);
+    if already_checked(&lock(), environment, force) {
+        return Ok(Vec::new());
+    }
+    let result = destination_check(environment, read());
+    *lock() = result.is_ok().then(|| environment.map(str::to_owned));
+    result
 }
 
 /// A-9: the worktree `create_worktree` made last, with the target it was made in. The launch that follows it takes the record once instead of asking for the saved environments and the list again: the environment was checked and the path was named by Orca just before, and both must be the same. A record is believed for `MADE_TTL` only, is used up by the launch that takes it, and a launch that does not match it checks as any other.
@@ -5308,16 +5288,6 @@ mod tests {
     }
 
     #[test]
-    fn environments_are_read_from_names_or_objects() {
-        assert!(environments_of(&json!({"environments": []})).is_empty());
-        assert!(environments_of(&Value::Null).is_empty());
-        let doc = json!({"environments": [
-            {"id": "env-1", "name": "Studio"}, {"id": "env-2"}, "Plain", {"name": " "}, 5, null, ""
-        ]});
-        assert_eq!(environments_of(&doc), ["Studio", "env-2", "Plain"]);
-    }
-
-    #[test]
     fn the_output_gives_its_result_or_the_error_message() {
         let ok = r#"{"ok": true, "result": {"a": 1}}"#;
         assert_eq!(parse_output(ok).unwrap(), json!({"a": 1}));
@@ -6169,6 +6139,46 @@ mod tests {
         assert!(!already_checked(&lab, Some("Studio"), false));
         assert!(!already_checked(&lab, None, false));
         assert!(!already_checked(&here, Some("Lab"), false));
+    }
+
+    #[test]
+    fn the_saved_environments_are_read_with_no_lock_held_and_recorded_after() {
+        let checked = Mutex::new(None);
+        let read = || {
+            assert!(
+                checked.try_lock().is_ok(),
+                "the record is not locked while the list is read"
+            );
+            Ok(vec!["Studio".to_owned(), "Lab".to_owned()])
+        };
+        let listed = destination_environments(&checked, Some("Lab"), false, read).unwrap();
+        assert_eq!(listed, ["Studio", "Lab"]);
+        assert_eq!(*checked.lock().unwrap(), Some(Some("Lab".to_owned())));
+        // The poll of the destination checked just before reads nothing.
+        let none = destination_environments(&checked, Some("Lab"), false, || {
+            panic!("the list is not read again")
+        });
+        assert!(none.unwrap().is_empty());
+        // A name that is not saved is refused, and the record is forgotten.
+        let refused = destination_environments(&checked, Some("Gone"), false, || {
+            Ok(vec!["Studio".to_owned()])
+        });
+        assert!(refused.is_err());
+        assert_eq!(*checked.lock().unwrap(), None);
+    }
+
+    #[test]
+    fn a_read_of_the_list_that_fails_forgets_the_record_and_a_forced_read_checks_again() {
+        let checked = Mutex::new(Some(None));
+        let failed = destination_environments(&checked, None, true, || {
+            Err(RunError::Failed("読めません".into()))
+        })
+        .unwrap_err();
+        assert_eq!(failed.state, OrcaState::Failed);
+        assert_eq!(*checked.lock().unwrap(), None);
+        let again = destination_environments(&checked, None, true, || Ok(vec!["A".to_owned()]));
+        assert_eq!(again.unwrap(), ["A"]);
+        assert_eq!(*checked.lock().unwrap(), Some(None));
     }
 
     #[test]

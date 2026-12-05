@@ -151,7 +151,7 @@ Bad:  the owner has decided a layout, and the issue is made before the plan is s
 Bad:  an HTML page of the verification result is made for an issue that needs no layout
 Bad:  a bug is filed from reading the code alone, with no run and no cause in the body, when a real-machine check was needed
 Bad:  a Low whose fix needs a design choice of the owner goes into a Low issue, and every run skips it
-Bad:  a bug fix that changes what the screen shows beyond its requirement is filed with no decision of the owner and no prototype
+Bad:  a bug fix that changes what the screen shows beyond its requirement is filed with no decision of the owner, or with no mock when the change needs a layout
 Bad:  the issue does not record the options, the plan or the prototype that its scope asks for
 ```
 

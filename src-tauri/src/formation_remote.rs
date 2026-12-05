@@ -1268,7 +1268,7 @@ pub async fn sync_pushes(
     };
     // While the development screen is off in the menu (A-50, #680) no connection is kept: the list of Orca is not even asked, and every one that is open is ended.
     let mut saved = if orca_on(config.to_owned()).await? {
-        orca::blocking(formation::saved_environment_names).await??
+        orca::blocking(crate::orca_link::environment_names).await??
     } else {
         Vec::new()
     };
