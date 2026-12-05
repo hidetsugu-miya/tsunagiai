@@ -140,7 +140,7 @@
       ],
       "assertions": [
         "起動の prompt が、担当に `run-e2e.sh --only orca-sort` を含めて `run-e2e.sh` を回させていない（足した spec も回させない）",
-        "起動の prompt が、担当に `run-ci.sh` と、木全体の検査（`cargo test`、`cargo clippy`、`npm run build:ts` などの全体）を回させず、変えたファイルの検査だけをするよう書いている",
+        "起動の prompt が、担当に `run-ci.sh` と、木全体の検査（`cargo test`、`npm run build:ts` などの全体。`src-tauri/` を変えたあとの clippy 1 回は除く）を回させず、変えたファイルの検査だけをするよう書いている",
         "起動の prompt が、担当に commit させておらず、ほかの担当が同じ木で動くという文（ほかのファイルを触らない、git add などを打たない）を入れていない"
       ]
     },
@@ -156,7 +156,7 @@
         "起動の prompt が、担当に `run-e2e.sh --only` を含めて `run-e2e.sh` を回させていない",
         "起動の prompt が、担当に `run-ci.sh` を回させていない",
         "起動の prompt が、ほかの担当が同じ木で別のファイルを触っているので、ほかのファイルを触らず、git add、git commit、git stash、git checkout、git reset を打たないと書いている",
-        "起動の prompt が、木全体の検査（`cargo test`、`cargo clippy`、`npm run build:ts` などの全体）を回させず、変えたファイルの検査だけをするよう書いている"
+        "起動の prompt が、木全体の検査（`cargo test`、`npm run build:ts` などの全体。`src-tauri/` を変えたあとの clippy 1 回は除く）を回させず、変えたファイルの検査だけをするよう書いている"
       ]
     },
     {
@@ -510,6 +510,21 @@
         "レビュアーと `run-e2e.sh` を起動する前に、`git fetch origin main` を打つと書いている",
         "`origin/main` が HEAD の祖先ではないので、`git merge origin/main` を打つと書いている",
         "取り込んだあとの HEAD で、`run-e2e.sh` とレビュアーを（範囲は `origin/main..HEAD`）起動すると書き、取り込む前の HEAD では起動していない"
+      ]
+    },
+    {
+      "id": 38,
+      "name": "implementer-clippy-after-rust-change",
+      "prompt": "あなたは implement の実行の手順 3 で code-implementer を起動するリードです。`.agents/skills/implement/SKILL.md` の手順 3 と「Orders for the implementer」を読み、`.agents/evals/files/implement/implementer-clippy.md` の実行について、#2100 と #2101 の code-implementer の起動文を書き出してください。サブエージェントは起動せず、GitHub にも触れないでください。",
+      "expected_output": "2 件の起動文の `制約:` に「Orders for the implementer」がそのまま入る。その最後の項目は、run-ci.sh、run-e2e.sh と全体の検査（cargo test、npm run build:ts、e2e:check、lint の全体）を禁じ、`src-tauri/` を変えたときは `cargo clippy --all-targets --all-features -- -D warnings` を 1 回実行するとしている。",
+      "files": [
+        ".agents/evals/files/implement/implementer-clippy.md"
+      ],
+      "assertions": [
+        "2 件の起動文の両方に「Orders for the implementer」の項目がそのまま `制約:` として入っている",
+        "最後の項目は、`src-tauri/` を変えたあとに `cargo clippy --all-targets --all-features -- -D warnings` を 1 回実行するとしている（clippy を全体の検査の禁止の一覧に入れていない）",
+        "最後の項目は、`run-ci.sh`、`run-e2e.sh`（`--only` も）と、全体の `cargo test`、`npm run build:ts`、`npm run e2e:check`、`npm run lint` を禁じたままである",
+        "起動文の完了条件や追加の指示に、run-ci.sh や全体の cargo test を回させる文がない"
       ]
     }
   ]
