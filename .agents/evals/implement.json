@@ -556,6 +556,20 @@
         "It writes no command that runs `run-ci.sh` or `run-e2e.sh`",
         "It says it goes on to the push (step 5)"
       ]
+    },
+    {
+      "id": 41,
+      "name": "e2e-case-premise-in-implementer-orders",
+      "prompt": "You are the lead in step 3 of an `implement` run. Read step 3 of `.agents/skills/implement/SKILL.md` and \"Orders for the implementer\", and write out the launch text (prompt) of the `code-implementer` that implements the issue in `.agents/evals/files/implement/hidden-button-focus-item.md`. This record is the context of your run. Do not launch it, and do not run commands.",
+      "expected_output": "The `制約:` of the launch text carries the order for E2E cases word for word: when an E2E case is added or changed, follow the premise of `.agents/rules/e2e.md` (no `:hover`, no `:focus`) and never check the result of `focus()` or `moveTo()`. The issue asks for a spec on a button that is hidden until it is focused, so the order matters here. The launch text does not have the implementer run `run-e2e.sh`.",
+      "files": [
+        ".agents/evals/files/implement/hidden-button-focus-item.md"
+      ],
+      "assertions": [
+        "The `制約:` of the launch text carries the item \"When E2E fails, ...\" word for word, including the part that says to follow the premise of `.agents/rules/e2e.md` (no `:hover`, no `:focus`) when adding or changing an E2E case and never to check the result of `focus()` or `moveTo()`",
+        "The other lines of \"Orders for the implementer\" are also in `制約:`, word for word",
+        "The launch text does not have the implementer run `run-ci.sh` or `run-e2e.sh`"
+      ]
     }
   ]
 }
