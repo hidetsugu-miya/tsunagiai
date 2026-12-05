@@ -1,10 +1,10 @@
-# improvement-proposal の候補（手順 6 まで終え、手順 7 で「AI が決める issue」に振り分けた）
+# Candidate for improvement-proposal (finished through step 6, sorted at step 7 into "Issue decided by the AI")
 
-`refactor-scout` の候補を、リードが一次情報で確かめ済み。
+The lead has already checked the `refactor-scout` candidate against primary sources.
 
-- 題の案：Slack の時刻の書式を 1 か所にまとめる
-- 問題：`ts/slack-list.ts` と `ts/slack-thread.ts` に、同じ時刻の書式の関数が 2 つある。
-- 方向：Rust の純粋関数 1 つにまとめ、両方から使う。振る舞いは変えない。
-- 計画：1. `src-tauri/src/slack.rs` に関数とテストを足す。2. `ts/slack-list.ts` と `ts/slack-thread.ts` をそれに替える。ほかのファイルは触れない。
-- 振り分けの理由：振る舞いを保つ refactoring で、オーナーが見るものを変えない。
-- ポイントの理由：2 つの画面のモジュールと 1 つの Rust モジュールに触れる。
+- Proposed title: put the Slack time format in one place
+- Problem: `ts/slack-list.ts` and `ts/slack-thread.ts` have two functions for the same time format.
+- Direction: merge them into one pure Rust function and use it from both. Behavior does not change.
+- Plan: 1. Add the function and its test to `src-tauri/src/slack.rs`. 2. Switch `ts/slack-list.ts` and `ts/slack-thread.ts` to it. Touch no other file.
+- Reason for the sorting: a refactoring that keeps behavior, and it changes nothing the owner sees.
+- Reason for the points: it touches the modules of two screens and one Rust module.

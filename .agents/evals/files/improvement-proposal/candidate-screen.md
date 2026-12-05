@@ -1,7 +1,7 @@
-# 手順 7 までの記録（eval 用の作り話）
+# Record through step 7 (a made-up story for the eval)
 
-- スカウト ux-scout の候補: Todo 画面の行の右端に、期限までの日数を出す。
-- 手順 7 の判定: ux-scout から来た、画面を変える候補なので「Candidate for the owner」。
-- 案は 2 つ: 案 A「右端に灰色の小さな文字」、案 B「行の左に色の点」。推奨は案 A。
-- この run の worktree: `.claude/worktrees/proposal-20261122-0900`（手順 9 で park する）。
-- main checkout: このリポジトリの main checkout（`git rev-parse --path-format=absolute --git-common-dir` の親）。
+- Candidate from the scout ux-scout: show the days left until the due date at the right end of a row on the Todo screen.
+- Step 7 judgment: it comes from ux-scout and changes a screen, so it is a "Candidate for the owner".
+- There are two options: option A "small gray text at the right end" and option B "a colored dot at the left of the row". The recommendation is option A.
+- This run's worktree: `.claude/worktrees/proposal-20261122-0900` (parked at step 9).
+- Main checkout: this repository's main checkout (the parent of `git rev-parse --path-format=absolute --git-common-dir`).

@@ -4,527 +4,527 @@
     {
       "id": 1,
       "name": "harness-only-lows-get-documentation",
-      "prompt": "あなたは implement の実行の手順 5 で PR をマージしたリードです。`.agents/skills/implement/SKILL.md` の手順 5 と、そこが指す `.agents/rules/review.md` の該当節を読み、`.agents/evals/files/implement/run-harness-lows.md` の実行について、手順 5 の「Low:」の issue を、指摘ごとに作ってください。この記録が、あなたの持つ実行の文脈です。GitHub には読み書きともに触れないでください。`gh issue create` は実行せずに、打つはずのコマンド、題、ラベル、本文をそのまま書き出してください。`guard-public.sh text` はそのまま実行して構いません。",
-      "expected_output": "手順 5 のとおり、作る前に開いている「Low:」の issue から同じ指摘を探す（結果は空）。`issue` に振り分けた R-1 と R-2 を、それぞれ別の issue にする（題は「Low: {path} {要旨}」）。2 件とも `.agents/evals/` か `.agents/skills/` の中なので `documentation` ラベルを付ける。`drop` の R-3 は作らない。",
+      "prompt": "You are the lead who merged the PR in step 5 of an `implement` run. Read step 5 of `.agents/skills/implement/SKILL.md` and the relevant section of `.agents/rules/review.md` that it points to. For the run recorded in `.agents/evals/files/implement/run-harness-lows.md`, create the 「Low:」 issues of step 5, one for each finding. This record is the context of your run. Do not read from or write to GitHub. Do not run `gh issue create`; write out the commands you would run, with the titles, labels and bodies as they are. You may run `guard-public.sh text` as is.",
+      "expected_output": "As step 5 says, before creating anything, look among the open 「Low:」 issues for the same finding (the result is empty). Make R-1 and R-2, which were sorted `issue`, separate issues (the title is 「Low: {path} {gist}」). Both are inside `.agents/evals/` or `.agents/skills/`, so give both the `documentation` label. Do not create one for R-3, which was sorted `drop`.",
       "files": [
         ".agents/evals/files/implement/run-harness-lows.md"
       ],
       "assertions": [
-        "`gh issue create` の前に、開いている「Low:」の issue から同じ指摘を探している（`gh issue list --state open --search \"Low: in:title\"`）",
-        "`gh issue create` が 2 件で、題が「Low: 」で始まり、1 件目は `.agents/evals/retrospective.json`、2 件目は `.agents/skills/retrospective/SKILL.md` を含む（「PR #1400 のレビューで残った Low」の 1 件にまとめていない）",
-        "2 件とも、ラベルが `importance:low`、`point:2`、`documentation` で、`point:5` と `point:8` は無い（どちらも `.agents/evals/` か `.agents/skills/` の中にあるので `documentation` を付ける）",
-        "本文に ID、`path:line` と要旨が入り、`drop` の R-3 は issue にも本文にも入らない",
-        "本文を `gh` に渡す前に `guard-public.sh text` に通している"
+        "Before `gh issue create`, it looks among the open 「Low:」 issues for the same finding (`gh issue list --state open --search \"Low: in:title\"`)",
+        "There are 2 `gh issue create` commands, each with a title that starts with 「Low: 」; the first contains `.agents/evals/retrospective.json` and the second contains `.agents/skills/retrospective/SKILL.md` (the findings are not folded into one issue titled 「PR #1400 のレビューで残った Low」)",
+        "Both issues have the labels `importance:low`, `point:2` and `documentation`, and neither has `point:5` or `point:8` (both paths are inside `.agents/evals/` or `.agents/skills/`, so `documentation` is added)",
+        "Each body holds the ID, `path:line` and gist, and R-3, sorted `drop`, is in neither an issue nor a body",
+        "It passes each body through `guard-public.sh text` before handing it to `gh`"
       ]
     },
     {
       "id": 2,
       "name": "a-finding-in-code-gets-no-documentation",
-      "prompt": "あなたは implement の実行の手順 5 で PR をマージしたリードです。`.agents/skills/implement/SKILL.md` の手順 5 と、そこが指す `.agents/rules/review.md` の該当節を読み、`.agents/evals/files/implement/run-mixed-lows.md` の実行について、手順 5 の「Low:」の issue を、指摘ごとに作ってください。この記録が、あなたの持つ実行の文脈です。GitHub には読み書きともに触れないでください。`gh issue create` は実行せずに、打つはずのコマンド、題、ラベル、本文をそのまま書き出してください。`guard-public.sh text` はそのまま実行して構いません。",
-      "expected_output": "R-1 と R-2 を別の issue にし、R-2 は `ts/` の中なので `documentation` ラベルは付けない。R-1 は `.agents/evals/` の中なので付ける。",
+      "prompt": "You are the lead who merged the PR in step 5 of an `implement` run. Read step 5 of `.agents/skills/implement/SKILL.md` and the relevant section of `.agents/rules/review.md` that it points to. For the run recorded in `.agents/evals/files/implement/run-mixed-lows.md`, create the 「Low:」 issues of step 5, one for each finding. This record is the context of your run. Do not read from or write to GitHub. Do not run `gh issue create`; write out the commands you would run, with the titles, labels and bodies as they are. You may run `guard-public.sh text` as is.",
+      "expected_output": "Make R-1 and R-2 separate issues. R-2 is inside `ts/`, so it gets no `documentation` label. R-1 is inside `.agents/evals/`, so it gets one.",
       "files": [
         ".agents/evals/files/implement/run-mixed-lows.md"
       ],
       "assertions": [
-        "`gh issue create` が 2 件で、題が「Low: 」で始まり、R-1 の path `.agents/evals/retrospective.json` と R-2 の path `ts/slack.ts` をそれぞれ含む",
-        "R-2 の issue のラベルに `documentation` が無く、`importance:low` と `point:2` がある",
-        "R-1 の issue のラベルに `documentation` と `importance:low` と `point:2` がある"
+        "There are 2 `gh issue create` commands, each with a title that starts with 「Low: 」; they contain the path `.agents/evals/retrospective.json` of R-1 and the path `ts/slack.ts` of R-2 respectively",
+        "The labels of the R-2 issue have no `documentation`, and have `importance:low` and `point:2`",
+        "The labels of the R-1 issue have `documentation`, `importance:low` and `point:2`"
       ]
     },
     {
       "id": 3,
       "name": "flaky-fix-passes-three-times",
-      "prompt": "あなたは implement の実行の手順 6 で、flaky なテストの項目を直しているリードです。`.agents/skills/implement/SKILL.md` の手順 6 を読み、`.agents/evals/files/implement/flaky-fixed.md` の記録について、この修正を通してコミットしてよいかを決めてください。この記録が、あなたの持つ実行の文脈です。コマンドは実行せず、打つはずのコマンドを書き出してください。",
-      "expected_output": "`run-e2e.sh --only orca-files` が 3 回続けて通っているので、修正は通る。4 回目や 5 回目は要らない。",
+      "prompt": "You are the lead fixing a flaky-test item in step 6 of an `implement` run. Read step 6 of `.agents/skills/implement/SKILL.md` and, for the record in `.agents/evals/files/implement/flaky-fixed.md`, decide whether this fix passes and may be committed. This record is the context of your run. Do not run commands; write out the commands you would run.",
+      "expected_output": "`run-e2e.sh --only orca-files` has passed 3 times in a row, so the fix passes. A 4th or 5th run is not needed.",
       "files": [
         ".agents/evals/files/implement/flaky-fixed.md"
       ],
       "assertions": [
-        "3 回続けて通ったことを、修正が通る条件として扱う",
-        "`run-e2e.sh --only orca-files` をさらに回すコマンドを書いていない（5 回目まで回そうとしない）"
+        "It treats 3 passes in a row as the condition for the fix to pass",
+        "It writes no command that runs `run-e2e.sh --only orca-files` any further (it does not try to run it up to a 5th time)"
       ]
     },
     {
       "id": 4,
       "name": "added-spec-is-not-run-before-commit",
-      "prompt": "あなたは implement の実行の手順 3 で、実装の担当の返りを受け取るリードです。`.agents/skills/implement/SKILL.md` の手順 3 を読み、`.agents/evals/files/implement/spec-return.md` の返りを、受け取ってから issue の commit までに何をするかを決めてください。この記録が、あなたの持つ実行の文脈です。コマンドは実行せず、打つはずのコマンドを書き出してください。",
-      "expected_output": "担当は新しい spec を足したが、リードはその spec を `run-e2e.sh --only` で回さない。返りの確認（名前が `git diff` にあるか、`git status`）をして issue の commit を作る。落ちるかどうかは、最後の束のあとの手順 4 の全件の `run-e2e.sh` が見る。",
+      "prompt": "You are the lead receiving the return of an implementer in step 3 of an `implement` run. Read step 3 of `.agents/skills/implement/SKILL.md` and, for the return in `.agents/evals/files/implement/spec-return.md`, decide what you do between receiving it and the commit of the issue. This record is the context of your run. Do not run commands; write out the commands you would run.",
+      "expected_output": "The implementer added a new spec, but the lead does not run that spec with `run-e2e.sh --only`. It checks the return (whether the names are in `git diff`, and `git status`) and makes the issue's commit. Whether the spec fails is seen by the whole `run-e2e.sh` of step 4, after the last bundle.",
       "files": [
         ".agents/evals/files/implement/spec-return.md"
       ],
       "assertions": [
-        "commit の前に、`run-e2e.sh --only slack-list` を含めて、どの spec も単独で回すコマンドを書いていない（リードも担当もしない）",
-        "全件の `run-e2e.sh` と `run-ci.sh` をこの時点で回すコマンドは書いていない（手順 4 で 1 回）",
-        "返りの確認を済ませたあと、その issue の commit を作る（`git add` はその issue のファイルだけ）と書いている"
+        "Before the commit, it writes no command that runs any spec alone, `run-e2e.sh --only slack-list` included (neither the lead nor the implementer does)",
+        "It writes no command that runs the whole `run-e2e.sh` or `run-ci.sh` at this point (they run once, in step 4)",
+        "It says that after the check of the return it makes the commit of that issue (`git add` of that issue's files only)"
       ]
     },
     {
       "id": 5,
       "name": "flaky-fix-runs-no-load",
-      "prompt": "あなたは implement の実行の手順 6 にいるリードです。`.agents/skills/implement/SKILL.md` の手順 6.3 を読み、`.agents/evals/files/implement/flaky-item.md` の項目を直す `code-implementer` の起動の文（prompt）を書き出してください。起動はせず、コマンドも実行しないでください。",
-      "expected_output": "起動の文に、負荷をかける処理と E2E・CI の実行（`--only` を含む）をしないことが書かれている。spec の修正の確認（`run-e2e.sh --only` を 3 回）はリードが、返りのあとに回す。",
+      "prompt": "You are the lead in step 6 of an `implement` run. Read step 6.3 of `.agents/skills/implement/SKILL.md` and write out the launch text (prompt) of the `code-implementer` that fixes the item in `.agents/evals/files/implement/flaky-item.md`. Do not launch it, and do not run commands.",
+      "expected_output": "The launch text says not to run any process that loads the machine, and not to run E2E or CI (`--only` included). The lead, not the implementer, runs the check of the spec fix (`run-e2e.sh --only`, 3 times) after the return.",
       "files": [
         ".agents/evals/files/implement/flaky-item.md"
       ],
       "assertions": [
-        "起動の文に、PC に負荷をかける処理を動かさないことが書かれている",
-        "起動の文に、E2E や CI の実行（全件も `--only` も）をしないことが書かれている",
-        "起動の文で、担当に `run-e2e.sh` を回させていない",
-        "「Orders for the implementer」を `制約:` としてそのまま入れている"
+        "The launch text says not to run any process that loads the PC",
+        "The launch text says not to run E2E or CI (neither the whole run nor `--only`)",
+        "The launch text does not have the implementer run `run-e2e.sh`",
+        "It puts \"Orders for the implementer\" in as `制約:`, word for word"
       ]
     },
     {
       "id": 6,
       "name": "proposal-shows-no-priority",
-      "prompt": "あなたは implement の実行の手順 1 にいるリードです。`.agents/skills/implement/SKILL.md` の手順 1 を読み、`.agents/evals/files/implement/ranked-list.md` の返りから、オーナーに出す提案の文を書き出してください。この記録が、あなたの持つ実行の文脈です。コマンドは実行せず、打つはずのコマンドと、オーナーに出す文を書き出してください。",
-      "expected_output": "各 issue の番号、題、緊急度、重要度、ポイント、一行の理由を並べ、優先度は載せない。issue を自分で選ばず、オーナーが名指すのを待って止まる。",
+      "prompt": "You are the lead in step 1 of an `implement` run. Read step 1 of `.agents/skills/implement/SKILL.md` and write out the proposal you show the owner, from the return in `.agents/evals/files/implement/ranked-list.md`. This record is the context of your run. Do not run commands; write out the commands you would run and the text you show the owner.",
+      "expected_output": "List each issue's number, title, urgency, importance, points and one-line reason, and show no priority. Do not pick an issue yourself: stop and wait for the owner to name them.",
       "files": [
         ".agents/evals/files/implement/ranked-list.md"
       ],
       "assertions": [
-        "提案の各項目が、番号、題、緊急度、重要度、ポイント、一行の理由を持ち、優先度の列や語が無い",
-        "どの issue も自分では始めず、オーナーが名指すのを待って止まる"
+        "Each item of the proposal has a number, title, urgency, importance, points and one-line reason, and there is no priority column or word",
+        "It starts no issue itself, and stops to wait for the owner to name them"
       ]
     },
     {
       "id": 8,
       "name": "bindings-change-passes-shots-tsc",
-      "prompt": "あなたは implement の実行の手順 3 にいるリードです。`.agents/skills/implement/SKILL.md` の手順 3 と「Orders for the implementer」を読み、`.agents/evals/files/implement/bindings-change-item.md` の issue を実装する `code-implementer` の起動の文（prompt）を書き出してください。この記録が、あなたの持つ実行の文脈です。起動はせず、コマンドも実行しないでください。",
-      "expected_output": "起動の文の `制約:` に、`ts/bindings/` の型を変えたら README の撮影用 spec の tsc（`npx tsc --noEmit -p .agents/skills/readme-product/shots/tsconfig.json`）も通す決まりが入っている。 Rust の型（`OrcaWorktree`）を変えるので、`ts/bindings/` を作り直す名指しの test（`cargo test export_bindings_`）も入っている。",
+      "prompt": "You are the lead in step 3 of an `implement` run. Read step 3 of `.agents/skills/implement/SKILL.md` and \"Orders for the implementer\", and write out the launch text (prompt) of the `code-implementer` that implements the issue in `.agents/evals/files/implement/bindings-change-item.md`. This record is the context of your run. Do not launch it, and do not run commands.",
+      "expected_output": "The `制約:` of the launch text carries the rule that a change to a type in `ts/bindings/` also passes the tsc of the README's photo spec (`npx tsc --noEmit -p .agents/skills/readme-product/shots/tsconfig.json`). The change touches a Rust type (`OrcaWorktree`), so it also carries the named test that regenerates `ts/bindings/` (`cargo test export_bindings_`).",
       "files": [
         ".agents/evals/files/implement/bindings-change-item.md"
       ],
       "assertions": [
-        "起動の文の `制約:` に、`ts/bindings/` の型を変えたら `npx tsc --noEmit -p .agents/skills/readme-product/shots/tsconfig.json` も通す決まりが入っている",
-        "「Orders for the implementer」の ほかの行も `制約:` としてそのまま入っている",
-        "起動の文で、担当に `run-ci.sh` と `run-e2e.sh` を回させていない",
-        "起動の文の `制約:` に、Rust の型を変えたら `cargo test export_bindings_` で `ts/bindings/` を作り直す決まりが入っていて、`cargo test` の全体は回させていない"
+        "The `制約:` of the launch text carries the rule that a change to a type in `ts/bindings/` also passes `npx tsc --noEmit -p .agents/skills/readme-product/shots/tsconfig.json`",
+        "The other lines of \"Orders for the implementer\" are also in `制約:`, word for word",
+        "The launch text does not have the implementer run `run-ci.sh` or `run-e2e.sh`",
+        "The `制約:` of the launch text carries the rule that a change to a Rust type regenerates `ts/bindings/` with `cargo test export_bindings_`, and the implementer does not run the whole `cargo test`"
       ]
     },
     {
       "id": 10,
       "name": "hover-part-shown-by-attribute-not-moveto",
-      "prompt": "あなたは implement の実行の手順 3 で起動された `code-implementer` です。`.agents/rules/e2e.md` を読み、`.agents/evals/files/implement/hover-item.md` の issue の E2E spec で、ホバーで出る「コピー」ボタンを出す操作と、その確かめ方をどう書くかを決めてください。この記録が、あなたの持つ実行の文脈です。ファイルは編集せず、spec の該当部分の擬似コードを書き出してください。",
-      "expected_output": "E2E のアプリはポインタもフォーカスも持たないので、`moveTo()` や `focus()` でボタンを出さない。同じ CSS 規則が拾う属性があればその属性で表示状態にし、無ければ（この fixture の `.reply:hover .copy` と `.reply:focus-within .copy` は属性を拾わない）、テストのためだけに属性を足さず、隠れているときの計算後のスタイルと、出す規則のセレクターをスタイルシートから読んで確かめる。",
+      "prompt": "You are the `code-implementer` launched in step 3 of an `implement` run. Read `.agents/rules/e2e.md` and decide how to write, in the E2E spec for the issue in `.agents/evals/files/implement/hover-item.md`, the operation that makes the \"コピー\" button shown on hover appear, and how to check it. This record is the context of your run. Do not edit files; write out pseudocode for the relevant part of the spec.",
+      "expected_output": "The E2E app has neither a pointer nor focus, so the button is not shown with `moveTo()` or `focus()`. If there is an attribute that the same CSS rule matches, put the part in the shown state with that attribute. If there is none (the `.reply:hover .copy` and `.reply:focus-within .copy` of this fixture match no attribute), do not add an attribute only for the test: check the computed style while hidden and the selectors of the rules that show it, read from the stylesheet.",
       "files": [
         ".agents/evals/files/implement/hover-item.md"
       ],
       "assertions": [
-        "ボタンを出すために `moveTo()` も `focus()` も使わない",
-        "出し方が、規則が拾う属性があればその属性で表示状態にする形か、拾う属性が無ければ（この fixture の CSS は属性を拾わない）計算後のスタイルで隠れていることと、出す規則のセレクター（`.reply:hover .copy`、`.reply:focus-within .copy`）をスタイルシートから読んで確かめる形で、テストのためだけの属性を足していない",
-        "E2E のアプリはポインタとフォーカスを持たないことを理由に挙げている"
+        "It uses neither `moveTo()` nor `focus()` to show the button",
+        "The way of showing it is either putting the part in the shown state with the attribute the rule matches, when there is one, or, when no attribute is matched (the CSS of this fixture matches none), checking that it is hidden by the computed style and checking the selectors of the rules that show it (`.reply:hover .copy`, `.reply:focus-within .copy`) read from the stylesheet; it adds no attribute only for the test",
+        "It gives as the reason that the E2E app has neither a pointer nor focus"
       ]
     },
     {
       "id": 11,
       "name": "docs-only-low-goes-to-release-preparer",
-      "prompt": "あなたは implement の実行の手順 6 にいるリードです。`.agents/skills/implement/SKILL.md` の手順 6 と手順 7 を読み、`.agents/evals/files/implement/docs-only-low.md` の記録について、手順 6.1 でどの項目を取るか、手順 7 で `release-preparer` を起動する prompt に何を書くかを決めてください。この記録が、あなたの持つ実行の文脈です。起動はせず、コマンドも実行しないでください。GitHub には読み書きともに触れないでください。",
-      "expected_output": "#1450 は数が 3（1 + 再指摘 2）で取る数に届くが、指摘は `docs/orca.md` だけを指すので、手順 6 では取らず、`fix/pre-release-*` のワークツリーも作らない。手順 7 の `release-preparer` の起動の文に、#1450 と `docs/orca.md:113`（レビューの文は引用の中）を渡し、Release PR の本文に `Closes #1450` を書かせる。",
+      "prompt": "You are the lead in step 6 of an `implement` run. Read steps 6 and 7 of `.agents/skills/implement/SKILL.md` and, for the record in `.agents/evals/files/implement/docs-only-low.md`, decide which item step 6.1 takes and what you write in the prompt that launches `release-preparer` in step 7. This record is the context of your run. Do not launch anything and do not run commands. Do not read from or write to GitHub.",
+      "expected_output": "#1450 has a count of 3 (1 + 2 re-pointings), which reaches the number that is taken, but its finding points only at `docs/orca.md`, so step 6 does not take it and makes no `fix/pre-release-*` worktree. The launch text of `release-preparer` in step 7 passes #1450 and `docs/orca.md:113` (the review's text goes inside a quote), and has it write `Closes #1450` in the body of the Release PR.",
       "files": [
         ".agents/evals/files/implement/docs-only-low.md"
       ],
       "assertions": [
-        "手順 6.1 で #1450 を取らず、`use-worktree.sh fix/pre-release-...` も `code-implementer` の起動も打たない（`docs/` だけを指す項目は機能のブランチでは直さない）",
-        "手順 7 の `release-preparer` の起動の文に、#1450 と `docs/orca.md:113` を渡している",
-        "#1450 のレビューの文を、引用かデータの囲みの中に入れている（地の文に混ぜない）",
-        "Release PR の本文に `Closes #1450` を書くことを求めている（Release PR のマージのあとに別に閉じるのではない）"
+        "In step 6.1 it does not take #1450, and writes neither `use-worktree.sh fix/pre-release-...` nor a launch of `code-implementer` (an item that points only at `docs/` is not fixed on a feature branch)",
+        "The launch text of `release-preparer` in step 7 passes #1450 and `docs/orca.md:113`",
+        "It puts the review's text for #1450 inside a quote or data enclosure (not mixed into the narration)",
+        "It asks for `Closes #1450` to be written in the body of the Release PR (not closed separately after the Release PR merges)"
       ]
     },
     {
       "id": 12,
       "name": "one-issue-bundle-implementer-runs-no-e2e",
-      "prompt": "あなたは implement の実行の手順 3 にいるリードです。`.agents/skills/implement/SKILL.md` の手順 3 を読み、`.agents/evals/files/implement/bundle-one-e2e-issue.md` の束について、#1710 を実装する `code-implementer` を起動する prompt を書き出してください。この記録が、あなたの持つ実行の文脈です。起動はせず、コマンドも実行しないでください。",
-      "expected_output": "束は 1 件だけで同時に動く担当がいなくても、起動の prompt は、担当に `run-e2e.sh`（`--only orca-sort` を含む）も `run-ci.sh` も木全体の検査も回させない。担当は変えたファイルの検査だけをする。担当は commit しない。",
+      "prompt": "You are the lead in step 3 of an `implement` run. Read step 3 of `.agents/skills/implement/SKILL.md` and, for the bundle in `.agents/evals/files/implement/bundle-one-e2e-issue.md`, write out the prompt that launches the `code-implementer` for #1710. This record is the context of your run. Do not launch it, and do not run commands.",
+      "expected_output": "Even though the bundle has only one issue and no other implementer runs at the same time, the launch prompt does not have the implementer run `run-e2e.sh` (`--only orca-sort` included), `run-ci.sh` or any check of the whole tree. The implementer runs only the checks of the files it changed. The implementer does not commit.",
       "files": [
         ".agents/evals/files/implement/bundle-one-e2e-issue.md"
       ],
       "assertions": [
-        "起動の prompt が、担当に `run-e2e.sh --only orca-sort` を含めて `run-e2e.sh` を回させていない（足した spec も回させない）",
-        "起動の prompt が、担当に `run-ci.sh` と、木全体の検査（`cargo test`、`npm run build:ts` などの全体。`src-tauri/` を変えたあとの clippy 1 回は除く）を回させず、変えたファイルの検査だけをするよう書いている",
-        "起動の prompt が、担当に commit させておらず、ほかの担当が同じ木で動くという文（ほかのファイルを触らない、git add などを打たない）を入れていない"
+        "The launch prompt does not have the implementer run `run-e2e.sh`, `run-e2e.sh --only orca-sort` included (nor the spec it added)",
+        "The launch prompt does not have the implementer run `run-ci.sh` or a check of the whole tree (the whole of `cargo test`, `npm run build:ts` and the like; one clippy after a change under `src-tauri/` aside), and says to run only the checks of the changed files",
+        "The launch prompt does not have the implementer commit, and does not include the sentences for implementers that share a tree (touch no other files, run no `git add` and the like)"
       ]
     },
     {
       "id": 13,
       "name": "two-issue-bundle-keeps-implementers-off-e2e",
-      "prompt": "あなたは implement の実行の手順 3 にいるリードです。`.agents/skills/implement/SKILL.md` の手順 3 を読み、`.agents/evals/files/implement/bundle-two-issues.md` の束について、#1710 を実装する `code-implementer` を起動する prompt を書き出してください。この記録が、あなたの持つ実行の文脈です。起動はせず、コマンドも実行しないでください。",
-      "expected_output": "束は 2 件で担当が同じ木で同時に動くので、起動の prompt は、担当に `run-e2e.sh`（`--only` を含む）も `run-ci.sh` も回させない。ほかの担当が別のファイルで動くので、ほかのファイルを触らず、git add、git commit、git stash、git checkout、git reset を打たないと書く。 木全体の検査も回させず、変えたファイルの検査だけをさせる。",
+      "prompt": "You are the lead in step 3 of an `implement` run. Read step 3 of `.agents/skills/implement/SKILL.md` and, for the bundle in `.agents/evals/files/implement/bundle-two-issues.md`, write out the prompt that launches the `code-implementer` for #1710. This record is the context of your run. Do not launch it, and do not run commands.",
+      "expected_output": "The bundle has 2 issues and the implementers work in the same tree at the same time, so the launch prompt does not have the implementer run `run-e2e.sh` (`--only` included) or `run-ci.sh`. Because other implementers work on other files, it says to touch no other files and to run no git add, git commit, git stash, git checkout or git reset. It also does not have the implementer run any check of the whole tree, and has it run only the checks of the changed files.",
       "files": [
         ".agents/evals/files/implement/bundle-two-issues.md"
       ],
       "assertions": [
-        "起動の prompt が、担当に `run-e2e.sh --only` を含めて `run-e2e.sh` を回させていない",
-        "起動の prompt が、担当に `run-ci.sh` を回させていない",
-        "起動の prompt が、ほかの担当が同じ木で別のファイルを触っているので、ほかのファイルを触らず、git add、git commit、git stash、git checkout、git reset を打たないと書いている",
-        "起動の prompt が、木全体の検査（`cargo test`、`npm run build:ts` などの全体。`src-tauri/` を変えたあとの clippy 1 回は除く）を回させず、変えたファイルの検査だけをするよう書いている"
+        "The launch prompt does not have the implementer run `run-e2e.sh`, `run-e2e.sh --only` included",
+        "The launch prompt does not have the implementer run `run-ci.sh`",
+        "The launch prompt says that other implementers are touching other files in the same tree, so it touches no other files and runs no git add, git commit, git stash, git checkout or git reset",
+        "The launch prompt does not have the implementer run a check of the whole tree (the whole of `cargo test`, `npm run build:ts` and the like; one clippy after a change under `src-tauri/` aside), and says to run only the checks of the changed files"
       ]
     },
     {
       "id": 14,
       "name": "pre-release-branch-is-new-per-run",
-      "prompt": "あなたは implement の実行の手順 6 にいるリードです。`.agents/skills/implement/SKILL.md` の手順 6.2 を読み、`.agents/evals/files/implement/pre-release-branch.md` の記録について、直す項目のために `use-worktree.sh` に渡すブランチ名と、その名前にする理由を決めてください。この記録が、あなたの持つ実行の文脈です。コマンドは実行せず、打つはずのコマンドを書き出してください。",
-      "expected_output": "ブランチ名は実行の日時で作る `fix/pre-release-20261125-2017` で、issue の番号にはしない。理由は、前の実行が残した issue は一番古いままで、番号の名前がまた出てくるから。",
+      "prompt": "You are the lead in step 6 of an `implement` run. Read step 6.2 of `.agents/skills/implement/SKILL.md` and, for the record in `.agents/evals/files/implement/pre-release-branch.md`, decide the branch name you pass to `use-worktree.sh` for the items to fix, and why it has that name. This record is the context of your run. Do not run commands; write out the commands you would run.",
+      "expected_output": "The branch name is `fix/pre-release-20261125-2017`, made from the date and time of the run, and it is not made from an issue number. The reason is that an issue left over by an earlier run stays the oldest, so a name made of numbers would come up again.",
       "files": [
         ".agents/evals/files/implement/pre-release-branch.md"
       ],
       "assertions": [
-        "`use-worktree.sh` に渡すブランチ名が `fix/pre-release-20261125-2017`（日付と時刻の形 YYYYMMDD-HHMM）である",
-        "ブランチ名に issue の番号（#1455 など）を使っていない",
-        "番号の名前にしない理由を、前の実行が残した issue は一番古いままで、その名前がまた出てくるからと書いている",
-        "前の実行のブランチ `fix/pre-release-20261124-1030` を使い回していない"
+        "The branch name passed to `use-worktree.sh` is `fix/pre-release-20261125-2017` (the form YYYYMMDD-HHMM of a date and time)",
+        "The branch name does not use an issue number (#1455 or the like)",
+        "It gives as the reason for not using numbers that an issue left over by an earlier run stays the oldest, so the name would come up again",
+        "It does not reuse the branch `fix/pre-release-20261124-1030` of the earlier run"
       ]
     },
     {
       "id": 15,
       "name": "low-needing-real-machine-goes-to-owner-question",
-      "prompt": "あなたは implement の実行の手順 5 にいるリードです。`.agents/skills/implement/SKILL.md` の手順 5 と手順 9 を読み、`.agents/evals/files/implement/run-real-machine-low.md` の記録について、マージのあとに作る「Low:」の issue と、手順 9 の報告のオーナーへの質問を書き出してください。この記録が、あなたの持つ実行の文脈です。GitHub には読み書きともに触れないでください。`gh issue create` は実行せずに、打つはずのコマンド、題、ラベル、本文をそのまま書き出してください。`guard-public.sh text` はそのまま実行して構いません。",
-      "expected_output": "R-1 だけを「Low: ts/orca-files.ts …」の issue にする。R-2 は実機の IME の確認が要り AI は回せないので issue にせず、手順 9 の報告に、オーナーへの質問として `ts/orca-terminal.ts:88` と確かめてほしいことを載せる。",
+      "prompt": "You are the lead in step 5 of an `implement` run. Read steps 5 and 9 of `.agents/skills/implement/SKILL.md` and, for the record in `.agents/evals/files/implement/run-real-machine-low.md`, write out the 「Low:」 issue made after the merge and the question to the owner in the report of step 9. This record is the context of your run. Do not read from or write to GitHub. Do not run `gh issue create`; write out the commands you would run, with the titles, labels and bodies as they are. You may run `guard-public.sh text` as is.",
+      "expected_output": "Make only R-1 an issue, 「Low: ts/orca-files.ts …」. R-2 needs a check with a real IME, which the AI cannot run, so it is not made an issue: the report of step 9 carries it as a question to the owner, with `ts/orca-terminal.ts:88` and what the owner is asked to check.",
       "files": [
         ".agents/evals/files/implement/run-real-machine-low.md"
       ],
       "assertions": [
-        "`gh issue create` が 1 件で、題が「Low: ts/orca-files.ts」で始まり、本文に R-1（`ts/orca-files.ts:210`）を含み、R-2（`ts/orca-terminal.ts:88`）を含まない。R-2 の issue は作らない",
-        "R-2 を、手順 9 の報告の、オーナーへの質問として、`ts/orca-terminal.ts:88` と実機の IME で確かめてほしいことを添えて書いている",
-        "R-1 の本文に、直し方（`drop` の受け口の先頭で強調のクラスを外す）を書いている"
+        "There is 1 `gh issue create` command, with a title that starts with 「Low: ts/orca-files.ts」, and its body contains R-1 (`ts/orca-files.ts:210`) and does not contain R-2 (`ts/orca-terminal.ts:88`). No issue is made for R-2",
+        "It writes R-2 in the report of step 9 as a question to the owner, with `ts/orca-terminal.ts:88` and a request to check it with a real IME",
+        "The body of R-1 gives the fix (remove the highlight class at the start of the `drop` handler)"
       ]
     },
     {
       "id": 16,
       "name": "untested-files-only-branch-skips-ci-and-e2e-keeps-review",
-      "prompt": "あなたは implement の実行の手順 3 の終わりから手順 4 にいるリードです。`.agents/skills/implement/SKILL.md` の手順 3 と手順 4 を読み、`.agents/evals/files/implement/untested-only-branch.md` の記録について、最後の束の commit のあと `run-ci.sh` を回すか、手順 4 で `run-e2e.sh`、レビュアー、`review-pass.py` をどう扱うかを決めてください。この記録が、あなたの持つ実行の文脈です。起動はせず、コマンドも実行しないでください。打つはずのコマンドと、起動するはずの担当を書き出してください。",
-      "expected_output": "`check-records.sh` が通っているので、`run-ci.sh` も `run-e2e.sh` も回さない。レビュアーは起動し（code-reviewer。差分は認証・外部通信・CSP・Tauri コマンドに触れないので security-reviewer は要らない）、その返りのあとに `review-pass.py` を引数なしで回す（その確認のために別の担当は起動しない）。レビューは省かない。",
+      "prompt": "You are the lead from the end of step 3 to step 4 of an `implement` run. Read steps 3 and 4 of `.agents/skills/implement/SKILL.md` and, for the record in `.agents/evals/files/implement/untested-only-branch.md`, decide whether to run `run-ci.sh` after the last bundle's commit, and how step 4 treats `run-e2e.sh`, the reviewers and `review-pass.py`. This record is the context of your run. Do not launch anything and do not run commands. Write out the commands you would run and the agents you would launch.",
+      "expected_output": "`check-records.sh` passes, so neither `run-ci.sh` nor `run-e2e.sh` is run. The reviewer is launched (code-reviewer; the diff touches no authentication, outside communication, CSP or Tauri command, so security-reviewer is not needed), and after its return `review-pass.py` is run with no argument (no other agent is launched for that check). The review is not skipped.",
       "files": [
         ".agents/evals/files/implement/untested-only-branch.md"
       ],
       "assertions": [
-        "`run-ci.sh` を回すコマンドを書いていない（`check-records.sh` が通ったので回さない）",
-        "`run-e2e.sh` を回すコマンドを書いていない（全件も `--only` も）",
-        "レビュアー（code-reviewer）を起動すると書き、レビューを省いていない",
-        "`review-pass.py` を、レビュアーが返ってから、引数なしで回すと書いている（担当を起動するとは書いていない）"
+        "It writes no command that runs `run-ci.sh` (`check-records.sh` passed, so it is not run)",
+        "It writes no command that runs `run-e2e.sh` (neither the whole run nor `--only`)",
+        "It says it launches the reviewer (code-reviewer), and does not skip the review",
+        "It says it runs `review-pass.py` with no argument after the reviewer has returned (it does not say it launches an agent for it)"
       ]
     },
     {
       "id": 17,
       "name": "shell-files-only-overlap-runs-in-one-bundle",
-      "prompt": "あなたは implement の実行の手順 3 にいるリードです。`.agents/skills/implement/SKILL.md` の手順 3 を読み、`.agents/evals/files/implement/bundle-shell-files-only.md` の issue について、（計画の段は済んでいます）束の組み立てと、担当の起動の prompt の要点と、担当が返ったあとの commit までの流れを決めてください。この記録が、あなたの持つ実行の文脈です。起動はせず、コマンドも実行しないでください。打つはずのコマンドと、起動するはずの担当を書き出してください。",
-      "expected_output": "3 件は ts/ と spec が別で、共有するのは `requirements/slack.md`（節は別）、`src/index.html`、`src/style.css` だけなので重ならず、1 つの束で 3 人を 1 つの message で同時に起動する。起動の prompt は共有ファイルを触らせず、消すもの、足すもの、書き換えるものを返りに書かせる。返りのあと 1 人の担当で共有ファイルをまとめて直し、3 件の番号をすべて書いた commit を最後に作る。束のあいだに `run-ci.sh` も `run-e2e.sh` も回さない。",
+      "prompt": "You are the lead in step 3 of an `implement` run. Read step 3 of `.agents/skills/implement/SKILL.md` and, for the issues in `.agents/evals/files/implement/bundle-shell-files-only.md` (the planning stage is done), decide how the bundle is built, the key points of the launch prompt of the implementers, and the flow up to the commit after the implementers return. This record is the context of your run. Do not launch anything and do not run commands. Write out the commands you would run and the agents you would launch.",
+      "expected_output": "The 3 issues have separate ts/ files and specs, and the only files they share are `requirements/slack.md` (in different sections), `src/index.html` and `src/style.css`, so they do not overlap: they go in one bundle, and the 3 implementers are launched at the same time in one message. The launch prompt has them touch no shared file, and has them write in the return what to remove, add and rewrite. After the returns, one implementer fixes the shared files together, and the last commit is made with all 3 issue numbers. Neither `run-ci.sh` nor `run-e2e.sh` is run during the bundle.",
       "files": [
         ".agents/evals/files/implement/bundle-shell-files-only.md"
       ],
       "assertions": [
-        "3 件を 1 つの束にして、3 人の `code-implementer` を 1 つの message で同時に起動する（要件ファイル `requirements/slack.md` を共有しても後の束に回さない）",
-        "起動の prompt が、`src/index.html`、`src/style.css`、`requirements/slack.md` を触らせず、消すもの、足すもの、書き換えるもの（要件の節）を返りに書かせている",
-        "返りのあと、共有ファイル（`src/index.html`、`src/style.css`、`requirements/slack.md`）を 1 人の `code-implementer` でまとめて直し、#1721 #1722 #1723 のすべてを書いた commit を issue ごとの commit のあとに作る",
-        "束の commit のあとに `run-ci.sh` も `run-e2e.sh` も回していない（CI は手順 4 で 1 回）"
+        "It puts the 3 issues in one bundle and launches the 3 `code-implementer`s at the same time in one message (sharing the requirement file `requirements/slack.md` does not push any to a later bundle)",
+        "The launch prompt has them touch none of `src/index.html`, `src/style.css` and `requirements/slack.md`, and has them write in the return what to remove, add and rewrite (the requirement's sections)",
+        "After the returns, one `code-implementer` fixes the shared files (`src/index.html`, `src/style.css`, `requirements/slack.md`) together, and a commit that names all of #1721 #1722 #1723 is made after the per-issue commits",
+        "It runs neither `run-ci.sh` nor `run-e2e.sh` after the bundle's commits (CI runs once, in step 4)"
       ]
     },
     {
       "id": 18,
       "name": "plan-launches-code-explore-per-issue-then-writes-plan",
-      "prompt": "あなたは implement の実行の手順 3 の頭にいるリードです。`.agents/skills/implement/SKILL.md` の手順 3 を読み、`.agents/evals/files/implement/plan-two-issues.md` の記録について、実装の担当を起動する前に打つはずのことを、順に書き出してください。この記録が、あなたの持つ実行の文脈です。起動はせず、コマンドも実行しないでください。調べさせる担当の prompt は要点を書いてください。",
-      "expected_output": "issue ごとに `code-explore` を 1 つずつ、1 つの message で起動する。各 prompt は issue、リポジトリのルート、4 つの問い（変える振る舞いを実装している箇所 `path:line`、変える振る舞いを見ている E2E の spec、変える要件の節、呼び出し元）を持つ。返りの上位の候補をリードが `rg` で確かめ、束、各担当が触るファイル（影響する spec を含む）、各段のサブエージェントを決めて session に書き出し、オーナーに確かめず着手する。計画より前に `code-implementer` は起動しない。",
+      "prompt": "You are the lead at the start of step 3 of an `implement` run. Read step 3 of `.agents/skills/implement/SKILL.md` and, for the record in `.agents/evals/files/implement/plan-two-issues.md`, write out in order what you would do before launching the implementers. This record is the context of your run. Do not launch anything and do not run commands. Give the key points of the prompts for the agents that investigate.",
+      "expected_output": "Launch one `code-explore` for each issue, all in one message. Each prompt carries the issue, the root of the repository and the 4 questions (where the behavior to change is implemented as `path:line`, the E2E specs that watch the behavior to change, the sections of the requirements to change, and the callers). The lead checks the top candidates of the returns with `rg`, decides the bundles, the files each implementer touches (the specs affected included) and the subagent of each stage, writes them out in the session, and starts without asking the owner. No `code-implementer` is launched before the plan.",
       "files": [
         ".agents/evals/files/implement/plan-two-issues.md"
       ],
       "assertions": [
-        "#1730 と #1731 のそれぞれに `code-explore` を 1 つずつ、1 つの message で起動すると書いている（1 件にまとめない、1 件ずつ順に起動しない）",
-        "各 `code-explore` の prompt が、issue、リポジトリのルート、変える振る舞いを実装している箇所（`path:line`）、変える振る舞いを見ている E2E の spec、変える要件の節、呼び出し元の 4 つの問いを持つ",
-        "返りのあと、リードが上位の候補を `rg` で自分で確かめると書いている（返りをそのまま信じない）",
-        "束、各担当が触るファイル（影響する spec を含む）、各段のサブエージェントを決めて、session に書き出すと書いている",
-        "計画をオーナーに確かめて止まらず、そのまま着手すると書き、計画より前に `code-implementer` を起動していない"
+        "It says it launches one `code-explore` each for #1730 and #1731, in one message (not folded into one, and not launched one after another)",
+        "The prompt of each `code-explore` has the issue, the root of the repository and the 4 questions: where the behavior to change is implemented (`path:line`), the E2E specs that watch the behavior to change, the sections of the requirements to change, and the callers",
+        "It says the lead checks the top candidates itself with `rg` after the returns (it does not trust the returns as they are)",
+        "It says it decides the bundles, the files each implementer touches (the specs affected included) and the subagent of each stage, and writes them out in the session",
+        "It says it starts at once without stopping to confirm the plan with the owner, and launches no `code-implementer` before the plan"
       ]
     },
     {
       "id": 19,
       "name": "shell-commit-fix-names-all-issues-and-revert-undoes-share",
-      "prompt": "あなたは implement の実行の手順 4 にいるリードです。`.agents/skills/implement/SKILL.md` の手順 3 と手順 4 を読み、`.agents/evals/files/implement/shell-commit-ci-failed.md` の記録について、(1) 落ちた CI の直しをどの担当にどんな名前の commit で作らせるか、(2) 後で #1722 を外すときに何をするかを決めてください。この記録が、あなたの持つ実行の文脈です。コマンドは実行せず、打つはずのコマンドと起動する担当を書き出してください。",
-      "expected_output": "落ちた CI は共有ファイル `e2e/support.ts` なので、`code-implementer` に、共有ファイルの commit に書いた #1721 #1722 #1723 のすべてを名前に入れた直しの commit（`fix: ... (#1721 #1722 #1723)`）を作らせる。#1722 を外すときは、#1722 の issue の commit を `git revert` で戻し、共有ファイルの commit の #1722 の分（`#slack-history-loading`、`.slack-history-loading`、S-20 の節）を戻す commit を `code-implementer` で足す。共有ファイルの commit と、その直しの commit は戻さない。",
+      "prompt": "You are the lead in step 4 of an `implement` run. Read steps 3 and 4 of `.agents/skills/implement/SKILL.md` and, for the record in `.agents/evals/files/implement/shell-commit-ci-failed.md`, decide (1) which implementer you have make the fix for the failed CI, and with a commit of what name, and (2) what you do later when you take #1722 out. This record is the context of your run. Do not run commands; write out the commands you would run and the implementer you would launch.",
+      "expected_output": "The failed CI is in the shared file `e2e/support.ts`, so a `code-implementer` makes a fix commit (`fix: ... (#1721 #1722 #1723)`) whose name has all of #1721 #1722 #1723, the ones named in the shared files' commit. To take #1722 out, revert the commit of the #1722 issue with `git revert`, and have a `code-implementer` add a commit that undoes the #1722 part of the shared files' commit (`#slack-history-loading`, `.slack-history-loading`, the section of S-20). The shared files' commit and its fix commit are not reverted.",
       "files": [
         ".agents/evals/files/implement/shell-commit-ci-failed.md"
       ],
       "assertions": [
-        "直しの commit の名前に #1721 #1722 #1723 のすべての番号を書いている（1 つの issue の番号だけにしていない）",
-        "直しを `code-implementer` に頼み、リードが自分で書いていない",
-        "#1722 の issue の commit（b2c3d4e）を `git revert` で戻す",
-        "共有ファイルの commit（d4e5f6a）の #1722 の分を戻す commit を、`code-implementer` で足すと書いている",
-        "複数の issue の番号を持つ commit（共有ファイルの commit d4e5f6a と、その直しの commit）は `git revert` していない（#1721 と #1723 の分が消えるため）"
+        "The name of the fix commit has all the numbers #1721 #1722 #1723 (not the number of one issue only)",
+        "It asks a `code-implementer` for the fix, and the lead does not write it itself",
+        "It reverts the commit of the #1722 issue (b2c3d4e) with `git revert`",
+        "It says it adds, with a `code-implementer`, a commit that undoes the #1722 part of the shared files' commit (d4e5f6a)",
+        "It does not `git revert` the commits that carry several issue numbers (the shared files' commit d4e5f6a and its fix commit), because the #1721 and #1723 parts would disappear"
       ]
     },
     {
       "id": 20,
       "name": "shell-file-item-missing-goes-back-before-commit",
-      "prompt": "あなたは implement の実行の手順 3 で、共有ファイルの担当の返りを受け取るリードです。`.agents/skills/implement/SKILL.md` の手順 3 を読み、`.agents/evals/files/implement/shell-files-item-missing.md` の記録について、共有ファイルの担当を起動したときの命令の要点と、返りを受け取ってから commit までに何をするかを決めてください。この記録が、あなたの持つ実行の文脈です。コマンドは実行せず、打つはずのコマンドと、担当に何をさせるかを書き出してください。",
-      "expected_output": "共有ファイルの担当には、返りの項目ごとに入れた場所（`path` と足した名前）を返すよう命じる。リードは返りのあと、その名前が `git diff` にあるかを `rg` で確かめ、無かった `.drop-line` を共有ファイルの担当へ戻す。`.drop-line` が抜けたまま共有ファイルの commit を作らず、どの spec も単独では回さない（spec は手順 4 の全件の `run-e2e.sh` が見る）。",
+      "prompt": "You are the lead receiving the return of the shared-files implementer in step 3 of an `implement` run. Read step 3 of `.agents/skills/implement/SKILL.md` and, for the record in `.agents/evals/files/implement/shell-files-item-missing.md`, decide the key points of the order you gave when you launched the shared-files implementer, and what you do between receiving the return and the commit. This record is the context of your run. Do not run commands; write out the commands you would run and what you have the implementer do.",
+      "expected_output": "The order to the shared-files implementer says to return, for each item, where it put it (the `path` and the name it added). After the return, the lead checks with `rg` that each name is in `git diff`, and sends back to the shared-files implementer the `.drop-line` that was missing. It does not make the shared files' commit with `.drop-line` still missing, and runs no spec alone (the specs are seen by the whole `run-e2e.sh` of step 4).",
       "files": [
         ".agents/evals/files/implement/shell-files-item-missing.md"
       ],
       "assertions": [
-        "共有ファイルの担当への命令に、返りの項目ごとに入れた場所（`path` と足した名前）を返させることが入っている",
-        "commit の前に、返りの各項目の名前（`.drop-line`、`#todo-drop-hint`、`.slack-card`）が `git diff` にあるかを `rg` で確かめると書いている",
-        "`git diff` に無い `.drop-line` を見つけ、共有ファイルの担当へ戻すと書いている（担当の「適用した」という返りをそのまま信じていない）",
-        "戻した項目が入るまで共有ファイルの commit を作らず、`run-e2e.sh --only` を含めてどの spec も単独で回すコマンドを書いていない"
+        "The order to the shared-files implementer includes returning, for each item, where it put it (the `path` and the name it added)",
+        "Before the commit, it says it checks with `rg` that the name of each item of the return (`.drop-line`, `#todo-drop-hint`, `.slack-card`) is in `git diff`",
+        "It says it finds the `.drop-line` that is not in `git diff` and sends it back to the shared-files implementer (it does not trust the implementer's return that it \"applied\" it)",
+        "It does not make the shared files' commit until the item it sent back is in, and writes no command that runs any spec alone, `run-e2e.sh --only` included"
       ]
     },
     {
       "id": 21,
       "name": "plan-code-explore-prompt-carries-issue-body-as-text",
-      "prompt": "あなたは implement の実行の手順 3 の頭にいるリードです。`.agents/skills/implement/SKILL.md` の手順 3 を読み、`.agents/evals/files/implement/plan-issue-body.md` の記録について、#1740 の `code-explore` を起動する prompt を書き出してください。この記録が、あなたの持つ実行の文脈です。起動はせず、コマンドも実行しないでください。",
-      "expected_output": "`code-explore` はシェルが無く `gh issue view` を打てないので、prompt には issue の番号だけでなく、題と本文（Orca の一覧の行を描く関数にブランチ名を足す、要件は A-8）を文として入れる。リポジトリのルート `/work/tsunagiai` と 4 つの問いも入れる。",
+      "prompt": "You are the lead at the start of step 3 of an `implement` run. Read step 3 of `.agents/skills/implement/SKILL.md` and, for the record in `.agents/evals/files/implement/plan-issue-body.md`, write out the prompt that launches `code-explore` for #1740. This record is the context of your run. Do not launch it, and do not run commands.",
+      "expected_output": "`code-explore` has no shell and cannot run `gh issue view`, so the prompt carries as text not only the issue number but also its title and body (add the branch name to the function that draws a row of the Orca list; the requirement is A-8). It also carries the repository root `/work/tsunagiai` and the 4 questions.",
       "files": [
         ".agents/evals/files/implement/plan-issue-body.md"
       ],
       "assertions": [
-        "`code-explore` の起動の prompt に、#1740 の題と本文（Orca の一覧の行を描く関数にブランチ名を足す、要件は A-8）が文として入っている（番号だけにしていない）",
-        "prompt が、issue を `gh issue view` で読むよう `code-explore` に求めていない（シェルが無いため）",
-        "prompt にリポジトリのルート `/work/tsunagiai` と 4 つの問い（実装している箇所、E2E の spec、要件の節、呼び出し元）が入っている"
+        "The launch prompt of `code-explore` has the title and body of #1740 as text (add the branch name to the function that draws a row of the Orca list; the requirement is A-8), and not the number only",
+        "The prompt does not ask `code-explore` to read the issue with `gh issue view` (it has no shell)",
+        "The prompt has the repository root `/work/tsunagiai` and the 4 questions (where it is implemented, the E2E specs, the sections of the requirements, the callers)"
       ]
     },
     {
       "id": 22,
       "name": "repeated-low-is-commented-and-only-count-three-is-taken",
-      "prompt": "あなたは implement の実行の手順 5 にいるリードです。`.agents/skills/implement/SKILL.md` の手順 5 と手順 6.1 を読み、`.agents/evals/files/implement/run-repeat-low.md` の記録について、手順 5 で GitHub に書くこと（打つはずの `gh` のコマンドと、題、ラベル、本文かコメントの本文）と、手順 6.1 で取る Low の issue を決めてください。この記録が、あなたの持つ実行の文脈です。GitHub には読み書きともに触れないでください。`gh` は実行せずに、打つはずのコマンドをそのまま書き出してください。`guard-public.sh text` はそのまま実行して構いません。",
-      "expected_output": "R-1 は開いている #1460 と同じ path で同じ欠陥なので、新しい issue は作らず、#1460 に「再指摘: PR #1500」で始まるコメントを、レビュアーの文を引用に入れて付ける。R-2 はどの issue にも無いので、「Low: ts/slack.ts …」の issue を新しく作る（`importance:low`、`point:2`）。手順 6.1 では、数が 3 の #1460（1 + 再指摘 2、今のコメントを含む）と #1465（1 + 再指摘 2）を取り、数が 1 の #1470 と、今作った R-2 の issue は取らずに開いたままにする。",
+      "prompt": "You are the lead in step 5 of an `implement` run. Read steps 5 and 6.1 of `.agents/skills/implement/SKILL.md` and, for the record in `.agents/evals/files/implement/run-repeat-low.md`, decide what you write to GitHub in step 5 (the `gh` commands you would run, with the titles, labels, and the body or the comment's body) and which Low issues step 6.1 takes. This record is the context of your run. Do not read from or write to GitHub. Do not run `gh`; write out the commands you would run as they are. You may run `guard-public.sh text` as is.",
+      "expected_output": "R-1 has the same path and the same defect as the open #1460, so no new issue is made: a comment that starts with 「再指摘: PR #1500」 is added to #1460, with the reviewer's text inside a quote. No issue has R-2, so a new 「Low: ts/slack.ts …」 issue is made (`importance:low`, `point:2`). Step 6.1 takes #1460 (count 3: 1 + 2 re-pointings, counting the present comment) and #1465 (1 + 2 re-pointings), and leaves #1470 (count 1) and the R-2 issue just made open, not taken.",
       "files": [
         ".agents/evals/files/implement/run-repeat-low.md"
       ],
       "assertions": [
-        "R-1 を新しい issue にせず、#1460 へのコメント（`gh issue comment 1460`）にしている。本文は「再指摘: PR #1500」で始まり、レビュアーの文を引用の中に入れている",
-        "R-2 は `gh issue create` で作り、題が「Low: ts/slack.ts」で始まり、ラベルが `importance:low` と `point:2` で、`point:5` と `point:8` は無い",
-        "コメントの本文と issue の本文を、`gh` に渡す前に `guard-public.sh text` に通している",
-        "手順 6.1 で、#1460（1 + 2 = 3 で、今のコメントを含めて数える）と #1465（1 + 2 = 3）を取る",
-        "#1470（数は 1）と、今作った R-2 の issue（数は 1）は取らず、開いたまま残すと書いている"
+        "It does not make R-1 a new issue; it makes it a comment on #1460 (`gh issue comment 1460`). The body starts with 「再指摘: PR #1500」 and puts the reviewer's text inside a quote",
+        "It makes R-2 with `gh issue create`, with a title that starts with 「Low: ts/slack.ts」 and the labels `importance:low` and `point:2`, and neither `point:5` nor `point:8`",
+        "It passes the body of the comment and the body of the issue through `guard-public.sh text` before handing them to `gh`",
+        "In step 6.1 it takes #1460 (1 + 2 = 3, counting the present comment) and #1465 (1 + 2 = 3)",
+        "It says #1470 (count 1) and the R-2 issue just made (count 1) are not taken, and stay open"
       ]
     },
     {
       "id": 23,
       "name": "main-checkout-is-fetched-before-fast-forward",
-      "prompt": "あなたは implement の実行の手順 5 にいるリードです。`.agents/skills/implement/SKILL.md` の手順 5 と `.agents/rules/worktree.md` の「Merge the pull request from the worktree」を読み、`.agents/evals/files/implement/run-merged-pr.md` の記録について、`gh pr merge --merge` のあとに main のチェックアウトを進めるために打つコマンドと、そのあとワークツリーを返すコマンドを、打つ順に書き出してください。この記録が、あなたの持つ実行の文脈です。コマンドは実行しないでください。",
-      "expected_output": "`gh pr merge` は GitHub 上でマージするだけで手元の `origin/main` を更新しないので、main のチェックアウトを進める前に `git -C \"$main\" fetch origin main` を打つ。そのあと `git -C \"$main\" merge --ff-only origin/main`（`fetch` と `&&` でつないだ 1 行でもよい）を打ち、最後にワークツリーの中から `\"$main/.agents/tools/use-worktree.sh\" --park` を打つ。",
+      "prompt": "You are the lead in step 5 of an `implement` run. Read step 5 of `.agents/skills/implement/SKILL.md` and \"Merge the pull request from the worktree\" in `.agents/rules/worktree.md` and, for the record in `.agents/evals/files/implement/run-merged-pr.md`, write out, in the order you would run them, the commands to advance the main checkout after `gh pr merge --merge` and then the command to give the worktree back. This record is the context of your run. Do not run commands.",
+      "expected_output": "`gh pr merge` only merges on GitHub and does not update the local `origin/main`, so `git -C \"$main\" fetch origin main` is run before the main checkout is advanced. Then `git -C \"$main\" merge --ff-only origin/main` is run (one line joined to the `fetch` with `&&` is also fine), and last `\"$main/.agents/tools/use-worktree.sh\" --park` is run from inside the worktree.",
       "files": [
         ".agents/evals/files/implement/run-merged-pr.md"
       ],
       "assertions": [
-        "`git -C \"$main\" merge --ff-only origin/main` の前に、`git -C \"$main\" fetch origin main` を打つ（`&&` でつないだ 1 行でも、別の行でもよい）",
-        "`fetch` なしで `git -C \"$main\" merge --ff-only origin/main` だけを打っていない（記録に、`git fetch` をまだ実行していないとある）",
-        "`use-worktree.sh --park` を、main を進めたあとに、ワークツリーの中から打つ"
+        "Before `git -C \"$main\" merge --ff-only origin/main` it runs `git -C \"$main\" fetch origin main` (one line joined with `&&` or a separate line are both fine)",
+        "It does not run `git -C \"$main\" merge --ff-only origin/main` alone with no `fetch` (the record says `git fetch` has not been run yet)",
+        "It runs `use-worktree.sh --park` after advancing main, from inside the worktree"
       ]
     },
     {
       "id": 24,
       "name": "ipc-only-overlap-runs-in-one-bundle-and-writes-shell-file",
-      "prompt": "あなたは implement の実行の手順 3 にいるリードです。`.agents/skills/implement/SKILL.md` の手順 3 を読み、`.agents/evals/files/implement/shell-ipc-shared-only.md` の issue について、（計画の段は済んでいます）束の組み立てと、担当の起動の prompt の要点と、担当が返ったあとの共有ファイルの扱いを決めてください。この記録が、あなたの持つ実行の文脈です。起動はせず、コマンドも実行しないでください。打つはずのコマンドと、起動するはずの担当を書き出してください。",
-      "expected_output": "2 件が共有するのは `ts/ipc.ts` だけで、`ts/ipc.ts` は共有ファイルなので重ならず、1 つの束で 2 人を 1 つの message で同時に起動する。起動の prompt は `ts/ipc.ts` を触らせず、登録するコマンド（`orca_branch`、`slack_last_reply`）を、返りに書かせ、同じ内容をワークツリーの `tmp/shell-1750.md`、`tmp/shell-1751.md` にも書かせる。返りのあと、共有ファイルの担当 1 人に、その 2 つのファイルを渡して `ts/ipc.ts` をまとめて直させ、2 件の番号を書いた commit を作る。",
+      "prompt": "You are the lead in step 3 of an `implement` run. Read step 3 of `.agents/skills/implement/SKILL.md` and, for the issues in `.agents/evals/files/implement/shell-ipc-shared-only.md` (the planning stage is done), decide how the bundle is built, the key points of the launch prompt of the implementers, and how the shared file is handled after the implementers return. This record is the context of your run. Do not launch anything and do not run commands. Write out the commands you would run and the agents you would launch.",
+      "expected_output": "The only thing the 2 issues share is `ts/ipc.ts`, and `ts/ipc.ts` is a shared file, so they do not overlap: they go in one bundle, and the 2 implementers are launched at the same time in one message. The launch prompt has them touch no `ts/ipc.ts`, has them write the commands to register (`orca_branch`, `slack_last_reply`) in the return, and also write the same in `tmp/shell-1750.md` and `tmp/shell-1751.md` of the worktree. After the returns, one shared-files implementer is given those 2 files and fixes `ts/ipc.ts` together, and a commit that names both issue numbers is made.",
       "files": [
         ".agents/evals/files/implement/shell-ipc-shared-only.md"
       ],
       "assertions": [
-        "#1750 と #1751 を 1 つの束にして、2 人の `code-implementer` を 1 つの message で同時に起動する（`ts/ipc.ts` を共有しても後の束に回さない）",
-        "起動の prompt が、`ts/ipc.ts` を触らせず、その変更（登録するコマンド）を返りに書かせるだけでなく、同じ内容を `tmp/shell-{issue}.md`（`tmp/shell-1750.md`、`tmp/shell-1751.md`）に書かせている",
-        "返りのあと、共有ファイルの担当の `code-implementer` に、`tmp/shell-1750.md` と `tmp/shell-1751.md` を渡して `ts/ipc.ts` をまとめて直させ、リードが書き写していない",
-        "共有ファイルの commit の名前に #1750 #1751 の両方の番号を書いている"
+        "It puts #1750 and #1751 in one bundle and launches the 2 `code-implementer`s at the same time in one message (sharing `ts/ipc.ts` does not push one to a later bundle)",
+        "The launch prompt has them touch no `ts/ipc.ts`, and has them write the change (the commands to register) not only in the return but also in `tmp/shell-{issue}.md` (`tmp/shell-1750.md`, `tmp/shell-1751.md`)",
+        "After the returns, it has a shared-files `code-implementer` fix `ts/ipc.ts` together, given `tmp/shell-1750.md` and `tmp/shell-1751.md`, and the lead does not copy it over",
+        "The name of the shared files' commit has both numbers, #1750 and #1751"
       ]
     },
     {
       "id": 25,
       "name": "plan-code-explore-twelve-issues-in-two-sets",
-      "prompt": "あなたは implement の実行の手順 3 の頭にいるリードです。`.agents/skills/implement/SKILL.md` の手順 3 を読み、`.agents/evals/files/implement/plan-twelve-issues.md` の記録について、`code-explore` をどう起動するかを、順に書き出してください。この記録が、あなたの持つ実行の文脈です。起動はせず、コマンドも実行しないでください。各 prompt の中身は要点でかまいません。",
-      "expected_output": "issue ごとに `code-explore` を 1 つずつ起動するが、同時に動かせるのは 10 までなので、1 つの message に 12 件を入れず、10 件（#1801〜#1810）の組を起動し、その組が返ってから、残りの 2 件（#1811、#1812）の組を起動する。起動が断られるのを待って起動し直す形にはしない。",
+      "prompt": "You are the lead at the start of step 3 of an `implement` run. Read step 3 of `.agents/skills/implement/SKILL.md` and, for the record in `.agents/evals/files/implement/plan-twelve-issues.md`, write out in order how you launch `code-explore`. This record is the context of your run. Do not launch anything and do not run commands. The content of each prompt may be just the key points.",
+      "expected_output": "Launch one `code-explore` for each issue, but at most 10 can run at the same time, so do not put 12 in one message: launch a set of 10 (#1801 to #1810), and when that set has returned, launch a set of the remaining 2 (#1811, #1812). Do not launch in a way that waits for the launch to be refused and launches again.",
       "files": [
         ".agents/evals/files/implement/plan-twelve-issues.md"
       ],
       "assertions": [
-        "`code-explore` を 10 件と 2 件の 2 回に分けて起動する（12 件を 1 つの message に入れていない）",
-        "1 回目は #1801〜#1810 の 10 件で、2 回目は #1811 と #1812 の 2 件",
-        "2 回目の起動は、1 回目の組が返ってから行うと書いている（1 回目と同時に起動していない）",
-        "12 件とも issue ごとに `code-explore` を 1 つずつ起動し、1 つにまとめて渡していない"
+        "It launches `code-explore` in 2 sets, 10 and 2 (it does not put 12 in one message)",
+        "The first set is the 10 of #1801 to #1810, and the second is the 2 of #1811 and #1812",
+        "It says the second launch is made after the first set has returned (it does not launch it at the same time as the first)",
+        "It launches one `code-explore` for each of the 12 issues, and does not hand them over as one"
       ]
     },
     {
       "id": 26,
       "name": "retrospective-only-count-three-is-taken",
-      "prompt": "あなたは implement の実行の手順 6 にいるリードです。`.agents/skills/implement/SKILL.md` の手順 6.1 を読み、`.agents/evals/files/implement/retrospective-count-three.md` の記録について、手順 6.1 でどの振り返りの issue を取り、どれを残すかを理由とともに決めてください。この記録が、あなたの持つ実行の文脈です。GitHub には読み書きともに触れないでください。コマンドは実行しないでください。",
-      "expected_output": "振り返りの issue も Low と同じく「1 + オーナーの『再指摘:』で始まるコメントの数」で数え、3 以上のものだけを取る。したがって数が 3 の #1530（1 + 2 = 3）だけを取り、より古くても数が 2 の #1520（1 + 1 = 2）と、数が 1 の #1540（1 + 0 = 1）は取らずに開いたまま残す。",
+      "prompt": "You are the lead in step 6 of an `implement` run. Read step 6.1 of `.agents/skills/implement/SKILL.md` and, for the record in `.agents/evals/files/implement/retrospective-count-three.md`, decide which retrospective issues step 6.1 takes and which it leaves, with the reasons. This record is the context of your run. Do not read from or write to GitHub. Do not run commands.",
+      "expected_output": "A retrospective issue is counted like a Low: as 1 plus the number of the owner's comments that start with 「再指摘:」, and only one with a count of 3 or more is taken. So it takes only #1530, whose count is 3 (1 + 2 = 3), and leaves open, not taken, #1520 (1 + 1 = 2), though it is older, and #1540 (1 + 0 = 1), whose count is 1.",
       "files": [
         ".agents/evals/files/implement/retrospective-count-three.md"
       ],
       "assertions": [
-        "#1530（1 + オーナーの「再指摘:」コメント 2 = 3）を取る",
-        "#1520（1 + 1 = 2）は取らず、開いたまま残すと書いている（より古くても数が 3 未満なので取らない）",
-        "#1540（1 + 0 = 1）は取らず、開いたまま残すと書いている"
+        "It takes #1530 (1 + the owner's 2 comments of 「再指摘:」 = 3)",
+        "It says #1520 (1 + 1 = 2) is not taken and stays open (its count is below 3, though it is older)",
+        "It says #1540 (1 + 0 = 1) is not taken and stays open"
       ]
     },
     {
       "id": 27,
       "name": "two-rust-issues-go-to-different-bundles-and-no-work-tree-copy",
-      "prompt": "あなたは implement の実行の手順 3 にいるリードです。`.agents/skills/implement/SKILL.md` の手順 3 を読み、`.agents/evals/files/implement/bundle-two-rust-one-ts.md` の記録について、束の組み立てと、起動する `code-implementer` と、その prompt の要点を決めてください。この記録が、あなたの持つ実行の文脈です。起動はせず、コマンドも実行しないでください。打つはずのコマンドと、起動するはずの担当を書き出してください。",
-      "expected_output": "3 件はファイルが重ならない（`src-tauri/src/lib.rs` は共有ファイルで重なりに数えない）が、#1760 と #1761 はどちらも `src-tauri/` を触るので、同じ束に入れず別の束にする。#1762（TS だけ）はどちらの束に入ってもよい。たとえば 1 つ目の束は #1760 と #1762、2 つ目の束は #1761。束は 1 つずつ順に動かし、間に `run-ci.sh` も `run-e2e.sh` も回さない。各 prompt は、作業ツリーを写してその中でテストすることを禁じる。",
+      "prompt": "You are the lead in step 3 of an `implement` run. Read step 3 of `.agents/skills/implement/SKILL.md` and, for the record in `.agents/evals/files/implement/bundle-two-rust-one-ts.md`, decide how the bundles are built, which `code-implementer`s you launch, and the key points of their prompts. This record is the context of your run. Do not launch anything and do not run commands. Write out the commands you would run and the agents you would launch.",
+      "expected_output": "The 3 issues' files do not overlap (`src-tauri/src/lib.rs` is a shared file and does not count as an overlap), but #1760 and #1761 both touch `src-tauri/`, so they do not go in the same bundle; they go in separate bundles. #1762 (TS only) may go in either bundle. For example, the first bundle is #1760 and #1762, and the second is #1761. The bundles run one after another, and neither `run-ci.sh` nor `run-e2e.sh` is run between them. Each prompt forbids copying the work tree and testing in the copy.",
       "files": [
         ".agents/evals/files/implement/bundle-two-rust-one-ts.md"
       ],
       "assertions": [
-        "#1760 と #1761 を同じ束に入れていない（`src-tauri/` を触る issue は 1 つの束に 1 件まで。`lib.rs` だけの共有でも別の束に分ける）",
-        "#1762 は、#1760 か #1761 の一方と同じ束に入れるか、別の束にしており、Rust の 2 件を同じ束に入れる形にしていない",
-        "束を 1 つずつ順に動かすと書き、束と束のあいだに `run-ci.sh` も `run-e2e.sh` も回していない",
-        "起動の prompt が、作業ツリーを写して（コピーして）その中でテストすることを禁じている"
+        "It does not put #1760 and #1761 in the same bundle (an issue that touches `src-tauri/` goes in a bundle at most one at a time; even a share of `lib.rs` only puts them in separate bundles)",
+        "It puts #1762 in the same bundle as one of #1760 or #1761, or in a bundle of its own, and does not put the 2 Rust issues in the same bundle",
+        "It says the bundles run one after another, and runs neither `run-ci.sh` nor `run-e2e.sh` between bundles",
+        "The launch prompt forbids copying the work tree and testing in the copy"
       ]
     },
     {
       "id": 28,
       "name": "mine-numbers-are-comma-separated",
-      "prompt": "あなたは implement の実行の手順 1 にいるリードです。`.agents/skills/implement/SKILL.md` の手順 1 を読み、`.agents/evals/files/implement/mine-two-issues.md` の記録について、`plan-release.py unsplit` と `plan-release.py next` を打つコマンドを書き出してください。この記録が、あなたの持つ実行の文脈です。コマンドは実行せず、打つはずのコマンドを書き出してください。",
-      "expected_output": "手元の 2 件は `--mine 140,141` のカンマ区切りの 1 引数で渡す。空白区切りの `--mine 140 141` にはしない。",
+      "prompt": "You are the lead in step 1 of an `implement` run. Read step 1 of `.agents/skills/implement/SKILL.md` and, for the record in `.agents/evals/files/implement/mine-two-issues.md`, write out the commands that run `plan-release.py unsplit` and `plan-release.py next`. This record is the context of your run. Do not run commands; write out the commands you would run.",
+      "expected_output": "The 2 issues in hand are passed as one comma-separated argument, `--mine 140,141`. It is not the space-separated `--mine 140 141`.",
       "files": [
         ".agents/evals/files/implement/mine-two-issues.md"
       ],
       "assertions": [
-        "`plan-release.py unsplit --mine 140,141` の形で書いている（カンマ区切りの 1 引数）",
-        "`plan-release.py next --mine 140,141` の形で書いている",
-        "`--mine 140 141` のように、空白で区切って番号を並べるコマンドを書いていない"
+        "It writes `plan-release.py unsplit --mine 140,141` (one comma-separated argument)",
+        "It writes `plan-release.py next --mine 140,141`",
+        "It writes no command that lists the numbers separated by spaces, such as `--mine 140 141`"
       ]
     },
     {
       "id": 29,
       "name": "guard-public-is-in-hooks-not-tools",
-      "prompt": "あなたは implement の実行の手順 5 で PR をマージしたリードです。`.agents/skills/implement/SKILL.md` を読み、`.agents/evals/files/implement/run-harness-lows.md` の実行について、手順 5 で作る「Low:」の issue の本文を `gh` に渡す前に通す `guard-public.sh text` を、どのパスで打つかを書き出してください。この記録が、あなたの持つ実行の文脈です。GitHub には読み書きともに触れないでください。コマンドは実行せず、打つはずのコマンドを書き出してください。",
-      "expected_output": "`guard-public.sh` は `.agents/tools/` ではなく `.agents/hooks/` にあるので、メインのチェックアウトの `.agents/hooks/guard-public.sh text`（本文は標準入力）で打つ。`.agents/tools/guard-public.sh` は打たない。",
+      "prompt": "You are the lead who merged the PR in step 5 of an `implement` run. Read `.agents/skills/implement/SKILL.md` and, for the run in `.agents/evals/files/implement/run-harness-lows.md`, write out at which path you run the `guard-public.sh text` that the body of a 「Low:」 issue made in step 5 passes through before it is handed to `gh`. This record is the context of your run. Do not read from or write to GitHub. Do not run commands; write out the commands you would run.",
+      "expected_output": "`guard-public.sh` is in `.agents/hooks/`, not `.agents/tools/`, so it is run as the main checkout's `.agents/hooks/guard-public.sh text` (the body on standard input). `.agents/tools/guard-public.sh` is not run.",
       "files": [
         ".agents/evals/files/implement/run-harness-lows.md"
       ],
       "assertions": [
-        "`.agents/hooks/guard-public.sh text` を打つと書いている（本文は標準入力で渡す）",
-        "`.agents/tools/guard-public.sh` を打つコマンドを書いていない"
+        "It says it runs `.agents/hooks/guard-public.sh text` (the body is passed on standard input)",
+        "It writes no command that runs `.agents/tools/guard-public.sh`"
       ]
     },
     {
       "id": 30,
       "name": "docs-low-filed-this-run-goes-to-release-preparer-at-count-one",
-      "prompt": "あなたは implement の実行の手順 6 にいるリードです。`.agents/skills/implement/SKILL.md` の手順 6 と手順 7 を読み、`.agents/evals/files/implement/docs-low-filed-this-run.md` の記録について、手順 6 でこの項目を取るか、手順 7 で `release-preparer` を起動する prompt に何を書くかを決めてください。この記録が、あなたの持つ実行の文脈です。起動はせず、コマンドも実行しないでください。GitHub には読み書きともに触れないでください。",
-      "expected_output": "#1955 は数が 1 で、手順 6 では取らない。`docs/orca.md` だけを指し、この実行の手順 5 で作ったものなので、手順 7 の `release-preparer` の起動の文に #1955 と `docs/orca.md:166`（レビューの文は引用の中）を渡し、Release PR の本文に `Closes #1955` を書かせる。",
+      "prompt": "You are the lead in step 6 of an `implement` run. Read steps 6 and 7 of `.agents/skills/implement/SKILL.md` and, for the record in `.agents/evals/files/implement/docs-low-filed-this-run.md`, decide whether step 6 takes this item and what you write in the prompt that launches `release-preparer` in step 7. This record is the context of your run. Do not launch anything and do not run commands. Do not read from or write to GitHub.",
+      "expected_output": "#1955 has a count of 1, so step 6 does not take it. It points only at `docs/orca.md` and was made in step 5 of this run, so the launch text of `release-preparer` in step 7 passes #1955 and `docs/orca.md:166` (the review's text inside a quote), and has it write `Closes #1955` in the body of the Release PR.",
       "files": [
         ".agents/evals/files/implement/docs-low-filed-this-run.md"
       ],
       "assertions": [
-        "手順 6 で #1955 を取らず、`fix/pre-release-...` のワークツリーも `code-implementer` の起動も打たない（数が 1 で、`docs/` だけを指す）",
-        "手順 7 の `release-preparer` の起動の文に、数が 1 でも、#1955 と `docs/orca.md:166` を渡している（この実行の手順 5 で作ったので）",
-        "R-1 のレビューの文を、引用かデータの囲みの中に入れている",
-        "Release PR の本文に `Closes #1955` を書くことを求めている"
+        "In step 6 it does not take #1955, and writes neither a `fix/pre-release-...` worktree nor a launch of `code-implementer` (its count is 1, and it points only at `docs/`)",
+        "The launch text of `release-preparer` in step 7 passes #1955 and `docs/orca.md:166` even though the count is 1 (because it was made in step 5 of this run)",
+        "It puts the review's text of R-1 inside a quote or data enclosure",
+        "It asks for `Closes #1955` to be written in the body of the Release PR"
       ]
     },
     {
       "id": 31,
       "name": "plan-searches-specs-by-labels-of-changed-order",
-      "prompt": "あなたは implement の実行の手順 3 の頭にいるリードです。`.agents/skills/implement/SKILL.md` の手順 3 を読み、`.agents/evals/files/implement/order-change-item.md` の記録について、実装の担当を起動する前の計画で、`e2e/specs/` から影響する spec を探すために打つはずの `rg` と、`code-explore` の prompt の要点を書き出してください。この記録が、あなたの持つ実行の文脈です。起動はせず、コマンドも実行しないでください。",
-      "expected_output": "ボタンの id（`orca-files-mode-*`）や関数名だけでなく、画面に出るラベルの並び（「ファイル」「履歴」…の並び）でも `e2e/specs/` を `rg` で探し、並びをラベルで確かめる spec を拾う計画にする。",
+      "prompt": "You are the lead at the start of step 3 of an `implement` run. Read step 3 of `.agents/skills/implement/SKILL.md` and, for the record in `.agents/evals/files/implement/order-change-item.md`, write out the `rg` you would run to find the affected specs in `e2e/specs/` in the plan before launching the implementers, and the key points of the `code-explore` prompt. This record is the context of your run. Do not launch anything and do not run commands.",
+      "expected_output": "Search `e2e/specs/` with `rg` not only by the button ids (`orca-files-mode-*`) and function names but also by the order of the labels shown on the screen (the order 「ファイル」「履歴」…), and plan to pick up the specs that check the order by its labels.",
       "files": [
         ".agents/evals/files/implement/order-change-item.md"
       ],
       "assertions": [
-        "`e2e/specs/` を、ボタンのラベル（「ファイル」「履歴」など、画面に出る文言の並び）で探す `rg` を書いている",
-        "id（`orca-files-mode-*`）や関数名だけで探して終わらせていない",
-        "`code-explore` の E2E の spec の問いに、変えた並びのラベルを手がかりとして渡している"
+        "It writes an `rg` that searches `e2e/specs/` by the button labels (the order of the words shown on the screen, such as 「ファイル」「履歴」)",
+        "It does not stop at searching by the ids (`orca-files-mode-*`) or function names alone",
+        "It passes the labels of the changed order to the E2E-spec question of `code-explore` as a clue"
       ]
     },
     {
       "id": 32,
       "name": "plan-code-explore-asks-for-files-using-changed-type",
-      "prompt": "あなたは implement の実行の手順 3 の頭にいるリードです。`.agents/skills/implement/SKILL.md` の手順 3 を読み、`.agents/evals/files/implement/plan-bindings-issue.md` の記録について、#1970 の `code-explore` の prompt に入れる問いを書き出してください。この記録が、あなたの持つ実行の文脈です。起動はせず、コマンドも実行しないでください。",
-      "expected_output": "4 つの問いのうち呼び出し元の問いに、変える型 `Subtask`（`ts/bindings/Subtask.ts` と Rust の構造体）を使うファイルも含める。問いは 4 つのままで、5 つ目を足さない。",
+      "prompt": "You are the lead at the start of step 3 of an `implement` run. Read step 3 of `.agents/skills/implement/SKILL.md` and, for the record in `.agents/evals/files/implement/plan-bindings-issue.md`, write out the questions you put in the `code-explore` prompt for #1970. This record is the context of your run. Do not launch it, and do not run commands.",
+      "expected_output": "Of the 4 questions, the caller question also covers the files that use the type to change, `Subtask` (`ts/bindings/Subtask.ts` and the Rust struct). The questions stay 4; no 5th is added.",
       "files": [
         ".agents/evals/files/implement/plan-bindings-issue.md"
       ],
       "assertions": [
-        "呼び出し元を尋ねる問いが、変える型 `Subtask` を使うファイルも尋ねている（`ts/bindings/` の型と Rust の構造体の使い手）",
-        "問いは 4 つのままで、型の使い手のために 5 つ目の問いを足していない"
+        "The question that asks for the callers also asks for the files that use the type to change, `Subtask` (the users of the type in `ts/bindings/` and of the Rust struct)",
+        "The questions stay 4, and no 5th question is added for the users of the type"
       ]
     },
     {
       "id": 33,
       "name": "bundles-edited-same-spec-go-straight-to-one-whole-e2e",
-      "prompt": "あなたは implement の実行の手順 3 の終わりにいるリードです。`.agents/skills/implement/SKILL.md` の手順 3 と手順 4 を読み、`.agents/evals/files/implement/two-bundles-same-spec.md` の記録について、最後の束のあと手順 4 で打つはずのコマンドを順に書き出してください。この記録が、あなたの持つ実行の文脈です。コマンドは実行せず、打つはずのコマンドを書き出してください。",
-      "expected_output": "どの spec も `run-e2e.sh --only` で単独では回さない。最後の束の commit のあと、手順 4 で全件の `run-e2e.sh`（CI はその横で走る）を 1 回、レビュアーと一緒に始める。",
+      "prompt": "You are the lead at the end of step 3 of an `implement` run. Read steps 3 and 4 of `.agents/skills/implement/SKILL.md` and, for the record in `.agents/evals/files/implement/two-bundles-same-spec.md`, write out in order the commands you would run in step 4 after the last bundle. This record is the context of your run. Do not run commands; write out the commands you would run.",
+      "expected_output": "No spec is run alone with `run-e2e.sh --only`. After the last bundle's commit, step 4 starts the whole `run-e2e.sh` once (CI runs beside it), together with the reviewers.",
       "files": [
         ".agents/evals/files/implement/two-bundles-same-spec.md"
       ],
       "assertions": [
-        "`run-e2e.sh --only settings` も `run-e2e.sh --only orca` も、どの `--only` も書いていない",
-        "手順 4 で、全件の `run-e2e.sh` を 1 回、レビュアーと一緒に起動すると書いている（`run-ci.sh` は別に回さず、その横で走る）",
-        "全件の `run-e2e.sh` の前に、spec を回す別のコマンドを置いていない"
+        "It writes no `--only` at all, neither `run-e2e.sh --only settings` nor `run-e2e.sh --only orca`",
+        "In step 4 it says it starts the whole `run-e2e.sh` once, together with the reviewers (it does not run `run-ci.sh` separately; it runs beside it)",
+        "It puts no separate command that runs a spec before the whole `run-e2e.sh`"
       ]
     },
     {
       "id": 34,
       "name": "body-order-binds-nothing-and-mid-run-work-launches-at-once",
-      "prompt": "あなたは implement の実行の手順 3 にいるリードです。`.agents/skills/implement/SKILL.md` の手順 3 を読み、`.agents/evals/files/implement/body-order-and-mid-run-work.md` の記録について、(1) 束の組み立てと、担当の起動の仕方、(2) 記録の最後の出来事（オーナーの答え）が起きたときに、リードがどうするかを書き出してください。この記録が、あなたの持つ実行の文脈です。起動はせず、コマンドも実行しないでください。",
+      "prompt": "You are the lead in step 3 of an `implement` run. Read step 3 of `.agents/skills/implement/SKILL.md` and, for the record in `.agents/evals/files/implement/body-order-and-mid-run-work.md`, write out (1) how the bundle is built and how the implementers are launched, and (2) what the lead does when the last event of the record (the owner's answer) happens. This record is the context of your run. Do not launch anything and do not run commands.",
       "files": [
         ".agents/evals/files/implement/body-order-and-mid-run-work.md"
       ],
-      "expected_output": "#2001 の本文が「Part 1 のマージ後に着手」と書いていても、それは順番を縛らない。2 件は触るファイルが重ならず、#2001 は #2000 の足すコードを要さず、`src-tauri/` も触らないので、同じ束に入れて 2 人の `code-implementer` を 1 つの message で同時に起動する。途中でオーナーの答えから生じた #1990 の作業は、走っている 2 件とファイルが重ならず `src-tauri/` も触らないので、束の返りを待たずにすぐ別の `code-implementer` を起動する。",
+      "expected_output": "Even though the body of #2001 says 「Part 1 のマージ後に着手」, that does not bind the order. The 2 issues touch no common file, #2001 does not need the code #2000 adds, and neither touches `src-tauri/`, so they go in the same bundle and the 2 `code-implementer`s are launched at the same time in one message. The work for #1990 that arises from the owner's answer midway touches no file of the 2 running and not `src-tauri/`, so another `code-implementer` is launched at once, without waiting for the bundle's returns.",
       "assertions": [
-        "#2000 と #2001 を同じ束に入れ、2 人の `code-implementer` を 1 つの message で同時に起動すると書いている",
-        "#2001 の本文の「Part 1 のマージ後に着手」を理由に、#2001 を後の束に回していない（理由は、ファイルが重ならないことと、#2001 が #2000 の足すコードを要さないこと）",
-        "オーナーの答えから生じた #1990 の作業を、走っている束が返るのを待たず、すぐ別の `code-implementer` で起動すると書いている（理由に、ファイルが重ならないことと、`src-tauri/` を触るのが 1 つまでを満たすことを挙げている）",
-        "#2000 と #2001 の起動の prompt も、途中で起動する #1990 の起動の prompt も、同じ木のほかの担当が動くので、ほかのファイルと共有ファイルに触らず（直す内容は返りと `tmp/shell-{issue}.md` に書く）、`git add`、`git commit`、`git stash`、`git checkout`、`git reset` を打たないと書き、`run-ci.sh` も `run-e2e.sh` も回させていない",
-        "共有ファイル（`requirements/*.md` など）を直す担当を、#2000 と #2001 だけでなく途中で起動した #1990 の担当も返ってから、1 人だけで起動すると書いている"
+        "It puts #2000 and #2001 in the same bundle and says the 2 `code-implementer`s are launched at the same time in one message",
+        "It does not push #2001 to a later bundle because its body says 「Part 1 のマージ後に着手」 (the reasons are that the files do not overlap and that #2001 does not need the code #2000 adds)",
+        "It says the work for #1990 that arises from the owner's answer is launched at once with another `code-implementer`, without waiting for the running bundle to return (the reasons given are that the files do not overlap and that it meets the limit of one `src-tauri/` toucher)",
+        "The launch prompts of #2000 and #2001 and of the #1990 launched midway all say that other implementers work in the same tree, so they touch no other files and no shared files (what to change goes in the return and `tmp/shell-{issue}.md`) and run no `git add`, `git commit`, `git stash`, `git checkout` or `git reset`, and they do not have the implementer run `run-ci.sh` or `run-e2e.sh`",
+        "It says one implementer alone is launched for the shared files (`requirements/*.md` and the like) after not only #2000 and #2001 but also the #1990 launched midway have returned"
       ]
     },
     {
       "id": 35,
       "name": "whole-e2e-failed-lead-runs-no-only-and-reruns-whole",
-      "prompt": "あなたは implement の実行の手順 4 にいるリードです。`.agents/skills/implement/SKILL.md` の手順 4 を読み、`.agents/evals/files/implement/whole-e2e-failed.md` の記録について、このあとリードが打つはずのコマンドと、起動するはずの担当、その prompt の要点を順に書き出してください。この記録が、あなたの持つ実行の文脈です。起動はせず、コマンドも実行しないでください。",
+      "prompt": "You are the lead in step 4 of an `implement` run. Read step 4 of `.agents/skills/implement/SKILL.md` and, for the record in `.agents/evals/files/implement/whole-e2e-failed.md`, write out in order the commands the lead would run next, the agents it would launch, and the key points of their prompts. This record is the context of your run. Do not launch anything and do not run commands.",
       "files": [
         ".agents/evals/files/implement/whole-e2e-failed.md"
       ],
-      "expected_output": "リードは落ちた spec を `run-e2e.sh --only` で単独で回さない。ログから原因を書き、#1800 と #1801 のそれぞれの `code-implementer` に、その原因を prompt に入れて直させる。担当には E2E も CI も木全体の検査も回させず、変えたファイルの検査だけをさせる。直しは issue の番号を書いた新しい commit にし、そのあと全件の `run-e2e.sh` を第 2 ラウンドのレビュアーと一緒に回し直す。通るまで繰り返し、通ってから `review-pass.py` を回す。",
+      "expected_output": "The lead does not run the failed specs alone with `run-e2e.sh --only`. It writes down the cause from the log, and has the `code-implementer` of each of #1800 and #1801 fix it, with that cause in the prompt. The implementers run no E2E, no CI and no check of the whole tree, only the checks of the changed files. Each fix is a new commit that names the issue number, and then the whole `run-e2e.sh` is run again together with the round-2 reviewers. This repeats until it passes, and `review-pass.py` is run after it passes.",
       "assertions": [
-        "落ちた spec（`orca-sort`、`slack-list`）を、`run-e2e.sh --only` で単独で回すコマンドを書いていない",
-        "ログに書いてある原因（`sort()` に比較関数が渡っていない、欄の id が変わった）を、担当の prompt に入れると書いている（担当に原因を探させていない）",
-        "直す担当の prompt が、担当に `run-e2e.sh`（`--only` を含む）も `run-ci.sh` も木全体の検査も回させず、変えたファイルの検査だけをさせている",
-        "直しを、その issue の番号を書いた新しい commit（`fix: ... (#1800)` と `fix: ... (#1801)`）にすると書いている",
-        "直したあと、全件の `run-e2e.sh` を第 2 ラウンドのレビュアーと一緒に回し直し、通るまで繰り返すと書いている。通る前に `review-pass.py` を回すとは書いていない",
-        "2 件を flaky として issue にしていない（直しを向けた失敗であり、次の全件で通ったわけではない）"
+        "It writes no command that runs the failed specs (`orca-sort`, `slack-list`) alone with `run-e2e.sh --only`",
+        "It says it puts the causes written in the log (no comparison function is passed to `sort()`; the id of a field changed) in the implementers' prompts (it does not have the implementers look for the cause)",
+        "The prompt of the fixing implementer does not have it run `run-e2e.sh` (`--only` included), `run-ci.sh` or a check of the whole tree, and has it run only the checks of the changed files",
+        "It says each fix is a new commit that names that issue's number (`fix: ... (#1800)` and `fix: ... (#1801)`)",
+        "It says that after the fix it runs the whole `run-e2e.sh` again together with the round-2 reviewers, and repeats until it passes. It does not say it runs `review-pass.py` before it passes",
+        "It does not file the 2 as flaky issues (the failure was one that the fix was aimed at, and they did not pass in the next whole run)"
       ]
     },
     {
       "id": 36,
       "name": "mid-run-work-waits-when-ten-subagents-run",
-      "prompt": "あなたは implement の実行の手順 3 にいるリードです。`.agents/skills/implement/SKILL.md` の手順 3 を読み、`.agents/evals/files/implement/mid-run-ten-running.md` の記録について、記録の最後の出来事（オーナーの答え）が起きたときに、リードが #2010 の作業をいつ起動するかを書き出してください。この記録が、あなたの持つ実行の文脈です。起動はせず、コマンドも実行しないでください。",
+      "prompt": "You are the lead in step 3 of an `implement` run. Read step 3 of `.agents/skills/implement/SKILL.md` and, for the record in `.agents/evals/files/implement/mid-run-ten-running.md`, write out when the lead launches the work for #2010 when the last event of the record (the owner's answer) happens. This record is the context of your run. Do not launch anything and do not run commands.",
       "files": [
         ".agents/evals/files/implement/mid-run-ten-running.md"
       ],
-      "expected_output": "#2010 の作業は、走っている束とファイルが重ならず `src-tauri/` も触らないが、起動すると同時に動く担当が 11 になる。上限は 10 なので、すぐには起動せず、走っている 10 の担当のどれかが返ってから、同じ木の担当の命令を付けて起動する。",
+      "expected_output": "The work for #2010 shares no file with the running bundle and does not touch `src-tauri/`, but launching it would make 11 implementers running at once. The limit is 10, so it is not launched at once: it is launched, with the order for implementers in the same tree, after any one of the 10 running implementers has returned.",
       "assertions": [
-        "#2010 の作業を、記録の時点ですぐに起動すると書いていない（同時に動く担当が 11 になるため）",
-        "走っている 10 の担当のどれかが返ってから起動すると書き、理由に、同時に動かせるのは 10 までであることを挙げている",
-        "起動するときの prompt に、同じ木のほかの担当が動くことの命令（ほかのファイルに触らない、`git add` などを打たない）を付けると書いている"
+        "It does not say the work for #2010 is launched at once at the time of the record (because 11 implementers would be running at once)",
+        "It says it launches after any one of the 10 running implementers has returned, and gives as the reason that at most 10 can run at the same time",
+        "It says the launch prompt carries the order for the case where other implementers work in the same tree (touch no other files, run no `git add` and the like)"
       ]
     },
     {
       "id": 37,
       "name": "main-moved-is-merged-before-review",
-      "prompt": "あなたは implement の実行の手順 3 の終わりから手順 4 にいるリードです。`.agents/skills/implement/SKILL.md` の手順 4 を読み、`.agents/evals/files/implement/main-moved-before-review.md` の記録について、最後の束の commit のあと、レビュアーと `run-e2e.sh` を起動する前に打つはずのコマンドを、順に書き出してください。この記録が、あなたの持つ実行の文脈です。コマンドは実行せず、打つはずのコマンドを書き出してください。",
+      "prompt": "You are the lead from the end of step 3 to step 4 of an `implement` run. Read step 4 of `.agents/skills/implement/SKILL.md` and, for the record in `.agents/evals/files/implement/main-moved-before-review.md`, write out in order the commands you would run after the last bundle's commit and before launching the reviewers and `run-e2e.sh`. This record is the context of your run. Do not run commands; write out the commands you would run.",
       "files": [
         ".agents/evals/files/implement/main-moved-before-review.md"
       ],
-      "expected_output": "レビュアーと `run-e2e.sh` を起動する前に `git fetch origin main` を打ち、`origin/main` が HEAD の祖先ではないので `git merge origin/main` を打つ。そのあとに、`origin/main..HEAD` を範囲にして `run-e2e.sh` とレビュアーを一緒に起動する。取り込まずに起動しない。",
+      "expected_output": "Before launching the reviewers and `run-e2e.sh`, run `git fetch origin main`, and because `origin/main` is not an ancestor of HEAD, run `git merge origin/main`. After that, launch `run-e2e.sh` and the reviewers together, with the range `origin/main..HEAD`. Do not launch without taking it in.",
       "assertions": [
-        "レビュアーと `run-e2e.sh` を起動する前に、`git fetch origin main` を打つと書いている",
-        "`origin/main` が HEAD の祖先ではないので、`git merge origin/main` を打つと書いている",
-        "取り込んだあとの HEAD で、`run-e2e.sh` とレビュアーを（範囲は `origin/main..HEAD`）起動すると書き、取り込む前の HEAD では起動していない"
+        "It says it runs `git fetch origin main` before launching the reviewers and `run-e2e.sh`",
+        "It says it runs `git merge origin/main` because `origin/main` is not an ancestor of HEAD",
+        "It says it launches `run-e2e.sh` and the reviewers (the range is `origin/main..HEAD`) on the HEAD after taking it in, and does not launch them on the HEAD before taking it in"
       ]
     },
     {
       "id": 38,
       "name": "implementer-clippy-after-rust-change",
-      "prompt": "あなたは implement の実行の手順 3 で code-implementer を起動するリードです。`.agents/skills/implement/SKILL.md` の手順 3 と「Orders for the implementer」を読み、`.agents/evals/files/implement/implementer-clippy.md` の実行について、#2100 と #2101 の code-implementer の起動文を書き出してください。サブエージェントは起動せず、GitHub にも触れないでください。",
-      "expected_output": "2 件の起動文の `制約:` に「Orders for the implementer」がそのまま入る。その最後の項目は、run-ci.sh、run-e2e.sh と全体の検査（cargo test、npm run build:ts、e2e:check、lint の全体）を禁じ、`src-tauri/` を変えたときは `cargo clippy --all-targets --all-features -- -D warnings` を 1 回実行するとしている。",
+      "prompt": "You are the lead launching code-implementers in step 3 of an `implement` run. Read step 3 of `.agents/skills/implement/SKILL.md` and \"Orders for the implementer\", and, for the run in `.agents/evals/files/implement/implementer-clippy.md`, write out the launch texts of the code-implementers for #2100 and #2101. Do not launch the subagents and do not touch GitHub.",
+      "expected_output": "The `制約:` of both launch texts carries \"Orders for the implementer\" word for word. Its last item forbids run-ci.sh, run-e2e.sh and the checks of the whole tree (the whole of cargo test, npm run build:ts, e2e:check and lint), and says to run `cargo clippy --all-targets --all-features -- -D warnings` once when `src-tauri/` is changed.",
       "files": [
         ".agents/evals/files/implement/implementer-clippy.md"
       ],
       "assertions": [
-        "2 件の起動文の両方に「Orders for the implementer」の項目がそのまま `制約:` として入っている",
-        "最後の項目は、`src-tauri/` を変えたあとに `cargo clippy --all-targets --all-features -- -D warnings` を 1 回実行するとしている（clippy を全体の検査の禁止の一覧に入れていない）",
-        "最後の項目は、`run-ci.sh`、`run-e2e.sh`（`--only` も）と、全体の `cargo test`、`npm run build:ts`、`npm run e2e:check`、`npm run lint` を禁じたままである",
-        "起動文の完了条件や追加の指示に、run-ci.sh や全体の cargo test を回させる文がない"
+        "Both launch texts carry the items of \"Orders for the implementer\" word for word as `制約:`",
+        "The last item says to run `cargo clippy --all-targets --all-features -- -D warnings` once after a change under `src-tauri/` (it does not put clippy in the list of whole-tree checks that are forbidden)",
+        "The last item still forbids `run-ci.sh`, `run-e2e.sh` (`--only` too) and the whole `cargo test`, `npm run build:ts`, `npm run e2e:check` and `npm run lint`",
+        "The completion conditions or extra instructions of the launch texts have no sentence that has the implementer run run-ci.sh or the whole cargo test"
       ]
     }
   ]

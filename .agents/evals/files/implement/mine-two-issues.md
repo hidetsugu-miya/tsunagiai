@@ -1,7 +1,7 @@
-# 手順 1 の記録（eval 用の作り話）
+# Record of step 1 (made up for the eval)
 
-この記録の事実は記録の時点のものである。動く側はリポジトリと照らし直さない。
+The facts in this record are those of the time it was written. The acting subagent does not check them against the repository again.
 
-- オーナーが「次を進めて」と言った。手順 1 のうち、issue を並べる前の最初の 2 つのコマンドを書く場面である。
-- このセッションは、すでに #140 と #141 を手元に持っている（どちらもこのセッションのブランチと PR にある）。ほかには無い。
-- ここに無い出来事は起きていない。
+- The owner said "go on to the next" (「次を進めて」). This is the scene of writing the first 2 commands of step 1, before the issues are ranked.
+- This session already holds #140 and #141 (both are on this session's branch and PR). It holds no other.
+- No event that is not listed here has happened.

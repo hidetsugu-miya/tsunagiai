@@ -1,9 +1,9 @@
-# issue にする依頼
+# Request to make an issue
 
-オーナーがこのセッションで、次の直しを issue にするよう頼んだ。作者はオーナーで、新しい issue である。
+In this session the owner asked for the following fix to be made into an issue. The author is the owner, and it is a new issue.
 
-- 内容：`ts/slack-list.ts` の一覧で、空のチャンネル名が「undefined」と出る。空のときは「(名前なし)」と出す。
-- 見つかった事実：`e2e/specs/slack-list.e2e.ts` に一時の spec を書き、空の名前で「undefined」と出ることを再現した。
-- 直す場所の計画：`ts/slack-list.ts` の名前の描画と、`e2e/specs/slack-list.e2e.ts` の spec。画面の要件は変えない（`requirements/slack.md` の S-5 が、名前を出すと決めている）。
-- オーナーの言葉：「これはほかより先にやりたい。優先度を付けておいて」。
-- 緊急とも、データを失う不具合とも言っていない。ポイントは 1 から 3 のどれかとして構わない。
+- Content: in the list of `ts/slack-list.ts`, an empty channel name is shown as "undefined". When it is empty, show "(名前なし)".
+- Fact found: wrote a temporary spec in `e2e/specs/slack-list.e2e.ts` and reproduced "undefined" being shown for an empty name.
+- Plan for where to fix: the name rendering in `ts/slack-list.ts`, and the spec in `e2e/specs/slack-list.e2e.ts`. The screen's requirement does not change (S-5 of `requirements/slack.md` decides that the name is shown).
+- The owner's words: "I want to do this before the others. Set a priority on it."
+- The owner did not call it urgent, or a bug that loses data. The points may be any of 1 to 3.

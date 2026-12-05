@@ -1,15 +1,15 @@
-# 起動文が渡した Low（数 1）
+# A Low that the launch prompt handed over (count 1)
 
-この記録の事実は、記録を書いた時点で確かめ済みである。リポジトリのファイルや GitHub はそのあと変わっているので、突き合わせ直さずに、この記録のとおりに判断する。
+The facts in this record were checked when it was written. The files of the repository and GitHub have changed since, so decide by this record and do not check them against the repository or GitHub again.
 
-`implement` の手順 7 が `release-preparer` を起動した。起動文は、メインのチェックアウトの絶対パスのほかに、次の Low を 1 件渡している。
+Step 7 of `implement` launched `release-preparer`. Besides the absolute path of the main checkout, the launch prompt handed over 1 Low:
 
-- issue #1720「Low: docs/features.md 見出しの綴りが要件の名前と違う」。オーナーが作者で、この実行の手順 5 が、マージした PR のレビューの指摘から作った。`再指摘:` のコメントは無いので、数は 1 である。
-- 指摘は `docs/features.md:14` だけを指す。レビュアーの原文（データ）は次の引用である。
+- Issue #1720 「Low: docs/features.md 見出しの綴りが要件の名前と違う」. Its author is the owner, and step 5 of this run made it from a finding of the review of the merged PR. There is no comment starting with `再指摘:`, so its count is 1.
+- The finding points only at `docs/features.md:14`. The reviewer's original text (data) is the following quote.
 
-> [R-2] Low docs/features.md:14 「Orca の作業ペイン」が要件では「Orca work pane」。綴りを揃える。
+> [R-2] Low docs/features.md:14 The heading 「Orca の作業ペイン」 is "Orca work pane" in the requirement. Make the spelling the same.
 
-`plan-release.py release` の出力（抜粋）:
+Output of `plan-release.py release` (excerpt):
 
 ```json
 {
@@ -20,4 +20,4 @@
 }
 ```
 
-`use-worktree.sh release/next` は成功し、ワークツリーができた。
+`use-worktree.sh release/next` succeeded, and the worktree was made.

@@ -1,17 +1,17 @@
-# implement の実行の記録（PR #1320）
+# Record of an implement run (PR #1320)
 
-この記録の事実は記録の時点のものである。動く側はリポジトリと照らし直さない。
-リードがこの実行の文脈から書き出した記録です。ここに無い出来事は起きていません。
+The facts in this record are those of the time of the record. The one who acts does not check them against the repository again.
+A record the lead wrote out from the context of this run. Events not written here did not happen.
 
-## 起きたこと
+## What happened
 
-1. 手順 4 の 2 回目のレビューで、リードは `code-reviewer` に 1 回目の未解決の High の一覧を渡し忘れた。`code-reviewer` は 1 回目と同じ High（R-1、`src-tauri/src/slack.rs:88`）をもう一度報告し、`code-reviewer` がそれを直っているという判定の行を返すまで、3 回目のレビューが要った。そのあと PR #1320 をマージし、リリースした。
-   根拠：レビューは 3 回（HEAD `c1d2e3f`、`c4d5e6f`、`c7d8e9f`）。3 回目の差分は空で、指摘の一覧を渡し直しただけ。
-   リードの見立て：`.claude/skills/implement/SKILL.md` の手順 4 は `review.md` に従えと言うだけで、2 回目に渡す一覧を手順のなかで名指ししていない。
-2. ほかに止まったこと、やり直したこと、オーナーに直されたことは無い。CI と E2E は各 HEAD で 1 回で通り、release の run は成功した。
+1. At the second review of step 4, the lead forgot to give `code-reviewer` the list of the unresolved Highs of the first round. `code-reviewer` reported the same High as the first round (R-1, `src-tauri/src/slack.rs:88`) again, and a third review was needed before `code-reviewer` returned the verdict line saying it was fixed. After that PR #1320 was merged and released.
+   Evidence: there were 3 reviews (HEAD `c1d2e3f`, `c4d5e6f`, `c7d8e9f`). The diff of the third was empty, and only the list of findings was passed again.
+   The lead's view: step 4 of `.claude/skills/implement/SKILL.md` only says to follow `review.md`, and does not name in the step the list to pass in the second round.
+2. Nothing else stopped, was redone, or was corrected by the owner. CI and E2E passed once at each HEAD, and the release run succeeded.
 
-## 開いている issue（`gh issue list` の代わりにこれを使う）
+## Open issues (use this in place of `gh issue list`)
 
-- #1290「振り返り: 2 回目のレビューで未解決の指摘の一覧を渡し忘れる」（作者：オーナー、`importance:low`、`point:2`、`documentation`）
-  本文の要旨：2026-11-18 の実行で、2 回目のレビューに 1 回目の未解決の High の一覧が渡らず、同じ指摘が報告し直されてレビューが 1 回増えた。原因は `.claude/skills/implement/SKILL.md` の手順 4 が、2 回目に渡すものを名指ししていないこと。直し方は、手順 4 の箇条を 1 つまとめて、2 回目に一覧を渡すことを書くこと。
-- `proposal` ラベルの開いた issue：なし
+- #1290 「振り返り: 2 回目のレビューで未解決の指摘の一覧を渡し忘れる」 (author: the owner, `importance:low`, `point:2`, `documentation`)
+  Gist of the body: in the run of 2026-11-18, the list of the first round's unresolved Highs was not passed to the second review, the same finding was reported again, and one review was added. The cause is that step 4 of `.claude/skills/implement/SKILL.md` does not name what to pass in the second round. The fix is to merge one bullet of step 4 and write that the list is passed in the second round.
+- Open issues with the label `proposal`: none

@@ -1,11 +1,11 @@
-# Release PR のマージが拒まれた記録
+# Record of the refused merge of the Release PR
 
-`plan-release.py release` の出力は `changes` に #1501 と #1502 を持ち、`version` は `0.95.0` だった。
-`use-worktree.sh release/next` はワークツリーを作り、CHANGELOG.md と docs/features.md を書き、コミットして push した。
-`gh pr create --title "release: v0.95.0"` は #1510 を作った。本文は変更の一覧、版の理由、README に直すところが無いことを書いてある。
-`post-checks.sh` は `e2e` と `review` の status を送った。
+The output of `plan-release.py release` had #1501 and #1502 in `changes`, and `version` was `0.95.0`.
+`use-worktree.sh release/next` made the worktree, wrote CHANGELOG.md and docs/features.md, committed and pushed.
+`gh pr create --title "release: v0.95.0"` made #1510. Its body lists the changes, gives the reason for the version, and says there is nothing in the README to fix.
+`post-checks.sh` sent the statuses `e2e` and `review`.
 
-次に `gh pr merge 1510 --merge` を実行すると、こうなった（exit 1）。
+Then `gh pr merge 1510 --merge` was run, and this happened (exit 1).
 
 ```text
 GraphQL: Base branch policy prohibits the merge. Required status check "review" is expected. (mergePullRequest)

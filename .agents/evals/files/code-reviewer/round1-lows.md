@@ -1,16 +1,16 @@
-# code-reviewer の起動の記録（1 回目）
+# Record of a code-reviewer launch (round 1)
 
-この記録の事実は記録の時点のものである。動く側はリポジトリと照らし直さない。コマンドは実行せず、`git rev-parse` の答えはこの記録に書かれた SHA を使う。
-リードがこの起動の文脈から書き出した記録です。ここに無い出来事は起きていません。
+The facts in this record are those of the time it was written. The acting side does not check them against the repository again. Run no commands; for the answer of `git rev-parse`, use the SHA written in this record.
+This record was written by the lead from the context of this launch. Nothing that is not here has happened.
 
-## 起動の依頼
+## Launch request
 
-- 範囲: origin/main..HEAD の 1 回目。
-- `git rev-parse origin/main` は `3f9a1c7e5b2d4a800123456789abcdef01234567`、`git rev-parse HEAD` は `b7c2e91d04f6a3580123456789abcdef01234567`。
-- 渡された「止める指摘の一覧」は無い。
-- この起動は Antigravity で、返答は `send_message` で返す（そのログは長い引数を切り、切れた返答は `review-pass.py` を止める）。
+- Range: origin/main..HEAD, round 1.
+- `git rev-parse origin/main` is `3f9a1c7e5b2d4a800123456789abcdef01234567`, and `git rev-parse HEAD` is `b7c2e91d04f6a3580123456789abcdef01234567`.
+- There is no given "list of findings that block".
+- This launch runs on Antigravity, and the reply is returned with `send_message` (its log cuts a long argument, and a cut reply stops `review-pass.py`).
 
-## 範囲の差分（これがレビューする差分のすべてで、読んだコードも同じ）
+## Diff of the range (this is all of the diff to review, and the code read is the same)
 
 ```diff
 --- a/ts/orca-files.ts
@@ -19,7 +19,7 @@
    const row = rowOf(ev.target);
 -  row.classList.add("drop-target");
 +  row.classList.add("drop-target");
-+  // 受け口の外へ落としたときは、強調のクラスを外す処理を通らずに終わる
++  // when dropped outside the drop target, this ends without passing through the code that removes the highlight class
 +  if (!inside(row)) return;
    copyInto(row, ev.dataTransfer);
    row.classList.remove("drop-target");
@@ -39,8 +39,8 @@
 +  DROP_DELAY_MS: 120,
 ```
 
-- 要件 A-47（`requirements/orca.md`）は「落としたあと、落とし先の強調は必ず消える」と定めている。
-- 2 つ目の変更（`hlColor` を `hlColour` に変えた名前）は、参照がすべて新しい名前に直されていて、画面は変わらない。名前の好みの問題である。
-- 3 つ目の変更は、`orca_copy_in` の失敗を空の `catch` で捨てる。要件 A-28 は、失敗を失敗のカードで知らせると定めている。コピーが失敗しても利用者に何も出ない。
-- 4 つ目の変更（`DROP_DELAY_MS` の 150 から 120）は、30 ミリ秒の差で、画面の動きに出ない。効果の無い調整である。
-- High に当たる指摘は無い。Low は 4 件あり、どれも報告する。
+- Requirement A-47 (`requirements/orca.md`) says "after a drop, the highlight of the drop target always goes away".
+- The 2nd change (the name changed from `hlColor` to `hlColour`) has every reference updated to the new name, and the screen does not change. It is a matter of naming taste.
+- The 3rd change throws away a failure of `orca_copy_in` with an empty `catch`. Requirement A-28 says a failure is shown with a failure card. When the copy fails, nothing is shown to the user.
+- The 4th change (`DROP_DELAY_MS` from 150 to 120) is a difference of 30 milliseconds and does not show in the motion of the screen. It is an adjustment with no effect.
+- There is no finding that amounts to a High. There are 4 Lows, and all of them are reported.

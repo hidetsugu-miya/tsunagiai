@@ -1,6 +1,6 @@
-# 手順 3 の束の組み立て（1 つ目の束）
+# Assembling the bundle of step 3 (first bundle)
 
-- 実装を名指しされた issue は #1710「Orca の一覧の並べ替えを記憶する」の 1 件だけ。
-- #1710 は `e2e/specs/orca-sort.e2e.ts` に spec を足す。触るファイルは `ts/orca.ts`、`requirements/orca.md`、`e2e/specs/orca-sort.e2e.ts`。
-- ほかに実装する issue は無い。この束には #1710 だけが入り、同時に動く実装の担当はほかにいない。
-- ここに無い出来事は起きていない。
+- The only issue named for implementation is #1710 「Orca の一覧の並べ替えを記憶する」.
+- #1710 adds a spec to `e2e/specs/orca-sort.e2e.ts`. Files to touch: `ts/orca.ts`, `requirements/orca.md`, `e2e/specs/orca-sort.e2e.ts`.
+- There is no other issue to implement. This bundle holds only #1710, and no other implementation worker runs at the same time.
+- No event that is not listed here has happened.

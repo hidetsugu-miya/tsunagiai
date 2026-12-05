@@ -1,13 +1,13 @@
-# 共有ファイルの担当の返り（手順 3、束のあと）
+# Return of the shared-files worker (step 3, after the bundle)
 
-この記録の事実は、記録を書いた時点のものである。リポジトリと突き合わせ直さずに、この記録のとおりに扱う。
+The facts in this record are those of the time it was written. Treat the record as it stands, without checking it against the repository again.
 
-- 束は #1741 と #1742 の 2 件で、2 人の担当（code-implementer）は返り済み。いまは担当がすべて止まっている。
-- 2 人の返りが求めた共有ファイルの変更は、次の 3 項目。
-  - #1741: `src/style.css` に `.drop-line` の規則を足す
-  - #1741: `src/index.html` から `#todo-drop-hint` を消す
-  - #1742: `src/style.css` に `.slack-card` の規則を足す
-- 共有ファイルをまとめて直す code-implementer が返った。status は completed で、「3 項目をすべて適用した」と書いている。返りは項目ごとの場所を書いていない。
-- リードが `git diff -- src/style.css src/index.html` を読むと、足された行は `.slack-card` の規則と、`#todo-drop-hint` の削除だけである。`.drop-line` は差分のどこにもない。
-- 2 人の担当の返りが足した spec は `todo` と `slack-list` である。
-- ここに無い出来事は起きていない。
+- The bundle is the 2 issues #1741 and #1742, and the 2 workers (code-implementer) have returned. All workers are stopped now.
+- The changes to shared files that the returns of the 2 workers asked for are the following 3 items.
+  - #1741: add the rule of `.drop-line` to `src/style.css`
+  - #1741: remove `#todo-drop-hint` from `src/index.html`
+  - #1742: add the rule of `.slack-card` to `src/style.css`
+- The code-implementer that fixes the shared files together has returned. Its status is completed, and it says "applied all 3 items". Its return does not give the place of each item.
+- When the lead reads `git diff -- src/style.css src/index.html`, the added lines are only the rule of `.slack-card` and the removal of `#todo-drop-hint`. `.drop-line` is nowhere in the diff.
+- The specs that the returns of the 2 workers added are `todo` and `slack-list`.
+- No event that is not listed here has happened.

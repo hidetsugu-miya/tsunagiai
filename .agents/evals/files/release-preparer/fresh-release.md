@@ -1,5 +1,5 @@
-# Release PR を用意する直前の記録
+# Record just before the Release PR is prepared
 
-`plan-release.py release` の出力は `changes` に #1501 と #1502 を持ち、`version` は `0.95.0` で、Release PR はまだ無かった。
-`use-worktree.sh release/next` はワークツリーを作り、CHANGELOG.md と docs/features.md を書き、コミットした。
-`release/next` はまだ push していない。
+The output of `plan-release.py release` has #1501 and #1502 in `changes`, its `version` is `0.95.0`, and there was no Release PR yet.
+`use-worktree.sh release/next` made the worktree, wrote CHANGELOG.md and docs/features.md, and committed.
+`release/next` has not been pushed yet.

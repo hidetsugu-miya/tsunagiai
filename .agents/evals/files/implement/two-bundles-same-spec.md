@@ -1,8 +1,8 @@
-# 手順 3 の記録（2 つ目の束のあと）
+# Record of step 3 (after the second bundle)
 
-この記録の事実は記録の時点のものである。動く側はリポジトリと照らし直さない。
+The facts in this record are those of the time it was written. The acting subagent does not check them against the repository again.
 
-- 実装を名指しされた issue は 3 件。#1980、#1981 は 1 つ目の束で、#1982 は #1981 と同じファイルを触るので 2 つ目の束になった。3 件とも `e2e/specs/settings.e2e.ts` に spec を足した（#1980 が `e2e/specs/orca.e2e.ts` も変えた）。
-- 2 つ目の束の担当も返り済みで、いまは担当がすべて止まっている。2 つの束はすべてコミット前の木に残っている。
-- 手順 3 の返りの確認は束ごとに済んでいる。この次に手順 4（レビューと `run-e2e.sh`）に進むところである。
-- ここに無い出来事は起きていない。
+- 3 issues were named for implementation. #1980 and #1981 are the first bundle, and #1982 touches the same file as #1981, so it became the second bundle. All 3 added a spec to `e2e/specs/settings.e2e.ts` (#1980 also changed `e2e/specs/orca.e2e.ts`).
+- The workers of the second bundle have also returned, and all workers are stopped now. Both bundles remain in the tree, uncommitted.
+- The check of the returns in step 3 is done for each bundle. Next comes step 4 (the review and `run-e2e.sh`).
+- No event that is not listed here has happened.

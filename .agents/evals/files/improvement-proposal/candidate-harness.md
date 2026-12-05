@@ -1,10 +1,10 @@
-# improvement-proposal の候補（手順 6 まで終え、手順 7 で「AI が決める issue」に振り分けた）
+# Candidate for improvement-proposal (finished through step 6, sorted at step 7 into "Issue decided by the AI")
 
-`harness-scout` の候補を、リードが一次情報で確かめ済み。
+The lead has checked the `harness-scout` candidate against primary sources.
 
-- 題の案：implement の手順 5 の push の前に、CI と E2E の記録を確かめる
-- 問題：`logs/hooks-2026-11-20.log` に、`pre-git.sh` が E2E の記録が無いと拒んだ行（`gate=E2E exit=2`）が 2 回ある。`.claude/skills/implement/SKILL.md` の手順 5 と 6.5 の「Push」に、記録が要ることが書かれていない。
-- 方向：手順 5 と 6.5 に、push の前に `check-ci.sh` と `check-e2e.sh` を通す 1 文を足す（足す前に、近い 2 文を 1 つにまとめて行数は増やさない）。
-- 計画：1. `.claude/skills/implement/SKILL.md` を直す。2. `.claude/evals/implement.json` に case を足す。ほかのファイルは触れない。
-- 振り分けの理由：ゲートを強める直しで、オーナーが見るものも「オーナーの指示による」規則も変えない。
-- ポイントの理由：1 つの skill と 1 つの eval だけを直す小さな直し。
+- Proposed title: check the CI and E2E records before the push in step 5 of implement
+- Problem: `logs/hooks-2026-11-20.log` has two lines where `pre-git.sh` refused because there was no E2E record (`gate=E2E exit=2`). The "Push" in steps 5 and 6.5 of `.agents/skills/implement/SKILL.md` does not say that the records are needed.
+- Direction: add one sentence to steps 5 and 6.5 saying to pass `check-ci.sh` and `check-e2e.sh` before the push (before adding it, merge two nearby sentences into one so that the line count does not grow).
+- Plan: 1. Fix `.claude/skills/implement/SKILL.md`. 2. Add a case to `.claude/evals/implement.json`. Touch no other file.
+- Reason for the sorting: a change that strengthens a gate, and it changes neither what the owner sees nor any rule made "at the owner's instruction".
+- Reason for the points: a small fix to one skill and one eval only.

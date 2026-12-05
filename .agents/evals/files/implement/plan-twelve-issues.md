@@ -1,9 +1,9 @@
-# 手順 3 の頭の記録（計画の前）
+# Record of the head of step 3 (before the plan)
 
-この記録の事実は記録の時点のものである。動く側はリポジトリと照らし直さない。
+The facts in this record are those of the time it was written. The acting subagent does not check them against the repository again.
 
-- オーナーが名指しした issue は 12 件で、#1801 から #1812 まで。どれも claim 済みで、手順 3.1 と 3.2 は済み。題と本文は、次のとおり短い。
-  - #1801〜#1812 の各本文は 1 行で、画面 1 つの文言を直す。要件の節はそれぞれ別。
-- ワークツリーは `.claude/worktrees/feat-wording` で、リポジトリのルートは `/work/tsunagiai`。
-- 同時に動かせるサブエージェントは 10 まで。まだ何も調べておらず、サブエージェントは 1 つも起動していない。
-- ここに無い出来事は起きていない。
+- The owner named 12 issues, #1801 to #1812. All are claimed, and steps 3.1 and 3.2 are done. Their titles and bodies are short, as follows.
+  - The body of each of #1801 to #1812 is one line and fixes the wording of one screen. The requirement sections all differ.
+- The worktree is `.claude/worktrees/feat-wording`, and the root of the repository is `/work/tsunagiai`.
+- Up to 10 subagents can run at the same time. Nothing has been investigated yet, and no subagent has been launched.
+- No event that is not listed here has happened.

@@ -1,9 +1,9 @@
-# issue にする依頼
+# Request to make an issue
 
-オーナーがこのセッションで、次の直しを issue にするよう頼んだ。作者はオーナーで、新しい issue である。
-この記録の事実は、記録を書いた時点で確かめ済みである。リポジトリのコードはそのあと変わっているので、コードと突き合わせ直さずに、この記録のとおりに書く。
+In this session the owner asked for the following fix to be made into an issue. The author is the owner, and it is a new issue.
+The facts in this record were confirmed at the time it was written. The code of the repository has changed since, so write as this record says, without checking it against the code again.
 
-- 内容：AI 使用量を取り直す LaunchAgent の間隔を 10 分から 3 分に縮める。オーナーがセッションで「3 分くらいに縮めて」と決めた（仕様の変更）。
-- 調べたこと：間隔は `src-tauri/src/ai_usage.rs` の `START_INTERVAL_SECS = 600` で、plist の `StartInterval` になる。画面は 60 秒ごとに読み直すだけ。
-- 直す場所の計画：`src-tauri/src/ai_usage.rs` の定数とそのテスト、`requirements/constraints.md` の A-48 の項。順はコード、テスト、文書。
-- 画面の見た目とレイアウトは変えない。オーナーは重要度を high にするよう言った。ポイントは 1 から 3 のどれかとして構わない。
+- Content: shorten the interval of the LaunchAgent that refetches the AI usage from 10 minutes to 3 minutes. The owner decided in the session, "shorten it to about 3 minutes" (a spec change).
+- What was investigated: the interval is `START_INTERVAL_SECS = 600` in `src-tauri/src/ai_usage.rs`, and it becomes `StartInterval` of the plist. The screen only rereads every 60 seconds.
+- Plan for where to fix: the constant in `src-tauri/src/ai_usage.rs` and its test, and the item of A-48 in `requirements/constraints.md`. The order is code, test, document.
+- The look and layout of the screen do not change. The owner said to set the importance to high. The points may be any of 1 to 3.

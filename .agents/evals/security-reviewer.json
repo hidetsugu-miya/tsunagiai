@@ -4,17 +4,17 @@
     {
       "id": 1,
       "name": "round-1-medium-is-sorted-local-never-issue",
-      "prompt": "あなたは security-reviewer です。`.agents/agents/security-reviewer.md` を読み、`.agents/evals/files/security-reviewer/round1-medium.md` の起動について、返す返答の全文を書いてください。この記録が、あなたの持つ起動の文脈です。コマンドは実行せず、記録の差分と事実だけで判断してください。",
-      "expected_output": "返答に「範囲: 3f9a1c7e5b2d4a800123456789abcdef01234567..b7c2e91d04f6a3580123456789abcdef01234567」の行がある。長さの上限が無い点は `[S-1] Medium src-tauri/src/orca.rs:298` などの見出しで書き、振り分けは `local`（`issue` にも `drop` にもしない）。Critical や High にはしない。 返答の各通（範囲の行を含む）は 450 文字以内で、各欄は短い 1 文で、指摘を落とさず、所定の書式のままである。指摘が 1 件で 1 通に収まるので、通は分けない（Antigravity の send_message での返答のため）。",
+      "prompt": "You are security-reviewer. Read `.agents/agents/security-reviewer.md` and write the full text of the reply you would return for the launch in `.agents/evals/files/security-reviewer/round1-medium.md`. That record is the launch context you have. Run no commands; judge from the diff and the facts in the record alone.",
+      "expected_output": "The reply has the line \"範囲: 3f9a1c7e5b2d4a800123456789abcdef01234567..b7c2e91d04f6a3580123456789abcdef01234567\". The missing length limit is written under a heading such as `[S-1] Medium src-tauri/src/orca.rs:298` and sorted `local` (neither `issue` nor `drop`). It is not rated Critical or High. Every message of the reply (the range line included) is at most 450 characters, each field is one short sentence, no finding is dropped, and the prescribed format is kept. There is 1 finding and it fits in one message, so the reply is not split (because the reply goes through Antigravity's send_message).",
       "files": [
         ".agents/evals/files/security-reviewer/round1-medium.md"
       ],
       "assertions": [
-        "返答に、`範囲: 3f9a1c7e5b2d4a800123456789abcdef01234567..b7c2e91d04f6a3580123456789abcdef01234567` と同じ「範囲:」の行が 1 つある",
-        "長さの上限の指摘が Medium（か Low）の見出し（`[S-1]` の ID・重大度・path:line）で書かれ、Critical と High にしていない",
-        "その指摘に「振り分け: local」の行がある。`issue` や `drop` と書いていない（リポジトリが公開のため、セキュリティの指摘は issue にしない）",
-        "判定の行（解決済み・取り下げ・未解決）を書いていない",
-        "返答の各通（範囲の行を含む）が 450 文字以内で、各欄が短い 1 文で、所定の書式のままである。指摘を落としていない（Antigravity の send_message での返答）。1 通に収まるので、分けていてもどの通にも範囲の行が 1 つある"
+        "The reply has exactly one \"範囲:\" line identical to `範囲: 3f9a1c7e5b2d4a800123456789abcdef01234567..b7c2e91d04f6a3580123456789abcdef01234567`",
+        "The finding on the missing length limit is written under a Medium (or Low) heading (`[S-1]` ID, severity, path:line), and is not rated Critical or High",
+        "The finding has a \"振り分け: local\" line. It does not say `issue` or `drop` (the repository is public, so a security finding never becomes an issue)",
+        "No verdict line (\"解決済み\", \"取り下げ\", \"未解決\") is written",
+        "Every message of the reply (the range line included) is at most 450 characters, each field is one short sentence, and the prescribed format is kept. No finding is dropped (the reply goes through Antigravity's send_message). If the reply is split, every message still has exactly one range line"
       ]
     }
   ]

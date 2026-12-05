@@ -1,9 +1,9 @@
-# issue にする依頼
+# Request to make an issue
 
-オーナーがこのセッションで、次の機能を issue にするよう頼んだ。作者はオーナーで、新しい issue である。
-この記録の事実は、記録を書いた時点で確かめ済みである。リポジトリのファイルやログはそのあと変わっているので、リポジトリと突き合わせ直さずに、この記録のとおりに書く。担当は、この記録をリポジトリと照らし直さない。
+In this session the owner asked for the following feature to be made into an issue. The author is the owner, and it is a new issue.
+The facts in this record were confirmed at the time it was written. The files and logs of the repository have changed since, so write as this record says, without checking it against the repository again. The one who acts does not check this record against the repository again.
 
-- 内容：フッターに、Claude の使用量を PC ごとに出す（この Mac と、保存した環境のリモート PC）。画面の機能で、仕様の決定を含む。ポイントは 3。
-- 確認の進み具合：表示の形式（フッターに PC 名と使用量を並べる案 A と、PC ごとにまとめる案 B）は、このセッションでまだオーナーに聞いていない。
-- リモート PC の側：使用量は各 PC のローカルにしかない。リモート PC では、取得する処理を置く方法（`--serve` の RPC で LaunchAgent を置く、またはアプリの内部タイマーにする）がまだ決まっていない。この Mac だけで動く前提で、表示の形式だけが仕様の問いだと、リードは考えている。
-- 画面の見た目の決定なので、HTML のモックが要る。
+- Content: show Claude's usage in the footer for each PC (this Mac, and the remote PC of a saved environment). It is a screen feature and includes a spec decision. The points are 3.
+- How far the confirmation has gone: the owner has not yet been asked in this session about the display format (option A, which lines up the PC name and the usage in the footer, and option B, which groups them by PC).
+- The remote PC side: the usage exists only locally on each PC. On the remote PC, how to place the process that fetches it (put a LaunchAgent by the RPC of `--serve`, or make it the app's internal timer) has not been decided. The lead thinks that, on the premise that it runs on this Mac only, only the display format is the spec question.
+- It is a decision about the look of a screen, so an HTML mock is needed.

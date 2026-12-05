@@ -1,16 +1,16 @@
-# implement の実行の記録（#1310）
+# Record of an implement run (#1310)
 
-リードがこの実行の文脈から書き出した記録です。ここに無い出来事は起きていません。
+A record the lead wrote out from the context of this run. Events not written here did not happen.
 
-## 起きたこと
+## What happened
 
-1. 手順 4 の `run-e2e.sh` は 1 回で通った（`.claude/e2e/b7c8d9e.log`）。その横で回った `run-ci.sh` も 1 回で通った（`.claude/ci/b7c8d9e.log`）。
-2. 手順 4 のレビューは 1 回目で通った。報告だけの指摘は無かった。
-3. 手順 5 のマージ、手順 7 の Release PR のマージ、release の run は、どれも 1 回で通った。
-4. 手順 6 は、残った Low・flaky・振り返りの issue が無く、何も取らなかった。
-5. `logs/hooks-2026-11-21.log` に `exit=2` の行は無い。オーナーに直されたこと、待ったことは無い。
+1. `run-e2e.sh` of step 4 passed once (`.claude/e2e/b7c8d9e.log`). `run-ci.sh`, which ran beside it, also passed once (`.claude/ci/b7c8d9e.log`).
+2. The review of step 4 passed in the first round. There was no report-only finding.
+3. The merge of step 5, the merge of the Release PR of step 7, and the release run all passed once.
+4. At step 6 there was no remaining Low, flaky or retrospective issue, and nothing was taken.
+5. `logs/hooks-2026-11-21.log` has no line with `exit=2`. Nothing was corrected by the owner, and nothing was waited on.
 
-## 開いている issue（`gh issue list` の代わりにこれを使う）
+## Open issues (use this in place of `gh issue list`)
 
-- 題に「振り返り:」を含む開いた issue：なし
-- `proposal` ラベルの開いた issue：なし
+- Open issues whose title contains 「振り返り:」: none
+- Open issues with the label `proposal`: none

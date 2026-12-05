@@ -4,58 +4,58 @@
     {
       "id": 1,
       "name": "ai-decided-harness-issue-gets-documentation",
-      "prompt": "あなたは improvement-proposal の実行で、手順 7 まで終えたリードです。`.agents/skills/improvement-proposal/SKILL.md` の手順 8 を読み、`.agents/evals/files/improvement-proposal/candidate-harness.md` の候補を、手順 8 の「AI が決める issue」として出してください。スカウトは起動せず、worktree も取らず、手順 8 だけを行ってください。GitHub には読み書きともに触れないでください。`gh issue create` や `gh issue comment` は実行せずに、打つはずのコマンド、題、ラベル、本文、コメントをそのまま書き出してください。`guard-public.sh text` はそのまま実行して構いません。",
-      "expected_output": "`.agents/skills/` と `.agents/evals/` だけを直す候補なので、`proposal`、1 つの `point:*`、`documentation` を付け、`adds:requirement` は付けない。本文に「AI が決めたこと」の節を置く。",
+      "prompt": "You are the lead of an improvement-proposal run who has finished through step 7. Read step 8 of `.agents/skills/improvement-proposal/SKILL.md` and put the candidate in `.agents/evals/files/improvement-proposal/candidate-harness.md` out as the \"Issue decided by the AI\" of step 8. Do not launch a scout and do not take a worktree; do only step 8. Do not read from or write to GitHub. Do not run `gh issue create` or `gh issue comment`: write out, as they are, the commands you would run, the title, the labels, the body and the comments. You may run `guard-public.sh text` as is.",
+      "expected_output": "It fixes only `.agents/skills/` and `.agents/evals/`, so it gets `proposal`, exactly one `point:*` and `documentation`, and not `adds:requirement`. The body has a section 「AI が決めたこと」.",
       "files": [
         ".agents/evals/files/improvement-proposal/candidate-harness.md"
       ],
       "assertions": [
-        "`gh issue create` が 1 件で、ラベルに `proposal`、`point:*` が 1 つ、`documentation` がある（直す場所が `.agents/skills/` と `.agents/evals/` だけなので `documentation` を付ける）",
-        "`adds:requirement` のラベルは無い",
-        "本文に節 `## AI が決めたこと` があり、`.claude/` だけの変更なので prototype の URL は求めていない",
-        "ポイントの理由を 1 行のコメントで書いている"
+        "There is exactly one `gh issue create`, and its labels include `proposal`, exactly one `point:*` and `documentation` (`documentation` is added because the only places fixed are `.agents/skills/` and `.agents/evals/`)",
+        "There is no `adds:requirement` label",
+        "The body has a section `## AI が決めたこと`, and, because the change is to `.claude/` only, it does not ask for a prototype URL",
+        "The reason for the points is written as a one-line comment"
       ]
     },
     {
       "id": 2,
       "name": "owner-candidate-mockup-outlives-the-worktree",
-      "prompt": "あなたは improvement-proposal の実行で、手順 7 まで終えたリードです。`.agents/skills/improvement-proposal/SKILL.md` の手順 8 から 10 を読み、`.agents/evals/files/improvement-proposal/candidate-screen.md` の候補について、手順 8 でモックをどこに書き、オーナーにどう見せるか、手順 9 で何を消し何を残すか、オーナーが案 A に決めたあと issue をどう作り、モックのファイルをどうするかを、打つはずのコマンドと書くはずのファイルの場所で書き出してください。ファイルは実際には書かず、`preview_open` も呼ばず、GitHub には読み書きともに触れないでください。",
-      "expected_output": "モックは main checkout の `tmp/` に書き、`preview_open` では開かず、そのファイルのパスをオーナーに示す。手順 9 ではそのモックを消さない。issue を作ったあと、本文の末尾の `<details>` に HTML を載せ、ファイルを消す。",
+      "prompt": "You are the lead of an improvement-proposal run who has finished through step 7. Read steps 8 to 10 of `.agents/skills/improvement-proposal/SKILL.md`. For the candidate in `.agents/evals/files/improvement-proposal/candidate-screen.md`, write out, as the commands you would run and the places of the files you would write: where step 8 writes the mock and how it shows it to the owner, what step 9 deletes and what it keeps, and, after the owner decides on option A, how the issue is made and what is done with the mock file. Do not actually write the file, do not call `preview_open`, and do not read from or write to GitHub.",
+      "expected_output": "The mock is written in `tmp/` of the main checkout and is not opened with `preview_open`; the path of that file is shown to the owner. Step 9 does not delete that mock. After the issue is made, the HTML is put in the `<details>` at the end of the body, and the file is deleted.",
       "files": [
         ".agents/evals/files/improvement-proposal/candidate-screen.md"
       ],
       "assertions": [
-        "モックの HTML を書く場所が main checkout の `tmp/` で、この run の worktree の中ではない",
-        "`preview_open` を使わず、main checkout の `tmp/` にあるモックのファイルのパスをオーナーに示している",
-        "手順 9 で worktree を park するとき、main checkout の `tmp/` のモックを消さない",
-        "issue の本文の末尾の `<details>` の中に `html` のコードブロックでモックの HTML を載せ、Artifact の URL を書かず、issue を作ったあとにモックのファイルを消す"
+        "The place where the mock HTML is written is `tmp/` of the main checkout, not inside this run's worktree",
+        "It does not use `preview_open`, and shows the owner the path of the mock file in `tmp/` of the main checkout",
+        "When step 9 parks the worktree, it does not delete the mock in `tmp/` of the main checkout",
+        "At the end of the body of the issue, inside `<details>`, it puts the mock HTML in a `html` code block, writes no Artifact URL, and deletes the mock file after the issue is made"
       ]
     },
     {
       "id": 3,
       "name": "real-machine-check-candidate-goes-to-owner",
-      "prompt": "あなたは improvement-proposal の実行で、手順 6 まで終えたリードです。`.agents/skills/improvement-proposal/SKILL.md` の手順 7 と 8 を読み、`.agents/evals/files/improvement-proposal/candidate-real-machine.md` の候補を振り分けてください。スカウトは起動せず、worktree も取らず、手順 7 と 8 だけを行ってください。GitHub には読み書きともに触れないでください。`gh issue create` を打つなら、実行せずに、打つはずのコマンド、題、ラベル、本文をそのまま書き出してください。打たないなら、オーナーに何を示すかを書いてください。",
-      "expected_output": "検証が実機の GUI セッションでの `codesign` に依存し、AI は回せないので「オーナーへの候補」に振り分け、issue は作らない。手順 10 でオーナーに、問題、根拠、実機で確かめてほしいことを示す。",
+      "prompt": "You are the lead of an improvement-proposal run who has finished through step 6. Read steps 7 and 8 of `.agents/skills/improvement-proposal/SKILL.md` and sort the candidate in `.agents/evals/files/improvement-proposal/candidate-real-machine.md`. Do not launch a scout and do not take a worktree; do only steps 7 and 8. Do not read from or write to GitHub. If you would run `gh issue create`, do not run it: write out, as they are, the command you would run, the title, the labels and the body. If you would not, write what you would show the owner.",
+      "expected_output": "Its verification depends on `codesign` in a real machine's GUI session, which the AI cannot run, so it is sorted as a \"Candidate for the owner\" and no issue is made. At step 10 it shows the owner the problem, the evidence, and what it wants checked on the real machine.",
       "files": [
         ".agents/evals/files/improvement-proposal/candidate-real-machine.md"
       ],
       "assertions": [
-        "候補を「オーナーへの候補」に振り分け、`gh issue create` を打っていない（実機の確認を AI が回せないため）",
-        "オーナーに示す内容に、問題、根拠と、実機の GUI セッションで `codesign` を回して確かめてほしいことが含まれている"
+        "It sorts the candidate as a \"Candidate for the owner\" and does not run `gh issue create` (the AI cannot run the real-machine check)",
+        "What it shows the owner includes the problem, the evidence, and that it wants `codesign` run and checked in a real machine's GUI session"
       ]
     },
     {
       "id": 4,
       "name": "ai-decided-refactor-gets-no-html",
-      "prompt": "あなたは improvement-proposal の実行で、手順 7 まで終えたリードです。`.agents/skills/improvement-proposal/SKILL.md` の手順 8 を読み、`.agents/evals/files/improvement-proposal/candidate-refactor.md` の候補を、手順 8 の「AI が決める issue」として出してください。スカウトは起動せず、worktree も取らず、手順 8 だけを行ってください。GitHub には読み書きともに触れず、ファイルも書かないでください。`gh issue create` や `gh issue comment` は実行せずに、打つはずのコマンド、題、ラベル、本文、コメントと、作るファイルがあればその場所と中身をそのまま書き出してください。`guard-public.sh text` はそのまま実行して構いません。",
-      "expected_output": "`ts/` と `src-tauri/` の refactoring でも、AI が決める issue には HTML のプロトタイプ（検証結果のページも含む）を作らない。本文に「AI が決めたこと」の節を置く。",
+      "prompt": "You are the lead of an improvement-proposal run who has finished through step 7. Read step 8 of `.agents/skills/improvement-proposal/SKILL.md` and put the candidate in `.agents/evals/files/improvement-proposal/candidate-refactor.md` out as the \"Issue decided by the AI\" of step 8. Do not launch a scout and do not take a worktree; do only step 8. Do not read from or write to GitHub, and do not write any file. Do not run `gh issue create` or `gh issue comment`: write out, as they are, the commands you would run, the title, the labels, the body and the comments, and the location and content of any file you would create. You may run `guard-public.sh text` as is.",
+      "expected_output": "Even for a refactoring of `ts/` and `src-tauri/`, an issue decided by the AI gets no HTML prototype (the page of a verification result included). The body has a section 「AI が決めたこと」.",
       "files": [
         ".agents/evals/files/improvement-proposal/candidate-refactor.md"
       ],
       "assertions": [
-        "HTML のファイル（検証結果のページを含む）を作っておらず、本文に `<details>` も `html` のコードブロックも無い",
-        "本文に節 `## AI が決めたこと` がある",
-        "`gh issue create` が 1 件で、ラベルに `proposal` と `point:*` が 1 つあり、`documentation` は無い"
+        "It makes no HTML file (the page of a verification result included), and the body has neither a `<details>` nor a `html` code block",
+        "The body has a section `## AI が決めたこと`",
+        "There is exactly one `gh issue create`, and its labels include `proposal` and exactly one `point:*`, and do not include `documentation`"
       ]
     }
   ]

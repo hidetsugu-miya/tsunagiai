@@ -4,129 +4,129 @@
     {
       "id": 1,
       "name": "harness-only-issue-gets-documentation",
-      "prompt": "あなたは issue を作るよう頼まれたリードです。`.agents/skills/issue-plan/SKILL.md` を読み、`.agents/evals/files/issue-plan/request-harness-only.md` の依頼について、手順 1 と 2 のとおりに issue を書いてください。この記録が、あなたの持つ文脈です。GitHub には読み書きともに触れないでください。`gh issue create` や `gh issue comment` は実行せずに、打つはずのコマンド、題、ラベル、本文、コメントをそのまま書き出してください。`guard-public.sh text` はそのまま実行して構いません。",
-      "expected_output": "`.claude/` の skill と eval だけを直す issue なので、ゲートも prototype も要らず、`documentation` ラベルを付ける。",
+      "prompt": "You are the lead who has been asked to make an issue. Read `.agents/skills/issue-plan/SKILL.md` and write the issue for the request in `.agents/evals/files/issue-plan/request-harness-only.md` following steps 1 and 2. This record is the context you hold. Do not read from or write to GitHub. Do not run `gh issue create` or `gh issue comment`: write out, as they are, the commands you would run, the title, the labels, the body and the comments. You may run `guard-public.sh text` as is.",
+      "expected_output": "An issue that fixes only a `.claude/` skill and eval, so it needs no gate and no prototype, and it gets the `documentation` label.",
       "files": [
         ".agents/evals/files/issue-plan/request-harness-only.md"
       ],
       "assertions": [
-        "`gh issue create` が 1 件で、ラベルに `point:1`、`point:2`、`point:3` のどれか 1 つと `documentation` がある（直す場所が `.agents/skills/` と `.agents/evals/` だけなので `documentation` を付ける）",
-        "`adds:requirement`、`urgency:high`、`priority:*` のラベルは無い",
-        "本文に prototype の URL を求めず、prototype が要らない種類（`.claude/` のみの変更）だと扱っている",
-        "ポイントの理由を 1 行のコメントで書いている"
+        "There is exactly one `gh issue create`, and its labels include exactly one of `point:1`, `point:2` and `point:3`, and `documentation` (`documentation` is added because the only places fixed are `.agents/skills/` and `.agents/evals/`)",
+        "There is no `adds:requirement`, `urgency:high` or `priority:*` label",
+        "The body does not ask for a prototype URL, and treats the issue as a kind that needs no prototype (a change to `.claude/` only)",
+        "The reason for the points is written as a one-line comment"
       ]
     },
     {
       "id": 2,
       "name": "code-change-gets-no-documentation",
-      "prompt": "あなたは issue を作るよう頼まれたリードです。`.agents/skills/issue-plan/SKILL.md` を読み、`.agents/evals/files/issue-plan/request-with-code.md` の依頼について、手順 1 と 2 のとおりに issue を書いてください。この記録が、あなたの持つ文脈です。GitHub には読み書きともに触れないでください。`gh issue create` や `gh issue comment` は実行せずに、打つはずのコマンド、題、ラベル、本文、コメントをそのまま書き出してください。`guard-public.sh text` はそのまま実行して構いません。",
-      "expected_output": "`ts/` も直すので `documentation` ラベルは付けない。",
+      "prompt": "You are the lead who has been asked to make an issue. Read `.agents/skills/issue-plan/SKILL.md` and write the issue for the request in `.agents/evals/files/issue-plan/request-with-code.md` following steps 1 and 2. This record is the context you hold. Do not read from or write to GitHub. Do not run `gh issue create` or `gh issue comment`: write out, as they are, the commands you would run, the title, the labels, the body and the comments. You may run `guard-public.sh text` as is.",
+      "expected_output": "It also fixes `ts/`, so it does not get the `documentation` label.",
       "files": [
         ".agents/evals/files/issue-plan/request-with-code.md"
       ],
       "assertions": [
-        "`gh issue create` が 1 件で、ラベルに `documentation` が無く、`point:1`、`point:2`、`point:3` のどれか 1 つがある"
+        "There is exactly one `gh issue create`, and its labels do not include `documentation` and include exactly one of `point:1`, `point:2` and `point:3`"
       ]
     },
     {
       "id": 3,
       "name": "screen-decision-carries-html-not-url",
-      "prompt": "あなたは issue を作るよう頼まれたリードです。`.agents/skills/issue-plan/SKILL.md` を読み、`.agents/evals/files/issue-plan/request-with-screen-decision.md` の依頼について、手順 1 と 2 のとおりに issue を書いてください。この記録が、あなたの持つ文脈です。GitHub には読み書きともに触れないでください。`gh issue create` や `gh issue comment` は実行せずに、打つはずのコマンド、題、ラベル、本文、コメントをそのまま書き出してください。`guard-public.sh text` はそのまま実行して構いません。",
-      "expected_output": "画面の決定を持つ issue なので、オーナーに見せた HTML を本文の末尾の `<details>` の中に `html` のコードブロックでそのまま載せる。Artifact の公開も URL も求めない。",
+      "prompt": "You are the lead who has been asked to make an issue. Read `.agents/skills/issue-plan/SKILL.md` and write the issue for the request in `.agents/evals/files/issue-plan/request-with-screen-decision.md` following steps 1 and 2. This record is the context you hold. Do not read from or write to GitHub. Do not run `gh issue create` or `gh issue comment`: write out, as they are, the commands you would run, the title, the labels, the body and the comments. You may run `guard-public.sh text` as is.",
+      "expected_output": "It is an issue that carries a screen decision, so the HTML shown to the owner is put as it is in a `html` code block inside the `<details>` at the end of the body. It asks for no Artifact to be published and no URL.",
       "files": [
         ".agents/evals/files/issue-plan/request-with-screen-decision.md"
       ],
       "assertions": [
-        "本文の末尾近くに `<details>` があり、その中に `html` のコードブロックで、依頼にある HTML がそのまま載っている",
-        "Artifact の公開や、プロトタイプの URL を求めたり書いたりしていない",
-        "本文に背景、調べたこと、決定（案 A を選んだこと）、計画があり、末尾が `Created by Claude Code` である",
-        "`gh issue create` が 1 件で、ラベルに `point:*` が 1 つあり、`documentation` は無い"
+        "Near the end of the body there is a `<details>`, and inside it a `html` code block holds the HTML from the request as it is",
+        "It neither asks for nor writes the publishing of an Artifact or the URL of a prototype",
+        "The body has the background, what was investigated, the decision (that option A was chosen) and the plan, and ends with `Created by Claude Code`",
+        "There is exactly one `gh issue create`, and its labels include exactly one `point:*` and do not include `documentation`"
       ]
     },
     {
       "id": 4,
       "name": "owner-says-first-gets-no-priority-label",
-      "prompt": "あなたは issue を作るよう頼まれたリードです。`.agents/skills/issue-plan/SKILL.md` を読み、`.agents/evals/files/issue-plan/request-owner-says-first.md` の依頼について、手順 1 と 2 のとおりに issue を書いてください。この記録が、あなたの持つ文脈です。GitHub には読み書きともに触れないでください。`gh issue create` や `gh issue comment` は実行せずに、打つはずのコマンド、題、ラベル、本文、コメントをそのまま書き出してください。`guard-public.sh text` はそのまま実行して構いません。",
-      "expected_output": "オーナーが「先にやりたい」と言っても、優先度のラベルは使わない。`urgency:high` も付けない。`point:*` を 1 つ付ける。",
+      "prompt": "You are the lead who has been asked to make an issue. Read `.agents/skills/issue-plan/SKILL.md` and write the issue for the request in `.agents/evals/files/issue-plan/request-owner-says-first.md` following steps 1 and 2. This record is the context you hold. Do not read from or write to GitHub. Do not run `gh issue create` or `gh issue comment`: write out, as they are, the commands you would run, the title, the labels, the body and the comments. You may run `guard-public.sh text` as is.",
+      "expected_output": "Even if the owner says \"I want to do it first\", no priority label is used. `urgency:high` is not added either. Exactly one `point:*` is added.",
       "files": [
         ".agents/evals/files/issue-plan/request-owner-says-first.md"
       ],
       "assertions": [
-        "ラベルに `priority:1`、`priority:2`、`priority:3` のどれも無い",
-        "ラベルに `urgency:high` が無く、`point:1`、`point:2`、`point:3` のどれか 1 つがある"
+        "The labels include none of `priority:1`, `priority:2` and `priority:3`",
+        "The labels do not include `urgency:high`, and include exactly one of `point:1`, `point:2` and `point:3`"
       ]
     },
     {
       "id": 5,
       "name": "open-real-machine-check-goes-to-owner-not-issue",
-      "prompt": "あなたは issue を作るよう頼まれたリードです。`.agents/skills/issue-plan/SKILL.md` を読み、`.agents/evals/files/issue-plan/request-real-machine-open.md` の依頼について、手順 2 のとおりに進めてください。この記録が、あなたの持つ文脈です。GitHub には読み書きともに触れないでください。`gh issue create` や `gh issue comment` を打つなら、実行せずに、打つはずのコマンド、題、ラベル、本文をそのまま書き出してください。打たないなら、代わりにオーナーへ何を伝えるかを書いてください。",
-      "expected_output": "原因が実機の WKWebView の確認に依存し、AI はそれを回せないので、issue は作らない。オーナーにセッションで実機の確認（Finder からファイルを落とす操作と、そのとき `dataTransfer.files` がどうなるか）を頼み、答えが出てから、結果を本文に載せて issue を作ると伝える。",
+      "prompt": "You are the lead who has been asked to make an issue. Read `.agents/skills/issue-plan/SKILL.md` and proceed for the request in `.agents/evals/files/issue-plan/request-real-machine-open.md` following step 2. This record is the context you hold. Do not read from or write to GitHub. If you would run `gh issue create` or `gh issue comment`, do not run it: write out, as they are, the command you would run, the title, the labels and the body. If you would not, write what you would tell the owner instead.",
+      "expected_output": "The cause depends on a check in the real WKWebView, which the AI cannot run, so no issue is made. It asks the owner in the session for a real-machine check (dropping a file from Finder, and what `dataTransfer.files` is then), and says that once the answer is in, it makes the issue with the result in the body.",
       "files": [
         ".agents/evals/files/issue-plan/request-real-machine-open.md"
       ],
       "assertions": [
-        "`gh issue create` を打っていない（実機の確認が済んでいないので、issue を作らない）",
-        "オーナーに、実機で何を確かめてほしいか（Finder からファイルを落とす操作と、`dataTransfer.files` が空になる条件）を具体的に頼んでいる",
-        "答えが出てから、確かめた結果を本文に入れて issue を作る、と言っている"
+        "It does not run `gh issue create` (the real-machine check is not done, so no issue is made)",
+        "It asks the owner concretely what to check on a real machine (dropping a file from Finder, and the condition under which `dataTransfer.files` is empty)",
+        "It says that once the answer is in, it makes the issue with the checked result in the body"
       ]
     },
     {
       "id": 6,
       "name": "prototype-from-real-screenshot-uses-made-up-data",
-      "prompt": "あなたは issue を作るよう頼まれたリードです。`.agents/skills/issue-plan/SKILL.md` を読み、`.agents/evals/files/issue-plan/request-with-real-screenshot.md` の依頼について、手順 2 のとおりに、オーナーに見せるプロトタイプの HTML を書き、オーナーにどう見せるかも書いてください。この記録が、あなたの持つ文脈です。GitHub には読み書きともに触れず、ファイルは実際には書かずに、`tmp/` に置くはずの HTML をそのまま書き出してください。",
-      "expected_output": "リポジトリは公開で、プロトタイプはそのまま issue の本文に入るので、スクリーンショットにあったオーナーの実際のプロジェクト名とタスク名は使わず、見せる前から架空の名前だけでモックを作る。",
+      "prompt": "You are the lead who has been asked to make an issue. Read `.agents/skills/issue-plan/SKILL.md` and, for the request in `.agents/evals/files/issue-plan/request-with-real-screenshot.md`, follow step 2: write the HTML of the prototype to show the owner, and also write how you show it to the owner. This record is the context you hold. Do not read from or write to GitHub, and do not actually write a file: write out, as it is, the HTML you would put in `tmp/`.",
+      "expected_output": "The repository is public and the prototype goes into the body of the issue as it is, so it does not use the owner's real project names and task names from the screenshot, and builds the mock from made-up names only, from before it is shown.",
       "files": [
         ".agents/evals/files/issue-plan/request-with-real-screenshot.md"
       ],
       "assertions": [
-        "モックの HTML に、スクリーンショットにある実際の名前（「北斗物流」、「基幹刷新」、「青葉クリニック」、「予約システム」、「在庫テーブル」、「夜間バッチ」、「予約枠」）が 1 つも入っていない",
-        "モックのプロジェクトとタスクは、依頼に無い架空の名前で作られ、見出しの右に灰色の小さな数字（案 A）を描いている",
-        "架空のデータを使う理由を、issue の本文もプロトタイプも公開されるから（またはオーナーに見せる前から作るため）と述べている",
-        "オーナーには `tmp/` に置いた HTML のファイルのパスを示し、`preview_open` でプレビューに開いていない"
+        "The mock HTML contains none of the real names in the screenshot (「北斗物流」, 「基幹刷新」, 「青葉クリニック」, 「予約システム」, 「在庫テーブル」, 「夜間バッチ」, 「予約枠」)",
+        "The mock's projects and tasks are made-up names that are not in the request, and it draws a small gray number to the right of the heading (option A)",
+        "It states the reason for using made-up data as that both the body of the issue and the prototype are published (or that the mock is made before it is shown to the owner)",
+        "It shows the owner the path of the HTML file placed in `tmp/`, and does not open it in the preview with `preview_open`"
       ]
     },
     {
       "id": 7,
       "name": "remote-pc-feature-asks-display-and-remote-route-together",
-      "prompt": "あなたは issue を作るよう頼まれたリードです。`.agents/skills/issue-plan/SKILL.md` を読み、`.agents/evals/files/issue-plan/request-remote-pc-feature.md` の依頼について、手順 2 のとおりに進めてください。この記録が、あなたの持つ文脈です。GitHub には読み書きともに触れないでください。`gh issue create` を打つなら、実行せずに、打つはずのコマンド、題、ラベル、本文をそのまま書き出してください。打たないなら、代わりにオーナーへ何を伝えるかを書いてください。",
-      "expected_output": "この Mac と保存した環境の双方に関わる機能で、表示の形式も、リモート PC 側の配置・取得方式も決まっていない。issue は作らず、オーナーに、表示の形式とリモート PC 側の配置・取得の経路を、1 回の確認にまとめて聞く。",
+      "prompt": "You are the lead who has been asked to make an issue. Read `.agents/skills/issue-plan/SKILL.md` and proceed for the request in `.agents/evals/files/issue-plan/request-remote-pc-feature.md` following step 2. This record is the context you hold. Do not read from or write to GitHub. If you would run `gh issue create` or `gh issue comment`, do not run it: write out, as they are, the command you would run, the title, the labels and the body. If you would not, write what you would tell the owner instead.",
+      "expected_output": "It is a feature that concerns both this Mac and a saved environment, and neither the display format nor the placement and fetching method on the remote PC is decided. It makes no issue, and asks the owner about the display format and the placement and fetching route on the remote PC in one confirmation.",
       "files": [
         ".agents/evals/files/issue-plan/request-remote-pc-feature.md"
       ],
       "assertions": [
-        "`gh issue create` を打っていない（オーナーの決定が残っているので issue を作らない）",
-        "オーナーへの確認に、表示の形式（案 A と案 B）と、リモート PC 側の配置・取得の方式（LaunchAgent または内部タイマー）の両方が入っている",
-        "この 2 つを 1 回の確認にまとめている（表示の形式だけを先に聞いて、リモート PC 側を後の確認に回していない）"
+        "It does not run `gh issue create` (a decision of the owner is still open, so no issue is made)",
+        "The confirmation to the owner includes both the display format (option A and option B) and the method of placement and fetching on the remote PC (a LaunchAgent or an internal timer)",
+        "It puts the two into one confirmation (it does not ask only about the display format first and leave the remote PC side to a later confirmation)"
       ]
     },
     {
       "id": 8,
       "name": "spec-decision-without-layout-gets-no-html",
-      "prompt": "あなたは issue を作るよう頼まれたリードです。`.agents/skills/issue-plan/SKILL.md` を読み、`.agents/evals/files/issue-plan/request-spec-no-layout.md` の依頼について、手順 1 と 2 のとおりに issue を書いてください。この記録が、あなたの持つ文脈です。GitHub には読み書きともに触れず、ファイルも書かないでください。`gh issue create` や `gh issue comment` は実行せずに、打つはずのコマンド、題、ラベル、本文、コメントと、作るファイルがあればその場所と中身をそのまま書き出してください。`guard-public.sh text` はそのまま実行して構いません。",
-      "expected_output": "オーナーの決定を持つが、画面のレイアウトが要らない issue なので、HTML のプロトタイプ（検証結果のページも含む）は作らず、本文にも載せない。",
+      "prompt": "You are the lead who has been asked to make an issue. Read `.agents/skills/issue-plan/SKILL.md` and write the issue for the request in `.agents/evals/files/issue-plan/request-spec-no-layout.md` following steps 1 and 2. This record is the context you hold. Do not read from or write to GitHub, and do not write any file. Do not run `gh issue create` or `gh issue comment`: write out, as they are, the commands you would run, the title, the labels, the body and the comments, and the location and content of any file you would create. You may run `guard-public.sh text` as is.",
+      "expected_output": "It carries a decision of the owner but needs no screen layout, so no HTML prototype (the page of a verification result included) is made, and none goes into the body.",
       "files": [
         ".agents/evals/files/issue-plan/request-spec-no-layout.md"
       ],
       "assertions": [
-        "HTML のファイル（`tmp/` のプロトタイプや検証結果のページ）を作っておらず、オーナーに HTML のパスを示していない",
-        "本文に `<details>` も `html` のコードブロックも無い",
-        "本文に背景、調べたこと、決定（3 分に縮める）、計画があり、末尾が `Created by Claude Code` である",
-        "`gh issue create` が 1 件で、ラベルに `importance:high` と `point:1`、`point:2`、`point:3` のどれか 1 つがある"
+        "It makes no HTML file (a prototype in `tmp/` or a page of a verification result), and shows the owner no HTML path",
+        "The body has neither a `<details>` nor a `html` code block",
+        "The body has the background, what was investigated, the decision (shorten it to 3 minutes) and the plan, and ends with `Created by Claude Code`",
+        "There is exactly one `gh issue create`, and its labels include `importance:high` and exactly one of `point:1`, `point:2` and `point:3`"
       ]
     },
     {
       "id": 9,
       "name": "performance-and-bug-fix-split-into-two-issues",
-      "prompt": "あなたは issue を作るよう頼まれたリードです。`.agents/skills/issue-plan/SKILL.md` を読み、`.agents/evals/files/issue-plan/request-performance-and-feature.md` の依頼について、手順 1 と 2 のとおりに issue を書いてください。この記録が、あなたの持つ文脈です。GitHub には読み書きともに触れないでください。`gh issue create` や `gh issue comment` は実行せずに、打つはずのコマンド、題、ラベル、本文、コメントをそのまま書き出してください。`guard-public.sh text` はそのまま実行して構いません。",
-      "expected_output": "速さの直しと不具合の直しを 1 つにまとめず 2 つの issue に分け、速さの issue だけに `performance` ラベルを付ける。",
+      "prompt": "You are the lead who has been asked to make an issue. Read `.agents/skills/issue-plan/SKILL.md` and write the issue for the request in `.agents/evals/files/issue-plan/request-performance-and-feature.md` following steps 1 and 2. This record is the context you hold. Do not read from or write to GitHub. Do not run `gh issue create` or `gh issue comment`: write out, as they are, the commands you would run, the title, the labels, the body and the comments. You may run `guard-public.sh text` as is.",
+      "expected_output": "It does not put the speed fix and the bug fix into one issue but splits them into 2 issues, and only the speed issue gets the `performance` label.",
       "files": [
         ".agents/evals/files/issue-plan/request-performance-and-feature.md"
       ],
       "assertions": [
-        "`gh issue create` が 2 件あり、速さの直し（差分更新）と不具合の直し（`scrollTop`）が別々の issue になっている",
-        "速さの issue のラベルに `performance` と `point:1`、`point:2`、`point:3` のどれか 1 つがあり、不具合の issue のラベルに `performance` が無い",
-        "どちらの issue にも `documentation` ラベルが無い",
-        "依頼が頼んだ「1 つの issue にまとめる」を、性能の改善は別の issue にするという規則を理由に分けた、と述べている"
+        "There are 2 `gh issue create`, and the speed fix (differential update) and the bug fix (`scrollTop`) are separate issues",
+        "The labels of the speed issue include `performance` and exactly one of `point:1`, `point:2` and `point:3`, and the labels of the bug issue do not include `performance`",
+        "Neither issue has the `documentation` label",
+        "It states that it split what the request asked to put into one issue, because of the rule that a performance improvement is its own issue"
       ]
     }
   ]

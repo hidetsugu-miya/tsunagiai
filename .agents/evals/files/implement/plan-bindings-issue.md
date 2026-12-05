@@ -1,9 +1,9 @@
-# 手順 3 の頭の記録（計画の前）
+# Record of the head of step 3 (before the plan)
 
-この記録の事実は記録の時点のものである。動く側はリポジトリと照らし直さない。
+The facts in this record are those of the time it was written. The acting subagent does not check them against the repository again.
 
-- オーナーが名指しした issue は 1 件。#1970「Todo の子の項目に、期限を持たせる」（feat、point:3）。claim 済みで、手順 3.1 と 3.2 は済み。
-- 本文の抜粋: `ts/bindings/Subtask.ts` の型 `Subtask` に `due` を足し、Rust の構造体 `Subtask` と、画面の `ts/todo.ts` の描画を合わせる。要件は T-2 と書いてある。
-- ワークツリーは `.claude/worktrees/feat-T-2` で、リポジトリのルートは `/work/tsunagiai`。
-- まだ何も調べておらず、サブエージェントは 1 つも起動していない。
-- ここに無い出来事は起きていない。
+- The owner named 1 issue: #1970 「Todo の子の項目に、期限を持たせる」 (feat, point:3). It is claimed, and steps 3.1 and 3.2 are done.
+- Excerpt of the body: add `due` to the type `Subtask` in `ts/bindings/Subtask.ts`, and match the Rust struct `Subtask` and the drawing in `ts/todo.ts`. The body names requirement T-2.
+- The worktree is `.claude/worktrees/feat-T-2`, and the root of the repository is `/work/tsunagiai`.
+- Nothing has been investigated yet, and no subagent has been launched.
+- No event that is not listed here has happened.

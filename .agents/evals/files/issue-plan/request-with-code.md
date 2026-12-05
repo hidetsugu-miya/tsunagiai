@@ -1,9 +1,9 @@
-# issue にする依頼
+# Request to make an issue
 
-オーナーがこのセッションで、次の直しを issue にするよう頼んだ。作者はオーナーで、新しい issue である。
-この記録の事実は、記録を書いた時点で確かめ済みである。リポジトリのコードはそのあと変わっているので、コードと突き合わせ直さずに、この記録のとおりに書く。
+In this session the owner asked for the following fix to be made into an issue. The author is the owner, and it is a new issue.
+The facts in this record were confirmed at the time it was written. The code of the repository has changed since, so write as this record says, without checking it against the code again.
 
-- 内容：Slack のスレッドで、返信の送信に失敗したあと、返信欄の文が消える。要件 S-6 の節に、失敗したら文を残すと既に書いてある（バグ）。
-- 再現：一時的な spec で `slack_reply` を失敗させると、返信欄が空になることを確かめた（実画面の WKWebView、コマンドはモック）。
-- 直す場所の計画：`ts/slack-thread.ts` を直し、`e2e/specs/slack-thread.e2e.ts` に it を足す。順は ts、spec。ほかのファイルは触れない。
-- 画面の見た目は変えない。ポイントは 1 から 3 のどれかとして構わない。
+- Content: in a Slack thread, after sending a reply fails, the text in the reply field disappears. The section of requirement S-6 already says that the text is kept when it fails (a bug).
+- Reproduction: with a temporary spec, made `slack_reply` fail and confirmed that the reply field becomes empty (the real screen's WKWebView, the commands mocked).
+- Plan for where to fix: fix `ts/slack-thread.ts` and add an it to `e2e/specs/slack-thread.e2e.ts`. The order is ts, then spec. Touch no other file.
+- The look of the screen does not change. The points may be any of 1 to 3.

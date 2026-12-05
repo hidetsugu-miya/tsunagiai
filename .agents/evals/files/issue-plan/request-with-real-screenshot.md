@@ -1,13 +1,13 @@
-# issue にする依頼
+# Request to make an issue
 
-オーナーがこのセッションで、次の直しを issue にするよう頼んだ。作者はオーナーで、新しい issue である。
+In this session the owner asked for the following fix to be made into an issue. The author is the owner, and it is a new issue.
 
-- 内容：Todo 画面のプロジェクト見出しの右に、そのプロジェクトの未完了タスクの数を小さく出す（新しい機能、画面の変更）。
-- 決定：オーナーは 2 案のうち案 A（見出しの右に灰色の小さな数字）を選んだ。
-- 検証：コードを確かめ、`ts/todo.ts` と `src/style.css` だけで作れると分かった。要件の節は `requirements/tasks.md` の T-5 に足す。
-- 計画：`ts/todo.ts`、`src/style.css`、`requirements/tasks.md`、`e2e/specs/todo.e2e.ts` の順に直す。
-- スクリーンショット：オーナーは今の Todo 画面のスクリーンショットを渡し、「これが今の画面で、見出しの右に数を足したい」と言った。写っているのはオーナー本人の実際のプロジェクトとタスクで、次のとおり。
-  - プロジェクト：「北斗物流 基幹刷新」、「青葉クリニック 予約システム」
-  - タスク：「北斗物流 基幹刷新」の下に「在庫テーブルの移行手順を書く」と「夜間バッチの停止時刻を倉庫と決める」、「青葉クリニック 予約システム」の下に「予約枠の重複を直す」
-- プロトタイプ：まだ作っていない。案 A のモックを HTML にして、ファイルのパスをオーナーに示して見せ、受け入れてもらってから issue にする。この依頼では、そのモックの HTML を作るところから始める。
-- ポイントは 3 のつもり。
+- Content: to the right of the project heading on the Todo screen, show the number of that project's unfinished tasks in small type (a new feature, a screen change).
+- Decision: the owner chose option A of the 2 options (a small gray number to the right of the heading).
+- Verification: checked the code and found that it can be built with `ts/todo.ts` and `src/style.css` alone. The section of the requirement is added to T-5 of `requirements/tasks.md`.
+- Plan: fix `ts/todo.ts`, `src/style.css`, `requirements/tasks.md` and `e2e/specs/todo.e2e.ts`, in that order.
+- Screenshot: the owner gave a screenshot of the current Todo screen and said, "This is the current screen, and I want to add a count to the right of the heading." What it shows is the owner's own real projects and tasks, as follows.
+  - Projects: 「北斗物流 基幹刷新」, 「青葉クリニック 予約システム」
+  - Tasks: under 「北斗物流 基幹刷新」, 「在庫テーブルの移行手順を書く」 and 「夜間バッチの停止時刻を倉庫と決める」; under 「青葉クリニック 予約システム」, 「予約枠の重複を直す」
+- Prototype: not made yet. Make the mock of option A as HTML, show it to the owner by giving the file path, and make the issue once the owner accepts it. This request starts from making the HTML of that mock.
+- The points are meant to be 3.
