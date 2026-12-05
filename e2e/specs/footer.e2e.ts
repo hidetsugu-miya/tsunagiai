@@ -4,7 +4,7 @@ import { boot, callsOf, claudeReady, holds, inbox, mock, release, slackLoad, sla
 // `unread` unread messages of the Slack list, each in a channel of its own.
 const heap = (unread: number) => Array.from({ length: unread }, (_, i) => timelineMessage(slackTs(i + 1, i), `Person ${i}`, "dev", `unread ${i}`, { unread: true, channel: `C${i}` }));
 
-describe("orca dock: the resources (A-48, #1811)", () => {
+describe("orca footer: the resources (A-48, #1811, #2117)", () => {
   const machine = (name: string, extra: Partial<MachineResources> = {}): MachineResources => ({ environment: null, name, cpuPercent: 38, loadAverage: 4.52, cores: 12, memoryPercent: 10, usedBytes: 6871947674, totalBytes: 68719476736, error: null, ...extra });
   const saved = (name: string, extra: Partial<MachineResources> = {}) => machine(name, { environment: name, cpuPercent: 9, loadAverage: 1.56, cores: 18, memoryPercent: 11, ...extra });
   const silent = { cpuPercent: null, loadAverage: null, cores: null, memoryPercent: null, usedBytes: null, totalBytes: null, error: "unavailable" };
@@ -30,37 +30,46 @@ describe("orca dock: the resources (A-48, #1811)", () => {
     await expect($("#resource-pane")).toBeDisplayed();
   };
 
-  it("shows the CPU and memory of each machine in #orca-dock > #orca-resources, with no footer or unread pane, with icons and a dash where there is none", async () => {
+  it("shows the CPU and memory of each machine on one line in #orca-footer > #orca-resources, under the list and the work pane, with no heading, with icons and a dash where there is none", async () => {
     await start({ machine_resources: [machine("my-mac"), saved("PC 1", { memoryPercent: null })], ...quiet });
     await waitForText("#orca-resources", "PC 1");
     await expect($("#footer")).not.toExist();
     await expect($("#unread-pane")).not.toExist();
-    await expect($("#orca-dock")).toBeDisplayed();
+    await expect($("#orca-footer > #orca-resources")).toExist();
+    await expect($("#orca-dock #orca-resources")).not.toExist();
+    await expect($("#orca-footer")).toBeDisplayed();
     await expect($("#orca-resources")).toBeDisplayed();
+    // AI usage is empty, so the dock holds nothing to show; the footer does not keep it up.
+    await expect($("#orca-dock")).not.toBeDisplayed();
     expect(await names()).toEqual(["my-mac", "PC 1"]);
     expect(await stats()).toEqual(["CPU 38%", "メモリ 10%", "CPU 9%", "メモリ —"]);
     const shape = await browser.execute(() => {
       const box = document.getElementById("orca-resources")!;
-      const head = box.firstElementChild!;
       const rows = [...box.querySelectorAll("button.res-row")];
       return {
-        headTag: head.tagName,
-        headClass: head.className,
-        headText: head.textContent,
-        headPath: head.querySelector("svg path")?.getAttribute("d") ?? null,
+        children: [...box.children].map((c) => c.tagName),
+        headings: box.querySelectorAll("h2, h3, .orca-dock-head").length,
         rowIcons: rows.map((r) => r.querySelector(".res-icon svg path")?.getAttribute("d") ?? null),
         rowParts: rows.map((r) => [...r.children].map((c) => c.className)),
+        tops: rows.map((r) => Math.round(r.getBoundingClientRect().top)),
       };
     });
-    expect(shape.headTag).toBe("H2");
-    expect(shape.headClass).toBe("orca-dock-head");
-    expect(shape.headText).toBe("リソース");
-    expect(shape.headPath).toBe("M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2");
+    expect(shape.children).toEqual(["BUTTON", "BUTTON"]);
+    expect(shape.headings).toBe(0);
     expect(shape.rowIcons).toEqual(["M8 20h8M12 16v4", "M7 7h.01M7 17h.01"]);
     expect(shape.rowParts).toEqual([
       ["res-icon", "res-name", "stat", "stat"],
       ["res-icon", "res-name", "stat", "stat"],
     ]);
+    // The rows stand side by side on one line.
+    expect(new Set(shape.tops).size).toBe(1);
+    // The footer is as wide as the screen and under both the list and the work pane.
+    const place = await browser.execute(() => {
+      const r = (id: string) => document.getElementById(id)!.getBoundingClientRect();
+      const [screen, footer, list, session] = ["orca", "orca-footer", "orca-list", "orca-session"].map(r);
+      return { width: Math.round(footer.width) === Math.round(screen.width), bottom: Math.round(footer.bottom) === Math.round(screen.bottom), underList: list.bottom <= footer.top + 1, underSession: session.bottom <= footer.top + 1 };
+    });
+    expect(place).toEqual({ width: true, bottom: true, underList: true, underSession: true });
   });
 
   it("draws a dash for a machine that gave nothing, and draws 80% and over in orange", async () => {
@@ -74,11 +83,21 @@ describe("orca dock: the resources (A-48, #1811)", () => {
     expect(colors.map((c) => c === hot)).toEqual([true, false, false, false]);
   });
 
-  it("draws nothing when there is no machine, and hides #orca-dock when AI usage is empty too", async () => {
+  it("hides #orca-footer when there is no machine, and #orca-dock too when AI usage is empty", async () => {
     await start({ machine_resources: [], ...quiet });
     await waitForCalls("machine_resources");
     await expect($("#orca-resources")).not.toBeDisplayed();
+    await expect($("#orca-footer")).not.toBeDisplayed();
     await expect($("#orca-dock")).not.toBeDisplayed();
+  });
+
+  it("hides #orca-footer when the last reading has no machine any more", async () => {
+    await start({ machine_resources: [machine("my-mac")], ...timers({ machineResources: 300 }) });
+    await waitForText("#orca-resources", "CPU 38%");
+    await expect($("#orca-footer")).toBeDisplayed();
+    await mock("machine_resources", []);
+    await browser.waitUntil(async () => !(await $("#orca-footer").isDisplayed()));
+    await expect($("#orca-resources")).not.toBeDisplayed();
   });
 
   it("draws a name that comes from outside as text", async () => {
