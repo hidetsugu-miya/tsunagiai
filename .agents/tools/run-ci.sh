@@ -48,10 +48,10 @@ gate "アイコンの形の置き場所" .agents/tools/check-icons.sh
 # E2E の固定スリープ増加や spec 肥大化・未登録 spec 集中を防ぐ（#1980）。
 gate "E2E の速度ガード" .agents/tools/check-e2e-speed.sh
 gate "Biome lint" mise exec -- npm run lint
-gate "cargo fmt --check" bash -c 'cd src-tauri && mise exec -- cargo fmt --check'
+gate "cargo fmt --check" bash -c 'cd src-tauri && mise exec -- cargo fmt --all -- --check'
 # e2e:build や手元の cargo test と同じ差分ビルドを使い、2 回目以降や e2e:build 直後の再コンパイルを抑える（incremental/ は clean-target.sh と use-worktree.sh が掃除する。#1984）。
-gate "cargo clippy" bash -c 'cd src-tauri && mise exec -- cargo clippy --all-targets --all-features -- -D warnings'
-gate "cargo test --all-features" bash -c 'cd src-tauri && mise exec -- cargo test --all-features'
+gate "cargo clippy" bash -c 'cd src-tauri && mise exec -- cargo clippy --workspace --all-targets --all-features -- -D warnings'
+gate "cargo test --all-features" bash -c 'cd src-tauri && mise exec -- cargo test --workspace --all-features'
 # cargo test は Rust の構造体の型（ts/bindings/）を書く。コミットと違うものは古い。
 gate "bindings の差分" bash -c 'out=$(git status --porcelain -- ts/bindings) && [ -z "$out" ] || { echo "$out"; exit 1; }'
 

@@ -104,6 +104,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.tag.outputs.sha }}
+          fetch-depth: 0
+      - name: Restore mtime of workspace crates
+        run: scripts/restore-mtime.sh
       # The version is in the ref (1.100.0), so the action takes no toolchain input.
       - uses: dtolnay/rust-toolchain@9522411a9bce8484da960823fc2f46e52f981f71 # 1.100.0
       # The same clean-up as rust-cache.yml: rust-cache hashes `rustc -vV` of every installed toolchain, so one that the runner image brings would split the key.
@@ -120,6 +123,8 @@ jobs:
           workspaces: src-tauri
           shared-key: release
           prefix-key: v1-rust
+          key: ${{ hashFiles('src-tauri/crates/**/*.rs', 'src-tauri/crates/**/Cargo.toml') }}
+          cache-workspace-crates: true
           save-if: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:

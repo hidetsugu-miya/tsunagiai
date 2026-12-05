@@ -13,7 +13,7 @@ use std::{
 use crate::identity::{IDENTIFIER, OLD_IDENTIFIER};
 
 /// Where the items are kept: the OS keychain, or a map in the tests.
-pub(crate) trait Store {
+pub trait Store {
     fn get(&self, service: &str, user: &str) -> Result<Option<String>, String>;
     fn set(&self, service: &str, user: &str, value: &str) -> Result<(), String>;
     /// A missing item counts as deleted, so a repeated or concurrent run ends in the same state.
@@ -55,22 +55,22 @@ type Asked = Mutex<BTreeSet<(String, String)>>;
 static ASKED: Asked = Mutex::new(BTreeSet::new());
 
 /// The secret under `service` and `user`; `None` means none is stored. An item that only the old service has is copied to the new one.
-pub(crate) fn read(service: &str, user: &str) -> Result<Option<String>, String> {
+pub fn read(service: &str, user: &str) -> Result<Option<String>, String> {
     read_in(&Os, &ASKED, service, user)
 }
 
 /// Stores the secret under the new service only.
-pub(crate) fn write(service: &str, user: &str, value: &str) -> Result<(), String> {
+pub fn write(service: &str, user: &str, value: &str) -> Result<(), String> {
     Os.set(service, user, value)
 }
 
 /// Deletes the item under the old service and under the new one.
-pub(crate) fn delete(service: &str, user: &str) -> Result<(), String> {
+pub fn delete(service: &str, user: &str) -> Result<(), String> {
     delete_in(&Os, service, user)
 }
 
 /// The service of the old identifier that `service` replaces. `None` for a name that is not under the identifier.
-pub(crate) fn old_service(service: &str) -> Option<String> {
+pub fn old_service(service: &str) -> Option<String> {
     service
         .strip_prefix(IDENTIFIER)
         .map(|rest| format!("{OLD_IDENTIFIER}{rest}"))

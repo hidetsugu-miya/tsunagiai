@@ -1,6 +1,5 @@
 use std::{
     collections::HashMap,
-    fmt,
     path::Path,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
@@ -577,71 +576,7 @@ fn uris_by_message(
 }
 
 /// A failed Google API call. `status` is `None` when no HTTP response was received.
-#[derive(Debug)]
-pub struct ApiError {
-    pub(crate) status: Option<u16>,
-    rate_limited: bool,
-    pub(crate) message: String,
-}
-
-impl ApiError {
-    /// A failure Todoist (or another API) answered with `status`.
-    pub(crate) fn with_status(status: u16, message: String) -> Self {
-        Self {
-            status: Some(status),
-            rate_limited: false,
-            message,
-        }
-    }
-
-    /// A failure after which `SyncState` leaves the account alone for a while, as after a rate limit (an iCloud server that cannot be reached, M-13).
-    pub(crate) fn throttled(message: String) -> Self {
-        Self {
-            status: None,
-            rate_limited: true,
-            message,
-        }
-    }
-}
-
-impl From<String> for ApiError {
-    fn from(message: String) -> Self {
-        Self {
-            status: None,
-            rate_limited: false,
-            message,
-        }
-    }
-}
-
-impl From<&str> for ApiError {
-    fn from(message: &str) -> Self {
-        message.to_owned().into()
-    }
-}
-
-impl From<ApiError> for String {
-    fn from(e: ApiError) -> Self {
-        e.message
-    }
-}
-
-impl fmt::Display for ApiError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.message)
-    }
-}
-
-/// Logs a failed command on stderr and returns the message for the UI. Tokens and mail bodies never reach it.
-pub fn log_failure(command: &str, account: &str, e: impl Into<ApiError>) -> String {
-    let e = e.into();
-    let status = e.status.map_or("-".to_owned(), |s| s.to_string());
-    eprintln!(
-        "tsunagiai: {command} account={account} status={status} error={}",
-        e.message
-    );
-    e.message
-}
+pub use tsunagiai_core::api_error::{log_failure, ApiError};
 
 /// `…/threads/{id}` (plus `/{action}`). The ID comes from the frontend; Gmail's are alphanumeric, so anything else is refused.
 pub(crate) fn thread_url(id: &str, action: Option<&str>) -> Result<String, String> {

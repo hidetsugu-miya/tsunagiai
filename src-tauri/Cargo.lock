@@ -6111,8 +6111,37 @@ dependencies = [
  "tokio-rustls",
  "tokio-tungstenite",
  "ts-rs",
+ "tsunagiai-core",
+ "tsunagiai-jira",
  "url",
  "x25519-dalek",
+]
+
+[[package]]
+name = "tsunagiai-core"
+version = "0.0.0"
+dependencies = [
+ "dirs",
+ "keyring",
+ "serde_json",
+ "tauri",
+]
+
+[[package]]
+name = "tsunagiai-jira"
+version = "0.0.0"
+dependencies = [
+ "base64 0.23.1",
+ "chrono",
+ "pulldown-cmark",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tokio",
+ "ts-rs",
+ "tsunagiai-core",
+ "url",
 ]
 
 [[package]]

@@ -104,9 +104,9 @@ mod tests {
                 .unwrap()
                 .to_owned()
         };
-        assert_eq!(id(include_str!("../tauri.conf.json")), IDENTIFIER);
+        assert_eq!(id(include_str!("../../../tauri.conf.json")), IDENTIFIER);
         assert_eq!(
-            id(include_str!("../tauri.e2e.conf.json")),
+            id(include_str!("../../../tauri.e2e.conf.json")),
             format!("{IDENTIFIER}.e2e")
         );
     }
