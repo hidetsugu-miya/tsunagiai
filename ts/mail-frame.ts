@@ -1,6 +1,5 @@
 import { urlsIn } from "./url-text.js";
 
-// The frame a mail's HTML body is shown in: what is cleaned before it is written, which URLs become links, how its links are routed, and how it is sized.
 // The mail's document can name elements after Document's own members (<img name="querySelectorAll">),
 // which hides the real ones (DOM clobbering), so the prototype's are called explicitly.
 export const queryAll = <E extends Element = Element>(doc: Document, selector: string) =>
@@ -32,7 +31,6 @@ export function routeLinks(doc: Document) {
       Element.prototype.removeAttribute.call(a, "href");
       continue;
     }
-    // A #anchor is left to the frame.
     const url = raw.startsWith("#") ? "" : hrefGetters[localNameOf.call(a) as "a" | "area"].call(a);
     const web = /^https?:/i.test(url);
     if (!web && !raw.startsWith("#")) {
@@ -44,7 +42,6 @@ export function routeLinks(doc: Document) {
   }
 }
 
-// Wraps the http(s) URLs that stand in the text of a mail's document (outside a link) in links, for `routeLinks` to route; call it before `routeLinks`.
 // The text is read by one walk, and only a text node that holds a URL is replaced, by text nodes and new links made with DOM calls (never from markup).
 // What is left alone: a link, whose URL stays one, and what is not text on the page (script, style, textarea, title, svg, ...), where a link would be wrong or never drawn.
 const NOT_LINKED = new Set(["a", "script", "style", "textarea", "title", "svg", "math", "select", "button", "noframes", "noembed", "xmp", "plaintext"]);
@@ -120,7 +117,6 @@ export function fitAfterImages(frame: HTMLIFrameElement) {
   Promise.allSettled([...queryAll<HTMLImageElement>(doc, "img:not([loading=lazy i])")].map((img) => decodeImage.call(img))).then(() => fitFrame(frame));
 }
 
-// Fits the frame when its document loads and when its images are in, then hands the document to `onLoad`.
 export function autoFit(frame: HTMLIFrameElement, onLoad: (doc: Document) => void) {
   frame.onload = () => {
     fitFrame(frame);

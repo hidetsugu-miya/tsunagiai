@@ -1,5 +1,3 @@
-// The "リアルタイム更新" card in the Slack tab of the settings screen (S-16): a row per workspace with the state of its Socket Mode connection,
-// a button that deletes its App-Level Token, and the field that registers one. Rust keeps the token in the keychain and the connection going; this module only holds the states it was told.
 import type { SocketState } from "./bindings/SocketState";
 import type { SocketStatus } from "./bindings/SocketStatus";
 import type { Workspace } from "./bindings/Workspace";
@@ -13,7 +11,6 @@ import { itemRow } from "./settings.js";
 import { getSlackWorkspaces, onSlackWorkspaces } from "./slack-workspaces.js";
 import { logError, showFailure } from "./error-card.js";
 
-// teamId -> the state Rust last told; a workspace not in it has no App-Level Token.
 const states = new Map<string, SocketState>();
 
 const LABEL: Record<SocketState, [string, string]> = {
@@ -69,7 +66,6 @@ function render() {
   for (const control of [select, $("slack-socket-token"), $("slack-socket-form").querySelector("button")!] as (HTMLElement & { disabled: boolean })[]) control.disabled = list.length === 0;
 }
 
-// The connections as Rust answers them: every workspace not in the list is off.
 function adopt(list: SocketStatus[]) {
   states.clear();
   for (const s of list) states.set(s.teamId, s.state);

@@ -1,4 +1,3 @@
-// The Todo screen's add field: Quick Add, or a Slack message link summarised by Claude and confirmed on a page (todo-draft.ts); and a task made from a mail.
 import { getClaude } from "./claude.js";
 import type { Summary } from "./bindings/Summary";
 import { $, composing, isMac, tag } from "./dom.js";
@@ -15,10 +14,9 @@ import { todoCall } from "./todo-write.js";
 import { loadTodo } from "./todo.js";
 import { setNotice, showFailure } from "./error-card.js";
 
-// Creates a Todoist task in the inbox that points at the thread, and says so. The button shows a spinner in place of its icon meanwhile.
 export { makeMailTodo as makeTodo } from "./mail-message.js";
 
-// A Slack message link, `https://{ws}.slack.com/archives/{channel}/p{16 digits}` (a reply's has `?thread_ts=` too); Rust checks it again. Returns its host, or null.
+// Rust checks the link again.
 function slackMessageHost(text: string) {
   let url: URL;
   try {
@@ -30,8 +28,6 @@ function slackMessageHost(text: string) {
   return url.protocol === "https:" && slack && /^\/archives\/[A-Z0-9]+\/p\d{16}\/?$/.test(url.pathname) ? url.host : null;
 }
 
-// What the add field does with its text: a Slack message link of a connected workspace, with Claude usable, is summarised; any other text is Quick Add.
-// `hint` is the line under the field.
 function addMode() {
   const host = slackMessageHost($<HTMLInputElement>("todo-add-input").value);
   if (host === null) return { summarize: false, hint: "" };
@@ -48,10 +44,9 @@ function addMode() {
   return { summarize: true, hint: `Slack のメッセージ（${workspace.team}）` };
 }
 
-// Whether a Quick Add is on its way: the button then shows a spinner and is disabled (the input is, by todoCall).
 let adding = false;
 
-// What the add field's button and hint last showed; the list's redraw calls updateAddMode every 10 seconds.
+// The list's redraw calls updateAddMode every 10 seconds.
 let shownAddMode: { summarize: boolean; hint: string; adding: boolean } | null = null;
 export function updateAddMode() {
   const { summarize, hint } = addMode();
@@ -71,36 +66,27 @@ export function updateAddMode() {
   line.append(hint);
 }
 
-// What the confirmation of a summary needs to know about the message it came from: the link, its host, and where the task goes.
-// The Todo add field confirms it on the page of todo-draft.ts, and the Slack thread on the card below.
 export interface ReviewJob {
   url: string;
   host: string | null;
-  // Where the task goes: null is the inbox (a link pasted in "今日"). `today` is whether a task with no due date is due today.
   projectId: string | null;
-  // The project Claude recommended (it is the first `projectId`), or null; the chip and the menu tag it.
   recommended: string | null;
   today: boolean;
 }
 
-// What the owner of the card does with it: drop it, and learn that the task was added (`added` is its name; null when Todoist needs a token).
 export interface ReviewHooks {
   remove: () => void;
   added: (name: string | null) => void;
 }
 
-// Adds the task the user confirmed (`todoist_add_from_slack`): the link and where the task goes are the job's, the rest is what the user left in the name, the description and the due text. Answers the task's name.
 export const addSlackTodo = (job: ReviewJob, content: string, description: string, due: string) =>
   invoke("todoist_add_from_slack", { url: job.url, content, description, due, projectId: job.projectId, today: job.today });
 
-// The Slack links being summarised, above the list. Several may be there at once. Once summarised, the row leaves and a draft tab opens in `#todo-side` (S-2); a summary that failed leaves the list and is a card (A-28).
-// `el` is the row drawn for it.
 interface PendingAdd extends ReviewJob {
   el: HTMLElement | null;
 }
 const pendingAdds: PendingAdd[] = [];
 
-// Draws the job's row where it is, or at the end for a new job.
 function showPending(job: PendingAdd) {
   const row = busyRow(job);
   if (job.el) job.el.replaceWith(row);
@@ -123,14 +109,13 @@ function busyRow(job: PendingAdd) {
 // How many summaries failed for want of a permission: each has a card of its own, so the × of one does not hide the next.
 let deniedSummaries = 0;
 
-// A summary that failed is a card. A token that cannot read the message (Rust's wording, slack.rs read_error) is a warning, with the button to the Slack settings.
+// A token that cannot read the message is told by Rust's wording (slack.rs read_error).
 function summaryFailed(e: unknown) {
   const text = `要約できませんでした: ${e}`;
   if (!text.includes("権限がありません")) return showFailure("todo-add", text);
   setNotice(`todo-add:summary-${++deniedSummaries}`, { text, warn: true, actions: [{ label: "設定を開く", run: () => setScreen("settings", "slack") }] });
 }
 
-// The draft tab of the Todo add field: the list is read again after an add.
 const draftHooks: DraftHooks = {
   added: (name) => {
     // null: a token is needed, and the load shows the token form.
@@ -145,10 +130,9 @@ function reviewField(label: string, control: HTMLElement) {
   return field;
 }
 
-// The day and the time in a due text the calendar of the card's popover wrote (`YYYY-MM-DD`, with ` HH:MM`), to open the popover on them again. It reads back the popover's own text and decides nothing about the task.
+// It reads back the popover's own text and decides nothing about the task.
 export const CARD_DUE = /^(\d{4}-\d{2}-\d{2})(?: (\d{2}:\d{2}))?$/;
 
-// Draws a due chip (the date icon and `label`) and makes a press open the popover of the task detail on `due`; `commit` gets the text the popover wrote. The classes, the text for an empty date and `disabled` stay with the caller.
 export function drawDueChip(chip: HTMLButtonElement, label: string, due: string, commit: (text: string) => void) {
   chip.replaceChildren();
   chip.insertAdjacentHTML("beforeend", DATE_SVG);
@@ -165,13 +149,11 @@ export function drawDueChip(chip: HTMLButtonElement, label: string, due: string,
   };
 }
 
-// The card that asks the user to confirm Claude's summary in the Slack thread: name, description (starting with the message link at its end), due date and project can be changed.
 export function reviewCard(job: ReviewJob, summary: Summary, hooks: ReviewHooks) {
   const name = tag("input", "review-name");
   name.value = summary.content;
   const description = tag("textarea", "review-desc");
   description.value = [summary.description.trim(), job.url].filter(Boolean).join("\n\n");
-  // The due date is text Todoist reads (or empty); the chip opens the same popover as a task's detail, which changes only this text.
   let dueText = summary.due ?? "";
   const dueChip = tag("button", "review-chip review-due");
   dueChip.type = "button";
@@ -188,7 +170,6 @@ export function reviewCard(job: ReviewJob, summary: Summary, hooks: ReviewHooks)
     project.insertAdjacentHTML("beforeend", FOLDER_SVG);
     const id = job.projectId ?? inboxOf()?.id ?? "";
     project.append(projectName(projectOf(id)));
-    // Choosing another project takes the tag off the chip; the menu keeps it on its row.
     if (job.recommended !== null && id === job.recommended) project.append(tag("span", "tag", "推奨"));
   };
   showProject();
@@ -208,9 +189,7 @@ export function reviewCard(job: ReviewJob, summary: Summary, hooks: ReviewHooks)
   source.title = job.url;
   source.insertAdjacentHTML("beforeend", SLACK_SVG);
   source.append(`${team} の Slack のメッセージ`);
-  // Only when the summary leaves out some of the thread's messages (a long thread, or a part that Claude could not summarise).
   const omitted = summary.omitted > 0 ? [tag("div", "review-omitted", `${summary.omitted} 件のメッセージは要約に含まれていません`)] : [];
-  // Only when the linked message was long enough to be cut before it was summarised.
   const targetCut = summary.targetCut ? [tag("div", "review-target-cut", "対象のメッセージは長いため、先頭だけを要約しました")] : [];
   const drop = tag("button", "text-btn review-drop", "破棄");
   const add = tag("button", "text-btn primary review-add", "追加");
@@ -238,7 +217,6 @@ export function reviewCard(job: ReviewJob, summary: Summary, hooks: ReviewHooks)
     try {
       hooks.added(await addSlackTodo(job, name.value, description.value, dueText));
     } catch (e) {
-      // The card stays as the user left it.
       showFailure("todo-add", `追加できませんでした: ${e}`);
       saving = false;
       drop.disabled = add.disabled = false;
@@ -247,7 +225,7 @@ export function reviewCard(job: ReviewJob, summary: Summary, hooks: ReviewHooks)
   };
   add.onclick = commit;
   drop.onclick = hooks.remove;
-  // Enter in the name, or Cmd+Enter (Ctrl+Enter off macOS) anywhere on the card, adds. Escape does nothing: it would lose a summary by accident.
+  // Escape does nothing: it would lose a summary by accident.
   card.onkeydown = (e) => {
     if (e.key !== "Enter" || composing(e) || !(e.target === name || (isMac ? e.metaKey : e.ctrlKey))) return;
     e.preventDefault();
@@ -263,10 +241,8 @@ export function reviewCard(job: ReviewJob, summary: Summary, hooks: ReviewHooks)
   return card;
 }
 
-// Sends the Slack link to Rust, which reads the message and has Claude summarise it. The field is free at once; a row above the list shows that it is on its way, and the result opens on the draft page.
 function addFromSlack(url: string) {
   const input = $<HTMLInputElement>("todo-add-input");
-  // Like Quick Add: in "今日" the task goes to the inbox, due today unless the user gives a date.
   const inToday = todoState.view === "today";
   input.value = "";
   updateAddMode();
@@ -303,7 +279,6 @@ export function initTodoAdd() {
     // Until Claude's state and the workspaces are known, a Slack link would go to Quick Add as plain text: wait for the next Enter.
     if (slackMessageHost(text) !== null && (getClaude() === null || getSlackWorkspaces() === null)) return;
     if (addMode().summarize) return addFromSlack(text);
-    // In "今日" the task goes where Quick Add puts it (the inbox, or the project named in the text), and a text with no date is due today.
     const inToday = todoState.view === "today";
     const projectId = inToday ? null : viewProjectId(todoState.view);
     adding = true;

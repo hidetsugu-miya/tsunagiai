@@ -1,5 +1,3 @@
-// The comments of the task open in the Todo detail: the list with its authors and files, and the field that adds one, with a file if the user picked one.
-// They are not part of the task load: they are fetched when a task's detail is opened, and the section draws itself in place when an answer arrives.
 import type { Comment } from "./bindings/Comment";
 import { composing, isMac, tag } from "./dom.js";
 import { avatarColor, hostOf, initials } from "./format.js";
@@ -11,17 +9,16 @@ import { loadTodo } from "./todo.js";
 import { setNotice, showFailure } from "./error-card.js";
 
 const MAX_FILE_BYTES = 100 * 1024 * 1024;
-// The header that carries the file's name to `todoist_upload`, percent-encoded (the body is the file's bytes alone).
+// The name is percent-encoded because the body is the file's bytes alone.
 const FILE_NAME_HEADER = "x-file-name";
 
-// What was typed for a task, and the file picked for it, with the upload's answer once it succeeded (a retry after a failed add reuses it, as long as the file is the same).
+// A retry after a failed add reuses the upload's answer, as long as the file is the same.
 interface Draft {
   text: string;
   file: File | null;
   uploaded: Upload | null;
 }
 
-// Per task, in memory only: what was fetched or added, what was typed, the failure of the last fetch, and the requests and the fold in progress.
 const held = new Map<string, Comment[]>();
 const drafts = new Map<string, Draft>();
 const failures = new Map<string, string>();
@@ -34,7 +31,6 @@ const removing = new Set<string>();
 let loadSeq = 0;
 // Per task, comments whose delete finished at `loadSeq`: a `load` with `seq <= removedAt` still excludes them, and a later successful `load` (`seq > removedAt`) prunes them.
 const removed = new Map<string, Map<string, number>>();
-// Per task, the comments being edited (comment ID -> text in its textarea) and those whose update is on its way.
 const edits = new Map<string, Map<string, string>>();
 const saving = new Map<string, Set<string>>();
 
@@ -101,7 +97,7 @@ function draftOf(taskId: string) {
   return draft;
 }
 
-// The parts of the section drawn last for each task, which an answer redraws: the detail of the Todo screen, the window of a task and a tab of the Orca work pane (A-49) each draw one, and a task drawn in two of them keeps the later.
+// The detail of the Todo screen, the window of a task and a tab of the Orca work pane (A-49) each draw one; a task drawn in two of them keeps the later.
 interface View {
   taskId: string;
   projectId: string;
@@ -114,7 +110,6 @@ interface View {
   chip: HTMLElement;
 }
 const views = new Map<string, View>();
-// Forgets the section drawn last for `taskId`, when its tab is closed: a detail that is out of the page has nothing left to draw an answer into.
 export function dropComments(taskId: string) {
   views.delete(taskId);
   edits.delete(taskId);
@@ -122,10 +117,9 @@ export function dropComments(taskId: string) {
   if (!loading.has(taskId)) removed.delete(taskId);
 }
 
-// The task whose 「ファイルを添付」 was pressed last: the file the picker gives is for it.
 let pickedFor: string | null = null;
 
-// The menu of a comment's 「…」: 「編集」 above 「削除」. Todoist cannot undo a delete, so 「削除」 asks twice as the task's does: the first press opens the menu again with 「もう一度押すと削除」, and closing it starts the question again.
+// Todoist cannot undo a delete, so 「削除」 asks twice as the task's does.
 function openCommentMenu(anchor: Element, taskId: string, c: Comment, asked = false) {
   const busy = isSaving(taskId, c.id);
   const pickDelete = () => (asked ? removeComment(taskId, c) : openCommentMenu(anchor, taskId, c, true));
@@ -153,7 +147,6 @@ function cancelEdit(taskId: string, commentId: string) {
   redraw(taskId);
 }
 
-// Updates the comment's text with `todoist_update_comment`; on failure the editor stays open and shows the error card (A-28). A token that is needed takes the load that shows its form.
 async function saveEdit(taskId: string, c: Comment) {
   if (isSaving(taskId, c.id)) return;
   const content = edits.get(taskId)?.get(c.id);
@@ -179,7 +172,6 @@ async function saveEdit(taskId: string, c: Comment) {
   if (tokenNeeded) loadTodo();
 }
 
-// Takes the comment off the screen at once and deletes it; a failure shows its error and fetches the comments again, which brings the comment back. A token that is needed takes the load that shows its form.
 async function removeComment(taskId: string, c: Comment) {
   removing.add(c.id);
   clearEdit(taskId, c.id);
@@ -214,7 +206,6 @@ function commentRow(c: Comment, taskId: string) {
   meta.append(tag("b", "c-author", c.author));
   if (c.posted) meta.append(tag("span", "c-date", dueLabel(c.posted)));
   main.append(meta);
-  // A comment being edited replaces its text with an editor and keeps any attachment card below it.
   const editText = edits.get(taskId)?.get(c.id);
   if (editText !== undefined) {
     const busy = isSaving(taskId, c.id);
@@ -261,7 +252,6 @@ function commentRow(c: Comment, taskId: string) {
     }
   }
   if (c.attachment) {
-    // A card with no address is not a link.
     const card = c.attachment.fileUrl ? tag("a", "c-file") : tag("div", "c-file");
     if (card instanceof HTMLAnchorElement) {
       card.href = c.attachment.fileUrl!;
@@ -289,7 +279,6 @@ function commentRow(c: Comment, taskId: string) {
   return row;
 }
 
-// The card of a fetch that failed (A-28, `setNotice`, one key for each task): only the selected tab's task is drawn, and `renderTodo` takes it off when there is none or the side is left.
 const noticeKey = (taskId: string) => `todo-comments:${taskId}`;
 
 function drawFailureCard(openTaskId: string | null) {
@@ -326,7 +315,7 @@ function drawList(v: View) {
   }
 }
 
-// The field's controls follow the draft: the send button needs text or a file and waits while a comment is on its way (the field stays, so it keeps its focus).
+// The field stays, so it keeps its focus.
 function drawComposer(v: View) {
   const draft = draftOf(v.taskId);
   const busy = sending.has(v.taskId);
@@ -351,7 +340,6 @@ function drawComposer(v: View) {
   v.chip.replaceChildren(tag("span", "c-chip-name", draft.file.name), remove);
 }
 
-// Draws what changed for `taskId`, the field's controls only when the comments did not change (the list is not drawn again under a selection or a press); nothing when no section was drawn for it.
 function redraw(taskId: string, composerOnly = false) {
   const v = views.get(taskId);
   if (!v) return;
@@ -359,7 +347,6 @@ function redraw(taskId: string, composerOnly = false) {
   drawComposer(v);
 }
 
-// The field is one line high and grows with its text, up to 6 lines (the `max-height` of `.chat-input`; then it scrolls).
 function growInput(input: HTMLTextAreaElement) {
   input.style.height = "auto";
   input.style.height = `${input.scrollHeight}px`;
@@ -385,7 +372,6 @@ function filePicker() {
     const file = input!.files?.[0];
     // Emptied so that the same file can be picked again.
     input!.value = "";
-    // The task whose clip was pressed; a file that arrives without a press goes to the open task.
     const taskId = pickedFor ?? todoState.selected;
     pickedFor = null;
     if (!file || !taskId) return;
@@ -423,17 +409,14 @@ async function load(taskId: string, projectId: string) {
   loading.delete(taskId);
   if (!views.has(taskId)) removed.delete(taskId);
   redraw(taskId);
-  // A token is needed: the load of the Todo screen shows the form for it.
   if (tokenNeeded) loadTodo();
 }
 
-// The Todo screen shown again with a task's detail still open: its comments are fetched, as for a detail that was not showing.
 export function fetchOpenComments() {
   const task = todoState.selected ? todoState.taskById.get(todoState.selected) : undefined;
   if (task) load(task.id, task.projectId);
 }
 
-// Uploads the picked file, if any, then adds the comment. A failure shows the error and keeps the draft; a token that is needed takes the load that shows its form.
 async function send(taskId: string) {
   const draft = draftOf(taskId);
   if ((!draft.text.trim() && !draft.file) || sending.has(taskId)) return;
@@ -471,7 +454,6 @@ async function send(taskId: string) {
   if (tokenNeeded) loadTodo();
 }
 
-// The section drawn in the detail of a task: the heading that folds the comments, the comments, and the field. `fresh` fetches them.
 export function commentsSection(taskId: string, projectId: string, fresh: boolean) {
   const root = tag("section", "comments");
   const head = tag("button", "c-head");
@@ -500,7 +482,7 @@ export function commentsSection(taskId: string, projectId: string, fresh: boolea
     growInput(input);
     redraw(taskId, true);
   };
-  // Enter is a line break; Cmd+Enter (Ctrl+Enter off macOS) sends, unless it only confirms an IME conversion.
+  // Cmd+Enter sends, unless it only confirms an IME conversion.
   input.onkeydown = (e) => {
     if (e.key !== "Enter" || composing(e) || !(isMac ? e.metaKey : e.ctrlKey)) return;
     e.preventDefault();

@@ -1,4 +1,3 @@
-// The calendar screen: a week of the selected calendars' events, kept in memory and fetched in the background.
 import type { AllDayItem } from "./bindings/AllDayItem";
 import type { DirectoryPerson } from "./bindings/DirectoryPerson";
 import type { Info } from "./bindings/Info";
@@ -25,15 +24,13 @@ import { show } from "./view.js";
 const HOUR_PX = 64;
 // Keep in step with MIN_MINUTES in calendar.rs.
 const MIN_EVENT_MIN = 20;
-// The width of a box, in thousandths of the day column's, from which it shows its time: more than two boxes side by side.
 const TIME_MIN_WIDTH = 600;
 const CAL_REFRESH_MS = 5 * 60 * 1000;
 
-// The day the week starts on (0 = Sunday to 6 = Saturday), read from the backend once; null until it is asked for. No week is fetched before it is known.
+// No week is fetched before it is known.
 let firstDayRead: Promise<number> | null = null;
 
 export function calendarFirstDay() {
-  // A failed read is asked for again next time.
   firstDayRead ??= invoke("calendar_first_day").catch((e) => {
     firstDayRead = null;
     throw e;
@@ -41,27 +38,20 @@ export function calendarFirstDay() {
   return firstDayRead;
 }
 
-// A day of the week on screen, as "YYYY-MM-DD", and the week drawn now once loaded.
 let calDate = isoDate(new Date());
 let calShown: Week | null = null;
 let calSeq = 0;
-// Weeks fetched so far by their first day ("YYYY-MM-DD"), oldest first; memory only.
 const calCache = new Map<string, Week>();
 const CAL_CACHE_MAX = 10;
-// The weeks the last run kept, read once and then drawn from here; not fetched weeks, so a draw from it is always followed by a fetch.
+// Not fetched weeks, so a draw from it is always followed by a fetch.
 let keptWeeks: Promise<Week[]> | null = null;
 // Bumped when the cache is dropped, so a fetch that began before cannot put its week back.
 let calEpoch = 0;
-// The next fetch makes the backend list the calendars again.
 let calRefresh = false;
-// Weeks being fetched ahead.
 const calAhead = new Set<string>();
-// The first render after opening the calendar scrolls to the morning; later ones keep the position.
 let calScrolled = false;
-// The event whose detail the card of C-8 asked for: it opens when a week that holds the event is drawn, and the wish ends when the load that was started for it ends.
 let pendingOpen: Info | null = null;
 
-// Opens the detail of the event the card of C-8 asked for, when the week drawn now holds it.
 function openPendingEvent() {
   const node = pendingOpen && eventNode(pendingOpen);
   if (!node) return;
@@ -70,7 +60,6 @@ function openPendingEvent() {
   node.click();
 }
 
-// Shows the week of today and opens the detail of `info` (the button 「予定を開く」 of the card of C-8).
 // A week of today that is drawn already is not drawn again by the load that the screen starts, so the detail opens at once; otherwise it opens when the week is drawn.
 export function openCalendarEvent(info: Info) {
   pendingOpen = info;
@@ -79,7 +68,6 @@ export function openCalendarEvent(info: Info) {
   if (calShown) openPendingEvent();
 }
 
-// The accounts changed (a login, a removal): the weeks kept so far and the calendar lists behind them are stale.
 // The popup must not keep the old state until the calendar is opened; `dropKept` also forgets the weeks of the last run.
 export function resetCalendar(dropKept: boolean) {
   dropWeeks();
@@ -90,7 +78,6 @@ export function resetCalendar(dropKept: boolean) {
   forgetGuestReads();
 }
 
-// Forgets the weeks drawn and fetched so far (not the calendar lists behind them).
 function dropWeeks() {
   closeDetail();
   calCache.clear();
@@ -98,7 +85,6 @@ function dropWeeks() {
   calShown = null;
 }
 
-// Saves the day the week starts on and drops the weeks drawn and kept for the old one; the calendar draws the new weeks when it is opened next.
 // A week is told by its first day's date, which falls on the chosen weekday, so a week kept for another first day is never taken for one of this.
 export async function setCalendarFirstDay(day: number) {
   await invoke("set_calendar_first_day", { firstDay: day });
@@ -108,19 +94,14 @@ export async function setCalendarFirstDay(day: number) {
   dropWeeks();
 }
 
-// Whether the shown week says that `account` must log in again for the calendar.
 export const calendarNeedsLogin = (account: string) => calShown?.needsLogin.includes(account);
 
-// The event's own color (its calendar's); events with none take the account's, as the mail list does.
 const eventColor = (e: { color: string | null; account: string }) => e.color || avatarColor(e.account);
-// Longer titles are cut with "…"; the full one stays in the tooltip.
 const CAL_NAME_MAX = 20;
 
-// The class for the user's own answer: accepted and a non-attendee's events look plain.
 const RESPONSE_CLASS: Record<string, string> = { declined: " declined", tentative: " tentative", needsAction: " needs-action" };
 const responseClass = (response: string) => RESPONSE_CLASS[response] ?? "";
 
-// A button that opens the event's detail (ts/calendar-detail.ts).
 function eventButton(className: string, e: AllDayItem | TimedItem) {
   const b = document.createElement("button");
   b.type = "button";
@@ -129,7 +110,7 @@ function eventButton(className: string, e: AllDayItem | TimedItem) {
   return b;
 }
 
-// When the event ends, in ms, kept on its node for `drawPast`: a timed item's end on its own day, and the end of the last day of an all-day event (the day of the item for a cache of an older version, which has no end).
+// A cache of an older version has no end: the day of the item stands for it.
 const timedEndAt = (weekStart: string, e: TimedItem) => {
   const d = addDays(weekStart, e.day);
   d.setMinutes(e.endMin);
@@ -137,7 +118,7 @@ const timedEndAt = (weekStart: string, e: TimedItem) => {
 };
 const allDayEndAt = (weekStart: string, e: AllDayItem) => addDays(/^\d{4}-\d{2}-\d{2}$/.test(e.end) ? e.end : isoDate(addDays(weekStart, e.day)), 1).getTime();
 
-// A title cut to CAL_NAME_MAX characters, counted by code point so an emoji is never split in half.
+// Counted by code point so an emoji is never split in half.
 function cutName(name: string) {
   const chars = [...name];
   return chars.length > CAL_NAME_MAX ? `${chars.slice(0, CAL_NAME_MAX).join("")}…` : name;
@@ -145,7 +126,6 @@ function cutName(name: string) {
 
 function eventBox(e: TimedItem, weekStart: string) {
   const box = eventButton(`cal-event${responseClass(e.response)}`, e);
-  // While a guest is shown (C-9) the user's own events keep the left share of the column.
   const share = shownGuests().length > 0 ? OWN_SHARE : 1;
   box.dataset.endAt = String(timedEndAt(weekStart, e));
   box.style.top = `${(e.startMin / 60) * HOUR_PX}px`;
@@ -162,7 +142,7 @@ function eventBox(e: TimedItem, weekStart: string) {
   return box;
 }
 
-// The box of a guest's timed event (C-9): in the guest's strip at the right of the column, and not a button, since the detail of another person's event is not shown.
+// Not a button: the detail of another person's event is not shown.
 function guestBox(guest: DirectoryPerson, k: number, n: number, e: TimedItem, weekStart: string) {
   const box = el("cal-event cal-guest");
   box.dataset.guest = guest.email;
@@ -182,7 +162,6 @@ function guestBox(guest: DirectoryPerson, k: number, n: number, e: TimedItem, we
   return box;
 }
 
-// The chip of a guest's all-day event (C-9).
 function guestChip(guest: DirectoryPerson, e: AllDayItem, weekStart: string) {
   const c = el("cal-chip cal-guest", e.summary || "(件名なし)");
   c.dataset.guest = guest.email;
@@ -202,7 +181,6 @@ function allDayChip(e: AllDayItem, weekStart: string) {
   return c;
 }
 
-// Fades the events that have ended (C-1), at each draw of the week and at each tick of the clock.
 function drawPast() {
   const now = Date.now();
   document.querySelectorAll<HTMLElement>("[data-end-at]").forEach((n) => {
@@ -210,7 +188,6 @@ function drawPast() {
   });
 }
 
-// The current-time line in today's column and its label in the time gutter, if the shown week holds today.
 function drawNow() {
   document.querySelectorAll(".cal-now").forEach((n) => {
     n.remove();
@@ -229,11 +206,8 @@ function drawNow() {
   $("cal-body").firstElementChild!.append(label);
 }
 
-// The keys of the cards that the shown week has now.
 let weekNotices = new Set<string>();
 
-// The cards of the shown week's failures (A-28): one for each account whose events could not be read, and one for each message about the list of calendars.
-// They belong to the screen: they are taken off, with their ×, while it is not shown, and made again when it is.
 function drawWeekNotices() {
   const texts = new Map<string, string>();
   const week = $("calendar").hidden ? null : calShown;
@@ -255,7 +229,6 @@ function renderWeek(w: Week) {
     if (i === todayIndex) node.classList.add("today");
     return node;
   };
-  // The title names the month of the middle of the week, and the small calendars show it.
   $("cal-title").textContent = `${days[3].getFullYear()}年${days[3].getMonth() + 1}月`;
   showCalendarMonth(w.weekStart, days[3]);
   $("cal-head").replaceChildren(
@@ -266,7 +239,6 @@ function renderWeek(w: Week) {
       return cell;
     }),
   );
-  // The weeks of the guests shown (C-9) that were read for this week, in the order the guests were chosen.
   const guests = shownGuests().flatMap((g, k) => {
     const week = guestWeek(g, w.weekStart);
     return week ? [{ g, k, week }] : [];
@@ -275,7 +247,6 @@ function renderWeek(w: Week) {
     el("cal-allday-label", "終日"),
     ...days.map((_, i) => {
       const cell = el("cal-cell");
-      // An empty place of the band makes an all-day event (C-5); a chip is the detail's own.
       cell.onclick = (e) => e.target === cell && openCreate(w.weekStart, i, true, 0);
       cell.append(...w.allDay.filter((e) => e.day === i).map((e) => allDayChip(e, w.weekStart)));
       for (const { g, week } of guests) cell.append(...week.allDay.filter((e) => e.day === i).map((e) => guestChip(g, e, w.weekStart)));
@@ -292,7 +263,6 @@ function renderWeek(w: Week) {
     gutter,
     ...days.map((_, i) => {
       const col = el("cal-col");
-      // An empty place of the column makes an event of the hour pressed (C-5); an event box is the detail's own.
       col.onclick = (e) => e.target === col && openCreate(w.weekStart, i, false, Math.floor((e.clientY - col.getBoundingClientRect().top) / HOUR_PX) * 60);
       // Drawn from the lowest layer, so a box that starts later is above the ones it overlaps (and the selected box, which has its own z-index, stays above all).
       col.append(...w.timed.filter((e) => e.day === i).sort((a, b) => a.layer - b.layer).map((e) => eventBox(e, w.weekStart)));
@@ -302,12 +272,9 @@ function renderWeek(w: Week) {
   );
   drawNow();
   drawPast();
-  // An account that must log in again is told by a card, once, until it has logged in.
   setRelogin("calendar", w.needsLogin, (a) => `${a} はカレンダーを読むため再ログインが必要です`, addAccount);
-  // A detail open on an event of the old draw follows it into this one.
   endEvents();
   drawWeekNotices();
-  // The same for a form of C-5 that is open, and for the candidates of free time (C-6).
   redrawDraft(w.weekStart);
   drawSlots(w.weekStart);
   renderGoogleCard();
@@ -321,11 +288,9 @@ function renderWeek(w: Week) {
   if (todayIndex >= 0) weekDrawn(w);
 }
 
-// The date of the first day of the week, which starts on the weekday `first`, holding the "YYYY-MM-DD" date.
 // Keep in step with week_start in calendar.rs.
 const weekKey = (iso: string, first: number) => isoDate(addDays(iso, -((addDays(iso, 0).getDay() + 7 - first) % 7)));
 
-// Fetches the week holding `date` that starts on `first`, and keeps it, dropping the oldest beyond CAL_CACHE_MAX.
 async function fetchWeek(date: string, first: number, refresh: boolean) {
   const epoch = calEpoch;
   refresh ||= calRefresh;
@@ -339,7 +304,6 @@ async function fetchWeek(date: string, first: number, refresh: boolean) {
   return week;
 }
 
-// Fetches in the background the weeks before and after `key` that are not kept yet; a failure is left to when the week is opened.
 function prefetchAround(key: string, first: number) {
   for (const k of [isoDate(addDays(key, -7)), isoDate(addDays(key, 7))]) {
     if (calCache.has(k) || calAhead.has(k)) continue;
@@ -350,7 +314,6 @@ function prefetchAround(key: string, first: number) {
   }
 }
 
-// Draws the week the last run kept for `key` while the fetch is on its way, unless the fetch got there first or another week was asked for; a missing or failed read leaves the screen to the fetch.
 async function showKeptWeek(key: string, seq: number) {
   keptWeeks ??= invoke("calendar_cached").catch(() => []);
   const kept = (await keptWeeks).find((w) => w.weekStart === key);
@@ -359,10 +322,6 @@ async function showKeptWeek(key: string, seq: number) {
   $("calendar").classList.remove("loading");
 }
 
-// Shows the week of `calDate`: the kept one at once, then the fetched one if it differs, so the scroll position stays.
-// With none kept, the old week stays (dimmed) until the new one arrives.
-// With `follow`, the month calendars go back to the month of the week when it is the one already shown.
-// With `ahead` false the weeks before and after are not fetched ahead.
 export async function loadCalendar(refresh = false, follow = false, ahead = true) {
   const seq = ++calSeq;
   let first: number;
@@ -375,7 +334,6 @@ export async function loadCalendar(refresh = false, follow = false, ahead = true
   if (seq !== calSeq) return;
   const key = weekKey(calDate, first);
   if (follow && calShown?.weekStart === key) followCalendarWeek();
-  // The guests of C-9 are read with the week, and again at each refresh of it.
   loadGuestWeeks(key, first);
   const kept = calCache.get(key);
   if (kept) {
@@ -402,7 +360,6 @@ export async function loadCalendar(refresh = false, follow = false, ahead = true
   }
 }
 
-// Opens the calendar screen: the first draw scrolls to the morning again.
 export function showCalendar() {
   calScrolled = false;
   closeMonthPop();
@@ -415,28 +372,23 @@ export function showCalendar() {
 const CHOICE_FETCH_MS = 300;
 let choiceTimer: ReturnType<typeof setTimeout> | undefined;
 
-// The weeks drawn, fetched and kept hold the old state: they are dropped, and the shown week is read again (the weeks before and after only with `ahead`).
 function weeksChanged(ahead: boolean) {
   dropWeeks();
   keptWeeks = Promise.resolve([]);
   clearTimeout(choiceTimer);
-  // Off the screen the week is read when the screen is shown.
   choiceTimer = setTimeout(() => currentScreen() === "calendar" && loadCalendar(false, false, ahead), CHOICE_FETCH_MS);
 }
 
-// A calendar was shown or hidden (C-4).
 const choiceChanged = () => weeksChanged(true);
 
-// Claude Code changed an event (C-6): the weeks hold the old state, but the calendars do not change, so the list of C-4 stays. Only the shown week is read again.
+// C-6: the calendars do not change, so the list of C-4 stays.
 const eventChangedByClaude = () => weeksChanged(false);
 
-// Claude Code showed or hid a calendar (C-6): the panel of C-4 holds the old state too.
 function shownChangedByClaude() {
   forgetCalendarChoices();
   choiceChanged();
 }
 
-// The guests of C-9 changed, or a week of theirs arrived: the shown week is drawn again when it is the one concerned (null: whatever is shown).
 const guestsChanged = (weekStart: string | null) => {
   if (calShown && (weekStart === null || weekStart === calShown.weekStart)) renderWeek(calShown);
 };
@@ -458,13 +410,11 @@ export function initCalendar() {
   initCalendarClaude();
   onScreenChanged("calendar", eventChangedByClaude);
   onScreenChanged("calendar-shown", shownChangedByClaude);
-  // A saved event: the week is read again, which draws it.
   initCalendarCreate(() => loadCalendar());
   $("cal-prev").onclick = () => moveWeek(isoDate(addDays(calDate, -7)));
   $("cal-next").onclick = () => moveWeek(isoDate(addDays(calDate, 7)));
   $("cal-today").onclick = () => moveWeek(isoDate(new Date()));
   $("calendar").style.setProperty("--hour", `${HOUR_PX}px`);
-  // The clocks run only while the calendar is on in the menu (A-50).
   everyWhileOn("calendar", () => currentScreen() === "calendar" && !document.hidden && loadCalendar(true), CAL_REFRESH_MS);
   everyWhileOn(
     "calendar",

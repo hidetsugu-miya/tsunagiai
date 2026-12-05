@@ -1,4 +1,3 @@
-// The group pane of the Orca development screen (A-57, A-58): the one `.orca-gpane` in `#orca-gpanes`, with Row 1 (`.orca-gpane-bar`: group tab strip, `+`, the popout button, and right-end Database/Jira/Todo tools) and a body holding the `.orca-panes` work-pane tree host and the file pane.
 import { $, tag } from "./dom.js";
 import { CLOSE_SVG, DATABASE_SVG, PLUS_SVG, POPOUT_SVG, TICKET_SVG, TODO_SVG } from "./icons.js";
 import type { FilesMode } from "./orca-files.js";
@@ -200,7 +199,6 @@ function placeFilesPane() {
   if (files.parentElement !== pane.body) pane.body.append(split, files);
 }
 
-// Draws the group pane and returns its `.orca-panes` work-pane host element.
 export function drawGroupTree(model: GroupPaneModel): HTMLElement {
   placeFilesPane();
   drawGroupPane(pane, model);
@@ -208,12 +206,9 @@ export function drawGroupTree(model: GroupPaneModel): HTMLElement {
   return pane.panesHost;
 }
 
-// Returns the `.orca-gpane-bar` element and its tab strip (used by lower-row tab drag-to-group-bar).
 export function groupBar(): { bar: HTMLElement; strip: HTMLElement } {
   return { bar: pane.bar, strip: pane.strip };
 }
-
-// ---- dragging a group tab ----
 
 function reorderAt(x: number, y: number, fromId: string): { before: string | null; rect: DOMRect } | null {
   const bar = pane.bar.getBoundingClientRect();

@@ -1,5 +1,3 @@
-// Pure helpers: dates, avatars.
-
 // Gmail snippets arrive HTML-escaped (e.g. &#39;).
 export const unescapeHtml = (s: string) => new DOMParser().parseFromString(s, "text/html").documentElement.textContent ?? "";
 
@@ -7,19 +5,16 @@ export const WEEKDAYS = ["日", "月", "火", "水", "木", "金", "土"];
 
 export const pad2 = (n: number) => String(n).padStart(2, "0");
 export const isoDate = (d: Date) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
-// Local midnight of the "YYYY-MM-DD" date, `days` later.
 export const addDays = (iso: string, days: number) => {
   const [y, m, d] = iso.split("-").map(Number);
   return new Date(y, m - 1, d + days);
 };
-// The time of a line of the log (A-28; RFC 3339, UTC) in this Mac's time: "11/14 22:00:55".
 export const logTime = (iso: string) => {
   const d = new Date(iso);
   return `${pad2(d.getMonth() + 1)}/${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
 };
 export const hhmm = (min: number) => `${Math.floor(min / 60)}:${pad2(min % 60)}`;
 
-// Short list date: today "9:05", this year "10月17日", older "2025/10/17".
 export function formatDate(ms: number, now = Date.now()) {
   const d = new Date(ms);
   const n = new Date(now);
@@ -28,7 +23,6 @@ export function formatDate(ms: number, now = Date.now()) {
   return `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`;
 }
 
-// The label of a day in a list: "今日", "昨日", this year "10月27日（火）", older "2025年10月27日（月）".
 export function formatDay(ms: number, now = Date.now()) {
   const d = new Date(ms);
   const n = new Date(now);
@@ -39,7 +33,6 @@ export function formatDay(ms: number, now = Date.now()) {
   return d.getFullYear() === n.getFullYear() ? day : `${d.getFullYear()}年${day}`;
 }
 
-// Date of a message in the detail view: today "7:12（30 分前）", this year "10月29日 13:05", older "2025/10/17 13:05".
 export function formatDetailDate(ms: number, now = Date.now()) {
   const d = new Date(ms);
   const clock = `${d.getHours()}:${String(d.getMinutes()).padStart(2, "0")}`;
@@ -48,7 +41,6 @@ export function formatDetailDate(ms: number, now = Date.now()) {
   return `${clock}（${minutes < 60 ? `${minutes} 分前` : `${Math.floor(minutes / 60)} 時間前`}）`;
 }
 
-// Up to two initials (first letters of the first two words), uppercased.
 export function initials(name: string) {
   return (
     name

@@ -1,5 +1,3 @@
-// C-9: the guests of the calendar screen. A guest is a person of an account's organization whose week is laid over the week of the screen.
-// The search field, the candidates and the chips of the people shown are at the left, between the month calendar and the calendars (ts/calendar-side.ts).
 // The people shown, and their weeks, are held in memory only: nothing of a person is saved in a file.
 import type { DirectoryPeople } from "./bindings/DirectoryPeople";
 import type { DirectoryPerson } from "./bindings/DirectoryPerson";
@@ -11,39 +9,33 @@ import { avatarColor, initials } from "./format.js";
 import { CLOSE_SVG } from "./icons.js";
 import { invoke } from "./ipc.js";
 
-// The share of a day column that the user's own events keep while a guest is shown, and where the guests' strips lie: from GUEST_LEFT, over GUEST_SPAN in all, in percent of the column.
 export const OWN_SHARE = 0.62;
 export const GUEST_LEFT = 64;
 export const GUEST_SPAN = 35;
 // How long after the last key the search is sent, so a run of keys searches once.
 const SEARCH_MS = 250;
 
-// The people shown, in the order they were chosen. A person is told by the address, whatever its case.
+// A person is told by the address, whatever its case.
 let guests: DirectoryPerson[] = [];
-// The week of each guest that was read last, by the guest's address in lower case: a week of another first day is not drawn.
+// By the guest's address in lower case; a week of another first day is not drawn.
 const weeks = new Map<string, PersonWeek>();
 // The week the screen asks for: a read that ends after another week was asked for is dropped.
 let wanted: { weekStart: string; first: number } | null = null;
-// Called when the guests or a week of theirs changed: with the week's first day for a week that arrived, null for a change of the guests.
 let onChanged: (weekStart: string | null) => void = () => {};
-// The last search, which the candidates and the cards of its failures are drawn from.
 let found: DirectoryPeople | null = null;
 let searchSeq = 0;
 let searchTimer: ReturnType<typeof setTimeout> | undefined;
-// The keys of the cards of the last search's failures.
 let noticeKeys = new Set<string>();
 
 const idOf = (g: { email: string }) => g.email.toLowerCase();
 
 export const shownGuests = () => guests;
 
-// The week of `guest` that starts on `weekStart`, if it has been read.
 export function guestWeek(guest: DirectoryPerson, weekStart: string) {
   const week = weeks.get(idOf(guest));
   return week?.weekStart === weekStart ? week : undefined;
 }
 
-// The color of a guest's events and chip.
 export const guestColor = (guest: DirectoryPerson) => avatarColor(guest.email);
 
 async function readWeek(guest: DirectoryPerson, weekStart: string, first: number) {
@@ -60,7 +52,6 @@ async function readWeek(guest: DirectoryPerson, weekStart: string, first: number
   }
 }
 
-// Reads the week that starts on `weekStart` (the day `first`) of every guest shown. Only the guests shown now are read, so a guest taken off is read no more.
 export function loadGuestWeeks(weekStart: string, first: number) {
   wanted = { weekStart, first };
   for (const g of guests) readWeek(g, weekStart, first);
@@ -74,7 +65,6 @@ export function forgetGuestReads() {
   drawGuestNotices();
 }
 
-// Takes off the guests whose account is gone from the screen.
 export function pruneGuests(accounts: string[]) {
   const kept = guests.filter((g) => accounts.includes(g.account));
   if (kept.length === guests.length) return;
@@ -85,8 +75,6 @@ export function pruneGuests(accounts: string[]) {
   onChanged(null);
 }
 
-// The cards that belong to the screen, drawn from the last search and the weeks: one for each account that must log in again, and one for each account whose directory failed.
-// They are taken off while the calendar is not shown, and made again when it is.
 export function drawGuestNotices() {
   const texts = new Map<string, string>();
   const login = new Set<string>();
@@ -131,7 +119,7 @@ function drawChips() {
   box.replaceChildren(el("cal-side-group", "表示中"), ...guests.map(chip));
 }
 
-// The people of the last search that are not shown yet, once for each address (two accounts may find the same person).
+// Once for each address: two accounts may find the same person.
 const candidates = () => {
   const seen = new Set(guests.map(idOf));
   return (found?.people ?? []).filter((p) => !seen.has(idOf(p)) && seen.add(idOf(p)));
@@ -190,7 +178,6 @@ async function search(text: string) {
   }
 }
 
-// Makes the panel of the guests and puts it under the month calendar. `changed` redraws the week.
 export function initCalendarGuests(changed: (weekStart: string | null) => void) {
   onChanged = changed;
   const root = tag("div");
@@ -223,7 +210,6 @@ export function initCalendarGuests(changed: (weekStart: string | null) => void) 
   input.oninput = typed;
   input.onkeydown = (e) => {
     if (composing(e)) return;
-    // Enter takes the first candidate; Escape clears the field.
     if (e.key === "Enter") {
       const first = candidates()[0];
       if (first) addGuest(first);

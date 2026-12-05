@@ -1,14 +1,12 @@
-// The labels of the projects (A-56, #1899, #1901): a short text and one of six colors that the owner puts next to a project's name in the development screen's list, so that projects with the same folder name can be told apart.
-// A project is told by its place (the name of the saved environment, null for this machine) and its key in Orca's list, as `project-labels.json` keys it (`project_labels.rs`). The labels of a saved environment's projects are saved on this machine and edited here; nothing is read from or written to the environment.
-// Only the main window reads them (`loadProjectLabels`, at the start of the Orca screen); a window of a tab of its own draws none.
-// The list of the projects draws `labelNode` after the name and `labelEditButton` beside the row. The rows of the work and the choice of the project when handing over to Orca (#1902) take `labelNode` (the menu: `labelOf`) and `onProjectLabelsChange` as they are, and put `labelKeyOf` into what decides that a row is drawn again.
+// A-56: the labels of a saved environment's projects are saved on this machine; nothing is read from or written to the environment.
+// Only the main window reads them; a window of a tab of its own draws none.
 import type { ProjectLabel } from "./bindings/ProjectLabel";
 import { composing, onEnter, tag } from "./dom.js";
 import { logError, showFailure } from "./error-card.js";
 import { TAG_SVG } from "./icons.js";
 import { invoke } from "./ipc.js";
 
-// The six colors that Rust takes (`COLORS` of `project_labels.rs`), with the name that the screen reads out for each. The first is the color of a new label.
+// Must match `COLORS` of `project_labels.rs`. The first is the color of a new label.
 const COLORS = [
   ["green", "緑"],
   ["blue", "青"],
@@ -18,18 +16,16 @@ const COLORS = [
   ["gray", "灰"],
 ] as const;
 type Color = (typeof COLORS)[number][0];
-// A color that is not one of the six (a file edited by hand) is drawn gray.
+// A file edited by hand may hold another color: it is drawn gray.
 const colorOf = (color: string): Color => COLORS.find(([name]) => name === color)?.[0] ?? "gray";
 // The longest text, as Rust counts it (characters); the field counts UTF-16 units, which is the same or stricter.
 const MAX_TEXT = 20;
 
-// All the labels, as the last read or the last save answered. A change of them is told to `listeners`.
 let labels: ProjectLabel[] = [];
 // Raised by a save, so that a read that was on its way before it does not put the older labels back.
 let version = 0;
 const listeners: (() => void)[] = [];
 
-// Calls `listener` after the labels changed: the first read, and a save.
 export function onProjectLabelsChange(listener: () => void) {
   listeners.push(listener);
 }
@@ -40,19 +36,17 @@ const notify = () => {
 
 const find = (environment: string | null, project: string) => labels.find((l) => l.environment === environment && l.project === project);
 
-// What a row of a project draws of its label (null: none), for the key that decides whether the list is drawn again.
 export function labelKeyOf(environment: string | null, project: string): [string, string] | null {
   const label = find(environment, project);
   return label === undefined ? null : [label.text, label.color];
 }
 
-// The text and the color (one of the six) of a project's label, or null when it has none: for a place that draws the tag in another form (the tag of a row of a menu).
 export function labelOf(environment: string | null, project: string): { text: string; color: string } | null {
   const label = find(environment, project);
   return label === undefined ? null : { text: label.text, color: colorOf(label.color) };
 }
 
-// The label of a project as a tag (text only, never markup), or null when it has none.
+// Text only, never markup.
 export function labelNode(environment: string | null, project: string) {
   const label = labelOf(environment, project);
   if (label === null) return null;
@@ -62,7 +56,6 @@ export function labelNode(environment: string | null, project: string) {
   return node;
 }
 
-// Reads the labels, once. A file that cannot be read is written to the log and no label is drawn.
 export async function loadProjectLabels() {
   const at = version;
   try {
@@ -81,7 +74,7 @@ let edit: Edit | null = null;
 
 const isEditing = (environment: string | null, project: string) => edit?.environment === environment && edit.project === project;
 
-// The edit button that the list draws now for a project (the list is drawn again while its popup is open).
+// Looked up each time: the list is drawn again while its popup is open.
 const buttonOf = (environment: string | null, project: string) =>
   [...document.querySelectorAll<HTMLElement>(".orca-label-edit")].find((b) => b.dataset.labelProject === project && (b.dataset.labelEnvironment ?? null) === environment);
 
@@ -89,7 +82,6 @@ export function closeLabelEdit() {
   edit?.close();
 }
 
-// Under `anchor`, with its right edge on the anchor's, and inside the window.
 function placeEdit(pop: HTMLElement, anchor: HTMLElement) {
   const r = anchor.getBoundingClientRect();
   pop.style.left = `${Math.max(8, Math.min(r.right - pop.offsetWidth, innerWidth - pop.offsetWidth - 8))}px`;
@@ -111,7 +103,6 @@ export function keepLabelEditFocus() {
   };
 }
 
-// Called after the list was drawn again: the popup stays (with what was typed in it) under its project's new button, and goes when the project's row is gone.
 export function syncLabelEdit() {
   if (edit === null) return;
   const button = buttonOf(edit.environment, edit.project);
@@ -121,7 +112,6 @@ export function syncLabelEdit() {
   placeEdit(edit.pop, button);
 }
 
-// The popup of a project's label: a field, the six colors, 「消す」 and 「保存」. Enter saves, Escape and a press elsewhere close it, and a failed save is a card and leaves it open.
 function openEdit(anchor: HTMLElement, environment: string | null, project: string) {
   closeLabelEdit();
   const current = find(environment, project);
@@ -215,7 +205,7 @@ function openEdit(anchor: HTMLElement, environment: string | null, project: stri
   input.select();
 }
 
-// The button at the side of a project's row, which opens the popup of its label (it shows while the pointer is on the row or the focus is in it). It is not in the row's button, so a press on it never selects the project.
+// Beside the row's button, not in it, so a press on it never selects the project.
 export function labelEditButton(environment: string | null, project: string) {
   const button = tag("button", "icon-btn orca-label-edit");
   button.type = "button";

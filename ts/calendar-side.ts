@@ -1,4 +1,3 @@
-// C-4: the panel at the left of the calendar's week, where the calendars to show are chosen, grouped by account.
 import type { CalendarChoice } from "./bindings/CalendarChoice";
 import type { CalendarChoices } from "./bindings/CalendarChoices";
 import { closeDetail } from "./calendar-detail.js";
@@ -15,29 +14,25 @@ let choices: CalendarChoices | null = null;
 let loaded = false;
 // A read that began before a change of the choice must not draw over it.
 let seq = 0;
-// Called after a choice is saved, to draw the week again.
 let onChanged: () => void = () => {};
 
-// The accounts whose calendars are folded away, held in memory only.
 const folded = new Set<string>();
 
 // Whether the panel is open: what the owner chose, held in memory only, so it is open again when the app starts.
 let panelOpen = true;
 
-// Shows or hides the panel. The button that does it is in the bar over the panel and the week, so it stays where it is.
+// The button is in the bar over the panel and the week, so it stays where it is.
 function layoutPanel() {
   $("cal-side").hidden = !panelOpen;
   drawListToggle($("cal-bar-toggle"), panelOpen);
 }
 
-// Closes the panel or opens it again; the week takes the width of a closed panel.
 function togglePanel() {
   closeDetail();
   panelOpen = !panelOpen;
   layoutPanel();
 }
 
-// `guestsChanged` redraws the week when the guests of C-9 change.
 export function initCalendarSide(changed: () => void, guestsChanged: (weekStart: string | null) => void) {
   onChanged = changed;
   initCalendarGuests(guestsChanged);
@@ -53,7 +48,6 @@ export function forgetCalendarChoices() {
 
 function item(account: string, c: CalendarChoice) {
   const label = tag("label", "cal-side-item");
-  // The event's own color (its calendar's); a calendar with none takes the account's, as the events do.
   label.style.setProperty("--c", c.color || avatarColor(account));
   label.title = c.name;
   const box = document.createElement("input");
@@ -82,7 +76,6 @@ function item(account: string, c: CalendarChoice) {
   return label;
 }
 
-// The account's row, which folds its calendars away or shows them again: its avatar (the initials and the color, as the Google card of the settings draws it), the address and a chevron.
 function accountRow(account: string, body: HTMLElement) {
   const row = tag("button", "cal-side-account");
   row.type = "button";
@@ -117,7 +110,6 @@ function draw() {
   $("cal-side-feed").replaceChildren(...nodes);
 }
 
-// Reads the calendars and draws them, unless they were read and nothing made them stale (`refresh` reads them anyway).
 export async function loadCalendarChoices(refresh: boolean) {
   if (loaded && !refresh) return;
   const mine = ++seq;

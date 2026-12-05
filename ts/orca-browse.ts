@@ -1,11 +1,9 @@
-// The dialog that picks a folder on the server of a saved environment (A-38, issue #782), in the form of Orca's own "browse the host's file system": a breadcrumb with the buttons up and home, a field that narrows the names (and takes a path that starts with "/"), the folders of the folder shown, the path that will be added, and the two buttons.
-// Rust lists the folders (`orca_browse_dir`) and adds the project (`orca_project_add`). The paths are POSIX paths: the folder above is cut at the last "/", and a name is joined with one. The names come from the server, so they are drawn as text, never as markup.
+// The paths are POSIX paths: the folder above is cut at the last "/", and a name is joined with one. The names come from the server, so they are drawn as text, never as markup (A-38).
 import { composing, partMatcher, tag } from "./dom.js";
 import { CHEVRON_SVG, CLOSE_SVG, FOLDER_SVG, HOME_SVG, UP_FOLDER_SVG } from "./icons.js";
 import { invoke } from "./ipc.js";
 import { setNotice, showFailure } from "./error-card.js";
 
-// The card of a folder read that failed (A-28): one dialog at a time, so one key.
 const NOTICE_LIST = "orca-browse:list";
 
 
@@ -13,7 +11,6 @@ const segmentsOf = (path: string) => path.split("/").filter((s) => s !== "");
 const joinPath = (dir: string, name: string) => `${dir.endsWith("/") ? dir : `${dir}/`}${name}`;
 const parentOf = (path: string) => `/${segmentsOf(path).slice(0, -1).join("/")}`;
 
-// Opens the dialog for the saved environment `environment`. `anchor` is what has the focus again when it closes, and `added` runs after the folder was added, to read the list again.
 export function openBrowseDialog(environment: string, anchor: Element, added: () => void) {
   const title = tag("h2", "", `${environment} のフォルダを選ぶ`);
   const closeButton = tag("button", "icon-btn");
@@ -61,7 +58,6 @@ export function openBrowseDialog(environment: string, anchor: Element, added: ()
   const scrim = tag("div", "scrim orca-browse-scrim");
   scrim.append(dialog);
 
-  // The folder shown as Orca resolved it ("" until the first read), its folders, the words of a failed read, the folder the keys are on (a name of `folders`), and whether the add is on its way.
   let dir = "";
   let folders: string[] = [];
   let failure: string | null = null;
@@ -72,12 +68,10 @@ export function openBrowseDialog(environment: string, anchor: Element, added: ()
   let reads = 0;
 
   const typedPath = () => (filter.value.trim().startsWith("/") ? filter.value.trim() : null);
-  // A text that starts with "/" is a path to go to, not a name to narrow by.
   const shown = () => {
     const re = typedPath() === null ? partMatcher(filter.value) : null;
     return re === null ? folders : folders.filter((name) => re.test(name));
   };
-  // The folder the add takes: the one the keys are on, else the one shown.
   const chosen = () => (cursor === null ? dir : joinPath(dir, cursor));
 
   const drawTrail = () => {
@@ -105,7 +99,6 @@ export function openBrowseDialog(environment: string, anchor: Element, added: ()
       arrow.innerHTML = CHEVRON_SVG;
       trail.append(arrow, crumb(name, `/${segments.slice(0, i + 1).join("/")}`, i === segments.length - 1));
     });
-    // The current folder stays in view when the trail is longer than the dialog.
     trail.scrollLeft = trail.scrollWidth;
   };
 
@@ -128,7 +121,6 @@ export function openBrowseDialog(environment: string, anchor: Element, added: ()
     if (names.length === 0 && dir !== "") list.append(tag("p", "orca-browse-note", "フォルダがありません"));
   };
 
-  // The buttons that depend on the state: nothing can be added while the folder shown is unknown or its read failed.
   const drawState = () => {
     up.disabled = !dir.startsWith("/") || dir === "/";
     pick.disabled = busy || dir === "" || failure !== null;
@@ -141,7 +133,6 @@ export function openBrowseDialog(environment: string, anchor: Element, added: ()
     drawState();
   };
 
-  // Reads the folders in `path` ("" is the home folder). On an answer the folder shown is the one Orca opened and the field is emptied; a failure keeps the folder shown, and says why on a card (it goes with the next answer and with the dialog).
   async function load(path: string) {
     const mine = ++reads;
     try {
@@ -164,7 +155,6 @@ export function openBrowseDialog(environment: string, anchor: Element, added: ()
     }
   }
 
-  // Moves the keys one row among the rows shown; from no row, down goes to the first and up to the last.
   const moveCursor = (step: 1 | -1) => {
     const names = shown();
     if (names.length === 0) return;

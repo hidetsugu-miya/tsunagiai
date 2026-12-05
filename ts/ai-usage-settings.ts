@@ -1,4 +1,3 @@
-// A-48 (#1653, #1700): shared per-PC launchd periodic fetcher toggle list for the Settings 「AI 使用量」 card (mounted in Claude tab and reusable in Antigravity tab).
 import type { AiUsageLaunchdTarget } from "./bindings/AiUsageLaunchdTarget";
 import { el, tag } from "./dom.js";
 import { logError, showFailure } from "./error-card.js";

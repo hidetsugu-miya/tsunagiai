@@ -1,7 +1,6 @@
-// The Slack thread (S-6, S-7, S-11, S-22): the messages of a thread with their senders' icons, attached images, blocks and attachments (slack-blocks.ts), reactions, a rich field to reply in (rich-editor.ts), a card to make a Todo from the message,
-// and, in the pane at the right, Claude Code in a terminal (A-36, ts/claude-code.ts) to ask about the thread and the reply: proofread it, summarise the thread, write a reply. Claude Code reads the thread and the reply field's text, and writes the reply field,
-// through the target "slack-thread" of ts/screen-bridge.ts (the field `thread` is only read, and the field `reply` is read and written). What it writes goes into the reply field as it is, and 「元に戻す」 (`st-undo`) takes it back. It never sends: only the reply button does.
-// The thread is read when it is opened and after a reply, not on a timer. The reply is kept per thread in memory until the app quits. The pane is closed at first and shows the question 「Claude に相談しますか？」 with 「相談する」; nothing starts while it is closed (S-7). Open, the process of Claude Code goes on while the pane is hidden (the Orca tab, another screen); a thread of another key ends it and closes the pane, and 「やり直す」 ends it and starts a new one.
+// The thread is read when it is opened and after a reply, not on a timer.
+// Claude Code writes the reply field through the target "slack-thread" of ts/screen-bridge.ts (the field `thread` is only read) and never sends: only the reply button does.
+// Nothing starts while the Claude pane is closed (S-7). Once open, its process goes on while the pane is hidden (the Orca tab, another screen).
 import type { SlackThread } from "./bindings/SlackThread";
 import type { ThreadFile } from "./bindings/ThreadFile";
 import type { ThreadMessage } from "./bindings/ThreadMessage";
@@ -30,7 +29,6 @@ import { reviewCard } from "./todo-add.js";
 import { ensureTodoData } from "./todo.js";
 import { show } from "./view.js";
 
-// The thread shown now. `ts` is the thread's own timestamp (a reply opens its thread's).
 interface Open {
   key: string;
   teamId: string;
@@ -40,20 +38,17 @@ interface Open {
   permalink: string;
 }
 let current: Open | null = null;
-// Whether `open` is the thread shown now: reopening the same thread makes a new object with the same key.
+// Reopening the same thread makes a new object with the same key.
 const isOpen = (open: Open) => current?.key === open.key;
-// The right pane is Claude Code (S-7) or the handoff to Orca (A-9), by tab; Claude is the first and the one selected at first.
 let assistant: "claude" | "orca" = "claude";
-// Whether the Claude tab is open: 「相談する」 was pressed for the thread shown, in memory only. While it is closed no show, hide or visibilitychange starts Claude Code.
+// While it is closed no show, hide or visibilitychange starts Claude Code.
 let consulting = false;
 let handoff: HandoffPane;
 
-// The thread as last read for `current`, and why the last read failed (null when it did not).
 let thread: SlackThread | null = null;
 let readError: string | null = null;
 // Only the latest read may draw.
 let readSeq = 0;
-// The messages stay at the newest one while the user has not scrolled up from the bottom: within BOTTOM_PX of it counts as the bottom.
 // `lastTop` is the scroll position last seen or set, so that an upward move (the user's) can be told from the box shrinking.
 const BOTTOM_PX = 40;
 let stick = true;
@@ -61,7 +56,6 @@ let lastTop = 0;
 // Going to the end did not take effect because the pane was hidden (its height is 0 then): the thread opens at the end when it is shown again.
 let endPending = false;
 
-// What is being written in a thread (the Markdown of the rich field, blank kept as ""), and the texts that Claude Code's writes replaced (newest last), by thread.
 // A write can be taken back with 「元に戻す」 only while the field holds what that write put there.
 interface Draft {
   text: string;
@@ -69,23 +63,17 @@ interface Draft {
 }
 const drafts = new Map<string, Draft>();
 
-// The reply is on its way.
 let posting = false;
-// "Todo にする" is waiting for the summary; Todoist has a token (read when a thread is opened).
 let summarizing = false;
 let todoConnected = false;
-// The attached images of the open thread as data: URIs, by their thumbnail URL.
 const thumbs = new Map<string, string>();
 // The thumbnail URLs asked for and not answered yet, so that a second read of the thread does not ask again.
 const inFlight = new Set<string>();
-// The images of blocks and attachments (S-11): the timestamps of the messages whose "画像を表示" was pressed, and the fetched images (data: URIs) by address.
-// Both are kept while the same thread is open again and read again, and forgotten when another thread is opened.
 const imagesShown = new Set<string>();
 const blockImages = new Map<string, string>();
 // `fetch_images` takes at most 50 URLs.
 const FETCH_BATCH = 50;
 
-// The thread whose text the rich field holds now (null: none, the field is empty).
 let shownKey: string | null = null;
 const draft = () => (current ? drafts.get(current.key) : undefined);
 const hasText = () => !!draft()?.text.trim();
@@ -95,7 +83,6 @@ let staleTimer = 0;
 // How long after the last key the screen is drawn again, so that 「元に戻す」 goes when the text was changed by hand.
 const STALE_DELAY = 150;
 
-// Takes the field's Markdown into the draft of the thread whose text it holds.
 function syncDraft() {
   if (!dirty) return;
   dirty = false;
@@ -117,7 +104,6 @@ const editor = createRichEditor({
   onSubmit: () => reply(),
 });
 
-// Draws what follows from the state: the field and the arrow, 「元に戻す」 of what Claude Code wrote, and whether a Todo can be made.
 // The field is put right only when another thread's text is in it, or after a reply emptied the draft; typing never rewrites it.
 export function refreshSlackThread() {
   syncDraft();
@@ -138,7 +124,6 @@ export function refreshSlackThread() {
   $<HTMLButtonElement>("st-todo").disabled = summarizing;
 }
 
-// A line above the reply field: the result of an action (a failed one is a card). Nothing: it goes.
 function note(text: string | null) {
   const node = $("st-note");
   node.hidden = text === null;
@@ -146,7 +131,6 @@ function note(text: string | null) {
   node.textContent = text;
 }
 
-// The card of a thread that could not be read (A-28), while the thread is shown: with a button to read it again. It goes when the thread is read well, or is left (the list, a channel, another screen), and its × is forgotten with it.
 function drawReadNotice() {
   const on = current !== null && readError !== null && !$("slack-thread").hidden;
   // With nothing drawn yet this is still the opening of the thread.
@@ -160,7 +144,6 @@ function closeCard() {
 
 const secure = (url: string | null) => (url?.startsWith("https://") ? url : null);
 
-// A file as a chip with its name; a link to the file in Slack when it has one.
 function chipOf(name: string, href: string | null) {
   const chip = tag(href ? "a" : "span", "st-file");
   if (href) (chip as HTMLAnchorElement).href = href;
@@ -172,7 +155,6 @@ function chipOf(name: string, href: string | null) {
 function fileNode(f: ThreadFile) {
   const href = secure(f.permalink);
   if (!f.thumbUrl) return chipOf(f.name, href);
-  // A placeholder until `slack_file_images` answers; then the thumbnail, or the chip when it cannot be had.
   const box = tag(href ? "a" : "div", "st-thumb loading");
   if (href) (box as HTMLAnchorElement).href = href;
   box.dataset.thumb = f.thumbUrl;
@@ -182,8 +164,7 @@ function fileNode(f: ThreadFile) {
   return box;
 }
 
-// "画像を表示" of a message: Rust fetches its images (no token, public https hosts only) when this is pressed, and the message is drawn again with them.
-// A call that fails keeps the button; images Rust could not fetch are drawn as their descriptions.
+// Rust fetches the images with no token, from public https hosts only.
 async function showImages(m: ThreadMessage, button: HTMLButtonElement) {
   const key = current?.key;
   button.disabled = true;
@@ -233,7 +214,6 @@ function messageNode(m: ThreadMessage) {
   // Rust says whether the text is drawn too: with no blocks, and beside a block that could not be drawn (the text is otherwise Slack's alternative text).
   if (m.showText) body.append(...richNodes(m.rich));
   body.append(...m.attachments.map((a) => attachmentNode(a, images)));
-  // The buttons of a Sentry notification that can be pressed here (S-30); the thread is read again after Sentry took a change.
   if (m.sentry && current) {
     const key = current.key;
     body.append(sentryNode(m.sentry, current.teamId, () => current?.key === key && readThread("keep")));
@@ -252,7 +232,6 @@ function messageNode(m: ThreadMessage) {
   return row;
 }
 
-// Settles the placeholders: the thumbnail where it is here; where it is not, the chip if the fetch is over (`over`).
 function settleThumbs(over: boolean) {
   for (const box of $("st-msgs").querySelectorAll<HTMLElement>("[data-thumb]")) {
     const uri = thumbs.get(box.dataset.thumb!);
@@ -284,7 +263,6 @@ async function loadThumbs(t: SlackThread, key: string) {
       if (current?.key !== key) return;
       for (const [url, uri] of Object.entries(got)) thumbs.set(url, uri);
     } catch {
-      // The chips stay.
     } finally {
       for (const u of batch) inFlight.delete(u);
     }
@@ -294,7 +272,7 @@ async function loadThumbs(t: SlackThread, key: string) {
   }
 }
 
-// Goes to the end of the messages while they follow it: a placeholder or an image changes the height of what is above the end.
+// A placeholder or an image changes the height of what is above the end.
 function follow() {
   if (!stick) return;
   const box = $("st-msgs");
@@ -302,7 +280,6 @@ function follow() {
   lastTop = box.scrollTop;
 }
 
-// Draws the messages (and the card of the error of the last read). `where`: keep the scroll position, or go to the end (another thread, and after a reply).
 function drawMessages(where: "keep" | "end") {
   const box = $("st-msgs");
   const top = box.scrollTop;
@@ -313,7 +290,6 @@ function drawMessages(where: "keep" | "end") {
       nodes.push(messageNode(m));
       if (i === 0 && thread!.messages.length > 1) nodes.push(tag("div", "st-sep", `返信 ${thread!.messages.length - 1} 件`));
     });
-    // The read stopped before the end of the thread: the last message shown is not the end.
     if (thread.truncated) nodes.push(tag("div", "st-sep", "これより新しい返信は読めていません"));
   } else if (readError === null) {
     const row = tag("div", "pending");
@@ -355,12 +331,10 @@ async function readThread(where: "keep" | "end") {
     if (seq !== readSeq) return;
     readError = String(e);
   }
-  // The reply that was just posted shows at the end; a read that failed keeps what was read before.
   drawMessages(readError === null ? where : "keep");
   handoff.refreshCard();
 }
 
-// Opens the thread of a message of the list.
 export function openSlackThread(m: TimelineMessage) {
   const ts = m.threadTs ?? m.ts;
   const key = `${m.teamId}/${m.channel}/${ts}`;
@@ -374,7 +348,6 @@ export function openSlackThread(m: TimelineMessage) {
     blockImages.clear();
     closeCard();
     endPending = false;
-    // The talk was about the thread before: the process and what it started end, and the pane is closed again.
     closeClaudeCode(ID, OWNER);
     consulting = false;
     drawThreadClaude();
@@ -389,7 +362,6 @@ export function openSlackThread(m: TimelineMessage) {
   if (!drafts.has(key)) drafts.set(key, { text: "", undos: [] });
   show("slack-thread");
   syncThreadClaude();
-  // Reads the rich field the first time a thread is shown, and draws the text of the thread in it when it is there.
   editor.ensure().then(refreshSlackThread, (e) => showFailure("slack-thread", `エディターを読み込めませんでした: ${e}`));
   const open = current;
   invoke("todoist_connected").then(
@@ -418,7 +390,6 @@ async function reply() {
   } catch (e) {
     posting = false;
     refreshSlackThread();
-    // The error is a card when the thread is shown; when another thread (or the list) is shown, a toast tells instead. The text is kept.
     if (isOpen(open) && !$("slack-thread").hidden) return showFailure("slack-thread", `返信できませんでした: ${e}`);
     return toast(`スレッドに返信できませんでした: ${e}`);
   }
@@ -430,13 +401,11 @@ async function reply() {
     readThread("end");
   } else {
     toast("スレッドに返信しました");
-    // The next time it is opened it is read again.
     if (isOpen(open)) thread = null;
   }
   refreshSlackThread();
 }
 
-// "Todo にする": the message is summarised (the same as pasting its link in the Todo add field) and shown on the card above the reply field.
 async function makeTodo() {
   const open = current;
   if (!open || summarizing) return;
@@ -456,7 +425,6 @@ async function makeTodo() {
       todoConnected = false;
       return showFailure("slack-thread", "Todoist のトークンが無いか無効です。Todo 画面でトークンを保存してください");
     }
-    // Claude's project starts the card, when the list has it.
     const projectId = summary.projectId !== null && projectOf(summary.projectId) ? summary.projectId : null;
     const hooks = {
       remove: closeCard,
@@ -481,7 +449,7 @@ async function makeTodo() {
   }
 }
 
-// The id of the pane (Rust names the process by it) and its owner in ts/orca-terminal.ts.
+// Rust names the process by it.
 const ID = "slack-thread";
 const OWNER = "slack-thread";
 
@@ -496,14 +464,12 @@ function firstPrompt() {
   ].join("\n");
 }
 
-// Draws the Claude tab: the question while it is closed, the terminal and 「やり直す」 once it is open, and none of them on the Orca tab.
 function drawThreadClaude() {
   const claude = assistant === "claude";
   $("reply-claude-ask").hidden = !claude || consulting;
   for (const el of [$("reply-term"), $("reply-restart")]) el.hidden = !claude || !consulting;
 }
 
-// While the Claude tab is open, shows the terminal while the pane is in view, and hides it (the process goes on) while it is not: the Orca tab, another view or screen, or the window is hidden. The first show starts Claude Code.
 function syncThreadClaude() {
   if (!consulting) return;
   const host = $("reply-term");
@@ -511,14 +477,12 @@ function syncThreadClaude() {
   if (!isClaudeCodeShowing(host, ID, OWNER)) showClaudeCode(host, { id: ID, prompt: firstPrompt() }, OWNER);
 }
 
-// The thread is left (the back button, and every screen of the sidebar through `setScreen`, ts/nav.ts).
 export const hideThreadClaude = () => hideClaudeCode(OWNER);
 
 const refusal = (e: string): never => {
   throw new Error(e);
 };
 
-// The fields of the target "slack-thread": the thread as `claude_thread_data` makes it (enclosed as data; a fixed line while it is not read), and the reply field's Markdown.
 async function readFields(): Promise<Fields> {
   syncDraft();
   const reply = draft()?.text ?? "";
@@ -526,7 +490,6 @@ async function readFields(): Promise<Fields> {
   return { thread: await invoke("claude_thread_data", { thread: thread.messages.map(({ name, ts, text }) => ({ name, ts, text })), truncated: thread.truncated }), reply };
 }
 
-// Puts what Claude Code wrote into the reply field as it is, and keeps the text it replaced for 「元に戻す」. It sends nothing.
 function writeFields(fields: Fields) {
   const d = draft();
   if (!d) return refusal("スレッドが開いていません");
@@ -542,7 +505,6 @@ function writeFields(fields: Fields) {
   refreshSlackThread();
 }
 
-// Shows the Claude Code pane or the Orca pane of the right side.
 function selectAssistant(tab: "claude" | "orca") {
   assistant = tab;
   for (const [id, name] of [["reply-tab-claude", "claude"], ["reply-tab-orca", "orca"]] as const) $(id).setAttribute("aria-selected", String(name === tab));
@@ -553,7 +515,6 @@ function selectAssistant(tab: "claude" | "orca") {
   handoff.sync();
 }
 
-// Where the pane of the thread sits (S-7): on the right of the body's column, or, when that column would be under 600px with the pane at its start (30% of the screen), under it, with the divider lying down.
 // The width of a divider (`.split-bar`) is left out twice: the one of the list of channels and the one of the pane.
 const BODY_MIN = 600;
 const PANE_START = 0.3;
@@ -576,14 +537,13 @@ export function initSlackThread() {
     revealSlackList();
   };
   $("st-todo").onclick = makeTodo;
-  // The card of a read that failed goes at once when the thread is left for the list, a channel or another screen (nothing draws it then).
   new MutationObserver(drawReadNotice).observe($("slack-thread"), { attributes: true, attributeFilter: ["hidden"] });
   $("st-reply").append(editor.el);
   // A reaction changed on a copy of the message that a read has replaced meanwhile, or in the history: the thread held now takes it too (S-25).
   onReactionChange((target, ts, change, done) => {
     if (thread?.teamId === target.teamId && thread.channel === target.channel) applyReactionChange(thread.messages, ts, change, done);
   });
-  // Ends the process and starts a new one in the same place. The button waits until the start has answered, because a restart pressed before would end the one that is starting.
+  // The button waits until the start has answered, because a restart pressed before would end the one that is starting.
   const restart = $<HTMLButtonElement>("reply-restart");
   restart.onclick = () => {
     restart.disabled = true;
@@ -591,14 +551,12 @@ export function initSlackThread() {
     syncThreadClaude();
     void claudeCodeStarted(ID).then(() => (restart.disabled = false));
   };
-  // Opens the Claude tab: shows the terminal, which starts the process and takes the keyboard because it is new.
   $("reply-claude-open").onclick = () => {
     consulting = true;
     drawThreadClaude();
     syncThreadClaude();
   };
   document.addEventListener("visibilitychange", syncThreadClaude);
-  // Puts back the text that the newest write of Claude Code replaced.
   $("st-undo").onclick = () => {
     const d = draft();
     const last = d?.undos.pop();
@@ -615,7 +573,7 @@ export function initSlackThread() {
     write: writeFields,
   });
   const box = $("st-msgs");
-  // The user moved up from the bottom: stop following. Moving down to within BOTTOM_PX of the bottom follows again; a position cut by a redraw is not a move down.
+  // A position cut by a redraw is not a move down.
   box.onscroll = () => {
     const moved = box.scrollTop - lastTop;
     lastTop = box.scrollTop;
@@ -623,13 +581,12 @@ export function initSlackThread() {
     if (moved < 0 && !near) stick = false;
     else if (moved > 0 && near) stick = true;
   };
-  // `load` does not bubble: the capture listener sees every image drawn in the box, whenever it finishes (the thumbnails, and the images of blocks and attachments). An avatar has a fixed size and changes no height.
+  // `load` does not bubble: the capture listener sees every image drawn in the box. An avatar has a fixed size and changes no height.
   box.addEventListener("load", (e) => {
     if (!(e.target as Element).classList.contains("av-img")) follow();
   }, true);
-  // The box's own height changes when the reply field or the panes around it are laid out (the rich field is read later than the thread): a box that follows the end stays at it.
+  // The rich field is read later than the thread, so the box's own height changes then: a box that follows the end stays at it.
   new ResizeObserver(follow).observe(box);
-  // A third to a half of the screen's width; under the body (S-7) it is the thread's height, a third to a half, kept apart from the width.
   const replySplit = initSplit($("slack-thread"), $("reply-split"), { lying: { min: 1 / 3, max: 1 / 2 } });
   // The place follows the width of the screen and of the list of channels only, never the pane's own width, so that the two places cannot flip each other.
   let below = false;

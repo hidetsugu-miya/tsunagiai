@@ -1,11 +1,10 @@
 :root { --accent-text: #14573a; --ink: #111; --ink-soft: #444; --surface: #fff; --on-accent: #fff; --dot: #d93025; --danger: #b00020; --accent: #1e7b52; --soft: #e3f4ea; --hover: #f1f9f4; --tab-bg: #e8f0ec; --tab-hover: #eef5f1; --code: #f4f6f5; --code-line: #dfe6e2; --side: #17362a; --side-fg: #a9c9b8; --side-hover: #24493a; --side-warn: #f0a640; --line: #e6eee9; --chip-line: #cfdcd5; --bar: #f3f8f5; --warn-bg: #fff4e5; --warn: #9a5b00; --warn-line: #e07a1f; --claude: #d97757; --antigravity: #4285f4; --ai-level-intact: #1a73e8; --ai-level-cutting: #1a7f37; --ai-level-low: #9a5b00; --ai-level-out: #c5221f; --agent-working: #edb200; --agent-question: #f05100; --agent-done: #00bb7f; --agent-idle: rgba(115, 115, 115, .4); --agent-failed: #e7000b; --agent-muted: #737373; --term-bg: #101714; --term-fg: #d8e6de; --slack: #4a154b; --todoist: #db4c3f; --google: #1a73e8; --icloud: #3693f3; --event-notice: #1a73e8; --notion: #191919; --sentry: #362d59; --muted: #5a6b62; --accent-dim: #7fb89e; --del-bg: #fdecea; --del: #8c1d18; --ins: #14573a; --effort-low: #5f6368; --effort-low-bg: #f1f1f1; --effort-medium: #1e7b52; --effort-medium-bg: #e3f4ea; --effort-high: #7a5c00; --effort-high-bg: #fff6cc; --effort-xhigh: #a04d00; --effort-xhigh-bg: #ffe8d1; --effort-max: #8c1d18; --effort-max-bg: #fdecea; --hl-comment: #5a6b62; --hl-keyword: #cf222e; --hl-string: #0a3069; --hl-number: #0550ae; --hl-title: #8250df; --hl-type: #953800; --hl-attr: #116329; --hl-meta: #6639ba; --hl-select: rgba(30, 123, 82, .25); --diff-del-bg: #ffebe9; --diff-del-mark: #cf222e; --diff-ins-bg: #dafbe1; --diff-ins-mark: #1a7f37; --diff-blank-bg: #f6f8fa; --priority-1: #d1453b; --priority-2: #eb8909; --priority-3: #246fe0; --priority-4: #b4b9c2; --cursor-band: rgba(90, 107, 98, .1); --ink-strong: #1f1f1f; --ink-dark: #222; --ink-body: #333; --ink-icon: #444746; --ink-mid: #555; --ink-meta: #5e5e5e; --ink-subtle: #666; --ink-dim: #777; --ink-faint: #888; --ink-placeholder: #999; --ink-light: #aaa; --neutral-bg: #f1f1f1; --cal-now: #ff9f43; --mix-black: #000; --shadow-light: rgba(0, 0, 0, .12); --shadow-drag: rgba(0, 0, 0, .16); --shadow-pop: rgba(0, 0, 0, .18); --shadow-strong: rgba(0, 0, 0, .22); --scrim: rgba(0, 0, 0, .25); --scrim-strong: rgba(0, 0, 0, .35); --scrim-white: rgba(255, 255, 255, .85); }
 [hidden] { display: none !important; }
 html, body { height: 100%; }
-/* A-20: the font of a place is chosen in the settings (`ts/font-settings.ts` sets --ff-* and --fs-* on :root). --fs is the size of the text in this place as a multiple of 14px, and every font-size below is its px times it. The place "app" is the root's: it is what a part outside the places below draws with, and --ff-base, which the places fall back to, follows its family. --ff-mono is the family chosen for the monospace text, with a comma after it, so that each monospace stack below starts with it. */
+/* A-20: --ff-mono has a comma after it, so that each monospace stack below starts with it. --ff-base, which the places fall back to, follows the family of the place "app", the root's. */
 :root { --ff-base: var(--ff-app, -apple-system, sans-serif); --fs: var(--fs-app, 1); }
-/* A-23: the header band at the top of every screen is one height at the default font (--header-h, a minimum: a larger font stretches it), and the icon buttons in it one size (--header-btn, with --header-ic for the icon); no screen sets its own. */
+/* A-23: --header-h is a minimum: a larger font stretches the header. */
 :root { --header-h: 44px; --header-btn: 28px; --header-ic: 17px; }
-/* A-35: the height of the footer, which the pane of the unread also stops at. */
 body { font-family: var(--ff-base); font-size: calc(14px * var(--fs)); margin: 0; display: flex; }
 #inbox-header, #new-mail-header, #mail-area, #mail-side, #popout-mail { --fs: var(--fs-mail, 1); font-family: var(--ff-mail, var(--ff-base)); font-size: calc(14px * var(--fs)); }
 #calendar { --fs: var(--fs-calendar, 1); font-family: var(--ff-calendar, var(--ff-base)); font-size: calc(14px * var(--fs)); }
@@ -20,22 +19,19 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 #sidebar { width: 78px; flex: none; background: var(--side); display: flex; flex-direction: column; align-items: center; padding-top: 48px; gap: 8px; }
 .nav-item { position: relative; width: 40px; height: 40px; border: 0; border-radius: 10px; background: transparent; color: var(--side-fg); cursor: pointer; display: flex; align-items: center; justify-content: center; }
 .nav-item:hover { background: var(--side-hover); }
-/* The count sits on the button's top right corner; the button's aria-label carries it for screen readers. */
+/* The button's aria-label carries the count for screen readers. */
 .nav-count { position: absolute; top: -4px; right: -8px; box-sizing: border-box; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--dot); color: var(--on-accent); font-size: calc(11px * var(--fs)); font-weight: bold; line-height: calc(18px * var(--fs)); text-align: center; }
 .nav-item:disabled { opacity: .4; cursor: default; }
-/* A newer version is out: a dot on the settings button, whose aria-label says so. */
 .nav-dot { position: absolute; top: 6px; right: 6px; width: 9px; height: 9px; border-radius: 50%; background: var(--dot); box-shadow: 0 0 0 2px var(--side); }
 .nav-item:hover .nav-dot { box-shadow: 0 0 0 2px var(--side-hover); }
 .nav-item[aria-current="page"] .nav-dot { box-shadow: 0 0 0 2px var(--accent); }
-/* A session works in Orca (A-6): the icon of its button is yellow and fades slowly (the count stays as it is); it stays yellow where motion is reduced. */
+/* A-6: the icon stays yellow where motion is reduced. */
 #nav-orca.working svg { stroke: var(--agent-working); animation: nav-working 2s ease-in-out infinite; }
 @keyframes nav-working { 50% { opacity: .55; } }
 @media (prefers-reduced-motion: reduce) { #nav-orca.working svg { animation: none; } }
-/* The bottom group (settings and the running version) takes the free space above it, so settings stays last. */
 #sidebar-bottom { margin-top: auto; width: 100%; min-height: 0; padding-bottom: 16px; display: flex; flex-direction: column; align-items: center; gap: 8px; }
-/* A-5: the running version under settings, small and quiet; it is empty until app_info answers (ts/update.ts), and keeps its height so that the group does not move. */
+/* A-5: empty until app_info answers (ts/update.ts), and the version keeps its height so that the group does not move. */
 #app-version { min-height: calc(14px * var(--fs)); font-size: calc(11px * var(--fs)); line-height: calc(14px * var(--fs)); color: var(--side-fg); opacity: .7; }
-/* A-5: a screen that the side menu has turned off takes its button out of the sidebar (ts/nav.ts). */
 .menu-off { display: none !important; }
 .av-img { display: block; width: 100%; height: 100%; border-radius: 50%; object-fit: cover; }
 #account-popup, .pop { position: fixed; z-index: 10; box-sizing: border-box; padding: 16px; border: 1px solid var(--chip-line); border-radius: 12px; background: var(--surface); box-shadow: 0 8px 24px var(--shadow-pop); }
@@ -52,7 +48,6 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .pop .pop-lost li { margin: 0; white-space: pre-wrap; }
 .pop-lost-place { margin: 0 0 6px; font-family: ui-monospace, Menlo, monospace; font-size: calc(11.5px * var(--fs)); word-break: break-all; }
 .popup-plan { color: var(--ink-subtle); }
-/* A-48: the rows of the popup of a usage tile (5時間, 今日, 予備, Week, Limit, the profiles and the PCs). */
 .popup-kv { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; box-sizing: border-box; width: 100%; padding-top: 8px; border-top: 1px solid var(--line); font-variant-numeric: tabular-nums; }
 .popup-kv-row { display: contents; }
 .popup-kv-key { color: var(--muted); }
@@ -69,10 +64,8 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .tooltip { position: fixed; z-index: 20; pointer-events: none; padding: 4px 8px; border-radius: 6px; background: var(--side); color: var(--on-accent); font-size: calc(12px * var(--fs)); white-space: nowrap; }
 
 #content { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-/* A-48: shared number styles for #orca-resources and #resource-pane. */
 .stat-num { font-weight: bold; }
 .stat-num.hot { color: var(--warn); }
-/* A-48: the pane of the resources opens from the right over the screen. */
 #resource-pane { position: fixed; z-index: 11; top: 0; right: 0; bottom: 0; box-sizing: border-box; width: 380px; max-width: 100%; display: flex; flex-direction: column; border-left: 1px solid var(--line); background: var(--surface); box-shadow: -8px 0 24px var(--shadow-light); }
 #resource-pane header { box-sizing: border-box; min-height: var(--header-h); padding: 0 12px 0 20px; background: var(--bar); border-bottom: 1px solid var(--line); }
 #resource-pane-list { flex: 1; min-height: 0; overflow-y: auto; }
@@ -88,7 +81,7 @@ h1, h2 { flex: 1; font-size: calc(15px * var(--fs)); margin: 0; overflow: hidden
 .icon-btn:disabled { opacity: .4; cursor: default; }
 #inbox-header .icon-btn, #new-mail-header .icon-btn, #mail-tools .icon-btn, #cal-bar .icon-btn, #todo-body > header .icon-btn, #todo-tools .icon-btn, #slack-header .icon-btn, #sc-head .icon-btn, #st-head .icon-btn, #prompt > header .icon-btn, #orca-header .icon-btn, #database-side-head .icon-btn, #database-header .icon-btn, #database-terminal-head .icon-btn { width: var(--header-btn); height: var(--header-btn); }
 #inbox-header .icon-btn svg, #new-mail-header .icon-btn svg, #mail-tools .icon-btn svg, #cal-bar .icon-btn svg, #todo-body > header .icon-btn svg, #todo-tools .icon-btn svg, #slack-header .icon-btn svg, #sc-head .icon-btn svg, #st-head .icon-btn svg, #prompt > header .icon-btn svg, #orca-header .icon-btn svg, #database-side-head .icon-btn svg, #database-header .icon-btn svg, #database-terminal-head .icon-btn svg { width: var(--header-ic); height: var(--header-ic); }
-/* A-28: the failures at the bottom right (ts/error-card.ts). The newest card is on top, and each stays until its × is pressed. The first child's auto margin puts the stack at the bottom while it fits, and lets it scroll from the newest card when it does not. They stand above the toast (--toast-bottom). */
+/* A-28: the first child's auto margin puts the stack at the bottom while it fits, and lets it scroll from the newest card when it does not. The cards stand above the toast (--toast-bottom). */
 #error-cards { position: fixed; right: 16px; bottom: calc(var(--toast-bottom, 24px) + 52px); z-index: 16; box-sizing: border-box; width: 340px; max-width: calc(100vw - 32px); max-height: calc(100vh - 160px); display: flex; flex-direction: column; gap: 8px; overflow-y: auto; pointer-events: none; }
 #error-cards > :first-child { margin-top: auto; }
 .error-card { flex: none; box-sizing: border-box; display: flex; align-items: flex-start; gap: 4px; padding: 10px 6px 10px 14px; border: 1px solid var(--chip-line); border-left: 4px solid var(--danger); border-radius: 12px; background: var(--surface); box-shadow: 0 8px 24px var(--shadow-pop); font-size: calc(13px * var(--fs)); pointer-events: auto; }
@@ -98,13 +91,12 @@ h1, h2 { flex: 1; font-size: calc(15px * var(--fs)); margin: 0; overflow: hidden
 .error-card-close { flex: none; width: 28px; height: 28px; }
 .error-card.warn-card { border-left-color: var(--warn-line); }
 .error-card-actions { display: flex; flex-wrap: wrap; gap: 6px; }
-/* C-8: the notice of an event before it starts (ts/calendar-notice.ts) is the card of A-28 with its own color at the left. */
 .error-card.event-card { border-left-color: var(--event-notice); }
 .event-card-when { color: var(--event-notice); font-weight: 600; }
 .event-card-title { max-width: 100%; font-weight: 600; overflow-wrap: anywhere; }
 .event-card-actions { display: flex; gap: 6px; }
 .error-card .text-btn.event-card-join { display: inline-flex; align-items: center; text-decoration: none; }
-/* C-8: the number on the calendar button pulses (the owner's mock of #1457), and stands still where the system asks for less motion. */
+/* C-8: the pulse stands still where the system asks for less motion (#1457). */
 #nav-calendar .nav-count { box-shadow: 0 0 0 2px var(--side); animation: nav-count-pulse 1.6s ease-in-out infinite; }
 @keyframes nav-count-pulse { 50% { transform: scale(1.15); } }
 @media (prefers-reduced-motion: reduce) { #nav-calendar .nav-count { animation: none; } }
@@ -121,7 +113,7 @@ h1, h2 { flex: 1; font-size: calc(15px * var(--fs)); margin: 0; overflow: hidden
 #unread-heading, #read-heading, .feed-heading { display: flex; align-items: center; gap: 6px; margin: 16px 16px 4px; padding: 8px 0; border-bottom: 1px solid var(--line); font-size: calc(13px * var(--fs)); font-weight: normal; color: var(--ink-soft); }
 #unread-heading svg, #read-heading svg, .feed-heading svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; }
 #read-heading:has(+ #read-threads:empty) { display: none; }
-/* The unread heading carries "すべて既読にする" at its right end; the button's height sets the heading's. */
+/* The button's height sets the heading's. */
 #unread-heading { padding: 0 0 8px; overflow: visible; }
 #unread-count { font-variant-numeric: tabular-nums; }
 #unread-heading .text-btn { margin-left: auto; }
@@ -130,7 +122,6 @@ h1, h2 { flex: 1; font-size: calc(15px * var(--fs)); margin: 0; overflow: hidden
 #threads li > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #threads li.unread, #threads li.tabbed { font-weight: bold; }
 #threads li.selected, #threads li.selected:hover { background: var(--soft); }
-/* M-14: while at least one tab is open in the right pane, each row of the inbox list draws in two lines: sender and date/actions on the first, subject and snippet on the second. */
 #mail-screen:not(.side-off) #threads li { grid-template-columns: 20px 8px 32px minmax(0, 1fr) auto; grid-template-rows: auto auto; gap: 2px 12px; padding: 10px 12px; }
 #mail-screen:not(.side-off) #threads li > .read-box { grid-column: 1; grid-row: 1 / 3; }
 #mail-screen:not(.side-off) #threads li > .unread-dot { grid-column: 2; grid-row: 1 / 3; }
@@ -144,11 +135,10 @@ h1, h2 { flex: 1; font-size: calc(15px * var(--fs)); margin: 0; overflow: hidden
 .read-box:checked::after { content: ""; width: 5px; height: 9px; margin-top: -2px; border: solid var(--on-accent); border-width: 0 2px 2px 0; transform: rotate(45deg); }
 .read-box:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .read-box:disabled { opacity: .4; cursor: default; }
-/* The checkbox and the row buttons appear only on hover or focus (opacity keeps them reachable by keyboard); the buttons replace the date. */
+/* opacity keeps them reachable by keyboard. */
 #threads li:not(:hover):not(:focus-within) .read-box, #threads li:not(:hover):not(:focus-within):not(:has(.busy)) .row-actions { opacity: 0; }
 /* visibility, not opacity: an opacity < 1 layer paints above the buttons and would take their clicks. */
 #threads li:hover .date, #threads li:focus-within .date, #threads li:has(.busy) .date { visibility: hidden; }
-/* While a Todo is being made from the row, its spinner stays when the mouse leaves; the other buttons go. */
 #threads li:not(:hover):not(:focus-within) .row-actions:has(.busy) .row-btn:not(.busy) { visibility: hidden; }
 .unread-dot { width: 8px; height: 8px; border-radius: 50%; }
 #threads li.unread .unread-dot { background: var(--accent); }
@@ -171,20 +161,19 @@ h1, h2 { flex: 1; font-size: calc(15px * var(--fs)); margin: 0; overflow: hidden
 .row-btn.busy:disabled, .icon-btn.busy:disabled { opacity: 1; }
 .date { text-align: right; white-space: nowrap; padding-right: 8px; color: var(--ink-subtle); font-size: calc(12px * var(--fs)); }
 
-/* Detail view (M-2, M-14): shown in the right pane under the tab strip (#mail-tabbar), the operations are a row of icons just above the subject, and each message lines its body up with the sender's name (avatar 40px + gap 16px). */
-/* The inbox's header and the Slack list's carry the tinted bar color; they stay above the list while it scrolls (only #main and #slack-feed scroll). */
+/* Only #main and #slack-feed scroll, so the headers stay above the list. */
 #inbox-header { box-sizing: border-box; min-height: var(--header-h); padding: 0 32px; background: var(--bar); border-bottom: 1px solid var(--line); }
 #slack-header, #sc-head { box-sizing: border-box; min-height: var(--header-h); padding: 0 24px 0 32px; background: var(--bar); border-bottom: 1px solid var(--line); }
 #slack-header .icon-btn { color: var(--ink-icon); border-radius: 8px; }
 #unread-heading .text-btn:disabled { opacity: .4; cursor: default; }
 #unread-heading .text-btn:disabled:hover { background: var(--surface); }
-/* The operations of the open mail (M-2): a row of icons, 48px high, at the right end of the body (its left padding keeps them right of the subject's column, 56px), which stays at the top of #mail-pane while the messages scroll. It reaches the edges of #mail-pane's padding and has the color of the body, so that nothing shows through it, and a line under it. The icons are in three groups, set apart by a line drawn by the first button of a group: the summary, then "Todo にする", then the two that take the row out; so no line is there when the group before it, or the group itself, is hidden. */
+/* The bar has the color of the body, so that nothing shows through it. The line between groups is drawn by the first button of a group, so no line is there when the group before it, or the group itself, is hidden. (M-2) */
 #thread-actions { position: sticky; top: 0; z-index: 2; flex: none; box-sizing: border-box; height: 48px; display: flex; align-items: center; justify-content: flex-end; gap: 4px; margin: 0 -24px 0 -32px; padding: 0 24px 0 88px; background: var(--surface); border-bottom: 1px solid var(--line); }
 #thread-actions .icon-btn { width: 34px; height: 34px; color: var(--ink-soft); border-radius: 8px; }
 #thread-actions .icon-btn svg { width: 20px; height: 20px; }
 #thread-actions #trash, #thread-summary:not([hidden]) + #thread-todo { position: relative; margin-left: 10px; }
 #thread-actions #trash::before, #thread-summary:not([hidden]) + #thread-todo::before { content: ""; position: absolute; left: -7px; top: 7px; bottom: 7px; width: 1px; background: var(--chip-line); }
-/* M-10, M-14: #mail-pane is a scrolling column and size container that holds #thread to the height of the pane. The reply field (#mail-reply) is shown by the reply button of the latest message, and it takes half the height of #mail-pane and sits at its bottom: it stays there, over the end of the messages, while they scroll, and at the end of the scroll the last message is above it. The text fills what the rows and the foot leave of the field, and scrolls inside it. The field reaches the edges of #mail-pane's padding, as the row of operations does. */
+/* M-10, M-14: #mail-pane is a size container that holds #thread to the height of the pane. The reply field stays at the bottom over the end of the messages while they scroll, and at the end of the scroll the last message is above it. */
 #mail-pane { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; padding: 0 24px 0 32px; container-type: size; }
 #mail-pane > #thread:not([hidden]) { flex: 1 0 auto; display: flex; flex-direction: column; }
 #mail-reply { position: sticky; bottom: 0; z-index: 2; flex: none; display: flex; flex-direction: column; box-sizing: border-box; height: 50cqh; margin: auto -24px 0 -32px; padding: 10px 14px; background: var(--bar); border-top: 1px solid var(--line); }
@@ -204,7 +193,6 @@ h1, h2 { flex: 1; font-size: calc(15px * var(--fs)); margin: 0; overflow: hidden
 .mail-reply-link { padding: 2px 0; border: 0; background: none; color: var(--ink-soft); font: inherit; cursor: pointer; }
 .mail-reply-link:hover { color: var(--accent); }
 #mail-reply-body { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; }
-/* The text is the rich editor of ts/rich-editor.ts, with no arrow: the toolbar over the text, and the text fills the rest of the card and scrolls inside it. */
 #mail-reply-body .rich-composer { flex: 1; min-height: 0; border: 0; border-radius: 0; background: transparent; }
 #mail-reply-body .rich-composer:focus-within { outline: 0; }
 #mail-reply-body .rich-composer.busy { background: var(--bar); }
@@ -221,7 +209,6 @@ h1, h2 { flex: 1; font-size: calc(15px * var(--fs)); margin: 0; overflow: hidden
 .mail-reply-foot { flex: none; display: flex; align-items: center; gap: 8px; padding: 6px 12px 8px; }
 .mail-reply-foot #mail-reply-discard { margin-left: auto; }
 .mail-reply-foot .text-btn:disabled { opacity: .4; cursor: default; }
-/* M-11: the screen that writes a new mail takes the place of the thread. The header is a band like the thread's (it holds "戻る", the title and "破棄"); the rows are those of the reply field without its card, and "送信" is in a band fixed at the bottom of the area, as the reply field is. */
 #new-mail-header { box-sizing: border-box; min-height: var(--header-h); padding: 0 32px; background: var(--bar); border-bottom: 1px solid var(--line); }
 #new-mail-header .icon-btn { color: var(--ink-icon); border-radius: 8px; }
 #new-mail-header #new-mail-discard { flex: none; height: var(--header-btn); padding: 0 12px; }
@@ -257,7 +244,7 @@ h1, h2 { flex: 1; font-size: calc(15px * var(--fs)); margin: 0; overflow: hidden
 .msg-head .to { display: block; margin-top: 2px; }
 .msg-head .addr, .msg-head .to { user-select: text; -webkit-user-select: text; }
 .msg-head .when { padding-top: 2px; white-space: nowrap; }
-/* M-10: the date of the latest message and, at its right, the button that shows the reply field; the button is 28px and takes no more height than the name line. */
+/* M-10: the button takes no more height than the name line. */
 .msg-side { display: flex; align-items: flex-start; gap: 4px; }
 .msg-reply { flex: none; width: 28px; height: 28px; margin: -4px -6px 0 0; color: var(--ink-soft); border-radius: 50%; }
 .msg-reply svg { width: 18px; height: 18px; }
@@ -272,11 +259,10 @@ h1, h2 { flex: 1; font-size: calc(15px * var(--fs)); margin: 0; overflow: hidden
 .msg-bars span:nth-child(1) { width: 92%; }
 .msg-bars span:nth-child(2) { width: 78%; }
 .msg-bars span:nth-child(3) { width: 55%; }
-/* The body of a text mail draws as Gmail does, in the family chosen for the mail screen (A-20) or Arial, not in a monospace face. */
+/* The family chosen for the mail screen (A-20) or Arial, not a monospace face. */
 .plain { white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--ff-mail, Arial, Helvetica, sans-serif); font-size: calc(13px * var(--fs)); }
 .plain a { color: var(--accent); }
 #messages iframe { display: block; width: 100%; border: 0; }
-/* The images switch is one small line of text above the body, its button drawn as a link. */
 .images-bar { margin-bottom: 8px; font-size: calc(12px * var(--fs)); }
 .images-bar .text-btn { height: auto; padding: 0; border: 0; border-radius: 0; background: none; color: var(--accent); font: inherit; }
 .images-bar .text-btn:hover:not(:disabled) { background: none; text-decoration: underline; }
@@ -285,17 +271,14 @@ h1, h2 { flex: 1; font-size: calc(15px * var(--fs)); margin: 0; overflow: hidden
 
 /* Calendar: --hour is set from HOUR_PX in ts/calendar.ts. */
 #calendar { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; --gutter: 56px; }
-/* The panel and the week sit side by side under the bar, which runs across the whole width (C-1). */
 #cal-frame { flex: 1; min-height: 0; display: flex; }
 #cal-main { position: relative; flex: 1; min-width: 0; display: flex; flex-direction: column; }
-/* C-4: the panel that chooses the calendars to show: a column like #slack-side, 248px wide. */
 #cal-side { flex: none; width: 248px; box-sizing: border-box; display: flex; flex-direction: column; background: var(--bar); border-right: 1px solid var(--line); }
-/* C-1: the bar is the tinted band of the Todo header (#todo-body > header), across the whole width over the panel and the week. What goes at its right end takes margin-left: auto. */
 #cal-bar { flex: none; box-sizing: border-box; min-height: var(--header-h); display: flex; align-items: center; gap: 4px; padding: 0 16px; background: var(--soft); border-bottom: 2px solid var(--accent); }
 #cal-bar .icon-btn:hover:not(:disabled) { background: var(--hover); }
 #cal-bar .list-toggle { margin-right: 8px; }
-/* C-6: the ✳ at the right end of the bar, filled while the pane is open; the pane is a column at the right of the week, under the bar, a share of the frame between 30% and 45% (the divider of ts/split.ts holds the same range). */
-/* C-6 (#1063): the chip of the candidates in the bar, and the frames in the week: dashed, in --dot, and deaf to the pointer, so a press on the free place under one still makes an event (C-5). */
+/* C-6: the divider of ts/split.ts holds the same range, 30% to 45% of the frame. */
+/* C-6 (#1063): deaf to the pointer, so a press on the free place under a frame still makes an event (C-5). */
 #cal-slots-chip { margin-left: 8px; }
 #cal-slots-clear { margin: 0; padding: 0 2px; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
 .cal-slot { position: absolute; z-index: 1; left: 1px; right: 1px; top: calc(var(--hour) * var(--s) / 60); height: calc(var(--hour) * var(--d) / 60 - 1px); box-sizing: border-box; overflow: hidden; border: 2px dashed var(--dot); border-radius: 4px; background: color-mix(in srgb, var(--dot) 7%, transparent); pointer-events: none; }
@@ -307,7 +290,6 @@ h1, h2 { flex: 1; font-size: calc(15px * var(--fs)); margin: 0; overflow: hidden
 #cal-claude-term { flex: 1; min-height: 0; }
 #cal-side-feed { flex: 1; min-height: 0; overflow-y: auto; padding: 8px 8px 12px; }
 #cal-month { flex: none; padding: 8px 8px 10px; border-bottom: 1px solid var(--line); }
-/* C-9: the guests of the calendar: the field and the candidates under the month calendar, and the chips of the people shown. The panel is built by ts/calendar-guests.ts. */
 #cal-guest { flex: none; display: flex; flex-direction: column; gap: 6px; padding: 8px 8px 10px; border-bottom: 1px solid var(--line); }
 .cal-guest-label { padding: 0 2px; font-size: calc(11px * var(--fs)); font-weight: 600; color: var(--muted); }
 #cal-guest-input { box-sizing: border-box; width: 100%; height: 32px; padding: 0 12px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); color: inherit; font: inherit; }
@@ -322,7 +304,6 @@ h1, h2 { flex: 1; font-size: calc(15px * var(--fs)); margin: 0; overflow: hidden
 .cal-guest-swatch { flex: none; width: 10px; height: 10px; border-radius: 3px; }
 .cal-guest-chip .icon-btn { flex: none; margin-left: auto; width: 24px; height: 24px; }
 .cal-guest-chip .icon-btn svg { width: 14px; height: 14px; }
-/* C-9: a guest's event is drawn as an event (.cal-event, .cal-chip) in the color of the person (--c), but it is no button. */
 .cal-guest { cursor: default; }
 .cal-side-account { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 30px; margin: 14px 0 2px; padding: 0 8px; box-sizing: border-box; border: 0; border-radius: 8px; background: none; color: var(--ink-soft); font: inherit; font-size: calc(12px * var(--fs)); font-weight: 600; text-align: left; cursor: pointer; }
 #cal-side-feed > .cal-side-account:first-child { margin-top: 0; }
@@ -333,7 +314,6 @@ h1, h2 { flex: 1; font-size: calc(15px * var(--fs)); margin: 0; overflow: hidden
 .cal-side-chevron { flex: none; display: flex; color: var(--muted); }
 .cal-side-chevron svg { width: 14px; height: 14px; }
 .cal-side-account[aria-expanded="true"] .cal-side-chevron svg { transform: rotate(90deg); }
-/* The calendars of an account are indented and held by a line at their left. */
 .cal-side-body { margin: 0 0 0 18px; padding-left: 2px; border-left: 1px solid var(--line); }
 .cal-side-group { margin: 8px 0 2px; padding: 0 10px; font-size: calc(11px * var(--fs)); color: var(--muted); }
 .cal-side-item { display: flex; align-items: center; gap: 10px; min-height: 30px; box-sizing: border-box; padding: 0 10px; border-radius: 8px; cursor: pointer; }
@@ -345,7 +325,6 @@ h1, h2 { flex: 1; font-size: calc(15px * var(--fs)); margin: 0; overflow: hidden
 #cal-title { padding: 2px 8px; border: 0; border-radius: 8px; background: none; color: inherit; font: inherit; cursor: pointer; }
 #cal-title:hover, #cal-title[aria-expanded="true"] { background: var(--hover); }
 #cal-title:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-/* The small calendar of a month, in the panel and over the week (ts/calendar-month.ts). */
 #cal-month-pop { position: absolute; z-index: 6; width: 232px; box-sizing: border-box; padding: 8px 8px 10px; border: 1px solid var(--chip-line); border-radius: 12px; background: var(--surface); box-shadow: 0 8px 24px var(--shadow-pop); }
 .cal-mini-head { display: flex; align-items: center; gap: 2px; padding: 0 4px 4px; }
 .cal-mini-title { flex: 1; font-size: calc(13px * var(--fs)); font-weight: 600; }
@@ -372,29 +351,24 @@ h1, h2 { flex: 1; font-size: calc(15px * var(--fs)); margin: 0; overflow: hidden
 .cal-day.today .cal-date { background: var(--accent); color: var(--on-accent); }
 .cal-allday-label { padding: 4px 8px 0 0; text-align: right; font-size: calc(11px * var(--fs)); color: var(--ink-faint); }
 .cal-cell { min-width: 0; min-height: 24px; padding: 2px 8px 6px; border-left: 1px dashed var(--line); display: flex; flex-direction: column; gap: 2px; font-size: calc(12px * var(--fs)); }
-/* The events are buttons (they open the detail): reset the button look. */
 .cal-chip { display: block; margin: 0; padding: 0; border: 0; background: none; font: inherit; color: inherit; text-align: left; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cal-chip::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; background: var(--c); }
 #cal-body { position: relative; display: grid; grid-template-columns: var(--gutter) repeat(7, minmax(0, 1fr)); height: calc(var(--hour) * 24); }
 .cal-gutter { position: relative; }
 .cal-hour { position: absolute; right: 8px; transform: translateY(-50%); font-size: calc(11px * var(--fs)); color: var(--ink-faint); }
 .cal-col { position: relative; border-left: 1px dashed var(--line); background-image: linear-gradient(to bottom, var(--line) 1px, transparent 1px); background-size: 100% var(--hour); }
-/* A button centers its content vertically; the column keeps the title at the top. */
 .cal-event { position: absolute; box-sizing: border-box; display: flex; flex-direction: column; justify-content: flex-start; margin: 0; padding: 2px 6px; overflow: hidden; border: 1px solid var(--surface); border-radius: 4px; font-family: inherit; font-size: calc(12px * var(--fs)); line-height: 1.35; color: inherit; text-align: left; cursor: pointer; background: color-mix(in srgb, var(--c) 22%, var(--surface)); box-shadow: inset 3px 0 0 var(--c); }
 .cal-time { color: var(--ink-mid); }
 .cal-event.short .cal-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .declined { opacity: .5; text-decoration: line-through; }
 .cal-event.past, .cal-chip.past { opacity: .5; }
-/* Own answer: tentative is striped, no reply is the colors inverted. */
 .cal-event.tentative { background: repeating-linear-gradient(-45deg, color-mix(in srgb, var(--c) 22%, var(--surface)) 0 6px, color-mix(in srgb, var(--c) 42%, var(--surface)) 6px 12px); }
 .cal-event.needs-action { border-color: var(--c); background: var(--surface); box-shadow: none; color: color-mix(in srgb, var(--c) 70%, var(--mix-black)); }
 .cal-event.needs-action .cal-time { color: inherit; }
 .cal-chip.tentative::before { background: repeating-linear-gradient(-45deg, var(--c) 0 2px, color-mix(in srgb, var(--c) 35%, var(--surface)) 2px 4px); }
 .cal-chip.needs-action::before { box-sizing: border-box; border: 1.5px solid var(--c); background: var(--surface); }
-/* The event whose detail is open. */
 .cal-event.selected, .cal-chip.selected { outline: 2px solid var(--accent); outline-offset: 1px; }
 .cal-event.selected { z-index: 1; }
-/* The detail popover (ts/calendar-detail.ts): the .pop frame, 448px wide, and as tall as the window leaves; the whole popover scrolls. */
 .pop.cal-pop { width: 448px; display: flex; flex-direction: column; gap: 12px; overflow-y: auto; }
 .cal-pop:focus { outline: none; }
 .cal-pop-head { display: flex; align-items: flex-start; gap: 10px; }
@@ -417,7 +391,6 @@ h1, h2 { flex: 1; font-size: calc(15px * var(--fs)); margin: 0; overflow: hidden
 .cal-pop-desc { white-space: pre-wrap; }
 .cal-pop-foot { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding-top: 12px; border-top: 1px solid var(--line); }
 .cal-pop-cal { flex: 1; min-width: 0; color: var(--muted); font-size: calc(12px * var(--fs)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* C-5: the draft of an event being created and the form beside it (ts/calendar-create.ts): the frame of the detail, 400px wide. */
 .cal-draft { position: absolute; z-index: 1; left: 2px; right: 2px; top: calc(var(--hour) * var(--s) / 60); height: calc(var(--hour) * var(--d) / 60 - 1px); box-sizing: border-box; overflow: hidden; padding: 2px 6px; border-radius: 4px; background: var(--c); color: var(--on-accent); font-size: calc(12px * var(--fs)); line-height: 1.35; outline: 2px solid var(--surface); box-shadow: 0 6px 16px var(--shadow-strong); }
 .cal-draft-chip { position: static; height: auto; padding: 0 6px; outline: 0; box-shadow: none; white-space: nowrap; text-overflow: ellipsis; }
 .cal-draft-time { opacity: .9; }
@@ -452,7 +425,6 @@ h1, h2 { flex: 1; font-size: calc(15px * var(--fs)); margin: 0; overflow: hidden
 .cal-now-line::before { content: ""; position: absolute; left: -5px; top: -6px; width: 10px; height: 10px; border-radius: 50%; background: var(--cal-now); }
 .cal-now-label { right: 6px; transform: translateY(-50%); padding: 1px 8px; border-radius: 10px; background: var(--cal-now); color: var(--on-accent); font-size: calc(11px * var(--fs)); }
 
-/* Todo: project column on the left, tasks on the right. */
 /* The toast stacks above the update popup while it shows (ts/update.ts sets --toast-bottom). */
 .toast { position: fixed; right: 24px; bottom: var(--toast-bottom, 24px); z-index: 20; padding: 10px 16px; border-radius: 10px; background: var(--side); color: var(--on-accent); font-size: calc(13px * var(--fs)); }
 .toast.stay { display: flex; align-items: center; gap: 10px; }
@@ -466,7 +438,6 @@ h1, h2 { flex: 1; font-size: calc(15px * var(--fs)); margin: 0; overflow: hidden
 .proj[aria-current="true"] { background: var(--soft); color: var(--accent); font-weight: bold; }
 .proj .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .proj .count { color: var(--ink-faint); font-size: calc(12px * var(--fs)); font-weight: normal; }
-/* A project in the side list, indented by its depth; a parent has a chevron over the right end. */
 .proj-line { position: relative; }
 .proj-line.parent .proj { padding-right: 34px; }
 .proj-line .toggle { position: absolute; right: 6px; top: 50%; margin-top: -11px; }
@@ -478,25 +449,22 @@ h1, h2 { flex: 1; font-size: calc(15px * var(--fs)); margin: 0; overflow: hidden
 .proj svg { width: 18px; height: 18px; flex: none; }
 .pdot { width: 10px; height: 10px; border-radius: 50%; flex: none; }
 #todo-body { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-/* T-10, A-9: the first row of the Todo screen is tinted on both sides (the header of the tasks and, on the right, the row of the tabs), with the height of every header (--header-h, a minimum) so that the two lines meet. */
+/* T-10, A-9: the height of every header (--header-h, a minimum), so that the two lines meet. */
 #todo-body > header, #todo-tools { box-sizing: border-box; min-height: var(--header-h); background: var(--soft); border-bottom: 2px solid var(--accent); }
 #todo-body > header { padding-top: 0; padding-bottom: 0; }
 #todo-body > header .icon-btn:hover:not(:disabled) { background: var(--hover); }
-/* T-1: "操作" is a text button in the header band: as high as the header buttons (--header-btn), with the three dots of the same icon size, drawn thick enough for the dots to show. */
-/* T-9: the search field right of the title, as high as the header buttons; the title takes the width the field leaves. */
+/* T-1: the three dots are drawn thick enough to show. */
 #todo-search { flex: 0 1 260px; display: flex; align-items: center; gap: 6px; min-width: 120px; height: var(--header-btn); box-sizing: border-box; padding: 0 4px 0 12px; border: 1px solid var(--chip-line); border-radius: calc(var(--header-btn) / 2); background: var(--surface); color: var(--muted); }
 #todo-search:focus-within { border-color: var(--accent); }
 #todo-search svg { flex: none; width: 14px; height: 14px; }
 #todo-search input { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; outline: 0; background: transparent; font: inherit; font-size: calc(13px * var(--fs)); color: inherit; }
 #todo-body > header #todo-search .icon-btn { flex: none; width: 24px; height: 24px; color: var(--ink-soft); }
 #todo-body > header #todo-search .icon-btn svg { width: 13px; height: 13px; }
-/* T-9: the words a search hit, in the rows of its results. */
 #todo-list mark { background: transparent; color: var(--accent); font-weight: bold; }
 #todo-more { flex: none; margin-left: auto; display: inline-flex; align-items: center; gap: 4px; height: var(--header-btn); padding: 0 10px 0 8px; border-radius: calc(var(--header-btn) / 2); background: transparent; border-color: transparent; color: var(--ink-soft); }
 #todo-more svg { width: var(--header-ic); height: var(--header-ic); flex: none; stroke-width: 3; }
 #todo-more:hover:not(:disabled), #todo-more[aria-expanded="true"] { background: var(--hover); }
 #todo-more:focus-visible { outline: 2px solid var(--accent); }
-/* T-10: the row of the side over the detail is the strip of the tabs of the open tasks (made as the tabs of the Orca work pane are) and, at its right end, the buttons of the selected one. */
 #todo-tools { flex: none; display: flex; align-items: center; gap: 4px; padding: 0 16px 0 8px; }
 #todo-tools .icon-btn:hover:not(:disabled) { background: var(--hover); }
 #todo-tabs { flex: 0 1 auto; min-width: 0; align-self: stretch; display: flex; align-items: flex-end; gap: 2px; overflow-x: auto; overflow-y: hidden; }
@@ -504,7 +472,6 @@ h1, h2 { flex: 1; font-size: calc(15px * var(--fs)); margin: 0; overflow: hidden
 #todo-tools .orca-tab { height: calc(var(--header-h) - 4px); }
 #todo-tools .orca-tab-close { width: 22px; height: 22px; }
 #todo-tools .orca-tab-close svg { width: 14px; height: 14px; }
-/* S-2: a draft tab in #todo-tabs is visually distinct from a task tab. */
 #todo-tools .orca-tab.todo-tab-draft { border-color: var(--chip-line); border-style: dashed; background: var(--soft); color: var(--accent-text); }
 #todo-tools .orca-tab.todo-tab-draft:has(.orca-tab-btn[aria-selected="true"]) { border-color: var(--accent); border-style: solid; background: var(--surface); color: var(--accent-text); }
 #todo-main { flex: 1; overflow-y: auto; padding: 8px 24px 32px 32px; }
@@ -527,7 +494,6 @@ h1, h2 { flex: 1; font-size: calc(15px * var(--fs)); margin: 0; overflow: hidden
 .pending .icon-btn { width: 26px; height: 26px; }
 .pending .icon-btn svg { width: 14px; height: 14px; }
 .pending .text-btn { height: 26px; font-size: calc(12px * var(--fs)); }
-/* The card that asks to confirm Claude's summary of a Slack message: it takes the place of the busy row. */
 .review { border: 1px solid var(--accent); border-radius: 12px; margin-bottom: 8px; background: var(--surface); box-shadow: 0 0 0 3px var(--soft); }
 .review-head { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--line); border-radius: 12px 12px 0 0; background: var(--hover); font-size: calc(12px * var(--fs)); color: var(--ink-mid); }
 .review-head svg { width: 14px; height: 14px; flex: none; color: var(--claude); }
@@ -549,7 +515,6 @@ button.review-chip:hover { background: var(--hover); }
 .link-btn { padding: 0; border: 0; background: transparent; font: inherit; color: var(--accent); cursor: pointer; }
 .link-btn:hover { text-decoration: underline; }
 .link-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-/* A small label: "推奨" on the project chip and on its row in the project menu. */
 .tag { padding: 0 6px; border-radius: 8px; background: var(--soft); color: var(--accent); font-size: calc(11px * var(--fs)); font-weight: normal; line-height: calc(16px * var(--fs)); }
 .menu .tag { margin-left: auto; }
 .review-src { display: flex; align-items: center; gap: 5px; font-size: calc(12px * var(--fs)); color: var(--ink-dim); }
@@ -563,7 +528,6 @@ button.review-chip:hover { background: var(--hover); }
 @keyframes spin { to { transform: rotate(360deg); } }
 .text-btn.primary .spin { border-color: var(--accent-dim); border-top-color: var(--on-accent); }
 .review-add { display: inline-flex; align-items: center; gap: 6px; }
-/* The draft of a Todo from a Slack message (ts/todo-draft.ts), in a tab of #todo-pane: two columns while the body column keeps 320px, and narrower the side column wraps under it, matching #todo-detail. */
 #todo-pane:has(#todo-draft) { display: flex; flex-direction: column; overflow: hidden; padding: 8px 16px 16px; }
 .draft { flex: 1; min-height: 0; display: flex; overflow: hidden; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
 .draft:focus { outline: none; }
@@ -595,11 +559,9 @@ button.review-chip:hover { background: var(--hover); }
 .task { position: relative; display: grid; grid-template-columns: 20px 1fr 160px auto; align-items: center; gap: 16px; padding: 12px 16px; border-radius: 12px; }
 .task:hover { background: var(--hover); }
 .task.single { grid-template-columns: 20px 1fr auto; }
-/* The row of the task list in three lines (T-1): the name; the first line of the description; the due moment, labels, subtask count and, in the "today" list, the project. */
 .task.tall { grid-template-columns: 20px minmax(0, 1fr); gap: 2px 14px; padding: 10px 16px; border-radius: 0; border-bottom: 1px solid var(--line); }
 .task.tall:last-child { border-bottom: 0; }
 #todo-list .task { cursor: pointer; }
-/* T-10: the name of a task that has a tab is bold. */
 #todo-list .task.tabbed .tname { font-weight: bold; }
 .check { appearance: none; -webkit-appearance: none; width: 20px; height: 20px; margin: 0; border: 1.5px solid var(--p, var(--priority-4)); border-radius: 50%; background: var(--surface); cursor: pointer; display: grid; place-items: center; }
 .check:hover::after, .check:checked::after { content: ""; width: 5px; height: 9px; margin-top: -2px; border: solid var(--p, var(--priority-4)); border-width: 0 2px 2px 0; transform: rotate(45deg); }
@@ -623,10 +585,8 @@ button.review-chip:hover { background: var(--hover); }
 .ptag { display: flex; align-items: center; gap: 6px; margin-left: auto; flex: none; max-width: 40%; color: var(--ink-subtle); font-size: calc(12px * var(--fs)); overflow: hidden; white-space: nowrap; }
 .pname { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .task .trail { min-width: 92px; position: relative; }
-/* Over the name, so the column is only as wide as the due date. */
+/* So the column is only as wide as the due date. */
 .task .row-actions { position: absolute; right: 0; top: 50%; transform: translateY(-50%); padding-left: 8px; background: var(--hover); }
-/* In the list the buttons lie over the top right of the row, over the name, and leave the due moment on the third line alone. */
-/* The grip and the subtask toggle sit on the first line, by the checkbox. */
 .task.tall > .toggle { top: 10px; margin-top: 0; }
 .task.tall .grip { top: 8px; transform: none; }
 .task.tall .row-actions { top: 2px; right: 4px; transform: none; padding: 0 0 0 8px; border-radius: 8px; }
@@ -650,7 +610,6 @@ body.dragging-task, body.dragging-task * { cursor: grabbing !important; user-sel
 .drag-ghost { position: fixed; left: 0; top: 0; z-index: 30; max-width: 280px; padding: 6px 12px; border: 1px solid var(--chip-line); border-radius: 8px; background: var(--surface); box-shadow: 0 4px 14px var(--shadow-drag); font-size: calc(13px * var(--fs)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; pointer-events: none; }
 .task.tall .chips .parent { display: block; flex: 0 1 auto; min-width: 0; max-width: 12em; overflow: hidden; text-overflow: ellipsis; }
 
-/* Two columns while the detail container is at least 556px wide; narrower, the side column wraps under the body at full width. */
 :is(#todo-detail, .orca-todo-detail) { display: flex; flex-wrap: nowrap; min-height: 100%; box-sizing: border-box; }
 :is(#todo-detail, .orca-todo-detail) > .detail-main { flex: 1 1 320px; min-width: 0; padding: 8px 16px 32px; box-sizing: border-box; }
 :is(#todo-detail, .orca-todo-detail) > .detail-side { flex: 0 0 220px; box-sizing: border-box; padding: 4px 16px 32px; border-left: 1px solid var(--line); }
@@ -672,13 +631,12 @@ body.dragging-task, body.dragging-task * { cursor: grabbing !important; user-sel
 .field-value svg { width: 16px; height: 16px; flex: none; }
 .field-value.over { color: var(--danger); }
 .field-value.clearable { padding-right: 30px; }
-/* The clear button sits beside the due button, not in it; hidden with visibility so it takes no click until the field is hovered or focused. */
+/* Hidden with visibility, so it takes no click until the field is hovered or focused. */
 .field-row { position: relative; }
 .field-clear { position: absolute; right: -6px; top: 50%; width: 24px; height: 24px; margin-top: -12px; }
 .field-clear svg { width: 14px; height: 14px; }
 .field-clear.confirm { height: 24px; background: var(--surface); font-size: calc(12px * var(--fs)); white-space: nowrap; }
 .field-row:not(:hover):not(:focus-within) .field-clear { visibility: hidden; }
-/* The labels field: its header carries the button that adds, and the chips of the task's labels wrap under it. */
 .field-head { display: flex; align-items: center; justify-content: space-between; }
 .field-head .field-label { margin-bottom: 0; }
 .field-add { width: 24px; height: 24px; margin-right: -6px; }
@@ -688,13 +646,11 @@ body.dragging-task, body.dragging-task * { cursor: grabbing !important; user-sel
 .label-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .label-chip .icon-btn { width: 20px; height: 20px; border-radius: 8px; flex: none; }
 .label-chip .icon-btn svg { width: 12px; height: 12px; }
-/* The label popover: the field over a list that scrolls when it is long. */
 .label-pop { gap: 8px; padding: 8px; width: 232px; }
 .label-pop .chip-input { width: 100%; }
 .label-list { display: flex; flex-direction: column; max-height: 240px; overflow-y: auto; }
 .label-pop button svg { width: 16px; height: 16px; flex: none; }
 .label-pop button { flex: none; }
-/* The reminders field (T-1): each reminder sits in a row with a bell icon and a delete button; its popover offers relative presets and an absolute date/time form. */
 .reminder-list { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; }
 .reminder-item { display: flex; align-items: center; gap: 6px; padding: 2px 2px 2px 6px; border: 1px solid var(--chip-line); border-radius: 8px; background: var(--surface); font-size: calc(12px * var(--fs)); }
 .reminder-item > svg { width: 14px; height: 14px; flex: none; color: var(--muted); }
@@ -710,7 +666,7 @@ body.dragging-task, body.dragging-task * { cursor: grabbing !important; user-sel
 .reminder-date:focus-visible { outline: 2px solid var(--accent); border-color: transparent; }
 .reminder-pop button.reminder-add-btn { width: 100%; height: 30px; justify-content: center; border-radius: 15px; background: var(--accent); color: var(--on-accent); font-size: calc(13px * var(--fs)); }
 .reminder-pop button.reminder-add-btn:hover { opacity: 0.9; background: var(--accent); }
-/* The parent chip: a checkbox that completes the parent, beside the button that opens it (a button may hold no checkbox). */
+/* A button may hold no checkbox, so the checkbox sits beside the button that opens the parent. */
 :is(#todo-detail, .orca-todo-detail) .parent-chip { display: flex; align-items: center; gap: 6px; width: fit-content; max-width: calc(100% - 32px); margin: 0 0 4px 16px; padding: 3px 6px; border-radius: 8px; background: var(--hover); }
 :is(#todo-detail, .orca-todo-detail) .parent-chip:hover { background: var(--soft); }
 :is(#todo-detail, .orca-todo-detail) .parent-chip .check { width: 14px; height: 14px; flex: none; }
@@ -719,7 +675,6 @@ body.dragging-task, body.dragging-task * { cursor: grabbing !important; user-sel
 :is(#todo-detail, .orca-todo-detail) .parent-link:focus-visible { outline: 2px solid var(--accent); }
 :is(#todo-detail, .orca-todo-detail) .parent-link svg { width: 14px; height: 14px; flex: none; }
 .parent-link .pl-label { flex: none; color: var(--muted); }
-/* T-1: the name of the parent is plain text, and its description is always under the chip, cut at 3 lines with "…". */
 :is(#todo-detail, .orca-todo-detail) .parent-name { display: flex; align-items: center; min-width: 0; margin: 0; padding: 0; color: var(--ink-soft); font-size: calc(12px * var(--fs)); }
 .parent-name .pl-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--accent); }
 :is(#todo-detail, .orca-todo-detail) .parent-desc { margin: 0 16px 4px; padding: 6px 8px; border-radius: 8px; background: var(--hover); }
@@ -749,10 +704,8 @@ body.dragging-task, body.dragging-task * { cursor: grabbing !important; user-sel
 .due-time-select { flex: 1; min-width: 0; height: 30px; padding: 0 10px; border: 1px solid var(--chip-line); border-radius: 15px; background: var(--surface); color: var(--ink); font: inherit; font-size: calc(13px * var(--fs)); cursor: pointer; }
 .due-time-select:focus-visible { outline: 2px solid var(--accent); border-color: transparent; }
 .chip-input:focus { outline: none; }
-/* The description: Markdown shown in full, or a textarea that grows with its text. */
 :is(#todo-detail, .orca-todo-detail) .desc-wrap { position: relative; width: calc(100% - 66px); margin: 8px 16px 0 46px; }
 :is(#todo-detail, .orca-todo-detail) .desc { box-sizing: border-box; padding: 8px; border-radius: 8px; color: var(--ink-body); line-height: 1.6; overflow-wrap: anywhere; cursor: text; user-select: text; -webkit-user-select: text; }
-/* The copy button sits at the top right, over room the text leaves; it is hidden until the description is hovered or has focus. */
 :is(#todo-detail, .orca-todo-detail) .desc-wrap.copyable .desc { padding-right: 40px; }
 :is(#todo-detail, .orca-todo-detail) .desc-copy { position: absolute; top: 4px; right: 4px; width: 28px; height: 28px; user-select: none; -webkit-user-select: none; }
 :is(#todo-detail, .orca-todo-detail) .desc-copy svg { width: 16px; height: 16px; }
@@ -770,7 +723,7 @@ body.dragging-task, body.dragging-task * { cursor: grabbing !important; user-sel
 :is(#todo-detail, .orca-todo-detail) .md blockquote { padding-left: 10px; border-left: 3px solid var(--chip-line); color: var(--ink-subtle); }
 :is(#todo-detail, .orca-todo-detail) .md table { margin: 0 0 8px; border-collapse: collapse; }
 :is(#todo-detail, .orca-todo-detail) .md th, :is(#todo-detail, .orca-todo-detail) .md td { padding: 4px 8px; border: 1px solid var(--chip-line); }
-/* A long description is cut at its 10th line (FOLD_LINES in ts/todo-detail.ts, which sets the max-height); that line fades downward. */
+/* FOLD_LINES in ts/todo-detail.ts sets the max-height that cuts the description at its 10th line. */
 :is(#todo-detail, .orca-todo-detail) .desc.folded { overflow: hidden; -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 1.6em), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - 1.6em), transparent); }
 :is(#todo-detail, .orca-todo-detail) .desc-fold { height: auto; margin-top: 4px; padding: 4px 8px; border: 0; border-radius: 4px; background: none; color: var(--accent); font: inherit; font-size: calc(13px * var(--fs)); }
 :is(#todo-detail, .orca-todo-detail) .desc-fold:hover { background: var(--hover); }
@@ -796,7 +749,6 @@ body.dragging-task, body.dragging-task * { cursor: grabbing !important; user-sel
 .add-sub input { flex: 1; border: 0; font: inherit; padding: 4px; }
 .add-sub input:focus { outline: none; }
 .icon-btn.confirm { width: auto; padding: 0 12px; font: inherit; }
-/* The comments of the open task: a heading that folds them, rows of avatar, name, date, text and file, and the field that adds one. */
 .comments { margin: 24px 16px 16px 50px; }
 .c-head { display: flex; align-items: center; gap: 6px; width: 100%; padding: 0 0 8px; border: 0; border-bottom: 1px solid var(--line); background: transparent; font: inherit; font-size: calc(13px * var(--fs)); font-weight: bold; color: var(--ink-body); text-align: left; cursor: pointer; }
 .c-chevron { display: inline-flex; transform: rotate(90deg); transition: transform .15s; }
@@ -862,7 +814,6 @@ a.c-file:hover { background: var(--hover); }
 .orca-start-project-chevron { flex: none; display: inline-flex; align-items: center; margin-left: auto; color: var(--muted); }
 .menu[role="menu"] .orca-start-project .orca-start-project-chevron svg { width: 14px; height: 14px; }
 
-/* Settings: fixed-width left side pane (heading + 14 vertical tabs) and right content area (scrollable cards, or full-height/full-width 3-pane workspace for Plugins). */
 #settings { flex: 1; min-width: 0; min-height: 0; display: flex; overflow: hidden; }
 #settings-side { flex: none; width: 180px; display: flex; flex-direction: column; background: var(--bar); border-right: 1px solid var(--line); }
 #settings-head { flex: none; display: flex; align-items: center; min-height: max(var(--header-h), calc(32px * var(--fs))); box-sizing: border-box; padding: 0 14px; border-bottom: 1px solid var(--line); background: var(--bar); }
@@ -872,7 +823,6 @@ a.c-file:hover { background: var(--hover); }
 .tab:hover { background: var(--hover); }
 .tab[aria-selected="true"] { background: var(--soft); color: var(--accent-text); font-weight: 600; }
 .tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-/* A newer version is out: a dot on the update tab, like the one on the settings button. */
 .tab-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--dot); margin-left: auto; }
 #settings-main { flex: 1; min-width: 0; min-height: 0; overflow-y: auto; padding: 24px 32px 32px; background: var(--surface); }
 .card { max-width: 640px; margin-bottom: 20px; border: 1px solid var(--line); border-radius: 12px; }
@@ -900,7 +850,6 @@ a.c-file:hover { background: var(--hover); }
 .model-grid { display: grid; grid-template-columns: minmax(0, 1fr) 108px 100px; gap: 6px 8px; align-items: center; padding: 4px 12px 14px 20px; }
 .model-grid .who { min-width: 0; }
 .model-grid .th { padding-bottom: 2px; color: var(--muted); font-size: calc(12px * var(--fs)); }
-/* An effort select is colored by its value (data-effort): calm for low, warmer as it rises. The prompt screen's frameless select takes the text color only. */
 select[data-effort="low"] { --eff: var(--effort-low); --eff-bg: var(--effort-low-bg); }
 select[data-effort="medium"] { --eff: var(--effort-medium); --eff-bg: var(--effort-medium-bg); }
 select[data-effort="high"] { --eff: var(--effort-high); --eff-bg: var(--effort-high-bg); }
@@ -908,14 +857,12 @@ select[data-effort="xhigh"] { --eff: var(--effort-xhigh); --eff-bg: var(--effort
 select[data-effort="max"] { --eff: var(--effort-max); --eff-bg: var(--effort-max-bg); }
 .model-grid select[data-effort] { background: var(--eff-bg); color: var(--eff); }
 .chat-model select[data-effort] { color: var(--eff); }
-/* The connection rows of the Claude card: a radio picks the method in use. */
 .item .radio { width: 16px; height: 16px; flex: none; margin: 0; accent-color: var(--accent); }
 .avatar.key { background: var(--soft); color: var(--accent); }
 .item-name { font-weight: bold; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .item-meta { color: var(--ink-subtle); font-size: calc(12px * var(--fs)); overflow-wrap: anywhere; }
 .item-meta.warn { color: var(--warn); }
 .hidden-dot { width: 10px; height: 10px; flex: none; border-radius: 50%; }
-/* The Log tab (A-3, A-28): the head holds the filter, the copy and the folder; the lines are a table, the errors on the warn ground. */
 .log-card { max-width: 860px; }
 .log-card .card-head h2 { flex: 1; }
 .log-filters { display: flex; gap: 4px; margin-right: 8px; }
@@ -932,14 +879,14 @@ select[data-effort="max"] { --eff: var(--effort-max); --eff-bg: var(--effort-max
 .log-level.error { background: var(--surface); color: var(--del); }
 .log-level.warn { background: var(--warn-bg); color: var(--warn); }
 .card-empty { padding: 12px 20px 14px; border-top: 1px solid var(--line); color: var(--ink-subtle); font-size: calc(13px * var(--fs)); }
-/* The swatch of a terminal theme (A-14): its ground with a sample of its text, and its 16 colors under it. The colors are the theme's, set from the script. */
+/* A-14: the colors are the theme's, set from the script. */
 .theme-swatch { flex: none; display: flex; flex-direction: column; justify-content: space-between; gap: 4px; width: 88px; height: 44px; padding: 5px 7px; border: 1px solid var(--chip-line); border-radius: 8px; font: 12px/1 ui-monospace, monospace; }
 .theme-dots { display: grid; grid-template-columns: repeat(8, 1fr); gap: 2px; }
 .theme-dots i { height: 6px; border-radius: 50%; }
 .item select.theme-select { width: 200px; }
 .item select.font-family { width: 240px; }
 .item select.font-size { width: 90px; }
-/* A-50: a row of the Menu tab: the grip, the icon of the sidebar's button, the name, its key and the switch. The grip is its own class because the global .grip is positioned over a Todo row. */
+/* A-50: the grip is its own class because the global .grip is positioned over a Todo row. */
 .menu-row { gap: 12px; padding-left: 12px; }
 .menu-grip { width: 14px; height: 24px; flex: none; display: flex; align-items: center; justify-content: center; color: var(--muted); cursor: grab; touch-action: none; }
 .menu-grip svg { width: 14px; height: 14px; stroke-width: 2.4; }
@@ -985,7 +932,6 @@ select[data-effort="max"] { --eff: var(--effort-max); --eff-bg: var(--effort-max
 :is(.pop, .pane) code, .item-meta code { padding: 1px 5px; border-radius: 4px; background: var(--code); font-family: var(--ff-mono, ) ui-monospace, monospace; font-size: calc(12px * var(--fs)); }
 
 .pop p { margin: 0 0 12px; }
-/* The update popup (ts/update.ts): bottom right, the icon and the text above, the buttons at the right below. */
 #update-pop { right: 24px; bottom: 24px; display: flex; flex-direction: column; gap: 12px; }
 #update-pop .up-body { display: flex; gap: 12px; align-items: flex-start; }
 #update-pop .up-icon { flex: none; width: 32px; height: 32px; border-radius: 50%; background: var(--soft); color: var(--accent); display: flex; align-items: center; justify-content: center; }
@@ -995,7 +941,7 @@ select[data-effort="max"] { --eff: var(--effort-max); --eff-bg: var(--effort-max
 button.status, button.item-meta { padding: 0 10px; border: 0; font-family: inherit; cursor: pointer; }
 button.item-meta { padding: 0; background: none; font-size: calc(12px * var(--fs)); text-align: left; text-decoration: underline; }
 button.status:hover { filter: brightness(.95); }
-/* A pane from the right over a dimmed screen (under .tooltip's z-index). */
+/* Under .tooltip's z-index. */
 .scrim { position: fixed; inset: 0; z-index: 15; display: flex; justify-content: flex-end; background: var(--scrim); }
 .pane { width: 360px; max-width: 100%; box-sizing: border-box; padding: 20px; overflow-y: auto; background: var(--surface); box-shadow: -8px 0 24px var(--shadow-pop); font-size: calc(13px * var(--fs)); line-height: 1.6; animation: pane-in .2s ease-out; }
 .pane:focus { outline: none; }
@@ -1007,7 +953,6 @@ button.status:hover { filter: brightness(.95); }
 @media (prefers-reduced-motion: reduce) { .pane { animation: none; } }
 
 
-/* The Todo prompt screen: the fixed part and the editable body on the left, the conversation with Claude on the right. */
 #prompt { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 #prompt header { box-sizing: border-box; min-height: var(--header-h); gap: 8px; padding: 0 24px 0 16px; border-bottom: 1px solid var(--line); }
 #prompt h1 { flex: none; }
@@ -1022,13 +967,11 @@ button.status:hover { filter: brightness(.95); }
 #prompt-body { flex: 1; min-height: 0; box-sizing: border-box; resize: none; padding: 10px 12px; border: 1px solid var(--accent); border-radius: 8px; color: var(--ink-dark); }
 #prompt-body:focus { outline: 2px solid var(--soft); }
 #prompt-body:disabled { border-color: var(--chip-line); background: var(--bar); }
-/* The model and effort of a Claude pane's purpose, without a frame: under the request field on the prompt screen, in the frame's row for the panes made by ts/composer.ts. */
 .chat-model { display: flex; justify-content: flex-end; gap: 2px; margin-top: 8px; }
 .chat-model:empty { display: none; }
 .chat-model select { height: 28px; padding: 0 4px; border: 0; border-radius: 8px; background: transparent; font: inherit; font-size: calc(12px * var(--fs)); color: var(--ink-dark); }
 .chat-model select:focus-visible { outline: 2px solid var(--accent); }
 #prompt-chat { width: 380px; flex: none; border-left: 1px solid var(--line); }
-/* The pane of Claude (the head, and the terminal of Claude Code under it), shared by the screens that hold one. */
 .chat-pane { display: flex; flex-direction: column; min-width: 0; }
 .chat-head { flex: none; display: flex; align-items: center; gap: 8px; padding: 12px 16px; border-bottom: 1px solid var(--line); font-size: calc(13px * var(--fs)); font-weight: bold; }
 .chat-head svg { width: 16px; height: 16px; color: var(--claude); }
@@ -1040,7 +983,6 @@ button.status:hover { filter: brightness(.95); }
 .composer:has(textarea:disabled) { background: var(--bar); }
 .chat-input { display: block; width: 100%; box-sizing: border-box; padding: 0; border: 0; outline: 0; resize: none; background: transparent; font: inherit; line-height: calc(20px * var(--fs)); max-height: 120px; overflow-y: auto; }
 .composer-foot { display: flex; align-items: center; gap: 8px; }
-/* ts/composer.ts: the row in the frame of a Claude pane's request field holds the model and effort at the left and the send button at the right. */
 .composer-end { justify-content: flex-end; }
 .composer-foot .chat-model { margin: 0 auto 0 0; }
 .composer-foot .text-btn { height: 26px; padding: 0 12px; border-radius: 13px; font: inherit; }
@@ -1049,7 +991,6 @@ button.status:hover { filter: brightness(.95); }
 .chat-send:disabled:hover { background: var(--accent); filter: none; }
 .chat-clear { margin-left: auto; height: 26px; padding: 0 12px; border-radius: 13px; font: inherit; font-size: calc(12px * var(--fs)); font-weight: normal; }
 
-/* The Slack thread has the three parts of `.split-main`, with the Claude pane a third to a half as wide (`--chat-w`). */
 .split-main.dragging { user-select: none; -webkit-user-select: none; cursor: col-resize; }
 .split-main.dragging-row { cursor: row-resize; }
 .split-bar { flex: none; position: relative; width: 1px; background: var(--line); cursor: col-resize; touch-action: none; }
@@ -1061,14 +1002,12 @@ button.status:hover { filter: brightness(.95); }
 .header-sub { min-width: 0; font-size: calc(12px * var(--fs)); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .back-text { display: inline-flex; align-items: center; gap: 4px; padding: 0 12px 0 6px; border-color: transparent; background: transparent; }
 
-/* The development screen (A-57, A-58): `#orca-session` holds `#orca-gpanes-row`, which holds `#orca-gpanes` with one group pane `.orca-gpane` (no split tree). The `.orca-gpane` has Row 1 (`.orca-gpane-bar`) and `.orca-gpane-body` (holding `.orca-work` and `#orca-files`). */
 #orca-session { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 #orca-gpanes-row { flex: 1; min-width: 0; min-height: 0; display: flex; }
 #orca-gpanes { position: relative; flex: 1; min-width: 0; min-height: 0; display: flex; }
 #orca-gpanes > * { flex: 1; min-width: 0; min-height: 0; }
 .orca-gpane { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .orca-gpane-body { flex: 1; min-width: 0; min-height: 0; display: flex; }
-/* The upper row: as high as the header of the list, which is level with it. The tab selected joins the row of the session tabs under it. */
 .orca-gpane-bar { flex: none; display: flex; align-items: center; min-height: max(var(--header-h), calc(32px * var(--fs))); box-sizing: border-box; border-bottom: 1px solid var(--line); background: var(--soft); }
 .orca-ptabs { flex: 0 1 auto; min-width: 0; align-self: stretch; display: flex; align-items: flex-end; gap: 2px; padding: 0 0 0 6px; overflow-x: auto; overflow-y: hidden; }
 .orca-pplus { flex: none; width: var(--header-btn); height: var(--header-btn); margin: 0 6px 0 2px; color: var(--ink-soft); }
@@ -1096,11 +1035,9 @@ button.status:hover { filter: brightness(.95); }
 [data-group-color="orange"] { --g: #ea580c; --g-bg: #fff7ed; --g-line: #fed7aa; --g-text: #c2410c; --g-ink: #7c2d12; --g-tint: rgba(234, 88, 12, .08); --g-tint-line: rgba(234, 88, 12, .16); }
 [data-group-color="red"] { --g: #dc2626; --g-bg: #fef2f2; --g-line: #fecaca; --g-text: #b91c1c; --g-ink: #7f1d1d; --g-tint: rgba(220, 38, 38, .08); --g-tint-line: rgba(220, 38, 38, .16); }
 [data-group-color="teal"] { --g: #0d9488; --g-bg: #f0fdfa; --g-line: #99f6e4; --g-text: #0f766e; --g-ink: #134e4a; --g-tint: rgba(13, 148, 136, .08); --g-tint-line: rgba(13, 148, 136, .16); }
-/* The upper row: every tab is a group tab; a persisted group tab takes its colors from `data-group-color`, while an ungrouped single-project tab stays neutral. */
 .orca-ptab[data-group-color] { border-color: var(--g-tint-line); background: var(--g-tint); color: var(--g-text); }
 .orca-ptab[data-group-color]:has(.orca-ptab-btn[aria-selected="true"]) { border-color: var(--g-line); background: var(--g-bg); box-shadow: inset 0 2px 0 var(--g); color: var(--g-ink); }
 .orca-ptab[data-group-color] .orca-ptab-btn:hover { color: var(--g-text); }
-/* The popup that edits a group tab's name and color (A-58), in the style of `.project-label-pop` (A-56). */
 .pop.project-group-pop { display: flex; flex-direction: column; gap: 10px; width: 220px; padding: 12px; }
 .project-group-input { box-sizing: border-box; width: 100%; height: 32px; padding: 0 12px; border: 1px solid var(--accent); border-radius: 16px; background: var(--surface); font: inherit; color: inherit; outline: 0; }
 .project-group-colors { display: flex; gap: 8px; }
@@ -1112,7 +1049,6 @@ button.status:hover { filter: brightness(.95); }
 .orca-group-dot { flex: none; width: 8px; height: 8px; margin-right: -4px; border-radius: 3px; background: var(--g); }
 .orca-group-chip { flex: none; max-width: 7em; margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; box-sizing: border-box; padding: 0 6px; border: 1px solid var(--g-line); border-radius: 4px; background: var(--g-bg); color: var(--g-text); font-size: calc(10.5px * var(--fs)); font-weight: 600; line-height: 16px; }
 .orca-group-chip ~ .orca-env { margin-left: 0; }
-/* The list of the work: the sessions of a group in a box of its color, those of a single tab in a gray box, and the others under 「グループなし」. */
 .orca-active-tab { --g: var(--tab-box-dot); --g-line: var(--tab-box-line); --g-bg: var(--tab-box-bg); --g-text: var(--tab-box-text); }
 .orca-active-group, .orca-active-tab { margin-bottom: 8px; padding: 4px; border: 1px solid var(--g-line); border-radius: 9px; background: var(--g-bg); }
 .orca-active-group-head { display: flex; align-items: center; gap: 6px; width: 100%; box-sizing: border-box; padding: 3px 6px 4px; border: 0; border-radius: 6px; background: none; font: inherit; font-size: calc(11px * var(--fs)); font-weight: 700; color: var(--g-text); text-align: left; cursor: pointer; }
@@ -1129,34 +1065,26 @@ button.status:hover { filter: brightness(.95); }
 .orca-active-group .orca-active[aria-pressed="true"], .orca-active-tab .orca-active[aria-pressed="true"] { background: var(--surface); box-shadow: 0 0 0 1.5px var(--g); }
 .orca-active-group.has-selected .orca-active-group-head, .orca-active-tab.has-selected .orca-active-group-head { background: var(--surface); box-shadow: 0 0 0 1.5px var(--g); }
 .orca-active-solo-head { padding: 4px 8px; font-size: calc(10.5px * var(--fs)); font-weight: 700; color: var(--muted); }
-/* The mark of a shell with no agent, after its title. */
 .orca-active-badge { flex: none; padding: 0 6px; border-radius: 999px; background: var(--terminal-mark-bg); color: var(--terminal-mark-fg); font-size: calc(10px * var(--fs)); font-weight: 700; line-height: 16px; }
-/* The heading of the list of projects. */
 .orca-list-head { flex: none; display: flex; align-items: center; gap: 6px; margin: 0; padding: 10px 18px 4px; color: var(--muted); font-size: calc(11px * var(--fs)); font-weight: 700; letter-spacing: .04em; }
-/* The colors of a diagram that Pele draws (A-26), from the variables of :root. */
 .pele { --pele-bg: var(--surface); --pele-fg: var(--ink-soft); --pele-muted: var(--muted); --pele-line: var(--ink-soft); --pele-surface: var(--soft); --pele-surface-alt: var(--bar); --pele-border: var(--accent-dim); --pele-accent: var(--accent); --pele-critical: var(--danger); --pele-error: var(--danger); }
-/* The blue of an AI mark and of an in-progress Jira status. */
 :root { --codex-bg: #e6edfb; --codex-fg: #1d3f8a; --tab-box-bg: rgba(156, 163, 175, .10); --tab-box-line: #d1d5db; --tab-box-text: #4b5563; --tab-box-dot: #9ca3af; --tab-box-hover: rgba(255, 255, 255, .6); --terminal-mark-bg: var(--soft); --terminal-mark-fg: var(--accent-text); }
 
-/* The Orca screen (A-6, A-8, A-12): the list on the left (`--list-w` is where the divider put it, 15% to 50% of the screen), a divider, and the work pane: the tabs of the selected project and the terminal of the selected tab. */
+/* A-8: --list-w is where the divider put it, 15% to 50% of the screen. */
 #orca { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 #orca-body { flex: 1; min-height: 0; display: flex; }
 #orca-footer { flex: none; display: flex; align-items: center; min-width: 0; height: 28px; box-sizing: border-box; padding: 0 8px; border-top: 1px solid var(--chip-line); background: var(--bar); }
 #orca-list { flex: none; width: clamp(15%, var(--list-w, 19%), 50%); min-width: 0; display: flex; flex-direction: column; background: var(--bar); }
 #orca-split { flex: none; }
-/* A-12: a header of the height of every header, level with the tab strip of the work pane: the reload at the right. */
 #orca-header { flex: none; display: flex; align-items: center; justify-content: flex-end; gap: 2px; min-height: var(--header-h); box-sizing: border-box; padding: 0 6px; border-bottom: 1px solid var(--line); }
 #orca-header .icon-btn { flex: none; width: auto; min-width: var(--header-btn); gap: 3px; padding: 0 4px; color: var(--ink-soft); }
 #orca-header .icon-btn[aria-pressed="true"] { background: var(--soft); color: var(--accent); }
-/* A-23: the button that closes and opens the list. It is first in the header, pushed to the left (the reload keeps the right), and (while the list is closed) at the left end of the tab strip of the pane at the left edge. */
 .list-toggle { flex: none; width: var(--header-btn); height: var(--header-btn); color: var(--ink-soft); }
 .list-toggle svg { width: var(--header-ic); height: var(--header-ic); }
 #orca-header .list-toggle { margin-right: auto; }
 .orca-tabbar .list-toggle { margin-left: 6px; }
-/* A-23, Todo: first in the list of projects, level with the buttons of the header beside it; while the list is closed, first in that header. */
 #projects .list-toggle { display: flex; margin: calc((var(--header-h) - var(--header-btn)) / 2) 0 8px; }
 button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cursor: pointer; }
-/* A-8: the heading 「作業中」 of the list pane and the add-project button (A-38); `.picker-search` is the search field of the project picker popup (A-57). */
 #orca-projects { flex: none; margin-top: 6px; border-top: 1px solid var(--line); }
 .orca-list-head svg { flex: none; width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 #orca-projects-head { flex: none; display: flex; align-items: center; height: 36px; }
@@ -1171,7 +1099,6 @@ button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cur
 .picker-search .icon-btn svg { width: 13px; height: 13px; }
 .orca-project[data-cursor="true"] { box-shadow: inset 0 0 0 1.5px var(--accent); }
 .orca-project-name b { font-weight: 800; }
-/* A-57: the modal of the plus of the upper row, in the middle of the dimmed screen `.menu-scrim` (menu.ts, `showMenu` with `modal`): the left column (the field of A-19 over the rows of A-8, which scroll by themselves), the right column of the projects picked, and the footer. */
 .menu-scrim { position: fixed; inset: 0; z-index: 10; display: flex; align-items: flex-start; justify-content: center; box-sizing: border-box; padding: 12vh 16px 16px; background: var(--scrim); }
 .project-picker { position: relative; box-sizing: border-box; display: flex; flex-direction: column; width: min(820px, 100%); max-height: 100%; padding: 10px; overflow: hidden; border: 1px solid var(--chip-line); border-radius: 12px; background: var(--surface); box-shadow: 0 8px 24px var(--shadow-pop); }
 .project-picker[data-multiple="false"] { width: min(420px, 100%); }
@@ -1192,7 +1119,6 @@ button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cur
 .picker-chosen-row .orca-env { margin-left: 0; }
 .picker-chosen-row .icon-btn { flex: none; width: 24px; height: 24px; margin-left: auto; color: var(--ink-soft); }
 .picker-chosen-row .icon-btn svg { width: 13px; height: 13px; }
-/* A-57: what a project picked starts (the toggles of its row and of 「すべて」) and the worktree it starts in. */
 .picker-all { flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 6px; padding: 4px 6px; border-radius: 8px; background: var(--bar); }
 .picker-all-label { font-size: calc(12px * var(--fs)); color: var(--muted); }
 .picker-kinds { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
@@ -1213,11 +1139,10 @@ button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cur
 .project-picker-add:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .project-picker-add svg { flex: none; width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 #orca-feed { flex: 1; min-height: 0; overflow-y: auto; padding: 6px 4px 8px 8px; }
-/* A-8: the link of the projects that are not running is fixed at the bottom of the list, and what it opens is a region of at most half the list's height that scrolls by itself, so the running projects stay in view above it. */
+/* A-8: at most half the list's height and scrolling by itself, so the running projects stay in view above it. */
 #orca-stopped { flex: none; display: flex; flex-direction: column; max-height: 50%; box-sizing: border-box; padding: 4px 8px 8px; border-top: 1px solid var(--chip-line); }
 #orca-stopped-bar { flex: none; }
 #orca-stopped-feed { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
-/* A-48 (#1810, #1811, #1815): bottom dock card in #orca-list (AI usage). */
 #orca-dock { flex: none; display: flex; flex-direction: column; gap: 8px; max-height: 45%; box-sizing: border-box; padding: 8px; border-top: 1px solid var(--chip-line); overflow-y: auto; }
 .orca-dock-head { flex: none; display: flex; align-items: center; gap: 6px; margin: 0; padding: 0 6px 4px; color: var(--muted); font-size: calc(12px * var(--fs)); font-weight: 700; letter-spacing: .04em; }
 .orca-dock-head svg { flex: none; width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
@@ -1277,7 +1202,6 @@ button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cur
 #orca-resources .stat { flex: none; font-size: calc(11.5px * var(--fs)); color: var(--muted); }
 #orca-resources .stat-num { font-size: calc(12.5px * var(--fs)); color: var(--ink); }
 #orca-resources .stat-num.hot { color: var(--warn); }
-/* The icons of a status (Orca's): the question mark, a ring that turns, the pulse, and dots. */
 .orca-ic { flex: none; width: 14px; height: 14px; display: inline-flex; align-items: center; justify-content: center; }
 .orca-ic svg { width: 13px; height: 13px; fill: none; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
 .orca-ic[data-status="question"] svg { stroke: var(--agent-question); }
@@ -1291,13 +1215,12 @@ button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cur
 .orca-mark.failed { background: var(--agent-failed); }
 .orca-mark.interrupted { background: var(--agent-muted); }
 @media (prefers-reduced-motion: reduce) { .orca-mark.working { animation: none; } }
-/* A row of the project view. */
 .orca-project { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 36px; box-sizing: border-box; margin-bottom: 1px; padding: 0 10px; border: 0; border-radius: 8px; background: transparent; font: inherit; color: inherit; text-align: left; cursor: pointer; }
 .orca-project:hover { background: var(--hover); }
 .orca-project[aria-pressed="true"] { background: var(--soft); font-weight: 600; }
 .orca-project:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .orca-project-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* A-8: the rows of a project's worktrees under its heading: the status icon, the branch, and at the right end the icon of the AI of the newest session. The selected worktree has the ground of the selected row, and then its project's heading has none. */
+/* A-8: the selected worktree has the ground of the selected row, and then its project's heading has none. */
 .orca-proj:has(.orca-worktree[aria-pressed="true"]) > .orca-project[aria-pressed="true"] { background: transparent; }
 .orca-worktree { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; box-sizing: border-box; margin-bottom: 1px; padding: 0 10px 0 22px; border: 0; border-radius: 8px; background: transparent; font: inherit; color: inherit; text-align: left; cursor: pointer; }
 .orca-worktree:hover { background: var(--hover); }
@@ -1307,7 +1230,6 @@ button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cur
 .orca-worktree-agent { flex: none; display: inline-flex; width: 15px; height: 15px; color: var(--muted); }
 .orca-worktree-agent.claude { color: var(--claude); }
 .orca-worktree-agent svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
-/* A-8: the rows of the work, one step in from the heading and no card: a session's status icon, title (with the pin of a fixed one and the pencil) and time; its latest message; and its AI, project and branch. */
 .orca-actives { margin-left: 14px; }
 .orca-active { display: flex; flex-direction: column; align-items: stretch; gap: 3px; width: 100%; box-sizing: border-box; margin-bottom: 1px; padding: 7px 10px; border: 0; border-radius: 8px; background: transparent; font: inherit; font-size: calc(13px * var(--fs)); color: inherit; text-align: left; cursor: pointer; }
 .orca-active:hover { background: var(--hover); }
@@ -1320,7 +1242,7 @@ button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cur
 .orca-active-foot { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: calc(11.5px * var(--fs)); color: var(--muted); }
 .orca-active-project { flex: none; max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: inherit; }
 .orca-active-branch { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: ui-monospace, Menlo, monospace; font-size: calc(11px * var(--fs)); }
-/* A-8: the pin of a title the owner fixed, and the pencil that types a new one (it shows while the pointer is on the row or the focus is in it; `visibility`, so that it takes no click while hidden). The field takes the rest of the line. */
+/* A-8: visibility, so that it takes no click while hidden. */
 .orca-active-pin { flex: none; font-size: calc(11px * var(--fs)); line-height: 1; }
 .orca-active-edit { flex: none; visibility: hidden; padding: 0 3px; border: 0; border-radius: 4px; background: transparent; font: inherit; font-size: calc(12px * var(--fs)); line-height: 1.3; color: var(--muted); cursor: pointer; }
 .orca-active:hover .orca-active-edit, .orca-active:focus-within .orca-active-edit { visibility: visible; }
@@ -1328,15 +1250,13 @@ button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cur
 .orca-active-edit:focus-visible { outline: 2px solid var(--accent); }
 .orca-active-title-input { flex: 1 1 0; min-width: 0; box-sizing: border-box; padding: 1px 8px; border: 1px solid var(--accent); border-radius: 12px; background: var(--surface); font: inherit; font-weight: 600; color: inherit; user-select: text; -webkit-user-select: text; }
 .orca-active-title-input:focus { outline: none; }
-/* A-8: the link under the running projects that opens and closes the projects that are not running. */
 .orca-stopped-toggle { display: flex; align-items: center; gap: 4px; width: 100%; min-height: 32px; box-sizing: border-box; margin-bottom: 1px; padding: 0 10px; border: 0; border-radius: 8px; background: transparent; font: inherit; font-size: calc(12px * var(--fs)); color: var(--muted); text-align: left; cursor: pointer; }
 .orca-stopped-toggle:hover { background: var(--hover); }
 .orca-stopped-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .orca-stopped-toggle svg { flex: none; width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
 .orca-stopped-toggle[aria-expanded="true"] svg { transform: rotate(90deg); }
-/* A-33: the name of the saved environment a project of the list is in (not a session), at the right end of its row. */
 .orca-env { flex: none; margin-left: auto; max-width: 9em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; box-sizing: border-box; padding: 0 7px; border: 1px solid var(--chip-line); border-radius: 9px; background: var(--surface); color: var(--muted); font-size: calc(11px * var(--fs)); font-weight: 400; line-height: 16px; }
-/* A-56: the label of a project, a colored tag after its name (the six colors of `project_labels.rs`), and the button of its popup beside the row. The chip of the environment stays at the right end of the row; the row keeps room at its right end for the button only while the button is shown, so that the button never lies on them. The button shows while the pointer is on the row or the focus is on the row or the button, and `visibility` keeps it from taking a click while hidden. */
+/* A-56: the row keeps room at its right end for the button only while the button is shown, so that the button never lies on the chip of the environment. visibility keeps the button from taking a click while hidden. */
 :root { --label-green: #bfe5cf; --label-green-ink: #14573a; --label-blue: #dfeafc; --label-blue-ink: #174ea6; --label-orange: #ffe8d1; --label-orange-ink: #8a4200; --label-purple: #ece2f8; --label-purple-ink: #4a2a85; --label-red: #fdecea; --label-red-ink: #8c1d18; --label-gray: #e4e8e6; --label-gray-ink: #3d4a43; }
 .project-label[data-color="green"], .project-label-swatch[data-color="green"] { background: var(--label-green); color: var(--label-green-ink); }
 .project-label[data-color="blue"], .project-label-swatch[data-color="blue"] { background: var(--label-blue); color: var(--label-blue-ink); }
@@ -1359,21 +1279,17 @@ button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cur
 .project-label-swatch[aria-pressed="true"] { outline: 2px solid var(--accent); outline-offset: 2px; }
 .project-label-swatch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .project-label-actions { display: flex; justify-content: space-between; }
-/* A-56 (#1902): the label in the other two places. A session's row of the work draws it after the project's name, a row of the menu of the projects when handing over to Orca at its right end (the plain tag's place), and the pane after the chip of the chosen project. */
 .orca-active-foot .project-label { font-size: calc(11px * var(--fs)); line-height: 16px; max-width: 6em; }
 .menu .tag.project-label { padding: 0 6px; border-radius: 8px; font-size: calc(11px * var(--fs)); line-height: calc(16px * var(--fs)); }
 .ho-project-label { display: contents; }
 .ho-new .project-label { font-size: calc(12px * var(--fs)); line-height: 18px; }
 .orca-work { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
-/* A-12, A-16, A-17: the work pane is a tree of splits and panes. The bar of a pane (the height of every header) has the tab strip, as wide as its tabs and scrolling when they overflow, with the plus right after it; the terminal of the selected tab is under it. The pane that has the focus shows an accent line, 3px wide, down its left edge from the top of its bar to its bottom while there are several panes. A tab has the status icon, the title and the close button; the selected one joins the terminal. */
 .orca-panes { position: relative; flex: 1; min-width: 0; min-height: 0; display: flex; }
 .orca-panes > * { flex: 1; min-width: 0; min-height: 0; }
 .orca-split-node { display: flex; min-width: 0; min-height: 0; }
 .orca-split-node[data-direction="row"] { flex-direction: row; }
 .orca-split-node[data-direction="column"] { flex-direction: column; }
-/* Each node of a split is as large as its share of it, which `ts/orca-pane-tree.ts` sets as `flex-grow`. */
 .orca-split-node > :not(.orca-divider) { flex: 1 1 0; min-width: 0; min-height: 0; }
-/* The divider between two nodes of a split, which is dragged to change their sizes (A-17): drawn as `.split-bar` is, lying down in a column. */
 .orca-divider { flex: none; box-sizing: border-box; display: flex; align-items: center; justify-content: center; background: var(--bar); touch-action: none; }
 .orca-split-node[data-direction="row"] > .orca-divider { width: 7px; border-left: 1px solid var(--line); cursor: col-resize; }
 .orca-split-node[data-direction="column"] > .orca-divider { height: 7px; border-top: 1px solid var(--line); cursor: row-resize; }
@@ -1413,14 +1329,14 @@ button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cur
 .orca-panes .orca-empty { margin: 0; padding: 48px 24px; }
 /* The terminal fills the pane. The box of each tab has a definite size (it is placed in the pane), so that the fit counts the rows that show and the bottom is not cut off. */
 .orca-panes .orca-term { position: relative; flex: 1; min-height: 0; overflow: hidden; background: var(--term-bg); }
-/* The file pane (A-18) on the right of the work pane: the tree of the selected tab's worktree (`--files-w` is where the divider put it, 15% to 40% of the right side, `#orca-session`), and the editor of a file in the place of a terminal. */
+/* A-18: --files-w is where the divider put it, 15% to 40% of the right side, `#orca-session`. */
 #orca-files { flex: none; width: clamp(15%, var(--files-w, 25%), 40%); min-width: 0; display: flex; flex-direction: column; background: var(--bar); }
 #orca-files-bar { flex: none; display: flex; align-items: center; min-height: var(--header-h); box-sizing: border-box; padding-right: 6px; border-bottom: 1px solid var(--line); }
 #orca-files-head { flex: none; display: flex; align-items: center; gap: 4px; height: calc(32px * var(--fs)); box-sizing: border-box; padding: 0 12px; border-bottom: 1px solid var(--line); }
 #orca-files-title { flex: 1; min-width: 0; display: flex; align-items: center; margin: 0; overflow: hidden; white-space: nowrap; font-size: calc(12px * var(--fs)); font-weight: 600; }
 /* The name before the branch shrinks first, so that the branch button keeps a part of its text to press when the pane is narrow. */
 #orca-files-title > span { flex: 0 3 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
-/* A-25: the branch of the heading is a button that opens the list of branches under it. It cuts its own text with an ellipsis and is never replaced by one. */
+/* A-25: the button cuts its own text with an ellipsis and is never replaced by one. */
 .orca-branch-btn { flex: 0 1 auto; min-width: 6ch; max-width: 100%; box-sizing: border-box; margin: 0 0 0 -4px; padding: 1px 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; border: 0; border-radius: 6px; background: transparent; color: var(--accent); font: inherit; font-weight: inherit; cursor: pointer; }
 .orca-branch-btn:hover, .orca-branch-btn[aria-expanded="true"], .orca-branch-btn:focus-visible { background: var(--soft); outline: none; }
 .orca-dest-pop .orca-branch-row { flex-direction: row; align-items: center; justify-content: space-between; gap: 8px; }
@@ -1429,11 +1345,10 @@ button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cur
 .orca-dest-pop .orca-branch-row:disabled:hover { background: transparent; }
 .orca-dest-pop .orca-branch-mark { flex: none; display: flex; color: var(--accent); }
 .orca-branch-mark svg { width: 14px; height: 14px; }
-/* The rows of the git worktrees at the top of the list of branches (A-25): the branch it is on, a `git` chip for one that Orca's list lacks, and the check mark of the one the pane shows. */
 .orca-dest-pop .orca-wt-tail { flex: none; display: flex; align-items: center; gap: 6px; max-width: 60%; }
 .orca-dest-pop .orca-wt-branch { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: calc(12px * var(--fs)); }
 .orca-dest-pop .orca-wt-git { flex: none; }
-/* The headings of the list of branches (A-25) stay at the top of the list while its rows scroll; each is inside its own section, so the next one takes its place. */
+/* A-25: each heading is inside its own section, so the next one takes its place. */
 .orca-dest-section + .orca-dest-section { margin-top: 6px; }
 .orca-dest-sec { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 6px; margin: 0; padding: 4px 10px; border-radius: 6px; background: var(--soft); color: var(--accent-text); font-size: calc(13px * var(--fs)); font-weight: 700; }
 .orca-dest-sec + div { margin-top: 2px; }
@@ -1441,7 +1356,7 @@ button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cur
 .orca-dest-icon svg { width: 14px; height: 14px; }
 .orca-dest-name { flex: 1; min-width: 0; }
 .orca-dest-count { flex: none; }
-/* The line and the round button under the first remote branches: the rest opens below and the button says so. It is not a row, so its shape and colors differ from the rows. */
+/* Not a row, so its shape and colors differ from the rows. */
 .orca-dest-more { display: flex; justify-content: center; margin: 6px 10px 2px; padding-top: 8px; border-top: 1px solid var(--chip-line); }
 .orca-dest-pop .orca-dest-more-btn { flex-direction: row; align-items: center; gap: 4px; height: 24px; padding: 0 10px 0 12px; border: 1px solid var(--chip-line); border-radius: 12px; background: var(--bar); color: var(--muted); font-size: calc(12px * var(--fs)); }
 .orca-dest-pop .orca-dest-more-btn:hover, .orca-dest-pop .orca-dest-more-btn:focus-visible { background: var(--hover); }
@@ -1465,7 +1380,7 @@ button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cur
 .orca-file[data-ignored="true"] .orca-file-name { font-style: italic; }
 .orca-file[data-open="true"] { background: var(--soft); color: var(--accent); }
 .orca-file[data-open="true"] .orca-file-ic { color: var(--accent); }
-/* A-39: a change from HEAD gives the name and the icon its color, after the open row's rule and before the selected row's, which stays white. */
+/* A-39: after the open row's rule and before the selected row's, which stays white. */
 .orca-file[data-change="changed"], .orca-file[data-change="changed"] .orca-file-ic { color: var(--warn); }
 .orca-file[data-change="new"], .orca-file[data-change="new"] .orca-file-ic { color: var(--diff-ins-mark); }
 .orca-file-git { flex: none; margin-left: auto; padding-left: 8px; font-size: calc(11px * var(--fs)); }
@@ -1474,9 +1389,7 @@ button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cur
 .orca-file[data-selected="true"] .orca-file-ic { color: var(--on-accent); }
 .orca-file-new { display: flex; align-items: center; gap: 4px; min-width: 0; height: 26px; box-sizing: border-box; padding: 0 8px 0 calc(6px + var(--depth, 0) * 14px); }
 .orca-file-input { flex: 1; min-width: 0; height: 20px; box-sizing: border-box; padding: 0 8px; border: 1px solid var(--accent); border-radius: 10px; outline: 0; background: var(--surface); font: inherit; font-size: calc(12.5px * var(--fs)); color: inherit; }
-/* A-18: the folder a dragged row would be dropped in (its row, or the tree for the root of the worktree), and the name that follows the pointer. */
 .orca-file[data-drop="true"], #orca-files-tree[data-drop="true"] { background: var(--soft); outline: 2px solid var(--accent); outline-offset: -2px; }
-/* A-47: a drop from outside on the tree: the line above it with the count and the bar, the spinner on the folder's row, and the question about a name that is taken. */
 #orca-drop { flex: none; display: flex; flex-direction: column; gap: 6px; margin: 6px; padding: 8px 10px; border-radius: 8px; background: var(--soft); font-size: calc(12px * var(--fs)); }
 .orca-drop-text { display: flex; justify-content: space-between; gap: 8px; font-variant-numeric: tabular-nums; }
 #orca-drop-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1492,12 +1405,10 @@ button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cur
 .orca-drop-pop .popup-actions { flex-wrap: wrap; justify-content: flex-end; }
 .orca-file-drag { position: fixed; z-index: 30; padding: 2px 8px; border: 1px solid var(--chip-line); border-radius: 8px; background: var(--surface); box-shadow: 0 4px 14px var(--shadow-drag); font-size: calc(12.5px * var(--fs)); white-space: nowrap; opacity: .92; pointer-events: none; }
 .orca-file-note { margin: 0; padding: 2px 8px 2px calc(24px + var(--depth, 0) * 14px); font-size: calc(12px * var(--fs)); color: var(--muted); overflow-wrap: anywhere; }
-/* A-27: the buttons that choose the files or the history in the top row of the file pane, and the history (the commits above, the files of the chosen commit below). */
 .orca-files-mode { flex: none; width: var(--header-btn); height: var(--header-btn); margin-left: 6px; color: var(--ink-soft); }
 .orca-files-mode:first-child { margin-left: auto; }
 .orca-files-mode svg { width: var(--header-ic); height: var(--header-ic); }
 .orca-files-mode[aria-pressed="true"] { background: var(--soft); color: var(--accent); }
-/* Todo is off in the menu (A-50): the Todo part of the file pane has no icon. */
 .menu-todo-off #orca-files-mode-todo, .menu-todo-off .orca-tab-mode[data-mode="todo"], .menu-todo-off .orca-group-tool[data-mode="todo"] { display: none; }
 #orca-history { flex: 1; min-height: 0; display: grid; grid-template-rows: minmax(0, 1.2fr) minmax(0, 1fr); }
 #orca-history-list, #orca-history-files { min-height: 0; overflow: auto; padding: 4px 4px 8px; }
@@ -1522,10 +1433,8 @@ button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cur
 .orca-hfile-n { flex: none; display: flex; gap: 4px; font-size: calc(11.5px * var(--fs)); }
 .orca-hfile-add { color: var(--ins); }
 .orca-hfile-del { color: var(--del); }
-/* The language server of the file pane (A-34), and the definition tab of the work pane (A-34): the heading with the name and the count, and a row for each place with the lines around its definition, all open. */
 #orca-server { flex: 1; min-height: 0; overflow: auto; }
 #orca-database { flex: 1; min-height: 0; overflow-y: auto; padding: 8px 4px; }
-/* J-2: the Jira part of the file pane: the choices on top, and the sections (a sprint, then the backlog) of tickets under them. */
 #orca-jira { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 #orca-jira-bar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 8px 6px; border-bottom: 1px solid var(--line); }
 #orca-jira-bar select { flex: 1 1 0; min-width: 0; height: 26px; padding: 0 8px; border: 1px solid var(--chip-line); border-radius: 13px; background: var(--surface); font: inherit; font-size: calc(12px * var(--fs)); color: inherit; }
@@ -1533,7 +1442,6 @@ button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cur
 #orca-jira-reload, #orca-jira-new, #orca-jira-config { flex: none; width: 24px; height: 24px; color: var(--ink-soft); }
 #orca-jira-reload { margin-left: auto; }
 #orca-jira-reload svg, #orca-jira-new svg, #orca-jira-config svg { width: 14px; height: 14px; }
-/* #1395: the form of the connection of the project, in the place of the bar and the list. */
 #orca-jira-copy { flex: none; padding: 6px 0 0; }
 .orca-jira-copy-row { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 6px; font-size: calc(12.5px * var(--fs)); }
 .orca-jira-copy-row:hover { background: var(--hover); }
@@ -1567,7 +1475,6 @@ button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cur
 .orca-jira-issue[data-category="indeterminate"] .orca-jira-status { background: var(--codex-bg); color: var(--codex-fg); }
 .orca-jira-issue[data-category="done"] .orca-jira-status { background: var(--soft); color: var(--accent-text); }
 .orca-jira-issue[data-category="done"] .orca-jira-summary { color: var(--muted); }
-/* J-2 (#871): the tab of a Jira ticket: the main column (key, summary, description, comments) and the column of its fields at the right. */
 .orca-jira-tab { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .orca-jira-tab-body { flex: 1; min-height: 0; overflow-y: auto; display: flex; align-items: flex-start; gap: 24px; padding: 16px 24px; font-size: calc(13px * var(--fs)); }
 .orca-jira-tab-body > .pending, .orca-jira-tab-body > .orca-file-note { flex: 1; margin: 0; padding: 12px 16px; }
@@ -1608,7 +1515,6 @@ button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cur
 .orca-jira-side-name { margin-bottom: 2px; color: var(--muted); font-size: calc(11.5px * var(--fs)); }
 .orca-jira-side-value { overflow-wrap: anywhere; }
 .orca-jira-side-value.none { color: var(--muted); }
-/* #872: a value that can be changed is a button of the same look, with a hover. */
 .orca-jira-edit { display: block; width: calc(100% + 12px); margin: 0 -6px; padding: 2px 6px; border: 0; border-radius: 8px; background: transparent; font: inherit; color: inherit; text-align: left; cursor: pointer; }
 .orca-jira-edit.none { color: var(--muted); }
 .orca-jira-edit:hover:not(:disabled) { background: var(--hover); }
@@ -1627,7 +1533,7 @@ button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cur
 .orca-jira-new-select, .orca-jira-new-summary { box-sizing: border-box; width: 100%; min-width: 0; height: 30px; padding: 0 12px; border: 1px solid var(--chip-line); border-radius: 15px; background: var(--surface); font: inherit; font-size: calc(13px * var(--fs)); color: inherit; }
 .orca-jira-new-select:disabled, .orca-jira-new-summary:disabled { opacity: 0.6; }
 .orca-jira-new .orca-jira-edit-bar { margin-top: 0; }
-/* A-49: the Todo part of the file pane (the project and the tasks under it), and the tab of a task in the work pane, which holds the detail of the Todo screen (the rules of #todo-detail apply to .orca-todo-detail). */
+/* A-49: the rules of #todo-detail apply to .orca-todo-detail. */
 #orca-todo { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 #orca-todo-bar { flex: none; display: flex; padding: 8px 8px 6px; border-bottom: 1px solid var(--line); }
 #orca-todo-bar select { flex: 1 1 0; min-width: 0; height: 26px; padding: 0 8px; border: 1px solid var(--chip-line); border-radius: 13px; background: var(--surface); font: inherit; font-size: calc(12px * var(--fs)); }
@@ -1714,8 +1620,8 @@ button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cur
 .orca-edit-mode { width: calc(22px * var(--fs)); height: calc(22px * var(--fs)); }
 .orca-edit-mode svg { width: calc(14px * var(--fs)); height: calc(14px * var(--fs)); }
 .orca-edit-mode[aria-pressed="true"] { background: var(--soft); color: var(--accent); }
-/* A-26: the rich view of a Markdown file. Milkdown draws ProseMirror content here (read only for a file that cannot be edited in it); there is no theme, so the elements get their looks below. */
-/* A-42: the preview of an HTML file, a frame as big as the body; the page is drawn on white, whatever the theme of the app. */
+/* A-26: Milkdown has no theme, so the elements get their looks below. */
+/* A-42: the page is drawn on white, whatever the theme of the app. */
 .orca-edit-picture { flex: 1; min-height: 0; overflow: auto; padding: 12px; background: var(--surface); }
 .orca-edit-picture img { display: block; max-width: 100%; height: auto; margin: 0 auto; }
 .orca-edit-preview { position: relative; flex: 1; min-height: 0; background: var(--surface); }
@@ -1726,7 +1632,6 @@ button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cur
 .preview-reply-text { margin: 0; padding: 8px 10px; max-height: 280px; overflow: auto; border: 1px solid var(--code-line); border-radius: 8px; background: var(--code); font-family: ui-monospace, Menlo, monospace; font-size: calc(12.5px * var(--fs)); white-space: pre-wrap; overflow-wrap: anywhere; }
 .orca-edit-rich { position: relative; flex: 1; min-height: 0; overflow: auto; background: var(--surface); }
 .orca-edit-rich .ProseMirror { position: relative; z-index: 1; box-sizing: border-box; min-height: 100%; max-width: 860px; margin: 0 auto; padding: 16px 24px 48px; outline: none; white-space: pre-wrap; word-wrap: break-word; font-family: var(--ff-base); line-height: 1.7; user-select: text; -webkit-user-select: text; }
-/* A-26: the band of the paragraph of the caret, in the box of the rich view and under the text of the editor; the script sets its box. */
 .orca-edit-rich-band { position: absolute; z-index: 0; pointer-events: none; background: var(--cursor-band); }
 .orca-edit-rich .ProseMirror > :first-child { margin-top: 0; }
 .orca-edit-rich h1, .orca-edit-rich h2, .orca-edit-rich h3, .orca-edit-rich h4, .orca-edit-rich h5, .orca-edit-rich h6 { margin: 1.4em 0 .5em; line-height: 1.35; }
@@ -1747,14 +1652,13 @@ button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cur
 .orca-edit-rich code { font-family: var(--editor-family, ui-monospace, Menlo, monospace); font-size: .9em; padding: .1em .3em; border-radius: 4px; background: var(--soft); }
 .orca-edit-rich pre { margin: .7em 0; padding: 10px 12px; border-radius: 8px; background: var(--soft); overflow-x: auto; white-space: pre; }
 .orca-edit-rich pre code { padding: 0; background: transparent; font-size: .9em; }
-/* A-26: a mermaid block drawn as a diagram (the colors are `.pele`, A-41). The text stays in the block, hidden; a diagram that Pele cannot draw leaves the block as the other code blocks are. */
+/* A-26: the text stays in the block, hidden; a diagram that Pele cannot draw leaves the block as the other code blocks are. */
 .orca-edit-rich pre[data-diagram="drawn"] { padding: 8px; border: 1px solid var(--line); background: var(--surface); white-space: normal; }
 .orca-edit-rich pre[data-diagram="drawn"] > code { display: none; }
 .orca-diagram svg { display: block; width: 100%; max-width: 100%; height: auto; margin: 0 auto; fill: var(--_fg); stroke: none; stroke-width: initial; stroke-linecap: initial; stroke-linejoin: initial; }
 .orca-edit-rich table { border-collapse: collapse; margin: .7em 0; }
 .orca-edit-rich th, .orca-edit-rich td { padding: 4px 10px; border: 1px solid var(--line); }
 .orca-edit-rich th { background: var(--soft); }
-/* A-21, D-6: the editor is CodeMirror 6 (src/vendor/codemirror.js, A-18, D-6): its own box (`.cm-editor`), numbers (`.cm-gutters`), lines (`.cm-line`) and band of the caret's line (`.cm-activeLine`). It takes the font of the editor (A-20) in the text and in the numbers, and the colors of the page. */
 .orca-edit-body { position: relative; flex: 1; min-height: 0; display: flex; background: var(--surface); }
 .orca-edit-body .cm-editor, .database-sql-text .cm-editor { flex: 1; min-width: 0; min-height: 0; background: var(--surface); color: CanvasText; }
 .orca-edit-body .cm-editor.cm-focused, .database-sql-text .cm-editor.cm-focused { outline: none; }
@@ -1762,12 +1666,11 @@ button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cur
 .orca-edit-body .cm-content, .database-sql-text .cm-content { padding: 8px 0; tab-size: 2; caret-color: CanvasText; }
 .orca-edit-body .cm-line, .database-sql-text .cm-line { padding: 0 12px; }
 .orca-edit-body .cm-content ::selection, .database-sql-text .cm-content ::selection { background: var(--hl-select); }
-/* The numbers: not selected, in the muted color, as wide as the digits of the last number (CodeMirror measures them). */
+/* As wide as the digits of the last number, which CodeMirror measures. */
 .orca-edit-body .cm-editor .cm-gutters, .database-sql-text .cm-editor .cm-gutters { border-right: 1px solid var(--line); background: var(--surface); color: var(--muted); user-select: none; -webkit-user-select: none; }
 .orca-edit-body .cm-lineNumbers .cm-gutterElement, .database-sql-text .cm-lineNumbers .cm-gutterElement { padding: 0 8px 0 12px; min-width: 0; }
-/* The band of the line of the caret (A-18): the editor marks the line only while it has the focus and nothing is selected. */
+/* A-18: the editor marks the line only while it has the focus and nothing is selected. */
 .orca-edit-body .cm-editor .cm-activeLine, .database-sql-text .cm-editor .cm-activeLine { background: var(--cursor-band); }
-/* The arrows of folding (A-18), right of the numbers: a line that is open shows its arrow (down) only while the pointer is over the numbers, a folded line (right) always. The range that is folded is a small `…` that opens it. */
 .orca-edit-body .cm-foldGutter .cm-gutterElement { padding: 0 4px 0 0; cursor: pointer; }
 .orca-edit-body .orca-fold { height: 100%; width: 14px; display: flex; align-items: center; justify-content: center; color: var(--muted); }
 .orca-edit-body .orca-fold svg { width: 12px; height: 12px; stroke-width: 2; }
@@ -1777,9 +1680,7 @@ button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cur
 .orca-edit-body .orca-fold:hover { color: var(--ink-soft); }
 .orca-edit-body .cm-editor .cm-foldPlaceholder { margin: 0 2px; padding: 0 5px; border: 1px solid var(--code-line); border-radius: 4px; background: var(--code); color: var(--muted); cursor: pointer; }
 .orca-edit-body .cm-editor .cm-foldPlaceholder:hover { color: var(--ink-soft); }
-/* A-34: the underline of a name that has a definition while the Command key is down, over the editor; the script sets its place and width. */
 .orca-edit-link { position: absolute; z-index: 1; left: 0; top: 0; height: 1px; pointer-events: none; background: var(--accent); }
-/* The colors (A-21, D-6): the classes `tok-*` of the editor's highlighter on the variables of `:root`, as the colors of a diff (A-24) are. */
 .orca-edit-body .tok-comment, .database-sql-text .tok-comment { color: var(--hl-comment); font-style: italic; }
 .orca-edit-body .tok-keyword, .orca-edit-body .tok-labelName, .database-sql-text .tok-keyword, .database-sql-text .tok-labelName { color: var(--hl-keyword); }
 .orca-edit-body .tok-string, .orca-edit-body .tok-string2, .database-sql-text .tok-string, .database-sql-text .tok-string2 { color: var(--hl-string); }
@@ -1825,7 +1726,7 @@ button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cur
 .item input.editor-ms { width: 90px; height: 32px; box-sizing: border-box; padding: 0 12px; border: 1px solid var(--chip-line); border-radius: 16px; font: inherit; background: var(--surface); }
 .item input.editor-ms:focus { outline: 2px solid var(--accent); border-color: transparent; }
 .orca-term-box { position: absolute; inset: 8px 8px 8px 4px; }
-/* A-40: the modal of the terminal of one session, in the middle of a dimmed screen (as .scrim, but not that class: it is always in the document, and the screens count .scrim for an open pane) with a margin on the four sides, in the frame of #account-popup. */
+/* A-40: not the class .scrim, because the modal is always in the document, and the screens count .scrim for an open pane. */
 #orca-peek { position: fixed; inset: 0; z-index: 15; display: flex; background: var(--scrim); align-items: center; justify-content: center; box-sizing: border-box; padding: 32px; }
 #orca-peek-box { display: flex; flex-direction: column; width: 100%; height: 100%; min-width: 0; box-sizing: border-box; overflow: hidden; border: 1px solid var(--chip-line); border-radius: 12px; background: var(--surface); box-shadow: 0 8px 24px var(--shadow-pop); }
 #orca-peek-head { flex: none; display: flex; align-items: center; gap: 10px; box-sizing: border-box; height: 40px; padding: 0 6px 0 14px; border-bottom: 1px solid var(--line); font-size: calc(13px * var(--fs)); }
@@ -1836,7 +1737,6 @@ button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cur
 #orca-peek-head .icon-btn { flex: none; width: 28px; height: 28px; }
 #orca-peek-head .icon-btn svg { width: 16px; height: 16px; }
 #orca-peek-term { position: relative; flex: 1; min-height: 0; background: var(--term-bg); }
-/* A-46: the page of the window of a tab (popout.html): its header is the title bar (the traffic lights sit at its left, as on the main window, A-23), and the terminal fills the rest. With the right pane open, `#popout-main` and `#orca-files` sit side by side. */
 body#popout { flex-direction: row; overflow: hidden; }
 #popout-main { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; }
 #popout-head { flex: none; display: flex; align-items: center; gap: 2px; box-sizing: border-box; height: 40px; padding: 0 8px 0 84px; border-bottom: 1px solid var(--line); background: var(--bar); }
@@ -1852,15 +1752,12 @@ body#popout { flex-direction: row; overflow: hidden; }
 body#popout #orca-files-bar { min-height: 40px; }
 #popout-term { position: relative; flex: 1; min-height: 0; background: var(--term-bg); }
 #popout-file { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--surface); }
-/* T-11: the window of a task holds the detail of the Todo screen (#todo-detail, whose rules apply), scrolled as #todo-pane is. */
 #popout-todo { flex: 1; min-height: 0; overflow-y: auto; padding: 0; background: var(--surface); container-type: inline-size; }
 #popout-todo ul { list-style: none; margin: 0; padding: 0; }
-/* M-15: the window of a mail thread holds the detail of the Mail screen (#thread, whose rules apply), scrolled as #mail-pane is. */
 #popout-mail { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; padding: 0 24px 0 32px; container-type: size; background: var(--surface); }
 #popout-mail > #thread:not([hidden]) { flex: 1 0 auto; display: flex; flex-direction: column; }
 #popout-group { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--surface); }
 #popout-group > .orca-panes { flex: 1; min-height: 0; display: flex; }
-/* The host of a Claude Code pane (A-36), as `#orca-panes .orca-term` is the host of an Orca terminal: the box of the terminal fills it. */
 .claude-code-pane { position: relative; flex: 1; min-height: 0; background: var(--term-bg); }
 .orca-drop { position: fixed; z-index: 30; box-sizing: border-box; border: 2px solid var(--accent); border-radius: 8px; background: var(--soft); opacity: .6; pointer-events: none; }
 .orca-drop-line { border: 0; border-radius: 1px; background: var(--accent); opacity: 1; }
@@ -1887,7 +1784,6 @@ body.orca-dragging .orca-edit-preview iframe, .orca-panes[data-resizing] .orca-e
 .formation-new-actions .text-btn:hover { background: var(--soft); }
 .formation-new-actions .text-btn.primary, .formation-new-actions .text-btn.primary:hover { border-color: var(--accent); background: var(--accent); }
 .formation-new-actions .text-btn:disabled { opacity: .4; cursor: default; }
-/* The dialog that asks for the consent to put tsunagiai-mcp on a PC (ts/formation-consent.ts), in the frame of the popup of `.formation-new-pop`. */
 .formation-consent-pop h3 { margin: 0; font-size: calc(13px * var(--fs)); }
 .formation-consent-pop ul { margin: 0; padding-left: 18px; font-size: calc(13px * var(--fs)); line-height: 1.6; }
 .formation-consent-pop li { margin-bottom: 6px; overflow-wrap: anywhere; }
@@ -1897,7 +1793,6 @@ body.orca-dragging .orca-edit-preview iframe, .orca-panes[data-resizing] .orca-e
 .orca-add-pop select { flex: 1; min-width: 0; box-sizing: border-box; height: 28px; padding: 0 10px; border: 1px solid var(--chip-line); border-radius: 14px; background: var(--surface); font: inherit; color: inherit; }
 .orca-add-pop select:focus { outline: 2px solid var(--accent); border-color: transparent; }
 .orca-add-pick svg { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-/* A-38: the dialog that picks a folder on the server of a saved environment, over the dimmed screen of .scrim. */
 .orca-browse-scrim { align-items: center; justify-content: center; }
 .orca-browse { display: flex; flex-direction: column; gap: 10px; width: 420px; max-width: calc(100vw - 32px); max-height: calc(100vh - 32px); box-sizing: border-box; padding: 14px; border: 1px solid var(--chip-line); border-radius: 12px; background: var(--surface); box-shadow: 0 8px 24px var(--shadow-pop); font-size: calc(13px * var(--fs)); }
 .orca-browse-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: -6px -6px 0 0; }
@@ -1930,7 +1825,6 @@ body.orca-dragging .orca-edit-preview iframe, .orca-panes[data-resizing] .orca-e
 .orca-browse-buttons .text-btn:disabled { opacity: .4; cursor: default; }
 .orca-dest-list .empty { margin: 0; padding: 4px 10px; color: var(--ink-faint); font-size: calc(12px * var(--fs)); }
 
-/* A-9: the pane that hands the open Slack thread or Todo to Orca. The Todo has it under the comments of the open task; the Slack thread has it as the Orca tab of its right pane. */
 /* M-11, M-14: the mail screen is the column of the inbox/new-mail at the left (#mail-col) and the right side (#mail-side), which holds the tabbed thread detail (M-14, 55% at first, 35% to 65%) or the Claude Code pane while writing a new mail (M-11). In a narrow window where the list column would be under 440px with the side at its initial width (55%), `ts/thread.ts` gives `#mail-screen` the class `below`: the side goes under the list (35% to 65% of the height, 50% at first). */
 #mail-screen { flex: 1; min-width: 0; min-height: 0; display: flex; }
 #mail-col { flex-grow: calc(1 - clamp(0.35, var(--chat-w, 0.55), 0.65)); flex-shrink: 1; flex-basis: 0; min-width: 0; display: flex; flex-direction: column; }
@@ -1944,7 +1838,6 @@ body.orca-dragging .orca-edit-preview iframe, .orca-panes[data-resizing] .orca-e
 #mail-screen.below #mail-split { width: auto; height: 1px; cursor: row-resize; }
 #mail-screen.below #mail-split::before { inset: -3px 0; }
 #mail-screen.below.dragging { cursor: row-resize; }
-/* M-14: the tab bar of the open mail threads in the right pane (matching T-10's #todo-tools / #todo-tabs). */
 #mail-tabbar { flex: none; box-sizing: border-box; min-height: var(--header-h); display: flex; align-items: center; gap: 4px; padding: 0 16px 0 8px; background: var(--soft); border-bottom: 2px solid var(--accent); }
 #mail-tabs { flex: 0 1 auto; min-width: 0; align-self: stretch; display: flex; align-items: flex-end; gap: 2px; overflow-x: auto; overflow-y: hidden; }
 #mail-tabs::-webkit-scrollbar { display: none; }
@@ -1958,7 +1851,6 @@ body.orca-dragging .orca-edit-preview iframe, .orca-panes[data-resizing] .orca-e
 #mail-tools .icon-btn[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); }
 #mail-claude { flex: 1; min-height: 0; }
 #mail-claude .chat-head { box-sizing: border-box; height: 48px; }
-/* M-11: the pane is closed at first and shows the question, as the Todo's did (T-7); open, the terminal fills what is left of the pane's height. */
 #mail-claude-term { flex: 1; min-height: 0; }
 #mail-claude-ask { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; }
 #mail-claude-ask p { margin: 0; color: var(--ink-soft); }
@@ -1983,7 +1875,6 @@ body.orca-dragging .orca-edit-preview iframe, .orca-panes[data-resizing] .orca-e
 #slack-thread.assist-orca { grid-template-columns: minmax(0, 1fr) auto max(400px, clamp(33.3333%, var(--chat-w, 33.3333%), 50%)); }
 .ho-pane.ho-slack { display: contents; }
 .ho-main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
-/* In the Slack tab the pane's parts are items of the grid of the Claude pane; the form takes the rows of the log and of the request field together. */
 .ho-slack .ho-whole { grid-row: 2 / -1; }
 .ho-head { flex: none; display: flex; align-items: center; gap: 8px; padding: 12px 8px 12px 16px; border-bottom: 1px solid var(--line); font-size: calc(13px * var(--fs)); font-weight: bold; }
 .ho-icon, .ho-icon svg { width: 16px; height: 16px; }
@@ -2006,10 +1897,8 @@ body.orca-dragging .orca-edit-preview iframe, .orca-panes[data-resizing] .orca-e
 .ho-form .chat-note { padding: 0; border-top: 0; background: none; }
 .ho-form { display: flex; flex-direction: column; gap: 8px; }
 .ho-form .pending { margin: 0; }
-/* The form before a hand-over, from the top down; the frame of the field (composer.ts) sits at the bottom, and the form scrolls when the rest leaves too little height. */
 .ho-form.ho-fill { flex: 1; min-height: 0; overflow-y: auto; gap: 10px; padding: 12px 14px 14px; }
 .ho-form .composer { margin-top: auto; }
-/* A-10: the files attached to an instruction, above the composer (an image as a thumbnail, any other file by its name); a file dragged over the pane or the terminal outlines it. */
 .attachments { display: flex; flex-wrap: wrap; gap: 8px; }
 .attachment { position: relative; width: 64px; height: 64px; border: 1px solid var(--chip-line); border-radius: 12px; background: var(--surface); overflow: hidden; }
 .attachment img { display: block; width: 100%; height: 100%; object-fit: cover; }
@@ -2026,7 +1915,6 @@ body.orca-dragging .orca-edit-preview iframe, .orca-panes[data-resizing] .orca-e
 .ho-card-meta { font-size: calc(12px * var(--fs)); color: var(--muted); }
 .ho-card-row .icon-btn { width: 28px; height: 28px; flex: none; }
 .ho-card-row .icon-btn svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
-/* A-9: the card of the session handed to. */
 .ho-session-card { flex: none; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin: 12px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
 .ho-session-top { align-self: stretch; display: flex; align-items: flex-start; gap: 8px; font-size: calc(13px * var(--fs)); font-weight: bold; }
 .ho-session-top .icon-btn { width: 28px; height: 28px; flex: none; }
@@ -2036,7 +1924,6 @@ body.orca-dragging .orca-edit-preview iframe, .orca-panes[data-resizing] .orca-e
 .ho-session-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ho-session-state { display: inline-flex; align-items: center; gap: 6px; margin-top: 2px; font-size: calc(12px * var(--fs)); font-weight: normal; color: var(--accent); }
 .ho-session-state::before { content: ""; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
-/* The Orca tab of the Slack thread's right pane sits in the rows of the grid that the Claude pane uses. */
 #reply-chat .chat-head { box-sizing: border-box; min-height: var(--header-h); padding: 0 16px; border-bottom-color: var(--chip-line); }
 #reply-tabs { display: flex; gap: 2px; align-self: stretch; }
 .chat-tab { display: inline-flex; align-items: center; gap: 6px; height: 38px; margin-bottom: -1px; padding: 0 14px; border: 0; border-bottom: 2px solid transparent; background: none; font: inherit; font-size: calc(13px * var(--fs)); font-weight: normal; color: var(--muted); cursor: pointer; }
@@ -2047,8 +1934,6 @@ body.orca-dragging .orca-edit-preview iframe, .orca-panes[data-resizing] .orca-e
 .chat-tab#reply-tab-claude svg { color: var(--claude); }
 .chat-tab#reply-tab-orca svg { color: var(--accent); }
 
-/* The Slack list: a row per message, newest first. The dot on the avatar is the workspace's color. */
-/* S-19: the Slack screen is the side menu (a column like #orca-list, its divider) and the body, which holds the list or the thread. */
 #slack-screen { flex: 1; min-height: 0; display: flex; }
 #slack-side { flex: none; width: clamp(15%, var(--side-w, 20%), 40%); min-width: 0; display: flex; flex-direction: column; background: var(--bar); }
 #slack-side-split { flex: none; }
@@ -2069,7 +1954,6 @@ body.orca-dragging .orca-edit-preview iframe, .orca-panes[data-resizing] .orca-e
 .slack-side-group .slack-side-ic svg { transition: transform 0.12s; }
 .slack-side-group[aria-expanded="true"] .slack-side-ic svg { transform: rotate(90deg); }
 .slack-side-ws { flex: none; width: 8px; height: 8px; border-radius: 50%; }
-/* S-31: direct messages subsection under each workspace, DM avatars, group count badge and new-DM popover. */
 .slack-side-subrow { position: relative; display: flex; align-items: center; margin: 6px 0 2px; }
 .slack-side-sub { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; min-height: 26px; box-sizing: border-box; padding: 0 32px 0 18px; border: 0; border-radius: 8px; background: transparent; font: inherit; font-size: calc(12px * var(--fs)); font-weight: 600; color: var(--muted); text-align: left; cursor: pointer; }
 .slack-side-sub:hover { background: var(--hover); }
@@ -2126,7 +2010,6 @@ body.orca-dragging .orca-edit-preview iframe, .orca-panes[data-resizing] .orca-e
 .feed-meta { display: flex; align-items: baseline; gap: 8px; font-size: calc(13px * var(--fs)); }
 .feed-watch { position: absolute; top: 8px; right: 12px; visibility: hidden; }
 .feed-item.feed-keep .feed-watch, .feed-item:hover .feed-watch, .feed-item:focus-within .feed-watch { visibility: visible; }
-/* A watched row keeps its bookmark shown, and the date moves left of it. */
 .feed-item.watched .feed-watch { visibility: visible; }
 .feed-item.watched .feed-row { padding-right: 56px; }
 .feed-watch.on { color: var(--accent); }
@@ -2136,7 +2019,6 @@ body.orca-dragging .orca-edit-preview iframe, .orca-panes[data-resizing] .orca-e
 .feed-text.muted { color: var(--muted); }
 .feed-new { display: block; margin-top: 3px; font-size: calc(12px * var(--fs)); font-weight: bold; color: var(--accent); }
 .feed-item:hover .feed-date, .feed-item:focus-within .feed-date { visibility: hidden; }
-/* A channel's group in the unread section (S-8): its heading, then the messages under the day they were sent. */
 .feed-group { margin-top: 12px; }
 .feed-chan { display: flex; align-items: center; gap: 8px; margin-right: 4px; padding: 6px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--bar); font-size: calc(13px * var(--fs)); }
 .feed-chan-ic, #sc-ic { flex: none; display: flex; width: 16px; height: 16px; color: var(--muted); }
@@ -2149,7 +2031,6 @@ body.orca-dragging .orca-edit-preview iframe, .orca-panes[data-resizing] .orca-e
 .feed-day { display: flex; align-items: center; gap: 10px; margin: 10px 16px 4px; font-size: calc(12px * var(--fs)); color: var(--muted); }
 .feed-day::before, .feed-day::after { content: ""; flex: 1; height: 1px; background: var(--line); }
 .feed-day span { padding: 0 10px; border: 1px solid var(--line); border-radius: 999px; }
-/* A reply also sent to the channel (S-20): which thread it answered, one line above the text. */
 .feed-thread-reply { margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: calc(12px * var(--fs)); font-weight: normal; color: var(--muted); }
 .feed-thread-open { display: block; margin-top: 3px; padding: 0; border: 0; background: transparent; font: inherit; font-size: calc(12px * var(--fs)); font-weight: bold; color: var(--accent); cursor: pointer; }
 .feed-thread-open:hover { text-decoration: underline; }
@@ -2163,12 +2044,11 @@ body.orca-dragging .orca-edit-preview iframe, .orca-panes[data-resizing] .orca-e
 .feed-row.unread { font-weight: bold; }
 .feed-row.unread .feed-meta b { font-weight: 700; }
 .feed-meta span { color: var(--muted); font-size: calc(12px * var(--fs)); }
-/* The body of a row, as the thread draws it (S-11, S-12), in full. Nothing in it can be selected: the press goes to the row. */
+/* S-11, S-12: nothing in it can be selected: the press goes to the row. */
 .feed-text { margin-top: 2px; line-height: 1.45; overflow-wrap: anywhere; }
 #slack-feed .feed-text, #slack-feed .feed-text *, #sc-feed .feed-text, #sc-feed .feed-text * { user-select: none; -webkit-user-select: none; }
 .feed-text .st-text { margin: 0; line-height: inherit; }
 .feed-text .st-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-/* The unread replies of a thread (S-14), under its row. They are not bold when the row is. */
 .feed-thread-toggle { display: inline-flex; align-items: center; gap: 4px; margin-top: 4px; padding: 2px 8px 2px 4px; border: 0; border-radius: 8px; background: transparent; font: inherit; font-size: calc(12px * var(--fs)); font-weight: bold; color: var(--accent); cursor: pointer; }
 .feed-thread-toggle:hover { background: var(--soft); }
 .feed-thread-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
@@ -2186,7 +2066,6 @@ body.orca-dragging .orca-edit-preview iframe, .orca-panes[data-resizing] .orca-e
 .feed-date { font-size: calc(12px * var(--fs)); color: var(--muted); white-space: nowrap; }
 .feed-empty { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 48px 0; color: var(--ink-faint); }
 
-/* The Slack thread: the messages, a card to make a Todo, the reply field, and (to the right of the divider) the conversation with Claude. */
 #st-detail { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 #st-head { box-sizing: border-box; min-height: var(--header-h); gap: 4px; padding: 0 16px 0 20px; background: var(--bar); border-bottom: 1px solid var(--line); }
 #st-head h1 { margin-left: 4px; }
@@ -2197,7 +2076,6 @@ body.orca-dragging .orca-edit-preview iframe, .orca-panes[data-resizing] .orca-e
 #st-detail { grid-column: 1; }
 #reply-split { grid-row: 1 / -1; grid-column: 2; }
 #reply-chat { grid-column: 3; }
-/* S-7, the thread under the narrow window: the thread (down to the reply field) and the pane are two parts of a column, a third to a half of its height for the pane (`--chat-h`), and nothing is shared between their rows (no subgrid). */
 #slack-screen.below #slack-thread { display: flex; flex-direction: column; }
 #slack-screen.below #st-detail { display: flex; flex-direction: column; flex-grow: calc(1 - clamp(0.3333, var(--chat-h, 0.3333), 0.5)); flex-shrink: 1; flex-basis: 0; }
 #slack-screen.below #reply-chat { display: flex; flex-direction: column; width: auto; flex-grow: clamp(0.3333, var(--chat-h, 0.3333), 0.5); flex-shrink: 1; flex-basis: 0; }
@@ -2207,7 +2085,7 @@ body.orca-dragging .orca-edit-preview iframe, .orca-panes[data-resizing] .orca-e
 .icon-btn.chat-send-icon { flex: none; width: 28px; height: 28px; border-radius: 50%; background: var(--accent); color: var(--on-accent); }
 .icon-btn.chat-send-icon:hover:not(:disabled) { background: var(--accent); filter: brightness(1.1); }
 .chat-send-icon svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-/* S-21: the rich field for writing a Slack message (ts/rich-editor.ts): the toolbar over the field, the send arrow at the right end of the row under it, all inside one frame. Milkdown has no theme, so the elements get their looks here. */
+/* S-21: Milkdown has no theme, so the elements get their looks here. */
 .rich-composer { padding: 0; gap: 0; }
 .rich-composer.busy { background: var(--bar); }
 .rich-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 2px; padding: 6px 8px; border-bottom: 1px solid var(--line); border-radius: 12px 12px 0 0; background: var(--bar); }
@@ -2247,7 +2125,6 @@ a.icon-btn { text-decoration: none; }
 .st-pre code { font: inherit; }
 .st-sep { display: flex; align-items: center; gap: 8px; margin: 0 0 18px; font-size: calc(12px * var(--fs)); color: var(--muted); }
 .st-sep::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
-/* S-22: the reactions under a message, in the thread and in the history of a channel. S-25: each one is a button that adds or takes off the user's own; the ones the user gave have the accent frame. */
 .reactions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 .reaction { display: inline-flex; align-items: center; gap: 4px; padding: 2px 10px; border: 1px solid var(--chip-line); border-radius: 999px; background: var(--bar); font-size: calc(12px * var(--fs)); line-height: 1.4; color: var(--ink-soft); font-family: inherit; cursor: pointer; }
 .reaction:hover:not(:disabled) { background: var(--soft); }
@@ -2256,9 +2133,8 @@ a.icon-btn { text-decoration: none; }
 .reaction.mine .reaction-count { color: var(--accent); }
 .reaction:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .reaction-count { color: var(--muted); font-weight: 600; }
-/* S-26: the image of a custom emoji in a reaction. */
 .reaction-img { display: block; height: calc(16px * var(--fs)); width: auto; }
-/* S-25: the button that opens the emoji picker, last in the box. A message with no reaction has the box with this button alone, laid over the top right of the message (left of the bookmark in a row of a list) and transparent, taking no press, until the pointer is on the message or the focus is in it (or the picker is open), so it takes no room and moves no line and the keyboard still reaches it. */
+/* S-25: transparent and taking no press until the pointer is on the message or the focus is in it (or the picker is open), so it takes no room and moves no line and the keyboard still reaches it. */
 .reaction-add { display: inline-flex; align-items: center; justify-content: center; width: 32px; padding: 2px 0; border: 1px solid var(--chip-line); border-radius: 999px; background: var(--bar); color: var(--ink-soft); cursor: pointer; }
 .reaction-add:hover { background: var(--soft); }
 .reaction-add:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
@@ -2270,7 +2146,6 @@ a.icon-btn { text-decoration: none; }
 .feed-row > .feed-main:has(> .reactions.empty) { position: static; }
 .feed-item .reactions.empty { top: 10px; right: 52px; z-index: 1; }
 .feed-item:has(.reactions.empty [aria-expanded="true"]) .feed-date { visibility: hidden; }
-/* S-25: the emoji picker. The list scrolls under the search field; a cell is an emoji, or the image of a custom emoji (the grey slot until it is fetched). */
 .emoji-pop { width: 336px; }
 .emoji-scroll { height: 264px; overflow-y: auto; }
 .emoji-sec h3 { margin: 6px 4px 2px; font-size: calc(12px * var(--fs)); font-weight: normal; color: var(--muted); }
@@ -2287,7 +2162,7 @@ a.icon-btn { text-decoration: none; }
 .st-file { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; box-sizing: border-box; padding: 6px 12px; border: 1px solid var(--chip-line); border-radius: 12px; font-size: calc(12px * var(--fs)); color: var(--ink-soft); text-decoration: none; overflow-wrap: anywhere; }
 a.st-file:hover { background: var(--hover); }
 .st-file svg { width: 16px; height: 16px; flex: none; color: var(--ink-faint); }
-/* The blocks and attachments of a message (S-11). An attachment's bar takes the color Rust passed in --att. */
+/* S-11: an attachment's bar takes the color Rust passed in --att. */
 .st-blocks, .st-att { display: flex; flex-direction: column; gap: 6px; margin-top: 3px; min-width: 0; }
 .st-bh { margin: 4px 0 0; font-size: calc(15px * var(--fs)); overflow-wrap: anywhere; }
 .st-sec { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
@@ -2308,7 +2183,6 @@ a.st-file:hover { background: var(--hover); }
 .st-acts { display: flex; flex-wrap: wrap; gap: 8px; }
 .st-acts .text-btn { display: inline-flex; align-items: center; gap: 6px; box-sizing: border-box; height: 28px; padding: 0 12px; font: inherit; font-size: calc(13px * var(--fs)); text-decoration: none; }
 .st-acts .text-btn svg { width: 13px; height: 13px; }
-/* S-30: the buttons of a Sentry notification, the dialog of Resolve and Archive over the dimmed screen of .scrim, and the popup of the assignees, in the frame of #account-popup. */
 .st-sentry { margin-top: 6px; }
 .st-sentry + .st-acts { margin-top: 6px; }
 .sentry-scrim { align-items: center; justify-content: center; }
@@ -2339,15 +2213,12 @@ a.st-att-title, .st-att > .st-img, .st-att > .st-acc-img { align-self: flex-star
 .st-note { margin: 0 24px 8px; padding: 8px 12px; border-radius: 12px; background: var(--soft); color: var(--ins); font-size: calc(13px * var(--fs)); }
 #st-card .review { margin: 0 24px 10px; }
 #st-reply, #sc-reply { flex: none; padding: 12px 24px 16px; border-top: 1px solid var(--line); }
-/* S-7: the host of Claude Code's terminal takes the rows of the old log and request field in the grid of the pane; 「元に戻す」 of its writes is above the reply field, at the right. */
 #reply-term { grid-row: 2 / -1; min-height: 0; overflow: hidden; }
-/* S-7: the Claude tab is closed at first and shows the question, as the Todo's does (T-7), in the rows of the terminal. */
 #reply-claude-ask { grid-row: 2 / -1; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; }
 #reply-claude-ask p { margin: 0; color: var(--ink-soft); }
 #st-undo-bar { display: flex; justify-content: flex-end; margin-bottom: 8px; }
 #st-undo { height: 26px; padding: 0 12px; font-size: calc(12px * var(--fs)); }
 
-/* D-1, D-3: the database screen is the column of connections (like #slack-side, with its divider), which open into databases and tables, and the work pane, which holds the tables of the database that was pressed last. The edit pane that registers or edits a connection takes the place of the work pane. */
 #database { position: relative; flex: 1; min-height: 0; display: flex; }
 #database-side { flex: none; width: clamp(15%, var(--side-w, 20%), 40%); min-width: 0; display: flex; flex-direction: column; background: var(--bar); }
 #database-side-split { flex: none; }
@@ -2360,7 +2231,7 @@ a.st-att-title, .st-att > .st-img, .st-att > .st-acc-img { align-self: flex-star
 #database-header .icon-btn { flex: none; margin-left: auto; }
 #database-header .icon-btn:hover:not(:disabled) { background: var(--hover); }
 #database-header .icon-btn[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); }
-/* D-7: the terminal pane at the right of the work pane, 35% of the screen at first, between 25% and 50% (ts/split.ts; the clamp holds the same range). */
+/* D-7: the clamp of ts/split.ts holds the same range, 25% to 50%. */
 #database-terminal-split { flex: none; }
 #database-terminal { flex: none; width: clamp(25%, var(--terminal-w, 35%), 50%); min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--bar); }
 #database-terminal-head { padding: 0 6px; }
@@ -2379,7 +2250,6 @@ a.st-att-title, .st-att > .st-img, .st-att > .st-acc-img { align-self: flex-star
 #database-terminal-plus svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
 #database-terminal-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .database-terminal-term { position: relative; flex: 1; min-height: 0; background: var(--term-bg); }
-/* D-9: the strip of the open tabs over the work pane (オブジェクト and a tab for each opened table), made as the tabs of the terminal pane are. */
 #database-work-tabs { flex: none; display: flex; align-items: flex-end; gap: 2px; padding: 0 24px; border-bottom: 1px solid var(--line); overflow-x: auto; overflow-y: hidden; }
 .database-open-item { flex: none; display: flex; align-items: center; max-width: 240px; min-width: 0; height: 36px; box-sizing: border-box; border-bottom: 2px solid transparent; color: var(--muted); }
 .database-open-item[data-selected="true"] { border-bottom-color: var(--accent); color: inherit; }
@@ -2390,7 +2260,6 @@ a.st-att-title, .st-att > .st-img, .st-att > .st-acc-img { align-self: flex-star
 .database-open-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .database-open-item .database-open-close { flex: none; width: 22px; height: 22px; margin: 0 4px 0 -6px; color: inherit; }
 .database-open-item .database-open-close svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
-/* D-9: the plus at the right end of the strip, which opens a query. */
 .database-open-add { flex: none; align-self: center; width: 28px; height: 28px; margin: 0 0 2px 4px; color: var(--ink-soft); }
 .database-open-add:hover:not(:disabled) { background: var(--hover); }
 .database-open-add:disabled { opacity: .4; cursor: default; }
@@ -2411,7 +2280,6 @@ a.st-att-title, .st-att > .st-img, .st-att > .st-acc-img { align-self: flex-star
 .database-dot[data-state="connected"] { background: var(--accent); }
 .database-dot[data-state="connecting"] { background: var(--agent-working); }
 .database-note { margin: 0; padding: 2px 8px 2px calc(26px + var(--depth, 0) * 16px); font-size: calc(12px * var(--fs)); color: var(--muted); overflow-wrap: anywhere; }
-/* A-52 (#1540): the section of the favorite tables above the tree of the database part */
 .database-head { margin: 0; padding: 4px 10px 2px; font-size: calc(11px * var(--fs)); letter-spacing: .06em; color: var(--muted); }
 .database-fav { gap: 6px; padding-left: 10px; }
 .database-fav .database-name { flex: none; max-width: 60%; }
@@ -2429,14 +2297,11 @@ a.st-att-title, .st-att > .st-img, .st-att > .st-acc-img { align-self: flex-star
 .database-tables tbody tr:hover { background: var(--hover); }
 .database-tables tbody tr:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .database-tables .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
-/* D-4: the tabs of a table, the grid of its records and, under it, the range and the pager. */
 #database-work.database-fill, .orca-database-tab.database-fill { display: flex; flex-direction: column; }
-/* A-43: a table or the SQL of a database as a tab of the work pane of the Orca screen, in the host of the editor, which draws the same body as the database screen's work pane. */
 .orca-database-tab { flex: 1; min-height: 0; overflow: auto; }
 .database-tabs { flex: none; display: flex; gap: 4px; margin-bottom: 12px; border-bottom: 1px solid var(--line); }
 .database-tab { height: 32px; padding: 0 12px; border: 0; border-bottom: 2px solid transparent; background: transparent; font: inherit; color: var(--muted); cursor: pointer; }
 .database-tab[aria-selected="true"] { border-bottom-color: var(--accent); color: inherit; font-weight: 600; }
-/* D-6: the tabs of the results of a run with more than one statement; the tab of the statement that failed is in the danger color. */
 .database-result-tabs { overflow-x: auto; }
 .database-result-tabs .database-tab { flex: none; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .database-result-tabs .database-tab[data-failed="true"] { color: var(--danger); }
@@ -2444,7 +2309,6 @@ a.st-att-title, .st-att > .st-img, .st-att > .st-acc-img { align-self: flex-star
 .database-records-scroll { flex: 1; min-height: 0; overflow: auto; }
 .database-pager { flex: none; display: flex; align-items: center; gap: 8px; padding-top: 12px; }
 .database-range { margin-right: auto; color: var(--muted); font-variant-numeric: tabular-nums; }
-/* D-10: the number of changes that the records tab has gathered, after the range. */
 .database-range:has(+ .database-changes) { margin-right: 0; }
 .database-changes { margin-right: auto; color: var(--accent); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .database-pager .text-btn:disabled { opacity: .4; cursor: default; }
@@ -2461,7 +2325,6 @@ a.st-att-title, .st-att > .st-img, .st-att > .st-acc-img { align-self: flex-star
 .database-grid th { position: sticky; overflow: hidden; text-overflow: ellipsis; top: 0; z-index: 1; background: var(--bar); box-shadow: inset 0 1px 0 var(--chip-line), inset 0 -1px 0 var(--chip-line); color: inherit; font-weight: 600; }
 .database-grid .rn { position: sticky; left: 0; z-index: 1; min-width: 34px; box-sizing: border-box; padding: 4px 8px; text-align: right; color: var(--muted); background: var(--bar); font-variant-numeric: tabular-nums; user-select: none; -webkit-user-select: none; box-shadow: inset 1px 0 0 var(--chip-line), inset -1px 0 0 var(--chip-line); }
 .database-grid th.rn { z-index: 2; box-shadow: inset 1px 0 0 var(--chip-line), inset -1px 0 0 var(--chip-line), inset 0 1px 0 var(--chip-line), inset 0 -1px 0 var(--chip-line); }
-/* D-6, A-43: the compact Database Output container under the SQL editor. */
 .database-output { flex: 1; min-height: 0; display: flex; flex-direction: column; border: 1px solid var(--chip-line); border-radius: 8px; overflow: hidden; background: var(--surface); }
 .database-output-head { flex: none; height: 32px; padding: 0 10px; display: flex; align-items: center; gap: 8px; background: var(--bar); border-bottom: 1px solid var(--line); font-size: calc(12px * var(--fs)); }
 .database-output-title { flex: none; font-weight: 600; color: inherit; }
@@ -2477,7 +2340,6 @@ a.st-att-title, .st-att > .st-img, .st-att > .st-acc-img { align-self: flex-star
 .database-output-tools .icon-btn:disabled { opacity: .4; cursor: default; }
 .database-output-foot { flex: none; height: 28px; padding: 0 10px; display: flex; align-items: center; justify-content: space-between; gap: 12px; background: var(--bar); border-top: 1px solid var(--line); font-size: calc(11.5px * var(--fs)); color: var(--muted); }
 .database-output-target { flex: none; font-family: var(--editor-family, ui-monospace, Menlo, monospace); white-space: nowrap; }
-/* D-6, D-9, A-43: the single-line SQL toolbar above the CodeMirror 6 SQL editor, and the line between the editor and the result. */
 .database-sql-toolbar { flex: none; display: flex; align-items: center; gap: 6px; padding: 6px 10px; border: 1px solid var(--chip-line); border-bottom: 1px solid var(--line); border-radius: 8px 8px 0 0; background: var(--bar); }
 .database-sql-btn { flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 26px; padding: 0 9px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--ink-soft); font: inherit; font-size: calc(12px * var(--fs)); cursor: pointer; white-space: nowrap; }
 .database-sql-btn svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
@@ -2493,12 +2355,10 @@ a.st-att-title, .st-att > .st-img, .st-att > .st-acc-img { align-self: flex-star
 .database-query-select:focus { outline: 2px solid var(--accent); border-color: transparent; }
 .database-sql-text { flex: none; box-sizing: border-box; width: 100%; height: 180px; min-height: 96px; display: flex; overflow: hidden; resize: vertical; border: 1px solid var(--chip-line); border-top: 0; border-radius: 0 0 8px 8px; background: var(--surface); }
 .database-sql-text:focus-within { box-shadow: inset 0 0 0 1px var(--accent); border-color: var(--accent); }
-/* #1702: with no Output pane the field takes the whole pane under the toolbar. */
 .database-sql-text.database-sql-full { flex: 1; height: auto; min-height: 96px; resize: none; }
 .database-sql-text .cm-editor { height: 100%; }
 .database-sql:not(.database-query) .database-sql-text { margin-bottom: 12px; }
 .database-query .database-sql-text { resize: none; }
-/* #1703: the completion of the SQL editor (CodeMirror's `.cm-tooltip-autocomplete`, which sits in the editor): a badge for the kind of each candidate (T table, C column, K keyword, alias), the name, and the database or the data type at the right. */
 .database-sql-text .cm-tooltip.cm-tooltip-autocomplete { min-width: 240px; max-width: 420px; box-sizing: border-box; padding: 4px; border: 1px solid var(--chip-line); border-radius: 12px; background: var(--surface); color: CanvasText; box-shadow: 0 8px 24px var(--shadow-pop); overflow: hidden; font-family: var(--editor-family, ui-monospace, Menlo, monospace); font-size: calc(12px * var(--fs)); }
 .database-sql-text .cm-tooltip-autocomplete > ul { max-height: 220px; font-family: inherit; }
 .database-sql-text .cm-tooltip-autocomplete > ul > li { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-radius: 6px; color: CanvasText; }
@@ -2520,7 +2380,6 @@ a.st-att-title, .st-att > .st-img, .st-att > .st-acc-img { align-self: flex-star
 .database-cell { max-width: 320px; overflow: hidden; text-overflow: ellipsis; }
 .database-cell[data-kind="number"] { text-align: right; font-variant-numeric: tabular-nums; }
 .database-cell[data-kind="null"], .database-cell[data-kind="binary"] { color: var(--muted); font-style: italic; }
-/* D-10: a pressed row, a row that was added (the insert color), a cell that was rewritten (the accent on the soft color), a row marked to be deleted (struck through, in the danger color), and the field of a cell that is being rewritten. */
 .database-grid tr.selected td { background: var(--hover); }
 .database-grid td.changed { background: var(--soft); color: var(--accent); }
 .database-grid tr.added td { background: var(--diff-ins-bg); }
@@ -2528,7 +2387,6 @@ a.st-att-title, .st-att > .st-img, .st-att > .st-acc-img { align-self: flex-star
 .database-grid tr.deleted td { color: var(--danger); text-decoration: line-through; }
 .database-cell-input { box-sizing: border-box; width: 100%; min-width: 8em; margin: -3px 0; padding: 2px 6px; border: 1px solid var(--chip-line); border-radius: 12px; background: var(--surface); color: inherit; font: inherit; }
 .database-cell-input:focus { outline: 2px solid var(--accent); border-color: transparent; }
-/* D-1: the connection properties modal centered over a .scrim inside #database (leaving #database-pane visible behind it, #database-terminal usable at the right, and .pop / #error-cards above it). */
 #database-edit.database-edit-scrim { position: absolute; inset: 0; z-index: 9; align-items: center; justify-content: center; padding: 24px; box-sizing: border-box; }
 #database:has(> #database-terminal:not([hidden])) #database-edit.database-edit-scrim { right: calc(clamp(25%, var(--terminal-w, 35%), 50%) + 1px); }
 #database-form { width: 100%; max-width: 560px; max-height: 100%; display: flex; flex-direction: column; overflow: hidden; box-sizing: border-box; border: 1px solid var(--chip-line); border-radius: 12px; background: var(--surface); box-shadow: 0 16px 40px var(--shadow-strong); }

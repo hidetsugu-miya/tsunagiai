@@ -1,6 +1,4 @@
-// The database screen (D-1, D-3 to D-6, D-9): the connections at the left (the side menu), which open into their databases and tables, and at the right the work pane with the strip of the open tabs: オブジェクト (the tables of the database that was pressed last), a tab for each table that was opened, which has the tabs (records, structure) of the table, and a tab for each query, which has its own text and result and the connection and database it runs on.
-// This module holds the list that `database_profiles` last answered, what each connection has opened and what is selected; the side menu and the work pane only draw it (database-side.ts, database-work.ts), and the edit pane (database-form.ts) only asks for the fields.
-// Rust holds the open connections (the session and its script); an opening of a row reads again, so the tree is never kept apart from the server. The records and the structure of a table are held in memory in the tab of the table, and the text and result of a query in the tab of the query.
+// An opening of a row reads again, so the tree is never kept apart from what Rust holds (the open connections, with their session and script).
 import type { DatabaseProfile } from "./bindings/DatabaseProfile";
 import type { DatabaseProfileView } from "./bindings/DatabaseProfileView";
 import type { DatabaseScriptOutput } from "./bindings/DatabaseScriptOutput";
@@ -29,19 +27,18 @@ interface DatabaseState {
   tables: DatabaseTable[];
 }
 
-// What a connection has opened. It is dropped when the connection is closed, so a state that is held always belongs to a connection of the list.
+// Dropped when the connection is closed, so a state that is held always belongs to a connection of the list.
 interface ConnectionState {
   expanded: boolean;
   connected: boolean;
   loading: boolean;
-  // The last line of the output of the connection's script while it opens (D-3, #1027); none until it writes one. Dropped when the opening ends.
   output: string | null;
   error: string | null;
   databases: string[];
   byName: Map<string, DatabaseState>;
 }
 
-// A table that was opened (D-9): its tab of the strip, the selected tab of the table, and what its tabs hold. The records are read again at a press on its row, and kept at a press on its tab; the structure is read at every press of 構造 and dropped at a press on its row. A read that ends after the tab was closed or another read replaced it is dropped.
+// A read that ends after the tab was closed or another read replaced it is dropped.
 interface TableTab {
   kind: "table";
   key: string;
@@ -50,12 +47,10 @@ interface TableTab {
   table: string;
   tab: string;
   records: RecordsState | null;
-  // What the records have gathered to write and not sent (D-10). It is empty when a read starts, and only the tab that is selected holds any: leaving it asks first.
   edit: EditState;
   structure: StructureState | null;
 }
 
-// A query that was opened (D-9, D-6): its tab of the strip, the connection and database it runs on (changed by the selects over it), what was typed and the result of the last run, and the height of the field after it was dragged. Nothing of it is shared with another tab.
 interface QueryTab {
   kind: "query";
   key: string;
@@ -65,9 +60,7 @@ interface QueryTab {
   loading: boolean;
   error: string | null;
   data: DatabaseSqlRun | null;
-  // The selected tab of the results of the run (D-6).
   tab: number;
-  // The text the run was sent with, and whether its CSV is being written (#1438).
   ran: string | null;
   exporting: boolean;
   outputOpen: boolean;
@@ -77,25 +70,21 @@ interface QueryTab {
 type OpenTab = TableTab | QueryTab;
 
 let profiles: DatabaseProfileView[] = [];
-// The tables and queries that were opened, in the order they were opened, and the selected one (none: オブジェクト is selected).
 let openTabs: OpenTab[] = [];
 let active: OpenTab | null = null;
-// The number of the last query opened: it names the key of its tab.
 let queries = 0;
 let selected: Selected | null = null;
 const connections = new Map<string, ConnectionState>();
-// The connections whose disconnect is on its way: a press on them waits, so that an opening cannot meet the closing.
+// A press on a connection that is closing waits, so that an opening cannot meet the closing.
 const closing = new Set<string>();
 // The newest read: an older one that ends later is dropped.
 let loadSeq = 0;
-// How often the list is read while the screen is shown (#866): `tsunagiai-mcp` saves a connection in its own process and tells the app nothing (D-8).
+// `tsunagiai-mcp` saves a connection in its own process and tells the app nothing (D-8), so the list is read at an interval (#866).
 const WATCH_MS = 2000;
 let watcher: number | null = null;
-// The quiet read that is on its way: a quiet read asked meanwhile is this one.
 let quietRead: Promise<DatabaseProfileView[] | null> | null = null;
 
 const emptyConnection = (): ConnectionState => ({ expanded: false, connected: false, loading: false, output: null, error: null, databases: [], byName: new Map() });
-// The key of a tab is the key of the table row of the tree.
 const tabKey = (id: string, database: string, table: string) => `${id}/d/${database}/t/${table}`;
 const activeTable = () => (active?.kind === "table" ? active : null);
 const activeQuery = () => (active?.kind === "query" ? active : null);
@@ -108,7 +97,6 @@ const databaseOf = (c: ConnectionState, name: string) => {
   return d;
 };
 
-// Closes the tabs that `drop` names, for a connection or a database that is gone, or one that was closed. When the selected one is among them, オブジェクト is selected, and the row that was pressed stays the database of the table.
 function dropTabs(drop: (t: OpenTab) => boolean) {
   openTabs = openTabs.filter((t) => !drop(t));
   const was = active;
@@ -138,7 +126,6 @@ function sideState(): SideState {
   };
 }
 
-// The connection and database that a new query starts with (D-9): the row of the tree that is selected, else the connection and database of the selected query, else the first open connection. A connection that is not open, or has no database, is passed over; none when no connection is open.
 function queryTarget(): { id: string; database: string } | null {
   const tries = [
     ...(selected ? [{ id: selected.id, database: selected.database }] : []),
@@ -153,7 +140,6 @@ function queryTarget(): { id: string; database: string } | null {
   return null;
 }
 
-// What the pane under the strip draws: the tabs of the selected table, the selected query, or, with オブジェクト selected, the tables of the database that was pressed last.
 function workBody(): WorkBody {
   if (active?.kind === "query") {
     const c = connections.get(active.id);
@@ -187,7 +173,6 @@ function workBody(): WorkBody {
   return selected?.database != null && d ? { kind: "objects", database: selected.database, loading: d.loading, error: d.error, tables: d.tables } : { kind: "none" };
 }
 
-// The strip of the open tabs and the pane under it; none while no tab is open and no database is pressed.
 function workState(): WorkState | null {
   const body = workBody();
   if (body.kind === "none" && openTabs.length === 0) return null;
@@ -206,7 +191,7 @@ const draw = () => {
   drawDatabaseWork(workState(), workActions);
 };
 
-// Reads the connections from Rust (the file and the keychain are the only copy) and draws them. Answers the list, or none when the read failed or a newer one replaced it. A `quiet` read (the clock's, at an interval) shows no error, draws nothing when the list is the one drawn, and is one read at a time.
+// The file and the keychain are the only copy of the connections.
 function load(quiet = false): Promise<DatabaseProfileView[] | null> {
   if (!quiet) return read(false);
   quietRead ??= read(true).finally(() => {
@@ -222,7 +207,7 @@ async function read(quiet: boolean): Promise<DatabaseProfileView[] | null> {
     if (seq !== loadSeq) return null;
     const same = JSON.stringify(list) === JSON.stringify(profiles);
     profiles = list;
-    // A connection that is gone from the list has nothing open any more (Rust closed it with the delete).
+    // Rust closed it with the delete.
     for (const id of [...connections.keys()]) {
       if (profiles.some((p) => p.id === id)) continue;
       connections.delete(id);
@@ -239,7 +224,6 @@ async function read(quiet: boolean): Promise<DatabaseProfileView[] | null> {
   }
 }
 
-// Drops what a connection shows when Rust no longer holds its session (a disconnect that was asked, an edit that closed it, a stream that broke); answers the ids dropped.
 async function dropClosed(): Promise<string[]> {
   let open: string[];
   try {
@@ -303,7 +287,6 @@ async function save(profile: DatabaseProfile, password: string): Promise<boolean
   throw failure;
 }
 
-// The version that the server of the connection as typed answers; Rust starts the script of the connection, logs in, reads it and ends the script.
 const test = (profile: DatabaseProfile, password: string) => invoke("database_test", { profile, password });
 
 async function remove(profile: DatabaseProfileView, anchor: Element) {
@@ -318,7 +301,6 @@ async function remove(profile: DatabaseProfileView, anchor: Element) {
   });
 }
 
-// Opens the connection (when it is not open) and reads its databases.
 async function openConnection(profile: DatabaseProfileView) {
   const c = connections.get(profile.id) ?? emptyConnection();
   connections.set(profile.id, c);
@@ -378,7 +360,6 @@ async function openDatabase(profile: DatabaseProfileView, c: ConnectionState, na
   draw();
 }
 
-// Reads the page `page` of the records of the table of a tab (D-4), or, when `typed` is given, the page that this text of the page field names (`page` is then the page that is shown). The page that was shown stays until the new one comes; an error drops it.
 async function readRecords(t: TableTab, page: number, typed?: string) {
   const { id, database, table } = t;
   const mine: RecordsState = { page, loading: true, error: null, data: t.records?.data ?? null };
@@ -402,7 +383,6 @@ async function readRecords(t: TableTab, page: number, typed?: string) {
   draw();
 }
 
-// Reads the structure of the table of a tab (D-5), at every press of the tab 構造.
 async function readStructure(t: TableTab) {
   const { id, database, table } = t;
   const mine: StructureState = { loading: true, error: null, data: null };
@@ -423,7 +403,7 @@ async function readStructure(t: TableTab) {
   draw();
 }
 
-// Runs the text of a query tab on the connection and database it holds (D-6). The result of an older run is dropped by a newer one: a run waits for the one before it.
+// The result of an older run is dropped by a newer one: a run waits for the one before it.
 async function runQuery(q: QueryTab) {
   if (q.loading) return;
   q.loading = true;
@@ -453,7 +433,7 @@ async function runQuery(q: QueryTab) {
   draw();
 }
 
-// Writes the result of the last run of a query tab to a CSV file (#1438): Rust runs the statement again, with the connection and database the tab has now, and writes every row. A failure is a card (A-28); a stream that broke closes the connection as a run does.
+// Rust runs the statement again, with the connection and database the tab has now, and writes every row (#1438). A stream that broke closes the connection as a run does.
 async function exportQuery(q: QueryTab) {
   if (q.exporting || q.loading || q.ran === null) return;
   q.exporting = true;
@@ -472,7 +452,6 @@ async function exportQuery(q: QueryTab) {
   draw();
 }
 
-// Opens a query tab on the connection and database, selects it and puts the caret in its field.
 function openQuery(id: string, database: string) {
   queries += 1;
   const q: QueryTab = { kind: "query", key: `query-${queries}`, id, database, text: "", loading: false, error: null, data: null, tab: 0, ran: null, exporting: false, outputOpen: false, height: null };
@@ -482,13 +461,11 @@ function openQuery(id: string, database: string) {
   focusSqlField();
 }
 
-// The number of changes that the selected table has gathered and not sent (D-10).
 function gathered(t: TableTab | null): number {
   const data = t?.records?.data;
   return t && data ? changesOf(data, t.edit).length : 0;
 }
 
-// Runs `go` at once, or, when it leaves a table that has gathered changes (`affects`), after the owner agrees to drop them (D-10). The confirmation opens under the tab of that table.
 function leaving(go: () => void, affects: (t: TableTab) => boolean = () => true, under?: Element | null) {
   const t = activeTable();
   const n = gathered(t);
@@ -500,7 +477,6 @@ function leaving(go: () => void, affects: (t: TableTab) => boolean = () => true,
   });
 }
 
-// The number of changes gathered, for the sidebar's buttons: leaving the screen asks too (D-10).
 export const databaseChanges = () => gathered(activeTable());
 
 export function discardDatabaseChanges() {
@@ -509,7 +485,6 @@ export function discardDatabaseChanges() {
   draw();
 }
 
-// ✓: writes what was gathered with one call, then reads the page again. A refusal shows its words on a card and keeps everything gathered.
 async function applyChanges() {
   const t = activeTable();
   const data = t?.records?.data;
@@ -540,7 +515,6 @@ const editActions: EditActions = {
     if (!t) return;
     t.edit.added = [...t.edit.added, {}];
     draw();
-    // The new row is at the end of the page: bring it into view.
     document.querySelector("#database-work .database-grid tbody tr.added:last-child")?.scrollIntoView({ block: "nearest" });
   },
   addedCell: (index, column, value) => {
@@ -573,7 +547,6 @@ const editActions: EditActions = {
     if (!t || !data) return;
     const rows = markable(data, t.edit);
     const n = data.rows.length;
-    // The rows of the page are marked; the rows that were added are taken back, and go as if they were never added.
     t.edit.deleted = [...t.edit.deleted, ...rows.filter((row) => row < n)].sort((a, b) => a - b);
     t.edit.added = t.edit.added.filter((_, k) => !rows.includes(n + k));
     t.edit.selected = [];
@@ -590,7 +563,6 @@ const editActions: EditActions = {
 
 const workActions: WorkActions = {
   edit: editActions,
-  // What is gathered keeps the page where it is (D-10).
   page: (page) => {
     const t = activeTable();
     if (t?.records && gathered(t) === 0) readRecords(t, page);
@@ -599,7 +571,6 @@ const workActions: WorkActions = {
     const t = activeTable();
     if (t?.records && gathered(t) === 0) readRecords(t, t.records.page, text);
   },
-  // The table stays: only the tab changes. The records are kept as they are, and the structure is read at every press of its tab.
   tab: (id) => {
     const t = activeTable();
     if (t === null || id === t.tab) return;
@@ -607,7 +578,6 @@ const workActions: WorkActions = {
     if (id === "structure") void readStructure(t);
     else draw();
   },
-  // A press on a tab of the strip calls nothing: the records and the structure of a table tab, and the text and result of a query, are kept in it.
   openTab: (key) => {
     const t = key === null ? null : openTabs.find((o) => o.key === key);
     if (t === undefined || t === active) return;
@@ -621,7 +591,6 @@ const workActions: WorkActions = {
       draw();
     });
   },
-  // The tab closes with what it held; when it was the selected one, オブジェクト is selected, with the database of the table.
   closeOpenTab: (key) => {
     const t = openTabs.find((o) => o.key === key);
     leaving(
@@ -632,13 +601,11 @@ const workActions: WorkActions = {
       (a) => a.key === key,
     );
   },
-  // ＋: a new query on what the tree has selected (D-9); asks first when it leaves a table with gathered changes.
   addQuery: () =>
     leaving(() => {
       const target = queryTarget();
       if (target) openQuery(target.id, target.database);
     }),
-  // The query keeps its text and result when its connection or database is changed.
   queryConnection: (id) => {
     const q = activeQuery();
     const database = connections.get(id)?.databases[0];
@@ -657,7 +624,6 @@ const workActions: WorkActions = {
     const q = activeQuery();
     if (q) q.height = px;
   },
-  // The field draws nothing while it is typed in: the text is only kept.
   sqlText: (text) => {
     const q = activeQuery();
     if (q) q.text = text;
@@ -682,16 +648,13 @@ const workActions: WorkActions = {
     q.outputOpen = false;
     draw();
   },
-  // The table list shows the tables of the selected database: a press on a row is the press on that table's row in the tree.
   openTable: (table) => {
     const profile = profiles.find((p) => p.id === selected?.id);
     if (profile && selected?.database != null) actions.pressTable(profile, selected.database, table);
   },
 };
 
-// The presses of the tree, as they are; `actions` below asks first when one leaves a table that has gathered changes (D-10).
 const treeActions: SideActions = {
-  // A row that is closed opens (and is read again); one that is open closes and stays connected; one that failed tries again; one that is being read waits.
   pressConnection: (profile) => {
     selected = { id: profile.id, database: null, table: null };
     const c = connections.get(profile.id);
@@ -715,7 +678,6 @@ const treeActions: SideActions = {
     }
     openDatabase(profile, c, name);
   },
-  // The table opens in a tab of the strip (a table that is open has its tab selected), with the first page of its records, read again at every press.
   pressTable: (profile, database, table) => {
     selected = { id: profile.id, database, table };
     const key = tabKey(profile.id, database, table);
@@ -729,12 +691,11 @@ const treeActions: SideActions = {
     active = t;
     void readRecords(t, 0);
   },
-  // A new query tab on the database, with an empty field and no result, and the caret in the field. The database row is selected, its tree is not opened and nothing is called.
   newQuery: (profile, database) => {
     selected = { id: profile.id, database, table: null };
     openQuery(profile.id, database);
   },
-  // The tree of the database closes and the connection stays; the tabs of its tables close, and the pane that showed one of them empties. A query on the database stays: it holds the connection, not the tree.
+  // A query on the database stays: it holds the connection, not the tree.
   closeDatabase: (profile, database) => {
     const d = connections.get(profile.id)?.byName.get(database);
     if (d) d.expanded = false;
@@ -778,7 +739,6 @@ const actions: SideActions = {
     ),
 };
 
-// Reads the list at an interval while the screen is shown, with or without an edit pane (#866). It stops at the first tick after the screen is left, and `showDatabase` starts it again; nothing is read while the window is hidden.
 function startWatch() {
   if (watcher !== null) return;
   watcher = window.setInterval(() => {
@@ -807,7 +767,6 @@ export function initDatabase() {
   add.onclick = () => openDatabaseForm(null, save, test);
   initSplit($("database"), $("database-side-split"), { side: "left", min: 0.15, max: 0.4, initial: 0.2, property: "--side-w" });
   initDatabaseTerminal();
-  // Rust tells each line that the script of a connection writes while the connection opens. A line that comes after the opening ended, or for a connection that is not opening, is dropped.
   window.__TAURI__.event.listen<DatabaseScriptOutput>("database-script-output", ({ payload }) => {
     const c = connections.get(payload.id);
     if (c === undefined || !c.loading) return;

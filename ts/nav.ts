@@ -1,4 +1,3 @@
-// Which screen the sidebar selected, and the sidebar's buttons.
 import { renderGoogleCard } from "./accounts.js";
 import { closeUsagePopup } from "./ai-usage-tiles.js";
 import type { MenuEntry } from "./bindings/MenuEntry";
@@ -29,8 +28,6 @@ import { show } from "./view.js";
 
 export type Screen = "mail" | "calendar" | "todo" | "slack" | "orca" | "database" | "settings";
 
-// Which screen the sidebar selected, or "new-mail" while the screen that writes a new mail is (the sidebar then still shows the inbox).
-// Background work reads it; only the sidebar and those screens' open and close change it.
 let screen: Screen | "new-mail" = "mail";
 export const currentScreen = () => screen;
 
@@ -41,7 +38,7 @@ function markNav(name: Screen) {
   }
 }
 
-// The Todo prompt screen. The sidebar stays on the settings, and so does `currentScreen()`, so background work does not draw another screen under it.
+// The sidebar stays on the settings, and so does `currentScreen()`, so background work does not draw another screen under it.
 export function showPromptScreen() {
   screen = "settings";
   markNav("settings");
@@ -50,7 +47,7 @@ export function showPromptScreen() {
   show("prompt");
 }
 
-// The screen that writes a new mail (M-11), opened from the header of the list. The sidebar stays on the inbox, but `currentScreen()` is not "mail", so a list load or a sync does not draw the list over it. It is left with `setScreen("mail")`.
+// The sidebar stays on the inbox, but `currentScreen()` is not "mail", so a list load or a sync does not draw the list over it.
 export function showNewMailScreen() {
   screen = "new-mail";
   markNav("mail");
@@ -59,7 +56,6 @@ export function showNewMailScreen() {
   show("new-mail");
 }
 
-// `tab` is the settings tab to open on (Google when none is named).
 export function setScreen(name: Screen, tab?: SettingsTab) {
   // The changes that the records tab gathered and did not send go when the database screen is left, so it asks first (D-10).
   const gathered = screen === "database" && name !== "database" ? databaseChanges() : 0;
@@ -75,20 +71,15 @@ export function setScreen(name: Screen, tab?: SettingsTab) {
   closeDetail();
   closeCreate();
   closeDatabaseForm();
-  // The cards that belong to the Todo screen go while another screen is shown (A-28).
   if (name !== "todo") {
     clearTodoNotices();
   }
-  // The same for the Claude pane of the calendar screen.
   if (name !== "calendar") hideCalendarClaude();
-  // The same for the Claude Code pane of the Slack thread (S-7).
   hideThreadClaude();
-  // The same for the Claude pane of the Todo prompt screen, which "戻る" and the sidebar leave through here.
   hidePromptClaude();
   if (name !== "orca") {
     // The popup of a project's label (A-56) closes with the screen, also when no press came (the keys moved to the sidebar).
     closeLabelEdit();
-    // The language server's settings are read by the clock only while the Orca screen is shown (A-34).
     pauseLsp();
     watchFiles();
   }
@@ -106,7 +97,6 @@ export function setScreen(name: Screen, tab?: SettingsTab) {
   } else if (name === "slack") {
     showSlackList();
   } else if (name === "orca") {
-    // The development screen: the list and the work pane of Orca.
     showOrca();
   } else if (name === "database") {
     showDatabase();
@@ -120,7 +110,6 @@ export function setScreen(name: Screen, tab?: SettingsTab) {
   }
 }
 
-// The button of the sidebar that belongs to each screen the menu moves (A-5).
 const MENU_BUTTONS: Record<MenuScreen, string> = {
   mail: "nav-mail",
   calendar: "nav-calendar",
@@ -130,12 +119,9 @@ const MENU_BUTTONS: Record<MenuScreen, string> = {
   database: "nav-database",
 };
 
-// The screens the sidebar shows, from top to bottom: ⌘1 is the first. The order the sidebar was written in until the saved one is read.
 let shown: MenuScreen[] = ["mail", "calendar", "todo", "slack", "orca", "database"];
 
-// Puts the screens in the saved order above the bottom group, takes off the ones that are off, and gives each shown button its number for the tooltip and the keys.
 export function drawMenu(items: MenuEntry[]) {
-  // The work of a screen that is off stops, and that of a screen that is on starts (A-50, #680).
   applyMenu(items);
   shown = items.filter((entry) => entry.enabled).map((entry) => entry.screen);
   for (const { screen, enabled } of items) {
@@ -147,7 +133,7 @@ export function drawMenu(items: MenuEntry[]) {
   }
 }
 
-// ⌘1 to ⌘6 press the button of the screen at that place among the shown ones, as a click does (a button that is disabled does nothing). It is caught before the focused part sees it, so a terminal does not take it.
+// It is caught before the focused part sees it, so a terminal does not take it.
 function initMenuKeys() {
   document.addEventListener(
     "keydown",

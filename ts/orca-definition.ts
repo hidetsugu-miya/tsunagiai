@@ -1,17 +1,15 @@
-// The definition tab of the Orca screen (A-34): the places of the definition of the name that was pressed in the editor with the Command key and the right button, as a tab of the work pane (A-17) under the pane of the editor. Rust asks the language server (`lsp_definition`) and decides how each place is drawn (`lsp_places`); this module draws the heading (the name and the count), a row for each place with the lines around its definition, and gives the screen a place to open as a tab of the editor.
-// A project has one such tab, whatever is pressed: the next press puts its answer in the tab that is open, and an answer that comes late for an older question (or for a tab that was closed) is dropped. The tab is kept in memory only, by target and project, as the tabs of the diffs are (its id is `definition:{n}`). Every place is read for its lines at once, a few at a time: a file inside the worktree by `orca_file_read` and one outside it by `lsp_read_outside`, only for the lines shown.
+// A project has one such tab, whatever is pressed: the next press puts its answer in the tab that is open, and an answer that comes late for an older question (or for a tab that was closed) is dropped. A place outside the worktree is read by `lsp_read_outside`, only for the lines shown.
 import type { LspLocation } from "./bindings/LspLocation";
 import type { LspPlace } from "./bindings/LspPlace";
 import { tag } from "./dom.js";
 import { showFailure } from "./error-card.js";
 import { invoke } from "./ipc.js";
 
-// The question: the worktree and its file as the editor holds it now (`text`), the place in it (`line` from 0 and `character` in UTF-16 units, as the server counts), and the name that is there.
+// `line` is from 0 and `character` in UTF-16 units, as the server counts.
 export interface DefinitionQuery {
   target: string | null;
   project: string;
   path: string;
-  // The server that answers: the one that takes the language of the file.
   server: string;
   relative: string;
   text: string;
@@ -22,23 +20,18 @@ export interface DefinitionQuery {
   tab: string;
 }
 
-// The place of a definition that the screen opens as a tab of the editor, and what it needs of the question.
 export interface DefinitionOpen {
-  // The definition tab that holds the place.
   definition: string;
   query: DefinitionQuery;
-  // The path from the worktree, or the server's absolute path for a place outside it.
   path: string;
   outside: boolean;
   line: number;
   character: number;
 }
 
-// The lines drawn before and after the line of the definition, and how many places are read at once.
 const AROUND = 3;
 const READS = 4;
 
-// What was read of the lines around the definition of a row: `first` is the number (from 1) of the first line drawn, and `hit` the number of the line of the definition.
 interface Preview {
   read: "loading" | "ready" | "failed";
   first: number;
@@ -124,7 +117,6 @@ function rowNode(d: DefinitionTab, row: Row, index: number) {
   return box;
 }
 
-// Draws the heading and the list of the tab.
 function draw(d: DefinitionTab) {
   drawHead(d);
   const parts: HTMLElement[] = [];
@@ -134,7 +126,7 @@ function draw(d: DefinitionTab) {
   d.list.replaceChildren(...parts);
 }
 
-// Reads the file of the rows once (they are places of one file), and draws the lines around the definition of each row in it. An answer for an older question, or for a tab that was closed, is dropped.
+// An answer for an older question, or for a tab that was closed, is dropped.
 async function readPreview(d: DefinitionTab, rows: Row[], seq: number) {
   const q = d.query;
   const { location } = rows[0];
@@ -158,7 +150,6 @@ async function readPreview(d: DefinitionTab, rows: Row[], seq: number) {
   }
 }
 
-// Reads the places of the tab, `READS` files at a time: the places of one file are read with one read.
 async function readPreviews(d: DefinitionTab, seq: number) {
   const files = new Map<string, Row[]>();
   for (const row of d.rows) {
@@ -172,7 +163,6 @@ async function readPreviews(d: DefinitionTab, seq: number) {
   await Promise.all(Array.from({ length: Math.min(READS, queue.length) }, worker));
 }
 
-// Asks the server for the definition of the name of the question and draws the places it gives. A refusal or a failure of the server is a card, as Rust words it (A-28).
 async function ask(d: DefinitionTab) {
   const seq = ++d.seq;
   const q = d.query;
@@ -213,7 +203,6 @@ function create(id: string, q: DefinitionQuery): DefinitionTab {
   return d;
 }
 
-// Asks for the definition of the question in the tab of its project (made when there is none), and gives the tab and whether it was made now.
 export function openDefinition(q: DefinitionQuery) {
   const held = [...tabs.values()].find((d) => d.target === q.target && d.project === q.project);
   const d = held ?? create(`definition:${++lastId}`, q);
@@ -225,10 +214,8 @@ export function openDefinition(q: DefinitionQuery) {
   return { tab: d, created: held === undefined };
 }
 
-// The definition tab of the project (at most one).
 export const definitionsOf = (target: string | null, project: string) => [...tabs.values()].filter((d) => d.target === target && d.project === project);
 
-// Whether a definition tab asked about the worktree at `path` is open in any project (A-34: a tab of the worktree).
 export const hasDefinitionIn = (target: string | null, path: string) => [...tabs.values()].some((d) => d.target === target && d.query.path === path);
 
 export function closeDefinition(id: string) {
@@ -239,7 +226,6 @@ export function closeDefinition(id: string) {
   tabs.delete(id);
 }
 
-// Shows each tab of `placements` in its host element and takes every other tab out of the page (it keeps its rows and its scroll).
 export function showDefinitions(placements: { id: string; host: HTMLElement }[]) {
   const shown = new Set(placements.map((p) => p.id));
   for (const [id, d] of tabs) if (!shown.has(id)) d.el.remove();

@@ -1,6 +1,4 @@
-// The draft tab that opens when Claude has summarised a Slack message (S-2), in `#todo-pane` beside the Todo list (T-10): the draft of the Todo shaped like the task detail (the name and the description, and beside them the project, the date and the labels),
-// 破棄 and 追加 at the bottom right. Nothing is created until 追加 is pressed.
-// The tab's × and 破棄 discard it; Escape does not, so a draft is never lost by accident.
+// Escape does not discard a draft, so it is never lost by accident.
 import type { Summary } from "./bindings/Summary";
 import { composing, isMac, tag } from "./dom.js";
 import { showFailure } from "./error-card.js";
@@ -13,7 +11,6 @@ import { closeTab, DRAFT_TAB_PREFIX, inboxOf, openTab, projectName, projectOf, t
 import { field, nameField, openProjectPicker } from "./todo-detail.js";
 import { renderTodo } from "./todo.js";
 
-// What the owner of the draft does when the task is added (`added` is its name; null when Todoist needs a token).
 export interface DraftHooks {
   added: (name: string | null) => void;
 }
@@ -30,24 +27,20 @@ interface DraftEntry {
 let draftSeq = 0;
 const drafts = new Map<string, DraftEntry>();
 
-// Title shown on a draft tab in `#todo-tabs`.
 export const draftTitle = (id: string) => {
   const entry = drafts.get(id);
   return entry ? `案: ${entry.name.value}` : "";
 };
 
-// Whether a draft tab is currently adding its task (its × and 破棄 are disabled meanwhile).
 export const draftSaving = (id: string) => drafts.get(id)?.saving() ?? false;
 
-// Discards the draft tab `id`, as 破棄 and the tab's × do (ignored while adding).
 export const discardDraft = (id: string) => drafts.get(id)?.discard();
 
-// Takes any mounted draft form out of `#todo-pane`, keeping its DOM and typed state in memory.
+// The page leaves `#todo-pane` but keeps its DOM and typed state in memory.
 export function unmountDraft() {
   for (const d of drafts.values()) if (d.page.isConnected) d.page.remove();
 }
 
-// Shows the draft tab `id` in `pane`, keeping its existing DOM node when it is already mounted there.
 export function mountDraft(pane: HTMLElement, id: string) {
   const entry = drafts.get(id);
   if (!entry) return unmountDraft();
@@ -56,7 +49,6 @@ export function mountDraft(pane: HTMLElement, id: string) {
   entry.syncProject();
 }
 
-// Drops every draft tab (when Todoist disconnects and the token form is shown).
 export function clearDrafts() {
   unmountDraft();
   drafts.clear();
@@ -74,7 +66,6 @@ export function openDraft(job: ReviewJob, summary: Summary, hooks: DraftHooks) {
   description.value = [summary.description.trim(), job.url].filter(Boolean).join("\n\n");
   description.setAttribute("aria-label", "説明");
 
-  // The due date is text Todoist reads (or empty); the field opens the same popover as a task's detail, which changes only this text.
   let dueText = summary.due ?? "";
   const dueButton = tag("button", "field-value draft-due");
   dueButton.type = "button";
@@ -123,7 +114,6 @@ export function openDraft(job: ReviewJob, summary: Summary, hooks: DraftHooks) {
   labels.append(tag("div", "field-label", "ラベル"));
 
   const team = getSlackWorkspaces()?.find((w) => hostOf(w.url) === job.host)?.team ?? job.host ?? "";
-  // Two-tier header: workspace and "Slack で開く" on the first row, and the linked message below in full width (clamped to 3 lines by CSS).
   const source = tag("div", "draft-src");
   source.title = job.url;
   source.insertAdjacentHTML("beforeend", SLACK_SVG);
@@ -136,9 +126,7 @@ export function openDraft(job: ReviewJob, summary: Summary, hooks: DraftHooks) {
   head.append(headTop);
   if (summary.targetText) head.append(tag("div", "draft-quote", summary.targetText));
 
-  // Only when the summary leaves out some of the thread's messages (a long thread, or a part that Claude could not summarise).
   const omitted = summary.omitted > 0 ? [tag("div", "draft-omitted", `${summary.omitted} 件のメッセージは要約に含まれていません`)] : [];
-  // Only when the linked message was long enough to be cut before it was summarised.
   const targetCut = summary.targetCut ? [tag("div", "draft-target-cut", "対象のメッセージは長いため、先頭だけを要約しました")] : [];
   const main = tag("div", "draft-main");
   main.append(name, description, ...omitted, ...targetCut);
@@ -186,7 +174,6 @@ export function openDraft(job: ReviewJob, summary: Summary, hooks: DraftHooks) {
       closeSelf();
       hooks.added(added);
     } catch (e) {
-      // The draft stays as the user left it.
       showFailure("todo-draft", `追加できませんでした: ${e}`);
       saving = false;
       drop.disabled = add.disabled = false;
@@ -201,7 +188,6 @@ export function openDraft(job: ReviewJob, summary: Summary, hooks: DraftHooks) {
     closeSelf();
   };
   drop.onclick = discard;
-  // Enter in the name, or Cmd+Enter (Ctrl+Enter off macOS) anywhere in the draft, adds.
   page.onkeydown = (e) => {
     if (e.key !== "Enter" || composing(e) || !(e.target === name || (isMac ? e.metaKey : e.ctrlKey))) return;
     e.preventDefault();

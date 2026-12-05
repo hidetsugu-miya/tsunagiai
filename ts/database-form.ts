@@ -1,9 +1,5 @@
-// The modal dialog that registers or edits a connection (D-1): while it is open it sits centered over a `.scrim` overlay inside `#database`, leaving `#database-pane` visible behind it and the terminal pane at the right usable.
-// Its header has the title on the left and the terminal pane icon (D-7) and close button on the right; the body is a two-column form (right-aligned labels on the left, inputs on the right: name, host + port side by side, username, password with saved badge, and pre-connect script); the footer has 接続をテスト and its status at the left end and キャンセル and 保存 at the right end.
-// Saving runs `save`; a refusal (the reason Rust gives, in Japanese) is a card (A-28) and the modal stays with what was typed. キャンセル, the close button, a press on the scrim, and Escape (except during IME composition) close it.
-// "接続をテスト" runs `test` with the fields as typed (not as saved) and shows the version it answers beside the button in the footer, or the error (with the last lines of the script's standard error) as a card.
-// The terminal icon in the header opens and closes the same pane at the right as the icon of the work pane's header (`ts/database-terminal.ts`), whose first tab is Claude Code (A-36; the built-in tools stay on, because the screen runs `aws`), where Claude Code may save this connection through tsunagiai-mcp (D-8).
-// Closing the modal (キャンセル, 保存, close button, scrim press, Escape, another edit modal, leaving the screen) leaves that pane and its process as they are. While the modal of a saved connection is open, the screen's own read of the list at an interval tells it each list that differs from the one drawn (`syncDatabaseForm`), and a field that was not changed by hand takes the value that was saved elsewhere, while a field that was changed by hand stays. The modal reads nothing itself, so it has no timer to stop; a connection that is gone from the list leaves its fields as they are.
+// The built-in tools of Claude Code stay on in the pane, because the screen runs `aws` (A-36).
+// The modal reads nothing itself, so it has no timer to stop: the screen's own read of the list tells it (`syncDatabaseForm`).
 import type { DatabaseProfile } from "./bindings/DatabaseProfile";
 import type { DatabaseProfileView } from "./bindings/DatabaseProfileView";
 import { isDatabaseTerminalOpen, toggleDatabaseTerminal } from "./database-terminal.js";
@@ -38,7 +34,7 @@ function input(id: string, name: string, value: string, type = "text") {
   return node;
 }
 
-// The script that opens the way to the database (D-1): several lines of code, so a text area.
+// Several lines of code, so a text area.
 function area(id: string, name: string, value: string) {
   const node = tag("textarea", "database-script-text");
   node.id = id;
@@ -49,7 +45,6 @@ function area(id: string, name: string, value: string) {
   return node;
 }
 
-// A two-column row: right-aligned label on the left, control on the right.
 function fieldRow(labelText: string, forId: string, control: Node, top = false) {
   const row = tag("div", top ? "database-field database-field-top" : "database-field");
   const label = tag("label", "database-label", labelText);
@@ -58,13 +53,12 @@ function fieldRow(labelText: string, forId: string, control: Node, top = false) 
   return row;
 }
 
-// The port as a whole number; anything else is 0, which Rust refuses with its own words.
+// Anything else is 0, which Rust refuses with its own words.
 const portOf = (text: string) => {
   const n = Number.parseInt(text, 10);
   return Number.isNaN(n) ? 0 : n;
 };
 
-// The list the screen has just read, for the edit modal of a saved connection that is open: its fields that were not changed by hand take what was saved.
 export function syncDatabaseForm(profiles: DatabaseProfileView[]) {
   opened?.sync?.(profiles);
 }
@@ -88,12 +82,10 @@ export function openDatabaseForm(
 
   const saved = initial?.passwordSaved ? tag("span", "status ok", "保存済み") : undefined;
 
-  // The fields that the user changed by hand, which a reload of the saved connection leaves as they are.
   const byHand = new Set<string>();
   const handled: [string, HTMLInputElement | HTMLTextAreaElement][] = [["name", name], ["username", username], ["dbHost", dbHost], ["dbPort", dbPort], ["script", script]];
   for (const [key, control] of handled) control.addEventListener("input", () => byHand.add(key));
 
-  // The fields as typed, in the shape that Rust takes; the checks are Rust's.
   const typed = (): DatabaseProfile => ({
     id: initial?.id ?? "",
     name: name.value,
@@ -103,7 +95,6 @@ export function openDatabaseForm(
     dbPort: portOf(dbPort.value),
   });
 
-  // The answer of "接続をテスト": the version as a status beside the test button in the footer.
   const result = tag("span", "database-test status ok");
   result.id = "database-test-result";
   result.setAttribute("role", "status");
@@ -213,7 +204,6 @@ export function openDatabaseForm(
   const { id } = initial;
   mine.sync = (profiles) => {
     const next = profiles.find((p) => p.id === id);
-    // The connection is gone from the list: the modal stays with what it holds.
     if (!next) return;
     const take = (key: string, control: HTMLInputElement | HTMLTextAreaElement, value: string) => {
       if (!byHand.has(key) && control.value !== value) control.value = value;

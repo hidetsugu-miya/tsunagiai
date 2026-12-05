@@ -1,8 +1,4 @@
-// The updater: a popup at the bottom right, a dot on the settings button and on the update tab, and the settings card with the running version and the way to update.
-// Manual: a newer version shows the popup, and its main button replaces the app and restarts it.
-// Auto: a newer version is replaced in the background; the popup then asks for a restart (never by itself, so no screen in use is lost).
-// The check goes on while the restart waits: a version newer than the replaced one is replaced again.
-// "あとで" closes the popup for that version until the app quits; a newer version shows it again. The settings card keeps the same operation as a button.
+// A newer version is replaced in the background in auto mode; the popup then asks for a restart, never restarts by itself, so no screen in use is lost.
 import type { AppInfo } from "./bindings/AppInfo";
 import type { UpdateInfo } from "./bindings/UpdateInfo";
 import type { UpdateMode } from "./bindings/UpdateMode";
@@ -14,10 +10,8 @@ import { logError, showFailure } from "./error-card.js";
 
 const CHECK_EVERY_MS = 5 * 60 * 1000;
 
-// null until the backend has answered.
 let info: AppInfo | null = null;
 let mode: UpdateMode = "auto";
-// The newer version, once found; `installed`: the app is already replaced and only a restart is left.
 let update: UpdateInfo | null = null;
 let checking = false;
 let failed = false;
@@ -25,9 +19,7 @@ let failed = false;
 let lastCheck = 0;
 // The version whose background replacement failed: it is not downloaded again every few minutes; the popup still offers it.
 let autoFailed: string | null = null;
-// The version whose popup was closed with "あとで" (memory only).
 let dismissed: string | null = null;
-// The replacement and restart are on their way: the buttons wait.
 let applying = false;
 
 function status(): [string, string] {
@@ -40,7 +32,7 @@ function status(): [string, string] {
 
 const goLabel = (u: UpdateInfo) => (u.installed ? "再起動" : "更新して再起動");
 
-// Draws the popup. The toast stacks above it while it shows (--toast-bottom); the popup takes no focus.
+// The toast stacks above it while it shows (--toast-bottom); the popup takes no focus.
 function renderPopup() {
   const pop = $("update-pop");
   pop.hidden = update === null || update.version === dismissed;
@@ -120,7 +112,6 @@ async function setMode(next: UpdateMode) {
   if (next === "auto") await check();
 }
 
-// Replaces the app if that is not done yet, then restarts it. A failure is shown and the popup stays.
 async function applyUpdate() {
   if (!update || applying) return;
   applying = true;

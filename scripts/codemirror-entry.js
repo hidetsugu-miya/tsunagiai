@@ -1,5 +1,3 @@
-// The entry of the bundle src/vendor/codemirror.js (scripts/build-codemirror.mjs): the editor of the Orca screen (A-18) and the SQL editor of the database screen (D-6, A-43), as CodeMirror 6 with what the app uses of it.
-// The page gets `TsunagiaiCodeMirror.create` and `TsunagiaiCodeMirror.formatSql`; everything else (the languages, the folding, the keys, the band of the cursor's line) is decided here.
 import { createDialect } from "../node_modules/sql-formatter/dist/esm/dialect.js";
 import Formatter from "../node_modules/sql-formatter/dist/esm/formatter/Formatter.js";
 import { mysql } from "../node_modules/sql-formatter/dist/esm/languages/mysql/mysql.formatter.js";
@@ -57,7 +55,7 @@ import { tcl } from "@codemirror/legacy-modes/mode/tcl";
 import { vb } from "@codemirror/legacy-modes/mode/vb";
 import { verilog } from "@codemirror/legacy-modes/mode/verilog";
 
-// HTML as the parts of the other languages use it: the editor adds no key or input of its own, so it closes no tag.
+// No tag is closed: the editor adds no key or input of its own.
 const plainHtml = () => html({ autoCloseTags: false, matchClosingTags: false });
 const stream = (mode) => () => new LanguageSupport(StreamLanguage.define(mode));
 
@@ -97,7 +95,7 @@ const LEZER = {
   liquid: () => liquid({ base: plainHtml() }),
 };
 
-// GitHub flavored Markdown, with no key of its own (Enter does not continue a list) and no paste of a link.
+// No key of its own (Enter does not continue a list) and no paste of a link.
 const markdownLanguageSupport = () => markdown({ base: markdownLanguage, addKeymap: false, pasteURLAsLink: false, htmlTagLanguage: plainHtml() });
 
 // A language with no `foldNodeProp`: a language of StreamLanguage (the old modes of CodeMirror), the Vue template, and the languages that have no grammar here. They fold by the indentation, below.
@@ -140,8 +138,8 @@ const INDENT = {
   ecl: stream(ecl),
 };
 
-// Folding by the indentation, as Monaco does by default and Zed does: a line folds when the next line that is not blank is indented deeper, and the range runs to the last line deeper than it
-// (so the line that closes the block, an `end` or a `}`, stays). A tab counts as 2.
+// Folds by the indentation as Monaco and Zed do by default.
+// The line that closes the block (an `end` or a `}`) stays out of the range, so the range runs to the last line deeper than the folded one.
 const indentOf = (text) => {
   let n = 0;
   for (const c of /^[ \t]*/.exec(text)[0]) n += c === "\t" ? 2 : 1;
@@ -161,8 +159,7 @@ const foldByIndent = foldService.of((state, from) => {
   return last === null ? null : { from: line.to, to: last.to };
 });
 
-// The completion of the SQL editor (D-6, A-43, #1703): MySQL's keywords and types, and, once `setSchema` has given the tables of the database, the tables (with the database beside them), their columns (with the data type beside them) and the aliases of `FROM users u` (`u.`).
-// A name that is not a plain identifier is inserted between backticks, with a backtick inside doubled; a dot in a table name is escaped, because the schema takes a dot as the end of a level.
+// A dot in a table name is escaped: the schema takes a dot as the end of a level.
 const IDENTIFIER = /^[a-z_][a-z_\d]*$/i;
 const quoted = (name) => (IDENTIFIER.test(name) ? {} : { apply: `\`${name.replaceAll("`", "``")}\`` });
 const schemaOf = ({ database, tables }) =>
@@ -182,7 +179,6 @@ const languageOf = (name) => {
   return [Object.hasOwn(INDENT, name) ? INDENT[name]() : [], foldByIndent];
 };
 
-// The band of the line the cursor is on, only while the editor has the focus and nothing is selected.
 const cursorLine = ViewPlugin.fromClass(
   class {
     constructor(view) {
@@ -200,10 +196,9 @@ const cursorLine = ViewPlugin.fromClass(
   { decorations: (plugin) => plugin.decorations },
 );
 
-// A change that comes from outside the editor (the file read again from the disk): it does not call `onChange` and is not put in the history.
 const outside = Annotation.define();
 
-// The one change from `old` to `next`: what is common at the start and at the end stays, so the cursor, the scroll and the folds keep their places.
+// Only the changed middle is replaced, so the cursor, the scroll and the folds keep their places.
 const changeTo = (old, next) => {
   let from = 0;
   const most = Math.min(old.length, next.length);
@@ -213,7 +208,7 @@ const changeTo = (old, next) => {
   return { from, to: old.length - end, insert: next.slice(from, next.length - end) };
 };
 
-// What stands for a folded range: a small `…` that opens the range when it is pressed. It has no title, so no tooltip comes with it.
+// No title, so no tooltip comes with it.
 const foldPlaceholder = (view, onclick) => {
   const element = document.createElement("span");
   element.textContent = "…";
@@ -225,10 +220,7 @@ const foldPlaceholder = (view, onclick) => {
 
 const labelAttributes = (label) => EditorView.contentAttributes.of({ "aria-label": label });
 
-// Draws `text` in `host` as the editor of a file of the language `language` (Orca's name, "plaintext" for the rest).
-// `marker(open)` makes the arrow of a foldable line (an element, `open` for a line that is not folded); with none, the editor draws no arrow and still folds by its keys (⌥⌘[ and ⌥⌘]). A folded range is drawn as `…` and does not change the text, which `text()` and `onChange` see.
 // With `completion` the editor of the language "mysql" completes as above (`setSchema` gives it the tables; the other editors of SQL, the files of the Orca screen, do not complete); Enter and Tab take the candidate that is shown.
-// `onChange()` is called after each change that the owner makes (a key, a paste, an undo) and after `edit`, never after `replace`.
 export function create(host, { text, language, readOnly, label, marker, completion, onChange }) {
   const labelSlot = new Compartment();
   const sqlSlot = new Compartment();
@@ -256,11 +248,9 @@ export function create(host, { text, language, readOnly, label, marker, completi
   };
   return {
     text: () => view.state.doc.toString(),
-    // The text read again from outside: no `onChange`, no step of the history.
     replace: (next) => put(next, [outside.of(true), Transaction.addToHistory.of(false)]),
     // The text of the owner's own edit made elsewhere (the rich view, SQL format): it is an edit like a key, isolated in history so `onChange` is called and it can be undone in one step.
     edit: (next) => put(next, [isolateHistory.of("full")]),
-    // The offset of the character under the point (x, y of the window), null where there is none (past the end of a line, or below the last).
     offsetAt(x, y) {
       const caret = view.posAtCoords({ x, y });
       if (caret === null) return null;
@@ -270,7 +260,6 @@ export function create(host, { text, language, readOnly, label, marker, completi
       }
       return null;
     },
-    // The box on the page of the text from `from` to `to`, null when it is not drawn.
     boxOf(from, to) {
       const start = view.coordsAtPos(from, 1);
       const end = view.coordsAtPos(to, -1);
@@ -279,14 +268,12 @@ export function create(host, { text, language, readOnly, label, marker, completi
       const top = Math.min(start.top, end.top);
       return new DOMRect(left, top, Math.max(start.right, end.right) - left, Math.max(start.bottom, end.bottom) - top);
     },
-    // Puts the caret at the line (from 0) and the character (UTF-16 units) in it, in the middle of the pane; a place past the end is the end.
     goTo(line, character) {
       const at = view.state.doc.line(Math.min(Math.max(line, 0), view.state.doc.lines - 1) + 1);
       const pos = at.from + Math.min(character, at.length);
       view.dispatch({ selection: { anchor: pos }, effects: EditorView.scrollIntoView(pos, { y: "center" }) });
       view.focus();
     },
-    // The tables of the database for the completion (`{ database, tables: [{ name, columns: [{ name, dataType }] }] }`), or null for none; an editor that does not complete ignores it.
     setSchema(schema) {
       if (complete) view.dispatch({ effects: sqlSlot.reconfigure(mysqlSupport(schema)) });
     },
@@ -314,7 +301,6 @@ const sqlFormatOptions = {
   newlineBeforeSemicolon: false,
 };
 
-// Formats a MySQL text for the SQL editor (D-6, A-43). Throws on a parse error.
 export function formatSql(text) {
   return new Formatter(mysqlDialect, sqlFormatOptions).format(text);
 }

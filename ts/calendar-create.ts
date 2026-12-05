@@ -1,8 +1,4 @@
-// C-5: creating an event. A press on an empty place of the week (an hour of a day, or the all-day band) draws a draft event there and opens a popover beside it,
-// of the frame of the detail of C-2 (ts/calendar-detail.ts). The popover holds the form; "保存" calls `calendar_create_event`, closes it and has the week read again.
-// It closes as the detail does: ✕, Escape, a press elsewhere, a week change and a screen change. What was written is lost then, with the draft, and nothing asks first.
 // A scroll or a resize of the week moves the popover with the draft instead of closing it, so that what was written stays.
-// C-7: the same form edits an event. `openEdit` starts it with the event's values, beside the event itself (no draft), with the calendar shown and not changeable, and "保存" calls `calendar_update_event`.
 import type { Info } from "./bindings/Info";
 import type { NewEvent } from "./bindings/NewEvent";
 import { addAccount } from "./accounts.js";
@@ -14,7 +10,7 @@ import { CLOCK_SVG, CLOSE_SVG, DATE_SVG, LINES_SVG, MEET_SVG, PEOPLE_SVG } from 
 import { invoke } from "./ipc.js";
 import type { Fields as BridgeFields } from "./screen-bridge.js";
 
-// Keep in step with MIN_EVENT_MIN in calendar.ts: the shortest height a draft is drawn with.
+// Keep in step with MIN_EVENT_MIN in calendar.ts.
 const MIN_DRAFT_MIN = 20;
 
 interface Choice {
@@ -25,7 +21,6 @@ interface Choice {
   shown: boolean;
 }
 
-// What the form holds, as the draft and the save read it.
 interface Fields {
   title: string;
   allDay: boolean;
@@ -36,14 +31,12 @@ interface Fields {
   color: string;
 }
 
-// What `calendar_owned` answers: the calendars that an event can be created in, and the accounts that have none to list because they must log in again or failed.
 interface Owned {
   list: Choice[];
   needsLogin: string[];
   failed: Record<string, string>;
 }
 
-// The calendars that an event can be created in, read once the first time a form opens and kept; a failed read, or one with no calendar, is made again at the next one.
 let owned: Promise<Owned> | null = null;
 // A login or a removal of an account makes the kept list stale, and the cards that ask for a login to write (`writeRelogin`) no longer hold.
 export function forgetOwnedCalendars() {
@@ -65,12 +58,10 @@ function readOwned() {
   return owned;
 }
 
-// The fields of the target "calendar-form" of ts/screen-bridge.ts (C-6): the form that `calendar_create_event` and `calendar_update_event` of tsunagiai-mcp ask for, instead of sending an event that invites someone new.
-// `form` is JSON (see `form_fields` in calendar.rs) and `description` the text; the owner reads the form and saves it.
+// `form` is JSON (see `form_fields` in calendar.rs).
 export const formNames = ["form", "description"] as const;
 
 interface Wanted {
-  // Empty for a new event.
   eventId: string;
   account: string;
   calendarId: string;
@@ -82,16 +73,13 @@ interface Wanted {
   meet: boolean;
 }
 
-// The calendar a form starts with: of the calendars shown (all, when none is shown), the primary calendar of the first account (its ID is the account's address), else the first.
 function defaultChoice(list: Choice[]) {
   const pool = list.some((c) => c.shown) ? list.filter((c) => c.shown) : list;
   return pool.find((c) => c.account === pool[0].account && c.id === c.account) ?? pool[0];
 }
 
-// The keys of the cards that ask for a login to read or write the calendar (A-28).
 const writeLogins = new Set<string>();
 
-// The card (a warning) that asks `account` to log in again, with the button that does it: one for each account, its text rewritten by the next call. A login or a removal takes it off (`forgetOwnedCalendars`).
 export function writeRelogin(account: string, text: string) {
   const key = `calendar-write:relogin:${account}`;
   writeLogins.add(key);
@@ -100,8 +88,6 @@ export function writeRelogin(account: string, text: string) {
 
 const colorOf = (c: Choice) => c.color || avatarColor(c.account);
 
-// The open form, and what to read from it; `edit` is set when it edits `info`, beside `node` (the event as the week draws it now), with the color of its calendar.
-// The first day of the week shown is what the draft is placed by.
 interface Editing {
   info: Info;
   node: HTMLElement;
@@ -111,7 +97,6 @@ let open: { pop: HTMLElement; fields: () => Fields; edit: Editing | null } | nul
 let shownWeek = "";
 let onChanged: () => void = () => {};
 
-// What a form starts with.
 interface Initial {
   title: string;
   allDay: boolean;
@@ -124,7 +109,6 @@ interface Initial {
   description: string;
 }
 
-// The week read again after a save, or after the delete of the detail (C-7).
 export function eventChanged() {
   onChanged();
 }
@@ -133,13 +117,12 @@ const parseTime = (t: string) => {
   const [h, m] = t.split(":").map(Number);
   return h * 60 + m;
 };
-// The days from the first day of the shown week to `date` (NaN for a date that is not one).
+// NaN for a date that is not one.
 const dayOf = (date: string) => Math.round((addDays(date, 0).getTime() - addDays(shownWeek, 0).getTime()) / 86400000);
 
-// The draft in the week: a box in the hour columns, or a chip in each day of the all-day band that the event covers. Drawn again with the week, since the week's draw drops it.
+// The week's draw drops it, so it is drawn again with the week.
 function drawDraft() {
   for (const n of document.querySelectorAll(".cal-draft")) n.remove();
-  // An edit has the event itself in the week, not a draft.
   if (!open || open.edit) return;
   const f = open.fields();
   const name = f.title || "(件名なし)";
@@ -155,7 +138,6 @@ function drawDraft() {
     }
   } else if (first >= 0 && first <= 6) {
     const start = parseTime(f.startTime);
-    // Over midnight, the box ends with the day.
     const end = f.endDate === f.startDate ? parseTime(f.endTime) : 1440;
     const length = Math.max(end - start, MIN_DRAFT_MIN);
     const box = tag("div", "cal-draft");
@@ -170,14 +152,12 @@ function drawDraft() {
   if (anchor) place(open.pop, anchor);
 }
 
-// Called when the week is drawn: the draft of an open form goes into the new draw.
 export function redrawDraft(weekStart: string) {
   shownWeek = weekStart;
   if (open?.edit) return followEdit(open.edit);
   drawDraft();
 }
 
-// A form that edits an event goes beside the event of the new draw, or closes when the draw has no such event.
 function followEdit(edit: Editing) {
   const node = eventNode(edit.info);
   if (!node) return closeCreate();
@@ -209,10 +189,9 @@ const timeField = (label: string, value: string) => {
   return input;
 };
 const clock = (d: Date) => `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
-// The moment of a date and a time field (local), NaN while one of them is empty.
 const moment = (date: string, time: string) => new Date(`${date}T${time}`);
 
-// A date and a time in local time as RFC 3339 with the offset of that moment, which Rust reads; empty for a missing part, which Rust answers with an error.
+// Rust reads RFC 3339 with the offset of that moment; a missing part is empty, which Rust answers with an error.
 function rfc3339(date: string, time: string) {
   const at = moment(date, time);
   if (Number.isNaN(at.getTime())) return "";
@@ -221,7 +200,6 @@ function rfc3339(date: string, time: string) {
   return `${date}T${time}:00${sign}${pad2(Math.floor(Math.abs(offset) / 60))}:${pad2(Math.abs(offset) % 60)}`;
 }
 
-// Opens the form for the empty place of `day` (0 to 6) of the week that starts on `weekStart`: the hour that starts at `startMin`, or the all-day band.
 export function openCreate(weekStart: string, day: number, allDay: boolean, startMin: number) {
   const date = isoDate(addDays(weekStart, day));
   const start = new Date(addDays(date, 0).getTime());
@@ -244,7 +222,7 @@ export function openCreate(weekStart: string, day: number, allDay: boolean, star
   );
 }
 
-// The dates and times of an event for the form: a timed event as an RFC 3339 time, shown in this Mac's zone, and an all-day event as dates.
+// A timed event's RFC 3339 time is shown in this Mac's zone.
 function whenOf(allDay: boolean, start: string, end: string) {
   const from = new Date(start);
   const to = new Date(end);
@@ -257,10 +235,8 @@ function whenOf(allDay: boolean, start: string, end: string) {
   };
 }
 
-// Opens the form on the event `info` (C-7), beside `node`, with `color` the color of its calendar.
-// `wanted` and `description` are the values that Claude hands the form (C-6); with none, the form starts with the event's own (a `wanted` with no `description` keeps the event's description).
+// A `wanted` with no `description` keeps the event's description.
 export function openEdit(info: Info, color: string, node: HTMLElement, wanted?: Wanted, description?: string) {
-  // The event is in the week as it was drawn.
   openForm(
     wanted
       ? { title: wanted.title, ...whenOf(wanted.allDay, wanted.start, wanted.end), guests: wanted.guests, meet: wanted.meet, description: description ?? info.description ?? "" }
@@ -269,7 +245,7 @@ export function openEdit(info: Info, color: string, node: HTMLElement, wanted?: 
   );
 }
 
-// Takes the write of Claude into the form (C-6): a new event goes beside its draft, an event of the week beside the event itself. It saves nothing; a text it cannot take is a thrown error with a Japanese message.
+// It saves nothing; a text it cannot take is a thrown error with a Japanese message (C-6).
 export function writeForm(fields: BridgeFields) {
   let wanted: Wanted;
   try {
@@ -291,7 +267,6 @@ export function writeForm(fields: BridgeFields) {
   openEdit(target.info, target.color, target.node, { ...wanted, guests: wanted.guests.map(String) }, description);
 }
 
-// The form of C-5 and C-7: `edit` is null for a new event, else the event to rewrite.
 function openForm(init: Initial, edit: Editing | null, calendar: { account: string; id: string } | null = null) {
   closeDetail();
   closeCreate();
@@ -334,7 +309,7 @@ function openForm(init: Initial, edit: Editing | null, calendar: { account: stri
   const when = tag("div", "cal-create-col");
   when.append(startLine, endLine, allDayLabel);
 
-  // The guests: an address typed and ended with Enter, a comma or leaving the field becomes a chip (as the recipients of a mail do), and Rust checks the addresses when the event is saved.
+  // Rust checks the addresses when the event is saved.
   const guests = [...init.guests];
   const guestInput = tag("input", "");
   guestInput.type = "text";
@@ -379,7 +354,6 @@ function openForm(init: Initial, edit: Editing | null, calendar: { account: stri
   };
   guestInput.onblur = commitGuest;
 
-  // The Meet is a button until it is pressed, then a card that takes it off again; its URL is made when the event is saved.
   let meet = init.meet;
   const meetBox = tag("div", "cal-create-meet");
   const drawMeet = (focus: boolean) => {
@@ -415,7 +389,6 @@ function openForm(init: Initial, edit: Editing | null, calendar: { account: stri
   description.value = init.description;
   description.rows = 3;
 
-  // The calendars arrive after the form is open (the first time); "保存" waits for them.
   let choices: Choice[] = [];
   const select = tag("select", "cal-create-calendar");
   select.setAttribute("aria-label", "カレンダー");
@@ -459,7 +432,6 @@ function openForm(init: Initial, edit: Editing | null, calendar: { account: stri
   const here = { pop, fields, edit };
   open = here;
 
-  // The end follows the start by the same length (as a calendar does), unless the start is not a complete date and time.
   const startAt = () => moment(startDate.value, allDayBox.checked ? "00:00" : startTime.value);
   const endAt = () => moment(endDate.value, allDayBox.checked ? "00:00" : endTime.value);
   let span = 0;
@@ -495,7 +467,6 @@ function openForm(init: Initial, edit: Editing | null, calendar: { account: stri
   const source = edit ? "calendar-edit" : "calendar-create";
   save.onclick = async () => {
     commitGuest();
-    // The calendar of an edit is the event's own.
     const c = edit ? { account: edit.info.account, id: edit.info.calendarId } : chosen();
     if (saving || !c) return;
     const f = fields();
@@ -524,7 +495,6 @@ function openForm(init: Initial, edit: Editing | null, calendar: { account: stri
       if (open === here) closeCreate();
       onChanged();
     } catch (e) {
-      // What was written stays.
       showFailure(source, e);
     } finally {
       saving = false;
@@ -535,7 +505,6 @@ function openForm(init: Initial, edit: Editing | null, calendar: { account: stri
   pop.style.setProperty("--c", color());
   drawGuests();
   if (edit) {
-    // The calendar is shown and cannot be changed, so no list is read.
     select.replaceChildren(new Option([edit.info.calendar || edit.info.calendarId, edit.info.account].filter(Boolean).join(" ・ ")));
     save.disabled = false;
     edit.node.classList.add("selected");
@@ -552,12 +521,10 @@ function openForm(init: Initial, edit: Editing | null, calendar: { account: stri
     ({ list, needsLogin, failed }) => {
       if (open !== here) return;
       if (list.length === 0) {
-        // No calendar to save in: say why in cards, as the week does for its accounts.
         for (const a of needsLogin) writeRelogin(a, `${a} はカレンダーを読むため再ログインが必要です`);
         for (const [a, message] of Object.entries(failed)) showFailure(source, `${a} のカレンダーの読み込みに失敗しました: ${message}`);
         return;
       }
-      // The calendar that Claude named; one that is not in the list leaves the form with no place to save.
       const named = calendar ? list.find((c) => c.account === calendar.account && c.id === calendar.id) : undefined;
       if (calendar && !named) {
         showFailure(source, "指定されたカレンダーには予定を作れません");

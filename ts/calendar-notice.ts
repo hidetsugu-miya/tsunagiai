@@ -1,5 +1,3 @@
-// C-8: the notice of an event before it starts. The week of today is read in the background every 5 minutes, whatever screen is shown,
-// and every minute Rust says which events are to be told of (`calendar_notices`); the sidebar's calendar button shows how many, and each is a card at the bottom right (the card of A-28 with its own color).
 // What was pressed is saved in `calendar-notices.json` until each event ends, so dismissed cards do not come back after a restart.
 import type { EventNotice } from "./bindings/EventNotice";
 import type { Week } from "./bindings/Week";
@@ -14,23 +12,19 @@ import { screenOn, whileOn } from "./menu-state.js";
 import { setNavCount } from "./view.js";
 
 const TICK_MS = 60_000;
-// The week is read once in this many ticks.
 const READ_TICKS = 5;
-// How long before its start an event is told of: keep in step with NOTICE_LEAD_MIN in calendar.rs.
+// Keep in step with NOTICE_LEAD_MIN in calendar.rs.
 const AHEAD_MS = 5 * 60_000;
 
-// The week of today as last read, when it was read, the day it was read on, and the accounts it was read for (joined); `reading` while a read is on its way.
 let week: Week | null = null;
 let readAt = 0;
 let readDay = "";
 let readFor = "";
 let reading = false;
-// The week after `week`, and the date it was read for ("" for none): it is read only while 5 minutes ahead is in it.
 let nextWeek: Week | null = null;
 let nextFor = "";
 // Bumped by every draw, so that an answer that comes late is not drawn over a newer one.
 let drawSeq = 0;
-// The events whose card was pressed (参加, 予定を開く or ×), by `keyOf`. Loaded once from `calendar-notices.json` before the first draw.
 const pressed = new Set<string>();
 let pressedLoaded: Promise<void> | null = null;
 const cards = new Map<string, { root: HTMLElement; when: HTMLElement; n: EventNotice }>();
@@ -50,7 +44,6 @@ const tickMs = () => periodMs("calendarNotice", TICK_MS);
 // An event is told by its account, calendar, ID, start and stage, so an event moved to another time is a new one, and a card closed in the 5-minute stage appears again in the 1-minute stage.
 const keyOf = ({ event: e, stage }: EventNotice) => `${e.account}\n${e.calendarId}\n${e.eventId}\n${e.start}\n${stage}`;
 
-// How long to the start, or since it: 「5 分後」, 「開始」, 「開始から 3 分」.
 const leftText = ({ minutes, started }: EventNotice) => (!started ? `${minutes} 分後` : minutes === 0 ? "開始" : `開始から ${minutes} 分`);
 
 const whenText = (n: EventNotice) => `${leftText(n)} · ${hhmm(n.event.startMin)}–${hhmm(n.event.endMin)}`;
@@ -65,7 +58,6 @@ function press(key: string, end: string) {
   if (end) void invoke("calendar_notice_press", { key, end }).catch((e) => logError("calendar-notice", e));
 }
 
-// 「予定を開く」 of a card: takes the card and the count off, and opens the detail of the event on the calendar.
 function openNoticeEvent(n: EventNotice) {
   press(keyOf(n), n.event.end);
   openCalendarEvent(n.event);
@@ -110,7 +102,6 @@ async function nextTimed() {
   return nextWeek?.timed ?? [];
 }
 
-// Draws the cards and the number from what Rust says is to be told of now.
 async function draw() {
   if (!screenOn("calendar")) return;
   const seq = ++drawSeq;
@@ -179,10 +170,7 @@ export function weekDrawn(w: Week) {
   nextFor = "";
 }
 
-// Reads the week when it has not been read for these accounts, today or in the last 5 ticks, and draws. With no account there is nothing to read: what was drawn goes.
-// While the window is hidden nothing is read, and the cards go on being drawn from the week held; `visibilitychange` brings the read that is due.
 export function syncCalendarNotice() {
-  // Nothing is read for a calendar that is off in the menu (A-50).
   if (!screenOn("calendar")) return;
   const accounts = accountList();
   if (accounts.length === 0) {
@@ -200,7 +188,7 @@ export function syncCalendarNotice() {
 
 const onVisible = () => !document.hidden && syncCalendarNotice();
 
-// The clock and the read of the week run while the calendar is on in the menu, and begin with a read when it is turned on. Turning it off takes the cards and the count away and forgets the week, so a late answer draws nothing.
+// Turning it off forgets the week, so a late answer draws nothing.
 export function initCalendarNotice() {
   let timer: number | null = null;
   whileOn(

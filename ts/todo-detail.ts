@@ -1,4 +1,3 @@
-// The detail of one task, drawn into a box (T-1; the Todo screen draws the selected tab, T-10): its name, description, linked mail and subtasks, and beside them its project and due date.
 import type { TaskItem } from "./bindings/TaskItem";
 import { composing, onEnter, tag } from "./dom.js";
 import { addDays, isoDate, pad2, WEEKDAYS } from "./format.js";
@@ -12,7 +11,6 @@ import { addReminder, createLabel, deleteReminder, moveTask, saveTask, setTaskDo
 import { openTodoTab } from "./todo.js";
 import { copyText } from "./view.js";
 
-// A month of days to pick from, Sunday first; `shown` is the 1st of the month, `current` (a `YYYY-MM-DD` or null) and today are marked.
 function monthPicker(shown: Date, current: string | null, pick: (iso: string) => void) {
   const box = tag("div", "dp");
   // The pressed arrow is replaced with the month, so the focus moves to the new one.
@@ -47,9 +45,7 @@ function monthPicker(shown: Date, current: string | null, pick: (iso: string) =>
   return box;
 }
 
-// The time of what is typed in the due popover, as `HH:MM`, or null: "15:00", "9:30", "15時", "15時30分", each with 午前 or 午後 in front ("午後 3時"),
-// alone or after a date, 今日, 明日 or 明後日 ("2026-11-06 15:00", "明日15時"). The whole text must be of this form: other words change what a number means ("夜8時"), so they are not read.
-// An hour of 24 or more, or minutes of 60 or more, is not a time.
+// The whole text must be of this form: other words change what a number means ("夜8時"), so they are not read.
 const TYPED_TIME = /^(?:(?:\d{4}-\d{2}-\d{2}|今日|明日|明後日)\s*)?(?:(午前|午後)\s*)?(\d{1,2})(?::(\d{2})|時(?:(\d{1,2})分)?)$/;
 function typedTime(text: string): string | null {
   const m = TYPED_TIME.exec(text.trim());
@@ -65,8 +61,7 @@ function typedTime(text: string): string | null {
   return `${String(h).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
 }
 
-// What the due popover edits. `text` is what its field starts with; `date` (`YYYY-MM-DD`) and `time` (`HH:MM`) are the day it marks and the time a picked day keeps,
-// null for none; a `recurring` due date gets the text field only, since a picked day would replace its repeat. `commit` gets the new text, only when it differs.
+// A `recurring` due date gets the text field only, since a picked day would replace its repeat.
 export interface DueEdit {
   text: string;
   date: string | null;
@@ -76,14 +71,12 @@ export interface DueEdit {
   commit: (dueString: string, outside?: boolean) => void;
 }
 
-// Half-hour time choices ("00:00" to "23:30") for the due popover's time select.
 const TIME_SLOTS: readonly string[] = Array.from({ length: 48 }, (_, i) => `${pad2(Math.floor(i / 2))}:${i % 2 ? "30" : "00"}`);
 
-// Builds the quick-pick rows (today, tomorrow, weekend, no date) for the due popover.
 function dueQuickRows(todayIso: string, pickDate: (iso: string) => void, clear: () => void) {
   const today = addDays(todayIso, 0);
   const tomorrow = addDays(todayIso, 1);
-  // Next Saturday (1–7 days ahead; on Saturday itself, next week's Saturday so it differs from 今日).
+  // On Saturday itself, next week's Saturday, so it differs from 今日.
   const weekend = addDays(todayIso, (6 - today.getDay() + 7) % 7 || 7);
   const rows: { key: string; label: string; wd?: string; pick: () => void }[] = [
     { key: "today", label: "今日", wd: WEEKDAYS[today.getDay()], pick: () => pickDate(todayIso) },
@@ -104,8 +97,6 @@ function dueQuickRows(todayIso: string, pickDate: (iso: string) => void, clear: 
   return box;
 }
 
-// Builds the time row (clock icon + select) for the due popover.
-// Includes 30-minute steps ("00:00"–"23:30"); if `current` is off-step (e.g. "15:15"), inserts it in ascending order.
 function dueTimeRow(current: string | null, onChange: (time: string) => void) {
   const row = tag("div", "due-time");
   row.insertAdjacentHTML("beforeend", CLOCK_SVG);
@@ -126,12 +117,8 @@ function dueTimeRow(current: string | null, onChange: (time: string) => void) {
   return { row, select };
 }
 
-// The due popover opens a text field taking Todoist's natural language ("明日 15時", "毎週月曜"; empty clears the due date) over quick-pick rows (今日, 明日, 今週末, 日付なし), a month calendar, and a time select.
-// A one-off due date is written "2026-11-02 12:00", which Todoist reads back as is; a repeat keeps Todoist's text and shows the text field only.
-// The text in the field is confirmed by Enter or by a click elsewhere that closes the popover (what was typed is not lost); Escape cancels it.
-// A picked day (quick pick or calendar) keeps the time typed in the field ("15:00", "15時", "明日 午後3時", "2026-11-06 15:00"; `typedTime`), else the time selected in the time select.
-// Changing the time select confirms the task's date (or today when unset) with the chosen time, or the date alone when "時刻なし" is chosen.
-// The task's detail, the Slack summary card and the draft page all open it; what is done with the new text is theirs.
+// A one-off due date is written "2026-11-02 12:00", which Todoist reads back as is.
+// A click elsewhere that closes the popover confirms the text, so what was typed is not lost.
 export function openDueEditor(anchor: Element, e: DueEdit) {
   const pop = tag("div", "menu due-pop");
   const input = tag("input", "chip-input");
@@ -194,7 +181,6 @@ export function openDuePop(anchor: Element, t: TaskItem) {
   });
 }
 
-// The menu of projects, with `current` marked and, when given, `recommended` tagged; `pick` gets the ID of the one chosen.
 export function openProjectPicker(anchor: Element, current: string | undefined, pick: (projectId: string) => unknown, recommended?: string | null) {
   openMenu(
     anchor,
@@ -213,7 +199,6 @@ export function openProjectMenu(anchor: Element, t: TaskItem) {
   openProjectPicker(anchor, t.projectId, (id) => id !== t.projectId && moveTask(t.id, id));
 }
 
-// A field of the side pane: its label over the value, a button that opens the menu or popover that changes it. The draft page of the Slack summary (todo-draft.ts) uses it too.
 export function field(label: string, value: HTMLElement) {
   const f = tag("div", "field");
   f.append(tag("div", "field-label", label), value);
@@ -230,7 +215,6 @@ function projectField(t: TaskItem) {
   return field("プロジェクト", b);
 }
 
-// A task with a due date, a repeating one too, gets a button beside the value that clears it; a repeating one asks for a second press.
 function dueField(t: TaskItem) {
   const b = tag("button", `field-value${t.bucket === "overdue" ? " over" : ""}${t.due ? " clearable" : ""}`);
   b.insertAdjacentHTML("beforeend", DATE_SVG);
@@ -287,11 +271,8 @@ function priorityField(t: TaskItem) {
   return field("優先度", b);
 }
 
-// The color of the label `name` among the labels to pick from.
 const labelColor = (name: string) => todoState.todo!.labels.find((l) => l.name === name)?.color ?? "var(--muted)";
 
-// The popover that sets the labels of the task `id`: a field that narrows the labels by what is typed over the list, each row toggling its label on the task.
-// Text that is none of the labels offers a last row that makes it. Enter does what the row of an exact match, else the create row, does.
 // The task's labels are read when a row is pressed, not when the popover opened: a refresh may have changed them since.
 function openLabelPicker(anchor: Element, id: string) {
   const pop = tag("div", "menu label-pop");
@@ -310,7 +291,6 @@ function openLabelPicker(anchor: Element, id: string) {
     closeMenu();
     if (now) createLabel(id, name, [...now, name]);
   };
-  // What the typed text matches exactly (ignoring case), and what it is.
   const exact = () => todoState.todo!.labels.find((l) => l.name.toLowerCase() === input.value.trim().toLowerCase());
   const draw = () => {
     const text = input.value.trim();
@@ -353,7 +333,6 @@ function openLabelPicker(anchor: Element, id: string) {
   input.focus();
 }
 
-// The labels of `t`: a header with a button that opens the picker, and under it each label as a chip with a button that takes it off.
 function labelsField(t: TaskItem) {
   const add = tag("button", "icon-btn field-add");
   add.insertAdjacentHTML("beforeend", PLUS_SVG);
@@ -381,7 +360,6 @@ function labelsField(t: TaskItem) {
   return f;
 }
 
-// Relative reminder presets offered when the task has a timed due date (T-1).
 const RELATIVE_PRESETS: readonly [number, string][] = [
   [0, "予定時刻"],
   [10, "10分前"],
@@ -390,7 +368,6 @@ const RELATIVE_PRESETS: readonly [number, string][] = [
   [1440, "1日前"],
 ];
 
-// The popover that adds a reminder to task `t` (T-1): relative presets when `t` has a timed due date, and an absolute date + time form.
 function openReminderPicker(anchor: Element, t: TaskItem) {
   const pop = tag("div", "menu reminder-pop");
   if (t.due?.time) {
@@ -438,7 +415,6 @@ function openReminderPicker(anchor: Element, t: TaskItem) {
   showMenu(anchor, pop);
 }
 
-// The reminders of `t` (T-1): a header with a + button that opens the picker, and under it each reminder with a × button that deletes it.
 function remindersField(t: TaskItem) {
   const add = tag("button", "icon-btn field-add");
   add.insertAdjacentHTML("beforeend", PLUS_SVG);
@@ -466,8 +442,7 @@ function remindersField(t: TaskItem) {
   return f;
 }
 
-// The subtasks being created, shown at the end of their parent's list: a row stays until the request fails, or, once it succeeded, until a load that began after it is drawn.
-// `settled` is `todoState.seq` when the request succeeded; `el` is the row last drawn for it.
+// A row stays until the request fails, or, once it succeeded, until a load that began after it is drawn.
 interface Creating {
   parentId: string;
   content: string;
@@ -476,9 +451,8 @@ interface Creating {
 }
 const creating: Creating[] = [];
 
-// A description longer than this many lines on the screen is folded at it.
 const FOLD_LINES = 10;
-// The tasks whose long description is shown in full; kept here so the redraws of the detail do not fold it again.
+// Kept here so the redraws of the detail do not fold a description again.
 const unfolded = new Set<string>();
 
 function creatingRow(job: Creating) {
@@ -490,7 +464,7 @@ function creatingRow(job: Creating) {
   return li;
 }
 
-// Where the detail being drawn is (T-10, T-11, A-49): `open` opens another task (a subtask row, the parent chip), and `plain` leaves out what needs the Todo screen: the linked mail and the grip of a subtask.
+// `plain` leaves out what needs the Todo screen: the linked mail and the grip of a subtask (T-10, T-11, A-49).
 // The window of a task opens nothing (it has no strip); the tab of the Orca work pane opens a tab beside it.
 export interface DetailHost {
   open: (id: string) => void;
@@ -515,7 +489,6 @@ function subtaskRow(s: TaskItem["subtasks"][number], { open, plain }: DetailHost
   const body = tag("div", "body");
   body.append(tag("div", "t", s.content));
   li.append(box, body);
-  // The row in three lines, as a row of the list (T-1): a done subtask has its name only. The first line of the description, underlined when it is an address, then the due moment, comments, labels and subtask count; a line with nothing in it is left out.
   const first = s.done ? undefined : descLine(s.description, []);
   if (first) li.append(tag("div", `sub-desc${/^https?:\/\//.test(first.text) ? " url" : ""}`, first.text));
   const chips = tag("span", "chips");
@@ -530,7 +503,6 @@ function subtaskRow(s: TaskItem["subtasks"][number], { open, plain }: DetailHost
     meta.append(chips);
     li.append(meta);
   }
-  // An open subtask moves as a row of the list does; a done one stays where it is. The buttons lie over the top right of the row.
   if (t && !s.done) {
     const actions = tag("div", "row-actions");
     actions.append(
@@ -549,13 +521,11 @@ function growDesc(area: HTMLTextAreaElement) {
   area.style.height = `${area.scrollHeight}px`;
 }
 
-// Sets the height of a name field to its text.
 export const fitName = growDesc;
 
-// A name is one line: a newline in it turns into a space (an `input` did this by itself, and the textarea of the name does not).
+// A newline turns into a space: an `input` did this by itself, and the textarea of the name does not.
 export const oneLine = (text: string) => text.replace(/[\r\n]+/g, " ");
 
-// The field of a task's name, in the detail and in the Slack draft: a textarea that wraps at its width and grows with its text, so the whole name is read; it holds one line (a newline typed or pasted turns into a space, and Enter is the owner's to handle).
 // A detached field has no height to read, so the observer fits it once it is in the page and again when its width changes.
 export function nameField(value: string): HTMLTextAreaElement {
   const name = tag("textarea", "name");
@@ -575,7 +545,6 @@ export function nameField(value: string): HTMLTextAreaElement {
   return name;
 }
 
-// The lines `view` draws, top to bottom, each as the vertical span of its text: the margins between paragraphs are not lines.
 // Text boxes that overlap vertically are one line, so a `code` in a line of other text counts once.
 function drawnLines(view: HTMLElement): { top: number; bottom: number }[] {
   const lines: { top: number; bottom: number }[] = [];
@@ -595,8 +564,6 @@ function drawnLines(view: HTMLElement): { top: number; bottom: number }[] {
   return lines;
 }
 
-// Folds the long description `view` at FOLD_LINES lines, with the button under it that shows the rest and folds it back.
-// The lines are the ones drawn, and are counted again when the width changes.
 function foldDesc(t: TaskItem, view: HTMLElement, wrap: HTMLElement) {
   const button = tag("button", "text-btn desc-fold");
   button.type = "button";
@@ -629,7 +596,6 @@ function foldDesc(t: TaskItem, view: HTMLElement, wrap: HTMLElement) {
   observer.observe(view);
 }
 
-// The description of `t` in `box`: its Markdown shown in full, or, while it is edited, the textarea and its buttons.
 function descParts(box: HTMLElement, t: TaskItem, at: DetailHost): HTMLElement[] {
   const redraw = () => renderDetail(box, t.id, at);
   const typed = todoState.descEdit.get(t.id);
@@ -719,7 +685,6 @@ function descParts(box: HTMLElement, t: TaskItem, at: DetailHost): HTMLElement[]
   return [area, actions];
 }
 
-// The parent's description under the chip: the Markdown of the description, cut at 3 lines by the CSS.
 function parentDescPanel(parentId: string) {
   const text = tag("div", "parent-desc-text md");
   text.innerHTML = markdownHtml(todoState.taskById.get(parentId)?.description ?? "");
@@ -728,7 +693,6 @@ function parentDescPanel(parentId: string) {
   return panel;
 }
 
-// Draws the detail of the task `id` into `box` (T-1, T-10): the Todo screen draws its selected tab into `#todo-detail`, and a tab of the Orca work pane into its own box (A-49, `at`). Does nothing for a task that is not in the data.
 export function renderDetail(box: HTMLElement, id: string, at: DetailHost = SCREEN) {
   const t = todoState.taskById.get(id);
   if (!t) return;
@@ -771,7 +735,6 @@ export function renderDetail(box: HTMLElement, id: string, at: DetailHost = SCRE
   // The subtasks created since that load are in it now: their rows are drawn for real.
   for (let i = creating.length - 1; i >= 0; i--) if (creating[i].settled !== null && creating[i].settled! < todoState.loaded) creating.splice(i, 1);
   const parts: HTMLElement[] = [head, ...descParts(box, t, at)];
-  // A subtask's direct parent, when it has a row to open.
   const parent = t.parent && todoState.taskById.get(t.parent.id);
   // The checkbox is beside the button, not in it: a button may hold no other control. Completing the parent takes the open task out of the list with it, and its tab closes.
   if (parent) {

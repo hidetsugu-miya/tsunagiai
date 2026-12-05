@@ -1,19 +1,16 @@
-// Inline SVG icons. This is the one place that holds the shape of an icon (`.agents/tools/check-icons.sh` fails on a shape written anywhere else): ts/ takes the `*_SVG` strings, and index.html writes `<svg data-svg="{name}">`, which `fillIcons` fills at the start.
+// The one place that holds the shape of an icon: `.agents/tools/check-icons.sh` fails on a shape written anywhere else.
 
 type Shape = { paths: string; viewBox: string };
 const shapes = new Map<string, Shape>();
 
-// Registers a shape under `name` (what `data-svg` of index.html says) and returns its `<svg>`.
 function icon(name: string, paths: string, viewBox = "0 0 24 24") {
   if (shapes.has(name)) throw new Error(`icon "${name}" is defined twice`);
   shapes.set(name, { paths, viewBox });
   return `<svg viewBox="${viewBox}" aria-hidden="true">${paths}</svg>`;
 }
 
-// Puts a class on the `<svg>` of an icon.
 export const withClass = (svg: string, cls: string) => svg.replace("<svg ", `<svg class="${cls}" `);
 
-// Fills every `<svg data-svg="{name}">` of the page with its shape. Called first by main.ts.
 export function fillIcons() {
   for (const svg of document.querySelectorAll<SVGElement>("svg[data-svg]")) {
     const shape = shapes.get(svg.dataset.svg!);
@@ -43,7 +40,6 @@ export const DATE_SVG = icon("date", '<rect x="3" y="5" width="18" height="16" r
 export const GRIP_SVG = icon("grip", '<path d="M9 5h.01M15 5h.01M9 12h.01M15 12h.01M9 19h.01M15 19h.01"/>');
 export const CHEVRON_SVG = icon("chevron", '<path d="M9 6l6 6-6 6"/>');
 export const CHEVRON_LEFT_SVG = icon("chevron-left", '<path d="M15 6l-6 6 6 6"/>');
-// D-4: the first and the last page (a chevron against a bar).
 export const PAGE_FIRST_SVG = icon("page-first", '<path d="M6 5v14"/><path d="M17 6l-6 6 6 6"/>');
 export const PAGE_LAST_SVG = icon("page-last", '<path d="M18 5v14"/><path d="M7 6l6 6-6 6"/>');
 export const EDIT_SVG = icon("edit", '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13 7l4 4"/>');
@@ -51,15 +47,12 @@ export const OUTDENT_SVG = icon("outdent", '<path d="M3 5h18M13 12h8M3 19h18"/><
 export const FOLDER_SVG = icon("folder", '<path d="M3 6a1 1 0 0 1 1-1h5l2 2h9a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/>');
 export const CLAUDE_SVG = icon("claude", '<path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6L5.6 18.4"/>');
 export const SCRATCHPAD_SVG = icon("scratchpad", '<path d="M5 4h11l3 3v13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z"/><path d="M8 12h8M8 16h5"/>');
-// A-16: an AI CLI other than Claude in the menu of the plus (a four-pointed star).
 export const AGENT_SVG = icon("agent", '<path d="M12 3l2 6 6 2-6 2-2 6-2-6-6-2 6-2z"/>');
-// A-48: the heading of the AI usage list (a gauge).
 export const GAUGE_SVG = icon("gauge", '<path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/>');
 export const TERMINAL_SVG = icon("terminal", '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M7 10l3 2-3 2M12 15h5"/>');
 export const TRASH_SVG = icon("trash", '<path d="M4 7h16"/><path d="M9 7V4h6v3"/><path d="M6 7l1 13h10l1-13"/><path d="M10 11v6M14 11v6"/>');
 export const SUMMARY_SVG = icon("summary", '<path d="M8 3l1.4 3.6L13 8l-3.6 1.4L8 13l-1.4-3.6L3 8l3.6-1.4z"/><path d="M16.5 6H21M16.5 11H21M4 17h17M4 21h11"/>');
 export const SLACK_SVG = icon("slack", '<path d="M9.5 4L8 20M16 4l-1.5 16M4 9h16.5M3.5 15H20"/>');
-// M-13: the logo of the iCloud card of the settings (a cloud).
 export const ICLOUD_SVG = icon("icloud", '<path d="M7 18h10a4 4 0 0 0 .6-7.96A6 6 0 0 0 6.2 9.1 4.5 4.5 0 0 0 7 18z"/>');
 export const KEY_SVG = icon("key", '<circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M16 7l3 3M14 9l2 2"/>');
 export const LINK_SVG = icon("link", '<path d="M9 15l6-6"/><path d="M11 6l1.5-1.5a3.5 3.5 0 0 1 5 5L16 11"/><path d="M13 18l-1.5 1.5a3.5 3.5 0 0 1-5-5L8 13"/>');
@@ -80,7 +73,6 @@ export const INBOX_SVG = icon("inbox", '<path d="M3 13l3-8h12l3 8v6H3z"/><path d
 export const SMILE_PLUS_SVG = icon("smile-plus", '<circle cx="11" cy="13" r="8"/><path d="M7.5 14.5a4 4 0 0 0 7 0"/><path d="M8.5 11h.01M13.5 11h.01"/><path d="M19 2v6M16 5h6"/>');
 export const MINUS_SVG = icon("minus", '<path d="M5 12h14"/>');
 export const PLUS_SVG = icon("plus", '<path d="M12 5v14M5 12h14"/>');
-// A-18: the move or the new name of a file (an arrow to a place).
 export const MOVE_SVG = icon("move", '<path d="M4 12h12"/><path d="M11 7l5 5-5 5"/><path d="M20 5v14"/>');
 export const DELETE_SVG = icon("delete", '<path d="M4 7h16"/><path d="M9 7V4h6v3"/><path d="M6 7l1 13h10l1-13"/>');
 export const FILE_SVG = icon("file", '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>');
@@ -89,7 +81,6 @@ export const SEND_SVG = icon("send", '<path d="M22 2 11 13"/><path d="M22 2l-7 2
 export const SIDEBAR_SVG = icon("sidebar", '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/>');
 export const DIFF_SVG = icon("diff", '<path d="M12 4v8M8 8h8"/><path d="M8 18h8"/>');
 export const COLUMNS_SVG = icon("columns", '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16"/>');
-// A-17: a square cut by a horizontal line (the split below in the menu of a tab).
 export const ROWS_SVG = icon("rows", '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 12h18"/>');
 export const UP_SVG = icon("up", '<path d="m6 15 6-6 6 6"/>');
 export const DOWN_SVG = icon("down", '<path d="m6 9 6 6 6-6"/>');
@@ -97,15 +88,12 @@ export const RELOAD_SVG = icon("reload", '<path d="M20 12a8 8 0 1 1-2.3-5.7"/><p
 export const CODE_SVG = icon("code", '<path d="m8 8-4 4 4 4M16 8l4 4-4 4"/>');
 export const EYE_SVG = icon("eye", '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>');
 export const BRANCH_SVG = icon("branch", '<path d="M6 3v12"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/>');
-// A-34: a server (two racks with a light each), the button of the language server in the file pane.
 export const TICKET_SVG = icon("ticket", '<path d="M3 9V6a1 1 0 0 1 1-1h16a1 1 0 0 1 1 1v3a3 3 0 0 0 0 6v3a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-3a3 3 0 0 0 0-6z"/><path d="M14 7v2M14 11v2M14 15v2"/>');
 export const SERVER_SVG = icon("server", '<rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 6.5h.01M7 17.5h.01"/>');
 export const DEFINITION_SVG = icon("definition", '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/>');
-// A-34: three dots, the menu of a card of a language server.
 export const MORE_SVG = icon("more", '<path d="M5 12h.01M12 12h.01M19 12h.01"/>');
 export const CLOUD_SVG = icon("cloud", '<path d="M17.5 19H9a7 7 0 1 1 6.7-9h1.8a4.5 4.5 0 1 1 0 9z"/>');
 
-// The shapes that index.html and the modules drew by themselves before they were gathered here.
 export const CALENDAR_SVG = icon("calendar", '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>');
 export const TASK_SVG = icon("task", '<rect x="4" y="4" width="16" height="16" rx="4"/><path d="M8.5 12.5l2.5 2.5 4.5-5"/>');
 export const DEVELOP_SVG = icon("develop", '<path d="m18 16 4-4-4-4M6 8l-4 4 4 4M14.5 4l-5 16"/>');
@@ -131,7 +119,6 @@ export const ASK_SVG = icon("ask", '<path d="M2.992 16.342a2 2 0 0 1 .094 1.167l
 export const ACTIVITY_SVG = icon("activity", '<path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/>');
 export const HOME_SVG = icon("home", '<path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z"/>');
 export const UP_FOLDER_SVG = icon("up-folder", '<path d="M12 19V5"/><path d="M6 11l6-6 6 6"/>');
-// The tools of the rich editor.
 export const BOLD_SVG = icon("bold", '<path d="M7 5h6a3.5 3.5 0 0 1 0 7H7zM7 12h7a3.5 3.5 0 0 1 0 7H7z"/>');
 export const ITALIC_SVG = icon("italic", '<path d="M14 5h-4M14 19h-4M14 5l-4 14"/>');
 export const STRIKE_SVG = icon("strike", '<path d="M5 12h14M16 7a4 3 0 0 0-8 0c0 4 8 2 8 7a4 3 0 0 1-8 0"/>');
@@ -144,7 +131,6 @@ export const CODE_BLOCK_SVG = icon("code-block", '<rect x="4" y="5" width="16" h
 export const POPOUT_SVG = icon("popout", '<rect x="3" y="7" width="13" height="13" rx="2"/><path d="M10 3h11v11M21 3l-9 9"/>');
 export const PUSHPIN_SVG = icon("pushpin", '<path d="M9 4h6l-1 6 4 3H6l4-3-1-6zM12 13v7"/>');
 export const POPOUT_RESTORE_SVG = icon("popout-restore", '<rect x="8" y="4" width="13" height="16" rx="2"/><path d="M3 12h10M9 8l4 4-4 4"/>');
-// D-6: the toolbar of the SQL editor (run and format).
 export const PLAY_SVG = icon("play", '<path d="M7 5l12 7-12 7z"/>');
 export const FORMAT_SVG = icon("format", '<path d="M4 6h16M8 12h12M4 18h14"/>');
 export const FLAG_SVG = icon("flag", '<path d="M5 4v17"/><path d="M5 5h12l-2.5 4.5L17 14H5"/>');

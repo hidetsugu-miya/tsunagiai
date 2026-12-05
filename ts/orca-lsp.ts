@@ -1,9 +1,5 @@
-// The language server of the Orca screen (A-34): the state of the language servers of a worktree and their settings, shown in the file pane as one card for each language, and when they are started and stopped. A repository has one server for each language (a card each), and the language is the server's key in every command; a file whose language a server takes asks Rust for that server (`lsp_server_for`), which answers the language.
-// Rust starts, keeps and stops the processes (`lsp_start`, `lsp_restart`, `lsp_stop`), tells each change of their state (the event `lsp-status`), reads how the servers are started from the worktree (`lsp_launches`, once for all of them), finds the languages that the worktree has and the server of the app's table for each (`lsp_detect`) and saves the settings of the repository (`lsp_settings_set`); this module draws them and takes the presses.
-// A card of a language that the repository has a server of shows its state and the way it is started; the fields of the settings are opened only by 「手で直す」 of its menu. A language that the worktree has and the repository has no server of is a card of dotted line, where 「使う」 saves the server of the table with nothing replaced. 「使わない」 hides it while this worktree is shown.
-// A file opened in the editor starts the server that takes its language when the settings say 「自動で起動」 (`ensureServer`), unless the owner stopped it with 「止める」; a server this screen started is stopped when no tab of its worktree is open any more, or when Orca's list has not the worktree any more (`syncServers`). The container is started only by its button, never by itself. Nothing is kept outside memory here.
-// Claude Code sets the servers up (#976, #1247): the ✦ of the heading, and 「Claude に頼む」 of a language the worktree has and no server is found for, ask Rust to start a Claude tab in the work pane for the worktree that is shown (`lsp_claude_start`). The screen of the work pane follows the tab it answers (the callback `started`: it selects the tab, an old one when Rust answers it again); a refusal (a saved environment the owner has not agreed to) is the message of the card, or the line under the heading. The cards follow what Claude saves through the watch of the settings below.
-// While the part is shown, the settings are read at an interval, so that a change made elsewhere (`tsunagiai-mcp`, A-34) is drawn: the text that is being typed in and the fields that are open stay. The interval stops when the part is hidden, when another worktree is shown or when the project is gone from the list.
+// The container is started only by its button, never by itself.
+// The settings are read at an interval, so that a change made elsewhere (`tsunagiai-mcp`, A-34) is drawn; the text that is being typed in and the fields that are open stay.
 import type { LspFound } from "./bindings/LspFound";
 import type { LspLanguageLook } from "./bindings/LspLanguageLook";
 import type { LspLaunch } from "./bindings/LspLaunch";
@@ -20,7 +16,6 @@ import { invoke } from "./ipc.js";
 import { openMenu } from "./menu.js";
 import { logError, setNotice, showFailure } from "./error-card.js";
 
-// A worktree of a project, where it is (null: this machine).
 export interface LspPlace {
   target: string | null;
   project: string;
@@ -29,60 +24,43 @@ export interface LspPlace {
 
 const NOT_STARTED: LspStatus = { state: "stopped", reason: "notStarted" };
 const STATE_LABELS = { indexing: "索引中", running: "動作中", stopped: "停止中" };
-// How often the settings are read while the part is shown.
 const WATCH_MS = 2000;
 
-// What the screen is told: the settings of a project changed, so the files open in it look for their server again; and a Claude tab was started (or found again) for a worktree, which the work pane follows.
 let changed: (place: LspPlace) => void = () => {};
 let followed: (launched: OrcaStarted, target: string | null) => void = () => {};
 
-// A server of a worktree: its key is the language it takes.
 interface ServerPlace extends LspPlace {
   server: string;
 }
 
 const keyOf = (target: string | null, path: string, server: string) => JSON.stringify([target, path, server]);
 
-// The servers this screen asked to start, or found running: it stops them.
 const started = new Map<string, ServerPlace>();
-// The servers whose state is being looked at to be started (a second file opened meanwhile asks nothing more).
 const checking = new Set<string>();
-// The last state told of each server (a server that was not asked about is not started).
 const statuses = new Map<string, LspStatus>();
-// The servers that the owner stopped with 「止める」: a file opened later does not start them. The restart and the button of the container take them out.
 const halted = new Set<string>();
 
-// How a server is started in the worktree that is shown: what `lsp_launches` answered, or why it could not.
 interface Read {
   launch: LspLaunch | null;
   error: string | null;
 }
 
-// The worktree the pane shows (null: none, and the part is hidden), what was read for it, and what is on its way.
 let pane: LspPlace | null = null;
 let loaded = false;
-// Whether the part is shown (the pane shows the language server and a worktree): its messages are cards only while it is.
 let shown = false;
 let settings: LspRepoSettings | null = null;
-// How a language is drawn (read once): the title and the icon.
 let looks: Map<string, LspLanguageLook> | null = null;
-// The Hosts of this Mac's `~/.ssh/config`, read with the settings of a worktree of a saved environment (empty for this machine's).
 let sshHosts: string[] = [];
 const launches = new Map<string, Read>();
-// What the worktree has and the table gives a server for (null: not read, or it failed), and the languages whose card 「使わない」 hid while this worktree is shown.
 let found: LspFound[] | null = null;
 const dismissed = new Set<string>();
 let detecting = false;
-// The number of the last read of the languages: an older one that ends later is dropped.
 let detectSeq = 0;
-// The card whose fields 「手で直す」 opened (null: none), by its language.
 let editing: string | null = null;
-// The message of a save, a restart, a stop or a start of the container that failed, and the language of the card it belongs to (null: the heading).
 let note: { key: string | null; text: string } | null = null;
 let busy: "restart" | "container" | null = null;
-// Another worktree ends the reads of the old one.
 let generation = 0;
-// The saves, one after another: each takes the settings the one before it saved. `version` counts the settings that were taken, `pending` the saves that are not over.
+// The saves go one after another: each takes the settings the one before it saved.
 let saving: Promise<void> = Promise.resolve();
 let version = 0;
 let pending = 0;
@@ -100,14 +78,10 @@ const lookOf = (language: string): { title: string; icon: string | null } => {
 
 const methodOf = (launch: LspLaunch) => (launch.method === "compose" ? `compose の ${launch.service ?? ""}` : launch.method === "host" ? "ホスト" : "方法なし");
 const placeOf = (place: LspFound["place"]) => (place.kind === "compose" ? `compose の ${place.service}` : "ホスト");
-// The server that 「使う」 saves for a language found: the one of the table, with nothing replaced.
 const autoServer = (f: LspFound): LspServerSettings => ({ language: f.language, name: f.name, autoStart: true, command: null, mount: null, service: null });
-// The cards of the languages that the worktree has and the repository has no server of, unless 「使わない」 hid them. JavaScript has none while the repository has a server of TypeScript: that server takes its files too (`server_for`, #976), so a second process is not offered.
+// JavaScript has no card while the repository has a server of TypeScript: that server takes its files too (`server_for`, #976), so a second process is not offered.
 const foundCards = () => (found ?? []).filter((f) => savedServer(f.language) === null && !dismissed.has(f.language) && !(f.language === "javascript" && savedServer("typescript") !== null));
 
-// ---- drawing ----
-
-// The message of a card: the message of the last press that failed, else, for a server, the message of the stopped state and the message of the reading of the way that failed.
 function messageOf(language: string): string | null {
   if (note?.key === language) return note.text;
   if (savedServer(language) === null) return null;
@@ -116,9 +90,7 @@ function messageOf(language: string): string | null {
   return launches.get(language)?.error ?? null;
 }
 
-// The cards of the messages (A-28): one for each language card, "orca-lsp:{language}", and "orca-lsp:heading" for a message that no card holds (a read of the settings that failed, a press of the heading). They are made while the part is shown and taken off when it is not.
 const NOTICE_HEADING = "orca-lsp:heading";
-// The keys of the cards drawn now.
 let noticed = new Set<string>();
 
 function drawNote() {
@@ -137,7 +109,6 @@ function drawNote() {
   noticed = new Set(want.keys());
 }
 
-// The state of every card of a server and the buttons that depend on it. A card is not drawn again: only its words change.
 function drawState() {
   for (const root of $("orca-lsp-cards").querySelectorAll<HTMLElement>('.orca-lsp-card[data-kind="server"]')) {
     const language = root.dataset.name ?? "";
@@ -179,10 +150,8 @@ function row(label: string, forId: string | null, ...nodes: Node[]): HTMLElement
 
 const autoMark = () => tag("span", "chip", "自動");
 
-// The text of a field as a setting: none when it is empty.
 const textOf = (input: HTMLInputElement | HTMLSelectElement) => input.value.trim() || null;
 
-// The icon of a language (A-34): an SVG of JetBrains' that the app holds (src/vendor/jetbrains-icons/), drawn as an image of the same origin, else the line drawing of a server.
 function languageIcon(language: string): HTMLElement {
   const node = tag("span", "orca-lsp-ic");
   const { icon } = lookOf(language);
@@ -197,7 +166,6 @@ function languageIcon(language: string): HTMLElement {
   return node;
 }
 
-// The fields of the settings of a server, opened by 「手で直す」: the command and the path of the worktree in the server hold what was decided (the saved value, else the decided one) with the mark 「自動」 while nothing is saved.
 function body(server: LspServerSettings): HTMLElement {
   const key = server.language;
   const launch = launchOf(key);
@@ -254,7 +222,6 @@ function body(server: LspServerSettings): HTMLElement {
   const foot = tag("div", "orca-lsp-foot");
   foot.append(autoLabel, reset);
 
-  // The choice of the service is shown only when several services mount the worktree.
   box.append(...(candidates.length < 2 ? [] : [row("サービス", "orca-lsp-service", service)]), row("起動コマンド", "orca-lsp-command", commandBox), row("worktree", "orca-lsp-mount", mountBox), foot);
   return box;
 }
@@ -267,7 +234,6 @@ function containerButton(onclick: () => void): HTMLButtonElement {
   return container;
 }
 
-// The row with 「Claude に頼む」 of the card of a language that the worktree has and no server is found for.
 function askButton(language: string): HTMLElement {
   const ask = tag("button", "text-btn orca-lsp-ask", "Claude に頼む");
   ask.type = "button";
@@ -277,7 +243,6 @@ function askButton(language: string): HTMLElement {
   return actions;
 }
 
-// The card of a language that the repository has a server of.
 function card(server: LspServerSettings): HTMLElement {
   const key = server.language;
   const root = tag("div", "orca-lsp-card");
@@ -314,7 +279,6 @@ function card(server: LspServerSettings): HTMLElement {
   return root;
 }
 
-// The card of a language that the worktree has and the repository has no server of: dotted, with what the table gives.
 function foundCard(f: LspFound): HTMLElement {
   const root = tag("div", "orca-lsp-card");
   root.dataset.name = f.language;
@@ -354,7 +318,6 @@ function foundCard(f: LspFound): HTMLElement {
   return root;
 }
 
-// The field that has the focus in a card, with its text and selection, to be put back when the cards are drawn again.
 function focused(): { card: string; field: string; value: string; start: number | null; end: number | null } | null {
   const active = document.activeElement;
   if (!(active instanceof HTMLInputElement) || active.dataset.field === undefined) return null;
@@ -407,9 +370,6 @@ function draw() {
   drawCards();
 }
 
-// ---- reading ----
-
-// Reads how the servers of the languages `targets` are started in the worktree, in one read of the worktree (and, for the servers that `withStatus` names, not asked about yet, their state).
 async function readServers(targets: string[], mine: number, withStatus: (language: string) => boolean) {
   const here = pane;
   if (here === null || targets.length === 0) return;
@@ -429,7 +389,6 @@ async function readServers(targets: string[], mine: number, withStatus: (languag
   drawCards();
 }
 
-// Reads the languages that the worktree has and the server of the table for each (`lsp_detect`): when the part is shown, by the reload button, and after the ssh Host changed. The cards of the languages that the repository has no server of are drawn from it; a failure is the line under the heading.
 async function detect(mine: number) {
   const here = pane;
   if (here === null) return;
@@ -462,7 +421,6 @@ async function load() {
   try {
     read = await invoke("lsp_settings", { environment: here.target, project: here.project });
     if (mine !== generation) return;
-    // The list is read when the field is shown, which is for a saved environment only.
     const [hosts, all, states] = await Promise.all([
       here.target === null ? Promise.resolve([]) : invoke("ssh_hosts"),
       looks === null ? invoke("lsp_language_looks") : Promise.resolve([...looks.values()]),
@@ -489,7 +447,6 @@ async function load() {
   );
 }
 
-// Reads the settings again, and draws them when they are not the ones shown (a change made elsewhere).
 let reading = false;
 async function watch() {
   const here = pane;
@@ -523,9 +480,6 @@ async function watch() {
   );
 }
 
-// ---- saving ----
-
-// What a save changes: the ssh Host of the repository, a server (by its language), a server taken away, or a server added.
 interface Patch {
   sshHost?: string | null;
   server?: { language: string; change: Partial<LspServerSettings> };
@@ -533,7 +487,6 @@ interface Patch {
   add?: LspServerSettings;
 }
 
-// Stops what runs for the server of a language that was deleted, and drops what is known of it.
 async function forget(language: string) {
   const here = pane;
   if (here === null) return;
@@ -603,14 +556,10 @@ const queue = (task: () => Promise<void>) => {
   });
 };
 
-// A change of the fields of the server of `language`.
 const edit = (language: string, change: Partial<LspServerSettings>) => queue(() => saveNow({ server: { language, change } }));
 
 const removeServer = (language: string) => queue(() => saveNow({ remove: language }));
 
-// ---- Claude Code ----
-
-// Asks Rust to start Claude Code in the worktree that is shown, for `language` (null: every language of it), and hands the tab it answers to the screen. A refusal is the message of the card of that language, else the line under the heading.
 async function askClaude(language: string | null) {
   const here = pane;
   if (here === null) return;
@@ -631,9 +580,6 @@ async function askClaude(language: string | null) {
   drawNote();
 }
 
-// ---- starting and stopping ----
-
-// Starts the server of `place` and keeps what it answers; the later states come by the event.
 async function startServer(place: ServerPlace) {
   const key = keyOf(place.target, place.path, place.server);
   started.set(key, place);
@@ -641,7 +587,6 @@ async function startServer(place: ServerPlace) {
   statuses.set(key, await invoke("lsp_start", args(place)));
 }
 
-// Runs a press of a card (the restart, the start of the container): the buttons wait, and a failure is the note of the card.
 async function run(kind: "restart" | "container", language: string, action: (place: ServerPlace) => Promise<void>) {
   const here = serverPlace(language);
   if (here === null || busy !== null) return;
@@ -671,7 +616,6 @@ const restartServer = (language: string) =>
     statuses.set(key, await invoke("lsp_restart", args(place)));
   });
 
-// 「止める」: stops the server, and a file opened later does not start it (the restart does).
 async function stopServer(language: string) {
   const here = serverPlace(language);
   if (here === null) return;
@@ -695,7 +639,7 @@ const startContainer = (language: string) =>
     await startServer(place);
   });
 
-// A file of the worktree was opened (A-34) and `server` takes its language: that server is started when the settings say so, unless it is there already (running, or ended: an ended one is started by the restart or the container button, not by every file). A server found running is the screen's to stop.
+// An ended server is started by the restart or the container button, not by every file. A server found running is the screen's to stop.
 export async function ensureServer(place: LspPlace, server: string) {
   const here = { ...place, server };
   const key = keyOf(place.target, place.path, server);
@@ -714,7 +658,6 @@ export async function ensureServer(place: LspPlace, server: string) {
   if (pane?.target === place.target && pane?.path === place.path) drawState();
 }
 
-// Stops the servers this screen started whose worktree `gone` says is gone (no tab of it is open, or Orca's list has not the worktree).
 export function syncServers(gone: (target: string | null, path: string) => boolean) {
   for (const [key, place] of started) {
     if (!gone(place.target, place.path)) continue;
@@ -728,8 +671,6 @@ export function syncServers(gone: (target: string | null, path: string) => boole
   }
 }
 
-// ---- the pane ----
-
 function startWatch() {
   if (timer === null) timer = window.setInterval(() => void watch(), periodMs("lspSettings", WATCH_MS));
 }
@@ -739,20 +680,18 @@ function stopWatch() {
   timer = null;
 }
 
-// The Orca screen is left (or the work pane is not shown): nothing is read by the clock until the file pane is drawn again.
 export function pauseLsp() {
   stopWatch();
   shown = false;
   drawNote();
 }
 
-// Whether a question of the Command key may be sent to the server `server` of the worktree: not when it is known to be indexing or stopped (it can only refuse), and when nothing is known of it yet Rust says.
+// Not when it is known to be indexing or stopped (it can only refuse); when nothing is known of it yet Rust says.
 export function mayAsk(target: string | null, path: string, server: string) {
   const state = statuses.get(keyOf(target, path, server))?.state;
   return state === undefined || state === "running";
 }
 
-// Follows the file pane: the worktree it shows (null: none) and whether the language server is what it shows. The settings and the way of starting are read when the part is shown, for the worktree that is shown.
 export function syncLsp(next: LspPlace | null, visible: boolean) {
   shown = visible && next !== null;
   const same = next?.path === pane?.path && next?.target === pane?.target && next?.project === pane?.project;
@@ -785,7 +724,6 @@ export function initLsp(on: { changed: (place: LspPlace) => void; started: (laun
   $("orca-lsp-ask").innerHTML = CLAUDE_SVG;
   $("orca-lsp-ask").onclick = () => void askClaude(null);
   $("orca-lsp-reload").innerHTML = RELOAD_SVG;
-  // The reload finds the languages again, and shows the cards that 「使わない」 hid.
   $("orca-lsp-reload").onclick = () => {
     if (settings === null) return;
     dismissed.clear();

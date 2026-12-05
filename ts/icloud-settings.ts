@@ -1,5 +1,4 @@
-// The card of the iCloud tab of the settings screen (M-13): the iCloud accounts (`icloud_accounts`), each with its state (`icloud_check`) and the buttons that enter its password again or unlink it (`icloud_remove_account`),
-// and the form that adds an account (`icloud_add_account`). The App-specific password is never shown: the field is emptied as soon as it is read, and Rust keeps it in the keychain.
+// The App-specific password is never shown: the field is emptied as soon as it is read, and Rust keeps it in the keychain.
 import type { IcloudAccount } from "./bindings/IcloudAccount";
 import type { IcloudCheck } from "./bindings/IcloudCheck";
 import { $, tag } from "./dom.js";
@@ -12,9 +11,7 @@ import { itemRow } from "./settings.js";
 import { closeAccountTabs } from "./thread.js";
 import { logError, showFailure } from "./error-card.js";
 
-// The accounts as last read, or null until the first read.
 let accounts: IcloudAccount[] | null = null;
-// address -> what the last `icloud_check` said. An address with no entry is being asked.
 const checks = new Map<string, IcloudCheck>();
 // Only the latest read, and no read or check that began before an add or an unlink, may draw.
 let readSeq = 0;
@@ -71,7 +68,6 @@ async function remove(address: string) {
   }
   checks.delete(address);
   draw();
-  // As Google's removal does: the rows and the open thread of the account go, the sync stops asking about it, and the list is read again.
   for (const [key, r] of rows) {
     if (r.t.account !== address) continue;
     r.li.remove();
@@ -84,7 +80,6 @@ async function remove(address: string) {
   await load();
 }
 
-// Asks iCloud about the kept password of each account; a row says its state when its answer comes.
 function checkAll(seq: number) {
   for (const { address } of accounts ?? []) {
     invoke("icloud_check", { address }).then(
@@ -103,7 +98,6 @@ function checkAll(seq: number) {
   }
 }
 
-// Reads the accounts and asks iCloud about each: each time the iCloud tab is shown.
 export function showIcloudTab() {
   const seq = ++readSeq;
   invoke("icloud_accounts").then(
@@ -126,7 +120,6 @@ export function initIcloudTab() {
     const address = $<HTMLInputElement>("icloud-address");
     const password = $<HTMLInputElement>("icloud-password");
     const [typed, secret] = [address.value, password.value];
-    // The password is never shown: the field is emptied as soon as it is read.
     password.value = "";
     address.disabled = true;
     password.disabled = true;

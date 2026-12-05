@@ -1,5 +1,4 @@
-// The settings screen: a fixed left side pane with 13 vertical tabs for Google, iCloud (`ts/icloud-settings.ts`), the calendar (the day the week starts on), Todoist (whether it is connected), Slack, Notion (`ts/notion-settings.ts`), Claude, Antigravity (`ts/antigravity.ts`), 開発 (the tab `orca`: the card of the terminal colors `ts/orca-theme.ts`, that of the PCs with the server of A-33 `ts/formation-consent-settings.ts`, that of the pairing of this machine's Orca `ts/orca-pairing-settings.ts`), the menu (`ts/settings-menu.ts`: the order and the on and off of the sidebar's screens), the fonts (`ts/font-settings.ts`), the updater and the log (`ts/log-settings.ts`).
-// The fixed side pane holds the heading and vertical tabs while `#settings-main` scrolls. A token is never shown; Rust keeps it in the keychain.
+// A token is never shown.
 import type { HiddenChannel } from "./bindings/HiddenChannel";
 import type { SlackLoad } from "./bindings/SlackLoad";
 import type { Workspace } from "./bindings/Workspace";
@@ -31,11 +30,9 @@ let settingsSeq = 0;
 export const SETTINGS_TABS = ["google", "icloud", "calendar", "todoist", "slack", "notion", "claude", "antigravity", "orca", "menu", "font", "update", "log"] as const;
 export type SettingsTab = (typeof SETTINGS_TABS)[number];
 
-// The tab shown; the settings screen opens on Google unless the way in names another.
 let tab: SettingsTab = "google";
 export const settingsTab = () => tab;
 
-// Shows the panel of `name` alone, closes an open hint, and scrolls `#settings-main` to its top.
 export function selectSettingsTab(name: SettingsTab) {
   tab = name;
   for (const t of SETTINGS_TABS) {
@@ -48,24 +45,16 @@ export function selectSettingsTab(name: SettingsTab) {
   $("settings-main").scrollTop = 0;
   // The connection is asked about only once the Claude tab is shown.
   if (name === "claude") showClaudeTab();
-  // The local `agy` CLI status and AI usage launchd switches are read once the Antigravity tab is shown (A-53).
   if (name === "antigravity") showAntigravityTab();
-  // The PCs that the owner agreed to put tsunagiai-mcp on are read each time the Orca tab is shown (A-33).
   if (name === "orca") showConsentCard();
-  // Whether this machine's Orca is paired is read each time the tab is shown (A-12).
   if (name === "orca") showOrcaPairingCard();
-  // The workspaces are read each time the Notion tab is shown (N-1).
   if (name === "notion") showNotionTab();
-  // The accounts are read, and iCloud is asked about each one, each time the iCloud tab is shown (M-13).
   if (name === "icloud") showIcloudTab();
-  // The log is read each time the Log tab is shown.
   if (name === "log") showLogTab();
   // The tokens are asked about only once the Slack tab is shown.
   if (name === "slack" && workspaces.some((w) => !wsChecks.has(w.teamId))) drawWorkspaces(workspaces, settingsSeq);
 }
 
-// A connected service's row: avatar, name, a line under it, a state label (`status` is [class, text]) and buttons. `meta` is a string or a list of strings and nodes.
-// With `onHelp`, the state label and the line under the name are buttons that call it.
 export function itemRow({ avatar, name, meta, warn = false, status, actions = [], onHelp }: {
   avatar?: HTMLElement;
   name: string;
@@ -89,8 +78,6 @@ export function itemRow({ avatar, name, meta, warn = false, status, actions = []
   return row;
 }
 
-// What `slack_check` found about a workspace's token: usable, lacking scopes for reading messages, or not answered.
-// `optional` are the scopes the token lacks and can do without (the workspace stays usable).
 type Check = { state: "ok" | "noRead"; missing: string[]; optional: string[] } | { state: "error"; message: string };
 
 // teamId -> the last `slack_check` of that workspace's token. A redraw after an add or a removal reuses it,
@@ -118,7 +105,6 @@ function checkWorkspace(w: Workspace) {
 
 const WORKSPACE_STATUS: Record<Check["state"], [string, string]> = { ok: ["ok", "接続済み"], noRead: ["warn", "権限が不足"], error: ["warn", "確認できません"] };
 
-// `result` is the check's answer, or null while it is being asked.
 function workspaceRow(w: Workspace, result: Check | null) {
   const avatar = tag("span", "avatar", initials(w.team));
   avatar.style.background = avatarColor(w.team);
@@ -133,7 +119,6 @@ function workspaceRow(w: Workspace, result: Check | null) {
         forgetEmojiCatalogs();
         wsChecks.delete(w.teamId);
         renderWorkspaces(left);
-        // The channels kept off the list go with their workspace.
         loadHiddenCard();
       } catch (e) {
         showFailure("settings", e);
@@ -156,10 +141,8 @@ function workspaceRow(w: Workspace, result: Check | null) {
   });
 }
 
-// The workspaces as last drawn.
 let workspaces: Workspace[] = [];
 
-// Draws the workspaces, then asks Slack about each token that has not been asked: a row says why when its token is not usable.
 export function renderWorkspaces(list: Workspace[]) {
   const seq = ++settingsSeq;
   workspaces = list;
@@ -184,7 +167,7 @@ function drawWorkspaces(list: Workspace[], seq: number) {
   );
 }
 
-// The "一覧に出さないチャンネル" card: the channels kept off the Slack list, each with a button that puts it back. Only the latest read may draw.
+// Only the latest read may draw.
 let hiddenSeq = 0;
 
 function hiddenRow(h: HiddenChannel) {
@@ -226,7 +209,6 @@ async function loadHiddenCard() {
   if (seq === hiddenSeq) renderHiddenCard(list);
 }
 
-// The day the week starts on as the calendar card shows it; null until read.
 let calendarDay: number | null = null;
 
 function renderCalendarCard() {
@@ -274,7 +256,6 @@ async function loadCalendarCard() {
   renderCalendarCard();
 }
 
-// Whether Todoist has a token, as the Todoist card shows it; null until read.
 let todoistConnected: boolean | null = null;
 // Only the latest read, and no read that began before an unlink or a token save, may draw the card.
 let todoistSeq = 0;
@@ -338,7 +319,6 @@ export async function loadSettings() {
     return logError("settings", e);
   }
   if (seq !== settingsSeq) return;
-  // Opening the settings forgets the answers; the Slack tab asks about every token again.
   wsChecks.clear();
   renderWorkspaces(loaded.workspaces);
 }
@@ -348,7 +328,6 @@ export function initSettings() {
   initIcloudTab();
   initSentryCard();
   for (const t of SETTINGS_TABS) $(`settings-tab-${t}`).onclick = () => selectSettingsTab(t);
-  // Up and down move to the neighbour tab (the first and the last are neighbours), Home and End to the ends, and the focus goes with it.
   $("settings-tabs").onkeydown = (e) => {
     let next: SettingsTab;
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {

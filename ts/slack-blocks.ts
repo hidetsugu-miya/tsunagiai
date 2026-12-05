@@ -1,6 +1,5 @@
-// The blocks (Block Kit) and attachments of a Slack message in the thread (S-11), drawn from what Rust made of them (src-tauri/src/slack_blocks.rs).
-// Rust decides what is drawn and which addresses may be opened or fetched; this only builds the nodes. Every text is put in as text, and only its URLs become links (`linkify`).
-// An image is drawn only after the user asked for the images of its message; until then it is left out, and with no address (or when it could not be fetched) its description is drawn as text.
+// Rust decides what is drawn and which addresses may be opened or fetched. Every text is put in as text, never as markup (S-11).
+// An image is drawn only after the user asked for the images of its message.
 import type { RichBlock } from "./bindings/RichBlock";
 import type { ThreadAttachment } from "./bindings/ThreadAttachment";
 import type { ThreadBlock } from "./bindings/ThreadBlock";
@@ -11,13 +10,11 @@ import { OPEN_SVG } from "./icons.js";
 import { linkify } from "./mail-text.js";
 import { richNodes } from "./slack-rich.js";
 
-// `shown`: the images of this message were asked for. `uris`: the fetched images (data: URIs) by address.
 export interface ImageContext {
   shown: boolean;
   uris: ReadonlyMap<string, string>;
 }
 
-// An element with `text` in it as text, and its URLs as links.
 function linked<K extends "p" | "h3" | "b">(name: K, className: string, text: string) {
   const el = tag(name, className);
   el.append(...linkify(text));
@@ -26,7 +23,7 @@ function linked<K extends "p" | "h3" | "b">(name: K, className: string, text: st
 
 const paragraph = (text: string, className = "st-text") => linked("p", className, text);
 
-// A button is a link (Rust's navigation hook opens it in the default browser); Rust leaves out the ones with no address.
+// A button is a link, because Rust's navigation hook opens it in the default browser.
 function buttonNode(b: ThreadButton) {
   const link = tag("a", "text-btn", b.text);
   link.href = b.url;
@@ -34,7 +31,7 @@ function buttonNode(b: ThreadButton) {
   return link;
 }
 
-// What the app cannot press in a message (a button with no address, a menu) is not drawn; this link opens the message in Slack, where it works. Rust gives the address (`slackLink`) only when the message has such a part.
+// A part the app cannot press (a button with no address, a menu) works only in Slack, so this link opens the message there.
 export function slackLinkNode(url: string) {
   const row = tag("div", "st-acts");
   const link = tag("a", "text-btn", "Slack で操作する");
@@ -53,7 +50,6 @@ function imageNode(img: ThreadImage, ctx: ImageContext, className: string) {
     el.alt = img.alt;
     return el;
   }
-  // Waiting for the user's press: nothing yet. Otherwise the description stands in for the image.
   if (img.url && !ctx.shown) return null;
   return img.alt ? tag("span", "st-alt", img.alt) : null;
 }
@@ -120,7 +116,6 @@ export function blocksNode(blocks: ThreadBlock[], ctx: ImageContext) {
   return box;
 }
 
-// The folded text of an attachment (Rust cut it, `textShort`) and the button that swaps the whole text in for it.
 function foldedNodes(full: RichBlock[], short: RichBlock[]): Node[] {
   const shortNodes = richNodes(short);
   const more = tag("button", "text-btn st-more", "もっと表示する");

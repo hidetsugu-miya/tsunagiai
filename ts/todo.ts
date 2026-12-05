@@ -1,4 +1,3 @@
-// The Todo screen: which part it shows, loading and refreshing from Todoist, and the header's back button and the menu of the open task.
 import type { Offline } from "./bindings/Offline";
 import type { PopoutTab } from "./bindings/PopoutTab";
 import type { TaskItem } from "./bindings/TaskItem";
@@ -26,8 +25,7 @@ import { copyText } from "./view.js";
 
 const TODO_REFRESH_MS = 10 * 1000;
 
-// The page that holds the detail of one task and not the screen (the window of a task, T-11) gives these three, and then the modules of the detail (`todo-detail.ts`, `todo-write.ts`, `todo-comments.ts`) call them in place of the screen's:
-// draw what the data says, read the data again (true when a token is needed), and open another task (a window has no strip, so it opens none).
+// A window has no strip, so its `open` opens none (T-11).
 export interface TodoOwner {
   render: () => void;
   load: (quiet: boolean, withDone: boolean) => Promise<boolean>;
@@ -38,13 +36,12 @@ export function ownTodo(page: TodoOwner) {
   owner = page;
 }
 
-// The id the window of the task `id` has among the windows of the app (T-11).
 const windowOf = (id: string) => `todo:${id}`;
 
-// The right side is there while the task list is shown, and holds the tabs of the task details (T-10). The pane that hands the selected task to Orca (A-9) is in it too, under the detail.
+// The pane that hands the selected task to Orca (A-9) is in the side too, under the detail.
 let sideUsable = false;
 
-// The list of projects (A-23): `listOpen` is what the owner chose, held in memory only, so the screen is open again when the app starts; `tokenForm` is whether the token form is up, which has no list.
+// `listOpen` is held in memory only, so the screen is open again when the app starts. The token form has no list.
 let listOpen = true;
 let tokenForm = false;
 
@@ -56,7 +53,6 @@ const SIDE_MOST = 0.5;
 const SIDE_INITIAL = 0.5;
 const LYING_LEAST = 0.35;
 const LYING_MOST = 0.65;
-// The divider's width (`.split-bar`), which the right side leaves out of the tasks' column.
 const DIVIDER = 1;
 let below = false;
 let split: SplitHandle | undefined;
@@ -77,17 +73,15 @@ function layoutSide() {
   setBelow((width - projects - DIVIDER) * (1 - SIDE_INITIAL) < TASKS_MIN);
 }
 
-// Shows the list, or (closed) the button in the header that opens it again. The list's own button is in the list, so it goes with it.
+// The list's own button is in the list, so it goes with it.
 function layoutList() {
   $("projects").hidden = tokenForm || !listOpen;
   $("todo-list-toggle").hidden = tokenForm || listOpen;
   drawListToggle($("projects-toggle"), listOpen);
   drawListToggle($("todo-list-toggle"), listOpen);
-  // The list takes its width off the tasks' column, or gives it back.
   layoutSide();
 }
 
-// Closes the list or opens it again; the tasks take the width of a closed list.
 // The pressed button is hidden by it, so the focus goes on to the button that is shown now.
 function toggleList() {
   const focused = document.activeElement?.classList.contains("list-toggle") ?? false;
@@ -100,11 +94,9 @@ function layoutPanes() {
   const show = sideUsable && todoState.tabs.length > 0;
   $("todo-side").hidden = !show;
   $("todo-split").hidden = !show;
-  // While the side is hidden the column of the tasks takes the full width (or the full height under `below`, the CSS).
   $("todo").classList.toggle("side-off", !show);
 }
 
-// Which part the left of the Todo screen shows: the token form or the task list. The side, with the tabs, is shown with the list only.
 export function todoMode(mode: "token" | "list") {
   $("todo-token").hidden = mode !== "token";
   tokenForm = mode === "token";
@@ -112,7 +104,6 @@ export function todoMode(mode: "token" | "list") {
   $("todo-add").hidden = mode !== "list";
   $("todo-pending").hidden = mode !== "list";
   $("todo-list").hidden = mode !== "list";
-  // The search has no place in the token form.
   $("todo-search").hidden = mode === "token";
   sideUsable = mode === "list";
   layoutPanes();
@@ -126,7 +117,6 @@ export function todoMode(mode: "token" | "list") {
   if (moreMenu && (mode !== "list" || todoState.selected !== moreMenu.id)) closeMoreMenu();
 }
 
-// Shows the token form and forgets the content: a missing token, or one the settings screen just removed.
 export function showTokenForm() {
   // No reload is due: the form is what the screen shows now, and a load still in flight must not draw over it.
   cancelTodoReload();
@@ -147,7 +137,6 @@ export function showTokenForm() {
   if (currentScreen() === "todo") $("todo-token-input").focus();
 }
 
-// Opens the task `id` in a tab of the side and selects it, or selects the tab it has already (T-10). A row of a list, a subtask row and the parent chip of a detail do it.
 // A task that is in a window has no tab: the window is brought to the front instead (T-11).
 export function openTodoTab(id: string) {
   if (owner) return owner.open(id);
@@ -156,7 +145,6 @@ export function openTodoTab(id: string) {
   renderTodo();
 }
 
-// The strip of tabs of the side: a tab for each open task or draft (S-2), its title cut with an ellipsis and ×, the selected one marked as the tabs of the Orca work pane are.
 function drawTabs() {
   const focused = document.activeElement?.closest<HTMLElement>("#todo-tabs [data-tab]")?.dataset.tab;
   const nodes = todoState.tabs.map((id) => {
@@ -200,7 +188,6 @@ function drawTabs() {
   $("todo-tabs").querySelector<HTMLElement>('[aria-selected="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
 }
 
-// The side (T-10): shown while at least one tab is open; holds the strip of tabs and the detail or draft of the selected one.
 function renderSide() {
   layoutPanes();
   const id = todoState.selected;
@@ -222,7 +209,6 @@ function renderSide() {
   }
 }
 
-// The tab of the task `id` as a window of its own (T-11): the window shows the task as Todoist has it now, with the name of the tab as its title.
 const popoutOf = (id: string, title: string): PopoutTab => ({ tab: windowOf(id), project: "todo", title, status: "done", label: "", environment: null, files: null, content: { kind: "todo", id } });
 
 // Puts the tab of the task `id` in a window: it leaves the strip at once (its neighbour is selected, and what was typed in its description is dropped), and comes back when the window could not be made.
@@ -251,7 +237,6 @@ export function renderTodo() {
     return drawOrcaTodo();
   }
   if (!projectOf(todoState.view) && todoState.view !== "today" && todoState.view !== "inbox") todoState.view = "today";
-  // A task that is gone from the data (completed, deleted) loses its tab.
   pruneTabs();
   renderProjects();
   renderList();
@@ -263,7 +248,6 @@ export function renderTodo() {
 // The card that says the list is the last one fetched (A-28, `setNotice`): a warning, drawn while the Todo screen is shown.
 const NOTICE_OFFLINE = "todo:offline";
 
-// Says that the list is the last one fetched (`offline` is set by the backend), or takes the card off.
 function drawTodoNotice(offline: Offline | null | undefined) {
   let text = "";
   if (offline) {
@@ -273,7 +257,6 @@ function drawTodoNotice(offline: Offline | null | undefined) {
   setNotice(NOTICE_OFFLINE, text ? { text, warn: true } : null);
 }
 
-// Takes off the cards that belong to the Todo screen, with their ×, when another screen is shown (`setScreen` calls it for every other screen).
 export function clearTodoNotices() {
   setNotice(NOTICE_OFFLINE, null);
   clearCommentNotices();
@@ -282,8 +265,7 @@ export function clearTodoNotices() {
 // Consecutive timed refreshes that failed; the log gets one line at the third, as the inbox's sync does (M-7), so that an offline Mac does not fill it.
 let quietFails = 0;
 
-// Fetches the tasks and draws them. `quiet` is the timed refresh: it fetches nothing while a field is being typed in, and draws nothing when nothing changed.
-// Without `withDone` the backend reuses the completed tasks it fetched last, unless `doneStale` says it has none. Returns true when a token is needed (the token form is shown).
+// Without `withDone` the backend reuses the completed tasks it fetched last, unless `doneStale` says it has none.
 export async function loadTodo(quiet = false, withDone = true) {
   if (owner) return owner.load(quiet, withDone);
   if (quiet && (editingField() || todoState.writes)) return false;
@@ -326,7 +308,6 @@ export async function loadTodo(quiet = false, withDone = true) {
   return false;
 }
 
-// The menu of the selected tab's task, opened for task `id`: every item acts on that task, whatever is open when it is pressed.
 // Todoist cannot undo a delete, so 削除 asks twice: the first press changes its label, the second deletes.
 let moreMenu: { id: string; timer: number } | null = null;
 
@@ -395,7 +376,6 @@ function openMoreMenu() {
   menu.querySelector("button")!.focus();
 }
 
-// Draws the content the last run kept, on the sidebar's count and, if it is open, the Todo screen, while the first fetch is on its way.
 // A fetch that answered first, a missing token (no kept content) or a failed read leaves everything to the fetch. The kept content carries no offline notice.
 async function showKeptTodo() {
   let kept: Todo | null = null;
@@ -448,7 +428,7 @@ export async function ensureTodoData() {
   return true;
 }
 
-// Verifies a newly saved Todoist token by fetching the tasks: returns false when Todoist rejects it (`null`), else clears `countOff`, updates the held data and the sidebar's count, takes the token form away (the timed read skips while it is up, so the Orca screen's tasks would stop, A-49) and returns true.
+// Takes the token form away, because the timed read skips while it is up and the Orca screen's tasks would stop (A-49).
 export async function verifyTodoistToken(): Promise<boolean> {
   const seq = ++todoState.seq;
   const data = await invoke("todoist_load", { withDone: true });
@@ -467,7 +447,7 @@ export async function verifyTodoistToken(): Promise<boolean> {
   return true;
 }
 
-// The timed refresh, also when the window comes back. The backend asks Todoist for the changes only, so it is cheap; the completed tasks are fetched again only while `doneStale` is set.
+// The backend asks Todoist for the changes only, so it is cheap; the completed tasks are fetched again only while `doneStale` is set.
 // One at a time: while Todoist does not answer, the next rounds are skipped instead of piling up behind the backend's lock.
 let refreshingTodo = false;
 async function refreshTodo() {
@@ -488,7 +468,6 @@ async function refreshTodo() {
 
 export function initTodo() {
   initTodoPopout({
-    // The tab comes back at the end of the strip, selected; a task that Todoist no longer has comes back as nothing.
     restore: (id) => {
       if (!todoState.todo || !todoState.taskById.has(id)) return;
       openTab(id);
@@ -537,7 +516,6 @@ export function initTodo() {
     // Only a rejected token says so; a failed load (network, 5xx) shows its own error.
     if (await loadTodo()) showFailure("todo", "トークンを確認できませんでした。もう一度入力してください");
   };
-  // The reads run while Todo is on in the menu (A-50): the kept content and the first read for the count, the two clocks and the return of the window. Turning it off stops them, and turning it on starts them again.
   let clocks: number[] = [];
   whileOn(
     "todo",

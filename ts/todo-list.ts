@@ -1,4 +1,3 @@
-// The Todo screen's side list of projects and the task list: rows, the grip that moves a task to a project or under another task, the drag of a project, and the name edited in place.
 import type { MailRef } from "./bindings/MailRef";
 import type { HitSpan } from "./bindings/HitSpan";
 import type { ProjectItem } from "./bindings/ProjectItem";
@@ -33,21 +32,20 @@ function projectButton(view: string, icon: string, name: string, count: number) 
   b.append(tag("span", "name", name), tag("span", "count", String(count)));
   b.onclick = () => {
     todoState.view = view;
-    // Picking a list leaves the search (T-9); the tabs stay (T-10).
+    // The tabs stay (T-10).
     clearSearch();
     renderTodo();
   };
   return b;
 }
 
-// The places the project `p` may be moved to (T-8): the top level, then the projects `moveTargets` leaves. The pick makes it the last sub-project there.
 function movePlaces(p: ProjectItem) {
   const places: MenuItem[] = moveTargets(p).map((x) => ({ label: x.name, color: x.color, current: false, depth: x.depth, pick: () => void moveProject(p.id, x.id) }));
   if (p.parentId !== null) places.unshift({ label: "一番上の階層", color: "", icon: FOLDER_SVG, current: false, pick: () => void moveProject(p.id, null) });
   return places;
 }
 
-// The menu of a right press on the row of the project `p` (T-8): the items of what can be done to a project are listed here. 削除 asks first, as it cannot be undone.
+// 削除 asks first, as it cannot be undone.
 function openProjectActions(row: HTMLElement, p: ProjectItem, e: MouseEvent) {
   e.preventDefault();
   const at = { x: e.clientX, y: e.clientY };
@@ -66,7 +64,6 @@ function openProjectActions(row: HTMLElement, p: ProjectItem, e: MouseEvent) {
 export function renderProjects() {
   const todo = todoState.todo!;
   const inbox = inboxOf();
-  // One pass over the tasks counts what each list shows (the same tasks as viewTasks).
   const counts = new Map<string, number>();
   let today = 0;
   for (const t of todo.tasks) {
@@ -75,7 +72,6 @@ export function renderProjects() {
   }
   setTodoCount(todo.tasks);
   const parents = new Set(todo.projects.map((p) => p.parentId));
-  // The projects under a closed one, however deep.
   const hidden = new Set<string>();
   // The ids of the projects a project is nested under, for the toggle's animation.
   const under = new Map<string, string>();
@@ -135,7 +131,6 @@ function toggleButton(id: string, label: string, expanded: boolean, toggle: () =
   return b;
 }
 
-// The indent of a subtask row, and of the line that shows a drop at that depth.
 const INDENT = 28;
 const SLIDE = { duration: 180, easing: "ease" };
 // Clips the row to its shrinking height but not on the left, where a row's own toggle sits outside it (overflow: hidden would cut the toggle).
@@ -145,13 +140,11 @@ const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 // The toggles whose rows are sliding shut; a click on one meanwhile does nothing.
 const closing = new Set<string>();
 
-// The row's own size, which the slide grows to or shrinks from.
 function fullSize(el: Element) {
   const s = getComputedStyle(el);
   return { height: s.height, opacity: s.opacity, paddingTop: s.paddingTop, paddingBottom: s.paddingBottom, marginTop: s.marginTop, marginBottom: s.marginBottom, clipPath: CLIP };
 }
 
-// Slides the rows nested under `id` in and the chevron round, or out and back.
 function slide(box: HTMLElement, id: string, opening: boolean) {
   const key = CSS.escape(id);
   const rows = [...box.querySelectorAll(`[data-under~="${key}"]`)];
@@ -163,7 +156,6 @@ function slide(box: HTMLElement, id: string, opening: boolean) {
   box.querySelector(`.toggle[data-id="${key}"] svg`)!.animate(opening ? turn : turn.reverse(), { ...SLIDE, fill });
 }
 
-// Opens or closes what is nested under `id`: `change` sets the state and `redraw` draws an open.
 // An open draws first and slides the new rows in; a close slides the rows shut first, since the redraw takes them away.
 // A redraw from elsewhere meanwhile is harmless: the timer still ends the close, and the state is drawn once more.
 // The timer draws what the screen shows by then (the detail opened, or the token form with no data), not `redraw`.
@@ -198,7 +190,6 @@ export function checkBox(color: string, checked: boolean, label: string) {
   return box;
 }
 
-// The row of `t`, and under it, while `t` is open, the rows of its subtasks, each indented one step more. The "today" list is flat.
 function taskRows(t: TaskItem, showProject: boolean, accounts: Set<string | undefined>, under: string[] = []): HTMLElement[] {
   const li = taskRow(t, showProject, accounts);
   li.style.marginLeft = `${under.length * INDENT}px`;
@@ -214,7 +205,6 @@ function taskRows(t: TaskItem, showProject: boolean, accounts: Set<string | unde
   return open ? [li, ...subs.flatMap((s) => taskRows(s, showProject, accounts, [...under, t.id]))] : [li];
 }
 
-// A chip of the third line of a row: the icon and the text (or the nodes of a text with hits, `marked`).
 export function metaChip(cls: string, icon: string, text: string | Node[]) {
   const chip = tag("span", cls);
   chip.innerHTML = icon;
@@ -222,7 +212,7 @@ export function metaChip(cls: string, icon: string, text: string | Node[]) {
   return chip;
 }
 
-// `text` as nodes, the stretches `spans` (UTF-16 ranges in order and apart from each other, as Rust gives them, T-9) in `mark`.
+// `spans` are UTF-16 ranges, in order and apart from each other, as Rust gives them (T-9).
 function marked(text: string, spans: HitSpan[] = []): Node[] {
   const nodes: Node[] = [];
   let at = 0;
@@ -235,7 +225,6 @@ function marked(text: string, spans: HitSpan[] = []): Node[] {
   return nodes;
 }
 
-// The line of a description for the second line of a row, with the hits (`spans`, offsets in the whole description) that fall in it: the first line that is not empty,
 // or, in a search, the first line a hit is in, so that the row shows why it was found.
 export function descLine(description: string, spans: HitSpan[]) {
   let first: { text: string; spans: HitSpan[] } | undefined;
@@ -252,12 +241,10 @@ export function descLine(description: string, spans: HitSpan[]) {
   return first;
 }
 
-// `hit` is the result of a search for `t` (T-9): the words it hit are marked.
 function taskRow(t: TaskItem, showProject: boolean, accounts: Set<string | undefined>, hit?: TaskHit) {
   const mail = linkedMail(t, accounts);
   const li = tag("li", "task tall");
   li.dataset.id = t.id;
-  // The name of a task that has a tab is bold (T-10).
   li.classList.toggle("tabbed", todoState.tabs.includes(t.id));
   li.onclick = () => {
     // A drag that starts in the name field and ends elsewhere on the row clicks the row; the edit keeps it.
@@ -279,14 +266,13 @@ function taskRow(t: TaskItem, showProject: boolean, accounts: Set<string | undef
   const body = tag("div", "body");
   body.append(line);
   li.append(box, body, gripOf(li, t));
-  // The second line: the first line of the description, underlined when it is an address (it is not a link; the row opens the task).
+  // Underlined when it is an address, though it is not a link: the row opens the task.
   const first = descLine(t.description, hit?.description ?? []);
   if (first) {
     const desc = tag("div", `desc${/^https?:\/\//.test(first.text) ? " url" : ""}`);
     desc.append(...marked(first.text, first.spans));
     li.append(desc);
   }
-  // The third line: the due moment, labels, subtask count and, where a subtask belongs (in the "today" list; in a project it is nested under its parent), its parent; at the right end the project.
   const chips = tag("span", "chips");
   if (t.due) chips.append(metaChip(`due${t.bucket === "overdue" ? " over" : ""}`, DATE_SVG, dueLabel(t.due)));
   for (const [i, label] of t.labels.entries()) chips.append(metaChip("label", TAG_SVG, marked(label, hit?.labels[i])));
@@ -319,15 +305,12 @@ function taskRow(t: TaskItem, showProject: boolean, accounts: Set<string | undef
   return li;
 }
 
-// The project of the side list at `el` that the task `t` may be dropped on (not "today"; the project it is in only when it is a subtask, which then stands alone): null when it may not, undefined when `el` is not in the side list.
 function projectTarget(el: Element | null | undefined, t: TaskItem) {
   const proj = el?.closest<HTMLElement>("#projects .proj");
   if (!proj) return undefined;
   return proj.dataset.view !== "today" && (viewProjectId(proj.dataset.view!) !== t.projectId || t.parent) ? proj : null;
 }
 
-// What the task `t` may be dropped on at `el` when the list draws no line (the flat "今日" list, a search): a project in the side list (not "today"; the project it is in only when it is a subtask, which then stands alone),
-// or the row of another task it may become a subtask of.
 function dropTarget(el: Element | null | undefined, t: TaskItem) {
   const proj = projectTarget(el, t);
   if (proj !== undefined) return proj;
@@ -335,15 +318,12 @@ function dropTarget(el: Element | null | undefined, t: TaskItem) {
   return row && canMoveUnder(t, row.dataset.id!) ? row : null;
 }
 
-// The default mark of what a drop may land on: an element gets `drop`.
 const markDrop = (next: object | null, prev: object | null) => {
   (prev as HTMLElement | null)?.classList.remove("drop");
   (next as HTMLElement | null)?.classList.add("drop");
 };
 
-// A drag that the press `e` on `anchor` may become, by pointer events, not HTML5 drag and drop, which clashes with the window's file drop (T-2, T-8).
-// `row` is the row dragged (it gets `dragging`), `find` says what a drop may land on at an element and the pointer (null: nothing), `show` marks it while the pointer is over it (by default an element gets `drop`), and `drop` runs once when the drag ends: with what the pointer was released over, or null.
-// A press that hardly moves is not a drag: `drop` does not run, and the click goes on as it was.
+// Pointer events, not HTML5 drag and drop, which clashes with the window's file drop (T-2, T-8).
 function pressDrag<T extends object>(
   e: PointerEvent,
   anchor: HTMLElement,
@@ -406,11 +386,8 @@ function pressDrag<T extends object>(
   document.addEventListener("keydown", onKey);
 }
 
-// What a drag of the task `t` in a project's list or in a detail's subtasks lands on: a project of the side list, or a place among the rows, with where its line is drawn (T-2, T-6).
 type ListDrop = HTMLElement | (Place & { left: number; right: number; top: number });
 
-// The place among the rows at the pointer `e` over `el`: the gap at the nearer edge of the row under it (or at its height, over the indent left of it), at the depth that its x is nearest to among the depths the gap offers (`placesAt`).
-// The rows are the list's, or, with `root` (the task of the open detail), its open subtasks, which are all at depth 0 (a done one has no place to be dropped at). Its line starts at the indent of that depth, from the left of the rows.
 function placeAt(el: Element | null | undefined, e: PointerEvent, t: TaskItem, root?: TaskItem): ListDrop | null {
   const [rowQuery, boxQuery] = root ? ["#todo-detail .subs li.task[data-id]:not(.done)", "#todo-detail .subs"] : ["#todo-list li.task", "#todo-list"];
   const rows = [...document.querySelectorAll<HTMLElement>(rowQuery)];
@@ -431,7 +408,6 @@ function placeAt(el: Element | null | undefined, e: PointerEvent, t: TaskItem, r
 // The line of the place a drop would land at (T-2), in the page, not in the list, which a redraw would empty.
 let dropLine: HTMLElement | null = null;
 
-// Marks what a drag of a row of the list lands on: the project gets `drop`, a place gets the line.
 function showListDrop(next: ListDrop | null, prev: ListDrop | null) {
   if (prev instanceof HTMLElement) prev.classList.remove("drop");
   if (next instanceof HTMLElement) next.classList.add("drop");
@@ -446,8 +422,6 @@ function showListDrop(next: ListDrop | null, prev: ListDrop | null) {
   dropLine.style.width = `${next.right - next.left}px`;
 }
 
-// The grip at a row's left edge: drag it onto a project in the side list to move the task there, or, in a project's list and among the subtasks of a detail (`root` is its task), to a line between rows, which puts it there (T-2, T-6).
-// The flat "今日" list and a search have no order of a project to draw: there the row under the pointer is marked, and a drop makes the task its subtask.
 export function gripOf(li: HTMLElement, t: TaskItem, root?: TaskItem) {
   const grip = tag("span", "grip");
   grip.setAttribute("role", "img");
@@ -469,7 +443,6 @@ export function gripOf(li: HTMLElement, t: TaskItem, root?: TaskItem) {
       };
       pressDrag(e, grip, t.content, li, find, (target) => {
         last = null;
-        // A project of the side list has a `data-view`.
         if (target instanceof HTMLElement) {
           const projectId = viewProjectId(target.dataset.view!);
           if (projectId) moveTask(t.id, projectId);
@@ -492,14 +465,12 @@ export function gripOf(li: HTMLElement, t: TaskItem, root?: TaskItem) {
   return grip;
 }
 
-// What the project `p` may be dropped on at `el` (T-8): a project of `places` (the IDs `moveTargets` leaves, as in the "移動" menu), or the heading "プロジェクト" for the top level (not for a project that is there already).
 function projectDropTarget(el: Element | null | undefined, p: ProjectItem, places: Set<string>) {
   const proj = el?.closest<HTMLElement>("#projects .proj");
   if (proj) return places.has(proj.dataset.view!) ? proj : null;
   return p.parentId === null ? null : (el?.closest<HTMLElement>("#projects h3") ?? null);
 }
 
-// Makes the button of the project `p` the handle of a drag (T-8): drop it on a project to make it that project's last sub-project, or on the heading "プロジェクト" for the last of the top level.
 // The whole button is the handle, with no grip: the row has no room for one beside the name, the count and the toggle, and a press that moves less than 4px stays the click that opens the project.
 // The press is not cancelled (no preventDefault), so the focus and that click are as before; the right press is not taken, and opens the menu as before.
 function projectDrag(button: HTMLElement, line: HTMLElement, p: ProjectItem) {
@@ -520,7 +491,6 @@ function projectDrag(button: HTMLElement, line: HTMLElement, p: ProjectItem) {
   };
 }
 
-// Turns a row's name into a text field: Enter or leaving the field saves, Escape puts the name back.
 function editRowName(name: HTMLElement, t: TaskItem) {
   const input = tag("input", "row-edit");
   input.value = t.content;
@@ -548,7 +518,6 @@ function editRowName(name: HTMLElement, t: TaskItem) {
   input.select();
 }
 
-// The results of a search (T-9) in place of the list: the count, then a row for each task of every project, in the form of the "today" list (the project at the right end), the words hit marked.
 // A row is drawn from the task as it is now, so a change made on the screen shows before the search is made again;
 // a task that is no longer there (completed or deleted here) has no row, and is not counted.
 function renderResults() {
@@ -583,7 +552,6 @@ export function renderList() {
   $("todo-list").replaceChildren(...(parts.length ? parts : [tag("p", "todo-empty", "タスクはありません")]));
 }
 
-// Opens the thread of a task's mail link in the mail screen (or focuses its popout window if open, M-15).
 export async function openMailFromTodo({ account, threadId }: MailRef) {
   if (focusMailPopout(account, threadId)) return;
   setScreen("mail");

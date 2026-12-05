@@ -1,20 +1,15 @@
-// The owner's consent to put `tsunagiai-mcp` on the PC of a saved environment (A-33, #893): one for each PC. The consent is Rust's (`formation_consents`: the PCs whose server is placed and pinned); this module asks for it in a dialog when a PC has none, and `formation_consent` puts the program there.
 import { tag } from "./dom.js";
 import { invoke } from "./ipc.js";
 import { closeMenu, showMenu } from "./menu.js";
 import { showFailure } from "./error-card.js";
 
-// The environment of this Mac: it needs no consent.
 const LOCAL = "local";
-// The port the server listens on (`formation_server::PORT`), told to the owner in the dialog.
 const PORT = 47823;
 
-// Whether the PC of `environment` has the owner's consent.
 async function agreed(environment: string): Promise<boolean> {
   return (await invoke("formation_consents")).some((c) => c.environment === environment);
 }
 
-// The dialog under `anchor` (it replaces the menu that is open there). Resolves true once the owner agreed and Rust put the program on the PC; false when the owner declines, or closes the dialog some other way (Escape, a press elsewhere). A failure of the placement shows its words and keeps the dialog, so that the owner can agree again or decline.
 function openConsentDialog(anchor: Element, environment: string): Promise<boolean> {
   const pop = tag("div", "menu formation-new-pop formation-consent-pop");
   pop.setAttribute("role", "dialog");
@@ -77,7 +72,6 @@ function openConsentDialog(anchor: Element, environment: string): Promise<boolea
   });
 }
 
-// Resolves true when the PC of `environment` has the owner's consent, asking for it in a dialog under `anchor` when it has none. This Mac needs none. False when the owner declines, and when the consents cannot be read (their words are shown).
 export async function ensureConsent(anchor: Element, environment: string): Promise<boolean> {
   if (environment === LOCAL) return true;
   try {

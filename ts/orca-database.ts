@@ -1,8 +1,4 @@
-// The database part of the file pane of the Orca screen (A-43): the connections of the database screen (D-1) as the tree of D-3, in the fourth part of the pane. A press on a connection opens it (`database_connect`) and lists its databases, a press on a database lists its tables (`database_tables`), as the side menu of the database screen does; the tree is drawn by the same module (database-side.ts). A press on a table selects its row and opens it as a tab of the work pane.
-// This module holds the list that `database_profiles` last answered and what each connection has opened here; the database screen holds its own (database.ts), and the two share only Rust's sessions (a connection opened in one is open in the other, and a press here reads again). The menus have no edit and no delete (the edit pane belongs to the database screen).
-// The list and the open connections (`database_connections`) are read each time the part is shown, and nothing is read at an interval.
-// The favorite tables of the project the screen follows (A-52, #1540) are read with them (`database_favorites`), and again when the project changes while the part is shown (`syncOrcaDatabasePlace`, told by the screen); they are drawn above the tree (database-side.ts), and a press on one connects when it must and opens its table as a tab. No project, no section.
-// A press on a table, and 「新規クエリ」 of a database, open a tab of the work pane (A-43, orca-database-tabs.ts), which the screen makes (`hooks`); a connection that is disconnected, deleted from the list or closed by Rust takes its tabs with it (`gone`).
+// The database screen holds its own list (database.ts): the two share only Rust's sessions (a connection opened in one is open in the other, and a press here reads again).
 import type { DatabaseFavorite } from "./bindings/DatabaseFavorite";
 import type { DatabaseProfileView } from "./bindings/DatabaseProfileView";
 import type { DatabaseScriptOutput } from "./bindings/DatabaseScriptOutput";
@@ -19,19 +15,16 @@ interface DatabaseState {
   tables: string[];
 }
 
-// What a connection has opened here. It is dropped when the connection is closed or gone from the list.
 interface ConnectionState {
   expanded: boolean;
   connected: boolean;
   loading: boolean;
-  // The last line of the output of the connection's script while it opens (D-3, #1027), or none.
   output: string | null;
   error: string | null;
   databases: string[];
   byName: Map<string, DatabaseState>;
 }
 
-// What the screen does for the part: opens the tab of a table or the SQL tab of a database in the work pane, and closes the tabs of a connection that is not open any more.
 interface Handlers {
   table: (profile: DatabaseProfileView, database: string, table: string) => void;
   query: (profile: DatabaseProfileView, database: string) => void;
@@ -39,7 +32,6 @@ interface Handlers {
 }
 let hooks: Handlers = { table: () => {}, query: () => {}, gone: () => {} };
 
-// The project whose favorites the part shows: where it is (null: this machine) and its key; null while none is selected.
 export interface FavoritePlace {
   environment: string | null;
   project: string;
@@ -54,11 +46,9 @@ let favApplied = 0;
 let profiles: DatabaseProfileView[] = [];
 let selected: Selected | null = null;
 const connections = new Map<string, ConnectionState>();
-// The connections whose disconnect is on its way: a press on them waits.
 const closing = new Set<string>();
 // The newest read of the list: an older one that ends later is dropped.
 let loadSeq = 0;
-// Whether the part is shown (the pane shown with this part chosen).
 let on = false;
 
 const emptyConnection = (): ConnectionState => ({ expanded: false, connected: false, loading: false, output: null, error: null, databases: [], byName: new Map() });
@@ -109,7 +99,6 @@ function applyFavorites(at: FavoritePlace, seq: number, list: DatabaseFavorite[]
   draw();
 }
 
-// Reads the favorites of the project that the screen follows. A failure (a file that cannot be read) shows none and goes to the log; the next change says why on a card.
 async function readFavorites() {
   const at = place;
   if (at === null) return;
@@ -153,7 +142,6 @@ async function read() {
   }
 }
 
-// Closes the trees of the connections that Rust no longer holds open (a stream that broke); answers the ids dropped.
 async function dropClosed(): Promise<string[]> {
   let open: string[];
   try {
@@ -171,14 +159,12 @@ async function dropClosed(): Promise<string[]> {
   return dropped;
 }
 
-// A read of a tab of the work pane showed the stream of the connection broken: when Rust closed it, its tree closes and says why, and its tabs close.
 export async function lostConnection(id: string, error: string) {
   if (!(await dropClosed()).includes(id)) return;
   connections.set(id, { ...emptyConnection(), expanded: true, error });
   draw();
 }
 
-// Opens the connection (when it is not open) and reads its databases.
 async function openConnection(profile: DatabaseProfileView) {
   const c = connections.get(profile.id) ?? emptyConnection();
   connections.set(profile.id, c);
@@ -238,7 +224,6 @@ async function openDatabase(profile: DatabaseProfileView, c: ConnectionState, na
 }
 
 const actions: SideActions = {
-  // A row that is closed opens (and is read again); one that is open closes and stays connected; one that failed tries again; one that is being read waits.
   pressConnection: (profile) => {
     selected = { id: profile.id, database: null, table: null };
     const c = connections.get(profile.id);
@@ -261,13 +246,11 @@ const actions: SideActions = {
     }
     void openDatabase(profile, c, name);
   },
-  // The table opens as a tab of the work pane.
   pressTable: (profile, database, table) => {
     selected = { id: profile.id, database, table };
     draw();
     hooks.table(profile, database, table);
   },
-  // A favorite opens its table as a tab (A-52): a connection that is not open is opened first (a failure is the card of the connection, as for its row, and nothing opens), one that is being read or whose disconnect is on its way only selects the row.
   pressFavorite: async (profile, database, table) => {
     selected = { id: profile.id, database, table };
     const c = connections.get(profile.id);
@@ -279,7 +262,6 @@ const actions: SideActions = {
     draw();
     hooks.table(profile, database, table);
   },
-  // The table is added to the favorites of the project, or taken off (A-52): what Rust saved is drawn, and a refusal is a card.
   favorite: async (profile, database, table, add) => {
     const at = place;
     if (at === null) return;
@@ -290,13 +272,11 @@ const actions: SideActions = {
       showFailure("orca-database", e);
     }
   },
-  // The SQL of the database opens as a tab of the work pane.
   newQuery: (profile, database) => {
     selected = { id: profile.id, database, table: null };
     draw();
     hooks.query(profile, database);
   },
-  // The tree of the database closes and the connection stays.
   closeDatabase: (profile, database) => {
     const d = connections.get(profile.id)?.byName.get(database);
     if (d) d.expanded = false;
@@ -318,7 +298,6 @@ const actions: SideActions = {
   },
 };
 
-// Told which project the screen follows (null: none selected): its favorites are read when the part is shown, and at once when the project changes while it is.
 export function syncOrcaDatabasePlace(next: FavoritePlace | null) {
   if (samePlace(place, next)) return;
   place = next;
@@ -328,7 +307,6 @@ export function syncOrcaDatabasePlace(next: FavoritePlace | null) {
   draw();
 }
 
-// Told whether the part is shown: it reads the connections when it comes to be shown.
 export function syncOrcaDatabase(shown: boolean) {
   if (shown && !on) void read();
   on = shown;
@@ -338,7 +316,6 @@ export function initOrcaDatabase(handlers: Handlers) {
   hooks = handlers;
   // A read of the tables for the completion failed (D-6): a connection that Rust closed with it closes its tree here as a read of a tab shows it lost.
   onSchemaFailed((id, error) => void lostConnection(id, error));
-  // Rust tells each line that the script of a connection writes while the connection opens (D-3). A line for a connection that is not opening here is dropped.
   window.__TAURI__.event.listen<DatabaseScriptOutput>("database-script-output", ({ payload }) => {
     const c = connections.get(payload.id);
     if (c === undefined || !c.loading) return;

@@ -1,8 +1,6 @@
-// The Jira ticket tab of the work pane of the Orca screen (J-2, #871): a ticket of the list in the right pane (orca-jira.ts), opened by a press as a tab like the tab of a diff (A-24). The body is the ticket's key (with its parent's), its summary, its description and its comments, and the right column holds its status, assignee, sprint, priority, labels and parent; it only shows them.
-// The right column changes the status, the assignee, the priority and the sprint (#872): the value is a button that opens a menu of what Jira allows (the options are asked when it is pressed), the chosen value is shown at once, and when Jira refuses the old one is put back and the reason is shown as a card (A-28). The rows of the list in the right pane take the new value (orca-jira.ts).
-// The description is edited in the rich Markdown editor of A-26 (#873): a pencil beside it opens the editor with the Markdown it was read as, and 「保存」 sends that Markdown and the Markdown the editor started from to Rust (`jira_set_description`), which puts it back into the ADF that Jira holds so that what Markdown cannot say stays. A comment is added from a second editor under the comments (`jira_add_comment`). When Jira refuses, the typing stays in its editor and the reason is shown as a card (A-28).
-// The tab of a new ticket (#874): the same tab, with an empty key and the form of `NewTicket` in place of the ticket. The form asks for the projects (`jira_projects`), the issue types of the chosen project (`jira_issue_types`) and the sprints of the board of the list (`jira_sprints`) when the tab is opened and by 「読み直す」, and 「作る」 sends them with the summary and the description (`jira_create_issue`). When Jira has made the ticket the tab becomes the ticket's tab (its key, read at once), the screen selects it and the list reads its sections again; when Jira refuses, a card shows the reason (A-28) and the form keeps what was typed.
-// The tabs are kept in memory only, by target and project, as the tabs of the files and the diffs are (their ids are `jira:{n}`), and each reads and writes through the connection of its project (`at`: the target and the project go to every command, #1394). Rust reads the ticket (`jira_issue`) and gives the description and the comments as Markdown (read from Jira's ADF), which the page draws through `markdownHtml` (it keeps only what a Todoist comment may keep). A ticket is read when its tab is opened and again by the button 「読み直す」, never by the clock; a read that ends after its tab was closed, or after a newer read began, is dropped.
+// `jira_set_description` gets the Markdown and the Markdown the editor started from, and puts it back into the ADF that Jira holds, so that what Markdown cannot say stays.
+// The description and the comments are drawn through `markdownHtml`, which keeps only what a Todoist comment may keep.
+// A ticket is read when its tab is opened and by 「読み直す」, never by the clock.
 import type { JiraCreated } from "./bindings/JiraCreated";
 import type { JiraIssueDetail } from "./bindings/JiraIssueDetail";
 import type { JiraIssueType } from "./bindings/JiraIssueType";
@@ -17,12 +15,10 @@ import { applyJiraChange, reloadJiraSections } from "./orca-jira.js";
 import { createRichEditor, type RichEditor } from "./rich-editor.js";
 import { markdownHtml } from "./todo-data.js";
 
-// The form of a new ticket. `typing` is true while the issue types of the chosen project are read.
 interface NewTicket {
   projects: JiraProject[];
   types: JiraIssueType[];
   sprints: JiraSprint[];
-  // Jira's refusal of the sprints of the board (a team-managed board with its sprints off), a warning card (A-28); null when they were read.
   sprintNote: string | null;
   typing: boolean;
   projectId: string;
@@ -41,28 +37,21 @@ export interface JiraTab {
   id: string;
   target: string | null;
   project: string;
-  // The ticket's key, or "" for the tab of a new ticket (`fresh`).
   key: string;
   fresh: NewTicket | null;
-  // The board of the list that the ticket was opened from: the sprints it can be moved to are the board's.
   boardId: number;
   phase: "loading" | "ready" | "failed";
   issue: JiraIssueDetail | null;
   error: string | null;
-  // A change is on its way to Jira: the values cannot be changed again, and the ticket is not read, until it ends.
   writing: boolean;
-  // The description is being edited: its editor is shown in place of the text, and `base` is the Markdown it started from (what `jira_set_description` checks Jira's description against).
+  // `base` is what `jira_set_description` checks Jira's description against.
   editing: boolean;
   base: string;
   describe: RichEditor | null;
-  // The field of a new comment is shown.
   commenting: boolean;
   comment: RichEditor | null;
-  // The button that adds the comment, off while the field holds no text.
   commentSubmit: HTMLButtonElement | null;
-  // Counts the reads, so that an answer of an older one than the last is dropped.
   seq: number;
-  // The scroll of the body, which a tab taken out of the page and put back keeps.
   scroll: number;
   el: HTMLElement;
   head: HTMLElement;
@@ -73,7 +62,6 @@ export interface JiraTab {
 const tabs = new Map<string, JiraTab>();
 let lastId = 0;
 
-// The connection of a tab is the one of the project it was opened in (J-2, #1394): every command takes its environment and project.
 const at = (t: JiraTab) => ({ environment: t.target, project: t.project });
 
 function pending() {
@@ -82,7 +70,6 @@ function pending() {
   return row;
 }
 
-// A line of the right column: its name and its value, which is `none` in gray when there is nothing. With `edit` the value is a button that calls it.
 function sideRow(name: string, value: Node | string | null, none: string, edit?: { enabled: boolean; open: (anchor: HTMLButtonElement) => void }) {
   const row = tag("div", "orca-jira-side-row");
   const text = edit ? tag("button", "orca-jira-side-value orca-jira-edit") : tag("div", "orca-jira-side-value");
@@ -105,11 +92,9 @@ function markdownNode(markdown: string) {
   return node;
 }
 
-// Colors of the status category in a menu of statuses, as the labels have them.
 const CATEGORY_COLOR: Record<string, string> = { new: "var(--effort-low)", indeterminate: "var(--codex-fg)", done: "var(--accent-text)" };
 const NONE_ITEM = { label: "選べるものがありません", color: "transparent", current: false, disabled: true, pick: () => {} };
 
-// Changes fields of the ticket: the new values are shown at once and Jira is asked; when it refuses, the old values come back and the reason is shown as a card (A-28). `after` runs when Jira has taken it.
 async function write(t: JiraTab, patch: Partial<JiraIssueDetail>, call: () => Promise<unknown>, after: () => unknown) {
   const before = t.issue;
   if (before === null || t.writing) return;
@@ -129,7 +114,6 @@ async function write(t: JiraTab, patch: Partial<JiraIssueDetail>, call: () => Pr
   after();
 }
 
-// Asks for the options of a field when its button is pressed and opens them as a menu under it; a failure is a card and no menu.
 async function menuOf<T>(anchor: HTMLButtonElement, load: () => Promise<T[]>, item: (option: T) => { label: string; color: string; current: boolean; pick: () => unknown }, first: { label: string; current: boolean; pick: () => unknown }[] = [], search?: string) {
   anchor.disabled = true;
   let options: T[];
@@ -225,7 +209,6 @@ function commentEditor(t: JiraTab) {
   return t.comment;
 }
 
-// Opens the editor on the description, and fills it once Milkdown is read.
 async function startEdit(t: JiraTab) {
   const issue = t.issue;
   if (issue === null || t.writing || t.editing) return;
@@ -252,7 +235,6 @@ function dropRead(t: JiraTab) {
   if (t.phase === "loading") t.phase = "ready";
 }
 
-// Sends the description of the editor. The ticket keeps the description it had until Jira has taken the new one; when Jira refuses, the typing stays in the editor.
 async function saveDescription(t: JiraTab) {
   const editor = t.describe;
   const issue = t.issue;
@@ -290,7 +272,6 @@ async function startComment(t: JiraTab) {
   editor.focus();
 }
 
-// Adds the comment of the field under the others. When Jira refuses, the text stays in the field.
 async function addComment(t: JiraTab) {
   const editor = t.comment;
   const issue = t.issue;
@@ -313,7 +294,6 @@ async function addComment(t: JiraTab) {
   draw(t);
 }
 
-// The description: its text with the pencil that opens the editor, or the editor with its buttons.
 function descriptionNode(t: JiraTab, issue: JiraIssueDetail) {
   const box = tag("div", "orca-jira-desc");
   if (t.editing && t.describe !== null) {
@@ -334,7 +314,6 @@ function descriptionNode(t: JiraTab, issue: JiraIssueDetail) {
   return box;
 }
 
-// Under the comments: the button that opens the field of a new comment, or the field with its buttons.
 function commentForm(t: JiraTab) {
   const form = tag("div", "orca-jira-comment-form");
   if (t.commenting && t.comment !== null) {
@@ -388,11 +367,9 @@ function mainNode(t: JiraTab, issue: JiraIssueDetail) {
   return main;
 }
 
-// The cards of a tab (A-28): the failure of a read, a warning for the sprints of a new ticket. Each is made while the tab holds it, and goes when the tab holds none or is closed.
 const noticeKey = (t: JiraTab) => `orca-jira:tab-${t.id}`;
 const drawFailure = (t: JiraTab) => setNotice(noticeKey(t), t.phase === "failed" && t.error !== null ? { text: t.error, actions: [{ label: "再読み込み", run: () => void read(t) }] } : null);
 
-// Draws the heading, and the body: the ticket, or a row that waits for the first read; the reason it could not be read is a card.
 function draw(t: JiraTab) {
   if (t.fresh !== null) return drawNew(t, t.fresh);
   setNotice(`${noticeKey(t)}:sprints`, null);
@@ -405,7 +382,6 @@ function draw(t: JiraTab) {
   t.body.scrollTop = t.scroll;
 }
 
-// Reads the ticket of the tab. The ticket that was shown stays while the new one is read; a failure drops it and shows its reason as a card (A-28).
 async function read(t: JiraTab) {
   // A change that is on its way holds the values of the tab; a read after it shows what Jira has by then.
   if (t.writing) return;
@@ -449,10 +425,8 @@ function create(target: string | null, project: string, key: string, boardId: nu
   return t;
 }
 
-// The title of the tab in the strip of the pane.
 export const jiraTitleOf = (t: JiraTab) => (t.key === "" ? "新しいチケット" : t.key);
 
-// Told when a new ticket was made, so that the screen selects its tab.
 let created: (t: JiraTab) => void = () => {};
 export function initJiraTab(on: { created: (t: JiraTab) => void }) {
   created = on.created;
@@ -471,7 +445,6 @@ function select(label: string, onchange: (value: string) => void) {
   return node;
 }
 
-// Fills a select with `options` ([value, text]) when they are not the ones it has, and chooses `value`.
 function fillSelect(node: HTMLSelectElement, options: [string, string][], value: string) {
   const key = JSON.stringify(options);
   if (node.dataset.options !== key) {
@@ -530,7 +503,6 @@ function newTicket(t: JiraTab): NewTicket {
   const picks = tag("div", "orca-jira-new-picks");
   picks.append(field("プロジェクト", f.project), field("種類", f.kind), field("スプリント", f.sprint));
   form.append(picks, field("件名", summary), field("説明", describe.el), bar);
-  // Milkdown is read the first time an editor is made; the button waits for it.
   describe
     .ensure()
     .then(() => draw(t))
@@ -538,14 +510,12 @@ function newTicket(t: JiraTab): NewTicket {
   return f;
 }
 
-// The button that makes the ticket is off while a call is on its way, while the types are read, and while the summary or the type is missing.
 function syncNew(t: JiraTab) {
   const f = t.fresh;
   if (f === null) return;
   f.submit.disabled = t.writing || t.phase !== "ready" || f.typing || f.typeId === "" || f.summary.value.trim() === "" || !f.describe.ready();
 }
 
-// Draws the heading and the body of the tab of a new ticket: the form, or the reason the options could not be read, or a row that waits for the first read.
 function drawNew(t: JiraTab, f: NewTicket) {
   t.head.replaceChildren(span("orca-edit-path", jiraTitleOf(t)), t.reload);
   t.reload.disabled = t.phase === "loading" || t.writing;
@@ -564,7 +534,6 @@ function drawNew(t: JiraTab, f: NewTicket) {
   t.body.replaceChildren(f.form);
 }
 
-// Reads the issue types of the chosen project. A newer read of the tab drops an older one.
 async function readTypes(t: JiraTab, f: NewTicket) {
   const seq = ++t.seq;
   const projectId = f.projectId;
@@ -587,7 +556,6 @@ async function readTypes(t: JiraTab, f: NewTicket) {
   draw(t);
 }
 
-// Reads the projects, the sprints of the board (Jira's refusal of them is kept as a note, and the form goes on) and then the issue types of the project that is chosen. What the form holds is kept.
 async function readOptions(t: JiraTab, f: NewTicket) {
   const seq = ++t.seq;
   t.phase = "loading";
@@ -613,7 +581,6 @@ async function readOptions(t: JiraTab, f: NewTicket) {
   await readTypes(t, f);
 }
 
-// Makes the ticket. When Jira refuses, a card shows the reason and the form keeps what was typed; when it makes it, the tab becomes the ticket's tab.
 async function submitNew(t: JiraTab) {
   const f = t.fresh;
   if (f === null || t.writing) return;
@@ -642,7 +609,6 @@ async function submitNew(t: JiraTab) {
   void read(t);
 }
 
-// Opens the ticket in a tab of the project (made when there is none) and reads it, and gives the tab and whether it was made now. A ticket that is open already is read again.
 export function openJiraTab(target: string | null, project: string, key: string, boardId: number) {
   const held = [...tabs.values()].find((t) => t.target === target && t.project === project && t.key === key);
   const t = held ?? create(target, project, key, boardId);
@@ -651,7 +617,6 @@ export function openJiraTab(target: string | null, project: string, key: string,
   return { tab: t, created: held === undefined };
 }
 
-// Opens the tab of a new ticket in the project (the one that is open already is read again), with the board of the list and the sprint it shows. Gives the tab.
 export function openNewJiraTab(target: string | null, project: string, boardId: number, sprintId: number | null) {
   const held = [...tabs.values()].find((t) => t.target === target && t.project === project && t.fresh !== null);
   const t = held ?? create(target, project, "", boardId);
@@ -661,10 +626,8 @@ export function openNewJiraTab(target: string | null, project: string, boardId: 
   return t;
 }
 
-// The Jira tabs of the project.
 export const jiraTabsOf = (target: string | null, project: string) => [...tabs.values()].filter((t) => t.target === target && t.project === project);
 
-// Whether the tab holds a description or a comment that was typed and not saved: the description is being edited, or the comment is being written, and the editor holds some text (J-2, "Closing").
 export function hasJiraDraft(id: string) {
   const t = tabs.get(id);
   return t !== undefined && ((t.editing && t.describe !== null && !t.describe.blank()) || (t.commenting && t.comment !== null && !t.comment.blank()));
@@ -680,7 +643,6 @@ export function closeJiraTab(id: string) {
   tabs.delete(id);
 }
 
-// Shows each tab of `placements` in its host element and takes every other tab out of the page (it keeps what it holds and its scroll).
 export function showJiraTabs(placements: { id: string; host: HTMLElement }[]) {
   const shown = new Set(placements.map((p) => p.id));
   for (const [id, t] of tabs) if (!shown.has(id)) t.el.remove();

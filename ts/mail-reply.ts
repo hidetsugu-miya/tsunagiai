@@ -1,4 +1,3 @@
-// The reply field at the bottom of the open thread (M-10), shown when the reply button of the latest message is pressed: the kind of reply, who it goes to as chips, Cc and Bcc, the text (the rich editor, Markdown), the files (M-12), and "送信" / "破棄".
 import type { ReplyChoices } from "./bindings/ReplyChoices";
 import { $ } from "./dom.js";
 import { invoke } from "./ipc.js";
@@ -9,14 +8,12 @@ import { showFailure } from "./error-card.js";
 
 type Mode = keyof ReplyChoices;
 
-// The thread the field answers: its IDs and the subject the reply carries.
 export interface ReplyTarget {
   id: string;
   account: string;
   subject: string;
 }
 
-// In-memory state of one tab's open reply field (M-14), kept while its tab is open and dropped when the tab closes, sends, or discards.
 interface ReplyDraft {
   mode: Mode;
   recipients: RecipientsSnapshot;
@@ -43,14 +40,10 @@ let sendingIn = -1;
 // Counts the times the field was reset, so that a send that outlives its thread can tell that the field is another one's now, even for the same thread opened again.
 let session = 0;
 const recipients = recipientRows("mail-reply");
-// The files of the reply (M-12), made by initReply.
 let attachments: ReturnType<typeof mailAttachments>;
-// Reads the thread again after a reply went out.
 let reload: (target: ReplyTarget) => Promise<void>;
-// Called when send_mail answers null (the account must log in again).
 let onNeedsLogin: (account: string) => void = () => {};
 
-// The text of the reply: the editor takes the place of #mail-reply-body (initReply), and the text is its Markdown.
 const editor = createRichEditor({
   prefix: "mail-reply-body",
   label: "返信の本文",
@@ -61,7 +54,6 @@ const editor = createRichEditor({
 
 const mode = () => $<HTMLSelectElement>("mail-reply-mode");
 
-// "送信" is off while the text is blank or a send is on its way, and the editor waits while it is.
 function syncSend() {
   $<HTMLButtonElement>("mail-reply-send").disabled = sending || !editor.ready() || editor.blank();
   const wait = sending && sendingIn === session;
@@ -72,12 +64,10 @@ function syncSend() {
   }
 }
 
-// To and Cc are the kind of reply's; Bcc is left as it is.
 function fill(m: Mode) {
   recipients.fill(choices[m].to, choices[m].cc);
 }
 
-// The field as it is for a new reply: the recipients of "返信", no text, no Cc or Bcc opened.
 function clear() {
   pendingBody = null;
   mode().value = "one";
@@ -87,7 +77,6 @@ function clear() {
   syncSend();
 }
 
-// Shows the field and, once Milkdown is read (the first time the field is opened), puts the cursor in the text.
 export function openReply() {
   $("mail-reply").hidden = false;
   editor.ensure().then(
@@ -99,7 +88,6 @@ export function openReply() {
   );
 }
 
-// Saves the current tab's reply state in memory before switching to another tab (M-14).
 export function saveReplyDraft() {
   if (!target) return;
   const key = keyOf(target);
@@ -115,19 +103,16 @@ export function saveReplyDraft() {
   });
 }
 
-// Drops any saved reply state for the given tab key (when the tab closes).
 export function discardReplyDraft(key: string) {
   drafts.delete(key);
 }
 
-// Empties the field and hides it: "破棄", and a reply that went out.
 function discard() {
   if (target) drafts.delete(keyOf(target));
   clear();
   $("mail-reply").hidden = true;
 }
 
-// The field is empty and hidden: switching away or closing the last tab.
 export function resetReply() {
   session++;
   target = null;
@@ -137,7 +122,7 @@ export function resetReply() {
   $("mail-reply").hidden = true;
 }
 
-// Binds the field to `thread`, with the recipients Rust worked out; restores any saved draft for this tab (M-14), or stays hidden until the reply button is pressed. Drawn again for the same thread (Gmail answered with a change), it keeps the text and the recipients already there.
+// Drawn again for the same thread (Gmail answered with a change), it keeps the text and the recipients already there.
 export function bindReply(thread: ReplyTarget, next: ReplyChoices) {
   target = thread;
   choices = next;

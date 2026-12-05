@@ -1,8 +1,3 @@
-// The panes of a work pane of the Orca screen (A-17), drawn in a `.orca-panes` host from a tree: a pane (its tab strip, its plus, its project-specific toolbar of history / files / language server, a line that says why it shows no terminal, and the host elements of its terminal and of its editor), or a split of panes side by side or one above the other.
-// Multiple work-pane trees can be rendered simultaneously (one per visible group pane, A-57/A-58) via `createPaneTree`.
-// While the list of projects is closed (A-23), the button that opens it is at the left end of the strip of the pane at the left edge.
-// Between two nodes of a split is a divider (`.orca-divider`), and each node is as large as its share of the split.
-// This module only draws and takes the user's operations: a tab dragged by the pointer (an edge of a pane splits it, its tab strip or its middle joins its tabs), a divider dragged by the pointer (the two nodes beside it follow the pointer, and the release names the ratio), and the pane that was pressed. What an operation does to the layout is decided in Rust (`orca_panes`).
 // The pane elements are kept from one drawing to the next while their pane stays, so a terminal in a pane is not made again when the tree changes elsewhere; the structure is built again only when the tree's shape changes.
 import type { Direction } from "./bindings/Direction";
 import type { Edge } from "./bindings/Edge";
@@ -12,13 +7,11 @@ import { drawListToggle, listToggle } from "./list-toggle.js";
 import type { FilesMode } from "./orca-files.js";
 import { MIN_SHARE } from "./orca-panes.js";
 
-// How far from an edge of a pane's body a tab dropped there splits the pane (a share of the body's size), and how far the pointer goes before a press is a drag (px).
 const EDGE_SHARE = 0.25;
 const DRAG_PX = 5;
-// The shares of a split are drawn as `flex-grow`, times this (so that rounding never leaves them under 1, which would leave room unused).
+// Times this, so that rounding never leaves a share under 1, which would leave room unused.
 const GROW = 100;
 
-// A pane to draw: its strip's tabs (made only when `key` changed since the last drawing), the message of its selected session tab that the row under the strip shows (empty: none), whether it has the focus, the line under the strip (null: none), whether its terminal shows, whether its editor shows, whether its plus is off, and whether the list of projects is open (the button of the pane at the left edge shows while it is not).
 export interface PaneModel {
   id: string;
   key: string;
@@ -31,35 +24,23 @@ export interface PaneModel {
   plusDisabled: boolean;
   listOpen: boolean;
 }
-// A split has the share of its size that each child takes (`sizes`, in the order of `children`).
 export type TreeModel = { kind: "pane"; pane: PaneModel } | { kind: "split"; direction: Direction; children: TreeModel[]; sizes: number[] };
 
-// What dropping a lower-row tab onto the upper group tab bar would highlight and execute.
 export interface GroupBarDrop {
   rect: DOMRect;
   line?: boolean;
   run: () => void;
 }
 
-// What the user does in the panes.
 export interface TreeHandlers {
-  // The plus of the pane was pressed (the pane takes the focus first).
   plus: (anchor: Element, pane: string) => void;
-  // A project-specific tool icon in the pane's toolbar was pressed: focuses the pane and opens/toggles that part of the file pane.
   paneTool: (pane: string, mode: FilesMode) => void;
-  // The button that opens the list of projects was pressed.
   list: () => void;
-  // The pane was pressed, or one of its tabs was.
   focus: (pane: string) => void;
-  // The tab was dropped on the pane at the edge.
   move: (tab: string, pane: string, edge: Edge) => void;
-  // The tab was reordered within its own pane, placed before `before` (null: at the end).
   reorder: (tab: string, pane: string, before: string | null) => void;
-  // A tab dragged over the upper group tab bar: returns the highlight geometry and action, or null when not droppable.
   dropToGroupBar?: (tab: string, x: number, y: number) => GroupBarDrop | null;
-  // The divider between the node that holds the pane `before` and the next one, which holds `after`, was dragged: the first takes `share` of the size the two have together.
   resize: (before: string, after: string, share: number) => void;
-  // The menu of the tab (the right button).
   menu: (anchor: Element, tab: string, pane: string) => void;
 }
 
@@ -95,27 +76,21 @@ function paneModels(tree: TreeModel): PaneModel[] {
   return tree.kind === "pane" ? [tree.pane] : tree.children.flatMap(paneModels);
 }
 
-// The pane at the left edge: the first of a row of panes and the first of a column, down to a pane.
 function leftEdge(tree: TreeModel): PaneModel {
   return tree.kind === "pane" ? tree.pane : leftEdge(tree.children[0]);
 }
 
-// The project-specific tools in each pane's toolbar directly under its tab strip (A-18, #1972).
 const PANE_TOOLS: [FilesMode, string, string][] = [
   ["history", "履歴", BRANCH_SVG],
   ["files", "ファイル", FOLDER_SVG],
   ["server", "言語サーバー", SERVER_SVG],
 ];
 
-// Creates an independent work-pane tree renderer mounted inside `host`.
 export function createPaneTree(host: HTMLElement, handlers: TreeHandlers): PaneTreeInstance {
   const paneEls = new Map<string, PaneEl>();
   const root = host;
-  // The shape last built, so that a drawing of the same shape only updates the panes.
   let shape = "";
-  // The hint of where the tab dragged would go.
   let hint: HTMLElement | null = null;
-  // Ends the drag of a divider that is going on, leaving the sizes as they are (null: none is dragged).
   let stopResize: (() => void) | null = null;
 
   function showHint(rect: DOMRect | null, line = false) {
@@ -190,7 +165,6 @@ export function createPaneTree(host: HTMLElement, handlers: TreeHandlers): PaneT
     return { el, tabbar, strip, plus, tools, title, list, empty, host: termHost, editor, key: null, tabCount: 0 };
   }
 
-  // Updates a pane's own parts from its model.
   function drawPane(p: PaneEl, m: PaneModel, edge: boolean) {
     p.el.dataset.focused = String(m.focused);
     if (p.key !== m.key) {
@@ -222,7 +196,6 @@ export function createPaneTree(host: HTMLElement, handlers: TreeHandlers): PaneT
     return node;
   }
 
-  // Gives each node of the splits its share of the size, on the elements `build` made (a split's children and its dividers in turn).
   function drawSizes(tree: TreeModel, el: HTMLElement) {
     if (tree.kind === "pane") return;
     tree.children.forEach((child, i) => {
@@ -232,9 +205,6 @@ export function createPaneTree(host: HTMLElement, handlers: TreeHandlers): PaneT
     });
   }
 
-  // ---- dragging a tab ----
-
-  // Where dragging `tab` over its own pane's tab strip would reorder it, or null when the order would not change.
   function samePaneReorder(p: PaneEl, x: number, tab: string): { before: string | null; rect: DOMRect } | null {
     const items = [...p.strip.querySelectorAll<HTMLElement>("[data-tab]")];
     const fromIndex = items.findIndex((el) => el.dataset.tab === tab);
@@ -254,7 +224,6 @@ export function createPaneTree(host: HTMLElement, handlers: TreeHandlers): PaneT
     return { before, rect: new DOMRect(lx, ref.top + 2, 2, Math.max(4, ref.height - 4)) };
   }
 
-  // Where the pointer would drop the tab `tab` of the pane `from`: on the upper group tab bar, reordering within its own pane's strip, or splitting/joining a pane. null: not on a valid drop target, or the drop would change nothing.
   function dropAt(x: number, y: number, from: string, tab: string): DropTarget | null {
     const groupDrop = handlers.dropToGroupBar?.(tab, x, y) ?? null;
     if (groupDrop !== null) return { kind: "group", rect: groupDrop.rect, line: groupDrop.line === true, run: groupDrop.run };
@@ -276,7 +245,6 @@ export function createPaneTree(host: HTMLElement, handlers: TreeHandlers): PaneT
         const [nearest, share] = near.reduce((a, b) => (b[1] < a[1] ? b : a));
         if (share < EDGE_SHARE) edge = nearest;
       }
-      // Its own pane: only an edge of a pane with other tabs changes anything.
       if (id === from && (edge === "center" || p.tabCount < 2)) return null;
       const half = (r: DOMRect): DOMRect =>
         edge === "left" ? new DOMRect(r.left, r.top, r.width / 2, r.height) : edge === "right" ? new DOMRect(r.left + r.width / 2, r.top, r.width / 2, r.height) : edge === "top" ? new DOMRect(r.left, r.top, r.width, r.height / 2) : new DOMRect(r.left, r.top + r.height / 2, r.width, r.height / 2);
@@ -285,7 +253,6 @@ export function createPaneTree(host: HTMLElement, handlers: TreeHandlers): PaneT
     return null;
   }
 
-  // A press on a tab of the strip of the pane `from` that moves past a few pixels drags the tab; the release drops it (on the group bar, reordered in its pane, or on a pane's edge/middle), and Escape or a cancel leaves it where it was.
   function startDrag(down: PointerEvent, from: string) {
     const wrap = (down.target as Element).closest<HTMLElement>("[data-tab]");
     if (down.button !== 0 || !wrap || (down.target as Element).closest(".orca-tab-close")) return;
@@ -329,9 +296,6 @@ export function createPaneTree(host: HTMLElement, handlers: TreeHandlers): PaneT
     document.addEventListener("keydown", key);
   }
 
-  // ---- dragging a divider ----
-
-  // The divider between two nodes of a split, drawn as the divider of the screen's parts is (`ts/split.ts`). `before` and `after` are a pane of the node on each side, which name it to Rust.
   function divider(direction: Direction, before: string, after: string): HTMLElement {
     const bar = tag("div", "orca-divider");
     bar.setAttribute("role", "separator");
@@ -341,7 +305,6 @@ export function createPaneTree(host: HTMLElement, handlers: TreeHandlers): PaneT
     return bar;
   }
 
-  // A press on a divider drags it: the two nodes beside it follow the pointer (the others keep their size), each keeping the least share, and the release gives the ratio to Rust. A cancel puts the sizes back.
   function startResize(down: PointerEvent, bar: HTMLElement, direction: Direction, before: string, after: string) {
     const first = bar.previousElementSibling as HTMLElement | null;
     const second = bar.nextElementSibling as HTMLElement | null;

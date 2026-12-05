@@ -1,6 +1,3 @@
-// The card of the fonts in the Font tab of the settings screen (A-20): the family and the size of each place of the screens, and of the editor of Orca.
-// Rust holds the choice (`font-settings.json`), brings every value into its range and knows the families on this Mac; this module draws the selects (when the Font tab is first shown, #2014), and applies the choice at once:
-// a CSS variable for each place of an HTML screen (`--ff-*` the family, `--fs-*` the size as a multiple of the text size 14 px; `src/style.css` reads them), the editor's variables, and the terminals (`ts/orca-terminal.ts`).
 import type { FontArea } from "./bindings/FontArea";
 import type { FontPick } from "./bindings/FontPick";
 import type { FontSettings } from "./bindings/FontSettings";
@@ -10,7 +7,6 @@ import { invoke } from "./ipc.js";
 import { applyTerminalFont } from "./orca-terminal.js";
 import { logError, showFailure } from "./error-card.js";
 
-// The rows: the area, the name of its screen, and the place on the screen.
 const ROWS: [FontArea, string, string][] = [
   ["app", "アプリ全体", "設定、メニュー、ポップアップ"],
   ["mail", "メール", "画面全体"],
@@ -25,25 +21,18 @@ const ROWS: [FontArea, string, string][] = [
   ["mono", "等幅の文字", "書体のみ"],
 ];
 
-// The sizes to choose from, in pixels; a size Rust holds between them (12.5) is added to the select that holds it.
 const SIZES = Array.from({ length: 25 }, (_, i) => i + 8);
-// The text size of the screens: the size of a place is drawn as a multiple of it.
 const TEXT_SIZE = 14;
-// The families the app draws with when none is chosen (the editor's is monospace).
 const EDITOR_FALLBACK = "ui-monospace, Menlo, monospace";
-// What the app's own family is (the root's `--ff-base` of `src/style.css`): the family chosen for the whole app goes in front of it.
 const APP_FALLBACK = "-apple-system, sans-serif";
 
-// The values of the family select: the app's own, or a family (the name after the prefix).
 const OWN = "own";
 const FAMILY = "family:";
 
-// The choice and the families on this Mac; null and empty until read. The families are read once, when the Font tab is first shown: only its selects use them.
+// The families are read once, when the Font tab is first shown: only its selects use them.
 let settings: FontSettings | null = null;
 let families: string[] = [];
-// The Font tab has been shown: the selects are drawn from now on.
 let shown = false;
-// A save is on its way: the selects wait.
 let saving = false;
 
 const kebab = (area: FontArea) => area.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);
@@ -52,7 +41,7 @@ const idOf = (area: FontArea, part: "family" | "size") => `font-${kebab(area)}-$
 // What the terminals were last given: the family and size. They start with the default font (system standard, 13 px), so the first choice that matches it gives them nothing.
 let terminalKey = JSON.stringify([null, 13]);
 
-// Applies the choice: the variables of the places, those of the editor, and the font of the terminals (only when theirs changed, as it draws and fits every terminal).
+// The font of the terminals is applied only when theirs changed, as it draws and fits every terminal.
 function apply(next: FontSettings) {
   const root = document.documentElement.style;
   const set = (name: string, value: string | null) => (value === null ? root.removeProperty(name) : root.setProperty(name, value));
@@ -106,7 +95,6 @@ function sizeSelect(area: FontArea, pick: FontPick) {
   return select;
 }
 
-// The value of the family select that shows `pick`.
 const familyValue = (pick: FontPick) => (pick.family ? FAMILY + pick.family : OWN);
 
 function row([area, screen, place]: (typeof ROWS)[number]) {
@@ -124,14 +112,12 @@ function render() {
   $("font-items").replaceChildren(...(settings === null ? [] : ROWS.map(row)));
 }
 
-// Saves the font of one place. The selects show the saved choice again when the save fails, and wait while it is on its way; the one that was changed has the focus again.
 async function choose(area: FontArea, familyChoice: string, size: number) {
   if (saving || settings === null) return;
   const held = settings[area];
   const family = familyChoice.startsWith(FAMILY) ? familyChoice.slice(FAMILY.length) : null;
   const focusId = idOf(area, area !== "mono" && familyChoice === familyValue(held) ? "size" : "family");
   saving = true;
-  // The selects wait; they are drawn again once, when the save has ended.
   for (const select of document.querySelectorAll<HTMLSelectElement>("#font-items select")) select.disabled = true;
   try {
     settings = await invoke("font_settings_set", { area, family, size });

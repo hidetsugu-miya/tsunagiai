@@ -1,4 +1,3 @@
-// The inbox list: loading, syncing with Gmail and iCloud, and taking a row out (archive / trash) with its undo.
 import type { Inbox } from "./bindings/Inbox";
 import type { Sync } from "./bindings/Sync";
 import type { ThreadItem } from "./bindings/ThreadItem";
@@ -13,8 +12,6 @@ import { hideToast, toast } from "./toast.js";
 import { logError, setNotice, showFailure } from "./error-card.js";
 import { show } from "./view.js";
 
-// What the last archive / trash did, for "元に戻す" and Cmd+Z (Ctrl+Z off macOS): the command that reverses it and the thread data to put back.
-// One only; a newer removal replaces it.
 let lastRemoved: { undo: "unarchive" | "untrash"; account: string; id: string; t: ThreadItem } | null = null;
 let removeSeq = 0; // taken when a removal starts, so a slower older one cannot replace a newer one
 let rememberedSeq = 0;
@@ -23,12 +20,10 @@ const REMOVALS = {
   trash: { undo: "untrash", message: "ゴミ箱へ移動しました" },
 } as const;
 
-// An account that was removed has nothing left to undo.
 export function forgetRemoved(account: string) {
   if (lastRemoved?.account === account) lastRemoved = null;
 }
 
-// Takes the row out at once and runs "archive" / "trash" in the background; on failure the row comes back.
 export async function removeRow(command: "archive" | "trash", account: string, id: string, li: HTMLLIElement) {
   const key = `${account}/${id}`;
   const t = rows.get(key)?.t;
@@ -59,7 +54,6 @@ export async function removeRow(command: "archive" | "trash", account: string, i
   }
 }
 
-// Reverses the last removal in Gmail and puts the row back in date order; on failure it stays available.
 async function undoRemove() {
   const op = lastRemoved;
   if (!op) return;
@@ -83,13 +77,10 @@ let loading = 0;
 // Per account, the sync position as of the last load or sync: where the next sync starts. A string only the account's own backend reads; it is kept and given back as it is.
 export const historyIds = new Map<string, string>();
 
-// Set when a load answers: until then the list shows the loading note.
 let inboxLoaded = false;
-// Whether the latest load found neither a Google account nor an iCloud account.
 let noAccount = false;
 export const hasNoAccount = () => noAccount;
 
-// A load that failed (the call, or an account in its answer) is repeated by the sync round at `nextReload`, and at once by the button of the failure display.
 // The wait doubles after each failure, from 60 seconds up to 5 minutes, and a load that works clears it.
 const RELOAD_FIRST_MS = 60000;
 const RELOAD_MAX_MS = 300000;
@@ -106,13 +97,11 @@ function scheduleReload(failed: boolean) {
   }
 }
 
-// Why the last load failed, told by the card of `inbox:load` (A-28) until a load works; null when it worked.
 let loadFailure: string | null = null;
 
-// What `#inbox-state` shows now, so that a redraw with nothing changed leaves it alone.
+// So that a redraw with nothing changed leaves `#inbox-state` alone.
 let stateKey = "";
 
-// The state of the list: loading before the first answer, or the note that there is nothing to show. The failure of the last load is a card, with the button that loads again.
 function drawInboxState() {
   setNotice(
     "inbox:load",
@@ -139,7 +128,6 @@ function drawInboxState() {
   stateKey = key;
   const box = $("inbox-state");
   if (loadFailure !== null) {
-    // The list is not said to be empty while the load failed.
     box.replaceChildren();
   } else if (hasRows) {
     box.replaceChildren();
@@ -180,11 +168,9 @@ export function showInboxList() {
   if (currentScreen() === "mail") show("list");
 }
 
-// The failure of the latest load is kept in `loadFailure` for the list, whichever screen is shown.
 export async function load() {
   const seq = ++loadSeq;
   loading++;
-  // Whether this load failed; stays null when a newer load took over.
   let failed: boolean | null = null;
   drawInboxState();
   try {
@@ -222,7 +208,6 @@ export async function load() {
 const sameRow = (a: ThreadItem, b: ThreadItem) =>
   (["from", "subject", "snippet", "dateMs", "unread"] as const).every((k) => a[k] === b[k]);
 
-// Adds the row of `t` in date order, or swaps it for the one on screen; the rest of the list is left alone.
 function upsert(t: ThreadItem) {
   const key = rowKey(t);
   const old = rows.get(key);
@@ -243,7 +228,6 @@ function upsert(t: ThreadItem) {
   if (focused) li.querySelector<HTMLElement>(`.${[...focused].join(".")}`)?.focus();
 }
 
-// Applies one account's changes in place: the first visible row stays where it is on screen.
 // shortcut: with the detail view open the list cannot be measured, so rows added above shift it, upgrade if that bothers.
 export function applyChanges(threads: ThreadItem[], removedKeys: string[]) {
   const main = $("main");
@@ -283,7 +267,6 @@ const SYNC_MS = 10000;
 let syncFails = 0;
 let syncing = false;
 
-// Brings the list up to date with Gmail and iCloud through `sync`, without leaving the current view.
 // A load that is due (a failed one, or one asked for by a sync that needs a login) comes first: it may leave no history IDs to sync from.
 async function syncAll() {
   if (loading || document.hidden) return;
@@ -325,7 +308,6 @@ async function syncAll() {
 
 export function initInbox() {
   $("mail-mark-all").onclick = markAllRead;
-  // Whether there are rows changes with every load, sync, removal and read toggle.
   const watch = new MutationObserver(drawInboxState);
   watch.observe($("unread-threads"), { childList: true });
   watch.observe($("read-threads"), { childList: true });

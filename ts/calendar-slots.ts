@@ -1,6 +1,3 @@
-// C-6 (#1063): the candidates of free time that Claude Code draws on the week with `calendar_show_slots` (tsunagiai-mcp, through the target "calendar-slots" of ts/screen-bridge.ts).
-// A candidate is a dashed red frame at its day and time, with its number and its times at the top left, and the bar holds a chip with their number and a ✕. The candidates are kept in memory only: nothing is saved.
-// The frames are drawn with the week (calendar.ts calls `drawSlots` at each draw, which drops them), and one that falls outside the shown week is drawn when the week it is in is shown.
 import { $, tag } from "./dom.js";
 import { addDays } from "./format.js";
 import type { Fields } from "./screen-bridge.js";
@@ -16,7 +13,6 @@ interface Slot {
   date: string;
   start: number;
   end: number;
-  // The times for the label, "10:00–12:00", and the field's text as it was given.
   text: string;
   value: string;
 }
@@ -32,13 +28,10 @@ function parse(text: string): Slot | null {
 }
 
 let slots: Slot[] = [];
-// The first day of the week drawn now.
 let shownWeek = "";
 
-// The days from the first day of the shown week to `date`.
 const dayOf = (date: string) => Math.round((addDays(date, 0).getTime() - addDays(shownWeek, 0).getTime()) / 86400000);
 
-// Draws the frames in the columns of the shown week, and the chip: called with the week's draw (`weekStart`), and after the candidates change.
 export function drawSlots(weekStart = shownWeek) {
   shownWeek = weekStart;
   for (const n of document.querySelectorAll(".cal-slot")) n.remove();
@@ -57,10 +50,9 @@ export function drawSlots(weekStart = shownWeek) {
   });
 }
 
-// The fields of the target: slot1 to slot{n}, each "start/end".
 export const readSlots = (): Fields => Object.fromEntries(slots.map((s, i) => [`slot${i + 1}`, s.value]));
 
-// Replaces the candidates by the named fields, in the order of their numbers; one that is not a candidate refuses the write and leaves the old ones.
+// A field that is not a candidate refuses the write and leaves the old ones.
 export function writeSlots(fields: Fields) {
   const named = Object.keys(fields).sort((a, b) => Number(a.slice(4)) - Number(b.slice(4)));
   const next = named.map((name) => {

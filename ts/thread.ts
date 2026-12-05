@@ -1,4 +1,3 @@
-// The thread detail view (M-2, M-14, M-15): shown in the right pane (#mail-side) with a tab strip (#mail-tabbar / #mail-tabs), the messages of the selected thread, their folding, the row of its operations and the reply field (shown by the reply button of the latest message).
 import type { PopoutTab } from "./bindings/PopoutTab";
 import type { ThreadDetail } from "./bindings/ThreadDetail";
 import { $, tag } from "./dom.js";
@@ -21,10 +20,8 @@ import { syncSummaryButton } from "./view.js";
 export type { OpenThread };
 export const opened: { current: OpenThread | null } = { current: null };
 
-// The thread the detail view is waiting for, or shows a failure for, in place of `opened` (which is empty until the thread arrives).
 export const loading: { current: { id: string; account: string } | null } = { current: null };
 
-// An open tab in the mail detail strip (M-14), held in memory only.
 interface MailTab {
   key: string;
   id: string;
@@ -37,7 +34,6 @@ interface MailTab {
 let tabs: MailTab[] = [];
 let selectedKey: string | null = null;
 
-// Where the right pane sits (M-14, matching T-10): on the right of the inbox list (35% to 65%, 55% at first), or, when the list column would be under 440px with the pane at its initial width (55%), under it (35% to 65% of the height, 50% at first).
 const LIST_MIN = 440;
 const SIDE_LEAST = 0.35;
 const SIDE_MOST = 0.65;
@@ -82,8 +78,6 @@ function syncMailRowClasses() {
   for (const [key, r] of rows) applyTabClasses(r.li, key);
 }
 
-// Shows or hides the right pane (#mail-side, #mail-split) and its parts for the current mail view:
-// "list" shows the tabbed detail when at least one tab is open, "new-mail" shows the Claude pane (keeping tabs in memory), and "other" hides all of them.
 export function syncMailSide(mode: "list" | "new-mail" | "other") {
   const showTabs = mode === "list" && tabs.length > 0;
   const showSide = mode === "new-mail" || showTabs;
@@ -142,10 +136,8 @@ const popoutOf = (account: string, id: string, title: string): PopoutTab => ({
   content: { kind: "mail", account, id },
 });
 
-// Brings the popout window of `(account, id)` to the front if one exists; false otherwise (M-15).
 export const focusMailPopout = (account: string, id: string) => focusPopout(windowOf(account, id));
 
-// Takes the tab out of `#mail-tabs` (selecting its neighbor and dropping its reply draft) and opens it in a popout window (M-15).
 async function popOutMailTab(key: string) {
   const tab = tabs.find((t) => t.key === key);
   if (!tab) return;
@@ -154,7 +146,6 @@ async function popOutMailTab(key: string) {
   await popOut(popoutOf(tab.account, tab.id, title));
 }
 
-// Marks a just-opened unread thread read in Gmail and in its row, if the list has one. A failure is shown, the row stays unread.
 async function markRead(account: string, id: string) {
   try {
     const done = await invoke("set_read", { account, id, read: true });
@@ -171,18 +162,14 @@ async function markRead(account: string, id: string) {
   }
 }
 
-// The buttons of the row above the subject (#thread-actions) that act on the loaded thread. They are disabled until it arrives.
 const ACTIONS = ["thread-summary", "thread-todo", "trash", "archive"];
 
-// The thread to draw and where it was opened from.
 interface ThreadTarget {
   id: string;
   account: string;
   li: HTMLLIElement | null;
 }
 
-// Draws `t` as the open thread, in place of what the detail view holds: the note of a thread that had to be waited for, or the held copy that Gmail's answer differs from.
-// `seq` is the `openCount` of the open it belongs to.
 function draw(t: ThreadDetail, { id, account, li }: ThreadTarget, seq: number) {
   const drawn = ++drawCount;
   $("thread").removeAttribute("aria-busy");
@@ -207,7 +194,6 @@ function draw(t: ThreadDetail, { id, account, li }: ThreadTarget, seq: number) {
   const ctx: ThreadCtx = { cids, froms, senders: knownSenders(froms), stale: () => seq !== openCount || drawn !== drawCount };
   frameObserver.disconnect();
   resetImageBars();
-  // Newest first. Only the latest message (the first) is open when the thread has several.
   const several = t.messages.length > 1;
   $("messages").replaceChildren(
     ...[...t.messages].reverse().map((m, i) => renderMessage(m, ctx, several && i > 0, several, i === 0)),
@@ -220,14 +206,11 @@ function draw(t: ThreadDetail, { id, account, li }: ThreadTarget, seq: number) {
   bindReply({ id, account, subject: t.subject }, t.reply);
 }
 
-// The answer null of Gmail: that account must log in again; its tabs close and the list reloads.
 function needsLogin(account: string) {
   closeAccountTabs(account);
   return load();
 }
 
-// Asks Gmail again for a thread drawn from its held copy (`stamp` names that copy). The thread is drawn again only when Rust
-// answers one, which it does when the answer differs from the copy; a failure leaves the copy on screen and goes to the log only.
 async function refresh(target: ThreadTarget, stamp: number, seq: number) {
   const { account, id } = target;
   try {
@@ -244,7 +227,6 @@ async function refresh(target: ThreadTarget, stamp: number, seq: number) {
   }
 }
 
-// Reads the thread again once a reply went out, and draws it with the reply in it. Nothing is drawn when the thread was left meanwhile.
 async function reloadSent({ id, account }: ReplyTarget) {
   const seq = openCount;
   const t = await invoke("thread", { account, id });
@@ -253,7 +235,6 @@ async function reloadSent({ id, account }: ReplyTarget) {
   draw(t, { id, account, li: opened.current ? opened.current.li : null }, seq);
 }
 
-// Loads the currently selected tab into #thread.
 async function loadSelectedTab() {
   const tab = tabs.find((entry) => entry.key === selectedKey);
   if (!tab) return;
@@ -300,7 +281,6 @@ async function loadSelectedTab() {
     if (seq !== openCount) return;
     $("thread").removeAttribute("aria-busy");
     loading.current = null;
-    // The loading note goes, and the failure shows as a card.
     if (body.isConnected) $("messages").replaceChildren();
     showFailure("thread", e);
   }
@@ -313,7 +293,6 @@ function selectTab(key: string) {
   void loadSelectedTab();
 }
 
-// Clears the detail pane when no tab remains open.
 function clearDetailPane() {
   openCount++;
   opened.current = null;
@@ -328,7 +307,6 @@ function clearDetailPane() {
   if (currentScreen() === "mail") syncMailSide("list");
 }
 
-// Opens a thread in a tab of the right pane (appending at the end, or selecting its existing tab without duplicating it); a thread already open in a popout window is focused instead (M-15).
 export async function openThread(
   { id, account, subject, fromName, fromAddress }: { id: string; account: string; subject?: string; fromName?: string; fromAddress?: string },
   _li: HTMLLIElement | null = null,
@@ -348,7 +326,6 @@ export async function openThread(
   await loadSelectedTab();
 }
 
-// Closes the tab of `key` (× button, archive, or trash): drops its reply draft and selects after -> before -> none.
 export function closeMailTab(key: string) {
   const idx = tabs.findIndex((t) => t.key === key);
   if (idx === -1) return;
@@ -365,7 +342,6 @@ export function closeMailTab(key: string) {
   }
 }
 
-// Closes every open tab and popout window belonging to `account` (when the account is removed or needs login), keeping the neighbor selection rule.
 export function closeAccountTabs(account: string) {
   endAccountMailPopouts(account);
   const removed = tabs.filter((t) => t.account === account);
@@ -386,7 +362,6 @@ export function closeAccountTabs(account: string) {
   }
 }
 
-// Detail view "trash" / "archive": removeRow closes this tab and removes the row in the background.
 function removeCurrent(command: "archive" | "trash") {
   const current = opened.current;
   if (!current?.li) return;

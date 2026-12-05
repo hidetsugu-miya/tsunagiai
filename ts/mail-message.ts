@@ -1,4 +1,3 @@
-// Shared mail message rendering and Todo creation helpers for the main mail pane (`ts/thread.ts`) and mail popout windows (`ts/mail-window.ts`).
 import type { MessageDetail } from "./bindings/MessageDetail";
 import { span, tag } from "./dom.js";
 import { showFailure } from "./error-card.js";
@@ -11,7 +10,6 @@ import { openReply } from "./mail-reply.js";
 import { linkify } from "./mail-text.js";
 import { toast } from "./toast.js";
 
-// The thread shown in the detail view and its list row (null for a thread opened from Todo or in a popout window).
 export interface OpenThread {
   id: string;
   account: string;
@@ -20,9 +18,6 @@ export interface OpenThread {
   subject: string;
 }
 
-// The header of an open message: avatar, sender, recipients and date. A div, so the address can be selected;
-// when the message can be folded it acts as a button (`renderMessage` adds the click).
-// `replyable` puts the button that shows the reply field (M-10) at the right of the date.
 function openHead(m: MessageDetail, foldable: boolean, replyable: boolean) {
   const head = document.createElement("div");
   head.className = "msg-head";
@@ -59,7 +54,6 @@ function openHead(m: MessageDetail, foldable: boolean, replyable: boolean) {
   return head;
 }
 
-// The one line an earlier message of a thread is folded to: small avatar, sender, snippet and date.
 function foldedHead(m: MessageDetail) {
   const name = m.fromName || m.fromAddress;
   const head = document.createElement("button");
@@ -72,9 +66,6 @@ function foldedHead(m: MessageDetail) {
   return head;
 }
 
-// `ctx` is the open thread's.
-// `folded` starts the message as one line; the head toggles it. A thread's only message has no toggle.
-// `replyable` is the message the reply goes to: its head has the reply button.
 export function renderMessage(m: MessageDetail, ctx: ThreadCtx, folded: boolean, foldable: boolean, replyable: boolean) {
   const article = document.createElement("article");
   const open = openHead(m, foldable, replyable);
@@ -149,8 +140,7 @@ export function renderMessage(m: MessageDetail, ctx: ThreadCtx, folded: boolean,
   return article;
 }
 
-// What the detail view holds until the thread arrives: the sender the list row has (none for a thread opened from Todo or a popout window),
-// and in the body's place a note and gray lines. The body is returned, so a failure can take its place.
+// The body is returned, so a failure can take its place.
 export function loadingMessage(fromName = "", fromAddress = "") {
   const article = document.createElement("article");
   const head = document.createElement("div");
@@ -177,7 +167,6 @@ export function loadingMessage(fromName = "", fromAddress = "") {
   return { article, body };
 }
 
-// Creates a Todoist task in the inbox that points at the thread, and says so. The button shows a spinner in place of its icon meanwhile.
 export async function makeMailTodo(account: string, id: string, subject: string, button: HTMLButtonElement) {
   button.disabled = true;
   const icon = button.innerHTML;

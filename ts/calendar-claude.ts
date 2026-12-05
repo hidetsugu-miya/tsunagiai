@@ -1,7 +1,3 @@
-// The Claude pane of the calendar screen (C-6): Claude Code in a terminal (A-36, ts/claude-code.ts), with the tools of tsunagiai-mcp only (no built-in tools; the calendar ones, and in the auto permission mode, #1074), at the right of the week and under the bar.
-// The pane's elements are in `index.html` (`cal-claude`, `cal-claude-term`, the host of the terminal, `cal-claude-restart` and the divider `cal-split`); the ✳ at the right end of the bar opens and closes it.
-// Closed, the pane and the divider are not drawn and nothing runs; the week takes the whole width. Open, the terminal is shown while the screen is in view, and the process goes on while it is hidden (another screen, a hidden window).
-// Closing ends the process with everything it started. `closeCalendarClaude` is the one place that closes the pane.
 import { clearSlots, readSlots, slotNames, writeSlots } from "./calendar-slots.js";
 import { formNames, writeForm } from "./calendar-create.js";
 import { closeDetail } from "./calendar-detail.js";
@@ -11,11 +7,10 @@ import { isoDate } from "./format.js";
 import { registerDraftTarget } from "./screen-bridge.js";
 import { initSplit } from "./split.js";
 
-// The id of the pane (Rust names the process by it) and its owner in ts/orca-terminal.ts.
 const ID = "calendar-claude";
 const OWNER = "calendar-claude";
 
-// The first instruction of Claude Code: that this is a talk about the owner's calendar, today's date and the tools it has (read, switch the calendars shown, create, rewrite and delete an event, draw candidates of free time). Nothing that comes from outside is in it, and it says that what the calendar holds is data.
+// Nothing that comes from outside is in it, and it says that what the calendar holds is data.
 function firstPrompt() {
   return [
     `これはカレンダーの相談です。今日は ${isoDate(new Date())} です。`,
@@ -30,18 +25,14 @@ function firstPrompt() {
   ].join("\n");
 }
 
-// Whether the pane is open, in memory only: it is closed each time the app starts.
 let open = false;
 
-// Draws the two states: the pane and its divider, and the ✳ pressed, or none of them.
 function drawCalendarClaude() {
   $("cal-claude").hidden = !open;
   $("cal-split").hidden = !open;
   $("cal-bar-claude").setAttribute("aria-pressed", String(open));
 }
 
-// While the pane is open, shows the terminal while the screen is in view, and hides it (the process goes on) while it is not: another screen is shown, or the window is hidden.
-// A process that ended by itself is started anew by the next show.
 export function syncCalendarClaude() {
   if (!open) return;
   const host = $("cal-claude-term");
@@ -49,10 +40,8 @@ export function syncCalendarClaude() {
   if (!isClaudeCodeShowing(host, ID, OWNER)) showClaudeCode(host, { id: ID, permissionMode: "auto", prompt: firstPrompt() }, OWNER);
 }
 
-// The screen is left.
 export const hideCalendarClaude = () => hideClaudeCode(OWNER);
 
-// Closes the pane: ends the process and what it started; the next open starts a new one.
 export function closeCalendarClaude() {
   if (!open) return;
   open = false;
@@ -62,7 +51,7 @@ export function closeCalendarClaude() {
   drawCalendarClaude();
 }
 
-// Opens the pane: shows the terminal, which starts the process and takes the keyboard because it is new. The week changes its width, so an open detail goes, as when the panel of C-4 is closed.
+// The week changes its width, so an open detail goes, as when the panel of C-4 is closed.
 function openCalendarClaude() {
   closeDetail();
   open = true;
@@ -72,20 +61,20 @@ function openCalendarClaude() {
 
 export function initCalendarClaude() {
   $("cal-bar-claude").onclick = () => (open ? closeCalendarClaude() : openCalendarClaude());
-  // The candidates of free time that Claude Code draws on the week (C-6, #1063): the pane being open is what lets a write in, wherever the screen is.
+  // The pane being open is what lets a write in, wherever the screen is (C-6, #1063).
   registerDraftTarget("calendar-slots", { names: slotNames, isOpen: () => open, read: readSlots, write: writeSlots });
-  // The form of an event that Claude Code fills in instead of sending an event that invites someone new (C-6, C-7): the pane being open, on the calendar screen, is what lets a write in; the owner saves.
+  // Claude Code fills this form instead of sending an event that invites someone new: the pane being open, on the calendar screen, is what lets a write in; the owner saves (C-6, C-7).
   registerDraftTarget("calendar-form", { names: formNames, isOpen: () => open && !$("calendar").hidden, read: () => ({}), write: writeForm });
   $("cal-slots-clear").onclick = clearSlots;
   const restart = $<HTMLButtonElement>("cal-claude-restart");
-  // Ends the process and what it started, and starts a new one in the same place. The button waits until the start has answered, because a restart pressed before would end the one that is starting.
+  // The button waits until the start has answered, because a restart pressed before would end the one that is starting.
   restart.onclick = () => {
     restart.disabled = true;
     closeClaudeCode(ID, OWNER);
     syncCalendarClaude();
     void claudeCodeStarted(ID).then(() => (restart.disabled = false));
   };
-  // 30% of the frame (the panel, the week and the pane) at first, its least; the divider keeps it between 30% and 45% (the CSS holds the same range).
+  // The CSS holds the same range, 30% to 45% of the frame.
   initSplit($("cal-frame"), $("cal-split"), { min: 0.3, max: 0.45 });
   document.addEventListener("visibilitychange", syncCalendarClaude);
 }

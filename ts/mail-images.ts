@@ -1,11 +1,8 @@
-// The external and cid: images of a mail: showing them, and remembering which senders' images are shown without asking.
 import type { MessageDetail } from "./bindings/MessageDetail";
 import { invoke } from "./ipc.js";
 import { fitAfterImages, queryAll } from "./mail-frame.js";
 import { logError, showFailure } from "./error-card.js";
 
-// `cids` resolves to the cid: images Rust fetched after the body, by message ID;
-// `senders` to the Set of the thread's senders Rust remembers (`froms` asked about); `stale()` tells another thread was opened since.
 export interface ThreadCtx {
   cids: Promise<Record<string, Record<string, string>>>;
   froms: string[];
@@ -13,15 +10,13 @@ export interface ThreadCtx {
   stale: () => boolean;
 }
 
-// The https image URLs of a loaded mail, once each. The images are not fetched: the frame's CSP allows data: only.
+// The images are not fetched: the frame's CSP allows data: only.
 export const externalImages = (doc: Document) => [
   ...new Set(
     [...queryAll(doc, "img[src]")].map((i) => i.getAttribute("src")!.trim()).filter((s) => /^https:\/\//i.test(s)),
   ),
 ];
 
-// The cid: images Rust had to fetch after the body was shown: swaps each reference in the loaded document's
-// src, background and style attributes and <style> text for its data: URI. `uris` is {reference as written: URI}.
 const CID_REF = /cid:[^"')<>\\\s]+/gi;
 export function showCidImages(doc: Document, uris: Record<string, string>) {
   const swap = (text: string) => text.replace(CID_REF, (ref) => uris[ref] ?? ref);
@@ -39,10 +34,8 @@ export function showCidImages(doc: Document, uris: Record<string, string>) {
   }
 }
 
-// Rust fetches the images, and the loaded document's images get them as data: URIs. Throws when none could be shown.
 async function showImages(urls: string[], frame: HTMLIFrameElement, ctx: ThreadCtx) {
   const images = await invoke("fetch_images", { urls });
-  // Another thread was opened meanwhile, and this frame is gone.
   if (ctx.stale()) return;
   const doc = frame.contentDocument!;
   let shown = 0;
@@ -61,7 +54,6 @@ async function showImages(urls: string[], frame: HTMLIFrameElement, ctx: ThreadC
   fitAfterImages(frame);
 }
 
-// A bar above a mail's frame with the "画像を表示" button. The bar goes when `onClick` succeeds; a failure is shown.
 function imagesBar(onClick: () => Promise<void>) {
   const bar = document.createElement("div");
   bar.className = "images-bar";
@@ -82,15 +74,12 @@ function imagesBar(onClick: () => Promise<void>) {
   return bar;
 }
 
-// The "画像を表示" bars of the open thread that are still up.
 const waiting = new Set<{ m: MessageDetail; frame: HTMLIFrameElement; urls: string[]; bar: HTMLElement }>();
 
-// Opening a thread drops the bars of the one before.
 export function resetImageBars() {
   waiting.clear();
 }
 
-// The ones of `froms` whose sender Rust remembers, as a Set.
 export async function knownSenders(froms: string[]) {
   if (!froms.length) return new Set<string>();
   try {
@@ -101,7 +90,7 @@ export async function knownSenders(froms: string[]) {
   }
 }
 
-// Asks Rust again after a sender was remembered. Rust matches by address, so the display name does not matter.
+// Rust matches by address, so the display name does not matter.
 const refreshSenders = (ctx: ThreadCtx) => (ctx.senders = knownSenders(ctx.froms));
 
 // Shows the mail's external images: at once when its sender is remembered and Gmail vouches for the sender (a forged From
@@ -112,7 +101,6 @@ export async function offerImages(m: MessageDetail, frame: HTMLIFrameElement, ur
       await showImages(urls, frame, ctx);
       return;
     } catch {
-      // No error: the bar below fetches again.
     }
   }
   if (ctx.stale()) return;

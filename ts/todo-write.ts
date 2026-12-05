@@ -1,10 +1,9 @@
-// Changing a task: the screen is changed first, then Todoist, and the reload brings back what Todoist has.
 import { invoke, type Commands } from "./ipc.js";
 import { loadTodo, renderTodo } from "./todo.js";
 import { addLabelLocal, addReminderLocal, closedChain, deleteReminderLocal, dropProjectLocal, editingField, moveLocal, moveProjectLocal, moveUnderLocal, patchTask, placeLocal, setTodoCount, settleLocal, todoState, type TaskFields } from "./todo-data.js";
 import { showFailure } from "./error-card.js";
 
-// Reloads shortly after the last call, so a run of changes costs one load. Completed tasks are fetched again only when asked for by one of them.
+// Completed tasks are fetched again only when asked for by one of the changes.
 let todoReloadTimer = 0;
 let todoReloadDone = false;
 
@@ -24,14 +23,12 @@ export function scheduleTodoReload(withDone: boolean) {
   }, 300);
 }
 
-// The commands todoCall sends: they answer true or false, or null when a token is needed.
 type Write = "todoist_add" | "todoist_add_task" | "todoist_add_subtask" | "todoist_set_done" | "todoist_update" | "todoist_create_label" | "todoist_move" | "todoist_move_under" | "todoist_place" | "todoist_delete" | "todoist_archive_project" | "todoist_delete_project" | "todoist_move_project" | "todoist_add_reminder" | "todoist_delete_reminder";
 const send = invoke as (command: Write, args: unknown) => Promise<boolean | null>;
 
-// Runs a change, then reloads whether it worked or not, so the screen shows what Todoist has.
 // `apply` first changes `todo` and draws it, so the screen does not wait for Todoist; a failed call is undone by the reload, as a removed mail row comes back.
 // A load sent before a change started or ended is dropped (todoSeq): it could hold the state from before the change.
-// A null answer (a token is needed) shows up in that reload. Returns the command's answer: null when it failed or a token is needed.
+// A null answer (a token is needed) shows up in that reload.
 // `redraw` false (a name saved on blur) keeps the screen: a redraw there would drop the click or focus move that ended the edit.
 // `fail` takes a failed call's error in place of the failure card (the card of the Claude pane shows its own).
 export async function todoCall<C extends Write>(
@@ -75,7 +72,6 @@ export async function saveTask(id: string, fields: TaskFields, redraw = !("conte
   const picked = fields.dueString === undefined ? null : await invoke("todoist_picked_due", { text: fields.dueString }).catch(() => null);
   return todoCall("todoist_update", { id, ...fields }, null, () => patchTask(id, fields, picked), redraw);
 }
-// Makes the label `name` and puts it on the task `id`, whose labels are `labels` (the new name in them) afterwards.
 export const createLabel = (id: string, name: string, labels: string[]) =>
   todoCall("todoist_create_label", { id, name, labels }, null, () => addLabelLocal(id, name));
 export const moveTask = (id: string, projectId: string) => todoCall("todoist_move", { id, projectId }, null, () => moveLocal(id, projectId));
@@ -86,7 +82,7 @@ export async function moveUnder(id: string, parentId: string) {
   if (answer === null && !wasOpen) todoState.openTasks.delete(parentId);
   return answer;
 }
-// T-2: puts the task under `parentId` (null: the top level of `projectId`) before the sibling `beforeId` (null: last). The local move opens the parent so the moved row shows: a failed call closes it again if it was closed.
+// The local move opens the parent so the moved row shows: a failed call closes it again if it was closed.
 export async function placeTask(id: string, parentId: string | null, projectId: string | null, beforeId: string | null) {
   const wasOpen = parentId !== null && todoState.openTasks.has(parentId);
   const answer = await todoCall("todoist_place", { id, parentId, projectId, beforeId }, null, () => placeLocal(id, parentId, projectId, beforeId));
@@ -106,7 +102,7 @@ export async function moveProject(id: string, parentId: string | null) {
 }
 export const setTaskDone = (id: string, done: boolean, box: HTMLInputElement) =>
   todoCall("todoist_set_done", { id, done }, box, () => settleLocal(id, done));
-// T-1: adds a relative or absolute reminder optimistically; a failure is undone by the reload.
+// T-1: optimistic; a failure is undone by the reload.
 export function addReminder(
   itemId: string,
   params: { kind: "relative"; minuteOffset: number } | { kind: "absolute"; dueDate: string; dueTime: string | null },

@@ -1,11 +1,9 @@
-// The group tab data model and edit popup (A-57, A-58): double-clicking a group tab or choosing 「グループを編集」 from its context menu opens a small popup (in the style of `project-labels.ts`) to edit its name and color.
-// The group tab strips and split panes themselves are rendered by `orca-group-tree.ts`.
 import type { OrcaStatus } from "./bindings/OrcaStatus";
 import { composing, onEnter, tag } from "./dom.js";
 import { showFailure } from "./error-card.js";
 import { GROUP_COLORS, type GroupColor, nextGroupColor } from "./project-groups.js";
 
-// The longest name of a group, matching `MAX_NAME` of `project_groups.rs`.
+// Matches `MAX_NAME` of `project_groups.rs`.
 const MAX_NAME = 64;
 
 export interface GroupTabProject {
@@ -16,7 +14,6 @@ export interface GroupTabProject {
   status: OrcaStatus;
 }
 
-// A group tab to draw in Row 1 of a group pane: either a persisted group (with `groupName` and `color`) or a single ungrouped project (`groupName` and `color` are null).
 export interface GroupTab {
   id: string;
   groupName: string | null;

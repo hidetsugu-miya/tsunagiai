@@ -1,4 +1,3 @@
-// The commands of src-tauri (`invoke_handler`): each one's arguments and answer. The data types are ts-rs's (bindings/).
 // A command with no arguments is called as `invoke("inbox")`. An answer of `null` is what a Rust `()` or `None` becomes.
 import type { AiUsageAll } from "./bindings/AiUsageAll";
 import type { AiUsageLaunchdTarget } from "./bindings/AiUsageLaunchdTarget";
@@ -139,7 +138,6 @@ import type { Workspace } from "./bindings/Workspace";
 
 // Where a handoff to Orca goes (A-9): a new session in a worktree. Rust checks it against Orca's list.
 export type HandoffDestination = { kind: "new"; path: string };
-// What is handed over: the card's kind, title and plain text.
 export interface HandoffContext {
   kind: HandoffKind;
   title: string;
@@ -159,18 +157,14 @@ export interface Commands {
   calendar_cached: { args: undefined; result: Week[] };
   calendar_first_day: { args: undefined; result: number };
   set_calendar_first_day: { args: { firstDay: number }; result: null };
-  // The weeks that hold the month (1 to 12) of the small calendar of C-4.
   calendar_month: { args: { year: number; month: number; firstDay: number }; result: MonthGrid };
   calendar_notices: { args: { events: TimedItem[]; nowMs: number }; result: EventNotice[] };
   // C-8: plays the macOS Glass alert sound when a new pre-start notice card appears (no-op off macOS).
   calendar_notice_sound: { args: undefined; result: null };
-  // C-8: the notice keys pressed and not yet ended, read from `calendar-notices.json`.
   calendar_notices_pressed: { args: undefined; result: string[] };
-  // C-8: records a pressed notice key and its event's RFC 3339 end time in `calendar-notices.json`.
   calendar_notice_press: { args: { key: string; end: string }; result: null };
   calendar_choices: { args: undefined; result: CalendarChoices };
   set_calendar_shown: { args: { account: string; calendarId: string; shown: boolean }; result: null };
-  // C-5: the calendars an event can be created in (those of each account that the user owns), in the shape of `calendar_choices`.
   calendar_owned: { args: undefined; result: CalendarChoices };
   // C-9: the people of the accounts' organizations whose name or address matches `text` (an empty text finds no one). `needsLogin` lists the accounts that must log in again (the directory scope is not granted yet).
   calendar_search_people: { args: { text: string }; result: DirectoryPeople };
@@ -216,9 +210,7 @@ export interface Commands {
   todoist_add: { args: { text: string; projectId?: string | null; today: boolean }; result: boolean | null };
   todoist_add_subtask: { args: { parentId: string; content: string }; result: boolean | null };
   todoist_task_from_mail: { args: Account & { threadId: string; subject: string }; result: boolean | null };
-  // The summary of a Slack message, to be confirmed before it is added.
   todoist_summarize_slack: { args: { url: string }; result: Summary | null };
-  // What the user confirmed; answers the task's name.
   todoist_add_from_slack: {
     args: { url: string; content: string; description: string; due: string; projectId?: string | null; today: boolean };
     result: string | null;
@@ -232,7 +224,6 @@ export interface Commands {
   };
   // The due a text makes on a task (a day picked in the calendar, or empty for none), to put on it at once; null for other text, which Todoist reads.
   todoist_picked_due: { args: { text: string }; result: PickedDue | null };
-  // Makes the personal label `name` and sets the task's labels to `labels` (its whole list, the new name in it).
   todoist_create_label: { args: { id: string; name: string; labels: string[] }; result: boolean | null };
   todoist_move: { args: { id: string; projectId: string }; result: boolean | null };
   todoist_move_under: { args: { id: string; parentId: string }; result: boolean | null };
@@ -271,7 +262,6 @@ export interface Commands {
   slack_remove_workspace: { args: { teamId: string }; result: Workspace[] };
   // S-16: keeps the workspace's App-Level Token (xapp-) once Slack accepts it, and connects it by Socket Mode; answers the connections (a workspace not in the list has none).
   slack_app_token_set: { args: { teamId: string; token: string }; result: SocketStatus[] };
-  // S-16: stops the workspace's connection and deletes its App-Level Token; answers the connections.
   slack_app_token_remove: { args: { teamId: string }; result: SocketStatus[] };
   // S-16: the connections now. A change is sent to the screen as the event `slack-socket-status` (one `SocketStatus`).
   slack_socket_status: { args: undefined; result: SocketStatus[] };
@@ -293,11 +283,9 @@ export interface Commands {
   icloud_check: { args: { address: string }; result: IcloudCheck };
   // M-13: tries the login first, and keeps the password and lists the account only when iCloud accepts it (an account already listed has its password entered again); answers the iCloud accounts.
   icloud_add_account: { args: { address: string; password: string }; result: IcloudAccount[] };
-  // M-13: deletes the password and the row of an iCloud account; answers the iCloud accounts left.
   icloud_remove_account: { args: { address: string }; result: IcloudAccount[] };
   // The connected Notion workspaces; `reconnect` is true when no token is kept. Asks Notion nothing.
   notion_accounts: { args: undefined; result: NotionAccount[] };
-  // Opens the browser for Notion's consent and answers the connected workspace.
   notion_connect: { args: undefined; result: NotionAccount };
   // Revokes the grant at Notion and drops its token and entry.
   notion_disconnect: { args: { workspaceId: string }; result: null };
@@ -327,7 +315,6 @@ export interface Commands {
   jira_myself: { args: { environment: string | null; project: string }; result: JiraUser };
   // J-2: one ticket for its tab: the fields of its right column, and its description and comments as Markdown (read from ADF; at most 200 comments, `commentsTruncated` says there were more). Fails with Jira's refusal for a key it does not know, and without asking when the key is not a ticket key.
   jira_issue: { args: { environment: string | null; project: string; key: string }; result: JiraIssueDetail };
-  // J-2 (#872): the status changes that the ticket can take now, each with the status it leads to.
   jira_transitions: { args: { environment: string | null; project: string; key: string }; result: JiraTransition[] };
   // J-2 (#872): takes one of them (changes the status in Jira). Fails with Jira's reason, for a change that needs fields the app does not send.
   jira_transition: { args: { environment: string | null; project: string; key: string; transitionId: string }; result: null };
@@ -337,13 +324,11 @@ export interface Commands {
   jira_assign: { args: { environment: string | null; project: string; key: string; accountId: string | null }; result: null };
   // J-2 (#872): the priorities the ticket can be given; none when its priority cannot be edited.
   jira_priorities: { args: { environment: string | null; project: string; key: string }; result: JiraPriority[] };
-  // J-2 (#872): gives the ticket the priority (changes it in Jira).
   jira_set_priority: { args: { environment: string | null; project: string; key: string; priorityId: string }; result: null };
   // J-2 (#872): puts the ticket in the sprint (an active or future one), or in the backlog for `null` (changes its sprint in Jira).
   jira_set_sprint: { args: { environment: string | null; project: string; key: string; sprintId: number | null }; result: null };
   // J-2 (#873): saves the description of the ticket from the Markdown of the editor (`base` is the Markdown the editor started from: Rust refuses when Jira's description is no longer that), and gives the Markdown of what Jira now holds. Rust puts the Markdown into the ADF that Jira holds, so what Markdown cannot say stays in the blocks that were not changed.
   jira_set_description: { args: { environment: string | null; project: string; key: string; base: string; markdown: string }; result: string };
-  // J-2 (#873): adds a comment from Markdown and gives it as Jira answers it (the author, the time, the text as Markdown).
   jira_add_comment: { args: { environment: string | null; project: string; key: string; markdown: string }; result: JiraComment };
   // J-2 (#874): the projects that a ticket can be created in (the credential has the permission to create there; at most 200, by name), and the issue types of one (no subtask). `projectId` is a number as text.
   jira_projects: { args: { environment: string | null; project: string }; result: JiraProject[] };
@@ -399,22 +384,18 @@ export interface Commands {
   // The user's own icon in each workspace.
   // Whether Claude can be used with the method in use (the subscription logged in, or an API key that is not refused).
   claude_status: { args: undefined; result: Claude };
-  // A-53 (#1701): whether `agy` (Antigravity CLI) is installed on this Mac, its path and version.
   antigravity_status: { args: undefined; result: AntigravityStatus };
-  // The settings card's view: the method in use, the subscription's and the API key's own states, and the usable state (`claude`) of the method in use.
   claude_connection: { args: undefined; result: ClaudeConnection };
   // Checks the key at Anthropic and, only if it works, stores it. With `switch` it also makes the key the method and logs Claude Code out (unless the key was the method already);
   // without it only the key is replaced. `logoutError` says that the key was stored but the logout could not be confirmed.
   claude_key_save: { args: { key: string; switch: boolean }; result: KeySaved };
   // The API key method needs a stored key; choosing it logs Claude Code out. The subscription only changes the method.
   claude_method_set: { args: { method: Method }; result: null };
-  // Deletes the stored key; the method goes back to the subscription if the key was in use.
   claude_key_delete: { args: undefined; result: null };
   // The model and effort of each purpose of the `claude -p` calls (A-2): the saved ones, or the defaults. Saving one purpose answers the settings of all of them.
   claude_model_settings: { args: undefined; result: ClaudeSettings };
   // Without `effort`, the model's recommended effort is saved.
   claude_model_settings_save: { args: { purpose: keyof ClaudeSettings; model: Model; effort?: Effort }; result: ClaudeSettings };
-  // The thread's messages in the order the thread has them; `text` is each body as plain text.
   claude_summarize_mail: { args: { subject: string; messages: { from: string; dateMs: number; text: string }[] }; result: MailSummary };
   // The instructions of the Slack summary: the one in use, saved (the default body removes the saved one), or back to the default. Each answers the state after it.
   claude_todo_prompt: { args: undefined; result: TodoPrompt };
@@ -482,7 +463,6 @@ export interface Commands {
   orca_pairing_status: { args: undefined; result: OrcaPairing };
   // A-12: keeps the pairing of a link that Orca made for "This computer" (the token is exchanged with Orca, which must run, and stored in the keychain); answers whether a pairing is kept.
   orca_pairing_save: { args: { link: string }; result: OrcaPairing };
-  // A-12: deletes the pairing from the keychain.
   orca_pairing_revoke: { args: undefined; result: OrcaPairing };
   // A-12: the stream of the saved environment `environment` (null: this machine's Orca, which needs the pairing, else the call fails and nothing runs): the list goes to `channel` (an `OrcaStreamEvent` at a time) until it is closed or another is opened for its place; one runs for this machine and one for a saved environment, side by side (A-33).
   orca_stream_open: { args: { environment: string | null; channel: unknown }; result: null };
@@ -504,7 +484,6 @@ export interface Commands {
   claude_code_start: { args: { id: string; viewport: OrcaViewport; builtinTools: boolean; permissionMode: ClaudeCodePermissionMode; prompt: string | null; channel: unknown }; result: number };
   // A-36: types `text` into the pane `id` as it is (no Enter is added).
   claude_code_input: { args: { id: string; text: string }; result: null };
-  // A-36: the new size of the pane `id` in cells.
   claude_code_resize: { args: { id: string; viewport: OrcaViewport }; result: null };
   // A-36: ends the process of the pane `id` that the start `launch` (its answer) made, and what it started; a process of a later start stays.
   claude_code_close: { args: { id: string; launch: number }; result: null };
@@ -610,17 +589,14 @@ export interface Commands {
   lsp_places: { args: { locations: LspLocation[] }; result: LspPlace[] };
   // A-18: moves or renames the file or folder `from` of the worktree to `to` (both paths from the worktree), making the folders of `to` that are missing. A place that is taken, the root, a path outside the worktree, the same place and a place inside `from` are errors; nothing is overwritten.
   orca_file_move: { args: { path: string; from: string; to: string; environment: string | null }; result: null };
-  // A-24: the diff of the file `relative` of the worktree, HEAD against the working tree: the rows of both views, the blocks of changes and the language to color by.
   orca_file_diff: { args: { path: string; relative: string; environment: string | null }; result: OrcaFileDiff };
   // A-27: `limit` (1 to 200) commits of the worktree at `path` from HEAD, the newest first, after the first `skip`.
   orca_git_history: { args: { path: string; limit: number; skip: number; historyToken: string | null; environment: string | null }; result: OrcaCommitList };
-  // A-27: the files the commit `commitId` (a full id) changed against its first parent.
   orca_commit_files: { args: { path: string; commitId: string; environment: string | null }; result: OrcaCommitFiles };
   // A-27: the diff of the file `relative` in the commit `commitId` from `parentId` (none for the first commit), as the diff tab draws it (`oldRelative`: where a renamed file came from).
   orca_commit_file_diff: { args: { path: string; commitId: string; parentId: string | null; relative: string; oldRelative: string | null; environment: string | null }; result: OrcaFileDiff };
   // A-25: the git worktrees of the project `repo` (`OrcaProject.key`): the ones Orca lists and, marked `gitOnly`, the ones only git has (Orca hides `.claude/worktrees/`). The file calls accept the path of a `gitOnly` one for a while after this.
   orca_git_worktrees: { args: { repo: string; environment: string | null }; result: OrcaGitWorktree[] };
-  // A-25: the local branches of the worktree at `path`, the current one first, each with whether another worktree has it checked out.
   orca_local_branches: { args: { path: string; environment: string | null }; result: OrcaLocalBranch[] };
   // A-25: the remote branches (at most 50) whose names hold `query`, of the project `repo` (`OrcaProject.key`) of the worktree at `path`. With an empty `query` the ones picked before come first, the newest first.
   orca_remote_branches: { args: { path: string; repo: string; query: string; environment: string | null }; result: OrcaRemoteBranch[] };
@@ -653,13 +629,11 @@ export interface Commands {
   // A-45: the checks of A-31 again for a request to open a preview that came from outside the app: the file is an HTML file inside the worktree, and the worktree is one of the target's list read just now. It starts no server.
   orca_preview_check: { args: { path: string; relative: string; environment: string | null }; result: null };
   orca_preview_reply: { args: { environment: string | null; terminal: string; text: string }; result: null };
-  // A-18: the settings of the editor: how long after the typing stops the file is saved.
   editor_settings: { args: undefined; result: EditorSettings };
   // A-18: saves the time of the automatic save, brought into 100 to 3000 ms in steps of 100, and answers the settings saved.
   editor_settings_set: { args: { autosaveMs: number }; result: EditorSettings };
   // A-20: the font (family and size) of each place of the screens, as saved. A file that is missing or broken gives the first values.
   font_settings: { args: undefined; result: FontSettings };
-  // A-20: the families of the fonts on this Mac, in alphabetical order.
   font_families: { args: undefined; result: string[] };
   // A-20: saves the font of one place (`family` null is the app's own) and answers the settings saved. A family this Mac lacks is an error; a size is brought into 8 to 32 px in steps of 0.5.
   font_settings_set: { args: { area: FontArea; family: string | null; size: number }; result: FontSettings };
@@ -669,7 +643,6 @@ export interface Commands {
   side_menu_settings_set: { args: { items: MenuEntry[] }; result: MenuSettings };
   // A-28: adds a line to the app's log (`app-log.jsonl` in the config folder): the weight, the place and a few words of what happened, never a token, a mail, a message, what a terminal printed or what was typed. The text is cut to 500 characters and a word shaped like a token is masked. An empty text is an error in Japanese. Answers null.
   log_write: { args: { level: LogLevel; source: string; message: string }; result: null };
-  // A-28: the lines of the log of the last 30 days, the newest first.
   log_read: { args: undefined; result: LogEntry[] };
   // A-3, A-28: opens the folder of the log (the config folder) in the file manager. The page gives no path. Answers null.
   log_open_folder: { args: undefined; result: null };
@@ -686,7 +659,6 @@ export interface Commands {
   restart_app: { args: undefined; result: null };
   // `count`: what is due or unread now. `upcoming`: the due moments (epoch milliseconds) of open tasks still ahead, which Rust adds once the clock passes them.
   set_badge: { args: { count: number; upcoming: number[] }; result: null };
-  // The connections of the database screen (D-1), in the order they were made, each with whether its password is saved.
   database_profiles: { args: undefined; result: DatabaseProfileView[] };
   // Saves a connection (a new one with an empty `id`); an empty `password` leaves the saved one as it is. Answers it as saved.
   database_profile_save: { args: { profile: DatabaseProfile; password: string }; result: DatabaseProfileView };
@@ -695,11 +667,8 @@ export interface Commands {
   database_test: { args: { profile: DatabaseProfile; password: string }; result: string };
   // D-3: opens the connection `id` when it is not open (its script when it has one, then a session) and answers the names of its databases. Called at every opening of its row: an open connection is reused.
   database_connect: { args: { id: string }; result: string[] };
-  // D-3: the tables of a database of the open connection `id`, each with its estimated rows, size and engine as text.
   database_tables: { args: { id: string; database: string }; result: DatabaseTable[] };
-  // D-5: the columns of a table of the open connection `id` (name, type, NULL, key, default and comment as text), and the summary of the number of columns, the engine and the character set.
   database_structure: { args: { id: string; database: string; table: string }; result: DatabaseStructure };
-  // D-6 (#1703): every table of a database of the open connection `id` with the name and the data type of its columns, for the completion of the SQL editor.
   database_schema: { args: { id: string; database: string }; result: DatabaseSchema };
   // D-4: a page of the records of a table of the open connection `id` (`page` counts from 0), each value already text; one more row is read to tell whether a next page exists. The estimated rows are read with the page 0 only; `estimate` is the one that the page shown holds (null for none), which a later page answers again.
   database_records: { args: { id: string; database: string; table: string; page: number; estimate: number | null; typed?: string }; result: DatabaseRecords };
@@ -709,17 +678,14 @@ export interface Commands {
   database_sql: { args: { id: string; database: string; sql: string }; result: DatabaseSqlRun };
   // D-6 (#1438): writes the rows of the one statement `sql` (the text of the last run, with one statement only) to a CSV file, every row and every character: Rust opens the save dialog, runs the statement in `database` of the open connection `id` and writes the rows as they come to a temporary file that it renames onto the place chosen. `null` when the dialog is cancelled (nothing is run).
   database_sql_csv: { args: { id: string; database: string; sql: string }; result: DatabaseCsvSaved | null };
-  // D-3: closes the connection `id` and ends its script.
   database_disconnect: { args: { id: string }; result: null };
   database_favorites: { args: { environment: string | null; project: string }; result: DatabaseFavorite[] };
   database_favorite_set: { args: { environment: string | null; project: string; connection: string; database: string; table: string; on: boolean }; result: DatabaseFavorite[] };
-  // D-3: the ids of the connections that are open now.
   database_connections: { args: undefined; result: string[] };
   // A-56 (#1899, #1900): the labels of the projects of the development screen, of this machine and of every saved environment (read from this Mac's settings only, never from Orca).
   project_labels: { args: undefined; result: ProjectLabel[] };
   // A-56: gives a project a label (`text` with the white space at its ends cut, 20 characters at most, and `color`, one of `green`, `blue`, `orange`, `purple`, `red` and `gray`), or takes it away when `text` is empty, and answers all the labels as saved.
   project_label_set: { args: { environment: string | null; project: string; text: string; color: string }; result: ProjectLabel[] };
-  // A-58 (#1928, #1949): the groups of the projects of the development screen, of this machine and of every saved environment.
   project_groups: { args: undefined; result: ProjectGroup[] };
   project_group_update: { args: { name: string; newName: string; color: string }; result: ProjectGroup[] };
   project_group_create: { args: { name: string; color: string | null; projects: GroupProject[] }; result: ProjectGroup[] };
@@ -731,7 +697,6 @@ export interface Commands {
 // The commands that take JSON arguments; `todoist_upload` takes raw bytes (`invokeRaw`).
 type JsonCommand = Exclude<keyof Commands, "todoist_upload">;
 
-// A command whose arguments may be left out (`T | undefined`) takes them as an optional parameter.
 export type ArgsOf<C extends JsonCommand> = Commands[C]["args"] extends undefined ? [] : undefined extends Commands[C]["args"] ? [Commands[C]["args"]?] : [Commands[C]["args"]];
 
 // Read once, as the app always did: the E2E build replaces `core` with a wrapper before this module runs (e2e/fixtures.js).

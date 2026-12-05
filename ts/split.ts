@@ -1,11 +1,6 @@
-// The divider between a screen's parts: the Slack thread (on the right, a third to a half of `main`), 
-// the list of the Orca screen (on the left, 15% to 50%), and the right side of the Todo screen (on the right, 35% to 50%). It sets that pane's width as a ratio of `main`, so a resized window keeps it.
-// Each divider keeps its own ratio in memory. The CSS (`.split-chat`, `#orca-list`, `#todo-side`) holds the range too.
-// A divider can also lie down (`lying`, `lie()`): the pane then sits under the rest (`side: "right"`) or over it (`side: "left"`), and the divider sets its height as a ratio of `main`, with a ratio, a range and a property of its own,
-// so the Todo screen puts its side under the tasks in a narrow window (T-10), and the Slack screen does the same with the pane of the thread (S-7).
+// The ranges are in the CSS too (`.split-chat`, `#orca-list`, `#todo-side`).
 const KEY_STEP = 0.02;
 
-// One way a divider sets its pane: the pane's share of `main` and what bounds it, and the CSS property that carries it.
 interface Axis {
   min: number;
   max: number;
@@ -15,33 +10,27 @@ interface Axis {
 }
 
 export interface SplitOptions {
-  // The side of `main` the pane is on. Dragging towards the other side widens it. A lying divider has the pane at the bottom for "right" and at the top for "left".
   side?: "left" | "right";
   min?: number;
   max?: number;
-  // The ratio at the start; the minimum when left out.
   initial?: number;
-  // The CSS property that carries the pane's width as a percentage (or as a plain ratio when `plain` is true).
   property?: string;
-  // When true, the standing property carries the plain ratio (not a percentage), so the CSS can use it as a flex-grow (as `lying` does).
+  // The plain ratio is for CSS that uses it as a flex-grow.
   plain?: boolean;
-  // The divider lying down: the pane's height as a ratio of `main`. Left out: the range 0.3 to 0.45, the minimum as the start and the property `--chat-h`. The property carries the plain ratio (not a percentage), which the CSS uses as a flex-grow, so no height has to be known.
+  // Its property carries the plain ratio, which the CSS uses as a flex-grow, so no height has to be known.
   lying?: { min?: number; max?: number; initial?: number; property?: string };
 }
 
 export interface SplitHandle {
-  // Lays the divider down (true) or stands it up (false). The pane keeps the ratio of each way, so the way back finds the ratio where it was.
   lie: (on: boolean) => void;
 }
 
-// `main` is the element that holds the pane, the divider and the rest, `split` the divider.
 export function initSplit(main: HTMLElement, split: HTMLElement, { side = "right", min = 1 / 3, max = 1 / 2, initial = min, property = "--chat-w", plain = false, lying }: SplitOptions = {}): SplitHandle {
   const standing: Axis = { min, max, ratio: initial, property, format: plain ? String : (r) => `${r * 100}%` };
   const lyingMin = lying?.min ?? 0.3;
   const flat: Axis | null = lying ? { min: lyingMin, max: lying.max ?? 0.45, ratio: lying.initial ?? lyingMin, property: lying.property ?? "--chat-h", format: String } : null;
   let axis = standing;
   let vertical = false;
-  // How far the pane is from the edge of `main` it sits on, as a ratio of the box.
   const ratioAt = (box: DOMRect, x: number, y: number) => {
     if (vertical) return (side === "right" ? box.bottom - y : y - box.top) / box.height;
     return (side === "right" ? box.right - x : x - box.left) / box.width;
@@ -60,7 +49,6 @@ export function initSplit(main: HTMLElement, split: HTMLElement, { side = "right
     down.preventDefault();
     const pointer = down.pointerId;
     main.classList.add("dragging");
-    // Lying down, the drag moves up and down: the cursor of the whole screen follows it.
     main.classList.toggle("dragging-row", vertical);
     // The box is read once; the writes of a drag are gathered into one per animation frame.
     const box = main.getBoundingClientRect();
@@ -90,7 +78,6 @@ export function initSplit(main: HTMLElement, split: HTMLElement, { side = "right
     document.addEventListener("pointercancel", end, true);
   };
   split.onkeydown = (e) => {
-    // The arrow that points away from the pane's edge widens it.
     const [widen, narrow] = vertical ? (side === "right" ? ["ArrowUp", "ArrowDown"] : ["ArrowDown", "ArrowUp"]) : side === "right" ? ["ArrowLeft", "ArrowRight"] : ["ArrowRight", "ArrowLeft"];
     if (e.key !== widen && e.key !== narrow) return;
     e.preventDefault();

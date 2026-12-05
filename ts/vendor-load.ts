@@ -1,5 +1,3 @@
-// Loads the libraries of src/vendor/ that only the Orca screens use, the first time one is wanted and not at start-up.
-// Each group is read once: the scripts keep their order, and a failed read is tried again at the next ask, only for the scripts that failed.
 // The paths are inside vendor/, so the CSP (`script-src 'self'`) is as it was.
 
 const TERMINAL = ["vendor/xterm.js", "vendor/addon-fit.js", "vendor/addon-unicode11.js", "vendor/addon-web-links.js", "vendor/addon-webgl.js"];
@@ -55,20 +53,15 @@ function once(group: string, srcs: string[]) {
   return pending;
 }
 
-// xterm.js and its four addons (the terminals, A-8 and A-9).
 export const loadTerminalLibs = () => once("terminal", TERMINAL);
 export const terminalLibsReady = () => loaded.has("terminal");
 
-// highlight.js and its added grammars (the colors of the editor and the diff, A-21 and A-24).
 export const loadHighlight = () => once("highlight", HIGHLIGHT);
 export const highlightReady = () => loaded.has("highlight");
 
-// Milkdown (the rich view of a Markdown file in the editor, A-26): one file that scripts/build-milkdown.mjs bundles.
 export const loadMilkdown = () => once("milkdown", MILKDOWN);
 
-// CodeMirror 6 (the source view of a file in the editor, A-18, and the SQL editor, D-6 and A-43): one file that scripts/build-codemirror.mjs bundles.
 export const loadCodeMirror = () => once("codemirror", CODEMIRROR);
 export const codeMirrorReady = () => loaded.has("codemirror");
 
-// Pele (the diagrams of a decision page, A-41, and of a mermaid block in the rich view of a Markdown file, A-26): one file, read only when a page or a file has a diagram.
 export const loadPele = () => once("pele", PELE);

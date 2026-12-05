@@ -2,9 +2,7 @@ import type { MessageDetail } from "./bindings/MessageDetail";
 import { queryAll } from "./mail-frame.js";
 import { urlsIn } from "./url-text.js";
 
-// A message as plain text, for the summary. It lives in TS because it needs DOMParser (Rust has no HTML parser). An HTML body is parsed by DOMParser (no script runs and nothing is fetched: the document has no
-// browsing context), its style, script and what is hidden (noscript, the hidden attribute, an inline display:none or visibility:hidden) are dropped, and a line break is put before and after a block (after a <br>) and a space after a cell,
-// so text next to a block or a cell is not joined. The frame the body is shown in is not touched.
+// It lives in TS because it needs DOMParser (Rust has no HTML parser). No script runs and nothing is fetched while parsing: the document has no browsing context. A line break is put before and after a block (after a <br>) and a space after a cell, so text next to a block or a cell is not joined.
 const BLOCKS = "p, div, li, tr, h1, h2, h3, h4, h5, h6, blockquote, ul, ol, table, pre, hr, section, article";
 
 const HIDDEN =
@@ -12,7 +10,6 @@ const HIDDEN =
 
 export const mailText = (m: MessageDetail) => (m.html ? htmlText(m.body) : m.body);
 
-// `html` as plain text, by the rules above. Text that holds no markup comes back with its line breaks.
 // With `showHrefs`, a link to an http(s) URL whose text is not that URL gets " (URL)" after it, so the destination is seen and `linkify` can make it a link (the calendar's description; the mail summary leaves it off).
 export function htmlText(html: string, showHrefs = false) {
   const doc = new DOMParser().parseFromString(html, "text/html");
@@ -37,8 +34,7 @@ export function htmlText(html: string, showHrefs = false) {
     .trim();
 }
 
-// A plain-text body as text nodes and links to its http(s) URLs (`urlsIn`). A click navigates this page, which Rust's on_navigation
-// cancels and opens in the default browser.
+// A click navigates this page, which Rust's on_navigation cancels and opens in the default browser.
 export function linkify(text: string) {
   const nodes: (string | HTMLAnchorElement)[] = [];
   let last = 0;

@@ -1,4 +1,3 @@
-// The screen that writes a new mail (M-11): the sender, the recipients as chips, the subject and the text, the files (M-12), "送信" in the band fixed at the bottom, and "戻る" and "破棄" that go back to the inbox.
 import { accountList } from "./accounts.js";
 import { $, tag } from "./dom.js";
 import { applySync } from "./inbox.js";
@@ -12,9 +11,7 @@ import { toast } from "./toast.js";
 import { showFailure } from "./error-card.js";
 
 const recipients = recipientRows("new-mail");
-// The files of the new mail (M-12), made by initMailCompose.
 let attachments: ReturnType<typeof mailAttachments>;
-// The sender of the mail being written.
 let account = "";
 let sending = false;
 // Bumped by every open and every leave: a send that ends after that sees the number has moved on and leaves the screen alone.
@@ -31,7 +28,6 @@ function syncSend() {
   refreshUndo();
 }
 
-// With one account the sender is only shown; with several it is chosen.
 function drawFrom(accounts: string[]) {
   const choose = accounts.length > 1;
   fromSelect().hidden = !choose;
@@ -41,7 +37,6 @@ function drawFrom(accounts: string[]) {
   fromSelect().value = account;
 }
 
-// Opens the screen with nothing written, from the first account: the Google accounts, then the iCloud ones (M-13).
 async function openCompose() {
   let accounts: string[];
   try {
@@ -63,7 +58,6 @@ async function openCompose() {
   $("new-mail-to-input").focus();
 }
 
-// "戻る" and "破棄": back to the inbox, what was written is dropped.
 function leave() {
   openCount++;
   attachments.clear();
@@ -103,7 +97,6 @@ async function send() {
   }
 }
 
-// The fields as Claude Code reads and writes them (A-36, ts/mail-draft.ts). The sender is the account that the screen chose.
 const side: DraftSide = {
   undoId: "new-mail-undo",
   rootId: "new-mail",
@@ -127,7 +120,6 @@ const side: DraftSide = {
 
 export function initMailCompose() {
   addDraftSide(side);
-  // The right side holds one talk with Claude Code for each new mail.
   initMailClaude();
   setMailKey(() => (currentScreen() === "new-mail" ? `new:${openCount}` : null));
   recipients.init();

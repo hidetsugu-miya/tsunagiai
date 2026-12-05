@@ -1,13 +1,8 @@
-// The menu under a button: a list to pick from, or any node (the due popover, the Slack destination picker). One at a time.
 import { composing, partMatcher, tag } from "./dom.js";
 
-// The menu under `anchor`; one at a time, closed by a pick, a click elsewhere, or Escape.
 let menuEl: HTMLElement | null = null;
-// The anchor of the open menu carries aria-expanded="true" while it is open.
 let menuAnchor: Element | null = null;
-// What the open menu does when a click elsewhere closes it (the due popover confirms its text); no other way of closing runs it.
 let menuOnOutside: (() => void) | null = null;
-// The dimmed screen behind a menu shown as a modal (`showMenu` with `modal`), which holds the menu; closing the menu removes it.
 let menuScrim: HTMLElement | null = null;
 
 export function closeMenu() {
@@ -20,9 +15,6 @@ export function closeMenu() {
   menuAnchor = null;
 }
 
-// Shows `node` as the open menu, under `anchor` and inside the window. `onOutside` runs after a click elsewhere closed it.
-// `point` puts the menu at that place (the pointer of a right press) instead of under `anchor`.
-// `modal` puts the menu in the middle of the window, at a fixed distance from its top, over a dimmed screen (`.menu-scrim`) that closes it when pressed (A-57); `anchor` only gets `aria-expanded`.
 export function showMenu(anchor: Element, node: HTMLElement, onOutside?: () => void, point?: { x: number; y: number }, modal = false) {
   closeMenu();
   menuEl = node;
@@ -47,49 +39,36 @@ export function showMenu(anchor: Element, node: HTMLElement, onOutside?: () => v
 export interface MenuItem {
   label: string;
   color: string;
-  // The markup of a line icon (a constant of icons.ts, never text from outside) shown in place of the dot of `color`.
+  // A constant of icons.ts, never text from outside.
   icon?: string;
   current: boolean;
-  // How deep the item is nested, shown as an indent.
   depth?: number;
-  // The row is drawn in the danger color (it deletes).
   danger?: boolean;
-  // The row cannot be picked (it is drawn faint).
   disabled?: boolean;
-  // A line drawn above the row, to set it apart from the rows before it.
   divider?: boolean;
-  // A small label at the right end of the row.
   tag?: string;
-  // The color of the tag (one of the six of `project-labels.ts`): the tag is drawn as the label of a project, in that color. None: the plain tag.
   tagColor?: string;
-  // A second line under the label (A-9: the branch under the name of a worktree); the search matches it too.
   sub?: string;
   pick: () => unknown;
 }
 
-// A button of the row of icons above the rows of a menu (A-16): its `label` is its `aria-label`, which the tooltip shows.
 export interface IconItem {
   label: string;
-  // The markup of a line icon (a constant of icons.ts, never text from outside).
+  // A constant of icons.ts, never text from outside.
   icon: string;
   pick: () => unknown;
 }
 
 export interface MenuOptions {
-  // An element placed at the very top of the menu, above `icons` and `items` (A-16: target project switcher).
   header?: HTMLElement;
-  // A row of icon buttons at the top of the menu, a line under it when rows follow (A-16).
   icons?: IconItem[];
-  // A field at the top of the menu that narrows the rows to those whose label holds the text (A-9): its `aria-label`, and the line shown when no row matches.
   search?: { label: string; empty: string };
-  // Where the menu opens when it is not under its anchor (the pointer of a right press).
   at?: { x: number; y: number };
 }
 
 export function openMenu(anchor: Element, items: MenuItem[], options: MenuOptions = {}) {
   const menu = tag("div", "menu");
   menu.setAttribute("role", "menu");
-  // With a search field the rows scroll in `list` and the field stays above them.
   const list = options.search ? tag("div", "menu-list") : menu;
   if (options.header) {
     list.append(options.header);
@@ -171,7 +150,6 @@ export function openMenu(anchor: Element, items: MenuItem[], options: MenuOption
   list.append(none);
   menu.classList.add("menu-searchable");
   menu.append(input, list);
-  // The rows the text leaves, and the one the keys are on (the first, until a key moves it; a change of the text puts it on the first again).
   let shown = rows;
   let at = 0;
   const mark = (scroll: boolean) => {
