@@ -20,6 +20,7 @@ import type { OrcaWorktree } from "./bindings/OrcaWorktree";
 import type { PaneNode } from "./bindings/PaneNode";
 import type { PaneOp } from "./bindings/PaneOp";
 import type { PopoutFiles } from "./bindings/PopoutFiles";
+import type { PopoutPosition } from "./bindings/PopoutPosition";
 import type { PopoutTab } from "./bindings/PopoutTab";
 import type { TeammateStarted } from "./bindings/TeammateStarted";
 import { closeUsagePopup } from "./ai-usage-tiles.js";
@@ -2643,12 +2644,12 @@ function groupPopoutTab(gt: GroupTab): PopoutTab | null {
   };
 }
 
-async function popOutGroupTab(gt: GroupTab) {
+async function popOutGroupTab(gt: GroupTab, at: PopoutPosition | null = null) {
   const entry = groupPopoutTab(gt);
   if (entry === null) return;
   if (focusPopout(entry.tab)) return;
   if (gt.selected) selectBesideGroupTab(gt, groupTabs());
-  await popOut(entry);
+  await popOut(entry, false, at);
 }
 
 function selectBesideGroupTab(gt: GroupTab, shown: GroupTab[]) {
@@ -3215,6 +3216,10 @@ export function initOrca() {
     },
     groupTool: pressGroupTool,
     reorder: reorderGroupTab,
+    popoutAt: (id, at) => {
+      const gt = groupTabs().find((t) => t.id === id);
+      if (gt !== undefined) void popOutGroupTab(gt, at);
+    },
   });
   onProjectLabelsChange(() => {
     if (listShown()) drawFeed();

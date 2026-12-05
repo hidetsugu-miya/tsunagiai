@@ -5,6 +5,7 @@
 import type { OrcaDeleteEntry } from "./bindings/OrcaDeleteEntry";
 import type { OrcaStarted } from "./bindings/OrcaStarted";
 import type { PopoutAction } from "./bindings/PopoutAction";
+import type { PopoutPosition } from "./bindings/PopoutPosition";
 import type { PopoutTab } from "./bindings/PopoutTab";
 import { invoke } from "./ipc.js";
 import type { DefinitionOpen, DefinitionQuery } from "./orca-definition.js";
@@ -109,7 +110,7 @@ export const awayFile = (target: string | null, project: string, path: string, r
 // Whether a window holds a file of the worktree at `path` of `target`: its language server is still wanted (A-34).
 export const awayFileIn = (target: string | null, path: string) => [...windows.values()].some((w) => w.environment === target && w.content.kind === "file" && w.content.path === path);
 
-export async function popOut(tab: PopoutTab, fromWork = false) {
+export async function popOut(tab: PopoutTab, fromWork = false, at: PopoutPosition | null = null) {
   if (windows.has(tab.tab)) return;
   windows.set(tab.tab, tab);
   if (fromWork) workHomes.add(tab.tab);
@@ -117,7 +118,7 @@ export async function popOut(tab: PopoutTab, fromWork = false) {
   const mail = tab.content.kind === "mail" ? tab.content : null;
   if (task === null && mail === null) host.changed();
   try {
-    await invoke("orca_popout_open", { tab });
+    await invoke("orca_popout_open", at === null ? { tab } : { tab, position: at });
   } catch (e) {
     if (windows.get(tab.tab) === tab) {
       windows.delete(tab.tab);

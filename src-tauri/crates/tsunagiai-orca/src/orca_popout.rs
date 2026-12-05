@@ -68,6 +68,15 @@ pub struct PopoutCommit {
     pub old_relative: Option<String>,
 }
 
+/// Where the owner let go of a tab that was dragged out of the app (A-46): the screen's coordinates in logical pixels, which the window's upper left takes when a monitor shows its header.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(test, derive(TS))]
+#[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
+pub struct PopoutPosition {
+    pub x: f64,
+    pub y: f64,
+}
+
 /// The target is the tab's `environment`.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
@@ -1057,11 +1066,15 @@ fn build_window(
     label: &str,
     title: &str,
     restore: Option<&Restore>,
+    at: Option<PopoutPosition>,
 ) -> tauri::Result<()> {
-    let place = saved::place(
+    let mut place = saved::place(
         restore.and_then(|r| r.frame),
         restore.map_or(&[][..], |r| r.monitors),
     );
+    if let Some(at) = at {
+        place.position = saved::place_at((at.x, at.y), &monitor_frames(app));
+    }
     let mut builder = WebviewWindowBuilder::new(app, label, WebviewUrl::App(PAGE.into()))
         .title(title)
         .inner_size(place.size.0, place.size.1)
@@ -1094,6 +1107,7 @@ pub async fn orca_popout_open(
     state: State<'_, Popouts>,
     saved: State<'_, Saved>,
     tab: PopoutTab,
+    position: Option<PopoutPosition>,
 ) -> Result<String, String> {
     from_main(&webview)?;
     check(&tab)?;
@@ -1104,7 +1118,7 @@ pub async fn orca_popout_open(
         return Ok(label);
     }
     saved.apply(&app, |b| b.upsert(tab, None, false));
-    if let Err(e) = build_window(&app, &label, &title, None) {
+    if let Err(e) = build_window(&app, &label, &title, None, position) {
         state.table().slots.remove(&label);
         saved.apply(&app, |b| b.remove(&id));
         return Err(format!("別ウィンドウを開けませんでした: {e}"));
@@ -1178,7 +1192,7 @@ fn restore(app: &AppHandle, state: &Popouts, saved: &Saved) {
                     pinned: entry.pinned,
                     monitors: &monitors,
                 };
-                match build_window(app, &label, &title, Some(&restore)) {
+                match build_window(app, &label, &title, Some(&restore), None) {
                     Ok(()) => continue,
                     Err(e) => {
                         state.table().slots.remove(&label);

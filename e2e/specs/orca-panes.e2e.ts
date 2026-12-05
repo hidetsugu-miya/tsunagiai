@@ -3915,6 +3915,68 @@ describe("orca: the groups of the projects (A-58)", () => {
     expect(saved.selection.openProjects.map((p) => p.projectKey)).toEqual(["proj_example-lib", "proj_example-app", "proj_example-web"]);
   });
 
+  describe("drag of an upper-row group tab out of the app (A-46, A-57, #2160)", () => {
+    const dragBugfix = (clientAt: "outside" | "inside", hold = false) =>
+      browser.execute(
+        (where, stay, once) => {
+          if (!window.__e2e_once__(once)) return;
+          const fire = (target: EventTarget, type: string, x: number, y: number, sx: number, sy: number) =>
+            target.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, screenX: sx, screenY: sy, button: 0, buttons: type === "pointerup" ? 0 : 1, pointerId: 13, isPrimary: true }));
+          const fromBtn = document.querySelector<HTMLElement>('.orca-ptab[data-group="bugfix"] .orca-ptab-btn')!;
+          const rect = fromBtn.getBoundingClientRect();
+          fire(fromBtn, "pointerdown", rect.left + rect.width / 2, rect.top + rect.height / 2, 0, 0);
+          const x = where === "outside" ? window.innerWidth + 40 : rect.left + rect.width / 2 + 20;
+          const y = rect.top + rect.height / 2;
+          const sx = window.screenX + x;
+          const sy = window.screenY + y;
+          fire(document, "pointermove", x, y, sx, sy);
+          if (!stay) fire(document, "pointerup", x, y, 1234, 321);
+        },
+        clientAt,
+        hold,
+        onceId(),
+      );
+
+    it("opens the group in a window of its own at the point where the pointer was let go, and takes its tab out of the strip", async () => {
+      await openOrca(all(), { project_groups: GROUPS });
+      await open("example-app", "example-web", "example-lib");
+      const opened = await mock("orca_popout_open", "tab-1");
+      await dragBugfix("outside");
+      const [sent] = (await waitForCalls(opened)) as { tab: PopoutTab; position?: { x: number; y: number } }[];
+      expect(sent.position).toEqual({ x: 1234, y: 321 });
+      expect(sent.tab).toMatchObject({ tab: "group:bugfix", content: { kind: "group", groupName: "bugfix", color: "purple" } });
+      await browser.waitUntil(async () => !(await ptabNamesOf()).includes("bugfix"));
+      expect(await ptabNamesOf()).toEqual(["feature-dev", "example-web"]);
+    });
+
+    it("shows the mark of a window of its own on the shadow of the tab only while the pointer is out of the window, and opens nothing at an Escape", async () => {
+      await openOrca(all(), { project_groups: GROUPS });
+      await open("example-app", "example-web", "example-lib");
+      const opened = await mock("orca_popout_open", "tab-1");
+      await dragBugfix("inside", true);
+      await expect($(".orca-tab-ghost")).toBeDisplayed();
+      await expect($(".orca-tab-ghost")).toHaveAttribute("data-out", "false");
+      await expect($(".orca-tab-ghost svg")).not.toExist();
+      await dragBugfix("outside", true);
+      await expect($(".orca-tab-ghost")).toHaveAttribute("data-out", "true");
+      await expect($(".orca-tab-ghost svg")).toBeDisplayed();
+      await browser.execute(() => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+      await waitForCount(".orca-tab-ghost", 0);
+      expect(await callsOf(opened)).toEqual([]);
+      expect(await ptabNamesOf()).toEqual(["feature-dev", "example-web", "bugfix"]);
+    });
+
+    it("opens no window for a tab let go of inside the window", async () => {
+      await openOrca(all(), { project_groups: GROUPS });
+      await open("example-app", "example-web", "example-lib");
+      const opened = await mock("orca_popout_open", "tab-1");
+      await dragBugfix("inside");
+      await waitForCount(".orca-tab-ghost", 0);
+      expect(await callsOf(opened)).toEqual([]);
+      expect(await ptabNamesOf()).toEqual(["feature-dev", "example-web", "bugfix"]);
+    });
+  });
+
   it("reorders lower-row tabs within the same pane by drag (#1951)", async () => {
     await openOrca(all(), { project_groups: GROUPS });
     await open("example-app");

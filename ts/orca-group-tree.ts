@@ -1,5 +1,6 @@
 import { $, tag } from "./dom.js";
 import { CLOSE_SVG, DATABASE_SVG, PLUS_SVG, POPOUT_SVG, TICKET_SVG, TODO_SVG } from "./icons.js";
+import type { PopoutPosition } from "./bindings/PopoutPosition";
 import type { FilesMode } from "./orca-files.js";
 import { closeGroupEdit, type GroupTab, syncGroupEdit } from "./orca-project-tabs.js";
 import { statusIcon } from "./orca-status.js";
@@ -20,6 +21,7 @@ export interface GroupTreeHandlers {
   popout: () => void;
   groupTool: (mode: FilesMode) => void;
   reorder: (tab: string, before: string | null) => void;
+  popoutAt: (tab: string, at: PopoutPosition) => void;
 }
 
 interface GroupPaneEl {
@@ -44,6 +46,7 @@ let pane: GroupPaneEl;
 let root: HTMLElement;
 let handlers: GroupTreeHandlers;
 let dropHint: HTMLElement | null = null;
+let ghost: HTMLElement | null = null;
 
 function showDropHint(rect: DOMRect | null, line = false) {
   if (!rect) {
@@ -57,6 +60,34 @@ function showDropHint(rect: DOMRect | null, line = false) {
   }
   dropHint.className = line ? "orca-drop orca-drop-line" : "orca-drop";
   Object.assign(dropHint.style, { left: `${rect.left}px`, top: `${rect.top}px`, width: `${rect.width}px`, height: `${rect.height}px` });
+}
+
+// Not `window.screenX` against `screenX`: an event with no screen position would count as outside, and the viewport is what the pointer leaves.
+function outsideWindow(e: PointerEvent) {
+  return e.clientX < 0 || e.clientX >= window.innerWidth || e.clientY < 0 || e.clientY >= window.innerHeight;
+}
+
+// An element cannot draw outside the window, so the shadow of the dragged tab stays at the nearest edge and shows the mark of a window of its own while the pointer is out.
+function showGhost(title: string | null, e?: PointerEvent) {
+  if (title === null || !e) {
+    ghost?.remove();
+    ghost = null;
+    return;
+  }
+  if (!ghost) {
+    ghost = tag("div", "orca-tab-ghost");
+    ghost.append(tag("span", "orca-tab-ghost-icon"), tag("span", "orca-tab-ghost-title", title));
+    document.body.append(ghost);
+  }
+  const out = outsideWindow(e);
+  const icon = ghost.firstElementChild as HTMLElement;
+  if (out && icon.innerHTML === "") icon.innerHTML = POPOUT_SVG;
+  if (!out) icon.replaceChildren();
+  ghost.dataset.out = String(out);
+  const { width, height } = ghost.getBoundingClientRect();
+  const left = Math.min(Math.max(e.clientX + 8, 0), Math.max(0, window.innerWidth - width));
+  const top = Math.min(Math.max(e.clientY + 8, 0), Math.max(0, window.innerHeight - height));
+  Object.assign(ghost.style, { left: `${left}px`, top: `${top}px` });
 }
 
 function updateTabNode(wrap: HTMLElement, t: GroupTab) {
@@ -251,6 +282,7 @@ function startTabDrag(down: PointerEvent) {
     document.removeEventListener("click", onClick, true);
     document.body.classList.remove("orca-dragging");
     showDropHint(null);
+    showGhost(null);
   };
   const move = (e: PointerEvent) => {
     if (e.isTrusted && (e.buttons & 1) === 0) return end();
@@ -260,7 +292,8 @@ function startTabDrag(down: PointerEvent) {
       closeGroupEdit();
       document.body.classList.add("orca-dragging");
     }
-    const target = reorderAt(e.clientX, e.clientY, fromId);
+    showGhost(wrap.querySelector(".orca-ptab-title")?.textContent ?? "", e);
+    const target = outsideWindow(e) ? null : reorderAt(e.clientX, e.clientY, fromId);
     showDropHint(target?.rect ?? null, true);
   };
   const up = (e: PointerEvent) => {
@@ -269,6 +302,7 @@ function startTabDrag(down: PointerEvent) {
     const swallow = (c: Event) => c.stopPropagation();
     window.addEventListener("click", swallow, { capture: true, once: true });
     setTimeout(() => window.removeEventListener("click", swallow, true), 0);
+    if (outsideWindow(e)) return handlers.popoutAt(fromId, { x: e.screenX, y: e.screenY });
     const target = reorderAt(e.clientX, e.clientY, fromId);
     if (!target) return;
     handlers.reorder(fromId, target.before);
