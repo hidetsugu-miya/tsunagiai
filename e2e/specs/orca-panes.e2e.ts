@@ -2952,7 +2952,8 @@ describe("orca: project tabs (A-57)", () => {
   const cursorOn = () => browser.execute((picker) => [...document.querySelectorAll<HTMLElement>(`${picker} .orca-project`)].filter((r) => r.dataset.cursor === "true").map((r) => r.dataset.key), PICKER);
 
   it("opens a project from the plus, picking a row of the projects that are not open", async () => {
-    await openOrca();
+    // The first draw asks for the group of example-web, which has a session, and an asked project is not asked again, so the mock is there before the screen is.
+    await openOrca(undefined, { project_group_create: [] });
     await pickProject("example-app");
     await mock("orca_selection_set");
     await pressPlusOfTabs();
@@ -2962,13 +2963,15 @@ describe("orca: project tabs (A-57)", () => {
     expect(await pickerNames()).toEqual(["example-web", "example-api", "example-lib"]);
     await pressRow("example-web");
     await expect($(PICKER)).toBeDisplayed();
-    const group = await mock("project_group_create", []);
     await $(`${PICKER} .picker-open`).click();
     await expect($(PICKER)).not.toExist();
     expect(await ptabNames()).toEqual(["example-app", "example-web"]);
     await expect(selectedProjectTab()).toHaveText("example-web");
     expect(await lastSaved()).toEqual({ kind: "project", environment: null, projectKey: "proj_example-web", openProjects: keysOf("example-app", "example-web") });
-    expect(await waitForCalls(group)).toEqual([{ name: "example-web", color: null, projects: [{ environment: null, path: "/work/example-web" }] }]);
+    const ofExampleWeb = async () => ((await callsOf("project_group_create")) as { name: string }[]).filter((c) => c.name === "example-web");
+    await browser.waitUntil(async () => (await ofExampleWeb()).length >= 1, { timeoutMsg: "project_group_create was not called for example-web" });
+    await settle();
+    expect(await ofExampleWeb()).toEqual([{ name: "example-web", color: null, projects: [{ environment: null, path: "/work/example-web" }] }]);
   });
 
   it("draws the popup with the search field and project rows, not the dot and the tag of a menu", async () => {
