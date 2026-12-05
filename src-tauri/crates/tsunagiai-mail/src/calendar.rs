@@ -24,8 +24,9 @@ use crate::{
     disk_cache,
     gmail::{log_failure, send_json_refreshing, ApiError},
     mail_send::valid_address,
-    screen_bridge::Fields,
 };
+
+type Fields = std::collections::BTreeMap<String, String>;
 
 const CALENDAR_LIST_URL: &str = "https://www.googleapis.com/calendar/v3/users/me/calendarList";
 /// The `fields` of an event list: what the detail of the week and `list_events` (C-6) draw.
@@ -1084,7 +1085,7 @@ pub fn save_shown(dir: &Path, account: &str, calendar_id: &str, shown: bool) -> 
 }
 
 /// Forgets the account's choices. Call it inside `disk_cache::exclusive`, as `remove_account` does.
-pub(crate) fn forget_selection(dir: &Path, account: &str) -> Result<(), String> {
+pub fn forget_selection(dir: &Path, account: &str) -> Result<(), String> {
     disk_cache::rewrite(
         dir,
         SELECTION_FILE,
@@ -1769,7 +1770,7 @@ pub async fn calendar_week(
 }
 
 /// The file the last complete weeks are kept in.
-pub(crate) const CACHE_FILE: &str = "calendar-cache.json";
+pub const CACHE_FILE: &str = "calendar-cache.json";
 /// Keep in step with `CAL_CACHE_MAX` in `ts/calendar.ts`.
 const MAX_CACHED_WEEKS: usize = 10;
 

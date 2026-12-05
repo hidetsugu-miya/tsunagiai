@@ -803,7 +803,6 @@ impl DbPush {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::screen_bridge::db_answer;
     use mysql::tests::{serve, Server};
 
     fn mask(database: &str, table: &str, column: &str) -> MaskedColumn {
@@ -1067,7 +1066,11 @@ mod tests {
                 "{filler}"
             );
             let json = serde_json::to_string(&answer).unwrap();
-            let line = serde_json::to_vec(&db_answer(Ok(json))).unwrap();
+            let line = serde_json::to_vec(&serde_json::json!({
+                "ok": true,
+                "fields": { "result": json },
+            }))
+            .unwrap();
             assert!(line.len() < ANSWER_MAX, "{filler}: {}", line.len());
             // And it was cut because the next row would not have fitted, not early.
             assert!(

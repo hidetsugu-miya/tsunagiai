@@ -35,10 +35,10 @@ const MAX_IMAGE_BYTES: u64 = 5 * 1024 * 1024;
 const MAX_TOTAL_BYTES: u64 = 20 * 1024 * 1024;
 /// URLs fetched per request, and how many are in flight at once (each can hold up to `MAX_IMAGE_BYTES`).
 const MAX_FETCHES: usize = 50;
-pub(crate) const CONCURRENCY: usize = 6;
+pub const CONCURRENCY: usize = 6;
 /// `cid:` images inlined per thread.
-pub(crate) const MAX_INLINE_IMAGES: usize = 50;
-pub(crate) const FETCH_TIMEOUT: Duration = Duration::from_secs(10);
+pub const MAX_INLINE_IMAGES: usize = 50;
+pub const FETCH_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_REDIRECTS: usize = 5;
 /// Cap of `ImageCache`, in bytes of data: URI.
 const IMAGE_CACHE_BYTES: usize = 64 * 1024 * 1024;
@@ -68,11 +68,11 @@ impl SlackFileCache {
 }
 
 impl<K: Eq + Hash + Clone> UriCache<K> {
-    pub(crate) fn get(&self, key: &K) -> Option<Arc<str>> {
+    pub fn get(&self, key: &K) -> Option<Arc<str>> {
         self.0.lock().unwrap().uris.get(key).cloned()
     }
 
-    pub(crate) fn put(&self, limit: usize, key: K, uri: Arc<str>) {
+    pub fn put(&self, limit: usize, key: K, uri: Arc<str>) {
         let e = &mut *self.0.lock().unwrap();
         if uri.len() > limit {
             return;
@@ -95,7 +95,7 @@ impl<K: Eq + Hash + Clone> UriCache<K> {
     }
 
     /// Keeps the entries whose key `keep` accepts.
-    pub(crate) fn retain(&self, keep: impl Fn(&K) -> bool) {
+    pub fn retain(&self, keep: impl Fn(&K) -> bool) {
         let e = &mut *self.0.lock().unwrap();
         e.uris.retain(|k, _| keep(k));
         e.order.retain(|k| e.uris.contains_key(k));
@@ -103,8 +103,14 @@ impl<K: Eq + Hash + Clone> UriCache<K> {
     }
 }
 
+impl UriCache<(String, String, String)> {
+    pub fn forget(&self, account: &str) {
+        self.retain(|k| k.0 != account);
+    }
+}
+
 /// `image/png` and the like, lowercased, without parameters. `None` for anything else: the value ends up inside a data: URI.
-pub(crate) fn image_mime(value: &str) -> Option<String> {
+pub fn image_mime(value: &str) -> Option<String> {
     let mime = value.split(';').next()?.trim().to_ascii_lowercase();
     let subtype = mime.strip_prefix("image/")?;
     (!subtype.is_empty()
@@ -154,7 +160,7 @@ fn data_uri(mime: &str, bytes: &[u8]) -> String {
 
 /// The data: URI of Gmail's base64url `data`, converted to base64 without decoding it. `None` when it holds a character
 /// outside base64url, cannot be a base64 length, or is over the per-image limit.
-pub(crate) fn inline_data_uri(mime: &str, data: &str) -> Option<String> {
+pub fn inline_data_uri(mime: &str, data: &str) -> Option<String> {
     let data = data.trim_end_matches('=');
     let valid = data
         .bytes()
@@ -172,7 +178,7 @@ pub(crate) fn inline_data_uri(mime: &str, data: &str) -> Option<String> {
 
 /// An image part of a message that a `cid:` reference can point at, borrowing from the message.
 #[derive(Debug, PartialEq)]
-pub(crate) struct InlineImage<'a> {
+pub struct InlineImage<'a> {
     /// Content-ID without the angle brackets.
     pub cid: &'a str,
     /// Already checked by `image_mime`.
@@ -185,7 +191,7 @@ pub(crate) struct InlineImage<'a> {
 }
 
 /// `%40` becomes `@`. A `%` not followed by two hex digits stays as it is.
-pub(crate) fn percent_decode(s: &str) -> String {
+pub fn percent_decode(s: &str) -> String {
     let bytes = s.as_bytes();
     let (mut out, mut i) = (Vec::with_capacity(bytes.len()), 0);
     while i < bytes.len() {
@@ -208,11 +214,11 @@ pub(crate) fn percent_decode(s: &str) -> String {
 }
 
 /// A `cid:{id}` reference in HTML: (start, end, id).
-pub(crate) type CidRef = (usize, usize, String);
+pub type CidRef = (usize, usize, String);
 
 /// Every `cid:{id}` in `html`. The id ends at a quote, `)`, `<`, `>`, a backslash, or whitespace.
 /// The id is percent-decoded: HTML may write `cid:foo%40bar` for the Content-ID `foo@bar`.
-pub(crate) fn cid_refs(html: &str) -> Vec<CidRef> {
+pub fn cid_refs(html: &str) -> Vec<CidRef> {
     // ASCII lowercasing keeps byte offsets, so positions found here index `html` too.
     let lower = html.to_ascii_lowercase();
     let mut refs = Vec::new();
@@ -235,7 +241,7 @@ pub(crate) fn cid_refs(html: &str) -> Vec<CidRef> {
 /// within the size limits. `total` counts the bytes already taken, so one budget can span a whole thread.
 /// An image over a limit is left out and its reference stays as it is.
 /// An image is counted by its declared size when chosen, so one that then fails to be fetched still uses up its share of the limits.
-pub(crate) fn wanted_images<'a, 'b>(
+pub fn wanted_images<'a, 'b>(
     refs: &[CidRef],
     images: &'b [InlineImage<'a>],
     total: &mut u64,
@@ -256,7 +262,7 @@ pub(crate) fn wanted_images<'a, 'b>(
 }
 
 /// Replaces each of `refs` (of `html`) that has a URI in `uris` (by id); the others stay.
-pub(crate) fn replace_cids<V: AsRef<str>>(
+pub fn replace_cids<V: AsRef<str>>(
     html: &str,
     refs: &[CidRef],
     uris: &HashMap<String, V>,
@@ -275,7 +281,7 @@ pub(crate) fn replace_cids<V: AsRef<str>>(
 }
 
 /// The references in `refs` (of `html`) to the image `id`, each once, as written (`cid:foo%40bar`).
-pub(crate) fn references_to(html: &str, refs: &[CidRef], id: &str) -> Vec<String> {
+pub fn references_to(html: &str, refs: &[CidRef], id: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for (start, end, _) in refs.iter().filter(|r| r.2 == id) {
         let reference = &html[*start..*end];
@@ -462,7 +468,7 @@ async fn fetch_image(
 
 /// Runs the futures with at most `limit` in flight, each finishing one letting the next start.
 /// Results come in the order they finish; a panicked task is dropped.
-pub(crate) async fn run_limited<T, F>(jobs: impl IntoIterator<Item = F>, limit: usize) -> Vec<T>
+pub async fn run_limited<T, F>(jobs: impl IntoIterator<Item = F>, limit: usize) -> Vec<T>
 where
     T: Send + 'static,
     F: Future<Output = T> + Send + 'static,
@@ -529,7 +535,7 @@ fn http_client() -> &'static reqwest::Client {
 const SLACK_FILE_HOST: &str = "files.slack.com";
 
 /// Whether the Slack token may go to `url`: https, the default port, no user info, and the host exactly `files.slack.com`.
-pub(crate) fn is_slack_file_url(url: &Url) -> bool {
+pub fn is_slack_file_url(url: &Url) -> bool {
     url.scheme() == "https"
         && url.port().is_none()
         && url.username().is_empty()
@@ -598,7 +604,7 @@ fn slack_file_urls(urls: Vec<String>) -> Vec<String> {
 /// Fetches the attached images at `urls` of the Slack workspace `team_id` with its token and returns their data: URIs by URL.
 /// A URL that is not `is_slack_file_url` is skipped: it is not fetched, and never with the token. An image that cannot be fetched is left out.
 /// The token, the URL's path and query, and the bytes are in no log. The size limits, the budget and the cache are those of `fetch_images`.
-pub(crate) async fn fetch_slack_files(
+pub async fn fetch_slack_files(
     cache: &SlackFileCache,
     team_id: &str,
     token: &str,

@@ -1669,7 +1669,7 @@ mod tests {
 
     #[test]
     fn the_keychain_service_is_the_app_identifier_and_notion() {
-        let conf: Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let conf: Value = serde_json::from_str(include_str!("../../../tauri.conf.json")).unwrap();
         assert_eq!(
             KEYRING_SERVICE,
             format!("{}.notion", conf["identifier"].as_str().unwrap())

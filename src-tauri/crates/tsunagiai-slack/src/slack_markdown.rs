@@ -6,8 +6,8 @@
 
 use pulldown_cmark::{Event, LinkType, Options, Parser, Tag, TagEnd};
 
-use crate::markdown_patch::is_empty_paragraph;
 use crate::slack::escape_mrkdwn;
+use tsunagiai_core::markdown_patch::is_empty_paragraph;
 
 /// A block level that collects its blocks: the text itself, a quote, a list or one item of it.
 #[derive(Default)]

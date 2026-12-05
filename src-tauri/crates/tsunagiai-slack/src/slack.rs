@@ -19,13 +19,16 @@ use tauri::{AppHandle, State};
 use ts_rs::TS;
 use url::Url;
 
-use crate::{
-    accounts::write_atomic,
-    auth::{config_dir, Auth},
-    claude::Thread,
-    gmail::{log_failure, parse_retry_after, retry_wait, ApiError, MAX_RETRIES},
+use tsunagiai_core::{
+    api_error::{log_failure, parse_retry_after, retry_wait, ApiError, MAX_RETRIES},
+    auth::Auth,
+    config_dir,
+    fs::write_atomic,
     images::{fetch_slack_files, run_limited, SlackFileCache},
-    keychain,
+    keychain, SlackThread as Thread,
+};
+
+use crate::{
     slack_blocks::{
         image_urls, mentioned_users, message_attachments, message_blocks, message_plain,
         needs_slack, sentry_issue, unfurled_urls, SentryIssue, ThreadAttachment, ThreadBlock,
@@ -608,7 +611,7 @@ fn unread_replies(more: bool, reply_count: Option<u64>, read: usize, alone: bool
 /// `text` trimmed, with every line after the first indented by two spaces, so a line at the start of a line is always a heading or a sender and
 /// no text of a message can pass as one (the summary and thread conversation instructions say so). A line break of any kind counts: `\r\n`, `\r`, and the ones `str::lines` of a reader may take for one
 /// (U+2028, U+2029, U+0085, a vertical tab and a form feed).
-pub(crate) fn indent_continuation(text: &str) -> String {
+pub fn indent_continuation(text: &str) -> String {
     text.replace("\r\n", "\n")
         .replace(
             ['\r', '\u{2028}', '\u{2029}', '\u{85}', '\u{b}', '\u{c}'],

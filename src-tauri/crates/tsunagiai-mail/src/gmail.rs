@@ -377,12 +377,6 @@ const INLINE_CACHE_BYTES: usize = 64 * 1024 * 1024;
 /// The data: URIs of fetched attachment images, kept in memory for the run so reopening a thread does not fetch them again.
 pub type InlineCache = UriCache<InlineKey>;
 
-impl InlineCache {
-    pub fn forget(&self, account: &str) {
-        self.retain(|k| k.0 != account);
-    }
-}
-
 /// The data: URI of an attachment image fetched from Gmail. `None` leaves the reference as it is.
 /// An image is not worth waiting out a rate limit for, so nothing is sent again.
 async fn attachment_uri(
@@ -594,24 +588,10 @@ fn is_rate_limited(status: u16, body: &str) -> bool {
     status == 429 || (status == 403 && body.to_lowercase().contains("ratelimitexceeded"))
 }
 
-/// How often an interactive command sends a rate-limited request again. `sync` sends none again:
-/// `SyncState` already thins it out, and waiting here as well would stall every poll.
-pub(crate) const MAX_RETRIES: usize = 2;
+#[cfg(test)]
+use tsunagiai_core::api_error::MAX_RETRY_WAIT;
+pub(crate) use tsunagiai_core::api_error::{parse_retry_after, retry_wait, MAX_RETRIES};
 const NO_RETRIES: usize = 0;
-/// Upper bound of one wait, in step with the client's own 30 s timeout.
-const MAX_RETRY_WAIT: Duration = Duration::from_secs(30);
-
-/// Wait before retry number `attempt` (from 0): the server's `Retry-After`, else 1 s, then 2 s.
-pub(crate) fn retry_wait(attempt: usize, retry_after: Option<Duration>) -> Duration {
-    retry_after
-        .unwrap_or(Duration::from_secs(1 << attempt))
-        .min(MAX_RETRY_WAIT)
-}
-
-// shortcut: only the delta-seconds form; the HTTP-date form falls back to the fixed waits.
-pub(crate) fn parse_retry_after(value: &str) -> Option<Duration> {
-    value.trim().parse().ok().map(Duration::from_secs)
-}
 
 /// `Ok(None)` means login is required for `account`. Retries once with a refreshed token on 401,
 /// and up to `MAX_RETRIES` times on a rate limit.
@@ -1002,7 +982,7 @@ impl Gathered {
 }
 
 /// The file that earlier versions kept the last load in. Nothing writes or reads it now: `inbox` deletes what is left, and `auth` deletes it with an account.
-pub(crate) const CACHE_FILE: &str = "inbox-cache.json";
+pub const CACHE_FILE: &str = "inbox-cache.json";
 
 #[tauri::command]
 pub async fn inbox(app: AppHandle, auth: State<'_, Auth>) -> Result<Inbox, String> {

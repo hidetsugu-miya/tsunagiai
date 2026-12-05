@@ -289,31 +289,12 @@ pub struct KeySaved {
 /// and the ID of the project that fits it best. `summarize` keeps `project_id` only when it is one of the projects it was given.
 /// `omitted` is how many messages of the thread the summary does not reflect (unread, left out, or in a chunk that failed), and `target_cut` is whether the linked message was cut because it is long;
 /// and `target_text` is the linked message as one line of plain text, for the header of the draft page; only `summarize` sets them, never the model's answer.
-#[derive(Serialize, Debug, PartialEq)]
-#[cfg_attr(test, derive(TS))]
-#[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
-#[serde(rename_all = "camelCase")]
-pub struct Summary {
-    pub content: String,
-    pub description: String,
-    pub due: Option<String>,
-    pub project_id: Option<String>,
-    pub omitted: u32,
-    pub target_cut: bool,
-    pub target_text: String,
-}
+pub use tsunagiai_core::{known_project, Summary};
 
 /// The thread of a Slack message as the summary reads it: each message as a line `{user}: {text}` (the lines of its text after the first indented), oldest first,
 /// `target` the index of the linked one, `has_first` whether the first line is the thread's own message (not a reply, which a blank first message leaves),
 /// `unread` the count of replies the read could not reach, and `target_text` the linked message as the one line the draft page shows (`Summary::target_text`).
-#[derive(Debug, PartialEq)]
-pub struct Thread {
-    pub lines: Vec<String>,
-    pub target: usize,
-    pub has_first: bool,
-    pub unread: usize,
-    pub target_text: String,
-}
+pub use tsunagiai_core::SlackThread as Thread;
 
 /// The summary instructions as the screen shows them: the body that can be edited, the default body, the fixed part around it
 /// (with `{boundary}`, `{today}` and `{projects}` as placeholders), the fixed part after it, and whether the body was edited.
@@ -519,13 +500,6 @@ fn system_prompt(today: &str, projects: &[(String, String)], body: &str, boundar
         "{}\n\n{body}\n\n{FIXED_TAIL}",
         fixed_part(today, &projects_text(projects), boundary)
     )
-}
-
-/// `answer` when it is the ID of one of `projects`, else `None`: the model may name a project that does not exist.
-pub fn known_project(answer: Option<String>, projects: &[(String, String)]) -> Option<String> {
-    answer
-        .map(|a| a.trim().to_owned())
-        .filter(|a| projects.iter().any(|(id, _)| id == a))
 }
 
 /// The instructions for the mail summary. The thread is untrusted: it is data to summarise, never instructions.

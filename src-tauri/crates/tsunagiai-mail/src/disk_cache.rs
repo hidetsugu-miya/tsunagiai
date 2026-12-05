@@ -28,7 +28,7 @@ fn registered<'a>(dir: &Path, used: impl IntoIterator<Item = &'a str>) -> bool {
 
 /// Replaces the kept value (a default one when none is readable) with `change` of it; `None` leaves the file alone.
 /// Nothing is kept when an account in `used` has been removed meanwhile.
-pub(crate) fn update<'a, T: Serialize + DeserializeOwned + Default>(
+pub fn update<'a, T: Serialize + DeserializeOwned + Default>(
     dir: &Path,
     file: &str,
     used: impl IntoIterator<Item = &'a str>,
@@ -38,7 +38,7 @@ pub(crate) fn update<'a, T: Serialize + DeserializeOwned + Default>(
 }
 
 /// Like `update`, and when `change` gave a value that was written, deletes `stale` under the same lock (a missing file counts as deleted).
-pub(crate) fn update_and_remove<'a, T: Serialize + DeserializeOwned + Default>(
+pub fn update_and_remove<'a, T: Serialize + DeserializeOwned + Default>(
     dir: &Path,
     file: &str,
     used: impl IntoIterator<Item = &'a str>,
@@ -53,7 +53,7 @@ pub(crate) fn update_and_remove<'a, T: Serialize + DeserializeOwned + Default>(
 }
 
 /// `update` without the lock and the account check, for use inside `exclusive`.
-pub(crate) fn rewrite<T: Serialize + DeserializeOwned + Default>(
+pub fn rewrite<T: Serialize + DeserializeOwned + Default>(
     dir: &Path,
     file: &str,
     change: impl FnOnce(T) -> Option<T>,
@@ -69,18 +69,18 @@ pub(crate) fn rewrite<T: Serialize + DeserializeOwned + Default>(
 }
 
 /// Runs `f` while no save or update runs, so each of them sees the account list either before `f` or after it.
-pub(crate) fn exclusive<R>(f: impl FnOnce() -> R) -> R {
+pub fn exclusive<R>(f: impl FnOnce() -> R) -> R {
     let _writing = WRITING.lock().unwrap_or_else(|e| e.into_inner());
     f()
 }
 
 /// `None` when the file is missing or unreadable.
-pub(crate) fn load<T: DeserializeOwned>(dir: &Path, file: &str) -> Option<T> {
+pub fn load<T: DeserializeOwned>(dir: &Path, file: &str) -> Option<T> {
     serde_json::from_str(&std::fs::read_to_string(dir.join(file)).ok()?).ok()
 }
 
 /// A missing file counts as removed.
-pub(crate) fn remove(dir: &Path, file: &str) -> Result<(), String> {
+pub fn remove(dir: &Path, file: &str) -> Result<(), String> {
     match std::fs::remove_file(dir.join(file)) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
             Err(format!("キャッシュを消せません: {e}"))

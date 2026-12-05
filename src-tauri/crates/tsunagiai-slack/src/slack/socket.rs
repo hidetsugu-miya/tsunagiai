@@ -32,11 +32,7 @@ use super::{
     Payload, Raw, SlackState, TimelineCache, WatchKey, Watched, Workspace, HISTORY_LIMIT,
     USER_LOOKUPS,
 };
-use crate::{
-    auth::{config_dir, Auth},
-    gmail::log_failure,
-    keychain,
-};
+use tsunagiai_core::{api_error::log_failure, auth::Auth, config_dir, keychain};
 
 const APP_TOKEN_SERVICE: &str = "jp.mysis.tsunagiai.slack-app";
 /// The events the screen listens for.
@@ -1021,7 +1017,8 @@ async fn run(app: AppHandle, team_id: String, generation: u64) {
 /// Starts (or restarts) the workspace's connection, unless Slack is off in the menu at this moment (A-50, #680).
 fn start(app: &AppHandle, dir: &Path, team_id: &str) {
     let state = app.state::<SlackState>();
-    let on = || crate::side_menu::screen_on(dir, crate::side_menu::MenuScreen::Slack);
+    let on =
+        || tsunagiai_core::side_menu::screen_on(dir, tsunagiai_core::side_menu::MenuScreen::Slack);
     state.sockets.start(app, team_id, on, |generation| {
         tauri::async_runtime::spawn(run(app.clone(), team_id.to_owned(), generation))
     });
@@ -1044,9 +1041,9 @@ pub async fn start_all(app: AppHandle) {
     let slack_on = {
         let dir = dir.clone();
         blocking(move || {
-            Ok(crate::side_menu::screen_on(
+            Ok(tsunagiai_core::side_menu::screen_on(
                 &dir,
-                crate::side_menu::MenuScreen::Slack,
+                tsunagiai_core::side_menu::MenuScreen::Slack,
             ))
         })
         .await

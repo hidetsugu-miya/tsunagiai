@@ -54,7 +54,7 @@ fn check_size(text: &str) -> Result<(), PatchError> {
 }
 
 /// Whether an HTML block of the Markdown is an empty paragraph of the editor: Milkdown writes a paragraph with nothing in it as `<br />`, alone in its block, and a reader of the Markdown (a mail, a Slack post) takes it as a blank line, not as the text of a tag.
-pub(crate) fn is_empty_paragraph(html: &str) -> bool {
+pub fn is_empty_paragraph(html: &str) -> bool {
     ["<br>", "<br/>", "<br />"]
         .iter()
         .any(|tag| html.trim().eq_ignore_ascii_case(tag))
