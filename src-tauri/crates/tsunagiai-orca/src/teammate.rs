@@ -1050,6 +1050,8 @@ pub const SUBJECT_LIMIT: usize = 200;
 /// The longest body of a message that `teammate_check` gives back, in characters: a longer one is cut (`cut_body`), so that the answer fits the line of the socket.
 pub const MESSAGE_BODY_LIMIT: usize = 20_000;
 const BODY_CUT: &str = "…（長いので、ここで切りました）";
+/// The most bytes that the JSON of all the messages of one `teammate_check` may take. Far under `screen_bridge`'s `MAX_LINE` (1 MiB), because the JSON goes into a text field and is escaped a second time on the line (at most twice as long), and Orca has already marked the batch handled when the answer is made, so an answer that is too big could not be asked for again.
+pub const MESSAGES_LIMIT: usize = 256 * 1024;
 const NOT_STARTED_SEND: &str =
     "このターミナルは、この Mac でつなぎAIが立ち上げたチームメイトでも、あなたを立ち上げたリーダーでもないので、送りません";
 /// The same refusal for a push of a saved environment's PC, so that it learns nothing of where the others run.
@@ -1180,12 +1182,61 @@ fn cut_body(body: &str) -> String {
     format!("{kept}{BODY_CUT}")
 }
 
+/// The bytes that a character takes inside a JSON string, as `serde_json` writes it.
+fn escaped_len(c: char) -> usize {
+    match c {
+        '"' | '\\' | '\n' | '\r' | '\t' | '\u{8}' | '\u{c}' => 2,
+        c if c < ' ' => 6,
+        c => c.len_utf8(),
+    }
+}
+
+fn cut_to_bytes(body: &str, allowed: usize) -> String {
+    let room = allowed.saturating_sub(BODY_CUT.chars().map(escaped_len).sum());
+    let mut used = 0;
+    let mut kept = String::new();
+    for c in body.chars() {
+        used += escaped_len(c);
+        if used > room {
+            break;
+        }
+        kept.push(c);
+    }
+    format!("{kept}{BODY_CUT}")
+}
+
+/// Holds the JSON of the whole batch to `limit` bytes by cutting the bodies: each message may take an equal share of what the rest leave, so a short message is kept whole and the long ones give up the difference.
+fn fit_messages(mut messages: Vec<Message>, limit: usize) -> Vec<Message> {
+    let size = |all: &[Message]| serde_json::to_string(all).map_or(0, |json| json.len());
+    if size(&messages) <= limit {
+        return messages;
+    }
+    let bodies: Vec<String> = messages
+        .iter_mut()
+        .map(|message| std::mem::take(&mut message.body))
+        .collect();
+    let mut remaining = limit.saturating_sub(size(&messages));
+    let count = messages.len();
+    for (i, (message, body)) in messages.iter_mut().zip(bodies).enumerate() {
+        let allowed = remaining / (count - i);
+        let own: usize = body.chars().map(escaped_len).sum();
+        message.body = if own <= allowed {
+            body
+        } else {
+            cut_to_bytes(&body, allowed)
+        };
+        let used: usize = message.body.chars().map(escaped_len).sum();
+        remaining = remaining.saturating_sub(used);
+    }
+    messages
+}
+
 pub fn messages_of(result: &Value) -> Result<Vec<Message>, String> {
     let rows = result["messages"]
         .as_array()
         .ok_or_else(|| "Orca の答えにメッセージの一覧がありません".to_owned())?;
     let text = |row: &Value, key: &str| row[key].as_str().unwrap_or_default().to_owned();
-    Ok(rows
+    let messages = rows
         .iter()
         .filter(|row| row.is_object())
         .map(|row| Message {
@@ -1195,7 +1246,8 @@ pub fn messages_of(result: &Value) -> Result<Vec<Message>, String> {
             subject: text(row, "subject"),
             body: cut_body(&text(row, "body")),
         })
-        .collect())
+        .collect();
+    Ok(fit_messages(messages, MESSAGES_LIMIT))
 }
 
 pub fn messages_to_fields(messages: &[Message]) -> Fields {
@@ -3203,6 +3255,67 @@ mod tests {
         assert_eq!(messages_of(&json!({"messages": []})), Ok(vec![]));
         assert!(messages_of(&json!({})).is_err());
         assert!(messages_of(&Value::Null).is_err());
+    }
+
+    fn batch(count: usize, filler: &str) -> Value {
+        let rows: Vec<Value> = (0..count)
+            .map(|i| json!({"id": format!("msg_{i}"), "type": "status", "from": "term_a", "subject": "s", "body": filler.repeat(MESSAGE_BODY_LIMIT)}))
+            .collect();
+        json!({ "messages": rows })
+    }
+
+    #[test]
+    fn a_batch_of_long_messages_is_cut_so_that_its_answer_fits_the_line_of_the_socket() {
+        for filler in ["x", "\"", "あ", "\n"] {
+            let messages = messages_of(&batch(100, filler)).unwrap();
+            assert_eq!(messages.len(), 100, "{filler}");
+            assert!(
+                serde_json::to_string(&messages).unwrap().len() <= MESSAGES_LIMIT,
+                "{filler}"
+            );
+            assert!(
+                messages.iter().all(|m| m.body.ends_with(BODY_CUT)),
+                "{filler}"
+            );
+            assert!(
+                messages
+                    .iter()
+                    .enumerate()
+                    .all(|(i, m)| m.id == format!("msg_{i}")),
+                "{filler}"
+            );
+            let line = serde_json::to_string(&messages_to_fields(&messages)).unwrap();
+            assert!(line.len() < 1024 * 1024 / 2, "{filler}: {}", line.len());
+        }
+    }
+
+    #[test]
+    fn a_short_message_stays_whole_when_the_long_ones_are_cut_to_the_limit() {
+        let message = |id: &str, body: String| Message {
+            id: id.into(),
+            kind: "status".into(),
+            from: "term_a".into(),
+            subject: "s".into(),
+            body,
+        };
+        let fitted = fit_messages(
+            vec![
+                message("short", "done".into()),
+                message("long_1", "x".repeat(5_000)),
+                message("long_2", "y".repeat(5_000)),
+            ],
+            2_000,
+        );
+        assert_eq!(fitted[0].body, "done");
+        for long in &fitted[1..] {
+            assert!(long.body.ends_with(BODY_CUT));
+            assert!(long
+                .body
+                .starts_with(if long.id == "long_1" { 'x' } else { 'y' }));
+        }
+        assert!(serde_json::to_string(&fitted).unwrap().len() <= 2_000);
+        let small = vec![message("a", "b".into())];
+        assert_eq!(fit_messages(small.clone(), 2_000), small);
     }
 
     #[test]
