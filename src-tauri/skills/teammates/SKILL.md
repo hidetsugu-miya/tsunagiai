@@ -21,6 +21,15 @@ A group (A-58) is projects of the development screen that work together. A teamm
 3. If there is one, send the work with SendMessage to its name.
 4. If there is none, call teammate_start(project, prompt, name). It starts Claude Code in that project as a tab of the development screen, and answers the name to give SendMessage. For a project of a saved environment (its environment is not null in project_group_list), pass that environment too.
 
+## Start a teammate on a branch
+
+teammate_start(project, prompt, name, branch, base, effort, add_dirs) puts the teammate in a worktree of its own, with a setting of its own. All four are optional and are for a project of this Mac only: do not pass them with environment, and do not ask for them on the PC of a saved environment (refused, nothing is started).
+
+- branch: project is then the repository. The app makes a worktree of the branch in it (named like the branch with each / written as -) and starts the teammate there. A local branch that exists is opened as it is; a new one is made from base (a branch, a tag or a commit; left out: Orca's default). base needs branch, and is ignored when the branch exists.
+- effort: low, medium, high, xhigh or max, given to claude --effort. Not for Antigravity.
+- add_dirs: absolute folder paths (up to 32) that the teammate may use as well. They are written into permissions.additionalDirectories of .claude/settings.local.json of its worktree, and the other keys of that file are kept. Not for Antigravity. Pass only the folders the work needs.
+- It answers path (the folder it runs in: the worktree when one was made), branch (only when a worktree was made) and leader (your own terminal, when you run in one) besides the usual fields. If the worktree was made and the start failed after that, the error says where the worktree is.
+
 ## Call an Antigravity teammate
 
 teammate_start(project, prompt, name, agent: "antigravity") starts Antigravity instead of Claude Code, in a project of this Mac, as a tab of the development screen.

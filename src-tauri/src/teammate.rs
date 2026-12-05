@@ -38,6 +38,10 @@ pub const TERMINAL_FIELD: &str = "terminal";
 pub const AGENT_FIELD: &str = "agent";
 /// The field of the answer of the socket that names the saved environment; it is left out for this Mac.
 pub const ENVIRONMENT_FIELD: &str = "environment";
+/// The fields of the answer of the socket for where the session runs (#2031): `path` is the worktree it started in (the project when no worktree was made), `branch` is the branch of the worktree that the start made (left out when it made none), and `leader` is the terminal of the session that asked for the start (left out when there is none).
+pub const PATH_FIELD: &str = "path";
+pub const BRANCH_FIELD: &str = "branch";
+pub const LEADER_FIELD: &str = "leader";
 /// The method of the push that carries a start from the PC of a saved environment to the app.
 pub const PUSH_METHOD: &str = "teammate.start";
 /// The Tauri event emitted after a teammate starts with a valid calling terminal handle (A-59, #1979).
@@ -87,6 +91,155 @@ pub fn check_agent(agent: Option<&str>, environment: Option<&str>) -> Result<Age
     Ok(agent)
 }
 
+/// What a teammate that the caller asked a place and a setting for takes (#2031), checked: a `branch` (a worktree of it is made in the project and the session starts there), the `base` the branch is made from when it is new, the `effort` of `claude --effort` and the folders `add_dirs` that go into `permissions.additionalDirectories` of the worktree's `.claude/settings.local.json`. Every field is left empty by `Options::default()`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Options {
+    pub branch: Option<String>,
+    pub base: Option<String>,
+    pub effort: Option<String>,
+    pub add_dirs: Vec<String>,
+}
+
+/// The values of a request of `teammate_start` beyond the project, the prompt and the name, as the caller gave them: not checked yet (`check_extras`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Extras {
+    pub agent: Option<String>,
+    pub branch: Option<String>,
+    pub base: Option<String>,
+    pub effort: Option<String>,
+    pub add_dirs: Vec<String>,
+}
+
+impl Extras {
+    /// Whether the request asks for a worktree, a base, an effort or folders: what a project of a saved environment never takes (#2031).
+    pub fn uses_this_mac_only(&self) -> bool {
+        self.branch.is_some()
+            || self.base.is_some()
+            || self.effort.is_some()
+            || !self.add_dirs.is_empty()
+    }
+}
+
+/// The most folders of `add_dirs`.
+pub const ADD_DIRS_LIMIT: usize = 32;
+/// The longest folder of `add_dirs`, in characters.
+const ADD_DIR_LIMIT: usize = 4096;
+/// Why `branch`, `base`, `effort` and `add_dirs` are refused for a project of a saved environment.
+pub const THIS_MAC_ONLY: &str =
+    "branch、base、effort、add_dirs は、この Mac のプロジェクトにだけ使えます（保存した環境では使えません）";
+/// Why they are refused on the PC of a saved environment, where nothing is pushed for them.
+pub const THIS_MAC_ONLY_FROM_PC: &str =
+    "この PC からは branch、base、effort、add_dirs を使えません（この Mac のプロジェクトにだけ使えます）。何も立ち上げていません";
+const ANTIGRAVITY_NO_EFFORT: &str =
+    "Antigravity のチームメイトには effort と add_dirs を使えません（Claude のチームメイトにだけ使えます）";
+const BASE_NEEDS_BRANCH: &str = "base は branch と一緒に渡してください";
+
+/// A folder of `add_dirs`: an absolute path of at most `ADD_DIR_LIMIT` characters with no control character and no `.` or `..` part; the `/` at its end is cut.
+fn check_add_dir(dir: &str) -> Result<String, String> {
+    let bad = dir.chars().count() > ADD_DIR_LIMIT
+        || dir.chars().any(char::is_control)
+        || dir.split('/').any(|part| part == "." || part == "..");
+    if bad || !dir.starts_with('/') {
+        return Err(
+            "add_dirs は、制御文字と . や .. の部分を含まない絶対パスにしてください".to_owned(),
+        );
+    }
+    let cut = dir.trim_end_matches('/');
+    Ok(if cut.is_empty() { "/" } else { cut }.to_owned())
+}
+
+/// The AI and the options of a request (#2031): the AI as `check_agent` checks it; `branch` and `base` as the worktree of Orca takes them (`orca::check_ref`, and the name of the worktree made from the branch must pass `orca::check_worktree_name`); `base` only with a `branch`; `effort` one of `orca::EFFORTS`; `add_dirs` at most `ADD_DIRS_LIMIT` absolute paths, without repeats. None of them is for a project of a saved environment (`environment`), and `effort` and `add_dirs` are for Claude only.
+pub fn check_extras(
+    extras: &Extras,
+    environment: Option<&str>,
+) -> Result<(Agent, Options), String> {
+    let agent = check_agent(extras.agent.as_deref(), environment)?;
+    if environment.is_some() && extras.uses_this_mac_only() {
+        return Err(THIS_MAC_ONLY.to_owned());
+    }
+    let branch = orca::check_ref("ブランチ名", extras.branch.as_deref())?;
+    let base = orca::check_ref("作成元", extras.base.as_deref())?;
+    if let Some(branch) = branch {
+        orca::check_worktree_name(&orca::teammate_worktree_name(branch))?;
+    } else if base.is_some() {
+        return Err(BASE_NEEDS_BRANCH.to_owned());
+    }
+    let effort = extras
+        .effort
+        .as_deref()
+        .map(orca::check_effort)
+        .transpose()?;
+    if extras.add_dirs.len() > ADD_DIRS_LIMIT {
+        return Err(format!("add_dirs は {ADD_DIRS_LIMIT} 個までです"));
+    }
+    let mut add_dirs: Vec<String> = Vec::new();
+    for dir in &extras.add_dirs {
+        let dir = check_add_dir(dir)?;
+        if !add_dirs.contains(&dir) {
+            add_dirs.push(dir);
+        }
+    }
+    if agent == Agent::Antigravity && (effort.is_some() || !add_dirs.is_empty()) {
+        return Err(ANTIGRAVITY_NO_EFFORT.to_owned());
+    }
+    Ok((
+        agent,
+        Options {
+            branch: branch.map(str::to_owned),
+            base: base.map(str::to_owned),
+            effort: effort.map(str::to_owned),
+            add_dirs,
+        },
+    ))
+}
+
+const SETTINGS_BROKEN: &str =
+    ".claude/settings.local.json を JSON のオブジェクトとして読めないので、書き換えません";
+
+/// The text of `.claude/settings.local.json` with `add_dirs` in `permissions.additionalDirectories` (#2031): `existing` is the file as it is (`None` or blank: none), every other key of it is kept, a list that is there keeps its entries and takes the folders it lacks after them, and a file that is not a JSON object, or whose `permissions` or list is another kind of value, is refused so that nothing of it is lost.
+pub fn merge_additional_dirs(
+    existing: Option<&str>,
+    add_dirs: &[String],
+) -> Result<String, String> {
+    let mut doc: Value = match existing.filter(|text| !text.trim().is_empty()) {
+        Some(text) => serde_json::from_str(text).map_err(|_| SETTINGS_BROKEN.to_owned())?,
+        None => json!({}),
+    };
+    let list = doc
+        .as_object_mut()
+        .ok_or(SETTINGS_BROKEN)?
+        .entry("permissions")
+        .or_insert_with(|| json!({}))
+        .as_object_mut()
+        .ok_or(SETTINGS_BROKEN)?
+        .entry("additionalDirectories")
+        .or_insert_with(|| json!([]))
+        .as_array_mut()
+        .ok_or(SETTINGS_BROKEN)?;
+    for dir in add_dirs {
+        if !list.iter().any(|entry| entry.as_str() == Some(dir)) {
+            list.push(json!(dir));
+        }
+    }
+    let mut text = serde_json::to_string_pretty(&doc).map_err(|e| e.to_string())?;
+    text.push('\n');
+    Ok(text)
+}
+
+/// Puts `add_dirs` into `.claude/settings.local.json` of the worktree at `worktree` of this Mac (#2031), made when it is missing, through a temporary file and a rename. Call it in a thread of `orca::blocking`.
+pub fn write_additional_dirs(worktree: &str, add_dirs: &[String]) -> Result<(), String> {
+    let dir = Path::new(worktree).join(".claude");
+    let existing = match std::fs::read_to_string(dir.join(SETTINGS_FILE)) {
+        Ok(text) => Some(text),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(format!("{SETTINGS_FILE} を読めません: {e}")),
+    };
+    let text = merge_additional_dirs(existing.as_deref(), add_dirs)?;
+    crate::accounts::write_atomic(&dir, SETTINGS_FILE, &text)
+}
+
+const SETTINGS_FILE: &str = "settings.local.json";
+
 /// What `STARTED_EVENT` carries to the development screen so it can put the started teammate into the caller's project group.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -117,10 +270,24 @@ pub struct Teammate {
     pub environment: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub terminal: Option<String>,
+    /// The folder it started in (#2031): the worktree that the start made, else the project. `None` in an answer that does not carry it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    /// The branch of the worktree that the start made (#2031); `None` when it made none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    /// The terminal of the session that asked for the start (`ORCA_TERMINAL_HANDLE`, #2029); `None` when there is none or it is not a terminal handle.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub leader: Option<String>,
 }
 
 impl Teammate {
-    /// The fields of the answer of the socket: `name`, `project` and `agent`, and `environment` when it is a saved environment's and `terminal` when Orca gave a handle.
+    /// The folder it started in: `path`, else the project.
+    pub fn path(&self) -> &str {
+        self.path.as_deref().unwrap_or(&self.project)
+    }
+
+    /// The fields of the answer of the socket: `name`, `project` and `agent`, and `environment` when it is a saved environment's, `terminal` when Orca gave a handle, and `path`, `branch` and `leader` when it has them.
     pub fn to_fields(&self) -> Fields {
         let mut fields: Fields = [
             (NAME_FIELD.to_owned(), self.name.clone()),
@@ -133,6 +300,15 @@ impl Teammate {
         }
         if let Some(terminal) = &self.terminal {
             fields.insert(TERMINAL_FIELD.to_owned(), terminal.clone());
+        }
+        for (field, value) in [
+            (PATH_FIELD, &self.path),
+            (BRANCH_FIELD, &self.branch),
+            (LEADER_FIELD, &self.leader),
+        ] {
+            if let Some(value) = value {
+                fields.insert(field.to_owned(), value.clone());
+            }
         }
         fields
     }
@@ -151,6 +327,9 @@ impl Teammate {
             agent: Agent::of_id(fields.get(AGENT_FIELD).map(String::as_str))?,
             environment: fields.get(ENVIRONMENT_FIELD).cloned(),
             terminal: fields.get(TERMINAL_FIELD).cloned(),
+            path: fields.get(PATH_FIELD).cloned(),
+            branch: fields.get(BRANCH_FIELD).cloned(),
+            leader: fields.get(LEADER_FIELD).cloned(),
         })
     }
 
@@ -247,20 +426,56 @@ pub fn start(
     environment: Option<&str>,
     leader: Option<&str>,
 ) -> Result<Teammate, String> {
+    start_with(checked, environment, leader, &Options::default())
+}
+
+/// `start` with the options of the request (#2031): with a `branch` the worktree is made first and the session starts there, with an `effort` it is started with `claude --effort`, and with `add_dirs` the worktree's `.claude/settings.local.json` takes them before it starts. The options are for this Mac, which `check_extras` made sure of.
+fn start_with(
+    checked: &Checked,
+    environment: Option<&str>,
+    leader: Option<&str>,
+    options: &Options,
+) -> Result<Teammate, String> {
+    let (path, branch) = worktree_for(checked, options)?;
     let launched = orca::launch_teammate(
-        &checked.project,
+        &path,
         &checked.prompt,
         &checked.name,
         environment,
-    )?;
-    Ok(started_teammate(
+        options.effort.as_deref(),
+        &options.add_dirs,
+    )
+    .map_err(|reason| made_but_failed(branch.as_deref(), &path, reason))?;
+    let mut teammate = started_teammate(
         &STARTED,
         checked,
         Agent::Claude,
         environment,
         launched,
         leader,
-    ))
+    );
+    teammate.path = Some(path);
+    teammate.branch = branch;
+    Ok(teammate)
+}
+
+/// The folder a teammate starts in and the branch of the worktree that was made for it: with a `branch` in `options` the worktree is made in the project (`orca::create_teammate_worktree`), else it is the project.
+fn worktree_for(checked: &Checked, options: &Options) -> Result<(String, Option<String>), String> {
+    match &options.branch {
+        Some(branch) => {
+            orca::create_teammate_worktree(&checked.project, branch, options.base.as_deref())
+                .map(|path| (path, Some(branch.clone())))
+        }
+        None => Ok((checked.project.clone(), None)),
+    }
+}
+
+/// The reason of a launch that failed after its worktree was made: the reason, and where the worktree is, so that it is not lost. A launch with no worktree made gives the reason as it is.
+fn made_but_failed(branch: Option<&str>, path: &str, reason: String) -> String {
+    match branch {
+        Some(_) => format!("{reason}（worktree {path} は作成済みです）"),
+        None => reason,
+    }
 }
 
 /// Starts the teammate run by `agent`: Claude as `start` does, Antigravity (this Mac only, #2002) with `orca::launch_agent_teammate`, whose terminal is recorded like a Claude teammate's, so that a later send may be limited to the teammates the app started. `environment` is refused for Antigravity, and nothing is started. Call it in a thread of `orca::blocking`.
@@ -269,13 +484,21 @@ pub fn start_agent(
     agent: Agent,
     environment: Option<&str>,
     leader: Option<&str>,
+    options: &Options,
 ) -> Result<Teammate, String> {
     if agent == Agent::Claude {
-        return start(checked, environment, leader);
+        return start_with(checked, environment, leader, options);
     }
     check_agent(Some(agent.id()), environment)?;
-    let launched = orca::launch_agent_teammate(&checked.project, agent.id(), &checked.prompt)?;
-    let teammate = started_teammate(&STARTED, checked, agent, None, launched, leader);
+    if options.effort.is_some() || !options.add_dirs.is_empty() {
+        return Err(ANTIGRAVITY_NO_EFFORT.to_owned());
+    }
+    let (path, branch) = worktree_for(checked, options)?;
+    let launched = orca::launch_agent_teammate(&path, agent.id(), &checked.prompt)
+        .map_err(|reason| made_but_failed(branch.as_deref(), &path, reason))?;
+    let mut teammate = started_teammate(&STARTED, checked, agent, None, launched, leader);
+    teammate.path = Some(path);
+    teammate.branch = branch;
     if teammate.terminal.is_none() {
         return Err(NO_TERMINAL.to_owned());
     }
@@ -296,11 +519,14 @@ fn started_teammate(
     let terminal = launched
         .handle
         .filter(|handle| crate::orca_preview::check_terminal(handle).is_ok());
+    let leader = leader.filter(|l| crate::orca_preview::check_terminal(l).is_ok());
     if let Some(handle) = &terminal {
-        let leader = leader.filter(|l| crate::orca_preview::check_terminal(l).is_ok());
         book.record(handle, environment, leader);
     }
     Teammate {
+        path: Some(checked.project.clone()),
+        branch: None,
+        leader: leader.map(str::to_owned),
         agent,
         name: checked.name.clone(),
         project: checked.project.clone(),
@@ -500,15 +726,21 @@ pub async fn start_here(
     prompt: &str,
     name: Option<&str>,
     environment: Option<&str>,
-    agent: Option<&str>,
+    extras: &Extras,
     caller_terminal: Option<&str>,
 ) -> Result<Teammate, String> {
     let checked = check(project, prompt, name)?;
-    let agent = check_agent(agent, environment)?;
+    let (agent, options) = check_extras(extras, environment)?;
     let environment = environment.map(str::to_owned);
     let leader = caller_terminal.map(str::to_owned);
     let teammate = orca::blocking(move || {
-        start_agent(&checked, agent, environment.as_deref(), leader.as_deref())
+        start_agent(
+            &checked,
+            agent,
+            environment.as_deref(),
+            leader.as_deref(),
+            &options,
+        )
     })
     .await??;
     emit_started(app, &teammate, caller_terminal);
@@ -1189,6 +1421,9 @@ mod tests {
                         project: checked.project.clone(),
                         environment: environment.map(str::to_owned),
                         terminal: None,
+                        path: None,
+                        branch: None,
+                        leader: None,
                     })
                 },
                 |payload| emitted.borrow_mut().push(payload),
@@ -1263,6 +1498,9 @@ mod tests {
             project: "/w/app".into(),
             environment: None,
             terminal: None,
+            path: None,
+            branch: None,
+            leader: None,
         };
         assert_eq!(
             started_event(&teammate, Some("term_abc-1")),
@@ -1285,6 +1523,9 @@ mod tests {
             project: "/w/a".into(),
             environment: None,
             terminal: None,
+            path: None,
+            branch: None,
+            leader: None,
         };
         let fields = here.to_fields();
         assert_eq!(fields.len(), 3);
@@ -1296,6 +1537,9 @@ mod tests {
             project: "/srv/a".into(),
             environment: Some("pc-a".into()),
             terminal: Some("term_abc".into()),
+            path: None,
+            branch: None,
+            leader: None,
         };
         let fields = there.to_fields();
         assert_eq!(fields[ENVIRONMENT_FIELD], "pc-a");
@@ -1348,7 +1592,14 @@ mod tests {
     fn an_antigravity_start_in_an_environment_is_refused_before_orca_is_asked() {
         // No Orca runs here: the refusal is the one of the check, not a failed launch.
         assert_eq!(
-            start_agent(&checked("/srv/a"), Agent::Antigravity, Some("pc-a"), None).map(|_| ()),
+            start_agent(
+                &checked("/srv/a"),
+                Agent::Antigravity,
+                Some("pc-a"),
+                None,
+                &Options::default()
+            )
+            .map(|_| ()),
             Err(ANTIGRAVITY_HERE_ONLY.to_owned())
         );
     }
@@ -1389,6 +1640,9 @@ mod tests {
             project: "/w/a".into(),
             environment: None,
             terminal: None,
+            path: None,
+            branch: None,
+            leader: None,
         };
         assert!(json!(claude).get("agent").is_none());
         assert_eq!(
@@ -1471,6 +1725,9 @@ mod tests {
                     project: checked.project.clone(),
                     environment: environment.map(str::to_owned),
                     terminal: None,
+                    path: None,
+                    branch: None,
+                    leader: None,
                 })
             },
         );
@@ -1497,14 +1754,20 @@ mod tests {
                     name: "b".into(),
                     project: "/w/b".into(),
                     environment: None,
-                    terminal: None
+                    terminal: None,
+                    path: None,
+                    branch: None,
+                    leader: None,
                 },
                 Teammate {
                     agent: Agent::Claude,
                     name: "b-2".into(),
                     project: "/srv/b".into(),
                     environment: Some("pc".into()),
-                    terminal: None
+                    terminal: None,
+                    path: None,
+                    branch: None,
+                    leader: None,
                 }
             ]
         );
@@ -1619,6 +1882,9 @@ mod tests {
                 project: "/w/b".into(),
                 environment: None,
                 terminal: Some("term_b".into()),
+                path: None,
+                branch: None,
+                leader: None,
             }],
             running: vec![at(Some("pc"), "/srv/a")],
             failed: vec![Failed {
@@ -2171,5 +2437,302 @@ mod tests {
         assert!(tail.starts_with("l5\n") && tail.ends_with(&format!("l{}", STATUS_LINES + 4)));
         let long = "x".repeat(STATUS_LINE_CHARS + 50);
         assert_eq!(screen_tail(&[long]).chars().count(), STATUS_LINE_CHARS);
+    }
+    fn extras(agent: Option<&str>, branch: Option<&str>) -> Extras {
+        Extras {
+            agent: agent.map(str::to_owned),
+            branch: branch.map(str::to_owned),
+            ..Extras::default()
+        }
+    }
+
+    #[test]
+    fn the_options_of_a_request_are_empty_when_none_is_given_and_a_branch_names_a_worktree() {
+        assert_eq!(
+            check_extras(&Extras::default(), None),
+            Ok((Agent::Claude, Options::default()))
+        );
+        let full = Extras {
+            agent: Some("claude".into()),
+            branch: Some(" feat/A-59 ".into()),
+            base: Some("origin/main".into()),
+            effort: Some("xhigh".into()),
+            add_dirs: vec!["/w/shared/".into(), "/w/lib".into(), "/w/shared".into()],
+        };
+        assert_eq!(
+            check_extras(&full, None),
+            Ok((
+                Agent::Claude,
+                Options {
+                    branch: Some("feat/A-59".into()),
+                    base: Some("origin/main".into()),
+                    effort: Some("xhigh".into()),
+                    add_dirs: vec!["/w/shared".into(), "/w/lib".into()],
+                }
+            ))
+        );
+        // A blank branch is no branch, and then a base has nothing to be made for.
+        assert_eq!(
+            check_extras(&extras(None, Some("  ")), None),
+            Ok((Agent::Claude, Options::default()))
+        );
+        let base_only = Extras {
+            base: Some("main".into()),
+            ..Extras::default()
+        };
+        assert_eq!(
+            check_extras(&base_only, None),
+            Err(BASE_NEEDS_BRANCH.to_owned())
+        );
+    }
+
+    #[test]
+    fn a_branch_a_base_an_effort_and_the_folders_are_refused_when_they_break_a_rule() {
+        for bad in ["-x", "a b", "a..b", "a/", "feat/.hidden", "x.lock", "a~b"] {
+            assert!(
+                check_extras(&extras(None, Some(bad)), None).is_err(),
+                "{bad:?}"
+            );
+        }
+        let bad_base = Extras {
+            branch: Some("feat/a".into()),
+            base: Some("--evil".into()),
+            ..Extras::default()
+        };
+        assert!(check_extras(&bad_base, None).is_err());
+        for level in ["low", "medium", "high", "xhigh", "max"] {
+            let one = Extras {
+                effort: Some(level.into()),
+                ..Extras::default()
+            };
+            assert!(check_extras(&one, None).is_ok(), "{level}");
+        }
+        for bad in ["", "High", "ultra", "high; rm -rf /", "--help"] {
+            let one = Extras {
+                effort: Some(bad.into()),
+                ..Extras::default()
+            };
+            assert!(check_extras(&one, None).is_err(), "{bad:?}");
+        }
+        for bad in ["", "rel/dir", "/a/../b", "/a/./b", "/a\nb", "~/x"] {
+            let one = Extras {
+                add_dirs: vec![bad.into()],
+                ..Extras::default()
+            };
+            assert!(check_extras(&one, None).is_err(), "{bad:?}");
+        }
+        let many = Extras {
+            add_dirs: (0..=ADD_DIRS_LIMIT).map(|n| format!("/d{n}")).collect(),
+            ..Extras::default()
+        };
+        assert!(check_extras(&many, None).is_err());
+        let limit = Extras {
+            add_dirs: (0..ADD_DIRS_LIMIT).map(|n| format!("/d{n}")).collect(),
+            ..Extras::default()
+        };
+        assert!(check_extras(&limit, None).is_ok());
+    }
+
+    #[test]
+    fn the_options_are_for_this_mac_and_effort_and_folders_are_for_claude() {
+        let each = [
+            Extras {
+                branch: Some("feat/a".into()),
+                ..Extras::default()
+            },
+            Extras {
+                effort: Some("low".into()),
+                ..Extras::default()
+            },
+            Extras {
+                add_dirs: vec!["/d".into()],
+                ..Extras::default()
+            },
+            Extras {
+                base: Some("main".into()),
+                ..Extras::default()
+            },
+        ];
+        for one in &each {
+            assert!(one.uses_this_mac_only());
+            assert_eq!(check_extras(one, Some("pc")), Err(THIS_MAC_ONLY.to_owned()));
+        }
+        assert!(!Extras::default().uses_this_mac_only());
+        assert!(check_extras(&Extras::default(), Some("pc")).is_ok());
+        // Antigravity takes a worktree, but no effort and no folders.
+        let (agent, options) =
+            check_extras(&extras(Some("antigravity"), Some("feat/a")), None).unwrap();
+        assert_eq!(agent, Agent::Antigravity);
+        assert_eq!(options.branch.as_deref(), Some("feat/a"));
+        for one in [
+            Extras {
+                agent: Some("antigravity".into()),
+                effort: Some("low".into()),
+                ..Extras::default()
+            },
+            Extras {
+                agent: Some("antigravity".into()),
+                add_dirs: vec!["/d".into()],
+                ..Extras::default()
+            },
+        ] {
+            assert_eq!(
+                check_extras(&one, None),
+                Err(ANTIGRAVITY_NO_EFFORT.to_owned())
+            );
+        }
+        // The start itself refuses them again, before any worktree is made.
+        let with_effort = Options {
+            effort: Some("low".into()),
+            ..Options::default()
+        };
+        assert_eq!(
+            start_agent(
+                &checked("/w/a"),
+                Agent::Antigravity,
+                None,
+                None,
+                &with_effort
+            )
+            .map(|_| ()),
+            Err(ANTIGRAVITY_NO_EFFORT.to_owned())
+        );
+    }
+
+    #[test]
+    fn the_additional_directories_are_put_in_the_settings_and_every_other_key_is_kept() {
+        let dirs = vec!["/a".to_owned(), "/b".to_owned()];
+        let made: Value =
+            serde_json::from_str(&merge_additional_dirs(None, &dirs).unwrap()).unwrap();
+        assert_eq!(
+            made,
+            json!({"permissions": {"additionalDirectories": ["/a", "/b"]}})
+        );
+        let blank: Value =
+            serde_json::from_str(&merge_additional_dirs(Some(" \n"), &dirs).unwrap()).unwrap();
+        assert_eq!(blank, made);
+        let existing = r#"{
+            "model": "opus",
+            "permissions": {"allow": ["Bash(ls)"], "additionalDirectories": ["/b", "/c"]},
+            "env": {"A": "1"}
+        }"#;
+        let merged: Value =
+            serde_json::from_str(&merge_additional_dirs(Some(existing), &dirs).unwrap()).unwrap();
+        assert_eq!(
+            merged,
+            json!({
+                "model": "opus",
+                "permissions": {"allow": ["Bash(ls)"], "additionalDirectories": ["/b", "/c", "/a"]},
+                "env": {"A": "1"}
+            })
+        );
+        // permissions with no list gets one.
+        let no_list: Value = serde_json::from_str(
+            &merge_additional_dirs(Some(r#"{"permissions":{"deny":["Bash(rm)"]}}"#), &dirs)
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            no_list,
+            json!({"permissions": {"deny": ["Bash(rm)"], "additionalDirectories": ["/a", "/b"]}})
+        );
+        for broken in [
+            "{",
+            "[]",
+            "\"x\"",
+            r#"{"permissions": []}"#,
+            r#"{"permissions": {"additionalDirectories": "/a"}}"#,
+        ] {
+            assert_eq!(
+                merge_additional_dirs(Some(broken), &dirs),
+                Err(SETTINGS_BROKEN.to_owned()),
+                "{broken}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_settings_file_of_a_worktree_is_made_and_then_merged_and_a_broken_one_is_left_as_it_is() {
+        let root =
+            std::env::temp_dir().join(format!("tsunagiai-teammate-dirs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let worktree = root.to_string_lossy().into_owned();
+        let file = root.join(".claude").join(SETTINGS_FILE);
+        write_additional_dirs(&worktree, &["/a".to_owned()]).unwrap();
+        let read =
+            || serde_json::from_str::<Value>(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        assert_eq!(
+            read(),
+            json!({"permissions": {"additionalDirectories": ["/a"]}})
+        );
+        std::fs::write(
+            &file,
+            r#"{"model":"opus","permissions":{"additionalDirectories":["/a"]}}"#,
+        )
+        .unwrap();
+        write_additional_dirs(&worktree, &["/b".to_owned(), "/a".to_owned()]).unwrap();
+        assert_eq!(
+            read(),
+            json!({"model": "opus", "permissions": {"additionalDirectories": ["/a", "/b"]}})
+        );
+        std::fs::write(&file, "{ not json").unwrap();
+        assert!(write_additional_dirs(&worktree, &["/c".to_owned()]).is_err());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "{ not json");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_started_teammate_answers_where_it_runs_its_branch_and_its_leader() {
+        let book = Started::default();
+        let mut mate = started_teammate(
+            &book,
+            &checked("/w/repo"),
+            Agent::Claude,
+            None,
+            launched(Some("term_t")),
+            Some("term_lead"),
+        );
+        assert_eq!(mate.path.as_deref(), Some("/w/repo"));
+        assert_eq!(mate.branch, None);
+        assert_eq!(mate.leader.as_deref(), Some("term_lead"));
+        // The start puts the worktree it made in place of the project's folder.
+        mate.path = Some("/w/repo-feat".into());
+        mate.branch = Some("feat/a".into());
+        let fields = mate.to_fields();
+        assert_eq!(fields[PATH_FIELD], "/w/repo-feat");
+        assert_eq!(fields[BRANCH_FIELD], "feat/a");
+        assert_eq!(fields[LEADER_FIELD], "term_lead");
+        assert_eq!(Teammate::of_fields(&fields), Ok(mate.clone()));
+        assert_eq!(Teammate::of_value(json!(mate.clone())), Ok(mate.clone()));
+        assert_eq!(mate.path(), "/w/repo-feat");
+        // An answer that carries none of the three falls back to the project and has no branch or leader.
+        let mut bare = fields.clone();
+        for field in [PATH_FIELD, BRANCH_FIELD, LEADER_FIELD] {
+            bare.remove(field);
+        }
+        let bare = Teammate::of_fields(&bare).unwrap();
+        assert_eq!((&bare.branch, &bare.leader), (&None, &None));
+        assert_eq!(bare.path(), "/w/repo");
+        // A calling terminal that is no terminal handle is no leader, and the teammate still starts.
+        let no_leader = started_teammate(
+            &book,
+            &checked("/w/repo"),
+            Agent::Claude,
+            None,
+            launched(Some("term_u")),
+            Some("not a handle"),
+        );
+        assert_eq!(no_leader.leader, None);
+        assert!(!no_leader.to_fields().contains_key(LEADER_FIELD));
+    }
+
+    #[test]
+    fn a_launch_that_failed_after_its_worktree_was_made_says_where_the_worktree_is() {
+        assert_eq!(made_but_failed(None, "/w/a", "r".into()), "r");
+        let said = made_but_failed(Some("feat/a"), "/w/a-feat", "r".into());
+        assert!(
+            said.starts_with('r') && said.contains("/w/a-feat"),
+            "{said}"
+        );
     }
 }

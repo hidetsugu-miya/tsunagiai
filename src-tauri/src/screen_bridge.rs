@@ -110,6 +110,18 @@ pub enum Request {
         /// The AI of the teammate (A-59, #2002): `claude` (left out) or `antigravity`, which a project of this Mac only may have.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         agent: Option<String>,
+        /// The branch whose worktree is made in the project for the teammate (A-59, #2031); this Mac only.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        branch: Option<String>,
+        /// The ref a new `branch` is made from (#2031); only with `branch`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        base: Option<String>,
+        /// The `claude --effort` level of the teammate (#2031); Claude on this Mac only.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        effort: Option<String>,
+        /// The folders for `permissions.additionalDirectories` of the teammate's worktree (#2031); Claude on this Mac only.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        add_dirs: Option<Vec<String>>,
     },
     /// Starts a teammate in each project of the group `group` that has no Claude session running (A-59, #1941): no screen is asked, Rust reads the group and the lists of Orca (`teammate::start_group_here`); the answer's one field `result` is the JSON of `teammate::GroupStart`.
     ProjectGroupStart {
@@ -247,10 +259,15 @@ pub fn check(request: &Request, rules: &Rules) -> Result<(), String> {
             name,
             environment,
             agent,
+            branch,
+            base,
+            effort,
+            add_dirs,
             ..
         } => {
             crate::teammate::check(project, prompt, name.as_deref())?;
-            crate::teammate::check_agent(agent.as_deref(), environment.as_deref()).map(|_| ())
+            let extras = teammate_extras(agent, branch, base, effort, add_dirs);
+            crate::teammate::check_extras(&extras, environment.as_deref()).map(|_| ())
         }
         Request::ProjectGroupStart { group, prompt, .. } => {
             crate::teammate::check_group(group, prompt).map(|_| ())
@@ -426,6 +443,23 @@ pub fn db_answer(result: Result<String, String>) -> ScreenAnswer {
             error: None,
         },
         Err(e) => ScreenAnswer::failed(e),
+    }
+}
+
+/// The values of a request of `teammate_start` beyond the project, the prompt, the name and the environment (A-59, #2002, #2031).
+fn teammate_extras(
+    agent: &Option<String>,
+    branch: &Option<String>,
+    base: &Option<String>,
+    effort: &Option<String>,
+    add_dirs: &Option<Vec<String>>,
+) -> crate::teammate::Extras {
+    crate::teammate::Extras {
+        agent: agent.clone(),
+        branch: branch.clone(),
+        base: base.clone(),
+        effort: effort.clone(),
+        add_dirs: add_dirs.clone().unwrap_or_default(),
     }
 }
 
@@ -715,8 +749,13 @@ pub fn start(app: AppHandle, dir: PathBuf) {
                     environment,
                     caller_terminal,
                     agent,
+                    branch,
+                    base,
+                    effort,
+                    add_dirs,
                 } = &request
                 {
+                    let extras = teammate_extras(agent, branch, base, effort, add_dirs);
                     return teammate_answer(
                         crate::teammate::start_here(
                             &app,
@@ -724,7 +763,7 @@ pub fn start(app: AppHandle, dir: PathBuf) {
                             prompt,
                             name.as_deref(),
                             environment.as_deref(),
-                            agent.as_deref(),
+                            &extras,
                             caller_terminal.as_deref(),
                         )
                         .await,
@@ -1212,6 +1251,10 @@ mod tests {
             environment: None,
             caller_terminal: None,
             agent: None,
+            branch: None,
+            base: None,
+            effort: None,
+            add_dirs: None,
         }
     }
 
@@ -1223,6 +1266,10 @@ mod tests {
             environment: Some(environment.into()),
             caller_terminal: None,
             agent: None,
+            branch: None,
+            base: None,
+            effort: None,
+            add_dirs: None,
         }
     }
 
@@ -1261,6 +1308,10 @@ mod tests {
             environment: None,
             caller_terminal: Some("term_abc".into()),
             agent: None,
+            branch: None,
+            base: None,
+            effort: None,
+            add_dirs: None,
         };
         let with_caller_json = r#"{"op":"teammate_start","project":"/w/a","prompt":"p","name":"n","caller_terminal":"term_abc"}"#;
         assert_eq!(parse(with_caller_json).unwrap(), with_caller);
@@ -1288,6 +1339,10 @@ mod tests {
             environment: environment.map(str::to_owned),
             caller_terminal: None,
             agent: Some(agent.into()),
+            branch: None,
+            base: None,
+            effort: None,
+            add_dirs: None,
         };
         let json = r#"{"op":"teammate_start","project":"/w/a","prompt":"p","name":null,"agent":"antigravity"}"#;
         assert_eq!(
@@ -1336,6 +1391,9 @@ mod tests {
             project: "/w/a".into(),
             environment: None,
             terminal: Some("term_a".into()),
+            path: None,
+            branch: None,
+            leader: None,
         }));
         let fields = answer.into_result().unwrap();
         assert_eq!(fields["name"], "n");
@@ -1349,6 +1407,9 @@ mod tests {
             project: "/srv/a".into(),
             environment: Some("pc".into()),
             terminal: None,
+            path: None,
+            branch: None,
+            leader: None,
         }));
         assert_eq!(there.into_result().unwrap()["environment"], "pc");
         let failed = teammate_answer(Err("起動先の worktree が見つかりません".to_owned()));
@@ -1900,5 +1961,64 @@ mod tests {
             };
             assert!(check(&invalid, &LISTED).is_err());
         }
+    }
+    #[test]
+    fn a_teammate_start_carries_the_branch_the_base_the_effort_and_the_folders_and_checks_them() {
+        let with = |environment: Option<&str>, agent: Option<&str>| Request::TeammateStart {
+            project: "/w/a".into(),
+            prompt: "p".into(),
+            name: None,
+            environment: environment.map(str::to_owned),
+            caller_terminal: None,
+            agent: agent.map(str::to_owned),
+            branch: Some("feat/a".into()),
+            base: Some("origin/main".into()),
+            effort: Some("high".into()),
+            add_dirs: Some(vec!["/d/one".into(), "/d/two".into()]),
+        };
+        let json = r#"{"op":"teammate_start","project":"/w/a","prompt":"p","name":null,"branch":"feat/a","base":"origin/main","effort":"high","add_dirs":["/d/one","/d/two"]}"#;
+        assert_eq!(
+            serde_json::from_str::<Request>(json).unwrap(),
+            with(None, None)
+        );
+        assert_eq!(serde_json::to_string(&with(None, None)).unwrap(), json);
+        assert_eq!(check(&with(None, None), &RULES), Ok(()));
+        // This Mac only, and effort and folders for Claude only.
+        assert_eq!(
+            check(&with(Some("pc"), None), &RULES),
+            Err(crate::teammate::THIS_MAC_ONLY.to_owned())
+        );
+        assert!(check(&with(None, Some("antigravity")), &RULES).is_err());
+        let refused = |change: fn(&mut Request)| {
+            let mut request = with(None, None);
+            change(&mut request);
+            check(&request, &RULES).is_err()
+        };
+        assert!(refused(|r| {
+            if let Request::TeammateStart { branch, .. } = r {
+                *branch = Some("-x".into());
+            }
+        }));
+        assert!(refused(|r| {
+            if let Request::TeammateStart { effort, .. } = r {
+                *effort = Some("ultra".into());
+            }
+        }));
+        assert!(refused(|r| {
+            if let Request::TeammateStart { add_dirs, .. } = r {
+                *add_dirs = Some(vec!["rel".into()]);
+            }
+        }));
+        assert!(refused(|r| {
+            if let Request::TeammateStart { branch, .. } = r {
+                *branch = None;
+            }
+        }));
+        // An empty list of folders is none.
+        let empty = serde_json::from_str::<Request>(
+            r#"{"op":"teammate_start","project":"/w/a","prompt":"p","add_dirs":[]}"#,
+        )
+        .unwrap();
+        assert_eq!(check(&empty, &RULES), Ok(()));
     }
 }
