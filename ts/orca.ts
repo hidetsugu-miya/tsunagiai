@@ -769,6 +769,12 @@ const branchOf = (r: OrcaRow) => mix.worktrees.find((w) => w.path === r.path && 
 // The time a session's row shows: since its state began, and for a stopped one how long ago it ended.
 const activeTime = (a: Active, now: number) => elapsed(activeAt(a), now, activeStopped(a));
 
+// The boxes of the list of the work that are folded (A-58), by the id of their tab (`groupTabIdOf`). It lives in this screen only and is saved nowhere.
+const foldedBoxes = new Set<string>();
+
+// Whether the session is the one the work pane shows.
+const isSelectedActive = ({ tab: t }: Active) => inActiveGroup(t.projectKey, t.environment) && t.id === selectedTab();
+
 // A session of the work, in three lines (A-8): its status icon, its title (with the pin when the owner fixed it, and the pencil that types a new one) and its time; its latest message; then the icon of its AI, its project and its branch. It is selected when it is the tab selected. Everything that comes from outside is text.
 function activeNode(item: Active, now: number) {
   const { row: r, tab: t } = item;
@@ -778,7 +784,7 @@ function activeNode(item: Active, now: number) {
   row.dataset.key = `tab:${t.id}`;
   // Not `data-tab`: that names a tab of the work pane, which the pane tree looks for with `closest`.
   row.dataset.session = t.id;
-  row.setAttribute("aria-pressed", String(inActiveGroup(key, t.environment) && t.id === selectedTab()));
+  row.setAttribute("aria-pressed", String(isSelectedActive(item)));
   const head = tag("span", "orca-active-head");
   head.append(statusIcon(t.status, t.label));
   if (editing?.id === t.id && t.titleKey !== undefined) head.append(titleInput(t.id, t.titleKey, t.environment, editing.value));
@@ -845,9 +851,23 @@ function activeNodes(sessions: Active[], now: number): HTMLElement[] {
     return [list];
   }
   const place = (id: string) => order.get(id) ?? tabs.length;
-  for (const { group, tab, name, items } of [...boxes.values()].sort((a, b) => place(a.id) - place(b.id) || a.name.localeCompare(b.name))) {
+  for (const { id, group, tab, name, items } of [...boxes.values()].sort((a, b) => place(a.id) - place(b.id) || a.name.localeCompare(b.name))) {
     const box = tag("div", group === null ? "orca-active-tab" : "orca-active-group");
-    const head = tag("div", "orca-active-group-head");
+    const folded = foldedBoxes.has(id);
+    // A folded box shows the session that the work pane shows by the mark of the selected card on its head.
+    box.classList.toggle("folded", folded);
+    box.classList.toggle("has-selected", folded && items.some(isSelectedActive));
+    const head = tag("button", "orca-active-group-head");
+    head.type = "button";
+    head.dataset.key = `box:${id}`;
+    head.setAttribute("aria-expanded", String(!folded));
+    const chevron = tag("span", "orca-active-group-chevron");
+    chevron.innerHTML = CHEVRON_SVG;
+    head.append(chevron);
+    head.onclick = () => {
+      if (!foldedBoxes.delete(id)) foldedBoxes.add(id);
+      drawFeed();
+    };
     if (group === null) {
       box.dataset.project = tab!.projects[0].key;
       head.append(tag("span", "orca-group-dot"));
@@ -857,7 +877,19 @@ function activeNodes(sessions: Active[], now: number): HTMLElement[] {
       head.append(groupDot(group));
     }
     head.append(tag("span", "orca-active-group-name", name));
-    box.append(head, ...items.map((item) => activeNode(item, now)));
+    if (folded) {
+      // The count of the sessions at work, and of the others.
+      const working = items.filter((item) => item.tab.status === "working").length;
+      const count = tag("span", "orca-active-group-count");
+      for (const [kind, n, icon] of [["working", working, statusIcon("working")], ["other", items.length - working, statusIcon("done", "ほか")]] as const) {
+        const part = tag("span", "orca-active-count", String(n));
+        part.dataset.kind = kind;
+        part.prepend(icon);
+        count.append(part);
+      }
+      head.append(count);
+    }
+    box.append(head, ...(folded ? [] : items.map((item) => activeNode(item, now))));
     list.append(box);
   }
   if (solo.length > 0) list.append(tag("div", "orca-active-solo-head", "グループなし"), ...solo.map((item) => activeNode(item, now)));
@@ -1039,7 +1071,7 @@ function drawFeedNow() {
   const now = Date.now();
   const sessions = activeSessions();
   const sessionOf = ({ row: r, tab: t, project, branch }: Active) => [t.id, t.status, t.label, t.title, t.fixed ?? false, r?.latest ?? null, r?.agent ?? null, project, branch, t.projectKey, labelKeyOf(t.environment, t.projectKey), groupOfProject(t.environment, t.projectKey), r === null];
-  const key = JSON.stringify([view?.state ?? null, mix.projects.map(rowOf), stoppedOpen ? mix.worktrees.map(worktreeOf) : null, pickedProject(), pickedAt, stoppedOpen, sessions.map(sessionOf), groupTabs().map((t) => t.id), selectedTab(), editing?.id ?? null]);
+  const key = JSON.stringify([view?.state ?? null, mix.projects.map(rowOf), stoppedOpen ? mix.worktrees.map(worktreeOf) : null, pickedProject(), pickedAt, stoppedOpen, sessions.map(sessionOf), groupTabs().map((t) => t.id), selectedTab(), editing?.id ?? null, [...foldedBoxes].sort()]);
   if (key === feedKey) return drawTimes(sessions, now);
   feedKey = key;
   const box = feed();
