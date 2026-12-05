@@ -91,13 +91,13 @@ const MCP_AUTH_ACK_TIMEOUT: Duration = Duration::from_secs(2);
 /// How long `Hub::push` takes in all for a `mcp.auth_browser`.
 const MCP_AUTH_WAIT: Duration = Duration::from_secs(315);
 /// How long the daemon waits for the app's answer to a `teammate.start` (A-59, #1940, #2051) and to the pushes of the talk, the state and the folders (`teammate::TALK_PUSH_METHODS`): the lists of Orca of the environment (`orca::READ_TIMEOUT`, twice at most), the creation of the worktree of a `branch` or a folder and the launch (`orca::WRITE_TIMEOUT` each) fit, with room to spare.
-const TEAMMATE_ACK: Duration = Duration::from_secs(160);
+const TEAMMATE_ACK: Duration = Duration::from_secs(210);
 #[cfg(not(test))]
 const TEAMMATE_ACK_TIMEOUT: Duration = TEAMMATE_ACK;
 #[cfg(test)]
 const TEAMMATE_ACK_TIMEOUT: Duration = Duration::from_secs(2);
 /// How long `Hub::push` takes in all for a `teammate.start` and those pushes.
-const TEAMMATE_WAIT: Duration = Duration::from_secs(165);
+const TEAMMATE_WAIT: Duration = Duration::from_secs(215);
 /// How long the daemon waits for the app's answer to a `teammate.stop` (A-59, #1996): the check of the environment and the two runs of the CLI of `orca::close` (`orca::READ_TIMEOUT` each) fit, with room to spare.
 const TEAMMATE_STOP_ACK: Duration = Duration::from_secs(50);
 #[cfg(not(test))]
@@ -113,7 +113,7 @@ const GROUP_START_ACK_TIMEOUT: Duration = GROUP_START_ACK;
 #[cfg(test)]
 const GROUP_START_ACK_TIMEOUT: Duration = Duration::from_secs(2);
 /// How long `Hub::push` takes in all for a `project_group.start`.
-const GROUP_START_WAIT: Duration = Duration::from_secs(305);
+const GROUP_START_WAIT: Duration = Duration::from_secs(335);
 /// The pushes that wait for the connection at once.
 const PUSH_QUEUE: usize = 8;
 /// The most bytes of the value a handler gives back for one push; more is answered as a refusal, so that the answer (and the daemon's reply to the `tsunagiai-mcp`) stays under `MAX_PAYLOAD`.

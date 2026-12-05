@@ -2137,7 +2137,7 @@ pub async fn answer_folder_remove_push(
 /// The method of the push that carries a start in a group from the PC of a saved environment to the app.
 pub const GROUP_PUSH_METHOD: &str = "project_group.start";
 /// How long a client (and the daemon, for the push) waits for the answer to a start in a group: the app begins no list and no launch after `GROUP_BUDGET`, and the last one takes at most the check of the environment, the list and the launch (`orca::READ_TIMEOUT` twice and `orca::WRITE_TIMEOUT`).
-pub const GROUP_TIMEOUT: Duration = Duration::from_secs(300);
+pub const GROUP_TIMEOUT: Duration = Duration::from_secs(330);
 /// How long after the start of the call the app may begin another list or launch of a group.
 pub const GROUP_BUDGET: Duration = Duration::from_secs(180);
 const OUT_OF_TIME: &str = "時間が足りず立ち上げていません";
@@ -2971,7 +2971,7 @@ mod tests {
         broken.insert(RESULT_FIELD.into(), "{".into());
         assert!(GroupStart::of_fields(&broken).is_err());
         assert!(GroupStart::of_value(Value::Null).is_err());
-        assert!(GROUP_TIMEOUT > GROUP_BUDGET + orca::READ_TIMEOUT * 2 + orca::WRITE_TIMEOUT);
+        assert!(GROUP_TIMEOUT > GROUP_BUDGET + orca::READ_TIMEOUT * 5 + orca::WRITE_TIMEOUT);
     }
 
     fn checked(project: &str) -> Checked {

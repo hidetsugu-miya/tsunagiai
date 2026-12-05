@@ -122,9 +122,14 @@ import re, sys
 ansi = re.compile(r"\x1b\[[0-9;]*m")
 raw = ansi.sub("", open(sys.argv[1], encoding="utf-8", errors="replace").read())
 apps = {}
-for m in re.finditer(r"\[webkit[^\]]*#(\d+)-\d+\]\s+\d+\s+passing\s+\((?:(\d+)m\s*)?(\d+(?:\.\d+)?)s\)", raw):
+for m in re.finditer(r"\[webkit[^\]]*#(\d+)-\d+\]\s+\d+\s+passing\s+\((?:(?:(\d+)m(?:\s*(\d+(?:\.\d+)?)s)?)|(\d+(?:\.\d+)?)ms|(\d+(?:\.\d+)?)s)\)", raw):
     aid = int(m.group(1))
-    secs = float(m.group(2) or 0) * 60.0 + float(m.group(3))
+    if m.group(2) is not None:
+        secs = float(m.group(2)) * 60.0 + float(m.group(3) or 0)
+    elif m.group(4) is not None:
+        secs = float(m.group(4)) / 1000.0
+    else:
+        secs = float(m.group(5))
     apps[aid] = apps.get(aid, 0.0) + secs
 if not apps:
     print(0)
