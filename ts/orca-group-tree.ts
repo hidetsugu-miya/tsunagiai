@@ -10,7 +10,6 @@ const DRAG_PX = 5;
 export interface GroupPaneModel {
   tabs: GroupTab[];
   selected: string | null;
-  activeMode: FilesMode | null;
 }
 
 export interface GroupTreeHandlers {
@@ -29,7 +28,6 @@ interface GroupPaneEl {
   bar: HTMLElement;
   strip: HTMLElement;
   popout: HTMLButtonElement;
-  toolButtons: Map<FilesMode, HTMLButtonElement>;
   body: HTMLElement;
   panesHost: HTMLElement;
   drawn: string;
@@ -127,18 +125,15 @@ function newGroupPane(): GroupPaneEl {
 
   const tools = tag("div", "orca-group-tools");
   tools.id = "orca-group-tools";
-  const toolButtons = new Map<FilesMode, HTMLButtonElement>();
   for (const [mode, btnId, label, svg] of GROUP_TOOLS) {
     const button = tag("button", "icon-btn orca-group-tool");
     button.id = btnId;
     button.type = "button";
     button.dataset.mode = mode;
     button.setAttribute("aria-label", label);
-    button.setAttribute("aria-pressed", "false");
     button.innerHTML = svg;
     button.onclick = () => handlers.groupTool(mode);
     tools.append(button);
-    toolButtons.set(mode, button);
   }
   bar.append(strip, plus, popout, tools);
 
@@ -154,12 +149,11 @@ function newGroupPane(): GroupPaneEl {
 
   strip.addEventListener("pointerdown", startTabDrag);
 
-  return { el, bar, strip, popout, toolButtons, body, panesHost, drawn: "", lastTabs: [], lastSelectedId: null };
+  return { el, bar, strip, popout, body, panesHost, drawn: "", lastTabs: [], lastSelectedId: null };
 }
 
 function drawGroupPane(p: GroupPaneEl, m: GroupPaneModel) {
   p.popout.disabled = m.selected === null || m.tabs.length === 0;
-  for (const [mode, button] of p.toolButtons) button.setAttribute("aria-pressed", String(m.activeMode === mode));
 
   const tabs = m.tabs.map((t) => ({ ...t, selected: t.id === m.selected }));
   const next = JSON.stringify(tabs);
@@ -212,11 +206,6 @@ export function drawGroupTree(model: GroupPaneModel): HTMLElement {
   drawGroupPane(pane, model);
   syncGroupEdit(root);
   return pane.panesHost;
-}
-
-// Updates `aria-pressed` on the Database/Jira/Todo tool buttons.
-export function syncGroupTools(activeMode: FilesMode | null) {
-  for (const [mode, button] of pane.toolButtons) button.setAttribute("aria-pressed", String(activeMode === mode));
 }
 
 // Returns the `.orca-gpane-bar` element and its tab strip (used by lower-row tab drag-to-group-bar).
@@ -307,5 +296,5 @@ export function initGroupTree(host: HTMLElement, on: GroupTreeHandlers) {
   handlers = on;
   pane = newGroupPane();
   root.replaceChildren(pane.el);
-  drawGroupTree({ tabs: [], selected: null, activeMode: null });
+  drawGroupTree({ tabs: [], selected: null });
 }

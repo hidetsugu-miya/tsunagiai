@@ -18,17 +18,17 @@ const DRAG_PX = 5;
 // The shares of a split are drawn as `flex-grow`, times this (so that rounding never leaves them under 1, which would leave room unused).
 const GROW = 100;
 
-// A pane to draw: its strip's tabs (made only when `key` changed since the last drawing), whether it has the focus, the line under the strip (null: none), whether its terminal shows, whether its editor shows, whether its plus is off, the active mode of the file pane while it is shown (null when hidden), and whether the list of projects is open (the button of the pane at the left edge shows while it is not).
+// A pane to draw: its strip's tabs (made only when `key` changed since the last drawing), the message of its selected session tab that the row under the strip shows (empty: none), whether it has the focus, the line under the strip (null: none), whether its terminal shows, whether its editor shows, whether its plus is off, and whether the list of projects is open (the button of the pane at the left edge shows while it is not).
 export interface PaneModel {
   id: string;
   key: string;
   tabs: () => HTMLElement[];
+  title: string;
   focused: boolean;
   empty: string | null;
   terminal: boolean;
   editor: boolean;
   plusDisabled: boolean;
-  activeMode: FilesMode | null;
   listOpen: boolean;
 }
 // A split has the share of its size that each child takes (`sizes`, in the order of `children`).
@@ -66,7 +66,6 @@ export interface TreeHandlers {
 export interface PaneTreeInstance {
   drawTree: (tree: TreeModel) => Map<string, HTMLElement>;
   editorHostOf: (id: string) => HTMLElement | null;
-  syncPaneTools: (activeMode: FilesMode | null, active?: boolean) => void;
   destroy: () => void;
 }
 
@@ -76,7 +75,7 @@ interface PaneEl {
   strip: HTMLElement;
   plus: HTMLButtonElement;
   tools: HTMLElement;
-  toolButtons: Map<FilesMode, HTMLButtonElement>;
+  title: HTMLElement;
   list: HTMLButtonElement;
   empty: HTMLElement;
   host: HTMLElement;
@@ -150,17 +149,16 @@ export function createPaneTree(host: HTMLElement, handlers: TreeHandlers): PaneT
     const list = listToggle("プロジェクト一覧", () => handlers.list());
     tabbar.append(list, strip, plus);
     const tools = tag("div", "orca-pane-tools");
-    const toolButtons = new Map<FilesMode, HTMLButtonElement>();
+    const title = tag("span", "orca-pane-title");
+    tools.append(title);
     for (const [mode, label, svg] of PANE_TOOLS) {
       const button = tag("button", "icon-btn orca-pane-tool");
       button.type = "button";
       button.dataset.mode = mode;
       button.setAttribute("aria-label", label);
-      button.setAttribute("aria-pressed", "false");
       button.innerHTML = svg;
       button.onclick = () => handlers.paneTool(id, mode);
       tools.append(button);
-      toolButtons.set(mode, button);
     }
     const empty = tag("p", "orca-empty feed-empty");
     empty.hidden = true;
@@ -189,11 +187,11 @@ export function createPaneTree(host: HTMLElement, handlers: TreeHandlers): PaneT
       e.preventDefault();
       handlers.menu(tab, tab.dataset.tab!, id);
     });
-    return { el, tabbar, strip, plus, tools, toolButtons, list, empty, host: termHost, editor, key: null, tabCount: 0 };
+    return { el, tabbar, strip, plus, tools, title, list, empty, host: termHost, editor, key: null, tabCount: 0 };
   }
 
   // Updates a pane's own parts from its model.
-  function drawPane(p: PaneEl, m: PaneModel, edge: boolean, single: boolean) {
+  function drawPane(p: PaneEl, m: PaneModel, edge: boolean) {
     p.el.dataset.focused = String(m.focused);
     if (p.key !== m.key) {
       p.key = m.key;
@@ -203,13 +201,12 @@ export function createPaneTree(host: HTMLElement, handlers: TreeHandlers): PaneT
       p.strip.replaceChildren(...tabs);
       if (focused) p.strip.querySelector<HTMLElement>(`[data-tab="${CSS.escape(focused)}"] .orca-tab-btn`)?.focus({ preventScroll: true });
     }
+    p.title.textContent = m.title;
     p.empty.hidden = m.empty === null;
     p.empty.textContent = m.empty ?? "";
     p.host.hidden = !m.terminal;
     p.editor.hidden = !m.editor;
     p.plus.disabled = m.plusDisabled;
-    const active = m.focused || single;
-    for (const [mode, button] of p.toolButtons) button.setAttribute("aria-pressed", String(active && m.activeMode === mode));
     p.list.hidden = !edge || m.listOpen;
     drawListToggle(p.list, m.listOpen);
   }
@@ -429,19 +426,11 @@ export function createPaneTree(host: HTMLElement, handlers: TreeHandlers): PaneT
         drawSizes(tree, top);
       }
       const left = leftEdge(tree);
-      const single = models.length === 1;
-      for (const m of models) drawPane(paneEls.get(m.id)!, m, m === left, single);
+      for (const m of models) drawPane(paneEls.get(m.id)!, m, m === left);
       return new Map(models.map((m) => [m.id, paneEls.get(m.id)!.host]));
     },
     editorHostOf(id: string) {
       return paneEls.get(id)?.editor ?? null;
-    },
-    syncPaneTools(activeMode: FilesMode | null, treeActive = true) {
-      const single = paneEls.size === 1;
-      for (const p of paneEls.values()) {
-        const active = treeActive && (p.el.dataset.focused === "true" || single);
-        for (const [mode, button] of p.toolButtons) button.setAttribute("aria-pressed", String(active && activeMode === mode));
-      }
     },
     destroy() {
       stopResize?.();

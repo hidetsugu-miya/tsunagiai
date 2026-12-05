@@ -56,7 +56,7 @@ import { closeFile, dirtyIds, discardFiles, filesOf, goTo, hasFileIn, holdFiles,
 import { ensureServer, initLsp, mayAsk, pauseLsp, syncServers } from "./orca-lsp.js";
 import { type FilesMode, filesMode, filesShown, initOrcaFiles, openFilesAs, openFolders, refreshFiles, rereadChanges, rereadScratchpad, syncFiles, toggleFiles, treeWatch } from "./orca-files.js";
 import { syncFileWatches, unwatched, watchReady } from "./orca-watch.js";
-import { drawGroupTree, groupBar, initGroupTree, syncGroupTools } from "./orca-group-tree.js";
+import { drawGroupTree, groupBar, initGroupTree } from "./orca-group-tree.js";
 import { closeGroupEdit, type GroupTab, type GroupTabProject, openGroupEdit } from "./orca-project-tabs.js";
 import { createPaneTree, type GroupBarDrop, type PaneModel, type PaneTreeInstance, type TreeModel } from "./orca-pane-tree.js";
 import { applyLocal, findTab, focusedTab, layoutOf, needsSync, type PaneTabs, panesOf, syncPanes } from "./orca-panes.js";
@@ -626,6 +626,15 @@ function agentIcon(agent: string | null | undefined) {
   return icon;
 }
 
+// The icon of a plain terminal in the list of the work: the general terminal mark, which no AI has.
+function terminalIcon() {
+  const icon = tag("span", "orca-worktree-agent");
+  icon.setAttribute("role", "img");
+  icon.setAttribute("aria-label", "ターミナル");
+  icon.innerHTML = TERMINAL_SVG;
+  return icon;
+}
+
 // A worktree's row under its project (A-8): its status icon, the name of its git branch (the worktree's name when it is on none) and, at the right end, the icon of the AI of its newest session (none when it has no session). Pressing it selects the project and the tab of that session, or the project alone when there is none.
 function worktreeNode(key: string, w: OrcaWorktree) {
   const row = tag("button", "orca-worktree");
@@ -721,24 +730,42 @@ async function saveTitle(environment: string | null, key: string, title: string)
   stopEditing();
 }
 
-// A session of the work and the tab it is (A-8).
+// A session of the work and the tab it is (A-8): an agent's row, or a plain terminal of Orca that has no row (`row` is null). `project` is the name of its project and `branch` the branch of its worktree.
 interface Active {
-  row: OrcaRow;
+  row: OrcaRow | null;
   tab: Tab;
+  project: string;
+  branch: string;
 }
 
-// The sessions of the work (A-8): every session of the list that has a tab, whatever its state (working, waiting, done or failed), the newest change first and across the projects. A session whose time is unknown goes last.
+// When the state of a session began (0 when unknown: a terminal has no time), and whether it stopped.
+const activeAt = (a: Active) => a.row?.atMs ?? 0;
+const activeStopped = (a: Active) => a.row !== null && isStopped(a.row);
+
+// The sessions of the work (A-8): every session of the list that has a tab, whatever its state (working, waiting, done or failed), and the plain terminals that run no agent, the newest change first and across the projects. A session whose time is unknown, and every terminal, goes last.
 function activeSessions(): Active[] {
   const tabs = new Map<string, Tab[]>();
+  const ownOf = (key: string, environment: string | null) => {
+    const id = `${environment ?? ""}\0${key}`;
+    if (!tabs.has(id)) tabs.set(id, ownTabs(key, environment));
+    return tabs.get(id)!;
+  };
   const found: Active[] = [];
   for (const row of mix.rows) {
     const id = row.paneKey === null ? null : rowTabId(row);
     if (id === null) continue;
-    if (!tabs.has(row.projectKey)) tabs.set(row.projectKey, ownTabs(row.projectKey));
-    const tab = tabs.get(row.projectKey)!.find((t) => t.id === id);
-    if (tab !== undefined) found.push({ row, tab });
+    const tab = ownOf(row.projectKey, projectPlace(row.projectKey)).find((t) => t.id === id);
+    if (tab !== undefined) found.push({ row, tab, project: projectNameOf(row), branch: branchOf(row) });
   }
-  return found.sort((a, b) => b.row.atMs - a.row.atMs);
+  const taken = new Set(found.map((a) => a.tab.id));
+  for (const t of mix.terminals) {
+    if (t.projectKey === "") continue;
+    const tab = ownOf(t.projectKey, placeOf(t)).find((x) => x.id === plainTabId(t.handle));
+    if (tab === undefined || taken.has(tab.id)) continue;
+    taken.add(tab.id);
+    found.push({ row: null, tab, project: tab.projectName, branch: mix.worktrees.find((w) => w.path === t.path && placeOf(w) === placeOf(t))?.gitBranch || t.branch });
+  }
+  return found.sort((a, b) => activeAt(b) - activeAt(a));
 }
 
 // The name of the project of a row, and the branch of its worktree (the worktree's name when it is on none).
@@ -746,22 +773,25 @@ const projectNameOf = (r: OrcaRow) => mix.projects.find((p) => p.key === r.proje
 const branchOf = (r: OrcaRow) => mix.worktrees.find((w) => w.path === r.path && placeOf(w) === placeOf(r))?.gitBranch || r.branch;
 
 // The time a session's row shows: since its state began, and for a stopped one how long ago it ended.
-const activeTime = (r: OrcaRow, now: number) => elapsed(r.atMs, now, isStopped(r));
+const activeTime = (a: Active, now: number) => elapsed(activeAt(a), now, activeStopped(a));
 
 // A session of the work, in three lines (A-8): its status icon, its title (with the pin when the owner fixed it, and the pencil that types a new one) and its time; its latest message; then the icon of its AI, its project and its branch. It is selected when it is the tab selected. Everything that comes from outside is text.
-function activeNode({ row: r, tab: t }: Active, now: number) {
-  const key = r.projectKey;
+function activeNode(item: Active, now: number) {
+  const { row: r, tab: t } = item;
+  const key = t.projectKey;
   const row = tag("button", "orca-active");
   row.type = "button";
   row.dataset.key = `tab:${t.id}`;
   // Not `data-tab`: that names a tab of the work pane, which the pane tree looks for with `closest`.
   row.dataset.session = t.id;
-  row.setAttribute("aria-pressed", String(inActiveGroup(key, placeOf(r)) && t.id === selectedTab()));
+  row.setAttribute("aria-pressed", String(inActiveGroup(key, t.environment) && t.id === selectedTab()));
   const head = tag("span", "orca-active-head");
   head.append(statusIcon(t.status, t.label));
   if (editing?.id === t.id && t.titleKey !== undefined) head.append(titleInput(t.id, t.titleKey, t.environment, editing.value));
   else {
     head.append(tag("span", "orca-active-title", t.title));
+    // A plain terminal with no agent is told from the sessions by this mark.
+    if (r === null) head.append(tag("span", "orca-active-badge", "ターミナル"));
     if (t.fixed) {
       const pin = tag("span", "orca-active-pin", "📌");
       pin.setAttribute("role", "img");
@@ -770,25 +800,25 @@ function activeNode({ row: r, tab: t }: Active, now: number) {
     }
     if (t.titleKey !== undefined) head.append(editButton(t));
   }
-  const time = tag("span", "orca-active-time", activeTime(r, now));
+  const time = tag("span", "orca-active-time", activeTime(item, now));
   // What the clock needs to move the text by itself (`tickTimes`), with no key and no redraw.
-  time.dataset.at = String(r.atMs);
-  time.dataset.done = isStopped(r) ? "1" : "";
+  time.dataset.at = String(activeAt(item));
+  time.dataset.done = activeStopped(item) ? "1" : "";
   head.append(time);
   row.append(head);
-  if (r.latest) row.append(tag("span", "orca-active-latest", r.latest));
+  if (r?.latest) row.append(tag("span", "orca-active-latest", r.latest));
   const foot = tag("span", "orca-active-foot");
-  foot.append(agentIcon(r.agent), tag("span", "orca-active-project", projectNameOf(r)));
+  foot.append(r === null ? terminalIcon() : agentIcon(r.agent), tag("span", "orca-active-project", item.project));
   // The label of the project (A-56): after its name, a sibling of it, so that the name's own text stays the name.
-  const mark = labelNode(placeOf(r), key);
+  const mark = labelNode(t.environment, key);
   if (mark !== null) foot.append(mark);
-  foot.append(tag("span", "orca-active-branch", branchOf(r)));
+  foot.append(tag("span", "orca-active-branch", item.branch));
   row.append(foot);
   row.onclick = () => selectSession(key, t.id);
   row.oncontextmenu = (e) => {
     e.preventDefault();
     // A terminal is shown in one place at a time: the selected project's is in the work pane, and a session with no terminal has none to show.
-    if (inActiveGroup(key, placeOf(r)) || (tabsOf(key, placeOf(r)).find((x) => x.id === t.id)?.handle ?? null) === null) return;
+    if (inActiveGroup(key, t.environment) || (tabsOf(key, t.environment).find((x) => x.id === t.id)?.handle ?? null) === null) return;
     openPeek(key, t.id, `tab:${t.id}`);
     syncPeek();
   };
@@ -799,25 +829,40 @@ function activeNode({ row: r, tab: t }: Active, now: number) {
 function activeNodes(sessions: Active[], now: number): HTMLElement[] {
   if (sessions.length === 0) return [emptyNode("作業中のセッションがありません")];
   const list = tag("div", "orca-actives");
-  const sorted = [...sessions].sort((a, b) => b.row.atMs - a.row.atMs);
-  // The sessions of the projects of a group (A-58) are in a box of the group's color, the groups by name; the others follow under 「グループなし」, which is not drawn while no session is in a group.
-  const boxes = new Map<string, { group: GroupOf; items: Active[] }>();
+  const sorted = [...sessions].sort((a, b) => activeAt(b) - activeAt(a));
+  // The sessions are in a box for each tab of the upper row (A-57, A-58), the boxes in the order of the tabs: a persisted group's in a box of its color, a single tab's in a gray one. The sessions of a group whose tab is not open keep the group's box, after the boxes of the tabs and by the group's name; the others follow under 「グループなし」, which is not drawn while no session is in a box.
+  const tabs = groupTabs();
+  const order = new Map(tabs.map((t, i) => [t.id, i]));
+  const boxes = new Map<string, { id: string; group: GroupOf | null; tab: GroupTab | undefined; name: string; items: Active[] }>();
   const solo: Active[] = [];
   for (const item of sorted) {
-    const group = groupOfProject(placeOf(item.row), item.row.projectKey);
-    if (group === null) solo.push(item);
-    else (boxes.get(group.name) ?? boxes.set(group.name, { group, items: [] }).get(group.name)!).items.push(item);
+    const { environment, projectKey } = item.tab;
+    const group = groupOfProject(environment, projectKey);
+    const id = groupTabIdOf(group?.name ?? null, environment, projectKey);
+    if (group === null && !order.has(id)) {
+      solo.push(item);
+      continue;
+    }
+    const tab = tabs.find((t) => t.id === id);
+    (boxes.get(id) ?? boxes.set(id, { id, group, tab, name: group?.name ?? tab!.name, items: [] }).get(id)!).items.push(item);
   }
   if (boxes.size === 0) {
     list.append(...solo.map((item) => activeNode(item, now)));
     return [list];
   }
-  for (const { group, items } of [...boxes.values()].sort((a, b) => a.group.name.localeCompare(b.group.name))) {
-    const box = tag("div", "orca-active-group");
-    box.dataset.group = group.name;
-    box.dataset.groupColor = group.color;
+  const place = (id: string) => order.get(id) ?? tabs.length;
+  for (const { group, tab, name, items } of [...boxes.values()].sort((a, b) => place(a.id) - place(b.id) || a.name.localeCompare(b.name))) {
+    const box = tag("div", group === null ? "orca-active-tab" : "orca-active-group");
     const head = tag("div", "orca-active-group-head");
-    head.append(groupDot(group), tag("span", "orca-active-group-name", group.name));
+    if (group === null) {
+      box.dataset.project = tab!.projects[0].key;
+      head.append(tag("span", "orca-group-dot"));
+    } else {
+      box.dataset.group = group.name;
+      box.dataset.groupColor = group.color;
+      head.append(groupDot(group));
+    }
+    head.append(tag("span", "orca-active-group-name", name));
     box.append(head, ...items.map((item) => activeNode(item, now)));
     list.append(box);
   }
@@ -968,13 +1013,13 @@ function tickTimes(now = Date.now()) {
 
 // The rows drawn keep what the clock needs (`tickTimes`) in step with their sessions, as a read that changed no drawn text but the time says.
 function drawTimes(sessions: Active[], now: number) {
-  const rows = new Map(sessions.map(({ row, tab }) => [tab.id, row]));
+  const items = new Map(sessions.map((a) => [a.tab.id, a]));
   for (const node of feed().querySelectorAll<HTMLElement>(".orca-active")) {
-    const row = rows.get(node.dataset.session ?? "");
+    const item = items.get(node.dataset.session ?? "");
     const time = node.querySelector<HTMLElement>(".orca-active-time");
-    if (row === undefined || time === null) continue;
-    time.dataset.at = String(row.atMs);
-    time.dataset.done = isStopped(row) ? "1" : "";
+    if (item === undefined || time === null) continue;
+    time.dataset.at = String(activeAt(item));
+    time.dataset.done = activeStopped(item) ? "1" : "";
   }
   tickTimes(now);
 }
@@ -999,8 +1044,8 @@ function drawFeedNow() {
   // The sessions of the work, with what is drawn of each (the time is not part of the key: it moves by the minute and is set in place, `drawTimes`).
   const now = Date.now();
   const sessions = activeSessions();
-  const sessionOf = ({ row: r, tab: t }: Active) => [t.id, t.status, t.label, t.title, t.fixed ?? false, r.latest, r.agent ?? null, projectNameOf(r), branchOf(r), r.projectKey, labelKeyOf(placeOf(r), r.projectKey), groupOfProject(placeOf(r), r.projectKey)];
-  const key = JSON.stringify([view?.state ?? null, mix.projects.map(rowOf), stoppedOpen ? mix.worktrees.map(worktreeOf) : null, pickedProject(), pickedAt, stoppedOpen, sessions.map(sessionOf), selectedTab(), editing?.id ?? null]);
+  const sessionOf = ({ row: r, tab: t, project, branch }: Active) => [t.id, t.status, t.label, t.title, t.fixed ?? false, r?.latest ?? null, r?.agent ?? null, project, branch, t.projectKey, labelKeyOf(t.environment, t.projectKey), groupOfProject(t.environment, t.projectKey), r === null];
+  const key = JSON.stringify([view?.state ?? null, mix.projects.map(rowOf), stoppedOpen ? mix.worktrees.map(worktreeOf) : null, pickedProject(), pickedAt, stoppedOpen, sessions.map(sessionOf), groupTabs().map((t) => t.id), selectedTab(), editing?.id ?? null]);
   if (key === feedKey) return drawTimes(sessions, now);
   feedKey = key;
   const box = feed();
@@ -1023,6 +1068,9 @@ function drawFeedNow() {
   syncLabelEdit();
 }
 
+// A session tab with a project badge shows the badge in place of its message, which is drawn in the row under the strip.
+const titleBelow = (t: Tab) => !isDocument(t) && t.projectName !== "";
+
 function tabNode(t: Tab, selected: boolean) {
   const wrap = tag("div", "orca-tab");
   wrap.dataset.tab = t.id;
@@ -1033,8 +1081,11 @@ function tabNode(t: Tab, selected: boolean) {
   select.setAttribute("aria-selected", String(selected));
   const icon = t.outside ? lockIcon() : t.kind === "file" ? fileIcon() : t.kind === "diff" ? diffIcon() : t.kind === "definition" ? definitionIcon() : t.kind === "database" ? databaseIcon() : t.kind === "jira" ? ticketIcon() : t.kind === "todo" ? todoIcon() : statusIcon(t.status, t.label);
   select.append(icon);
-  if (!isDocument(t) && t.projectName !== "") select.append(tag("span", "orca-tab-proj", t.projectName));
-  select.append(tag("span", "orca-tab-title", t.title));
+  if (titleBelow(t)) {
+    // The tab names the project only: the session's message is its tooltip and shows in the row under the strip (A-57, #2005).
+    select.title = t.title;
+    select.append(tag("span", "orca-tab-proj", t.projectName));
+  } else select.append(tag("span", "orca-tab-title", t.title));
   if (t.kind === "definition") wrap.dataset.definition = "true";
   if (t.kind === "database") wrap.dataset.database = "true";
   if (t.kind === "jira") wrap.dataset.jira = "true";
@@ -1074,8 +1125,8 @@ function emptyText(tabs: Tab[], tab: Tab | undefined, hasProject = projectKey !=
 
 // The tree of the layout for drawing: each pane with the tabs it holds that the list still has (a tab that left shows no more before Rust's next answer), and the one it shows.
 // A tab id the layout holds from before a terminal changed kind is taken as the tab with the same handle (`find`) until Rust's answer.
-function treeOf(node: PaneNode, tabs: Tab[], focus: string | null, plusDisabled: boolean, find: (id: string) => Tab | undefined, activeMode: FilesMode | null, hideListToggle: boolean, hasProject: boolean): TreeModel {
-  if (node.kind === "split") return { kind: "split", direction: node.direction, children: node.children.map((c) => treeOf(c, tabs, focus, plusDisabled, find, activeMode, hideListToggle, hasProject)), sizes: node.sizes };
+function treeOf(node: PaneNode, tabs: Tab[], focus: string | null, plusDisabled: boolean, find: (id: string) => Tab | undefined, hideListToggle: boolean, hasProject: boolean): TreeModel {
+  if (node.kind === "split") return { kind: "split", direction: node.direction, children: node.children.map((c) => treeOf(c, tabs, focus, plusDisabled, find, hideListToggle, hasProject)), sizes: node.sizes };
   const mine = [...new Set(node.tabs.flatMap((id) => find(id) ?? []))];
   const dirty = dirtyIds();
   const selected = find(node.selected);
@@ -1084,12 +1135,12 @@ function treeOf(node: PaneNode, tabs: Tab[], focus: string | null, plusDisabled:
     id: node.id,
     key: JSON.stringify([mine.map(({ latest, ...t }) => t), node.selected, [...closing], mine.filter((t) => dirty.has(t.id)).map((t) => t.id)]),
     tabs: () => mine.map((t) => tabNode(t, t.id === tab?.id)),
+    title: tab !== undefined && titleBelow(tab) ? tab.title : "",
     focused: node.id === focus,
     empty: emptyText(tabs, tab, hasProject),
     terminal: !!tab?.handle,
     editor: tab !== undefined && isDocument(tab),
     plusDisabled,
-    activeMode,
     listOpen: hideListToggle,
   };
   return { kind: "pane", pane };
@@ -1139,12 +1190,11 @@ function workHandlersFor(gpaneId: string) {
 // Draws the group pane (its tabs are the open `groupTabs()`, the selected one is the group of the selected project) and its work-pane tree.
 function drawGroupPanes(allTabs: GroupTab[]) {
   const byId = new Map(allTabs.map((t) => [t.id, t]));
-  const activeMode = filesShown() ? filesMode() : null;
   const sel = activeGroupTabId() ?? allTabs[0]?.id ?? null;
   const gt = sel === null ? null : (byId.get(sel) ?? null);
   const gpaneId = "p1";
   visibleGroupPanes = [{ gpaneId, groupTab: gt, focused: true }];
-  const panesHost = drawGroupTree({ tabs: allTabs, selected: sel, activeMode });
+  const panesHost = drawGroupTree({ tabs: allTabs, selected: sel });
   let workTree = workTrees.get(gpaneId);
   if (!workTree) {
     workTree = createPaneTree(panesHost, workHandlersFor(gpaneId));
@@ -1154,7 +1204,7 @@ function drawGroupPanes(allTabs: GroupTab[]) {
   if (gt === null) {
     const empty: TreeModel = {
       kind: "pane",
-      pane: { id: "", key: "", tabs: () => [], focused: false, empty: emptyText([], undefined, false), terminal: false, editor: false, plusDisabled, activeMode, listOpen },
+      pane: { id: "", key: "", tabs: () => [], title: "", focused: false, empty: emptyText([], undefined, false), terminal: false, editor: false, plusDisabled, listOpen },
     };
     groupPaneHosts.set(gpaneId, workTree.drawTree(empty));
     return;
@@ -1165,9 +1215,9 @@ function drawGroupPanes(allTabs: GroupTab[]) {
   const layout = layoutOf(lk.environment, lk.project);
   const empty: TreeModel = {
     kind: "pane",
-    pane: { id: "", key: "", tabs: () => [], focused: false, empty: emptyText(gtTabs, undefined, true), terminal: false, editor: false, plusDisabled, activeMode, listOpen },
+    pane: { id: "", key: "", tabs: () => [], title: "", focused: false, empty: emptyText(gtTabs, undefined, true), terminal: false, editor: false, plusDisabled, listOpen },
   };
-  const model = layout?.root ? treeOf(layout.root, gtTabs, layout.focus, plusDisabled, (id) => tabOfIdIn(lk, gtTabs, id), activeMode, listOpen, true) : empty;
+  const model = layout?.root ? treeOf(layout.root, gtTabs, layout.focus, plusDisabled, (id) => tabOfIdIn(lk, gtTabs, id), listOpen, true) : empty;
   groupPaneHosts.set(gpaneId, workTree.drawTree(model));
 }
 
@@ -3040,11 +3090,12 @@ function chooseWorktree(anchor: Element, key: string, environment: string | null
   else openWorktreeDialog(anchor, mine, null, act);
 }
 
-// Adds `target` to `from`'s group: appends to a persisted group or creates a persistent group named after `from` when solo.
-async function ensureInGroup(fromKey: string, fromEnv: string | null, targetKey: string | null, targetEnv: string | null, fallbackPath: string, fallbackFromPath?: string) {
+// Adds `target` to `from`'s group: appends to a persisted group or creates a persistent group named after `from` when solo. With `keepOtherGroup`, a target that is already in another group stays there (A-59: the AI's start never regroups the owner's projects).
+async function ensureInGroup(fromKey: string, fromEnv: string | null, targetKey: string | null, targetEnv: string | null, fallbackPath: string, fallbackFromPath?: string, keepOtherGroup = false) {
   if (targetKey !== null && fromKey === targetKey && fromEnv === targetEnv) return;
   const fromGroup = groupOfProject(fromEnv, fromKey);
   const targetGroup = targetKey !== null ? groupOfProject(targetEnv, targetKey) : null;
+  if (keepOtherGroup && targetGroup !== null && targetGroup.name !== fromGroup?.name) return;
   const targetPath = targetGroup?.path ?? (targetKey !== null ? projectPathOf(targetEnv, targetKey) : null) ?? fallbackPath;
   if (fromGroup !== null) {
     if (targetGroup?.name === fromGroup.name) return;
@@ -3082,7 +3133,7 @@ async function handleTeammateStarted(payload: TeammateStarted) {
   if (targetKey === fromKey && targetEnv === fromEnv) return;
   if (targetKey === null && fromEnv === targetEnv && (caller.path.replace(/\/+$/, "") || "/") === cleanPath) return;
   try {
-    await ensureInGroup(fromKey, fromEnv, targetKey, targetEnv, cleanPath, caller.path);
+    await ensureInGroup(fromKey, fromEnv, targetKey, targetEnv, cleanPath, caller.path, true);
   } catch (e) {
     showFailure("orca", e);
     return;
@@ -3186,10 +3237,6 @@ function followLsp(launched: OrcaStarted, target: string | null) {
 }
 
 const GROUP_MODES = new Set<FilesMode>(["database", "jira", "todo"]);
-
-function drawGroupTools() {
-  syncGroupTools(filesShown() ? filesMode() : null);
-}
 
 // Opens the file pane on `next` (or switches to it if already open) and moves focus to the matching mode icon in `#orca-files-bar`.
 function openFilesAndDraw(next: FilesMode) {
@@ -3349,10 +3396,6 @@ export function initOrca() {
     moved: rereadTabs,
     watching: () => {
       watchFiles();
-      drawGroupTools();
-      const mode = filesShown() ? filesMode() : null;
-      const focusId = visibleGroupPanes[0]?.gpaneId ?? null;
-      for (const [id, wt] of workTrees) wt.syncPaneTools(mode, id === focusId);
     },
     // One draw for the whole delete, not one for each entry whose tabs closed.
     deleted: (here, deleted) => {

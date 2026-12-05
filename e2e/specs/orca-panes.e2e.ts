@@ -438,7 +438,8 @@ describe("orca: split panes (A-17)", () => {
   const overview = () => orcaOverview(sample(), worktrees(), { terminals: [orcaTerminal("example-app", "zsh"), orcaTerminal("example-app", "bash")] });
   // Claude and bash on the left, zsh on the right.
   const saved = () => layout(row(pane("p1", [claude, bash]), pane("p2", [zsh])), "p1");
-  const paneTabs = (id: string) => textsOf(`.orca-pane[data-pane="${id}"] .orca-tab-title`);
+  // The message of a session tab is the `title` of its button (A-57, #2005).
+  const paneTabs = (id: string) => browser.execute((p) => [...document.querySelectorAll<HTMLElement>(`.orca-pane[data-pane="${p}"] .orca-tab-btn`)].map((b) => b.querySelector(".orca-tab-title")?.textContent ?? b.title), id);
   const moves = async () => (await callsOf("orca_panes")).filter((c) => (c as { op: { kind: string } | null }).op?.kind === "move");
 
   // The right button on the tab, as the page gets it.
@@ -510,7 +511,7 @@ describe("orca: split panes (A-17)", () => {
     // The two panes lie side by side, with the first on the left.
     const [left, right] = await browser.execute(() => [...document.querySelectorAll(".orca-pane")].map((e) => e.getBoundingClientRect().left));
     expect(left).toBeLessThan(right);
-    await expect($('.orca-pane[data-pane="p1"] [aria-selected="true"]')).toHaveText(expect.stringContaining("Write the docs"));
+    await expect($('.orca-pane[data-pane="p1"] [aria-selected="true"]')).toHaveAttribute("title", expect.stringContaining("Write the docs"));
   });
 
   it("draws a column split with its panes one above the other, and a split in a split", async () => {
@@ -641,6 +642,22 @@ describe("orca: split panes (A-17)", () => {
     await expect($('.orca-pane[data-pane="p3"] .list-toggle')).not.toBeDisplayed();
   });
 
+  it("names only the project in a session tab, and draws the message of each pane's selected tab in the row under its strip (A-57, #2005)", async () => {
+    await openSplit();
+    const titleOf = (id: string) => $(`.orca-pane[data-pane="${id}"] .orca-pane-tools .orca-pane-title`);
+    await expect(titleOf("p1")).toHaveText("Write the docs");
+    await expect(titleOf("p2")).toHaveText("zsh");
+    expect(await count(".orca-pane .orca-tab-title")).toBe(0);
+    expect(await textsOf(".orca-pane .orca-tab-proj")).toEqual(["example-app", "example-app", "example-app"]);
+    // The message is also the tooltip of the tab, so the whole of a long one can be read.
+    await expect(tabOf(bash).$(".orca-tab-btn")).toHaveAttribute("title", "bash");
+    // Selecting another tab of the pane changes its message and leaves the other pane's.
+    await mock("orca_panes", focusedOn("p1", bash));
+    await tabOf(bash).$(".orca-tab-btn").click();
+    await expect(titleOf("p1")).toHaveText("bash");
+    await expect(titleOf("p2")).toHaveText("zsh");
+  });
+
   it("has only 「別ウィンドウで開く」 (A-46) in the menu of a tab that is alone in its pane: it cannot be split", async () => {
     await openSplit();
     await rightClick(zsh);
@@ -735,8 +752,8 @@ describe("orca: split panes (A-17)", () => {
   it("draws the focused pane's bar marked, and the selected tab of each pane", async () => {
     await openSplit(overview(), layout(row(pane("p1", [claude, bash], bash), pane("p2", [zsh])), "p2"));
     expect(await browser.execute(() => document.querySelector(".orca-pane[data-focused='true']")!.getAttribute("data-pane"))).toBe("p2");
-    await expect($('.orca-pane[data-pane="p1"] [aria-selected="true"]')).toHaveText(expect.stringContaining("bash"));
-    await expect($('.orca-pane[data-pane="p2"] [aria-selected="true"]')).toHaveText(expect.stringContaining("zsh"));
+    await expect($('.orca-pane[data-pane="p1"] [aria-selected="true"]')).toHaveAttribute("title", expect.stringContaining("bash"));
+    await expect($('.orca-pane[data-pane="p2"] [aria-selected="true"]')).toHaveAttribute("title", expect.stringContaining("zsh"));
   });
 
   it("draws the line of the focused pane down its whole left edge, and none on the other pane or with one pane", async () => {
@@ -813,7 +830,7 @@ describe("orca: split panes (A-17)", () => {
     await browser.waitUntil(async () => (await paneTabs("p2")).join() === "Run the tests", { timeoutMsg: "the right pane did not draw the Claude tab" });
     expect(await count(".orca-pane")).toBe(2);
     expect(await paneTabs("p1")).toEqual(["Write the docs", "bash"]);
-    await expect($('.orca-pane[data-pane="p2"] [aria-selected="true"]')).toHaveText(expect.stringContaining("Run the tests"));
+    await expect($('.orca-pane[data-pane="p2"] [aria-selected="true"]')).toHaveAttribute("title", expect.stringContaining("Run the tests"));
     await expect($('.orca-pane[data-pane="p2"] .orca-term .orca-term-box[data-mark="same"]')).toBeDisplayed();
     // Claude ends and the shell is back: the terminal is a plain one again, in the same pane.
     const ended = await mock("orca_panes", saved());
@@ -837,7 +854,7 @@ describe("orca: split panes (A-17)", () => {
     await mock("orca_overview", orcaOverview(sessions, worktrees(), { terminals: [orcaTerminal("example-app", "bash")] }));
     await waitForCalls(old);
     await browser.waitUntil(async () => (await paneTabs("p2")).join() === "Run the tests", { timeoutMsg: "the right pane did not draw the Claude tab" });
-    await expect($('.orca-pane[data-pane="p2"] [aria-selected="true"]')).toHaveText(expect.stringContaining("Run the tests"));
+    await expect($('.orca-pane[data-pane="p2"] [aria-selected="true"]')).toHaveAttribute("title", expect.stringContaining("Run the tests"));
     await expect($('.orca-pane[data-pane="p2"] .orca-term .orca-term-box[data-mark="same"]')).toBeDisplayed();
   });
 
@@ -1837,7 +1854,7 @@ describe("orca: this machine and a saved environment in one list (A-33)", () => 
     expect(await waitForCalls(start)).toEqual([{ path: "/work/mac-1", environment: null }]);
     // The streamed target says nothing of it: the list of this machine is read at once, and the tab is selected when it holds it.
     expect(await waitForCalls(destination)).toEqual([{ environment: null, force: false }]);
-    await expect(selectedTab()).toHaveText(expect.stringContaining("New session"));
+    await expect(selectedTab()).toHaveAttribute("title", expect.stringContaining("New session"));
     await expect($(".toast")).not.toBeDisplayed();
   });
 
@@ -2933,7 +2950,7 @@ describe("orca: project tabs (A-57)", () => {
     await $(`${ptab("example-api")} .orca-ptab-btn`).click();
     await expect(selectedProjectTab()).toHaveText("example-api");
     await expect($(`#orca-feed .orca-active[data-session="${claudeTab("example-api")}"]`)).toHaveAttribute("aria-pressed", "true");
-    await expect(selectedTab()).toHaveText(expect.stringContaining("Fix the parser"));
+    await expect(selectedTab()).toHaveAttribute("title", expect.stringContaining("Fix the parser"));
     expect(await lastSaved()).toEqual({ kind: "project", environment: null, projectKey: "proj_example-api", openProjects: keysOf("example-app", "example-api") });
   });
 
@@ -3659,6 +3676,55 @@ describe("orca: the groups of the projects (A-58)", () => {
     await expect($('#orca-ptabs [role="tab"][aria-selected="true"]')).toHaveText("feature-dev");
   });
 
+  // The cards of the work as the list draws them: a box (a group's, or a single tab's) with its cards (title, mark), or a heading or a card outside the boxes.
+  const workBoxes = () =>
+    browser.execute(() =>
+      [...document.querySelectorAll<HTMLElement>("#orca-feed .orca-actives > *")].map((n) => {
+        // A card outside the boxes is the child itself, and a box holds its cards.
+        const cards = (n.classList.contains("orca-active") ? [n] : [...n.querySelectorAll<HTMLElement>(".orca-active")]).map((c) => [c.querySelector(".orca-active-title")!.textContent, c.querySelector(".orca-active-badge")?.textContent ?? null]);
+        if (n.classList.contains("orca-active-group")) return { group: n.querySelector(".orca-active-group-name")!.textContent, color: n.dataset.groupColor, cards };
+        if (n.classList.contains("orca-active-tab")) return { tab: n.querySelector(".orca-active-group-name")!.textContent, project: n.dataset.project, cards };
+        return { other: n.classList.contains("orca-active-solo-head") ? n.textContent : cards[0][0] };
+      }),
+    );
+  const withShells = (...shells: string[]) => orcaOverview(sample(), repos.map((repo) => orcaWorktree(repo, "main")), { terminals: shells.map((repo) => orcaTerminal(repo, "zsh")) });
+
+  it("puts the sessions and the shells of each tab of the upper row in a box, in the order of the tabs, a single tab's box apart from a group's", async () => {
+    await openOrca(withShells("example-app", "example-lib"), { project_groups: [group("feature-dev", "blue", "example-app")], orca_terminal_read: ["$ zsh"] });
+    await waitForCount("#orca-feed .orca-active", 5);
+    // Opened in this order: the group tab first, though the single tab's name comes first in the alphabet.
+    await open("example-app", "example-lib");
+    expect(await workBoxes()).toEqual([
+      { group: "feature-dev", color: "blue", cards: [["Write the docs", null], ["zsh", "ターミナル"]] },
+      { tab: "example-lib", project: "proj_example-lib", cards: [["Opened the pull request.", null], ["zsh", "ターミナル"]] },
+      { other: "グループなし" },
+      { other: "Fix the parser" },
+    ]);
+    // A shell's card in a single tab's box selects that tab.
+    await $('#orca-feed .orca-active-tab .orca-active[data-session="orca:term_example-lib_zsh"]').click();
+    await expect($('#orca-ptabs [role="tab"][aria-selected="true"]')).toHaveText("example-lib");
+  });
+
+  it("draws a shell with no agent as a card with the terminal mark, and leaves the sessions of a project with no tab under グループなし", async () => {
+    await openOrca(withShells("example-web"), { project_groups: [], orca_terminal_read: ["$ zsh"] });
+    await waitForCount("#orca-feed .orca-active", 4);
+    // No tab is open: the list is flat, with no heading and no box, and only the shell has the mark and the terminal icon.
+    expect(await count("#orca-feed .orca-active-tab, #orca-feed .orca-active-group, #orca-feed .orca-active-solo-head")).toBe(0);
+    expect(await textsOf("#orca-feed .orca-active-badge")).toEqual(["ターミナル"]);
+    expect(await browser.execute(() => [...document.querySelectorAll("#orca-feed .orca-active-foot .orca-worktree-agent")].map((a) => a.getAttribute("aria-label")))).toEqual(["Claude", "Claude", "Claude", "ターミナル"]);
+    // A press selects its project and its tab, and the project's tab then has a box of its own, the others staying under グループなし.
+    await $('#orca-feed .orca-active[data-session="orca:term_example-web_zsh"]').click();
+    await expect($('#orca-ptabs [role="tab"][aria-selected="true"]')).toHaveText("example-web");
+    await expect($('#orca-feed .orca-active[data-session="orca:term_example-web_zsh"]')).toHaveAttribute("aria-pressed", "true");
+    expect(await workBoxes()).toEqual([
+      { tab: "example-web", project: "proj_example-web", cards: [["zsh", "ターミナル"]] },
+      { other: "グループなし" },
+      { other: "Write the docs" },
+      { other: "Fix the parser" },
+      { other: "Opened the pull request." },
+    ]);
+  });
+
   it("draws the work as it was when no session is in a group, with no heading", async () => {
     await openOrca(all(), { project_groups: [group("elsewhere", "red", "example-web")] });
     await waitForCount("#orca-feed .orca-active", 3);
@@ -3707,12 +3773,13 @@ describe("orca: the groups of the projects (A-58)", () => {
       [...document.querySelectorAll<HTMLElement>(".orca-tabs .orca-tab")].map((el) => ({
         id: el.dataset.tab,
         proj: el.querySelector(".orca-tab-proj")?.textContent ?? null,
-        title: el.querySelector(".orca-tab-title")?.textContent ?? null,
+        title: el.querySelector(".orca-tab-btn")?.getAttribute("title") ?? null,
+        inTab: el.querySelector(".orca-tab-title") !== null,
       })),
     );
     expect(tabs).toEqual([
-      { id: claudeTab("example-app"), proj: "example-app", title: "Write the docs" },
-      { id: claudeTab("example-api"), proj: "example-api", title: "Fix the parser" },
+      { id: claudeTab("example-app"), proj: "example-app", title: "Write the docs", inTab: false },
+      { id: claudeTab("example-api"), proj: "example-api", title: "Fix the parser", inTab: false },
     ]);
     const calls = (await callsOf("orca_panes")) as { environment: string | null; project: string; tabs: string[] }[];
     expect(calls.some((c) => c.environment === null && c.project === "group:feature-dev" && c.tabs.length === 2)).toBe(true);
@@ -3915,10 +3982,11 @@ describe("orca: the groups of the projects (A-58)", () => {
   });
 
   it("adds a teammate-started project to the caller's group without changing selection (#1979)", async () => {
-    await openOrca(all(), { project_groups: GROUPS });
+    // The target (example-lib) is in no group: a target already in another group is left where it is (#2052).
+    await openOrca(all(), { project_groups: [group("feature-dev", "blue", "example-app", "example-api")] });
     await open("example-app", "example-web");
     await expect($('.orca-ptab[data-project="proj_example-web"] .orca-ptab-btn')).toHaveAttribute("aria-selected", "true");
-    const addProject = await mock("project_group_add_project", [group("feature-dev", "blue", "example-app", "example-api", "example-lib"), group("bugfix", "purple")]);
+    const addProject = await mock("project_group_add_project", [group("feature-dev", "blue", "example-app", "example-api", "example-lib")]);
     const selBefore = (await callsOf("orca_selection_set")).length;
     await emitEvent("teammate-started", { callerTerminal: "term_example-app", project: "/work/example-lib", environment: null });
     expect(await waitForCalls(addProject)).toEqual([{ name: "feature-dev", project: { environment: null, path: "/work/example-lib" } }]);
@@ -3951,6 +4019,38 @@ describe("orca: the groups of the projects (A-58)", () => {
     expect(saved.selection.projectKey).toBe("proj_example-api");
     expect(saved.selection.openProjects.map((p) => p.projectKey)).toContain("proj_example-lib");
     await expect($('.orca-ptab[data-project="proj_example-api"] .orca-ptab-btn')).toHaveAttribute("aria-selected", "true");
+  });
+
+  // The second event is a sentinel: it is handled after the first, and its call shows that the first one changed no group.
+  it("leaves the groups unchanged when teammate-started from a grouped tab names a project that is already in another group (#2052)", async () => {
+    await openOrca(all(), { project_groups: GROUPS });
+    await open("example-app");
+    const addProject = await mock("project_group_add_project", GROUPS);
+    const createGroup = await mock("project_group_create", GROUPS);
+    await emitEvent("teammate-started", { callerTerminal: "term_example-app", project: "/work/example-lib", environment: null });
+    await emitEvent("teammate-started", { callerTerminal: "term_example-app", project: "/work/example-web", environment: null });
+    expect(await waitForCalls(addProject)).toEqual([{ name: "feature-dev", project: { environment: null, path: "/work/example-web" } }]);
+    expect(await callsOf(createGroup)).toEqual([]);
+  });
+
+  it("leaves the groups unchanged when teammate-started from a solo tab names a project that is already in another group (#2052)", async () => {
+    await openOrca(all(), { project_groups: [group("bugfix", "purple", "example-lib")] });
+    await open("example-app");
+    const addProject = await mock("project_group_add_project", GROUPS);
+    const createGroup = await mock("project_group_create", GROUPS);
+    await emitEvent("teammate-started", { callerTerminal: "term_example-app", project: "/work/example-lib", environment: null });
+    await emitEvent("teammate-started", { callerTerminal: "term_example-app", project: "/work/example-web", environment: null });
+    expect(await waitForCalls(createGroup)).toEqual([
+      {
+        name: "example-app",
+        color: null,
+        projects: [
+          { environment: null, path: "/work/example-app" },
+          { environment: null, path: "/work/example-web" },
+        ],
+      },
+    ]);
+    expect(await callsOf(addProject)).toEqual([]);
   });
 
   it("ignores teammate-started when the caller handle is unknown or empty (#1979)", async () => {

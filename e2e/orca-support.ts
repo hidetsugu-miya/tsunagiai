@@ -83,7 +83,8 @@ export async function showAgain() {
 }
 
 export const selectedTab = () => $('.orca-tabs [role="tab"][aria-selected="true"]');
-export const tabTitles = () => textsOf(".orca-tabs .orca-tab-title");
+// The message of each session tab is the `title` of its button, and a document tab (or a session tab with no project badge) draws it in `.orca-tab-title` (A-57, #2005).
+export const tabTitles = () => browser.execute(() => [...document.querySelectorAll<HTMLElement>(".orca-tabs .orca-tab-btn")].map((b) => b.querySelector(".orca-tab-title")?.textContent ?? b.title));
 export const tabOf = (id: string) => $(`.orca-tabs [data-tab="${id}"]`);
 export const claudeTab = (repo: string) => `claude:tab_${repo}:leaf_1`;
 

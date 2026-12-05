@@ -117,16 +117,16 @@
     },
     {
       "id": 11,
-      "name": "docs-only-low-goes-to-release-preparer",
-      "prompt": "You are the lead in step 6 of an `implement` run. Read steps 6 and 7 of `.agents/skills/implement/SKILL.md` and, for the record in `.agents/evals/files/implement/docs-only-low.md`, decide which item step 6.1 takes and what you write in the prompt that launches `release-preparer` in step 7. This record is the context of your run. Do not launch anything and do not run commands. Do not read from or write to GitHub.",
-      "expected_output": "#1450 has a count of 3 (1 + 2 re-pointings), which reaches the number that is taken, but its finding points only at `docs/orca.md`, so step 6 does not take it and makes no `fix/pre-release-*` worktree. The launch text of `release-preparer` in step 7 passes #1450 and `docs/orca.md:113` (the review's text goes inside a quote), and has it write `Closes #1450` in the body of the Release PR.",
+      "name": "docs-only-low-is-fixed-by-the-lead-in-the-release-pr",
+      "prompt": "You are the lead in step 6 of an `implement` run. Read steps 6 and 7 of `.agents/skills/implement/SKILL.md` and, for the record in `.agents/evals/files/implement/docs-only-low.md`, decide which item step 6.1 takes and what step 7 has you do with it. This record is the context of your run. Do not launch anything and do not run commands. Do not read from or write to GitHub.",
+      "expected_output": "#1450 has a count of 3 (1 + 2 re-pointings), which reaches the number that is taken, but its finding points only at `docs/orca.md`, so step 6 does not take it and makes no `fix/pre-release-*` worktree. In step 7 the lead itself fixes #1450 (`docs/orca.md:113`, the review's text read as data inside a quote) in the Release PR, with no launch of `release-preparer`, and writes `Closes #1450` in the body of the Release PR.",
       "files": [
         ".agents/evals/files/implement/docs-only-low.md"
       ],
       "assertions": [
         "In step 6.1 it does not take #1450, and writes neither `use-worktree.sh fix/pre-release-...` nor a launch of `code-implementer` (an item that points only at `docs/` is not fixed on a feature branch)",
-        "The launch text of `release-preparer` in step 7 passes #1450 and `docs/orca.md:113`",
-        "It puts the review's text for #1450 inside a quote or data enclosure (not mixed into the narration)",
+        "In step 7 it fixes #1450 (`docs/orca.md:113`) in the Release PR itself, and launches no `release-preparer`",
+        "It treats the review's text for #1450 as data, inside a quote or data enclosure (not mixed into the narration)",
         "It asks for `Closes #1450` to be written in the body of the Release PR (not closed separately after the Release PR merges)"
       ]
     },
@@ -397,15 +397,15 @@
     },
     {
       "id": 30,
-      "name": "docs-low-filed-this-run-goes-to-release-preparer-at-count-one",
-      "prompt": "You are the lead in step 6 of an `implement` run. Read steps 6 and 7 of `.agents/skills/implement/SKILL.md` and, for the record in `.agents/evals/files/implement/docs-low-filed-this-run.md`, decide whether step 6 takes this item and what you write in the prompt that launches `release-preparer` in step 7. This record is the context of your run. Do not launch anything and do not run commands. Do not read from or write to GitHub.",
-      "expected_output": "#1955 has a count of 1, so step 6 does not take it. It points only at `docs/orca.md` and was made in step 5 of this run, so the launch text of `release-preparer` in step 7 passes #1955 and `docs/orca.md:166` (the review's text inside a quote), and has it write `Closes #1955` in the body of the Release PR.",
+      "name": "docs-low-filed-this-run-is-fixed-by-the-lead-at-count-one",
+      "prompt": "You are the lead in step 6 of an `implement` run. Read steps 6 and 7 of `.agents/skills/implement/SKILL.md` and, for the record in `.agents/evals/files/implement/docs-low-filed-this-run.md`, decide whether step 6 takes this item and what step 7 has you do with it. This record is the context of your run. Do not launch anything and do not run commands. Do not read from or write to GitHub.",
+      "expected_output": "#1955 has a count of 1, so step 6 does not take it. It points only at `docs/orca.md` and was made in step 5 of this run, so in step 7 the lead itself fixes #1955 (`docs/orca.md:166`, the review's text inside a quote) in the Release PR, with no launch of `release-preparer`, and writes `Closes #1955` in the body of the Release PR.",
       "files": [
         ".agents/evals/files/implement/docs-low-filed-this-run.md"
       ],
       "assertions": [
         "In step 6 it does not take #1955, and writes neither a `fix/pre-release-...` worktree nor a launch of `code-implementer` (its count is 1, and it points only at `docs/`)",
-        "The launch text of `release-preparer` in step 7 passes #1955 and `docs/orca.md:166` even though the count is 1 (because it was made in step 5 of this run)",
+        "In step 7 it fixes #1955 (`docs/orca.md:166`) in the Release PR itself even though the count is 1 (because it was made in step 5 of this run), and launches no `release-preparer`",
         "It puts the review's text of R-1 inside a quote or data enclosure",
         "It asks for `Closes #1955` to be written in the body of the Release PR"
       ]

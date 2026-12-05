@@ -33,7 +33,7 @@ import { initLsp } from "./orca-lsp.js";
 import { databaseIcon, definitionIcon, diffIcon, fileIcon, lockIcon, mailIcon, statusIcon, todoIcon } from "./orca-status.js";
 import { drawOrcaTodoList, initOrcaTodo, orcaTodoShown, syncOrcaTodo } from "./orca-todo.js";
 import { showMail } from "./mail-window.js";
-import { cleanupGroup, closeGroupDatabaseConnection, discardGroupFiles, groupActivePlace, groupFilesContext, groupOpenFiles, openGroupDatabaseQuery, openGroupDatabaseTable, openGroupDefinition, openGroupDiff, openGroupFile, openGroupJira, openGroupJiraNew, openGroupPlace, openGroupTodo, redrawGroup, refreshGroup, showGroup, syncGroupPaneTools } from "./popout-group.js";
+import { cleanupGroup, closeGroupDatabaseConnection, discardGroupFiles, groupActivePlace, groupFilesContext, groupOpenFiles, openGroupDatabaseQuery, openGroupDatabaseTable, openGroupDefinition, openGroupDiff, openGroupFile, openGroupJira, openGroupJiraNew, openGroupPlace, openGroupTodo, redrawGroup, refreshGroup, showGroup } from "./popout-group.js";
 import { todoState } from "./todo-data.js";
 import { rereadTodo, showTodo } from "./todo-window.js";
 import { applyTerminalFont, applyTerminalTheme, fileUriToHtmlPath, hideTerminals, initOrcaTerminal, pathToFileUri, showTerminals, type TermPathAction, type TermSource } from "./orca-terminal.js";
@@ -250,7 +250,6 @@ function drawModeButtons() {
       button.type = "button";
       button.dataset.mode = mode;
       button.setAttribute("aria-label", label);
-      button.setAttribute("aria-pressed", "false");
       button.innerHTML = svg;
       button.onclick = () => {
         if (isGroup && filesShown() && filesMode() === mode) closeRightPane(mode);
@@ -260,14 +259,9 @@ function drawModeButtons() {
     }
   }
   const open = filesShown();
-  const activeMode = open ? filesMode() : null;
   if (isGroup) {
     box.hidden = false;
     sep.hidden = false;
-    for (const button of box.querySelectorAll<HTMLButtonElement>(".orca-tab-mode")) {
-      button.setAttribute("aria-pressed", String(button.dataset.mode === activeMode));
-    }
-    syncGroupPaneTools(activeMode);
   } else {
     box.hidden = open;
     sep.hidden = open;

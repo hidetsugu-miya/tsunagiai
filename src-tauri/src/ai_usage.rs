@@ -2,7 +2,7 @@
 //! `~/.local/share/tsunagiai/ai-usage.json`, provides `run_fetch` for
 //! `tsunagiai-mcp --fetch-ai-usage`, and manages the macOS `launchd` agent
 //! (`jp.mysis.tsunagiai.ai-usage`) that runs `tsunagiai-mcp --fetch-ai-usage`
-//! every 10 minutes (`StartInterval = 600`) only while the `claude` or `agy`
+//! every 3 minutes (`StartInterval = 180`) only while the `claude` or `agy`
 //! CLI process is running.
 //! Claude Code usage is read once for each account (#1761): the config folders are
 //! `~/.claude` (its `~/.claude.json`) and each profile `~/.config/claude/profiles/{name}`,
@@ -55,7 +55,7 @@ const LAUNCHD_LABEL: &str = "jp.mysis.tsunagiai.ai-usage";
 #[cfg(any(target_os = "macos", test))]
 const PLIST_FILE: &str = "jp.mysis.tsunagiai.ai-usage.plist";
 #[cfg(any(target_os = "macos", test))]
-const START_INTERVAL_SECS: u32 = 600;
+const START_INTERVAL_SECS: u32 = 180;
 
 /// Weekly usage of one AI provider read from `~/.local/share/tsunagiai/ai-usage.json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -2173,7 +2173,7 @@ mod tests {
         ));
         assert!(xml.contains("<string>--fetch-ai-usage</string>"));
         assert!(xml.contains("<key>StartInterval</key>"));
-        assert!(xml.contains("<integer>600</integer>"));
+        assert!(xml.contains("<integer>180</integer>"));
         assert!(xml.contains("<key>RunAtLoad</key>"));
     }
 

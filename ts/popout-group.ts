@@ -18,7 +18,7 @@ import { closeDatabaseTab, databaseTabsOf, openQuery, openTable, showDatabaseTab
 import { closeDefinition, type DefinitionOpen, type DefinitionQuery, definitionsOf, openDefinition, showDefinitions } from "./orca-definition.js";
 import { closeDiff, type DiffCommit, diffsOf, openDiff, showDiffs } from "./orca-diff.js";
 import { closeFile, dirtyIds, discardFiles, filesOf, goTo, nameOf, openFile, saveFile, showEditors } from "./orca-editor.js";
-import { type FilesContext, type FilesMode, filesMode, filesShown } from "./orca-files.js";
+import type { FilesContext, FilesMode } from "./orca-files.js";
 import { closeJiraTab, jiraTabsOf, jiraTitleOf, openJiraTab, openNewJiraTab, showJiraTabs } from "./orca-jira-tab.js";
 import { createPaneTree, type PaneModel, type PaneTreeInstance, type TreeModel } from "./orca-pane-tree.js";
 import { applyLocal, findTab, focusedTab, layoutOf, needsSync, type PaneTabs, panesOf, syncPanes } from "./orca-panes.js";
@@ -432,6 +432,9 @@ function tabIcon(t: WorkTab) {
   return statusIcon(t.status, t.label);
 }
 
+// A session tab with a project badge shows the badge in place of its message, which is drawn in the row under the strip (A-57, #2005).
+const titleBelow = (t: WorkTab, showProject: boolean) => showProject && !isDocument(t);
+
 function tabElement(t: WorkTab, selected: boolean, showProject: boolean, dirty: Set<string>): HTMLElement {
   const wrap = tag("div", "orca-tab");
   wrap.dataset.tab = t.id;
@@ -440,8 +443,10 @@ function tabElement(t: WorkTab, selected: boolean, showProject: boolean, dirty: 
   btn.setAttribute("role", "tab");
   btn.setAttribute("aria-selected", String(selected));
   const parts: (HTMLElement | string)[] = [tabIcon(t)];
-  if (showProject && !isDocument(t)) parts.push(tag("span", "orca-tab-proj", t.projectName));
-  parts.push(tag("span", "orca-tab-title", t.title));
+  if (titleBelow(t, showProject)) {
+    btn.title = t.title;
+    parts.push(tag("span", "orca-tab-proj", t.projectName));
+  } else parts.push(tag("span", "orca-tab-title", t.title));
   if (dirty.has(t.id)) {
     const dot = tag("span", "orca-tab-dirty");
     dot.setAttribute("aria-label", "未保存");
@@ -461,9 +466,9 @@ function tabElement(t: WorkTab, selected: boolean, showProject: boolean, dirty: 
   return wrap;
 }
 
-function treeModelOf(node: PaneNode, tabs: WorkTab[], focus: string | null, mode: FilesMode | null): TreeModel {
+function treeModelOf(node: PaneNode, tabs: WorkTab[], focus: string | null): TreeModel {
   if (node.kind === "split") {
-    return { kind: "split", direction: node.direction, children: node.children.map((c) => treeModelOf(c, tabs, focus, mode)), sizes: node.sizes };
+    return { kind: "split", direction: node.direction, children: node.children.map((c) => treeModelOf(c, tabs, focus)), sizes: node.sizes };
   }
   const env = groupTab!.environment;
   const proj = groupTab!.project;
@@ -484,12 +489,12 @@ function treeModelOf(node: PaneNode, tabs: WorkTab[], focus: string | null, mode
     id: node.id,
     key,
     tabs: () => mine.map((t) => tabElement(t, t.id === sel?.id, showProject, dirty)),
+    title: sel !== undefined && titleBelow(sel, showProject) ? sel.title : "",
     focused,
     empty: sel === undefined ? (loading ? "読み込み中" : "セッションがありません") : null,
     terminal: sel !== undefined && !isDocument(sel) && sel.handle !== null,
     editor: sel !== undefined && isDocument(sel),
     plusDisabled: busy,
-    activeMode: focused ? mode : null,
     listOpen: true,
   };
   return { kind: "pane", pane };
@@ -502,21 +507,20 @@ function draw() {
   const ids = tabs.map((t) => t.id);
   if (needsSync(groupTab.environment, groupTab.project, ids, [])) runPaneOp(null);
   const layout = layoutOf(groupTab.environment, groupTab.project);
-  const mode = filesShown() ? filesMode() : null;
   const model: TreeModel = layout?.root
-    ? treeModelOf(layout.root, tabs, layout.focus, mode)
+    ? treeModelOf(layout.root, tabs, layout.focus)
     : {
         kind: "pane",
         pane: {
           id: "p1",
           key: JSON.stringify([tabs[0]?.id ?? null, tabs.map((t) => [t.id, t.title, t.status])]),
           tabs: () => tabs.map((t, i) => tabElement(t, i === 0, groupTab!.content.groupName !== null, dirtyIds())),
+          title: tabs[0] !== undefined && titleBelow(tabs[0], groupTab!.content.groupName !== null) ? tabs[0].title : "",
           focused: true,
           empty: tabs.length === 0 ? (loading ? "読み込み中" : "セッションがありません") : null,
           terminal: tabs[0] !== undefined && !isDocument(tabs[0]) && tabs[0].handle !== null,
           editor: tabs[0] !== undefined && isDocument(tabs[0]),
           plusDisabled: busy,
-          activeMode: mode,
           listOpen: true,
         },
       };
@@ -631,10 +635,6 @@ export function refreshGroup() {
 
 export function redrawGroup() {
   if (groupTab !== null) draw();
-}
-
-export function syncGroupPaneTools(mode: FilesMode | null) {
-  tree?.syncPaneTools(mode, true);
 }
 
 export function groupFilesContext(): FilesContext | null {

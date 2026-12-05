@@ -1587,6 +1587,9 @@ pub async fn run_daemon(config: &Path, bind: &str) -> Result<(), String> {
     let pid = std::process::id();
     let hub = Hub::new();
     let local = serve_local(&push_socket(config), hub.clone())?;
+    // A-48 (#2039): bring the LaunchAgent of this PC's usage fetch to the interval of this build; a failure is only logged (see `ai_usage::sync_fetch_script_if_installed`).
+    #[cfg(all(target_os = "macos", not(feature = "e2e")))]
+    tokio::task::spawn_blocking(crate::ai_usage::sync_fetch_script_if_installed);
     write_private(&dir, PID_FILE, &pid_line(pid, &version, bind))?;
     serve_with(
         listener,
