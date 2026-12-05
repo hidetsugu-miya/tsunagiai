@@ -71,6 +71,8 @@ const CALL_TIMEOUT: Duration = Duration::from_secs(8);
 const DB_QUERY_TIMEOUT: Duration = Duration::from_secs(190);
 /// How long a client waits for `teammate_start`, `teammate_stop`, `teammate_send`, `teammate_check` and `teammate_status` (#1995, #2003, #2030; the close takes the check of the environment and two runs of the CLI, `READ_TIMEOUT` each): the lists of Orca (`READ_TIMEOUT`, 15 seconds, twice at most) and the launch (`WRITE_TIMEOUT`, 60 seconds), with room to spare.
 const TEAMMATE_TIMEOUT: Duration = Duration::from_secs(100);
+/// How long a client waits for a `teammate_start` with a `branch` (#2031): the same, and the creation of the worktree before the launch (`orca worktree create`, `WRITE_TIMEOUT`, 60 seconds), about 135 seconds at the worst, with room to spare.
+const TEAMMATE_BRANCH_TIMEOUT: Duration = Duration::from_secs(160);
 /// The field of the answer to `db_query` that holds the JSON of the rows.
 pub const RESULT_FIELD: &str = "result";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
@@ -553,6 +555,9 @@ fn call_limit(request: &Request) -> Duration {
     match request {
         Request::ProjectGroupStart { .. } => crate::teammate::GROUP_TIMEOUT,
         Request::DbQuery { .. } => DB_QUERY_TIMEOUT,
+        Request::TeammateStart {
+            branch: Some(_), ..
+        } => TEAMMATE_BRANCH_TIMEOUT,
         Request::TeammateStart { .. }
         | Request::TeammateStop { .. }
         | Request::TeammateSend { .. }
@@ -1443,6 +1448,28 @@ mod tests {
         // The lists of Orca read twice at most and the launch fit.
         assert!(TEAMMATE_TIMEOUT > crate::orca::READ_TIMEOUT * 2 + crate::orca::WRITE_TIMEOUT);
         assert!(TEAMMATE_TIMEOUT > CALL_TIMEOUT);
+    }
+
+    #[test]
+    fn a_teammate_start_with_a_branch_waits_for_the_worktree_too() {
+        let with_branch = |branch: Option<&str>| {
+            let mut request = teammate("/w/a", "p", None);
+            if let Request::TeammateStart { branch: b, .. } = &mut request {
+                *b = branch.map(str::to_owned);
+            }
+            request
+        };
+        assert_eq!(call_limit(&with_branch(None)), TEAMMATE_TIMEOUT);
+        let limit = call_limit(&with_branch(Some("feat/a")));
+        assert_eq!(limit, TEAMMATE_BRANCH_TIMEOUT);
+        // The lists of Orca, the creation of the worktree and the launch fit, as they do for a start with no branch.
+        assert!(
+            limit
+                > crate::orca::READ_TIMEOUT
+                    + crate::orca::WRITE_TIMEOUT
+                    + crate::orca::WRITE_TIMEOUT
+        );
+        assert!(limit < crate::teammate::GROUP_TIMEOUT);
     }
 
     #[test]

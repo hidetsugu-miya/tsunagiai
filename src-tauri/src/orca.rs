@@ -2141,7 +2141,7 @@ fn read_lines(handle: &str, environment: Option<&str>) -> Result<Vec<String>, St
     }
 }
 
-/// Starts Claude in the worktree at `path`, with `prompt` as its first prompt when there is one (A-9; the Orca screen starts it with none), an optional plugin `kind` (`Some(PluginKind::Lsp)` for A-34, `None` for normal launches without `--plugin-dir`), the session name `name` when there is one (`claude -n`, A-59), the effort `effort` (`claude --effort`, A-59, #2031) and the folders `add_dirs` that go into `.claude/settings.local.json` of the worktree before it starts (this machine only, #2031). The prompt goes in a file of the worktree that the command reads and deletes (`launch_command`), never into the command line.
+/// Starts Claude in the worktree at `path`, with `prompt` as its first prompt when there is one (A-9; the Orca screen starts it with none), an optional plugin `kind` (`Some(PluginKind::Lsp)` for A-34, `None` for normal launches without `--plugin-dir`), the session name `name` when there is one (`claude -n`, A-59), the effort `effort` (`claude --effort`, A-59, #2031) and the folders `add_dirs` that go into `.claude/settings.local.json` of the worktree before it starts (this machine only, and only a worktree that this start has just made, #2031). The prompt goes in a file of the worktree that the command reads and deletes (`launch_command`), never into the command line.
 fn launch(
     path: &str,
     prompt: Option<&str>,
@@ -2155,7 +2155,8 @@ fn launch(
         check_text(text)?;
     }
     // A-9: the worktree `create_worktree` just made was checked by it, so its launch asks for neither the saved environments nor the list.
-    if made_worktree().take(environment, path, Instant::now()) {
+    let made = made_worktree().take(environment, path, Instant::now());
+    if made {
         check_path(path)?;
     } else {
         check_start(path, environment)?;
@@ -2163,6 +2164,10 @@ fn launch(
     if !add_dirs.is_empty() {
         if environment.is_some() {
             return Err(crate::teammate::THIS_MAC_ONLY.to_owned());
+        }
+        // The folders go only into the worktree that this start made, never into a project's own settings.
+        if !made {
+            return Err(crate::teammate::ADD_DIRS_NEED_BRANCH.to_owned());
         }
         crate::teammate::write_additional_dirs(path, add_dirs)?;
     }
@@ -2244,7 +2249,7 @@ fn branch_exists_of(code: Option<i32>) -> Result<bool, String> {
 }
 
 /// The base that `worktree create` gets: an existing branch is opened as it is, so `base` is dropped for it.
-fn base_for<'a>(exists: bool, base: Option<&'a str>) -> Option<&'a str> {
+fn base_for(exists: bool, base: Option<&str>) -> Option<&str> {
     if exists {
         None
     } else {

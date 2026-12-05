@@ -133,9 +133,12 @@ pub const THIS_MAC_ONLY_FROM_PC: &str =
 const ANTIGRAVITY_NO_EFFORT: &str =
     "Antigravity のチームメイトには effort と add_dirs を使えません（Claude のチームメイトにだけ使えます）";
 const BASE_NEEDS_BRANCH: &str = "base は branch と一緒に渡してください";
+/// Why `add_dirs` without a `branch` is refused (#2031): the folders are written only into the worktree that the start itself makes, never into the project's own `.claude/settings.local.json`.
+pub(crate) const ADD_DIRS_NEED_BRANCH: &str =
+    "add_dirs は branch と一緒に渡してください（立ち上げで作る worktree にだけ書きます）。何も立ち上げていません";
 
-/// A folder of `add_dirs`: an absolute path of at most `ADD_DIR_LIMIT` characters with no control character and no `.` or `..` part; the `/` at its end is cut.
-fn check_add_dir(dir: &str) -> Result<String, String> {
+/// A folder of `add_dirs`: an absolute path of at most `ADD_DIR_LIMIT` characters with no control character and no `.` or `..` part; the `/` at its end is cut. `/` and the home folder itself are refused (`home`: the owner's home folder), because they let the teammate use everything under them.
+fn check_add_dir(dir: &str, home: Option<&Path>) -> Result<String, String> {
     let bad = dir.chars().count() > ADD_DIR_LIMIT
         || dir.chars().any(char::is_control)
         || dir.split('/').any(|part| part == "." || part == "..");
@@ -145,10 +148,16 @@ fn check_add_dir(dir: &str) -> Result<String, String> {
         );
     }
     let cut = dir.trim_end_matches('/');
-    Ok(if cut.is_empty() { "/" } else { cut }.to_owned())
+    let is_home = home
+        .and_then(Path::to_str)
+        .is_some_and(|home| home.trim_end_matches('/') == cut);
+    if cut.is_empty() || is_home {
+        return Err("add_dirs に / とホームフォルダそのものは指定できません".to_owned());
+    }
+    Ok(cut.to_owned())
 }
 
-/// The AI and the options of a request (#2031): the AI as `check_agent` checks it; `branch` and `base` as the worktree of Orca takes them (`orca::check_ref`, and the name of the worktree made from the branch must pass `orca::check_worktree_name`); `base` only with a `branch`; `effort` one of `orca::EFFORTS`; `add_dirs` at most `ADD_DIRS_LIMIT` absolute paths, without repeats. None of them is for a project of a saved environment (`environment`), and `effort` and `add_dirs` are for Claude only.
+/// The AI and the options of a request (#2031): the AI as `check_agent` checks it; `branch` and `base` as the worktree of Orca takes them (`orca::check_ref`, and the name of the worktree made from the branch must pass `orca::check_worktree_name`); `base` only with a `branch`; `effort` one of `orca::EFFORTS`; `add_dirs` at most `ADD_DIRS_LIMIT` absolute paths, without repeats, neither `/` nor the home folder, and only with a `branch` (they are written only into the worktree that the start makes). None of them is for a project of a saved environment (`environment`), and `effort` and `add_dirs` are for Claude only.
 pub fn check_extras(
     extras: &Extras,
     environment: Option<&str>,
@@ -172,15 +181,19 @@ pub fn check_extras(
     if extras.add_dirs.len() > ADD_DIRS_LIMIT {
         return Err(format!("add_dirs は {ADD_DIRS_LIMIT} 個までです"));
     }
+    let home = dirs::home_dir();
     let mut add_dirs: Vec<String> = Vec::new();
     for dir in &extras.add_dirs {
-        let dir = check_add_dir(dir)?;
+        let dir = check_add_dir(dir, home.as_deref())?;
         if !add_dirs.contains(&dir) {
             add_dirs.push(dir);
         }
     }
     if agent == Agent::Antigravity && (effort.is_some() || !add_dirs.is_empty()) {
         return Err(ANTIGRAVITY_NO_EFFORT.to_owned());
+    }
+    if branch.is_none() && !add_dirs.is_empty() {
+        return Err(ADD_DIRS_NEED_BRANCH.to_owned());
     }
     Ok((
         agent,
@@ -436,6 +449,9 @@ fn start_with(
     leader: Option<&str>,
     options: &Options,
 ) -> Result<Teammate, String> {
+    if options.branch.is_none() && !options.add_dirs.is_empty() {
+        return Err(ADD_DIRS_NEED_BRANCH.to_owned());
+    }
     let (path, branch) = worktree_for(checked, options)?;
     let launched = orca::launch_teammate(
         &path,
@@ -556,10 +572,14 @@ impl Started {
         );
     }
 
-    /// Where a message from `caller` goes (#2029): `terminal` when it is a teammate that the app started on this Mac or the leader of `caller`, and, when `terminal` is left out, the leader of `caller`. Anything else (a tab of the owner's, a teammate of an earlier run, a closed teammate, a teammate of a saved environment, a caller that has no leader) is refused.
+    /// Where a message from `caller` goes (#2029): `terminal` when it is a teammate that the app started on this Mac or the leader of `caller`, and, when `terminal` is left out, the leader of `caller`. Anything else (a tab of the owner's, a teammate of an earlier run, a closed teammate, a teammate of a saved environment, a caller that has no leader, a caller that is itself a teammate of a saved environment) is refused.
     fn route(&self, terminal: Option<&str>, caller: &str) -> Result<String, String> {
         let book = self.0.lock().unwrap();
-        let leader = book.get(caller).and_then(|r| r.leader.clone());
+        // A teammate of a saved environment runs under the Orca of another PC, and its leader is a handle of that PC's Orca, so only a teammate of this Mac has a leader to reach.
+        let leader = book
+            .get(caller)
+            .filter(|r| r.environment.is_none())
+            .and_then(|r| r.leader.clone());
         match terminal {
             None => leader.ok_or_else(|| NO_LEADER.to_owned()),
             Some(terminal) => {
@@ -2370,6 +2390,20 @@ mod tests {
             assert_eq!(result, Err(NO_LEADER.to_owned()), "{leader:?}");
             assert!(sent.is_empty());
         }
+        // A teammate of a saved environment runs under another PC's Orca: the leader recorded for it is a handle of that PC, so it is no destination from here.
+        started_teammate(
+            &book,
+            &checked("/srv/c"),
+            Agent::Claude,
+            Some("pc"),
+            launched(Some("term_pc")),
+            Some("term_pcleader"),
+        );
+        let (from_pc, sent) = sent_by(&book, None, "term_pc", None);
+        assert_eq!(from_pc, Err(NO_LEADER.to_owned()));
+        let (named_from_pc, sent_named) = sent_by(&book, Some("term_pcleader"), "term_pc", None);
+        assert_eq!(named_from_pc, Err(NOT_STARTED_SEND.to_owned()));
+        assert!(sent.is_empty() && sent_named.is_empty());
         // The leader of a group start is recorded too, and the leader stays reachable after the teammate is closed only through the teammate's own record: a closed teammate has none.
         assert_eq!(stop_with(&book, "term_mate", |_, _| Ok(())), Ok(()));
         let (closed, sent) = sent_by(&book, None, "term_mate", None);
@@ -2729,23 +2763,87 @@ mod tests {
             };
             assert!(check_extras(&one, None).is_err(), "{bad:?}");
         }
-        for bad in ["", "rel/dir", "/a/../b", "/a/./b", "/a\nb", "~/x"] {
+        for bad in [
+            "", "rel/dir", "/a/../b", "/a/./b", "/a\nb", "~/x", "/", "//",
+        ] {
             let one = Extras {
+                branch: Some("feat/a".into()),
                 add_dirs: vec![bad.into()],
                 ..Extras::default()
             };
             assert!(check_extras(&one, None).is_err(), "{bad:?}");
         }
         let many = Extras {
+            branch: Some("feat/a".into()),
             add_dirs: (0..=ADD_DIRS_LIMIT).map(|n| format!("/d{n}")).collect(),
             ..Extras::default()
         };
         assert!(check_extras(&many, None).is_err());
         let limit = Extras {
+            branch: Some("feat/a".into()),
             add_dirs: (0..ADD_DIRS_LIMIT).map(|n| format!("/d{n}")).collect(),
             ..Extras::default()
         };
         assert!(check_extras(&limit, None).is_ok());
+    }
+
+    #[test]
+    fn the_folders_are_for_the_worktree_that_the_start_makes_and_never_for_the_project_itself() {
+        let dirs = vec!["/w/shared".to_owned()];
+        // Without a branch (a blank one is none) the folders have no worktree to go into: refused, and nothing is started.
+        for branch in [None, Some("  ")] {
+            let one = Extras {
+                branch: branch.map(str::to_owned),
+                add_dirs: dirs.clone(),
+                ..Extras::default()
+            };
+            assert_eq!(
+                check_extras(&one, None),
+                Err(ADD_DIRS_NEED_BRANCH.to_owned())
+            );
+        }
+        let with_branch = Extras {
+            branch: Some("feat/a".into()),
+            add_dirs: dirs.clone(),
+            ..Extras::default()
+        };
+        assert!(check_extras(&with_branch, None).is_ok());
+        // The start refuses them again before it makes a worktree or writes a file, so that the settings of the project are left as they are.
+        let project =
+            std::env::temp_dir().join(format!("teammate-no-write-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&project);
+        std::fs::create_dir_all(&project).unwrap();
+        let options = Options {
+            add_dirs: dirs,
+            ..Options::default()
+        };
+        assert_eq!(
+            start_with(&checked(project.to_str().unwrap()), None, None, &options).map(|_| ()),
+            Err(ADD_DIRS_NEED_BRANCH.to_owned())
+        );
+        assert!(!project.join(".claude").exists());
+        std::fs::remove_dir_all(&project).unwrap();
+    }
+
+    #[test]
+    fn the_root_and_the_home_folder_are_no_folder_to_add() {
+        let home = Path::new("/Users/owner");
+        for bad in ["/", "///", "/Users/owner", "/Users/owner/"] {
+            assert!(check_add_dir(bad, Some(home)).is_err(), "{bad:?}");
+        }
+        assert!(check_add_dir("/", None).is_err());
+        // A folder under the home folder, one that only starts like it, and the home folder with no home known are fine.
+        for (dir, ok) in [
+            ("/Users/owner/work/", "/Users/owner/work"),
+            ("/Users/owner2", "/Users/owner2"),
+            ("/Users", "/Users"),
+        ] {
+            assert_eq!(check_add_dir(dir, Some(home)), Ok(ok.to_owned()), "{dir:?}");
+        }
+        assert_eq!(
+            check_add_dir("/Users/owner", None),
+            Ok("/Users/owner".to_owned())
+        );
     }
 
     #[test]

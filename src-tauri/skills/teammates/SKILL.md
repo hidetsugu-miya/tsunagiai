@@ -27,8 +27,8 @@ teammate_start(project, prompt, name, branch, base, effort, add_dirs) puts the t
 
 - branch: project is then the repository. The app makes a worktree of the branch in it (named like the branch with each / written as -) and starts the teammate there. A local branch that exists is opened as it is; a new one is made from base (a branch, a tag or a commit; left out: Orca's default). base needs branch, and is ignored when the branch exists.
 - effort: low, medium, high, xhigh or max, given to claude --effort. Not for Antigravity.
-- add_dirs: absolute folder paths (up to 32) that the teammate may use as well. They are written into permissions.additionalDirectories of .claude/settings.local.json of its worktree, and the other keys of that file are kept. Not for Antigravity. Pass only the folders the work needs.
-- It answers path (the folder it runs in: the worktree when one was made), branch (only when a worktree was made) and leader (your own terminal, when you run in one) besides the usual fields. If the worktree was made and the start failed after that, the error says where the worktree is.
+- add_dirs: absolute folder paths (up to 32) that the teammate may use as well. Only with branch: they are written into permissions.additionalDirectories of .claude/settings.local.json of the worktree that this start made, and the other keys of that file are kept; without branch the call is refused and nothing is started, because the project's own settings are never written. / and the home folder itself are refused. Not for Antigravity. Pass only the folders the work needs.
+- It answers path (the folder it runs in: the worktree when one was made), branch (only when a worktree was made) and leader (your own terminal, when you run in one) besides the usual fields. If the worktree was made and the start failed after that, the error says where the worktree is. A start with branch makes the worktree first, so it may take up to about 2 minutes.
 
 ## Call an Antigravity teammate
 
