@@ -33,12 +33,13 @@ mise exec -- cargo test --workspace --all-features
 
 ### Keep service crates under `src-tauri/crates/` so unchanged crates stay cached
 
-`src-tauri/Cargo.toml` is a Cargo workspace whose member crates (`crates/tsunagiai-claude`, `crates/tsunagiai-core`, `crates/tsunagiai-database`, `crates/tsunagiai-jira`, `crates/tsunagiai-mail`, `crates/tsunagiai-mcp`, `crates/tsunagiai-notion`, `crates/tsunagiai-orca`, `crates/tsunagiai-orca-fs`, `crates/tsunagiai-slack`, `crates/tsunagiai-todoist`) are cached across GitHub Actions releases (`rust-cache.yml` / `release.yml`, #2079, #2092, #2095).
-- Edit extracted services in `src-tauri/crates/tsunagiai-*`, never by recreating their files under `src-tauri/src/`.
-- Put a new independent service in `src-tauri/crates/tsunagiai-{name}`, register it in `[workspace] members` of `src-tauri/Cargo.toml`, and keep its `version = "0.0.0"`.
+`src-tauri/Cargo.toml` is a Cargo workspace whose member crates (`crates/tsunagiai-claude`, `crates/tsunagiai-core`, `crates/tsunagiai-database`, `crates/tsunagiai-jira`, `crates/tsunagiai-mail`, `crates/tsunagiai-mcp`, `crates/tsunagiai-notion`, `crates/tsunagiai-orca`, `crates/tsunagiai-orca-fs`, `crates/tsunagiai-slack`, `crates/tsunagiai-todoist`) are cached across GitHub Actions releases (`rust-cache.yml` / `release.yml`, #2079, #2092, #2095, #2114).
+- Never add new `.rs` files or subdirectories under `src-tauri/src/`. `src-tauri/src/` is restricted to the thin root shell allowlist (`auth.rs`, `lib.rs`, `main.rs`, `side_menu.rs`, `todoist.rs`, `update.rs`, `bin/tsunagiai-mcp.rs`).
+- Put new features or services either into the matching crate under `src-tauri/crates/tsunagiai-*` or into a new crate `src-tauri/crates/tsunagiai-{name}`, register it in `[workspace] members` of `src-tauri/Cargo.toml`, and keep its `version = "0.0.0"`.
+- Keep `src-tauri/src/bin/tsunagiai-mcp.rs` as a thin wrapper (<= 20 lines) calling `tsunagiai_mcp::run()`; put all MCP tool and server code in `src-tauri/crates/tsunagiai-mcp`.
 - Put `#[tauri::command]` functions in a submodule (e.g., `src/{service}.rs`), never directly in a member crate's `src/lib.rs` (Tauri v2's macro expansion collides with `E0255`).
 - Keep `tsunagiai-core` to minimal shared types and utilities; never add service-specific logic there.
-- `.agents/tools/check-workspace.sh` enforces these rules on every edit (via `.agents/hooks/post-edit.sh` in both Claude Code and Antigravity) and in `run-ci.sh`.
+- `.agents/tools/check-workspace.sh` enforces all of these rules on every edit (via `.agents/hooks/post-edit.sh` in both Claude Code and Antigravity) and in `run-ci.sh`.
 
 ## Where Tauri commands live
 

@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# Checks that src-tauri/'s Cargo workspace layout stays intact (#2092):
+# Checks that src-tauri/'s Cargo workspace layout stays intact (#2092, #2114):
 # 1. Every directory under src-tauri/crates/ is listed in src-tauri/Cargo.toml [workspace] members (and vice versa).
 # 2. Every member crate's Cargo.toml keeps version = "0.0.0".
 # 3. No member crate places #[tauri::command] directly in src/lib.rs (Tauri v2 E0255).
-# 4. No extracted service module is recreated under src-tauri/src/.
+# 4. src-tauri/src/ keeps only the thin shell allowlist; new modules must live under src-tauri/crates/tsunagiai-*.
+# 5. src-tauri/src/bin/tsunagiai-mcp.rs stays a thin wrapper (<= 20 lines); MCP logic belongs in crates/tsunagiai-mcp.
 set -euo pipefail
 
 root="${1:-$(git rev-parse --show-toplevel)}"
@@ -65,74 +66,33 @@ for crate in sorted(actual_crates):
                 f"src-tauri/crates/{crate}/src/lib.rs に #[tauri::command] を直接置けません（サブモジュールに置いてください）"
             )
 
-extracted_files = [
-    "accounts.rs",
-    "ai_usage.rs",
-    "app_log.rs",
-    "calendar.rs",
-    "claude.rs",
-    "claude_auth.rs",
-    "claude_code.rs",
-    "database.rs",
-    "disk_cache.rs",
-    "fonts.rs",
-    "formation.rs",
-    "formation_assets.rs",
-    "formation_image.rs",
-    "formation_remote.rs",
-    "formation_server.rs",
-    "gmail.rs",
-    "icloud.rs",
-    "identity.rs",
-    "image_senders.rs",
-    "images.rs",
-    "jira.rs",
-    "keychain.rs",
-    "lsp.rs",
-    "lsp_plugin.rs",
-    "machine_stats.rs",
-    "mail.rs",
-    "mail_address.rs",
-    "mail_attach.rs",
-    "mail_send.rs",
-    "markdown_patch.rs",
-    "mcp_auth.rs",
-    "mcp_skills.rs",
-    "notion.rs",
-    "orca.rs",
-    "orca_attach.rs",
-    "orca_browse.rs",
-    "orca_diff.rs",
-    "orca_e2ee.rs",
-    "orca_files.rs",
-    "orca_handoff.rs",
-    "orca_icon.rs",
-    "orca_language.rs",
-    "orca_link.rs",
-    "orca_pairing.rs",
-    "orca_panes.rs",
-    "orca_popout.rs",
-    "orca_preview.rs",
-    "orca_selection.rs",
-    "orca_stream.rs",
-    "orca_theme.rs",
-    "orca_titles.rs",
-    "project_groups.rs",
-    "project_labels.rs",
-    "screen_bridge.rs",
-    "sentry.rs",
-    "slack.rs",
-    "slack_blocks.rs",
-    "slack_emoji.rs",
-    "slack_markdown.rs",
-    "slack_mrkdwn.rs",
-    "ssh.rs",
-    "teammate.rs",
-]
-for name in extracted_files:
-    if os.path.exists(os.path.join(src_dir, name)):
+allowed_root_files = {
+    "auth.rs",
+    "lib.rs",
+    "main.rs",
+    "side_menu.rs",
+    "todoist.rs",
+    "update.rs",
+    "bin/tsunagiai-mcp.rs",
+}
+if os.path.isdir(src_dir):
+    for dirpath, dirnames, filenames in os.walk(src_dir):
+        dirnames[:] = [d for d in dirnames if not d.startswith(".")]
+        for fname in sorted(filenames):
+            if fname.startswith("."):
+                continue
+            rel = os.path.relpath(os.path.join(dirpath, fname), src_dir).replace(os.sep, "/")
+            if rel not in allowed_root_files:
+                errors.append(
+                    f"src-tauri/src/{rel} は配置不可です（src-tauri/src/ は薄いシェル専用のため、新規・切り出し済みモジュールは src-tauri/crates/tsunagiai-* に置いてください）"
+                )
+
+mcp_bin = os.path.join(src_dir, "bin", "tsunagiai-mcp.rs")
+if os.path.isfile(mcp_bin):
+    mcp_lines = len(open(mcp_bin, encoding="utf-8").read().splitlines())
+    if mcp_lines > 20:
         errors.append(
-            f"src-tauri/src/{name} は src-tauri/crates/ へ切り出し済みのため再作成できません"
+            f"src-tauri/src/bin/tsunagiai-mcp.rs は薄いラッパー（20 行以内、現在 {mcp_lines} 行）に保ち、実装は src-tauri/crates/tsunagiai-mcp に書いてください"
         )
 
 if errors:
