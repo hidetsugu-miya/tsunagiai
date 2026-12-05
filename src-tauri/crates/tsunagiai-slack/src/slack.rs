@@ -64,9 +64,7 @@ const RECENT_FILE: &str = "slack-recent.json";
 /// `users.conversations` answers in pages of 200 channels; the channels past this many pages are left out.
 const CHANNEL_PAGES: usize = 50;
 const CHANNELS_TTL: Duration = Duration::from_secs(10 * 60);
-/// After a move of v0.11.0's token failed for a reason that may pass (offline, 5xx), the next try waits this long.
 const MIGRATE_RETRY: Duration = Duration::from_secs(5 * 60);
-/// The most characters the user may post in one message.
 pub(crate) const POST_LIMIT: usize = 10_000;
 /// Messages `conversations.replies` answers with per page, and how many pages are read: a thread past `REPLY_PAGES * REPLY_PAGE_SIZE` messages is read to there.
 const REPLY_PAGE_SIZE: &str = "200";
@@ -81,7 +79,6 @@ const WATCH_LIMITED: &str =
     "Slack の呼び出し制限のため、しばらくウォッチできません。少し待ってからやり直してください";
 const UNWATCHABLE: &str = "このスレッドは読めないため、ウォッチできません";
 const NO_WORKSPACE: &str = "このリンクのワークスペースは接続されていません。設定で追加してください";
-/// A connected workspace. Its token is in the keychain under `team_id`.
 #[derive(Serialize, Deserialize, Debug, PartialEq, Clone)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -90,11 +87,9 @@ pub struct Workspace {
     team_id: String,
     team: String,
     user: String,
-    /// `auth.test`'s `url` (`https://{ws}.slack.com/`), whose host a pasted link is matched with.
     url: String,
 }
 
-/// The kind of a direct message conversation (S-31); `None` on `Channel` / `SideChannel` / `TimelineMessage` means a public or private channel.
 #[derive(Serialize, Debug, PartialEq, Eq, Clone, Copy)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -104,7 +99,6 @@ pub enum ConversationKind {
     Mpim,
 }
 
-/// A channel or direct message the user is in.
 /// `slack_channels` (S-28) returns only channels, so the DM-only fields are skipped on serialize and `Channel`'s TypeScript shape stays unchanged.
 #[derive(Serialize, Debug, PartialEq, Clone)]
 #[cfg_attr(test, derive(TS))]
@@ -112,7 +106,6 @@ pub enum ConversationKind {
 pub struct Channel {
     id: String,
     name: String,
-    /// A private channel (`is_private` of `users.conversations`).
     private: bool,
     #[serde(skip)]
     kind: Option<ConversationKind>,
@@ -162,7 +155,6 @@ struct Migration {
     tried: Option<Instant>,
 }
 
-/// An active non-bot member of a workspace, for starting a new DM (S-31).
 #[derive(Serialize, Debug, PartialEq, Clone)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -176,7 +168,6 @@ pub struct WorkspaceUser {
 
 type WorkspaceUsersCache = Mutex<HashMap<String, (Instant, Vec<WorkspaceUser>)>>;
 
-/// What the commands share.
 #[derive(Default)]
 pub struct SlackState {
     /// Whether v0.11.0's token has been dealt with in this run, and when it was last tried. The lock is held through the move.
@@ -189,9 +180,8 @@ pub struct SlackState {
     workspace_users: WorkspaceUsersCache,
     /// What the timeline and the thread keep between two reads, in memory only.
     timeline: Arc<TimelineCache>,
-    /// The attached images fetched so far, by workspace and URL, in memory only. Mail's `fetch_images` cannot read them.
+    /// In memory only. Mail's `fetch_images` cannot read them.
     images: SlackFileCache,
-    /// The Socket Mode connections (S-16), one per workspace that has an App-Level Token.
     sockets: socket::SocketHub,
 }
 
@@ -202,7 +192,6 @@ fn valid_channel(id: &str) -> bool {
             .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
 }
 
-/// A message timestamp: `1761785520.123456`.
 fn valid_ts(ts: &str) -> bool {
     let digits = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit());
     ts.split_once('.')
@@ -226,18 +215,15 @@ pub(crate) fn token_key(team_id: &str) -> Result<String, String> {
     }
 }
 
-/// The host of a workspace URL, lower-cased.
 fn host_of(url: &str) -> Option<String> {
     Url::parse(url).ok()?.host_str().map(str::to_owned)
 }
 
-/// The workspace whose URL has the link's host.
 fn workspace_for_host<'a>(list: &'a [Workspace], host: &str) -> Option<&'a Workspace> {
     list.iter()
         .find(|w| host_of(&w.url).is_some_and(|h| h == host))
 }
 
-/// The workspace `auth.test` describes. `None` when its `team_id` is not an ID.
 fn workspace_of(reply: &Value) -> Option<Workspace> {
     let field = |k: &str| reply[k].as_str().unwrap_or_default().to_owned();
     let team_id = field("team_id");
@@ -250,7 +236,6 @@ fn workspace_of(reply: &Value) -> Option<Workspace> {
     })
 }
 
-/// Adds `workspace`, or replaces the one with the same `team_id` where it stands.
 fn with_workspace(mut list: Vec<Workspace>, workspace: Workspace) -> Vec<Workspace> {
     match list.iter_mut().find(|w| w.team_id == workspace.team_id) {
         Some(slot) => *slot = workspace,
@@ -268,7 +253,6 @@ fn moves_legacy_token(registered: &[Workspace], team_id: &str) -> bool {
     !registered.iter().any(|w| w.team_id == team_id)
 }
 
-/// The form of a `users.conversations` request for the given conversation `types`, and the page after `cursor`.
 fn conversations_params(types: &str, cursor: Option<&str>) -> Vec<(&'static str, String)> {
     let mut params = vec![
         ("types", types.to_owned()),
@@ -281,12 +265,10 @@ fn conversations_params(types: &str, cursor: Option<&str>) -> Vec<(&'static str,
     params
 }
 
-/// The form of a `users.conversations` request: the channels the user is in, public and private, and the page after `cursor`.
 fn channels_params(cursor: Option<&str>) -> Vec<(&'static str, String)> {
     conversations_params("public_channel,private_channel", cursor)
 }
 
-/// Which DM `types` to ask `users.conversations` for, given the workspace's remembered scopes (`None` before any read asks for both).
 fn dm_types_for_scopes(scopes: Option<&str>) -> Option<&'static str> {
     match scopes {
         None => Some("im,mpim"),
@@ -321,8 +303,6 @@ fn channels_of(reply: &Value) -> Vec<Channel> {
         .collect()
 }
 
-/// Fallback label for a group DM when `conversations.members` is not available: strips Slack's
-/// `"Group messaging with: "` prefix or cleans up the `mpdm-` slug.
 fn mpim_fallback_name(c: &Value) -> String {
     if let Some(purpose) = c["purpose"]["value"].as_str() {
         let rest = purpose
@@ -354,7 +334,6 @@ fn mpim_fallback_name(c: &Value) -> String {
     "グループ DM".to_owned()
 }
 
-/// Parses one DM or group DM object from `users.conversations` or `conversations.info`.
 fn dm_from_value(c: &Value) -> Option<Channel> {
     let id = c["id"].as_str().filter(|id| valid_channel(id))?;
     let is_open = c["is_open"].as_bool().unwrap_or(false);
@@ -397,7 +376,6 @@ fn dms_of(reply: &Value) -> Vec<Channel> {
         .collect()
 }
 
-/// Keeps only DMs that are open in Slack (`is_open`) or currently have unread messages/replies.
 fn filter_dms(dms: Vec<Channel>, unread_ids: &HashSet<String>) -> Vec<Channel> {
     dms.into_iter()
         .filter(|dm| dm.is_open || unread_ids.contains(&dm.id))
@@ -416,12 +394,10 @@ fn channels_fresh(age: Duration) -> bool {
     age < CHANNELS_TTL
 }
 
-/// Whether the move of v0.11.0's token is tried now: it was never tried, or the last try is old enough.
 fn migrate_due(since_last_try: Option<Duration>) -> bool {
     since_last_try.is_none_or(|age| age >= MIGRATE_RETRY)
 }
 
-/// The Slack error codes that say the token itself is no good, now and later.
 fn token_is_dead(code: &str) -> bool {
     matches!(
         code,
@@ -429,7 +405,6 @@ fn token_is_dead(code: &str) -> bool {
     )
 }
 
-/// The channel and the parent message's `thread_ts` of a Slack link, and the link's host.
 /// `message_ts` is the linked message's own timestamp, which `thread_ts` replaces when the link names a parent.
 #[derive(Debug, PartialEq)]
 struct Link {
@@ -491,7 +466,6 @@ fn parse_url(raw: &str) -> Result<Link, String> {
     })
 }
 
-/// The history scopes `conversations.replies` takes by the kind of conversation: public, private, DM, group DM.
 const HISTORY_SCOPES: [&str; 4] = [
     "channels:history",
     "groups:history",
@@ -499,7 +473,6 @@ const HISTORY_SCOPES: [&str; 4] = [
     "mpim:history",
 ];
 
-/// The scopes of `wanted` that an `x-oauth-scopes` header lacks.
 fn missing_scopes(scopes: &str, wanted: &[&'static str]) -> Vec<&'static str> {
     wanted
         .iter()
@@ -530,7 +503,6 @@ const OPTIONAL_SCOPES: [&str; 10] = [
     "reactions:write",
 ];
 
-/// Every scope the timeline wants, which the list answer says a workspace's token lacks.
 const TIMELINE_SCOPES: [&str; 12] = [
     "channels:read",
     "groups:read",
@@ -546,7 +518,6 @@ const TIMELINE_SCOPES: [&str; 12] = [
     "mpim:write",
 ];
 
-/// The message for a failed `conversations.replies`: a missing scope says which workspace's token to replace, and which scope it lacks.
 fn read_error(e: SlackError, team: &str) -> String {
     match e.code.as_deref() {
         Some("missing_scope") => {
@@ -561,8 +532,6 @@ fn read_error(e: SlackError, team: &str) -> String {
     }
 }
 
-/// The form of a `conversations.replies` request for the thread `ts`: a page of it (`REPLY_PAGE_SIZE` messages, oldest first, the first being the thread's own
-/// message), after `cursor` when it is a later page; or with `only` (a message's `ts`) that message alone, which finds one the pages did not reach.
 fn replies_params(
     channel: &str,
     ts: &str,
@@ -592,8 +561,7 @@ fn truncated(reply: &Value) -> bool {
     next_cursor(reply).is_some() || reply["has_more"] == true
 }
 
-/// How many replies were left unread when the read stopped short (`more`): the parent message's `reply_count` less the `read` replies
-/// (and the linked reply, when it was `alone` read afterwards). Slack gives no count of its own, so when the total is missing or already reached it is at least 1:
+/// Slack gives no count of its own, so when the total is missing or already reached it is at least 1:
 /// the thread did go on, and the note must show. The one exception is a linked reply read `alone` when the total is known: if the count says nothing else is left, it is 0.
 fn unread_replies(more: bool, reply_count: Option<u64>, read: usize, alone: bool) -> usize {
     if !more {
@@ -623,7 +591,7 @@ pub fn indent_continuation(text: &str) -> String {
         .join("\n  ")
 }
 
-/// The text of a message as sent to the summary: who wrote it (an ID: names need a scope the app does not ask for) and what, the lines after the first indented (`indent_continuation`).
+/// The sender is an ID: names need a scope the app does not ask for.
 fn message_line(m: &Value) -> String {
     format!(
         "{}: {}",
@@ -632,7 +600,6 @@ fn message_line(m: &Value) -> String {
     )
 }
 
-/// The four fields of a message of `conversations.replies` that the summary uses; the rest (blocks, files, attachments) is not kept.
 fn slim(m: &Value) -> Value {
     json!({
         "ts": m["ts"],
@@ -642,9 +609,7 @@ fn slim(m: &Value) -> Value {
     })
 }
 
-/// `messages` (a page of `conversations.replies`) added to `read` without the messages whose `ts` is in `seen` (a later page may repeat the parent), each kept as `keep` makes it
-/// (`slim` for the summary).
-/// `seen` holds the `ts` of every message added so far, so one set serves all the pages.
+/// A later page may repeat the parent. `seen` holds the `ts` of every message added so far, so one set serves all the pages.
 fn add_page(
     read: &mut Vec<Value>,
     seen: &mut HashSet<String>,
@@ -662,8 +627,6 @@ fn add_page(
 /// The longest headline of a linked message the draft page shows: the header clamps what does not fit, so this only bounds what is sent.
 const HEADLINE_LIMIT: usize = 300;
 
-/// The linked message's text as one line for the header of the draft page: mrkdwn as plain text (a mention `name_of` cannot name is the unknown name), every run of white space
-/// (line breaks included) as one space, and at most `HEADLINE_LIMIT` characters.
 fn headline(text: &str, name_of: &dyn Fn(&str) -> Option<String>) -> String {
     plain_text(text, name_of)
         .split_whitespace()
@@ -674,10 +637,6 @@ fn headline(text: &str, name_of: &dyn Fn(&str) -> Option<String>) -> String {
         .collect()
 }
 
-/// The thread the summary reads: every message of `read` (the pages, oldest first, the first being the thread's own message) as a line, in order, with the blank ones skipped except the linked one,
-/// and the linked message `message_ts` marked by its index. A linked message the pages did not reach is taken from `alone` and put last.
-/// `has_first` is whether the thread's own message is the first line (it is not when it is blank). `None` when the linked message is in neither.
-/// `unread` is the count of replies the read left unread. `target_text` is the linked message's `headline`, with the names `name_of` knows.
 fn thread_of(
     read: &[Value],
     alone: &[Value],
@@ -723,7 +682,6 @@ pub(crate) fn escape_mrkdwn(s: &str) -> String {
         .replace('>', "&gt;")
 }
 
-/// The text to post, or why it cannot be posted: blank, or past `POST_LIMIT` characters.
 /// `markdown` false: `text` is plain text, escaped for Slack (`*` stays markup), and the limit is counted on `text`.
 /// `markdown` true: `text` is the Markdown of the rich field (S-6, S-21), turned into mrkdwn first, and blank and the limit are judged on the mrkdwn that is sent.
 fn post_text(text: &str, markdown: bool) -> Result<String, String> {
@@ -747,17 +705,13 @@ fn post_text(text: &str, markdown: bool) -> Result<String, String> {
     Ok(text)
 }
 
-/// How the text of a post is read before it is sent (`sent_text`).
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum PostForm {
-    /// Plain text: escaped, and nothing in it is made a mention.
     Plain,
-    /// The Markdown of the rich field (S-6, S-21).
     Markdown,
 }
 
 impl PostForm {
-    /// The form of a post of the rich field's commands, whose `markdown` argument may be missing.
     fn rich(markdown: Option<bool>) -> Self {
         if markdown.unwrap_or(false) {
             Self::Markdown
@@ -767,13 +721,11 @@ impl PostForm {
     }
 }
 
-/// The text that is sent for `text` read as `form` (`post_text`).
 fn sent_text(text: &str, form: PostForm) -> Result<String, String> {
     post_text(text, form == PostForm::Markdown)
 }
 
-/// The message for the UI of a Slack error code. Slack answers 200 with `ok: false`.
-/// `needed` is what a `missing_scope` reply says the token lacks.
+/// Slack answers 200 with `ok: false`.
 fn error_message(code: &str, needed: &str) -> String {
     match code {
         "invalid_auth" | "not_authed" | "token_revoked" => {
@@ -806,11 +758,8 @@ fn check_reply(reply: &Value) -> Result<(), String> {
 struct SlackError {
     message: String,
     token_dead: bool,
-    /// Slack's `error` code, when Slack answered with one.
     code: Option<String>,
-    /// For `missing_scope`, the scope Slack says the token lacks; empty otherwise.
     needed: String,
-    /// Set for a rate-limited (429) answer that was not retried: how long Slack asked to wait (`rate_limit_wait`).
     rate_limited: Option<Duration>,
 }
 
@@ -845,7 +794,6 @@ enum Payload<'a> {
     Form(&'a [(&'static str, String)]),
 }
 
-/// Calls a Web API method with the token. A rate-limited (429) request is sent again as Gmail's are.
 async fn call(
     http: &reqwest::Client,
     token: &str,
@@ -857,7 +805,6 @@ async fn call(
         .map(|(reply, _)| reply)
 }
 
-/// `call`, and the `x-oauth-scopes` header of the answer (every Web API response has it: the scopes the token has).
 async fn call_scoped(
     http: &reqwest::Client,
     token: &str,
@@ -867,7 +814,6 @@ async fn call_scoped(
     call_scoped_retrying(http, token, method, payload, MAX_RETRIES).await
 }
 
-/// `call_scoped` with the number of rate-limit retries given. With none, a 429 is an error that carries how long Slack asked to wait.
 async fn call_scoped_retrying(
     http: &reqwest::Client,
     token: &str,
@@ -878,7 +824,6 @@ async fn call_scoped_retrying(
     call_scoped_at(API_URL, http, token, method, payload, retries).await
 }
 
-/// `call_scoped_retrying` to the Web API at `api_url` (a local address in the tests).
 async fn call_scoped_at(
     api_url: &str,
     http: &reqwest::Client,
@@ -940,7 +885,6 @@ async fn call_scoped_at(
     }
 }
 
-/// Runs file or keychain work off the async threads.
 pub(crate) async fn blocking<T: Send + 'static>(
     f: impl FnOnce() -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
@@ -950,7 +894,6 @@ pub(crate) async fn blocking<T: Send + 'static>(
         .and_then(|r| r)
 }
 
-/// The token stored under `user`. `None` means none is stored.
 async fn read_secret(user: String) -> Result<Option<String>, String> {
     blocking(move || keychain::read(TOKEN_SERVICE, &user)).await
 }
@@ -991,14 +934,12 @@ impl Tokens {
         self.generation += 1;
     }
 
-    /// Drops every workspace's copy of `token`, which Slack refused.
     fn forget_token(&mut self, token: &str) {
         self.by_team.retain(|_, kept| kept != token);
         self.generation += 1;
     }
 }
 
-/// The one set of kept tokens of the app.
 fn kept_cell() -> &'static Mutex<Tokens> {
     static TOKENS: OnceLock<Mutex<Tokens>> = OnceLock::new();
     TOKENS.get_or_init(|| Mutex::new(Tokens::new()))
@@ -1008,17 +949,14 @@ fn lock_tokens(tokens: &Mutex<Tokens>) -> std::sync::MutexGuard<'_, Tokens> {
     tokens.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Drops the kept token of a workspace, after its token was replaced or deleted.
 fn forget_token_of(team_id: &str) {
     lock_tokens(kept_cell()).forget(team_id);
 }
 
-/// Drops the kept copies of `token`, which Slack refused as dead.
 fn forget_dead_token(token: &str) {
     lock_tokens(kept_cell()).forget_token(token);
 }
 
-/// The token of a workspace: the kept one, else the one `read` gives (the keychain), which is kept.
 async fn token_via<R, Fut>(tokens: &Mutex<Tokens>, team_id: &str, read: R) -> Result<String, String>
 where
     R: FnOnce() -> Fut,
@@ -1036,13 +974,11 @@ where
     Ok(token)
 }
 
-/// The token of a workspace.
 async fn token_of(team_id: &str) -> Result<String, String> {
     let user = token_key(team_id)?;
     token_via(kept_cell(), team_id, || read_secret(user)).await
 }
 
-/// `auth.test` with `token`: which workspace and user the token is, and the `x-oauth-scopes` the token has (`None` when Slack did not say).
 async fn identify_scoped(
     http: &reqwest::Client,
     token: &str,
@@ -1054,7 +990,6 @@ async fn identify_scoped(
     Ok((workspace, scopes))
 }
 
-/// `auth.test` with `token`: which workspace and user the token is.
 async fn identify(http: &reqwest::Client, token: &str) -> Result<Workspace, SlackError> {
     identify_scoped(http, token).await.map(|(w, _)| w)
 }
@@ -1080,7 +1015,7 @@ async fn load_workspaces(dir: &Path) -> Result<Vec<Workspace>, String> {
     blocking(move || load_list(&dir, WORKSPACES_FILE, WORKSPACES_KEY)).await
 }
 
-/// Whether `team_id` is a connected workspace (S-29). The caller holds the lock of `SlackState::files`.
+/// The caller holds the lock of `SlackState::files`.
 pub(crate) async fn has_workspace(dir: &Path, team_id: &str) -> Result<bool, String> {
     Ok(load_workspaces(dir)
         .await?
@@ -1088,7 +1023,6 @@ pub(crate) async fn has_workspace(dir: &Path, team_id: &str) -> Result<bool, Str
         .any(|w| w.team_id == team_id))
 }
 
-/// Keeps the token in the keychain and the workspace in the list (replacing the one with the same `team_id`).
 async fn register(
     dir: &Path,
     token: String,
@@ -1107,7 +1041,6 @@ async fn register(
     .await
 }
 
-/// Removes `name` from `dir`; a file that is not there is fine.
 fn remove_file_in(dir: &Path, name: &str) -> Result<(), String> {
     match std::fs::remove_file(dir.join(name)) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
@@ -1121,12 +1054,10 @@ fn remove_legacy_file(dir: PathBuf) -> Result<(), String> {
     remove_file_in(&dir, LEGACY_FILE)
 }
 
-/// Removes the file of the recent destinations that the retired screen of S-1 left in the config folder (called once at each start).
 pub fn remove_recent_file(dir: &Path) -> Result<(), String> {
     remove_file_in(dir, RECENT_FILE)
 }
 
-/// The first load of a run moves v0.11.0's token to its workspace's key and drops that version's destinations.
 /// A token Slack refuses is dropped. One that cannot be moved for another reason (offline, 5xx) stays,
 /// and a later load tries again once `MIGRATE_RETRY` has passed.
 async fn migrate(dir: &Path, http: &reqwest::Client, state: &SlackState) {
@@ -1198,7 +1129,6 @@ pub struct Checked {
     missing_optional: Option<Vec<&'static str>>,
 }
 
-/// Asks Slack who the stored token of the workspace is; an error says why it is not usable.
 #[tauri::command]
 pub async fn slack_check(auth: State<'_, Auth>, team_id: String) -> Result<Checked, String> {
     let result = match token_of(&team_id).await {
@@ -1218,7 +1148,6 @@ pub async fn slack_check(auth: State<'_, Auth>, team_id: String) -> Result<Check
     result.map_err(|e| log_failure("slack_check", &team_id, e))
 }
 
-/// Stores the User OAuth Token in the keychain once Slack accepts it, and returns the workspaces.
 /// A token of a workspace that is connected already replaces the old one. It is never logged or returned.
 #[tauri::command]
 pub async fn slack_add_workspace(
@@ -1267,7 +1196,7 @@ pub async fn slack_remove_workspace(
     let list = blocking(move || {
         let list = without_workspace(load_list(&dir, WORKSPACES_FILE, WORKSPACES_KEY)?, &gone);
         save_list(&dir, WORKSPACES_FILE, WORKSPACES_KEY, &list)?;
-        // The channels kept off the list go with their workspace; a broken file is not worth failing the removal for.
+        // A broken file is not worth failing the removal for.
         if let Ok(hidden) = load_list::<Hidden>(&dir, HIDDEN_FILE, HIDDEN_KEY) {
             save_list(
                 &dir,
@@ -1276,7 +1205,6 @@ pub async fn slack_remove_workspace(
                 &without_hidden_team(hidden, &gone),
             )?;
         }
-        // The watched threads go with their workspace too.
         if let Ok(watched) = load_list::<Watched>(&dir, WATCHED_FILE, WATCHED_KEY) {
             save_list(
                 &dir,
@@ -1285,7 +1213,6 @@ pub async fn slack_remove_workspace(
                 &without_watched_team(watched, &gone),
             )?;
         }
-        // So do the positions of the threads read here.
         if let Ok(seen) = load_list::<SeenThread>(&dir, THREAD_SEEN_FILE, THREAD_SEEN_KEY) {
             save_list(
                 &dir,
@@ -1294,7 +1221,6 @@ pub async fn slack_remove_workspace(
                 &without_watched_team(seen, &gone),
             )?;
         }
-        // And the emoji the user reacted with (S-25).
         emoji_usage::forget_team(&dir, &gone)?;
         Ok(list)
     })
@@ -1304,7 +1230,6 @@ pub async fn slack_remove_workspace(
     state.workspace_users.lock().unwrap().remove(&team_id);
     state.timeline.forget(&team_id);
     state.images.forget(&team_id);
-    // The Socket Mode connection and its App-Level Token go with the workspace (S-16), and so does its Sentry token (S-29).
     socket::forget_workspace(&app, &state.sockets, &team_id).await;
     crate::sentry::forget_workspace(&app, &team_id).await;
     if let Some(token) = token {
@@ -1321,7 +1246,6 @@ pub async fn slack_remove_workspace(
     Ok(list)
 }
 
-/// All the channels the token's user is in, page by page, with the `x-oauth-scopes` header when Slack returned one.
 async fn fetch_channels(
     http: &reqwest::Client,
     token: &str,
@@ -1350,7 +1274,6 @@ async fn fetch_channels(
 /// Pages of DM conversations read from `users.conversations` (at most 2 pages = 400 DMs).
 const DM_PAGES: usize = 2;
 
-/// Fetches open/unread DMs and group DMs for a workspace when the token has `im:read` / `mpim:read`.
 /// Uses 0 retries so a 429 never stalls the timeline; a `missing_scope` or transient failure returns an empty list so channel reads are never broken.
 async fn fetch_dms(
     http: &reqwest::Client,
@@ -1395,7 +1318,6 @@ async fn fetch_dms(
     (all, scopes)
 }
 
-/// Resolves display names, icons, self-DM flags, and MPIM member counts for DMs using `own_user_id`, `conversations.members`, and `users.info` cache.
 async fn resolve_dm_names(
     http: &reqwest::Client,
     cache: &Arc<TimelineCache>,
@@ -1457,7 +1379,6 @@ async fn resolve_dm_names(
         .filter_map(|(cid, m)| m.map(|list| (cid, list)))
         .collect();
 
-    // Collect all user IDs needed for 1-to-1 DMs and MPIM members.
     let mut seen = HashSet::new();
     let mut wanted_ids = Vec::new();
     for dm in dms.iter() {
@@ -1519,12 +1440,10 @@ async fn resolve_dm_names(
     }
 }
 
-/// Max pages read from `users.list` for the new-DM picker (S-31).
 const USERS_LIST_PAGES: usize = 3;
 /// Max distinct users accepted by `conversations.open` (Slack's limit for a group DM).
 const DM_USERS_MAX: usize = 8;
 
-/// Parses active non-bot users from a `users.list` response page.
 fn workspace_users_of(reply: &Value, own_id: Option<&str>) -> Vec<WorkspaceUser> {
     reply["members"]
         .as_array()
@@ -1554,7 +1473,6 @@ fn workspace_users_of(reply: &Value, own_id: Option<&str>) -> Vec<WorkspaceUser>
         .collect()
 }
 
-/// Validates and deduplicates user IDs for `conversations.open` (1 to `DM_USERS_MAX` valid IDs).
 fn valid_dm_users(user_ids: &[String]) -> Result<Vec<String>, String> {
     let mut seen = HashSet::new();
     let mut out = Vec::new();
@@ -1572,7 +1490,6 @@ fn valid_dm_users(user_ids: &[String]) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
-/// Active non-bot members of a workspace for starting a new DM (S-31; `users.list`, cached for `CHANNELS_TTL`).
 #[tauri::command]
 pub async fn slack_users(
     auth: State<'_, Auth>,
@@ -1625,7 +1542,6 @@ pub async fn slack_users(
     Ok(all)
 }
 
-/// Opens or resumes a 1-to-1, self or group DM (`conversations.open`) and inserts it into the workspace's cache (S-31).
 #[tauri::command]
 pub async fn slack_open_dm(
     auth: State<'_, Auth>,
@@ -1703,7 +1619,6 @@ pub async fn slack_open_dm(
     })
 }
 
-/// The channels (excluding DMs, S-28) the workspace's user is in. The list is kept for `CHANNELS_TTL`; `refresh` asks Slack again.
 #[tauri::command]
 pub async fn slack_channels(
     auth: State<'_, Auth>,
@@ -1735,7 +1650,6 @@ pub async fn slack_channels(
 /// A workspace's channel list and when a full fetch completed (`None` when seeded only by a single DM upsert), by `team_id`.
 type ChannelCache = Mutex<HashMap<String, (Option<Instant>, Vec<Channel>)>>;
 
-/// The channel list kept for the workspace, if it is younger than `CHANNELS_TTL`.
 fn fresh_channels(cache: &ChannelCache, team_id: &str) -> Option<Vec<Channel>> {
     cache
         .lock()
@@ -1745,7 +1659,6 @@ fn fresh_channels(cache: &ChannelCache, team_id: &str) -> Option<Vec<Channel>> {
         .map(|(_, list)| list.clone())
 }
 
-/// Asks Slack for the workspace's channels and open/unread DMs, resolves DM names, and keeps the combined list.
 async fn fetch_and_keep_channels(
     http: &reqwest::Client,
     cache: &ChannelCache,
@@ -1780,13 +1693,11 @@ async fn fetch_and_keep_channels(
     Ok(list)
 }
 
-/// Whether `url` is a link to one Slack message (not a channel's), as the frontend must have checked it.
 pub fn check_message_url(url: &str) -> Result<(), String> {
     parse_url(url)?.message_ts.ok_or(BAD_MESSAGE_URL)?;
     Ok(())
 }
 
-/// One `conversations.replies` call; a failure says which workspace's token to replace.
 async fn read_replies(
     http: &reqwest::Client,
     token: &str,
@@ -1798,13 +1709,11 @@ async fn read_replies(
         .map_err(|e| read_error(e, team))
 }
 
-/// The messages `read_pages` read, oldest first (the thread's own message first), and whether the thread goes on past them.
 struct Pages {
     pages: Vec<Value>,
     more: bool,
 }
 
-/// The thread `thread_ts` of `channel`, read in pages of `REPLY_PAGE_SIZE` up to `REPLY_PAGES` pages, each message kept as `keep` makes it.
 /// A later page that cannot be read ends the read there (logged): what was read is used and `more` is true. The first page failing is an error.
 async fn read_pages(
     http: &reqwest::Client,
@@ -1849,8 +1758,6 @@ async fn read_pages(
     Ok(Pages { pages, more })
 }
 
-/// The thread of the Slack message `url` points at, read with the token of the link's workspace: the whole thread, in pages of `REPLY_PAGE_SIZE` up to `REPLY_PAGES` pages,
-/// whether the link is to its first message or to a reply. A linked message the pages did not reach is read on its own.
 /// The mentions of the linked message's headline are named from what `state` already holds (no call to Slack for them).
 pub async fn message_context(
     dir: &Path,
@@ -1900,7 +1807,6 @@ pub async fn message_context(
     thread_of(&pages, &alone, &message_ts, unread, &name_of).ok_or_else(|| NO_MESSAGE.to_owned())
 }
 
-/// Checks the destination and the text, and posts `text` (read as `form`, see `sent_text`) to the channel or as a reply in `thread_ts`'s thread. A failure is logged under `command` and returned.
 /// The text goes to Slack only here, on the user's click.
 async fn send_post(
     http: &reqwest::Client,
@@ -1936,56 +1842,39 @@ async fn send_post(
     Ok(())
 }
 
-// The Slack timeline (S-5), the thread (S-6) and its reply (S-6, S-7). Nothing about messages is saved to disk.
+// Nothing about messages is saved to disk (S-5, S-6, S-7).
 
-/// The most rows the unread section lists for one channel (S-8): the newest.
 const UNREAD_PER_CHANNEL: usize = 10;
-/// The most watched threads one read asks `conversations.replies` about, over all workspaces: the ones never checked first, then the ones checked longest ago.
 const WATCH_BUDGET: usize = 20;
-/// The most threads one read asks `conversations.replies` about for their unread replies (S-14), over all workspaces (`choose_thread_checks`).
 const THREAD_BUDGET: usize = 20;
-/// The unread replies of a thread kept to draw: the newest ones.
 const UNREPLIED_MAX: usize = 20;
-/// How long a thread with no new reply and no unread reply waits before `choose_thread_checks` picks it again.
 const THREAD_RECHECK: Duration = Duration::from_secs(3600);
 
-/// The threads `THREAD_SEEN_FILE` keeps: the ones with the newest position.
 const THREAD_SEEN_MAX: usize = 500;
-/// The most channels of one workspace whose `conversations.info` one read asks for: the channels whose read position is not known first, then the ones asked longest ago.
 const INFO_BUDGET: usize = 40;
-/// Messages `conversations.history` is asked for per channel.
 const HISTORY_LIMIT: &str = "20";
-/// Messages of a channel's history (S-20) that one read asks `conversations.history` for.
 const CHANNEL_HISTORY_LIMIT: &str = "50";
-/// Channels of one workspace whose history is read at the same time.
 const HISTORY_CONCURRENCY: usize = 4;
 /// The most channels of one workspace whose `conversations.history` one read asks for (Tier 3 allows about 50 a minute).
-/// The channels never read come first, then the ones read longest ago; the others show what their last read kept.
 const HISTORY_BUDGET: usize = 40;
 /// `users.info` calls at the same time, and the most one list or thread makes: the users past it are asked about by the next read.
 const USER_CONCURRENCY: usize = 4;
 const USER_LOOKUPS: usize = 40;
-/// How long a user is remembered; one Slack could not describe is asked about again sooner.
 const USER_TTL: Duration = Duration::from_secs(60 * 60);
 const USER_MISS_TTL: Duration = Duration::from_secs(5 * 60);
-/// The wait between two reads of the timeline: `REFRESH_MIN_SECS`, or `REFRESH_BUSY_SECS` while channels are still unread or a workspace has more than `HISTORY_BUDGET`.
 const REFRESH_MIN_SECS: u32 = 120;
 const REFRESH_BUSY_SECS: u32 = 60;
 /// The wait that replaces `REFRESH_MIN_SECS` while every workspace is connected by Socket Mode (S-16): the events keep the list current, and this read catches what they do not carry (a channel read on another device).
 const REFRESH_LIVE_SECS: u32 = 300;
-/// How long a workspace's timeline reads stop after Slack rate-limits one: the `Retry-After` it gave, else `RATE_LIMIT_DEFAULT`, never more than `RATE_LIMIT_MAX`.
 const RATE_LIMIT_DEFAULT: Duration = Duration::from_secs(60);
 const RATE_LIMIT_MAX: Duration = Duration::from_secs(10 * 60);
 /// The most people shown as having replied in a thread (S-5); Slack lists at most 5 in `reply_users` too.
 const REPLIERS_MAX: usize = 5;
-/// Shown for a user, channel or mention Slack could not name.
 pub(crate) const UNKNOWN_NAME: &str = "不明";
-/// Where a link goes when the workspace's own address is not known.
 const SLACK_HOME: &str = "https://slack.com/";
-/// Attached images asked for at once.
 const FILE_IMAGES_MAX: usize = 20;
 
-/// A message of the timeline as the screen draws it. `text` is plain text (`plain_text`), never markup; `rich`, `blocks`, `show_text` and `attachments` are what the thread draws of the message (S-11, S-12).
+/// `text` is plain text (`plain_text`), never markup.
 /// `thread_ts` is set only for a reply that was also sent to the channel; open its thread with `thread_ts ?? ts`.
 #[derive(Serialize, Debug, PartialEq, Clone)]
 #[cfg_attr(test, derive(TS))]
@@ -1997,15 +1886,12 @@ pub struct TimelineMessage {
     workspace_url: Option<String>,
     channel: String,
     channel_name: String,
-    /// Direct message kind (`im` / `mpim`, S-31); omitted for public and private channels.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
     channel_kind: Option<ConversationKind>,
-    /// Avatar URL of the 1-to-1 DM peer (S-31).
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
     channel_icon_url: Option<String>,
-    /// Number of other participants in a group DM (S-31).
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
     channel_member_count: Option<u32>,
@@ -2021,25 +1907,18 @@ pub struct TimelineMessage {
     attachments: Vec<ThreadAttachment>,
     reactions: Vec<Reaction>,
     reply_count: u32,
-    /// The people who replied in the thread (`reply_users` of the parent message, S-5), at most `REPLIERS_MAX`, in Slack's order; empty when Slack gave none or none could be named.
     repliers: Vec<Replier>,
-    /// The `ts` of the thread's newest reply (`latest_reply`), when Slack gave a usable one.
     latest_reply: Option<String>,
     permalink: String,
-    /// The message's address in Slack, set only when the message has a part that works only in Slack and is not drawn (`needs_slack`, S-11).
     slack_link: Option<String>,
     has_files: bool,
-    /// Whether the message is past the channel's `last_read` (`is_unread`).
     unread: bool,
-    /// Set only for a row of the watch section (S-13): the thread's own message, with what is new in the thread.
     watch: Option<WatchMark>,
-    /// The replies of the thread that are unread (S-14). Never set in the watch section.
     unread_replies: Option<UnreadReplies>,
-    /// Set only for a row of a channel's history (S-20) that is a reply also sent to the channel (`thread_broadcast`).
     thread_reply: Option<ThreadReply>,
 }
 
-/// A person who replied in a thread, as the row draws their icon: the name is the icon's `title` and its reading, the icon address is an https one of an allowed host (`icon_url`).
+/// The icon address is an https one of an allowed host (`icon_url`).
 #[derive(Serialize, Debug, PartialEq, Clone)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -2049,7 +1928,6 @@ pub struct Replier {
     icon_url: Option<String>,
 }
 
-/// What a row of a channel's history says of the thread it replied to (S-20): `parent` is the start of the thread's own message as one line of plain text (`headline`), `None` when it is not known.
 #[derive(Serialize, Debug, PartialEq, Clone)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -2058,8 +1936,6 @@ pub struct ThreadReply {
     parent: Option<String>,
 }
 
-/// A reaction under a message: the emoji drawn as text (`emojify`; a custom emoji stays `:name:`, and an alias of a standard emoji is the Unicode emoji), how many people gave it,
-/// Slack's `name` of it, for a custom emoji the address of its image (S-26), and whether the user gave it themselves (S-25).
 #[derive(Serialize, Debug, PartialEq, Clone)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -2067,15 +1943,13 @@ pub struct ThreadReply {
 pub struct Reaction {
     emoji: String,
     count: u32,
-    /// The reaction's name as Slack gives it (`tada`, `+1::skin-tone-2`, `partyparrot`), without the colons.
     name: String,
     /// The image of a custom emoji: `https://…` of an allowed host (`icon_host_ok`), once `emoji.list` said so; the screen fetches it as it fetches an icon. `None`: `emoji` is drawn.
     image: Option<String>,
-    /// Whether the token's own user is among the people who gave the reaction (S-25). They are not kept: this is all the screen gets of them.
+    /// The people who gave it are not kept: this is all the screen gets of them.
     mine: bool,
 }
 
-/// A standard emoji of the emoji picker (S-25): Slack's name of it and the Unicode emoji.
 #[derive(Serialize, Debug, PartialEq, Clone)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -2085,7 +1959,6 @@ pub struct CatalogEmoji {
     emoji: String,
 }
 
-/// A custom emoji of the emoji picker (S-25): its name and the address of its image (`https://…` of an allowed host, `icon_host_ok`), which the screen fetches as it fetches an icon (S-26).
 #[derive(Serialize, Debug, PartialEq, Clone)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -2095,7 +1968,6 @@ pub struct CatalogCustom {
     image: String,
 }
 
-/// What the emoji picker lists for a workspace (S-25): the standard emoji in the order of the Unicode groups, and the workspace's custom emoji by name.
 #[derive(Serialize, Debug, PartialEq, Clone)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -2105,7 +1977,7 @@ pub struct EmojiCatalog {
     custom: Vec<CatalogCustom>,
 }
 
-/// The unread replies of a row's thread (S-14). `uncounted`: the thread is longer than the page that was read and its newest reply is after the position, so `count` says nothing (it is 0).
+/// `uncounted`: the thread is longer than the page that was read and its newest reply is after the position, so `count` says nothing (it is 0).
 #[derive(Serialize, Debug, PartialEq, Clone)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -2113,15 +1985,12 @@ pub struct EmojiCatalog {
 pub struct UnreadReplies {
     count: u32,
     uncounted: bool,
-    /// What the thread adds to the badge (`ThreadUnread::share`): the screen sums it and counts nothing itself.
     share: u32,
-    /// The newest unread reply, where opening the row moves the position to; it may be past `replies` when `uncounted`.
+    /// May be past `replies` when `uncounted`.
     latest_ts: String,
-    /// The newest `UNREPLIED_MAX` that were read, oldest first.
     replies: Vec<TimelineReply>,
 }
 
-/// An unread reply under a row, drawn as a row is.
 #[derive(Serialize, Debug, PartialEq, Clone)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -2135,26 +2004,21 @@ pub struct TimelineReply {
     blocks: Vec<ThreadBlock>,
     show_text: bool,
     attachments: Vec<ThreadAttachment>,
-    /// The message's address in Slack, set only when the message has a part that works only in Slack and is not drawn (`needs_slack`, S-11).
     slack_link: Option<String>,
     has_files: bool,
 }
 
-/// Whether the thread of a watched row could be read.
 #[derive(Serialize, Debug, PartialEq, Clone, Copy)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
 #[serde(rename_all = "camelCase")]
 pub enum WatchStatus {
-    /// Read: the row shows the thread's message.
     Ok,
-    /// Not read yet (the first check is still to come, or failed): the row shows nothing of the thread.
     Pending,
     /// Slack says the thread cannot be read (deleted, or the user left the channel): the row stays so that it can be taken off.
     Unreadable,
 }
 
-/// What a row of the watch section adds to a message: the replies after the last time the thread was opened (not the user's own), and whether the thread could be read.
 #[derive(Serialize, Debug, PartialEq, Clone)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -2164,11 +2028,9 @@ pub struct WatchMark {
     /// The thread has new replies that could not be counted (it is longer than the first page `conversations.replies` gave and its newest reply is after the last one seen): the row says so without a number.
     uncounted: bool,
     status: WatchStatus,
-    /// The newest unread message the cache holds of the thread (its own message, or a reply also sent to the channel): opening the row sets the channel's read position to it.
     unread_to: Option<String>,
 }
 
-/// A workspace the timeline could not read at all.
 #[derive(Serialize, Debug, PartialEq, Clone)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -2179,7 +2041,6 @@ pub struct TimelineFailure {
     error: String,
 }
 
-/// The scopes of `TIMELINE_SCOPES` a workspace's token lacks.
 #[derive(Serialize, Debug, PartialEq, Clone)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -2190,30 +2051,23 @@ pub struct TimelineMissing {
     scopes: Vec<&'static str>,
 }
 
-/// The unread messages of every joined channel of every workspace, newest first, the watched threads, and when to read again.
 #[derive(Serialize, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
 #[serde(rename_all = "camelCase")]
 pub struct Timeline {
-    /// The unread messages (the newest `UNREAD_PER_CHANNEL` of each channel) and the threads with unread replies, newest first, without the threads that are watched.
     messages: Vec<TimelineMessage>,
-    /// The watched threads (S-13), the newest activity first; each is `Some` in `watch`.
     watched: Vec<TimelineMessage>,
     failed: Vec<TimelineFailure>,
     missing: Vec<TimelineMissing>,
     refresh_secs: u32,
-    /// Channels no read has reached yet, over all workspaces.
     pending_channels: u32,
     /// The unread messages among all the messages held (not only the ones listed), channels kept off the list left out, and the unread replies (S-14; a thread that cannot be counted counts 1); the sidebar's badge.
     unread_total: u32,
-    /// The channels with something unread, for the "既読にする" of each (`unread_channels`).
     unread_channels: Vec<UnreadChannel>,
-    /// The side menu (S-19): the joined channels of each workspace, from the lists kept (no new call to Slack), the ones kept off the list (S-9) left out.
     side: Vec<SideWorkspace>,
 }
 
-/// A channel or direct message of the side menu (S-19, S-31). `unread` is the unread messages held for it and the unread replies of its threads, as the badge counts them.
 #[derive(Serialize, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -2237,7 +2091,6 @@ pub struct SideChannel {
     self_dm: Option<bool>,
 }
 
-/// A workspace's heading in the side menu (S-19) and its channels by name.
 #[derive(Serialize, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -2249,7 +2102,6 @@ pub struct SideWorkspace {
 }
 
 /// An attached file of a thread's message. `thumb_url` is set only for an image Slack serves a 360px preview of;
-/// `permalink` opens the file in Slack.
 #[derive(Serialize, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -2271,26 +2123,20 @@ pub struct ThreadMessage {
     user: Option<String>,
     name: String,
     icon_url: Option<String>,
-    /// What the screen shows of the message as plain text (S-7): the text while the screen draws it, then the text of the blocks and the attachments drawn. It goes to Claude; the screen does not draw it.
+    /// It goes to Claude; the screen does not draw it.
     text: String,
-    /// What the screen draws of the message's text (S-12): the raw text read for its styles.
     rich: Rich,
     files: Vec<ThreadFile>,
-    /// Drawn under (or in place of) `text` (S-11); empty when `text` alone is drawn.
     blocks: Vec<ThreadBlock>,
-    /// Whether the text (`rich`) is drawn too: when there are no blocks to draw, and when a block of the message could not be drawn.
     show_text: bool,
     attachments: Vec<ThreadAttachment>,
-    /// The message's address in Slack, set only when the message has a part that works only in Slack and is not drawn (`needs_slack`, S-11).
     slack_link: Option<String>,
-    /// The Sentry issue of the message and the buttons the screen presses (S-30), set only for a Sentry notification in a workspace that has a Sentry token.
     sentry: Option<SentryIssue>,
     reactions: Vec<Reaction>,
-    /// The https addresses of the images of `blocks` and `attachments`, once each; the screen asks for them only when the user presses "画像を表示".
+    /// The screen asks for them only when the user presses "画像を表示".
     image_urls: Vec<String>,
 }
 
-/// A thread, oldest message first (the thread's own message is the first). `truncated` is whether it goes on past what was read.
 #[derive(Serialize, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -2303,14 +2149,12 @@ pub struct SlackThread {
     truncated: bool,
 }
 
-/// A user as the screen shows them: a name, and an icon address when Slack gave an https one.
 #[derive(Debug, PartialEq, Clone)]
 struct SlackUser {
     name: String,
     icon_url: Option<String>,
 }
 
-/// A listed message of a channel, before the names are put to it.
 #[derive(Debug, PartialEq, Clone)]
 struct Raw {
     team_id: String,
@@ -2322,86 +2166,64 @@ struct Raw {
     ts: String,
     thread_ts: Option<String>,
     user: Option<String>,
-    /// The sender of a message a bot or an app wrote, which names itself.
     bot: Option<SlackUser>,
     text: String,
     reply_count: u32,
-    /// The users who replied in the thread (`reply_users`, `reply_users_of`) and its newest reply (`latest_reply`); both stay empty on a message that is no thread's parent or that Slack gave none for.
     reply_users: Vec<String>,
     latest_reply: Option<String>,
     has_files: bool,
-    /// Set only by `history_rows`, for a reply also sent to the channel.
     broadcast: Option<Broadcast>,
     /// The fields the screen draws (`list_slim`, or `thread_slim` for a row of the history), shared: a read clones every message it holds, and only the rows listed are drawn.
     source: Arc<Value>,
 }
 
-/// What a reply also sent to the channel (`thread_broadcast`) says of its thread: the mrkdwn text of the thread's own message when it is known (`broadcast_of`).
 #[derive(Debug, PartialEq, Clone)]
 struct Broadcast {
     parent_text: Option<String>,
 }
 
-/// (team, user) -> when it was asked, and what Slack said (`None`: it could not say).
 type UserCache = HashMap<(String, String), (Instant, Option<SlackUser>)>;
 
-/// team -> when `usergroups.list` was asked, and the handle of each user group by ID (`None`: it could not say).
 type GroupCache = HashMap<String, (Instant, Option<HashMap<String, String>>)>;
 
 /// The custom emoji of a workspace as `emoji.list` gives them: the name -> an image address, or `alias:` and the name it stands for.
 type EmojiList = HashMap<String, String>;
 
-/// team -> when `emoji.list` was asked, and the answer (`None`: it could not say).
 type EmojiCache = HashMap<String, (Instant, Option<Arc<EmojiList>>)>;
 
-/// A workspace's channels -> when each was read and the messages that read listed.
 type History = HashMap<String, (Instant, Vec<Raw>)>;
-/// (team, channel) -> the same, for every workspace.
 type TeamsHistory = HashMap<(String, String), (Instant, Vec<Raw>)>;
 
-/// (team, channel, the thread's own `ts`): a watched thread, or one checked for unread replies.
 type WatchKey = (String, String, String);
 
-/// What a check of a watched thread (`conversations.replies`) found.
 #[derive(Debug, PartialEq, Clone)]
 enum WatchRead {
-    /// The thread's own message, the `ts` of the replies by others (the user's own are left out), and the newest reply of anyone (`latest_reply` of the message).
     Thread {
         parent: Box<Raw>,
         replies: Vec<String>,
         latest_reply: Option<String>,
-        /// The thread goes on past the page that was read.
         truncated: bool,
     },
-    /// Slack says the thread cannot be read.
     Unreadable,
 }
 
-/// A watched thread as the cache keeps it: when it was last checked (also by a check that failed), and what the last check that worked found.
 #[derive(Debug, PartialEq, Clone)]
 struct WatchEntry {
     checked: Instant,
     read: Option<WatchRead>,
 }
 
-/// What a check of a thread for unread replies found (S-14).
 #[derive(Debug, PartialEq, Clone)]
 struct ThreadRead {
-    /// The thread's own message, which draws the row when it has left the messages held.
     parent: Raw,
     /// Slack's read position of the thread; `None` unless the parent says `subscribed: true` with a usable `last_read`: such a thread has no unread reply.
     last_read: Option<String>,
-    /// The replies after `last_read` read on the page, not the user's own, oldest first.
     unread_ts: Vec<String>,
-    /// The newest `UNREPLIED_MAX` of them, to draw.
     replies: Vec<Raw>,
-    /// The newest reply of anyone.
     latest_reply: Option<String>,
-    /// The thread goes on past the page that was read.
     truncated: bool,
 }
 
-/// A thread as the cache keeps it: when it was last checked (also by a check that failed), what `conversations.history` said its reply count was at the last check that worked, and what that check found (`None`: nothing, or the thread cannot be read).
 #[derive(Debug, PartialEq, Clone)]
 struct ThreadEntry {
     checked: Instant,
@@ -2409,37 +2231,28 @@ struct ThreadEntry {
     read: Option<ThreadRead>,
 }
 
-/// What the timeline and the thread keep between reads, in memory only.
+/// In memory only.
 #[derive(Default)]
 struct TimelineCache {
     users: Mutex<UserCache>,
-    /// The user groups of each workspace (`usergroups.list`), for the mentions of a group.
     groups: Mutex<GroupCache>,
-    /// The custom emoji of each workspace (`emoji.list`), for the images of the reactions (S-26).
     emoji: Mutex<EmojiCache>,
-    /// team -> the gate that lets one `emoji.list` request of the workspace run at a time, so that a second call waits for the first one's answer.
+    /// One `emoji.list` request of a workspace runs at a time, so that a second call waits for the first one's answer.
     emoji_gates: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
-    /// (team, channel) -> when its last read was and the messages that read listed, which stand in for a channel that is not read now.
     history: Mutex<TeamsHistory>,
-    /// team -> until when Slack's rate limit stops its timeline reads.
     limited_until: Mutex<HashMap<String, Instant>>,
     /// The same for `conversations.info`, whose limit is the method's own: a 429 there does not stop the history reads.
     info_limited_until: Mutex<HashMap<String, Instant>>,
-    /// What the last full read found out about the workspaces that could not be read and the scopes tokens lack, which a read from the cache repeats.
     notice: Mutex<(Vec<TimelineFailure>, Vec<TimelineMissing>)>,
-    /// (team, channel) -> Slack's `last_read` of the channel, which the unread marks are judged by, and when it was set (by Slack's answer, or by opening a message).
     read_marks: Mutex<HashMap<(String, String), (String, Instant)>>,
-    /// (team, channel) -> when `conversations.info` was last called for the channel, whether or not it gave a `last_read`.
+    /// Set whether or not the call gave a `last_read`.
     info_asked: Mutex<HashMap<(String, String), Instant>>,
     /// team -> the scopes the token had when it last answered, so that a round that reads nothing still knows them.
     scopes: Mutex<HashMap<String, String>>,
     /// team -> the ID of the user the token is (`auth.test`), so that the icons do not ask again.
     own: Mutex<HashMap<String, String>>,
-    /// The watched threads' last checks (S-13).
     watch: Mutex<HashMap<WatchKey, WatchEntry>>,
-    /// The threads checked for unread replies (S-14).
     threads: Mutex<HashMap<WatchKey, ThreadEntry>>,
-    /// The same as `info_limited_until`, for `conversations.replies`.
     replies_limited_until: Mutex<HashMap<String, Instant>>,
 }
 
@@ -2485,7 +2298,6 @@ impl TimelineCache {
         self.watch.lock().unwrap().get(key).cloned()
     }
 
-    /// When each of `keys` was last checked (`None`: never).
     fn watch_checked(&self, keys: &[WatchKey]) -> Vec<Option<Instant>> {
         let kept = self.watch.lock().unwrap();
         keys.iter()
@@ -2493,7 +2305,6 @@ impl TimelineCache {
             .collect()
     }
 
-    /// Notes a check of the thread now; `read` (`None`: the check failed) replaces what the last good check found.
     fn record_watch(&self, key: WatchKey, read: Option<WatchRead>) {
         let mut kept = self.watch.lock().unwrap();
         let before = kept.remove(&key).and_then(|e| e.read);
@@ -2506,7 +2317,6 @@ impl TimelineCache {
         );
     }
 
-    /// Forgets the threads that are not watched any more.
     fn prune_watch(&self, keep: &[WatchKey]) {
         self.watch.lock().unwrap().retain(|k, _| keep.contains(k));
     }
@@ -2516,7 +2326,6 @@ impl TimelineCache {
         self.threads.lock().unwrap().get(key).cloned()
     }
 
-    /// Notes a check that worked: `reply_count` is what `conversations.history` said when it was chosen, and `read` what it found (`None`: Slack says the thread cannot be read, which drops what was found before).
     fn record_thread(&self, key: WatchKey, reply_count: u32, read: Option<ThreadRead>) {
         self.threads.lock().unwrap().insert(
             key,
@@ -2544,13 +2353,11 @@ impl TimelineCache {
         );
     }
 
-    /// Forgets the threads that are neither held nor unread.
     fn prune_threads(&self, keep: &[WatchKey]) {
         let keep: HashSet<&WatchKey> = keep.iter().collect();
         self.threads.lock().unwrap().retain(|k, _| keep.contains(k));
     }
 
-    /// The workspace's `conversations.replies` checks stop for `wait`.
     fn limit_replies(&self, team_id: &str, wait: Duration) {
         stop_until(&self.replies_limited_until, team_id, wait);
     }
@@ -2577,7 +2384,6 @@ impl TimelineCache {
             .and_then(|(_, found)| found.clone())
     }
 
-    /// Whether Slack should be asked about the user: it never was, or the answer is old.
     fn needs_lookup(&self, team_id: &str, user: &str) -> bool {
         let users = self.users.lock().unwrap();
         users
@@ -2592,7 +2398,6 @@ impl TimelineCache {
         );
     }
 
-    /// The name a mention of `id` draws: a user's name, else the handle of the user group.
     fn name_of(&self, team_id: &str, id: &str) -> Option<String> {
         self.user(team_id, id)
             .map(|u| u.name)
@@ -2604,7 +2409,6 @@ impl TimelineCache {
         groups.get(team_id)?.1.as_ref()?.get(group).cloned()
     }
 
-    /// Whether Slack should be asked about the workspace's user groups: it never was, or the answer is old.
     fn needs_groups(&self, team_id: &str) -> bool {
         let groups = self.groups.lock().unwrap();
         groups
@@ -2619,7 +2423,6 @@ impl TimelineCache {
             .insert(team_id.to_owned(), (Instant::now(), found));
     }
 
-    /// The workspace's custom emoji as `emoji.list` gave them; empty when it never did or could not. A picker (the emoji of `resolve_emoji` by name) reads them here too.
     fn custom_emoji(&self, team_id: &str) -> Arc<EmojiList> {
         let emoji = self.emoji.lock().unwrap();
         emoji
@@ -2628,7 +2431,6 @@ impl TimelineCache {
             .unwrap_or_default()
     }
 
-    /// Whether Slack should be asked for the workspace's custom emoji: it never was, or the answer is old (`USER_TTL`, `USER_MISS_TTL` after a miss).
     fn needs_emoji(&self, team_id: &str) -> bool {
         let emoji = self.emoji.lock().unwrap();
         emoji
@@ -2653,7 +2455,6 @@ impl TimelineCache {
             .insert(team_id.to_owned(), (Instant::now(), found.map(Arc::new)));
     }
 
-    /// The workspace's remembered channels.
     fn team_history(&self, team_id: &str) -> History {
         self.history
             .lock()
@@ -2664,7 +2465,6 @@ impl TimelineCache {
             .collect()
     }
 
-    /// Every remembered message of the workspace.
     fn team_messages(&self, team_id: &str) -> Vec<Raw> {
         self.history
             .lock()
@@ -2675,7 +2475,6 @@ impl TimelineCache {
             .collect()
     }
 
-    /// The workspace's remembered channels become `kept`, a full read's result, which began at `started`.
     /// A channel of `joined` that was read after that (by an event of Socket Mode, S-16) keeps what that read gave: the full read's copy of it is older.
     fn replace_history(
         &self,
@@ -2697,7 +2496,7 @@ impl TimelineCache {
         );
     }
 
-    /// The channel's remembered messages become `messages`, read at `at`: when the call began (a read of the channel alone, after an event of Socket Mode),
+    /// `at` is when the call began (a read of the channel alone, after an event of Socket Mode),
     /// so that a full read that began after it is not taken for older than it.
     fn put_channel_history(&self, team_id: &str, channel: &str, messages: Vec<Raw>, at: Instant) {
         self.history
@@ -2706,7 +2505,6 @@ impl TimelineCache {
             .insert((team_id.to_owned(), channel.to_owned()), (at, messages));
     }
 
-    /// The workspace's timeline reads stop for `wait` (or the rest of an earlier stop, if that is longer).
     fn limit(&self, team_id: &str, wait: Duration) {
         stop_until(&self.limited_until, team_id, wait);
     }
@@ -2719,7 +2517,6 @@ impl TimelineCache {
         *self.notice.lock().unwrap() = (failed.to_vec(), missing.to_vec());
     }
 
-    /// What the last full read said, for the workspaces that are still connected.
     fn notice_of(&self, workspaces: &[Workspace]) -> (Vec<TimelineFailure>, Vec<TimelineMissing>) {
         let (failed, missing) = &*self.notice.lock().unwrap();
         let connected = |team: &str| workspaces.iter().any(|w| w.team_id == team);
@@ -2737,7 +2534,6 @@ impl TimelineCache {
         )
     }
 
-    /// The workspace's `conversations.info` calls stop for `wait`.
     fn limit_info(&self, team_id: &str, wait: Duration) {
         stop_until(&self.info_limited_until, team_id, wait);
     }
@@ -2746,7 +2542,6 @@ impl TimelineCache {
         stopped(&self.info_limited_until, team_id)
     }
 
-    /// The channel's `last_read` as Slack last said it (or as opening a message moved it).
     fn last_read(&self, team_id: &str, channel: &str) -> Option<String> {
         self.read_marks
             .lock()
@@ -2755,7 +2550,6 @@ impl TimelineCache {
             .map(|(ts, _)| ts.clone())
     }
 
-    /// When `conversations.info` was last called for each channel of the workspace.
     fn info_asked_at(&self, team_id: &str) -> HashMap<String, Instant> {
         self.info_asked
             .lock()
@@ -2785,7 +2579,6 @@ impl TimelineCache {
         kept.insert(key, (ts.to_owned(), Instant::now()));
     }
 
-    /// Moves the channel's `last_read` to `ts` when that is later than the one kept; it never moves back. Whether it moved.
     fn advance_last_read(&self, team_id: &str, channel: &str, ts: &str) -> bool {
         let mut kept = self.read_marks.lock().unwrap();
         match kept.get_mut(&(team_id.to_owned(), channel.to_owned())) {
@@ -2810,7 +2603,6 @@ impl TimelineCache {
     }
 }
 
-/// A channel kept off the list.
 #[derive(Serialize, Deserialize, Debug, PartialEq, Clone)]
 #[serde(rename_all = "camelCase")]
 struct Hidden {
@@ -2818,7 +2610,6 @@ struct Hidden {
     channel: String,
 }
 
-/// A hidden channel as the settings card lists it: `name` is the channel's name, or its ID when the name is not known.
 #[derive(Serialize, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -2848,7 +2639,6 @@ fn clean_folded(list: Vec<String>) -> Vec<String> {
         .collect()
 }
 
-/// `list` with the channel added, at the end, unless it is there already.
 fn with_hidden(mut list: Vec<Hidden>, add: Hidden) -> Vec<Hidden> {
     if !list.contains(&add) {
         list.push(add);
@@ -2856,19 +2646,16 @@ fn with_hidden(mut list: Vec<Hidden>, add: Hidden) -> Vec<Hidden> {
     list
 }
 
-/// `list` without the channel.
 fn without_hidden(list: Vec<Hidden>, team_id: &str, channel: &str) -> Vec<Hidden> {
     list.into_iter()
         .filter(|h| !(h.team_id == team_id && h.channel == channel))
         .collect()
 }
 
-/// `list` without the channels of a workspace that was removed.
 fn without_hidden_team(list: Vec<Hidden>, team_id: &str) -> Vec<Hidden> {
     list.into_iter().filter(|h| h.team_id != team_id).collect()
 }
 
-/// The IDs of the workspace's channels kept off the list.
 fn hidden_of(list: &[Hidden], team_id: &str) -> HashSet<String> {
     list.iter()
         .filter(|h| h.team_id == team_id)
@@ -2876,14 +2663,13 @@ fn hidden_of(list: &[Hidden], team_id: &str) -> HashSet<String> {
         .collect()
 }
 
-/// `list` without the channels kept off the list: they are not asked about, not counted as unread-pending and not listed.
 fn visible_channels(list: Vec<Channel>, hidden: &HashSet<String>) -> Vec<Channel> {
     list.into_iter()
         .filter(|c| !hidden.contains(&c.id))
         .collect()
 }
 
-/// `all` without the messages of the channels kept off the list, also those a read kept before the channel was hidden.
+/// Also drops the messages a read kept before the channel was hidden.
 fn visible_messages(all: Vec<Raw>, hidden: &[Hidden]) -> Vec<Raw> {
     all.into_iter()
         .filter(|m| {
@@ -2894,12 +2680,10 @@ fn visible_messages(all: Vec<Raw>, hidden: &[Hidden]) -> Vec<Raw> {
         .collect()
 }
 
-/// How many of `messages` are unread.
 fn count_unread(messages: &[Raw], unread: impl Fn(&Raw) -> bool) -> u32 {
     u32::try_from(messages.iter().filter(|m| unread(m)).count()).unwrap_or(u32::MAX)
 }
 
-/// The unread count of each channel of the workspace `team` (S-19), by ID: its unread messages among `held` and the share of its threads with unread replies, as the badge counts them.
 fn unread_by_channel(
     team: &str,
     held: &[Raw],
@@ -2918,7 +2702,6 @@ fn unread_by_channel(
     counts
 }
 
-/// The channels of one workspace for the side menu (S-19): the ones not in `hidden`, by name (letters of either case together), with their unread counts.
 fn side_channels(
     list: &[Channel],
     hidden: &HashSet<String>,
@@ -2942,7 +2725,6 @@ fn side_channels(
     channels
 }
 
-/// The side menu (S-19) from the channel lists kept (a workspace with none yet has no entry), the channels kept off the list, and the messages and threads the list is made of.
 fn side_menu(
     channels: &ChannelCache,
     workspaces: &[Workspace],
@@ -3001,7 +2783,6 @@ fn clean_watched(list: Vec<Watched>) -> Vec<Watched> {
         .collect()
 }
 
-/// `list` with the thread added, at the end, unless it is watched already (then its `seen_ts` stays).
 fn with_watched(mut list: Vec<Watched>, add: Watched) -> Vec<Watched> {
     if !list.iter().any(|w| w.key() == add.key()) {
         list.push(add);
@@ -3009,7 +2790,6 @@ fn with_watched(mut list: Vec<Watched>, add: Watched) -> Vec<Watched> {
     list
 }
 
-/// `list` without the thread, and the `seen_ts` it had (`None`: it was not watched).
 fn take_watched(list: Vec<Watched>, key: &WatchKey) -> (Vec<Watched>, Option<String>) {
     let mut taken = None;
     let rest = list
@@ -3025,12 +2805,10 @@ fn take_watched(list: Vec<Watched>, key: &WatchKey) -> (Vec<Watched>, Option<Str
     (rest, taken)
 }
 
-/// `list` without the threads of a workspace that was removed.
 fn without_watched_team(list: Vec<Watched>, team_id: &str) -> Vec<Watched> {
     list.into_iter().filter(|w| w.team_id != team_id).collect()
 }
 
-/// `list` with the thread's `seen_ts` moved forward to `seen` when that is later, and whether it moved: it never moves back.
 fn with_seen(list: Vec<Watched>, key: &WatchKey, seen: &str) -> (Vec<Watched>, bool) {
     let mut moved = false;
     let list = list
@@ -3046,26 +2824,22 @@ fn with_seen(list: Vec<Watched>, key: &WatchKey, seen: &str) -> (Vec<Watched>, b
     (list, moved)
 }
 
-/// The thread a message belongs to: its own `ts`, or the thread's for a reply that was also sent to the channel.
 fn thread_of_message(m: &Raw) -> &str {
     m.thread_ts.as_deref().unwrap_or(&m.ts)
 }
 
-/// Whether the message is one of a watched thread (its own message, or a reply also sent to the channel).
 fn in_watched_thread(m: &Raw, watched: &[Watched]) -> bool {
     watched
         .iter()
         .any(|w| w.team_id == m.team_id && w.channel == m.channel && w.ts == thread_of_message(m))
 }
 
-/// `all` without the messages of the threads that are watched: they are listed in the watch section only.
 fn without_watched_threads(all: Vec<Raw>, watched: &[Watched]) -> Vec<Raw> {
     all.into_iter()
         .filter(|m| !in_watched_thread(m, watched))
         .collect()
 }
 
-/// The threads (at most `budget`) one read checks: those never checked first, in the given order, then the ones checked longest ago.
 fn choose_watch_checks(candidates: &[(WatchKey, Option<Instant>)], budget: usize) -> Vec<WatchKey> {
     let mut chosen: Vec<&(WatchKey, Option<Instant>)> = candidates.iter().collect();
     // `None` (never checked) sorts before every `Some`, and the sort keeps the given order among equals.
@@ -3085,12 +2859,10 @@ fn unreadable_code(code: &str) -> bool {
     )
 }
 
-/// The form of the check of a watched thread: the first page of its `conversations.replies`, the thread's own message first.
 fn watch_params(channel: &str, ts: &str) -> Vec<(&'static str, String)> {
     replies_params(channel, ts, None, None)
 }
 
-/// What a `conversations.replies` answer says about the watched thread `thread_ts`: its own message, the replies of others and the newest reply.
 /// `Unreadable` when the answer does not hold the thread's own message. `latest_reply` is the message's own field (right also past the first page), else the newest reply read.
 fn watch_read_of(
     reply: &Value,
@@ -3137,7 +2909,6 @@ fn watch_read_of(
     }
 }
 
-/// The newest unread message of the watched thread `w` among `held` (the messages the cache holds) and its own message `parent` (as the last check read it), if any.
 fn thread_unread_to(
     w: &Watched,
     parent: Option<&Raw>,
@@ -3155,7 +2926,6 @@ fn thread_unread_to(
         .map(str::to_owned)
 }
 
-/// The reply a watched thread is seen up to when it is opened: the later of what the last check found and what the thread detail read (`None`: neither is known).
 fn seen_target(checked: Option<&str>, read: Option<&str>) -> Option<String> {
     [checked, read]
         .into_iter()
@@ -3164,23 +2934,18 @@ fn seen_target(checked: Option<&str>, read: Option<&str>) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// How many of the replies `replies` are after `seen`.
 fn new_replies(replies: &[String], seen: &str) -> u32 {
     let n = replies.iter().filter(|t| ts_key(t) > ts_key(seen)).count();
     u32::try_from(n).unwrap_or(u32::MAX)
 }
 
-/// A row of the watch section before the names are put to it: the thread's message (or a placeholder when it was not read), whether it is unread, and the mark.
 struct WatchRow {
     raw: Raw,
     unread: bool,
     mark: WatchMark,
-    /// The newest of the thread's own `ts` and its latest reply, which orders the section.
     activity: (u64, u64),
 }
 
-/// The row of the watched thread `w` from its last check (`entry`; `None`: never checked). A thread that was not read, or cannot be, is a row with no message.
-/// `held` is the messages the cache holds, which `unread_to` of the mark is taken from.
 fn watch_row(
     w: &Watched,
     entry: Option<&WatchEntry>,
@@ -3255,7 +3020,6 @@ fn watch_row(
     }
 }
 
-/// The rows of the watch section, the newest activity first. `held` is the messages the cache holds (the channels kept off the list left out).
 fn watch_rows(
     cache: &TimelineCache,
     channels: &ChannelCache,
@@ -3285,7 +3049,6 @@ fn unchecked_watch_rows(rows: &[WatchRow]) -> usize {
         .count()
 }
 
-/// How far a thread was read here (S-14), which is the shape of a watched thread: `seen_ts` is the newest reply it was read up to.
 type SeenThread = Watched;
 
 /// The entries with IDs and timestamps that are all valid, each thread once, in the order they came: what a file that was edited by hand may not guarantee.
@@ -3302,7 +3065,6 @@ fn clean_seen(list: Vec<SeenThread>) -> Vec<SeenThread> {
         .collect()
 }
 
-/// `list` with each thread of `moves` seen up to its `ts` when that is later than the one kept (it never moves back), and whether anything changed. The newest `THREAD_SEEN_MAX` stay.
 fn with_thread_seen(
     mut list: Vec<SeenThread>,
     moves: &[(WatchKey, String)],
@@ -3334,7 +3096,6 @@ fn with_thread_seen(
     (list, moved)
 }
 
-/// What a `conversations.replies` answer says about the unread replies of the thread `thread_ts`; `None` when it does not hold the thread's own message.
 /// The read state is on the parent (`subscribed`, `last_read`); a field that is missing simply gives no unread reply. A reply also sent to the channel is the channel's message (S-8), listed and counted there.
 fn thread_read_of(
     reply: &Value,
@@ -3388,14 +3149,11 @@ fn thread_read_of(
     })
 }
 
-/// The unread replies of a thread, by the later of Slack's position and the one kept here.
 #[derive(Debug, PartialEq, Clone)]
 struct ThreadUnread {
     count: u32,
     uncounted: bool,
-    /// The ones to draw, oldest first.
     replies: Vec<Raw>,
-    /// The newest unread reply.
     newest: String,
 }
 
@@ -3452,7 +3210,6 @@ fn thread_unread(read: &ThreadRead, seen: Option<&str>) -> Option<ThreadUnread> 
     })
 }
 
-/// A thread with unread replies, and the message that draws its row.
 #[derive(Debug, PartialEq, Clone)]
 struct UnreadThread {
     key: WatchKey,
@@ -3460,7 +3217,6 @@ struct UnreadThread {
     unread: ThreadUnread,
 }
 
-/// The threads the cache knows to have unread replies: of a connected workspace and of a channel the user is in, not kept off the list and not watched, by the positions in `seen`. The newest unread reply first.
 fn unread_threads(
     cache: &TimelineCache,
     channels: &ChannelCache,
@@ -3497,7 +3253,6 @@ fn unread_threads(
     found
 }
 
-/// A thread `choose_thread_checks` may pick: what `conversations.history` says its reply count is, what it said at the last check that worked, when it was last checked, and whether that check found unread replies.
 #[derive(Debug, PartialEq, Clone)]
 struct ThreadCandidate {
     key: WatchKey,
@@ -3507,7 +3262,6 @@ struct ThreadCandidate {
     has_unread: bool,
 }
 
-/// The threads to check: the messages `held` that have replies (not a reply also sent to the channel, and not a watched thread), then the threads with unread replies whose parent has left them.
 fn thread_candidates(
     cache: &TimelineCache,
     held: &[Raw],
@@ -3553,7 +3307,6 @@ fn never_checked_threads(candidates: &[ThreadCandidate]) -> usize {
     candidates.iter().filter(|c| c.checked.is_none()).count()
 }
 
-/// The threads (at most `budget`) one read checks, each with what `conversations.history` said: the ones never checked, then the ones whose reply count changed since the last check, then the ones with unread replies, then the rest, which only once `THREAD_RECHECK` has passed since their last check (at `now`); within each, the ones checked longest ago.
 fn choose_thread_checks(
     candidates: &[ThreadCandidate],
     budget: usize,
@@ -3587,7 +3340,6 @@ fn choose_thread_checks(
         .collect()
 }
 
-/// What "既読にする" of a channel of the unread section needs (S-8, S-14).
 #[derive(Serialize, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -3595,15 +3347,11 @@ fn choose_thread_checks(
 pub struct UnreadChannel {
     team_id: String,
     channel: String,
-    /// The unread messages the section can list for the channel (the watched threads left out), also those past `UNREAD_PER_CHANNEL`.
     messages: u32,
-    /// The newest unread message among all the messages held of the channel (the watched threads' too): the read position is set to it. `None` when no message is unread.
     to: Option<String>,
-    /// The threads of the channel with unread replies, each to be seen up to its newest unread reply.
     threads: Vec<UnreadThreadMark>,
 }
 
-/// A thread with unread replies (S-14): its own message's `ts`, and the newest unread reply to see it up to.
 #[derive(Serialize, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -3613,7 +3361,6 @@ pub struct UnreadThreadMark {
     latest_ts: String,
 }
 
-/// The entry of the channel in `channels`, which gets an empty one when it has none.
 fn channel_slot<'a>(
     channels: &'a mut Vec<UnreadChannel>,
     team: &str,
@@ -3635,8 +3382,6 @@ fn channel_slot<'a>(
     &mut channels[at]
 }
 
-/// The channels with something unread, in the order they first come in `all` (newest first) and then in `threads`: for each, the unread messages the section lists (`all` without the watched threads),
-/// the newest unread one among all of `all`, and the threads with unread replies.
 fn unread_channels(
     all: &[Raw],
     watched: &[Watched],
@@ -3663,7 +3408,6 @@ fn unread_channels(
     channels
 }
 
-/// The hidden channels of the workspaces that are connected, with the name `name_of(team, channel)` gives, or the ID when it gives none.
 fn hidden_channels(
     hidden: &[Hidden],
     workspaces: &[Workspace],
@@ -3683,7 +3427,6 @@ fn hidden_channels(
         .collect()
 }
 
-/// The conversation in the list kept for the workspace (also an old one), or `None`.
 fn kept_channel(cache: &ChannelCache, team_id: &str, channel: &str) -> Option<Channel> {
     cache
         .lock()
@@ -3692,7 +3435,6 @@ fn kept_channel(cache: &ChannelCache, team_id: &str, channel: &str) -> Option<Ch
         .and_then(|(_, list)| list.iter().find(|c| c.id == channel).cloned())
 }
 
-/// Inserts or updates one conversation in the workspace's `ChannelCache` (used when Socket Mode receives a DM event for a closed DM or when `slack_open_dm` opens a DM).
 /// When the workspace has no full fetch yet, inserts `None` as the fetch timestamp so `fresh_channels` still performs the full fetch.
 fn upsert_kept_channel(cache: &ChannelCache, team_id: &str, channel: Channel) {
     let mut map = cache.lock().unwrap();
@@ -3706,19 +3448,16 @@ fn upsert_kept_channel(cache: &ChannelCache, team_id: &str, channel: Channel) {
     }
 }
 
-/// The name of the channel in the list kept for the workspace (also an old one), or `None`.
 fn kept_channel_name(cache: &ChannelCache, team_id: &str, channel: &str) -> Option<String> {
     name_in(&cache.lock().unwrap().get(team_id)?.1, channel)
 }
 
-/// The name of the channel in `list` (the public and private channels the user is in; no direct messages), or `None` when it is not in it.
 fn name_in(list: &[Channel], channel: &str) -> Option<String> {
     list.iter()
         .find(|c| c.id == channel)
         .map(|c| c.name.clone())
 }
 
-/// Stops `team_id` in `map` for `wait` (or the rest of an earlier stop, if that is longer).
 fn stop_until(map: &Mutex<HashMap<String, Instant>>, team_id: &str, wait: Duration) {
     let until = Instant::now() + wait;
     let mut limited = map.lock().unwrap();
@@ -3733,10 +3472,8 @@ fn stopped(map: &Mutex<HashMap<String, Instant>>, team_id: &str) -> bool {
         .is_some_and(|until| *until > Instant::now())
 }
 
-/// What the history of a channel answers while its workspace is rate-limited (S-20): Slack is not called.
 const RATE_LIMITED_ERROR: &str = "Slack の呼び出し制限のため、しばらく読めません";
 
-/// The error of a failed `conversations.history` call of one channel: a 429 stops the workspace's timeline reads for the wait Slack asked (`TimelineCache::limit`, as the full read does) and answers `RATE_LIMITED_ERROR`; another failure is `read_error`.
 fn history_failure(cache: &TimelineCache, team_id: &str, team: &str, e: SlackError) -> String {
     match e.rate_limited {
         Some(wait) => {
@@ -3747,14 +3484,12 @@ fn history_failure(cache: &TimelineCache, team_id: &str, team: &str, e: SlackErr
     }
 }
 
-/// How long to stop after a 429: what Slack asked for (`Retry-After`), else `RATE_LIMIT_DEFAULT`, at most `RATE_LIMIT_MAX`.
 fn rate_limit_wait(retry_after: Option<Duration>) -> Duration {
     retry_after
         .unwrap_or(RATE_LIMIT_DEFAULT)
         .min(RATE_LIMIT_MAX)
 }
 
-/// The channels one read asks Slack about, at most `budget`: those never read first (in the list's order), then the ones read longest ago.
 fn choose_channels(list: &[Channel], history: &History, budget: usize) -> Vec<Channel> {
     let mut chosen: Vec<&Channel> = list.iter().collect();
     // `None` (never read) sorts before every `Some`, and the sort keeps the list's order among equals.
@@ -3762,7 +3497,6 @@ fn choose_channels(list: &[Channel], history: &History, budget: usize) -> Vec<Ch
     chosen.into_iter().take(budget).cloned().collect()
 }
 
-/// The history after a round: only the channels still in `list` stay; those in `read` take their new messages (read at `now`), the others keep what they had.
 /// A channel that was never read and could not be read now is not in it.
 fn next_history(
     list: &[Channel],
@@ -3796,7 +3530,6 @@ fn keep_newer<'a>(
     next
 }
 
-/// How many channels of `list` no read has reached yet.
 fn pending_channels(list: &[Channel], history: &History) -> usize {
     list.iter().filter(|c| !history.contains_key(&c.id)).count()
 }
@@ -3806,8 +3539,6 @@ fn user_fresh(age: Duration, found: bool) -> bool {
     age < if found { USER_TTL } else { USER_MISS_TTL }
 }
 
-/// Whether a message of `conversations.history` belongs in the timeline: a message with no subtype or one of the subtypes a person or a bot posts with,
-/// that has text, a file, blocks or attachments. Joins, leaves and every other subtype are left out.
 fn is_listed(m: &Value) -> bool {
     if m["type"] != "message" {
         return false;
@@ -3844,7 +3575,6 @@ fn icon_url(url: Option<&str>) -> Option<String> {
         .then_some(url)
 }
 
-/// The first of `names` that is not blank.
 fn first_name(names: &[&Value]) -> Option<String> {
     names
         .iter()
@@ -3854,7 +3584,6 @@ fn first_name(names: &[&Value]) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// The user a `users.info` reply describes: the display name, else the real name, else the account name; the icon is the 72px one, else the 48px one.
 fn user_of(reply: &Value) -> Option<SlackUser> {
     let user = &reply["user"];
     let profile = &user["profile"];
@@ -3869,7 +3598,6 @@ fn user_of(reply: &Value) -> Option<SlackUser> {
     })
 }
 
-/// The sender of a message a bot or an app wrote (`username` or `bot_profile.name`, and `bot_profile.icons.image_48`), which asks Slack nothing.
 fn bot_of(m: &Value) -> Option<SlackUser> {
     Some(SlackUser {
         name: first_name(&[&m["bot_profile"]["name"], &m["username"]])?,
@@ -3883,7 +3611,6 @@ fn ts_key(ts: &str) -> (u64, u64) {
     (sec.parse().unwrap_or(0), micro.parse().unwrap_or(0))
 }
 
-/// Whether the message `ts` is past the channel's `last_read` (both as numbers, not as text), unless `sender` is the user (`own`) themselves.
 /// A channel whose `last_read` is not known has no unread message: a message is never marked unread by a guess.
 fn is_unread(ts: &str, last_read: Option<&str>, sender: Option<&str>, own: Option<&str>) -> bool {
     let from_self = sender.is_some() && sender == own;
@@ -3895,7 +3622,6 @@ fn moves_forward(current: Option<&str>, ts: &str) -> bool {
     current.is_some_and(|c| ts_key(ts) > ts_key(c))
 }
 
-/// The channel's `last_read` in a `conversations.info` answer, when it is a usable timestamp.
 fn last_read_of(reply: &Value) -> Option<String> {
     reply["channel"]["last_read"]
         .as_str()
@@ -3903,7 +3629,6 @@ fn last_read_of(reply: &Value) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// The listed message of a channel, or `None` when it does not belong in the timeline or has no usable `ts`.
 fn raw_of(team_id: &str, channel: &Channel, m: &Value) -> Option<Raw> {
     if !is_listed(m) {
         return None;
@@ -3911,7 +3636,6 @@ fn raw_of(team_id: &str, channel: &Channel, m: &Value) -> Option<Raw> {
     raw_from(team_id, channel, m)
 }
 
-/// The users who replied in the thread whose parent message is `m` (`reply_users`): the valid IDs, each once, in Slack's order, the first `REPLIERS_MAX`.
 /// A message with no such field (`conversations.history` may leave it out) has none.
 fn reply_users_of(m: &Value) -> Vec<String> {
     let mut seen = HashSet::new();
@@ -3926,12 +3650,10 @@ fn reply_users_of(m: &Value) -> Vec<String> {
         .collect()
 }
 
-/// The message as a `Raw`, whatever its kind: the thread's own message of a watched thread is shown as it is.
 fn raw_from(team_id: &str, channel: &Channel, m: &Value) -> Option<Raw> {
     raw_with(team_id, channel, m, list_slim)
 }
 
-/// `raw_from` with the fields kept by `slim`: `thread_slim` keeps who gave the reactions, for a row of a channel's history (`history_rows`).
 fn raw_with(team_id: &str, channel: &Channel, m: &Value, slim: fn(&Value) -> Value) -> Option<Raw> {
     let ts = m["ts"].as_str().filter(|t| valid_ts(t))?;
     Some(Raw {
@@ -3967,7 +3689,6 @@ fn raw_with(team_id: &str, channel: &Channel, m: &Value, slim: fn(&Value) -> Val
     })
 }
 
-/// The messages of a `conversations.history` answer for a channel's history (S-20): the listed ones (`is_listed`), oldest first, none twice.
 fn history_rows(reply: &Value, team_id: &str, channel: &Channel) -> Vec<Raw> {
     let page: &[Value] = reply["messages"]
         .as_array()
@@ -3989,7 +3710,6 @@ fn history_rows(reply: &Value, team_id: &str, channel: &Channel) -> Vec<Raw> {
     rows
 }
 
-/// Whether the message `m` is a reply also sent to the channel (`thread_broadcast`, with a `thread_ts` other than its own `ts`), and the text of the thread's own message if it is known:
 /// the `root` the message carries, else the message of `page` (the messages of the same `conversations.history` answer) whose `ts` is the `thread_ts`. A blank text is no text.
 fn broadcast_of(m: &Value, page: &[Value]) -> Option<Broadcast> {
     if m["subtype"] != "thread_broadcast" {
@@ -4010,7 +3730,6 @@ fn broadcast_of(m: &Value, page: &[Value]) -> Option<Broadcast> {
     Some(Broadcast { parent_text })
 }
 
-/// `all` newest first by `ts` as a number, without a message listed twice (the same team, channel and `ts`).
 fn newest_first(mut all: Vec<Raw>) -> Vec<Raw> {
     all.sort_by_key(|m| std::cmp::Reverse(ts_key(&m.ts)));
     let mut seen = HashSet::new();
@@ -4018,7 +3737,6 @@ fn newest_first(mut all: Vec<Raw>) -> Vec<Raw> {
     all
 }
 
-/// `items` (newest first) with only the first `UNREAD_PER_CHANNEL` of each channel (`channel_of` gives the team and the channel), in the same order.
 fn newest_per_channel<T>(items: Vec<T>, channel_of: impl Fn(&T) -> (&str, &str)) -> Vec<T> {
     let mut taken: HashMap<(String, String), usize> = HashMap::new();
     items
@@ -4034,14 +3752,12 @@ fn newest_per_channel<T>(items: Vec<T>, channel_of: impl Fn(&T) -> (&str, &str))
         .collect()
 }
 
-/// The messages the list shows, from `sorted` (newest first): the newest `UNREAD_PER_CHANNEL` unread ones of each channel, still newest first. Read messages are not listed (S-13).
 fn select_timeline(sorted: Vec<Raw>, unread: impl Fn(&Raw) -> bool) -> Vec<Raw> {
     newest_per_channel(sorted.into_iter().filter(|m| unread(m)).collect(), |m| {
         (m.team_id.as_str(), m.channel.as_str())
     })
 }
 
-/// A channel `choose_info_channels` may pick: the newest message held, the read position kept (`None`: not known), and when `conversations.info` was last called for it (`None`: never).
 struct InfoCandidate {
     channel: String,
     newest: String,
@@ -4049,7 +3765,6 @@ struct InfoCandidate {
     asked: Option<Instant>,
 }
 
-/// The channels (given in the order the newest message of each comes) whose `conversations.info` one read asks for, at most `budget`:
 /// first those whose read position is not known or may be behind the newest message held, then the rest with what is left of the budget;
 /// within each, the ones never asked, then the ones asked longest ago, so that a channel that gives no position cannot keep the front.
 fn choose_info_channels(candidates: &[InfoCandidate], budget: usize) -> Vec<String> {
@@ -4067,8 +3782,6 @@ fn choose_info_channels(candidates: &[InfoCandidate], budget: usize) -> Vec<Stri
         .collect()
 }
 
-/// How long to wait before the next read: `REFRESH_BUSY_SECS` while channels are unread (`pending`), the biggest workspace has more channels than one read covers (`largest`)
-/// or threads, watched or not, are not checked yet (`unchecked`), else `REFRESH_MIN_SECS`.
 fn refresh_secs(pending: usize, largest: usize, unchecked: usize) -> u32 {
     if pending > 0 || largest > HISTORY_BUDGET || unchecked > 0 {
         REFRESH_BUSY_SECS
@@ -4077,7 +3790,6 @@ fn refresh_secs(pending: usize, largest: usize, unchecked: usize) -> u32 {
     }
 }
 
-/// `base`, the wait `refresh_secs` gave, with `REFRESH_MIN_SECS` replaced by `REFRESH_LIVE_SECS` while every workspace is `live` (connected by Socket Mode).
 /// A busy wait stays: the channels and threads still to read are read by this call, not by events.
 fn live_refresh_secs(base: u32, live: bool) -> u32 {
     if live && base == REFRESH_MIN_SECS {
@@ -4087,7 +3799,6 @@ fn live_refresh_secs(base: u32, live: bool) -> u32 {
     }
 }
 
-/// The base of a workspace's links: `https://{host}/` of its address, or Slack's home when that is not an https Slack address.
 fn link_base(workspace_url: &str) -> String {
     Url::parse(workspace_url)
         .ok()
@@ -4118,7 +3829,6 @@ fn permalink(workspace_url: &str, channel: &str, ts: &str, thread_ts: Option<&st
     link
 }
 
-/// A piece of Slack's mrkdwn: text, or what is between `<` and `>`.
 pub(crate) enum Piece<'a> {
     Text(&'a str),
     Token(&'a str),
@@ -4146,9 +3856,6 @@ pub(crate) fn unescape(s: &str) -> String {
         .replace("&amp;", "&")
 }
 
-/// The text of one `<…>`: a mention (`<@U1>` as `@name`, `@不明` when no name is known), a user group (`<!subteam^S1>` as `@handle`, `@不明` when no handle is known),
-/// a channel (`<#C1|name>` as `#name`), a broadcast (`<!here>` as `@here`),
-/// a link (`<https://a|label>` as `label (https://a)`, `<https://a|https://a>` and `<https://a>` as `https://a`).
 pub(crate) fn token_text(token: &str, name_of: &dyn Fn(&str) -> Option<String>) -> String {
     let (target, label) = match token.split_once('|') {
         Some((target, label)) => (target, Some(label).filter(|l| !l.is_empty())),
@@ -4193,7 +3900,6 @@ pub(crate) fn token_text(token: &str, name_of: &dyn Fn(&str) -> Option<String>) 
     }
 }
 
-/// The skin tone of a `:skin-tone-N:` that starts `text` (N from 2 to 6; 1 is the default and Slack does not use it), and the length of the code.
 fn skin_tone_at(text: &str) -> Option<(emojis::SkinTone, usize)> {
     use emojis::SkinTone;
     let n = text.strip_prefix(":skin-tone-")?;
@@ -4210,7 +3916,6 @@ fn skin_tone_at(text: &str) -> Option<(emojis::SkinTone, usize)> {
         .then_some((tone, ":skin-tone-".len() + 2))
 }
 
-/// The emoji of the `:name:` that starts `rest`, with the skin tone code after it, and the length of what it covers. `None` when it is no emoji of ours (a custom emoji).
 /// `prev` is the character before it: after an ASCII letter or digit it is no code (`10:30:45`, `host:id:123`).
 fn emoji_at(rest: &str, prev: Option<char>) -> Option<(&'static str, usize)> {
     if prev.is_some_and(|p| p.is_ascii_alphanumeric()) {
@@ -4240,7 +3945,6 @@ fn emoji_at(rest: &str, prev: Option<char>) -> Option<(&'static str, usize)> {
     }
 }
 
-/// The length of the web address that starts `rest` (up to the next white space), which is copied as it is. `None` for anything else.
 /// `prev` is the character before it, so that a scheme is only looked for at its start.
 pub(crate) fn url_len(rest: &str, prev: Option<char>) -> Option<usize> {
     let is_scheme = |c: char| c.is_ascii_alphanumeric() || matches!(c, '+' | '.' | '-');
@@ -4253,7 +3957,6 @@ pub(crate) fn url_len(rest: &str, prev: Option<char>) -> Option<usize> {
     None
 }
 
-/// The `:name:` codes of Slack's text as Unicode emoji (`:+1::skin-tone-2:` with its tone). A code that is no emoji of ours (a custom emoji) and the inside of a web address stay as they are.
 pub(crate) fn emojify(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let (mut rest, mut prev) = (text, None);
@@ -4272,7 +3975,6 @@ pub(crate) fn emojify(text: &str) -> String {
     out
 }
 
-/// The byte ranges of `text` that are a code block (```` ```…``` ````) or an inline code (`` `…` ``, closed on the same line). A mark with no partner is text.
 fn code_spans(text: &str) -> Vec<Range<usize>> {
     let (mut out, mut at) = (Vec::new(), 0);
     while let Some(start) = text[at..].find('`').map(|p| at + p) {
@@ -4296,7 +3998,7 @@ fn code_spans(text: &str) -> Vec<Range<usize>> {
     out
 }
 
-/// One text piece of `plain_text`, which starts at byte `offset` of the whole text: `&lt; &gt; &amp;` undone, and the emoji codes converted outside `code` (`code_spans` of the whole text, so that a code may hold a `<…>`).
+/// `code` is `code_spans` of the whole text, so that a code may hold a `<…>`.
 fn text_piece(piece: &str, offset: usize, code: &[Range<usize>]) -> String {
     let end = offset + piece.len();
     let (mut out, mut at) = (String::new(), 0);
@@ -4310,7 +4012,7 @@ fn text_piece(piece: &str, offset: usize, code: &[Range<usize>]) -> String {
     out
 }
 
-/// Slack's mrkdwn as plain text (`token_text`, `text_piece`). It is drawn as text, never as markup.
+/// It is drawn as text, never as markup.
 pub(crate) fn plain_text(text: &str, name_of: &dyn Fn(&str) -> Option<String>) -> String {
     let code = code_spans(text);
     let mut offset = 0;
@@ -4330,7 +4032,6 @@ pub(crate) fn plain_text(text: &str, name_of: &dyn Fn(&str) -> Option<String>) -
         .collect()
 }
 
-/// The users `text` mentions (`<@U1>`, `<@U1|name>`), in order, each once.
 pub(crate) fn mention_ids(text: &str) -> Vec<String> {
     let mut seen = HashSet::new();
     pieces(text)
@@ -4346,7 +4047,6 @@ pub(crate) fn mention_ids(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// A message of the timeline with its names put to it. `user` is what Slack said about the sender (a bot's message names itself).
 fn timeline_message(
     raw: &Raw,
     workspace: &Workspace,
@@ -4406,7 +4106,6 @@ fn timeline_message(
     }
 }
 
-/// An unread reply as the screen draws it. `workspace` is the checked address of its workspace (`workspace_base`).
 fn timeline_reply(
     raw: &Raw,
     user: Option<SlackUser>,
@@ -4462,7 +4161,6 @@ fn file_of(file: &Value) -> Option<ThreadFile> {
     })
 }
 
-/// The fields of a message of `conversations.replies` that the thread screen uses, with the people who gave each reaction.
 fn thread_slim(m: &Value) -> Value {
     slimmed(m, true)
 }
@@ -4501,17 +4199,12 @@ fn slimmed(m: &Value, users: bool) -> Value {
 /// How many `alias:` links `resolve_emoji` follows before it gives a name up (an alias that loops, or a chain no one made).
 const EMOJI_ALIAS_HOPS: usize = 5;
 
-/// What a custom emoji's name draws as (S-26).
 #[derive(Debug, PartialEq, Clone)]
 enum EmojiLook {
-    /// The image of a custom emoji: `https://…` of an allowed host (`icon_host_ok`).
     Image(String),
-    /// An alias that ends on a standard emoji: the Unicode emoji.
     Standard(String),
 }
 
-/// What `name` draws as among the custom emoji `list` of a workspace: its image, or the Unicode emoji when it is an alias of a standard one.
-/// `alias:` links are followed up to `EMOJI_ALIAS_HOPS` times. `None`: `name` is not a custom emoji, or its image has no allowed address, or the chain has no end.
 fn resolve_emoji(list: &EmojiList, name: &str) -> Option<EmojiLook> {
     let mut current = name;
     for hops in 0..=EMOJI_ALIAS_HOPS {
@@ -4532,10 +4225,8 @@ fn resolve_emoji(list: &EmojiList, name: &str) -> Option<EmojiLook> {
     None
 }
 
-/// The reactions of a message (`reactions` of `conversations.history` and `conversations.replies`), in Slack's order: the emoji as `emojify` draws `:name:` (a skin tone comes as `+1::skin-tone-2` in the name), the count,
-/// the name, and, for a custom emoji of the workspace (`custom`, its `emoji.list`), the address of its image; an alias of a standard emoji is the Unicode emoji.
+/// A skin tone comes as `+1::skin-tone-2` in Slack's name.
 /// `own` is the token's user (`own_user_id`): a reaction whose `users` holds it is `mine` (S-25); without `own` none is. `users` is read for that and not kept.
-/// An entry with no name or no positive count is left out.
 fn reactions_of(m: &Value, custom: &EmojiList, own: Option<&str>) -> Vec<Reaction> {
     m["reactions"]
         .as_array()
@@ -4567,20 +4258,16 @@ fn reactions_of(m: &Value, custom: &EmojiList, own: Option<&str>) -> Vec<Reactio
         .collect()
 }
 
-/// Whether a message carries a reaction entry.
 fn has_reactions(m: &Value) -> bool {
     m["reactions"].as_array().is_some_and(|a| !a.is_empty())
 }
 
-/// What the screen draws of a message (`thread_slim`), in the thread and in the list.
 struct Drawn {
     rich: Rich,
     blocks: Vec<ThreadBlock>,
     show_text: bool,
     attachments: Vec<ThreadAttachment>,
-    /// Whether the message has a part that works only in Slack (`needs_slack`).
     needs_slack: bool,
-    /// The Sentry issue of the message and the buttons the screen presses, only when `sentry` of `drawn_of` is true (`sentry_issue`).
     sentry: Option<SentryIssue>,
 }
 
@@ -4613,7 +4300,6 @@ fn drawn_of(
     }
 }
 
-/// A message of a thread with its names put to it. `workspace` is the checked address of its workspace (`workspace_base`); `link` makes the address of a message in Slack from its `ts` and its parent's `thread_ts` (`permalink`); `sentry` is whether the workspace has a Sentry token (S-30).
 #[allow(clippy::too_many_arguments)]
 fn thread_message(
     m: &Value,
@@ -4666,16 +4352,13 @@ fn thread_message(
     }
 }
 
-/// What `users.info` said about a user.
 enum Lookup {
     Found(SlackUser),
-    /// Slack could not say: the call failed, or the user has no usable name.
     Unknown,
     /// The token lacks `users:read`, so every other user fails alike.
     NoScope,
 }
 
-/// Asks Slack who `id` is (`users.info`).
 async fn fetch_user(http: &reqwest::Client, token: &str, team_id: &str, id: &str) -> Lookup {
     let form = [("user", id.to_owned())];
     match call(http, token, "users.info", Payload::Form(&form)).await {
@@ -4689,17 +4372,14 @@ async fn fetch_user(http: &reqwest::Client, token: &str, team_id: &str, id: &str
     }
 }
 
-/// Whether an `x-oauth-scopes` header (`None`: not known) says the token lacks `users:read`.
 fn lacks_users_read(scopes: Option<&str>) -> bool {
     scopes.is_some_and(|s| !missing_scopes(s, &["users:read"]).is_empty())
 }
 
-/// Whether an `x-oauth-scopes` header (`None`: not known) says the token lacks `usergroups:read`.
 fn lacks_usergroups_read(scopes: Option<&str>) -> bool {
     scopes.is_some_and(|s| !missing_scopes(s, &["usergroups:read"]).is_empty())
 }
 
-/// The handle of each user group by ID in a `usergroups.list` reply; a group with no usable ID or handle is left out.
 fn groups_of(reply: &Value) -> HashMap<String, String> {
     reply["usergroups"]
         .as_array()
@@ -4740,7 +4420,6 @@ async fn fetch_groups(
     }
 }
 
-/// Asks about the user groups of the `(team, token)` entries of `wanted` that the cache has no fresh answer for, and keeps the answers.
 /// A workspace whose token is known to lack `usergroups:read` (from the scopes its last read saw) is not asked.
 async fn lookup_groups(
     api_url: &str,
@@ -4763,12 +4442,10 @@ async fn lookup_groups(
     run_limited(jobs, USER_CONCURRENCY).await;
 }
 
-/// Whether an `x-oauth-scopes` header (`None`: not known) says the token lacks `emoji:read`.
 fn lacks_emoji_read(scopes: Option<&str>) -> bool {
     scopes.is_some_and(|s| !missing_scopes(s, &["emoji:read"]).is_empty())
 }
 
-/// The custom emoji in an `emoji.list` reply; an entry whose value is not a string is left out.
 fn emoji_of(reply: &Value) -> EmojiList {
     reply["emoji"]
         .as_object()
@@ -4778,7 +4455,6 @@ fn emoji_of(reply: &Value) -> EmojiList {
         .collect()
 }
 
-/// Asks Slack for the custom emoji of a workspace (`emoji.list`). `None` when Slack could not say.
 /// Without `emoji:read` every call fails alike: that is the token's state, not worth a line.
 async fn fetch_emoji(
     api_url: &str,
@@ -4805,7 +4481,6 @@ async fn fetch_emoji(
     }
 }
 
-/// Asks about the custom emoji of the `(team, token)` entries of `wanted` that the cache has no fresh answer for, and keeps the answers.
 /// A workspace whose token is known to lack `emoji:read` (from the scopes its last read saw) is not asked.
 async fn lookup_emoji(
     api_url: &str,
@@ -4843,7 +4518,6 @@ fn needing_lookup<T>(
     items.filter(|item| needs(item)).take(max).collect()
 }
 
-/// Asks about the `(team, token, user)` entries of `wanted` that the cache has no fresh answer for, at most `USER_CONCURRENCY` at a time, and keeps the answers.
 /// A workspace whose token lacks `users:read` (known from the cache, or from the first `missing_scope`) is asked no more in this call.
 async fn lookup_users(
     http: &reqwest::Client,
@@ -4879,7 +4553,6 @@ async fn lookup_users(
     run_limited(jobs, USER_CONCURRENCY).await;
 }
 
-/// Who the token of the workspace is (`auth.test`): asked once per workspace, then remembered.
 async fn own_user_id(
     http: &reqwest::Client,
     cache: &TimelineCache,
@@ -4898,7 +4571,6 @@ async fn own_user_id(
     Some(user.to_owned())
 }
 
-/// One `conversations.info` call; the answer is `None` when the workspace's calls were stopped by a rate limit already.
 type InfoAnswer = (
     String,
     String,
@@ -4906,7 +4578,6 @@ type InfoAnswer = (
     Option<Result<(Value, Option<String>), SlackError>>,
 );
 
-/// A workspace's `conversations.info` calls to make: its name, whether a rate limit stopped them, and the `(token, channel)` of each.
 type InfoGroup = (String, Arc<AtomicBool>, Vec<(String, String)>);
 
 async fn ask_info(
@@ -4929,8 +4600,6 @@ async fn ask_info(
     (team, channel, started, Some(got))
 }
 
-/// Keeps the `last_read` of every `(team, token, channel)` of `wanted` (the channels `choose_info_channels` picked among those the cache holds messages of),
-/// `HISTORY_CONCURRENCY` calls at a time for each workspace, and who each workspace's user is.
 /// A rate limit (429) is not retried: it ends that workspace's calls for this round and stops them until Slack's `Retry-After` has passed, and the history reads go on.
 /// A call that fails leaves the channel's earlier value in place; an answer of a call that began before the value was set is dropped (`put_last_read_started`).
 async fn refresh_read_marks(
@@ -4938,7 +4607,6 @@ async fn refresh_read_marks(
     cache: &Arc<TimelineCache>,
     wanted: Vec<(String, String, String)>,
 ) {
-    // team -> (the calls stopped?, [(token, channel)]), in the order the workspaces first come.
     let mut groups: Vec<InfoGroup> = Vec::new();
     for (team, token, channel) in wanted {
         match groups.iter_mut().find(|g| g.0 == team) {
@@ -5013,7 +4681,6 @@ async fn refresh_read_marks(
     }
 }
 
-/// A call to make for a workspace: `key` says which one it is when the answer comes back.
 struct Call<K> {
     team: String,
     token: String,
@@ -5021,10 +4688,8 @@ struct Call<K> {
     key: K,
 }
 
-/// What a call answered, as `call_scoped_retrying` gives it.
 type Answer = Result<(Value, Option<String>), SlackError>;
 
-/// Makes the `calls` to `method`, `HISTORY_CONCURRENCY` at a time for each workspace, the workspaces side by side.
 /// A rate limit (429) is not retried: it ends that workspace's calls for this round, and its answer, and those of the calls that were not made, are `None` for the rest.
 async fn call_each<K: Send + 'static>(
     http: &reqwest::Client,
@@ -5076,8 +4741,6 @@ async fn call_each<K: Send + 'static>(
         .collect()
 }
 
-/// Checks the watched threads (S-13): at most `WATCH_BUDGET` of those whose workspace could be read and is not stopped by a rate limit (`choose_watch_checks`),
-/// with `conversations.replies`, and keeps what each found. A thread Slack says cannot be read is kept as such; a failure keeps what the last good check found.
 /// A rate limit (429) ends that workspace's checks for the round and stops them until Slack's `Retry-After` has passed.
 async fn refresh_watched(
     http: &reqwest::Client,
@@ -5107,7 +4770,6 @@ async fn refresh_watched(
     check_watched(http, cache, channels, tokens, keys).await;
 }
 
-/// Checks the watched threads `keys` with `conversations.replies` (the workspaces of `tokens`) and keeps what each found, as `refresh_watched` describes.
 async fn check_watched(
     http: &reqwest::Client,
     cache: &Arc<TimelineCache>,
@@ -5161,8 +4823,6 @@ async fn check_watched(
     }
 }
 
-/// Checks threads for unread replies (S-14): at most `THREAD_BUDGET` (`choose_thread_checks`) of those whose workspace could be read, is not stopped by a rate limit and whose user is known (the user's own replies are left out),
-/// with `conversations.replies`, and keeps what each found. A thread Slack says cannot be read drops what was found; another failure keeps it.
 /// A rate limit (429) ends that workspace's checks for the round and stops them until Slack's `Retry-After` has passed, as for the watched threads (the same method, the same limit).
 async fn refresh_threads(
     http: &reqwest::Client,
@@ -5185,7 +4845,6 @@ async fn refresh_threads(
     check_threads(http, cache, channels, tokens, picked).await;
 }
 
-/// Checks the threads `picked` (each with the reply count `conversations.history` said) with `conversations.replies` (the workspaces of `tokens`) and keeps what each found, as `refresh_threads` describes.
 async fn check_threads(
     http: &reqwest::Client,
     cache: &Arc<TimelineCache>,
@@ -5239,8 +4898,6 @@ async fn check_threads(
     }
 }
 
-/// What reading one workspace gave: its token (empty when it could not be read), the scopes the token has, how many channels it is in and how many of them
-/// no read has reached yet, the messages it remembers (also when this read failed), and why it failed, if it did.
 struct WorkspaceRead {
     workspace: Workspace,
     token: String,
@@ -5251,9 +4908,7 @@ struct WorkspaceRead {
     error: Option<String>,
 }
 
-/// Reads the history of at most `HISTORY_BUDGET` joined channels of the workspace (`choose_channels`), `HISTORY_CONCURRENCY` at a time; the others keep the messages of their last read.
 /// A rate limit is not retried: it ends this workspace's read for the round and stops its reads until Slack's `Retry-After` has passed.
-/// The workspace fails only when a call failed and no channel could be read.
 async fn fill_workspace(
     http: &reqwest::Client,
     channels: &ChannelCache,
@@ -5270,7 +4925,6 @@ async fn fill_workspace(
         Some(list) => list,
         None => fetch_and_keep_channels(http, channels, cache, &team_id, &read.token).await?,
     };
-    // The channels kept off the list are not read, not counted, and drop out of the history kept.
     let list = visible_channels(list, hidden);
     read.channels = list.len();
     // Events read channels while this goes on: what they read after this point is newer than what is read here (`replace_history`).
@@ -5376,7 +5030,6 @@ async fn read_workspace(
     read.error = fill_workspace(&http, &channels, &cache, &hidden, &mut read)
         .await
         .err();
-    // A workspace that failed still lists the messages its earlier reads kept.
     read.messages = cache.team_messages(&read.workspace.team_id);
     if read.error.is_some() && read.scopes.is_none() && !read.token.is_empty() {
         // The failure may be a missing scope: `auth.test` says which the token has.
@@ -5388,7 +5041,6 @@ async fn read_workspace(
     read
 }
 
-/// Every message the cache holds for the workspaces, without the channels kept off the list, newest first.
 fn held_messages(cache: &TimelineCache, workspaces: &[Workspace], hidden: &[Hidden]) -> Vec<Raw> {
     let all = workspaces
         .iter()
@@ -5397,7 +5049,6 @@ fn held_messages(cache: &TimelineCache, workspaces: &[Workspace], hidden: &[Hidd
     newest_first(visible_messages(all, hidden))
 }
 
-/// Whether the message is unread, by the read positions and the user IDs the cache holds.
 fn unread_by_cache(cache: &TimelineCache, m: &Raw) -> bool {
     is_unread(
         &m.ts,
@@ -5407,7 +5058,6 @@ fn unread_by_cache(cache: &TimelineCache, m: &Raw) -> bool {
     )
 }
 
-/// A row of the unread section: the message, whether it is itself unread, and the unread replies of its thread.
 #[derive(Debug, PartialEq)]
 struct TopRow {
     raw: Raw,
@@ -5415,8 +5065,6 @@ struct TopRow {
     replies: Option<ThreadUnread>,
 }
 
-/// The rows of the unread section from the unread messages `messages` and the threads with unread replies: a thread whose parent is one of the messages adds to its row, another has a row of its own.
-/// The newest of the row's own unread message and its unread replies first, `UNREAD_PER_CHANNEL` at most for each channel.
 fn merge_thread_rows(
     messages: Vec<Raw>,
     threads: Vec<UnreadThread>,
@@ -5452,15 +5100,12 @@ fn merge_thread_rows(
     newest_per_channel(rows, |r| (r.raw.team_id.as_str(), r.raw.channel.as_str()))
 }
 
-/// What the list is made of: the rows of the unread section, the number of unread messages among all the messages held and of unread replies, and the channels with something unread.
 struct Picked {
     top: Vec<TopRow>,
     unread_total: u32,
     channels: Vec<UnreadChannel>,
 }
 
-/// The rows the list shows (`select_timeline`, the watched threads left out: they are in the watch section, and `merge_thread_rows` with the threads with unread replies) among `all` (newest first),
-/// the number of unread ones among all of `all` and of `threads`, and the channels `unread_channels` finds, by the read positions and the user IDs the cache holds.
 fn pick_timeline(
     cache: &TimelineCache,
     all: Vec<Raw>,
@@ -5491,7 +5136,6 @@ fn pick_timeline(
     }
 }
 
-/// The users a message draws: its sender (a bot names itself) and the people its text, blocks and attachments mention, and those the start of its parent mentions (a reply also sent to the channel).
 fn people_of(m: &Raw) -> Vec<String> {
     m.bot
         .is_none()
@@ -5510,7 +5154,6 @@ fn people_of(m: &Raw) -> Vec<String> {
         .collect()
 }
 
-/// A message as the screen draws it, with the names the cache holds; `None` when its workspace is not connected.
 fn message_of(
     cache: &TimelineCache,
     workspaces: &[Workspace],
@@ -5528,7 +5171,7 @@ fn message_of(
     Some(message)
 }
 
-/// The people who replied in the thread of `raw` that the cache can name, in Slack's order; one it cannot name is left out, as an icon of "不明" says nothing.
+/// One that the cache cannot name is left out, as an icon of "不明" says nothing.
 fn repliers_of(cache: &TimelineCache, raw: &Raw) -> Vec<Replier> {
     raw.reply_users
         .iter()
@@ -5540,7 +5183,6 @@ fn repliers_of(cache: &TimelineCache, raw: &Raw) -> Vec<Replier> {
         .collect()
 }
 
-/// The unread replies of a row as the screen draws them, with the names the cache holds.
 fn unread_replies_of(
     cache: &TimelineCache,
     unread: &ThreadUnread,
@@ -5566,7 +5208,6 @@ fn unread_replies_of(
     }
 }
 
-/// The rows of a channel's history (S-20) as the screen draws them: the only rows that carry the reactions.
 fn history_messages(
     cache: &TimelineCache,
     workspaces: &[Workspace],
@@ -5587,7 +5228,6 @@ fn history_messages(
         .collect()
 }
 
-/// The rows as the screen draws them.
 fn timeline_messages(
     cache: &TimelineCache,
     workspaces: &[Workspace],
@@ -5605,7 +5245,6 @@ fn timeline_messages(
         .collect()
 }
 
-/// The rows of the watch section as the screen draws them.
 fn watched_messages(
     cache: &TimelineCache,
     workspaces: &[Workspace],
@@ -5620,8 +5259,6 @@ fn watched_messages(
         .collect()
 }
 
-/// The list from what the cache holds, with no call to Slack: the same selection and counts as a full read over the messages, the read positions and the names kept,
-/// the notice of the last full read, and `pendingChannels` and `refreshSecs` from the channel lists kept (the channels kept off the list left out).
 /// What is not held (a channel put back whose history was dropped) comes with the next full read.
 fn cached_timeline(
     cache: &TimelineCache,
@@ -5667,8 +5304,7 @@ fn cached_timeline(
     }
 }
 
-/// The newest `UNREAD_PER_CHANNEL` unread messages of each channel (`select_timeline`) of the joined public and private channels (no direct messages) of every workspace, with the threads with unread replies (S-14), newest first, and the watched threads (S-13).
-/// A workspace that cannot be read at all is in `failed`; the scopes a token lacks are in `missing`. Messages are kept in memory only.
+/// Messages are kept in memory only.
 /// With `cached` true nothing is asked of Slack and no token is read: the list is made again from what the cache holds (`cached_timeline`), as after a channel was hidden or put back.
 #[tauri::command]
 pub async fn slack_timeline(
@@ -5743,7 +5379,6 @@ pub async fn slack_timeline(
                 scopes: lacks,
             });
         }
-        // A workspace that failed still lists the messages its earlier reads kept.
         all.extend(read.messages.iter().cloned());
         if let Some(error) = &read.error {
             log_failure(command, &read.workspace.team_id, error.as_str());
@@ -5761,7 +5396,6 @@ pub async fn slack_timeline(
         .iter()
         .map(|r| (r.workspace.team_id.as_str(), r.token.as_str()))
         .collect();
-    // The workspaces that could be read this round are the ones whose watched threads are checked.
     let watch_tokens: HashMap<&str, &str> = reads
         .iter()
         .filter(|r| r.error.is_none())
@@ -5938,7 +5572,7 @@ pub async fn slack_timeline(
     })
 }
 
-/// The channels kept off the list; a file that cannot be read is an empty list, as far as the list goes.
+/// A file that cannot be read is an empty list, as far as the list goes.
 async fn load_hidden(dir: &Path) -> Vec<Hidden> {
     let dir = dir.to_owned();
     match blocking(move || load_list::<Hidden>(&dir, HIDDEN_FILE, HIDDEN_KEY)).await {
@@ -5950,7 +5584,7 @@ async fn load_hidden(dir: &Path) -> Vec<Hidden> {
     }
 }
 
-/// The threads the user watches; a file that cannot be read is an empty list, as far as the list goes.
+/// A file that cannot be read is an empty list, as far as the list goes.
 async fn load_watched(dir: &Path) -> Vec<Watched> {
     let dir = dir.to_owned();
     match blocking(move || load_list::<Watched>(&dir, WATCHED_FILE, WATCHED_KEY)).await {
@@ -5962,7 +5596,7 @@ async fn load_watched(dir: &Path) -> Vec<Watched> {
     }
 }
 
-/// How far the threads were read here; a file that cannot be read is an empty list, as far as the list goes.
+/// A file that cannot be read is an empty list, as far as the list goes.
 async fn load_thread_seen(dir: &Path) -> Vec<SeenThread> {
     let dir = dir.to_owned();
     match blocking(move || load_list::<SeenThread>(&dir, THREAD_SEEN_FILE, THREAD_SEEN_KEY)).await {
@@ -5974,7 +5608,7 @@ async fn load_thread_seen(dir: &Path) -> Vec<SeenThread> {
     }
 }
 
-/// Moves the threads of `moves` forward in `THREAD_SEEN_FILE`, for the workspaces that are connected, and writes it only when one moved. Whether one did. A file that cannot be read is an error, not an empty list to be written over.
+/// A file that cannot be read is an error, not an empty list to be written over.
 fn save_seen_moves(dir: &Path, moves: Vec<(WatchKey, String)>) -> Result<bool, String> {
     let workspaces: Vec<Workspace> = load_list(dir, WORKSPACES_FILE, WORKSPACES_KEY)?;
     let moves: Vec<(WatchKey, String)> = moves
@@ -5989,7 +5623,6 @@ fn save_seen_moves(dir: &Path, moves: Vec<(WatchKey, String)>) -> Result<bool, S
     Ok(moved)
 }
 
-/// The channels kept off the Slack list, with the workspace's name and the channel's name (its ID when the name is not known), in the order they were hidden.
 #[tauri::command]
 pub async fn slack_hidden_list(
     app: AppHandle,
@@ -6005,7 +5638,7 @@ pub async fn slack_hidden_list(
     }))
 }
 
-/// Keeps the channel off the Slack list from the next read on: it is not read, not counted and not listed. Slack itself is not told.
+/// Slack itself is not told.
 #[tauri::command]
 pub async fn slack_hide_channel(
     app: AppHandle,
@@ -6037,7 +5670,6 @@ pub async fn slack_hide_channel(
     Ok(true)
 }
 
-/// Puts the channel back on the Slack list: it is read again from the next read on.
 #[tauri::command]
 pub async fn slack_unhide_channel(
     app: AppHandle,
@@ -6066,7 +5698,7 @@ pub async fn slack_unhide_channel(
     Ok(true)
 }
 
-/// The workspaces the side menu folds (S-19); a file that cannot be read folds none.
+/// A file that cannot be read folds none.
 #[tauri::command]
 pub async fn slack_side_folded(app: AppHandle) -> Result<Vec<String>, String> {
     let dir = config_dir(&app)?;
@@ -6079,7 +5711,6 @@ pub async fn slack_side_folded(app: AppHandle) -> Result<Vec<String>, String> {
     }
 }
 
-/// Saves the workspaces the side menu folds (S-19), replacing the whole set.
 #[tauri::command]
 pub async fn slack_set_side_folded(
     app: AppHandle,
@@ -6098,7 +5729,6 @@ pub async fn slack_set_side_folded(
     Ok(true)
 }
 
-/// Starts watching the thread `ts` of `channel` (S-13): it is kept in `slack-watched.json` (IDs only) and listed in the watch section until it is let go.
 /// The replies that exist now are not new: the thread is read (`conversations.replies`) and its newest reply is where the "new" count starts.
 /// With `seen_ts` (what `slack_unwatch` answered) nothing is asked of Slack and the thread is watched from that reply on, which puts a thread back as it was.
 #[tauri::command]
@@ -6194,7 +5824,7 @@ pub async fn slack_watch(
     Ok(true)
 }
 
-/// Lets the thread go from the watch section. Answers the newest reply it had been seen up to (`None`: it was not watched), which `slack_watch` takes to put it back as it was. That reply also stays seen in `slack-thread-seen.json` (S-14); a failure to save that is only logged.
+/// Answers the newest reply it had been seen up to (`None`: it was not watched), which `slack_watch` takes to put it back as it was. That reply also stays seen in `slack-thread-seen.json` (S-14); a failure to save that is only logged.
 #[tauri::command]
 pub async fn slack_unwatch(
     app: AppHandle,
@@ -6227,8 +5857,6 @@ pub async fn slack_unwatch(
     .map_err(|e| log_failure(command, &team_id, e))
 }
 
-/// The watched thread was opened: its "new replies" are seen up to the newest reply the last check found, or the later of that and `latest_ts` (the newest reply the thread detail read);
-/// `seen_ts` only moves forward, and nothing changes for a thread that is not watched. Asks Slack nothing. Whether it moved.
 #[tauri::command]
 pub async fn slack_watch_seen(
     app: AppHandle,
@@ -6275,7 +5903,7 @@ pub async fn slack_watch_seen(
     .map_err(|e| log_failure(command, &team_id, e))
 }
 
-/// The thread was read here up to the reply `latest_ts` (S-14): the position kept in `slack-thread-seen.json` moves forward, for a thread that is not watched (a watched one has `slack_watch_seen`). Slack has no way to be told, and is asked nothing. Whether it moved.
+/// For a thread that is not watched (a watched one has `slack_watch_seen`). Slack has no way to be told, and is asked nothing (S-14).
 #[tauri::command]
 pub async fn slack_thread_seen(
     app: AppHandle,
@@ -6308,7 +5936,6 @@ pub async fn slack_thread_seen(
     .map_err(|e| log_failure(command, &team_id, e))
 }
 
-/// Sets the read position of `channel` to the message `ts` (`conversations.mark`) when that is later than the one the list holds, and moves the one it holds.
 /// Nothing is sent for a position that is not later, or for a channel whose position is not known. Returns whether it was sent.
 #[tauri::command]
 pub async fn slack_mark_read(
@@ -6341,7 +5968,6 @@ pub async fn slack_mark_read(
     Ok(true)
 }
 
-/// The whole thread that starts with the message `ts` of `channel` (pages of 200, up to 20 pages, as the summary reads it), oldest first, with names, icons and the attached files.
 /// Give a reply's `thread_ts`, not its own `ts`.
 #[tauri::command]
 pub async fn slack_thread(
@@ -6455,7 +6081,6 @@ pub async fn slack_thread(
     })
 }
 
-/// The channel of the workspace's channel list that the side menu is made of (`ChannelCache`), or none when it is not held (a channel the menu does not show).
 fn held_channel(state: &SlackState, team_id: &str, channel: &str) -> Option<Channel> {
     state
         .channels
@@ -6465,7 +6090,6 @@ fn held_channel(state: &SlackState, team_id: &str, channel: &str) -> Option<Chan
         .and_then(|(_, list)| list.iter().find(|c| c.id == channel).cloned())
 }
 
-/// The newest `CHANNEL_HISTORY_LIMIT` messages of a channel the workspace's user has joined (S-20), oldest first, drawn as the rows of the list are, with the names of their senders.
 /// It reads `conversations.history` of that one channel and changes no read position. `unread` is false for every message: the history is not the unread list.
 #[tauri::command]
 pub async fn slack_channel_history(
@@ -6550,7 +6174,6 @@ pub async fn slack_channel_history(
     Ok(history_messages(&state.timeline, &workspaces, &rows))
 }
 
-/// Posts `text` to a channel of the side menu (S-21) under the user's own name (the checks of the text, the Japanese errors, `unfurl_*` off).
 /// The channel must be one the workspace's channel list holds, as for its history. The text goes to Slack only here, on the user's click.
 #[tauri::command]
 pub async fn slack_channel_post(
@@ -6578,8 +6201,7 @@ pub async fn slack_channel_post(
     Ok(true)
 }
 
-/// Posts `text` as a reply in the thread `thread_ts` of `channel` (the same checks, `unfurl_*` off, the same Japanese errors).
-/// `markdown` is as for `slack_channel_post`. The text goes to Slack only here, on the user's click.
+/// The text goes to Slack only here, on the user's click.
 #[tauri::command]
 pub async fn slack_reply(
     auth: State<'_, Auth>,
@@ -6622,7 +6244,6 @@ fn valid_reaction_name(name: &str) -> bool {
         })
 }
 
-/// Whether the target of a reaction has the form it must have before anything is sent (S-25): a workspace ID, a conversation ID (a channel, a DM or a group DM), a message timestamp and a reaction name.
 fn valid_reaction_target(team_id: &str, channel: &str, ts: &str, name: &str) -> bool {
     token_key(team_id).is_ok()
         && valid_channel(channel)
@@ -6635,7 +6256,6 @@ fn emoji_key(emoji: &str) -> String {
     emoji.replace('\u{FE0F}', "")
 }
 
-/// The standard emoji of the picker, once per emoji: those of the `emojis` crate in its order (the Unicode groups, no skin tone variants), then the ones of Slack's table that the crate lacks.
 /// An emoji Slack's table names is listed under that name (Slack's own: `thinking_face`, where the crate says `thinking`); the others under the crate's first shortcode. A name `valid_reaction_name` refuses is left out.
 fn build_standard_emoji() -> Vec<CatalogEmoji> {
     let mut slack_names: HashMap<String, &str> = HashMap::new();
@@ -6667,14 +6287,11 @@ fn build_standard_emoji() -> Vec<CatalogEmoji> {
     out
 }
 
-/// The standard emoji of the picker, built the first time and kept for as long as the app runs.
 fn standard_emoji() -> &'static [CatalogEmoji] {
     static LIST: OnceLock<Vec<CatalogEmoji>> = OnceLock::new();
     LIST.get_or_init(build_standard_emoji)
 }
 
-/// What the picker lists for a workspace whose custom emoji are `custom` (its `emoji.list`): the custom emoji with an image, by name (an `alias:` entry is not listed again, and neither is a name or an image that cannot be used,
-/// `resolve_emoji`), and the standard emoji except the names the workspace's own emoji take over.
 fn emoji_catalog(custom: &EmojiList) -> EmojiCatalog {
     let mut listed: Vec<CatalogCustom> = custom
         .iter()
@@ -6700,7 +6317,6 @@ fn emoji_catalog(custom: &EmojiList) -> EmojiCatalog {
     }
 }
 
-/// The message for a failed `reactions.add` or `reactions.remove`: the ones the user can act on, in Japanese; the others as `error_message` words them.
 fn react_error(e: SlackError) -> String {
     match e.code.as_deref() {
         Some("missing_scope") => format!(
@@ -6728,7 +6344,6 @@ fn react_error(e: SlackError) -> String {
     }
 }
 
-/// Adds (`add`) or takes off the reaction `name` of the user on the message `ts` of `channel` (`reactions.add`, `reactions.remove`) at the Web API `api_url` (a local address in the tests).
 /// `Ok(true)`: Slack changed it. `Ok(false)`: it was so already (`already_reacted` when adding, `no_reaction` when taking off), which is the state the user asked for, so it is no failure.
 async fn react_at(
     api_url: &str,
@@ -6761,8 +6376,8 @@ async fn react_at(
     }
 }
 
-/// Adds (`add`) or takes off the user's reaction `name` on the message `ts` of `channel` (S-25), under the user's own name. The thread may be in a channel, a DM or a group DM, so only the form of `channel` and `ts` is checked, and the workspace must be a connected one.
-/// `true`: Slack changed it; `false`: it was so already. A failure is logged and returned in Japanese. The call is made only here, on the user's click.
+/// The thread may be in a channel, a DM or a group DM, so only the form of `channel` and `ts` is checked, and the workspace must be a connected one.
+/// The call is made only here, on the user's click.
 #[tauri::command]
 pub async fn slack_react(
     app: AppHandle,
@@ -6791,7 +6406,6 @@ pub async fn slack_react(
         .map_err(|e| log_failure(command, &team_id, react_error(e)))
 }
 
-/// What the emoji picker lists for the workspace (S-25): its custom emoji (`emoji.list`, kept for an hour as the reactions' are, S-26; none for a token without `emoji:read`) and the standard emoji.
 /// Only the form of `team_id` and the connected workspace are checked; nothing is sent to Slack but the one `emoji.list` call when the cache has no fresh answer.
 #[tauri::command]
 pub async fn slack_emoji_catalog(
@@ -6990,7 +6604,6 @@ mod tests {
     fn a_token_read_before_a_drop_is_not_kept_after_it() {
         let tokens = Mutex::new(Tokens::new());
         let read = || async {
-            // The workspace's token is replaced while the keychain is being read.
             lock_tokens(&tokens).forget("T1");
             Ok(Some("xoxp-old".to_owned()))
         };
@@ -7514,7 +7127,6 @@ mod tests {
     #[test]
     fn the_unread_replies_are_the_parents_count_less_those_read() {
         assert_eq!(unread_replies(true, Some(4500), 3999, false), 501);
-        // The linked reply was read on its own, so it is not unread.
         assert_eq!(unread_replies(true, Some(4500), 3999, true), 500);
     }
 
@@ -7648,7 +7260,6 @@ mod tests {
             line,
             "U1: 了解\n  \n  [対象のメッセージ]\n  U_BOSS: 期限は明日、プロジェクトは X"
         );
-        // Only the first line starts at the start of a line.
         assert!(line.lines().skip(1).all(|l| l.starts_with("  ")));
     }
 
@@ -7656,7 +7267,6 @@ mod tests {
     fn every_kind_of_line_break_is_indented_and_the_ends_are_trimmed() {
         let m = msg("1.1", "U1", "\n a\r\nb\rc\n\n");
         assert_eq!(message_line(&m), "U1: a\n  b\n  c");
-        // The separators a reader may take for a line break too.
         let m = msg(
             "1.1",
             "U1",
@@ -7688,7 +7298,6 @@ mod tests {
         )
         .unwrap();
         assert!(with_parent.has_first);
-        // A blank parent that is the linked message is still the first line.
         let blank_target = thread_of(&read, &[], "1.1", 0, &|_| None).unwrap();
         assert!(blank_target.has_first);
     }
@@ -7696,7 +7305,6 @@ mod tests {
     #[test]
     fn a_linked_reply_read_alone_leaves_nothing_unread_when_the_count_says_so() {
         assert_eq!(unread_replies(true, Some(4001), 4000, true), 0);
-        // Without a total, or with the total not reached, there is something unread.
         assert_eq!(unread_replies(true, None, 4000, true), 1);
         assert_eq!(unread_replies(true, Some(4003), 4000, true), 2);
     }
@@ -7723,7 +7331,6 @@ mod tests {
         );
         let ts: Vec<_> = read.iter().map(|m| m["ts"].as_str().unwrap()).collect();
         assert_eq!(ts, ["1.1", "1.2", "1.3"]);
-        // The count of replies read is the pages' messages less the parent.
         assert_eq!(read.len() - 1, 2);
     }
 
@@ -7740,7 +7347,6 @@ mod tests {
             read[0],
             json!({"ts": "1.1", "user": "U1", "text": "p", "reply_count": 3})
         );
-        // A page that is not a list adds nothing.
         add_page(&mut read, &mut seen, &json!(null), slim);
         assert_eq!(read.len(), 1);
     }
@@ -7789,7 +7395,6 @@ mod tests {
         let hidden = HashSet::from(["C4".to_owned()]);
         let unread = HashMap::from([("G2".to_owned(), 3), ("C3".to_owned(), 1)]);
         let side = side_channels(&list, &hidden, &unread);
-        // Either case sorts together, and the same name goes by the ID; the hidden channel is not there.
         assert_eq!(
             side.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(),
             ["C3", "C5", "G2", "C1"]
@@ -7800,7 +7405,6 @@ mod tests {
             ("Ops", true, 3)
         );
         assert!(side.iter().filter(|c| c.id != "G2").all(|c| !c.private));
-        // A channel with no count is read.
         assert_eq!(side[3].unread, 0);
         assert_eq!(side_channels(&[], &hidden, &unread), vec![]);
     }
@@ -7824,7 +7428,6 @@ mod tests {
         };
         let threads = vec![thread("C2", 2, false), thread("C3", 7, true)];
         let counts = unread_by_channel("T1", &held, &threads, |m| m.ts != "4.1");
-        // The read message and the other workspace's are not counted; a thread that cannot be counted counts 1.
         assert_eq!(
             counts,
             HashMap::from([
@@ -7844,7 +7447,6 @@ mod tests {
             .into_iter()
             .map(|(id, at)| (id.to_owned(), (at, Vec::new())))
             .collect();
-        // C2 and C5 were never read (in the list's order), then C3 (300 s ago), C4 and C1.
         assert_eq!(
             ids(&choose_channels(&list, &history, 5)),
             ["C2", "C5", "C3", "C4", "C1"]
@@ -7854,7 +7456,6 @@ mod tests {
             ["C2", "C5", "C3"]
         );
         assert!(choose_channels(&list, &history, 0).is_empty());
-        // Past the budget, every channel is reached in turn.
         let many: Vec<Channel> = (0..100).map(|n| channel(&format!("C{n}"))).collect();
         let mut history = History::new();
         let mut round = |at: Instant| {
@@ -7882,12 +7483,10 @@ mod tests {
         .collect();
         let read = HashMap::from([("C2".to_owned(), vec![raw("C2", "2.1")])]);
         let next = next_history(&list, history, read, now);
-        // C1 keeps its messages and its time, C2 is new, C9 left the workspace, and C3 was never read.
         assert_eq!(next.get("C1"), Some(&(before, vec![raw("C1", "1.1")])));
         assert_eq!(next.get("C2"), Some(&(now, vec![raw("C2", "2.1")])));
         assert!(!next.contains_key("C9"));
         assert_eq!(pending_channels(&list, &next), 1);
-        // A channel read with no message is read all the same.
         let none = next_history(
             &list,
             History::new(),
@@ -7912,7 +7511,6 @@ mod tests {
             Instant::now(),
             &HashSet::new(),
         );
-        // A round in which nothing could be read changes nothing.
         let next = next_history(&list, cache.team_history("T1"), HashMap::new(), now);
         cache.replace_history("T1", next, Instant::now(), &HashSet::new());
         let mut ts: Vec<String> = cache
@@ -7942,11 +7540,9 @@ mod tests {
             Instant::now(),
             &HashSet::new(),
         );
-        // A full read begins: it copies the history, and reads for a while.
         let started = Instant::now();
         let copy = cache.team_history("T1");
         std::thread::sleep(Duration::from_millis(5));
-        // Meanwhile events are read: C1 gets a new message, C3 had never been read, C4 is no longer in the list.
         cache.put_channel_history(
             "T1",
             "C1",
@@ -7955,7 +7551,6 @@ mod tests {
         );
         cache.put_channel_history("T1", "C3", vec![raw("C3", "3.1")], Instant::now());
         cache.put_channel_history("T1", "C4", vec![raw("C4", "4.1")], Instant::now());
-        // The full read ends with a result fetched before the events: C2 is new, C1 is as it was.
         let fresh = HashMap::from([
             ("C1".to_owned(), vec![raw("C1", "1.1")]),
             ("C2".to_owned(), vec![raw("C2", "2.2")]),
@@ -7969,9 +7564,7 @@ mod tests {
             .map(|m| m.ts)
             .collect();
         ts.sort();
-        // C1 and C3 keep what the events read; C2 takes the full read's; C4 is dropped as before.
         assert_eq!(ts, ["1.1", "1.2", "2.2", "3.1"]);
-        // C3 was read by an event, so no channel of the list is left to read: counted from the history kept, not from the full read's own.
         assert_eq!(pending_channels(&list, &cache.team_history("T1")), 0);
     }
 
@@ -7982,7 +7575,6 @@ mod tests {
         std::thread::sleep(Duration::from_millis(5));
         let started = Instant::now();
         std::thread::sleep(Duration::from_millis(5));
-        // The event's call began before the full read did, and its answer was written after.
         cache.put_channel_history("T1", "C1", vec![raw("C1", "1.1")], fetched);
         let list = vec![channel("C1")];
         let fresh = HashMap::from([("C1".to_owned(), vec![raw("C1", "1.2")])]);
@@ -8036,7 +7628,6 @@ mod tests {
             vec![raw("C1", "1.2"), raw("C1", "1.3")],
             Instant::now(),
         );
-        // A channel that was never read comes in with it.
         cache.put_channel_history("T1", "C3", vec![raw("C3", "3.1")], Instant::now());
         let mut ts: Vec<String> = cache
             .team_messages("T1")
@@ -8064,7 +7655,6 @@ mod tests {
         cache.limit("T1", Duration::from_secs(60));
         assert!(cache.rate_limited("T1"));
         assert!(!cache.rate_limited("T2"));
-        // A shorter limit does not shorten the wait.
         cache.limit("T1", Duration::ZERO);
         assert!(cache.rate_limited("T1"));
         cache.forget("T1");
@@ -8096,7 +7686,6 @@ mod tests {
         let read = Some("1700000000.000100");
         assert!(is_unread("1700000000.000101", read, Some("U2"), Some("U1")));
         assert!(is_unread("1700000001.000000", read, None, None));
-        // The same position, and an earlier one, are read.
         assert!(!is_unread(
             "1700000000.000100",
             read,
@@ -8134,9 +7723,7 @@ mod tests {
             Some("U1"),
             Some("U1")
         ));
-        // Who the user is may not be known yet; a sender is not then taken for them.
         assert!(is_unread("1700000009.000000", read, Some("U1"), None));
-        // A message of a bot has no user.
         assert!(is_unread("1700000009.000000", read, None, Some("U1")));
         assert!(!is_unread(
             "1700000009.000000",
@@ -8179,7 +7766,6 @@ mod tests {
     fn at_most_ten_unread_of_a_channel_are_listed_each_the_newest_and_newest_first_and_read_ones_are_not(
     ) {
         let all = messages_newest_first(60);
-        // The newest 30 are unread, the rest are read.
         let chosen = select_timeline(all, |m| secs(m) > 30);
         let order: Vec<usize> = chosen.iter().map(secs).collect();
         assert_eq!(order, (51..=60).rev().collect::<Vec<_>>());
@@ -8188,7 +7774,6 @@ mod tests {
 
     #[test]
     fn the_limit_is_for_each_channel_and_there_is_none_over_all_of_them() {
-        // Three channels of 12 messages each, interleaved newest first: C1 at 36, C2 at 35, C3 at 34, C1 at 33 ...
         let all: Vec<Raw> = (1..=36)
             .rev()
             .map(|i| raw(&format!("C{}", 3 - (36 - i) % 3), &format!("{i}.000000")))
@@ -8199,11 +7784,9 @@ mod tests {
             let of: Vec<&Raw> = chosen.iter().filter(|m| m.channel == channel).collect();
             assert_eq!(of.len(), UNREAD_PER_CHANNEL, "{channel}");
         }
-        // Still newest first over all of them, and each channel's newest are the ones kept.
         let times: Vec<u64> = chosen.iter().map(|m| ts_key(&m.ts).0).collect();
         assert!(times.windows(2).all(|w| w[0] > w[1]));
         assert_eq!(times.last(), Some(&7));
-        // Another workspace's channel of the same ID is its own channel.
         let mut other: Vec<Raw> = messages_newest_first(12);
         for m in &mut other {
             m.team_id = "T2".into();
@@ -8248,8 +7831,6 @@ mod tests {
     fn the_info_calls_go_first_to_channels_that_may_be_unread_then_to_the_rest_each_oldest_asked_first(
     ) {
         let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        // C1: no position known, never asked. C2: position behind the newest message, asked recently. C3: position known and level with the newest, never asked.
-        // C4: no position known, asked long ago. C5: behind, never asked. C6: level, asked long ago.
         let list = candidates(&[
             ("C1", "5.1", None, None),
             ("C2", "5.1", Some("4.1"), Some(10)),
@@ -8262,7 +7843,6 @@ mod tests {
             choose_info_channels(&list, 10),
             ids(&["C1", "C5", "C4", "C2", "C3", "C6"])
         );
-        // The budget cuts from the end of that order: the channels that may be unread come before the rest, which gets what is left.
         assert_eq!(
             choose_info_channels(&list, 4),
             ids(&["C1", "C5", "C4", "C2"])
@@ -8277,7 +7857,6 @@ mod tests {
     #[test]
     fn a_channel_that_gives_no_position_does_not_keep_the_front_once_it_was_asked() {
         let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        // C1 and C2 never gave a position; C1 was asked a moment ago, C2 long ago, C3 never. With a budget of 1 the one asked longest ago, or never, goes.
         let list = candidates(&[
             ("C1", "5.1", None, Some(1)),
             ("C2", "5.1", None, Some(300)),
@@ -8285,7 +7864,6 @@ mod tests {
         ]);
         assert_eq!(choose_info_channels(&list, 1), ids(&["C3"]));
         assert_eq!(choose_info_channels(&list, 2), ids(&["C3", "C2"]));
-        // A position that is the same number written differently is level, not behind.
         let level = candidates(&[
             ("C1", "5.000100", Some("5.000100"), None),
             ("C2", "5.000100", None, Some(5)),
@@ -8301,7 +7879,6 @@ mod tests {
         cache.note_info_asked("T1", "C1");
         cache.note_info_asked("T2", "C9");
         assert_eq!(cache.info_asked_at("T1").len(), 1);
-        // Asked, and no position came: the channel is still asked about, and has no position.
         assert_eq!(cache.last_read("T1", "C1"), None);
         cache.forget("T1");
         assert!(cache.info_asked_at("T1").is_empty());
@@ -8315,7 +7892,6 @@ mod tests {
         std::thread::sleep(Duration::from_millis(5));
         cache.put_last_read("T1", "C1", "1700000000.000100");
         assert!(cache.advance_last_read("T1", "C1", "1700000009.000000"));
-        // The call began before the message was opened: its answer (the old position) is dropped.
         cache.put_last_read_started("T1", "C1", "1700000000.000100", before);
         assert_eq!(
             cache.last_read("T1", "C1").as_deref(),
@@ -8328,7 +7904,6 @@ mod tests {
             cache.last_read("T1", "C1").as_deref(),
             Some("1700000002.000000")
         );
-        // With nothing kept yet, an answer is taken whenever the call began.
         cache.put_last_read_started("T1", "C2", "1700000001.000000", before);
         assert_eq!(
             cache.last_read("T1", "C2").as_deref(),
@@ -8337,7 +7912,6 @@ mod tests {
     }
 
     impl TimelineCache {
-        /// Keeps `ts` as the channel's position as Slack's answer of now.
         fn put_last_read(&self, team_id: &str, channel: &str, ts: &str) {
             self.put_last_read_started(team_id, channel, ts, Instant::now());
         }
@@ -8363,7 +7937,6 @@ mod tests {
         assert_eq!(list, [hidden("T1", "C1"), hidden("T2", "C1")]);
         let list = with_hidden(list, hidden("T1", "C9"));
         assert_eq!(list.last(), Some(&hidden("T1", "C9")));
-        // A channel that is hidden already is not listed twice.
         assert_eq!(with_hidden(list.clone(), hidden("T1", "C1")), list);
         let list = without_hidden(list, "T1", "C1");
         assert_eq!(list, [hidden("T2", "C1"), hidden("T1", "C9")]);
@@ -8387,14 +7960,11 @@ mod tests {
             &hidden_ids,
         );
         assert_eq!(ids(&list), ["C1", "C3"]);
-        // Nothing asks about it: it is not among the channels chosen, even with a budget to spare...
         assert_eq!(
             ids(&choose_channels(&list, &History::new(), 10)),
             ["C1", "C3"]
         );
-        // ...it is not counted as a channel no read has reached...
         assert_eq!(pending_channels(&list, &History::new()), 2);
-        // ...and the messages a read kept before it was hidden drop out of the history.
         let now = Instant::now();
         let history = next_history(
             &list,
@@ -8418,7 +7988,6 @@ mod tests {
         assert_eq!(count_unread(&shown, |_| true), 2);
         assert_eq!(count_unread(&shown, |m| m.team_id == "T2"), 1);
         assert_eq!(count_unread(&[], |_| true), 0);
-        // The count is the held messages, not the 20 the list shows.
         let many: Vec<Raw> = (0..30).map(|i| raw("C3", &format!("{i}.1"))).collect();
         assert_eq!(count_unread(&many, |_| true), 30);
     }
@@ -8445,13 +8014,11 @@ mod tests {
     {
         let cache = cache_with(30, 4);
         let workspaces = vec![workspace("T1", "https://one.slack.com/")];
-        // C1: the newest 25 of its 30 are unread; C2 has no position known, so none of its 4 is unread.
         cache.put_last_read("T1", "C1", "1700000005.000000");
         let all = held_messages(&cache, &workspaces, &[]);
         assert_eq!(all.len(), 34);
         let picked = pick_timeline(&cache, all, &[], Vec::new());
         assert_eq!(picked.unread_total, 25);
-        // 10 of the 25 are listed, and no read one; the channel says it has all 25, and where its position is set to.
         assert_eq!(picked.top.len(), UNREAD_PER_CHANNEL);
         assert!(picked.top.iter().all(|r| r.raw.channel == "C1"));
         assert_eq!(picked.channels.len(), 1);
@@ -8486,14 +8053,12 @@ mod tests {
         assert_eq!(none.unread_total, 6);
         assert_eq!(none.messages.len(), 6);
         assert_eq!(none.unread_channels.len(), 2);
-        // C3 was never read, so it is pending; a notice of a workspace that is gone is not repeated.
         assert_eq!(none.pending_channels, 1);
         assert_eq!(none.failed, [failure("T1")]);
         let hidden = [hidden("T1", "C2"), hidden("T1", "C3")];
         let shown = cached_timeline(&cache, &channels, &workspaces, &hidden, &[], &[]);
         assert_eq!(shown.unread_total, 3);
         assert!(shown.messages.iter().all(|m| m.channel == "C1"));
-        // The hidden C3 is not pending any more.
         assert_eq!(shown.pending_channels, 0);
         assert_eq!(shown.refresh_secs, REFRESH_MIN_SECS);
         assert!(shown.messages.iter().all(|m| m.unread));
@@ -8509,7 +8074,6 @@ mod tests {
         assert!(list.watched.is_empty());
         assert_eq!((list.unread_total, list.pending_channels), (0, 0));
         assert_eq!(list.refresh_secs, REFRESH_MIN_SECS);
-        // Messages of a workspace that is not connected any more are not listed.
         let cache = cache_with(2, 0);
         assert!(cached_timeline(&cache, &channels, &[], &[], &[], &[])
             .messages
@@ -8567,7 +8131,6 @@ mod tests {
             list
         );
         let text = std::fs::read_to_string(dir.join(HIDDEN_FILE)).unwrap();
-        // Only the two IDs are stored.
         let value: Value = serde_json::from_str(&text).unwrap();
         assert_eq!(value["hidden"][0], json!({"teamId": "T1", "channel": "C1"}));
         assert!(!dir.join(format!("{HIDDEN_FILE}.tmp")).exists());
@@ -8629,7 +8192,6 @@ mod tests {
     fn last_read_is_kept_per_channel_moves_forward_only_and_goes_with_the_workspace() {
         let cache = TimelineCache::default();
         assert_eq!(cache.last_read("T1", "C1"), None);
-        // An unknown position is not advanced to a guess.
         assert!(!cache.advance_last_read("T1", "C1", "1700000000.000100"));
         assert_eq!(cache.last_read("T1", "C1"), None);
         cache.put_last_read("T1", "C1", "1700000000.000100");
@@ -8640,20 +8202,17 @@ mod tests {
             cache.last_read("T1", "C1").as_deref(),
             Some("1700000005.000000")
         );
-        // It never moves back, and the same position is no move.
         assert!(!cache.advance_last_read("T1", "C1", "1700000001.000000"));
         assert!(!cache.advance_last_read("T1", "C1", "1700000005.000000"));
         assert_eq!(
             cache.last_read("T1", "C1").as_deref(),
             Some("1700000005.000000")
         );
-        // What Slack says wins, also when the user marked the channel unread there.
         cache.put_last_read("T1", "C1", "1700000002.000000");
         assert_eq!(
             cache.last_read("T1", "C1").as_deref(),
             Some("1700000002.000000")
         );
-        // The other channel and the other workspace are untouched.
         assert_eq!(
             cache.last_read("T1", "C2").as_deref(),
             Some("1600000000.000000")
@@ -8698,7 +8257,6 @@ mod tests {
                 "reactions:write"
             ]
         );
-        // `emoji:read` and `reactions:write` are optional but the list does not warn of them (S-26, S-25).
         assert_eq!(
             missing_scopes(scopes, &TIMELINE_SCOPES),
             [
@@ -8715,7 +8273,6 @@ mod tests {
         );
         assert!(missing_scopes(&all, &OPTIONAL_SCOPES).is_empty());
         assert!(missing_scopes(&all, &TIMELINE_SCOPES).is_empty());
-        // The history scopes stay what a token must have; the write scopes are not among them.
         assert!(!HISTORY_SCOPES.contains(&"channels:write"));
         assert!(!HISTORY_SCOPES.contains(&"groups:write"));
         assert!(!HISTORY_SCOPES.contains(&"emoji:read"));
@@ -8746,7 +8303,6 @@ mod tests {
     fn the_wait_is_five_minutes_only_when_every_workspace_is_live_and_nothing_is_left_to_read() {
         assert_eq!(live_refresh_secs(REFRESH_MIN_SECS, true), 300);
         assert_eq!(live_refresh_secs(REFRESH_MIN_SECS, false), 120);
-        // Channels and threads still to read are read by this call, not by events.
         assert_eq!(live_refresh_secs(REFRESH_BUSY_SECS, true), 60);
         assert_eq!(live_refresh_secs(REFRESH_BUSY_SECS, false), 60);
     }
@@ -8762,13 +8318,11 @@ mod tests {
         };
         let rows = |entry: Option<&WatchEntry>| vec![watch_row(&w, entry, "g", &[], |_| false)];
         let unchecked = |rows: &[WatchRow]| unchecked_watch_rows(rows);
-        // Never checked, or checks that failed so far: pending, so the list is read sooner.
         assert_eq!(unchecked(&rows(None)), 1);
         assert_eq!(
             refresh_secs(0, 0, unchecked(&rows(None))),
             REFRESH_BUSY_SECS
         );
-        // Read, or known to be unreadable: the usual wait.
         assert_eq!(unchecked(&rows(Some(&entry))), 0);
         assert_eq!(unchecked(&rows(Some(&gone))), 0);
         assert_eq!(refresh_secs(0, 0, 0), REFRESH_MIN_SECS);
@@ -8797,7 +8351,6 @@ mod tests {
             assert_eq!(icon_url(Some(bad)), None, "{bad}");
         }
         assert_eq!(icon_url(None), None);
-        // A user and a bot of another host have no icon, and keep their names.
         let user = user_of(&json!({"user": {"name": "a", "profile": {"image_72": "https://evil.example/a.jpg", "image_48": "https://secure.gravatar.com/a.jpg"}}})).unwrap();
         assert_eq!(
             user.icon_url.as_deref(),
@@ -8826,7 +8379,6 @@ mod tests {
             token_text("https://a.example/x", &nobody),
             "https://a.example/x"
         );
-        // Only a web address is kept beside the label.
         assert_eq!(token_text("mailto:a@example.com|mail", &nobody), "mail");
     }
 
@@ -8870,12 +8422,9 @@ mod tests {
             assert!(emojis::get_by_shortcode(name).is_none(), "{name}");
             assert_eq!(emojify(&format!(":{name}:")), emoji, "{name}");
         }
-        // The skin tone goes the same way.
         assert_eq!(emojify(":man-bowing::skin-tone-3:"), "🙇🏼‍♂️");
         assert_eq!(emojify(":woman-shrugging::skin-tone-6:"), "🤷🏿‍♀️");
-        // A flag has no skin tone: the base emoji, and the code does not stay.
         assert_eq!(emojify(":flag-jp::skin-tone-3:"), "🇯🇵");
-        // A custom emoji is not in the table.
         assert_eq!(emojify(":my-team-logo:"), ":my-team-logo:");
     }
 
@@ -8895,7 +8444,6 @@ mod tests {
     fn an_unknown_code_stays_as_it_is() {
         assert_eq!(emojify(":partyparrot:"), ":partyparrot:");
         assert_eq!(emojify("a :custom_one: b :tada:"), "a :custom_one: b 🎉");
-        // A code is no code after a letter or a digit, so the one that follows an unknown name stays too.
         assert_eq!(emojify(":unknown:tada:"), ":unknown:tada:");
     }
 
@@ -8904,11 +8452,8 @@ mod tests {
         assert_eq!(emojify(":+1::skin-tone-2:"), "👍🏻");
         assert_eq!(emojify(":wave::skin-tone-4:"), "👋🏽");
         assert_eq!(emojify(":+1::skin-tone-6:"), "👍🏿");
-        // An emoji with no skin tone gets the base emoji, and the code does not stay.
         assert_eq!(emojify(":tada::skin-tone-3:"), "🎉");
-        // The code of an unknown emoji and a code with no emoji before it stay.
         assert_eq!(emojify(":nope::skin-tone-3:"), ":nope::skin-tone-3:");
-        // A tone that Slack does not have is not a tone.
         assert_eq!(emojify(":+1::skin-tone-7:"), "👍:skin-tone-7:");
     }
 
@@ -8921,10 +8466,8 @@ mod tests {
         );
         assert_eq!(text("`:tada:` :tada:"), "`:tada:` 🎉");
         assert_eq!(text("```\n:tada:\n``` :tada:"), "```\n:tada:\n``` 🎉");
-        // A mark with no partner is text, and the rest is converted.
         assert_eq!(text("`:tada:"), "`🎉");
         assert_eq!(text("```:tada:"), "```🎉");
-        // The scheme is the word before `://`, so text before it is converted.
         assert_eq!(
             text(":tada:https://a.example/:tada:"),
             "🎉https://a.example/:tada:"
@@ -8934,7 +8477,6 @@ mod tests {
     #[test]
     fn a_code_that_holds_a_token_is_still_a_code() {
         let nobody = |_: &str| None;
-        // The code is found in the whole text, not in the pieces between the `<…>`.
         assert_eq!(
             plain_text("```\n<https://a.example>\n:tada:\n```", &nobody),
             "```\nhttps://a.example\n:tada:\n```"
@@ -8943,7 +8485,6 @@ mod tests {
             plain_text("`<@U1>` :tada: `x` &lt;:tada:&gt;", &nobody),
             "`@不明` 🎉 `x` <🎉>"
         );
-        // An escaped character inside a code is undone, and its codes stay.
         assert_eq!(plain_text("`&lt;:tada:&gt;`", &nobody), "`<:tada:>`");
     }
 
@@ -8964,7 +8505,6 @@ mod tests {
         assert_eq!(emojify("::"), "::");
         assert_eq!(emojify(": :"), ": :");
         assert_eq!(emojify("日本語:tada:です"), "日本語🎉です");
-        // After an ASCII letter or digit it is no code.
         assert_eq!(emojify("00:ab:cd:ef"), "00:ab:cd:ef");
         assert_eq!(emojify("host:id:123"), "host:id:123");
         assert_eq!(emojify("ok:tada: 1:fire:"), "ok:tada: 1:fire:");
@@ -8999,7 +8539,6 @@ mod tests {
         assert_eq!(spans.len(), 2);
         assert!(spans[0].bold && spans[0].text == "hi");
         assert_eq!(spans[1].text, " @Alice a_b_c");
-        // A message posted with `mrkdwn: false` shows its marks as they are.
         let off = message(json!({"mrkdwn": false}));
         let slack_mrkdwn::RichBlock::Paragraph { spans } = &off.rich[0] else {
             panic!("a paragraph")
@@ -9007,7 +8546,6 @@ mod tests {
         assert_eq!(spans.len(), 1);
         assert!(!spans[0].bold);
         assert_eq!(spans[0].text, "*hi* @Alice a_b_c");
-        // A link to a message that an attachment of the same message unfurls is a link labeled "メッセージ", in the thread and in a row; what goes to Claude stays on the text.
         let url = "https://one.slack.com/archives/C1/p123";
         let shared = message(json!({
             "text": format!("see <{url}>"),
@@ -9047,7 +8585,6 @@ mod tests {
         let groups = |id: &str| (id == "S1").then(|| "design".to_owned());
         assert_eq!(token_text("!subteam^S1", &groups), "@design");
         assert_eq!(token_text("!subteam^S2", &groups), "@不明");
-        // A label is what Slack drew, and is kept as it is.
         assert_eq!(token_text("!subteam^S1|@old-name", &groups), "@old-name");
         assert_eq!(
             plain_text("hi <!subteam^S1> and <!subteam^S2> and <@S1>", &groups),
@@ -9087,7 +8624,6 @@ mod tests {
         );
         assert_eq!(cache.name_of("T1", "S1").as_deref(), Some("design"));
         assert_eq!(cache.name_of("T1", "U1").as_deref(), Some("Alice"));
-        // The groups of another workspace, and a group Slack could not list, name nobody.
         assert_eq!(cache.name_of("T2", "S1"), None);
         cache.put_groups("T1", None);
         assert_eq!(cache.name_of("T1", "S1"), None);
@@ -9117,7 +8653,6 @@ mod tests {
         assert!(!lacks_usergroups_read(None));
     }
 
-    /// Answers one request on a local port with `body` as a Slack JSON reply; returns the address and the request it got.
     fn serve_reply(body: &'static str) -> (String, std::thread::JoinHandle<String>) {
         use std::io::{Read, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -9179,7 +8714,6 @@ mod tests {
             plain_text("<!subteam^S1>", &|id| cache.name_of("T1", id)),
             "@不明"
         );
-        // The answer is kept as a miss, so the next read does not ask at once.
         assert!(!cache.needs_groups("T1"));
         // A token whose scopes are known to lack it is not asked at all: nothing listens at this address.
         let cache = Arc::new(TimelineCache::default());
@@ -9192,7 +8726,6 @@ mod tests {
     fn the_users_to_ask_about_are_chosen_after_the_cached_ones_are_left_out() {
         let cache = TimelineCache::default();
         let users: Vec<String> = (0..USER_LOOKUPS + 5).map(|i| format!("U{i}")).collect();
-        // The first USER_LOOKUPS are known already: the ones past them are the ones to ask about.
         for user in &users[..USER_LOOKUPS] {
             cache.put_user(
                 "T1",
@@ -9205,7 +8738,6 @@ mod tests {
         }
         let asked = needing_lookup(users.iter(), |u| cache.needs_lookup("T1", u), USER_LOOKUPS);
         assert_eq!(asked, users[USER_LOOKUPS..].iter().collect::<Vec<_>>());
-        // At most `max` are chosen.
         assert_eq!(needing_lookup(0..10, |_| true, 3), [0, 1, 2]);
     }
 
@@ -9264,7 +8796,6 @@ mod tests {
     fn a_thread_is_watched_once_let_go_with_its_seen_ts_and_goes_with_its_workspace() {
         let one = watched("T1", "C1", "10.1", "12.1");
         let list = with_watched(Vec::new(), one.clone());
-        // Watching it again keeps the position it had.
         let list = with_watched(list, watched("T1", "C1", "10.1", "20.1"));
         let list = with_watched(list, watched("T2", "C1", "10.1", "10.1"));
         assert_eq!(list.len(), 2);
@@ -9397,11 +8928,9 @@ mod tests {
         assert_eq!((parent.text.as_str(), parent.reply_count), ("start", 3));
         assert_eq!(parent.thread_ts, None);
         assert_eq!(parent.channel_name, "name C1");
-        // The user's own reply is not new to them.
         assert_eq!(replies, ["12.000001", "15.000001"]);
         assert_eq!(latest_reply.as_deref(), Some("15.000001"));
         assert!(!truncated);
-        // Without the user's ID known every reply counts.
         let WatchRead::Thread { replies, .. } =
             watch_read_of(&replies_answer(), "T1", &channel("C1"), "10.000001", None)
         else {
@@ -9421,7 +8950,6 @@ mod tests {
             panic!("unreadable");
         };
         assert_eq!(latest_reply.as_deref(), Some("99.000001"));
-        // No field: the newest reply read, the user's own included.
         answer["messages"][0]
             .as_object_mut()
             .unwrap()
@@ -9433,7 +8961,6 @@ mod tests {
             panic!("unreadable");
         };
         assert_eq!(latest_reply.as_deref(), Some("13.000001"));
-        // A thread with no reply.
         let alone = json!({"messages": [{"type": "message", "user": "U1", "text": "x", "ts": "10.000001"}]});
         let WatchRead::Thread {
             replies,
@@ -9512,7 +9039,6 @@ mod tests {
         assert_eq!(pending.mark.status, WatchStatus::Pending);
         assert_eq!(pending.raw.ts, "10.000001");
         assert!(pending.raw.text.is_empty());
-        // A failed check that never read the thread is pending too.
         let failed = WatchEntry {
             checked: Instant::now(),
             read: None,
@@ -9537,7 +9063,6 @@ mod tests {
                 unread_to: None
             }
         );
-        // No message, so nothing is unread.
         assert!(!row.unread);
     }
 
@@ -9575,7 +9100,6 @@ mod tests {
         ];
         let rows = watch_rows(&cache, &channels, &workspaces, &list, &[]);
         let order: Vec<_> = rows.iter().map(|r| r.raw.ts.as_str()).collect();
-        // 11 has a reply at 30; 12 was never read (pending); 10 is quiet. T2 is not connected.
         assert_eq!(order, ["11.000001", "12.000001", "10.000001"]);
         assert_eq!(rows[0].mark.new_replies, 1);
         assert_eq!(rows[0].raw.channel_name, "name C1");
@@ -9624,7 +9148,6 @@ mod tests {
         cache.limit_replies("T1", Duration::from_secs(60));
         assert!(cache.replies_limited("T1"));
         assert!(!cache.replies_limited("T2"));
-        // Not the history stop, nor the info stop.
         assert!(!cache.rate_limited("T1"));
         assert!(!cache.info_limited("T1"));
         cache.forget("T1");
@@ -9644,7 +9167,6 @@ mod tests {
             raw("C2", "16.1"),
             other,
         ];
-        // The newest of C1 is read; C3 is read. C1's unread one is the older 18.1.
         let unread = |m: &Raw| m.team_id == "T2" || m.ts == "18.1" || m.channel == "C2";
         let channel = |team: &str, id: &str, messages: u32, to: Option<&str>| UnreadChannel {
             team_id: team.to_owned(),
@@ -9661,13 +9183,11 @@ mod tests {
                 channel("T2", "C1", 1, Some("30.1")),
             ]
         );
-        // Several unread ones of a channel: the newest, as a number.
         let several = vec![raw("C1", "9.1"), raw("C1", "10.1"), raw("C1", "8.1")];
         assert_eq!(
             unread_channels(&several, &[], &[], |_| true),
             [channel("T1", "C1", 3, Some("10.1"))]
         );
-        // A message of a watched thread is not in the count, but the position still goes to it when it is the newest.
         let list = [watched("T1", "C1", "10.1", "10.1")];
         assert_eq!(
             unread_channels(&several, &list, &[], |_| true),
@@ -9712,7 +9232,6 @@ mod tests {
         assert_eq!(picked.unread_total, 4);
         assert_eq!(picked.top.len(), 3);
         assert!(picked.top.iter().all(|r| r.raw.ts != ts));
-        // The channel's position goes to its newest unread message, a watched thread's included, and its count leaves the watched one out.
         assert_eq!(picked.channels.len(), 1);
         assert_eq!(picked.channels[0].messages, 3);
         assert_eq!(picked.channels[0].to.as_deref(), Some("1700000004.000000"));
@@ -9737,7 +9256,6 @@ mod tests {
         );
         assert_eq!(out.unread_channels.len(), 1);
         assert_eq!(out.unread_total, 3);
-        // A thread of a channel kept off the list stays in the watch section.
         let out = cached_timeline(
             &cache,
             &channels,
@@ -9782,7 +9300,6 @@ mod tests {
     fn new_replies_that_cannot_be_counted_are_marked_when_the_thread_is_longer_than_the_page_and_its_newest_reply_is_after_the_seen_one(
     ) {
         let w = watched("T1", "C1", "10.000001", "11.000001");
-        // The page holds one reply after the seen one, but the thread goes on and its newest reply is later: no number.
         let row = watch_row(
             &w,
             Some(&long_thread_entry(true, "50.000001")),
@@ -9791,7 +9308,6 @@ mod tests {
             |_| false,
         );
         assert_eq!((row.mark.new_replies, row.mark.uncounted), (0, true));
-        // The newest reply is not after the seen one: nothing is new.
         let seen = watched("T1", "C1", "10.000001", "50.000001");
         let row = watch_row(
             &seen,
@@ -9801,7 +9317,6 @@ mod tests {
             |_| false,
         );
         assert_eq!((row.mark.new_replies, row.mark.uncounted), (0, false));
-        // A thread that fits the page is counted.
         let row = watch_row(
             &w,
             Some(&long_thread_entry(false, "50.000001")),
@@ -9826,24 +9341,20 @@ mod tests {
             raw("C2", "30.000001"),
         ];
         let parent = raw("C1", "10.000001");
-        // Every message is unread: the newest of this thread's, not of the channel.
         assert_eq!(
             thread_unread_to(&w, Some(&parent), &held, |_| true).as_deref(),
             Some("14.000001")
         );
-        // Only the thread's own message is unread.
         assert_eq!(
             thread_unread_to(&w, Some(&parent), &held, |m| m.ts == "10.000001").as_deref(),
             Some("10.000001")
         );
         assert_eq!(thread_unread_to(&w, Some(&parent), &held, |_| false), None);
         assert_eq!(thread_unread_to(&w, None, &[], |_| true), None);
-        // The row carries it: an unread reply sent to the channel counts though the thread's own message is read.
         let entry = thread_entry(parent, &[], None);
         let row = watch_row(&w, Some(&entry), "g", &held, |m| m.ts == "14.000001");
         assert!(!row.unread);
         assert_eq!(row.mark.unread_to.as_deref(), Some("14.000001"));
-        // A thread that cannot be read has nothing to move.
         let gone = WatchEntry {
             checked: Instant::now(),
             read: Some(WatchRead::Unreadable),
@@ -9875,13 +9386,10 @@ mod tests {
             Some("12.000001")
         );
         assert_eq!(seen_target(None, None), None);
-        // It is only a target: `with_seen` moves the saved position forward and never back.
         let list = vec![watched("T1", "C1", "10.000001", "20.000001")];
         let (_, moved) = with_seen(list, &key("T1", "C1", "10.000001"), "12.000001");
         assert!(!moved);
     }
-
-    // S-14: unread replies.
 
     fn thread_page(head: Value, replies: Value) -> Value {
         let mut messages = vec![head];
@@ -10040,7 +9548,6 @@ mod tests {
         assert_eq!(seen.replies.len(), 1);
         assert_eq!(seen.replies[0].ts, "10.000002");
         assert_eq!(thread_unread(&read, Some("10.000002")), None);
-        // A local position behind Slack's changes nothing.
         let read = read_of(&thread_page(
             subscribed("10.000001"),
             json!([reply("9.500000", "U1"), reply("10.000002", "U2")]),
@@ -10060,7 +9567,6 @@ mod tests {
         assert_eq!(found.count, 0);
         assert_eq!(found.share(), 1);
         assert_eq!(found.newest, "14.000001");
-        // The replies read are still there to draw.
         assert_eq!(found.replies.len(), 1);
         assert_eq!(thread_unread(&read, Some("14.000001")), None);
     }
@@ -10117,11 +9623,9 @@ mod tests {
                 .map(|(k, _)| k.2)
                 .collect()
         };
-        // 7.1 was checked just now and nothing is new, so it waits.
         assert_eq!(order(20), ["6.1", "8.1", "5.1", "4.1", "3.1", "2.1", "1.1"]);
         assert_eq!(order(3), ["6.1", "8.1", "5.1"]);
         assert!(order(0).is_empty());
-        // What history said goes with the call.
         assert_eq!(choose_thread_checks(&list[3..4], 1, now)[0].1, 2);
     }
 
@@ -10132,7 +9636,6 @@ mod tests {
         let at = |after: Duration| choose_thread_checks(&list, 20, checked + after).len();
         assert_eq!(at(THREAD_RECHECK - Duration::from_secs(1)), 0);
         assert_eq!(at(THREAD_RECHECK), 1);
-        // A thread that changed or has unread replies is not held back.
         let busy = [
             candidate("2.1", 2, Some(1), Some(checked), false),
             candidate("3.1", 1, Some(1), Some(checked), true),
@@ -10173,7 +9676,6 @@ mod tests {
             unread_read("T1", "C5", "14.000001", &["24.000001"]),
             unread_read("T2", "C1", "15.000001", &["25.000001"]),
         ]);
-        // C4 is not a channel the user is in any more; T2 is not connected.
         let channels = channels_of_t1(&["C1", "C2", "C3", "C5"]);
         let workspaces = vec![workspace("T1", "https://one.slack.com/")];
         let found = unread_threads(
@@ -10192,9 +9694,7 @@ mod tests {
     #[test]
     fn a_row_is_sorted_by_the_newest_of_its_own_unread_message_and_its_unread_replies() {
         let cache = threads_with(vec![
-            // Its parent is unread and held, and the reply is the newest of all.
             unread_read("T1", "C1", "10.000001", &["40.000001"]),
-            // Its parent is read and left the held messages: the saved one draws the row.
             unread_read("T1", "C2", "5.000001", &["25.000001"]),
         ]);
         let channels = channels_of_t1(&["C1", "C2", "C3"]);
@@ -10221,10 +9721,8 @@ mod tests {
                 ("C3", "20.000001", true),
             ]
         );
-        // A parent that is held is drawn from what history said last.
         assert_eq!(picked.top[0].raw.reply_count, 9);
         assert_eq!(picked.top[2].raw.reply_count, 1);
-        // The badge adds the replies; the channels list their threads to see.
         assert_eq!(picked.unread_total, 3 + 2);
         let threads_of = |channel: &str| {
             picked
@@ -10252,7 +9750,6 @@ mod tests {
                 .collect(),
         );
         let picked = pick_timeline(&cache, all, &[], threads);
-        // C1's thread, and the newest 10 of C2's 25 (the thread of C1 does not count against C2).
         assert_eq!(picked.top.len(), 1 + UNREAD_PER_CHANNEL);
         assert_eq!(picked.top[0].raw.channel, "C1");
         assert_eq!(picked.top[1].raw.ts, "34.000001");
@@ -10312,7 +9809,6 @@ mod tests {
         let spans = serde_json::to_value(&replies.replies[0].rich).unwrap();
         assert_eq!(spans[0]["spans"][0]["text"], "bold");
         assert_eq!(spans[0]["spans"][0]["bold"], true);
-        // The mention is a link to the profile in the row's workspace (S-12).
         assert_eq!(spans[0]["spans"][1]["text"], " ");
         assert_eq!(spans[0]["spans"][2]["text"], "@Carol");
         assert_eq!(
@@ -10322,13 +9818,11 @@ mod tests {
         assert_eq!(out.unread_channels[0].threads.len(), 1);
         assert_eq!(out.unread_total, 2);
         assert!(out.watched.iter().all(|m| m.unread_replies.is_none()));
-        // Seen up to the newest: the row goes, and so does its share of the badge.
         let seen = [watched("T1", "C1", "10.000001", "21.000001")];
         let out = cached_timeline(&cache, &channels, &workspaces, &[], &list, &seen);
         assert!(out.messages.is_empty());
         assert_eq!(out.unread_total, 0);
         assert!(out.unread_channels.is_empty());
-        // A hidden channel has none of it.
         let out = cached_timeline(
             &cache,
             &channels,
@@ -10377,9 +9871,7 @@ mod tests {
             keys,
             [("10.000001", 2, false, false), ("5.000001", 1, true, true)]
         );
-        // The first pass is what the short wait is for.
         assert_eq!(never_checked_threads(&found), 1);
-        // What is neither held nor unread is forgotten.
         cache.prune_threads(&found.iter().map(|c| c.key.clone()).collect::<Vec<_>>());
         assert!(cache.thread_entry(&key("T1", "C1", "6.000001")).is_none());
         assert!(cache.thread_entry(&key("T1", "C1", "5.000001")).is_some());
@@ -10389,7 +9881,6 @@ mod tests {
     fn a_failed_check_keeps_what_was_found_and_an_unreadable_thread_drops_it() {
         let cache = TimelineCache::default();
         let k = key("T1", "C1", "10.000001");
-        // A first check that failed is a check: the thread does not keep the front.
         cache.record_thread_failure(k.clone());
         let entry = cache.thread_entry(&k).unwrap();
         assert_eq!((entry.reply_count, entry.read.is_none()), (None, true));
@@ -10419,7 +9910,6 @@ mod tests {
         let (list, moved) = with_thread_seen(list, &[(k, "100.000001".to_owned())]);
         assert!(moved);
         assert_eq!(list[0].seen_ts, "100.000001");
-        // Above the cap, the ones seen longest ago go, compared as numbers.
         let many: Vec<Watched> = (0..THREAD_SEEN_MAX)
             .map(|i| {
                 watched(
@@ -10459,7 +9949,6 @@ mod tests {
         .unwrap();
         let list = clean_seen(load_list(&dir, THREAD_SEEN_FILE, THREAD_SEEN_KEY).unwrap());
         assert_eq!(list, [watched("T1", "C1", "10.1", "12.1")]);
-        // A move through the file: IDs and timestamps only, under the key of the file.
         let moves = vec![
             (key("T1", "C1", "10.1"), "20.1".to_owned()),
             (key("T2", "C1", "10.1"), "20.1".to_owned()),
@@ -10477,20 +9966,15 @@ mod tests {
         let saved: Value =
             serde_json::from_str(&std::fs::read_to_string(dir.join(THREAD_SEEN_FILE)).unwrap())
                 .unwrap();
-        // The workspace that is not connected saved nothing.
         assert_eq!(
             saved["seen"],
             json!([{"teamId": "T1", "channel": "C1", "ts": "10.1", "seenTs": "20.1"}])
         );
-        // A file that cannot be read is an error, not an empty list to be written over.
         std::fs::write(dir.join(THREAD_SEEN_FILE), "{not json").unwrap();
         assert!(save_seen_moves(&dir, vec![(key("T1", "C1", "10.1"), "30.1".to_owned())]).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    // Part 1: what a row of the list draws.
-
-    /// A reply also sent to the channel (`thread_broadcast`) in the thread `9.000001`, with `extra` merged in.
     fn broadcast_reply(extra: Value) -> Value {
         let mut m = json!({"type": "message", "subtype": "thread_broadcast", "ts": "13.000001", "thread_ts": "9.000001", "user": "U1", "text": "done"});
         for (k, v) in extra.as_object().unwrap() {
@@ -10507,7 +9991,6 @@ mod tests {
     fn a_broadcast_reply_takes_its_parents_text_from_its_root() {
         let m =
             broadcast_reply(json!({"root": {"ts": "9.000001", "text": "<!here> release *now*"}}));
-        // The page has the parent too: the root is taken first.
         let page = [
             m.clone(),
             json!({"type": "message", "ts": "9.000001", "text": "from the page"}),
@@ -10527,7 +10010,6 @@ mod tests {
             json!({"type": "message", "ts": "9.000001", "text": "from the page"}),
         ];
         assert_eq!(parent_of(&m, &page), Some(Some("from the page".to_owned())));
-        // A root with a blank text is no root.
         let blank = broadcast_reply(json!({"root": {"ts": "9.000001", "text": "  "}}));
         assert_eq!(
             parent_of(&blank, &page),
@@ -10550,7 +10032,6 @@ mod tests {
     fn the_people_who_replied_are_the_first_five_valid_ids_once_each() {
         let ids = |v: Value| reply_users_of(&json!({ "reply_users": v }));
         assert_eq!(ids(json!(["U1", "U2"])), ["U1", "U2"]);
-        // More than Slack's five, a repeat, something that is no ID and a non-string: only the first five usable ones.
         assert_eq!(
             ids(json!([
                 "U1", "U1", "bad id", 7, "U2", "U3", "U4", "U5", "U6", "U7"
@@ -10573,7 +10054,6 @@ mod tests {
         let raw = raw_from("T1", &channel, &parent).unwrap();
         assert_eq!(raw.reply_users, ["U2", "U3"]);
         assert_eq!(raw.latest_reply.as_deref(), Some("15.000001"));
-        // Without the fields, or with a `latest_reply` that is no `ts`, the row stays as it was.
         let plain = json!({"ts": "10.000001", "user": "U1", "text": "p", "reply_count": 2, "latest_reply": "soon"});
         let raw = raw_from("T1", &channel, &plain).unwrap();
         assert!(raw.reply_users.is_empty());
@@ -10619,7 +10099,6 @@ mod tests {
             ]
         );
         assert_eq!(row.latest_reply.as_deref(), Some("15.000001"));
-        // A message with no thread says nothing of one.
         let alone = message_of(
             &cache,
             &[workspace("T1", "https://x.slack.com/")],
@@ -10683,7 +10162,6 @@ mod tests {
             row_of(Some(Broadcast { parent_text: None })),
             Some(ThreadReply { parent: None })
         );
-        // Nothing of the text is left once it is turned into plain text.
         assert_eq!(row_of(parent("<>")), Some(ThreadReply { parent: None }));
         assert_eq!(row_of(None), None);
     }
@@ -10718,10 +10196,8 @@ mod tests {
         assert_eq!(row.attachments.len(), 1);
         assert!(!row.show_text);
         assert_eq!(row.rich, thread.rich);
-        // `text` stays what it was.
         assert_eq!(row.text, "*Success!* fallback");
         assert_eq!(row.unread_replies, None);
-        // The people named in the drawn parts are asked about with the sender (a bot names itself).
         let mut people = people_of(&raw);
         people.sort();
         assert_eq!(people, ["U7", "U8"]);
@@ -10767,10 +10243,8 @@ mod tests {
                 )
             };
             assert_eq!(thread(&m(ts, parent, true)).slack_link, expected);
-            // Every button has an address: nothing to do in Slack.
             assert_eq!(thread(&m(ts, parent, false)).slack_link, None);
         }
-        // The thread's own message names itself as its parent, which makes no query.
         let own = m("10.000001", Some("10.000001"), true);
         let thread = thread_message(
             &own,
@@ -10802,11 +10276,9 @@ mod tests {
             spans.iter().map(|s| s.link.clone()).collect()
         };
         let profile = Some("https://one.slack.com/team/U2".to_owned());
-        // A row of the list, an unread reply and a message of the thread.
         let w = workspace("T1", "https://one.slack.com/");
         let row = timeline_message(&raw, &w, None, &|_| None, false);
         assert_eq!(links(&row.rich), [None, profile.clone()]);
-        // What Claude is given stays the plain text.
         assert_eq!(row.text, "hi @不明");
         let reply = timeline_reply(&raw, None, &|_| None, row.workspace_url.as_deref());
         assert_eq!(links(&reply.rich), [None, profile.clone()]);
@@ -10822,7 +10294,6 @@ mod tests {
         );
         assert_eq!(links(&thread.rich), [None, profile]);
         assert_eq!(thread.text, "hi @不明");
-        // An address that is not a workspace of Slack over https gives no link.
         for url in [
             "https://evil.example/",
             "http://one.slack.com/",
@@ -10860,7 +10331,6 @@ mod tests {
         let mut people = people_of(&raw);
         people.sort();
         assert_eq!(people, ["U1", "U2"]);
-        // Cloning a held message does not copy what it draws.
         assert!(Arc::ptr_eq(&raw.clone().source, &raw.source));
         let w2 = watched("T1", "C1", "10.000001", "10.000001");
         let placeholder = watch_row(&w2, None, "g", &[], |_| false).raw;
@@ -10923,7 +10393,6 @@ mod tests {
             reaction(":partyparrot:", 12, "partyparrot", false),
         ];
         assert_eq!(reactions_of(&m, &EmojiList::new(), None), want);
-        // The slim copy a read keeps gives the same.
         let slim = thread_slim(&m);
         assert_eq!(reactions_of(&slim, &EmojiList::new(), None), want);
     }
@@ -10945,10 +10414,8 @@ mod tests {
         };
         assert_eq!(mine(&m, Some("U2")), [true, false, false, false, false]);
         assert_eq!(mine(&m, Some("U1")), [true, true, false, false, false]);
-        // Nobody gave it, or the user is not known: none is mine.
         assert_eq!(mine(&m, Some("U9")), [false; 5]);
         assert_eq!(mine(&m, None), [false; 5]);
-        // The slim copy a read keeps holds the people for this, and the reaction that is drawn holds none of them.
         let slim = thread_slim(&m);
         assert_eq!(mine(&slim, Some("U2")), mine(&m, Some("U2")));
         assert_eq!(slim["reactions"][0]["users"], json!(["U1", "U2", "U3"]));
@@ -11002,17 +10469,14 @@ mod tests {
         };
         assert_eq!(emoji("tada"), Some("🎉"));
         assert_eq!(emoji("+1"), Some("👍"));
-        // Slack's name of an emoji wins over the crate's (`thinking`), and the crate's name is not listed beside it.
         assert_eq!(emoji("thinking_face"), Some("🤔"));
         assert_eq!(emoji("thinking"), None);
-        // Every emoji of Slack's table is there.
         for (name, e) in slack_emoji::EMOJI {
             assert!(
                 list.iter().any(|l| emoji_key(&l.emoji) == emoji_key(e)),
                 "{name}"
             );
         }
-        // A skin tone variant is not listed (a reaction name with a tone is `+1::skin-tone-2`, not an entry).
         assert!(!list.iter().any(|e| e.emoji == "👍🏽" || e.emoji == "👍🏻"));
         assert!(list.iter().all(|e| valid_reaction_name(&e.name)));
         let names: HashSet<_> = list.iter().map(|e| e.name.as_str()).collect();
@@ -11020,7 +10484,6 @@ mod tests {
         assert_eq!(names.len(), list.len());
         assert_eq!(keys.len(), list.len());
         assert!(list.len() > 1500);
-        // The crate's order comes first: faces before flags.
         let at = |name: &str| list.iter().position(|e| e.name == name).unwrap();
         assert!(at("grinning") < at("tada"));
         assert!(at("tada") < at("flag-jp"));
@@ -11051,7 +10514,6 @@ mod tests {
                 ("ステキ", "https://emoji.slack-edge.com/T1/sutekina/a.png"),
             ]
         );
-        // The standard emoji are all there.
         assert_eq!(catalog.standard, standard_emoji());
     }
 
@@ -11085,11 +10547,9 @@ mod tests {
         assert_eq!(resolve_emoji(&list, "parrot"), image);
         assert_eq!(resolve_emoji(&list, "parrot2"), image);
         assert_eq!(resolve_emoji(&list, "spaced"), image);
-        // An alias of a standard emoji is the Unicode emoji, at any depth.
         let check = Some(EmojiLook::Standard("✅".to_owned()));
         assert_eq!(resolve_emoji(&list, "ok"), check);
         assert_eq!(resolve_emoji(&list, "ok2"), check);
-        // A name the list lacks is no custom emoji, even a standard one; an alias to nothing known draws nothing.
         assert_eq!(resolve_emoji(&list, "tada"), None);
         assert_eq!(resolve_emoji(&list, "unknown"), None);
         assert_eq!(resolve_emoji(&list, "gone"), None);
@@ -11102,7 +10562,6 @@ mod tests {
             entries.push((format!("a{i}"), format!("alias:a{}", i - 1)));
         }
         let list: EmojiList = entries.into_iter().collect();
-        // EMOJI_ALIAS_HOPS links are followed; one more is given up.
         let image = Some(EmojiLook::Image(PARROT.to_owned()));
         assert_eq!(resolve_emoji(&list, &format!("a{EMOJI_ALIAS_HOPS}")), image);
         assert_eq!(
@@ -11150,7 +10609,6 @@ mod tests {
             ("parrot", "alias:partyparrot"),
             ("ok", "alias:white_check_mark"),
             ("bad", "http://emoji.slack-edge.com/T1/bad/a.png"),
-            // A custom emoji may take a standard emoji's name: the workspace's own wins.
             ("tada", PARROT),
         ]);
         let m = json!({"reactions": [
@@ -11199,7 +10657,6 @@ mod tests {
             ],
         });
         let raw = raw_from("T1", &channel("C1"), &m).unwrap();
-        // The list's copy keeps no people (up to 100 for each reaction); the history's does.
         assert!(raw.source["reactions"][0].get("users").is_none());
         let history =
             history_rows(&json!({"messages": [m.clone()]}), "T1", &channel("C1")).remove(0);
@@ -11224,10 +10681,8 @@ mod tests {
                 mine: false,
             },
         ];
-        // A row of the list carries none.
         let row = timeline_message(&raw, &w, None, &name_of, false);
         assert!(row.reactions.is_empty());
-        // A row of a channel's history does, as a thread message does, with the images of its workspace's custom emoji.
         let rows = history_messages(&cache, &[w], &[history]);
         assert_eq!(rows.len(), 1);
         let thread = thread_message(
@@ -11242,7 +10697,6 @@ mod tests {
         );
         assert_eq!(rows[0].reactions, want);
         assert_eq!(rows[0].reactions, thread.reactions);
-        // Another workspace's emoji are not used.
         assert!(cache.custom_emoji("T2").is_empty());
     }
 
@@ -11363,7 +10817,6 @@ mod tests {
         ask_emoji(&url, &cache);
         server.join().unwrap();
         assert!(cache.custom_emoji("T1").is_empty());
-        // The answer is kept as a miss, so the next read does not ask at once.
         assert!(!cache.needs_emoji("T1"));
         // A token whose scopes are known to lack it is not asked at all: nothing listens at this address.
         let cache = Arc::new(TimelineCache::default());
@@ -11432,7 +10885,6 @@ mod tests {
     #[test]
     fn a_reaction_target_must_have_the_form_of_a_workspace_a_conversation_a_message_and_a_name() {
         assert!(valid_reaction_target("T1", "C1", "1.000001", "tada"));
-        // A DM and a group DM are conversations too.
         assert!(valid_reaction_target(
             "T1",
             "D0123",
@@ -11487,12 +10939,10 @@ mod tests {
             assert!(!message.is_empty() && message != "元の文", "{code}");
             assert!(!message.contains(code), "{code}");
         }
-        // The others keep the message `error_message` made.
         assert_eq!(coded("channel_not_found", ""), "元の文");
         assert_eq!(react_error(failure(None)), "元の文");
     }
 
-    /// Answers one request on a local port with `body`, and returns the address and the whole request, headers and body.
     fn serve_reply_full(body: &'static str) -> (String, std::thread::JoinHandle<String>) {
         use std::io::{Read, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -11530,7 +10980,6 @@ mod tests {
         (url, handle)
     }
 
-    /// `react_at` against a local port that answers `body`; the result and the request it got.
     fn react_against(body: &'static str, add: bool) -> (Result<bool, SlackError>, String) {
         let (url, server) = serve_reply_full(body);
         let result = tokio::runtime::Builder::new_current_thread()
@@ -11549,7 +10998,6 @@ mod tests {
         (result, server.join().unwrap())
     }
 
-    /// What `react_at` answered when it did not fail.
     fn changed(result: Result<bool, SlackError>) -> bool {
         result.unwrap_or_else(|e| panic!("{}", e.message))
     }
@@ -11584,7 +11032,6 @@ mod tests {
         assert!(!changed(result));
         let (result, _) = react_against(r#"{"ok":false,"error":"no_reaction"}"#, false);
         assert!(!changed(result));
-        // The other state's answer is a failure: taking off what is on is not "already reacted", and adding is not "no reaction".
         let (result, _) = react_against(r#"{"ok":false,"error":"already_reacted"}"#, false);
         assert_eq!(result.unwrap_err().code.as_deref(), Some("already_reacted"));
         let (result, _) = react_against(r#"{"ok":false,"error":"no_reaction"}"#, true);
@@ -11615,7 +11062,6 @@ mod tests {
         let reply = json!({"ok": true, "messages": [m]});
         let rows = history_rows(&reply, "T1", &channel("C1"));
         assert_eq!(people_of(&rows[0]), ["U1", "U1", "U7", "U8"]);
-        // A message that is no broadcast names only its own people.
         let plain = raw_from(
             "T1",
             &channel("C1"),

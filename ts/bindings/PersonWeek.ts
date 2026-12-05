@@ -2,16 +2,4 @@
 import type { AllDayItem } from "./AllDayItem";
 import type { TimedItem } from "./TimedItem";
 
-/**
- * The week of another person, in the shape of `Week` without the accounts' failures.
- * Each event is laid out among the person's own events only.
- */
-export type PersonWeek = { 
-/**
- * Local date (YYYY-MM-DD) of the day the week starts on.
- */
-weekStart: string, allDay: Array<AllDayItem>, timed: Array<TimedItem>, 
-/**
- * The account that reads the week must log in again; no event is given.
- */
-needsLogin: boolean, };
+export type PersonWeek = { weekStart: string, allDay: Array<AllDayItem>, timed: Array<TimedItem>, needsLogin: boolean, };

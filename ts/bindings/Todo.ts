@@ -6,13 +6,9 @@ import type { TaskItem } from "./TaskItem";
 
 export type Todo = { projects: Array<ProjectItem>, 
 /**
- * The labels to pick from: the personal ones by their order, then the names only active tasks carry (shared labels), by name. Empty in a cache written before this field existed.
+ * Empty in a cache written before this field existed.
  */
-labels: Array<LabelItem>, 
-/**
- * Every active task whose parent is active too (a subtask has `parent` set), by due date.
- */
-tasks: Array<TaskItem>, 
+labels: Array<LabelItem>, tasks: Array<TaskItem>, 
 /**
  * Set only when Todoist could not be reached and this is the last fetched content; never stored in the cache.
  */

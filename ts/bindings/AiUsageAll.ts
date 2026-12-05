@@ -2,8 +2,4 @@
 import type { MergedAntigravity } from "./MergedAntigravity";
 import type { MergedClaudeAccount } from "./MergedClaudeAccount";
 
-/**
- * What `ai_usage_all` returns (A-48, #1762): the usage merged across machines by `accountUuid`
- * (Claude) and into one entry (Antigravity).
- */
 export type AiUsageAll = { claudeAccounts: Array<MergedClaudeAccount>, antigravity: MergedAntigravity | null, };

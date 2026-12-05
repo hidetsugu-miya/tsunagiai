@@ -1,7 +1,6 @@
 use std::path::Path;
 
-/// Writes `text` to `file` in `dir` (made when missing) through `{file}.tmp` and a rename.
-/// Renaming over the target means a crash mid-write leaves the old file, not a truncated one.
+/// Not a direct write: a crash mid-write would leave a truncated file, and the rename leaves the old one.
 pub fn write_atomic(dir: &Path, file: &str, text: &str) -> Result<(), String> {
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let (path, tmp) = (dir.join(file), dir.join(format!("{file}.tmp")));

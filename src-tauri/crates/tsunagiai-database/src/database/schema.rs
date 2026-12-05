@@ -1,5 +1,3 @@
-//! The schema of a database for the completion of the SQL editor (D-6, A-43, #1703): every table with the name and the data type of its columns, in one read of `information_schema.COLUMNS`.
-//!
 //! The database is a bound value, never put in the SQL text, and every column is cast in the SQL (`CAST … AS CHAR`) so that it decodes on MySQL 5.7, 8.0 and 8.4 alike.
 //! The rows come ordered by table and by position, and `group` gathers them by the exact name of the table (the order of the server's collation may put two names that differ in case beside each other, mixed).
 
@@ -10,14 +8,12 @@ use sqlx::mysql::MySqlConnection;
 #[cfg(test)]
 use ts_rs::TS;
 
-/// The table, the name and the data type of each column of the database bound to the `?`, table by table in the order of the columns (a view is among them).
 const COLUMNS: &str =
     "SELECT CAST(TABLE_NAME AS CHAR), CAST(COLUMN_NAME AS CHAR), CAST(DATA_TYPE AS CHAR) \
 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? ORDER BY TABLE_NAME, ORDINAL_POSITION";
 
 type ColumnRow = (String, String, String);
 
-/// A column of a table as the completion lists it: its name and its data type (`bigint`, `varchar`).
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -27,7 +23,6 @@ pub struct DatabaseSchemaColumn {
     pub data_type: String,
 }
 
-/// A table (or a view) of the database with its columns in the order of the table.
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -36,7 +31,6 @@ pub struct DatabaseSchemaTable {
     pub columns: Vec<DatabaseSchemaColumn>,
 }
 
-/// The tables of a database, in the order the server gave them.
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -44,7 +38,6 @@ pub struct DatabaseSchema {
     pub tables: Vec<DatabaseSchemaTable>,
 }
 
-/// The rows gathered into tables, by the exact name of the table, in the order each name first came.
 fn group(rows: Vec<ColumnRow>) -> DatabaseSchema {
     let mut at: HashMap<String, usize> = HashMap::new();
     let mut tables: Vec<DatabaseSchemaTable> = Vec::new();
@@ -63,7 +56,6 @@ fn group(rows: Vec<ColumnRow>) -> DatabaseSchema {
     DatabaseSchema { tables }
 }
 
-/// The schema of `database` on the session.
 pub async fn read(
     connection: &mut MySqlConnection,
     database: &str,

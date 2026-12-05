@@ -1,5 +1,5 @@
-//! M-12: the files of a mail being written. The screen holds the bytes of each file in memory only (no file, no log), and `send_mail` takes them with the mail (`mail_send.rs`).
-//! What lives here is what Rust decides before a file is held: whether a file may be added (`mail_attach_check`, for a file dropped or pasted, which the page reads) and the pick of files in the open dialog (`mail_attach_pick`), where the place is the dialog's alone: the page gives no path.
+//! M-12: the screen holds the bytes of each file in memory only (no file, no log).
+//! The place of a picked file is the dialog's alone: the page gives no path.
 
 use std::{
     fs::File,
@@ -16,7 +16,6 @@ use ts_rs::TS;
 
 use crate::{auth::config_dir, mail, mail_send::check_attachment};
 
-/// A file the open dialog picked: its name, its size, and its bytes as base64.
 #[derive(Serialize, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -27,7 +26,6 @@ pub struct PickedAttachment {
     pub data: String,
 }
 
-/// Whether the file may be added to a mail of `account` that holds `held` bytes of files already: the total that the account's backend takes is the limit (Gmail 25 MB, iCloud what its SMTP's SIZE leaves, M-13). A refusal is a Japanese message.
 fn check_for(dir: &Path, account: &str, name: &str, size: u64, held: u64) -> Result<(), String> {
     check_attachment(name, size, held, mail::attachment_limit(dir, account)?)
 }
@@ -43,14 +41,12 @@ pub fn mail_attach_check(
     check_for(&config_dir(&app)?, &account, &name, size, held)
 }
 
-/// The last part of the path, which is the name the mail carries.
 fn name_of(path: &Path) -> Result<String, String> {
     path.file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .ok_or_else(|| "ファイルの場所が正しくありません".to_owned())
 }
 
-/// Reads the files at `paths`, one after another, with `held` bytes of files in the mail already, within `limit` in all. One that may not be added, or cannot be read, refuses all of them: nothing is returned.
 fn read_picked(paths: &[PathBuf], held: u64, limit: u64) -> Result<Vec<PickedAttachment>, String> {
     let mut total = held;
     let mut out = Vec::with_capacity(paths.len());
@@ -79,7 +75,6 @@ fn read_picked(paths: &[PathBuf], held: u64, limit: u64) -> Result<Vec<PickedAtt
     Ok(out)
 }
 
-/// Opens the dialog that picks files (one or several) and answers them, read; an empty list when the dialog was cancelled.
 #[tauri::command]
 pub async fn mail_attach_pick(
     app: AppHandle,
@@ -210,7 +205,6 @@ mod tests {
             read_picked(&[dir.join("missing.txt")], 0, MAX_ATTACHMENTS),
             Err("missing.txt を読めません".into())
         );
-        // The files already in the mail count, and so do the ones read before.
         assert_eq!(
             read_picked(&[dir.join("a.txt")], MAX_ATTACHMENTS - 4, MAX_ATTACHMENTS),
             Err("添付の合計は 25 MB までです".into())

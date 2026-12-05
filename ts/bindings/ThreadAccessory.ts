@@ -2,7 +2,4 @@
 import type { ThreadButton } from "./ThreadButton";
 import type { ThreadImage } from "./ThreadImage";
 
-/**
- * What a section has at its right.
- */
 export type ThreadAccessory = { "type": "button" } & ThreadButton | { "type": "image" } & ThreadImage;

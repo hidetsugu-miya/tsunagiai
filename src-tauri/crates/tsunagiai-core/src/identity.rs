@@ -1,4 +1,3 @@
-//! The app's identifier and its config folder.
 //! The folder is named after the identifier (Tauri's `app_config_dir`), so a change of the identifier leaves the settings in the folder of the old one:
 //! `migrate_config_dir` copies them over once, and `tsunagiai-mcp`, which builds the path itself, goes through the same function.
 
@@ -9,10 +8,9 @@ use std::{
 
 /// Equal to `identifier` in `tauri.conf.json`.
 pub const IDENTIFIER: &str = "jp.mysis.tsunagiai";
-/// The identifier before the rename: the old config folder and the old keychain services carry it.
 pub const OLD_IDENTIFIER: &str = "jp.mysis.cookapps";
 
-/// The config folder of the app as Tauri resolves it (`dirs::config_dir()` joined with the identifier), after the move of the old folder.
+/// Resolves as Tauri's `app_config_dir` does (`dirs::config_dir()` joined with the identifier).
 /// A failed move is logged and the app starts with what the new folder holds.
 pub fn config_dir() -> Result<PathBuf, String> {
     let dir = dirs::config_dir()
@@ -24,8 +22,7 @@ pub fn config_dir() -> Result<PathBuf, String> {
     Ok(dir)
 }
 
-/// The old folder to copy into `new`: only when `new` is the app's own folder (a build with another identifier, such as the E2E one, has none),
-/// does not exist yet, and the old folder beside it does.
+/// A build with another identifier (the E2E one) has no old folder to copy.
 fn source_of(new: &Path) -> Option<PathBuf> {
     if new.file_name()? != IDENTIFIER || new.symlink_metadata().is_ok() {
         return None;
@@ -34,7 +31,6 @@ fn source_of(new: &Path) -> Option<PathBuf> {
     old.is_dir().then_some(old)
 }
 
-/// Copies the contents of the old config folder to `new` when `new` does not exist. The old folder is kept.
 /// The copy is made beside `new` and renamed into place, so a failure never leaves a half-filled `new` that the next start would take for the moved one.
 pub fn migrate_config_dir(new: &Path) -> Result<(), String> {
     let Some(old) = source_of(new) else {
@@ -54,7 +50,6 @@ pub fn migrate_config_dir(new: &Path) -> Result<(), String> {
     }
 }
 
-/// Copies `from` to `to` (which must not exist), files and folders, following symbolic links, keeping the modes.
 /// An entry that is no file or folder (a link to nothing, a socket) is skipped, so one of them does not stop the move of the rest.
 fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
     fs::create_dir(to)?;
@@ -79,7 +74,6 @@ fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
 mod tests {
     use super::*;
 
-    /// A fresh parent folder, standing for the user's config folder.
     fn parent(name: &str) -> PathBuf {
         let dir =
             std::env::temp_dir().join(format!("tsunagiai-identity-{}-{name}", std::process::id()));

@@ -29,8 +29,7 @@ use tauri::{AppHandle, Manager, State};
 #[cfg(not(feature = "e2e"))]
 use tauri_plugin_opener::OpenerExt;
 
-/// Where ts-rs writes the types the frontend shares (`#[ts(export_to = crate::BINDINGS)]`), on `cargo test`.
-/// An absolute path, so the default `./bindings` directory is not created next to it.
+/// An absolute path, so ts-rs does not create its default `./bindings` directory.
 #[cfg(test)]
 const BINDINGS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../ts/bindings/");
 
@@ -39,28 +38,24 @@ fn badge_of(count: u32) -> Option<i64> {
     (count > 0).then_some(i64::from(count))
 }
 
-/// The label of the window the badge belongs to (Tauri's default for the first window).
+/// Tauri's default label for the first window.
 const MAIN_WINDOW: &str = "main";
-/// How often the Dock badge is checked against the clock. A due moment is noticed up to this late.
+/// A due moment is noticed up to this late.
 const BADGE_CHECK: Duration = Duration::from_secs(15);
 
-/// What the Dock badge is made of: the count of what is due or unread now (`count`), and the due moments (epoch milliseconds) of the open tasks that are still ahead (`upcoming`).
-/// The screen sends it when either changes; Rust counts the moments that pass meanwhile, so the badge follows the clock when the WebView's timers are suspended.
+/// Rust counts the moments that pass, so the badge follows the clock while the WebView's timers are suspended.
 #[derive(Default)]
 struct Badge {
     count: u32,
     upcoming: Vec<i64>,
-    /// What was last set on the Dock (`Some(None)` is a removed badge); `None` before the first time.
     shown: Option<Option<i64>>,
 }
 
-/// The number to show at `now_ms`: `count` plus the `upcoming` moments that have come.
 fn badge_total(count: u32, upcoming: &[i64], now_ms: i64) -> u32 {
     let passed = upcoming.iter().filter(|&&at| at <= now_ms).count();
     count.saturating_add(u32::try_from(passed).unwrap_or(u32::MAX))
 }
 
-/// Sets the Dock badge to what `Badge` makes of the clock now, only when that differs from what is shown.
 /// Windows has no badge count (tao ignores it), so this does nothing visible there.
 fn apply_badge(app: &AppHandle) -> Result<(), String> {
     let state = app.state::<Mutex<Badge>>();
@@ -81,7 +76,6 @@ fn apply_badge(app: &AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-/// Takes the count and the coming due moments from the screen and shows the Dock badge for them; 0 removes it.
 #[tauri::command]
 fn set_badge(
     app: AppHandle,
@@ -97,7 +91,7 @@ fn set_badge(
     apply_badge(&app)
 }
 
-/// Checks the badge against the wall clock every `BADGE_CHECK`, whether or not the window is shown or its page runs timers.
+/// Runs whether or not the window is shown or its page runs timers.
 /// The clock is read each time (not slept until the next moment), so a machine that slept notices the moments that passed at the next check.
 fn start_badge_clock(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
@@ -111,12 +105,9 @@ fn start_badge_clock(app: AppHandle) {
     });
 }
 
-/// What to do with a navigation of the webview or one of its frames.
 #[derive(Debug, PartialEq)]
 enum Navigation {
-    /// The app's own page, a frame's `about:srcdoc`, or the preview server of A-31 on its running port under a token it issued (the frame of the HTML preview).
     Allow,
-    /// A link of a mail body: handed to the default browser.
     Browser,
     Cancel,
 }
@@ -131,7 +122,6 @@ fn navigation_of(
     is_token: impl Fn(&str) -> bool,
 ) -> Navigation {
     match (url.scheme(), url.host_str()) {
-        // The frame that previews an HTML file loads from the server of A-31, on its running port alone, under a token.
         ("http", Some("127.0.0.1"))
             if preview_port.is_some()
                 && url.port() == preview_port
@@ -153,8 +143,8 @@ fn navigation_of(
     }
 }
 
-/// A mail body's frame may navigate the top window only by a user's click (its sandbox has
-/// allow-top-navigation-by-user-activation); that navigation is always cancelled here, and an http(s) URL goes to the browser.
+/// A mail body's frame may navigate the top window by a user's click (its sandbox has
+/// allow-top-navigation-by-user-activation), so that navigation is cancelled here.
 /// A link of a plain-text body is on the top window itself and comes here the same way.
 fn navigation_plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
     tauri::plugin::Builder::new("navigation")
@@ -189,8 +179,7 @@ fn use_mock_keyring() {
     keyring_core::set_default_store(keyring_core::mock::Store::new().expect("mock keyring store"));
 }
 
-/// Signals E2E `boot()` whenever a webview finishes a page load (`PageLoadEvent::Finished`)
-/// so specs can wait for reload completion without sending JS during navigation teardown (#1965).
+/// Lets specs wait for a reload to finish without sending JS during navigation teardown (#1965).
 #[cfg(feature = "e2e")]
 fn e2e_load_plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
     use std::collections::HashSet;
@@ -294,7 +283,7 @@ pub fn run() {
                     if let Err(e) = slack::remove_recent_file(&dir) {
                         gmail::log_failure("slack_recent_remove", "-", e);
                     }
-                    // The one Jira connection of before the projects, and its token (J-1, #1393); the keychain is asked off the main thread.
+                    // The keychain is asked off the main thread (J-1, #1393).
                     let legacy = dir.clone();
                     tauri::async_runtime::spawn_blocking(move || {
                         if let Err(e) = jira::remove_legacy(&legacy) {
@@ -306,7 +295,6 @@ pub fn run() {
                     if let Some(e) = app.state::<orca_popout::saved::Saved>().load(&dir) {
                         gmail::log_failure("orca_popout_load", "-", e);
                     }
-                    // The socket through which `tsunagiai-mcp` reads and writes the fields of the screens (A-36, #731).
                     screen_bridge::start(app.handle().clone(), dir);
                 }
                 Err(e) => {
@@ -318,10 +306,10 @@ pub fn run() {
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             start_badge_clock(app.handle().clone());
             tauri::async_runtime::spawn(slack::socket::start_all(app.handle().clone()));
-            // The connection of pushes to the server of each saved environment's PC (A-33, #983); E2E has no Orca to list them.
+            // E2E has no Orca to list them (A-33, #983).
             #[cfg(not(feature = "e2e"))]
             formation_remote::start_pushes(app.handle().clone());
-            // A-48 (#1655, #1664): update an outdated LaunchAgent fetch script at startup off the main thread; E2E never touches the real $HOME.
+            // Off the main thread; E2E never touches the real $HOME (A-48, #1655, #1664).
             #[cfg(all(target_os = "macos", not(feature = "e2e")))]
             tauri::async_runtime::spawn_blocking(ai_usage::sync_fetch_script_if_installed);
             Ok(())
@@ -710,7 +698,6 @@ mod tests {
     fn the_badge_adds_the_moments_that_have_come() {
         let upcoming = [1_000, 2_000, 2_000, 5_000];
         assert_eq!(badge_total(3, &upcoming, 999), 3);
-        // A moment counts from the very millisecond it is.
         assert_eq!(badge_total(3, &upcoming, 1_000), 4);
         assert_eq!(badge_total(3, &upcoming, 2_500), 6);
         assert_eq!(badge_total(0, &upcoming, 9_000), 4);
@@ -806,7 +793,6 @@ mod tests {
                 "{other}"
             );
         }
-        // With no server running, nothing on 127.0.0.1 is allowed.
         assert_eq!(
             navigation_of(&url("http://127.0.0.1:4100/tok/a.html"), None, is_tok),
             Navigation::Browser

@@ -1,7 +1,3 @@
-//! #1242: the files of `src-tauri/lsp-plugin/` that are embedded in the binary at build time (`build.rs`), and how a folder is written whole (`replace_dir`, `ensure_plugin`).
-//! `LSP_PLUGIN` (#1242) is the plugin of `src-tauri/lsp-plugin/`, which `lsp_plugin` writes with `ensure_plugin`.
-//! Each list is `(path relative to its folder with "/", contents)`.
-
 use std::{
     path::{Path, PathBuf},
     sync::atomic::{AtomicUsize, Ordering},
@@ -11,10 +7,9 @@ use sha2::{Digest, Sha256};
 
 include!(concat!(env!("OUT_DIR"), "/formation_assets.rs"));
 
-/// The file of a plugin's folder that holds the hash of the plugin that was written (`plugin_mark`): it is replaced with the folder, so the two cannot disagree.
+/// It is replaced with the folder, so the mark and the folder cannot disagree.
 const MARK_FILE: &str = ".tsunagiai-plugin-hash";
 
-/// The hash of `files` (their paths and contents, in order): what tells that the folder holds this very plugin.
 fn plugin_mark(files: &[(&str, &str)]) -> String {
     let mut hash = Sha256::new();
     for (path, text) in files {
@@ -26,7 +21,7 @@ fn plugin_mark(files: &[(&str, &str)]) -> String {
     hash.finalize().iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// Whether `dir` holds `files` as `replace_dir` wrote them for `mark`: a real folder (not a link), the mark file with `mark`, and every file there with the length it has, so that a file that a crash left empty or cut is told. The contents are not read again.
+/// Every file is checked by its length, so a file that a crash left empty or cut is told; the contents are not read again.
 fn holds_plugin(dir: &Path, files: &[(&str, &str)], mark: &str) -> bool {
     std::fs::symlink_metadata(dir).is_ok_and(|m| m.is_dir())
         && std::fs::read_to_string(dir.join(MARK_FILE)).is_ok_and(|text| text == mark)
@@ -36,7 +31,7 @@ fn holds_plugin(dir: &Path, files: &[(&str, &str)], mark: &str) -> bool {
         })
 }
 
-/// Makes `dir` hold `plugin`, as a whole, with its mark. A folder that already holds this plugin (`holds_plugin`) is left as it is: a launch does not write the files again, and the others that read the folder never see it replaced.
+/// A folder that already holds this plugin is left as it is, so a launch does not write the files again and the others that read the folder never see it replaced.
 pub fn ensure_plugin(dir: &Path, plugin: &[(&str, &str)]) -> Result<(), String> {
     let mark = plugin_mark(plugin);
     if !holds_plugin(dir, plugin, &mark) {
@@ -49,7 +44,6 @@ pub fn ensure_plugin(dir: &Path, plugin: &[(&str, &str)]) -> Result<(), String> 
 
 static STAGING: AtomicUsize = AtomicUsize::new(0);
 
-/// The folder that holds `target`.
 fn parent_of(target: &Path) -> Result<&Path, String> {
     match (target.parent(), target.file_name()) {
         (Some(parent), Some(_)) => Ok(parent),
@@ -57,7 +51,7 @@ fn parent_of(target: &Path) -> Result<&Path, String> {
     }
 }
 
-/// A name beside `target` for the folder of the kind `kind` that is written or moved aside while `target` is replaced: it starts with a dot and holds the process and a count, so that two writers do not meet in it.
+/// The name starts with a dot and holds the process and a count, so that two writers do not meet in it.
 fn beside(target: &Path, kind: &str) -> Result<PathBuf, String> {
     let name = target.file_name().unwrap_or_default();
     Ok(parent_of(target)?.join(format!(
@@ -68,8 +62,7 @@ fn beside(target: &Path, kind: &str) -> Result<PathBuf, String> {
     )))
 }
 
-/// Makes `target` a folder that holds exactly `files` and nothing else: the files are written in a folder beside it, which then takes its place, so a file that `files` no longer lists does not stay and a failure leaves the old `target` as it was, with no half-written folder.
-/// The folder beside it has a name that starts with a dot and holds the process and a count, so that two writers do not meet in it; it is removed when the write fails.
+/// The files are written in a folder beside `target`, which then takes its place, so a file that `files` no longer lists does not stay and a failure leaves the old `target` as it was, with no half-written folder.
 /// What was at `target` is moved aside by a rename and removed only after the new folder is in its place, so a reader never waits for a removal: `target` is missing for the time between two renames and no longer. The files are not synced one by one: the folder is synced before it is renamed.
 /// A link in `target`'s place is moved aside and removed, not followed. When another process has put a folder there first, its folder is kept: both wrote the same files.
 pub fn replace_dir<T: AsRef<[u8]>>(target: &Path, files: &[(&str, T)]) -> Result<(), String> {
@@ -84,7 +77,6 @@ pub fn replace_dir<T: AsRef<[u8]>>(target: &Path, files: &[(&str, T)]) -> Result
     moved
 }
 
-/// Puts the folder `staging` in the place of `target`: what is at `target` goes to `old` first (and comes back when `staging` cannot be placed).
 fn swap(staging: &Path, target: &Path, old: &Path) -> Result<(), String> {
     let aside = std::fs::symlink_metadata(target).is_ok()
         && std::fs::rename(target, old)
@@ -117,7 +109,7 @@ fn write_files<T: AsRef<[u8]>>(dir: &Path, files: &[(&str, T)]) -> Result<(), St
     Ok(())
 }
 
-/// Removes what is at `path` (a folder with its contents, a file, or a link, which is not followed). Nothing there is fine.
+/// A link is not followed.
 pub fn remove_old(path: &Path) -> Result<(), String> {
     let Ok(meta) = std::fs::symlink_metadata(path) else {
         return Ok(());
@@ -170,7 +162,6 @@ mod tests {
             std::fs::read_to_string(target.join("references/x/y.md")).unwrap(),
             "y"
         );
-        // Nothing of the writing stays beside the folder, and the next replacement works the same.
         assert_eq!(entries(&root.join("a")), ["b"]);
         replace_dir(&target, &[("only.md", "1")]).unwrap();
         assert_eq!(entries(&target), ["only.md"]);
@@ -240,12 +231,10 @@ mod tests {
         let config = temp_dir("plugin-again");
         let dir = config.join("plugin");
         ensure_plugin(&dir, SAMPLE).unwrap();
-        // A file that the plugin does not list stays: nothing was replaced.
         std::fs::write(dir.join("marker.txt"), "still here").unwrap();
         ensure_plugin(&dir, SAMPLE).unwrap();
         assert!(dir.join("marker.txt").exists());
         let (path, text) = SAMPLE[1];
-        // A file that a crash cut short, or left missing, makes the folder be written again.
         std::fs::write(dir.join(path), &text[..text.len() - 1]).unwrap();
         ensure_plugin(&dir, SAMPLE).unwrap();
         assert!(!dir.join("marker.txt").exists());
@@ -254,7 +243,6 @@ mod tests {
         std::fs::remove_file(dir.join(path)).unwrap();
         ensure_plugin(&dir, SAMPLE).unwrap();
         assert!(!dir.join("marker.txt").exists());
-        // So does another mark (another plugin), and a folder with none.
         std::fs::write(dir.join("marker.txt"), "x").unwrap();
         std::fs::write(dir.join(MARK_FILE), "another").unwrap();
         ensure_plugin(&dir, SAMPLE).unwrap();
@@ -290,13 +278,11 @@ mod tests {
             std::fs::read_to_string(target.join("SKILL.md")).unwrap(),
             "new"
         );
-        // What was there is beside it until it is removed, whole.
         assert_eq!(
             std::fs::read_to_string(old.join("SKILL.md")).unwrap(),
             "old"
         );
         assert!(!staging.exists());
-        // A staging folder that cannot be placed gives the old folder back.
         let missing = root.join(".missing");
         let again_old = root.join(".old2");
         std::fs::remove_dir_all(&target).unwrap();

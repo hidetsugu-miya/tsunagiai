@@ -1,6 +1,4 @@
-//! #1242 (a part of A-34): what gives a Claude Code that sets up the language servers of a project its tools: the plugin `lsp`, and the requests of its tools that a PC other than the app's pushes to the app.
-//! The plugin is the files of `src-tauri/lsp-plugin/` that `build.rs` embeds (`formation_assets::LSP_PLUGIN`) and an `.mcp.json` that names the `tsunagiai-mcp` of the PC the Claude Code runs on. It is written into `lsp-plugin/` of that PC's config folder: by the app for its own PC, and by `tsunagiai-mcp --lsp-plugin` for the PC of a saved environment.
-//! The `.mcp.json` differs by PC. On the app's PC it starts `tsunagiai-mcp --lsp-local`, whose tools read and write `lsp-settings.json` of this PC. On the PC of a saved environment it starts `tsunagiai-mcp --lsp`, whose tools write nothing there: each pushes its request to the app (`push.sock`, A-33), which keeps the settings of that environment, and it never falls back to this PC's file (it would write the settings of another PC).
+//! The `.mcp.json` of a saved environment's PC starts `tsunagiai-mcp --lsp`, whose tools write nothing there: each pushes its request to the app (`push.sock`, A-33), which keeps the settings of that environment. They never fall back to this PC's file: it would write the settings of another PC (#1242).
 
 use std::path::{Path, PathBuf};
 
@@ -13,21 +11,16 @@ use crate::{
     lsp::{self, LspServerSettings},
 };
 
-/// The folder of the plugin in the config folder.
 const FOLDER: &str = "lsp-plugin";
-/// The argument that `.mcp.json` gives `tsunagiai-mcp` on the PC of a saved environment: the tools push their requests to the app.
 pub const ARG: &str = "--lsp";
-/// The argument that `.mcp.json` gives `tsunagiai-mcp` on the app's own PC: the tools read and write the settings of this PC, and `lsp_repo_ssh_host_set` is one of them.
 pub const LOCAL_ARG: &str = "--lsp-local";
-/// The argument of `tsunagiai-mcp` that writes the plugin for a saved environment's PC and prints the folder's path (one line on stdout), and serves nothing.
+/// Prints the folder's path as one line on stdout, and serves nothing.
 pub const FLAG: &str = "--lsp-plugin";
 
-/// `lsp-plugin/` in the config directory.
 pub fn plugin_dir(config: &Path) -> PathBuf {
     config.join(FOLDER)
 }
 
-/// Makes `lsp-plugin/` of `config` hold the embedded plugin and the `.mcp.json` that starts `mcp` (the `tsunagiai-mcp` of this PC, an absolute path) with `--lsp-local` when `local` (the app's own PC) and with `--lsp` otherwise, and answers its path. A folder that holds this very plugin, for this `mcp` and this argument, is left as it is.
 pub fn write_plugin(config: &Path, mcp: &Path, local: bool) -> Result<PathBuf, String> {
     let dir = plugin_dir(config);
     let mcp_json = crate::claude_code::mcp_config(mcp, &[if local { LOCAL_ARG } else { ARG }]);
@@ -37,19 +30,16 @@ pub fn write_plugin(config: &Path, mcp: &Path, local: bool) -> Result<PathBuf, S
     Ok(dir)
 }
 
-/// Whether `--lsp-plugin` is among `args`: `tsunagiai-mcp` then writes the plugin for a saved environment's PC and serves nothing.
 pub fn requested(args: impl IntoIterator<Item = String>) -> bool {
     args.into_iter().any(|arg| arg == FLAG)
 }
 
-// ---- the requests of the tools ----
-
-/// The methods of the pushes. The environment is in none of their params: the app takes it from the connection the push came through. `lsp_repo_ssh_host_set` has no method: a Host of `~/.ssh/config` is of the app's PC, and the owner chooses it on the screen (#1242).
+/// The environment is in none of the params: the app takes it from the connection the push came through. `lsp_repo_ssh_host_set` has no method: a Host of `~/.ssh/config` is of the app's PC, and the owner chooses it on the screen (#1242).
 pub const SETTINGS_METHOD: &str = "lsp.settings";
 pub const SAVE_METHOD: &str = "lsp.server_save";
 pub const DELETE_METHOD: &str = "lsp.server_delete";
 const UNREADABLE_REQUEST: &str = "依頼を読めませんでした";
-/// The reason a save or a delete is refused for a project that Orca's list of the environment does not hold (the project is the PC's word, so it is not quoted).
+/// The project is the PC's word, so the reason does not quote it.
 const UNLISTED_PROJECT: &str = "プロジェクトが Orca の一覧に見つかりません";
 
 #[derive(Serialize, Deserialize)]
@@ -76,7 +66,6 @@ fn push<T: Serialize>(method: &str, params: &T) -> Result<PushRequest, String> {
     })
 }
 
-/// The push that asks for the settings of `project`.
 pub fn settings_push(project: &str) -> Result<PushRequest, String> {
     push(
         SETTINGS_METHOD,
@@ -86,7 +75,6 @@ pub fn settings_push(project: &str) -> Result<PushRequest, String> {
     )
 }
 
-/// The push that asks to save `server` in the settings of `project`.
 pub fn save_push(project: &str, server: LspServerSettings) -> Result<PushRequest, String> {
     push(
         SAVE_METHOD,
@@ -97,7 +85,6 @@ pub fn save_push(project: &str, server: LspServerSettings) -> Result<PushRequest
     )
 }
 
-/// The push that asks to delete the server of `language` from the settings of `project`.
 pub fn delete_push(project: &str, language: &str) -> Result<PushRequest, String> {
     push(
         DELETE_METHOD,
@@ -108,7 +95,6 @@ pub fn delete_push(project: &str, language: &str) -> Result<PushRequest, String>
     )
 }
 
-/// What a push of the three methods asks, as the app reads it.
 #[derive(Debug, PartialEq)]
 pub enum LspPush {
     Settings {
@@ -125,7 +111,7 @@ pub enum LspPush {
 }
 
 impl LspPush {
-    /// `None` when `request` is not one of the three methods (the app's other handlers decide it), else what it asks, or the reason it cannot be read. Params that a PC adds (an `environment`, say) are not read: the environment is the connection's.
+    /// `None` leaves the request to the app's other handlers. Params that a PC adds (an `environment`, say) are not read: the environment is the connection's.
     pub fn of(request: &PushRequest) -> Option<Result<Self, String>> {
         let params = request.params.clone();
         let unreadable = |_| UNREADABLE_REQUEST.to_owned();
@@ -155,7 +141,7 @@ impl LspPush {
         }
     }
 
-    /// Does it for the project of the saved environment `environment` (the one of the connection) with the functions of `lsp.rs` that the app's own save uses, so every check of a save applies, and answers the settings as saved. A save and a delete are done only for a project that `listed` (the project keys of Orca's list of that environment, asked only for them) holds, and nothing is written for another.
+    /// Uses the functions of `lsp.rs` that the app's own save uses, so every check of a save applies. A save and a delete are done only for a project that `listed` (the project keys of Orca's list of that environment, asked only for them) holds, and nothing is written for another.
     pub fn run(
         self,
         config: &Path,
@@ -354,7 +340,6 @@ mod tests {
             let push = LspPush::of(&request).unwrap().unwrap();
             assert_eq!(push.run(&config, "pc-a", elsewhere), refused);
         }
-        // A list that cannot be read refuses with its own reason, and nothing is written.
         let unread = || Err("Orca が答えません".to_owned());
         let save = LspPush::of(&save_push("repo-1", server("rust")).unwrap())
             .unwrap()
@@ -363,7 +348,6 @@ mod tests {
             save.run(&config, "pc-a", unread),
             Err("Orca が答えません".to_owned())
         );
-        // A read does not ask the list at all.
         let read = LspPush::of(&settings_push("repo-1").unwrap())
             .unwrap()
             .unwrap();
@@ -392,7 +376,6 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(read.run(&config, "pc-a", listed).unwrap(), saved);
-        // Another environment has nothing saved, and this machine's settings are untouched.
         let other = LspPush::of(&settings_push("repo-1").unwrap())
             .unwrap()
             .unwrap();

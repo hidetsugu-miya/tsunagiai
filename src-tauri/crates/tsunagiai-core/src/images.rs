@@ -1,5 +1,3 @@
-//! Images in HTML mail: `cid:` references to the message's own parts, and external images fetched on request.
-
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     future::Future,
@@ -24,7 +22,6 @@ use tokio::task::JoinSet;
 /// macOS fetches external images with the system's own HTTP stack: reqwest times out against some CDNs there.
 #[cfg(target_os = "macos")]
 mod macos;
-/// What the platform's `get` shares across the images of one `fetch_images` call: on macOS one NSURLSession.
 #[cfg(target_os = "macos")]
 use macos::Session;
 #[cfg(not(target_os = "macos"))]
@@ -33,17 +30,14 @@ struct Session {}
 
 const MAX_IMAGE_BYTES: u64 = 5 * 1024 * 1024;
 const MAX_TOTAL_BYTES: u64 = 20 * 1024 * 1024;
-/// URLs fetched per request, and how many are in flight at once (each can hold up to `MAX_IMAGE_BYTES`).
 const MAX_FETCHES: usize = 50;
+/// Each fetch in flight can hold up to `MAX_IMAGE_BYTES`.
 pub const CONCURRENCY: usize = 6;
-/// `cid:` images inlined per thread.
 pub const MAX_INLINE_IMAGES: usize = 50;
 pub const FETCH_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_REDIRECTS: usize = 5;
-/// Cap of `ImageCache`, in bytes of data: URI.
 const IMAGE_CACHE_BYTES: usize = 64 * 1024 * 1024;
 
-/// What `UriCache` holds: the URIs, their total size, and the order they came in.
 #[derive(Default)]
 struct Entries<K> {
     bytes: usize,
@@ -51,14 +45,12 @@ struct Entries<K> {
     order: VecDeque<K>,
 }
 
-/// Data: URIs kept in memory for the run, capped in bytes of URI. When a new one does not fit, the oldest go first.
 #[derive(Default)]
 pub struct UriCache<K>(Mutex<Entries<K>>);
 
-/// The external images fetched so far, by URL.
 pub type ImageCache = UriCache<String>;
 
-/// The attached images of Slack fetched so far, by (workspace, URL). `fetch_images` cannot read it.
+/// `fetch_images` cannot read it.
 pub type SlackFileCache = UriCache<(String, String)>;
 
 impl SlackFileCache {
@@ -94,7 +86,6 @@ impl<K: Eq + Hash + Clone> UriCache<K> {
         e.uris.insert(key, uri);
     }
 
-    /// Keeps the entries whose key `keep` accepts.
     pub fn retain(&self, keep: impl Fn(&K) -> bool) {
         let e = &mut *self.0.lock().unwrap();
         e.uris.retain(|k, _| keep(k));
@@ -120,18 +111,15 @@ pub fn image_mime(value: &str) -> Option<String> {
     .then_some(mime)
 }
 
-/// What is left of `MAX_TOTAL_BYTES` for one `fetch_images` call, shared by the fetches in flight and spent as they read.
 struct Budget(AtomicU64);
 
 impl Budget {
-    /// Takes `n` bytes, or nothing when fewer are left.
     fn take(&self, n: u64) -> bool {
         self.0
             .try_update(SeqCst, SeqCst, |left| left.checked_sub(n))
             .is_ok()
     }
 
-    /// Whether `n` bytes are left, without taking them.
     fn has(&self, n: u64) -> bool {
         self.0.load(SeqCst) >= n
     }
@@ -145,7 +133,6 @@ impl Budget {
     }
 }
 
-/// Counts an image of `size` bytes into `total` when it is within the per-image and the total limit.
 fn admit(total: &mut u64, size: u64) -> bool {
     let fits = size <= MAX_IMAGE_BYTES && *total + size <= MAX_TOTAL_BYTES;
     if fits {
@@ -158,8 +145,7 @@ fn data_uri(mime: &str, bytes: &[u8]) -> String {
     format!("data:{mime};base64,{}", STANDARD.encode(bytes))
 }
 
-/// The data: URI of Gmail's base64url `data`, converted to base64 without decoding it. `None` when it holds a character
-/// outside base64url, cannot be a base64 length, or is over the per-image limit.
+/// Converted to base64 without decoding it.
 pub fn inline_data_uri(mime: &str, data: &str) -> Option<String> {
     let data = data.trim_end_matches('=');
     let valid = data
@@ -176,10 +162,8 @@ pub fn inline_data_uri(mime: &str, data: &str) -> Option<String> {
     ))
 }
 
-/// An image part of a message that a `cid:` reference can point at, borrowing from the message.
 #[derive(Debug, PartialEq)]
 pub struct InlineImage<'a> {
-    /// Content-ID without the angle brackets.
     pub cid: &'a str,
     /// Already checked by `image_mime`.
     pub mime: String,
@@ -190,7 +174,6 @@ pub struct InlineImage<'a> {
     pub data: &'a str,
 }
 
-/// `%40` becomes `@`. A `%` not followed by two hex digits stays as it is.
 pub fn percent_decode(s: &str) -> String {
     let bytes = s.as_bytes();
     let (mut out, mut i) = (Vec::with_capacity(bytes.len()), 0);
@@ -213,10 +196,8 @@ pub fn percent_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// A `cid:{id}` reference in HTML: (start, end, id).
 pub type CidRef = (usize, usize, String);
 
-/// Every `cid:{id}` in `html`. The id ends at a quote, `)`, `<`, `>`, a backslash, or whitespace.
 /// The id is percent-decoded: HTML may write `cid:foo%40bar` for the Content-ID `foo@bar`.
 pub fn cid_refs(html: &str) -> Vec<CidRef> {
     // ASCII lowercasing keeps byte offsets, so positions found here index `html` too.
@@ -237,9 +218,7 @@ pub fn cid_refs(html: &str) -> Vec<CidRef> {
     refs
 }
 
-/// The images `refs` (of one HTML) refer to and that may be inlined: each once, in order, at most `max`,
-/// within the size limits. `total` counts the bytes already taken, so one budget can span a whole thread.
-/// An image over a limit is left out and its reference stays as it is.
+/// `total` counts the bytes already taken, so one budget can span a whole thread.
 /// An image is counted by its declared size when chosen, so one that then fails to be fetched still uses up its share of the limits.
 pub fn wanted_images<'a, 'b>(
     refs: &[CidRef],
@@ -261,7 +240,6 @@ pub fn wanted_images<'a, 'b>(
         .collect()
 }
 
-/// Replaces each of `refs` (of `html`) that has a URI in `uris` (by id); the others stay.
 pub fn replace_cids<V: AsRef<str>>(
     html: &str,
     refs: &[CidRef],
@@ -280,7 +258,6 @@ pub fn replace_cids<V: AsRef<str>>(
     out
 }
 
-/// The references in `refs` (of `html`) to the image `id`, each once, as written (`cid:foo%40bar`).
 pub fn references_to(html: &str, refs: &[CidRef], id: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for (start, end, _) in refs.iter().filter(|r| r.2 == id) {
@@ -333,8 +310,6 @@ fn is_public(ip: IpAddr) -> bool {
     }
 }
 
-/// Whether an external image may be fetched: https on the default port, no credentials,
-/// and a host that is not this machine or the local network.
 /// A host name is checked by `PublicResolver` when it is resolved.
 fn fetchable(url: &Url) -> bool {
     if url.scheme() != "https"
@@ -355,7 +330,6 @@ fn fetchable(url: &Url) -> bool {
     host.contains('.') && !host.ends_with(".local") && !host.ends_with(".localhost")
 }
 
-/// The MIME type of a response worth reading: an image whose declared length is within the limit.
 fn response_mime(content_type: Option<&str>, content_length: Option<u64>) -> Option<String> {
     if content_length.is_some_and(|n| n > MAX_IMAGE_BYTES) {
         return None;
@@ -363,8 +337,6 @@ fn response_mime(content_type: Option<&str>, content_length: Option<u64>) -> Opt
     image_mime(content_type?)
 }
 
-/// Reads the body, taking each chunk from `budget` and counting what it took in `taken`.
-/// `None` when it is over the per-image limit, the declared length or the chunks exceed the budget, or the read fails.
 async fn read_body(
     res: &mut reqwest::Response,
     budget: &Budget,
@@ -387,10 +359,8 @@ async fn read_body(
     Some(bytes)
 }
 
-/// Why a fetch failed: the HTTP status when there was a response, and the reason.
 type Failed = (Option<u16>, String);
 
-/// A fetched image: its MIME type and bytes.
 type Fetched = (String, Vec<u8>);
 
 fn failed(why: impl Into<String>) -> Failed {
@@ -402,7 +372,6 @@ fn log_url(url: &Url) -> String {
     format!("{}://{}", url.scheme(), url.host_str().unwrap_or("-"))
 }
 
-/// The platform's fetch of one image, after `fetchable` and the budget were checked.
 async fn get(url: Url, budget: &Arc<Budget>, session: &Session) -> Result<Fetched, Failed> {
     #[cfg(target_os = "macos")]
     {
@@ -415,7 +384,6 @@ async fn get(url: Url, budget: &Arc<Budget>, session: &Session) -> Result<Fetche
     }
 }
 
-/// The fetch with reqwest, for platforms other than macOS.
 #[cfg_attr(target_os = "macos", allow(dead_code))]
 async fn get_reqwest(url: Url, budget: &Budget) -> Result<Fetched, Failed> {
     let mut res = http_client()
@@ -442,7 +410,6 @@ async fn get_reqwest(url: Url, budget: &Budget) -> Result<Fetched, Failed> {
     Ok((mime, bytes))
 }
 
-/// `(url, mime, bytes)`, or `None` for anything that is not a small image fetched over https; the reason goes to stderr.
 /// Only an image that is kept stays counted in `budget`. A fetch is not started once the budget is spent.
 async fn fetch_image(
     budget: Arc<Budget>,
@@ -466,7 +433,6 @@ async fn fetch_image(
     }
 }
 
-/// Runs the futures with at most `limit` in flight, each finishing one letting the next start.
 /// Results come in the order they finish; a panicked task is dropped.
 pub async fn run_limited<T, F>(jobs: impl IntoIterator<Item = F>, limit: usize) -> Vec<T>
 where
@@ -487,12 +453,11 @@ where
     }
 }
 
-/// The addresses of `addrs` that are public.
 fn public_addrs(addrs: Vec<SocketAddr>) -> Vec<SocketAddr> {
     addrs.into_iter().filter(|a| is_public(a.ip())).collect()
 }
 
-/// The system resolver with the answers narrowed to public addresses, so a name that points
+/// Narrowed at the resolver, so a name that points
 /// inside is refused where the connection is made. That covers redirects and a name that changes its answer.
 struct PublicResolver;
 
@@ -557,7 +522,7 @@ fn slack_file_client() -> &'static reqwest::Client {
     })
 }
 
-/// The fetch of one attached image with `Authorization: Bearer`. The caller has checked `url` with `is_slack_file_url` and `client` follows no redirect:
+/// The caller has checked `url` with `is_slack_file_url` and `client` follows no redirect:
 /// a redirect answers with its status and is a failure. The error text never holds the URL or the token.
 async fn get_with_token(
     client: &reqwest::Client,
@@ -590,7 +555,7 @@ async fn get_with_token(
     Ok((mime, bytes))
 }
 
-/// The URLs of `urls` the token may be sent to, each once, at most `MAX_FETCHES`. The others are dropped here and never fetched.
+/// The others are dropped here and never fetched.
 fn slack_file_urls(urls: Vec<String>) -> Vec<String> {
     let mut seen = HashSet::new();
     urls.into_iter()
@@ -601,9 +566,8 @@ fn slack_file_urls(urls: Vec<String>) -> Vec<String> {
         .collect()
 }
 
-/// Fetches the attached images at `urls` of the Slack workspace `team_id` with its token and returns their data: URIs by URL.
-/// A URL that is not `is_slack_file_url` is skipped: it is not fetched, and never with the token. An image that cannot be fetched is left out.
-/// The token, the URL's path and query, and the bytes are in no log. The size limits, the budget and the cache are those of `fetch_images`.
+/// A URL that is not `is_slack_file_url` is skipped: it is not fetched, and never with the token.
+/// The token, the URL's path and query, and the bytes are in no log.
 pub async fn fetch_slack_files(
     cache: &SlackFileCache,
     team_id: &str,
@@ -650,8 +614,6 @@ pub async fn fetch_slack_files(
     out
 }
 
-/// Splits `urls` into the images the cache holds (under the key `key` makes of the URL), by URL, and the URLs still to fetch.
-/// A cached image counts into `total` like a fetched one and is left out when it does not fit.
 fn split_cached<K: Eq + Hash + Clone>(
     cache: &UriCache<K>,
     urls: Vec<String>,
@@ -673,7 +635,6 @@ fn split_cached<K: Eq + Hash + Clone>(
     (cached, missing)
 }
 
-/// Fetches the images at `urls` and returns their data: URIs by URL. An image that cannot be fetched is left out.
 /// Fetched images are kept in `cache`, so reopening a mail or the same image in several messages is not fetched again.
 #[tauri::command]
 pub async fn fetch_images(
@@ -729,7 +690,6 @@ mod tests {
         Url::parse(s).unwrap()
     }
 
-    /// Serves one canned response on a local port and sends back what the request said; returns its URL.
     fn serve_once(response: &'static str) -> (String, std::thread::JoinHandle<String>) {
         use std::io::{Read, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -868,7 +828,6 @@ mod tests {
             assert!(admit(&mut total, MAX_IMAGE_BYTES));
         }
         assert_eq!(total, MAX_TOTAL_BYTES);
-        // The total is full, so even one byte is refused, and a refusal counts nothing.
         assert!(!admit(&mut total, 1));
         assert_eq!(total, MAX_TOTAL_BYTES);
     }
@@ -877,12 +836,10 @@ mod tests {
     fn budget_hands_out_its_total_once_and_takes_back_what_is_returned() {
         let budget = Budget(AtomicU64::new(10));
         assert!(budget.take(6));
-        // A refusal takes nothing.
         assert!(!budget.take(5));
         assert!(budget.take(4));
         assert!(budget.is_spent());
         assert!(!budget.take(1));
-        // An image that failed gives its bytes back for the others.
         budget.give_back(6);
         assert!(!budget.is_spent());
         assert!(budget.take(6));
@@ -894,7 +851,6 @@ mod tests {
         assert!(budget.has(10));
         assert!(!budget.has(11));
         assert!(budget.has(0));
-        // Nothing was taken by asking.
         assert!(budget.take(10));
         assert!(!budget.has(1));
     }
@@ -906,13 +862,11 @@ mod tests {
         files.put(100, key("T1"), "data:1".into());
         files.put(100, key("T2"), "data:2".into());
         assert_eq!(files.get(&key("T1")).as_deref(), Some("data:1"));
-        // The URL alone does not find it in the cache of mail's images.
         let mail = ImageCache::default();
         assert!(mail.get(&"https://files.slack.com/a".to_owned()).is_none());
         files.forget("T1");
         assert!(files.get(&key("T1")).is_none());
         assert_eq!(files.get(&key("T2")).as_deref(), Some("data:2"));
-        // Another workspace's copy is not taken for this one's.
         let (cached, missing) = split_cached(
             &files,
             vec!["https://files.slack.com/a".to_owned()],
@@ -939,7 +893,6 @@ mod tests {
         assert_eq!(&*cached["https://a/1"], "data:a");
         assert_eq!(missing, ["https://a/new"]);
         assert_eq!(total, 3 + 6);
-        // With no room left a cached image is left out, not fetched again.
         let mut total = MAX_TOTAL_BYTES;
         let (cached, missing) = split_cached(&cache, urls, str::to_owned, &mut total);
         assert!(cached.is_empty());
@@ -985,7 +938,6 @@ mod tests {
         put_all(&cache, 10, &[("c", "3333")]);
         assert_eq!(cache.get(&"b".into()), None);
         assert_eq!(cache.get(&"a".into()).as_deref(), Some("5555"));
-        // One over the limit is refused and evicts nothing.
         put_all(&cache, 10, &[("big", "12345678901")]);
         assert_eq!(cache.get(&"a".into()).as_deref(), Some("5555"));
     }
@@ -1069,7 +1021,6 @@ mod tests {
             r#"<img src="cid:a@x"><img src='CID:b'><div style="background:url(cid:c)">cid:d e"#;
         let ids: Vec<_> = cid_refs(html).into_iter().map(|r| r.2).collect();
         assert_eq!(ids, ["a@x", "b", "c", "d"]);
-        // HTML may percent-encode the Content-ID; a stray % stays.
         let ids: Vec<_> = cid_refs(r#"cid:foo%40bar cid:50% cid:%zz cid:a%E3%81%82"#)
             .into_iter()
             .map(|r| r.2)

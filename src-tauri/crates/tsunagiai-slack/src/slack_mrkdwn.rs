@@ -1,6 +1,4 @@
-//! Slack's mrkdwn (`*bold*`, `_italic_`, `~strike~`, `` `code` ``, code blocks and `&gt;` quotes) as the structure the thread screen draws (S-12).
-//!
-//! Pure functions from Slack's raw text: nothing here calls Slack. The raw text is read, not `plain_text`'s output, because after that the range of a `<…>` and a `&gt;` are no longer known.
+//! The raw text is read, not `plain_text`'s output, because after that the range of a `<…>` and a `&gt;` are no longer known.
 //! Every text in the result is plain text (`token_text`, `unescape`, `emojify`), never markup; the screen decides how to draw it.
 
 use serde::Serialize;
@@ -10,14 +8,12 @@ use ts_rs::TS;
 use crate::slack::{emojify, pieces, token_text, unescape, url_len, Piece};
 use crate::slack_blocks::http_url;
 
-/// Looks a user or a user group up by ID, as `plain_text` does for a mention.
 type NameOf<'a> = &'a dyn Fn(&str) -> Option<String>;
 
 /// The label of a link to a message that an attachment of the same message unfurls (S-11): Slack draws the address as a chip and the message below.
 const UNFURLED_LABEL: &str = "メッセージ";
 
-/// The address a mention of the user `id` opens: `{workspace}team/{id}`, the user's profile in the workspace. `workspace` is the workspace's checked address (`https://{ws}.slack.com/`, `workspace_base` of `slack.rs`).
-/// `None`, so that the mention stays text, with no workspace address and for an ID that is not a user's (`U` or `W`, then capital letters and digits): nothing of a message's text gets into an address unchecked.
+/// Nothing of a message's text gets into an address unchecked: with no workspace address, and for an ID that is not a user's (`U` or `W`, then capital letters and digits), a mention stays text.
 pub(crate) fn user_link(workspace: Option<&str>, id: &str) -> Option<String> {
     let known = id.len() > 1
         && id.starts_with(['U', 'W'])
@@ -28,7 +24,6 @@ pub(crate) fn user_link(workspace: Option<&str>, id: &str) -> Option<String> {
     known.then(|| format!("{workspace}team/{id}"))
 }
 
-/// A run of text with one style. `code` is an inline code: its text is drawn as it is, with no link made of an address in it. `link` is the address the text is a link to (a message the message unfurls, S-11, or the profile of a mentioned user, S-12): the screen draws that text as the link, and not the addresses in it.
 #[derive(Serialize, Debug, PartialEq, Clone, Default)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -60,10 +55,8 @@ pub enum RichBlock {
     },
 }
 
-/// A text as drawn.
 pub type Rich = Vec<RichBlock>;
 
-/// `text` as a text with no style (blank is nothing).
 pub(crate) fn plain(text: String) -> Rich {
     if text.trim().is_empty() {
         return Vec::new();
@@ -76,9 +69,7 @@ pub(crate) fn plain(text: String) -> Rich {
     }]
 }
 
-/// A text as plain text, for Claude (S-7): the blocks one under another, a quote line starting with `> `, no style marks.
 pub(crate) fn rich_plain(rich: &Rich) -> String {
-    // A labeled link keeps its address beside the label, as `token_text` does; a mention of a user and a link to an unfurled message have none.
     let spans = |spans: &[Span]| {
         spans
             .iter()
@@ -131,7 +122,7 @@ impl Style {
     }
 }
 
-/// What a line is made of. A `Code` and a `Lit` are finished text and cannot be cut by a mark.
+/// A `Code` and a `Lit` are finished text and cannot be cut by a mark.
 enum Atom {
     Ch(char),
     Code(String),
@@ -148,7 +139,6 @@ enum Atom {
     },
 }
 
-/// A piece of the result before neighbours with the same style are joined; `raw` text still needs its entities undone and its emoji converted.
 struct Part {
     text: String,
     raw: bool,
@@ -180,9 +170,6 @@ fn without_mark_tail(url: &str) -> &str {
     }
 }
 
-/// A line cut into characters, inline codes (closed on the line) and `<…>` tokens and web addresses (copied as they are). A mark at the end of an address is not part of it.
-/// A `<address>` with no label whose address is one of `unfurled` is a `Link`, and so is a mention of a user (`<@U1>`, `<@U1|name>`) that `user_link` gives an address.
-/// A `<address|label>` whose address is an http or https one (`http_url`) is `Labeled`: the label is read for marks and is the link.
 fn atoms(line: &str, name_of: NameOf, unfurled: &[String], workspace: Option<&str>) -> Vec<Atom> {
     let (mut out, mut rest, mut prev) = (Vec::new(), line, None::<char>);
     while let Some(c) = rest.chars().next() {
@@ -241,7 +228,7 @@ fn atoms(line: &str, name_of: NameOf, unfurled: &[String], workspace: Option<&st
     out
 }
 
-/// Whether a neighbour of a mark lets it work: nothing, white space or anything but an ASCII letter or digit. A Japanese letter does not stop it.
+/// A Japanese letter does not stop a mark: only an ASCII letter or digit does.
 fn open_side(atom: Option<&Atom>) -> bool {
     match atom {
         None => true,
@@ -266,7 +253,6 @@ fn can_close(atoms: &[Atom], i: usize) -> bool {
     prev.is_some() && !is_space(prev) && open_side(next)
 }
 
-/// The atoms `lo..hi` as parts: a mark opens when it is at a word's start and the nearest mark of its kind that ends a word follows it on the line; a mark with no partner is text.
 fn styled(atoms: &[Atom], lo: usize, hi: usize, style: Style, out: &mut Vec<Part>) {
     // A kind whose search found no end up to `hi` finds none from a later start either, so it is not searched again (the cost stays linear in the line).
     let mut no_end = [false; MARKS.len()];
@@ -296,7 +282,6 @@ fn styled(atoms: &[Atom], lo: usize, hi: usize, style: Style, out: &mut Vec<Part
             continue;
         }
         if let (Atom::Ch(c), Some(last)) = (&atoms[i], out.last_mut()) {
-            // Raw text next to raw text of the same style grows one string.
             if last.raw && last.link.is_none() && last.style == style {
                 last.text.push(*c);
                 i += 1;
@@ -339,7 +324,7 @@ fn styled(atoms: &[Atom], lo: usize, hi: usize, style: Style, out: &mut Vec<Part
     }
 }
 
-/// The parts as spans: raw text next to raw text of the same style is converted as one (so an emoji code is not cut), and plain neighbours of the same style are joined.
+/// Raw text next to raw text of the same style is converted as one, so that an emoji code is not cut.
 fn spans(parts: Vec<Part>) -> Vec<Span> {
     let mut joined: Vec<Part> = Vec::new();
     for p in parts {
@@ -389,7 +374,6 @@ fn spans(parts: Vec<Part>) -> Vec<Span> {
     out
 }
 
-/// Lines (their `&gt;` already taken off, for a quote) as spans, one `\n` between two.
 fn lines_spans(
     lines: &[&str],
     name_of: NameOf,
@@ -413,7 +397,7 @@ fn lines_spans(
     spans(parts)
 }
 
-/// The text of a line that starts with a quote mark (`&gt;`, and one space after it), else `None`. `&gt;&gt;&gt;` (Slack's quote to the end of the message) is not read: it stays text.
+/// `&gt;&gt;&gt;` (Slack's quote to the end of the message) is not read: it stays text.
 fn quoted(line: &str) -> Option<&str> {
     if line.starts_with("&gt;&gt;&gt;") {
         return None;
@@ -422,7 +406,6 @@ fn quoted(line: &str) -> Option<&str> {
     Some(rest.strip_prefix(' ').unwrap_or(rest))
 }
 
-/// Text with no code block: runs of quoted lines are quotes, the other lines paragraphs.
 fn text_blocks(
     text: &str,
     name_of: NameOf,
@@ -446,7 +429,6 @@ fn text_blocks(
                 spans: lines_spans(&inner, name_of, unfurled, workspace),
             });
         } else {
-            // A paragraph with nothing to see (blank lines, or a token that is no text) is not drawn.
             let spans = lines_spans(run, name_of, unfurled, workspace);
             if spans.iter().any(|s| !s.text.trim().is_empty()) {
                 out.push(RichBlock::Paragraph { spans });
@@ -455,16 +437,12 @@ fn text_blocks(
     }
 }
 
-/// Slack's mrkdwn `raw` as the blocks to draw. The code blocks (```` ```…``` ````) are cut out first; the rest goes by lines.
-/// `unfurled` is the addresses of the messages the same message unfurls in its attachments (`unfurled_urls`, S-11); a link without a label to one of them is drawn as a link labeled `UNFURLED_LABEL`.
-/// `workspace` is the checked address of the message's workspace: a mention of a user is drawn as a link to the user's profile there (`user_link`), except in a code; with `None` it stays text.
 pub(crate) fn parse(
     raw: &str,
     name_of: NameOf,
     unfurled: &[String],
     workspace: Option<&str>,
 ) -> Rich {
-    // Text and code alternate, and a mark with no partner is text.
     let (mut segments, mut rest) = (Vec::new(), raw);
     while let Some(start) = rest.find("```") {
         let after = &rest[start + 3..];
@@ -516,7 +494,6 @@ mod tests {
         )
     }
 
-    /// As `read`, in the workspace `https://a.slack.com/`.
     fn read_in(raw: &str) -> Rich {
         parse(
             raw,
@@ -531,7 +508,6 @@ mod tests {
         parse(raw, &|_| None, &unfurled, None)
     }
 
-    /// A span; `style` holds `b`, `i`, `s` and `c` for bold, italic, strike and code.
     fn sp(text: &str, style: &str) -> Span {
         Span {
             text: text.to_owned(),
@@ -598,7 +574,6 @@ mod tests {
         ] {
             assert_eq!(read(text), vec![para(vec![sp(text, "")])], "{text}");
         }
-        // Beside white space or a punctuation mark it works.
         assert_eq!(
             read("(*a*), _b_."),
             vec![para(vec![
@@ -665,7 +640,6 @@ mod tests {
                 sp("c", "b")
             ])]
         );
-        // A style around a code goes on to it, and a mark inside a code does not pair with one outside.
         assert_eq!(
             read("*a `b` c*"),
             vec![para(vec![sp("a ", "b"), sp("b", "bc"), sp(" c", "b")])]
@@ -674,11 +648,9 @@ mod tests {
             read("*a `b*` c"),
             vec![para(vec![sp("*a ", ""), sp("b*", "c"), sp(" c", "")])]
         );
-        // An empty pair, or one that is not closed, is text.
         for text in ["``", "`a"] {
             assert_eq!(read(text), vec![para(vec![sp(text, "")])], "{text}");
         }
-        // The line is the limit of a code.
         assert_eq!(read("`a\nb`"), vec![para(vec![sp("`a\nb`", "")])]);
     }
 
@@ -716,7 +688,6 @@ mod tests {
                 sp("#dev", "i"),
             ])]
         );
-        // A `<` with no `>` is text.
         assert_eq!(read("*a <b*"), vec![para(vec![sp("a <b", "b")])]);
     }
 
@@ -749,7 +720,6 @@ mod tests {
                 sp(" 10:30:45", ""),
             ])]
         );
-        // A custom emoji stays as it is.
         assert_eq!(read(":my_custom:"), vec![para(vec![sp(":my_custom:", "")])]);
     }
 
@@ -764,9 +734,7 @@ mod tests {
             ]
         );
         assert_eq!(read("&gt; only"), vec![quote(vec![sp("only", "")])]);
-        // The mark must be at the start of the line.
         assert_eq!(read("a &gt; b"), vec![para(vec![sp("a > b", "")])]);
-        // A blank line ends a quote.
         assert_eq!(
             read("&gt; a\n\n&gt; b"),
             vec![quote(vec![sp("a", "")]), quote(vec![sp("b", "")])]
@@ -817,7 +785,6 @@ mod tests {
             read("x\n&gt;&gt;&gt;\n&gt; q"),
             vec![para(vec![sp("x\n>>>", "")]), quote(vec![sp("q", "")])]
         );
-        // Two marks are a quote of a quote mark.
         assert_eq!(read("&gt;&gt; a"), vec![quote(vec![sp("> a", "")])]);
     }
 
@@ -855,7 +822,6 @@ mod tests {
     fn a_labeled_link_is_its_label_as_a_link_and_the_label_is_read_for_marks() {
         let url = "https://a.example/issues/1?a=1&b=2";
         let raw = "https://a.example/issues/1?a=1&amp;b=2";
-        // The label alone, and the marks around the token or inside the label.
         assert_eq!(
             read(&format!("x <{raw}|Error> y")),
             vec![para(vec![sp("x ", ""), link("Error", url), sp(" y", "")])]
@@ -872,7 +838,6 @@ mod tests {
             read(&format!("<{raw}|*Error*>")),
             vec![para(vec![bold("Error")])]
         );
-        // A mark inside the label does not reach out of it, and the text around it stays a link.
         assert_eq!(
             read(&format!("<{raw}|a *b* c> *d*")),
             vec![para(vec![
@@ -887,7 +852,6 @@ mod tests {
             read(&format!("*a <{raw}|b* c>")),
             vec![para(vec![sp("*a ", ""), link("b* c", url)])]
         );
-        // Entities and emoji of the label are read as in any text; the label may be the address.
         assert_eq!(
             read(&format!("<{raw}|a &lt;b&gt; :fire:>")),
             vec![para(vec![link("a <b> 🔥", url)])]
@@ -896,7 +860,6 @@ mod tests {
             read(&format!("<{raw}|{raw}>")),
             vec![para(vec![link(url, url)])]
         );
-        // Claude reads the label and its address.
         assert_eq!(
             rich_plain(&read(&format!("*<{raw}|Error>* <{raw}|{raw}>"))),
             format!("Error ({url}) {url}")
@@ -930,7 +893,6 @@ mod tests {
                 sp(" now", "")
             ])]
         );
-        // A message of a link alone, and the styles around it.
         assert_eq!(
             read_unfurled(&format!("*<{url}>*"), &[url]),
             vec![para(vec![Span {
@@ -938,7 +900,6 @@ mod tests {
                 ..link("メッセージ", url)
             }])]
         );
-        // The address is compared once its entities are undone.
         let with_amp = "https://one.slack.com/archives/C1/p123?a=1&b=2";
         assert_eq!(
             read_unfurled(
@@ -947,7 +908,6 @@ mod tests {
             ),
             vec![para(vec![link("メッセージ", with_amp)])]
         );
-        // Two links to the same message stay two links.
         assert_eq!(
             read_unfurled(&format!("<{url}><{url}>"), &[url]),
             vec![para(vec![link("メッセージ", url), link("メッセージ", url)])]
@@ -958,7 +918,6 @@ mod tests {
     fn a_link_that_is_not_unfurled_or_has_a_label_is_as_before() {
         let url = "https://one.slack.com/archives/C1/p123";
         let other = "https://one.slack.com/archives/C1/p999";
-        // Not in the unfurled addresses, or no attachment at all.
         assert_eq!(
             read_unfurled(&format!("<{url}>"), &[other]),
             vec![para(vec![sp(url, "")])]
@@ -967,12 +926,10 @@ mod tests {
             read_unfurled(&format!("<{url}>"), &[]),
             vec![para(vec![sp(url, "")])]
         );
-        // A label of its own is the link, whether or not the address is unfurled.
         assert_eq!(
             read_unfurled(&format!("<{url}|here>"), &[url]),
             vec![para(vec![link("here", url)])]
         );
-        // An address in a code is not a link of the chip.
         assert_eq!(
             read_unfurled(&format!("`<{url}>`"), &[url]),
             vec![para(vec![sp(url, "c")])]
@@ -995,17 +952,14 @@ mod tests {
                 link("@bob", "https://a.slack.com/team/W2ABC"),
             ])]
         );
-        // A name the cache knows goes before the label, and the address is made of the ID alone.
         assert_eq!(
             read_in("<@U1|old name>"),
             vec![para(vec![link("@Alice", alice)])]
         );
-        // A user nobody can name is still a link.
         assert_eq!(
             read_in("<@U9>"),
             vec![para(vec![link("@不明", "https://a.slack.com/team/U9")])]
         );
-        // The styles around a mention stay, and a quote reads it too.
         assert_eq!(
             read_in("*<@U1>* _hi <@U1>_\n&gt; <@U1>"),
             vec![

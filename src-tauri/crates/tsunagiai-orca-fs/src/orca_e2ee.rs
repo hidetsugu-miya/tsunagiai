@@ -1,9 +1,5 @@
-//! The client side of the "E2EE v2" framing of Orca's paired connection (a WebSocket to another machine's Orca).
-//! Pure: bytes and strings in and out, no I/O. A token or a key is in no error text and no `Debug` output (the types here derive none).
-//!
-//! The handshake is the client's half of Orca's `PairedE2EEV2ClientSession`: a plain-text hello with the client's public key and nonce,
-//! a plain-text ready that must name the pinned desktop key, then every frame is a NaCl secretbox sealed under a key of HKDF over the X25519 secret.
-//! The first sealed frame is the token's auth.
+//! A token or a key is in no error text and no `Debug` output: the types here derive none.
+//! The handshake is the client's half of Orca's `PairedE2EEV2ClientSession`.
 
 use base64::{engine::general_purpose::STANDARD, Engine};
 use crypto_secretbox::{
@@ -27,7 +23,6 @@ const FRAME_VERSION: u8 = 2;
 const NONCE_LENGTH: usize = 24;
 const TAG_LENGTH: usize = 16;
 const SESSION_ID_LENGTH: usize = 32;
-/// Session ID, direction, payload kind and the counter (8 bytes), sealed in front of every payload.
 const HEADER_LENGTH: usize = SESSION_ID_LENGTH + 1 + 1 + 8;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -42,7 +37,7 @@ enum Kind {
     Binary = 1,
 }
 
-/// A 32-byte value in canonical padded base64 (`None` for anything else, so one value has one spelling).
+/// Only canonical padded base64 is taken, so one value has one spelling.
 fn canonical_32(value: &str) -> Option<[u8; 32]> {
     let bytes = STANDARD.decode(value).ok()?;
     if STANDARD.encode(&bytes) != value {
@@ -59,7 +54,6 @@ fn box_before(secret_key: [u8; 32], public_key: [u8; 32]) -> [u8; 32] {
     hsalsa::<U10>(&key, &zero).into()
 }
 
-/// What the key schedule gives: a key for each direction, the session ID the frames carry, and the hash the auth frame echoes.
 struct KeySchedule {
     mobile_to_desktop: [u8; 32],
     desktop_to_mobile: [u8; 32],
@@ -117,7 +111,7 @@ fn string_list(values: &[&str]) -> Vec<u8> {
     out
 }
 
-/// The two public keys and nonces of a handshake, and the context both sides named (`relay_host_id` is "" for a direct connection).
+/// `relay_host_id` is "" for a direct connection.
 struct TranscriptParts<'a> {
     client_public_key: &'a [u8; 32],
     client_nonce: &'a [u8; 32],
@@ -189,7 +183,6 @@ fn header_of(
     header
 }
 
-/// A frame: the nonce, then the secretbox (tag first) of the header and the payload.
 fn seal_frame(
     key: &[u8; 32],
     session_id: &[u8; 32],
@@ -210,7 +203,6 @@ fn seal_frame(
     [&nonce[..], &buffer].concat()
 }
 
-/// The payload of `frame` if it is the frame of exactly this direction, kind and counter; `None` for anything else, including a box that fails its tag.
 fn open_frame(
     key: &[u8; 32],
     session_id: &[u8; 32],
@@ -247,9 +239,6 @@ fn equal(left: &[u8], right: &[u8]) -> bool {
     left.len() == right.len() && left.iter().zip(right).fold(0, |d, (l, r)| d | (l ^ r)) == 0
 }
 
-// ---- the handshake ----
-
-/// The client's half before the ready: its key pair and nonce, and the desktop key the connection is pinned to.
 pub struct Handshake {
     secret_key: [u8; 32],
     public_key: [u8; 32],
@@ -267,7 +256,6 @@ fn is_two(value: &Value) -> bool {
     value.as_f64() == Some(2.0)
 }
 
-/// The context both hello and ready name on a direct connection.
 fn is_direct_context(value: &Value) -> bool {
     is_exact(value, &["protocol", "initiator", "responder", "transport"])
         && value["protocol"] == PROTOCOL
@@ -283,7 +271,6 @@ fn is_selection(value: &Value) -> bool {
 }
 
 impl Handshake {
-    /// A fresh key pair and nonce for the desktop key `desktop_public_key_b64` (the one pinned in the pairing).
     pub fn new(desktop_public_key_b64: &str) -> Result<Self, &'static str> {
         let mut random = [0u8; 64];
         getrandom::fill(&mut random).map_err(|_| "乱数を作れません")?;
@@ -310,7 +297,6 @@ impl Handshake {
         })
     }
 
-    /// The first text frame to send, in the clear.
     pub fn hello_text(&self) -> String {
         json!({
             "type": "e2ee_hello",
@@ -326,7 +312,7 @@ impl Handshake {
         .to_string()
     }
 
-    /// Checks the ready as `validateMobileE2EEV2Handshake` does (exact keys, the nonce echoed, the context equal to the hello's), requires the pinned desktop key, and derives the keys.
+    /// The ready is checked as Orca's `validateMobileE2EEV2Handshake` does: exact keys, the nonce echoed, the context equal to the hello's.
     pub fn accept_ready(&self, text: &str) -> Result<Channel, &'static str> {
         const REFUSED: &str = "接続先が想定外の応答をしました";
         let ready: Value = serde_json::from_str(text).map_err(|_| REFUSED)?;
@@ -372,9 +358,6 @@ impl Handshake {
     }
 }
 
-// ---- the sealed channel ----
-
-/// What the auth frame was answered with.
 #[derive(Debug, PartialEq)]
 pub enum AuthReply {
     Authenticated,
@@ -418,12 +401,10 @@ impl Channel {
         Some(payload)
     }
 
-    /// A text frame to send: the sealed frame in canonical base64.
     pub fn seal_text(&mut self, text: &str) -> String {
         STANDARD.encode(self.seal(Kind::Text, text.as_bytes()))
     }
 
-    /// The text of an inbound text frame (canonical base64 of a sealed frame); `None` when it does not open.
     pub fn open_text(&mut self, frame_b64: &str) -> Option<String> {
         let frame = STANDARD.decode(frame_b64).ok()?;
         if STANDARD.encode(&frame) != frame_b64 {
@@ -437,7 +418,6 @@ impl Channel {
         self.open(Kind::Binary, frame)
     }
 
-    /// The token auth frame, sealed: exact keys `type`, `v`, `transcriptHashB64`, `deviceToken`.
     pub fn auth_frame(&mut self, device_token: &str) -> String {
         let text = json!({
             "type": "e2ee_auth",
@@ -492,7 +472,6 @@ pub mod testing {
             STANDARD.encode(x25519(self.secret_key, X25519_BASEPOINT_BYTES))
         }
 
-        /// The ready for a client's hello; keys the desktop's side.
         pub fn ready_for(&mut self, hello_text: &str) -> String {
             let hello: Value = serde_json::from_str(hello_text).unwrap();
             let client_key = canonical_32(hello["clientPublicKeyB64"].as_str().unwrap()).unwrap();
@@ -532,7 +511,6 @@ pub mod testing {
             STANDARD.encode(self.schedule.as_ref().unwrap().transcript_hash)
         }
 
-        /// The text of a client's frame (canonical base64); `None` when it does not open as the next one.
         pub fn open_text(&mut self, frame_b64: &str) -> Option<String> {
             let schedule = self.schedule.as_ref()?;
             let frame = STANDARD.decode(frame_b64).ok()?;
@@ -663,7 +641,6 @@ mod tests {
             seal(Direction::MobileToDesktop, Kind::Text, 0, b"{\"a\":1}"),
             TEXT_M2D_0
         );
-        // And the other way: tweetnacl's frames open.
         let open = |dir, kind, counter, frame: &str| {
             open_frame(&KEY, &sid, dir, kind, counter, &unhex(frame))
         };
@@ -703,7 +680,6 @@ mod tests {
             .unwrap(),
             b"payload"
         );
-        // A wrong counter, direction or kind, key or session.
         assert!(open(
             &KEY,
             &sid,
@@ -758,7 +734,6 @@ mod tests {
             &frame
         )
         .is_none());
-        // A flipped bit anywhere, and a frame too short to hold a box.
         for at in [0, 12, 24, 30, frame.len() - 1] {
             let mut bad = frame.clone();
             bad[at] ^= 1;
@@ -778,7 +753,6 @@ mod tests {
             )
             .is_none());
         }
-        // An empty payload is a frame like any other.
         let empty = seal_frame(&KEY, &sid, Direction::DesktopToMobile, Kind::Text, 0, b"");
         assert_eq!(empty.len(), NONCE_LENGTH + TAG_LENGTH + HEADER_LENGTH);
         assert_eq!(
@@ -795,7 +769,6 @@ mod tests {
         );
     }
 
-    /// A client and the desktop's half of a handshake, built from fixed secrets.
     struct Pair {
         client: Handshake,
         desktop_secret: [u8; 32],
@@ -828,7 +801,6 @@ mod tests {
             })
         }
 
-        /// The desktop derives its keys from its own secret and the client's public key, as Orca does.
         fn desktop_schedule(&self) -> KeySchedule {
             let desktop_public = x25519(self.desktop_secret, X25519_BASEPOINT_BYTES);
             let transcript = transcript(&TranscriptParts {
@@ -888,7 +860,6 @@ mod tests {
         let desktop = p.desktop_schedule();
         assert_eq!(channel.schedule.session_id, desktop.session_id);
         assert_eq!(channel.schedule.transcript_hash, desktop.transcript_hash);
-        // The client's auth frame opens on the desktop's side with the client-to-desktop key.
         let frame = STANDARD.decode(channel.auth_frame("secret-token")).unwrap();
         let auth = open_frame(
             &desktop.mobile_to_desktop,
@@ -910,7 +881,6 @@ mod tests {
             auth["transcriptHashB64"],
             STANDARD.encode(desktop.transcript_hash)
         );
-        // The second text frame uses the next counter.
         let next = STANDARD
             .decode(channel.seal_text("{\"id\":\"1\"}"))
             .unwrap();
@@ -923,7 +893,6 @@ mod tests {
             &next
         )
         .is_some());
-        // The desktop's reply opens on the client.
         let reply = json!({
             "type": "e2ee_authenticated", "v": 2,
             "transcriptHashB64": STANDARD.encode(desktop.transcript_hash),
@@ -1027,7 +996,6 @@ mod tests {
         let binary = from_desktop(&desktop, Kind::Binary, 0, &[1, 2, 3]);
         assert_eq!(channel.open_binary(&binary).unwrap(), [1, 2, 3]);
         assert_eq!(channel.open_text(&text).unwrap(), "after");
-        // A frame is opened once: the same one again is behind the counter.
         assert!(channel.open_text(&text).is_none());
     }
 
@@ -1045,9 +1013,7 @@ mod tests {
         ] {
             assert!(channel.open_text(&bad).is_none(), "{bad}");
         }
-        // A failure moves nothing: the frame still opens.
         assert_eq!(channel.open_text(&encoded).unwrap(), "hi!");
-        // A binary frame is not a text frame.
         let binary = STANDARD.encode(from_desktop(&desktop, Kind::Binary, 1, b"x"));
         assert!(channel.open_text(&binary).is_none());
     }

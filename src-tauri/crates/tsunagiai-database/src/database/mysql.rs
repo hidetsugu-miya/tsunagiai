@@ -1,12 +1,8 @@
-//! The connection to a MySQL server (D-2, #631): the one function that opens a session, and the error told in words.
-//!
-//! `connect` is what the connection test and the later screens of the database (tables, records, SQL) open a session with.
 //! The session is not made read only: what the user runs on it (D-6) is committed as the server's own autocommit does.
 //! TLS is the one the app already has (rustls with `aws_lc_rs`, the feature `tls-rustls-aws-lc-rs` of sqlx): it is used when the server offers it (`MySqlSslMode::Preferred`),
 //! which is also what carries the password of `caching_sha2_password`; the RSA path of sqlx (the crate `rsa`) is not built in.
 //! A connection that goes over a network (a host that is not the machine itself) requires TLS (`MySqlSslMode::Required`, `ssl_mode_of`), so that nobody on the way can make it fall back to plain text; the certificate is not verified in either mode.
 //! The time zone and the `sql_mode` of the session are the server's own: sqlx's defaults (`time_zone='+00:00'`, `PIPES_AS_CONCAT`, `NO_ENGINE_SUBSTITUTION`) are turned off, so a TIMESTAMP and `NOW()` read as any other client reads them and `||` is OR.
-//! The decisions (what an error of sqlx or of the server is, and what the screen is told for it) are pure functions.
 //! A script that was ready while MySQL does not answer (what it opened does not reach the DB) is a failure of its own and never reads as a refused login.
 
 use std::time::Duration;
@@ -20,7 +16,7 @@ use sqlx::{
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const ERROR_MAX: usize = 300;
 
-/// `text` trimmed and cut to `ERROR_MAX` characters, with an ellipsis when it was longer: what an error shows of a message that comes from outside.
+/// What an error shows of a message that comes from outside.
 pub(super) fn shorten(text: &str) -> String {
     let mut chars = text.trim().chars();
     let head: String = chars.by_ref().take(ERROR_MAX).collect();
@@ -31,7 +27,7 @@ pub(super) fn shorten(text: &str) -> String {
     }
 }
 
-/// Where the MySQL server is reached: the host and the port of the connection (D-1). `scripted` is true when the connection has a script that was run to open the way to them, which changes what a failure is told as.
+/// `scripted` is true when a script was run to open the way to the host and the port, which changes what a failure is told as.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Endpoint {
     pub host: String,
@@ -39,10 +35,8 @@ pub struct Endpoint {
     pub scripted: bool,
 }
 
-/// Why a session could not be opened. `message` (with the endpoint) is what the screen shows.
 #[derive(Debug, PartialEq)]
 enum Failure {
-    /// The connection came and went with no MySQL talking: the end of the stream, a reset.
     NoAnswer,
     Timeout,
     Refused,
@@ -87,10 +81,8 @@ impl Failure {
     }
 }
 
-/// The script was ready and nothing of MySQL comes through its port: what the script opened does not reach the DB.
 const TUNNEL_SILENT: &str = "スクリプトの準備はできましたが、MySQL が応えません。スクリプトが開いたポートの先に MySQL が届いているかを確かめてください";
 
-/// What an error that MySQL answered (its number and message) is.
 fn from_server(number: u16, message: &str) -> Failure {
     match number {
         1044 | 1045 | 1698 => Failure::Auth(message.to_owned()),
@@ -102,7 +94,6 @@ fn from_server(number: u16, message: &str) -> Failure {
     }
 }
 
-/// What an error of the socket is. A stream that ends or is reset is a server that did not talk; a refusal and a time out are their own.
 fn from_io(kind: std::io::ErrorKind, text: &str) -> Failure {
     use std::io::ErrorKind::*;
     match kind {
@@ -113,7 +104,7 @@ fn from_io(kind: std::io::ErrorKind, text: &str) -> Failure {
     }
 }
 
-/// An error of the protocol that is told apart by its words: sqlx has no type for it.
+/// Told apart by its words: sqlx has no type for it.
 fn from_protocol(text: &str) -> Failure {
     if text.contains("RSA auth backend disabled") {
         Failure::NeedsTls
@@ -135,7 +126,7 @@ fn classify(error: &sqlx::Error) -> Failure {
     }
 }
 
-/// How TLS is asked for. A host that is the machine itself (`localhost`, a loopback address) goes nowhere on the network, with a script or without one.
+/// A host that is the machine itself (`localhost`, a loopback address) goes nowhere on the network, with a script or without one.
 /// Any other host is reached over a network, and TLS is required there: with `Preferred` an attacker on the way could make the server look as if it had no TLS, and the password would go in plain text.
 fn ssl_mode_of(endpoint: &Endpoint) -> MySqlSslMode {
     let loopback = endpoint.host.eq_ignore_ascii_case("localhost")
@@ -150,7 +141,7 @@ fn ssl_mode_of(endpoint: &Endpoint) -> MySqlSslMode {
     }
 }
 
-/// A session on `endpoint`, or the reason it could not be opened. The password is not logged and is not in any error.
+/// The password is not logged and is not in any error.
 async fn open(
     endpoint: &Endpoint,
     username: &str,
@@ -175,7 +166,6 @@ async fn open(
     }
 }
 
-/// Opens a session on `endpoint`. The error is in Japanese.
 pub async fn connect(
     endpoint: &Endpoint,
     username: &str,
@@ -186,7 +176,6 @@ pub async fn connect(
         .map_err(|f| f.message(endpoint))
 }
 
-/// What a query on an open session that failed is: the words for the screen, and whether the session is gone with it.
 /// A broken stream, TLS or the protocol (the session cannot be used again) is lost; an error the server answered, or a value that does not decode, is not.
 #[derive(Debug, PartialEq)]
 pub struct QueryFailure {
@@ -221,7 +210,6 @@ pub fn query_failure(error: &sqlx::Error) -> QueryFailure {
     }
 }
 
-/// The version the server answers to `SELECT VERSION()`, on a session that is closed afterwards.
 pub async fn server_version(
     endpoint: &Endpoint,
     username: &str,
@@ -382,13 +370,9 @@ pub(super) mod tests {
 
     #[derive(Clone, Copy)]
     pub(in crate::database) enum Server {
-        /// Takes the connection and closes it.
         Close,
-        /// Takes the connection and says nothing.
         Silent,
-        /// Refuses the login (1045).
         Deny,
-        /// Lets the login in and answers every query with OK.
         Allow,
     }
 
@@ -408,7 +392,6 @@ pub(super) mod tests {
         Some(payload)
     }
 
-    /// The server on a local port, and the task that ends with the queries it was sent.
     pub(in crate::database) async fn serve(
         how: Server,
     ) -> (Endpoint, tokio::task::JoinHandle<Vec<String>>) {

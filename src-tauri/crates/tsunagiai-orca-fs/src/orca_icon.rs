@@ -1,15 +1,8 @@
-//! The icon of a file in the file pane of the Orca screen (A-18): the name of one of the SVG files of JetBrains' New UI in `src/vendor/jetbrains-icons/` (the source, the commit and the license are in the `NOTICE` and `LICENSE` there), or none, for which the screen keeps its own line drawing.
-//!
-//! The icon is decided by the name of the file alone, in this order, and the first that gives one wins:
-//! 1. the whole name (`.gitignore`);
-//! 2. the extension in lower case, for the kinds that A-21 gives no language (`.toml`, images, archives, fonts);
-//! 3. the language that `detect_language` (A-21) gives the name, so the file pane and the editor agree on what a file is (`Gemfile` and `.rb` are `ruby`).
-//!
+//! The source, the commit and the license of the JetBrains icons are in the `NOTICE` and `LICENSE` of `src/vendor/jetbrains-icons/`.
+//! The language comes from `detect_language` (A-21), so the file pane and the editor agree on what a file is (`Gemfile` and `.rb` are `ruby`).
 //! The text of a file is not read, so a file with no extension and a `#!` line has the icon of its name, which is none.
-
 use crate::orca_language::detect_language;
 
-/// The names of the icons that `src/vendor/jetbrains-icons/` holds (the file name without `.svg`), sorted.
 #[cfg(test)]
 const ICONS: &[&str] = &[
     "Csharp",
@@ -55,14 +48,14 @@ const ICONS: &[&str] = &[
     "yaml",
 ];
 
-/// Whole names that have an icon of their own (the names are as Orca's editor takes them: `FILENAME_TO_LANGUAGE` of A-21, and `.gitignore` is `ini` there).
+/// The names are as Orca's editor takes them (`FILENAME_TO_LANGUAGE` of A-21), and `.gitignore` is `ini` there.
 const FILENAME_TO_ICON: &[(&str, &str)] = &[
     (".gitignore", "gitignore"),
     (".editorconfig", "editorConfig"),
     ("Jenkinsfile", "jenkins"),
 ];
 
-/// Extensions (no dot, lower case) of the kinds that have no language in A-21, or whose icon is more exact than their language's.
+/// Kinds that have no language in A-21, or whose icon is more exact than their language's.
 const EXTENSION_TO_ICON: &[(&str, &str)] = &[
     ("toml", "toml"),
     ("properties", "properties"),
@@ -88,7 +81,6 @@ const EXTENSION_TO_ICON: &[(&str, &str)] = &[
     ("woff2", "font"),
 ];
 
-/// The names of the languages of A-21 (`detect_language`) that have an icon.
 const LANGUAGE_TO_ICON: &[(&str, &str)] = &[
     ("ruby", "ruby"),
     ("python", "python"),
@@ -140,7 +132,7 @@ fn lookup(table: &[(&str, &'static str)], key: &str) -> Option<&'static str> {
         .map(|(_, icon)| *icon)
 }
 
-/// `lookup` that takes no notice of the case of ASCII letters (the keys of the table are lowercase), so the name is not copied.
+/// The keys of the table are lowercase, so the name is not copied.
 fn lookup_ignore_case(table: &[(&str, &'static str)], key: &str) -> Option<&'static str> {
     table
         .iter()
@@ -148,12 +140,10 @@ fn lookup_ignore_case(table: &[(&str, &'static str)], key: &str) -> Option<&'sta
         .map(|(_, icon)| *icon)
 }
 
-/// The icon of the language `language` of A-21 (the card of a language server, A-34), or none.
 pub fn language_icon(language: &str) -> Option<&'static str> {
     lookup(LANGUAGE_TO_ICON, language)
 }
 
-/// The icon of the file called `name` (the last part of its path), or none.
 pub fn file_icon(name: &str) -> Option<&'static str> {
     if let Some(icon) = lookup(FILENAME_TO_ICON, name) {
         return Some(icon);

@@ -2,21 +2,8 @@
 import type { AllDayItem } from "./AllDayItem";
 import type { TimedItem } from "./TimedItem";
 
-export type Week = { 
+export type Week = { weekStart: string, allDay: Array<AllDayItem>, timed: Array<TimedItem>, 
 /**
- * Local date (YYYY-MM-DD) of the day the week starts on (the first day of the week the setting names).
+ * Includes an account whose calendar scope is not granted yet.
  */
-weekStart: string, allDay: Array<AllDayItem>, timed: Array<TimedItem>, 
-/**
- * Accounts whose events are missing because they must log in again (including: the calendar scope is not granted yet).
- */
-needsLogin: Array<string>, 
-/**
- * Accounts whose events are missing because loading them failed, with the error to show.
- */
-failed: { [key in string]: string }, 
-/**
- * Calendars whose events are missing because loading them failed, each as a whole message to show.
- * The other calendars of the same account are still in the week.
- */
-calendarFailed: Array<string>, };
+needsLogin: Array<string>, failed: { [key in string]: string }, calendarFailed: Array<string>, };

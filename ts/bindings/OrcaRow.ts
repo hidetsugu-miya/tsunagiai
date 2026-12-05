@@ -3,71 +3,36 @@ import type { OrcaGroup } from "./OrcaGroup";
 import type { OrcaStatus } from "./OrcaStatus";
 import type { OrcaSubagent } from "./OrcaSubagent";
 
-/**
- * One agent of a live terminal (a dispatched child of Orca's orchestration too, whose terminal has a `parentPaneKey`).
- */
 export type OrcaRow = { 
 /**
- * Which AI it is: the agent's `agentType` (`claude`, `codex`, `antigravity` and so on); `None` when Orca gave none. Only `claude` is a Claude session; every other value, and none, is another agent (A-8).
+ * Only `claude` is a Claude session; every other value, and none, is another agent (A-8).
  */
 agent?: string | null, group: OrcaGroup, repo: string, branch: string, 
 /**
- * The one line of the row: the first line of the conversation's name, else of the prompt, the task, or the title of the pane's terminal; only what the owner or Claude wrote, never a message of the harness, data or the output of a process.
+ * Only what the owner or Claude wrote, never a message of the harness, data or the output of a process.
  */
 line: string, 
 /**
- * The first line of the newer of the agent's prompt and its last answer (the one `answer_is_newer` picks), which the list shows in place of the line; `None` when the newer one has no text, or is data, the output of a process or a message of the harness (the list then shows the line).
+ * Data, the output of a process and a message of the harness are never taken (`None`): the list shows the line then.
  */
 latest: string | null, 
 /**
- * The first line of the agent's conversation name (`conversationName`: the name `claude -n` gave a teammate, else the name Claude gave the session), read as `first_text_line` says; `None` when it has no text, or is data, the output of a process or a message of the harness. The tab of a session shows it above the project's name (A-57).
+ * Read as `first_text_line` says: data, the output of a process and a message of the harness are never taken. The tab of a session shows it above the project's name (A-57).
  */
 conversation?: string | null, 
 /**
- * The first line of the agent's last prompt (`prompt`), read as `first_text_line` says; `None` when it has no text, or is data, the output of a process or a message of the harness. It is the prompt whether or not the answer is newer.
+ * The prompt whether or not the answer is newer.
  */
 promptLine?: string | null, 
 /**
- * The first line of the agent's last answer (`lastAssistantMessage`), read as `first_text_line` says; `None` when it has no text, or is data, the output of a process or a message of the harness. It is the answer whether or not the prompt is newer.
+ * The answer whether or not the prompt is newer.
  */
-answerLine?: string | null, 
-/**
- * How many of the agent's subagents are at work (A-8); 0 when it has none.
- */
-subagents: number, 
-/**
- * The subagents at work, each with its name and what it does (A-8), in the order Orca lists them; `None` when none works (`subagents` is their number).
- */
-subagentList?: Array<OrcaSubagent> | null, 
-/**
- * The command of the shell the agent is running (A-8): `Some` while its last tool is `Bash` and its main agent works (the command's first line, empty when Orca gave none); `None` otherwise.
- */
-shell?: string | null, 
+answerLine?: string | null, subagents: number, subagentList?: Array<OrcaSubagent> | null, shell?: string | null, 
 /**
  * When the state began for a running or waiting agent, when it last changed for a done one (epoch milliseconds, 0 when unknown).
  */
 atMs: number, 
 /**
- * The terminal that takes a send; `None` when it was not found (the row can be read but takes no post).
+ * `None` when it was not found: the row can be read but takes no post.
  */
-handle: string | null, 
-/**
- * The agent's pane (`{tabId}:{leafId}`), which names its tab (A-12); `None` when the agent has none.
- */
-paneKey: string | null, 
-/**
- * The worktree's path.
- */
-path: string, 
-/**
- * The icon of the row (A-8).
- */
-status: OrcaStatus, 
-/**
- * The project the row belongs to (`OrcaProject::key`); empty when its worktree has none.
- */
-projectKey: string, 
-/**
- * Where it is: `None` for this machine, else the name of the saved environment.
- */
-environment?: string | null, };
+handle: string | null, paneKey: string | null, path: string, status: OrcaStatus, projectKey: string, environment?: string | null, };

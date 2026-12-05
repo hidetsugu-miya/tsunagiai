@@ -1,6 +1,3 @@
-//! One mail of an iCloud mailbox, read with `mail-parser` into what the screen draws: the row of the list (`ThreadItem`) and the thread (`ThreadDetail`), in the same shape as Gmail's (M-13).
-//! Everything here is a pure function of the bytes of the mails, so the tests need no server.
-
 use std::{
     borrow::Cow,
     collections::{HashMap, HashSet},
@@ -19,14 +16,12 @@ use crate::{
     mail_address::{recipients_label, reply_choices, split_address, ReplyChoices},
 };
 
-/// The folders of an iCloud account that a thread is read from or moved between.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Folder {
     Inbox,
     Sent,
-    /// Where an archived thread goes (it has no mark, so it is chosen by its name).
+    /// It has no mark, so it is chosen by its name.
     Archive,
-    /// Where a deleted thread goes (it has the `\\Trash` mark).
     Trash,
 }
 
@@ -41,7 +36,6 @@ impl Folder {
         }
     }
 
-    /// What the IDs made here say of the folder.
     pub fn tag(self) -> &'static str {
         match self {
             Folder::Inbox => "i",
@@ -58,14 +52,12 @@ impl Folder {
     }
 }
 
-/// A mail as the server gave it: where it is, and its bytes (the whole message, or only the header fields asked for).
 #[derive(Clone, Debug)]
 pub struct Raw {
     pub folder: Folder,
     pub uid: u32,
     pub validity: u32,
     pub seen: bool,
-    /// INTERNALDATE, the time iCloud took the mail in (Gmail's `internalDate`).
     pub date_ms: i64,
     pub bytes: Vec<u8>,
 }
@@ -74,13 +66,11 @@ pub fn parse<'a>(parser: &MessageParser, raw: &'a Raw) -> Message<'a> {
     parser.parse(&raw.bytes).unwrap_or_default()
 }
 
-/// A Message-ID, or a name in its list, that is used as it is: `None` for one that `valid_key` refuses.
 fn clean(id: &str) -> Option<&str> {
     let id = id.trim();
     valid_key(id).then_some(id)
 }
 
-/// The place of the mail among its thread: its Message-ID (or a key for where it is), and the mails it answers.
 pub fn node(raw: &Raw, msg: &Message) -> Node {
     let own = msg.message_id().and_then(clean).map_or_else(
         || made_up_key(raw.folder.tag(), raw.validity, raw.uid),
@@ -102,7 +92,7 @@ pub fn node(raw: &Raw, msg: &Message) -> Node {
     }
 }
 
-/// `"Name" <address>`, or the address alone with no name. The name's own quotes are dropped: a header of several of these is split at the commas outside quotes.
+/// The name's own quotes are dropped: a header of several of these is split at the commas outside quotes.
 fn mailbox(name: Option<&str>, address: &str) -> String {
     let name: String = name
         .unwrap_or_default()
@@ -118,7 +108,6 @@ fn mailbox(name: Option<&str>, address: &str) -> String {
     }
 }
 
-/// An address header as the To line of Gmail's messages has it: the mailboxes joined with `, `.
 fn addresses(list: Option<AddressList>) -> String {
     list.map(|l| {
         l.mailboxes()
@@ -145,20 +134,17 @@ fn escape_html(text: &str) -> String {
     out
 }
 
-/// The first line or so of the body, as one line, escaped like Gmail's snippet.
 fn snippet(msg: &Message) -> String {
     let preview = msg.body_preview(300).unwrap_or_default();
     let line = preview.split_whitespace().collect::<Vec<_>>().join(" ");
     escape_html(&line.chars().take(120).collect::<String>())
 }
 
-/// A mail of a thread: its bytes read.
 pub struct Mail<'a> {
     pub raw: &'a Raw,
     pub msg: Message<'a>,
 }
 
-/// The row of the list for the thread `id` of `mails` (oldest first): the subject of the first mail, the sender, the time and the snippet of the latest.
 pub fn thread_item(account: &str, id: String, mails: &[&Mail]) -> ThreadItem {
     let (first, last) = (&mails[0], &mails[mails.len() - 1]);
     let from = addresses(last.msg.from());
@@ -176,14 +162,12 @@ pub fn thread_item(account: &str, id: String, mails: &[&Mail]) -> ThreadItem {
     }
 }
 
-/// What the images of one thread may take, shared by its mails as in Gmail's: one count and one size limit span the thread.
 #[derive(Default)]
 struct Images {
     total: u64,
     taken: usize,
 }
 
-/// `html` with the `cid:` references that name an image part of the mail replaced by the image as a data: URI.
 /// An iCloud mail has its images in its own parts, so no image is left to be fetched.
 fn inline_images(msg: &Message, html: &str, budget: &mut Images) -> String {
     let refs = cid_refs(html);
@@ -228,7 +212,6 @@ fn inline_images(msg: &Message, html: &str, budget: &mut Images) -> String {
     replace_cids(html, &refs, &uris)
 }
 
-/// The non-empty texts of the parts of one kind.
 fn texts<'m>(
     parts: impl Iterator<Item = MessagePart<'m>>,
     is_kind: impl Fn(&PartKind) -> bool,
@@ -240,7 +223,6 @@ fn texts<'m>(
         .collect()
 }
 
-/// HTML wins unless `prefer_plain` is set and a plain-text part exists, as in Gmail's messages.
 fn message_detail(
     mail: &Mail,
     prefer_plain: bool,
@@ -281,7 +263,6 @@ fn message_detail(
     }
 }
 
-/// Who a reply goes to: the answer to the latest mail of the thread.
 fn reply_to_last(mails: &[&Mail], account: &str) -> ReplyChoices {
     let Some(last) = mails.last() else {
         return ReplyChoices::default();
@@ -296,7 +277,6 @@ fn reply_to_last(mails: &[&Mail], account: &str) -> ReplyChoices {
     )
 }
 
-/// The thread of `mails` (oldest first) as the screen draws it.
 pub fn thread_detail(account: &str, mails: &[&Mail], prefer_plain: bool) -> ThreadDetail {
     let mut budget = Images::default();
     let messages = mails
@@ -354,7 +334,6 @@ mod tests {
             (m.from_name.as_str(), m.from_address.as_str()),
             ("アリス", "alice@example.com")
         );
-        // A name with a comma stays one recipient.
         assert_eq!(m.to, "me@icloud.com, \"Doe, Bob\" <bob@example.com>");
         assert_eq!(m.to_label, "To 自分 <me@icloud.com>");
         let other = thread_detail("someone@icloud.com", &refs, false);
@@ -388,7 +367,6 @@ mod tests {
         assert_eq!(only.messages[0].body.trim(), "hello");
     }
 
-    /// A 1x1 PNG, base64.
     const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
 
     #[test]
@@ -404,7 +382,6 @@ mod tests {
         );
         assert!(body.contains("cid:missing@x"), "{body}");
         assert!(!body.contains("unused"), "{body}");
-        // Nothing is left to be fetched.
         assert!(detail.pending_images.is_empty());
     }
 
@@ -425,12 +402,10 @@ mod tests {
             false,
         );
         assert_eq!(node(&r, &parse(&parser, &r)).subject, "plan b");
-        // With only an In-Reply-To the parent is the root; with no Message-ID the key is the mail's place.
         let r = raw("In-Reply-To: <p@x>\nFrom: a@example.com\n\nbody\n", false);
         let n = node(&r, &parse(&parser, &r));
         assert_eq!(n.own, "uid:i:1700:7");
         assert_eq!(n.refs, ["p@x"]);
-        // A Message-ID that cannot be a key is no Message-ID.
         let r = raw("Message-ID: <é@x>\nFrom: a@example.com\n\nbody\n", false);
         assert_eq!(node(&r, &parse(&parser, &r)).own, "uid:i:1700:7");
     }
@@ -457,7 +432,6 @@ mod tests {
         );
         assert_eq!(item.date_ms, 5_000);
         assert_eq!(item.snippet, "I&#39;m &lt;b&gt;sure&lt;/b&gt;");
-        // One mail that is not read makes the thread unread; none makes it read.
         assert!(item.unread);
         let read = [raws[0].clone()];
         let m = parsed(&MessageParser::new(), &read);

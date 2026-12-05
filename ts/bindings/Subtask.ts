@@ -3,6 +3,6 @@ import type { Due } from "./Due";
 
 export type Subtask = { id: string, content: string, done: boolean, due: Due | null, 
 /**
- * What its row shows (T-1): the description, the names of the labels, the number of comments, and the subtasks of the subtask. Empty or 0 in a cache written before these fields existed.
+ * Empty or 0 in a cache written before these fields existed.
  */
 description: string, labels: Array<string>, commentCount: number, subDone: number, subTotal: number, };

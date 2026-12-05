@@ -1,11 +1,6 @@
-//! A-17: how the work pane of the Orca screen is split into panes, each with its own tabs.
-//!
-//! The layout of a project is a tree: a pane (its tabs, in order, and the one selected) or a split of two or more nodes, side by side (`Row`) or one above the other (`Column`).
-//! The nodes of a split each have a share of its size (`sizes`, which add up to 1), which the user changes by dragging the divider between two of them; a file saved before the shares were kept has none, and is read as equal shares.
-//! It is saved for each project of each target (this machine, or a saved environment) in `orca-panes.json` in the app config directory.
-//! The file holds only tab ids that the screen made up (`claude:{pane key}`, `orca:{handle}`, `file:{n}` for a file open in the editor of A-18, `diff:{n}` for the diff of a file, A-24) and project keys of Orca, no token and no screen content or path of a file.
+//! The file holds only tab ids that the screen made up (`claude:{pane key}`, `orca:{handle}`, `file:{n}`, `diff:{n}`) and project keys of Orca, no token and no screen content or path of a file.
+//! A file saved before the shares were kept has none, and is read as equal shares.
 //! A terminal whose kind changes (a plain terminal where Claude starts, or Claude's where the shell is back) has a new tab id but the same Orca handle, so it keeps its place in its pane and its selection.
-//! A tab that Orca no longer lists leaves the layout, a tab it lists that the layout lacks joins the pane that has the focus, and a pane left with no tab is closed, so a layout of an older Orca or a broken file is mended at each read.
 //! A tab that the screen has moved out to a window of its own (`away`) stays in the saved layout, where it was, and is left out of the answer; the answer is a copy that is not saved, so the tab comes back to its place when it is not away any more.
 //! A file that cannot be read as it was written is taken as empty and replaced by the next save.
 
@@ -28,14 +23,12 @@ const VERSION: u32 = 1;
 const MAX_DEPTH: usize = 32;
 const MAX_TABS: usize = 500;
 const MAX_TEXT: usize = 512;
-/// The least share of its split that a drag of a divider leaves a node.
 const MIN_SHARE: f64 = 0.1;
 /// Shares that add up to 1 within this are kept as they are, so that a read does not change, and save, a layout by rounding.
 const SUM_SLACK: f64 = 1e-9;
 /// The file is read and written in turn by the commands of the screen, which may overlap.
 static LOCK: Mutex<()> = Mutex::new(());
 
-/// How the children of a split lie: `Row` side by side, `Column` one above the other.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -45,7 +38,6 @@ pub enum Direction {
     Column,
 }
 
-/// Where a tab is put in relation to a pane: at an edge it splits the pane, in the `Center` it joins the pane's tabs.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -58,7 +50,6 @@ pub enum Edge {
     Center,
 }
 
-/// A pane with its tabs and the one shown, or a split of two or more nodes.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -76,7 +67,7 @@ pub enum PaneNode {
     Split {
         direction: Direction,
         children: Vec<PaneNode>,
-        /// The share of the split's size that each child has, in the order of `children`; they add up to 1. A file saved before the shares were kept has none: equal shares.
+        /// A file saved before the shares were kept has none: equal shares.
         #[serde(default)]
         sizes: Vec<f64>,
     },
@@ -92,7 +83,6 @@ pub struct PaneLayout {
     pub focus: Option<String>,
 }
 
-/// What the user did to the layout.
 #[derive(Deserialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -106,21 +96,19 @@ pub enum PaneOp {
     Focus { pane: String },
     /// The tab is shown in its pane, and the pane takes the focus.
     Select { tab: String },
-    /// The tab moves to the `pane` at `edge`: a new pane beside it, or (the center) the end of its tabs. A pane left with no tab is closed.
     Move {
         tab: String,
         pane: String,
         edge: Edge,
     },
-    /// The divider between two nodes of a split was dragged. `before` is a pane of the node before it and `after` a pane of the node after it (any pane of each), and `share` is the part the node before it takes of the size the two have together (0 to 1). No other node changes.
+    /// `before` and `after` may be any pane of the node on each side of the divider; `share` is the part the node before it takes of the size the two have together (0 to 1).
     Resize {
         before: String,
         after: String,
         share: f64,
     },
-    /// The tab, which no pane has yet, is put in the pane at the right end (see `rightmost_pane`) with no change of the focus: a layout of one pane is split and the tab is the new pane on its right, and a layout of two or more has it at the end of the tabs of that pane, shown there. A tab that a pane has already changes nothing.
+    /// The focus does not change. A tab that a pane has already changes nothing.
     PlaceRight { tab: String },
-    /// Moves `tab` within `pane` to immediately before `before` (or to the end when `before` is `None`). An unknown pane, tab or `before`, or `before == Some(tab)`, changes nothing.
     Reorder {
         pane: String,
         tab: String,
@@ -128,14 +116,10 @@ pub enum PaneOp {
     },
 }
 
-// ---- the tree ----
-
-/// Equal shares for `n` nodes.
 fn equal(n: usize) -> Vec<f64> {
     vec![1.0 / n as f64; n]
 }
 
-/// The shares of a split of `n` nodes as they were saved, or equal ones when they are not one positive number for each node.
 fn shares(sizes: Vec<f64>, n: usize) -> Vec<f64> {
     if sizes.len() == n && sizes.iter().all(|s| s.is_finite() && *s > 0.0) {
         sizes
@@ -144,7 +128,6 @@ fn shares(sizes: Vec<f64>, n: usize) -> Vec<f64> {
     }
 }
 
-/// The shares scaled so that they add up to 1 (each keeps its proportion), which gives the share of a node that left to the rest.
 fn scaled(sizes: Vec<f64>) -> Vec<f64> {
     let sum: f64 = sizes.iter().sum();
     if (sum - 1.0).abs() <= SUM_SLACK {
@@ -166,7 +149,6 @@ fn each_pane_mut(
     }
 }
 
-/// The panes as `(id, tabs)`, left to right and top to bottom.
 fn panes(node: &PaneNode) -> Vec<(&str, &[String])> {
     match node {
         PaneNode::Pane { id, tabs, .. } => vec![(id.as_str(), tabs.as_slice())],
@@ -181,7 +163,6 @@ fn depth(node: &PaneNode) -> usize {
     }
 }
 
-/// The pane that has the tab.
 fn pane_of(node: &PaneNode, tab: &str) -> Option<String> {
     panes(node)
         .into_iter()
@@ -205,7 +186,6 @@ fn rightmost_pane(node: &PaneNode) -> Option<String> {
     }
 }
 
-/// A pane id that no pane has.
 fn fresh_id(node: &PaneNode) -> String {
     let used: HashSet<&str> = panes(node).into_iter().map(|(id, _)| id).collect();
     (1..)
@@ -230,8 +210,6 @@ fn take_tab(node: &mut PaneNode, tab: &str) {
     });
 }
 
-/// Puts a new pane with `new` beside the pane `target`, before or after it. Beside a split of the same direction it joins that split.
-/// The new pane takes half of the size the target had, and the target keeps the other half.
 fn insert_beside(
     node: &mut PaneNode,
     target: &str,
@@ -296,7 +274,7 @@ fn insert_beside(
     false
 }
 
-/// Sets the shares of the two nodes on the sides of a divider: the one that holds the pane `before` and the next one, which holds `after`, in the deepest split that holds both. The node before the divider takes `share` of what the two have together, each keeps at least `MIN_SHARE` of the split (half of what the two have, when that is less), and no other node changes. A divider that is not there changes nothing.
+/// Each node keeps at least `MIN_SHARE` of the split (half of what the two have, when that is less).
 fn resize(node: &mut PaneNode, before: &str, after: &str, share: f64) {
     let PaneNode::Split {
         children, sizes, ..
@@ -322,8 +300,7 @@ fn resize(node: &mut PaneNode, before: &str, after: &str, share: f64) {
     }
 }
 
-/// Closes the panes with no tab, takes a split of one node for the node, and merges a split into its parent of the same direction.
-/// A split's shares are made equal when they are not one positive number for each node; a node that closes gives its share to the rest in proportion, and the nodes of a merged split divide the share it had.
+/// A node that closes gives its share to the rest in proportion, and the nodes of a merged split divide the share it had.
 fn normalize(node: PaneNode) -> Option<PaneNode> {
     match node {
         PaneNode::Pane { id, tabs, selected } => {
@@ -373,15 +350,12 @@ fn normalize(node: PaneNode) -> Option<PaneNode> {
     }
 }
 
-/// The handles of the Orca terminals behind the tab ids: of the tabs listed now (`now`), and of the tabs of the read before (`was`, by the call that last worked), as the screen knows them.
-/// A tab with no terminal has no entry.
 #[derive(Default, Debug)]
 pub struct Handles {
     pub now: HashMap<String, String>,
     pub was: HashMap<String, String>,
 }
 
-/// A terminal whose kind changed (a plain terminal where Claude started, or the other way round) is listed under a new tab id and the same handle. Its old tab id is replaced by the new one, in the same pane at the same place, and it stays the pane's selected tab if it was.
 /// The old tab's handle is the one `handles.was` gives, else the one a plain tab id carries (`orca:{handle}`). A tab id that is still listed, or a new one the layout already has, is not touched.
 pub fn follow_kind_switches(
     mut layout: PaneLayout,
@@ -398,7 +372,6 @@ pub fn follow_kind_switches(
     let mut taken: HashSet<&str> = held.iter().map(String::as_str).collect();
     let mut renames: Vec<(&str, &str)> = Vec::new();
     let live_set: HashSet<&str> = live.iter().map(String::as_str).collect();
-    // The tabs listed now by their handle, in the order of `live`.
     let mut by_handle: HashMap<&str, Vec<&str>> = HashMap::new();
     for tab in live {
         if let Some(handle) = handles.now.get(tab) {
@@ -435,16 +408,12 @@ pub fn follow_kind_switches(
     layout
 }
 
-// ---- the layout ----
-
-/// Mends the layout against the tabs Orca lists now (`live`, in the order the screen shows them) and returns it normalized.
 pub fn reconcile(layout: PaneLayout, live: &[String]) -> PaneLayout {
     let live_set: HashSet<&str> = live.iter().map(String::as_str).collect();
     let mut root = layout.root.filter(|r| {
         depth(r) <= MAX_DEPTH && panes(r).iter().map(|(_, t)| t.len()).sum::<usize>() <= MAX_TABS
     });
     if let Some(r) = root.as_mut() {
-        // A tab that is gone, or one a pane already has, leaves; a pane id used twice is renamed.
         let mut seen = HashSet::new();
         let mut used = HashSet::new();
         each_pane_mut(r, &mut |id, tabs, _| {
@@ -513,7 +482,6 @@ pub fn reconcile(layout: PaneLayout, live: &[String]) -> PaneLayout {
     PaneLayout { root, focus }
 }
 
-/// Does what the user did. An operation on a tab or a pane the layout does not have changes nothing.
 pub fn apply(mut layout: PaneLayout, op: &PaneOp) -> PaneLayout {
     let Some(root) = layout.root.as_mut() else {
         return layout;
@@ -634,7 +602,6 @@ pub fn apply(mut layout: PaneLayout, op: &PaneOp) -> PaneLayout {
     layout
 }
 
-/// The layout as the screen draws it: the tabs that are away (in a window of their own) taken out of a copy, the panes left with no tab closed, and the focus on a pane that is left. The layout that is saved keeps them.
 fn visible(mut layout: PaneLayout, away: &[String]) -> PaneLayout {
     if let Some(root) = layout.root.as_mut() {
         away.iter().for_each(|tab| take_tab(root, tab));
@@ -650,8 +617,6 @@ fn visible(mut layout: PaneLayout, away: &[String]) -> PaneLayout {
     layout
 }
 
-// ---- the file ----
-
 #[derive(Serialize, Deserialize, Default)]
 struct Store {
     version: u32,
@@ -660,7 +625,6 @@ struct Store {
 
 #[derive(Serialize, Deserialize)]
 struct Entry {
-    /// The saved environment, `None` for this machine.
     environment: Option<String>,
     project: String,
     layout: PaneLayout,
@@ -701,8 +665,7 @@ fn reconcile_for(followed: PaneLayout, live: &[String], op: Option<&PaneOp>) -> 
     reconcile(followed, live)
 }
 
-/// The layout of the project `project` of `environment`, with the terminals that changed kind followed, mended against `live` and `away` (the tabs the screen has in a window of its own, which the layout keeps) and changed by `op`, saved when it differs from the saved one (a project with no tab leaves no entry).
-/// The answer is that layout without the `away` tabs (`visible`), which is not saved.
+/// A project with no tab leaves no entry. The answer is without the `away` tabs (`visible`), which is not saved.
 fn update(
     dir: &Path,
     environment: Option<&str>,
@@ -829,9 +792,6 @@ fn check(
     check_op(op)
 }
 
-/// The layout of the work pane of a project (A-17): the one saved, mended against the tabs the screen shows now (`tabs`), after `op` when there is one. It is saved when it changed.
-/// `away` is the tabs that are in a window of their own: they stay where they were in the saved layout and are left out of the answer, which is not saved.
-/// `handles` is the Orca handle of each of those tabs that has a terminal, and `was` that of the tabs of the read before: a terminal that changed kind keeps its place.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn orca_panes(
@@ -886,7 +846,6 @@ mod tests {
         }
     }
 
-    /// A split whose children share its size equally.
     fn split(direction: Direction, children: Vec<PaneNode>) -> PaneNode {
         let sizes = equal(children.len());
         PaneNode::Split {
@@ -912,7 +871,6 @@ mod tests {
         }
     }
 
-    /// The shares of the split at the root.
     fn sizes_of(layout: &PaneLayout) -> Vec<f64> {
         match layout.root.as_ref() {
             Some(PaneNode::Split { sizes, .. }) => sizes.clone(),
@@ -1181,7 +1139,6 @@ mod tests {
                 "p2"
             )
         );
-        // Another pane has the focus: the tab joins that pane, and leaves it for the pane that is asked.
         let two = layout(
             split(
                 Direction::Row,
@@ -1203,7 +1160,6 @@ mod tests {
                 ]
             ))
         );
-        // A new file is opened from the definition tab into the pane of the editor: it joins the tabs there and is shown.
         let below = layout(
             split(
                 Direction::Column,
@@ -1252,7 +1208,6 @@ mod tests {
             "p1",
         );
         let got = apply(two.clone(), &mv("b", "p1", Edge::Right));
-        // The new pane takes half of the pane it was split from, and the other pane keeps its size.
         assert_eq!(
             got.root,
             Some(sized(
@@ -1316,7 +1271,6 @@ mod tests {
         );
         let got = apply(saved.clone(), &mv("a", "p2", Edge::Center));
         assert_eq!(got, layout(pane("p2", &["b", "c", "a"], "a"), "p2"));
-        // Into its own pane: it is only shown.
         let got = apply(saved, &mv("b", "p2", Edge::Center));
         assert_eq!(got.focus.as_deref(), Some("p2"));
         assert_eq!(panes(got.root.as_ref().unwrap())[1].1, ids(&["b", "c"]));
@@ -1354,12 +1308,10 @@ mod tests {
             Some(&mv("b", "p1", Edge::Right)),
         )
         .unwrap();
-        // The same project of another target and another project are separate.
         let other = update(&dir, Some("Studio"), "proj", &live, &[], &no, None).unwrap();
         assert_eq!(other, first);
         let other = update(&dir, None, "other", &ids(&["x"]), &[], &no, None).unwrap();
         assert_eq!(other, layout(pane("p1", &["x"], "x"), "p1"));
-        // Read again with no operation: what was saved.
         assert_eq!(
             update(&dir, None, "proj", &live, &[], &no, None).unwrap(),
             split
@@ -1670,15 +1622,12 @@ mod tests {
         let split = away_saved(&dir);
         let live = ids(&["a", "c"]);
         let got = update(&dir, None, "proj", &live, &ids(&["b"]), &no, None).unwrap();
-        // The answer has no b; the pane that held a and b shows a.
         let PaneNode::Split { children, .. } = got.root.clone().unwrap() else {
             panic!("{got:?}");
         };
         assert_eq!(children[0], pane("p1", &["a"], "a"));
         assert_eq!(children[1], pane("p2", &["c"], "c"));
-        // The saved layout is the one it was, with b in its place.
         assert_eq!(load(&dir).entries[0].layout, split);
-        // It comes back to its place.
         let back = update(&dir, None, "proj", &ids(&["a", "b", "c"]), &[], &no, None).unwrap();
         assert_eq!(back, split);
         let _ = std::fs::remove_dir_all(&dir);
@@ -1702,7 +1651,6 @@ mod tests {
         .unwrap();
         assert_eq!(got, layout(pane("p1", &["a", "b"], "a"), "p1"));
         assert_eq!(load(&dir).entries[0].layout, split);
-        // With every tab away the answer is empty, and the entry stays.
         let got = update(&dir, None, "proj", &[], &ids(&["a", "b", "c"]), &no, None).unwrap();
         assert_eq!(got, PaneLayout::default());
         assert_eq!(load(&dir).entries[0].layout, split);
@@ -1723,7 +1671,6 @@ mod tests {
         let split = away_saved(&dir);
         let live = ids(&["a", "b", "c"]);
         assert_eq!(visible(split.clone(), &[]), split);
-        // An operation on the answer is made on the saved layout: a goes right of c's pane, b stays in the left one.
         let got = update(
             &dir,
             None,
@@ -1830,7 +1777,6 @@ mod tests {
             rightmost_pane(&three().root.unwrap()),
             Some("p3".to_owned())
         );
-        // The right end is split above and below: the top one.
         let right_split = split(
             Direction::Row,
             vec![
@@ -1842,7 +1788,6 @@ mod tests {
             ],
         );
         assert_eq!(rightmost_pane(&right_split), Some("p2".to_owned()));
-        // A column of a row and a pane: the top is the row, and its last pane.
         let column = split(
             Direction::Column,
             vec![
@@ -1854,7 +1799,6 @@ mod tests {
             ],
         );
         assert_eq!(rightmost_pane(&column), Some("p2".to_owned()));
-        // Splits in splits: a row, a column in it, and a row at the top of that.
         let nested = split(
             Direction::Row,
             vec![
@@ -1904,7 +1848,6 @@ mod tests {
             &[0.25, 0.25, 0.5],
         ));
         assert_eq!(got, want);
-        // The focus is on the pane that gets the tab, and stays there.
         let mut saved = three();
         saved.focus = Some("p3".into());
         assert_eq!(
@@ -1947,7 +1890,6 @@ mod tests {
         );
     }
 
-    /// Saves `saved` as the layout of `proj` on this machine, as an earlier call would have.
     fn save_layout(dir: &Path, saved: PaneLayout) {
         let store = Store {
             version: VERSION,
@@ -2028,7 +1970,6 @@ mod tests {
         );
     }
 
-    /// Three panes side by side, a quarter, a quarter and a half.
     fn three() -> PaneLayout {
         layout(
             sized(
@@ -2066,7 +2007,6 @@ mod tests {
             close(&sizes_of(&got), &[0.25, 0.75 - MIN_SHARE, MIN_SHARE]),
             "{got:?}"
         );
-        // Two nodes with less than twice the least share between them are made equal.
         let narrow = layout(
             sized(
                 Direction::Column,
@@ -2085,7 +2025,6 @@ mod tests {
 
     #[test]
     fn a_divider_is_named_by_any_pane_on_each_side_and_one_that_is_not_there_changes_nothing() {
-        // A column on the left of a pane: the divider of the row is between any pane of the column and p3.
         let nested = || {
             layout(
                 split(
@@ -2103,7 +2042,6 @@ mod tests {
         };
         let got = apply(nested(), &resize("p2", "p3", 0.7));
         assert!(close(&sizes_of(&got), &[0.7, 0.3]), "{got:?}");
-        // The divider inside the column.
         let got = apply(nested(), &resize("p1", "p2", 0.25));
         assert_eq!(sizes_of(&got), vec![0.5, 0.5]);
         match got.root.unwrap() {
@@ -2113,7 +2051,6 @@ mod tests {
             },
             other => panic!("{other:?}"),
         }
-        // The wrong order, panes that are not beside each other, one pane twice, an unknown pane, a share that is no number, no split.
         assert_eq!(apply(three(), &resize("p2", "p1", 0.7)), three());
         assert_eq!(apply(three(), &resize("p1", "p3", 0.7)), three());
         assert_eq!(apply(three(), &resize("p1", "p1", 0.7)), three());
@@ -2128,7 +2065,6 @@ mod tests {
     fn a_pane_that_closes_gives_its_share_to_the_rest_in_proportion() {
         let got = reconcile(three(), &ids(&["b", "c"]));
         assert!(close(&sizes_of(&got), &[1.0 / 3.0, 2.0 / 3.0]), "{got:?}");
-        // A tab that moves out of its pane closes it too.
         let got = apply(three(), &mv("a", "p2", Edge::Center));
         assert!(close(&sizes_of(&got), &[1.0 / 3.0, 2.0 / 3.0]), "{got:?}");
     }
@@ -2145,7 +2081,6 @@ mod tests {
         );
         let got = apply(saved.clone(), &mv("b", "p1", Edge::Left));
         assert!(close(&sizes_of(&got), &[0.4, 0.4, 0.2]), "{got:?}");
-        // The other direction nests: the outer shares stay, and the new split is halves.
         let got = apply(saved, &mv("b", "p1", Edge::Bottom));
         assert_eq!(sizes_of(&got), vec![0.8, 0.2]);
         match got.root.unwrap() {
@@ -2198,7 +2133,6 @@ mod tests {
         assert_eq!(shares(&[f64::NAN, 0.5]), vec![0.5, 0.5]);
         assert_eq!(shares(&[f64::INFINITY, 0.5]), vec![0.5, 0.5]);
         assert!(close(&shares(&[3.0, 1.0]), &[0.75, 0.25]));
-        // Shares that are one already are kept as they are, so a read saves nothing.
         assert_eq!(shares(&[0.3, 0.7]), vec![0.3, 0.7]);
     }
 
@@ -2225,7 +2159,6 @@ mod tests {
         )
         .unwrap();
         assert!(close(&sizes_of(&got), &[0.7, 0.3]), "{got:?}");
-        // Read again with no operation: the ratio that was saved.
         assert_eq!(
             update(&dir, None, "proj", &live, &[], &no, None).unwrap(),
             got
@@ -2268,7 +2201,6 @@ mod tests {
         assert_eq!(load(&dir).entries.len(), 1);
         assert_eq!(load(&dir).entries[0].layout, resized);
 
-        // When the tabs return, the saved split layout and size ratios come back intact.
         let restored = update(&dir, None, "proj", &live, &[], &no, None).unwrap();
         assert_eq!(restored, resized);
         let _ = std::fs::remove_dir_all(&dir);
@@ -2285,7 +2217,6 @@ mod tests {
             tab: tab.into(),
             before: before.map(str::to_owned),
         };
-        // Move c before a -> [c, a, b], selection stays on a.
         assert_eq!(
             apply(base.clone(), &reorder("p1", "c", Some("a"))),
             PaneLayout {
@@ -2293,7 +2224,6 @@ mod tests {
                 focus: Some("p1".into()),
             }
         );
-        // Move a to the end (before: None) -> [b, c, a], selection stays on a.
         assert_eq!(
             apply(base.clone(), &reorder("p1", "a", None)),
             PaneLayout {
@@ -2301,7 +2231,6 @@ mod tests {
                 focus: Some("p1".into()),
             }
         );
-        // Move a before c -> [b, a, c].
         assert_eq!(
             apply(base.clone(), &reorder("p1", "a", Some("c"))),
             PaneLayout {
@@ -2309,20 +2238,17 @@ mod tests {
                 focus: Some("p1".into()),
             }
         );
-        // No-ops: before == Some(tab), unknown pane, unknown tab, unknown before.
         assert_eq!(apply(base.clone(), &reorder("p1", "b", Some("b"))), base);
         assert_eq!(apply(base.clone(), &reorder("p2", "a", None)), base);
         assert_eq!(apply(base.clone(), &reorder("p1", "x", None)), base);
         assert_eq!(apply(base.clone(), &reorder("p1", "a", Some("x"))), base);
 
-        // Validation rejects empty pane, tab or before.
         assert!(check_op(Some(&reorder("", "a", None))).is_err());
         assert!(check_op(Some(&reorder("p1", "", None))).is_err());
         assert!(check_op(Some(&reorder("p1", "a", Some("")))).is_err());
         assert!(check_op(Some(&reorder("p1", "a", Some("b")))).is_ok());
         assert!(check_op(Some(&reorder("p1", "a", None))).is_ok());
 
-        // Persisted through update(), even with an away tab in between.
         let no = Handles::default();
         let dir = temp_dir("reorder");
         let live = ids(&["a", "b", "c"]);
@@ -2344,7 +2270,6 @@ mod tests {
                 focus: Some("p1".into()),
             }
         );
-        // Saved layout has [c, a, b].
         assert_eq!(
             load(&dir).entries[0].layout,
             PaneLayout {

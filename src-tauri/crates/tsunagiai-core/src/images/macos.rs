@@ -1,5 +1,3 @@
-//! External images on macOS, fetched with NSURLSession. The guards of `images.rs` hold here too:
-//! the URL (`fetchable`), public addresses only, redirects checked, image MIME type, size limits and timeout.
 //! The session is ephemeral: no cookies, credentials, cache or proxy.
 
 use std::{
@@ -33,12 +31,12 @@ use super::{
     MAX_IMAGE_BYTES, MAX_REDIRECTS,
 };
 
-/// Whether `addrs` are all public. An empty list is not: the name did not resolve.
+/// An empty list is not: the name did not resolve.
 fn all_public(addrs: &[SocketAddr]) -> bool {
     !addrs.is_empty() && addrs.iter().all(|a| is_public(a.ip()))
 }
 
-/// Whether every peer a task connected to is a public IP address. `None` is a transaction whose peer is unknown.
+/// `None` is a transaction whose peer is unknown.
 /// No transaction at all is not public: nothing was verified.
 fn peers_public(peers: &[Option<String>]) -> bool {
     !peers.is_empty()
@@ -51,21 +49,19 @@ fn peers_public(peers: &[Option<String>]) -> bool {
         })
 }
 
-/// Whether the host of `url` resolves, and only to public addresses. Blocks while it resolves.
+/// Blocks while it resolves.
 fn resolves_public(url: &Url) -> bool {
     url.socket_addrs(|| None)
         .is_ok_and(|addrs| all_public(&addrs))
 }
 
-/// Whether a redirect to `to`, after `followed` redirects, may be followed. The address check is `resolves_public`.
 fn redirect_allowed(followed: usize, to: &Url) -> bool {
     followed < MAX_REDIRECTS && fetchable(to)
 }
 
-/// One fetch as NSURLSession reports it, and what is kept of it. The judgments are here, apart from Objective-C.
+/// The judgments are here, apart from Objective-C.
 struct Fetch {
     budget: Arc<Budget>,
-    /// Bytes taken from `budget` so far.
     taken: u64,
     redirects: usize,
     status: Option<u16>,
@@ -87,7 +83,6 @@ impl Fetch {
         false
     }
 
-    /// Whether to read the body of the response with `status`, `content_type` and the declared `length`.
     fn response(&mut self, status: u16, content_type: Option<&str>, length: Option<u64>) -> bool {
         self.status = Some(status);
         if !(200..300).contains(&status) {
@@ -105,7 +100,6 @@ impl Fetch {
         true
     }
 
-    /// Whether to go on after one more chunk of the body.
     fn data(&mut self, chunk: &[u8]) -> bool {
         let n = chunk.len() as u64;
         if self.body.len() as u64 + n > MAX_IMAGE_BYTES || !self.budget.take(n) {
@@ -116,13 +110,11 @@ impl Fetch {
         true
     }
 
-    /// The task ended, with `error` if it failed.
     fn complete(&mut self, error: Option<String>) {
         self.completed = Some(error);
         self.finish_when_ready();
     }
 
-    /// NSURLSession reported the peers of all the task's transactions, redirects included.
     fn metered(&mut self, public: bool) {
         self.peers_public = Some(public);
         self.finish_when_ready();
@@ -138,7 +130,6 @@ impl Fetch {
         self.finish(error, public);
     }
 
-    /// Hands the result over once. A failed image gives its bytes back to the budget.
     /// An image from a non-public peer is dropped: the connection was made, but its answer is not read.
     fn finish(&mut self, error: Option<String>, public: bool) {
         let Some(done) = self.done.take() else { return };
@@ -265,8 +256,6 @@ define_class!(
 );
 
 impl Delegate {
-    /// Runs `f` on the fetch of `task`, and forgets the fetch once its result was handed over.
-    /// `None` when there is no such fetch.
     fn with<R>(&self, task: &NSURLSessionTask, f: impl FnOnce(&mut Fetch) -> R) -> Option<R> {
         let id = task.taskIdentifier();
         let mut fetches = self.ivars().lock().unwrap_or_else(PoisonError::into_inner);
@@ -326,7 +315,6 @@ impl Drop for Session {
 }
 
 impl Session {
-    /// Starts the request. The result arrives on the returned channel when NSURLSession is done.
     fn start(
         &self,
         url: &Url,
@@ -364,8 +352,6 @@ impl Session {
     }
 }
 
-/// Fetches one image whose URL passed `fetchable`.
-///
 /// shortcut: the name is resolved here and again by NSURLSession to connect, so a name that changes its answer in
 /// between (DNS rebinding) can still make this one GET reach a private address. The check of the peers' addresses
 /// after the connection (`Fetch::metered`) only discards the response; it cannot stop the GET from arriving. Upgrade
@@ -492,7 +478,6 @@ mod tests {
             rx.try_recv().unwrap(),
             Err((None, "The request timed out.".to_owned()))
         );
-        // Finishing again sends nothing.
         f.complete(None);
     }
 

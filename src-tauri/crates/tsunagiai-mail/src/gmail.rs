@@ -112,7 +112,6 @@ struct PartBody {
     size: u64,
 }
 
-/// The response of `messages.attachments.get`.
 #[derive(Deserialize)]
 struct AttachmentBody {
     #[serde(default)]
@@ -131,12 +130,9 @@ struct Header {
 #[serde(rename_all = "camelCase")]
 pub struct ThreadItem {
     pub(crate) id: String,
-    /// Email address of the account the thread belongs to.
     pub(crate) account: String,
     pub(crate) from: String,
-    /// The name of `from` (`Name <addr>`); empty when it has none.
     pub(crate) from_name: String,
-    /// The address of `from`.
     pub(crate) from_address: String,
     pub(crate) subject: String,
     pub(crate) snippet: String,
@@ -158,7 +154,6 @@ fn header(payload: &Payload, name: &str) -> String {
 }
 
 impl ThreadItem {
-    /// Subject comes from the first message, sender and date from the latest one.
     fn new(t: Thread, account: &str) -> Self {
         let first = t.messages.first();
         let last = t.messages.last();
@@ -189,12 +184,9 @@ impl ThreadItem {
 #[serde(rename_all = "camelCase")]
 pub struct ThreadDetail {
     pub(crate) subject: String,
-    /// Some message of the thread carries the UNREAD label.
     pub(crate) unread: bool,
     pub(crate) messages: Vec<MessageDetail>,
-    /// Who a reply to the thread goes to, by the account that reads it (M-10).
     pub(crate) reply: ReplyChoices,
-    /// The `cid:` images left as references in the bodies because they have to be fetched; `thread_images` takes them back.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) pending_images: Vec<PendingImage>,
 }
@@ -204,22 +196,16 @@ pub struct ThreadDetail {
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
 #[serde(rename_all = "camelCase")]
 pub struct MessageDetail {
-    /// Gmail's message ID. The frontend finds the message's images by it.
     pub(crate) id: String,
     pub(crate) from: String,
-    /// The name of `from` (`Name <addr>`); empty when it has none.
     pub(crate) from_name: String,
-    /// The address of `from`.
     pub(crate) from_address: String,
-    /// The To header as sent; empty when the message has none.
     pub(crate) to: String,
-    /// The To line the header shows: "To 自分 <address>" (the address of the account that reads the thread) when that account is a recipient, else the recipients' names; empty with no To.
     pub(crate) to_label: String,
     #[cfg_attr(test, ts(type = "number"))]
     pub(crate) date_ms: i64,
     /// Gmail's own summary of the message, HTML-escaped.
     pub(crate) snippet: String,
-    /// `body` is HTML when true, plain text otherwise.
     pub(crate) html: bool,
     pub(crate) body: String,
     /// Gmail's own `Authentication-Results` vouch for the sender: see `image_senders::authenticated`.
@@ -246,7 +232,6 @@ fn decode_part(p: &Payload) -> String {
     }
 }
 
-/// Collects the text of every non-attachment text/html and text/plain part in the MIME tree.
 fn collect_text(p: &Payload, html: &mut Vec<String>, plain: &mut Vec<String>) {
     if !p.filename.is_empty() {
         return;
@@ -268,7 +253,6 @@ fn collect_text(p: &Payload, html: &mut Vec<String>, plain: &mut Vec<String>) {
 }
 
 impl MessageDetail {
-    /// HTML wins unless `prefer_plain` is set and a plain-text part exists. `account` is the one that reads the thread.
     fn new(m: &Message, prefer_plain: bool, account: &str) -> Self {
         let (mut html, mut plain) = (Vec::new(), Vec::new());
         collect_text(&m.payload, &mut html, &mut plain);
@@ -303,7 +287,7 @@ impl MessageDetail {
     }
 }
 
-/// Who a reply goes to: the answer to the last message of the thread that is not a draft, the one `send_mail` threads the reply to.
+/// Must be the message `send_mail` threads the reply to.
 fn reply_to_last(t: &Thread, account: &str) -> ReplyChoices {
     let Some(last) = t
         .messages
@@ -342,7 +326,6 @@ impl ThreadDetail {
     }
 }
 
-/// Every image part with a Content-ID in the MIME tree: the targets of `cid:` references.
 fn inline_images<'a>(p: &'a Payload, out: &mut Vec<InlineImage<'a>>) {
     let cid = header_ref(p, "Content-ID")
         .unwrap_or_default()
@@ -363,7 +346,6 @@ fn inline_images<'a>(p: &'a Payload, out: &mut Vec<InlineImage<'a>>) {
     }
 }
 
-/// Which image of which message: (account, message ID, Content-ID).
 /// Not the attachment ID: Gmail may hand out a new one on every `threads.get`, which would miss the cache each time.
 type InlineKey = (String, String, String);
 
@@ -371,13 +353,11 @@ fn inline_key(account: &str, message_id: &str, cid: &str) -> InlineKey {
     (account.to_owned(), message_id.to_owned(), cid.to_owned())
 }
 
-/// Cap of `InlineCache`, in bytes of data: URI. One thread holds up to 20 MB of images (27 MB as base64).
+/// One thread holds up to 20 MB of images (27 MB as base64).
 const INLINE_CACHE_BYTES: usize = 64 * 1024 * 1024;
 
-/// The data: URIs of fetched attachment images, kept in memory for the run so reopening a thread does not fetch them again.
 pub type InlineCache = UriCache<InlineKey>;
 
-/// The data: URI of an attachment image fetched from Gmail. `None` leaves the reference as it is.
 /// An image is not worth waiting out a rate limit for, so nothing is sent again.
 async fn attachment_uri(
     dir: &Path,
@@ -406,7 +386,6 @@ async fn attachment_uri(
     inline_data_uri(mime, &body.data).map(Arc::from)
 }
 
-/// The `cid:` references of each message of `detail`; none for a plain-text one.
 fn thread_cid_refs(detail: &ThreadDetail) -> Vec<Vec<CidRef>> {
     detail
         .messages
@@ -421,8 +400,6 @@ fn thread_cid_refs(detail: &ThreadDetail) -> Vec<Vec<CidRef>> {
         .collect()
 }
 
-/// A `cid:` image that `thread` left as a reference because it is neither in its part nor in the cache.
-/// It goes to the frontend and comes back to `thread_images` as it is.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -432,23 +409,18 @@ pub struct PendingImage {
     cid: String,
     attachment_id: String,
     mime: String,
-    /// The references to it in the message's body, as written (`cid:foo%40bar`).
     references: Vec<String>,
 }
 
-/// How long `PendingImages` remembers what `thread` left.
 const PENDING_TTL: Duration = Duration::from_secs(300);
 
-/// What `thread` left to fetch, by (account, thread ID), for `PENDING_TTL`. `thread_images` fetches only what matches it,
-/// so the frontend cannot have it fetch an attachment the thread does not have.
+/// `thread_images` fetches only what matches this, so the frontend cannot have it fetch an attachment the thread does not have.
 #[derive(Default)]
 pub struct PendingImages(Mutex<HashMap<(String, String), Remembered>>);
 
-/// When the images were remembered, and which.
 type Remembered = (Instant, Vec<PendingImage>);
 
 impl PendingImages {
-    /// Replaces what is remembered for the thread, and drops what has expired.
     fn remember(&self, now: Instant, account: &str, id: &str, images: Vec<PendingImage>) {
         let mut all = self.0.lock().unwrap();
         all.retain(|_, (at, _)| now.saturating_duration_since(*at) < PENDING_TTL);
@@ -460,7 +432,6 @@ impl PendingImages {
         }
     }
 
-    /// The ones of `asked` that are remembered for the thread, each once.
     fn confirm(
         &self,
         now: Instant,
@@ -480,9 +451,6 @@ impl PendingImages {
     }
 }
 
-/// The images the HTML messages of `detail` refer to by `cid:` (`refs` from `thread_cid_refs`): per message,
-/// the URIs found in the parts or the cache by Content-ID, and the images that would have to be fetched.
-/// One count and one size limit span the thread.
 fn find_cid_images(
     cache: &InlineCache,
     account: &str,
@@ -523,8 +491,6 @@ fn find_cid_images(
     (ready, missing)
 }
 
-/// Fetches the images a few at a time, each within `FETCH_TIMEOUT`, and keeps them in the cache.
-/// Returns the ones that arrived with their URI.
 async fn fetch_missing(
     dir: &Path,
     auth: &Auth,
@@ -555,7 +521,6 @@ async fn fetch_missing(
         .collect()
 }
 
-/// Per message ID, the URI of each reference (as written in the body) to the images that arrived.
 fn uris_by_message(
     fetched: Vec<(PendingImage, Arc<str>)>,
 ) -> HashMap<String, HashMap<String, Arc<str>>> {
@@ -569,7 +534,6 @@ fn uris_by_message(
     out
 }
 
-/// A failed Google API call. `status` is `None` when no HTTP response was received.
 pub use tsunagiai_core::api_error::{log_failure, ApiError};
 
 /// `…/threads/{id}` (plus `/{action}`). The ID comes from the frontend; Gmail's are alphanumeric, so anything else is refused.
@@ -593,8 +557,6 @@ use tsunagiai_core::api_error::MAX_RETRY_WAIT;
 pub(crate) use tsunagiai_core::api_error::{parse_retry_after, retry_wait, MAX_RETRIES};
 const NO_RETRIES: usize = 0;
 
-/// `Ok(None)` means login is required for `account`. Retries once with a refreshed token on 401,
-/// and up to `MAX_RETRIES` times on a rate limit.
 pub(crate) async fn send_json_refreshing<T: DeserializeOwned>(
     dir: &Path,
     auth: &Auth,
@@ -607,7 +569,6 @@ pub(crate) async fn send_json_refreshing<T: DeserializeOwned>(
     send_json_refreshing_with(dir, auth, account, MAX_RETRIES, method, url, query, body).await
 }
 
-/// `send_json_refreshing` with the number of rate-limit retries given.
 #[allow(clippy::too_many_arguments)]
 async fn send_json_refreshing_with<T: DeserializeOwned>(
     dir: &Path,
@@ -660,7 +621,6 @@ fn build_request(
     }
 }
 
-/// `Ok(None)` means the token was rejected with 401. A rate-limited request is sent again up to `retries` times.
 pub(crate) async fn send_json<T: DeserializeOwned>(
     http: &reqwest::Client,
     method: Method,
@@ -721,16 +681,13 @@ pub(crate) async fn send_json<T: DeserializeOwned>(
 pub struct Inbox {
     accounts: Vec<String>,
     threads: Vec<ThreadItem>,
-    /// Accounts whose threads are missing because they must log in again.
     needs_login: Vec<String>,
-    /// Accounts whose threads are missing because loading them failed, with the error to show.
     failed: HashMap<String, String>,
-    /// Per account, where the next `sync` starts, as of the full load: a string that only the account's own backend reads
-    /// (Gmail: the mailbox history ID; iCloud: the UIDVALIDITY and the HIGHESTMODSEQ of INBOX, which is empty when iCloud did not tell them). The screen keeps it and gives it back as it is.
+    /// Opaque: only the account's own backend reads it
+    /// (Gmail: the mailbox history ID; iCloud: the UIDVALIDITY and the HIGHESTMODSEQ of INBOX, which is empty when iCloud did not tell them). The screen gives it back as it is.
     history_ids: HashMap<String, String>,
 }
 
-/// Newest first across all accounts.
 fn merge_inboxes(lists: Vec<Vec<ThreadItem>>) -> Vec<ThreadItem> {
     let mut items: Vec<_> = lists.into_iter().flatten().collect();
     items.sort_by_key(|i| std::cmp::Reverse(i.date_ms));
@@ -748,8 +705,6 @@ struct AccountInbox {
     history_id: String,
 }
 
-/// threads.get(metadata) for each ID, at most `CONCURRENCY` in flight. A `None` thread means 404: it no longer exists.
-/// `Ok(None)` means the token was rejected with 401. The first 401 or error other than 404 stops the rest, which are aborted.
 /// The results come in the order they finish.
 async fn get_threads(
     http: &reqwest::Client,
@@ -803,8 +758,6 @@ async fn get_threads(
     }
 }
 
-/// `get_threads` with the account's token; a 401 (expired mid-run) refreshes it and fetches once more.
-/// `Ok(None)` means `account` must log in again.
 async fn get_threads_refreshing(
     dir: &Path,
     auth: &Auth,
@@ -827,8 +780,6 @@ async fn get_threads_refreshing(
         .map(Some)
 }
 
-/// Inbox threads of one account, each request retried `retries` times on a rate limit.
-/// `Ok(None)` means that account must log in again.
 async fn account_threads(
     dir: &Path,
     auth: &Auth,
@@ -881,8 +832,6 @@ async fn account_threads(
     }))
 }
 
-/// Threads of every account merged; accounts needing login or failing to load are listed, not fatal.
-/// `command` names the caller in the failure log.
 pub async fn load_inbox(dir: &Path, auth: &Auth, command: &str) -> Result<Inbox, String> {
     // The threads of an iCloud account (M-13) are in the list, and it has a history ID (its sync position), but it is not in `accounts` or `needs_login`: those are the Google accounts, and the screen draws the Google card and the calendar from them.
     // What an iCloud account could not load is in `failed`, which the list shows whatever the account.
@@ -940,7 +889,6 @@ pub async fn load_inbox(dir: &Path, auth: &Auth, command: &str) -> Result<Inbox,
     })
 }
 
-/// What the accounts' loads gave, sorted into the fields of `Inbox`.
 #[derive(Default)]
 struct Gathered {
     lists: Vec<Vec<ThreadItem>>,
@@ -950,7 +898,7 @@ struct Gathered {
 }
 
 impl Gathered {
-    /// Puts the answer of one account where it belongs. The threads and the history ID (the position of the sync) of every account go in, but only a Google account can need a login:
+    /// Only a Google account can need a login:
     /// that field is the Google accounts', which the screen draws the Google card and the calendar from, and a Google login would not mend an iCloud password.
     /// An iCloud account whose password is refused is a failure of the list, with words that name the iCloud tab.
     fn place(
@@ -988,7 +936,7 @@ pub const CACHE_FILE: &str = "inbox-cache.json";
 pub async fn inbox(app: AppHandle, auth: State<'_, Auth>) -> Result<Inbox, String> {
     let dir = config_dir(&app).map_err(|e| log_failure("inbox", "-", e))?;
     let inbox = load_inbox(&dir, &auth, "inbox").await?;
-    // Off the reply: the screen does not wait for the delete. A missing file counts as deleted.
+    // Off the reply: the screen does not wait for the delete.
     tokio::task::spawn_blocking(move || {
         if let Err(e) = disk_cache::remove(&dir, CACHE_FILE) {
             log_failure("inbox_cache", "-", e);
@@ -1031,7 +979,6 @@ struct HistoryMessageRef {
     thread_id: String,
 }
 
-/// Threads touched by any added / deleted message or added / removed label, each once, in record order.
 /// Which of them still belong in the inbox is settled by refetching, not by reading the labels here.
 fn changed_thread_ids(records: &[HistoryRecord]) -> Vec<String> {
     let mut ids: Vec<String> = Vec::new();
@@ -1051,14 +998,12 @@ fn changed_thread_ids(records: &[HistoryRecord]) -> Vec<String> {
     ids
 }
 
-/// A thread is listed while one of its messages is in the inbox and not in the trash.
 fn in_inbox(t: &Thread) -> bool {
     t.messages.iter().any(|m| {
         m.label_ids.iter().any(|l| l == "INBOX") && !m.label_ids.iter().any(|l| l == "TRASH")
     })
 }
 
-/// Refetched threads → (rows to put in the list, IDs to take out of it). A 404 thread is taken out.
 fn split_fetched(
     fetched: Vec<(String, Option<Thread>)>,
     account: &str,
@@ -1073,8 +1018,7 @@ fn split_fetched(
     (threads, removed)
 }
 
-/// History records since `start`, all pages merged. A leftover `next_page_token` means the page cap was hit.
-/// `Ok(None)` means `account` must log in again.
+/// A leftover `next_page_token` means the page cap was hit.
 async fn list_history(
     dir: &Path,
     auth: &Auth,
@@ -1111,7 +1055,6 @@ async fn list_history(
     Ok(Some(all))
 }
 
-/// What one `sync` found, to apply to the list of that account.
 #[derive(Serialize, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -1121,19 +1064,14 @@ async fn list_history(
     rename_all_fields = "camelCase"
 )]
 pub enum Sync {
-    /// Nothing changed, or the account is backing off after a rate limit.
     Unchanged,
-    /// Put `threads` in the list (add or replace) and take `removed` out.
     Changed {
         threads: Vec<ThreadItem>,
         removed: Vec<String>,
-        /// Where the next `sync` starts (see `Inbox::history_ids`).
         history_id: String,
     },
-    /// The history was too old or too large: `threads` is the whole inbox of the account.
     Reloaded {
         threads: Vec<ThreadItem>,
-        /// Where the next `sync` starts (see `Inbox::history_ids`).
         history_id: String,
     },
     NeedsLogin,
@@ -1157,7 +1095,6 @@ async fn sync_account(
     account: &str,
     start: &str,
 ) -> Result<Sync, ApiError> {
-    // One cheap call tells whether anything changed at all.
     let Some(profile) = send_json_refreshing_with::<Profile>(
         dir,
         auth,
@@ -1204,7 +1141,6 @@ async fn sync_account(
     })
 }
 
-/// Seconds to leave an account alone after its `fails`-th rate limit in a row: 20, 40, 80, ... up to 5 minutes.
 fn backoff(fails: u32) -> Duration {
     Duration::from_secs((20u64 << fails.saturating_sub(1).min(4)).min(300))
 }
@@ -1226,7 +1162,7 @@ impl Throttle {
     }
 }
 
-/// Per-account backoff after rate limits, kept here so every caller of `sync` is thinned the same way.
+/// Kept here so every caller of `sync` is thinned the same way.
 #[derive(Default)]
 pub struct SyncState(Mutex<HashMap<String, Throttle>>);
 
@@ -1236,7 +1172,6 @@ impl SyncState {
     }
 }
 
-/// Differential sync of one account from `start_history_id`, the position of `Inbox::history_ids` or of the last `Sync` (see `Sync`).
 #[tauri::command]
 pub async fn sync(
     app: AppHandle,
@@ -1287,7 +1222,6 @@ pub async fn sync(
     }
 }
 
-/// `Ok(None)` means `account` must log in again.
 async fn get_thread(
     dir: &Path,
     auth: &Auth,
@@ -1307,10 +1241,7 @@ async fn get_thread(
     .await
 }
 
-/// One thread with its messages. `prefer_plain` picks the plain-text part over the HTML one when both exist.
-/// The `cid:` images that are in the message or the cache are inlined at once; the ones that need a fetch stay
-/// as references and come back in `pending_images`, for `thread_images`, so the body does not wait for them.
-/// `Ok(None)` means `account` must log in again.
+/// Images that need a fetch stay as references (`pending_images`, for `thread_images`), so the body does not wait for them.
 pub async fn fetch_thread(
     dir: &Path,
     auth: &Auth,
@@ -1337,8 +1268,6 @@ pub async fn fetch_thread(
     Ok(Some(detail))
 }
 
-/// Asks Gmail for the thread as the screen draws it. An answer is held (`HeldThreads`) for the next open of the thread;
-/// `Ok(None)` means `account` must log in again, and what is held of the account goes.
 async fn fresh_thread(
     app: &AppHandle,
     auth: &Auth,
@@ -1362,7 +1291,6 @@ async fn fresh_thread(
     Ok(detail)
 }
 
-/// `Ok(None)` means `account` must log in again.
 #[tauri::command]
 pub async fn thread(
     app: AppHandle,
@@ -1380,8 +1308,6 @@ pub async fn thread(
     Ok(detail)
 }
 
-/// The thread as `thread` (or `thread_refresh`) last answered it, to draw before Gmail answers again; `Ok(None)` when it is not held.
-/// The images it left to fetch that `thread_images` has fetched since are inlined, and the others can be asked of `thread_images` again.
 #[tauri::command]
 pub async fn thread_held(
     cache: State<'_, InlineCache>,
@@ -1398,9 +1324,7 @@ pub async fn thread_held(
     Ok(Some(HeldThread { stamp, thread }))
 }
 
-/// Asks Gmail for a thread the screen drew from `thread_held` (`stamp` is that answer's). The thread comes back only
-/// when it draws differently from that copy, so an unchanged thread is neither sent nor drawn twice.
-/// `Ok(None)` means `account` must log in again.
+/// Answers only when the thread draws differently from the copy `thread_held` gave (`stamp`), so an unchanged thread is neither sent nor drawn twice.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn thread_refresh(
@@ -1435,8 +1359,7 @@ pub async fn thread_refresh(
     Ok(Some(answer))
 }
 
-/// Fetches the `images` that `thread` left to fetch for the thread (anything else asked for is ignored) and returns,
-/// per message ID, the data: URI of each reference as written in the body (`cid:foo%40bar`). One that fails stays a reference.
+/// Anything asked for that `thread` did not leave is ignored.
 #[tauri::command]
 pub async fn thread_images(
     app: AppHandle,
@@ -1465,7 +1388,6 @@ pub async fn thread_images(
     Ok(uris_by_message(fetched))
 }
 
-/// Moves the thread to the trash (recoverable in Gmail). `Ok(None)` means `account` must log in again.
 pub async fn trash_thread(
     dir: &Path,
     auth: &Auth,
@@ -1497,7 +1419,6 @@ fn archive_body() -> Value {
     json!({"removeLabelIds": ["INBOX"]})
 }
 
-/// Removes the INBOX label from the thread. `Ok(None)` means `account` must log in again.
 pub async fn archive_thread(
     dir: &Path,
     auth: &Auth,
@@ -1532,7 +1453,6 @@ pub async fn archive(
         .map_err(|e| log_failure("archive", &account, e))
 }
 
-/// Takes the thread out of the trash again. `Ok(None)` means `account` must log in again.
 pub async fn untrash_thread(
     dir: &Path,
     auth: &Auth,
@@ -1563,7 +1483,6 @@ fn unarchive_body() -> Value {
     json!({"addLabelIds": ["INBOX"]})
 }
 
-/// Puts the INBOX label back on the thread. `Ok(None)` means `account` must log in again.
 pub async fn unarchive_thread(
     dir: &Path,
     auth: &Auth,
@@ -1606,7 +1525,6 @@ fn read_body(read: bool) -> Value {
     }
 }
 
-/// Marks the thread read (removes UNREAD) or unread (adds it). `Ok(None)` means `account` must log in again.
 pub async fn set_thread_read(
     dir: &Path,
     auth: &Auth,
@@ -1898,15 +1816,12 @@ mod tests {
         let cache = InlineCache::default();
         cache.put(10, key("a", "1"), "123456".into());
         assert_eq!(cache.get(&key("a", "1")), Some("123456".into()));
-        // 6 + 6 > 10: the old entry goes, the new one stays.
         cache.put(10, key("a", "2"), "abcdef".into());
         assert_eq!(cache.get(&key("a", "1")), None);
         assert_eq!(cache.get(&key("a", "2")), Some("abcdef".into()));
-        // One bigger than the limit is not kept, and the rest stays.
         cache.put(10, key("a", "3"), "x".repeat(11).into());
         assert_eq!(cache.get(&key("a", "3")), None);
         assert_eq!(cache.get(&key("a", "2")), Some("abcdef".into()));
-        // Putting the same key again counts it once: 6 + 4 fits the limit, so nothing is dropped.
         cache.put(10, key("a", "2"), "abcdef".into());
         cache.put(10, key("a", "4"), "wxyz".into());
         assert_eq!(cache.get(&key("a", "2")), Some("abcdef".into()));
@@ -1920,7 +1835,6 @@ mod tests {
         cache.forget("a");
         assert_eq!(cache.get(&key("a", "1")), None);
         assert_eq!(cache.get(&key("b", "1")), Some("bb".into()));
-        // The forgotten bytes are free again: 2 + 8 fits the limit.
         cache.put(10, key("c", "1"), "cccccccc".into());
         assert_eq!(cache.get(&key("b", "1")), Some("bb".into()));
     }
@@ -1987,7 +1901,6 @@ mod tests {
                 "references": ["cid:a%40x", "CID:a@x"]
             }])
         );
-        // What the frontend sends back to `thread_images` is read as the same image.
         let back: Vec<PendingImage> =
             serde_json::from_value(value["pendingImages"].clone()).unwrap();
         assert_eq!(back, detail.pending_images);
@@ -2122,7 +2035,6 @@ mod tests {
             "t1",
             vec![pending("a", "att-a"), pending("b", "att-b")],
         );
-        // Anything asked that was not left is dropped: another attachment ID, another image, a repeat.
         let asked = [
             pending("b", "att-b"),
             pending("b", "att-b"),
@@ -2133,7 +2045,6 @@ mod tests {
             store.confirm(now, "acc", "t1", &asked),
             [pending("b", "att-b")]
         );
-        // Not for another thread or account, nor one never left.
         assert!(store.confirm(now, "acc", "t2", &asked).is_empty());
         assert!(store.confirm(now, "other", "t1", &asked).is_empty());
         assert!(store.confirm(now, "acc", "t1", &[]).is_empty());
@@ -2159,7 +2070,6 @@ mod tests {
         assert!(store
             .confirm(now + PENDING_TTL, "acc", "t1", &asked)
             .is_empty());
-        // Reopening replaces it; one with nothing to fetch forgets it. An expired entry of another thread goes.
         store.remember(now, "acc", "t2", asked.to_vec());
         store.remember(
             now + PENDING_TTL,
@@ -2186,7 +2096,6 @@ mod tests {
         let mut a = pending("a@x", "att");
         a.references = vec!["cid:a%40x".into(), "CID:a@x".into()];
         let out = uris_by_message(vec![(a, Arc::clone(&uri))]);
-        // One allocation, shared: the two references and the caller's own handle.
         assert_eq!(Arc::strong_count(&uri), 3);
         // The shape `showCidImages` reads: {message ID: {reference as written: URI}}.
         assert_eq!(
@@ -2399,7 +2308,6 @@ mod tests {
         assert_eq!(parse_retry_after(""), None);
     }
 
-    /// Serves one canned response per connection on a local port; returns its URL.
     /// Dropping the listener afterwards makes any extra request fail to connect.
     fn serve(responses: Vec<&'static str>) -> (String, std::thread::JoinHandle<()>) {
         use std::io::{Read, Write};
@@ -2579,7 +2487,6 @@ mod tests {
         }))
     }
 
-    /// The threads and the sync position of an iCloud account are in the answer, and nothing of it reaches the fields that the Google card and the calendar read.
     #[test]
     fn an_icloud_account_adds_threads_and_its_sync_position_but_no_login() {
         let mut g = Gathered::default();

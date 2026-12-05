@@ -1,17 +1,10 @@
 //! A-46: a tab of the Orca screen shown in a window of its own (a macOS window `tab-{n}`, made from `popout.html`).
 //!
-//! The screen (`ts/orca-popout.ts`) asks for the window with `orca_popout_open`, and keeps the tab out of its pane (`away` of `orca_panes`).
-//! The page of the window (`ts/popout.ts`) asks what it shows (`orca_popout_attach`) and draws it, and its two buttons are `orca_popout_pin` (the window stays on top) and `orca_popout_restore`.
-//! The window has no permission of its own: what it does goes through these commands, and what the two pages tell each other goes through channels, which need no `event` permission.
-//! The screen's channel (`orca_popout_main`) carries what the owner did in a window, the close (the red button, which is stopped here and left to the screen, so the tab is closed as the × of its pane closes it), the restore,
-//! and the definition that the editor of a file window asked for (`orca_popout_definition`), which the screen shows as a tab of its own pane;
-//! the window's channel (`orca_popout_attach`) carries what the screen knows of the tab now (its name, its status, where its terminal comes from) and, for a file, the red button.
-//! A diff, a definition and a database tab are held by their conditions (`PopoutDiff`, `PopoutDefinition`, `PopoutDatabase`): the page of the window reads them again, the screen keeps its own copy of the tab in memory, and the red button is left to the screen.
-//! A place that the definition tab of a window asks to open (`orca_popout_place`) is shown by the screen in its own pane, and a connection that a database tab of a window found lost (`orca_popout_lost`) is told to the screen, which closes its tabs as it does for its own.
-//! A file is held by the page of its window (its text, its save): the red button is left to that page, which closes the file and then tells `orca_popout_close`, which asks the screen as the red button of a terminal does.
-//! A window that the screen cannot be asked about (no channel, or a send that failed) is destroyed. The window ends with `orca_popout_end`, when the screen has done what the owner asked, and with the main window.
-//! The table is held in memory only. The windows that are open when the app ends are kept apart, in `orca-popouts.json` (`saved.rs`, #1895): the first `orca_popout_main` of a run makes them again, in the place and size they had, pinned as they were and with no focus taken,
-//! and the table holds them as it holds the windows made by `orca_popout_open`. A diff, a definition and a database tab are not kept, because their conditions live in the memory of the screen.
+//! The window has no permission of its own: what it does goes through the commands here, and what the two pages tell each other goes through channels, which need no `event` permission.
+//! The red button is stopped here and left to the screen (or, for a file, to the page that holds its text and its save), so the tab is closed as the × of its pane closes it.
+//! A diff, a definition and a database tab are held by their conditions (`PopoutDiff`, `PopoutDefinition`, `PopoutDatabase`): the page of the window reads them again, and the screen keeps its own copy of the tab in memory.
+//! A window that the screen cannot be asked about (no channel, or a send that failed) is destroyed.
+//! The table is held in memory only. The windows that are open when the app ends are kept apart (`saved.rs`, #1895), and the first `orca_popout_main` of a run makes them again with no focus taken.
 
 use std::{collections::HashMap, sync::Mutex};
 
@@ -33,14 +26,12 @@ use crate::{
     orca_selection::OrcaProjectRef,
 };
 
-/// The label of a window made here is this and a number: `tab-1`, `tab-2`. The capabilities name them `tab-*`.
+/// The capabilities name the windows `tab-*`.
 const PREFIX: &str = "tab-";
 const PAGE: &str = "popout.html";
-/// More windows than this are not opened.
 const MAX_WINDOWS: usize = 24;
 const MAX_TEXT: usize = 2048;
 
-/// The terminal that a Claude session or a plain terminal shows: its handle in Orca, the worktree it runs in, where its screen comes from (`stream`: the stream of its place; else a mirror read through Orca's command) and whether it ended.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -52,7 +43,7 @@ pub struct PopoutTerminal {
     pub ended: bool,
 }
 
-/// The file that a file tab (an editor tab, A-18, and a scratchpad, A-29) shows: the worktree, the file in it (`relative`) and, for a file outside the worktree that a definition named (A-34), the server that gave it (`relative` is then its absolute path on the server's side, and the file is read only).
+/// For a file outside the worktree that a definition named (A-34), `relative` is its absolute path on the server's side, and the file is read only.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -65,7 +56,6 @@ pub struct PopoutFile {
     pub reply_terminal: Option<String>,
 }
 
-/// The commit that a diff tab shows a file of (A-27): its full id and short one, its first parent (null for the first commit) and the path the file had at the parent when it was renamed.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -77,7 +67,7 @@ pub struct PopoutCommit {
     pub old_relative: Option<String>,
 }
 
-/// The difference that a diff tab (A-24) shows: the worktree, the file in it (`relative`) and, for a file of a commit, the commit. The target is the tab's `environment`.
+/// The target is the tab's `environment`.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -88,7 +78,6 @@ pub struct PopoutDiff {
     pub commit: Option<PopoutCommit>,
 }
 
-/// The table or the SQL that a database tab (A-43) shows, as it was when the window was made: the connection and its name, the database, the table (none for the SQL of a database), the selected tab of the table (`records`, `structure` or `sql`), the page of its records and the text of its SQL field.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -136,7 +125,6 @@ pub struct PopoutGroup {
     pub streamed: Vec<Option<String>>,
 }
 
-/// What a window shows, by the kind of the tab.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -181,7 +169,7 @@ pub struct PopoutTab {
     pub content: PopoutContent,
 }
 
-/// The question about the definition of a name (A-34), as the screen takes it for the definition tab (`DefinitionQuery` of `ts/orca-definition.ts`, whose `tab` the screen fills from the window): the question of the editor of a file window, and what a definition tab shows.
+/// The question as the screen takes it for the definition tab (`DefinitionQuery` of `ts/orca-definition.ts`, whose `tab` the screen fills from the window).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -198,9 +186,6 @@ pub struct PopoutDefinition {
     pub word: String,
 }
 
-/// What the owner did in a window, which the screen carries out: the tab is closed (the red button), it goes back to its pane, its editor asked for the definition of a name, which the screen shows in its own pane,
-/// the definition tab of the window asked to open a place (`query` is the tab's question), the database tab of the window found its connection lost,
-/// or the right pane of the window asked to open a file or a diff (working tree or commit) in the main window's work pane, or told of a branch switch, a picked worktree, deleted entries or a moved entry.
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -312,7 +297,6 @@ pub enum PopoutAction {
     },
 }
 
-/// What the page of a window is told: the tab as the screen knows it now, the read of the tasks that the Todo screen has made (the page reads what it kept), and the red button of a window whose page holds the tab's document (a file).
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -331,7 +315,6 @@ pub enum PopoutPage {
 
 struct Slot {
     tab: PopoutTab,
-    /// The channel of the page of the window, once it asked what it shows.
     page: Option<Channel<PopoutPage>>,
     /// Whether the screen ended the window (`orca_popout_end`): the destroy that follows is then not told back to it.
     ended: bool,
@@ -339,15 +322,11 @@ struct Slot {
 
 #[derive(Default)]
 struct Table {
-    /// The number of the next window.
     next: u64,
-    /// The windows, by label.
     slots: HashMap<String, Slot>,
-    /// The channel of the screen, which the page of the main window gave.
     screen: Option<Channel<PopoutAction>>,
 }
 
-/// The windows made here and the channel of the screen.
 #[derive(Default)]
 pub struct Popouts(Mutex<Table>);
 
@@ -357,12 +336,11 @@ impl Popouts {
     }
 }
 
-/// Whether `label` is the label of the main window, the only one that gives the screen's channel and asks for, keeps and ends the windows.
 fn is_main(label: &str) -> bool {
     label == crate::MAIN_WINDOW
 }
 
-/// Refuses a command of the screen that another window calls (a window made here has no business with the table of the others).
+/// A window made here has no business with the table of the others.
 fn from_main(webview: &Webview) -> Result<(), String> {
     if is_main(webview.label()) {
         Ok(())
@@ -371,7 +349,6 @@ fn from_main(webview: &Webview) -> Result<(), String> {
     }
 }
 
-/// Whether `label` is the label of a window made here.
 pub fn is_popout(label: &str) -> bool {
     label
         .strip_prefix(PREFIX)
@@ -385,9 +362,8 @@ fn check_text(what: &str, text: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// The project of the tab of a task (T-11): the Todo screen is no Orca project, so the key is a fixed one that no Orca project has (those begin `proj_`).
+/// The Todo screen is no Orca project, so the key is a fixed one that no Orca project has (those begin `proj_`).
 const TODO_PROJECT: &str = "todo";
-/// The most that the id of a task holds.
 const MAX_TASK_ID: usize = 64;
 
 fn check_task_id(id: &str) -> Result<(), String> {
@@ -397,9 +373,8 @@ fn check_task_id(id: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// The project of the tab of a mail thread (M-15): the Mail screen is no Orca project, so the key is a fixed one that no Orca project has (those begin `proj_`).
+/// The Mail screen is no Orca project, so the key is a fixed one that no Orca project has (those begin `proj_`).
 const MAIL_PROJECT: &str = "mail";
-/// The most that an account email address holds.
 const MAX_MAIL_ACCOUNT: usize = 320;
 /// The most that the id of a mail thread holds (an iCloud hex thread id can reach 1,996 bytes).
 const MAX_MAIL_ID: usize = MAX_TEXT;
@@ -440,7 +415,7 @@ fn check_commit(c: &PopoutCommit) -> Result<(), String> {
     Ok(())
 }
 
-/// Checks what the screen gave: every text is one line of a size that Orca's list can hold, and a tab that has a terminal names it.
+/// Every text is one line of a size that Orca's list can hold.
 fn check(tab: &PopoutTab) -> Result<(), String> {
     if !matches!(tab.content, PopoutContent::Mail(_)) {
         check_text("タブ", &tab.tab)?;
@@ -503,7 +478,6 @@ fn check(tab: &PopoutTab) -> Result<(), String> {
             }
         }
         PopoutContent::Todo(t) => {
-            // The tab is the task's own (`todo:{id}`), of the Todo screen: no Orca project, no place and no right pane of its own.
             check_task_id(&t.id)?;
             if tab.tab != format!("todo:{}", t.id)
                 || tab.project != TODO_PROJECT
@@ -514,7 +488,6 @@ fn check(tab: &PopoutTab) -> Result<(), String> {
             }
         }
         PopoutContent::Mail(m) => {
-            // The tab is the mail thread's own (`mail:{account}/{id}`), of the Mail screen: no Orca project, no place and no right pane of its own.
             check_mail_account(&m.account)?;
             check_mail_id(&m.id)?;
             if tab.tab != format!("mail:{}/{}", m.account, m.id)
@@ -569,15 +542,14 @@ fn check(tab: &PopoutTab) -> Result<(), String> {
     Ok(())
 }
 
-/// The most projects that a group popout window holds (matches `project_groups::MAX_PROJECTS`).
+/// Matches `project_groups::MAX_PROJECTS`.
 const MAX_GROUP_PROJECTS: usize = 64;
 
-/// The most that the text of a definition question holds: what `lsp_definition` takes.
+/// What `lsp_definition` takes.
 const MAX_DEFINITION_TEXT: usize = 1024 * 1024;
-/// The most that the text of the SQL field of a database tab holds.
 const MAX_SQL_TEXT: usize = 1024 * 1024;
 
-/// Checks a question of the editor of the window that holds `tab`: the window shows a file, and the question is about that file of that worktree (and, for a file outside it, to the server that gave it), so a window asks nothing of another file.
+/// A window shows one file, so it asks nothing of another file (and, for a file outside the worktree, only of the server that gave it).
 fn check_definition(tab: &PopoutTab, query: &PopoutDefinition) -> Result<(), String> {
     let PopoutContent::File(file) = &tab.content else {
         return Err("このウィンドウはファイルを開いていません".into());
@@ -604,7 +576,6 @@ fn has_document(content: &PopoutContent) -> bool {
 }
 
 impl Table {
-    /// The label of the window that shows the tab `tab`.
     fn label_of(&self, tab: &str) -> Option<String> {
         self.slots
             .iter()
@@ -612,12 +583,11 @@ impl Table {
             .map(|(label, _)| label.clone())
     }
 
-    /// The id of the tab that the window `label` shows.
     fn tab_of(&self, label: &str) -> Option<String> {
         self.slots.get(label).map(|s| s.tab.tab.clone())
     }
 
-    /// Takes a label for the tab and holds it; the tab that has a window already keeps it (`false` says the window exists).
+    /// A tab that has a window already keeps it (`false` says the window exists).
     fn open(&mut self, tab: PopoutTab) -> Result<(String, bool), String> {
         if let Some(label) = self.label_of(&tab.tab) {
             return Ok((label, false));
@@ -638,14 +608,14 @@ impl Table {
         Ok((label, true))
     }
 
-    /// The screen ends the window of the tab `tab`: its label, with the slot marked so that the destroy that follows is not told back to the screen. None when the tab has no window.
+    /// The slot is marked so that the destroy that follows is not told back to the screen.
     fn end(&mut self, tab: &str) -> Option<String> {
         let label = self.label_of(tab)?;
         self.slots.get_mut(&label)?.ended = true;
         Some(label)
     }
 
-    /// The window `label` is gone, and its slot with it. A window that the screen did not end (Rust destroyed it because the screen could not be asked, or it went by itself) leaves its tab away from its pane with no window, so the screen is told to put it back.
+    /// A window that the screen did not end (Rust destroyed it because the screen could not be asked, or it went by itself) leaves its tab away from its pane with no window, so the screen is told to put it back.
     fn gone(&mut self, label: &str) -> Option<PopoutAction> {
         let slot = self.slots.remove(label)?;
         (!slot.ended).then_some(PopoutAction::Restore { tab: slot.tab.tab })
@@ -660,14 +630,13 @@ impl Table {
             .collect()
     }
 
-    /// The windows' tabs, in the order the windows were made.
     fn tabs(&self) -> Vec<PopoutTab> {
         let mut slots: Vec<(&String, &Slot)> = self.slots.iter().collect();
         slots.sort_by_key(|(label, _)| label[PREFIX.len()..].parse::<u64>().unwrap_or(0));
         slots.into_iter().map(|(_, s)| s.tab.clone()).collect()
     }
 
-    /// The place that the definition tab of the window `label` asks to open, as the screen is told: the tab's own question with the place (`path` is relative to the worktree, or the server's absolute path when `outside`). A window of another kind, or a bad path, is refused.
+    /// `path` is relative to the worktree, or the server's absolute path when `outside`.
     fn place_of(
         &self,
         label: &str,
@@ -694,7 +663,7 @@ impl Table {
         })
     }
 
-    /// The connection that the database tab of the window `label` found lost, as the screen is told; the connection must be the tab's own, and the text is cut to what a card shows.
+    /// The text is cut to what a card shows.
     fn lost_of(&self, label: &str, connection: &str, error: &str) -> Result<PopoutAction, String> {
         let slot = self
             .slots
@@ -710,7 +679,6 @@ impl Table {
         }
     }
 
-    /// The slot of a window of a development-screen tab (any tab but a Todo window T-11 or a Mail window M-15).
     fn dev_slot(&self, label: &str) -> Result<&Slot, String> {
         let slot = self
             .slots
@@ -725,7 +693,6 @@ impl Table {
         Ok(slot)
     }
 
-    /// The slot of a window that has a right pane of its own (any development-screen tab with a worktree; Todo and Mail tabs have none).
     fn files_slot(&self, label: &str) -> Result<&Slot, String> {
         let slot = self
             .slots
@@ -985,7 +952,6 @@ impl Table {
         })
     }
 
-    /// What the owner did in the window `label`, as the screen is told; none for a window that holds no tab.
     fn action_of(&self, label: &str, restore: bool) -> Option<PopoutAction> {
         let tab = self.slots.get(label)?.tab.tab.clone();
         Some(if restore {
@@ -1002,7 +968,7 @@ fn destroy(app: &AppHandle, label: &str) {
     }
 }
 
-/// Tells the screen what the owner did in the window `label`; a window that the screen cannot be told about is destroyed, because nothing else can close it.
+/// A window that the screen cannot be told about is destroyed, because nothing else can close it.
 fn ask(app: &AppHandle, label: &str, restore: bool) {
     let state = app.state::<Popouts>();
     let (action, screen) = {
@@ -1018,14 +984,14 @@ fn ask(app: &AppHandle, label: &str, restore: bool) {
     }
 }
 
-/// What a window that is made again has from the list: its frame, whether it is pinned, and the frames of the monitors (a saved position that is on none of them is dropped).
+/// A saved position that is on none of the monitors is dropped.
 struct Restore<'a> {
     frame: Option<Frame>,
     pinned: bool,
     monitors: &'a [Frame],
 }
 
-/// The frames of the monitors, in logical coordinates (empty while the display sleeps).
+/// Empty while the display sleeps.
 fn monitor_frames(app: &AppHandle) -> Vec<Frame> {
     app.available_monitors()
         .unwrap_or_default()
@@ -1037,7 +1003,6 @@ fn monitor_frames(app: &AppHandle) -> Vec<Frame> {
         .collect()
 }
 
-/// The frame of a window now, in logical coordinates; none when the OS cannot say.
 fn frame_of(window: &tauri::Window) -> Option<Frame> {
     let (p, s) = (window.outer_position().ok()?, window.inner_size().ok()?);
     Frame::from_physical((p.x, p.y), (s.width, s.height), window.scale_factor().ok()?)?.sane()
@@ -1066,7 +1031,6 @@ fn build_window(
     if let Some(restore) = restore {
         builder = builder.focused(false).always_on_top(restore.pinned);
     }
-    // The header of the page is the title bar (A-23): the traffic lights sit on it, as on the main window.
     // `#popout-head` is 40px tall; `tao` sets `title_bar_frame_height = button_height (14pt) + y`, so `y = 26.0` centers the buttons vertically in the 40px header.
     #[cfg(target_os = "macos")]
     let builder = builder
@@ -1079,7 +1043,6 @@ fn build_window(
     builder.build().map(|_| ())
 }
 
-/// Opens the window of `tab` and answers its label. A tab that has a window already is brought to the front.
 #[tauri::command]
 pub async fn orca_popout_open(
     app: AppHandle,
@@ -1120,7 +1083,6 @@ fn focus(app: &AppHandle, label: &str) {
     }
 }
 
-/// Brings the window of the tab `tab` to the front (the list pressed a tab that is in a window).
 #[tauri::command]
 pub fn orca_popout_focus(
     app: AppHandle,
@@ -1136,7 +1098,7 @@ pub fn orca_popout_focus(
     Ok(())
 }
 
-/// Ends the window of the tab `tab` (the screen did what the owner asked in it, or the tab is gone). The tab leaves the list of the windows to be made again, whether it has a window or not.
+/// The tab leaves the list of the windows to be made again, whether it has a window or not.
 #[tauri::command]
 pub fn orca_popout_end(
     app: AppHandle,
@@ -1154,8 +1116,7 @@ pub fn orca_popout_end(
     Ok(())
 }
 
-/// Makes again the windows of the list of the last run (the first call of a run only), in the order of the list. The table has a slot for each before its window is built, as `orca_popout_open` has, so the page of a window that attaches first finds it.
-/// A window that cannot be made is dropped from the list, and the failure goes to the app's log.
+/// The table has a slot for each before its window is built, as `orca_popout_open` has, so the page of a window that attaches first finds it.
 fn restore(app: &AppHandle, state: &Popouts, saved: &Saved) {
     if !saved.begin_restore() {
         return;
@@ -1188,7 +1149,7 @@ fn restore(app: &AppHandle, state: &Popouts, saved: &Saved) {
     }
 }
 
-/// Gives the screen's channel, and answers the tabs that are in a window now (a page that was loaded again has lost what it held). The first call of a run makes the windows of the last run again first.
+/// A page that was loaded again has lost what it held, so this answers the tabs that are in a window now.
 /// It is async because a window is built here, which a command of the main thread cannot do.
 #[tauri::command]
 pub async fn orca_popout_main(
@@ -1204,7 +1165,7 @@ pub async fn orca_popout_main(
     Ok(state.table().tabs())
 }
 
-/// Gives what the screen knows of a tab in a window now (its name, its status, where its terminal comes from); the page of the window draws it. The id of the tab it was held under is `was` (a plain terminal where Claude starts has a new id and the same window).
+/// The id of the tab it was held under is `was`: a plain terminal where Claude starts has a new id and the same window.
 #[tauri::command]
 pub fn orca_popout_update(
     app: AppHandle,
@@ -1233,7 +1194,6 @@ pub fn orca_popout_update(
     Ok(())
 }
 
-/// Updates the preview reply terminal of a popped-out file tab and tells its window to reload the preview (A-45, A-46).
 #[tauri::command]
 pub fn orca_popout_reload_preview(
     app: AppHandle,
@@ -1267,12 +1227,10 @@ pub fn orca_popout_reload_preview(
     Ok(())
 }
 
-/// Whether the page of the window of `tab` can show Todo: a mail thread's window cannot.
 fn reads_todo(tab: &PopoutTab) -> bool {
     !matches!(tab.content, PopoutContent::Mail(_))
 }
 
-/// Tells the page of each window that can show Todo that the screen has read the tasks, with no tab: a page that shows Todo reads what that read kept, and the others do nothing.
 #[tauri::command]
 pub fn orca_popout_todo_read(webview: Webview, state: State<'_, Popouts>) -> Result<(), String> {
     from_main(&webview)?;
@@ -1283,7 +1241,6 @@ pub fn orca_popout_todo_read(webview: Webview, state: State<'_, Popouts>) -> Res
     Ok(())
 }
 
-/// The page of a window asks what it shows and gives its channel, which the next `orca_popout_update` goes through.
 #[tauri::command]
 pub fn orca_popout_attach(
     webview: Webview,
@@ -1299,7 +1256,6 @@ pub fn orca_popout_attach(
     Ok(slot.tab.clone())
 }
 
-/// Keeps the window that calls on top of the others, or lets it go (the pin of its header). The pin is kept in the list of the windows to be made again.
 #[tauri::command]
 pub fn orca_popout_pin(
     window: WebviewWindow,
@@ -1320,7 +1276,7 @@ pub fn orca_popout_pin(
     Ok(())
 }
 
-/// Whether the window that calls is on top now: the page draws its pin from this when it starts (a window made again may be pinned).
+/// The page draws its pin from this when it starts (a window made again may be pinned).
 #[tauri::command]
 pub fn orca_popout_pinned(window: WebviewWindow) -> Result<bool, String> {
     if !is_popout(window.label()) {
@@ -1329,7 +1285,6 @@ pub fn orca_popout_pinned(window: WebviewWindow) -> Result<bool, String> {
     window.is_always_on_top().map_err(|e| e.to_string())
 }
 
-/// The button of the header that puts the tab back in its pane: the screen is told, and ends the window when it has done so.
 #[tauri::command]
 pub fn orca_popout_restore(window: WebviewWindow) -> Result<(), String> {
     if !is_popout(window.label()) {
@@ -1339,7 +1294,6 @@ pub fn orca_popout_restore(window: WebviewWindow) -> Result<(), String> {
     Ok(())
 }
 
-/// Sends the screen what a window's page asked of it (`orca_popout_place`, `orca_popout_lost`).
 fn tell_screen(
     state: &State<'_, Popouts>,
     action: Result<PopoutAction, String>,
@@ -1355,7 +1309,7 @@ fn tell_screen(
         .map_err(|e| format!("本体の画面に送れませんでした: {e}"))
 }
 
-/// The definition tab of a window asks to open a place of its list (A-34): the screen opens it as a tab of its own pane. The place is the tab's own question's, which Rust holds.
+/// The place is the tab's own question's, which Rust holds.
 #[tauri::command]
 pub fn orca_popout_place(
     window: WebviewWindow,
@@ -1374,7 +1328,6 @@ pub fn orca_popout_place(
     tell_screen(&state, action)
 }
 
-/// The database tab of a window found its connection lost (A-43): the screen is told, which drops the connection and closes its tabs, the window's too.
 #[tauri::command]
 pub fn orca_popout_lost(
     window: WebviewWindow,
@@ -1389,7 +1342,6 @@ pub fn orca_popout_lost(
     tell_screen(&state, action)
 }
 
-/// The right pane of a window asks to open a file (A-46, A-18): the screen opens it as a tab of its work pane.
 #[tauri::command]
 pub fn orca_popout_open_file(
     window: WebviewWindow,
@@ -1404,7 +1356,6 @@ pub fn orca_popout_open_file(
     tell_screen(&state, action)
 }
 
-/// The right pane of a window asks to open a working-tree diff or a commit diff (A-46, A-24, A-27): the screen opens it as a tab of its work pane.
 #[tauri::command]
 pub fn orca_popout_open_diff(
     window: WebviewWindow,
@@ -1422,7 +1373,6 @@ pub fn orca_popout_open_diff(
     tell_screen(&state, action)
 }
 
-/// The right pane of a window switched the branch of a worktree (A-46, A-25): the screen rereads its tabs and list.
 #[tauri::command]
 pub fn orca_popout_branch_switched(
     window: WebviewWindow,
@@ -1439,7 +1389,6 @@ pub fn orca_popout_branch_switched(
     tell_screen(&state, action)
 }
 
-/// The right pane of a window picked a worktree in the branch list (A-46, A-25): the screen remembers an unlisted git worktree.
 #[tauri::command]
 pub fn orca_popout_worktree_picked(
     window: WebviewWindow,
@@ -1457,7 +1406,6 @@ pub fn orca_popout_worktree_picked(
     tell_screen(&state, action)
 }
 
-/// The right pane of a window deleted files or folders (A-46, A-18): the screen closes editor tabs that held them.
 #[tauri::command]
 pub fn orca_popout_files_deleted(
     window: WebviewWindow,
@@ -1474,7 +1422,6 @@ pub fn orca_popout_files_deleted(
     tell_screen(&state, action)
 }
 
-/// The right pane of a window moved or renamed a file or folder (A-46, A-18): the screen updates open editor tabs to the new path.
 #[tauri::command]
 pub fn orca_popout_file_moved(
     window: WebviewWindow,
@@ -1490,7 +1437,6 @@ pub fn orca_popout_file_moved(
     tell_screen(&state, action)
 }
 
-/// The right pane of a window asks to open a database table (A-46, A-43, A-52): the screen opens it as a tab of its work pane.
 #[tauri::command]
 pub fn orca_popout_open_database_table(
     window: WebviewWindow,
@@ -1510,7 +1456,6 @@ pub fn orca_popout_open_database_table(
     tell_screen(&state, action)
 }
 
-/// The right pane of a window asks to open a database SQL query (A-46, A-43): the screen opens it as a tab of its work pane.
 #[tauri::command]
 pub fn orca_popout_open_database_query(
     window: WebviewWindow,
@@ -1528,7 +1473,6 @@ pub fn orca_popout_open_database_query(
     tell_screen(&state, action)
 }
 
-/// The right pane of a window disconnected or lost a database connection (A-46, A-43): the screen closes its tabs of that connection.
 #[tauri::command]
 pub fn orca_popout_database_gone(
     window: WebviewWindow,
@@ -1542,7 +1486,6 @@ pub fn orca_popout_database_gone(
     tell_screen(&state, action)
 }
 
-/// The right pane of a window asks to open a Jira ticket (A-46, J-2): the screen opens it as a tab of its work pane.
 #[tauri::command]
 pub fn orca_popout_open_jira(
     window: WebviewWindow,
@@ -1557,7 +1500,6 @@ pub fn orca_popout_open_jira(
     tell_screen(&state, action)
 }
 
-/// The right pane of a window asks to open a new Jira ticket tab (A-46, J-2): the screen opens it as a tab of its work pane.
 #[tauri::command]
 pub fn orca_popout_open_jira_new(
     window: WebviewWindow,
@@ -1574,7 +1516,6 @@ pub fn orca_popout_open_jira_new(
     tell_screen(&state, action)
 }
 
-/// The right pane of a window asks to open a Todoist task (A-46, A-49): the screen opens it as a tab of its work pane (or focuses its popout window).
 #[tauri::command]
 pub fn orca_popout_open_todo(
     window: WebviewWindow,
@@ -1588,7 +1529,6 @@ pub fn orca_popout_open_todo(
     tell_screen(&state, action)
 }
 
-/// The right pane of a window changed the repository's language server settings (A-46, A-34): the screen re-resolves servers for open editor tabs.
 #[tauri::command]
 pub fn orca_popout_lsp_changed(
     window: WebviewWindow,
@@ -1605,7 +1545,6 @@ pub fn orca_popout_lsp_changed(
     tell_screen(&state, action)
 }
 
-/// The right pane of a window started a Claude tab for language server setup (A-46, A-34): the screen follows that tab in its work pane.
 #[tauri::command]
 pub fn orca_popout_lsp_started(
     window: WebviewWindow,
@@ -1623,7 +1562,7 @@ pub fn orca_popout_lsp_started(
     tell_screen(&state, action)
 }
 
-/// The page of a window whose editor holds a file asks for the definition of a name (A-34): the screen shows it as a tab of its own pane, in the project of the file. The question must be about the window's own file.
+/// The question must be about the window's own file.
 #[tauri::command]
 pub fn orca_popout_definition(
     window: WebviewWindow,
@@ -1654,7 +1593,7 @@ pub fn orca_popout_definition(
         .map_err(|e| format!("本体の画面に送れませんでした: {e}"))
 }
 
-/// The page of a file window closed its file (its typing saved, as the × of a pane closes a file): the screen is told to end the window.
+/// Its typing is saved before this, as the × of a pane closes a file.
 #[tauri::command]
 pub fn orca_popout_close(window: WebviewWindow) -> Result<(), String> {
     if !is_popout(window.label()) {
@@ -1664,7 +1603,6 @@ pub fn orca_popout_close(window: WebviewWindow) -> Result<(), String> {
     Ok(())
 }
 
-/// Tells the page of the window `label` that the red button was pressed, when the page holds the document of its tab (a file) and can be told; false leaves the red button to the screen.
 fn page_closes(app: &AppHandle, label: &str) -> bool {
     let state = app.state::<Popouts>();
     let page = {
@@ -1782,7 +1720,6 @@ mod tests {
         let mut table = Table::default();
         assert_eq!(table.open(tab("orca:t1", "t1")), Ok(("tab-1".into(), true)));
         assert_eq!(table.open(tab("orca:t2", "t2")), Ok(("tab-2".into(), true)));
-        // The same tab asks again: its window is the one it has, and no label is used up.
         assert_eq!(
             table.open(tab("orca:t1", "t1")),
             Ok(("tab-1".into(), false))
@@ -1807,7 +1744,6 @@ mod tests {
             table.open(tab(&format!("orca:t{n}"), "h")).unwrap();
         }
         assert!(table.open(tab("orca:more", "h")).is_err());
-        // A tab that has its window is still answered.
         assert_eq!(table.open(tab("orca:t0", "h")), Ok(("tab-1".into(), false)));
     }
 
@@ -1837,7 +1773,6 @@ mod tests {
                 tab: "claude:p1".into()
             })
         );
-        // A window that holds no tab has nobody to tell.
         assert_eq!(table.action_of("tab-2", true), None);
     }
 
@@ -1846,7 +1781,6 @@ mod tests {
         let mut table = Table::default();
         table.open(tab("claude:p1", "h1")).unwrap();
         table.open(tab("claude:p2", "h2")).unwrap();
-        // Rust destroyed the first on its own: the screen is told to restore it.
         assert_eq!(
             table.gone("tab-1"),
             Some(PopoutAction::Restore {
@@ -1854,10 +1788,8 @@ mod tests {
             })
         );
         assert_eq!(table.label_of("claude:p1"), None);
-        // The screen ended the second itself: nothing is told back.
         assert_eq!(table.end("claude:p2"), Some("tab-2".into()));
         assert_eq!(table.gone("tab-2"), None);
-        // A window that is not there, or a tab with no window, has nothing to tell.
         assert_eq!(table.gone("tab-3"), None);
         assert_eq!(table.end("claude:none"), None);
     }
@@ -2002,12 +1934,10 @@ mod tests {
         assert!(ask(|q| q.server = String::new()).is_err());
         assert!(ask(|q| q.text = "x".repeat(MAX_DEFINITION_TEXT + 1)).is_err());
         assert!(ask(|q| q.text = "x".repeat(MAX_DEFINITION_TEXT)).is_ok());
-        // A file outside the worktree asks only the server that gave it.
         assert!(check_definition(&file_tab(Some("ruby")), &question()).is_err());
         let mut gem = question();
         gem.server = "ruby".into();
         assert!(check_definition(&file_tab(Some("ruby")), &gem).is_ok());
-        // A window of a terminal asks nothing.
         assert!(check_definition(&tab("orca:t1", "t1"), &question()).is_err());
     }
 
@@ -2145,12 +2075,10 @@ mod tests {
         assert!(check(&todo_tab("6X7rM8997g3RQmvh")).is_ok());
         assert!(check(&todo_tab("k2")).is_ok());
         assert!(check(&todo_tab(&"a".repeat(MAX_TASK_ID))).is_ok());
-        // An id that Todoist does not make: empty, too long, with a mark or a space, or not ASCII.
         for bad in ["", "a-b", "a_b", "a b", "a\nb", "あ", "a/b"] {
             assert!(check(&todo_tab(bad)).is_err(), "{bad:?}");
         }
         assert!(check(&todo_tab(&"a".repeat(MAX_TASK_ID + 1))).is_err());
-        // The tab is the task's own, of the Todo screen, with no place.
         let mut other = todo_tab("k2");
         other.tab = "todo:k3".into();
         assert!(check(&other).is_err());
@@ -2160,7 +2088,6 @@ mod tests {
         let mut place = todo_tab("k2");
         place.environment = Some("Studio".into());
         assert!(check(&place).is_err());
-        // A title may be empty or hold what Todoist holds, as long as it is one line.
         let mut long = todo_tab("k2");
         long.title = "あ".repeat(100);
         assert!(check(&long).is_ok());
@@ -2179,7 +2106,6 @@ mod tests {
         assert_eq!(table.open(todo_tab("k2")), Ok(("tab-1".into(), true)));
         assert_eq!(table.open(todo_tab("k2")), Ok(("tab-1".into(), false)));
         assert_eq!(table.open(todo_tab("k3")), Ok(("tab-2".into(), true)));
-        // A window that went by itself puts the task's tab back in the screen's strip.
         assert_eq!(
             table.gone("tab-1"),
             Some(PopoutAction::Restore {
@@ -2238,7 +2164,6 @@ mod tests {
         assert!(check(&database(Some("orders"), "records")).is_ok());
         assert!(check(&database(Some("orders"), "structure")).is_ok());
         assert!(check(&database(Some("orders"), "sql")).is_ok());
-        // The SQL of a database has no table, and only its own tab.
         assert!(check(&database(None, "sql")).is_ok());
         assert!(check(&database(None, "records")).is_err());
         assert!(check(&database(Some("orders"), "other")).is_err());
@@ -2294,7 +2219,6 @@ mod tests {
         assert_eq!(value["query"]["word"], "main");
         assert!(table.place_of("tab-1", String::new(), false, 0, 0).is_err());
         assert!(table.place_of("tab-1", "a\nb".into(), true, 0, 0).is_err());
-        // A window of a file, or of no tab, asks no place.
         assert!(table
             .place_of("tab-2", "src/lib.rs".into(), false, 0, 0)
             .is_err());
@@ -2317,11 +2241,9 @@ mod tests {
                 error: "切れました".into()
             }
         );
-        // Another connection, a window of another kind and a window with no tab are refused.
         assert!(table.lost_of("tab-1", "p2", "x").is_err());
         assert!(table.lost_of("tab-2", "p1", "x").is_err());
         assert!(table.lost_of("tab-9", "p1", "x").is_err());
-        // A text longer than a card shows is cut.
         let PopoutAction::Lost { error, .. } = table
             .lost_of("tab-1", "p1", &"あ".repeat(MAX_TEXT + 10))
             .unwrap()
@@ -2370,7 +2292,6 @@ mod tests {
             assert!(check(&t).is_err(), "{t:?}");
         }
 
-        // A Todo tab has no right pane.
         let mut todo_with_files = todo_tab("k2");
         todo_with_files.files = Some(files());
         assert!(check(&todo_with_files).is_err());
@@ -2500,7 +2421,6 @@ mod tests {
     #[test]
     fn right_pane_database_jira_and_todo_actions_validate_inputs_and_refuse_todo_windows() {
         let mut table = Table::default();
-        // A development-screen tab with no worktree (`files: None`) still supports database, Jira and Todo modes.
         let mut no_files = tab("orca:t1", "t1");
         no_files.files = None;
         table.open(no_files).unwrap();
@@ -2693,7 +2613,6 @@ mod tests {
 
     #[test]
     fn mail_tab_validates_fields_and_roundtrips_json() {
-        // Gmail thread ID and long iCloud hex thread ID both pass.
         let gmail = mail_tab("alice@example.com", "18c3f0a1b2");
         assert!(check(&gmail).is_ok());
         assert!(!has_document(&gmail.content));
@@ -2710,7 +2629,6 @@ mod tests {
         let max_both = mail_tab(&max_account, &"f".repeat(MAX_MAIL_ID));
         assert!(check(&max_both).is_ok());
 
-        // JSON roundtrip matches the frontend payload shape.
         let json = serde_json::json!({
             "tab": "mail:alice@example.com/18c3f0a1b2",
             "project": "mail",
@@ -2725,7 +2643,6 @@ mod tests {
         assert_eq!(decoded, gmail);
         assert_eq!(serde_json::to_value(&decoded).unwrap(), json);
 
-        // Invalid account.
         for bad_account in [
             "",
             "no-at-sign",
@@ -2738,7 +2655,6 @@ mod tests {
             assert!(check(&t).is_err(), "account: {bad_account:?}");
         }
 
-        // Invalid thread id (empty, control chars, slash, traversal, over length).
         for bad_id in [
             "",
             "a/b",
@@ -2753,7 +2669,6 @@ mod tests {
             assert!(check(&t).is_err(), "id: {bad_id:?}");
         }
 
-        // Mismatched tab id or project.
         let mut bad_tab = mail_tab("alice@example.com", "t1");
         bad_tab.tab = "mail:bob@example.com/t1".into();
         assert!(check(&bad_tab).is_err());
@@ -2762,7 +2677,6 @@ mod tests {
         bad_project.project = "proj_1".into();
         assert!(check(&bad_project).is_err());
 
-        // environment or files present is rejected.
         let mut with_env = mail_tab("alice@example.com", "t1");
         with_env.environment = Some("env1".into());
         assert!(check(&with_env).is_err());
@@ -2846,7 +2760,6 @@ mod tests {
                 "project": "proj_a",
             })
         );
-        // Unknown window, no-files window, and Todo window are refused.
         for bad_label in ["tab-99", "tab-2", "tab-3"] {
             assert!(table
                 .lsp_changed_of(bad_label, None, "proj_a".into())
@@ -2855,7 +2768,6 @@ mod tests {
                 .lsp_started_of(bad_label, Some("t1:l1".into()), Some("h1".into()), None)
                 .is_err());
         }
-        // Invalid inputs for lsp_changed_of.
         assert!(table.lsp_changed_of("tab-1", None, "".into()).is_err());
         assert!(table.lsp_changed_of("tab-1", None, "a\nb".into()).is_err());
         assert!(table
@@ -2895,7 +2807,6 @@ mod tests {
                 "target": null,
             })
         );
-        // Invalid inputs for lsp_started_of.
         assert!(table
             .lsp_started_of("tab-1", Some("".into()), None, None)
             .is_err());
@@ -2963,7 +2874,6 @@ mod tests {
         let solo = group_tab("solo:/proj_a", None, vec![proj_a.clone()]);
         assert!(check(&solo).is_ok());
 
-        // JSON shape matches camelCase tag convention.
         let json = serde_json::to_value(&valid.content).unwrap();
         assert_eq!(
             json,
@@ -2978,7 +2888,6 @@ mod tests {
                 "streamed": [],
             })
         );
-        // A row saved before `streamed` existed reads with no streamed place; the places that stream round-trip.
         let old = serde_json::json!({
             "kind": "group",
             "groupId": "group:feature-dev",
@@ -2998,24 +2907,16 @@ mod tests {
             serde_json::from_value(serde_json::to_value(&streamed.content).unwrap()).unwrap();
         assert_eq!(again, streamed.content);
 
-        // Invalid group tabs are refused.
         for bad in [
-            // Empty group_id
             group_tab("", Some("feature-dev"), vec![proj_a.clone()]),
-            // Control char in group_id
             group_tab("group:a\nb", Some("feature-dev"), vec![proj_a.clone()]),
-            // tab != group_id
             PopoutTab {
                 tab: "group:other".into(),
                 ..valid.clone()
             },
-            // Empty group_name
             group_tab("group:feature-dev", Some(""), vec![proj_a.clone()]),
-            // Control char in group_name
             group_tab("group:feature-dev", Some("a\tb"), vec![proj_a.clone()]),
-            // Empty projects
             group_tab("group:feature-dev", Some("feature-dev"), vec![]),
-            // Too many projects
             group_tab(
                 "group:feature-dev",
                 Some("feature-dev"),
@@ -3026,7 +2927,6 @@ mod tests {
                     })
                     .collect(),
             ),
-            // Invalid project_key
             group_tab(
                 "group:feature-dev",
                 Some("feature-dev"),
@@ -3035,7 +2935,6 @@ mod tests {
                     project_key: String::new(),
                 }],
             ),
-            // Invalid environment
             group_tab(
                 "group:feature-dev",
                 Some("feature-dev"),
@@ -3044,7 +2943,6 @@ mod tests {
                     project_key: "proj_a".into(),
                 }],
             ),
-            // Invalid streamed environment
             {
                 let mut bad = valid.clone();
                 if let PopoutContent::Group(g) = &mut bad.content {
@@ -3052,7 +2950,6 @@ mod tests {
                 }
                 bad
             },
-            // Too many streamed places
             {
                 let mut bad = valid.clone();
                 if let PopoutContent::Group(g) = &mut bad.content {
@@ -3064,7 +2961,6 @@ mod tests {
             assert!(check(&bad).is_err(), "{bad:?}");
         }
 
-        // Duplicate open returns the existing window label (`made == false`) so it focuses instead of opening a second window.
         let mut table = Table::default();
         assert_eq!(table.open(valid.clone()), Ok(("tab-1".into(), true)));
         assert_eq!(table.open(valid.clone()), Ok(("tab-1".into(), false)));

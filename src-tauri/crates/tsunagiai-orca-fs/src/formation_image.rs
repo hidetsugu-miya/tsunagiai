@@ -1,6 +1,4 @@
-//! The image of a file of a worktree for the editor of the file pane (A-18, #1088): its type by the extension (`mime_of`), its size made fit (`prepare`) and the `data:` URI the page draws it from (`data_uri`).
-//!
-//! A file over `IMAGE_LIMIT` is made smaller: re-encoded as a JPEG of quality 85 at the widths 2400, 1600, 1200 and 800 pixels in turn, the first that fits being kept. One that fits none, and an SVG over the limit (it cannot be made smaller), is refused.
+//! An SVG over the limit cannot be made smaller, so it is refused.
 
 use std::io::Cursor;
 
@@ -9,20 +7,14 @@ use image::{
     codecs::jpeg::JpegEncoder, imageops::FilterType, DynamicImage, ImageReader, Limits, RgbImage,
 };
 
-/// An image the screen gets, at most (bytes): a larger file is made smaller or refused.
 pub const IMAGE_LIMIT: usize = 3 * 1024 * 1024;
-/// A file that is read to be made smaller, at most (bytes).
 pub const FILE_LIMIT: u64 = 64 * 1024 * 1024;
-/// The widths a file over `IMAGE_LIMIT` is tried at, as a JPEG.
 const WIDTHS: [u32; 4] = [2400, 1600, 1200, 800];
 const JPEG_QUALITY: u8 = 85;
-/// The side of an image that is decoded, at most (pixels).
 const SIDE_LIMIT: u32 = 20_000;
-/// The pixels of an image that is decoded, at most: width times height. The decoded picture takes 4 bytes a pixel, and the white-flattened copy 3 more.
+/// Width times height. The decoded picture takes 4 bytes a pixel, and the white-flattened copy 3 more.
 const PIXEL_LIMIT: u64 = 25_000_000;
-/// What the decoder may allocate, at most (bytes).
 const DECODE_ALLOC_LIMIT: u64 = 256 * 1024 * 1024;
-/// The types the screen is given, as `data:` URIs.
 pub const MIMES: [&str; 5] = [
     "image/png",
     "image/jpeg",
@@ -31,14 +23,12 @@ pub const MIMES: [&str; 5] = [
     "image/svg+xml",
 ];
 
-/// An image as the screen gets it.
 #[derive(Debug, PartialEq)]
 pub struct Prepared {
     pub mime: &'static str,
     pub bytes: Vec<u8>,
 }
 
-/// The type of an image by the extension of `path`; `None` for any other file.
 pub fn mime_of(path: &str) -> Option<&'static str> {
     let (_, extension) = path.rsplit_once('.')?;
     match extension.to_ascii_lowercase().as_str() {
@@ -59,7 +49,6 @@ fn too_large(size: usize) -> String {
     )
 }
 
-/// `bytes` of an image of type `mime`, as the screen gets it: as they are up to `IMAGE_LIMIT`, else a JPEG that fits (`shrink`). A file that cannot be read as a picture, and an SVG, are refused when over the limit.
 pub fn prepare(bytes: Vec<u8>, mime: &'static str) -> Result<Prepared, String> {
     if bytes.len() <= IMAGE_LIMIT {
         return Ok(Prepared { mime, bytes });
@@ -92,7 +81,6 @@ pub fn prepare(bytes: Vec<u8>, mime: &'static str) -> Result<Prepared, String> {
     }
 }
 
-/// Whether a picture of `width` by `height` pixels may be decoded: each side up to `SIDE_LIMIT` and the pixels up to `PIXEL_LIMIT`.
 fn check_pixels(width: u32, height: u32) -> Result<(), String> {
     if width > SIDE_LIMIT
         || height > SIDE_LIMIT
@@ -106,7 +94,6 @@ fn check_pixels(width: u32, height: u32) -> Result<(), String> {
     Ok(())
 }
 
-/// `picture` as a JPEG under `IMAGE_LIMIT`: at each of `WIDTHS` in turn (the picture's own width where it is narrower), the first that fits; `None` when none does.
 pub fn shrink(picture: &DynamicImage) -> Option<Vec<u8>> {
     let flat = flatten(picture);
     let (width, height) = flat.dimensions();
@@ -132,7 +119,7 @@ pub fn shrink(picture: &DynamicImage) -> Option<Vec<u8>> {
     None
 }
 
-/// `picture` on white, which a JPEG needs for the transparent parts.
+/// A JPEG has no transparency, so the transparent parts go on white.
 fn flatten(picture: &DynamicImage) -> RgbImage {
     let rgba = picture.to_rgba8();
     let mut flat = RgbImage::new(rgba.width(), rgba.height());
@@ -146,7 +133,6 @@ fn flatten(picture: &DynamicImage) -> RgbImage {
     flat
 }
 
-/// The image as a `data:` URI.
 pub fn data_uri(mime: &str, bytes: &[u8]) -> String {
     format!("data:{mime};base64,{}", STANDARD.encode(bytes))
 }

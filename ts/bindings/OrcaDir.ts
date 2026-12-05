@@ -2,6 +2,6 @@
 import type { OrcaFileEntry } from "./OrcaFileEntry";
 
 /**
- * A folder: its entries, the folders first and each group in natural order of the names, and how many it holds (more than the entries when Orca's page was full).
+ * `total` is more than the entries when Orca's page was full.
  */
 export type OrcaDir = { entries: Array<OrcaFileEntry>, total: number, };

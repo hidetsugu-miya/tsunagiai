@@ -1,10 +1,5 @@
-//! The CSV file of the SQL tab (D-6, #1438): the rows of one statement, each value as MySQL wrote it, with nothing cut.
-//!
 //! The statement is sent as text (`sql::run_csv`), so a number, a date and a time are the characters MySQL wrote, and they are written as they came.
-//! The file is UTF-8 with no BOM, its fields are cut by commas and its lines by CRLF, and the first line holds the names of the columns.
-//! A field that holds a comma, a quote or a line break is between quotes with each quote doubled (`field`).
-//! NULL is an empty field. The binary types and bytes that are not UTF-8 are `0x` and the bytes in hexadecimal, so no value is cut or lost.
-//! The rows are written to a temporary file next to the place the person chose, which is renamed onto it when the run is done and deleted when it is not (`create`, `finish`).
+//! Binary types and bytes that are not UTF-8 are written as `0x` and hexadecimal, so no value is cut or lost.
 
 use std::{
     borrow::Cow,
@@ -14,7 +9,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// The types whose value is bytes and no text, in the text protocol as in the binary one (a number is the characters of its digits in the text protocol, so the number types are not here).
+/// The number types are not here: in the text protocol a number is the characters of its digits.
 const BINARY_TYPES: [&str; 8] = [
     "BINARY",
     "VARBINARY",
@@ -26,10 +21,9 @@ const BINARY_TYPES: [&str; 8] = [
     "BIT",
 ];
 const NO_PLACE: &str = "保存先の場所が正しくありません";
-/// The words of a statement that gave a second result (a `CALL` of a procedure that selects more than once), whose rows do not fit the columns of the first.
+/// A statement that gives a second result (a `CALL` of a procedure that selects more than once) has rows that do not fit the columns of the first.
 pub const MULTIPLE_RESULTS: &str = "結果が複数ある文は CSV に書き出せません";
 
-/// `bytes` as `0x` and two hexadecimal digits for each byte.
 fn hex(bytes: &[u8]) -> String {
     let mut text = String::with_capacity(2 + bytes.len() * 2);
     text.push_str("0x");
@@ -39,7 +33,6 @@ fn hex(bytes: &[u8]) -> String {
     text
 }
 
-/// The text of one value of a column of type `type_name` (sqlx's name of the type) as it goes in a field: none (NULL) is empty, a binary type and bytes that are not UTF-8 are hexadecimal, any other is its text, whole.
 pub fn value(type_name: &str, bytes: Option<&[u8]>) -> String {
     let Some(bytes) = bytes else {
         return String::new();
@@ -53,7 +46,6 @@ pub fn value(type_name: &str, bytes: Option<&[u8]>) -> String {
     }
 }
 
-/// A field of a line: as it is, or, when it holds a comma, a quote or a line break, between quotes with each quote doubled.
 pub fn field(text: &str) -> Cow<'_, str> {
     if text.contains([',', '"', '\r', '\n']) {
         Cow::Owned(format!("\"{}\"", text.replace('"', "\"\"")))
@@ -62,7 +54,6 @@ pub fn field(text: &str) -> Cow<'_, str> {
     }
 }
 
-/// A line of `fields`, with the CRLF that ends it.
 pub fn line<S: AsRef<str>>(fields: &[S]) -> String {
     let mut text = fields
         .iter()
@@ -73,25 +64,21 @@ pub fn line<S: AsRef<str>>(fields: &[S]) -> String {
     text
 }
 
-/// The name the save dialog starts with.
 pub fn suggested_name(database: &str) -> String {
     format!("{database}.csv")
 }
 
-/// How a run that wrote rows ended, other than by the error of the session (which is the `sqlx::Error` of the run).
+/// The error of the session is the `sqlx::Error` of the run, not an outcome.
 #[derive(Debug, PartialEq)]
 pub enum Outcome {
-    /// The statement gave its rows, and every one was written.
     Done,
-    /// The statement gave no row, so there are no column names to write.
     NoRows,
     /// A row came after the end of a result, so the statement gives more than one result; none of it is kept.
     MultipleResults,
-    /// A row could not be written to the file.
     WriteFailed(String),
 }
 
-/// The lines of a CSV file, written to `out` as they come, and how many rows (not counting the line of the names) were written.
+/// The count of rows does not include the line of the names.
 pub struct CsvWriter<W: Write> {
     out: W,
     rows: u64,
@@ -102,17 +89,14 @@ impl<W: Write> CsvWriter<W> {
         Self { out, rows: 0 }
     }
 
-    /// The rows written so far.
     pub fn rows(&self) -> u64 {
         self.rows
     }
 
-    /// The first line, with the names of the columns.
     pub fn header(&mut self, columns: &[String]) -> io::Result<()> {
         self.out.write_all(line(columns).as_bytes())
     }
 
-    /// One row.
     pub fn row(&mut self, fields: &[String]) -> io::Result<()> {
         self.out.write_all(line(fields).as_bytes())?;
         self.rows += 1;
@@ -124,20 +108,19 @@ impl<W: Write> CsvWriter<W> {
     }
 }
 
-/// The temporary file that the rows go to before `dest` is made: a file next to it, so that the rename is within one folder.
+/// A file next to `dest`, so that the rename is within one folder.
 pub fn tmp_path(dest: &Path) -> Option<PathBuf> {
     let name = dest.file_name()?.to_string_lossy();
     Some(dest.with_file_name(format!(".{name}.tmp")))
 }
 
-/// Opens the temporary file of `dest` for the rows, and gives its place too. A `dest` with no file name is refused.
 pub fn create(dest: &Path) -> Result<(CsvWriter<BufWriter<File>>, PathBuf), String> {
     let tmp = tmp_path(dest).ok_or_else(|| NO_PLACE.to_owned())?;
     let file = File::create(&tmp).map_err(|e| format!("{} を書けません: {e}", dest.display()))?;
     Ok((CsvWriter::new(BufWriter::new(file)), tmp))
 }
 
-/// Ends the file: a run that is `Done` is flushed, synced and renamed onto `dest` and gives its rows, and any other end (the words of a failure of the run included) deletes the temporary file and gives its words. A file already at `dest` is replaced only when the rename is made.
+/// A file already at `dest` is replaced only when the rename is made.
 pub fn finish(
     out: CsvWriter<BufWriter<File>>,
     tmp: &Path,
@@ -184,7 +167,6 @@ mod tests {
         assert_eq!(field("a\nb"), "\"a\nb\"");
         assert_eq!(field("a\rb"), "\"a\rb\"");
         assert_eq!(field("a\r\nb"), "\"a\r\nb\"");
-        // A tab, a space and a non-ASCII letter need no quotes.
         assert_eq!(field(" a\tあ "), " a\tあ ");
     }
 

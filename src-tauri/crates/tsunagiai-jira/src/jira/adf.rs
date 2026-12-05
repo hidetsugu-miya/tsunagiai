@@ -1,18 +1,16 @@
-//! Atlassian Document Format (ADF) read as Markdown (J-2, #871): the description and the comments of a ticket are ADF in Jira Cloud's REST API v3, and the ticket's tab draws them as Markdown.
-//!
-//! The shapes are the ones of Atlassian's ADF schema (the JSON schema of `@atlaskit/adf-schema`, read on 2026-11-25): a node is `{type, attrs?, content?, marks?}`, a text node has `text`, and a mark is `{type, attrs?}`.
-//! The conversion is a pure function and never fails: what it does not know is read for the text it holds (or dropped when it holds none), so a node that Atlassian adds later shows its text instead of an error.
+//! The shapes are the ones of Atlassian's ADF schema (the JSON schema of `@atlaskit/adf-schema`, read on 2026-11-25): a node is `{type, attrs?, content?, marks?}`, a text node has `text`, and a mark is `{type, attrs?}` (J-2, #871).
+//! The conversion never fails: what it does not know is read for the text it holds (or dropped when it holds none), so a node that Atlassian adds later shows its text instead of an error.
 //! What the text says is Jira's, not the app's, so it is escaped: a character that Markdown would read as markup is written with a backslash, and a link keeps `http` and `https` only. The result goes through the app's sanitizer before it is drawn (`markdownHtml`).
 
 use chrono::DateTime;
 use serde_json::Value;
 
-/// How deep the nodes are followed (the parser of `serde_json` stops at 128 already); what lies deeper is dropped.
+/// What lies deeper is dropped. The parser of `serde_json` stops at 128 already.
 const MAX_DEPTH: usize = 40;
-/// What stands for a file of Jira that the tab cannot show (a file needs the credential).
+/// A file of Jira needs the credential, so the tab cannot show it.
 const FILE_NOTE: &str = "（添付ファイル）";
 
-/// The Markdown of an ADF document. `null`, a number and the like give nothing; a plain string (the form older APIs gave) is taken as text.
+/// `null`, a number and the like give nothing; a plain string (the form older APIs gave) is taken as text.
 pub(super) fn adf_to_markdown(doc: &Value) -> String {
     match doc {
         Value::String(text) => escape(text, true).trim().to_owned(),
@@ -39,7 +37,6 @@ pub(super) fn attr_str<'a>(node: &'a Value, name: &str) -> Option<&'a str> {
     attr(node, name)?.as_str().filter(|s| !s.is_empty())
 }
 
-/// The nodes that stand inside a line of text.
 fn is_inline(kind: &str) -> bool {
     matches!(
         kind,
@@ -63,12 +60,10 @@ fn is_list(node: &Value) -> bool {
     )
 }
 
-/// Blocks one after another, with a blank line between them.
 pub(super) fn blocks(nodes: &[Value], depth: usize) -> String {
     join_blocks(nodes.iter().map(|n| block(n, depth)))
 }
 
-/// The non-empty parts with a blank line between them.
 fn join_blocks(parts: impl IntoIterator<Item = String>) -> String {
     parts
         .into_iter()
@@ -126,7 +121,6 @@ fn block(node: &Value, depth: usize) -> String {
     }
 }
 
-/// The items of a list, each after its marker (`marker(index)`) and its other lines indented under the text. A task item has its state before its text.
 fn list(items: &[Value], depth: usize, marker: impl Fn(usize) -> String) -> String {
     items
         .iter()
@@ -191,7 +185,6 @@ fn quote(text: &str) -> String {
         .join("\n")
 }
 
-/// A fenced block. The fence is longer than any run of backticks in the code, and the language is kept only when it is a plain word.
 fn code_block(node: &Value) -> String {
     let code: String = content(node)
         .iter()
@@ -212,7 +205,7 @@ fn longest_run(text: &str, c: char) -> usize {
     text.split(|x| x != c).map(str::len).max().unwrap_or(0)
 }
 
-/// A table as a Markdown one: its first row is the header (Markdown has no table without one), a row with fewer cells is filled up, and the lines of a cell are joined with `<br>`. Merged cells are not kept.
+/// Markdown has no table without a header, so the first row is the header. Merged cells are not kept.
 fn table(node: &Value, depth: usize) -> String {
     let rows: Vec<Vec<String>> = content(node)
         .iter()
@@ -245,7 +238,6 @@ fn table(node: &Value, depth: usize) -> String {
     lines.join("\n")
 }
 
-/// The text of a line: the nodes in it one after another. What starts a line is escaped when it would start a block.
 fn inlines(nodes: &[Value], depth: usize) -> String {
     if depth > MAX_DEPTH {
         return String::new();
@@ -288,7 +280,7 @@ fn inline(node: &Value, depth: usize, line_start: bool) -> String {
     }
 }
 
-/// A text node with its marks. The marks go around the text without the spaces at its ends, because Markdown does not read `** a **` as bold.
+/// The marks go around the text without the spaces at its ends, because Markdown does not read `** a **` as bold.
 fn text(node: &Value, line_start: bool) -> String {
     let raw = node.get("text").and_then(Value::as_str).unwrap_or("");
     let marks: Vec<&Value> = node
@@ -331,7 +323,7 @@ fn text(node: &Value, line_start: bool) -> String {
     format!("{lead}{core}{trail}")
 }
 
-/// An inline code span: the fence is longer than any run of backticks in it, and a space keeps a backtick at its end from joining the fence.
+/// A space keeps a backtick at the end of the code from joining the fence.
 fn code_span(code: &str) -> String {
     let fence = "`".repeat(longest_run(code, '`') + 1);
     let pad = if code.starts_with('`') || code.ends_with('`') {
@@ -348,7 +340,6 @@ pub(super) fn web_url(url: &str) -> Option<&str> {
     (lower.starts_with("http://") || lower.starts_with("https://")).then_some(url)
 }
 
-/// The address of a link as the target of `[text](target)`: what would end or change it is written as a percent code.
 fn destination(url: &str) -> String {
     url.chars()
         .filter(|c| !matches!(c, '\n' | '\r'))
@@ -364,7 +355,7 @@ fn destination(url: &str) -> String {
         .collect()
 }
 
-/// The date of a date node as `YYYY-MM-DD` (in UTC), `None` when it has no usable timestamp.
+/// In UTC.
 pub(super) fn date_text(node: &Value) -> Option<String> {
     attr_str(node, "timestamp")
         .and_then(|t| t.parse::<i64>().ok())
@@ -372,7 +363,7 @@ pub(super) fn date_text(node: &Value) -> Option<String> {
         .map(|d| d.format("%Y-%m-%d").to_string())
 }
 
-/// The address a card holds, as the node gives it (not yet checked to be a web address).
+/// Not yet checked to be a web address.
 pub(super) fn card_url(node: &Value) -> Option<&str> {
     attr_str(node, "url").or_else(|| {
         attr(node, "data")?
@@ -382,7 +373,6 @@ pub(super) fn card_url(node: &Value) -> Option<&str> {
     })
 }
 
-/// A card is an address: the address as a link, or nothing when it is not a web address.
 fn card(node: &Value) -> String {
     match card_url(node).and_then(web_url) {
         Some(url) => format!("[{}]({})", escape(url, false), destination(url)),
@@ -390,7 +380,7 @@ fn card(node: &Value) -> String {
     }
 }
 
-/// A file or an image of Jira stands for itself in a note (it cannot be read without the credential); one of the web is a link.
+/// A file or an image of Jira cannot be read without the credential, so it stands for itself in a note.
 fn media(node: &Value) -> String {
     let alt = attr_str(node, "alt");
     if attr_str(node, "type") == Some("external") {
@@ -408,7 +398,6 @@ fn media(node: &Value) -> String {
     }
 }
 
-/// Text written so that Markdown reads it as text. A line feed is a hard break. At the start of a line, what would make a heading, a list, a rule or a quote is escaped too.
 fn escape(text: &str, line_start: bool) -> String {
     let chars: Vec<char> = text.chars().filter(|&c| c != '\r').collect();
     let mut out = String::with_capacity(text.len());
@@ -462,7 +451,6 @@ mod tests {
         adf_to_markdown(&doc(content))
     }
 
-    /// One paragraph holding the inline nodes.
     fn line(nodes: Value) -> String {
         md(json!([para(nodes)]))
     }
@@ -566,7 +554,6 @@ mod tests {
             line(json!([txt("<script>alert(1)</script>")])),
             "\\<script\\>alert(1)\\</script\\>"
         );
-        // What starts a line would start a block.
         assert_eq!(line(json!([txt("# not a heading")])), "\\# not a heading");
         assert_eq!(line(json!([txt("- not a list")])), "\\- not a list");
         assert_eq!(line(json!([txt("+ not a list")])), "\\+ not a list");
@@ -577,7 +564,6 @@ mod tests {
         );
         assert_eq!(line(json!([txt("1. not a list")])), "1\\. not a list");
         assert_eq!(line(json!([txt("12) not a list")])), "12\\) not a list");
-        // And what is in the middle of a line does not.
         assert_eq!(
             line(json!([txt("a - b # c 1. d v1.2 + e")])),
             "a - b # c 1. d v1.2 + e"
@@ -595,7 +581,6 @@ mod tests {
             line(json!([txt("a"), json!({"type": "hardBreak"}), txt("- b")])),
             "a  \n\\- b"
         );
-        // A break at the end of a paragraph leaves nothing.
         assert_eq!(line(json!([txt("a"), json!({"type": "hardBreak"})])), "a");
         assert_eq!(line(json!([txt("a\r\nb")])), "a  \nb");
     }
@@ -626,10 +611,8 @@ mod tests {
         let nested = json!({"type": "orderedList", "attrs": {"order": 3}, "content": [item(json!([para(json!([txt("b")]))])), item(json!([para(json!([txt("c")]))]))]});
         let bullets = json!({"type": "bulletList", "content": [item(json!([para(json!([txt("a")])), nested])), item(json!([para(json!([txt("d")]))]))]});
         assert_eq!(md(json!([bullets])), "- a\n  3. b\n  4. c\n- d");
-        // An ordered list with no number starts at 1, and its continuation lines go under the text.
         let ordered = json!({"type": "orderedList", "content": [item(json!([para(json!([txt("x")])), para(json!([txt("y")]))]))]});
         assert_eq!(md(json!([ordered])), "1. x\n\n   y");
-        // A code block in an item is indented as a whole, and an empty item keeps its marker.
         let code = json!({"type": "codeBlock", "content": [txt("let a = 1;")]});
         let with_code = json!({"type": "bulletList", "content": [item(json!([para(json!([txt("a")])), code])), item(json!([]))]});
         assert_eq!(
@@ -668,7 +651,6 @@ mod tests {
             md(json!([block(json!({"language": "c++"}), "x")])),
             "```c++\nx\n```"
         );
-        // A language that is not a word is not written, and a fence in the code gets a longer one around it.
         assert_eq!(
             md(json!([block(json!({"language": "a b\nc"}), "x")])),
             "```\nx\n```"
@@ -709,7 +691,6 @@ mod tests {
             md(json!([table])),
             "| Name | Note |\n| --- | --- |\n| a\\|b<br>second | x |\n| c |  |"
         );
-        // With no header cell the first row is the header too, and a table with no row is nothing.
         let plain = json!({"type": "table", "content": [{"type": "tableRow", "content": [cell("tableCell", json!([para(json!([txt("h")]))]))]}]});
         assert_eq!(md(json!([plain])), "| h |\n| --- |");
         assert_eq!(md(json!([{"type": "table", "content": []}])), "");
@@ -832,7 +813,6 @@ mod tests {
             ),
             "a inline macro nested"
         );
-        // A text node outside a paragraph is a paragraph of its own.
         assert_eq!(md(json!([txt("loose")])), "loose");
         assert_eq!(
             md(

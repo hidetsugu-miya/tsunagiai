@@ -20,7 +20,6 @@ pub mod ssh;
 #[cfg(any(test, feature = "test-helpers"))]
 const BINDINGS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../ts/bindings/");
 
-/// The size of the pane in cells, for a terminal that fits it.
 #[derive(serde::Deserialize, Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(any(test, feature = "test-helpers"), derive(ts_rs::TS))]
 #[cfg_attr(any(test, feature = "test-helpers"), ts(export, export_to = crate::BINDINGS))]

@@ -1,8 +1,5 @@
-//! iCloud mail accounts (M-13): adding one (the address and an App-specific password, tried with an IMAP LOGIN before anything is kept), the state of each, and removing one.
-//! iCloud has no mail API and no OAuth for other apps, so the account is IMAP at `imap.mail.me.com:993` (TLS) with the App-specific password.
-//! The password is in the keychain (service `jp.mysis.tsunagiai.icloud`, the address as the user), never in `accounts.json`, a log or an error text; the row in `accounts.json` has the kind `icloud`.
-//! Reading the mail of an account is `read.rs` (the inbox as threads and one thread, with `message.rs` turning a mail into what the screen draws and `threading.rs` joining mails into threads);
-//! what else an iCloud account does with its mail comes with the later parts of M-13.
+//! iCloud has no mail API and no OAuth for other apps, so an account is IMAP at `imap.mail.me.com:993` (TLS) with an App-specific password (M-13).
+//! The password is in the keychain (service `jp.mysis.tsunagiai.icloud`, the address as the user), never in `accounts.json`, a log or an error text.
 
 use std::{
     fmt,
@@ -44,17 +41,13 @@ use crate::{
 const HOST: &str = "imap.mail.me.com";
 const PORT: u16 = 993;
 const KEYRING_SERVICE: &str = "jp.mysis.tsunagiai.icloud";
-/// The connection, the TLS handshake and the login together.
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(20);
-/// What one read of the mail may take after the login: the list reads up to 50 mails.
 const READ_TIMEOUT: Duration = Duration::from_secs(60);
-/// The NOOP that tells whether the kept session of the sync is still open.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
-/// What the list says of an account whose kept password iCloud refuses: the Google card knows only Google accounts, so the words name the iCloud tab.
+/// The Google card knows only Google accounts, so the words name the iCloud tab.
 pub const PASSWORD_REFUSED: &str =
     "App 用パスワードが無効です。設定の iCloud タブで入れ直してください";
 
-/// An iCloud account of the settings' iCloud card.
 #[derive(Serialize, Debug, PartialEq, Eq)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -62,7 +55,6 @@ pub struct IcloudAccount {
     pub address: String,
 }
 
-/// What iCloud says about a kept password: it logs in, it is refused (so it must be entered again), or iCloud could not be asked.
 #[derive(Serialize, Debug, PartialEq, Eq)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(tag = "state", rename_all = "camelCase")]
@@ -73,7 +65,7 @@ pub enum IcloudCheck {
     Error { message: String },
 }
 
-/// Why a login did not succeed. A refusal is the server's NO; anything else (no network, a broken TLS, a timeout) says nothing about the password.
+/// A refusal is the server's NO; anything else (no network, a broken TLS, a timeout) says nothing about the password.
 #[derive(Debug, PartialEq, Eq)]
 enum LoginError {
     Rejected,
@@ -84,7 +76,7 @@ fn failed(what: &str, e: impl fmt::Display) -> LoginError {
     LoginError::Failed(format!("iCloud {what}: {e}"))
 }
 
-/// Logs in over an open stream. The password is only in the LOGIN command.
+/// The password is only in the LOGIN command.
 async fn login_session<S>(
     stream: S,
     user: &str,
@@ -106,7 +98,6 @@ where
     }
 }
 
-/// Logs in over an open stream and logs out: the tests' way to try a login on a stream of their own.
 #[cfg(test)]
 async fn login_over<S>(stream: S, user: &str, password: &str) -> Result<(), LoginError>
 where
@@ -117,10 +108,8 @@ where
     Ok(())
 }
 
-/// A logged-in IMAP session over TLS.
 type Imap = async_imap::Session<TlsStream<TcpStream>>;
 
-/// The kept passwords, and the idle session of the sync of each account (#2009).
 static PASSWORDS: LazyLock<Mutex<PasswordCache>> = LazyLock::new(Mutex::default);
 static SESSIONS: LazyLock<Mutex<Pool<Imap>>> = LazyLock::new(Mutex::default);
 
@@ -129,13 +118,12 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Drops the kept password and the idle session of `address`: its password was entered again or refused, or the account was removed.
 fn forget_account(address: &str) {
     lock(&PASSWORDS).forget(address);
     lock(&SESSIONS).forget(address);
 }
 
-/// The TLS client of the app (rustls with `aws_lc_rs`), trusting what the OS trusts, as `reqwest` does. It is built once; a failure to build it is not kept.
+/// rustls with `aws_lc_rs`, trusting what the OS trusts, as `reqwest` does. A failure to build it is not kept.
 fn tls_config() -> Result<Arc<ClientConfig>, rustls::Error> {
     static CONFIG: OnceLock<Arc<ClientConfig>> = OnceLock::new();
     if let Some(config) = CONFIG.get() {
@@ -186,7 +174,6 @@ async fn login(address: &str, password: &str) -> Result<(), LoginError> {
         })
 }
 
-/// The kept password of `address` and whether it came from memory, or `None` when none is kept. The keychain is read only when memory has none (or `use_memory` is false), and what it gives is kept in memory unless the account was forgotten meanwhile.
 async fn kept_password(address: &str, use_memory: bool) -> Result<Option<(String, bool)>, String> {
     let ticket = {
         let memory = lock(&PASSWORDS);
@@ -203,7 +190,6 @@ async fn kept_password(address: &str, use_memory: bool) -> Result<Option<(String
     Ok(Some((password, false)))
 }
 
-/// A logged-in session with the kept password. `Ok(None)` means that password is not kept or iCloud refuses it: it must be entered again in the iCloud tab.
 /// A refusal of a password taken from memory is tried once more with the keychain's, which another process may have changed; a refusal of the keychain's own is final.
 async fn open(address: &str) -> Result<Option<Imap>, String> {
     let mut use_memory = true;
@@ -226,12 +212,11 @@ async fn open(address: &str) -> Result<Option<Imap>, String> {
     }
 }
 
-/// Logs out of a session that has been read; what the server says to that no longer matters.
+/// What the server says to the logout no longer matters.
 async fn close(mut session: Imap) {
     let _ = tokio::time::timeout(Duration::from_secs(5), session.logout()).await;
 }
 
-/// The idle session of the sync of `address`, when one was kept and the server still answers; it is not trusted to be open otherwise and is dropped.
 async fn reuse(address: &str) -> Option<(Imap, Instant)> {
     let (mut session, opened) = lock(&SESSIONS).take(address, Instant::now())?;
     // What the server said while the session was idle is not for the next round.
@@ -242,7 +227,6 @@ async fn reuse(address: &str) -> Option<(Imap, Instant)> {
     }
 }
 
-/// Keeps the session of a round that read well for the next round of the account, unless the account was forgotten since `ticket` was taken.
 async fn keep(address: &str, session: Imap, opened: Instant, ticket: u64) {
     while session.unsolicited_responses.try_recv().is_ok() {}
     let refused = lock(&SESSIONS).put(address, session, opened, Instant::now(), ticket);
@@ -255,9 +239,7 @@ fn read_timeout() -> ApiError {
     "iCloud からの読み込みがタイムアウトしました".into()
 }
 
-/// The threads of the newest mails of the inbox of `address` (as many as Gmail's list holds), newest first, and the position the sync of the account starts from (empty when iCloud did not tell it).
 /// The position is asked before the mails are read, so that what changes meanwhile is read again by the sync.
-/// `Ok(None)` means the password must be entered again.
 pub async fn inbox_threads(address: &str) -> Result<Option<(Vec<ThreadItem>, String)>, ApiError> {
     let Some(mut session) = open(address).await? else {
         return Ok(None);
@@ -275,9 +257,7 @@ pub async fn inbox_threads(address: &str) -> Result<Option<(Vec<ThreadItem>, Str
     Ok(Some(read.map_err(|_| read_timeout())??))
 }
 
-/// One round of the sync of `address` from `start`, the position that the last load or sync gave (see `sync.rs`).
-/// A password that iCloud refuses is `Sync::NeedsLogin`. A server that cannot be reached is a `throttled` failure, so that `SyncState` leaves the account alone for a while as it does after a rate limit.
-/// The logged-in session of a round that read well is kept for the next one (`cache.rs`: for 60 seconds idle and 10 minutes in all, one for each account), and the next round asks it with a NOOP first; one that does not answer is dropped and a new one is opened.
+/// A server that cannot be reached is a `throttled` failure, so that `SyncState` leaves the account alone for a while as it does after a rate limit.
 /// A round that failed or timed out drops its session, because a cut-off command leaves the stream in the middle of an answer.
 pub async fn sync(address: &str, start: &str) -> Result<Sync, ApiError> {
     let ticket = lock(&SESSIONS).ticket();
@@ -300,7 +280,6 @@ pub async fn sync(address: &str, start: &str) -> Result<Sync, ApiError> {
     }
 }
 
-/// The thread `id` of `address` (an ID that `inbox_threads` gave) as the screen draws it. `Ok(None)` means the password must be entered again.
 pub async fn fetch_thread(
     address: &str,
     id: &str,
@@ -318,8 +297,6 @@ pub async fn fetch_thread(
         .ok_or_else(|| "スレッドが見つかりません".into())
 }
 
-/// Does `change` (read or unread, archive, delete, or taking one of the last two back) to the thread `id` of `address`, with the mails that the thread has in the folder it is in.
-/// `Ok(None)` means the password must be entered again; `Ok(Some(true))` means it was done.
 pub async fn change(address: &str, id: &str, change: Change) -> Result<Option<bool>, ApiError> {
     let key = threading::key_of(id).ok_or("スレッド ID が不正です")?;
     let Some(mut session) = open(address).await? else {
@@ -332,12 +309,11 @@ pub async fn change(address: &str, id: &str, change: Change) -> Result<Option<bo
     Ok(Some(true))
 }
 
-/// Sends the mail from `address` (a reply when the mail names a thread of the account). `Ok(None)` means the password must be entered again; `Ok(Some(true))` means iCloud took the mail.
 pub async fn send(address: &str, mail: &OutgoingMail) -> Result<Option<bool>, ApiError> {
     send::send(address, mail).await
 }
 
-/// The address as it is kept: trimmed and in lower case (an address has one entry however it is typed), with one `@` between a name and a domain.
+/// Trimmed and in lower case, so that an address has one entry however it is typed.
 fn normalize_address(input: &str) -> Result<String, String> {
     let address = input.trim().to_lowercase();
     let valid = address.split_once('@').is_some_and(|(name, domain)| {
@@ -361,7 +337,7 @@ fn normalize_password(input: &str) -> Result<String, String> {
     Ok(password.to_owned())
 }
 
-/// Whether `address` may be added as an iCloud account: an address of a Google account is refused, as the two kinds share one list.
+/// An address of a Google account is refused, as the two kinds share one list.
 fn check_addable(list: &[Account], address: &str) -> Result<(), String> {
     match list.iter().find(|a| a.address == address) {
         Some(a) if a.kind == AccountKind::Gmail => Err(format!(
@@ -395,7 +371,7 @@ fn read_accounts(dir: &Path) -> Result<Vec<Account>, String> {
     Ok(accounts::load_accounts(dir)?.unwrap_or_default())
 }
 
-/// Lists `address` as an iCloud account (it stays one entry when it is listed already), under the lock that the other writers of the list take.
+/// Under the lock that the other writers of the list take.
 fn register(dir: &Path, address: &str) -> Result<Vec<IcloudAccount>, String> {
     disk_cache::exclusive(|| {
         let list = read_accounts(dir)?;
@@ -429,7 +405,6 @@ fn fail(command: &str, address: &str, message: impl Into<String>) -> String {
     log_failure(command, address, message.into())
 }
 
-/// The iCloud accounts, in the order of the list.
 #[tauri::command]
 pub async fn icloud_accounts(app: AppHandle) -> Result<Vec<IcloudAccount>, String> {
     let dir = config_dir(&app)?;
@@ -438,7 +413,6 @@ pub async fn icloud_accounts(app: AppHandle) -> Result<Vec<IcloudAccount>, Strin
         .map_err(|e| fail("icloud_accounts", "-", e))
 }
 
-/// Logs in with the kept password. iCloud is asked once here, and nothing is written.
 #[tauri::command]
 pub async fn icloud_check(app: AppHandle, address: String) -> Result<IcloudCheck, String> {
     let dir = config_dir(&app)?;
@@ -466,7 +440,7 @@ pub async fn icloud_check(app: AppHandle, address: String) -> Result<IcloudCheck
     })
 }
 
-/// Adds the account, or enters the password of a listed one again: the password is kept only after iCloud accepted it.
+/// The password is kept only after iCloud accepted it.
 #[tauri::command]
 pub async fn icloud_add_account(
     app: AppHandle,
@@ -500,7 +474,7 @@ pub async fn icloud_add_account(
     register(&dir, &address).map_err(|e| fail("icloud_add_account", &address, e))
 }
 
-/// Deletes the password and the row; nothing of the mail on iCloud is touched.
+/// Nothing of the mail on iCloud is touched.
 #[tauri::command]
 pub async fn icloud_remove_account(
     app: AppHandle,
@@ -536,8 +510,6 @@ mod tests {
         dir
     }
 
-    /// A server of one connection: it greets, answers the LOGIN with `login_reply` (or hangs up when that is empty), and answers the LOGOUT.
-    /// What it received is the value of the join handle.
     async fn serve(login_reply: &'static str) -> (TcpStream, tokio::task::JoinHandle<Vec<String>>) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
@@ -703,7 +675,6 @@ mod tests {
                 address: "me@icloud.com".into()
             }]
         );
-        // The same address again (the password entered again) is still one entry.
         assert_eq!(register(&dir, "me@icloud.com").unwrap(), list);
         let all = accounts::load_accounts(&dir).unwrap().unwrap();
         assert_eq!(
@@ -713,7 +684,6 @@ mod tests {
                 Account::icloud("me@icloud.com")
             ]
         );
-        // The Google side sees only its own account.
         assert_eq!(
             accounts::load(&dir),
             Ok(Some(vec!["g@example.com".to_owned()]))

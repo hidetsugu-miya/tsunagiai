@@ -1,4 +1,4 @@
-//! What an iCloud account keeps in memory between calls (#2009): its App-specific password, so the keychain is not asked at every call, and one logged-in IMAP session of the sync, so the 10-second rounds do not connect and log in every time.
+//! Kept between calls (#2009): the App-specific password, so the keychain is not asked at every call, and one logged-in IMAP session of the sync, so the 10-second rounds do not connect and log in every time.
 //! Both are plain values of one process and decide by their arguments only (the time is given), so their rules are tested without a server or the keychain.
 //! An entry is dropped at once when the password is rewritten, the account is removed or iCloud refuses the password, and `ticket` stops an operation that began before such a drop from putting its old result back.
 
@@ -9,10 +9,9 @@ use std::{
 
 /// A session that has not been used for this long is not trusted to be open: the sync polls about every 10 seconds, and an account that backs off waits 20, 40 and 80 seconds.
 pub const IDLE_LIMIT: Duration = Duration::from_secs(60);
-/// A session is logged out and opened again after this long, however often it is used.
 pub const MAX_AGE: Duration = Duration::from_secs(10 * 60);
 
-/// The kept passwords by address. It has no `Debug`, so a password cannot reach a log through it.
+/// It has no `Debug`, so a password cannot reach a log through it.
 #[derive(Default)]
 pub struct PasswordCache {
     kept: HashMap<String, String>,
@@ -29,7 +28,6 @@ impl PasswordCache {
         self.generation
     }
 
-    /// Keeps `password` unless an address was forgotten since `ticket` was taken; says whether it was kept.
     pub fn store(&mut self, address: &str, password: String, ticket: u64) -> bool {
         if ticket != self.generation {
             return false;
@@ -50,7 +48,6 @@ struct Held<T> {
     returned: Instant,
 }
 
-/// The idle session of each account (one at most), `T` being the logged-in session.
 pub struct Pool<T> {
     held: HashMap<String, Held<T>>,
     generation: u64,
@@ -71,7 +68,6 @@ impl<T> Pool<T> {
         self.generation
     }
 
-    /// The idle session of `address` and the time it was opened, when it was returned within `IDLE_LIMIT` and opened within `MAX_AGE`; a session that is too old is dropped. The session leaves the pool either way.
     pub fn take(&mut self, address: &str, now: Instant) -> Option<(T, Instant)> {
         let held = self.held.remove(address)?;
         let idle = now.saturating_duration_since(held.returned);
@@ -79,7 +75,6 @@ impl<T> Pool<T> {
         (idle <= IDLE_LIMIT && age <= MAX_AGE).then_some((held.session, held.opened))
     }
 
-    /// Keeps `session` as the idle session of `address` (the one kept before is dropped), or gives it back when an address was forgotten since `ticket` was taken.
     pub fn put(
         &mut self,
         address: &str,
@@ -167,7 +162,6 @@ mod tests {
         assert!(pool
             .take(ME, t0 + IDLE_LIMIT + Duration::from_secs(1))
             .is_none());
-        // It is gone, not kept for a later look.
         assert!(pool.take(ME, t0).is_none());
         pool.put(ME, 2u32, t0, t0, pool.ticket()).unwrap();
         assert!(pool.take(ME, t0 + IDLE_LIMIT).is_some());
@@ -178,7 +172,6 @@ mod tests {
         let mut pool = Pool::default();
         let t0 = Instant::now();
         let late = t0 + MAX_AGE + Duration::from_secs(1);
-        // Returned a second ago, so it is not idle, but it was opened too long ago.
         pool.put(ME, 1u32, t0, late - Duration::from_secs(1), pool.ticket())
             .unwrap();
         assert!(pool.take(ME, late).is_none());
@@ -202,7 +195,6 @@ mod tests {
         let (session, opened) = pool.take(ME, t0).unwrap();
         let ticket = pool.ticket();
         pool.forget(ME);
-        // The round that held the session ends after the account was removed: the session is given back to be closed.
         assert_eq!(pool.put(ME, session, opened, t0, ticket), Err(1));
         assert!(pool.take(ME, t0).is_none());
         pool.put(ME, 2u32, t0, t0, pool.ticket()).unwrap();

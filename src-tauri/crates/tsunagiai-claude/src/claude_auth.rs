@@ -1,5 +1,4 @@
-//! How `claude -p` is signed in (A-4): with the Claude subscription of the machine, or with an Anthropic API key kept in the keychain.
-//! The method is saved in `claude-auth.json`; the key goes only to the models check and to the environment of a `claude` child process.
+//! The key goes only to the models check and to the environment of a `claude` child process.
 use std::{fmt, path::Path, sync::OnceLock, time::Duration};
 
 use serde::{Deserialize, Serialize};
@@ -11,7 +10,7 @@ use crate::{accounts::write_atomic, keychain};
 const AUTH_FILE: &str = "claude-auth.json";
 const KEY_SERVICE: &str = "jp.mysis.tsunagiai.claude";
 const KEY_USER: &str = "api-key";
-/// The host the key is checked against; `check_key` takes it as an argument so a test can use a local port.
+/// `check_key` takes it as an argument so a test can use a local port.
 pub const API_BASE: &str = "https://api.anthropic.com";
 const API_VERSION: &str = "2026-10-21";
 /// Asking for one model lists nothing the user did not choose, and costs nothing.
@@ -20,7 +19,6 @@ const CHECK_TIMEOUT: Duration = Duration::from_secs(10);
 const WORKSPACE_HEADER: &str = "anthropic-workspace-id";
 const NO_KEY: &str = "API キーが保存されていません。設定の Claude タブで登録してください";
 
-/// How `claude` signs in. The default is the subscription.
 #[derive(Serialize, Deserialize, Debug, PartialEq, Clone, Copy, Default)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -36,7 +34,6 @@ struct AuthFile {
     method: Method,
 }
 
-/// The method a `claude-auth.json` holds; a file that cannot be read, or holds another value, gives the subscription.
 fn parse_method(text: &str) -> Method {
     serde_json::from_str::<AuthFile>(text)
         .map(|f| f.method)
@@ -49,13 +46,11 @@ pub fn load_method(dir: &Path) -> Method {
         .unwrap_or_default()
 }
 
-/// Saves `method` through a temporary file and a rename.
 pub fn save_method(dir: &Path, method: Method) -> Result<(), String> {
     let text = serde_json::to_string_pretty(&AuthFile { method }).map_err(|e| e.to_string())?;
     write_atomic(dir, AUTH_FILE, &text)
 }
 
-/// An environment variable of the `claude` child process: set to a value, or taken out of what it inherits.
 #[derive(PartialEq)]
 pub enum EnvChange {
     Set(&'static str, String),
@@ -72,7 +67,7 @@ impl fmt::Debug for EnvChange {
     }
 }
 
-/// What a `claude` call signs in with. It holds the key, so it is never printed.
+/// It holds the key, so it is never printed.
 #[derive(PartialEq, Clone)]
 pub enum Connection {
     Subscription,
@@ -89,7 +84,6 @@ impl fmt::Debug for Connection {
 }
 
 impl Connection {
-    /// The environment changes that make `claude` use exactly this sign-in.
     /// `claude` prefers `ANTHROPIC_AUTH_TOKEN` to `ANTHROPIC_API_KEY`, so a key is set and the token is taken out;
     /// the variables that name another host (`ANTHROPIC_BASE_URL`) or another provider (Bedrock, Vertex, Foundry) are taken out too,
     /// so the key is sent to the host it was checked against and to nowhere else.
@@ -113,13 +107,11 @@ impl Connection {
     }
 }
 
-/// Whether saving or choosing the API key logs the subscription out of Claude Code: when the call switches to the key (`switch`)
-/// and the key was not already the method in use, so a login made again by hand while the key is in use is not undone.
+/// A login made again by hand while the key is in use is not undone: only a switch to a key that was not already in use logs the subscription out.
 pub fn should_logout(switch: bool, current: Method) -> bool {
     switch && current != Method::ApiKey
 }
 
-/// The sign-in for `method` with the stored `key`; the API key method without a key is an error.
 fn connection_of(method: Method, key: Option<String>) -> Result<Connection, String> {
     match (method, key) {
         (Method::Subscription, _) => Ok(Connection::Subscription),
@@ -128,7 +120,6 @@ fn connection_of(method: Method, key: Option<String>) -> Result<Connection, Stri
     }
 }
 
-/// The sign-in the saved method asks for (reads the keychain only for the API key).
 pub fn load_connection(dir: &Path) -> Result<Connection, String> {
     let method = load_method(dir);
     let key = if method == Method::ApiKey {
@@ -139,12 +130,10 @@ pub fn load_connection(dir: &Path) -> Result<Connection, String> {
     connection_of(method, key)
 }
 
-/// The stored key. `None` means none is stored.
 pub fn read_key() -> Result<Option<String>, String> {
     keychain::read(KEY_SERVICE, KEY_USER)
 }
 
-/// The stored key; none stored is an error.
 pub fn require_key() -> Result<String, String> {
     read_key()?.ok_or_else(|| NO_KEY.to_owned())
 }
@@ -157,8 +146,7 @@ pub fn delete_key() -> Result<(), String> {
     keychain::delete(KEY_SERVICE, KEY_USER)
 }
 
-/// The key the user pasted, cleaned and checked before anything is sent: surrounding whitespace is dropped,
-/// an Admin key (which cannot call the models) and anything that is not an API key is refused.
+/// An Admin key cannot call the models, so it is refused with anything that is not an API key.
 pub fn check_key_format(input: &str) -> Result<String, String> {
     let key = input.trim();
     if key.is_empty() {
@@ -178,7 +166,6 @@ pub fn check_key_format(input: &str) -> Result<String, String> {
     Ok(key.to_owned())
 }
 
-/// What asking Anthropic about a key found.
 #[derive(Debug, PartialEq)]
 pub enum KeyCheck {
     /// The key works; the workspace it belongs to, if Anthropic said.
@@ -199,7 +186,7 @@ fn classify(status: u16, workspace_id: Option<String>) -> KeyCheck {
     }
 }
 
-/// The client of every check, built once; `None` when it cannot be built (the next check tries again).
+/// Built once; `None` when it cannot be built, so the next check tries again.
 fn http_client() -> Option<&'static reqwest::Client> {
     static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
     if let Some(client) = CLIENT.get() {
@@ -212,7 +199,7 @@ fn http_client() -> Option<&'static reqwest::Client> {
     Some(CLIENT.get_or_init(|| client))
 }
 
-/// Asks the models endpoint of `base` with `key`. The answer's text is not read, and the key is in no message.
+/// The answer's text is not read, and the key is in no message.
 pub async fn check_key(base: &str, key: &str) -> KeyCheck {
     let Some(http) = http_client() else {
         return KeyCheck::Unverified("通信を始められません".to_owned());
@@ -239,7 +226,6 @@ pub async fn check_key(base: &str, key: &str) -> KeyCheck {
     }
 }
 
-/// The API key as the settings card shows it.
 #[derive(Serialize, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -258,7 +244,6 @@ pub enum ApiKeyState {
     Rejected { message: String },
 }
 
-/// The state of the stored key from the check of it (`None`: no key is stored).
 pub fn key_state(check: Option<KeyCheck>) -> ApiKeyState {
     match check {
         None => ApiKeyState::None,
@@ -272,7 +257,6 @@ pub fn key_state(check: Option<KeyCheck>) -> ApiKeyState {
     }
 }
 
-/// Why a key is not saved when it was checked at registration: a refused key and an unchecked one are told apart, and neither is saved.
 pub fn refusal(check: &KeyCheck) -> Option<String> {
     match check {
         KeyCheck::Valid { .. } => None,
@@ -285,7 +269,7 @@ pub fn refusal(check: &KeyCheck) -> Option<String> {
     }
 }
 
-/// Why the switch to the stored key is refused: only a key Anthropic rejects stops it (one that could not be asked about stays usable).
+/// Only a key Anthropic rejects stops the switch: one that could not be asked about stays usable.
 pub fn switch_refusal(check: &KeyCheck) -> Option<String> {
     match check {
         KeyCheck::Rejected => refusal(check),
@@ -293,7 +277,6 @@ pub fn switch_refusal(check: &KeyCheck) -> Option<String> {
     }
 }
 
-/// The card's key row when the keychain could not be read: the row alone says so, and the rest of the card is still drawn.
 pub fn key_state_or_unverified(read: Result<ApiKeyState, String>) -> ApiKeyState {
     read.unwrap_or_else(|message| ApiKeyState::Unverified { message })
 }
@@ -431,7 +414,6 @@ mod tests {
             Ok(Connection::ApiKey("sk-ant-x".into()))
         );
         assert_eq!(connection_of(Method::ApiKey, None), Err(NO_KEY.to_owned()));
-        // The subscription uses no key, stored or not.
         assert_eq!(
             connection_of(Method::Subscription, Some("sk-ant-x".into())),
             Ok(Connection::Subscription)
@@ -483,7 +465,6 @@ mod tests {
             classify(204, Some("wrkspc_1".into())),
             work(Some("wrkspc_1"))
         );
-        // An empty header says nothing.
         assert_eq!(classify(200, Some(String::new())), work(None));
         assert_eq!(classify(401, None), KeyCheck::Rejected);
         assert_eq!(classify(403, Some("wrkspc_1".into())), KeyCheck::Rejected);
@@ -566,7 +547,6 @@ mod tests {
         assert_ne!(refused, unchecked);
     }
 
-    /// Answers one request with `response`, then hands back the request it received.
     fn serve_once(response: &'static str) -> (String, std::thread::JoinHandle<String>) {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());

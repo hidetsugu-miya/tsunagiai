@@ -1,8 +1,5 @@
-//! A-20: the font (the family and the size) of each screen, chosen in the settings.
-//!
-//! The choice is saved in `font-settings.json` in the app config directory, one pick for each place of a screen (`FontArea`).
-//! The families to choose from are those of the fonts on this Mac (`installed_families`: CoreText's `CTFontManagerCopyAvailableFontFamilyNames`); nothing is fetched and no font is loaded from outside.
-//! Rust brings every value into its range, so a hand-edited or broken file never gives the screen a size or a name it cannot use: `load_settings` mends each field on its own, and `set_pick` refuses a family this Mac does not have.
+//! The families to choose from are only those on this Mac: nothing is fetched and no font is loaded from outside.
+//! A hand-edited or broken file never gives the screen a size or a name it cannot use, so Rust brings every value into its range.
 
 use std::{path::Path, sync::Mutex};
 
@@ -15,20 +12,17 @@ use ts_rs::TS;
 use crate::{accounts::write_atomic, auth::config_dir};
 
 const FILE: &str = "font-settings.json";
-/// The sizes, in pixels: the range and the step.
 const SIZE_MIN: f64 = 8.0;
 const SIZE_MAX: f64 = 32.0;
 const SIZE_STEP: f64 = 0.5;
-/// The text size of the app's screens, and the first sizes of the terminals and of the editor (those they have had since A-8 and A-18).
+/// The first sizes of the terminals and of the editor, those they have had since A-8 and A-18.
 const SIZE_TEXT: f64 = 14.0;
 const SIZE_TERMINAL: f64 = 13.0;
 const SIZE_EDITOR: f64 = 12.5;
-/// The longest family name, in characters.
 const FAMILY_MAX: usize = 200;
 /// A save reads the file and writes it again: two at once would lose one.
 static SAVING: Mutex<()> = Mutex::new(());
 
-/// A place of a screen that has a font of its own.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -47,7 +41,6 @@ pub enum FontArea {
     Mono,
 }
 
-/// The font of one place: the family (`None` is the app's own) and the size in pixels.
 /// The place `Mono` has no size of its own: its `size` is the text size and never changes.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
@@ -58,7 +51,6 @@ pub struct FontPick {
     pub size: f64,
 }
 
-/// The fonts of every place.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -117,12 +109,10 @@ impl FontSettings {
     }
 }
 
-/// The size a number gives: into 8 to 32 pixels, to the nearest half pixel (the upper one from the middle).
 fn clamp_size(size: f64) -> f64 {
     (size.clamp(SIZE_MIN, SIZE_MAX) / SIZE_STEP).round() * SIZE_STEP
 }
 
-/// A family name that can be used: trimmed, not empty, at most 200 characters, with no control character.
 fn valid_family(raw: &str) -> Option<String> {
     let name = raw.trim();
     let usable = !name.is_empty()
@@ -131,7 +121,6 @@ fn valid_family(raw: &str) -> Option<String> {
     usable.then(|| name.to_string())
 }
 
-/// The pick a saved value gives: each field that cannot be used becomes the default's.
 fn pick_from(value: Option<&Value>, default: &FontPick) -> FontPick {
     let field = |key: &str| value.and_then(|v| v.get(key));
     FontPick {
@@ -144,7 +133,6 @@ fn pick_from(value: Option<&Value>, default: &FontPick) -> FontPick {
     }
 }
 
-/// The saved settings; a missing file, one that is not JSON and a field that cannot be used give the first values.
 fn load_settings(dir: &Path) -> FontSettings {
     let saved = std::fs::read_to_string(dir.join(FILE))
         .ok()
@@ -176,7 +164,6 @@ fn save_settings(dir: &Path, settings: &FontSettings) -> Result<(), String> {
     write_atomic(dir, FILE, &text)
 }
 
-/// The settings with the pick of `area` changed. The family must be one of `installed`, or the one the place holds; the size is brought into its range (the place `Mono` keeps the size it holds, whatever is sent).
 fn set_pick(
     settings: &FontSettings,
     area: FontArea,
@@ -212,7 +199,6 @@ fn set_pick(
     Ok(next)
 }
 
-/// The family names a list of the system gives, for choosing from: trimmed, the hidden ones of the system (a name that starts with a dot) and the unusable ones left out, in alphabetical order without regard to case, once each.
 fn clean_families(names: Vec<String>) -> Vec<String> {
     let mut names: Vec<String> = names
         .iter()
@@ -224,7 +210,7 @@ fn clean_families(names: Vec<String>) -> Vec<String> {
     names
 }
 
-/// The families of the fonts on this Mac. Other systems give none.
+/// Other systems give none.
 #[cfg(target_os = "macos")]
 fn installed_families() -> Vec<String> {
     use objc2_core_foundation::{CFRetained, CFString};
@@ -244,7 +230,6 @@ fn installed_families() -> Vec<String> {
     Vec::new()
 }
 
-/// The fonts of every screen (A-20).
 #[tauri::command]
 pub async fn font_settings(app: AppHandle) -> Result<FontSettings, String> {
     let dir = config_dir(&app)?;
@@ -253,7 +238,6 @@ pub async fn font_settings(app: AppHandle) -> Result<FontSettings, String> {
         .map_err(|e| e.to_string())
 }
 
-/// The families of the fonts on this Mac (A-20).
 #[tauri::command]
 pub async fn font_families() -> Result<Vec<String>, String> {
     tokio::task::spawn_blocking(installed_families)
@@ -261,7 +245,6 @@ pub async fn font_families() -> Result<Vec<String>, String> {
         .map_err(|e| e.to_string())
 }
 
-/// Saves the font of one place and answers the settings saved (A-20).
 #[tauri::command]
 pub async fn font_settings_set(
     app: AppHandle,
@@ -358,7 +341,6 @@ mod tests {
         assert_eq!(clamp_size(f64::INFINITY), 32.0);
         assert_eq!(clamp_size(13.2), 13.0);
         assert_eq!(clamp_size(13.3), 13.5);
-        // The middle between two steps goes to the upper one.
         assert_eq!(clamp_size(13.25), 13.5);
         assert_eq!(clamp_size(8.2), 8.0);
         assert_eq!(clamp_size(31.8), 32.0);
@@ -397,7 +379,6 @@ mod tests {
             "Hiragino Sans",
             "arial",
         ]));
-        // Sorted without regard to case; a name that differs only in case is another family, and the same name is once.
         assert_eq!(
             got,
             names(&[
@@ -429,7 +410,6 @@ mod tests {
         };
         save_settings(&dir, &settings).unwrap();
         assert_eq!(load_settings(&dir), settings);
-        // The temporary file does not stay.
         assert!(!dir.join("font-settings.json.tmp").exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -496,7 +476,6 @@ mod tests {
                 size: 18.0,
             }
         );
-        // An empty name is no name; a size out of the range is brought into it.
         assert_eq!(
             got.calendar,
             FontPick {
@@ -504,7 +483,7 @@ mod tests {
                 size: 32.0,
             }
         );
-        // A name that is not a string and a size that is not a number are the first values; legacy `ghostty` keys are ignored.
+        // Legacy `ghostty` keys are ignored.
         assert_eq!(
             got.todo_list,
             FontPick {
@@ -574,7 +553,6 @@ mod tests {
         assert_eq!(got.orca_pane, first.orca_pane);
         assert_eq!(got.mono, first.mono);
         assert_eq!(got.mail.family.as_deref(), Some("Menlo"));
-        // The new places start as the app's own family and 14 px, and the mono place has no family chosen.
         for p in [&got.app, &got.orca_pane, &got.mono] {
             assert_eq!(
                 *p,
@@ -611,7 +589,6 @@ mod tests {
                 size: 32.0,
             }
         );
-        // The mono place keeps its family, and its size is the text size whatever the file holds.
         assert_eq!(
             got.mono,
             FontPick {
@@ -637,12 +614,10 @@ mod tests {
                 "{sent}"
             );
         }
-        // The family is checked as in every place, and the other places stay.
         assert!(set_pick(&base, FontArea::Mono, Some("Comic Neue"), 14.0, &installed).is_err());
         let got = set_pick(&base, FontArea::Mono, Some("Menlo"), 20.0, &installed).unwrap();
         assert_eq!(got.app, base.app);
         assert_eq!(got.editor, base.editor);
-        // Back to the app's own.
         let got = set_pick(&got, FontArea::Mono, None, 20.0, &installed).unwrap();
         assert_eq!(got.mono, base.mono);
     }
@@ -676,10 +651,8 @@ mod tests {
                 size: 15.0,
             }
         );
-        // The other places stay.
         assert_eq!(got.todo_list, base.todo_list);
         assert_eq!(got.mail, base.mail);
-        // No family is the app's own, whatever is installed.
         let got = set_pick(&got, FontArea::TodoWork, None, 14.0, &[]).unwrap();
         assert_eq!(
             got.todo_work,
@@ -688,7 +661,6 @@ mod tests {
                 size: 14.0,
             }
         );
-        // A size out of the range is brought into it.
         let got = set_pick(&base, FontArea::Editor, None, 100.0, &installed).unwrap();
         assert_eq!(got.editor.size, 32.0);
     }
@@ -706,7 +678,6 @@ mod tests {
         .unwrap_err();
         assert!(err.contains("Comic Neue"), "{err}");
         assert!(err.contains("この Mac"), "{err}");
-        // A name that is not usable is refused the same way, and so is a name when nothing is installed.
         assert!(set_pick(
             &FontSettings::default(),
             FontArea::Mail,
@@ -740,7 +711,6 @@ mod tests {
         let mut held = FontSettings::default();
         held.todo_work.family = Some("Gone Sans".into());
         held.orca_work.family = Some("Gone Sans".into());
-        // The size of that place can still change.
         let got = set_pick(
             &held,
             FontArea::TodoWork,
@@ -771,7 +741,6 @@ mod tests {
                 size: 15.0,
             }
         );
-        // Only that place: another place, or another name, is still refused.
         assert!(set_pick(&held, FontArea::Mail, Some("Gone Sans"), 14.0, &installed).is_err());
         assert!(set_pick(
             &held,
@@ -826,7 +795,6 @@ mod tests {
                 Some("Menlo"),
                 "{area:?}"
             );
-            // Exactly one place changed.
             let changed = areas
                 .into_iter()
                 .filter(|a| got.pick_mut(*a).family.is_some())

@@ -1,12 +1,9 @@
-//! Slack's standard emoji names that the `emojis` crate (GitHub's shortcodes) does not know, as the emoji.
-//!
 //! Generated data, not written by hand.
 //! Source: https://github.com/iamcal/emoji-data, `emoji.json` at commit e77759c296ed37beb0dbd63908b43d8619509c6d (master, taken on 2026-11-04).
 //! Slack names its emoji after this table (`short_names`). License: MIT, Copyright (c) 2013 Cal Henderson.
 //! It holds each `short_names` entry that `emojis::get_by_shortcode` (emojis 0.9.1) does not know, except the skin tone modifiers (`skin-tone-2` and so on).
 //! Sorted by name, so that `get` can use a binary search. Nothing is fetched at run time.
 
-/// `(name, emoji)` sorted by name.
 pub(crate) static EMOJI: &[(&str, &str)] = &[
     ("admission_tickets", "\u{1F39F}\u{FE0F}"),
     ("airplane_arriving", "\u{1F6EC}"),
@@ -856,7 +853,6 @@ pub(crate) static EMOJI: &[(&str, &str)] = &[
     ("zebra_face", "\u{1F993}"),
 ];
 
-/// The emoji of a Slack name that the `emojis` crate does not know.
 pub fn get(name: &str) -> Option<&'static str> {
     EMOJI
         .binary_search_by(|(n, _)| n.cmp(&name))

@@ -38,7 +38,7 @@ async fn off_worker<T: Send + 'static>(
         .and_then(|r| r)
 }
 
-/// The refresh token of `account`, read off the async workers: the keychain may wait for the OS to ask for permission.
+/// The keychain may wait for the OS to ask for permission.
 async fn blocking_read(account: &str) -> Result<Option<String>, String> {
     let account = account.to_owned();
     tokio::task::spawn_blocking(move || keychain::read(KEYRING_SERVICE, &account))
@@ -46,7 +46,6 @@ async fn blocking_read(account: &str) -> Result<Option<String>, String> {
         .map_err(|e| e.to_string())?
 }
 
-/// Deletes the refresh token of `account`, off the async workers as `blocking_read` does.
 /// A failure is logged and not returned: an item of the old service that this app does not own refuses the delete,
 /// and that must not stop a login that has to be done again or the removal of the account.
 async fn blocking_delete(account: &str) {
@@ -112,7 +111,6 @@ impl Auth {
         &self.http
     }
 
-    /// Cached access token, else a refreshed one. `None` means login is required.
     pub async fn token(&self, dir: &Path, account: &str) -> Result<Option<String>, String> {
         let cached = self.access.lock().unwrap().get(account).cloned();
         match cached {
@@ -121,8 +119,7 @@ impl Auth {
         }
     }
 
-    /// A new access token after `rejected` was refused. Calls rejected at the same time take turns: one that finds
-    /// a token other than `rejected` in the cache once it has the turn uses that one instead of refreshing again.
+    /// Calls rejected at the same time take turns: one that finds a token other than `rejected` in the cache once it has the turn uses that one instead of refreshing again.
     /// `None` means login is required (no stored token, or Google rejected it with invalid_grant).
     pub async fn refresh(
         &self,
@@ -173,12 +170,11 @@ impl Auth {
         }
     }
 
-    /// Registered accounts.
     pub fn accounts(&self, dir: &Path) -> Result<Vec<String>, String> {
         Ok(accounts::load(dir)?.unwrap_or_default())
     }
 
-    /// Revokes the account's grant at Google (a failure is logged, not fatal), then forgets its token, its listing and the data kept of it.
+    /// A failure to revoke is logged, not fatal.
     pub async fn remove(
         &self,
         dir: &Path,
@@ -197,7 +193,6 @@ impl Auth {
         clear_files(dir, &list)
     }
 
-    /// Returns the logged-in account's email address.
     async fn login(&self, app: &AppHandle, login_hint: Option<&str>) -> Result<String, String> {
         let dir = config_dir(app)?;
         let client = load_client(&dir)?;
@@ -330,7 +325,6 @@ impl Default for Auth {
     }
 }
 
-/// Returns the email address of the account that logged in.
 #[tauri::command]
 pub async fn login(
     app: AppHandle,
@@ -346,7 +340,7 @@ pub async fn login(
     })
 }
 
-/// Asks Google to revoke the token (a refresh token also ends its access tokens).
+/// A refresh token also ends its access tokens.
 async fn revoke(http: &reqwest::Client, url: &str, token: &str) -> Result<(), String> {
     let res = http
         .post(url)
@@ -397,7 +391,7 @@ fn check_loginable(list: &[accounts::Account], email: &str) -> Result<(), String
     }
 }
 
-/// Lists `email` as a Gmail account. The list is read again here, right before the write, because the browser login
+/// The list is read again here, right before the write, because the browser login
 /// takes minutes and an account of another kind may have been added meanwhile; every kind is kept.
 fn add_gmail_account(dir: &Path, email: &str) -> Result<(), String> {
     let list = accounts::load_accounts(dir)?.unwrap_or_default();
@@ -432,8 +426,6 @@ pub fn pkce_challenge(verifier: &str) -> String {
     URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()))
 }
 
-/// Serves the loopback listener until the redirect arrives; other requests (favicon etc.) get a 404.
-/// `server` names the authorization server in the error of a redirect that carries one.
 pub async fn receive_code(
     listener: &TcpListener,
     state: &str,
@@ -465,7 +457,6 @@ pub async fn receive_code(
     }
 }
 
-/// Extracts the authorization code from a request line such as `GET /?code=..&state=.. HTTP/1.1`.
 fn code_from_request(line: &str, expected_state: &str, server: &str) -> Result<String, String> {
     let path = line
         .split_whitespace()
@@ -540,7 +531,6 @@ mod tests {
         );
     }
 
-    /// Answers one request with `response`, then hands back the request it received.
     fn serve_once(response: &'static str) -> (String, std::thread::JoinHandle<String>) {
         use std::io::{Read, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -647,7 +637,6 @@ mod tests {
         )
         .unwrap();
         add_gmail_account(&dir, "b@example.com").unwrap();
-        // Logging in again with the same address keeps one row.
         add_gmail_account(&dir, "b@example.com").unwrap();
         let list = accounts::load_accounts(&dir).unwrap().unwrap();
         let _ = std::fs::remove_dir_all(&dir);

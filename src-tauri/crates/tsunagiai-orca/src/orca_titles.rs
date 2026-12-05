@@ -1,9 +1,8 @@
 //! The titles the owner gave to the sessions of the Orca screen (A-8).
 //!
-//! The title of a session row comes from Claude Code (its name for the conversation, the first prompt) and changes by itself, and `orca terminal list` cannot say whether a title was typed by the owner or made by Claude.
-//! So the app keeps the typed ones: `orca-titles.json` in the app config directory, `{"{target}": {"{paneKey}": "title"}}`, written through `write_atomic` (a temporary file and a rename) by a call that reads the file again and writes all of it.
+//! `orca terminal list` cannot say whether a title was typed by the owner or made by Claude Code, whose title for a conversation changes by itself, so the app keeps the typed ones.
+//! A call reads the file again and writes all of it through `write_atomic` (a temporary file and a rename).
 //! The target is the string the screen names a place with: a saved environment's name, or `このマシン` (`THIS_MACHINE` of `ts/orca.ts`) for this machine.
-//! A title is one line of text from the owner: its control characters are replaced by spaces, its hidden characters are taken out, and it is cut to `LINE_LIMIT` characters (`orca::plain_line`). An empty one takes the key out, and the target with it when it holds no other; `orca_titles_forget` takes out the keys of several sessions with one write.
 //! A file that is missing, cannot be read or is not that shape holds no title, and the next call writes it again.
 
 use std::{
@@ -20,10 +19,8 @@ const FILE: &str = "orca-titles.json";
 /// Characters of a target and of a pane key (a saved environment's name and an Orca pane key are far shorter).
 const NAME_LIMIT: usize = 256;
 
-/// The titles by target, and in a target by pane key.
 type Titles = BTreeMap<String, BTreeMap<String, String>>;
 
-/// `value` as it is when it can be a target or a pane key; otherwise the message of a refusal. `what` names it in the message.
 fn check_name(what: &str, value: &str) -> Result<(), String> {
     if value.trim().is_empty()
         || value.chars().count() > NAME_LIMIT
@@ -34,7 +31,6 @@ fn check_name(what: &str, value: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// The titles of the file's text, with no empty title and no empty target. A text that is not the shape of the file gives none.
 fn parse(text: &str) -> Titles {
     let Ok(mut titles) = serde_json::from_str::<Titles>(text) else {
         return Titles::new();
@@ -46,7 +42,6 @@ fn parse(text: &str) -> Titles {
     titles
 }
 
-/// `titles` with the title of `key` under `target` set to `title` as one clean line, or taken out when nothing is left of it (and the target, when it holds no other).
 fn with_title(mut titles: Titles, target: &str, key: &str, title: &str) -> Titles {
     let title = plain_line(title);
     if title.is_empty() {
@@ -65,7 +60,6 @@ fn with_title(mut titles: Titles, target: &str, key: &str, title: &str) -> Title
     titles
 }
 
-/// The titles saved in `dir`: a file that is missing, cannot be read or is not the shape of the file gives none.
 fn load(dir: &Path) -> Titles {
     std::fs::read_to_string(dir.join(FILE))
         .map(|text| parse(&text))
@@ -75,7 +69,6 @@ fn load(dir: &Path) -> Titles {
 /// One write at a time reads the file again, changes it and writes all of it.
 static WRITING: Mutex<()> = Mutex::new(());
 
-/// Takes out the titles of `keys` under `target` with one read and one write of the file, and answers the titles saved. A key that has no title is left as it is, and the file is not written when none had one.
 fn forget(dir: &Path, target: &str, keys: &[String]) -> Result<Titles, String> {
     check_name("接続先", target)?;
     for key in keys {
@@ -93,7 +86,6 @@ fn forget(dir: &Path, target: &str, keys: &[String]) -> Result<Titles, String> {
     Ok(titles)
 }
 
-/// Sets (or, for an empty `title`, takes out) the title of `key` under `target`, and answers the titles saved. One write at a time reads the file again, changes it and writes all of it.
 fn set(dir: &Path, target: &str, key: &str, title: &str) -> Result<Titles, String> {
     check_name("接続先", target)?;
     check_name("キー", key)?;
@@ -104,7 +96,6 @@ fn set(dir: &Path, target: &str, key: &str, title: &str) -> Result<Titles, Strin
     Ok(titles)
 }
 
-/// The titles the owner gave to sessions, by target and pane key (A-8).
 #[tauri::command]
 pub async fn orca_titles(app: AppHandle) -> Result<Titles, String> {
     let dir = config_dir(&app)?;
@@ -113,7 +104,6 @@ pub async fn orca_titles(app: AppHandle) -> Result<Titles, String> {
         .map_err(|e| e.to_string())
 }
 
-/// Gives the session `key` (its pane key) of `target` the title `title`, or, with an empty one, takes its title out (A-8). Answers every title saved. A blank `target` or `key`, one with a control character and one over 256 characters are refused (a Japanese message), and nothing is written.
 #[tauri::command]
 pub async fn orca_title_set(
     app: AppHandle,
@@ -129,7 +119,7 @@ pub async fn orca_title_set(
         .map_err(|e| e.to_string())?
 }
 
-/// Takes out the titles of the sessions `keys` (their pane keys or handles) of `target` with one write, and answers every title saved (A-8): the screen sends the sessions that a list read well no longer holds. A blank `target` or key, one with a control character and one over 256 characters are refused (a Japanese message), and nothing is written.
+/// The screen sends the sessions that a list read well no longer holds.
 #[tauri::command]
 pub async fn orca_titles_forget(
     app: AppHandle,
@@ -185,7 +175,6 @@ mod tests {
         assert_eq!(titles["a"]["k2"], "y");
         let titles = with_title(titles, "a", "k2", "\u{200b}");
         assert!(titles.is_empty());
-        // A key or a target that is not there stays not there.
         assert!(with_title(Titles::new(), "a", "k", "").is_empty());
         let titles = with_title(one("a", "k", "x"), "b", "k", "");
         assert_eq!(titles.len(), 1);
@@ -212,7 +201,6 @@ mod tests {
         assert!(check_name("キー", "  ").is_err());
         assert!(check_name("キー", "a\nb").is_err());
         assert!(check_name("キー", &"a".repeat(NAME_LIMIT + 1)).is_err());
-        // The limit counts characters, not bytes.
         assert!(check_name("キー", &"あ".repeat(NAME_LIMIT)).is_ok());
     }
 
@@ -267,7 +255,6 @@ mod tests {
         assert_eq!(saved["このマシン"].len(), 1);
         assert_eq!(saved["このマシン"]["tab:2"], "b");
         assert_eq!(saved["dev"]["tab:1"], "d");
-        // The last key takes the target with it.
         let saved = forget(&dir, "dev", &["tab:1".to_owned()]).unwrap();
         assert!(!saved.contains_key("dev"));
         std::fs::remove_dir_all(&dir).unwrap();

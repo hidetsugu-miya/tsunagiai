@@ -1,5 +1,3 @@
-//! Sending a mail from an iCloud account (M-13, #1577): the message that `mail_send.rs` builds for Gmail, over SMTP to `smtp.mail.me.com:587` (STARTTLS) with the App-specific password, with `lettre`.
-//! A reply takes its `In-Reply-To` and `References` from the thread as `read.rs` reads it (the Message-ID of its newest mail).
 //! After the mail has gone, the sent folder is searched for it by its Message-ID, and the mail is appended only when it is not there: whether iCloud keeps what SMTP sends was not known, and either way one copy is left.
 //! The password is read from the keychain (or from memory, `icloud.rs`), passed only to the SMTP login, and never put in an error text.
 
@@ -33,7 +31,7 @@ use crate::{
 
 const SMTP_HOST: &str = "smtp.mail.me.com";
 const SMTP_PORT: u16 = 587;
-/// What iCloud's SMTP says it takes of one message (`SIZE` of its EHLO, checked on a real account on 2026-11-28).
+/// iCloud's SMTP `SIZE` of its EHLO, checked on a real account on 2026-11-28.
 pub const MESSAGE_LIMIT: u64 = 28_319_744;
 /// The total of the files that fits: base64 turns 3 bytes into 4 characters, and the lines of 76 characters carry a line break (2 bytes) each.
 /// The text and the headers come on top, so the size of the whole message is checked again when it is built.
@@ -41,10 +39,9 @@ pub const ATTACHMENTS_LIMIT: u64 = MESSAGE_LIMIT / 78 * 76 / 4 * 3;
 /// One SMTP command (lettre's own timer), and the whole send.
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(60);
 const SEND_TIMEOUT: Duration = Duration::from_secs(180);
-/// What the search of the sent folder and the append of the copy may take.
 const COPY_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// Why SMTP did not take the mail. A refusal of the login is the server's 535; anything else says nothing about the password.
+/// A refusal of the login is the server's 535; anything else says nothing about the password.
 #[derive(Debug, PartialEq, Eq)]
 enum SmtpError {
     Rejected,
@@ -94,7 +91,6 @@ fn icloud_transport(
     ))
 }
 
-/// Hands `message` to the server, from `envelope.from` to every address of the envelope.
 async fn deliver(
     transport: &AsyncSmtpTransport<Tokio1Executor>,
     envelope: &Envelope,
@@ -119,7 +115,6 @@ fn envelope(from: &str, to: &[String]) -> Result<Envelope, String> {
     Envelope::new(Some(address(from)?), to).map_err(|e| format!("宛先を決められません: {e}"))
 }
 
-/// The `Date` and the `Message-ID` of a mail that goes out at `now`: the ID is the 16 bytes `random` in hexadecimal, at the domain of the sender.
 fn smtp_headers(account: &str, random: [u8; 16], now: DateTime<Utc>) -> SmtpHeaders {
     let domain = account.rsplit('@').next().unwrap_or("localhost");
     let id: String = random.iter().map(|b| format!("{b:02x}")).collect();
@@ -129,7 +124,6 @@ fn smtp_headers(account: &str, random: [u8; 16], now: DateTime<Utc>) -> SmtpHead
     }
 }
 
-/// A message that is over what the server takes is refused here, before it is sent.
 fn check_size(bytes: usize) -> Result<(), String> {
     if bytes as u64 > MESSAGE_LIMIT {
         return Err(format!(
@@ -140,7 +134,6 @@ fn check_size(bytes: usize) -> Result<(), String> {
     Ok(())
 }
 
-/// The headers of a reply to the newest mail of the thread (`mails`, oldest first): its Message-ID, and its References followed by it.
 fn reply_headers_of(mails: &[&Mail]) -> Result<ReplyHeaders, String> {
     let last = mails.last().ok_or("返信先のメッセージがありません")?;
     let id = last.msg.message_id().map(|id| format!("<{id}>"));
@@ -154,7 +147,6 @@ fn reply_headers_of(mails: &[&Mail]) -> Result<ReplyHeaders, String> {
     threading_headers(id.as_deref(), Some(&references.join(" ")))
 }
 
-/// The headers of a reply to the thread `id` of `address`, read from the mails of the thread. `Ok(None)` means the password must be entered again.
 async fn reply_headers(address: &str, id: &str) -> Result<Option<ReplyHeaders>, ApiError> {
     let key = threading::key_of(id).ok_or("スレッド ID が不正です")?;
     let Some(mut session) = open(address).await? else {
@@ -172,7 +164,6 @@ async fn reply_headers(address: &str, id: &str) -> Result<Option<ReplyHeaders>, 
     Ok(Some(headers))
 }
 
-/// Leaves the mail in the sent folder, unless iCloud has put it there: the folder is searched for the Message-ID, and the mail is appended (read) when it is not found.
 async fn keep_copy<S: Io>(
     session: &mut Session<S>,
     message_id: &str,
@@ -185,7 +176,6 @@ async fn keep_copy<S: Io>(
                 return Ok(());
             }
         }
-        // No such folder: the append says so.
         Err(Error::No(_)) => {}
         Err(e) => return Err(failed(e)),
     }
@@ -195,7 +185,7 @@ async fn keep_copy<S: Io>(
         .map_err(|e| format!("iCloud の送信済みに写せません: {e}"))
 }
 
-/// The copy after a send. The mail has gone by then, so a failure here is only logged and never makes the send fail.
+/// The mail has gone by then, so a failure here is only logged and never makes the send fail.
 async fn keep_copy_of(address: &str, message_id: &str, message: &[u8]) {
     let copied = async {
         let Some(mut session) = open(address).await? else {
@@ -213,7 +203,6 @@ async fn keep_copy_of(address: &str, message_id: &str, message: &[u8]) {
     }
 }
 
-/// Sends the mail from the iCloud account `address`. `Ok(None)` means the password must be entered again (it is not kept, or iCloud refuses it).
 pub async fn send(address: &str, mail: &OutgoingMail) -> Result<Option<bool>, ApiError> {
     let checked = check(address, mail, ATTACHMENTS_LIMIT)?;
     let Some((password, _)) = kept_password(address, true).await? else {
@@ -299,7 +288,6 @@ mod tests {
         let h = reply_headers_from(&[first, second]).unwrap();
         assert_eq!(h.in_reply_to, "<b@x>");
         assert_eq!(h.references, ["<a@x>", "<b@x>"]);
-        // The newest mail that has no References starts the chain with its own ID.
         let h = reply_headers_from(&[second, first]).unwrap();
         assert_eq!(
             (h.in_reply_to.as_str(), h.references),
@@ -341,7 +329,6 @@ mod tests {
         );
     }
 
-    /// The files at the limit, as base64 in lines of 76 characters with CRLF, are not over the size the server takes; a 3-byte group more is.
     #[test]
     fn the_limit_of_the_files_is_what_fits_the_size_of_the_server_after_base64() {
         let encoded = |n: u64| {
@@ -363,7 +350,6 @@ mod tests {
         assert!(envelope(ME, &[]).is_err());
     }
 
-    /// What a fake SMTP server was sent, line by line (the DATA included), and the server's answers to AUTH and to RCPT TO.
     async fn smtp_server(auth: &'static str, rcpt: &'static str) -> (u16, JoinHandle<Vec<String>>) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -489,8 +475,6 @@ mod tests {
         assert!(smtp.starts_with("From: me@icloud.com\r\nDate: "));
     }
 
-    /// A fake IMAP server of one connection whose sent folder holds the mails of the Message-IDs `stored` (or has no such folder).
-    /// The value of the join handle is the commands it was sent and the bodies it was given to append.
     async fn imap_server(
         stored: &'static [&'static str],
         folder: bool,

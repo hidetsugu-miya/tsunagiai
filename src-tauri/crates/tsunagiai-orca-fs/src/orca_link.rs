@@ -1,5 +1,5 @@
-//! The connection to the Orca of a target: this machine's runtime over its unix socket, or a paired server over an end-to-end encrypted WebSocket (A-8, A-10, A-12, A-18 and the hand-over of A-9 call Orca through it). Nothing is written to a file here; the WebSocket of a saved environment waits in memory for up to 30 seconds for the next command (#2007).
-//! What is read from Orca's files: `orca-runtime.json` (this machine) and `orca-environments.json` (a paired server), at each connect and never written.
+//! Nothing is written to a file here: the WebSocket of a saved environment waits in memory for the next command (#2007).
+//! `orca-runtime.json` and `orca-environments.json` of Orca are read at each connect and never written.
 //! A token, a key or an auth frame is in no log line, no error text and no `Debug` output (the types that hold one derive none).
 
 use std::{
@@ -26,29 +26,21 @@ use crate::{
     text_of,
 };
 
-/// From the socket's open to the answer to the auth frame (`PAIRED_E2EE_HANDSHAKE_DEADLINE_MS` of Orca).
+/// Orca's `PAIRED_E2EE_HANDSHAKE_DEADLINE_MS`.
 const HANDSHAKE_DEADLINE: Duration = Duration::from_secs(10);
 /// The server pings every 15 seconds; no frame at all for this long is a dead connection.
 const SILENCE_LIMIT: Duration = Duration::from_secs(60);
-/// One request over an open connection.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
-/// How long the link of a saved environment waits unused for the next command (#2007).
 const IDLE_LIMIT: Duration = Duration::from_secs(30);
-/// The most links of one saved environment that wait unused.
 const IDLE_PER_ENVIRONMENT: usize = 4;
-/// A call over the unix socket.
 const UNIX_TIMEOUT: Duration = Duration::from_secs(15);
-/// The size of one WebSocket message, and of one reply line of the unix socket.
 const MAX_MESSAGE: usize = 16 * 1024 * 1024;
 const ENVIRONMENTS_FILE: &str = "orca-environments.json";
 pub const RUNTIME_FILE: &str = "orca-runtime.json";
 
-/// How long to wait before connecting again after the `attempt`th failure in a row (counting from 0).
 pub fn backoff(attempt: usize) -> Duration {
     Duration::from_secs([1, 2, 5, 10, 30][attempt.min(4)])
 }
-
-// ---- the pairing ----
 
 /// How to reach Orca. Each holds a secret, so none derives `Debug`.
 enum Pairing {
@@ -67,7 +59,6 @@ pub fn orca_dir() -> Option<PathBuf> {
     dirs::config_dir().map(|d| d.join("orca"))
 }
 
-/// This machine: the unix transport of `orca-runtime.json`.
 fn runtime_pairing(doc: &Value) -> Result<Pairing, String> {
     let token = text_of(doc, "authToken");
     let endpoint = doc["transports"]
@@ -85,7 +76,6 @@ fn runtime_pairing(doc: &Value) -> Result<Pairing, String> {
     }
 }
 
-/// A saved environment, chosen by its name (an unnamed one by its id), with its preferred endpoint, else the first WebSocket one.
 fn environment_pairing(doc: &Value, environment: &str) -> Result<Pairing, String> {
     let entry = doc["environments"]
         .as_array()
@@ -129,7 +119,6 @@ pub fn read_json(path: &Path, missing: &str) -> Result<Value, String> {
     serde_json::from_str(&text).map_err(|_| format!("{} を読めません", path.display()))
 }
 
-/// The pairing of the target, read from Orca's files now.
 fn load_pairing(environment: Option<&str>) -> Result<Pairing, String> {
     let dir = orca_dir().ok_or("設定フォルダが見つかりません")?;
     match environment {
@@ -147,7 +136,7 @@ fn load_pairing(environment: Option<&str>) -> Result<Pairing, String> {
     }
 }
 
-/// The host of the endpoint that `environment_pairing` chooses for a saved environment: what the PC of that environment is reached at, and what the server of A-33 listens on (`formation_remote`). The name of the host is as Orca stores it, so it may be a name and not an address.
+/// The host is as Orca stores it, so it may be a name and not an address.
 fn host_of_environment(doc: &Value, environment: &str) -> Result<String, String> {
     match environment_pairing(doc, environment)? {
         Pairing::WebSocket { url, .. } => host_of_url(&url),
@@ -155,7 +144,6 @@ fn host_of_environment(doc: &Value, environment: &str) -> Result<String, String>
     }
 }
 
-/// The host of a `ws://` URL, with no brackets round an IPv6 address, and no port, user or path.
 fn host_of_url(url: &str) -> Result<String, String> {
     let bad = || format!("接続先の URL のホストを読めません: {url}");
     let rest = url.get(5..).ok_or_else(bad)?;
@@ -171,7 +159,6 @@ fn host_of_url(url: &str) -> Result<String, String> {
     Ok(host.to_owned())
 }
 
-/// The names of the saved environments of `orca-environments.json`, by the label that `environment_pairing` matches (a name, else an id), once each and in the order of the file. A string entry has no pairing and is left out.
 pub fn environment_labels(doc: &Value) -> Vec<String> {
     let mut labels: Vec<String> = Vec::new();
     for entry in doc["environments"].as_array().into_iter().flatten() {
@@ -183,7 +170,6 @@ pub fn environment_labels(doc: &Value) -> Vec<String> {
     labels
 }
 
-/// The saved environments, read from Orca's file now: none when the file is not there (this Mac has none paired).
 pub fn environment_names() -> Result<Vec<String>, String> {
     let path = orca_dir()
         .ok_or("設定フォルダが見つかりません")?
@@ -198,7 +184,6 @@ pub fn environment_names() -> Result<Vec<String>, String> {
     .map(|doc| environment_labels(&doc))
 }
 
-/// The host of the saved environment `environment`, read from Orca's file now.
 pub fn environment_host(environment: &str) -> Result<String, String> {
     let dir = orca_dir().ok_or("設定フォルダが見つかりません")?;
     host_of_environment(
@@ -210,12 +195,9 @@ pub fn environment_host(environment: &str) -> Result<String, String> {
     )
 }
 
-// ---- the connection ----
-
 pub enum LinkError {
-    /// The connection or a frame failed: the session reconnects.
     Broken(String),
-    /// Orca answered `ok: false`: the text to show (the code), and the message of Orca, which is only looked at (A-10 tells a missing file by it) and never shown.
+    /// Orca answered `ok: false`: the code is shown, and the message is only looked at (A-10 tells a missing file by it).
     Remote(String, String),
 }
 
@@ -223,10 +205,10 @@ fn broken(message: &str) -> LinkError {
     LinkError::Broken(message.to_owned())
 }
 
-/// How many characters of the message of an error Orca sent are held (`LinkError::Remote`, `CallError::detail`). A refusal of `worktree.create` names a branch and a path, so 200 cut it before its reason.
+/// A refusal of `worktree.create` names a branch and a path, so 200 characters cut it before its reason.
 const MESSAGE_LIMIT: usize = 1000;
 
-/// The `result` of `{id, ok, result, error: {code}}`. The code is shown, never the message: it is the text of another program.
+/// The code is shown, never the message: it is the text of another program.
 pub fn result_of(response: &Value) -> Result<Value, LinkError> {
     match response["ok"] {
         Value::Bool(true) => Ok(response["result"].clone()),
@@ -263,7 +245,6 @@ fn is_keepalive(value: &Value) -> bool {
 
 type Socket = WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>;
 
-/// A paired server: a WebSocket whose frames are sealed. Answers are matched by `id`; a streamed answer carries its subscription's.
 pub struct WsLink {
     write: SplitSink<Socket, Message>,
     read: SplitStream<Socket>,
@@ -271,19 +252,15 @@ pub struct WsLink {
     device_token: String,
     next_id: u64,
     last_frame: Instant,
-    /// Answers of other requests that arrived while one was waited for.
     queued: VecDeque<Value>,
 }
 
-/// What one WebSocket message was.
 enum Frame {
-    /// A ping, pong, binary payload or keepalive: only a sign of life.
     Idle,
     Json(Value),
 }
 
 impl WsLink {
-    /// Connects and authenticates within the handshake deadline.
     pub async fn connect(
         url: &str,
         device_token: &str,
@@ -330,7 +307,6 @@ impl WsLink {
         .map_err(|e: String| e)
     }
 
-    /// The next text message of the socket before the sealing starts (control messages are skipped).
     async fn next_text(read: &mut SplitStream<Socket>) -> Result<String, String> {
         loop {
             match read.next().await {
@@ -345,7 +321,6 @@ impl WsLink {
         self.last_frame + SILENCE_LIMIT
     }
 
-    /// Sends `method` as the sealed request `{id, deviceToken, method, params}` and gives its id.
     pub async fn send_request(&mut self, method: &str, params: Value) -> Result<String, LinkError> {
         let id = format!("c{}", self.next_id);
         self.next_id += 1;
@@ -361,7 +336,6 @@ impl WsLink {
         Ok(id)
     }
 
-    /// One message of the socket, opened. Anything that does not open ends the connection.
     async fn read_frame(&mut self) -> Result<Frame, String> {
         let message = self
             .read
@@ -396,7 +370,6 @@ impl WsLink {
         }
     }
 
-    /// The next answer: one queued, else one read. `None` is a message that carries none.
     pub async fn next_response(&mut self) -> Result<Option<Value>, String> {
         if let Some(value) = self.queued.pop_front() {
             return Ok(Some(value));
@@ -407,7 +380,7 @@ impl WsLink {
         })
     }
 
-    /// Whether the socket shows no close and no error when it is looked at without waiting (the frames that are there are read: signs of life and answers nobody waits for). The server's end may have gone while the link was unused.
+    /// The server's end may have gone while the link was unused.
     fn is_open(&mut self) -> bool {
         loop {
             match self.read_frame().now_or_never() {
@@ -418,13 +391,11 @@ impl WsLink {
         }
     }
 
-    /// A request and its one answer; answers of other requests that come first are queued.
     pub async fn request(&mut self, method: &str, params: Value) -> Result<Value, LinkError> {
         let id = self.send_request(method, params).await?;
         self.answer(&id).await
     }
 
-    /// The answer to the request `id`; answers of other requests that come first are queued.
     async fn answer(&mut self, id: &str) -> Result<Value, LinkError> {
         let wait = async {
             loop {
@@ -443,7 +414,6 @@ impl WsLink {
     }
 }
 
-/// This machine: one connection and one JSON line for each call.
 #[cfg(unix)]
 async fn unix_request(
     endpoint: &str,
@@ -498,7 +468,7 @@ async fn unix_request(_: &str, _: &str, _: &str, _: Value) -> Result<Value, Link
     ))
 }
 
-/// A WebSocket to the saved environment `environment`, with its pairing read from Orca's files now (A-12 streams the Orca screen over it). No token is in the error.
+/// No token is in the error.
 pub async fn connect_environment(environment: String) -> Result<WsLink, String> {
     let pairing = tokio::task::spawn_blocking(move || load_pairing(Some(&environment)))
         .await
@@ -513,7 +483,7 @@ pub async fn connect_environment(environment: String) -> Result<WsLink, String> 
     }
 }
 
-/// A call of this machine's Orca over its unix socket (A-8 sends the keys of a mirrored terminal, which the CLI would put in its arguments). The `result`, or a Japanese message; no token is in it.
+/// Not the CLI: A-8 sends the keys of a mirrored terminal, which the CLI would put in its arguments. No token is in the result.
 pub async fn local_call(method: &str, params: Value) -> Result<Value, String> {
     // The file is read off the async workers.
     let pairing = tokio::task::spawn_blocking(|| load_pairing(None))
@@ -529,7 +499,7 @@ pub async fn local_call(method: &str, params: Value) -> Result<Value, String> {
     }
 }
 
-/// A call that failed: `shown` is for the screen (Japanese, with Orca's code, never its message); `detail` is the message Orca sent (empty when the connection failed), for the caller to look at and not to show.
+/// `shown` never holds Orca's message; `detail` does, for the caller to look at and not to show.
 pub struct CallError {
     pub shown: String,
     pub detail: String,
@@ -543,7 +513,6 @@ struct PairingKey {
     public_key_b64: String,
 }
 
-/// A link of a saved environment that waits for the next command.
 struct Idle {
     environment: String,
     key: PairingKey,
@@ -551,11 +520,9 @@ struct Idle {
     since: Instant,
 }
 
-/// The links of saved environments that wait unused, in memory only (#2007). Each environment keeps at most `IDLE_PER_ENVIRONMENT` of them, and each waits at most `limit`.
 struct Pool {
     limit: Duration,
     idle: Vec<Idle>,
-    /// Whether a task is already waiting to drop the links that outlive `limit`.
     sweeping: bool,
 }
 
@@ -577,18 +544,15 @@ impl Pool {
         }
     }
 
-    /// Drops the links that have waited `limit` or longer.
     fn purge(&mut self) {
         let limit = self.limit;
         self.idle.retain(|i| i.since.elapsed() < limit);
     }
 
-    /// Drops every link of `environment` (its pairing is gone).
     fn forget(&mut self, environment: &str) {
         self.idle.retain(|i| i.environment != environment);
     }
 
-    /// A waiting link of `environment` made with this very pairing and still open; the links of that environment made with another pairing are dropped, and the links of other environments are left.
     fn take(&mut self, environment: &str, key: &PairingKey) -> Option<WsLink> {
         self.purge();
         self.idle
@@ -622,7 +586,7 @@ impl Pool {
     }
 }
 
-/// Starts the one task that drops the waiting links when their time is over, so that no socket stays open after the last command. It ends when none waits.
+/// So that no socket stays open after the last command.
 fn sweep_later(pool: &Arc<Mutex<Pool>>) {
     let Ok(runtime) = tokio::runtime::Handle::try_current() else {
         return;
@@ -651,15 +615,13 @@ fn sweep_later(pool: &Arc<Mutex<Pool>>) {
     });
 }
 
-/// Where a connection of a saved environment goes back to.
 struct Lease {
     pool: Arc<Mutex<Pool>>,
     environment: String,
     key: PairingKey,
 }
 
-/// One connection to the Orca of a target, kept for several calls (A-10 sends a file in many): for a paired server one WebSocket, for this machine the unix socket (a connection for each call, as `local_call`).
-/// The pairing is read from Orca's files each time one is opened. The WebSocket of a saved environment is taken from the pool of links that waited less than `IDLE_LIMIT` when the pairing read is the same as the link's (#2007), and goes back to it when the connection is dropped unless a call on it failed; no token is in a return value or a log.
+/// No token is in a return value or a log.
 pub struct Connection {
     link: Option<Link>,
     lease: Option<Lease>,
@@ -747,7 +709,7 @@ impl Connection {
         })
     }
 
-    /// One request. When the link came from the pool and the request cannot be sent (the server closed it), it connects again once and sends it again; a failure after the request was sent is returned, so a write is never sent twice.
+    /// A link from the pool that the server closed is connected again once; a failure after the request was sent is returned, so a write is never sent twice.
     async fn request(&mut self, method: &str, params: Value) -> Result<Value, LinkError> {
         let Some(link) = self.link.as_mut() else {
             return Err(broken("接続先に接続できません"));
@@ -814,7 +776,6 @@ pub fn reason_of(error: LinkError) -> String {
     }
 }
 
-/// Orca's side of a paired connection, for the tests of this module and of A-12.
 #[cfg(any(test, feature = "test-helpers"))]
 pub mod ws_testing {
     use futures_util::{SinkExt, StreamExt};
@@ -824,7 +785,6 @@ pub mod ws_testing {
 
     use crate::orca_e2ee::testing::Desktop;
 
-    /// Orca's side of a paired connection, over a local socket.
     pub struct FakeDesktop {
         pub socket: WebSocketStream<tokio::net::TcpStream>,
         pub desktop: Desktop,
@@ -841,7 +801,6 @@ pub mod ws_testing {
     }
 
     impl FakeDesktop {
-        /// Takes a connection, answers the hello, and checks the auth frame before it says the client is authenticated (`reply` unset) or refuses it.
         pub async fn accept(
             listener: &TcpListener,
             mut desktop: Desktop,
@@ -870,7 +829,6 @@ pub mod ws_testing {
             Self { socket, desktop }
         }
 
-        /// The next request of the client, opened.
         pub async fn request(&mut self) -> Value {
             let text = next_text(&mut self.socket).await;
             serde_json::from_str(&self.desktop.open_text(&text).unwrap()).unwrap()
@@ -899,8 +857,6 @@ mod tests {
         assert_eq!(waits, [1, 2, 5, 10, 30, 30, 30]);
         assert_eq!(backoff(usize::MAX).as_secs(), 30);
     }
-
-    // -- the pairing --
 
     fn environments() -> Value {
         json!({"environments": [
@@ -940,12 +896,10 @@ mod tests {
             ws_of(environment_pairing(&doc, "Studio")),
             ("ws://10.0.0.2:6768".into(), "tok2".into(), "key2".into())
         );
-        // An environment without a name is listed by its id; with no preferred endpoint the first WebSocket one is used.
         assert_eq!(
             ws_of(environment_pairing(&doc, "env-2")),
             ("WS://lan:1".into(), "tok3".into(), "key3".into())
         );
-        // A name hides the id.
         assert!(environment_pairing(&doc, "env-1").is_err());
         assert!(environment_pairing(&doc, "plain").is_err());
         assert!(environment_pairing(&doc, "studio").is_err());
@@ -958,7 +912,6 @@ mod tests {
             .as_array_mut()
             .unwrap()
             .push(json!({"name": "Studio", "endpoints": []}));
-        // "plain" is a string and has no pairing; a name hides the id; a name given twice is one.
         assert_eq!(
             environment_labels(&doc),
             ["Studio", "env-2", "Tls", "NoToken", "NoEndpoint"]
@@ -1026,7 +979,6 @@ mod tests {
             "Orca がエラーを返しました（not_found）"
         );
         assert_eq!(remote(json!({"ok": false})), "Orca がエラーを返しました");
-        // The message is held for the caller to look at, cut at `MESSAGE_LIMIT` characters.
         let held = |v: Value| match result_of(&v) {
             Err(LinkError::Remote(_, m)) => m,
             _ => panic!("{v}"),
@@ -1040,7 +992,6 @@ mod tests {
             held(json!({"ok": false, "error": {"message": "x".repeat(MESSAGE_LIMIT + 500)}})).len(),
             MESSAGE_LIMIT
         );
-        // Odd characters of a code are dropped and the code is cut.
         let odd =
             remote(json!({"ok": false, "error": {"code": format!("a b\n{}", "x".repeat(100))}}));
         assert!(!odd.contains(' ') || odd.starts_with("Orca がエラーを返しました（"));
@@ -1051,8 +1002,6 @@ mod tests {
         ));
         assert!(matches!(result_of(&Value::Null), Err(LinkError::Broken(_))));
     }
-
-    // -- the sockets --
 
     use std::sync::{Arc, Mutex};
 
@@ -1073,7 +1022,6 @@ mod tests {
             assert_eq!(request["deviceToken"], "device-token");
             assert_eq!(request.as_object().unwrap().len(), 4);
             let id = request["id"].clone();
-            // A keepalive, a binary frame, a streamed answer of another request, then the answer.
             server.send(json!({"_keepalive": true})).await;
             let binary = server.desktop.seal_binary(b"ignored");
             server.socket.send(Message::binary(binary)).await.unwrap();
@@ -1088,7 +1036,6 @@ mod tests {
             server
                 .send(json!({"id": id, "ok": true, "result": {"tabs": []}}))
                 .await;
-            // A failure of the next request.
             let request = server.request().await;
             server.send(json!({"id": request["id"], "ok": false, "error": {"code": "not_found", "message": "x"}})).await;
         });
@@ -1097,7 +1044,6 @@ mod tests {
             .request("session.tabs.list", json!({"worktree": "path:/w"}))
             .await;
         assert_eq!(result.ok(), Some(json!({"tabs": []})));
-        // The answer of the other request waits for whoever reads it.
         let queued = link.next_response().await.unwrap().unwrap();
         assert_eq!(queued["id"], "other");
         let failed = link.request("nativeChat.readSession", json!({})).await;
@@ -1122,7 +1068,6 @@ mod tests {
         assert!(!error.contains("secret-token"));
         server.await.unwrap();
 
-        // The desktop answers with a key other than the one the pairing names.
         let (listener, url) = bind().await;
         let other = Desktop::new([23; 32]);
         let pinned = Desktop::new([24; 32]).public_key_b64();
@@ -1143,7 +1088,6 @@ mod tests {
         assert!(error.contains("鍵"), "{error}");
         server.await.unwrap();
 
-        // Nobody listens; a pairing with a broken key.
         let (closed, url) = bind().await;
         drop(closed);
         assert!(
@@ -1295,7 +1239,6 @@ mod pool_tests {
         server.handshakes.load(Ordering::SeqCst)
     }
 
-    /// One command on a connection that is dropped after it.
     async fn command(
         pool: &Arc<Mutex<Pool>>,
         environment: &str,

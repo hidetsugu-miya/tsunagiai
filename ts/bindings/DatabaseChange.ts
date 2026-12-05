@@ -2,6 +2,6 @@
 import type { DatabaseValue } from "./DatabaseValue";
 
 /**
- * One change of the table. An update and a delete name their row by the values of the table's key columns, which must be the whole key and not NULL.
+ * An update and a delete name their row by the values of the table's key columns, which must be the whole key and not NULL.
  */
 export type DatabaseChange = { "kind": "insert", values: Array<DatabaseValue>, } | { "kind": "update", key: Array<DatabaseValue>, values: Array<DatabaseValue>, } | { "kind": "delete", key: Array<DatabaseValue>, };

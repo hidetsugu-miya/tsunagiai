@@ -1,9 +1,3 @@
-//! A-36 (#731): how the tools of `tsunagiai-mcp` read and write the fields a screen of the app holds (the text typed and not yet saved or sent), and how the app is told that something changed.
-//!
-//! The app opens one Unix domain socket, `screen-bridge.sock`, in its config folder (mode 0600, a stale file of an earlier start removed first). A client connects for one call: it sends one line of JSON (a `Request`) and reads one line (a `ScreenAnswer`).
-//! `read` and `write` name a target (a screen's set of fields, registered in `ts/screen-bridge.ts` and listed in `RULES.targets`): the app passes them to the screen as the event `screen-bridge-ask` and waits for the screen to answer through the command `screen_bridge_answer` (the value the screen holds now). `changed` tells the screens that something changed (the event `screen-bridge-changed`), and waits for nobody. `db_query` (D-11, #1729) asks no screen: Rust answers it with `database::query::run`, and its client waits longer (`DB_QUERY_TIMEOUT`). `teammate_start` (A-59, #1939) asks no screen either: Rust checks it and starts Claude in a project (`teammate::start_here`), and its client waits `TEAMMATE_TIMEOUT`. `teammate_stop` (A-59, #1995) asks no screen: Rust closes a teammate that the app started (`teammate::stop_here`), and its client waits `TEAMMATE_TIMEOUT` too. `teammate_send` and `teammate_check` (A-59, #2003) ask no screen: Rust sends a message to an Antigravity teammate that the app started (`teammate::send_here`) and reads the messages that wait for the calling terminal (`teammate::check_here`), and their client waits `TEAMMATE_TIMEOUT`. `teammate_status` (A-59, #2030) asks no screen either: Rust reads the state and the screen of a teammate that the app started (`teammate::status_here`), and its client waits `TEAMMATE_TIMEOUT` too. `teammate_folder` and `teammate_folder_remove` (A-59, #2032) ask no screen: Rust makes and removes the folders that `teammate-folders.json` records (`teammate::folder_here`, `teammate::folder_remove_here`), and their client waits `TEAMMATE_TIMEOUT`.
-//! Every request is checked here (`check`: the name of the target, of each field, and the length of each text) before the screen is asked, and the client checks it too before it connects.
-
 use std::{
     collections::{BTreeMap, HashMap},
     future::Future,
@@ -29,17 +23,12 @@ use ts_rs::TS;
 
 use crate::gmail;
 
-/// The names and the texts of the fields of a screen.
 pub type Fields = BTreeMap<String, String>;
 
-/// The socket's file, in the app config folder.
 pub const SOCKET_FILE: &str = "screen-bridge.sock";
-/// The event that asks a screen to read or write a target (`ScreenAsk`).
 const ASK_EVENT: &str = "screen-bridge-ask";
-/// The event that tells the screens what changed (the name, a text).
 const CHANGED_EVENT: &str = "screen-bridge-changed";
 
-/// What the app lets through. `targets` are the screens that a tool may read and write (a screen adds its own name here when it registers its fields in `ts/screen-bridge.ts`), `changes` the names `changed` may carry, `wait` how long the app waits for a screen's answer.
 pub struct Rules {
     pub targets: &'static [&'static str],
     pub changes: &'static [&'static str],
@@ -59,13 +48,11 @@ pub const RULES: Rules = Rules {
     wait: Duration::from_secs(5),
 };
 
-/// The most fields in one write, the longest name of a target or a field, and the most characters of one text.
 const MAX_FIELDS: usize = 8;
 const MAX_NAME: usize = 32;
 const MAX_TEXT: usize = 10_000;
-/// The longest line of a request or of an answer, in bytes.
 const MAX_LINE: usize = 1024 * 1024;
-/// How long a client waits for the whole call (it is longer than `RULES.wait`, so the app's own error comes first;), and how long the app waits for the line of a request.
+/// Longer than `RULES.wait`, so that the app's own error comes first. It is also how long the app waits for the line of a request.
 const CALL_TIMEOUT: Duration = Duration::from_secs(8);
 /// How long a client waits for `db_query`: the longest run of the app (`database::query::RUN_LIMIT`: the script of a connection that is not open, 120 seconds, its login, 15, the connection of the query, 15, and the statement, 35), with room to spare.
 const DB_QUERY_TIMEOUT: Duration = Duration::from_secs(190);
@@ -73,7 +60,6 @@ const DB_QUERY_TIMEOUT: Duration = Duration::from_secs(190);
 const TEAMMATE_TIMEOUT: Duration = Duration::from_secs(150);
 /// How long a client waits for a `teammate_start` with a `branch` (#1958, #2031): the same, and the creation of the worktree before the launch (`orca worktree create`, `WRITE_TIMEOUT`, 60 seconds), with room to spare.
 const TEAMMATE_BRANCH_TIMEOUT: Duration = Duration::from_secs(210);
-/// The field of the answer to `db_query` that holds the JSON of the rows.
 pub const RESULT_FIELD: &str = "result";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 /// The longest path of a socket that `sockaddr_un` holds (104 bytes on macOS, with the NUL).
@@ -82,7 +68,6 @@ const MAX_SOCKET_PATH: usize = 100;
 
 const NOT_RUNNING: &str = "つなぎAIが動いていません。アプリを起動してから、もう一度試してください";
 
-/// One call from a client.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Request {
@@ -92,15 +77,13 @@ pub enum Request {
     Write { target: String, fields: Fields },
     /// Something changed (a name of `RULES.changes`, such as `todo`, `calendar` (an event), and `calendar-shown` (the calendars shown)): the screens that registered for it read again.
     Changed { what: String },
-    /// A query for the AI on a saved connection of the database screen (D-11): no screen is asked, Rust answers it (`database::query::run`), and the answer's one field `result` is the JSON of the rows.
     DbQuery {
         id: String,
         database: String,
         sql: String,
     },
-    /// Opens a validated OAuth authorization URL in the default browser (A-54): no screen is asked, Rust validates the URL again and calls `tauri_plugin_opener`.
+    /// No screen is asked: Rust validates the URL again and calls `tauri_plugin_opener`.
     OpenAuthUrl { url: String },
-    /// Starts a teammate in a project of this Mac, or of the saved environment `environment` (A-59, #1939, #1940): no screen is asked, Rust checks it (`teammate::check`) and starts Claude in the project (`teammate::start_here`); the answer's fields are `name`, `project` and `agent`, and `environment` for a saved environment.
     TeammateStart {
         project: String,
         prompt: String,
@@ -109,33 +92,29 @@ pub enum Request {
         environment: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         caller_terminal: Option<String>,
-        /// The AI of the teammate (A-59, #2002): `claude` (left out) or `antigravity`, which a project of this Mac only may have.
+        /// `antigravity` is for a project of this Mac only.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         agent: Option<String>,
-        /// The branch whose worktree is made in the project for the teammate (A-59, #2031, #2051).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         branch: Option<String>,
-        /// The ref a new `branch` is made from (#2031); only with `branch`.
+        /// Only with `branch`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         base: Option<String>,
-        /// The `claude --effort` level of the teammate (#2031, #2051); Claude only.
+        /// Claude only.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         effort: Option<String>,
-        /// The folders for `permissions.additionalDirectories` of the teammate's worktree (#2031, #2051); Claude only.
+        /// Claude only.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         add_dirs: Option<Vec<String>>,
     },
-    /// Starts a teammate in each project of the group `group` that has no Claude session running (A-59, #1941): no screen is asked, Rust reads the group and the lists of Orca (`teammate::start_group_here`); the answer's one field `result` is the JSON of `teammate::GroupStart`.
     ProjectGroupStart {
         group: String,
         prompt: String,
-        /// The terminal of the calling session (`ORCA_TERMINAL_HANDLE`), the leader of the teammates started (A-59, #2029).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         caller_terminal: Option<String>,
     },
-    /// Closes the teammate whose Orca terminal handle is `terminal` (A-59, #1995): no screen is asked, Rust closes it (`teammate::stop_here`) only when the app started it, where it runs. The answer has no field.
+    /// Rust closes it only when the app started it, where it runs.
     TeammateStop { terminal: String },
-    /// Sends a message from the calling session's terminal `caller_terminal` (`ORCA_TERMINAL_HANDLE`) to `terminal`, a teammate that the app started on this Mac or the leader of the caller, and, with no `terminal`, to the leader (A-59, #2003, #2029): no screen is asked, Rust checks it and sends it (`teammate::send_here`). `kind` is the type of the message (`question` when left out). The answer's one field is `terminal`, the terminal it went to.
     TeammateSend {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         terminal: Option<String>,
@@ -149,7 +128,6 @@ pub enum Request {
     TeammateCheck { caller_terminal: String },
     /// Reads the state of the teammate `terminal` that the app started on this Mac and the end of its screen (A-59, #2030): no screen is asked, Rust reads it (`teammate::status_here`); the answer's one field `result` is the JSON of `teammate::Status`.
     TeammateStatus { terminal: String },
-    /// Makes a folder (a worktree) of the repository `project` on this Mac under `name` and records it, or gives back the one recorded under that name (A-59, #2032): no screen is asked, Rust makes it (`teammate::folder_here`); the answer's one field `result` is the JSON of `teammate::FolderAnswer`.
     TeammateFolder {
         project: String,
         name: String,
@@ -158,7 +136,6 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         base: Option<String>,
     },
-    /// Removes the folder recorded under `name` (A-59, #2032): no screen is asked, Rust removes it (`teammate::folder_remove_here`) only when it was recorded; with `delete_branch_if_merged_into` (a ref `refs/remotes/origin/{branch}`, #2073) its branch is deleted too when it is merged there. The answer's field `result` is the JSON of the `teammate::Folder`, and `branch_deleted` and `branch_note` say what became of the branch (`teammate::folder_removed_to_fields`).
     TeammateFolderRemove {
         name: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -166,7 +143,7 @@ pub enum Request {
     },
 }
 
-/// The answer to a `Request`, and the screen's answer to an ask. `fields` is the answer of a read; `error` is Japanese text for the owner or the tool's caller.
+/// `error` is Japanese text for the owner or the tool's caller.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -196,7 +173,6 @@ impl ScreenAnswer {
         }
     }
 
-    /// The fields of a read (none for a write), or the error text.
     fn into_result(self) -> Result<Fields, String> {
         if self.ok {
             Ok(self.fields.unwrap_or_default())
@@ -217,7 +193,6 @@ pub enum ScreenOp {
     Write,
 }
 
-/// What the app asks a screen (the event `screen-bridge-ask`); the screen answers it with `screen_bridge_answer(id, answer)`. `fields` is empty for a read.
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -229,9 +204,6 @@ pub struct ScreenAsk {
     pub fields: Fields,
 }
 
-// ---- the checks ----
-
-/// A name of a target or of a field: 1 to `MAX_NAME` characters of a to z, 0 to 9, `-` and `_`.
 fn check_name(kind: &str, name: &str) -> Result<(), String> {
     let ok = !name.is_empty()
         && name.len() <= MAX_NAME
@@ -261,7 +233,6 @@ fn check_listed(kind: &str, name: &str, listed: &[&str]) -> Result<(), String> {
     }
 }
 
-/// Checks a request before anything is asked of a screen: the target (it must be in `rules.targets`), the names of the fields, how many there are and how long each text is (counted in characters).
 pub fn check(request: &Request, rules: &Rules) -> Result<(), String> {
     match request {
         Request::Read { target } => check_listed("画面", target, rules.targets),
@@ -354,15 +325,12 @@ pub fn check(request: &Request, rules: &Rules) -> Result<(), String> {
     }
 }
 
-// ---- the asks that wait for a screen ----
-
 #[derive(Default)]
 struct PendingState {
     next: u32,
     waiting: HashMap<u32, oneshot::Sender<ScreenAnswer>>,
 }
 
-/// The asks that wait for a screen's answer, by id.
 #[derive(Default)]
 pub struct Pending(Mutex<PendingState>);
 
@@ -376,7 +344,6 @@ impl Pending {
         (id, receiver)
     }
 
-    /// Hands the screen's answer to the ask `id`; false when nothing waits for it (it timed out).
     fn answer(&self, id: u32, answer: ScreenAnswer) -> bool {
         let sender = self.0.lock().unwrap().waiting.remove(&id);
         sender.is_some_and(|sender| sender.send(answer).is_ok())
@@ -387,7 +354,6 @@ impl Pending {
     }
 }
 
-/// What the app tells the screens.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
     Ask(ScreenAsk),
@@ -424,7 +390,6 @@ async fn ask(
     }
 }
 
-/// Answers a request of a client: checks it, then asks the screen (a read and a write) or tells the screens (a change). `emit` is how the screens are told.
 pub async fn handle(
     pending: &Pending,
     emit: impl Fn(Event) -> Result<(), String>,
@@ -453,7 +418,6 @@ pub async fn handle(
         Request::Write { target, fields } => {
             ask(pending, &emit, rules.wait, ScreenOp::Write, target, fields).await
         }
-        // Rust answers it (`db_answer` / `open_auth_url`), so no screen is asked here.
         Request::DbQuery { .. }
         | Request::OpenAuthUrl { .. }
         | Request::TeammateStart { .. }
@@ -469,7 +433,6 @@ pub async fn handle(
     }
 }
 
-/// The answer to `db_query`: the JSON of the rows as the field `result`, or the reason.
 pub fn db_answer(result: Result<String, String>) -> ScreenAnswer {
     match result {
         Ok(text) => ScreenAnswer {
@@ -481,7 +444,6 @@ pub fn db_answer(result: Result<String, String>) -> ScreenAnswer {
     }
 }
 
-/// The values of a request of `teammate_start` beyond the project, the prompt, the name and the environment (A-59, #2002, #2031).
 fn teammate_extras(
     agent: &Option<String>,
     branch: &Option<String>,
@@ -498,7 +460,6 @@ fn teammate_extras(
     }
 }
 
-/// The answer to `teammate_start`: the name of the session, the project and the AI as the fields `name`, `project` and `agent` (and `environment` for a saved environment), or the reason.
 pub fn teammate_answer(result: Result<crate::teammate::Teammate, String>) -> ScreenAnswer {
     match result {
         Ok(teammate) => ScreenAnswer {
@@ -510,7 +471,6 @@ pub fn teammate_answer(result: Result<crate::teammate::Teammate, String>) -> Scr
     }
 }
 
-/// The answer to `teammate_check`: the messages as the field `result`, or the reason.
 pub fn messages_answer(result: Result<Vec<crate::teammate::Message>, String>) -> ScreenAnswer {
     match result {
         Ok(messages) => ScreenAnswer {
@@ -522,7 +482,6 @@ pub fn messages_answer(result: Result<Vec<crate::teammate::Message>, String>) ->
     }
 }
 
-/// The answer to `teammate_status`: the JSON of the status as the field `result`, or the reason.
 pub fn status_answer(result: Result<crate::teammate::Status, String>) -> ScreenAnswer {
     match result {
         Ok(status) => ScreenAnswer {
@@ -534,7 +493,6 @@ pub fn status_answer(result: Result<crate::teammate::Status, String>) -> ScreenA
     }
 }
 
-/// The answer to `teammate_folder_remove`: the folder as the field `result` and what became of its branch (#2073), or the reason.
 pub fn folder_removed_answer(
     result: Result<crate::teammate::FolderRemoved, String>,
 ) -> ScreenAnswer {
@@ -548,7 +506,6 @@ pub fn folder_removed_answer(
     }
 }
 
-/// The answer to `teammate_folder`: the JSON of the folder as the field `result`, or the reason.
 pub fn folder_answer<T: Serialize>(result: Result<T, String>) -> ScreenAnswer {
     match result {
         Ok(folder) => ScreenAnswer {
@@ -560,7 +517,6 @@ pub fn folder_answer<T: Serialize>(result: Result<T, String>) -> ScreenAnswer {
     }
 }
 
-/// The answer to `project_group_start`: what was started, what already ran and what failed, as the field `result`, or the reason.
 pub fn group_start_answer(result: Result<crate::teammate::GroupStart, String>) -> ScreenAnswer {
     match result {
         Ok(started) => ScreenAnswer {
@@ -572,7 +528,6 @@ pub fn group_start_answer(result: Result<crate::teammate::GroupStart, String>) -
     }
 }
 
-/// How long a client waits for the answer to `request`.
 fn call_limit(request: &Request) -> Duration {
     match request {
         Request::ProjectGroupStart { .. } => crate::teammate::GROUP_TIMEOUT,
@@ -592,7 +547,7 @@ fn call_limit(request: &Request) -> Duration {
     }
 }
 
-/// Writes `fields` into the target `target` of a screen for the app itself, as a write of a client of the socket would, without the check of a client's request (the app made the fields: A-45's push gives the environment of its connection). Ok when the screen took it, else the screen's reason (Japanese).
+/// Without the check of a client's request: the app made the fields (A-45's push gives the environment of its connection).
 pub async fn write_screen(app: &AppHandle, target: &str, fields: Fields) -> Result<(), String> {
     let pending = app.state::<Pending>();
     ask(
@@ -608,15 +563,12 @@ pub async fn write_screen(app: &AppHandle, target: &str, fields: Fields) -> Resu
     .map(|_| ())
 }
 
-/// A screen's answer to an ask (a late one, after the wait, is dropped).
+/// A late answer, after the wait, is dropped.
 #[tauri::command]
 pub fn screen_bridge_answer(pending: State<'_, Pending>, id: u32, answer: ScreenAnswer) {
     pending.answer(id, answer);
 }
 
-// ---- the lines ----
-
-/// Reads one line (without its end) of at most `MAX_LINE` bytes.
 async fn read_line(read: impl AsyncRead + Unpin) -> Result<Vec<u8>, String> {
     let mut reader = tokio::io::BufReader::new(read.take(MAX_LINE as u64 + 1));
     let mut line = Vec::new();
@@ -636,7 +588,6 @@ async fn read_line(read: impl AsyncRead + Unpin) -> Result<Vec<u8>, String> {
     Ok(line)
 }
 
-/// The line of an answer, with its end; an answer over `MAX_LINE` is replaced by an error.
 fn line_of(answer: &ScreenAnswer) -> Vec<u8> {
     let mut line = serde_json::to_vec(answer).unwrap_or_default();
     if line.len() >= MAX_LINE {
@@ -651,9 +602,6 @@ pub fn socket_path(dir: &Path) -> PathBuf {
     dir.join(SOCKET_FILE)
 }
 
-// ---- the client (tsunagiai-mcp) ----
-
-/// Checks the request and sends it to the app. A read answers the fields, a write and a change an empty list. Every failure is a Japanese message: the app is not running, it did not answer in time, the screen is not open, the request was refused.
 pub async fn request_app(dir: &Path, request: &Request) -> Result<Fields, String> {
     check(request, &RULES)?;
     call(dir, request, call_limit(request)).await
@@ -690,8 +638,6 @@ async fn call(_: &Path, _: &Request, _: Duration) -> Result<Fields, String> {
     Err("この OS では、つなぎAIの画面の欄を読み書きできません".to_owned())
 }
 
-// ---- the server (the app) ----
-
 /// Opens the socket at `path`: a stale socket file of an earlier start is removed (a file that is not a socket is never removed), and the new file is mode 0600, so only its owner can connect. Call it inside the async runtime.
 #[cfg(unix)]
 pub fn bind(path: &Path) -> Result<UnixListener, String> {
@@ -727,7 +673,6 @@ pub fn bind(path: &Path) -> Result<UnixListener, String> {
     Ok(listener)
 }
 
-/// Serves the connections of `listener` until the task ends: each one is one request line and one answer line, and `handler` answers the request.
 #[cfg(unix)]
 pub async fn serve<F, Fut>(listener: UnixListener, handler: F)
 where
@@ -1039,7 +984,6 @@ mod tests {
         assert!(check(&write("mail-reply", &[("body", "x")]), &LISTED).is_ok());
         let error = check(&read("todo"), &LISTED).unwrap_err();
         assert!(error.contains("mail-draft、mail-reply"), "{error}");
-        // The screens the app lists now.
         assert!(check(&read("mail-draft"), &RULES).is_ok());
         assert!(check(&write("mail-draft", &[("a", "b")]), &RULES).is_ok());
         assert_eq!(
@@ -1053,7 +997,6 @@ mod tests {
                 "preview-open",
             ]
         );
-        // The preview that Claude Code asks for (A-45, #984): a write of the worktree and the file.
         assert!(check(
             &write("preview-open", &[("path", "/w"), ("relative", "a.html")]),
             &RULES
@@ -1072,10 +1015,8 @@ mod tests {
             &RULES
         )
         .is_err());
-        // The candidates of free time (C-6, #1063): a read and a write.
         assert!(check(&read("calendar-slots"), &RULES).is_ok());
         assert!(check(&write("calendar-slots", &[("slot1", "a/b")]), &RULES).is_ok());
-        // The form of an event that Claude fills in (C-6): the owner saves it.
         assert!(check(
             &write("calendar-form", &[("form", "{}"), ("description", "d")]),
             &RULES
@@ -1146,7 +1087,6 @@ mod tests {
 
     type Seen = Arc<Mutex<Vec<Event>>>;
 
-    /// An emit that records what the screens were told, and answers each ask as the screen would (after a moment).
     fn screen(
         pending: &Arc<Pending>,
         reply: Option<ScreenAnswer>,
@@ -1209,7 +1149,6 @@ mod tests {
             (ask.op, ask.fields["text"].as_str()),
             (ScreenOp::Write, "new")
         );
-        // The event the screen reads is {id, op, target, fields}.
         let json = serde_json::to_value(ask).unwrap();
         assert_eq!(json["op"], "write");
         assert_eq!(json["fields"]["text"], "new");
@@ -1389,7 +1328,6 @@ mod tests {
             line,
             r#"{"op":"teammate_start","project":"/w/a","prompt":"p","name":"n"}"#
         );
-        // A saved environment is named by `environment`, and a request for this Mac does not carry the field.
         assert_eq!(
             parse(r#"{"op":"teammate_start","project":"/srv/a","prompt":"p","environment":"pc"}"#)
                 .unwrap(),
@@ -1399,7 +1337,6 @@ mod tests {
             serde_json::to_string(&teammate_in("pc")).unwrap(),
             r#"{"op":"teammate_start","project":"/srv/a","prompt":"p","name":null,"environment":"pc"}"#
         );
-        // `caller_terminal` is optional and omitted when None.
         let with_caller = Request::TeammateStart {
             project: "/w/a".into(),
             prompt: "p".into(),
@@ -1634,7 +1571,6 @@ mod tests {
         ] {
             assert!(parse(bad).is_err(), "{bad}");
         }
-        // The terminal (the leader, when it is left out) and the type are optional, and the type is written as `type` (#2029).
         let leader = r#"{"op":"teammate_send","subject":"s","body":"b","caller_terminal":"term_me","type":"worker_done"}"#;
         let parsed = parse(leader).unwrap();
         assert_eq!(
@@ -1828,7 +1764,6 @@ mod tests {
         for bad in ["", "-n", "a/b"] {
             assert!(check(&remove(bad), &LISTED).is_err(), "{bad:?}");
         }
-        // The ref of #2073 is carried as it is, and a ref that is not a remote-tracking branch of origin is refused with nothing run.
         let merged = |merged_into: &str| Request::TeammateFolderRemove {
             name: "n".into(),
             delete_branch_if_merged_into: Some(merged_into.into()),
@@ -1905,7 +1840,6 @@ mod tests {
             assert!(parse(bad).is_err(), "{bad}");
         }
         assert!(check(&group_start("g", "p"), &LISTED).is_ok());
-        // The calling terminal (the leader of the teammates) is the one more field it may carry (#2029).
         let led =
             r#"{"op":"project_group_start","group":"g","prompt":"p","caller_terminal":"term_me"}"#;
         let parsed = parse(led).unwrap();
@@ -2019,7 +1953,6 @@ mod tests {
             dir
         }
 
-        /// A server that answers each request with `answer`, and the folder it listens in.
         fn server(
             name: &str,
             answer: impl Fn(Request) -> ScreenAnswer + Clone + Send + 'static,
@@ -2135,7 +2068,6 @@ mod tests {
             assert_eq!(fields[RESULT_FIELD], "c1/shop/SELECT 1");
             let failed = call(&dir, &db_query("SELECT bad"), SECOND).await;
             assert_eq!(failed.unwrap_err(), "読み取り専用です");
-            // A statement that may not run never reaches the socket.
             let refused = request_app(&dir, &db_query("DROP TABLE t")).await;
             assert!(refused.unwrap_err().contains("SELECT"));
         }
@@ -2151,7 +2083,6 @@ mod tests {
             drop(socket);
             let error = call(&dir, &read("mail-draft"), SECOND).await.unwrap_err();
             assert_eq!(error, NOT_RUNNING);
-            // A request that the list refuses never reaches the socket.
             let error = request_app(&dir, &read("nowhere")).await.unwrap_err();
             assert!(error.contains("mail-draft"), "{error}");
         }
@@ -2182,7 +2113,6 @@ mod tests {
                     serde_json::from_slice(&read_line(read).await.unwrap()).unwrap();
                 assert!(!answer.ok);
             }
-            // A line over the limit is refused, and the server keeps serving.
             let stream = UnixStream::connect(socket_path(&dir)).await.unwrap();
             let (reader, mut write) = stream.into_split();
             let _ = write.write_all(&vec![b'x'; MAX_LINE + 10]).await;
@@ -2228,7 +2158,6 @@ mod tests {
         );
         assert_eq!(serde_json::to_string(&with(None, None)).unwrap(), json);
         assert_eq!(check(&with(None, None), &RULES), Ok(()));
-        // A project of a saved environment takes them too (#2051); effort and folders are for Claude only, and Antigravity is for this Mac only.
         assert_eq!(check(&with(Some("pc"), None), &RULES), Ok(()));
         assert!(check(&with(None, Some("antigravity")), &RULES).is_err());
         assert!(check(&with(Some("pc"), Some("antigravity")), &RULES).is_err());
@@ -2257,7 +2186,6 @@ mod tests {
                 *branch = None;
             }
         }));
-        // An empty list of folders is none.
         let empty = serde_json::from_str::<Request>(
             r#"{"op":"teammate_start","project":"/w/a","prompt":"p","add_dirs":[]}"#,
         )

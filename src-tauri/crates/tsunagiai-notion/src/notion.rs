@@ -1,7 +1,3 @@
-//! The connection to Notion's MCP server (`mcp.notion.com`): OAuth with a dynamically registered public client
-//! (PKCE S256, loopback redirect), the tokens in the keychain, and one call of an MCP tool.
-//! It lists the favorites, the teamspaces and the pages of a teamspace (`pages.rs` reads the replies); no screen uses it yet.
-
 use std::{
     collections::{HashMap, HashSet},
     fmt,
@@ -37,14 +33,13 @@ const AUTH_URL: &str = "https://mcp.notion.com/authorize";
 const TOKEN_URL: &str = "https://mcp.notion.com/token";
 const REGISTER_URL: &str = "https://mcp.notion.com/register";
 const MCP_URL: &str = "https://mcp.notion.com/mcp";
-/// The redirect the client is registered with. Notion accepts any port on `127.0.0.1` for it (RFC 8252), and the path must match.
+/// Notion accepts any port on `127.0.0.1` for the redirect (RFC 8252), and the path must match.
 const REGISTERED_REDIRECT: &str = "http://127.0.0.1/";
 const KEYRING_SERVICE: &str = "jp.mysis.tsunagiai.notion";
 const FILE: &str = "notion-accounts.json";
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(300);
-/// An access token this close to its end is refreshed before it is used.
 const REFRESH_MARGIN_SECS: i64 = 300;
-/// The lifetime taken when a token reply has no `expires_in` (Notion's is 8 hours).
+/// Notion's token lifetime is 8 hours.
 const DEFAULT_LIFETIME_SECS: i64 = 3600;
 const MCP_PROTOCOL: &str = "2025-06-18";
 /// The tools the app may call. The token holds the user's full rights (77 tools, deletion included), so a name outside this list is refused here.
@@ -60,10 +55,9 @@ const MAX_PARALLEL_CALLS: usize = 3;
 const MAX_FAVORITE_REPLIES: usize = 20;
 /// The most results one `notion-search` gives; it gives no cursor to read more.
 const SEARCH_PAGE_SIZE: u64 = 50;
-/// The seconds to wait when Notion says it is rate limited and does not say how long.
 const DEFAULT_RETRY_SECS: u64 = 60;
 
-/// What is saved in `notion-accounts.json`: the registered client and the connected workspaces. No token.
+/// No token: those are in the keychain.
 #[derive(Serialize, Deserialize, Default, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 struct NotionFile {
@@ -84,7 +78,6 @@ struct Workspace {
     user_email: Option<String>,
 }
 
-/// A connected workspace as the screen gets it. `reconnect` is true when no token is kept (it expired for good or was never saved).
 #[derive(Serialize, Debug, PartialEq)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -97,7 +90,7 @@ pub struct NotionAccount {
     reconnect: bool,
 }
 
-/// The pair kept in the keychain, in one entry, so a new pair replaces the old in one write.
+/// One keychain entry, so a new pair replaces the old in one write.
 #[derive(Serialize, Deserialize, Clone, PartialEq)]
 struct Stored {
     access_token: String,
@@ -123,7 +116,6 @@ struct TokenReply {
     error_description: Option<String>,
 }
 
-/// The access tokens of the workspaces in memory, and the locks that keep a refresh to one at a time.
 pub struct NotionState {
     http: reqwest::Client,
     tokens: Mutex<HashMap<String, Stored>>,
@@ -131,7 +123,6 @@ pub struct NotionState {
     turns: Mutex<HashMap<String, Arc<AsyncMutex<()>>>>,
     /// Held for a whole connection, so two logins do not register two clients or race for the file.
     connecting: AsyncMutex<()>,
-    /// Held for a read-modify-write of `notion-accounts.json`.
     file: Arc<Mutex<()>>,
     /// One permit for each tool call in flight, so Notion's rate limit is not met by the lists of a screen asked at once.
     calls: Semaphore,
@@ -155,9 +146,7 @@ impl Default for NotionState {
 }
 
 impl NotionState {
-    /// A usable access token of the workspace, refreshed when it is near its end or is `rejected` (the one a call was refused with).
-    /// A call that finds in memory a token other than `rejected` once it has the turn uses that one.
-    /// `None` means a new connection is needed (not registered, no token kept, or Notion answered invalid_grant).
+    /// A call that finds in memory a token other than `rejected` once it has the turn uses that one: another call refreshed it.
     pub async fn token(
         &self,
         dir: &Path,
@@ -210,8 +199,6 @@ impl NotionState {
         }
     }
 
-    /// Calls one MCP tool of the allowed list and answers its text. A 401 refreshes the token once and calls again.
-    /// `None` means a new connection is needed.
     pub async fn call_tool(
         &self,
         dir: &Path,
@@ -238,7 +225,6 @@ impl NotionState {
         }
     }
 
-    /// The user's favorites. `None` means a new connection is needed.
     async fn favorites(
         &self,
         dir: &Path,
@@ -248,7 +234,7 @@ impl NotionState {
             .await
     }
 
-    /// The teamspaces of the workspace (Notion gives 10 at most). `None` means a new connection is needed.
+    /// Notion gives 10 teamspaces at most.
     async fn teamspaces(
         &self,
         dir: &Path,
@@ -260,7 +246,7 @@ impl NotionState {
         text.map(|t| parse_teamspaces(&t)).transpose()
     }
 
-    /// The pages of a teamspace the search finds (50 at most, in the order of the search), with the pages under each. `None` means a new connection is needed.
+    /// The search gives 50 pages at most.
     async fn teamspace_pages(
         &self,
         dir: &Path,
@@ -273,14 +259,12 @@ impl NotionState {
         text.map(|t| parse_search(&t).map(build_tree)).transpose()
     }
 
-    /// The connected workspaces, each with whether it needs a new connection. Asks Notion nothing.
     async fn accounts(&self, dir: &Path) -> Result<Vec<NotionAccount>, String> {
         let held: HashSet<String> = self.tokens.lock().unwrap().keys().cloned().collect();
         let dir = dir.to_owned();
         blocking(move || accounts_of(&dir, &held)).await
     }
 
-    /// Opens the browser for Notion's consent and keeps what comes back.
     async fn connect(&self, app: &AppHandle) -> Result<NotionAccount, String> {
         let _one = self.connecting.lock().await;
         let dir = config_dir(app)?;
@@ -386,7 +370,7 @@ impl NotionState {
         Ok(account_of(workspace, false))
     }
 
-    /// Revokes the grant at Notion (a failure is logged, not fatal), then forgets the token and the workspace.
+    /// A failure to revoke at Notion is logged, not fatal.
     async fn disconnect(&self, dir: &Path, workspace: &str) -> Result<(), String> {
         if !is_registered(dir, workspace).await? {
             return Err("登録されていないワークスペースです".into());
@@ -438,7 +422,6 @@ impl NotionState {
     }
 }
 
-/// A read-modify-write of `notion-accounts.json` under `lock`.
 fn edit_file(
     lock: &Mutex<()>,
     dir: &Path,
@@ -450,7 +433,6 @@ fn edit_file(
     accounts::write_atomic(dir, FILE, &render_file(&file)?)
 }
 
-/// Runs file or keychain work off the async threads.
 async fn blocking<T: Send + 'static>(
     f: impl FnOnce() -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
@@ -491,7 +473,6 @@ async fn delete_stored_async(workspace: &str) -> Result<(), String> {
     blocking(move || keychain::delete(KEYRING_SERVICE, &workspace)).await
 }
 
-/// The workspaces of the file, each with whether it needs a new connection (`held`: the ones with a token in memory).
 fn accounts_of(dir: &Path, held: &HashSet<String>) -> Result<Vec<NotionAccount>, String> {
     load_file(dir)?
         .workspaces
@@ -503,14 +484,12 @@ fn accounts_of(dir: &Path, held: &HashSet<String>) -> Result<Vec<NotionAccount>,
         .collect()
 }
 
-/// The refresh token of the pair a new connection replaces, when it is not the new pair's own: the one to revoke.
 fn replaced_refresh_token<'a>(previous: Option<&'a Stored>, new: &Stored) -> Option<&'a str> {
     previous
         .map(|p| p.refresh_token.as_str())
         .filter(|old| *old != new.refresh_token)
 }
 
-/// The workspaces connected, with whether each needs a new connection.
 #[tauri::command]
 pub async fn notion_accounts(
     app: AppHandle,
@@ -522,7 +501,6 @@ pub async fn notion_accounts(
     })
 }
 
-/// The favorites of a workspace, or `null` when it needs a new connection.
 #[tauri::command]
 pub async fn notion_favorites(
     app: AppHandle,
@@ -539,7 +517,6 @@ pub async fn notion_favorites(
     })
 }
 
-/// The teamspaces of a workspace, or `null` when it needs a new connection.
 #[tauri::command]
 pub async fn notion_teamspaces(
     app: AppHandle,
@@ -556,7 +533,6 @@ pub async fn notion_teamspaces(
     })
 }
 
-/// The pages of a teamspace as a tree, or `null` when the workspace needs a new connection.
 #[tauri::command]
 pub async fn notion_teamspace_pages(
     app: AppHandle,
@@ -578,7 +554,6 @@ pub async fn notion_teamspace_pages(
     })
 }
 
-/// Connects one workspace: the browser opens for Notion's consent. Connecting a workspace again replaces its token.
 #[tauri::command]
 pub async fn notion_connect(
     app: AppHandle,
@@ -590,7 +565,6 @@ pub async fn notion_connect(
     })
 }
 
-/// Revokes the workspace's grant and drops its token and its entry.
 #[tauri::command]
 pub async fn notion_disconnect(
     app: AppHandle,
@@ -660,12 +634,11 @@ fn needs_refresh(expires_at: i64, now: i64) -> bool {
     expires_at.saturating_sub(REFRESH_MARGIN_SECS) <= now
 }
 
-/// Whether the pair's access token can be used for a call: it is not the one that was refused and it is not near its end.
 fn usable(stored: &Stored, rejected: &str, now: i64) -> bool {
     stored.access_token != rejected && !needs_refresh(stored.expires_at, now)
 }
 
-/// The pair a token reply makes. A refresh token is replaced at every refresh; a reply without one keeps the previous.
+/// Notion replaces the refresh token at every refresh; a reply without one keeps the previous.
 fn next_stored(reply: TokenReply, previous: Option<&Stored>, now: i64) -> Result<Stored, String> {
     let Some(access_token) = reply.access_token else {
         return Err(format!(
@@ -689,13 +662,10 @@ fn tool_allowed(tool: &str) -> bool {
     ALLOWED_TOOLS.contains(&tool)
 }
 
-/// The arguments of the search that lists a teamspace: an empty query narrowed by the teamspace.
 fn search_args(teamspace: &str) -> Value {
     json!({"query": "", "teamspace_id": teamspace, "page_size": SEARCH_PAGE_SIZE})
 }
 
-/// Reads `notion-list-favorite-pages` through `call` (the arguments in, the text of the reply out, `None` when a connection is needed),
-/// following `nextCursor` until there is none, a cursor repeats or the cap is met.
 async fn collect_favorites<F, Fut>(mut call: F) -> Result<Option<Vec<NotionFavorite>>, String>
 where
     F: FnMut(Value) -> Fut,
@@ -721,8 +691,7 @@ where
     Ok(Some(items))
 }
 
-/// How many seconds Notion says to wait, when `text` is its rate-limit error (`rate_limited`, `retry_after_seconds`):
-/// JSON, possibly after a lead-in text, with the words anywhere in it. No seconds given is a minute.
+/// Notion's rate-limit error is JSON, possibly after a lead-in text, with the words anywhere in it.
 fn retry_after_of(text: &str) -> Option<u64> {
     let value = text
         .find('{')
@@ -762,13 +731,11 @@ fn seconds_in(v: &Value) -> Option<f64> {
     }
 }
 
-/// The error a rate limit becomes: the seconds to wait are in its text.
 fn rate_limited_message(seconds: u64) -> String {
     format!("Notion のリクエストが多すぎます。{seconds} 秒待ってからやり直してください")
 }
 
-/// The JSON-RPC message with `id` in a reply that is plain JSON or a server-sent event stream.
-/// Its `result` is answered; an `error` is the message.
+/// A reply is plain JSON or a server-sent event stream.
 fn rpc_result(body: &str, id: i64) -> Result<Value, String> {
     let messages: Vec<Value> = match serde_json::from_str::<Value>(body) {
         Ok(Value::Array(a)) => a,
@@ -799,7 +766,6 @@ fn rpc_result(body: &str, id: i64) -> Result<Value, String> {
         .ok_or_else(|| "Notion MCP の応答に結果がありません".into())
 }
 
-/// The text of a tool's result (its text parts joined). A result marked as an error is an error.
 fn tool_text(result: &Value) -> Result<String, String> {
     let text = result["content"]
         .as_array()
@@ -823,8 +789,7 @@ fn tool_text(result: &Value) -> Result<String, String> {
     Ok(text)
 }
 
-/// The user's name and email address in the text `notion-get-self` returns (JSON, the user at the top or under `user`).
-/// What it lacks is `None`: the text is Notion's, and its shape can change.
+/// The text is Notion's, and its shape can change.
 fn user_of(text: &str) -> (Option<String>, Option<String>) {
     let Ok(v) = serde_json::from_str::<Value>(text) else {
         return (None, None);
@@ -860,7 +825,6 @@ fn render_file(file: &NotionFile) -> Result<String, String> {
     serde_json::to_string_pretty(file).map_err(|e| e.to_string())
 }
 
-/// A missing file is an empty one.
 fn load_file(dir: &Path) -> Result<NotionFile, String> {
     let path = dir.join(FILE);
     match std::fs::read_to_string(&path) {
@@ -872,7 +836,6 @@ fn load_file(dir: &Path) -> Result<NotionFile, String> {
     }
 }
 
-/// `None` for no entry, and for one that is not a pair (a new connection replaces it).
 fn read_stored(workspace: &str) -> Result<Option<Stored>, String> {
     Ok(keychain::read(KEYRING_SERVICE, workspace)?
         .and_then(|text| serde_json::from_str(&text).ok()))
@@ -883,7 +846,6 @@ fn write_stored(workspace: &str, stored: &Stored) -> Result<(), String> {
     keychain::write(KEYRING_SERVICE, workspace, &text)
 }
 
-/// Posts a form to the token endpoint. An error answer is in the reply (`error`), not an `Err`; an answer that is no JSON is an `Err`.
 async fn token_post(
     http: &reqwest::Client,
     url: &str,
@@ -900,7 +862,7 @@ async fn token_post(
     serde_json::from_str(&body).map_err(|_| format!("Notion が {status} を返しました"))
 }
 
-/// A new pair for `stored`, or `None` when Notion answers invalid_grant (the connection ended: 180 days, 30 unused, or an old token used again).
+/// Notion ends a connection after 180 days, after 30 unused, or when an old token is used again, and answers invalid_grant.
 async fn refresh_pair(
     http: &reqwest::Client,
     url: &str,
@@ -949,7 +911,7 @@ async fn register_client(
         .ok_or_else(|| "Notion がクライアントの ID を返しませんでした".into())
 }
 
-/// Asks Notion to revoke a refresh token (the endpoint is the token endpoint, RFC 7009).
+/// The revocation endpoint is the token endpoint (RFC 7009).
 async fn revoke(
     http: &reqwest::Client,
     url: &str,
@@ -974,8 +936,6 @@ async fn revoke(
     }
 }
 
-/// One tool call over MCP's streamable HTTP: initialize, the initialized notice, then the call.
-/// The tool's `result`; `None` means the token was refused with 401.
 async fn mcp_call(
     http: &reqwest::Client,
     url: &str,
@@ -1018,13 +978,11 @@ async fn mcp_call(
     rpc_result(&called.body, 2).map(Some)
 }
 
-/// What the server answered to one JSON-RPC message: the session id it gave (if any) and the body.
 struct McpReply {
     session: Option<String>,
     body: String,
 }
 
-/// Posts one JSON-RPC message. `None` is a 401.
 async fn mcp_post(
     http: &reqwest::Client,
     url: &str,
@@ -1312,7 +1270,6 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// Serves one canned response to each connection in turn, then hands back the requests it received.
     fn serve(responses: Vec<String>) -> (String, std::thread::JoinHandle<Vec<String>>) {
         let listener = StdListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}/x", listener.local_addr().unwrap());
@@ -1328,7 +1285,6 @@ mod tests {
         (url, handle)
     }
 
-    /// The request with its head and its body, read as far as `Content-Length` says. Lowercased, for the header names.
     fn read_request(stream: &mut TcpStream) -> String {
         let mut data = vec![];
         let mut buf = [0u8; 4096];
@@ -1557,8 +1513,6 @@ mod tests {
         server.join().unwrap();
     }
 
-    /// The directory has a registered workspace and no keychain is touched: a name that is not registered never reaches it,
-    /// and a token that is in memory and fresh is used as it is.
     #[test]
     fn a_token_is_none_for_an_unregistered_workspace_and_the_fresh_one_in_memory_is_used() {
         let dir = temp_dir("notion-token");
@@ -1581,7 +1535,6 @@ mod tests {
             .unwrap()
             .insert("w1".into(), stored("fresh", "r", now() + 3600));
         assert_eq!(run(state.token(&dir, "w1", "")), Ok(Some("fresh".into())));
-        // The token another call refreshed is used for a call that was refused with the old one.
         assert_eq!(
             run(state.token(&dir, "w1", "old")),
             Ok(Some("fresh".into()))
@@ -1763,7 +1716,6 @@ mod tests {
         server.join().unwrap();
     }
 
-    /// The text of each reply in turn, and the arguments the calls were made with.
     fn favorites_with(
         replies: Vec<Option<&str>>,
     ) -> (Result<Option<Vec<NotionFavorite>>, String>, Vec<Value>) {

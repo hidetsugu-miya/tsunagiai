@@ -1,6 +1,3 @@
-//! A-34: what the definition pane of the file pane draws of the server's answer, decided from texts alone: the name under the mouse in the editor, and the place of each definition (its file, its line, and where it is: the folder in the worktree, or the gem and the folder in it).
-//! Both are pure functions. Nothing is read from a disk or asked of the server.
-
 use serde::{Deserialize, Serialize};
 #[cfg(test)]
 use ts_rs::TS;
@@ -20,7 +17,7 @@ pub struct LspPlace {
     pub language: String,
 }
 
-/// What `place_of` needs of a definition (an `LspLocation` has more, and it is sent as it is).
+/// Only what `place_of` needs: an `LspLocation` has more, and it is sent as it is.
 #[derive(Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct LspPlaceOf {
@@ -29,18 +26,14 @@ pub struct LspPlaceOf {
     pub line: u32,
 }
 
-/// The mark of the folder of the worktree itself.
 const ROOT: &str = ".";
-/// The longest run of `@` before a Ruby name (`@@count`).
 const MAX_AT: usize = 2;
-/// The length of a commit's id as a version.
 const SHORT_SHA: usize = 7;
 
 fn is_word(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }
 
-/// The index in `chars` of the character that holds the UTF-16 unit `character`, none at or after the end of the line.
 fn char_index(chars: &[char], character: usize) -> Option<usize> {
     let mut units = 0;
     for (i, c) in chars.iter().enumerate() {
@@ -53,7 +46,7 @@ fn char_index(chars: &[char], character: usize) -> Option<usize> {
     None
 }
 
-/// The Ruby name of the character at the UTF-16 unit `character` of the text of one line: letters, digits and `_` (`@`, `@@` or `$` before them, one `?` or `!` after them, as in `empty?`), none when that character is part of no name. A `!` before `=` is the operator `!=` and not part of a name.
+/// A `!` before `=` is the operator `!=`, not part of a name.
 pub fn word_at(line: &str, character: usize) -> Option<String> {
     let chars: Vec<char> = line.chars().collect();
     let mut at = char_index(&chars, character)?;
@@ -98,7 +91,6 @@ pub fn word_at(line: &str, character: usize) -> Option<String> {
     Some(chars[start..end].iter().collect())
 }
 
-/// Whether `text` is the version of a gem: dot separated parts that are letters and digits, the first only digits, and, after a `-`, the platform (`1.16.0-x86_64-linux`).
 fn is_version(text: &str) -> bool {
     let head = text.split('-').next().unwrap_or("");
     let mut parts = head.split('.');
@@ -108,7 +100,7 @@ fn is_version(text: &str) -> bool {
         && parts.all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_alphanumeric()))
 }
 
-/// The name and the version of a folder of an installed gem, `rack-test-2.1.0` (the first `-` after which a version begins, so that a name with a `-` keeps it).
+/// The name is cut at the first `-` after which a version begins, so that a name with a `-` keeps it.
 fn gem_dir(dir: &str) -> Option<(&str, &str)> {
     dir.match_indices('-').find_map(|(i, _)| {
         let (name, version) = (&dir[..i], &dir[i + 1..]);
@@ -116,7 +108,7 @@ fn gem_dir(dir: &str) -> Option<(&str, &str)> {
     })
 }
 
-/// The name and the short commit of a gem that Bundler checked out of git: `bundler/gems/{name}-{commit}`.
+/// Bundler checks a gem out of git into `bundler/gems/{name}-{commit}`.
 fn git_gem_dir(dir: &str) -> Option<(&str, String)> {
     let (name, commit) = dir.rsplit_once('-')?;
     let ok = !name.is_empty()
@@ -125,9 +117,8 @@ fn git_gem_dir(dir: &str) -> Option<(&str, String)> {
     ok.then(|| (name, commit.chars().take(SHORT_SHA).collect()))
 }
 
-/// The gem a file of the server's side belongs to and the folder in it: the folder after the first `gems` that names an installed gem (`.../gems/railties-8.1.4.1/lib/rails.rb`), or a gem Bundler checked out of git (`.../bundler/gems/{name}-{commit}/...`). The text is `{name} {version}`, then ` / {folder}` when the file is not at the gem's top.
+/// The first `gems` folder that names an installed gem counts (`.../gems/railties-8.1.4.1/lib/rails.rb`).
 fn gem_place(segments: &[&str]) -> Option<String> {
-    // The last segment is the file; a gem folder is before it.
     let folders = &segments[..segments.len().saturating_sub(1)];
     for (i, folder) in folders.iter().enumerate() {
         if *folder != "gems" || i + 1 >= folders.len() {
@@ -151,7 +142,6 @@ fn gem_place(segments: &[&str]) -> Option<String> {
     None
 }
 
-/// How a definition is drawn. A file in the worktree: its name and line, and its folder from the worktree. A file outside it: the gem and the folder in the gem, or, when the path names no gem (the standard library, for one), the folder as the server has it.
 pub fn place_of(of: &LspPlaceOf) -> LspPlace {
     let segments: Vec<&str> = of.path.split('/').filter(|s| !s.is_empty()).collect();
     let file = segments.last().copied().unwrap_or("").to_owned();
@@ -178,13 +168,11 @@ pub fn place_of(of: &LspPlaceOf) -> LspPlace {
     }
 }
 
-/// The Ruby name at the UTF-16 unit `character` of the text of one line of the editor (A-34), none where there is no name.
 #[tauri::command]
 pub async fn lsp_word(line: String, character: u32) -> Result<Option<String>, String> {
     Ok(word_at(&line, character as usize))
 }
 
-/// How each definition is drawn in the definition pane (A-34): it reads and asks for nothing.
 #[tauri::command]
 pub async fn lsp_places(locations: Vec<LspPlaceOf>) -> Result<Vec<LspPlace>, String> {
     Ok(locations.iter().map(place_of).collect())
@@ -315,7 +303,6 @@ mod tests {
                 language: "ruby".into()
             }
         );
-        // The language is by the name of the file: a file of another language outside the worktree is no gem.
         assert_eq!(
             place("/x/node_modules/a/index.ts", true, 0).language,
             "typescript"
@@ -384,7 +371,6 @@ mod tests {
         let stdlib = place("/usr/local/lib/ruby/3.3.0/forwardable.rb", true, 4);
         assert_eq!(stdlib.place, "/usr/local/lib/ruby/3.3.0");
         assert!(stdlib.outside);
-        // A `gems` folder with no version after it, or at the end, is not a gem.
         assert_eq!(
             place("/x/gems/not_versioned/a.rb", true, 0).place,
             "/x/gems/not_versioned"

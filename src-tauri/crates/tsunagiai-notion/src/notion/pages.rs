@@ -1,4 +1,3 @@
-//! What the lists of Notion's tools hold, read as plain functions: the favorites, the teamspaces and the pages of a teamspace.
 //! A tool's reply is JSON wrapped in a string, and its shape is Notion's, so what a reply lacks is skipped, not guessed.
 
 use std::collections::HashMap;
@@ -6,7 +5,6 @@ use std::collections::HashMap;
 use serde::Serialize;
 use serde_json::Value;
 
-/// A favorite page or database of the user.
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -16,11 +14,10 @@ pub struct NotionFavorite {
     pub kind: String,
     pub url: String,
     pub title: String,
-    /// An emoji, when the page has one.
     pub icon: Option<String>,
 }
 
-/// A teamspace. Notion gives it no icon.
+/// Notion gives a teamspace no icon.
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -30,7 +27,6 @@ pub struct NotionTeamspace {
     pub name: String,
 }
 
-/// A page or database of a teamspace, with the pages under it.
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -44,14 +40,13 @@ pub struct NotionPageNode {
     pub children: Vec<NotionPageNode>,
 }
 
-/// One reply of `notion-list-favorite-pages`: its entries, and the cursor of the next reply when there is one.
 #[derive(Debug, PartialEq)]
 pub struct FavoritePage {
     pub items: Vec<NotionFavorite>,
     pub next_cursor: Option<String>,
 }
 
-/// One result of `notion-search`. `path` holds the titles of its parents, the outermost first.
+/// `path` holds the titles of its parents, the outermost first.
 #[derive(Debug, PartialEq)]
 pub struct SearchHit {
     pub id: String,
@@ -63,7 +58,6 @@ pub struct SearchHit {
 
 const NOT_READ: &str = "Notion の返りを読めませんでした";
 
-/// The reply's list: the reply itself when it is an array, else the first of `keys` that holds one.
 fn list_of(text: &str, keys: &[&str]) -> Result<Vec<Value>, String> {
     let value: Value = serde_json::from_str(text).map_err(|_| NOT_READ.to_owned())?;
     match &value {
@@ -74,7 +68,6 @@ fn list_of(text: &str, keys: &[&str]) -> Result<Vec<Value>, String> {
     .ok_or_else(|| NOT_READ.to_owned())
 }
 
-/// A string field, trimmed; a missing, empty or non-string one is `None`.
 fn field(value: &Value, key: &str) -> Option<String> {
     let s = value.get(key)?.as_str()?.trim();
     (!s.is_empty()).then(|| s.to_owned())
@@ -104,7 +97,6 @@ pub fn parse_favorites(text: &str) -> Result<FavoritePage, String> {
     Ok(FavoritePage { items, next_cursor })
 }
 
-/// A reply of `notion-get-teams`. An entry needs an id and a name.
 pub fn parse_teamspaces(text: &str) -> Result<Vec<NotionTeamspace>, String> {
     Ok(list_of(text, &["teams", "results"])?
         .iter()
@@ -117,7 +109,6 @@ pub fn parse_teamspaces(text: &str) -> Result<Vec<NotionTeamspace>, String> {
         .collect())
 }
 
-/// A reply of `notion-search`. An entry needs an id and a URL.
 pub fn parse_search(text: &str) -> Result<Vec<SearchHit>, String> {
     Ok(list_of(text, &["results"])?
         .iter()
@@ -141,7 +132,6 @@ pub fn parse_search(text: &str) -> Result<Vec<SearchHit>, String> {
         .collect())
 }
 
-/// Hangs each hit under the hit whose parents and title are its `path`, keeping the order of the search among siblings.
 /// A hit whose parent is not among the hits (the search holds 50 at most) is a root. Of two hits with one title and path, the first is the parent.
 pub fn build_tree(hits: Vec<SearchHit>) -> Vec<NotionPageNode> {
     let mut by_key: HashMap<Vec<&str>, usize> = HashMap::new();

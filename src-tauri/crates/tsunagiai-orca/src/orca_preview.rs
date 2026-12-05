@@ -1,7 +1,6 @@
-//! A-31: an HTML file of a worktree on the Orca screen, opened in the default browser. The app serves the files of the worktree from an HTTP server of its own and opens the address of the file (`orca_file_open_in_browser`).
-//! The server listens on `127.0.0.1` alone, on a port the OS gives, from the first open until the app ends. An address is `http://127.0.0.1:{port}/{token}/{path from the worktree}`: the token is random, one for each worktree of each target, and held in memory only, so a page of another site that guesses the port still cannot name a file.
-//! Only GET and HEAD are answered, only with a `Host` of `127.0.0.1:{port}` (a name that was rebound to this address is refused), and only for a path that A-18 would read (`check_relative`, after the percent escapes are taken out) and that has no part starting with `.` (`.git/config`, `.env`: the script of an opened page could fetch them otherwise). A folder has no list.
-//! A file is read as the download of A-22 reads it (`fetch_into`: `files.stat`, `files.readChunk`, never past the size, or `files.readPreview`) and goes to the browser as it is read; nothing of it is kept. A HEAD asks `files.stat` alone.
+//! A-31: the app serves the files of a worktree to the default browser from an HTTP server of its own (`orca_file_open_in_browser`).
+//! The server listens on `127.0.0.1` alone, and an address holds a random token of the worktree, held in memory only, so a page of another site that guesses the port still cannot name a file.
+//! A `Host` other than `127.0.0.1:{port}` is refused (a name that was rebound to this address), and so is a path with a part starting with `.` (`.git/config`, `.env`): the script of an opened page could fetch them otherwise.
 //! The bytes of a file, a path and a token are in no log line and no file of the app.
 
 use std::{
@@ -28,31 +27,20 @@ use crate::{
     screen_bridge::Fields,
 };
 
-/// The address the server listens on: this machine alone.
 const LOOPBACK: &str = "127.0.0.1";
-/// The most bytes of a request that are read (its first line and its headers).
 const MAX_HEAD: usize = 8 * 1024;
-/// How long a connection may take to send its request.
 const HEAD_TIMEOUT: Duration = Duration::from_secs(10);
-/// How long the server waits after a failed accept before the next one.
 const ACCEPT_PAUSE: Duration = Duration::from_millis(100);
-/// The bytes of randomness in a token (32 hex characters).
 const TOKEN_BYTES: usize = 16;
-/// The headers every answer carries.
 const COMMON_HEADERS: &str = "Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\n";
 const NOT_HTML: &str = "HTML のファイルだけをブラウザで開けます";
 const HIDDEN_PART: &str = "名前が . で始まるフォルダーやファイルは開けません";
-/// The place of the worktrees that Claude Code makes inside a project (A-31): a path that starts with it and a name is read from what follows the name.
 const WORKTREES: &str = ".claude/worktrees/";
 const NOT_OPENED: &str = "ブラウザで開けません";
-/// How many single remote HTML files (outside any worktree, #1795) are held in memory at once.
 const MAX_REMOTE_HTML: usize = 16;
-/// How long fetching a remote outside-worktree HTML file over `tsunagiai-mcp --serve` may take.
 const REMOTE_HTML_TIMEOUT: Duration = Duration::from_secs(30);
 
-// ---- the request ----
-
-/// What is read of a request: the method and the target of its first line, and its `Host` header (`None` when it has none, or more than one).
+/// `host` is `None` when the request has none, or more than one: two `Host` headers name no one host.
 #[derive(Debug, PartialEq)]
 struct Request {
     method: String,
@@ -60,7 +48,6 @@ struct Request {
     host: Option<String>,
 }
 
-/// The request in `head` (the bytes up to the empty line): a first line of `{method} {target} HTTP/1.x`, then header lines. Anything else is no request.
 fn parse_request(head: &str) -> Option<Request> {
     let mut lines = head.split("\r\n");
     let mut first = lines.next()?.split(' ');
@@ -90,12 +77,11 @@ fn parse_request(head: &str) -> Option<Request> {
     })
 }
 
-/// Whether a request was sent to this server by its address: `Host` is exactly `127.0.0.1:{port}`. A page that reached the port through a name of its own (DNS rebinding) sends that name.
+/// A page that reached the port through a name of its own (DNS rebinding) sends that name.
 fn host_matches(host: Option<&str>, port: u16) -> bool {
     host == Some(format!("{LOOPBACK}:{port}").as_str())
 }
 
-/// `text` with its percent escapes taken out, when they are whole and the result is UTF-8.
 fn percent_decode(text: &str) -> Option<String> {
     let mut bytes = Vec::with_capacity(text.len());
     let mut rest = text.bytes();
@@ -111,7 +97,6 @@ fn percent_decode(text: &str) -> Option<String> {
     String::from_utf8(bytes).ok()
 }
 
-/// `relative` as the path of an address: each byte that is not a letter, a digit, `-`, `.`, `_`, `~` or the `/` between the parts is escaped.
 fn percent_encode(relative: &str) -> String {
     let mut encoded = String::with_capacity(relative.len());
     for byte in relative.bytes() {
@@ -124,7 +109,7 @@ fn percent_encode(relative: &str) -> String {
     encoded
 }
 
-/// Whether a part of `relative` starts with `.` (`.env`, `.git/config`, `a/.b/c`). Such a file is not served, so that the script of an opened page cannot fetch the settings and the secrets a worktree keeps under those names. A path that starts with `.claude/worktrees/{name}/` is a worktree of the same repository, so those two parts and the name are left out of the look, and the rest of the path is looked at as before; a `{name}` that starts with `.` is not left out.
+/// A page's script could fetch the settings and the secrets that a worktree keeps under such names. A path that starts with `.claude/worktrees/{name}/` is a worktree of the same repository, so those two parts and the name are left out of the look, and the rest of the path is looked at as before; a `{name}` that starts with `.` is not left out.
 fn has_hidden_part(relative: &str) -> bool {
     let inside = relative
         .strip_prefix(WORKTREES)
@@ -134,7 +119,7 @@ fn has_hidden_part(relative: &str) -> bool {
     inside.split('/').any(|part| part.starts_with('.'))
 }
 
-/// The token and the path from the worktree that a target names: `/{token}/{path}`, without what follows a `?` or a `#`. The path has its percent escapes taken out and is then held to the checks of A-18 (`check_relative`), so an escaped `..` or `/` is seen as what it is, and to `has_hidden_part`, so an escaped `.` at the start of a part is too.
+/// The path has its percent escapes taken out before the checks of A-18 (`check_relative`) and `has_hidden_part`, so an escaped `..`, `/` or leading `.` is seen as what it is.
 fn split_target(target: &str) -> Option<(&str, String)> {
     let path = target.split(['?', '#']).next()?;
     let (token, relative) = path.strip_prefix('/')?.split_once('/')?;
@@ -146,7 +131,6 @@ fn split_target(target: &str) -> Option<(&str, String)> {
     Some((token, relative))
 }
 
-/// The `Content-Type` of a file, by the extension of its name (the case does not count); a name it does not know is bytes.
 fn content_type(relative: &str) -> &'static str {
     let name = relative.rsplit('/').next().unwrap_or(relative);
     let extension = match name.rsplit_once('.') {
@@ -181,7 +165,6 @@ fn content_type(relative: &str) -> &'static str {
     }
 }
 
-/// A file to answer with: the worktree the token stands for, the path from it, and whether only the headers are asked for (HEAD).
 #[derive(Debug, PartialEq)]
 pub struct Wanted {
     pub environment: Option<String>,
@@ -190,7 +173,6 @@ pub struct Wanted {
     pub head_only: bool,
 }
 
-/// What a request gets: a worktree file, a single remote HTML file fetched outside any worktree (#1795), or the status that refuses it.
 #[derive(Debug, PartialEq)]
 pub enum Decision {
     Worktree(Wanted),
@@ -200,7 +182,7 @@ pub enum Decision {
     },
 }
 
-/// What a request gets: a file, or the status that refuses it. A `Host` that is not this server's is 403 before anything else is looked at, a method other than GET and HEAD is 405, and a token no worktree or remote HTML entry has, or a path that is not one inside a worktree or has a part starting with `.`, is 404.
+/// A `Host` that is not this server's is refused before anything else is looked at.
 fn decide(
     request: &Request,
     port: u16,
@@ -230,9 +212,6 @@ fn decide(
     Err(404)
 }
 
-// ---- the answer ----
-
-/// The answer that refuses a request: the status and the common headers, with no body.
 fn refusal(status: u16) -> String {
     let (reason, allow) = match status {
         400 => ("Bad Request", ""),
@@ -245,14 +224,13 @@ fn refusal(status: u16) -> String {
     format!("HTTP/1.1 {status} {reason}\r\nContent-Length: 0\r\n{allow}{COMMON_HEADERS}\r\n")
 }
 
-/// The headers of the answer that carries a file of `total` bytes.
 fn file_headers(content_type: &str, total: u64) -> String {
     format!(
         "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {total}\r\n{COMMON_HEADERS}\r\n"
     )
 }
 
-/// The answer being written: the headers go out with the first bytes of the file, when its size is known, and the bytes follow as they are read. For a HEAD (one on a host that lacks `files.stat`, which is read for its size) the read stops after the headers.
+/// A HEAD on a host that lacks `files.stat` is read for its size, and the read stops after the headers.
 struct Answer<'a, S> {
     stream: &'a mut S,
     content_type: &'static str,
@@ -280,7 +258,7 @@ impl<S: AsyncWrite + Unpin> Sink for Answer<'_, S> {
     }
 }
 
-/// Answers a request for the file `relative` of the worktree at `path` on `stream`: the file, read as A-22 reads it, or 404 for a file that is not there and 502 for any other failure of the read. A HEAD is answered from the size `files.stat` gives, and nothing of the file is read; only on a host that lacks `files.stat` is the file read for its size. A read that fails after the headers went out ends the connection short of the length it promised. Answers `Ok` when the headers of the file went out, and the status of the refusal otherwise.
+/// A read that fails after the headers went out ends the connection short of the length it promised.
 async fn respond<S: AsyncWrite + Unpin>(
     rpc: &mut impl Rpc,
     path: &str,
@@ -324,14 +302,11 @@ async fn respond<S: AsyncWrite + Unpin>(
     Err(status)
 }
 
-/// Whether the confirmation of the worktree is dropped after `sent` (what `respond` answered), so that the next request asks the target's list again: after a failed read (502), which a worktree that is gone gives too. A file that is not there (404) says nothing of the worktree, so a page that asks for many such files keeps the confirmation.
+/// A file that is not there (404) says nothing of the worktree, so a page that asks for many such files keeps the confirmation; a failed read (502) may mean the worktree is gone, so the next request asks the target's list again.
 fn drops_confirmation(sent: Result<(), u16>) -> bool {
     sent == Err(502)
 }
 
-// ---- the tokens ----
-
-/// The tokens of the worktrees that were opened, in memory only: one for each path of each target (`None`: this machine, else the name of a saved environment).
 #[derive(Default)]
 struct Tokens {
     by_worktree: HashMap<(Option<String>, String), String>,
@@ -339,7 +314,6 @@ struct Tokens {
 }
 
 impl Tokens {
-    /// The token of the worktree at `path` of the target: the one it has, or `fresh` when it has none yet.
     fn token_for(&mut self, environment: Option<&str>, path: &str, fresh: String) -> String {
         let worktree = (environment.map(str::to_owned), path.to_owned());
         if let Some(token) = self.by_worktree.get(&worktree) {
@@ -350,21 +324,17 @@ impl Tokens {
         fresh
     }
 
-    /// The target and the path of the worktree `token` stands for.
     fn worktree_of(&self, token: &str) -> Option<(Option<String>, String)> {
         self.by_token.get(token).cloned()
     }
 }
 
-/// A new token: random bytes of the OS, in hex.
 fn new_token() -> Result<String, String> {
     let mut random = [0_u8; TOKEN_BYTES];
     getrandom::fill(&mut random).map_err(|_| "乱数を作れません".to_owned())?;
     Ok(random.iter().map(|b| format!("{b:02x}")).collect())
 }
 
-/// A single HTML file fetched from a saved environment's PC outside any worktree (A-31, #1795),
-/// served only at `/{token}/{filename}` from memory.
 #[derive(Clone, Debug, PartialEq)]
 struct RemoteHtmlEntry {
     filename: String,
@@ -398,7 +368,6 @@ impl RemoteHtmlStore {
     }
 }
 
-/// Safe URL filename for a remote outside-worktree HTML path; falls back to `"page.html"` if the basename is hidden or fails `check_html`.
 fn remote_html_filename(path: &str) -> String {
     let candidate = std::path::Path::new(path)
         .file_name()
@@ -411,9 +380,6 @@ fn remote_html_filename(path: &str) -> String {
     }
 }
 
-// ---- the server ----
-
-/// The server that runs: the address its listener is bound to, the tokens it answers to, and single remote HTML files.
 struct Preview {
     address: SocketAddr,
     tokens: Mutex<Tokens>,
@@ -435,7 +401,6 @@ impl Preview {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Registers a single remote HTML file under a fresh random token and returns its `http://127.0.0.1:{port}/{token}/{filename}` URL.
     fn register_remote_html(&self, path: &str, bytes: Vec<u8>) -> Result<String, String> {
         let token = new_token()?;
         let filename = remote_html_filename(path);
@@ -444,7 +409,6 @@ impl Preview {
         Ok(self.url(&token, &filename))
     }
 
-    /// The address of the file `relative` of the worktree `token` stands for.
     fn url(&self, token: &str, relative: &str) -> String {
         format!(
             "http://{LOOPBACK}:{}/{token}/{}",
@@ -456,7 +420,6 @@ impl Preview {
 
 /// The Orca a file is read from, so that the server is the same code for a unit test and for the real connection.
 trait Orca: Send + Sync + 'static {
-    /// Answers `wanted` on `stream`, with the file or with a refusal.
     fn send(&self, wanted: Wanted, stream: &mut TcpStream) -> impl Future<Output = ()> + Send;
 }
 
@@ -492,7 +455,6 @@ impl Orca for Live {
     }
 }
 
-/// The first line and the headers of the request on `stream`, up to the empty line; `None` when the connection ends first, sends more than `MAX_HEAD` bytes before it, or sends bytes that are not UTF-8.
 async fn read_head(stream: &mut TcpStream) -> Option<String> {
     let mut head = Vec::new();
     let mut buffer = [0_u8; 1024];
@@ -513,7 +475,6 @@ async fn read_head(stream: &mut TcpStream) -> Option<String> {
     }
 }
 
-/// One connection: one request, one answer, and the connection is closed.
 async fn connection(mut stream: TcpStream, preview: Arc<Preview>, orca: Arc<impl Orca>) {
     let head = tokio::time::timeout(HEAD_TIMEOUT, read_head(&mut stream)).await;
     let request = head.ok().flatten().as_deref().and_then(parse_request);
@@ -542,7 +503,6 @@ async fn connection(mut stream: TcpStream, preview: Arc<Preview>, orca: Arc<impl
     let _ = stream.shutdown().await;
 }
 
-/// Answers the connections of `listener` for as long as the app runs, each on a task of its own.
 async fn serve(listener: TcpListener, preview: Arc<Preview>, orca: Arc<impl Orca>) {
     loop {
         match listener.accept().await {
@@ -554,7 +514,6 @@ async fn serve(listener: TcpListener, preview: Arc<Preview>, orca: Arc<impl Orca
     }
 }
 
-/// Starts a server on a port the OS gives, on `127.0.0.1` alone.
 async fn start(orca: impl Orca) -> Result<Arc<Preview>, String> {
     let failed = |_| "プレビューのサーバーを始められません".to_owned();
     let listener = TcpListener::bind((LOOPBACK, 0)).await.map_err(failed)?;
@@ -570,26 +529,23 @@ async fn start(orca: impl Orca) -> Result<Arc<Preview>, String> {
 
 static SERVER: tokio::sync::OnceCell<Arc<Preview>> = tokio::sync::OnceCell::const_new();
 
-/// The app's one server, started at the first open and running until the app ends.
 async fn server() -> Result<Arc<Preview>, String> {
     SERVER.get_or_try_init(|| start(Live)).await.map(Arc::clone)
 }
 
-/// The port the server listens on, `None` while it has not been started. The navigation check of the window lets the frame of the preview load from this port alone.
+/// The navigation check of the window lets the frame of the preview load from this port alone.
 pub fn running_port() -> Option<u16> {
     SERVER.get().map(|preview| preview.port())
 }
 
-/// Whether `token` is one that the running server issued for a worktree. The navigation check of the window allows an address of the server only under such a token.
+/// The navigation check of the window allows an address of the server only under such a token.
 pub fn is_issued_token(token: &str) -> bool {
     SERVER
         .get()
         .is_some_and(|preview| preview.tokens().worktree_of(token).is_some())
 }
 
-// ---- the command ----
-
-/// The path of a file the browser is opened on: a path inside the worktree (the checks of A-18) whose name ends with `.html` or `.htm`, whatever the case (else `NOT_HTML`), and that has no part starting with `.` (the server would answer it 404; else `HIDDEN_PART`), `has_hidden_part` leaving out a worktree under `.claude/worktrees/`.
+/// A part starting with `.` is refused here too, because the server would answer it 404 (`HIDDEN_PART`); `has_hidden_part` leaves out a worktree under `.claude/worktrees/`.
 fn check_html(relative: &str) -> Result<(), String> {
     check_relative(relative, false)?;
     let name = relative.rsplit('/').next().unwrap_or(relative);
@@ -616,7 +572,7 @@ async fn preview_url(
     Ok(preview.url(&token, relative))
 }
 
-/// Opens the HTML file `relative` of the worktree at `path` in the default browser (A-31): the address of the file (`preview_url`) is handed to the system, and not returned, logged or put in an error (a failed open is 「ブラウザで開けません」).
+/// The address holds the token, so it is handed to the system and not returned, logged or put in an error (a failed open is 「ブラウザで開けません」).
 #[tauri::command]
 pub async fn orca_file_open_in_browser(
     app: AppHandle,
@@ -664,7 +620,7 @@ pub async fn orca_remote_html_open(
         .map_err(|_| NOT_OPENED.to_owned())
 }
 
-/// The address of the HTML file `relative` of the worktree at `path`, for the frame that previews it in the editor (A-31): the same checks and the same server as `orca_file_open_in_browser`. The address goes to the page of the app for that frame alone, and is not logged or put in an error.
+/// The address goes to the page of the app for that frame alone, and is not logged or put in an error (A-31).
 #[tauri::command]
 pub async fn orca_file_preview_url(
     path: String,
@@ -674,8 +630,6 @@ pub async fn orca_file_preview_url(
     preview_url(&path, &relative, environment.as_deref()).await
 }
 
-// ---- the request of Claude Code (A-45) ----
-
 /// The method of the push that a PC's `tsunagiai-mcp` gives the app to open the preview of an HTML file in a project's tab (#984), and the target of the screen bridge that does the same for the app of the PC the tool runs on. The tab is opened by the screen that takes them (#985).
 pub const OPEN_METHOD: &str = "preview.open";
 pub const OPEN_TARGET: &str = "preview-open";
@@ -683,7 +637,6 @@ const NOT_HTML_PREVIEW: &str = "HTML のファイルだけをプレビューで�
 const NOT_WORKTREE: &str = "worktree のパスは、制御文字のない / から始まる絶対パスにしてください";
 const BAD_TERMINAL: &str = "呼出元ターミナルのハンドルが正しくありません";
 
-/// Validates a calling terminal handle (`ORCA_TERMINAL_HANDLE`): must start with `term_` followed by at least one character and pass `formation::check_orca_id`.
 pub fn check_terminal(terminal: &str) -> Result<(), String> {
     if !terminal.starts_with("term_") || terminal.len() <= "term_".len() {
         return Err(BAD_TERMINAL.to_owned());
@@ -725,7 +678,6 @@ fn check_open(path: &str, relative: &str) -> Result<(), String> {
         })
 }
 
-/// The push for a saved environment's PC: `preview.open` with the worktree, the file, and optional calling terminal handle.
 pub fn open_push(
     path: &str,
     relative: &str,
@@ -750,7 +702,6 @@ pub fn open_push(
     })
 }
 
-/// The fields of the target `preview-open` for the app of this PC: the path, relative file, and optional terminal handle.
 pub fn open_fields(path: &str, relative: &str, terminal: Option<&str>) -> Result<Fields, String> {
     check_open(path, relative)?;
     let mut fields = Fields::from([
@@ -768,7 +719,7 @@ pub fn open_fields(path: &str, relative: &str, terminal: Option<&str>) -> Result
 pub const OPEN_ENVIRONMENT: &str = "environment";
 const UNREADABLE_REQUEST: &str = "依頼を読めませんでした";
 
-/// What the app asks the screen when a push comes through the connection of the saved environment `environment` (#985): `None` when the push is not a request to open a preview, else the fields of the target `preview-open` (the values, checked again, and the environment), or the reason it is refused. The reason quotes nothing of the request: what the PC sent is data.
+/// The reason quotes nothing of the request: what the PC sent is data (#985).
 pub fn open_fields_of_push(
     request: &PushRequest,
     environment: &str,
@@ -787,7 +738,7 @@ pub fn open_fields_of_push(
     )
 }
 
-/// The check that the screen makes again when it takes a request to open a preview, which comes from outside the app (a Claude Code, through the push of a PC or the screen bridge): the file is the one A-31 opens, and the worktree is one of the target's list read just now (an SSH host is refused), as `preview_url` checks them. It starts no server and makes no address.
+/// The request comes from outside the app (a Claude Code, through the push of a PC or the screen bridge), so its checks are made again; no server is started and no address made.
 #[tauri::command]
 pub async fn orca_preview_check(
     path: String,
@@ -817,7 +768,6 @@ fn clean_reply(text: &str) -> String {
         .collect()
 }
 
-/// Wraps `text` as a single bracketed paste after stripping control characters, enforcing non-empty content and `orca::TEXT_LIMIT`.
 pub fn paste_of_reply(text: &str) -> Result<String, String> {
     let cleaned = clean_reply(text);
     if cleaned.trim().is_empty() {
@@ -864,7 +814,6 @@ impl Drop for ReplyGuard {
     }
 }
 
-/// Validates and delivers a generic preview reply into the calling Orca terminal (A-45).
 async fn deliver_preview_reply(
     environment: Option<&str>,
     terminal: &str,
@@ -891,7 +840,6 @@ async fn deliver_preview_reply(
     send(env_name, terminal, paste).await
 }
 
-/// Sends a generic text reply from a preview tab back to the calling Orca terminal (A-45).
 #[tauri::command]
 pub async fn orca_preview_reply(
     app: AppHandle,
@@ -926,7 +874,7 @@ pub async fn orca_preview_reply(
     .await
 }
 
-/// The error of the tool when neither way worked: what the daemon of a saved environment's PC answered, and what the app of this PC answered. Both are fixed words of ours, never what a file or a request held.
+/// Both are fixed words of ours, never what a file or a request held.
 pub fn open_failed(pushed: &str, local: &str) -> String {
     format!(
         "プレビューを開けませんでした。保存した環境の PC のサーバー: {pushed}。この PC のつなぎAI: {local}"
@@ -967,7 +915,6 @@ mod tests {
             parse_request("HEAD / HTTP/1.0"),
             Some(request("HEAD", "/", None))
         );
-        // Two Host headers name no one host.
         assert_eq!(
             parse_request("GET / HTTP/1.1\r\nHost: a\r\nHost: b"),
             Some(request("GET", "/", None))
@@ -1046,7 +993,6 @@ mod tests {
         ] {
             assert_eq!(split_target(bad), None, "{bad:?}");
         }
-        // A part that starts with `.` is not served, escaped or not, but for the worktrees under `.claude/worktrees/`.
         for hidden in [
             "/tok/.env",
             "/tok/.git/config",
@@ -1069,7 +1015,6 @@ mod tests {
             split_target("/tok/a.b/c.d.html"),
             Some(("tok", "a.b/c.d.html".to_owned()))
         );
-        // A worktree under `.claude/worktrees/` is served, but for its own parts that start with `.`.
         assert_eq!(
             split_target("/tok/.claude/worktrees/x/tmp/a%20b.html"),
             Some(("tok", ".claude/worktrees/x/tmp/a b.html".to_owned()))
@@ -1203,7 +1148,6 @@ mod tests {
             tokens.worktree_of("three"),
             Some((Some("srv".into()), "/w/a".into()))
         );
-        // A token that was not kept stands for nothing.
         assert_eq!(tokens.worktree_of("two"), None);
         assert_eq!(tokens.worktree_of(""), None);
     }
@@ -1243,11 +1187,9 @@ mod tests {
         ] {
             assert_eq!(check_html(bad), Err(NOT_HTML.into()), "{bad}");
         }
-        // The name says why: a name that is not HTML is `NOT_HTML`, also under a worktree.
         for bad in [".claude/rules/a.md", ".claude/worktrees/x/tmp/a.md"] {
             assert_eq!(check_html(bad), Err(NOT_HTML.into()), "{bad}");
         }
-        // A part that starts with `.` would be answered 404, so it is not opened, and the refusal says so.
         for hidden in [
             ".html",
             ".htm",
@@ -1297,7 +1239,6 @@ mod tests {
                 terminal: None,
             }
         );
-        // The same two values go to the app of this PC through the screen bridge.
         assert_eq!(
             open_fields("/w/app", "docs/a.html", None).unwrap(),
             std::collections::BTreeMap::from([
@@ -1305,7 +1246,6 @@ mod tests {
                 ("relative".to_owned(), "docs/a.html".to_owned())
             ])
         );
-        // With a calling terminal handle, both carry `terminal`.
         let push_t = open_push("/w/app", "docs/a.html", Some("term_abc")).unwrap();
         assert_eq!(
             push_t.params,
@@ -1346,7 +1286,6 @@ mod tests {
             assert!(open_push(good, relative, None).is_ok(), "{relative}");
             assert!(open_fields(good, relative, None).is_ok(), "{relative}");
         }
-        // A part that starts with `.` has its own message, the one of the browser.
         for relative in [
             ".a.html",
             ".git/a.html",
@@ -1365,7 +1304,6 @@ mod tests {
                 "{relative}"
             );
         }
-        // Not an HTML file: the message says preview, not browser.
         for relative in ["a.htm", "a.md"] {
             assert_eq!(
                 open_push(good, relative, None).unwrap_err(),
@@ -1378,14 +1316,12 @@ mod tests {
                 "{relative}"
             );
         }
-        // A path out of the worktree is refused as A-18 refuses it.
         for relative in ["", "../a.html", "/a.html", "a//b.html", "a/./b.html"] {
             assert!(
                 open_push(good, relative, None).is_err_and(|e| e != NOT_HTML_PREVIEW),
                 "{relative:?}"
             );
         }
-        // The worktree is an absolute path with no control character, of 4096 bytes at most.
         for path in ["", "w/app", "relative", "/w/a\nb", "/w/a\0b"] {
             assert_eq!(
                 open_push(path, "a.html", None).unwrap_err(),
@@ -1494,7 +1430,6 @@ mod tests {
             ))
         );
 
-        // Concurrent send to the same terminal is refused while a guard is held.
         let _guard = ReplyGuard::acquire("local", "term_busy").unwrap();
         assert!(ReplyGuard::acquire("local", "term_busy").is_err());
         drop(_guard);
@@ -1541,12 +1476,8 @@ mod tests {
         }
     }
 
-    // ---- the round trips ----
-
-    /// Orca's side of the calls: the files of the one worktree it has, and the calls it was given.
     struct Fake {
         files: HashMap<&'static str, Vec<u8>>,
-        /// The chunk (counted from 0) whose read fails, if any.
         fail_on_chunk: Option<usize>,
         has_stat: bool,
         has_chunks: bool,
@@ -1602,10 +1533,8 @@ mod tests {
         }
     }
 
-    /// The target and the path of a worktree that was asked for.
     type Worktree = (Option<String>, String);
 
-    /// The Orca of a test server: every request reads from a new `Fake` with these files.
     #[derive(Default)]
     struct FakeOrca {
         files: HashMap<&'static str, Vec<u8>>,
@@ -1617,7 +1546,6 @@ mod tests {
     }
 
     impl FakeOrca {
-        /// Orca's side of one request.
         fn rpc(&self) -> Fake {
             Fake {
                 files: self.files.clone(),
@@ -1661,14 +1589,12 @@ mod tests {
         }
     }
 
-    /// A server over `orca` with the worktree `/w/app` of this machine under the token `tok`.
     async fn serving(orca: FakeOrca) -> Arc<Preview> {
         let preview = start(orca).await.unwrap();
         preview.tokens().token_for(None, "/w/app", "tok".into());
         preview
     }
 
-    /// Sends `request` (the port of the server stands for `{port}`) and answers the status line, the headers and the body.
     async fn exchange(preview: &Preview, request: &str) -> (String, String, Vec<u8>) {
         let mut stream = TcpStream::connect(preview.address).await.unwrap();
         let request = request.replace("{port}", &preview.port().to_string());
@@ -1707,7 +1633,6 @@ mod tests {
         assert!(headers.contains("Referrer-Policy: no-referrer\r\n"));
         assert!(headers.contains("Connection: close\r\n"));
         assert_eq!(*asked.lock().unwrap(), [(None, "/w/app".to_owned())]);
-        // The file is read as a download reads it, in the worktree the token stands for.
         let calls = calls.lock().unwrap();
         let methods: Vec<&str> = calls.iter().map(|(m, _)| m.as_str()).collect();
         assert_eq!(methods, ["files.stat", "files.readChunk"]);
@@ -1740,7 +1665,6 @@ mod tests {
         assert!(headers.contains(&format!("Content-Length: {}\r\n", PAGE.len())));
         assert!(headers.contains("Content-Type: text/html; charset=utf-8\r\n"));
         assert!(body.is_empty());
-        // The size is all that is asked of Orca: nothing of the file is read.
         let calls = calls.lock().unwrap();
         let methods: Vec<&str> = calls.iter().map(|(m, _)| m.as_str()).collect();
         assert_eq!(methods, ["files.stat"]);
@@ -1783,7 +1707,6 @@ mod tests {
             assert!(!drops_confirmation(sent));
             assert!(out.starts_with(b"HTTP/1.1 404 Not Found\r\n"));
         }
-        // A read that fails another way may mean the worktree is gone: it is confirmed again.
         let failing = FakeOrca {
             fail_on_chunk: Some(0),
             ..plain
@@ -1792,7 +1715,6 @@ mod tests {
         let sent = respond(&mut failing.rpc(), "/w/app", "index.html", false, &mut out).await;
         assert_eq!(sent, Err(502));
         assert!(drops_confirmation(sent));
-        // A file that went out keeps it.
         let mut out = Vec::new();
         let sent = respond(&mut orca().rpc(), "/w/app", "index.html", false, &mut out).await;
         assert_eq!(sent, Ok(()));
@@ -1988,9 +1910,7 @@ mod tests {
         for i in 0..=MAX_REMOTE_HTML {
             store.put(format!("t{i}"), format!("p{i}.html"), vec![i as u8]);
         }
-        // Oldest (`t0`) was evicted.
         assert_eq!(store.get("t0", "p0.html"), None);
-        // Latest is present only under its exact filename.
         assert_eq!(
             store.get(
                 &format!("t{MAX_REMOTE_HTML}"),
@@ -2018,7 +1938,6 @@ mod tests {
             .unwrap();
         assert!(target.ends_with("/my%20report.html"), "{target}");
 
-        // GET returns 200 with HTML content-type and COMMON_HEADERS.
         let (status, headers, body) = exchange(&preview, &get(target)).await;
         assert_eq!(status, "HTTP/1.1 200 OK");
         assert_eq!(body, body_bytes);
@@ -2026,20 +1945,17 @@ mod tests {
         assert!(headers.contains(&format!("Content-Length: {}\r\n", body_bytes.len())));
         assert!(headers.contains(COMMON_HEADERS));
 
-        // HEAD returns 200 with headers and empty body.
         let head_req = format!("HEAD {target} HTTP/1.1\r\nHost: 127.0.0.1:{{port}}\r\n\r\n");
         let (status, headers, body) = exchange(&preview, &head_req).await;
         assert_eq!(status, "HTTP/1.1 200 OK");
         assert!(headers.contains(&format!("Content-Length: {}\r\n", body_bytes.len())));
         assert!(body.is_empty());
 
-        // Another filename under the same token is 404.
         let token = target.strip_prefix('/').unwrap().split('/').next().unwrap();
         let (status, _, body) = exchange(&preview, &get(&format!("/{token}/other.html"))).await;
         assert_eq!(status, "HTTP/1.1 404 Not Found");
         assert!(body.is_empty());
 
-        // Host check (403) and method check (405) still apply.
         let bad_host = format!("GET {target} HTTP/1.1\r\nHost: evil.example:{{port}}\r\n\r\n");
         let (status, _, _) = exchange(&preview, &bad_host).await;
         assert_eq!(status, "HTTP/1.1 403 Forbidden");
@@ -2048,7 +1964,6 @@ mod tests {
         let (status, _, _) = exchange(&preview, &bad_method).await;
         assert_eq!(status, "HTTP/1.1 405 Method Not Allowed");
 
-        // Orca was never asked for any of these requests.
         assert!(asked.lock().unwrap().is_empty());
     }
 }

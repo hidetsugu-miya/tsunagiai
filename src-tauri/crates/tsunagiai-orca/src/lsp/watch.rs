@@ -1,6 +1,5 @@
-//! A-34: telling a language server which files of its languages changed in the worktree on the disk, as pure functions.
-//!
-//! A server such as ruby-lsp indexes the worktree once, when it starts, and then follows only what the client tells it (`workspace/didChangeWatchedFiles`): it registers no watcher of its own. So before each question the app lists, by one command run in the worktree by the route of the server (`command`), the files that changed since the last look and all the files there are now, of the extensions of the languages the server takes (`orca_language::extensions_of`), and tells the server the difference (`changes`, `message`). The command prints no more than the folders that hold the project's own code: `.git`, `node_modules`, `vendor/bundle`, `tmp`, `log` and `.claude/worktrees` (the owner's own worktrees) are not looked into. Nothing is written in the worktree, and `-mmin`, `-path` and `-prune` are what GNU, BSD and BusyBox `find` all have.
+//! A-34: A server such as ruby-lsp indexes the worktree once, when it starts, and then follows only what the client tells it (`workspace/didChangeWatchedFiles`): it registers no watcher of its own.
+//! The command writes nothing in the worktree and uses only `-mmin`, `-path` and `-prune`, which GNU, BSD and BusyBox `find` all have.
 
 use std::{collections::HashSet, time::Duration};
 
@@ -11,31 +10,25 @@ use super::{
     shell_quote,
 };
 
-/// The most bytes of the listing that are kept.
 pub const LIMIT: usize = 4 * 1024 * 1024;
-/// The most files one notice tells of.
 const MAX_CHANGES: usize = 2000;
-/// The longest path of a file that is taken.
 const MAX_PATH: usize = 4096;
-/// The line between the changed files and all the files, and the last line of a listing that ended well.
 const SPLIT: &str = "--";
 const END: &str = "--end";
-/// The folders that are not looked into, and what is looked at in the others: files.
 const SKIP: &str = r"\( -name .git -o -name node_modules -o -path ./vendor/bundle -o -path ./tmp -o -path ./log -o -path ./.claude/worktrees \) -prune -o -type f";
 
-/// How a file changed, as the numbers of LSP's `FileChangeType`.
+/// The numbers of LSP's `FileChangeType`.
 const CREATED: u8 = 1;
 const CHANGED: u8 = 2;
 const DELETED: u8 = 3;
 
-/// A file of the worktree that changed: its path from the worktree and how.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Change {
     pub path: String,
     pub kind: u8,
 }
 
-/// What the command printed: the files that changed lately, and all the files (`None` when the listing was cut or failed, so it says nothing of what is gone).
+/// `all` is `None` when the listing was cut or failed, so that it says nothing of what is gone.
 #[derive(Debug, Default, PartialEq)]
 pub struct Listing {
     pub recent: Vec<String>,
@@ -47,7 +40,7 @@ pub fn minutes_since(elapsed: Duration) -> u64 {
     elapsed.as_secs().div_ceil(60) + 1
 }
 
-/// The command, run in the worktree, that prints the files of the extensions `extensions` (each with its dot, as `orca_language::extensions_of` gives them) modified in the last `minutes` minutes, the line `--`, all the files of them, and the line `--end` when the second listing ended well. It is one script: `cd` failing runs none of it, and a `find` that failed somewhere prints no end. With no extension there is nothing to look at, and no command.
+/// It is one script: `cd` failing runs none of it, and a `find` that failed somewhere prints no end.
 pub fn command(minutes: u64, extensions: &[String]) -> Option<String> {
     if extensions.is_empty() {
         return None;
@@ -62,7 +55,6 @@ pub fn command(minutes: u64, extensions: &[String]) -> Option<String> {
     ))
 }
 
-/// A line of the listing as a path from the worktree: `./` is taken off, and a line that is not a path of a file (empty, with a control character, too long) is none.
 fn path_of(line: &str) -> Option<String> {
     let path = line.strip_prefix("./")?;
     let ok =
@@ -70,13 +62,12 @@ fn path_of(line: &str) -> Option<String> {
     ok.then(|| path.to_owned())
 }
 
-/// Whether the script ran: the line between the two listings is there. A `cd` that failed, or an ssh that did not connect, prints none, and then the output says nothing about the files; a `find` that failed somewhere prints it all the same, and its listing is used as far as it goes (`parse`).
+/// A `cd` that failed, or an ssh that did not connect, prints no line between the listings, and then the output says nothing about the files; a `find` that failed somewhere prints it all the same, and its listing is used as far as it goes (`parse`).
 pub fn started(output: &str) -> bool {
     let whole = output.rfind('\n').map_or("", |at| &output[..=at]);
     whole.lines().any(|line| line == SPLIT)
 }
 
-/// The listing from what the command printed. A last line that was cut is dropped, and `all` is there only when the end line is.
 pub fn parse(output: &str) -> Listing {
     let whole = output.rfind('\n').map_or("", |at| &output[..=at]);
     let mut listing = Listing::default();
@@ -103,7 +94,7 @@ pub fn parse(output: &str) -> Listing {
     listing
 }
 
-/// What the server is to be told: each recent file (a new one as created, when the full list says it is new; else as changed), each file of the full list that was not known (created), and each known file that is gone (deleted). `known` is the full list of the last look (`None` before the first: the server indexed everything when it started, so a recent file is a change). At most `MAX_CHANGES`.
+/// `known` is `None` before the first look: the server indexed everything when it started, so a recent file is a change.
 pub fn changes(listing: &Listing, known: Option<&HashSet<String>>) -> Vec<Change> {
     let mut found: Vec<Change> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
@@ -134,7 +125,6 @@ pub fn changes(listing: &Listing, known: Option<&HashSet<String>>) -> Vec<Change
     found
 }
 
-/// The notice `workspace/didChangeWatchedFiles` for `changes`, the paths being those the server has below `mount`; none when no path makes a URI.
 pub fn message(mount: &str, changes: &[Change]) -> Option<Value> {
     let listed: Vec<Value> = changes
         .iter()
@@ -172,8 +162,6 @@ mod tests {
             kind,
         }
     }
-
-    // ---- the command ----
 
     #[test]
     fn the_minutes_are_those_since_the_last_look_rounded_up_and_one_more() {
@@ -228,13 +216,10 @@ mod tests {
         assert_eq!(super::command(1, &[]), None);
     }
 
-    // ---- what it printed ----
-
     #[test]
     fn the_script_has_run_when_the_line_between_the_listings_is_there() {
         assert!(started("--\n"));
         assert!(started("./a.rb\n--\n./a.rb\n"));
-        // Nothing printed (a `cd` or ssh that failed), or a line cut before its end.
         assert!(!started(""));
         assert!(!started("./a.rb\n"));
         assert!(!started("./a.rb\n--"));
@@ -255,13 +240,11 @@ mod tests {
 
     #[test]
     fn a_listing_with_no_end_has_no_list_of_all_the_files() {
-        // The second `find` failed, or the output was cut.
         assert_eq!(
             parse("./a.rb\n--\n./a.rb\n./b.rb\n"),
             listing(&["a.rb"], None)
         );
         assert_eq!(parse(""), listing(&[], None));
-        // The end line before the split is no end.
         assert_eq!(parse("--end\n./a.rb\n"), listing(&["a.rb"], None));
     }
 
@@ -285,8 +268,6 @@ mod tests {
         let out = format!("a.rb\n./\n./a\tb.rb\n{long}\n./ok.rb\n--\n./ok.rb\n--end\n");
         assert_eq!(parse(&out), listing(&["ok.rb"], Some(&["ok.rb"])));
     }
-
-    // ---- what the server is told ----
 
     #[test]
     fn before_the_first_look_a_recent_file_is_a_change_and_nothing_is_gone() {

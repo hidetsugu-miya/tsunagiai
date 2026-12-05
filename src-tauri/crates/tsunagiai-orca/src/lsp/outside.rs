@@ -1,6 +1,4 @@
-//! A-34: reading, read only, a file outside the worktree that a language server gave as a definition (a gem, for example).
-//!
-//! Only a path that the server of that (place, worktree, server name) answered as a definition outside the worktree is read (`LspServers::outside_way`); any other path is refused before anything is run. The way is the one the server was started by, kept with it (`server::Way`, so the worktree is not read again, and a setting changed since the start does not send the read to another container or host), run by `lsp::run_on`: `cat` on this machine, `docker compose exec -T {service} cat` in the service of compose, and, for a saved environment, the same through ssh. The path is the server's own (the path inside the container for compose). Nothing is written, and nothing of the file is kept.
+//! A-34: only a path that the server of that (place, worktree, server name) answered as a definition outside the worktree is read (`LspServers::outside_way`); any other path is refused before anything is run. The way is the one the server was started by, kept with it (`server::Way`), so the worktree is not read again and a setting changed since the start does not send the read to another container or host. The path is the server's own (the path inside the container for compose). Nothing is written, and nothing of the file is kept.
 
 use serde::Serialize;
 use tauri::State;
@@ -18,7 +16,6 @@ use crate::{
     ssh::{failure, Ran},
 };
 
-/// The most bytes of a file that are read.
 const MAX_FILE: usize = 1024 * 1024;
 
 const NOT_KNOWN: &str = "言語サーバーが示した場所ではないので読めません";
@@ -28,7 +25,6 @@ const NOT_READ: &str = "ファイルを読めません";
 const TOO_LARGE: &str = "ファイルが大きすぎて読めません";
 const NOT_UTF8: &str = "ファイルが UTF-8 ではありません";
 
-/// A file outside the worktree, as the server sees it. `path` is the one asked for, `language` the name Orca's editor gives it (A-21, from the path and the text) which the editor takes its grammar by.
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -39,7 +35,7 @@ pub struct LspOutsideFile {
     pub language: String,
 }
 
-/// The path of a file that may be read: absolute, not starting with `-`, no control character, no `.` or `..` or empty name between the slashes (the server's paths have none), and not longer than a setting.
+/// No `.` or `..` or empty name between the slashes: the server's paths have none.
 fn check_path(path: &str) -> Result<(), String> {
     let ok = path.starts_with('/')
         && path.len() > 1
@@ -55,7 +51,6 @@ fn check_path(path: &str) -> Result<(), String> {
     }
 }
 
-/// The command, run in the worktree, that prints the file `path` of the server's side: `docker compose exec -T {service} cat -- {path}` when the server runs in a service of compose, `cat -- {path}` when it runs on the host, and none when there is no way decided. The service and the path are quoted, and `--` ends the options of `cat`.
 fn cat_command(way: &Way, path: &str) -> Result<String, String> {
     check_path(path)?;
     let path = shell_quote(path);
@@ -69,7 +64,6 @@ fn cat_command(way: &Way, path: &str) -> Result<String, String> {
     }
 }
 
-/// The text that `cat` printed: only when it ended well, within the limit, and as UTF-8.
 fn text_of(ran: Ran) -> Result<String, String> {
     if ran.code != Some(0) {
         return Err(failure(&ran, NOT_READ));
@@ -80,7 +74,7 @@ fn text_of(ran: Ran) -> Result<String, String> {
     String::from_utf8(ran.stdout).map_err(|_| NOT_UTF8.into())
 }
 
-/// The text of the file `path` of the server's side, read by `run` (a command, its folder's route and the most bytes to keep) the way the server of the worktree `worktree` was started (`way`). It does not ask whether the server gave `path`.
+/// It does not ask whether the server gave `path`.
 fn read_outside(
     way: &Way,
     worktree: &str,
@@ -91,7 +85,7 @@ fn read_outside(
     text_of(run(&way.route, worktree, &command, MAX_FILE + 1)?)
 }
 
-/// The text of the file `path`, outside the worktree `worktree` of the project `project` of `environment` (`None`: this machine), that the server `server` gave as a definition (A-34). A path that that server of the worktree did not give is refused, and so is a worktree that is not one of Orca's list or not of that project.
+/// A worktree that is not one of Orca's list, or not of that project, is refused.
 #[tauri::command]
 pub async fn lsp_read_outside(
     servers: State<'_, LspServers>,
@@ -145,8 +139,6 @@ mod tests {
         }
     }
 
-    // ---- the path ----
-
     #[test]
     fn an_absolute_path_of_names_is_readable() {
         assert_eq!(check_path(GEM), Ok(()));
@@ -184,8 +176,6 @@ mod tests {
         let ok = format!("/{}", "a".repeat(MAX_TEXT - 1));
         assert_eq!(check_path(&ok), Ok(()));
     }
-
-    // ---- the command ----
 
     #[test]
     fn in_compose_the_file_is_read_in_the_service_that_runs_the_server() {
@@ -243,8 +233,6 @@ mod tests {
         );
     }
 
-    // ---- what cat printed ----
-
     #[test]
     fn what_cat_printed_is_the_text() {
         assert_eq!(
@@ -283,8 +271,6 @@ mod tests {
         assert_eq!(text_of(ran(0, &[0xff, 0xfe], "")), Err(NOT_UTF8.into()));
     }
 
-    // ---- the whole read ----
-
     #[test]
     fn the_file_is_read_in_the_service_of_compose_in_the_worktree_with_a_limit_one_over() {
         let mut seen = Vec::new();
@@ -304,7 +290,6 @@ mod tests {
         )
         .unwrap();
         assert_eq!(text, "module Rack; end\n");
-        // One run, with the route and the service the server was started by.
         assert_eq!(
             seen,
             vec![(

@@ -2,7 +2,4 @@
 import type { RichBlock } from "./RichBlock";
 import type { ThreadImage } from "./ThreadImage";
 
-/**
- * An element of a context block: a small text or a small image.
- */
 export type ThreadContext = { "type": "text", text: Array<RichBlock>, } | { "type": "image" } & ThreadImage;

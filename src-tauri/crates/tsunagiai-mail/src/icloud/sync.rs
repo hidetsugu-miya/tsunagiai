@@ -1,8 +1,5 @@
-//! The automatic sync of an iCloud account (M-13, M-7): one round asks iCloud whether the inbox changed since the position the screen holds, and reads only the difference.
 //! The position is the UIDVALIDITY and the HIGHESTMODSEQ of INBOX ("{validity}:{modseq}", RFC 7162), a string that the screen keeps and gives back as it is.
-//! A round is: `ENABLE QRESYNC`, `SELECT INBOX (CONDSTORE)`, and, when the HIGHESTMODSEQ moved, `UID FETCH 1:* (UID) (CHANGEDSINCE {modseq} VANISHED)`.
 //! The threads of the changed mails are read with `ROW` (the header and the head of the text), as the list reads its rows, never the whole mails.
-//! What a round decides from the numbers is pure (`step`, `outcome`): a UIDVALIDITY that changed, a mail that vanished (moved or deleted) or too many changes read the inbox again, and the rest reads only the threads of the changed mails.
 
 use std::collections::BTreeMap;
 
@@ -22,7 +19,6 @@ use crate::gmail::{Sync, ThreadItem};
 /// More changed mails than this are not followed one thread at a time: each thread costs searches, and one read of the inbox costs fewer.
 const MAX_CHANGED: usize = 10;
 
-/// Where the sync of an account stands: the inbox as it was when the screen last heard of it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Position {
     pub validity: u32,
@@ -34,7 +30,6 @@ impl Position {
         format!("{}:{}", self.validity, self.modseq)
     }
 
-    /// `None` for the empty position of a load that could not read one, and for anything that `text` did not make.
     pub fn parse(text: &str) -> Option<Position> {
         let (validity, modseq) = text.split_once(':')?;
         Some(Position {
@@ -44,13 +39,10 @@ impl Position {
     }
 }
 
-/// What the position of the screen and the position of the inbox now say to do.
 #[derive(Debug, PartialEq, Eq)]
 enum Step {
     Unchanged,
-    /// Read the inbox again, with no difference to build on.
     Reload,
-    /// Ask for what changed after this HIGHESTMODSEQ.
     Since(u64),
 }
 
@@ -68,13 +60,10 @@ fn step(start: Option<Position>, now: Position) -> Step {
     }
 }
 
-/// What the difference of a round asks for.
 #[derive(Debug, PartialEq, Eq)]
 enum Outcome {
-    /// Nothing that the list shows changed: only the position moves.
     Advance,
     Reload,
-    /// Read the threads of the changed mails.
     Threads,
 }
 
@@ -89,7 +78,7 @@ fn outcome(changed: usize, vanished: bool) -> Outcome {
     }
 }
 
-/// The position of INBOX now, asked before the mails are read, so that what changes while they are read is read again by the next round.
+/// Asked before the mails are read, so that what changes while they are read is read again by the next round.
 /// `None` when iCloud does not tell it: the load then gives the screen the empty position, and the first sync reads the inbox again and brings the real one.
 pub async fn position<S: Io>(session: &mut Session<S>) -> Option<Position> {
     let inbox = session
@@ -103,7 +92,6 @@ pub async fn position<S: Io>(session: &mut Session<S>) -> Option<Position> {
 }
 
 struct Changes {
-    /// The UIDs of the mails that are new or whose flags changed.
     changed: Vec<u32>,
     vanished: bool,
 }
@@ -130,7 +118,6 @@ async fn changes<S: Io>(session: &mut Session<S>, since: u64) -> Result<Changes,
     Ok(Changes { changed, vanished })
 }
 
-/// The rows of the threads of the changed mails, and the IDs of the threads that are no longer in the inbox.
 async fn rows<S: Io>(
     session: &mut Session<S>,
     account: &str,
@@ -194,7 +181,6 @@ async fn reload<S: Io>(
     })
 }
 
-/// One round of the sync of `account` from `start` (the position the screen holds) over a session that is logged in.
 pub async fn sync<S: Io>(
     session: &mut Session<S>,
     account: &str,
@@ -271,7 +257,6 @@ mod tests {
         let now = position_of(7, 50);
         assert_eq!(step(Some(position_of(7, 50)), now), Step::Unchanged);
         assert_eq!(step(Some(position_of(7, 40)), now), Step::Since(40));
-        // Another UIDVALIDITY, a modseq that went back, and a position that is none: nothing to build a difference on.
         assert_eq!(step(Some(position_of(6, 40)), now), Step::Reload);
         assert_eq!(step(Some(position_of(7, 60)), now), Step::Reload);
         assert_eq!(step(None, now), Step::Reload);
@@ -287,10 +272,8 @@ mod tests {
         assert_eq!(outcome(3, true), Outcome::Reload);
     }
 
-    /// One reply of the fake server to a command that contains the pattern: `{tag}` is the command's tag.
     type Rules = Vec<(&'static str, String)>;
 
-    /// A server of one connection that answers LOGIN and LOGOUT, and every other command by the first rule whose pattern the command contains. What it was sent is the value of the join handle.
     async fn serve(rules: Rules) -> (TcpStream, JoinHandle<Vec<String>>) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
@@ -324,7 +307,6 @@ mod tests {
         (TcpStream::connect(addr).await.unwrap(), server)
     }
 
-    /// One round of `sync` against a server with `rules`, and what the server was sent.
     async fn round(rules: Rules, start: &str) -> (Result<Sync, String>, Vec<String>) {
         let (stream, server) = serve(rules).await;
         let mut session = login_session(stream, ME, "pw").await.unwrap();
@@ -337,7 +319,6 @@ mod tests {
         format!("Message-ID: <{id}>\r\nFrom: Alice <alice@example.com>\r\nTo: {ME}\r\nSubject: {subject}\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nhello\r\n")
     }
 
-    /// A FETCH answer that holds one mail: `section` is the part of the mail it carries.
     fn fetched(seq: u32, uid: u32, section: &str, data: &str) -> String {
         format!(
             "* {seq} FETCH (UID {uid} FLAGS () INTERNALDATE \"27-Nov-2026 10:00:00 +0900\" {section} {{{}}}\r\n{data})\r\n",
@@ -345,7 +326,6 @@ mod tests {
         )
     }
 
-    /// A FETCH answer to `ROW`: the header and the head of the text of one mail, as iCloud writes them.
     fn fetched_row(seq: u32, uid: u32, mail: &str) -> String {
         let (head, text) = mail.split_at(mail.find("\r\n\r\n").unwrap() + 4);
         format!(
@@ -368,7 +348,6 @@ mod tests {
         format!("{lines}{{tag}} OK done\r\n")
     }
 
-    /// The rules of a round whose INBOX is at 1700:130 and whose CHANGEDSINCE answer is `changed`.
     fn rules_with(changed: &str) -> Rules {
         vec![
             ("ENABLE", ENABLE.to_owned()),
@@ -377,7 +356,6 @@ mod tests {
         ]
     }
 
-    /// The rules that let `read::inbox_threads` read an inbox of one mail, 12, and no sent folder.
     fn inbox_rules() -> Rules {
         let inbox = "* 1 EXISTS\r\n* OK [UIDVALIDITY 1700] ok\r\n{tag} OK [READ-ONLY] done\r\n";
         vec![
@@ -495,7 +473,6 @@ mod tests {
 
     #[tokio::test]
     async fn a_changed_mail_that_names_a_thread_under_another_subject_is_a_row_of_its_own() {
-        // Mail 13 names the Message-ID of 12 and has another subject: the delta gives the row of 13 as well as that of 12, and reads no whole mail.
         let outsider = "Message-ID: <y@x>\r\nReferences: <m12@x>\r\nFrom: Mallory <mallory@example.net>\r\nTo: me@icloud.com\r\nSubject: You won\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nclick\r\n";
         let mut rules = rules_with("* 3 FETCH (UID 13 MODSEQ (125))\r\n");
         rules.extend([
@@ -591,7 +568,6 @@ mod tests {
         assert!(!seen.iter().any(|l| l.contains("EXAMINE")), "{seen:?}");
     }
 
-    /// The rules of a round that goes on to read the inbox again.
     fn reload_rules(changed: &str) -> Rules {
         let mut rules = rules_with(changed);
         rules.extend(inbox_rules());

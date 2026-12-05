@@ -1,7 +1,5 @@
-//! The `ssh` command of this Mac, as the language server of a saved environment's worktree (A-34, `lsp.rs`) runs its programs through it, and the run of a process with a time limit.
-//!
 //! The host is a Host of `~/.ssh/config`, one element of ssh's argument list after `--`; what the host runs is a script that a caller gives, and nothing of what it reads or prints is kept or logged.
-//! The names of those Hosts are read from the file for the select of the screen (`ssh_hosts`), and nothing else of it is.
+//! Only the names of the Hosts are read from `~/.ssh/config`, and nothing else of it is.
 
 use std::{
     io::{Read, Write},
@@ -12,13 +10,10 @@ use std::{
 };
 
 pub const SSH: &str = "/usr/bin/ssh";
-/// How long one call may take, the connection included (`ConnectTimeout` is 10 seconds of it).
+/// `ConnectTimeout` is 10 seconds of it.
 pub const TIMEOUT: Duration = Duration::from_secs(30);
-/// How long the output of an ssh that has ended is waited for.
 const OUTPUT_WAIT: Duration = Duration::from_secs(2);
-/// The most bytes of ssh's stderr that are read.
 const STDERR_MAX: u64 = 16 * 1024;
-/// The most characters of ssh's last line that a message shows.
 const SHOWN_MAX: usize = 200;
 /// The longest path of a unix socket (`sun_path` of macOS, with its end), and what ssh adds to the folder of `ControlPath`: the `/`, the 40 characters of `%C`, and the 17 of the temporary name it binds first.
 const SOCKET_MAX: usize = 103;
@@ -28,10 +23,8 @@ const BAD_HOST: &str = "SSH ホストの名前が正しくありません";
 const NOT_CONNECTED: &str = "接続できません";
 const NOT_RUN: &str = "ssh を実行できません";
 
-/// ssh's own failure, as the exit code of a run.
 const EXIT_SSH: i32 = 255;
 
-/// The Host of `~/.ssh/config` that ssh is given: not empty, not an option (`-`), and no whitespace or control character.
 pub fn check_host(host: &str) -> Result<&str, String> {
     let bad = host.is_empty()
         || host.starts_with('-')
@@ -43,17 +36,14 @@ pub fn check_host(host: &str) -> Result<&str, String> {
     }
 }
 
-/// How deep an `Include` goes: `~/.ssh/config` is 0, the file it includes 1, and the files from 5 on are not read.
 const INCLUDE_DEPTH: usize = 4;
 
-/// A line of `ssh_config` that names Hosts or files to include, with its words.
 #[derive(Debug, PartialEq)]
 enum Entry {
     Host(Vec<String>),
     Include(Vec<String>),
 }
 
-/// The `Host` and `Include` lines of the text of an `ssh_config` file, in order.
 fn entries(text: &str) -> Vec<Entry> {
     let mut found = Vec::new();
     for line in text.lines() {
@@ -69,7 +59,6 @@ fn entries(text: &str) -> Vec<Entry> {
         } else {
             continue;
         };
-        // The keyword and its arguments are told apart by blanks and one `=`.
         let rest = rest.trim_start();
         let rest = rest.strip_prefix('=').unwrap_or(rest);
         found.push(make(words(rest)));
@@ -77,7 +66,6 @@ fn entries(text: &str) -> Vec<Entry> {
     found
 }
 
-/// The arguments of a line: told apart by blanks, a word in double quotes kept whole, and a `#` that starts a word ending the line.
 fn words(text: &str) -> Vec<String> {
     let mut found = Vec::new();
     let mut word: Option<String> = None;
@@ -97,12 +85,10 @@ fn words(text: &str) -> Vec<String> {
     found
 }
 
-/// Whether `name` is a Host that is a name: no pattern (`*`, `?`) or negation (`!`), and one that ssh is given (`check_host`).
 fn is_name(name: &str) -> bool {
     !name.contains(['*', '?', '!']) && check_host(name).is_ok()
 }
 
-/// Whether the name `name` matches the pattern `pattern` of `*` (any characters) and `?` (one).
 fn glob_match(pattern: &[char], name: &[char]) -> bool {
     match pattern.split_first() {
         None => name.is_empty(),
@@ -113,7 +99,6 @@ fn glob_match(pattern: &[char], name: &[char]) -> bool {
     }
 }
 
-/// The files that the argument `pattern` of an `Include` names: `~` is the home folder `home`, a relative path is from `ssh_dir`, and `*` and `?` of a name are matched against the names of the folder (those that start with a dot only by a pattern that does), in the order of the names.
 fn include_files(pattern: &str, home: &Path, ssh_dir: &Path) -> Vec<PathBuf> {
     let path = match pattern.strip_prefix('~') {
         Some("") => home.to_path_buf(),
@@ -149,7 +134,6 @@ fn include_files(pattern: &str, home: &Path, ssh_dir: &Path) -> Vec<PathBuf> {
     paths
 }
 
-/// Adds the Host names of the file `file` and of the files it includes (each `Include` where it stands, down to `INCLUDE_DEPTH`) to `names`. A file that cannot be read is skipped.
 fn collect_hosts(file: &Path, depth: usize, home: &Path, names: &mut Vec<String>) {
     let Ok(text) = std::fs::read_to_string(file) else {
         return;
@@ -175,14 +159,12 @@ fn collect_hosts(file: &Path, depth: usize, home: &Path, names: &mut Vec<String>
     }
 }
 
-/// The Host names of the file `~/.ssh/config` of the home folder `home`, in the order they come, with the files it includes read where their `Include` stands.
 fn hosts_in(home: &Path) -> Vec<String> {
     let mut names = Vec::new();
     collect_hosts(&home.join(".ssh/config"), 0, home, &mut names);
     names
 }
 
-/// The Host names of this Mac's `~/.ssh/config` (A-34): the select of the ssh Host of a repository takes its choices from it. An empty list when there is no file.
 #[tauri::command]
 pub async fn ssh_hosts() -> Result<Vec<String>, String> {
     tokio::task::spawn_blocking(|| {
@@ -194,7 +176,6 @@ pub async fn ssh_hosts() -> Result<Vec<String>, String> {
     .map_err(|e| e.to_string())
 }
 
-/// What a run of ssh left: its exit code (none when a signal ended it), its stdout up to the limit asked for, and its stderr.
 #[derive(Debug, Default, PartialEq)]
 pub struct Ran {
     pub code: Option<i32>,
@@ -202,7 +183,6 @@ pub struct Ran {
     pub stderr: String,
 }
 
-/// The arguments of ssh for `script` on `host`: no question is asked (`BatchMode`), the connection is shared through a socket in `control` when there is one, no terminal, and the host after `--` as one element.
 pub fn ssh_args(host: &str, control: Option<&str>, script: &str) -> Vec<String> {
     let mut args: Vec<String> = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10"]
         .map(str::to_owned)
@@ -227,13 +207,11 @@ pub fn ssh_args(host: &str, control: Option<&str>, script: &str) -> Vec<String> 
     args
 }
 
-/// Where the sockets of the shared connections go, in the home folder `home`: none when the path of a socket there would be too long for a unix socket.
 fn control_path(home: &Path) -> Option<PathBuf> {
     let dir = home.join(".cache/tsunagiai/ssh");
     (dir.as_os_str().len() + CONTROL_ADDS <= SOCKET_MAX).then_some(dir)
 }
 
-/// The folder of the sockets of the shared connections of this Mac, made when it is missing; none when there is no home folder or no safe folder to be had.
 pub fn shared_control() -> Option<String> {
     dirs::home_dir()
         .and_then(|home| control_path(&home))
@@ -261,7 +239,6 @@ fn prepare_control(_dir: &Path) -> Option<String> {
     None
 }
 
-/// The last line of ssh's stderr that is not blank, with no control character, cut at 200 characters.
 fn last_line(stderr: &str) -> Option<String> {
     stderr
         .lines()
@@ -275,7 +252,6 @@ fn last_line(stderr: &str) -> Option<String> {
         .map(|line| line.trim().to_owned())
 }
 
-/// The message of a run that did not do what was asked: ssh's own failure (255) is a failed connection, anything else is `what`; each with ssh's last line.
 pub fn failure(ran: &Ran, what: &str) -> String {
     let what = if ran.code == Some(EXIT_SSH) {
         NOT_CONNECTED
@@ -288,7 +264,7 @@ pub fn failure(ran: &Ran, what: &str) -> String {
     }
 }
 
-/// Runs `program` with `args`, gives it `stdin`, and answers its exit code, its stdout up to `limit` bytes and its stderr. A run past `timeout` is killed. The end is the end of the process, not of its output: the ssh that stays behind for a shared connection can hold stderr open.
+/// The end is the end of the process, not of its output: the ssh that stays behind for a shared connection can hold stderr open.
 pub fn run_process(
     program: &str,
     args: &[String],
@@ -407,7 +383,6 @@ mod tests {
         );
     }
 
-    /// A home folder in the temporary folder with the files `files` (a path from it and its text).
     fn home_with(name: &str, files: &[(&str, &str)]) -> PathBuf {
         let home =
             std::env::temp_dir().join(format!("tsunagiai-ssh-hosts-{name}-{}", std::process::id()));
@@ -434,7 +409,6 @@ mod tests {
             ["github.com", "host-one", "build", "studio", "[a]"]
         );
         std::fs::remove_dir_all(&home).unwrap();
-        // No file, no hosts.
         assert_eq!(hosts_in(&home), Vec::<String>::new());
     }
 
@@ -452,7 +426,6 @@ mod tests {
                 ("other/one", "Host one\n"),
             ],
         );
-        // The glob is in the order of the names, a file read twice (its own include) adds nothing more, and a file that is not there is no error.
         assert_eq!(hosts_in(&home), ["first", "a", "deep", "b", "one", "last"]);
         std::fs::remove_dir_all(&home).unwrap();
     }
@@ -512,7 +485,6 @@ mod tests {
                 SCRIPT,
             ]
         );
-        // With no folder for the sockets the connection is not shared.
         assert_eq!(
             ssh_args("h", None, SCRIPT),
             [
@@ -526,7 +498,6 @@ mod tests {
                 SCRIPT
             ]
         );
-        // A `%` of the folder is no token of ssh.
         assert!(ssh_args("h", Some("/a%b"), SCRIPT).contains(&"ControlPath=/a%%b/%C".to_owned()));
     }
 
@@ -552,11 +523,9 @@ mod tests {
         assert_eq!(prepare_control(&dir).as_deref(), dir.to_str());
         let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode(&dir), 0o700);
-        // A folder that was open to others is closed.
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
         assert!(prepare_control(&dir).is_some());
         assert_eq!(mode(&dir), 0o700);
-        // A file in its place is refused.
         let file = root.join("file");
         std::fs::write(&file, "").unwrap();
         assert_eq!(prepare_control(&file), None);
@@ -570,14 +539,12 @@ mod tests {
         assert_eq!(last_line("a\n b\u{1b}[0m \n\n").as_deref(), Some("b[0m"));
         let long = "x".repeat(300);
         assert_eq!(last_line(&long).map(|l| l.chars().count()), Some(200));
-        // A signal's end (no code) is not ssh's own failure.
         let killed = Ran {
             code: None,
             stderr: "e".into(),
             ..Ran::default()
         };
         assert_eq!(failure(&killed, "読めません"), "読めません: e");
-        // ssh's own failure is a failed connection.
         let refused = ran(EXIT_SSH, b"", "no route");
         assert_eq!(failure(&refused, "読めません"), "接続できません: no route");
     }
@@ -588,7 +555,6 @@ mod tests {
         let second = Duration::from_secs(10);
         let got = run_process("/bin/cat", &[], b"abc".to_vec(), 10, second).unwrap();
         assert_eq!(got, ran(0, b"abc", ""));
-        // The stdout past the limit is dropped, and the code and stderr are kept.
         let got = run_process(
             "/bin/sh",
             &sh("cat; echo no >&2; exit 66"),
@@ -598,7 +564,6 @@ mod tests {
         )
         .unwrap();
         assert_eq!(got, ran(66, b"abcd", "no\n"));
-        // A stderr that comes in several pieces is put together in order.
         let got = run_process(
             "/bin/sh",
             &sh("i=0; while [ $i -lt 300 ]; do printf %010d $i >&2; i=$((i+1)); done"),
@@ -609,11 +574,9 @@ mod tests {
         .unwrap();
         let whole: String = (0..300).map(|i| format!("{i:010}")).collect();
         assert_eq!(got.stderr, whole);
-        // A program that does not read its input is no failure.
         let big = vec![b'a'; 1024 * 1024];
         let got = run_process("/bin/sh", &sh("exit 75"), big, 0, second).unwrap();
         assert_eq!(got.code, Some(75));
-        // A run past its time is killed.
         let started = Instant::now();
         let late = run_process(
             "/bin/sleep",

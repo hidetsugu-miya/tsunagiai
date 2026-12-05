@@ -1,6 +1,5 @@
-//! A-6, A-8: the Orca screen. Orca's CLI (`orca`) lists the agents that run in Orca, starts them and posts to them; nothing about a session is stored here.
+//! Nothing about a session is stored here (A-6, A-8).
 //! The CLI is spawned with an argument list, never through a shell, and the prompt text is in no log line.
-//! A-8 adds the project list and the terminals of Orca (closed through the CLI, and mirrored for this machine). A saved environment streams them instead (A-12, `orca_stream.rs`).
 
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
@@ -28,7 +27,6 @@ use crate::{
 pub const READ_TIMEOUT: Duration = Duration::from_secs(15);
 /// A launch starts an agent CLI, and a send waits for the terminal to take the text.
 pub const WRITE_TIMEOUT: Duration = Duration::from_secs(60);
-/// `orca worktree ps` is asked for this many worktrees.
 const WORKTREE_LIMIT: &str = "200";
 /// How long a worktree confirmed against the target's list is believed without asking the CLI again (A-18).
 const HOST_TTL: Duration = Duration::from_secs(60);
@@ -46,7 +44,7 @@ pub const LINE_LIMIT: usize = 200;
 const LINE_READ_LIMIT: usize = LINE_LIMIT * 20;
 const SETTINGS_FILE: &str = "orca-settings.json";
 
-/// Where `orca` is looked for. A GUI app does not inherit the shell's PATH, so the places Orca installs it come first and last.
+/// A GUI app does not inherit the shell's PATH, so the places Orca installs it come first and last.
 fn locations() -> Vec<PathBuf> {
     [
         "/usr/local/bin/orca",
@@ -56,7 +54,6 @@ fn locations() -> Vec<PathBuf> {
     .into()
 }
 
-/// Which group of the screen an agent is in: waiting for the user (`waiting`, `blocked`, `permission`), `done`, or running (every other state).
 #[derive(Serialize, Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -67,7 +64,6 @@ pub enum OrcaGroup {
     Done,
 }
 
-/// What a status icon shows (A-8), in Orca's own words: `question` is an agent that waits for the user (`waiting`, `blocked`, `permission`).
 /// The order of the variants is Orca's rank, the highest first: an unconfirmed state is drawn as `interrupted` and ranks with it.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[cfg_attr(test, derive(TS))]
@@ -83,66 +79,54 @@ pub enum OrcaStatus {
     Idle,
 }
 
-/// A subagent at work, as the list names it (A-8): both texts are from outside, so the screen draws them as text.
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
 #[serde(rename_all = "camelCase")]
 pub struct OrcaSubagent {
-    /// Its `agentType`, the first line that has text; empty when Orca gave none.
     pub name: String,
-    /// Its `description`, the first line that has text; `None` when Orca gave none.
     #[cfg_attr(test, ts(optional = nullable))]
     pub task: Option<String>,
 }
 
-/// One agent of a live terminal (a dispatched child of Orca's orchestration too, whose terminal has a `parentPaneKey`).
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
 #[serde(rename_all = "camelCase")]
 pub struct OrcaRow {
-    /// Which AI it is: the agent's `agentType` (`claude`, `codex`, `antigravity` and so on); `None` when Orca gave none. Only `claude` is a Claude session; every other value, and none, is another agent (A-8).
+    /// Only `claude` is a Claude session; every other value, and none, is another agent (A-8).
     #[cfg_attr(test, ts(optional = nullable))]
     pub agent: Option<String>,
     pub group: OrcaGroup,
     pub repo: String,
     pub branch: String,
-    /// The one line of the row: the first line of the conversation's name, else of the prompt, the task, or the title of the pane's terminal; only what the owner or Claude wrote, never a message of the harness, data or the output of a process.
+    /// Only what the owner or Claude wrote, never a message of the harness, data or the output of a process.
     pub line: String,
-    /// The first line of the newer of the agent's prompt and its last answer (the one `answer_is_newer` picks), which the list shows in place of the line; `None` when the newer one has no text, or is data, the output of a process or a message of the harness (the list then shows the line).
+    /// Data, the output of a process and a message of the harness are never taken (`None`): the list shows the line then.
     pub latest: Option<String>,
-    /// The first line of the agent's conversation name (`conversationName`: the name `claude -n` gave a teammate, else the name Claude gave the session), read as `first_text_line` says; `None` when it has no text, or is data, the output of a process or a message of the harness. The tab of a session shows it above the project's name (A-57).
+    /// Read as `first_text_line` says: data, the output of a process and a message of the harness are never taken. The tab of a session shows it above the project's name (A-57).
     #[cfg_attr(test, ts(optional = nullable))]
     pub conversation: Option<String>,
-    /// The first line of the agent's last prompt (`prompt`), read as `first_text_line` says; `None` when it has no text, or is data, the output of a process or a message of the harness. It is the prompt whether or not the answer is newer.
+    /// The prompt whether or not the answer is newer.
     #[cfg_attr(test, ts(optional = nullable))]
     pub prompt_line: Option<String>,
-    /// The first line of the agent's last answer (`lastAssistantMessage`), read as `first_text_line` says; `None` when it has no text, or is data, the output of a process or a message of the harness. It is the answer whether or not the prompt is newer.
+    /// The answer whether or not the prompt is newer.
     #[cfg_attr(test, ts(optional = nullable))]
     pub answer_line: Option<String>,
-    /// How many of the agent's subagents are at work (A-8); 0 when it has none.
     pub subagents: u32,
-    /// The subagents at work, each with its name and what it does (A-8), in the order Orca lists them; `None` when none works (`subagents` is their number).
     #[cfg_attr(test, ts(optional = nullable))]
     pub subagent_list: Option<Vec<OrcaSubagent>>,
-    /// The command of the shell the agent is running (A-8): `Some` while its last tool is `Bash` and its main agent works (the command's first line, empty when Orca gave none); `None` otherwise.
     #[cfg_attr(test, ts(optional = nullable))]
     pub shell: Option<String>,
     /// When the state began for a running or waiting agent, when it last changed for a done one (epoch milliseconds, 0 when unknown).
     #[cfg_attr(test, ts(type = "number"))]
     pub at_ms: i64,
-    /// The terminal that takes a send; `None` when it was not found (the row can be read but takes no post).
+    /// `None` when it was not found: the row can be read but takes no post.
     pub handle: Option<String>,
-    /// The agent's pane (`{tabId}:{leafId}`), which names its tab (A-12); `None` when the agent has none.
     pub pane_key: Option<String>,
-    /// The worktree's path.
     pub path: String,
-    /// The icon of the row (A-8).
     pub status: OrcaStatus,
-    /// The project the row belongs to (`OrcaProject::key`); empty when its worktree has none.
     pub project_key: String,
-    /// Where it is: `None` for this machine, else the name of the saved environment.
     #[cfg_attr(test, ts(optional = nullable))]
     pub environment: Option<String>,
 }
@@ -153,34 +137,26 @@ pub struct OrcaRow {
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
 #[serde(rename_all = "camelCase")]
 pub struct OrcaStarted {
-    /// The agent's pane (`{tabId}:{leafId}`), which names its tab (A-12).
     pub pane_key: Option<String>,
-    /// The terminal that takes the next send.
     pub handle: Option<String>,
 }
 
-/// An AI CLI that `orca agent installed` lists for a place (A-16): the one that can be started there.
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
 #[serde(rename_all = "camelCase")]
 pub struct OrcaAgent {
-    /// The id `orca agent launch --agent` takes (`check_agent_id`).
     pub id: String,
-    /// The name the list shows; the id when Orca gives none.
     pub name: String,
-    /// Whether Orca marks it as its default.
     pub default: bool,
 }
 
-/// Where a handoff goes (A-9): a new session in a worktree.
 #[derive(Deserialize, Debug, Clone, PartialEq)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum OrcaDestination {
     New { path: String },
 }
 
-/// A file path printed as text in an Orca terminal, resolved against its worktree (A-8, #1758).
 #[derive(Serialize, Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -192,7 +168,6 @@ pub enum OrcaTermPath {
     Outside { path: String, html: bool },
 }
 
-/// A terminal of Orca that runs no Claude (a shell, or another agent), in a worktree that is listed (A-8). The screen shows it as a tab and mirrors it.
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -202,16 +177,13 @@ pub struct OrcaTerminal {
     pub title: String,
     pub branch: String,
     pub project_key: String,
-    /// The worktree's path, where an image dropped on the terminal is put (A-10).
     pub path: String,
     /// Orca says the terminal ended (`ended_of`): the screen draws it as ended and types nothing into it.
     pub ended: bool,
-    /// Where it is: `None` for this machine, else the name of the saved environment.
     #[cfg_attr(test, ts(optional = nullable))]
     pub environment: Option<String>,
 }
 
-/// A row of the project list (A-8): a repository of this machine or of a saved environment (`key` is its id).
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -219,19 +191,16 @@ pub struct OrcaTerminal {
 pub struct OrcaProject {
     pub key: String,
     pub name: String,
-    /// The highest rank among its worktrees' status (`worktree_rank`: the agents with a live pty and no `parentPaneKey`, a launched child's state left out) and its plain terminals.
+    /// A launched child's state is left out (`worktree_rank`: the agents with a live pty and no `parentPaneKey`).
     pub status: OrcaStatus,
-    /// Claude rows plus plain terminals.
     pub sessions: u32,
-    /// The last activity (epoch milliseconds, 0 when unknown); the list is newest first.
+    /// Epoch milliseconds, 0 when unknown.
     #[cfg_attr(test, ts(type = "number"))]
     pub at_ms: i64,
-    /// Where it is: `None` for this machine, else the name of the saved environment.
     #[cfg_attr(test, ts(optional = nullable))]
     pub environment: Option<String>,
 }
 
-/// A worktree a launch can start an agent or a terminal in.
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -239,24 +208,20 @@ pub struct OrcaProject {
 pub struct OrcaWorktree {
     pub path: String,
     pub repo: String,
-    /// Orca's name of the worktree (`displayName`): it is fixed when the worktree is made with a name, so it can differ from the git branch.
+    /// Orca's `displayName`: it is fixed when the worktree is made with a name, so it can differ from the git branch.
     pub branch: String,
-    /// The git branch the worktree is on (`branch` of `orca worktree ps` without `refs/heads/`; empty when it is detached or not given), which the heading of the file pane makes a button (A-25).
+    /// `branch` of `orca worktree ps` without `refs/heads/`; empty when it is detached or not given.
     pub git_branch: String,
-    /// The project the worktree belongs to (`OrcaProject::key`; empty when it has none), which the plus of the work pane narrows the worktrees by (A-16).
     pub project_key: String,
-    /// Whether it is the repository's own folder (`isMainWorktree` of Orca), which the file pane shows for a project with no tab (A-18).
     pub is_main: bool,
-    /// The icon of its row in the project list (A-8): the highest rank among the worktree's own status (`worktree_status`) and its agents' (with a live pty and no `parentPaneKey`: a launched child's state is in no icon), as a project takes it (`projects_of`); a worktree that holds only a launched child's terminal is idle.
+    /// A launched child's state is in no icon: only the agents with a live pty and no `parentPaneKey` rank, as a project takes them (`projects_of`); a worktree that holds only a launched child's terminal is idle.
     pub status: OrcaStatus,
-    /// Whether Orca archived it (`isArchived`): the project list draws no row for it (A-8), and a launch can still name it.
+    /// The project list draws no row for it, and a launch can still name it (A-8).
     pub archived: bool,
-    /// Where it is: `None` for this machine, else the name of the saved environment.
     #[cfg_attr(test, ts(optional = nullable))]
     pub environment: Option<String>,
 }
 
-/// Where an item of a list is (A-6): `None` for this machine, else the name of a saved environment. A list read from a target says it of every item.
 pub trait Placed {
     fn place(&mut self) -> &mut Option<String>;
 }
@@ -273,7 +238,6 @@ macro_rules! placed {
 
 placed!(OrcaRow, OrcaTerminal, OrcaProject, OrcaWorktree);
 
-/// Puts every item of `items` in `environment` (`None`: this machine).
 pub fn place_in<T: Placed>(items: &mut [T], environment: Option<&str>) {
     for item in items {
         *item.place() = environment.map(str::to_owned);
@@ -285,14 +249,12 @@ pub fn place_in<T: Placed>(items: &mut [T], environment: Option<&str>) {
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
 #[serde(rename_all = "lowercase")]
 pub enum OrcaState {
-    /// No `orca` was found.
     Missing,
     Ready,
-    /// The CLI ran, but a read failed (`message` says why).
     Failed,
 }
 
-/// What the screen draws. `target` is the saved environment's name, `None` for this machine; `environments` are the saved ones, listed even when a read failed.
+/// The saved environments are listed even when a read failed.
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -301,21 +263,17 @@ pub struct OrcaOverview {
     pub message: String,
     pub target: Option<String>,
     pub environments: Vec<String>,
-    /// Newest first.
     pub rows: Vec<OrcaRow>,
     pub worktrees: Vec<OrcaWorktree>,
-    /// The repositories of this machine (A-8), newest activity first.
     pub projects: Vec<OrcaProject>,
-    /// The plain terminals (A-8).
     pub terminals: Vec<OrcaTerminal>,
     /// Whether this read says what the target and the environments are. A poll of the screen or of the badge does not read them, and a failed `environment list` cannot: the screen then keeps the ones it had.
     pub known: bool,
-    /// This machine's lists, read at the same time when `target` is a saved environment (`None` when `target` is this machine, whose lists are the ones above). Its state is its own: a failed read of one side does not stop the other. Every item of it has no `environment`, and every item above has the target's name.
+    /// Its state is its own: a failed read of one side does not stop the other. Every item of it has no `environment`, and every item above has the target's name.
     #[cfg_attr(test, ts(optional = nullable))]
     pub local: Option<OrcaLocal>,
 }
 
-/// This machine's lists beside a saved environment's, with the state of their own read.
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -357,7 +315,6 @@ impl OrcaOverview {
         }
     }
 
-    /// Adds this machine's read beside the target's, which stays as it is.
     fn with_local(self, local: Self) -> Self {
         Self {
             local: Some(local.into()),
@@ -376,11 +333,8 @@ pub enum OrcaScope {
     Badge,
 }
 
-// ---- the CLI's JSON ----
-
 pub use tsunagiai_orca_fs::text_of;
 
-/// The first line of `text` that is not blank, cut to `LINE_LIMIT` characters.
 pub fn first_line(text: &str) -> Option<String> {
     text.lines()
         .map(str::trim)
@@ -394,7 +348,6 @@ pub fn ms_of(value: &Value, key: &str) -> i64 {
     value[key].as_f64().map_or(0, |ms| ms as i64)
 }
 
-/// The group an agent state belongs to: `waiting`, `blocked` and `permission` need the user, `done` is finished, anything else (also a state not known yet) runs.
 fn group_of(state: &str) -> OrcaGroup {
     match state {
         "waiting" | "blocked" | "permission" => OrcaGroup::Waiting,
@@ -403,7 +356,6 @@ fn group_of(state: &str) -> OrcaGroup {
     }
 }
 
-/// A terminal title without the status mark Claude Code puts in front of it: a first character that is no letter or digit, followed by a space, is taken off with the spaces after it, once.
 fn without_status_mark(title: &str) -> &str {
     let mut chars = title.chars();
     match (chars.next(), chars.next()) {
@@ -414,8 +366,6 @@ fn without_status_mark(title: &str) -> &str {
     }
 }
 
-/// The length of the XML tag (`<name …>`, `</name>` or `<name/>`) that `s` starts with, or `None` when it starts with none.
-/// The name begins with an ASCII letter, holds letters, digits, `-`, `_` and `.` (no `:`, so `<https://…>` is none) and is followed by a blank, `/` or `>`; a `>` inside a quoted value does not end the tag, and a tag that is never closed is none.
 fn tag_len(s: &str) -> Option<usize> {
     let body = s.strip_prefix('<')?;
     let name = body.strip_prefix('/').unwrap_or(body);
@@ -451,7 +401,6 @@ fn without_tags(line: &str) -> String {
         out.push_str(&rest[..start]);
         let after = &rest[start..];
         if let Some(inner) = after.strip_prefix('`') {
-            // A span runs to the next backtick; with none, the backtick is only a character.
             let end = inner.find('`').map_or(1, |i| i + 2);
             out.push_str(&after[..end]);
             rest = &after[end..];
@@ -474,7 +423,6 @@ fn without_tags(line: &str) -> String {
     out
 }
 
-/// The lines of `text` that still have text once their tags are taken off.
 fn text_lines(text: &str) -> impl Iterator<Item = String> + '_ {
     text.lines()
         .map(|l| l.trim().chars().take(LINE_READ_LIMIT).collect::<String>())
@@ -518,7 +466,6 @@ fn harness_element_len(s: &str, at_line_start: bool) -> Option<usize> {
     })
 }
 
-/// `text` without its harness elements (`HARNESS_ELEMENTS`, with what they hold); what is between a pair of backticks stays as it is, as in `without_tags`.
 fn without_harness_elements(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
@@ -550,9 +497,7 @@ fn is_process_output(line: &str) -> bool {
     line.starts_with("[stderr]") || line.starts_with("[stdout]")
 }
 
-/// The first line of `text` that the owner or Claude wrote, cut to `LINE_LIMIT` characters: `text` without its harness elements (`HARNESS_ELEMENTS`) and then without its XML tags, the first line that still has text.
-/// `None` when nothing is left, or when what is left opens as data or as the output of a process (`is_pasted_data`, `is_process_output`; the first three lines are read, so that an object over several lines is found).
-/// Only the first `LINE_READ_LIMIT` characters are read.
+/// The first three lines are read for `is_pasted_data` and `is_process_output`, so that an object over several lines is found. Only the first `LINE_READ_LIMIT` characters are read.
 pub fn first_text_line(text: &str) -> Option<String> {
     let read = text
         .char_indices()
@@ -567,13 +512,11 @@ pub fn first_text_line(text: &str) -> Option<String> {
     Some(first.chars().take(LINE_LIMIT).collect())
 }
 
-/// What follows a quoted string at the start of `s` (the string holds no quote inside).
 fn after_string(s: &str) -> Option<&str> {
     let s = s.strip_prefix('"')?;
     Some(&s[s.find('"')? + 1..])
 }
 
-/// What follows an unquoted key at the start of `s`: an ASCII letter, `_` or `$`, then ASCII letters, digits, `_` and `$`.
 fn after_bare_key(s: &str) -> Option<&str> {
     let is_name = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '$';
     if !s
@@ -612,7 +555,6 @@ fn is_pasted_data(text: &str) -> bool {
     })
 }
 
-/// The text of a row's line: the first line of the conversation's name, else of the prompt, the task's title, or the title of the pane's terminal without its status mark (`first_text_line`: only what the owner or Claude wrote, never a message of the harness, data or the output of a process).
 /// The prompt of Orca is the last message sent to Claude, so it is a message of the harness (an `<event>` that holds a result) whenever one came after the owner's question: then the next one is taken, and the conversation's name, which Claude gave to the question, comes first.
 fn line_of(agent: &Value, terminal_title: Option<&str>) -> String {
     text_of(agent, "conversationName")
@@ -662,7 +604,6 @@ fn agent_status(agent: &Value) -> OrcaStatus {
     }
 }
 
-/// The icon of a worktree: `sidebarStatus`, else `status`; one not known is idle.
 fn worktree_status(worktree: &Value) -> OrcaStatus {
     let word = text_of(worktree, "sidebarStatus")
         .or_else(|| text_of(worktree, "status"))
@@ -670,8 +611,7 @@ fn worktree_status(worktree: &Value) -> OrcaStatus {
     status_of(word, OrcaStatus::Idle)
 }
 
-/// The icon of a worktree's row in the project list (A-8): the highest rank among the worktree's own status and its agents' (with a live pty, and not a dispatched child's: Orca gives the terminal of a Dispatch the dispatching pane as its `parentPaneKey`, so its state is in no icon, A-8; `rows_of` keeps its row for the count of the sidebar button).
-/// Orca's own status of a worktree follows every agent in it, so when any live agent has a `parentPaneKey`, `worktree_status` is left out and only the live top-level agents rank the worktree (a worktree with no live top-level agent is then idle, whatever its own status says).
+/// A dispatched child's terminal has the dispatching pane as its `parentPaneKey` in Orca, so its state is in no icon (A-8); `rows_of` keeps its row for the count of the sidebar button.
 fn worktree_rank(worktree: &Value) -> OrcaStatus {
     let mut has_live_child = false;
     let mut top_status = OrcaStatus::Idle;
@@ -696,12 +636,10 @@ fn worktree_rank(worktree: &Value) -> OrcaStatus {
 
 const LOCAL_HOST: &str = "local";
 
-/// The id of the host a worktree is on; one with none is this machine's.
 fn host_of(worktree: &Value) -> &str {
     text_of(worktree, "hostId").unwrap_or(LOCAL_HOST)
 }
 
-/// The project a worktree belongs to: its repository on this machine, `ssh:{id}` on an SSH host (which no list draws); `None` when a repository has no id.
 fn project_key_of(worktree: &Value) -> Option<String> {
     match host_of(worktree) {
         LOCAL_HOST => text_of(worktree, "repoId").map(str::to_owned),
@@ -721,7 +659,7 @@ pub fn plain_line(text: &str) -> String {
         .to_owned()
 }
 
-/// The subagents of an agent that are at work: the items of its `subagents` whose `state` is `working`, with the name (`agentType`) and the task (`description`) Orca gave (A-8). Orca lists them only while they run; an absent or malformed list gives none.
+/// Orca lists them only while they run; an absent or malformed list gives none.
 fn working_subagents(agent: &Value) -> Vec<OrcaSubagent> {
     agent["subagents"]
         .as_array()
@@ -737,9 +675,6 @@ fn working_subagents(agent: &Value) -> Vec<OrcaSubagent> {
         .collect()
 }
 
-/// The command of the shell an agent is running, for the badge of its row (A-8): `Some` only when its last tool (`toolName`) is `Bash` and its `mainAgent.state` is `working`.
-/// Orca keeps the last tool after it ended, and while only the subagents work (`mainAgent.state` is `done`) the last `Bash` stays, so the main agent must be at work for the shell to be running.
-/// The command is the first line of `toolInput` (a string, or an object with a string `command`), cut to `LINE_LIMIT` characters, its control characters replaced by spaces: it is text from outside, shown as the `title` of the badge. Empty when Orca gave none.
 fn running_shell(agent: &Value) -> Option<String> {
     if agent["toolName"] != "Bash" || agent["mainAgent"]["state"] != "working" {
         return None;
@@ -749,8 +684,7 @@ fn running_shell(agent: &Value) -> Option<String> {
     Some(command.map(plain_line).unwrap_or_default())
 }
 
-/// The rows of `orca worktree ps` (`ps`, its `result`) with the terminals of `orca terminal list` (`terminals`, its `result`): the agents of a live terminal (a launched child's included), whatever AI each is (`OrcaRow::agent`), newest first. The worktrees of an SSH host have no row (A-6 counts none of their sessions).
-/// A field that is absent or of another type is left out, not an error.
+/// The worktrees of an SSH host have no row (A-6 counts none of their sessions). A field that is absent or of another type is left out, not an error.
 pub fn rows_of(ps: &Value, terminals: &Value) -> Vec<OrcaRow> {
     // The pane of an agent is "{tabId}:{leafId}" of its terminal. A terminal that lost its tab is orphaned and still runs:
     // its ids are made up from the pty, and the pane it had is `recordedPaneKey`. Only one Orca says is Claude's is used, and not when two recorded the same pane,
@@ -845,7 +779,6 @@ pub fn rows_of(ps: &Value, terminals: &Value) -> Vec<OrcaRow> {
     rows.into_iter().map(|(_, row)| row).collect()
 }
 
-/// The git branch of a worktree of `orca worktree ps`: its `branch` (`refs/heads/{name}`) without the prefix; empty for a detached HEAD, a missing `branch` or a ref that is not a local branch.
 pub fn git_branch_of(worktree: &Value) -> String {
     text_of(worktree, "branch")
         .and_then(|b| b.strip_prefix("refs/heads/"))
@@ -853,7 +786,6 @@ pub fn git_branch_of(worktree: &Value) -> String {
         .to_owned()
 }
 
-/// Every worktree of `orca worktree ps` (its `result`) that has a path, in the CLI's order.
 pub fn worktrees_of(ps: &Value) -> Vec<OrcaWorktree> {
     ps["worktrees"]
         .as_array()
@@ -875,7 +807,7 @@ pub fn worktrees_of(ps: &Value) -> Vec<OrcaWorktree> {
         .collect()
 }
 
-/// The `hostId` Orca names for the worktree at `path` in `orca worktree ps` (its `result`), and its project key (`project_key_of`, empty when a repository has no id); `None` when the worktree or its `hostId` is absent (A-10 sends a file there, and Orca wants this id with it).
+/// Orca wants the `hostId` with a file sent to the worktree (A-10); `None` when the worktree or its `hostId` is absent.
 fn confirmed_of(ps: &Value, path: &str) -> Option<(String, String)> {
     let worktree = ps["worktrees"]
         .as_array()
@@ -886,7 +818,6 @@ fn confirmed_of(ps: &Value, path: &str) -> Option<(String, String)> {
     Some((host_id, project_key_of(worktree).unwrap_or_default()))
 }
 
-/// The worktrees that count in the project list: not archived, with a path and a project, and not on an SSH host.
 fn live_worktrees(ps: &Value) -> impl Iterator<Item = (&Value, String)> {
     ps["worktrees"]
         .as_array()
@@ -898,15 +829,13 @@ fn live_worktrees(ps: &Value) -> impl Iterator<Item = (&Value, String)> {
         .filter_map(|w| Some((w, project_key_of(w)?)))
 }
 
-/// Whether a terminal of `terminal list` (or the one the stream built in its shape) ended (A-8): Orca gives it an `exitCause`, or says it is neither `connected` nor `writable` (`buildTerminalSummary`, Orca 1.4.266).
-/// A field that is absent is not `false`, so a terminal of a list that has neither field is live.
+/// Orca gives an ended terminal an `exitCause`, or says it is neither `connected` nor `writable` (`buildTerminalSummary`, Orca 1.4.266). A field that is absent is not `false`, so a terminal of a list that has neither field is live.
 fn ended_of(terminal: &Value) -> bool {
     !terminal["exitCause"].is_null()
         || (terminal["connected"] == false && terminal["writable"] == false)
 }
 
-/// The plain terminals of `orca terminal list` (`terminals`, its `result`): every terminal that no row of the same read holds (`rows`, from `rows_of` of the same two documents; a shell, or an agent that has no row yet), still attached to its tab,
-/// in a worktree of `ps` that is listed. The floating terminal has no worktree path and is left out. A terminal that ended stays in the list, as ended (`ended_of`), until its tab is closed.
+/// The floating terminal has no worktree path and is left out. A terminal that ended stays in the list, as ended (`ended_of`), until its tab is closed.
 /// The kind is the one `rows_of` gives, never `agentIdentity`: Orca takes that from the process or the title before `worktree ps` has the agent, so a terminal would be in neither list for a moment.
 pub fn plain_terminals_of(ps: &Value, terminals: &Value, rows: &[OrcaRow]) -> Vec<OrcaTerminal> {
     let worktrees: Vec<(&Value, String)> = live_worktrees(ps).collect();
@@ -939,8 +868,7 @@ pub fn plain_terminals_of(ps: &Value, terminals: &Value, rows: &[OrcaRow]) -> Ve
         .collect()
 }
 
-/// The project list from `ps` (its `result`), the rows and the plain terminals: the repositories (the working ones first, then the rest, each newest activity first). The worktrees of an SSH host make no project.
-/// A project has the highest rank among its worktrees' status (`worktree_rank`: the agents with a live pty and no `parentPaneKey`) and its plain terminals that have not ended (a green dot), and as sessions its rows and all its plain terminals.
+/// The worktrees of an SSH host make no project.
 pub fn projects_of(ps: &Value, rows: &[OrcaRow], plain: &[OrcaTerminal]) -> Vec<OrcaProject> {
     let mut projects: Vec<OrcaProject> = Vec::new();
     for (worktree, key) in live_worktrees(ps) {
@@ -978,7 +906,7 @@ pub fn projects_of(ps: &Value, rows: &[OrcaRow], plain: &[OrcaTerminal]) -> Vec<
     projects
 }
 
-/// The lines of a screen read (`orca terminal read --screen` or `terminal.read` with `screen: true`; its `result`): `terminal.tail`, an array of lines with no colors.
+/// `terminal.tail` is an array of lines with no colors.
 pub fn screen_lines_of(result: &Value) -> Vec<String> {
     result["terminal"]["tail"]
         .as_array()
@@ -988,12 +916,12 @@ pub fn screen_lines_of(result: &Value) -> Vec<String> {
         .collect()
 }
 
-/// The params of `terminal.read` for the screen: what `orca terminal read --screen` sends (`screen: true`), so the lines are the rendered screen and not the accumulated output.
+/// `screen: true`, as `orca terminal read --screen` sends, so the lines are the rendered screen and not the accumulated output.
 fn screen_params(handle: &str) -> Value {
     serde_json::json!({"terminal": handle, "screen": true})
 }
 
-/// The lines of a `terminal.read` answered over the socket. An Orca that ignores `screen` answers the accumulated output with no `source`, which the CLI refuses to present as a screen (`incompatible_runtime`), and so does this.
+/// An Orca that ignores `screen` answers the accumulated output with no `source`, which the CLI refuses to present as a screen (`incompatible_runtime`), and so does this.
 fn screen_of(result: &Value) -> Result<Vec<String>, String> {
     if result["terminal"]["source"].is_null() {
         return Err("この Orca は画面の読みに対応していません。Orca を更新してください".into());
@@ -1001,18 +929,16 @@ fn screen_of(result: &Value) -> Result<Vec<String>, String> {
     Ok(screen_lines_of(result))
 }
 
-/// Whether the CLI's output is the error `code`.
 fn is_error(out: &str, code: &str) -> bool {
     serde_json::from_str::<Value>(out.trim())
         .is_ok_and(|doc| doc["ok"] == false && doc["error"]["code"] == code)
 }
 
-/// Whether the CLI's output is the `terminal_handle_stale` error. Orca answers it for a terminal that runs as well as for one that is gone, so it is no proof of a closed terminal.
+/// Orca answers it for a terminal that runs as well as for one that is gone, so it is no proof of a closed terminal.
 fn is_stale(out: &str) -> bool {
     is_error(out, "terminal_handle_stale")
 }
 
-/// The session a launch started (A-6): the terminal `orca terminal create` made, its handle and its pane (`created_of`, `created_pane_key_of`), each `None` when the reply lacks it.
 fn launched_of(result: &Value) -> OrcaStarted {
     OrcaStarted {
         pane_key: created_pane_key_of(result),
@@ -1020,7 +946,7 @@ fn launched_of(result: &Value) -> OrcaStarted {
     }
 }
 
-/// The terminal `orca terminal create` made (A-16): `result.terminal.handle`. A-16 finds its tab by the handle alone, so `pane_key` is `None` here although Orca 1.4.259 names the pane too (`created_pane_key_of`).
+/// A-16 finds its tab by the handle alone, so `pane_key` is `None` here although Orca 1.4.259 names the pane too (`created_pane_key_of`).
 pub fn created_of(result: &Value) -> OrcaStarted {
     OrcaStarted {
         pane_key: None,
@@ -1030,14 +956,12 @@ pub fn created_of(result: &Value) -> OrcaStarted {
     }
 }
 
-/// The pane of the terminal `orca terminal create` made: `result.terminal.paneKey` (`{tabId}:{leafId}`, the `paneKey` of its agent in `orca worktree ps`), `None` when the reply lacks it or holds it in a shape that is not a pane key.
 pub fn created_pane_key_of(result: &Value) -> Option<String> {
     text_of(&result["terminal"], "paneKey")
         .filter(|k| check_pane_key(k).is_ok())
         .map(str::to_owned)
 }
 
-/// The AI CLIs of `orca agent installed` (its `result`): an entry whose id is not in the shape of `check_agent_id` is dropped, and a name it lacks is its id.
 pub fn agents_of(result: &Value) -> Vec<OrcaAgent> {
     result["agents"]
         .as_array()
@@ -1054,7 +978,7 @@ pub fn agents_of(result: &Value) -> Vec<OrcaAgent> {
         .collect()
 }
 
-/// The terminal `orca agent launch --surface terminal` started: `result.outcome` `handle` and `paneKey`, each `None` when the reply lacks it or holds it in a shape that is not one. A chat session (`kind` `structured`) has no terminal to follow, so it is none.
+/// A chat session (`kind` `structured`) has no terminal to follow, so it is none.
 pub fn agent_started_of(result: &Value) -> OrcaStarted {
     let outcome = &result["outcome"];
     if outcome["kind"] == "structured" {
@@ -1070,7 +994,6 @@ pub fn agent_started_of(result: &Value) -> OrcaStarted {
     }
 }
 
-/// The path of the worktree `orca worktree create` made: `result.worktree.path`, which must be an absolute path.
 pub fn created_worktree_path_of(result: &Value) -> Result<String, String> {
     text_of(&result["worktree"], "path")
         .filter(|path| check_path(path).is_ok())
@@ -1078,7 +1001,7 @@ pub fn created_worktree_path_of(result: &Value) -> Result<String, String> {
         .ok_or_else(|| "Orca が新しい worktree の場所を答えませんでした".into())
 }
 
-/// The `result` of the CLI's JSON (`{ok, result, error: {code, message}}`), or the error's message. The exit code is not looked at: a failure prints JSON too.
+/// The exit code is not looked at: a failure prints JSON too.
 fn parse_output(out: &str) -> Result<Value, String> {
     let out = out.trim();
     if out.is_empty() {
@@ -1095,9 +1018,6 @@ fn parse_output(out: &str) -> Result<Value, String> {
         .to_owned())
 }
 
-// ---- the target ----
-
-/// The Orca the screen talks to: this machine's, or a saved environment (a paired server).
 #[derive(Deserialize, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 enum Target {
@@ -1105,7 +1025,6 @@ enum Target {
     Environment { name: String },
 }
 
-/// What the settings file holds: no file yet, a file that cannot be used, or a target.
 #[derive(Clone, Debug, PartialEq)]
 enum Saved {
     Nothing,
@@ -1113,7 +1032,6 @@ enum Saved {
     Target(Target),
 }
 
-/// The target a settings file holds; a file that does not say one is `Unusable`.
 fn parse_target(text: &str) -> Saved {
     serde_json::from_str(text).map_or(Saved::Unusable, Saved::Target)
 }
@@ -1126,7 +1044,6 @@ fn load_target(dir: &Path) -> Saved {
     }
 }
 
-/// The environment to talk to (`None`: this machine). Only when no file was saved yet the first saved environment is used, else this machine.
 /// A saved environment that is no longer listed, or a file that cannot be used while an environment is saved, is an error: the target never changes by itself, and the owner corrects the file.
 fn resolve_target(saved: &Saved, environments: &[String]) -> Result<Option<String>, String> {
     let lost = || Err("保存した接続先が見つかりません".to_owned());
@@ -1143,15 +1060,12 @@ fn resolve_target(saved: &Saved, environments: &[String]) -> Result<Option<Strin
     }
 }
 
-/// The name of the environment a settings file holds, for the label of a failed read.
 fn saved_name(saved: &Saved) -> Option<String> {
     match saved {
         Saved::Target(Target::Environment { name }) => Some(name.clone()),
         _ => None,
     }
 }
-
-// ---- validation ----
 
 fn check_text(text: &str) -> Result<(), String> {
     if text.trim().is_empty() {
@@ -1224,7 +1138,7 @@ pub fn check_path(path: &str) -> Result<(), String> {
     }
 }
 
-/// The folder of a project to add: not empty, with no NUL (an argument cannot hold one), at most `PROJECT_PATH_LIMIT` characters, and absolute (on a saved environment it is the path on that server, which the CLI documents as absolute too).
+/// An argument cannot hold a NUL; on a saved environment the path is on that server, which the CLI documents as absolute too.
 fn check_project_path(path: &str) -> Result<(), String> {
     if path.trim().is_empty() {
         return Err("フォルダを選んでください".into());
@@ -1243,7 +1157,6 @@ fn check_project_path(path: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// The handle must belong to a row of the list read just now (an agent of a live terminal), or the terminal is gone.
 fn check_session(rows: &[OrcaRow], handle: &str) -> Result<(), String> {
     if rows.iter().any(|r| r.handle.as_deref() == Some(handle)) {
         Ok(())
@@ -1252,7 +1165,7 @@ fn check_session(rows: &[OrcaRow], handle: &str) -> Result<(), String> {
     }
 }
 
-/// Keys typed into a terminal: control bytes and blanks are the point, but not a NUL (an argument cannot hold one) or more than `TEXT_LIMIT` characters.
+/// Control bytes and blanks are the point, but not a NUL (an argument cannot hold one).
 pub fn check_keys(text: &str) -> Result<(), String> {
     if text.is_empty() {
         return Err("入力がありません".into());
@@ -1266,7 +1179,6 @@ pub fn check_keys(text: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// The handle must belong to a terminal of the list read just now: a Claude session's or a plain one.
 fn check_terminal(
     rows: &[OrcaRow],
     terminals: &[OrcaTerminal],
@@ -1281,7 +1193,6 @@ fn check_terminal(
     }
 }
 
-/// The path must be a worktree of the list read just now.
 fn check_worktree(worktrees: &[OrcaWorktree], path: &str) -> Result<(), String> {
     if worktrees.iter().any(|w| w.path == path) {
         Ok(())
@@ -1290,7 +1201,6 @@ fn check_worktree(worktrees: &[OrcaWorktree], path: &str) -> Result<(), String> 
     }
 }
 
-/// The project of a new worktree must be a repository of this machine or the saved environment in the list read just now.
 fn check_project(ps: &Value, project: &str) -> Result<(), String> {
     if live_worktrees(ps).any(|(_, key)| key == project) {
         Ok(())
@@ -1299,7 +1209,7 @@ fn check_project(ps: &Value, project: &str) -> Result<(), String> {
     }
 }
 
-/// The name of a new worktree, trimmed: one line with no control character, no path separator, not `.` or `..`, and not starting with `-` (an option).
+/// A name starting with `-` would be read as an option.
 pub fn check_worktree_name(name: &str) -> Result<&str, String> {
     let name = name.trim();
     if name.is_empty() {
@@ -1316,7 +1226,6 @@ pub fn check_worktree_name(name: &str) -> Result<&str, String> {
     Ok(name)
 }
 
-/// The branch of a new worktree (`--branch`) or the ref it starts from (`--base-branch`), trimmed; `None` when not given or blank. `label` opens the error.
 /// The rules are `git check-ref-format`'s: no space, control character or `~ ^ : ? * [ \\`, no zero-width, bidirectional or tag character (the ones `orca_handoff` takes out of a card), no `..` or `@{`, not `@` alone, no `//`, no component starting with `.` or ending with `.lock`, and no `/` or `.` at the end, and a value starting with `-` is refused as an option.
 pub fn check_ref<'a>(label: &str, value: Option<&'a str>) -> Result<Option<&'a str>, String> {
     let Some(value) = value.map(str::trim).filter(|v| !v.is_empty()) else {
@@ -1339,10 +1248,9 @@ pub fn check_ref<'a>(label: &str, value: Option<&'a str>) -> Result<Option<&'a s
     Ok(Some(value))
 }
 
-/// The levels that `claude --effort` takes (A-59, #2031).
 pub const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 
-/// The level of `claude --effort` that `effort` names, as the fixed word of `EFFORTS`, so that nothing else reaches the command line.
+/// Fixed words of `EFFORTS`, so that nothing else reaches the command line.
 pub fn check_effort(effort: &str) -> Result<&'static str, String> {
     EFFORTS
         .iter()
@@ -1351,7 +1259,7 @@ pub fn check_effort(effort: &str) -> Result<&'static str, String> {
         .ok_or_else(|| "effort は low、medium、high、xhigh、max のどれかにしてください".into())
 }
 
-/// A send the terminal did not take (`result.send.accepted` false) is a failure although the CLI answered `ok`.
+/// The CLI answers `ok` for a send the terminal did not take (`result.send.accepted` false), which is a failure.
 pub fn check_accepted(result: &Value) -> Result<(), String> {
     if result["send"]["accepted"] == false {
         Err("Orca が指示を受け付けませんでした".into())
@@ -1368,13 +1276,11 @@ fn check_environment(name: &str, environments: &[String]) -> Result<(), String> 
     }
 }
 
-// ---- the arguments ----
-
 pub fn args_of(args: &[&str]) -> Vec<String> {
     args.iter().map(|a| (*a).to_owned()).collect()
 }
 
-/// `--environment=NAME` after the command's own arguments, in the `=` form so a name is never read as another option.
+/// The `=` form, so a name is never read as another option.
 pub fn with_environment(mut args: Vec<String>, environment: Option<&str>) -> Vec<String> {
     if let Some(name) = environment {
         args.push(format!("--environment={name}"));
@@ -1400,7 +1306,7 @@ fn send_args(handle: &str, text: &str, environment: Option<&str>) -> Vec<String>
     with_environment(args, environment)
 }
 
-/// Closes the terminal's tab; Orca stops what runs in it.
+/// Orca stops what runs in the terminal when its tab is closed.
 fn close_args(handle: &str, environment: Option<&str>) -> Vec<String> {
     with_environment(
         args_of(&["terminal", "close", "--terminal", handle, "--tab", "--json"]),
@@ -1423,14 +1329,13 @@ fn is_tab_not_found(out: &str) -> bool {
             .is_ok_and(|doc| doc["ok"] == false && doc["error"]["message"] == "tab_not_found")
 }
 
-/// What the answer of the close of a tab decides: it is done, or the terminal is closed again with no `--tab`.
 #[derive(Debug, PartialEq)]
 enum AfterTabClose {
     Done,
     CloseAgain,
 }
 
-/// Reads the answer of `orca terminal close --tab`: `terminal_handle_stale` is closed again with no `--tab`, and so is `tab_not_found`, which Orca 1.4.266 answers when the tab of a terminal that ended is closed (the close with no `--tab` closes that tab, or its pane), and a saved server answers it as the `message` of a `runtime_error` (`is_tab_not_found`). Any other failure is its message.
+/// `terminal_handle_stale` and `tab_not_found` are closed again with no `--tab`: Orca 1.4.266 answers `tab_not_found` when the tab of a terminal that ended is closed (the close with no `--tab` closes that tab, or its pane), and a saved server answers it as the `message` of a `runtime_error` (`is_tab_not_found`).
 fn after_tab_close(out: &str) -> Result<AfterTabClose, String> {
     if is_stale(out) || is_tab_not_found(out) {
         return Ok(AfterTabClose::CloseAgain);
@@ -1438,7 +1343,7 @@ fn after_tab_close(out: &str) -> Result<AfterTabClose, String> {
     parse_output(out).map(|_| AfterTabClose::Done)
 }
 
-/// Reads the answer of the close with no `--tab`: `tab_not_found` says the tab is gone already, which is what the close wanted; any other failure is its message.
+/// `tab_not_found` says the tab is gone already, which is what the close wanted.
 fn after_plain_close(out: &str) -> Result<(), String> {
     if is_tab_not_found(out) {
         return Ok(());
@@ -1446,7 +1351,6 @@ fn after_plain_close(out: &str) -> Result<(), String> {
     parse_output(out).map(|_| ())
 }
 
-/// The screen of the terminal as lines with no colors.
 pub fn screen_args(handle: &str, environment: Option<&str>) -> Vec<String> {
     with_environment(
         args_of(&[
@@ -1461,7 +1365,7 @@ pub fn screen_args(handle: &str, environment: Option<&str>) -> Vec<String> {
     )
 }
 
-/// Always Claude (A-6, A-16): a terminal in the worktree that runs `command` (`claude_command`), so that Orca lists it as a Claude session. No `--focus`: the screen selects the tab once the list holds it. A session started from the Orca screen (A-12) has no first prompt: the user types it in the terminal.
+/// No `--focus`: the screen selects the tab once the list holds it. A session started from the Orca screen (A-12) has no first prompt: the user types it in the terminal.
 /// `orca agent launch` is not used: it passes nothing to `claude`, so the first prompt (A-9), the session name (`-n`, A-59) and the plugin of the language servers (`--plugin-dir`, #1242) could not be given.
 fn launch_args(path: &str, command: &str, environment: Option<&str>) -> Vec<String> {
     let mut args = args_of(&["terminal", "create", "--worktree"]);
@@ -1474,17 +1378,16 @@ fn launch_args(path: &str, command: &str, environment: Option<&str>) -> Vec<Stri
     with_environment(args, environment)
 }
 
-/// The AI CLIs that can be started in a place (A-16).
 fn agents_args(environment: Option<&str>) -> Vec<String> {
     with_environment(args_of(&["agent", "installed", "--json"]), environment)
 }
 
-/// An AI CLI other than Claude, in a terminal of the worktree (A-16). `--agent={id}` is one word, so an id is never read as an option; `--surface terminal` always runs the CLI, whatever Orca's setting "Chat | CLI" says.
+/// `--agent={id}` is one word, so an id is never read as an option; `--surface terminal` always runs the CLI, whatever Orca's setting "Chat | CLI" says.
 fn agent_launch_args(path: &str, agent: &str, environment: Option<&str>) -> Vec<String> {
     agent_launch_args_with(path, agent, None, environment)
 }
 
-/// `agent_launch_args`, with the first instruction `prompt` when there is one (A-59, #2002). `--prompt={prompt}` is one word, so a prompt that begins with `-` is never read as an option, and no shell reads it.
+/// `--prompt={prompt}` is one word, so a prompt that begins with `-` is never read as an option, and no shell reads it.
 fn agent_launch_args_with(
     path: &str,
     agent: &str,
@@ -1504,10 +1407,9 @@ fn agent_launch_args_with(
     with_environment(args, environment)
 }
 
-/// The types of a message of A-59 (#2029) that `orca orchestration send --type` takes here.
 const MESSAGE_TYPES: [&str; 3] = ["question", "worker_done", "status"];
 
-/// The message of A-59 (#2003) from the terminal `from` to the terminal `to` of this Mac, or of the saved environment `environment` (#2051; the handles belong to the Orca that issued them): `orca orchestration send --type {kind}` (#2029; `worker_done` adds `--outcome succeeded`, which Orca asks of it), the body read from standard input (`--body-file -`, so it is in no argument and no shell reads it). The subject is joined to its flag (`--subject={subject}`), so one that begins with `-` is not read as an option.
+/// `worker_done` adds `--outcome succeeded`, which Orca asks of it. The body is read from standard input (`--body-file -`), so it is in no argument and no shell reads it. The subject is joined to its flag (`--subject={subject}`), so one that begins with `-` is not read as an option. The handles belong to the Orca that issued them (#2051).
 fn orchestration_send_args(
     to: &str,
     from: &str,
@@ -1529,7 +1431,7 @@ fn orchestration_send_args(
     with_environment(args, environment)
 }
 
-/// The messages that wait for the terminal `terminal` of this Mac, or of the saved environment `environment`: `orca orchestration check` takes the oldest unread batch and marks it handled.
+/// `orca orchestration check` takes the oldest unread batch and marks it handled.
 fn orchestration_check_args(terminal: &str, environment: Option<&str>) -> Vec<String> {
     with_environment(
         args_of(&["orchestration", "check", "--terminal", terminal, "--json"]),
@@ -1537,22 +1439,19 @@ fn orchestration_check_args(terminal: &str, environment: Option<&str>) -> Vec<St
     )
 }
 
-/// The plugin that a launch gives `claude` (`--plugin-dir`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum PluginKind {
-    /// The tools that set up the language servers of a project (A-34, #1242): the launch of 「Claude に頼む」.
     Lsp,
 }
 
 impl PluginKind {
-    /// The argument of `tsunagiai-mcp` that writes the plugin on the PC it runs on and prints its folder.
     fn flag(self) -> &'static str {
         match self {
             Self::Lsp => crate::lsp_plugin::FLAG,
         }
     }
 
-    /// Writes the plugin in `config` of this machine for the `tsunagiai-mcp` at `mcp`, and answers its folder. The Lsp plugin of this machine has the tools that read and write this machine's settings (`--lsp-local`).
+    /// The Lsp plugin of this machine has the tools that read and write this machine's settings (`--lsp-local`).
     fn write_here(self, config: &Path, mcp: &Path) -> Result<std::path::PathBuf, String> {
         match self {
             Self::Lsp => crate::lsp_plugin::write_plugin(config, mcp, true),
@@ -1560,11 +1459,9 @@ impl PluginKind {
     }
 }
 
-/// Where the plugin is, for the command of a launch.
 enum PluginAt<'a> {
-    /// In this machine's config folder, which the app wrote.
     Here(&'a Path),
-    /// In the config folder of the PC of a saved environment, which `tsunagiai-mcp` of that PC writes when the command runs, with the flag of the kind (`PluginKind::flag`).
+    /// Written when the command runs, by the `tsunagiai-mcp` of that PC, with the flag of the kind (`PluginKind::flag`).
     OnServer(PluginKind),
 }
 
@@ -1583,10 +1480,7 @@ fn command_word(text: &str) -> Result<String, String> {
     Ok(crate::claude_code::sh_quote(text))
 }
 
-/// The command that is typed into the shell of the new terminal: `claude`, optionally with the plugin of `plugin` (`--plugin-dir`; the plugin of the language servers, #1242), the session name `name` (`-n`, A-59), the effort `effort` (`--effort`, one of `EFFORTS`, A-59, #2031), and, when there is one, the first instruction (`claude [prompt]`). The command line holds fixed words and paths only; the first instruction is in the file `prompt_file` of the PC that `claude` runs on, which the command reads and deletes (`PROMPT_WORDS`), so no shell reads it, whatever the login shell is (fish reads a backslash inside single quotes as an escape), and no limit of the length of a line holds it (a hand-over may be 100,000 characters).
-/// With no plugin (`None`), on both this machine and a saved environment's PC, `claude` starts without `--plugin-dir`: `claude` (or `claude -n '{name}'`) when there is no prompt file, else `sh -c '{script}' sh {file}` (with `{name}` after `{file}` when named).
-/// With a plugin on this machine (`Some(PluginAt::Here(dir))`), with no instruction the command is `claude --plugin-dir '{folder}'` (the folder's path in single quotes because it holds a space, `Application Support`), else `sh -c '{script}' sh {folder} {file}`: the script has no single quote and no backslash.
-/// With a plugin on a saved environment's PC (`Some(PluginAt::OnServer(kind))`), the command begins with `exec` and the script asks the `remote/tsunagiai-mcp` that the app put there (A-33) for the plugin's folder (`--lsp-plugin`) (`</dev/null`: a program of an older version that serves in place of printing would wait for the terminal's input), and starts `claude` with it; a PC without that program, or whose program cannot write the folder, starts `claude` with no plugin.
+/// The command line holds fixed words and paths only; the first instruction is in the file `prompt_file` of the PC that `claude` runs on, which the command reads and deletes (`PROMPT_WORDS`), so no shell reads it, whatever the login shell is (fish reads a backslash inside single quotes as an escape), and no limit of the length of a line holds it (a hand-over may be 100,000 characters).
 fn claude_command(
     plugin: Option<PluginAt<'_>>,
     prompt_file: Option<&str>,
@@ -1664,7 +1558,7 @@ fn claude_command(
     }
 }
 
-/// The command of a launch with optional plugin `kind` for `environment` in the worktree at `path`: when a plugin is requested on this machine it is written here first (the `tsunagiai-mcp` next to the app, `claude_code::checked_mcp_binary`), and a first prompt is put in a file of the worktree (`orca_attach::drop_prompt`), where it is read and deleted by the command. A failure of either is the error of the launch, before any terminal is made. Call it in a thread of `blocking`.
+/// A failure to write the plugin or the prompt file is the error of the launch, before any terminal is made. Call it in a thread of `blocking`.
 fn launch_command(
     path: &str,
     prompt: Option<&str>,
@@ -1701,14 +1595,14 @@ fn launch_command(
     claude_command(plugin, prompt_file.as_deref(), name, effort)
 }
 
-/// A plain terminal in the worktree (A-16): `terminal create` makes the tab and runs nothing in it. No `--focus`: the screen selects the tab once the list holds it.
+/// No `--focus`: the screen selects the tab once the list holds it.
 fn create_args(path: &str, environment: Option<&str>) -> Vec<String> {
     let mut args = args_of(&["terminal", "create", "--worktree"]);
     args.extend([format!("path:{path}"), "--json".into()]);
     with_environment(args, environment)
 }
 
-/// A project added by the folder at `path`. Without `kind` Orca takes the folder as a Git repository, as its own menu does; `Some("folder")` adds an ordinary directory.
+/// Without `kind` Orca takes the folder as a Git repository, as its own menu does.
 fn repo_add_args(path: &str, kind: Option<&str>, environment: Option<&str>) -> Vec<String> {
     let mut args = args_of(&["repo", "add"]);
     args.push(format!("--path={path}"));
@@ -1717,7 +1611,7 @@ fn repo_add_args(path: &str, kind: Option<&str>, environment: Option<&str>) -> V
     with_environment(args, environment)
 }
 
-/// Whether the answer of `orca repo add` says the folder is not a Git repository (`error.message` starts with `Not a valid git repository`), which is the one failure that is tried again as a folder.
+/// The one failure that is tried again as a folder (`error.message` starts with `Not a valid git repository`).
 fn is_not_git(out: &str) -> bool {
     serde_json::from_str::<Value>(out.trim()).is_ok_and(|doc| {
         doc["ok"] == false
@@ -1726,8 +1620,7 @@ fn is_not_git(out: &str) -> bool {
     })
 }
 
-/// A new worktree in the repository `project` (A-9): independent of any worktree (`--no-parent`), because the CLI would otherwise record the caller's context as its parent. `--repo=id:` takes the repository id the list holds; `--project` takes a project id or a display name, which the list does not hold.
-/// `--branch` and `--base-branch` are passed only when given (already checked by `check_ref`).
+/// Independent of any worktree (`--no-parent`), because the CLI would otherwise record the caller's context as its parent. `--repo=id:` takes the repository id the list holds; `--project` takes a project id or a display name, which the list does not hold.
 pub fn create_worktree_args(
     project: &str,
     name: &str,
@@ -1738,7 +1631,6 @@ pub fn create_worktree_args(
     worktree_create_args(format!("id:{project}"), name, branch, base, environment)
 }
 
-/// The arguments of `orca worktree create` for the repository `repo` (`id:{id}` or `path:{path}`).
 fn worktree_create_args(
     repo: String,
     name: &str,
@@ -1769,7 +1661,6 @@ pub enum RunError {
     Failed(String),
 }
 
-/// Runs `orca` with `args` and returns its stdout. When `stdin` is `Some`, those bytes are written to its standard input and the pipe is closed. A run past `timeout` is killed. The exit code is not looked at (`parse_output`); stderr is dropped.
 fn run_with_stdin(
     args: &[String],
     stdin: Option<&[u8]>,
@@ -1819,26 +1710,22 @@ fn run_with_stdin(
     Err(RunError::Missing)
 }
 
-/// Runs `orca` with `args` and returns its stdout. A run past `timeout` is killed. The exit code is not looked at (`parse_output`); stderr is dropped.
 fn run(args: &[String], timeout: Duration) -> Result<String, RunError> {
     run_with_stdin(args, None, timeout)
 }
 
-/// Runs the CLI and gives the `result` of its JSON.
 pub fn call(args: &[String], timeout: Duration) -> Result<Value, RunError> {
     parse_output(&run(args, timeout)?).map_err(RunError::Failed)
 }
 
-/// The saved environments, read from Orca's own file (`orca_link::environment_names`: the label of each pairing, once each), so that no `orca` process is started for them. A failed read of the file is a failed read of the list.
+/// Read from Orca's own file, so that no `orca` process is started for them.
 fn read_environments() -> Result<Vec<String>, RunError> {
     crate::orca_link::environment_names().map_err(RunError::Failed)
 }
 
-/// The answers of `orca worktree ps` and `orca terminal list`.
 type Lists = (Result<Value, RunError>, Result<Value, RunError>);
 
-/// `orca worktree ps` and, when `terminals` is true, `orca terminal list` of the target, run side by side: the answer waits for the slower one, not for both.
-/// Without terminals the second answer is an empty document.
+/// Run side by side: the answer waits for the slower one, not for both.
 fn read_lists(environment: Option<&str>, terminals: bool) -> Lists {
     std::thread::scope(|scope| {
         let list = scope.spawn(|| {
@@ -1874,7 +1761,6 @@ fn failed_overview(
 }
 
 fn overview(dir: &Path, scope: OrcaScope, held: Option<String>) -> OrcaOverview {
-    // Only a full read asks for the environments and resolves the target; the others use the one the screen holds.
     let (target, environments, known) = if scope == OrcaScope::Full {
         let saved = load_target(dir);
         let environments = match read_environments() {
@@ -1900,7 +1786,6 @@ fn overview(dir: &Path, scope: OrcaScope, held: Option<String>) -> OrcaOverview 
     read_both(target, environments, known, scope)
 }
 
-/// The lists of `target`, and, when it is a saved environment, this machine's beside them, read side by side (`local`).
 fn read_both(
     target: Option<String>,
     environments: Vec<String>,
@@ -1920,7 +1805,6 @@ fn read_both(
     view.with_local(local)
 }
 
-/// The lists of `target` (the agents with their terminals, the worktrees, the projects), drawn as `scope` asks.
 fn read_overview(
     target: Option<String>,
     environments: Vec<String>,
@@ -1934,7 +1818,6 @@ fn read_overview(
     assemble(target, environments, known, scope, lists)
 }
 
-/// The overview of `target` from the two lists read for it: every item is placed in the target's environment.
 fn assemble(
     target: Option<String>,
     environments: Vec<String>,
@@ -1980,7 +1863,7 @@ fn assemble(
     }
 }
 
-/// A-9: the saved environments when `environment` (`None`: this machine) may be read, else the overview that says why not. A name that is not among the saved ones is refused before it reaches the CLI.
+/// A name that is not among the saved ones is refused before it reaches the CLI.
 fn destination_check(
     environment: Option<&str>,
     listed: Result<Vec<String>, RunError>,
@@ -2014,8 +1897,7 @@ fn already_checked(last: &Option<Option<String>>, environment: Option<&str>, for
     !force && last.as_ref().is_some_and(|l| l.as_deref() == environment)
 }
 
-/// A-9: the lists of the destination the pane chose, whatever the Orca screen holds. The target saved for the screen is not read or changed.
-/// The saved environments are asked for (and the name checked against them) unless `already_checked`; then the answer holds none.
+/// The target saved for the screen is not read or changed.
 fn destination_overview(environment: Option<&str>, force: bool) -> OrcaOverview {
     let environments =
         match destination_environments(&CHECKED_DESTINATION, environment, force, read_environments)
@@ -2031,7 +1913,7 @@ fn destination_overview(environment: Option<&str>, force: bool) -> OrcaOverview 
     )
 }
 
-/// The saved environments for `destination_overview` (none when `already_checked`), and the record in `checked` of what was checked. `checked` is locked only to look at the record and to set it: `read` runs with no lock held, so a poll never waits for another read of the list.
+/// `checked` is locked only to look at the record and to set it: `read` runs with no lock held, so a poll never waits for another read of the list.
 fn destination_environments(
     checked: &Mutex<Option<Option<String>>>,
     environment: Option<&str>,
@@ -2056,7 +1938,6 @@ impl MadeWorktree {
         self.0 = Some((environment.map(str::to_owned), path.to_owned(), now));
     }
 
-    /// True once for the path and the target of the record, if it is not older than `MADE_TTL`.
     fn take(&mut self, environment: Option<&str>, path: &str, now: Instant) -> bool {
         let Some((env, made, at)) = &self.0 else {
             return false;
@@ -2077,7 +1958,6 @@ fn made_worktree() -> std::sync::MutexGuard<'static, MadeWorktree> {
         .unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Checks `environment` against the saved ones (nothing is asked for this machine).
 fn check_listed(environment: Option<&str>) -> Result<(), String> {
     let Some(name) = environment else {
         return Ok(());
@@ -2118,7 +1998,6 @@ fn local_blocking(method: &str, params: Value) -> Result<Value, String> {
     tokio::runtime::Handle::current().block_on(crate::orca_link::local_call(method, params))
 }
 
-/// The lines on the screen of a terminal: of this machine over its unix socket (`terminal.read`), of a saved environment through the CLI. The handle was checked by the caller.
 fn read_lines(handle: &str, environment: Option<&str>) -> Result<Vec<String>, String> {
     match environment {
         None => local_blocking("terminal.read", screen_params(handle))
@@ -2129,7 +2008,7 @@ fn read_lines(handle: &str, environment: Option<&str>) -> Result<Vec<String>, St
     }
 }
 
-/// The folders of `add_dirs` of a teammate (A-59, #2031) and where they may go (#2072): into the worktree that this start has just made, or, when `own_folder` is set by `teammate::with_recorded_folder`, into the folder that `teammate_folder` made, which the start uses as it is. Nowhere else: never into a project's own settings.
+/// Nowhere else: never into a project's own settings.
 #[derive(Clone, Copy)]
 pub struct AddDirs<'a> {
     pub dirs: &'a [String],
@@ -2142,7 +2021,6 @@ impl AddDirs<'_> {
         own_folder: false,
     };
 
-    /// Whether the folders may be written into the target of the launch: `made` says that this start has just made the worktree.
     fn check_place(&self, made: bool) -> Result<(), String> {
         if self.dirs.is_empty() || made || self.own_folder {
             Ok(())
@@ -2152,7 +2030,7 @@ impl AddDirs<'_> {
     }
 }
 
-/// Starts Claude in the worktree at `path`, with `prompt` as its first prompt when there is one (A-9; the Orca screen starts it with none), an optional plugin `kind` (`Some(PluginKind::Lsp)` for A-34, `None` for normal launches without `--plugin-dir`), the session name `name` when there is one (`claude -n`, A-59), the effort `effort` (`claude --effort`, A-59, #2031) and the folders `add_dirs` that go into `.claude/settings.local.json` of the worktree before it starts (only a worktree that this start has just made, #2031, or a folder of `teammate_folder`, #2072: on this machine the file is written here, on the PC of a saved environment through Orca's runtime). The prompt goes in a file of the worktree that the command reads and deletes (`launch_command`), never into the command line.
+/// The prompt goes in a file of the worktree that the command reads and deletes (`launch_command`), never into the command line. The folders `add_dirs` go only into a worktree that this start has just made (#2031), or a folder of `teammate_folder` (#2072).
 fn launch(
     path: &str,
     prompt: Option<&str>,
@@ -2190,7 +2068,7 @@ fn launch(
     write(&launch_args(path, &command, environment)).map(|result| launched_of(&result))
 }
 
-/// Starts the Claude Code that sets up the language servers (A-34, #1242) in the worktree at `path`, with `prompt` as its first prompt and the plugin of the language servers: the tools of that plugin are the only ones of `tsunagiai-mcp` it has. Call it in a thread of `blocking`.
+/// The tools of that plugin are the only ones of `tsunagiai-mcp` it has. Call it in a thread of `blocking`.
 pub fn launch_lsp(
     path: &str,
     prompt: &str,
@@ -2207,7 +2085,7 @@ pub fn launch_lsp(
     )
 }
 
-/// Starts the teammate of A-59 in the worktree at `path`: Claude without `--plugin-dir`, the session name `name` (`claude -n`, so that `ListAgents` and `SendMessage` of Claude Code find it), `prompt` as its first prompt, and, when given, the `effort` of `claude --effort` and the folders `add_dirs` of the worktree's `.claude/settings.local.json` (#2031). The caller (`teammate`) checked them. Call it in a thread of `blocking`.
+/// The caller (`teammate`) checked them. Call it in a thread of `blocking`.
 pub fn launch_teammate(
     path: &str,
     prompt: &str,
@@ -2227,12 +2105,10 @@ pub fn launch_teammate(
     )
 }
 
-/// The name of the worktree that a teammate's `branch` gets: the branch with each `/` written as `-`.
 pub fn teammate_worktree_name(branch: &str) -> String {
     branch.replace('/', "-")
 }
 
-/// The arguments of `orca worktree create` for a teammate of this Mac (A-59, #2031) and for the folder of `teammate_folder` (#2032): the repository by its path, the worktree `name` on `branch` (Orca's own branch when none), from `base` when the branch is new, independent of any worktree.
 pub fn create_teammate_worktree_args(
     project: &str,
     name: &str,
@@ -2243,7 +2119,7 @@ pub fn create_teammate_worktree_args(
     worktree_create_args(format!("path:{project}"), name, branch, base, environment)
 }
 
-/// The arguments of `git` that ask whether the local branch `branch` exists in the repository at `project` (`show-ref --verify --quiet`: exit 0 when it does, 1 when it does not).
+/// `show-ref --verify --quiet`: exit 0 when the branch exists, 1 when it does not.
 fn branch_exists_args(project: &str, branch: &str) -> Vec<String> {
     vec![
         "-C".into(),
@@ -2255,7 +2131,6 @@ fn branch_exists_args(project: &str, branch: &str) -> Vec<String> {
     ]
 }
 
-/// What the exit code of `branch_exists_args` says: 0 the branch is there, 1 it is not, anything else (not a repository, no `git`) is no answer.
 fn branch_exists_of(code: Option<i32>) -> Result<bool, String> {
     match code {
         Some(0) => Ok(true),
@@ -2273,7 +2148,7 @@ fn base_for(exists: bool, base: Option<&str>) -> Option<&str> {
     }
 }
 
-/// Makes the worktree of a teammate's `branch` in the repository at `project` of this Mac, or of the saved environment `environment` (A-59, #2031, #2051) and gives its path: an existing local branch is opened as it is (no `base`), a new one starts from `base`. The project must be in Orca's list, and the branch and the base are checked again. Call it in a thread of `blocking`.
+/// The branch and the base are checked again. Call it in a thread of `blocking`.
 pub fn create_teammate_worktree(
     project: &str,
     branch: &str,
@@ -2286,7 +2161,7 @@ pub fn create_teammate_worktree(
     create_worktree_here(project, &name, Some(branch), base, environment).map(|(path, _)| path)
 }
 
-/// Whether the local branch `branch` is in the repository at `project`: this Mac asks `git` (`show-ref`), a saved environment asks its Orca (`git.localBranches`, as A-25 does), because the repository is on that PC. Call it in a thread of `blocking`.
+/// A saved environment asks its Orca (`git.localBranches`, as A-25 does), not `git`, because the repository is on that PC. Call it in a thread of `blocking`.
 fn local_branch_exists(
     project: &str,
     branch: &str,
@@ -2315,7 +2190,7 @@ fn local_branch_exists(
     }
 }
 
-/// Makes the worktree named `name` in the repository at `project` of this Mac, or of the saved environment `environment`, and gives its path and its git branch (A-59, #2031, #2032, #2051): on `branch` when given (an existing local branch is opened as it is, so `base` is dropped for it; a new one starts from `base`), else on the branch Orca makes. The project must be in Orca's list, and the name, the branch and the base are checked again. Call it in a thread of `blocking`.
+/// An existing local branch is opened as it is, so `base` is dropped for it. The name, the branch and the base are checked again. Call it in a thread of `blocking`.
 fn create_worktree_here(
     project: &str,
     name: &str,
@@ -2346,7 +2221,7 @@ fn create_worktree_here(
     Ok((path, made))
 }
 
-/// The folder of `teammate_folder` (A-59, #2032, #2051): the worktree `name` of the repository at `project` on this Mac or on the saved environment `environment`, made as a teammate's worktree is (`create_worktree_here`); its path and git branch. Call it in a thread of `blocking`.
+/// Call it in a thread of `blocking`.
 pub fn create_folder_worktree(
     project: &str,
     name: &str,
@@ -2357,7 +2232,6 @@ pub fn create_folder_worktree(
     create_worktree_here(project, name, branch, base, environment)
 }
 
-/// Whether the worktree at `path` is in the list of this Mac's Orca, or of the saved environment `environment`, read just now (A-59, #2032, #2051).
 pub fn worktree_listed(path: &str, environment: Option<&str>) -> Result<bool, String> {
     check_path(path)?;
     check_listed(environment)?;
@@ -2366,7 +2240,7 @@ pub fn worktree_listed(path: &str, environment: Option<&str>) -> Result<bool, St
     Ok(worktrees_of(&ps).iter().any(|w| w.path == path))
 }
 
-/// The arguments of `orca worktree rm` for the worktree at `path` (A-59, #2032): no `--force`, and no `--delete-branch`, so the branch stays. `--delete-branch` is not used even when the branch is to go (#2073): Orca takes a branch as merged only into the checkout's HEAD or its tracked branch, never into the feature branch a teammate's branch was merged into, so `teammate::folder_remove_with_branch` deletes it with `git` after this removal.
+/// No `--force` and no `--delete-branch`, so the branch stays. `--delete-branch` is not used even when the branch is to go (#2073): Orca takes a branch as merged only into the checkout's HEAD or its tracked branch, never into the feature branch a teammate's branch was merged into, so `teammate::folder_remove_with_branch` deletes it with `git` after this removal.
 fn worktree_rm_args(path: &str, environment: Option<&str>) -> Vec<String> {
     with_environment(
         vec![
@@ -2380,14 +2254,14 @@ fn worktree_rm_args(path: &str, environment: Option<&str>) -> Vec<String> {
     )
 }
 
-/// Removes the worktree at `path` of this Mac, or of the saved environment `environment`, from Orca and from disk, once (A-59, #2032, #2051): the branch stays and nothing is forced. The caller (`teammate`) checked that the app made it. Call it in a thread of `blocking`.
+/// The caller (`teammate`) checked that the app made it. Call it in a thread of `blocking`.
 pub fn remove_worktree(path: &str, environment: Option<&str>) -> Result<(), String> {
     check_path(path)?;
     check_listed(environment)?;
     write(&worktree_rm_args(path, environment)).map(|_| ())
 }
 
-/// Starts the AI CLI `agent` (not Claude) as the teammate of A-59 in the worktree at `path` of this Mac, with `prompt` as its first instruction (#2002): `orca agent launch --surface terminal --prompt`, once, with the checks of a launch (the project must be in Orca's list). Orca must answer the terminal's handle, which the app records and which `teammate_send` takes later, so an answer with none is a failure. The caller (`teammate`) checked `prompt`. Call it in a thread of `blocking`.
+/// Orca must answer the terminal's handle, which the app records and which `teammate_send` takes later, so an answer with none is a failure. Run once. The caller (`teammate`) checked `prompt`. Call it in a thread of `blocking`.
 pub fn launch_agent_teammate(path: &str, agent: &str, prompt: &str) -> Result<OrcaStarted, String> {
     check_launch_agent(agent)?;
     check_text(prompt)?;
@@ -2400,7 +2274,7 @@ pub fn launch_agent_teammate(path: &str, agent: &str, prompt: &str) -> Result<Or
     Ok(started)
 }
 
-/// Sends `body` with `subject` and the type `kind` (one of `MESSAGE_TYPES`) from the terminal `from` (the caller's) to the terminal `to` of this Mac (A-59, #2003, #2029), once: a second run after a lost reply would send it twice. The handles were checked by the caller (`teammate`), and are checked again. Call it in a thread of `blocking`.
+/// Run once: a second run after a lost reply would send it twice. The handles were checked by the caller (`teammate`), and are checked again. Call it in a thread of `blocking`.
 pub fn orchestration_send(
     to: &str,
     from: &str,
@@ -2426,7 +2300,7 @@ pub fn orchestration_send(
     parse_output(&out).map(|_| ())
 }
 
-/// The `result` of `orca orchestration check` for the terminal `terminal` of this Mac (A-59, #2003): the oldest unread batch, which Orca marks handled. Call it in a thread of `blocking`.
+/// Orca marks the batch it answers handled. Call it in a thread of `blocking`.
 pub fn orchestration_check(terminal: &str, environment: Option<&str>) -> Result<Value, String> {
     check_handle(terminal)?;
     check_listed(environment)?;
@@ -2437,14 +2311,14 @@ pub fn orchestration_check(terminal: &str, environment: Option<&str>) -> Result<
     .map_err(message_of)
 }
 
-/// What `orca worktree ps` says of the agent of a terminal (A-59, #2030): its `state` (as Orca names it) and when that state began (epoch milliseconds, 0 when unknown). Orca's list has no item for what the agent waits for, so none is given.
+/// Orca's list has no item for what the agent waits for, so none is given.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AgentState {
     pub state: String,
     pub started_at: i64,
 }
 
-/// The agent of the terminal `handle` (its `address`) in `ps` (the `result` of `orca worktree ps`): a live one of this Mac's worktrees, `None` when the list has none (the terminal is closed, or Orca has not listed its agent yet). A state is the first line of its text (`plain_line`), empty when it is not text.
+/// `None` when the list has none (the terminal is closed, or Orca has not listed its agent yet). A state is the first line of its text (`plain_line`), empty when it is not text.
 pub fn agent_state_of(ps: &Value, handle: &str) -> Option<AgentState> {
     ps["worktrees"]
         .as_array()
@@ -2459,7 +2333,7 @@ pub fn agent_state_of(ps: &Value, handle: &str) -> Option<AgentState> {
         })
 }
 
-/// The state of the agent of the terminal `handle` of this Mac, or of the saved environment `environment`, and the lines on its screen (A-59, #2030, #2051): `orca worktree ps` first, and the screen (`terminal.read` with `screen: true`, what `orca terminal read --screen` asks) only when the list has a live agent there. `None` when it has none. Call it in a thread of `blocking`.
+/// The screen is read only when the list has a live agent there. Call it in a thread of `blocking`.
 pub fn teammate_screen(
     handle: &str,
     environment: Option<&str>,
@@ -2473,7 +2347,6 @@ pub fn teammate_screen(
     Ok(Some((state, read_lines(handle, environment)?)))
 }
 
-/// The paths of the worktrees where a Claude session runs (a row of `rows_of` whose agent is `claude`), with no `/` at their end: the sessions of A-59 `project_group_start` finds to leave alone.
 fn claude_paths_of(rows: &[OrcaRow]) -> BTreeSet<String> {
     rows.iter()
         .filter(|row| row.agent.as_deref() == Some("claude"))
@@ -2484,7 +2357,7 @@ fn claude_paths_of(rows: &[OrcaRow]) -> BTreeSet<String> {
         .collect()
 }
 
-/// The worktrees of `environment` (`None`: this Mac) where a Claude session runs, read just now from the list of Orca (A-59, #1941). A list that cannot be read is the error, so that nothing is started on a guess. Call it in a thread of `blocking`.
+/// A list that cannot be read is the error, so that nothing is started on a guess. Call it in a thread of `blocking`.
 pub fn claude_paths(environment: Option<&str>) -> Result<BTreeSet<String>, String> {
     check_listed(environment)?;
     let (ps, terminals) = read_lists(environment, true);
@@ -2492,7 +2365,7 @@ pub fn claude_paths(environment: Option<&str>) -> Result<BTreeSet<String>, Strin
     Ok(claude_paths_of(&rows))
 }
 
-/// Whether the terminal `handle` (a Claude session's or a plain one) is in the list of its target read just now. A list that cannot be read, or a handle that is none, is no: the caller then starts afresh, and that start says why it cannot.
+/// A list that cannot be read, or a handle that is none, is no: the caller then starts afresh, and that start says why it cannot.
 pub fn terminal_listed(handle: &str, environment: Option<&str>) -> bool {
     if check_handle(handle).is_err() || check_listed(environment).is_err() {
         return false;
@@ -2505,7 +2378,7 @@ pub fn terminal_listed(handle: &str, environment: Option<&str>) -> bool {
     check_terminal(&rows, &plain_terminals_of(&ps, &terminals, &rows), handle).is_ok()
 }
 
-/// Asks `ask` to add the folder as a Git repository, and, only when the answer says it is not one, asks once more with `--kind=folder`. Any other failure is Orca's own message and is not asked again.
+/// Any other failure is Orca's own message and is not asked again.
 fn add_with(
     path: &str,
     environment: Option<&str>,
@@ -2519,20 +2392,18 @@ fn add_with(
     parse_output(&out).map(|_| ())
 }
 
-/// Adds the folder at `path` to Orca as a project: of this machine's Orca, or of the saved environment `environment` (then `path` is a path on that server). The path and the environment are checked first, and Orca's own message is the error of a refusal. A folder that is not a Git repository is added once more as a folder (`add_with`).
 fn add_project(path: &str, environment: Option<&str>) -> Result<(), String> {
     check_project_path(path)?;
     check_listed(environment)?;
     add_with(path, environment, |args| run(args, WRITE_TIMEOUT))
 }
 
-/// Opens a plain terminal in the worktree at `path` (A-16), once, with the checks of a launch.
+/// Run once, with the checks of a launch.
 fn open_terminal(path: &str, environment: Option<&str>) -> Result<OrcaStarted, String> {
     check_start(path, environment)?;
     write(&create_args(path, environment)).map(|result| created_of(&result))
 }
 
-/// The AI CLIs that `environment` (checked against the saved ones) can start (A-16).
 fn installed_agents(environment: Option<&str>) -> Result<Vec<OrcaAgent>, String> {
     check_listed(environment)?;
     call(&agents_args(environment), READ_TIMEOUT)
@@ -2540,14 +2411,14 @@ fn installed_agents(environment: Option<&str>) -> Result<Vec<OrcaAgent>, String>
         .map_err(message_of)
 }
 
-/// Starts the AI CLI `agent` in the worktree at `path` (A-16), once, with the checks of a launch.
+/// Run once, with the checks of a launch.
 fn launch_agent(path: &str, agent: &str, environment: Option<&str>) -> Result<OrcaStarted, String> {
     check_launch_agent(agent)?;
     check_start(path, environment)?;
     write(&agent_launch_args(path, agent, environment)).map(|result| agent_started_of(&result))
 }
 
-/// Makes a new worktree named `name` in the project `project` of the target (A-9), once, and gives its path. The name, the branch and the base (when given) and the environment are validated, and the project must be in the list read just before; otherwise nothing is made.
+/// Run once. Nothing is made unless the project is in the list read just before.
 fn create_worktree(
     project: &str,
     name: &str,
@@ -2573,7 +2444,6 @@ fn create_worktree(
     Ok(path)
 }
 
-/// What a launch and a new terminal check before they run: the path is absolute, the environment is a saved one, and the path is a worktree of the list read just now.
 fn check_start(path: &str, environment: Option<&str>) -> Result<(), String> {
     check_path(path)?;
     check_listed(environment)?;
@@ -2581,12 +2451,10 @@ fn check_start(path: &str, environment: Option<&str>) -> Result<(), String> {
     check_worktree(&worktrees_of(&ps.map_err(message_of)?), path)
 }
 
-/// The `hostId` of the worktree at `path` of the target's list read just now (A-10): the path must be in it.
 pub fn worktree_host(path: &str, environment: Option<&str>) -> Result<String, String> {
     worktree_confirmation(path, environment).map(|(host_id, _)| host_id)
 }
 
-/// The `hostId` and the project key of the worktree at `path` of the target's list read just now: the path must be in it.
 fn worktree_confirmation(
     path: &str,
     environment: Option<&str>,
@@ -2598,7 +2466,6 @@ fn worktree_confirmation(
     confirm_in(&ps, &mut git_worktrees(), environment, path, Instant::now())
 }
 
-/// The `hostId` and the project key of the worktree at `path`: of Orca's list `ps` when it holds the path, else of the git worktrees of A-25 that the list of branches read for the target (`git`), else the refusal of a path that is in neither.
 fn confirm_in(
     ps: &Value,
     git: &mut GitWorktrees,
@@ -2612,7 +2479,7 @@ fn confirm_in(
     confirmed_of(ps, path).ok_or_else(|| "Orca が worktree のホストを答えませんでした".into())
 }
 
-/// The git worktrees of a repository that Orca's list lacks (`worktree.detectedList` finds them, A-25), which the file pane may show: the file calls accept their path as they accept a path of the list. An entry is for one path of one target, holds the `hostId` and the project key Orca named, is believed for `GIT_TTL` after its last use, and leaves when the environment is no longer a saved one.
+/// The file calls accept their path as they accept a path of the list. An entry is for one path of one target, holds the `hostId` and the project key Orca named, is believed for `GIT_TTL` after its last use, and leaves when the environment is no longer a saved one.
 #[derive(Default)]
 pub struct GitWorktrees {
     entries: HashMap<(Option<String>, String), (String, String, Instant)>,
@@ -2635,14 +2502,13 @@ impl GitWorktrees {
         );
     }
 
-    /// Whether `path` of the target is held and not older than `GIT_TTL` at `now`; the time is not renewed.
     fn holds(&self, environment: Option<&str>, path: &str, now: Instant) -> bool {
         self.entries
             .get(&WorktreeHosts::key(environment, path))
             .is_some_and(|entry| now.saturating_duration_since(entry.2) < GIT_TTL)
     }
 
-    /// The `hostId` and the project of `path` of the target when it is held and not older than `GIT_TTL`; the use renews it.
+    /// A use renews the entry.
     fn touch(
         &mut self,
         environment: Option<&str>,
@@ -2673,12 +2539,11 @@ fn git_worktrees() -> std::sync::MutexGuard<'static, GitWorktrees> {
         .unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Holds a git worktree that the list of branches read (A-25), so that the file calls accept its path.
 pub fn remember_git_worktree(environment: Option<&str>, path: &str, host_id: &str, project: &str) {
     git_worktrees().put(environment, path, host_id, project, Instant::now());
 }
 
-/// The paths of the worktrees of Orca's list of the target that belong to `project` (`OrcaProject::key`), read just now; the project must be one of the list. These are the worktrees that Orca shows, as against the ones git alone has (A-25).
+/// These are the worktrees that Orca shows, as against the ones git alone has (A-25).
 pub fn listed_paths_of_project(
     project: &str,
     environment: Option<&str>,
@@ -2694,8 +2559,7 @@ pub fn listed_paths_of_project(
         .collect())
 }
 
-/// The worktrees that were confirmed to be in a target's list, with their `hostId` and project key, so that the files of A-18 do not start `orca worktree ps` at every read of a folder.
-/// An entry is for one path of one target (`None`: this machine, else the name of a saved environment) and is compared exactly, as the list is. It is believed for `HOST_TTL` only, and it leaves when Orca's list read by the screen no longer holds the worktree (`sync`), when the environment is no longer a saved one (`retain_environments`), and when a call made with it failed (`forget`).
+/// Keeps the files of A-18 from starting `orca worktree ps` at every read of a folder.
 #[derive(Default)]
 pub struct WorktreeHosts {
     entries: HashMap<(Option<String>, String), (String, String, Instant)>,
@@ -2706,7 +2570,6 @@ impl WorktreeHosts {
         (environment.map(str::to_owned), path.to_owned())
     }
 
-    /// The `hostId` and the project key confirmed for `path` of the target at `now`, if the confirmation is not older than `HOST_TTL`.
     fn get(&self, environment: Option<&str>, path: &str, now: Instant) -> Option<(String, String)> {
         let (host_id, project, at) = self.entries.get(&Self::key(environment, path))?;
         (now.saturating_duration_since(*at) < HOST_TTL).then(|| (host_id.clone(), project.clone()))
@@ -2746,7 +2609,6 @@ impl WorktreeHosts {
         });
     }
 
-    /// Drops the entries of an environment that is not among the saved ones.
     fn retain_environments(&mut self, saved: &[String]) {
         self.entries
             .retain(|(env, _), _| env.as_ref().is_none_or(|name| saved.contains(name)));
@@ -2779,7 +2641,7 @@ impl<K: std::hash::Hash + Eq + Clone, V: Clone> Flights<K, V> {
         self.running.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The answer of `run`, or of the run for `key` that was on its way when this was called. A run that panicked answers nothing, and a call that waited for it runs its own.
+    /// A run that panicked answers nothing, and a call that waited for it runs its own.
     pub fn run(&self, key: K, run: impl FnOnce() -> V) -> V {
         let slot = Arc::new(Mutex::new(None));
         // The slot is locked before the others can see it, so they wait until the run has answered.
@@ -2814,7 +2676,6 @@ impl<K: std::hash::Hash + Eq + Clone, V: Clone> Flights<K, V> {
         theirs.unwrap_or_else(run)
     }
 
-    /// How many calls wait for the answer of the run for `key`.
     #[cfg(test)]
     fn waiting(&self, key: &K) -> usize {
         self.running()
@@ -2848,12 +2709,10 @@ pub fn worktree_host_cached(
         })
 }
 
-/// Throws away what was confirmed for `path` of the target: a call made with it failed, so the next one asks the list again.
 pub fn forget_worktree_host(path: &str, environment: Option<&str>) {
     worktree_hosts().forget(environment, path);
 }
 
-/// Hands the content to a new session (A-9): the prompt is composed here from the instruction the user wrote, the attached files, the content with its summary inside the block, then the launch of A-6 runs once with its checks.
 fn handoff(
     destination: &OrcaDestination,
     instruction: &str,
@@ -2891,7 +2750,6 @@ pub fn close(handle: &str, environment: Option<&str>) -> Result<(), String> {
 #[derive(Default, Clone)]
 pub struct OrcaMirror(Arc<Mutex<HashSet<MirrorKey>>>);
 
-/// The saved environment (none for this machine) and the handle of a terminal.
 type MirrorKey = (Option<String>, String);
 
 impl OrcaMirror {
@@ -2921,7 +2779,7 @@ impl OrcaMirror {
     }
 }
 
-/// Checks that `handle` is a terminal (a Claude session's or a plain one) of the list of its target (this machine, or the saved environment `environment`) read just now, unless an earlier read or input of it did. A saved environment must be one of the saved ones.
+/// Only the first read or input of a terminal reads the list. A saved environment must be one of the saved ones.
 fn check_mirrored(
     mirror: &OrcaMirror,
     handle: &str,
@@ -2979,7 +2837,7 @@ fn browser_url(raw: &str) -> Result<String, String> {
     Ok(url.into())
 }
 
-/// Opens the URL of a link that was ⌘+clicked in a terminal (A-8, A-12) in the default browser. Nothing else is opened.
+/// Nothing else is opened.
 #[tauri::command]
 pub fn orca_open_url(app: tauri::AppHandle, url: String) -> Result<(), String> {
     use tauri_plugin_opener::OpenerExt;
@@ -3014,7 +2872,6 @@ fn link_relative(uri: &str, worktree: &str) -> Result<String, String> {
     Ok(relative.to_owned())
 }
 
-/// The path inside the worktree `path` that the `file:` link `uri` of a terminal names (A-8), for the screen to open it (`link_relative`).
 #[tauri::command]
 pub fn orca_link_relative(uri: String, path: String) -> Result<String, String> {
     link_relative(&uri, &path)
@@ -3044,7 +2901,6 @@ pub async fn orca_link_open(uri: String) -> Result<(), String> {
     blocking(move || open_link(&path)).await?
 }
 
-/// A validated candidate path extracted from terminal text, before checking whether the file exists.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum TermPathCandidate {
     Inside {
@@ -3058,7 +2914,6 @@ enum TermPathCandidate {
     },
 }
 
-/// Validates and classifies a path taken from terminal text (`text`) against the terminal's `worktree` (A-8, #1758).
 /// Applies the same checks as `link_relative` / `link_absolute` (`check_relative`: no `..`, no `.`, no empty part, no control character, no U+FFFD, at most `MAX_PATH`).
 /// A relative path may start with `./`, which is stripped once before `check_relative`.
 /// For a saved environment (`remote` true), outside-worktree paths are returned only when their name is HTML (`.html` / `.htm`, #1795).
@@ -3118,7 +2973,6 @@ fn classify_term_path(text: &str, worktree: &str, remote: bool) -> Option<TermPa
     }
 }
 
-/// Checks on this machine's disk (`std::fs::metadata`, following symbolic links) that `candidate` is an existing regular file.
 /// For a path outside the worktree, `html` follows `html_file` (canonicalized name and regular file), matching `open_link`.
 fn resolve_local_term_path(candidate: TermPathCandidate) -> Option<OrcaTermPath> {
     match candidate {
@@ -3147,7 +3001,6 @@ fn resolve_local_term_path(candidate: TermPathCandidate) -> Option<OrcaTermPath>
     }
 }
 
-/// Whether `relative` exists as a file in the worktree at `path` on a saved environment, via Orca's `files.stat`.
 /// `ENOENT`, `EISDIR`, `ENOTDIR`, or a reply marking a directory (`isDirectory: true` or `isFile: false`) answers `Ok(false)`.
 async fn remote_file_exists(
     rpc: &mut impl crate::orca_attach::Rpc,
@@ -3181,10 +3034,8 @@ async fn remote_file_exists(
     }
 }
 
-/// Maximum number of candidate paths checked in a single `orca_term_path` batch; entries past this index answer `None`.
 const MAX_TERM_PATH_BATCH: usize = 64;
 
-/// Classifies each entry in `texts`, turning entries at or past `MAX_TERM_PATH_BATCH` into `None` while preserving length and order.
 fn classify_term_paths(
     texts: &[String],
     path: &str,
@@ -3203,7 +3054,6 @@ fn classify_term_paths(
         .collect()
 }
 
-/// Resolves all classified candidates for a saved environment sequentially over a single Orca RPC connection.
 /// Outside-worktree HTML candidates (`html: true`) are returned directly without hitting Orca RPC (`files.stat` is worktree-only; #1795).
 async fn resolve_remote_term_paths(
     rpc: &mut impl crate::orca_attach::Rpc,
@@ -3234,9 +3084,7 @@ async fn resolve_remote_term_paths(
     Ok(out)
 }
 
-/// Checks whether each entry in `texts` (an absolute path or a path relative to the terminal's worktree `path`, taken from terminal text) names an existing file, and whether it lies inside or outside the worktree and is HTML (A-8, #1758).
-/// Invalid paths, directories, missing files, non-HTML paths outside the worktree on a saved environment, and entries past `MAX_TERM_PATH_BATCH` answer `None`.
-/// Returns a vector of the same length and order as `texts`. On a saved environment, opens at most one Orca connection per batch, and opens none when no candidate lies inside the worktree; validated outside-worktree HTML paths are returned as `Outside { path, html: true }` (#1795).
+/// On a saved environment, opens at most one Orca connection per batch, and opens none when no candidate lies inside the worktree; validated outside-worktree HTML paths are returned as `Outside { path, html: true }` (#1795).
 #[tauri::command]
 pub async fn orca_term_path(
     texts: Vec<String>,
@@ -3291,14 +3139,13 @@ pub async fn orca_term_path(
     }
 }
 
-/// Whether `name` ends with `.html` or `.htm`, whatever the case.
 pub fn has_html_name(name: &std::path::Path) -> bool {
     name.extension()
         .and_then(|e| e.to_str())
         .is_some_and(|e| e.eq_ignore_ascii_case("html") || e.eq_ignore_ascii_case("htm"))
 }
 
-/// The real path of the HTML file that `path` names: it is a regular file (a folder named `x.html`, a bundle, is not), its name ends with `.html` or `.htm`, and so does the name of what its symbolic links lead to. `None` for anything else, and for a file that is not there.
+/// A folder named `x.html`, a bundle, is not one.
 pub fn html_file(path: &str) -> Option<std::path::PathBuf> {
     let path = std::path::Path::new(path);
     if !has_html_name(path) {
@@ -3308,7 +3155,7 @@ pub fn html_file(path: &str) -> Option<std::path::PathBuf> {
     (has_html_name(&real) && real.is_file()).then_some(real)
 }
 
-/// Opens a verified canonical local HTML file with `open {real}` (never through a shell).
+/// Never through a shell.
 pub fn open_local_html(real: &std::path::Path) -> Result<(), String> {
     let out = std::process::Command::new("open")
         .arg(real)
@@ -3321,7 +3168,7 @@ pub fn open_local_html(real: &std::path::Path) -> Result<(), String> {
     Err(format!("開けません: {}", stderr.trim()))
 }
 
-/// The file check and the wait for `open` of `orca_link_open`, run off the async runtime so the screen does not stall while `open` runs.
+/// Run off the async runtime so the screen does not stall while `open` runs.
 fn open_link(path: &str) -> Result<(), String> {
     if std::fs::metadata(path).is_err() {
         return Err(format!("ファイルがありません: {path}"));
@@ -3345,7 +3192,6 @@ fn open_link(path: &str) -> Result<(), String> {
     }
 }
 
-/// Checks the keys and the terminal.
 fn check_input(
     mirror: &OrcaMirror,
     handle: &str,
@@ -3365,7 +3211,6 @@ pub async fn blocking<T: Send + 'static>(
         .map_err(|e| e.to_string())
 }
 
-/// The agents of the Orca in use and the worktrees to start one in. `target` is the one the screen holds, used by every scope but `Full`.
 #[tauri::command]
 pub async fn orca_overview(
     app: tauri::AppHandle,
@@ -3376,8 +3221,7 @@ pub async fn orca_overview(
     blocking(move || overview(&dir, scope, target)).await
 }
 
-/// A-9: the lists of the destination the side pane chose (`None`: this machine, else a saved environment's name, which is checked against the saved ones). It does not touch the target the Orca screen holds.
-/// `force` is false only for the poll of a shown session, which skips the check (and the saved environments in the answer) for the destination it checked just before.
+/// It does not touch the target the Orca screen holds. `force` is false only for the poll of a shown session, which skips the check (and the saved environments in the answer) for the destination it checked just before.
 #[tauri::command]
 pub async fn orca_destination(
     environment: Option<String>,
@@ -3386,7 +3230,6 @@ pub async fn orca_destination(
     blocking(move || destination_overview(environment.as_deref(), force)).await
 }
 
-/// Sends `text` and Enter to the terminal `handle`.
 #[tauri::command]
 pub async fn orca_send(
     handle: String,
@@ -3396,7 +3239,6 @@ pub async fn orca_send(
     blocking(move || send(&handle, &text, environment.as_deref())).await?
 }
 
-/// Starts Claude in the worktree at `path` with no first prompt (the plus of the work pane, A-16). The answer is the session as Orca's reply names it.
 #[tauri::command]
 pub async fn orca_start(path: String, environment: Option<String>) -> Result<OrcaStarted, String> {
     blocking(move || {
@@ -3413,7 +3255,6 @@ pub async fn orca_start(path: String, environment: Option<String>) -> Result<Orc
     .await?
 }
 
-/// Opens a plain terminal in the worktree at `path` (the plus of the work pane, A-16). The answer is the terminal as Orca's reply names it (its `handle`; no pane key).
 #[tauri::command]
 pub async fn orca_terminal_create(
     path: String,
@@ -3422,13 +3263,12 @@ pub async fn orca_terminal_create(
     blocking(move || open_terminal(&path, environment.as_deref())).await?
 }
 
-/// The AI CLIs that the place (`None`: this machine, else a saved environment's name, checked against the saved ones) can start (A-16).
 #[tauri::command]
 pub async fn orca_agents_installed(environment: Option<String>) -> Result<Vec<OrcaAgent>, String> {
     blocking(move || installed_agents(environment.as_deref())).await?
 }
 
-/// Starts the AI CLI `agent` (not Claude) in a terminal of the worktree at `path` (the plus of the work pane, A-16). The answer is the terminal as Orca's reply names it. Never run twice.
+/// Never run twice.
 #[tauri::command]
 pub async fn orca_agent_launch(
     path: String,
@@ -3438,8 +3278,7 @@ pub async fn orca_agent_launch(
     blocking(move || launch_agent(&path, &agent, environment.as_deref())).await?
 }
 
-/// A-9: makes a new worktree named `name` in the project `project` (a repository key of the list) of the destination, and answers its path. Never run twice.
-/// `branch` (the branch the worktree gets) and `base` (the ref it starts from) are passed to the CLI only when given.
+/// Never run twice.
 #[tauri::command]
 pub async fn orca_worktree_create(
     project: String,
@@ -3460,7 +3299,6 @@ pub async fn orca_worktree_create(
     .await?
 }
 
-/// A-9: starts a session in a worktree with the instruction the user wrote (`instruction`), the text of each attached file (`files`, A-10), and, when `context` is given, the content quoted as data with the summary of it (`summary`) inside the block.
 #[tauri::command]
 pub async fn orca_handoff(
     destination: OrcaDestination,
@@ -3483,13 +3321,13 @@ pub async fn orca_handoff(
     .await?
 }
 
-/// Adds the folder at `path` of the saved environment `environment` to Orca as a project (never run twice). This machine's folders are added only by `orca_project_add_here`, where the owner picks the folder in a dialog that Rust opens.
+/// This machine's folders are added only by `orca_project_add_here`, where the owner picks the folder in a dialog that Rust opens.
 #[tauri::command]
 pub async fn orca_project_add(path: String, environment: String) -> Result<(), String> {
     blocking(move || add_project(&path, Some(&environment))).await?
 }
 
-/// Adds a folder of this machine to Orca as a project (A-38): the owner picks it in the folder dialog that Rust opens (the page gives no place), and it is added with the same checks and call as a saved environment's folder, with no environment. `false` when the dialog was cancelled, and nothing is added.
+/// The page gives no place: the owner picks the folder in a dialog that Rust opens.
 #[tauri::command]
 pub async fn orca_project_add_here(app: AppHandle, window: WebviewWindow) -> Result<bool, String> {
     let (sender, receiver) = tokio::sync::oneshot::channel();
@@ -3516,13 +3354,11 @@ pub async fn orca_project_add_here(app: AppHandle, window: WebviewWindow) -> Res
     Ok(true)
 }
 
-/// Closes the tab of the Orca terminal `handle` (a Claude session or a plain terminal).
 #[tauri::command]
 pub async fn orca_close(handle: String, environment: Option<String>) -> Result<(), String> {
     blocking(move || close(&handle, environment.as_deref())).await?
 }
 
-/// The lines on the screen of the terminal `handle` of this machine, or of the saved environment `environment`, for the mirror.
 #[tauri::command]
 pub async fn orca_terminal_read(
     mirror: tauri::State<'_, OrcaMirror>,
@@ -3533,7 +3369,7 @@ pub async fn orca_terminal_read(
     blocking(move || screen(&mirror, &handle, environment.as_deref())).await?
 }
 
-/// One `terminal.send` over the WebSocket of a saved environment; a send Orca did not take is a failure.
+/// A send Orca did not take is a failure.
 async fn send_keys(
     link: &mut crate::orca_link::WsLink,
     handle: &str,
@@ -3549,7 +3385,7 @@ async fn send_keys(
     check_accepted(&result)
 }
 
-/// Types each of `steps` into the terminal `handle` of the Orca of `environment` as it is, one `terminal.send` after another, with `pause` between two: this Mac's (`local`, #1579) over its unix socket, a saved environment's over one WebSocket. The reply of a preview page is a bracketed paste and then Enter, which must not arrive in the same send (A-45).
+/// The reply of a preview page is a bracketed paste and then Enter, which must not arrive in the same send (A-45).
 pub async fn type_in_steps(
     environment: &str,
     handle: &str,
@@ -3578,7 +3414,6 @@ pub async fn type_in_steps(
     send_steps(&mut link, handle, steps, pause).await
 }
 
-/// `steps` as one `terminal.send` each, in order, with `pause` between two; the first send that Orca does not take ends it.
 async fn send_steps(
     link: &mut crate::orca_link::WsLink,
     handle: &str,
@@ -3594,7 +3429,7 @@ async fn send_steps(
     Ok(())
 }
 
-/// Types `text` into the terminal `handle` as it is, as `terminal.send`: of this machine over its unix socket, of the saved environment `environment` over a WebSocket of its own, so the keys are in no argument of a process.
+/// The keys are in no argument of a process.
 #[tauri::command]
 pub async fn orca_terminal_input(
     mirror: tauri::State<'_, OrcaMirror>,
@@ -3826,11 +3661,9 @@ mod tests {
         link("dangling.html", "missing.html");
         let real = |name: &str| html_file(at(name).to_str().unwrap());
         let canonical = std::fs::canonicalize(&dir).unwrap();
-        // An HTML name, whatever the case, is opened, and a link to one is opened as the file it leads to.
         assert_eq!(real("page.html"), Some(canonical.join("page.html")));
         assert_eq!(real("OLD.HTM"), Some(canonical.join("OLD.HTM")));
         assert_eq!(real("alias.html"), Some(canonical.join("page.html")));
-        // Anything else goes to Zed: another name, a folder with an HTML name, a link to a file of another kind or to a folder, a missing file.
         for name in [
             "script.command",
             "notes.md",
@@ -3913,7 +3746,6 @@ mod tests {
                 html: true,
             })
         );
-        // Prefix trap: `/work/example2/...` is outside `/work/example`, never inside.
         assert_eq!(
             classify_term_path("/work/example2/a.txt", wt, false),
             Some(TermPathCandidate::Outside {
@@ -3921,7 +3753,6 @@ mod tests {
                 html: false,
             })
         );
-        // Saved environment returns outside HTML candidates (.html/.htm) and ignores non-HTML outside paths (#1795).
         assert_eq!(
             classify_term_path("/Users/me/notes/a.html", wt, true),
             Some(TermPathCandidate::Outside {
@@ -4022,7 +3853,6 @@ mod tests {
         let wt_str = wt.to_str().unwrap();
         let out_str = |name: &str| outside.join(name).to_str().unwrap().to_owned();
 
-        // Existing files inside the worktree.
         assert_eq!(
             resolve_local_term_path(classify_term_path("sub/page.html", wt_str, false).unwrap()),
             Some(OrcaTermPath::Inside {
@@ -4039,7 +3869,6 @@ mod tests {
                 html: false,
             })
         );
-        // Directories (including .html bundle) and missing files return None.
         assert_eq!(
             resolve_local_term_path(classify_term_path("sub", wt_str, false).unwrap()),
             None
@@ -4052,7 +3881,6 @@ mod tests {
             resolve_local_term_path(classify_term_path("sub/missing.rs", wt_str, false).unwrap()),
             None
         );
-        // Existing files outside the worktree on this machine.
         assert_eq!(
             resolve_local_term_path(
                 classify_term_path(&out_str("doc.html"), wt_str, false).unwrap()
@@ -4071,7 +3899,6 @@ mod tests {
                 html: false,
             })
         );
-        // Symlink to HTML outside is html: true; symlink to non-HTML named .html is html: false; dangling is None.
         assert_eq!(
             resolve_local_term_path(
                 classify_term_path(&out_str("alias.html"), wt_str, false).unwrap()
@@ -4255,7 +4082,6 @@ mod tests {
                 }),
             ]
         );
-        // Only the three inside candidates hit files.stat; `/etc/hosts` and the outside HTML were skipped.
         assert_eq!(
             rpc.seen,
             vec!["tmp/page.html", "src/missing.rs", "src/main.rs"]
@@ -4326,7 +4152,6 @@ mod tests {
 
     #[test]
     fn only_agents_of_a_live_terminal_are_kept_and_a_dispatched_one_is_a_row() {
-        // A dispatched child (a Dispatch's terminal, whose parent is the dispatching pane) has a row of its own.
         let mut child = agent("tabA:leaf1", "waiting");
         child["parentPaneKey"] = json!("tabA:leaf0");
         let mut dead = agent("tabB:leaf2", "working");
@@ -4393,7 +4218,6 @@ mod tests {
         assert_eq!(line_of(&a, Some("◑ Terminal title")), "Task");
         a["taskTitle"] = json!(" ");
         assert_eq!(line_of(&a, Some("◑ Terminal title")), "Terminal title");
-        // The last answer is the latest message of the row, never its line.
         assert_eq!(line_of(&a, None), "");
     }
 
@@ -4452,7 +4276,6 @@ mod tests {
         a["taskTitle"] = Value::Null;
         a["prompt"] = json!("{\"a\":1}");
         assert_eq!(line_of(&a, Some("◑ Terminal title")), "Terminal title");
-        // Words that only look like it stay a line.
         for prompt in [
             "{not json",
             "{\"a\" 1}",
@@ -4485,7 +4308,6 @@ mod tests {
             a["prompt"] = json!(prompt);
             assert_eq!(line_of(&a, None), "Task", "{prompt}");
         }
-        // Words that only look like it stay a line.
         for prompt in [
             "{not json",
             "{ a b",
@@ -4643,7 +4465,6 @@ mod tests {
             name: name.into(),
             task: task.map(Into::into),
         };
-        // The name is `agentType` and the task is `description`, in the order Orca lists them; one that is not at work is left out.
         assert_eq!(
             list(json!([
                 {"id": "a", "state": "working", "agentType": "code-implementer", "description": "Run aggregate CI on cleanup branch"},
@@ -4661,7 +4482,6 @@ mod tests {
                 ])
             )
         );
-        // A name or a task Orca did not give (or gave blank, or of another type): the name is empty, the task is none, and the subagent still counts.
         for given in [
             json!({"state": "working"}),
             json!({"state": "working", "agentType": "", "description": "  "}),
@@ -4674,7 +4494,6 @@ mod tests {
                 "{given}"
             );
         }
-        // The first line that has text, its control characters replaced by spaces, cut to LINE_LIMIT characters: it is text from outside, shown as text.
         let (_, named) = list(json!([{
             "state": "working",
             "agentType": "\n  code\treviewer\u{1b}[0m \n second",
@@ -4686,7 +4505,6 @@ mod tests {
         let long = list(json!([{"state": "working", "agentType": "あ".repeat(LINE_LIMIT + 50), "description": "い".repeat(LINE_LIMIT + 50)}])).1.unwrap();
         assert_eq!(long[0].name.chars().count(), LINE_LIMIT);
         assert_eq!(long[0].task.as_ref().unwrap().chars().count(), LINE_LIMIT);
-        // None at work, none listed.
         for none in [
             json!([]),
             json!([{"state": "done", "agentType": "x"}]),
@@ -4714,7 +4532,6 @@ mod tests {
             shell(json!("Bash"), json!("cargo test"), working.clone()).as_deref(),
             Some("cargo test")
         );
-        // The last Bash stays while only the subagents work, and when the main agent's state is not known.
         for main in [
             json!({"state": "done"}),
             json!({"state": "waiting"}),
@@ -4727,7 +4544,6 @@ mod tests {
                 "{main}"
             );
         }
-        // Another tool, a name that only starts like Bash, or none.
         for tool in [
             json!("Read"),
             json!("Agent"),
@@ -4742,7 +4558,6 @@ mod tests {
                 "{tool}"
             );
         }
-        // A command Orca did not give still shows the shell, with no command.
         for input in [
             Value::Null,
             json!(""),
@@ -4756,7 +4571,6 @@ mod tests {
                 "{input}"
             );
         }
-        // An object with a command is read as its command.
         assert_eq!(
             shell(
                 json!("Bash"),
@@ -4766,7 +4580,6 @@ mod tests {
             .as_deref(),
             Some("git status")
         );
-        // The first line that has text, its control characters replaced by spaces, cut to LINE_LIMIT characters.
         assert_eq!(
             shell(
                 json!("Bash"),
@@ -4778,7 +4591,6 @@ mod tests {
         );
         let long = shell(json!("Bash"), json!("あ".repeat(LINE_LIMIT + 50)), working).unwrap();
         assert_eq!(long.chars().count(), LINE_LIMIT);
-        // An agent with no tool at all has none.
         let bare = agent("tabA:leaf1", "working");
         assert_eq!(rows_of(&ps(&[bare]), &terminals())[0].shell, None);
     }
@@ -4971,7 +4783,6 @@ mod tests {
             Some("Answer")
         );
         assert_eq!(latest(json!("\n\nOne line")).as_deref(), Some("One line"));
-        // An answer with no text leaves the row to its line: the older prompt is not the latest message.
         assert_eq!(latest(json!("<c/>\n \n")), None);
         assert_eq!(latest(json!("  ")), None);
         assert_eq!(latest(Value::Null), None);
@@ -4982,7 +4793,6 @@ mod tests {
                 .count(),
             LINE_LIMIT
         );
-        // Of a done agent with no answer there is no latest message.
         let bare = agent("tabA:leaf1", "done");
         assert_eq!(rows_of(&ps(&[bare]), &terminals())[0].latest, None);
     }
@@ -4999,7 +4809,6 @@ mod tests {
             rows_of(&ps(&[a]), &terminals())[0].latest.clone()
         };
         let main = |state: &str, at: i64| json!({"state": state, "stateStartedAt": at});
-        // A new turn began: the answer is of the turn before, and a main agent that ended before it is not the answer of this one.
         assert_eq!(
             latest("working", 2_000, Value::Null).as_deref(),
             Some("Write the docs")
@@ -5016,7 +4825,6 @@ mod tests {
             latest("waiting", 2_000, Value::Null).as_deref(),
             Some("Write the docs")
         );
-        // The main agent ended its turn after the prompt and subagents still work: the answer came after it (the row of #806).
         assert_eq!(
             latest("working", 2_000, main("done", 2_500)).as_deref(),
             Some("Answer")
@@ -5025,7 +4833,6 @@ mod tests {
             latest("working", 2_000, main("done", 2_000)).as_deref(),
             Some("Answer")
         );
-        // A time that is missing proves nothing.
         assert_eq!(
             latest("working", 0, main("done", 0)).as_deref(),
             Some("Write the docs")
@@ -5034,7 +4841,6 @@ mod tests {
             latest("working", 2_000, json!({"state": "done"})).as_deref(),
             Some("Write the docs")
         );
-        // A finished turn ends with its answer, whatever the main agent says.
         assert_eq!(
             latest("done", 2_000, Value::Null).as_deref(),
             Some("Answer")
@@ -5051,7 +4857,6 @@ mod tests {
             (row.prompt_line, row.answer_line)
         };
         let some = |p: &str, a: &str| (Some(p.to_owned()), Some(a.to_owned()));
-        // Both are given at once, in a turn in progress and in a finished one.
         assert_eq!(
             lines(
                 "working",
@@ -5064,7 +4869,6 @@ mod tests {
             lines("done", json!("Question"), json!("Answer")),
             some("Question", "Answer")
         );
-        // Each is read as `first_text_line` says: a message of the harness, data and the output of a process are no line, and the other is kept.
         assert_eq!(
             lines(
                 "done",
@@ -5082,7 +4886,6 @@ mod tests {
             (Some("Question".to_owned()), None)
         );
         assert_eq!(lines("working", Value::Null, Value::Null), (None, None));
-        // Each is cut to the limit.
         let (prompt, answer) = lines(
             "done",
             json!("あ".repeat(LINE_LIMIT + 50)),
@@ -5101,7 +4904,6 @@ mod tests {
             rows_of(&ps(&[a]), &terminals())[0].latest.as_deref(),
             Some("Answer")
         );
-        // A running agent with a prompt that is a message of the harness: no latest message, the row keeps its line.
         let mut b = agent("tabA:leaf1", "working");
         b["prompt"] = json!("<event kind=\"repl-eval\">\nx\n</event>");
         b["conversationName"] = json!("Name");
@@ -5154,7 +4956,6 @@ mod tests {
             handle_of(json!([orphan("term_o", Some("tabA:leaf1"))])).as_deref(),
             Some("term_o")
         );
-        // A live terminal of the pane comes first, wherever it is in the list.
         assert_eq!(
             handle_of(json!([
                 orphan("term_o", Some("tabA:leaf1")),
@@ -5163,17 +4964,14 @@ mod tests {
             .as_deref(),
             Some("term_1")
         );
-        // An orphan of another pane, or one that recorded none, is not this agent's.
         assert_eq!(
             handle_of(json!([orphan("term_o", Some("tabZ:leafZ"))])),
             None
         );
         assert_eq!(handle_of(json!([orphan("term_o", None)])), None);
-        // One that Orca does not say is Claude's may be a shell.
         let mut shell = orphan("term_o", Some("tabA:leaf1"));
         shell["agentIdentity"] = Value::Null;
         assert_eq!(handle_of(json!([shell])), None);
-        // Two of the same pane cannot be told apart.
         assert_eq!(
             handle_of(json!([
                 orphan("term_o", Some("tabA:leaf1")),
@@ -5194,7 +4992,6 @@ mod tests {
         );
         assert_eq!(rows.len(), 2);
         assert!(rows.iter().all(|r| r.handle.is_none()));
-        // Terminals with missing ids are skipped, not an error.
         let broken =
             json!({"terminals": [{"handle": "term_1"}, {"tabId": "tabA", "leafId": "leaf1"}, 7]});
         assert!(rows_of(&ps(&[agent("tabA:leaf1", "working")]), &broken)[0]
@@ -5279,7 +5076,6 @@ mod tests {
                 None
             ]
         );
-        // An agent with no live pty is no row, whatever the kind; a dispatched one is a row.
         let mut child = agent("tabA:leaf1", "working");
         child["agentType"] = json!("codex");
         child["parentPaneKey"] = json!("tabA:leaf0");
@@ -5300,7 +5096,6 @@ mod tests {
         let rows = rows_of(&doc, &terms);
         assert_eq!(rows[0].handle.as_deref(), Some("term_1"));
         assert_eq!(rows[0].group, OrcaGroup::Waiting);
-        // The terminal that a row holds is not a plain one.
         let plain = plain_terminals_of(
             &doc,
             &json!({"terminals": [
@@ -5329,7 +5124,6 @@ mod tests {
             {"path": "/work/d", "repo": "d", "displayName": "fix-login", "branch": "refs/heads/feat/x"},
             {"path": "/work/e", "repo": "e", "displayName": "e", "branch": "HEAD"},
         ]});
-        // Each carries the key of its project (A-16): the repository on this machine, `ssh:{hostId}` on a host, empty when a repository has no id.
         assert_eq!(
             worktrees_of(&doc),
             [
@@ -5366,7 +5160,6 @@ mod tests {
                     archived: false,
                     environment: None,
                 },
-                // A worktree made with a name keeps it as `displayName`, so the git branch is read from `branch`.
                 OrcaWorktree {
                     path: "/work/d".into(),
                     repo: "d".into(),
@@ -5378,7 +5171,6 @@ mod tests {
                     archived: false,
                     environment: None,
                 },
-                // A `branch` that is not `refs/heads/...` is not a local branch.
                 OrcaWorktree {
                     path: "/work/e".into(),
                     repo: "e".into(),
@@ -5433,7 +5225,6 @@ mod tests {
         assert!(check_text(&"あ".repeat(TEXT_LIMIT)).is_ok());
         assert!(check_text("").is_err());
         assert!(check_text(" \n\t").is_err());
-        // Characters are counted, not bytes.
         assert!(check_text(&"あ".repeat(TEXT_LIMIT + 1))
             .unwrap_err()
             .contains("100000"));
@@ -5480,7 +5271,6 @@ mod tests {
         ]});
         assert_eq!(host_id_of(&ps, "/work/a").as_deref(), Some("local"));
         assert_eq!(host_id_of(&ps, "/work/b").as_deref(), Some("ssh:lab"));
-        // No `hostId` is not taken for this machine here: the upload fails.
         for none in ["/work/c", "/work/d", "/work/x", ""] {
             assert_eq!(host_id_of(&ps, none), None, "{none}");
         }
@@ -5506,7 +5296,6 @@ mod tests {
             hosts.get(None, "/work/a", t0),
             Some(("local".into(), "repo-0".into()))
         );
-        // A list read again names the project now, and the cache takes it.
         hosts.sync(None, &ps, &GitWorktrees::default(), t0);
         assert_eq!(
             hosts.get(None, "/work/a", t0),
@@ -5532,7 +5321,6 @@ mod tests {
                 .as_deref(),
             Some("env-1")
         );
-        // Another target, and a path that differs in any way, is not the one confirmed.
         assert_eq!(hosts.get(Some("Lab"), "/work/a", t0), None);
         for other in ["/work/a/", "/work/A", "/work/b", "/work/a/..", ""] {
             assert_eq!(hosts.get(None, other, t0), None, "{other}");
@@ -5546,7 +5334,6 @@ mod tests {
         assert_eq!(hosts.get(None, "/work/a", t0 + HOST_TTL * 2), None);
     }
 
-    /// Waits until `n` calls wait for the answer of the one that runs for `key`.
     fn wait_for_waiting(flights: &Flights<&'static str, u32>, key: &'static str, n: usize) {
         let end = Instant::now() + Duration::from_secs(10);
         while flights.waiting(&key) != n {
@@ -5576,7 +5363,6 @@ mod tests {
                 .map(|_| scope.spawn(move || flights.run("a", run)))
                 .collect();
             wait_for_waiting(flights, "a", 3);
-            // Another key does not wait for it, and runs its own.
             assert_eq!(flights.run("b", || 100), 100);
             release.send(()).unwrap();
             let mut answers = vec![first.join().unwrap()];
@@ -5585,7 +5371,6 @@ mod tests {
         });
         assert_eq!(answers, [1, 1, 1, 1]);
         assert_eq!(runs.load(std::sync::atomic::Ordering::SeqCst), 1);
-        // The answer is kept for the calls that waited only: the next call runs again.
         assert_eq!(flights.waiting(&"a"), 0);
         assert_eq!(flights.run("a", run), 2);
     }
@@ -5611,7 +5396,6 @@ mod tests {
             assert!(first.join().is_err());
             assert_eq!(later.join().unwrap(), 7);
         });
-        // Nothing of the failed run is left to wait for.
         assert_eq!(flights.waiting(&"a"), 0);
         assert_eq!(flights.run("a", || 8), 8);
     }
@@ -5645,13 +5429,11 @@ mod tests {
             hosts.get(None, "/work/a", t0).map(|c| c.0).as_deref(),
             Some("local")
         );
-        // The host the list names now is the one believed, a worktree with no host is not.
         assert_eq!(
             hosts.get(None, "/work/b", t0).map(|c| c.0).as_deref(),
             Some("ssh:lab")
         );
         assert_eq!(hosts.get(None, "/work/c", t0), None);
-        // The list of this machine says nothing of another target's entries.
         assert_eq!(
             hosts
                 .get(Some("Studio"), "/work/b", t0)
@@ -5659,7 +5441,6 @@ mod tests {
                 .as_deref(),
             Some("env-1")
         );
-        // The time is the confirmation's own: the list does not extend it.
         assert_eq!(hosts.get(None, "/work/a", t0 + HOST_TTL), None);
         hosts.sync(
             Some("Studio"),
@@ -5685,17 +5466,14 @@ mod tests {
         git.put(None, "/work/g", "local", "repo", t0);
         let ps = json!({"worktrees": [{"path": "/work/a", "hostId": "local"}]});
         hosts.sync(None, &ps, &git, t0);
-        // The list lacks the path, and git holds it for the same target: the confirmation stays, with its own time.
         assert_eq!(
             hosts.get(None, "/work/g", t0).map(|c| c.0).as_deref(),
             Some("local")
         );
         assert_eq!(hosts.get(None, "/work/g", t0 + HOST_TTL), None);
-        // A path that git does not hold leaves, and so does the one of another target.
         assert_eq!(hosts.get(None, "/work/gone", t0), None);
         hosts.sync(Some("Studio"), &ps, &git, t0);
         assert_eq!(hosts.get(Some("Studio"), "/work/g", t0), None);
-        // Out of the time of git, it leaves too.
         hosts.put(None, "/work/g", ("local", "repo"), t0);
         hosts.sync(None, &ps, &git, t0 + GIT_TTL);
         assert_eq!(hosts.get(None, "/work/g", t0), None);
@@ -5722,14 +5500,12 @@ mod tests {
             git.touch(None, "/work/g", near),
             Some(("local".to_owned(), "repo".to_owned()))
         );
-        // The use at `near` renewed it.
         assert!(git
             .touch(None, "/work/g", near + GIT_TTL - Duration::from_secs(1))
             .is_some());
         let mut git = GitWorktrees::default();
         git.put(None, "/work/g", "local", "repo", t0);
         assert_eq!(git.touch(None, "/work/g", t0 + GIT_TTL), None);
-        // Once it expired it is gone, and the target and the path are compared exactly.
         assert_eq!(git.touch(None, "/work/g", t0), None);
         git.put(None, "/work/g", "local", "repo", t0);
         assert_eq!(git.touch(Some("Studio"), "/work/g", t0), None);
@@ -5793,7 +5569,6 @@ mod tests {
         assert!(check_project_path(&too_long)
             .unwrap_err()
             .contains("文字まで"));
-        // The limit counts characters, not bytes.
         let wide = format!("/{}", "あ".repeat(PROJECT_PATH_LIMIT - 1));
         assert!(check_project_path(&wide).is_ok());
         for empty in ["", " ", "\n"] {
@@ -5830,7 +5605,6 @@ mod tests {
                 "--environment=Studio"
             ]
         );
-        // A path with blanks and a leading dash after the slash stays one argument, joined to its flag.
         assert_eq!(
             repo_add_args("/work/a b/--json", None, None),
             ["repo", "add", "--path=/work/a b/--json", "--json"]
@@ -5877,7 +5651,6 @@ mod tests {
         );
     }
 
-    /// Runs `add_with` with the answers given in order, and gives its result and the arguments it asked with.
     fn add_answered(answers: &[&str]) -> (Result<(), String>, Vec<Vec<String>>) {
         let mut answers = answers.iter();
         let mut asked = Vec::new();
@@ -5920,7 +5693,6 @@ mod tests {
         let (result, asked) = add_answered(&[NOT_GIT, refused]);
         assert_eq!(result, Err("Path is not a directory: /work/a".to_owned()));
         assert_eq!(asked.len(), 2);
-        // Even the same refusal twice is not asked again.
         let (result, asked) = add_answered(&[NOT_GIT, NOT_GIT]);
         assert_eq!(
             result,
@@ -5985,7 +5757,6 @@ mod tests {
             destination_check(Some("Lab"), saved()).unwrap(),
             ["Studio", "Lab"]
         );
-        // A name that is not saved is refused, and the saved ones stay in the answer so the pane can choose again.
         for name in ["lab", "--json", ""] {
             let view = destination_check(Some(name), saved()).unwrap_err();
             assert_eq!(view.state, OrcaState::Failed);
@@ -6001,14 +5772,12 @@ mod tests {
         let mut made = MadeWorktree::default();
         assert!(!made.take(None, "/work/a", t0));
         made.put(Some("Lab"), "/work/a", t0);
-        // Another target, or a path that differs in any way, checks as any launch, and leaves the record.
         assert!(!made.take(None, "/work/a", t0));
         assert!(!made.take(Some("Studio"), "/work/a", t0));
         for other in ["/work/a/", "/work/A", "/work/b", ""] {
             assert!(!made.take(Some("Lab"), other, t0), "{other}");
         }
         assert!(made.take(Some("Lab"), "/work/a", t0));
-        // The launch used it up: a retry checks.
         assert!(!made.take(Some("Lab"), "/work/a", t0));
     }
 
@@ -6029,7 +5798,6 @@ mod tests {
         assert!(made.take(None, "/work/a", t0 + MADE_TTL - Duration::from_millis(1)));
         made.put(None, "/work/a", t0);
         assert!(!made.take(None, "/work/a", t0 + MADE_TTL));
-        // An old record that is late is gone, not kept for another look.
         assert!(!made.take(None, "/work/a", t0));
         made.put(None, "/work/a", t0);
         made.put(None, "/work/b", t0);
@@ -6050,11 +5818,9 @@ mod tests {
         );
         assert_eq!(place(false).check_place(true), Ok(()));
         assert_eq!(place(true).check_place(false), Ok(()));
-        // No folder, no place to check.
         assert_eq!(AddDirs::NONE.check_place(false), Ok(()));
     }
 
-    /// The two lists of one target: a worktree of a repository with a Claude agent, and a worktree of an SSH host.
     fn lists_with_a_host() -> Lists {
         let mut ps = ps(&[agent("tabA:leaf1", "working")]);
         ps["worktrees"].as_array_mut().unwrap().push(json!({
@@ -6067,7 +5833,6 @@ mod tests {
         (Ok(ps), Ok(terminals))
     }
 
-    /// The place of every item of the target's lists, in the order rows, worktrees, projects, terminals.
     fn places_of(view: &OrcaOverview) -> Vec<Option<&str>> {
         [
             view.rows
@@ -6100,7 +5865,6 @@ mod tests {
             lists_with_a_host(),
         );
         let places = places_of(&view);
-        // The row, the two worktrees, the project and the plain terminal.
         assert_eq!(places.len(), 5);
         assert!(places.iter().all(|p| *p == Some("Lab")), "{places:?}");
         let here = assemble(
@@ -6256,7 +6020,6 @@ mod tests {
         let here = Some(None);
         assert!(already_checked(&lab, Some("Lab"), false));
         assert!(already_checked(&here, None, false));
-        // The first read, a read after a choice or a send, and another destination are checked.
         assert!(!already_checked(&None, Some("Lab"), false));
         assert!(!already_checked(&None, None, false));
         assert!(!already_checked(&lab, Some("Lab"), true));
@@ -6278,12 +6041,10 @@ mod tests {
         let listed = destination_environments(&checked, Some("Lab"), false, read).unwrap();
         assert_eq!(listed, ["Studio", "Lab"]);
         assert_eq!(*checked.lock().unwrap(), Some(Some("Lab".to_owned())));
-        // The poll of the destination checked just before reads nothing.
         let none = destination_environments(&checked, Some("Lab"), false, || {
             panic!("the list is not read again")
         });
         assert!(none.unwrap().is_empty());
-        // A name that is not saved is refused, and the record is forgotten.
         let refused = destination_environments(&checked, Some("Gone"), false, || {
             Ok(vec!["Studio".to_owned()])
         });
@@ -6317,7 +6078,6 @@ mod tests {
         assert_eq!(failed.state, OrcaState::Failed);
         assert_eq!(failed.message, "応答がありません");
         assert_eq!(failed.target.as_deref(), Some("Studio"));
-        // This machine needs no environment, but the list is still asked for, so the pane can offer them.
         let this_machine =
             destination_check(None, Err(RunError::Failed("応答がありません".into()))).unwrap_err();
         assert_eq!(this_machine.state, OrcaState::Failed);
@@ -6345,7 +6105,6 @@ mod tests {
     fn a_send_needs_a_session_of_the_list_read_just_now() {
         let rows = rows_of(&ps(&[agent("tabA:leaf1", "working")]), &terminals());
         assert!(check_session(&rows, "term_1").is_ok());
-        // A terminal that is listed but has no agent of a live pty, or one that is gone, is refused.
         for bad in ["term_2", "term_gone", ""] {
             assert!(
                 check_session(&rows, bad).unwrap_err().contains("終了"),
@@ -6372,7 +6131,6 @@ mod tests {
     fn a_send_the_terminal_did_not_take_is_a_failure() {
         assert!(check_accepted(&json!({"send": {"accepted": false}})).is_err());
         assert!(check_accepted(&json!({"send": {"accepted": true}})).is_ok());
-        // A launch has no `send`, and an answer without the field is not a refusal.
         assert!(check_accepted(&json!({"outcome": {"kind": "terminal"}})).is_ok());
         assert!(check_accepted(&Value::Null).is_ok());
         let out = r#"{"ok": true, "result": {"send": {"accepted": false}}}"#;
@@ -6396,7 +6154,6 @@ mod tests {
                 "--environment=Studio"
             ]
         );
-        // A path that looks like an option stays one argument, joined to its selector.
         assert_eq!(create_args("/work/--json", None)[3], "path:/work/--json");
     }
 
@@ -6410,7 +6167,6 @@ mod tests {
                 handle: Some("term_abc-1".into())
             }
         );
-        // The reply of a launch has no `terminal`, and an unusable handle is None, never an error.
         for odd in [
             Value::Null,
             json!({}),
@@ -6429,7 +6185,6 @@ mod tests {
         let out = r#"{"ok": true, "result": {"terminal": {"handle": "term_abc-1", "tabId": "t1", "paneKey": "t1:l2", "title": "x"}}}"#;
         let result = parse_output(out).unwrap();
         assert_eq!(created_pane_key_of(&result).as_deref(), Some("t1:l2"));
-        // A-16 still reads the handle alone.
         assert_eq!(created_of(&result).pane_key, None);
         for odd in [
             Value::Null,
@@ -6467,7 +6222,6 @@ mod tests {
                 "--environment=Studio"
             ]
         );
-        // A name with blanks or quotes stays one argument, joined to its flag.
         assert_eq!(
             create_worktree_args("repo1", "fix the \"login\"", None, None, None)[3],
             "--name=fix the \"login\""
@@ -6701,7 +6455,6 @@ mod tests {
             check_worktree_name("  ログインを直す 2  ").unwrap(),
             "ログインを直す 2"
         );
-        // A dash inside is fine; one at the start is an option.
         assert_eq!(check_worktree_name("a-b").unwrap(), "a-b");
         for bad in [
             "", "   ", "-fix", "  --json", "a/b", "a\\b", "/abs", ".", "..", "a\nb", "a\tb",
@@ -6718,7 +6471,6 @@ mod tests {
             created_worktree_path_of(&parse_output(out).unwrap()).unwrap(),
             "/work/fix-login"
         );
-        // A reply without a usable absolute path is an error: nothing can be started in it.
         for odd in [
             Value::Null,
             json!({}),
@@ -6732,7 +6484,6 @@ mod tests {
         ] {
             assert!(created_worktree_path_of(&odd).is_err(), "{odd}");
         }
-        // A failure reply is the CLI's message, not a path.
         let failed =
             r#"{"ok": false, "error": {"code": "invalid_argument", "message": "No ready setup"}}"#;
         assert_eq!(parse_output(failed).unwrap_err(), "No ready setup");
@@ -6748,7 +6499,6 @@ mod tests {
                 handle: Some("term_abc-1".into())
             }
         );
-        // Absent, odd or unusable fields are None, never an error.
         for odd in [
             Value::Null,
             json!({}),
@@ -6773,7 +6523,6 @@ mod tests {
     const DIR: &str = "/c/Application Support/jp.mysis.tsunagiai/lsp-plugin";
     const FILE: &str = "/w/example app/.orca/drops/prompt-0123.txt";
 
-    /// The script of a command `{head}'{script}' sh{words}`, with the head it must start with and the words it must end with.
     fn script_of<'a>(command: &'a str, head: &str, words: &str) -> &'a str {
         let rest = command.strip_prefix(head).expect(command);
         rest.strip_suffix(words).expect(command)
@@ -6821,10 +6570,9 @@ mod tests {
             "sh -c '",
             "' sh '/c/Application Support/jp.mysis.tsunagiai/lsp-plugin' '/w/example app/.orca/drops/prompt-0123.txt'",
         );
-        // The script is the same for every prompt, and holds no quote and no backslash, which fish reads differently.
+        // The script holds no quote and no backslash, which fish reads differently.
         assert!(!script.contains('\'') && !script.contains('\\'), "{script}");
         assert!(script.contains("exec claude --plugin-dir"), "{script}");
-        // A quote in a path is closed, escaped and opened again, as every shell reads it.
         assert_eq!(
             claude_command(
                 Some(PluginAt::Here(Path::new("/c/it's/p"))),
@@ -6885,7 +6633,6 @@ mod tests {
             script.contains("\"$m\" --lsp-plugin 2>/dev/null </dev/null"),
             "{script}"
         );
-        // The file of the prompt follows the script as its argument, and no text of a prompt is in the line.
         let with_file = claude_command(
             Some(PluginAt::OnServer(PluginKind::Lsp)),
             Some(FILE),
@@ -6911,13 +6658,11 @@ mod tests {
         let mcp = Path::new("/Applications/tsunagiai.app/Contents/MacOS/tsunagiai-mcp");
         let lsp = PluginKind::Lsp.write_here(&config, mcp).unwrap();
         assert_eq!(lsp, config.join("lsp-plugin"));
-        // On this machine the language servers' tools read and write this machine's settings.
         let json = std::fs::read_to_string(lsp.join(".mcp.json")).unwrap();
         assert!(json.contains("--lsp-local"), "{json}");
         std::fs::remove_dir_all(&config).unwrap();
     }
 
-    /// A temporary home that holds a fake `claude` (it prints each of its arguments and a NUL), the program of `remote/` when `server` is given, and a prompt file under a folder with a blank and a quote in its name when `prompt` is given.
     struct Place {
         root: PathBuf,
         home: PathBuf,
@@ -6966,7 +6711,6 @@ mod tests {
         }
     }
 
-    /// The words that `claude` was started with when the shell `shell` was typed `command`. The terminal's input stays open while it runs, as a terminal's does, and the file of the prompt must be gone afterwards.
     fn words_of(shell: &str, command: &str, place: &Place) -> Vec<String> {
         use std::process::Stdio;
         let mut child = Command::new(shell)
@@ -6993,7 +6737,7 @@ mod tests {
             .collect()
     }
 
-    /// The shells that are installed: a login shell can be any of them, and fish alone reads a backslash inside single quotes as an escape.
+    /// A login shell can be any of the installed ones, and fish alone reads a backslash inside single quotes as an escape.
     fn shells() -> Vec<&'static str> {
         [
             "/bin/sh",
@@ -7020,18 +6764,15 @@ mod tests {
             let file = place.file.display().to_string();
             let command = claude_command(None, Some(&file), None, None).unwrap();
             assert_eq!(words_of(shell, &command, &place), ["--", NASTY], "{shell}");
-            // A prompt that looks like an option is the word after `--`, and the text keeps its line breaks.
             std::fs::write(&place.file, "--model x\nline 2\n").unwrap();
             assert_eq!(
                 words_of(shell, &command, &place),
                 ["--", "--model x\nline 2"],
                 "{shell}"
             );
-            // A file that is missing or empty gives claude no prompt.
             assert!(words_of(shell, &command, &place).is_empty(), "{shell}");
             std::fs::write(&place.file, "").unwrap();
             assert!(words_of(shell, &command, &place).is_empty(), "{shell}");
-            // With no prompt there is no file, and the command is `claude` alone.
             let plain = claude_command(None, None, None, None).unwrap();
             assert!(words_of(shell, &plain, &place).is_empty(), "{shell}");
             assert!(!Path::new("/tmp/pwned").exists());
@@ -7056,14 +6797,12 @@ mod tests {
                 ["--plugin-dir", DIR, "--", NASTY],
                 "{shell}"
             );
-            // A prompt that looks like an option is the word after `--`, and the text keeps its line breaks.
             std::fs::write(&place.file, "--model x\nline 2\n").unwrap();
             assert_eq!(
                 words_of(shell, &command, &place),
                 ["--plugin-dir", DIR, "--", "--model x\nline 2"],
                 "{shell}"
             );
-            // A file that is missing or empty gives claude no prompt.
             assert_eq!(
                 words_of(shell, &command, &place),
                 ["--plugin-dir", DIR],
@@ -7075,7 +6814,6 @@ mod tests {
                 ["--plugin-dir", DIR],
                 "{shell}"
             );
-            // With no prompt there is no file, and the command is `claude` alone.
             let plain =
                 claude_command(Some(PluginAt::Here(Path::new(DIR))), None, None, None).unwrap();
             assert_eq!(
@@ -7125,7 +6863,7 @@ mod tests {
         }
     }
 
-    /// A session name with what a shell reads: quotes, `$`, a glob, a command substitution and spaces (no backslash, no control character: `teammate::check_name` refuses them).
+    /// No backslash and no control character: `teammate::check_name` refuses them.
     const NAMED: &str = "it's \"a\" $HOME `date` $(date) * ~ ; touch /tmp/pwned-name ; echo";
 
     #[test]
@@ -7172,7 +6910,6 @@ mod tests {
                 ["--plugin-dir", dir, "-n", NAMED, "--", NASTY],
                 "{shell}"
             );
-            // With no prompt (no file, or an empty word for it) the name is still passed.
             assert_eq!(
                 words_of(shell, &plain(None), &place),
                 ["-n", NAMED],
@@ -7219,7 +6956,6 @@ mod tests {
             .unwrap(),
             r"claude --plugin-dir '/c/Application Support/jp.mysis.tsunagiai/lsp-plugin' -n 'it'\''s'"
         );
-        // On a saved environment's PC the name is the second word, and a missing prompt is an empty first word.
         let remote = claude_command(
             Some(PluginAt::OnServer(PluginKind::Lsp)),
             None,
@@ -7248,7 +6984,6 @@ mod tests {
     fn a_saved_environment_whose_program_is_missing_or_cannot_write_the_plugin_starts_claude_without_it(
     ) {
         for shell in shells() {
-            // No program on that PC.
             let missing = place("missing", None, Some(NASTY));
             let file = missing.file.display().to_string();
             assert_eq!(
@@ -7274,7 +7009,6 @@ mod tests {
             )
             .is_empty());
             std::fs::remove_dir_all(&missing.root).unwrap();
-            // A program that fails.
             let fails = place("fails", Some("echo broken >&2; exit 1"), Some("go"));
             let file = fails.file.display().to_string();
             assert_eq!(
@@ -7373,7 +7107,6 @@ mod tests {
                 "--environment=Studio"
             ]
         );
-        // A launch is a terminal that runs the command (A-6): no `agent launch`, so that `claude` can be given the plugin.
         assert_eq!(
             launch_args("/work/a", "claude --plugin-dir '/c/p'", None),
             [
@@ -7392,7 +7125,6 @@ mod tests {
                 .unwrap(),
             "--environment=Studio"
         );
-        // A command that looks like an option stays the one argument that follows its flag.
         let args = launch_args("/work/a", "--json", None);
         assert_eq!(args[4..6], ["--command", "--json"]);
     }
@@ -7427,7 +7159,6 @@ mod tests {
                 .unwrap(),
             "--environment=Studio"
         );
-        // A path that looks like an option stays joined to its selector.
         assert_eq!(
             agent_launch_args("/work/--json", "codex", None)[4],
             "path:/work/--json"
@@ -7450,11 +7181,9 @@ mod tests {
                 "--json"
             ]
         );
-        // A prompt that looks like an option, or holds shell words, stays inside its one argument.
         let args = agent_launch_args_with("/work/a", "antigravity", Some("--help; $(x) 'y'"), None);
         assert_eq!(args[7], "--prompt=--help; $(x) 'y'");
         assert_eq!(args.len(), 9);
-        // With no prompt it is the launch of A-16, unchanged.
         assert_eq!(
             agent_launch_args_with("/work/a", "codex", None, Some("Studio")),
             agent_launch_args("/work/a", "codex", Some("Studio"))
@@ -7483,12 +7212,10 @@ mod tests {
                 "--json"
             ]
         );
-        // A subject that looks like an option, or holds shell words, stays inside its one argument, and no body is in the arguments.
         let args =
             orchestration_send_args("term_to", "term_from", "--json; $(x) 'y'", "question", None);
         assert_eq!(args[8], "--subject=--json; $(x) 'y'");
         assert_eq!(args.len(), 12);
-        // A `worker_done` carries the outcome that Orca asks of it, and a `status` only its type.
         let done = orchestration_send_args("term_to", "term_from", "s", "worker_done", None);
         assert_eq!(
             done[6..10],
@@ -7522,7 +7249,6 @@ mod tests {
                 "--environment=pc"
             ]
         );
-        // This Mac's arguments carry no environment.
         assert!(!orchestration_check_args("term_me", None)
             .iter()
             .any(|a| a.starts_with("--environment")));
@@ -7550,7 +7276,6 @@ mod tests {
                 started_at: 1_700
             })
         );
-        // A state is the first line of its text, and a time that is absent is 0.
         assert_eq!(
             agent_state_of(&ps, "term_c"),
             Some(AgentState {
@@ -7558,7 +7283,6 @@ mod tests {
                 started_at: 0
             })
         );
-        // A closed agent (no live pty), an SSH host's agent, an unknown handle and an empty list give none.
         for handle in ["term_b", "term_d", "term_zzz", ""] {
             assert_eq!(agent_state_of(&ps, handle), None, "{handle:?}");
         }
@@ -7574,7 +7298,6 @@ mod tests {
         assert!(
             orchestration_send("--json", "term_from", "s", "b", "question", Some("pc")).is_err()
         );
-        // A type that Orca would take but A-59 does not offer is refused too, and nothing is run.
         for kind in ["handoff", "question --x", ""] {
             assert!(orchestration_send("term_to", "term_from", "s", "b", kind, None).is_err());
         }
@@ -7624,7 +7347,6 @@ mod tests {
                     name: "Antigravity".into(),
                     default: false
                 },
-                // A name the entry lacks is its id.
                 OrcaAgent {
                     id: "codex".into(),
                     name: "codex".into(),
@@ -7672,11 +7394,9 @@ mod tests {
                 handle: Some("term_9".into())
             }
         );
-        // A chat session has no terminal to follow.
         let structured =
             json!({"outcome": {"kind": "structured", "handle": "term_9", "sessionId": "s"}});
         assert_eq!(agent_started_of(&structured), OrcaStarted::default());
-        // A field that is absent, empty or not in the shape of a handle or a pane is none.
         let odd = json!({"outcome": {"kind": "terminal", "handle": "--json", "paneKey": "a b"}});
         assert_eq!(agent_started_of(&odd), OrcaStarted::default());
         let part = json!({"outcome": {"kind": "terminal", "handle": "term_9"}});
@@ -7730,7 +7450,6 @@ mod tests {
         assert_eq!(resolve_target(&gone, &saved), lost);
         assert_eq!(resolve_target(&gone, &[]), lost);
         assert_eq!(resolve_target(&Saved::Unusable, &saved), lost);
-        // With no environment saved there is nothing else to choose.
         assert_eq!(resolve_target(&Saved::Unusable, &[]), Ok(None));
         assert_eq!(saved_name(&gone).as_deref(), Some("Gone"));
         assert_eq!(saved_name(&Saved::Unusable), None);
@@ -7779,13 +7498,10 @@ mod tests {
         );
         std::fs::write(dir.join(SETTINGS_FILE), r#"{"kind":"local"}"#).unwrap();
         assert_eq!(load_target(&dir), Saved::Target(Target::Local));
-        // A file that exists but cannot be used is not "nothing saved".
         std::fs::write(dir.join(SETTINGS_FILE), "{").unwrap();
         assert_eq!(load_target(&dir), Saved::Unusable);
         let _ = std::fs::remove_dir_all(&dir);
     }
-
-    // ---- A-8: statuses, projects, terminals ----
 
     #[test]
     fn an_orca_state_is_the_status_of_its_icon() {
@@ -7805,7 +7521,6 @@ mod tests {
         ] {
             assert_eq!(status_of(word, Idle), status, "{word}");
         }
-        // A word not known yet, or none, is what the caller says: running for an agent, idle for a worktree.
         assert_eq!(status_of("something-new", Working), Working);
         assert_eq!(status_of("", Idle), Idle);
     }
@@ -7835,7 +7550,6 @@ mod tests {
         assert_eq!(with("waiting", true), OrcaStatus::Question);
         assert_eq!(with("failed", true), OrcaStatus::Failed);
         assert_eq!(with("working", false), OrcaStatus::Working);
-        // No state and a state not known yet are running, as in A-6.
         assert_eq!(agent_status(&json!({})), OrcaStatus::Working);
         assert_eq!(with("something-new", false), OrcaStatus::Working);
     }
@@ -7869,7 +7583,6 @@ mod tests {
             .iter()
             .map(|w| (w.status, w.archived))
             .collect();
-        // A dispatched child (its `parentPaneKey` is the dispatching pane) and an agent with no live pty count for nothing; an archived worktree is kept for a launch and says so.
         assert_eq!(
             listed,
             [
@@ -7886,11 +7599,9 @@ mod tests {
         let row = &rows_of(&ps(&[a]), &terminals())[0];
         assert_eq!(row.status, OrcaStatus::Question);
         assert_eq!(row.project_key, "repo1");
-        // The group still follows A-6: waiting is 入力待ち whatever the icon.
         assert_eq!(row.group, OrcaGroup::Waiting);
     }
 
-    /// Two repositories of this machine (one archived worktree), a worktree of an SSH host, and one that is not a repository's.
     fn projects_doc() -> Value {
         json!({"worktrees": [
             {"path": "/work/a", "repo": "alpha", "repoId": "ra", "displayName": "main", "hostId": "local",
@@ -7911,7 +7622,6 @@ mod tests {
         ]})
     }
 
-    /// The Claude row of the pane `tc:lc` (`/work/a2`), holding the handle of the terminal of that pane in `terminals`.
     fn claude_rows(terminals: &Value) -> Vec<OrcaRow> {
         rows_of(
             &json!({"worktrees": [{
@@ -7942,7 +7652,6 @@ mod tests {
         let rows = claude_rows(&plain_doc());
         let plain = plain_terminals_of(&projects_doc(), &plain_doc(), &rows);
         let handles: Vec<_> = plain.iter().map(|t| t.handle.as_str()).collect();
-        // The one a Claude row holds, an orphaned one, the floating one, one outside a listed worktree, one with no handle, one in an archived worktree and one of an SSH host are left out.
         assert_eq!(handles, ["term_sh", "term_codex", "term_notitle"]);
         assert_eq!(
             plain[0],
@@ -7961,7 +7670,6 @@ mod tests {
         assert_eq!(plain[2].title, "");
         assert!(plain_terminals_of(&projects_doc(), &Value::Null, &[]).is_empty());
         assert!(plain_terminals_of(&Value::Null, &plain_doc(), &rows).is_empty());
-        // With no row, the terminal that Orca calls Claude's is a plain one: the kind is the row's.
         let all = plain_terminals_of(&projects_doc(), &plain_doc(), &[]);
         assert!(all.iter().any(|t| t.handle == "term_claude"));
     }
@@ -7979,7 +7687,6 @@ mod tests {
         ]});
         let plain = plain_terminals_of(&projects_doc(), &doc, &[]);
         let ended: Vec<_> = plain.iter().map(|t| (t.handle.as_str(), t.ended)).collect();
-        // Only both fields false, or a cause, is the end: a field that is absent or null says nothing.
         assert_eq!(
             ended,
             [
@@ -8000,7 +7707,6 @@ mod tests {
             {"handle": "term_gone", "worktreePath": "/work/b", "connected": false, "writable": false},
         ]});
         let projects = project_lists(&projects_doc(), &ended);
-        // beta stays idle, with its one session: the ended terminal is a tab, and no activity.
         assert_eq!(
             (projects[1].sessions, projects[1].status),
             (1, OrcaStatus::Idle)
@@ -8016,7 +7722,6 @@ mod tests {
         );
     }
 
-    /// Where the terminal `handle` shows in one read: how many Claude rows hold it, and how many plain terminals are it.
     fn appearances(ps: &Value, terminals: &Value, handle: &str) -> (usize, usize) {
         let rows = rows_of(ps, terminals);
         let plain = plain_terminals_of(ps, terminals, &rows);
@@ -8045,7 +7750,6 @@ mod tests {
             json!({"terminals": [{"handle": "term_x", "tabId": "t", "leafId": "l",
                    "worktreePath": "/work/a", "agentIdentity": identity}]})
         };
-        // (the agent of ps, the agentIdentity of the terminal list, the result: (rows, plain))
         let cases = [
             (
                 "both say Claude",
@@ -8114,7 +7818,6 @@ mod tests {
             .iter()
             .map(|p| (p.key.as_str(), p.name.as_str(), p.at_ms))
             .collect();
-        // The archived worktree makes no project and does not move the activity of its repository; a repository with no id has none.
         assert_eq!(names, [("ra", "alpha", 5_000), ("rb", "beta", 3_000)]);
     }
 
@@ -8128,7 +7831,6 @@ mod tests {
             worktree("old-working", "local", "working", 1_000),
             worktree("new-idle", "local", "inactive", 5_000),
             worktree("new-working", "local", "working", 3_000),
-            // A waiting project is `question`, not `working`: it stays in the second part.
             worktree("newest-waiting", "local", "waiting", 9_000),
             worktree("ssh-old-working", "ssh-1", "working", 2_000),
             worktree("ssh-new-idle", "ssh-2", "inactive", 8_000),
@@ -8144,7 +7846,6 @@ mod tests {
     #[test]
     fn a_project_shows_the_highest_rank_of_its_agents_and_worktrees() {
         let projects = project_lists(&projects_doc(), &Value::Null);
-        // alpha: a waiting agent (question) outranks a working worktree and an idle one; beta is idle.
         assert_eq!(projects[0].status, OrcaStatus::Question);
         assert_eq!(projects[1].status, OrcaStatus::Idle);
     }
@@ -8179,7 +7880,6 @@ mod tests {
         assert_eq!(worktree_rank(&both), OrcaStatus::Done);
         let both_waiting = worktree("/w/x2", "waiting", vec![child("waiting"), owner.clone()]);
         assert_eq!(worktree_rank(&both_waiting), OrcaStatus::Done);
-        // Without a live child, the worktree keeps its own status.
         let none = worktree("/w/y", "working", vec![dead]);
         assert_eq!(worktree_rank(&none), OrcaStatus::Working);
         assert_eq!(
@@ -8199,14 +7899,12 @@ mod tests {
             ],
         }]});
         let rows = rows_of(&doc, &Value::Null);
-        // Both are rows, so the sidebar button counts the child that waits.
         assert_eq!(
             rows.iter()
                 .filter(|r| r.group == OrcaGroup::Waiting)
                 .count(),
             1
         );
-        // The worktree's icon and the project's are the owner's own session's (done), not the child's question.
         assert_eq!(worktrees_of(&doc)[0].status, OrcaStatus::Done);
         let projects = projects_of(&doc, &rows, &[]);
         assert_eq!(
@@ -8218,7 +7916,6 @@ mod tests {
     #[test]
     fn a_project_counts_its_claude_rows_and_plain_terminals_and_a_terminal_makes_it_active() {
         let projects = project_lists(&projects_doc(), &plain_doc());
-        // alpha: one Claude row, and the Codex and untitled terminals; beta: its shell, which makes the idle project a green dot.
         assert_eq!(
             (projects[0].sessions, projects[0].status),
             (3, OrcaStatus::Question)
@@ -8248,7 +7945,6 @@ mod tests {
             {"handle": "term_e", "tabId": "t2", "leafId": "l2", "worktreePath": "/home/e"},
             {"handle": "term_sh", "worktreePath": "/home/e", "title": "zsh"},
         ]});
-        // Only the agent of this machine is a row, so the count of A-6 leaves the host's session out.
         let rows = rows_of(&doc, &terminals);
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].path, "/work/a");
@@ -8257,7 +7953,6 @@ mod tests {
         let projects = projects_of(&doc, &rows, &[]);
         assert_eq!(projects.len(), 1);
         assert_eq!((projects[0].key.as_str(), projects[0].sessions), ("ra", 1));
-        // A project of the host alone makes no project either.
         let only = json!({"worktrees": [worktree("/home/e", "box", "t2:l2")]});
         assert!(rows_of(&only, &terminals).is_empty());
         assert!(projects_of(&only, &[], &[]).is_empty());
@@ -8318,7 +8013,6 @@ mod tests {
             screen_of(&screen),
             Ok(vec!["$ ls".to_owned(), "a".to_owned()])
         );
-        // An Orca that ignores `screen` answers the accumulated output with no source.
         assert!(screen_of(&json!({"terminal": {"tail": ["old output"]}})).is_err());
         assert!(screen_of(&Value::Null).is_err());
     }
@@ -8338,7 +8032,6 @@ mod tests {
         );
         assert!(after_tab_close("").is_err());
         assert!(after_tab_close("not json").is_err());
-        // The second close has no excuse: a stale answer again is an error, and so is any other failure.
         assert_eq!(parse_output(stale), Err("gone".to_owned()));
         assert!(parse_output(r#"{"ok": true, "result": {"ptyKilled": true}}"#).is_ok());
     }
@@ -8355,7 +8048,6 @@ mod tests {
             ),
             Ok(AfterTabClose::CloseAgain)
         );
-        // Only the whole message counts, and only on a failure.
         assert_eq!(
             after_tab_close(
                 r#"{"ok": false, "error": {"code": "runtime_error", "message": "tab_not_found: x"}}"#
@@ -8384,7 +8076,6 @@ mod tests {
             after_plain_close(r#"{"ok": true, "result": {"ptyKilled": false}}"#),
             Ok(())
         );
-        // The tab is gone already: that is what the close wanted.
         assert_eq!(
             after_plain_close(
                 r#"{"ok": false, "error": {"code": "tab_not_found", "message": "no tab"}}"#
@@ -8484,9 +8175,7 @@ mod tests {
         let rows = rows_of(&ps(&[agent("tabA:leaf1", "working")]), &terminals());
         let plain = plain_terminals_of(&projects_doc(), &plain_doc(), &rows);
         assert!(check_terminal(&rows, &plain, "term_sh").is_ok());
-        // Orca's `agentIdentity` does not matter: no row holds it, so it is a plain terminal.
         assert!(check_terminal(&rows, &plain, "term_claude").is_ok());
-        // A Claude session's terminal is mirrored too (every tab is a terminal, A-12).
         assert!(check_terminal(&rows, &plain, "term_1").is_ok());
         for bad in ["term_2", "term_gone", ""] {
             assert!(
@@ -8532,7 +8221,6 @@ mod tests {
         assert!(!mirror.knows("term_1", None));
         assert!(!mirror.knows("term_1", Some("Other")));
         assert!(!mirror.knows("term_2", Some("Studio")));
-        // A failure of a saved environment's terminal forgets that one and no other.
         mirror.remember("term_1", None);
         mirror.forget("term_1", Some("Studio"));
         assert!(!mirror.knows("term_1", Some("Studio")));
@@ -8566,7 +8254,6 @@ mod tests {
                 "claimViewport": true,
             })
         );
-        // A pane too small or too large is claimed at the nearest size Orca takes, as the other messages of the size do.
         let params = input_params("term_1", "x", "tsunagiai-1", viewport(5, 900));
         assert_eq!(params["viewport"], json!({"cols": 20, "rows": 500}));
     }
@@ -8584,7 +8271,6 @@ mod tests {
     fn the_command_of_a_launch_gives_the_effort_to_claude_in_every_form() {
         const FILE: &str = "/w/.orca/drops/prompt-1.txt";
         const DIR: &str = "/c/lsp-plugin";
-        // No prompt file: plain words.
         assert_eq!(
             claude_command(None, None, None, Some("high")).unwrap(),
             "claude --effort high"
@@ -8603,7 +8289,6 @@ mod tests {
             .unwrap(),
             format!("claude --plugin-dir '{DIR}' --effort low -n 'mate'")
         );
-        // With a prompt file the script holds the flag, before `-n`, and the file is still the first word.
         let script = claude_command(None, Some(FILE), Some("mate"), Some("xhigh")).unwrap();
         assert!(
             script.contains("exec claude --effort xhigh -n \"$n\" \"$@\""),
@@ -8630,7 +8315,6 @@ mod tests {
             remote.contains("exec claude --effort high -n \"$n\""),
             "{remote}"
         );
-        // No effort leaves the command as it was, and a level that is not one is refused.
         assert_eq!(
             claude_command(None, None, Some("mate"), None).unwrap(),
             "claude -n 'mate'"
@@ -8654,7 +8338,6 @@ mod tests {
                 "--json",
             ]
         );
-        // The folder of #2032 may leave the branch to Orca.
         assert_eq!(
             create_teammate_worktree_args("/w/repo", "work", None, None, None),
             [
@@ -8685,7 +8368,6 @@ mod tests {
                 "--json",
             ]
         );
-        // On the PC of a saved environment the same arguments run in its Orca (#2051).
         assert_eq!(
             create_teammate_worktree_args("/w/repo", "feat-a", Some("feat/a"), None, Some("pc")),
             [
@@ -8699,7 +8381,6 @@ mod tests {
                 "--environment=pc",
             ]
         );
-        // The worktree of A-9 still names its repository by id.
         assert_eq!(
             create_worktree_args("r1", "n", Some("b"), None, None)[2],
             "--repo=id:r1"
@@ -8725,7 +8406,6 @@ mod tests {
             worktree_rm_args("/w/a", Some("pc")).last().unwrap(),
             "--environment=pc"
         );
-        // A path that is not absolute is refused before Orca is asked.
         assert!(remove_worktree("work", None).is_err());
         assert!(worktree_listed("work", None).is_err());
         assert!(remove_worktree("work", Some("pc")).is_err());

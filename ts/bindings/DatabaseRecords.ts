@@ -2,31 +2,8 @@
 import type { DatabaseCell } from "./DatabaseCell";
 import type { DatabaseRowEdit } from "./DatabaseRowEdit";
 
-/**
- * One page of a table. `page` counts from 0; `summary` is the range and the estimated rows, worded for the footer.
- */
 export type DatabaseRecords = { columns: Array<string>, rows: Array<Array<DatabaseCell>>, page: number, hasMore: boolean, 
 /**
- * The estimated rows of the table (none for a view). Read with the page 0 only; a later page is given the one the screen holds (`read`'s `known`) and answers it again.
+ * Read with the page 0 only; a later page is given the one the screen holds (`read`'s `known`) and answers it again.
  */
-estimate: number | null, summary: string, 
-/**
- * The last page (from 0) that the estimate gives; none for a view, a stale estimate and a page with no row (`last_page`).
- */
-lastPage: number | null, 
-/**
- * The number of pages worded for the footer, "/ 約 12" (`format_pages`); empty when `last_page` is none.
- */
-pages: string, 
-/**
- * The page as the copy button copies it (`cells_tsv`, #668).
- */
-tsv: string, 
-/**
- * The columns that name one row: the primary key, else the columns of a unique key that none of them may be NULL; empty when the table has neither (`choose_key`).
- */
-key: Array<string>, 
-/**
- * What can be written back, one for each row of `rows` (`row_edit`).
- */
-edits: Array<DatabaseRowEdit>, };
+estimate: number | null, summary: string, lastPage: number | null, pages: string, tsv: string, key: Array<string>, edits: Array<DatabaseRowEdit>, };

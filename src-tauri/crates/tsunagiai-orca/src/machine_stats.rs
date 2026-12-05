@@ -1,5 +1,4 @@
-//! #1455 (a part of #1454, A-48): the load of the machines, read from Orca's runtime. This Mac and each saved environment (the paired PC) are asked over `orca_link::Connection`: `diagnostics.memory` for the CPU and the memory. Only reads, and nothing is saved.
-//! It is not a public interface of Orca: the fields were read in the `app.asar` of Orca 1.4.274 and the call was tried on this Mac and on a paired PC (`requirements/constraints.md`, Orca). No token and no account (its email or id) is in a return value, an error text or a log line.
+//! Not a public interface of Orca: the fields of `diagnostics.memory` were read in the `app.asar` of Orca 1.4.274 and the call was tried on this Mac and on a paired PC (`requirements/constraints.md`, Orca). No token and no account (its email or id) is in a return value, an error text or a log line. (#1455, A-48)
 
 use std::{future::Future, time::Duration};
 
@@ -15,19 +14,17 @@ use crate::{
     orca_link::{environment_names, Connection},
 };
 
-/// How long one machine has to answer `diagnostics.memory` (it answered in 0.4 seconds on this Mac).
+/// It answered in 0.4 seconds on this Mac.
 const RESOURCES_TIMEOUT: Duration = Duration::from_secs(5);
-/// Fallback name for this Mac when the system hostname cannot be read or is empty.
 const THIS_MAC: &str = "この Mac";
 const RESOURCES_NOT_READ: &str = "Orca のマシンの負荷を読めません";
 
-/// The load of one machine. A value that Orca did not give, or gave in a form that is not read, is none, and `error` says why the machine gave nothing (Orca's code, never its message). `cpu_percent` is the load average of a minute divided by the cores, in percent (it can pass 100), and `memory_percent` is Orca's own figure; both are rounded.
+/// `error` is Orca's code, never its message. `cpu_percent` can pass 100: it is the load average of a minute per core.
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
 #[serde(rename_all = "camelCase")]
 pub struct MachineResources {
-    /// The saved environment's name; none for this Mac.
     pub environment: Option<String>,
     pub name: String,
     pub cpu_percent: Option<u32>,
@@ -41,15 +38,12 @@ pub struct MachineResources {
     pub error: Option<String>,
 }
 
-/// A machine to ask: this Mac (no environment) or a saved environment.
 #[derive(Debug, PartialEq)]
 struct Target {
     environment: Option<String>,
     name: String,
 }
 
-/// Formats a raw hostname for display: trims whitespace, strips a trailing `.local`
-/// (ASCII case-insensitive), and falls back to `THIS_MAC` when empty.
 fn format_hostname(raw: &str) -> String {
     let trimmed = raw.trim();
     let suffix_len = ".local".len();
@@ -76,8 +70,6 @@ fn hostname_from_bytes(buf: &[u8]) -> String {
     }
 }
 
-/// The display name of this Mac: the system hostname without a trailing `.local`,
-/// falling back to `THIS_MAC` on failure, invalid UTF-8, or an empty name.
 #[cfg(unix)]
 pub fn local_machine_name() -> String {
     let mut buf = [0u8; 256];
@@ -94,7 +86,6 @@ pub fn local_machine_name() -> String {
     THIS_MAC.to_owned()
 }
 
-/// This Mac first, then the saved environments in the order of `orca-environments.json`.
 fn targets(local_name: String, saved: Vec<String>) -> Vec<Target> {
     std::iter::once(Target {
         environment: None,
@@ -107,7 +98,6 @@ fn targets(local_name: String, saved: Vec<String>) -> Vec<Target> {
     .collect()
 }
 
-/// The machines now. A file of environments that cannot be read leaves this Mac alone.
 async fn targets_now() -> Vec<Target> {
     let saved = tokio::task::spawn_blocking(environment_names)
         .await
@@ -117,7 +107,6 @@ async fn targets_now() -> Vec<Target> {
     targets(local_machine_name(), saved)
 }
 
-/// A rounded percent: none for a value that is not a number or is below 0.
 fn percent(value: &Value) -> Option<u32> {
     value
         .as_f64()
@@ -132,7 +121,6 @@ fn bytes(value: &Value) -> Option<u64> {
         .map(|v| v.round() as u64)
 }
 
-/// What `diagnostics.memory` gives of a host, read.
 #[derive(Debug, Default, PartialEq)]
 struct Host {
     cpu_percent: Option<u32>,
@@ -143,7 +131,7 @@ struct Host {
     total_bytes: Option<u64>,
 }
 
-/// The answer of `diagnostics.memory`: its `host` has `cpuCoreCount`, `loadAverage1m`, `memoryUsagePercent`, `usedMemory` and `totalMemory`. Orca gives no CPU use of the whole machine, so it is the load of a minute per core. An answer with no `host` is unreadable.
+/// Orca gives no CPU use of the whole machine, so it is the load of a minute per core.
 fn parse_resources(answer: &Value) -> Result<Host, String> {
     let host = &answer["host"];
     if !host.is_object() {
@@ -169,7 +157,6 @@ fn parse_resources(answer: &Value) -> Result<Host, String> {
     })
 }
 
-/// `diagnostics.memory` of the machine `rpc` talks to.
 async fn read_resources(rpc: &mut impl Rpc) -> Result<Host, String> {
     let answer = rpc
         .call("diagnostics.memory", json!({}))
@@ -178,7 +165,6 @@ async fn read_resources(rpc: &mut impl Rpc) -> Result<Host, String> {
     parse_resources(&answer)
 }
 
-/// `read` within `limit`, or the message that the machine did not answer.
 async fn within<T>(
     limit: Duration,
     read: impl Future<Output = Result<T, String>>,
@@ -206,7 +192,6 @@ fn resources_row(target: Target, read: Result<Host, String>) -> MachineResources
     }
 }
 
-/// A-48: the CPU and the memory of this Mac and of each saved environment, asked at the same time (a machine that fails or is silent for 5 seconds has its `error` and the others are returned). Only reads.
 #[tauri::command]
 pub async fn machine_resources() -> Vec<MachineResources> {
     join_all(targets_now().await.into_iter().map(|target| async move {
@@ -225,7 +210,6 @@ mod tests {
     use super::*;
     use crate::orca_link::CallError;
 
-    /// Orca's side of the call: the calls it was given, and its answer.
     struct Fake {
         calls: Vec<(String, Value)>,
         answer: Result<Value, CallError>,
@@ -298,7 +282,6 @@ mod tests {
 
     #[test]
     fn a_figure_that_is_not_usable_is_none_and_the_rest_is_kept() {
-        // No core, so no CPU: the memory is still read.
         let host = parse_resources(&json!({"host": {
             "cpuCoreCount": 0, "loadAverage1m": 1.0, "memoryUsagePercent": 30,
         }}))
@@ -306,7 +289,6 @@ mod tests {
         assert_eq!(host.cpu_percent, None);
         assert_eq!(host.cores, None);
         assert_eq!(host.memory_percent, Some(30));
-        // A negative or text figure is none; an answer with no load has no CPU.
         let host = parse_resources(&json!({"host": {
             "cpuCoreCount": 8, "loadAverage1m": "high", "memoryUsagePercent": -1,
             "usedMemory": null, "totalMemory": "x",

@@ -8,30 +8,10 @@ import type { ThreadFile } from "./ThreadFile";
 
 export type ThreadMessage = { ts: string, user: string | null, name: string, iconUrl: string | null, 
 /**
- * What the screen shows of the message as plain text (S-7): the text while the screen draws it, then the text of the blocks and the attachments drawn. It goes to Claude; the screen does not draw it.
+ * It goes to Claude; the screen does not draw it.
  */
-text: string, 
+text: string, rich: Array<RichBlock>, files: Array<ThreadFile>, blocks: Array<ThreadBlock>, showText: boolean, attachments: Array<ThreadAttachment>, slackLink: string | null, sentry: SentryIssue | null, reactions: Array<Reaction>, 
 /**
- * What the screen draws of the message's text (S-12): the raw text read for its styles.
- */
-rich: Array<RichBlock>, files: Array<ThreadFile>, 
-/**
- * Drawn under (or in place of) `text` (S-11); empty when `text` alone is drawn.
- */
-blocks: Array<ThreadBlock>, 
-/**
- * Whether the text (`rich`) is drawn too: when there are no blocks to draw, and when a block of the message could not be drawn.
- */
-showText: boolean, attachments: Array<ThreadAttachment>, 
-/**
- * The message's address in Slack, set only when the message has a part that works only in Slack and is not drawn (`needs_slack`, S-11).
- */
-slackLink: string | null, 
-/**
- * The Sentry issue of the message and the buttons the screen presses (S-30), set only for a Sentry notification in a workspace that has a Sentry token.
- */
-sentry: SentryIssue | null, reactions: Array<Reaction>, 
-/**
- * The https addresses of the images of `blocks` and `attachments`, once each; the screen asks for them only when the user presses "画像を表示".
+ * The screen asks for them only when the user presses "画像を表示".
  */
 imageUrls: Array<string>, };

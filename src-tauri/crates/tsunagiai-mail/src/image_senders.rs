@@ -1,5 +1,3 @@
-//! The senders whose external images are shown without asking: a list of addresses in the settings folder.
-
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
@@ -15,8 +13,6 @@ struct SendersFile {
     senders: Vec<String>,
 }
 
-/// The address of a `From` value, lowercased: `Name <a@example.com>` and `a@example.com` give `a@example.com`.
-/// `None` when no single address can be read from it.
 pub fn sender_address(from: &str) -> Option<String> {
     let inner = match from.rfind('<') {
         Some(i) => from[i + 1..].split_once('>')?.0,
@@ -30,7 +26,6 @@ pub fn sender_address(from: &str) -> Option<String> {
     (plain && !local.is_empty() && !domain.is_empty() && !domain.contains('@')).then_some(address)
 }
 
-/// `text` without its RFC 5322 comments: `dmarc=pass (p=NONE) header.from=x` becomes `dmarc=pass  header.from=x`.
 fn strip_comments(text: &str) -> String {
     let mut depth = 0u32;
     text.chars()
@@ -48,15 +43,12 @@ fn strip_comments(text: &str) -> String {
         .collect()
 }
 
-/// The domain of an `Authentication-Results` property value: `@example.com` and `a@example.com` give `example.com`.
 fn property_domain(value: &str) -> String {
     let domain = value.rsplit('@').next().unwrap_or_default();
     domain.trim_end_matches('.').to_lowercase()
 }
 
-/// Whether Gmail vouches for the sender of `from`. `results` are the `Authentication-Results` headers of the message;
-/// only the ones Gmail itself added (`mx.google.com`) count. They vouch when they say `dmarc=pass`,
-/// or `dkim=pass` for the very domain of `from`. Without a readable address in `from`, nothing does.
+/// Only the `Authentication-Results` headers that Gmail itself added (`mx.google.com`) count: a sender can write any header.
 pub fn authenticated(results: &[&str], from: &str) -> bool {
     let Some(address) = sender_address(from) else {
         return false;
@@ -98,7 +90,6 @@ pub fn is_known(senders: &[String], from: &str) -> bool {
     sender_address(from).is_some_and(|a| senders.contains(&a))
 }
 
-/// Adds the sender of `from` unless it is listed or has no readable address.
 pub fn with_sender(mut senders: Vec<String>, from: &str) -> Vec<String> {
     if let Some(address) = sender_address(from).filter(|a| !senders.contains(a)) {
         senders.push(address);
@@ -106,7 +97,6 @@ pub fn with_sender(mut senders: Vec<String>, from: &str) -> Vec<String> {
     senders
 }
 
-/// An empty list when image_senders.json does not exist yet.
 fn load(dir: &Path) -> Result<Vec<String>, String> {
     let path = dir.join(FILE);
     match std::fs::read_to_string(&path) {
@@ -124,11 +114,10 @@ fn save(dir: &Path, senders: &[String]) -> Result<(), String> {
     write_atomic(dir, FILE, &text)
 }
 
-/// The remembered senders, read from the file on first use. The lock is held through a write, so changes keep their order.
+/// The lock is held through a write, so changes keep their order.
 #[derive(Default)]
 pub struct ImageSenders(Mutex<Option<Vec<String>>>);
 
-/// Runs the file work off the async threads.
 async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
@@ -148,8 +137,7 @@ impl ImageSenders {
         Ok(senders)
     }
 
-    /// Adds the sender of `from` to the list and saves it; the list in memory changes only once the file did.
-    /// Nothing is written when the sender is listed already or has no readable address.
+    /// The list in memory changes only once the file did.
     async fn remember(&self, dir: PathBuf, from: String) -> Result<(), String> {
         let mut senders = self.loaded(&dir).await?;
         let current = senders.as_deref().unwrap_or_default();
@@ -168,7 +156,6 @@ impl ImageSenders {
     }
 }
 
-/// The ones of `froms` whose sender is remembered.
 #[tauri::command]
 pub async fn image_sender_known(
     app: AppHandle,
@@ -180,7 +167,6 @@ pub async fn image_sender_known(
     Ok(froms.into_iter().filter(|f| is_known(list, f)).collect())
 }
 
-/// Remembers the sender of `from`.
 #[tauri::command]
 pub async fn remember_image_sender(
     app: AppHandle,
@@ -208,7 +194,6 @@ mod tests {
             ("a@example.com", "a@example.com"),
             ("  <a@example.com> ", "a@example.com"),
             (r#""Doe, John" <j@x.com>"#, "j@x.com"),
-            // The display name can hold another address; the one in the angle brackets is the sender.
             (r#""boss@corp.com" <spam@x.com>"#, "spam@x.com"),
         ] {
             assert_eq!(sender_address(from).as_deref(), Some(want), "{from}");
@@ -238,7 +223,6 @@ mod tests {
     fn authenticated_takes_dmarc_pass_or_dkim_pass_for_the_from_domain() {
         let from = "Alice <a@example.com>";
         assert!(authenticated(&[MX], from));
-        // dmarc=pass alone, in any case, and with the DKIM domain of a subdomain or another signer.
         assert!(authenticated(
             &["mx.google.com; DMARC=Pass header.from=Example.com"],
             from
@@ -247,7 +231,6 @@ mod tests {
             &["mx.google.com; dmarc=pass (p=NONE) header.from=example.com"],
             "Bob <b@Example.com>"
         ));
-        // dkim=pass alone, with header.d or header.i, a mailbox-style header.i, and several headers.
         assert!(authenticated(
             &["mx.google.com; dkim=pass header.d=example.com"],
             from
@@ -263,7 +246,6 @@ mod tests {
             ],
             from
         ));
-        // The authserv-id may carry a version.
         assert!(authenticated(
             &["mx.google.com 1; dmarc=pass header.from=example.com"],
             from
@@ -274,30 +256,23 @@ mod tests {
     fn authenticated_refuses_anything_else() {
         let from = "Alice <a@example.com>";
         for results in [
-            // No header at all.
             vec![],
             // Not added by Gmail: a sender can write any header.
             vec!["evil.example; dmarc=pass header.from=example.com"],
             vec!["mx.google.com.evil.example; dmarc=pass"],
-            // Failed, softfailed, or missing results.
             vec!["mx.google.com; dmarc=fail header.from=example.com; dkim=pass header.d=other.example"],
             vec!["mx.google.com; dkim=neutral header.d=example.com; spf=pass smtp.mailfrom=a@example.com"],
             vec!["mx.google.com; dkim=none"],
             vec!["mx.google.com"],
-            // dkim=pass for a domain other than From's, even one that merely ends the same way.
             vec!["mx.google.com; dkim=pass header.d=other.example"],
             vec!["mx.google.com; dkim=pass header.d=badexample.com"],
             vec!["mx.google.com; dkim=pass header.i=@sub.example.com"],
-            // dmarc=pass that names a different From domain.
             vec!["mx.google.com; dmarc=pass header.from=other.example"],
-            // A pass written inside a comment is no result.
             vec!["mx.google.com; dmarc=fail (dmarc=pass header.from=example.com)"],
-            // spf alone does not tie to From.
             vec!["mx.google.com; spf=pass smtp.mailfrom=a@example.com"],
         ] {
             assert!(!authenticated(&results, from), "{results:?}");
         }
-        // A From with no readable address is never vouched for.
         assert!(!authenticated(&[MX], "no address"));
     }
 
@@ -310,7 +285,6 @@ mod tests {
         assert!(is_known(&list, "Anyone <A@x.com>"));
         assert!(!is_known(&list, "c@x.com"));
         assert!(!is_known(&list, "no address"));
-        // A From with no readable address adds nothing.
         assert_eq!(with_sender(list.clone(), "no address"), list);
     }
 

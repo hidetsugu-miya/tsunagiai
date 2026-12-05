@@ -1,13 +1,10 @@
-//! The connection to Jira Cloud (J-1, #868, #1393): for each project of each environment (the key of `lsp.rs`'s settings: where the project is, `None` for this machine, and its key in Orca's list), the site's URL, the email address and the board it shows in `jira-connections.json` of the app config directory, the API token in the keychain under the same key, and a test of the connection. The one connection that J-1 kept before the projects (`jira-settings.json` and the token under the user `api-token`) is removed at each start (`remove_legacy`).
+//! Only Atlassian Cloud is spoken to: the site is `https://{name}.atlassian.net` and nothing else (`site_url`), and a token goes to that site or to `api.atlassian.com` only, never to another host (J-1, #868, #1393).
 //!
-//! Only Atlassian Cloud is spoken to: the site is `https://{name}.atlassian.net` and nothing else (`site_url`), and a token goes to that site or to `api.atlassian.com` only, never to another host.
 //! An email address makes the token a Basic credential (`email:token`, an API token of an account) sent to the site; with none it is a Bearer token (a scoped token) sent through the gateway `api.atlassian.com/ex/jira/{cloudId}`, which is the only place Atlassian takes it (`api_base` chooses).
 //! The token is never returned to the screen, logged or written to a file; a save with no token keeps the stored one. The saved site and email address are checked again (`site_url`, `email_of`) before a token is sent with them (`saved_connection`).
 //!
-//! The boards, the sprints and their tickets are read through the Agile API (`/rest/agile/1.0`, J-2, #869): the commands `jira_boards`, `jira_sprints`, `jira_sprint_issues` and `jira_backlog` read the saved connection and call it where `api_base` says. They only read; the answers are turned into the types below by pure functions.
-//! A ticket is read for its tab (J-2, #871) by `jira_issue`: the ticket with its description (REST API v3, where the description is ADF, read as Markdown by `adf`), its sprint (the Agile API) and its comments.
-//! The tab changes four fields of a ticket (J-2, #872): the status (`jira_transitions` lists what the ticket can take now and `jira_transition` takes one), the assignee (`jira_assignable`, `jira_assign`), the priority (`jira_priorities`, `jira_set_priority`) and the sprint (`jira_set_sprint`). These are the calls that write to Jira, with the two of #873 below; every id that reaches a path or a body is checked first (`key_of`, `numeric_id_of`, `account_id_of`).
-//! The tab also saves the description (`jira_set_description`) and adds a comment (`jira_add_comment`, J-2, #873): the Markdown of the editor is turned back into ADF by `markdown` (a pure function), the description being put into the document that Jira holds now so that what Markdown cannot say stays.
+//! Every id that reaches a path or a body of a write is checked first (`key_of`, `numeric_id_of`, `account_id_of`; J-2, #872).
+//! The description is put into the document that Jira holds now (`markdown::merged`), so that what Markdown cannot say stays (J-2, #873).
 
 mod adf;
 mod markdown;
@@ -36,69 +33,54 @@ use tsunagiai_core::{api_error::log_failure, config_dir, fs::write_atomic, keych
 
 const FILE: &str = "jira-connections.json";
 const VERSION: u32 = 1;
-/// The file and the token user of the one connection before the projects (J-1, #868), which are removed.
 const LEGACY_FILE: &str = "jira-settings.json";
 const LEGACY_TOKEN_USER: &str = "api-token";
-/// The keychain service of the API tokens; the user is the key of the project (`token_user`).
 const TOKEN_SERVICE: &str = "jp.mysis.tsunagiai.jira";
-/// The `account=` of the logs.
 const LOG_ACCOUNT: &str = "jira";
 const HOST_SUFFIX: &str = ".atlassian.net";
-/// The call that tells who the credential belongs to, after `api_base`.
 const MYSELF_PATH: &str = "/rest/api/3/myself";
 /// Where a scoped token is used (Atlassian's platform API gateway): `{GATEWAY}/ex/jira/{cloudId}/rest/api/3/...`.
 const GATEWAY: &str = "https://api.atlassian.com";
 /// The site's own answer to who it is; it needs no credential, and holds the Cloud ID.
 const TENANT_INFO_PATH: &str = "/_edge/tenant_info";
-/// The longest Cloud ID taken (they are UUIDs of 36 characters).
+/// Cloud IDs are UUIDs of 36 characters.
 const CLOUD_ID_LIMIT: usize = 64;
 const TIMEOUT: Duration = Duration::from_secs(15);
-/// How much of an error body goes into the message.
 const BODY_LIMIT: usize = 200;
 const TOKEN_MISSING: &str = "API トークンを入力してください";
 const NOT_SAVED: &str = "Jira の接続が保存されていません";
 const COPY_SAME_PLACE: &str = "コピー元とコピー先が同じです";
 const COPY_NO_TOKEN: &str = "コピー元の API トークンが保存されていません";
 const COPY_EXISTS: &str = "コピー先にはすでに Jira の接続があります";
-/// The Agile API, after `api_base`.
 const BOARD_PATH: &str = "/rest/agile/1.0/board";
 const SPRINT_PATH: &str = "/rest/agile/1.0/sprint";
 const PROJECT_SEARCH_PATH: &str = "/rest/api/3/project/search";
-/// What each call asks for a page, and how many items one command reads in all (a command stops at the page that reaches the limit).
+/// A command stops at the page that reaches the limit.
 const PAGE_SIZE: usize = 50;
 const MAX_BOARDS: usize = 200;
 const MAX_SPRINTS: usize = 100;
 const MAX_ISSUES: usize = 500;
-/// The fields of a ticket that `JiraIssue` holds, and nothing else is asked for.
 const ISSUE_FIELDS: &str = "fields=summary,status,assignee";
-/// One ticket (J-2, #871): its fields and its description in REST API v3 (ADF), its sprint in the Agile API, and its comments.
 const ISSUE_PATH: &str = "/rest/api/3/issue";
 const AGILE_ISSUE_PATH: &str = "/rest/agile/1.0/issue";
 const DETAIL_FIELDS: &str = "summary,description,status,assignee,priority,labels,parent";
 const MAX_COMMENTS: usize = 200;
-/// The longest ticket key taken (a project key of letters, digits and underscores, a hyphen and a number).
 const KEY_LIMIT: usize = 64;
-/// The most people that the list of assignable users holds.
 const MAX_ASSIGNABLE: usize = 100;
-/// The longest id of a transition or of a priority (Jira's are numbers) and of an account taken.
 const ID_LIMIT: usize = 18;
 const ACCOUNT_ID_LIMIT: usize = 128;
-/// The longest Markdown that is written back as ADF (J-2, #873), in bytes.
 const MARKDOWN_LIMIT: usize = 200_000;
-/// The projects and the issue types that the form of a new ticket offers, at most.
 const MAX_PROJECTS: usize = 200;
 const MAX_ISSUE_TYPES: usize = 100;
 /// Jira's own limit of a summary.
 const SUMMARY_LIMIT: usize = 255;
 
-/// What `jira-connections.json` holds (version 1).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 struct Store {
     version: u32,
     connections: Vec<Connection>,
 }
 
-/// The connection of the project `project` of `environment` (`None` for this machine, else the name of the saved environment), and the board it shows (`None`: none chosen).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 struct Connection {
@@ -109,7 +91,7 @@ struct Connection {
     board_id: Option<u64>,
 }
 
-/// The saved connection of a project as the screen gets it: never the token, only whether one is kept.
+/// Never the token, only whether one is kept.
 #[derive(Serialize, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -118,12 +100,11 @@ pub struct JiraSettings {
     pub site: String,
     pub email: String,
     pub has_token: bool,
-    /// The board the project shows, none when none is chosen.
     #[cfg_attr(test, ts(type = "number | null"))]
     pub board_id: Option<u64>,
 }
 
-/// A connection that has a token, as the list of connections to copy from gets it: where it is and which site and email address it uses, never the token.
+/// Never the token.
 #[derive(Serialize, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -135,13 +116,12 @@ pub struct JiraConnection {
     pub email: String,
 }
 
-/// Who the credential belongs to, as Jira answered the test.
 #[derive(Serialize, Deserialize, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
 #[serde(rename_all = "camelCase")]
 pub struct JiraUser {
-    /// Jira's id of the account (the list's assignee filter compares it, J-2, #1544); `null` when Jira gave none.
+    /// `null` when Jira gave none (J-2, #1544).
     #[serde(default)]
     pub account_id: Option<String>,
     #[serde(default)]
@@ -150,7 +130,7 @@ pub struct JiraUser {
     pub email_address: Option<String>,
 }
 
-/// A board of Jira Software. `type` is Jira's own word: `scrum`, `kanban` or `simple` (only a scrum board has sprints).
+/// `type` is Jira's own word: `scrum`, `kanban` or `simple` (only a scrum board has sprints).
 #[derive(Serialize, Deserialize, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -163,7 +143,7 @@ pub struct JiraBoard {
     pub board_type: String,
 }
 
-/// A sprint of a board. `state` is Jira's own word: `active`, `future` or `closed`; the dates are Jira's ISO 8601 text, and a sprint that has not started has none.
+/// `state` is Jira's own word: `active`, `future` or `closed`; the dates are Jira's ISO 8601 text, and a sprint that has not started has none.
 #[derive(Serialize, Deserialize, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -181,7 +161,7 @@ pub struct JiraSprint {
     pub end_date: Option<String>,
 }
 
-/// A ticket as the list draws it. `statusCategory` is the key of the status's category: `new`, `indeterminate` or `done` (`undefined` when Jira gave none). `assignee` is the display name and `assigneeAccountId` the account's id (J-2, #1544), both `null` when unassigned. The list draws no priority (J-2, #1543).
+/// `statusCategory` is the key of the status's category: `new`, `indeterminate` or `done` (`undefined` when Jira gave none). The list draws no priority (J-2, #1543).
 #[derive(Serialize, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -195,7 +175,7 @@ pub struct JiraIssue {
     pub assignee_account_id: Option<String>,
 }
 
-/// The tickets of a sprint or of a backlog. `truncated` is true when there were more than the command reads (`MAX_ISSUES`).
+/// `truncated` is true when there were more than the command reads (`MAX_ISSUES`).
 #[derive(Serialize, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -205,7 +185,7 @@ pub struct JiraIssues {
     pub truncated: bool,
 }
 
-/// A ticket as its tab draws it (J-2, #871). `description` and the `body` of a comment are Markdown (read from Jira's ADF), `sprint` is the name of the sprint the ticket is in now (`null` for none), `created` is Jira's time as `YYYY-MM-DD HH:MM` in the offset it gave, and `commentsTruncated` is true when there were more comments than the command reads (`MAX_COMMENTS`).
+/// `description` and the `body` of a comment are Markdown (read from Jira's ADF), `created` is Jira's time as `YYYY-MM-DD HH:MM` in the offset it gave, and `commentsTruncated` is true when there were more comments than the command reads (`MAX_COMMENTS`; J-2, #871).
 #[derive(Serialize, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -225,7 +205,6 @@ pub struct JiraIssueDetail {
     pub comments_truncated: bool,
 }
 
-/// The parent of a ticket: its key and its summary.
 #[derive(Serialize, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -243,7 +222,6 @@ pub struct JiraComment {
     pub body: String,
 }
 
-/// A change of status that the ticket can take now (J-2, #872). `status` is the name of the status it leads to and `statusCategory` the key of that status's category, the same as the list has them.
 #[derive(Serialize, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -254,7 +232,6 @@ pub struct JiraTransition {
     pub status_category: String,
 }
 
-/// A person that the ticket can be assigned to.
 #[derive(Serialize, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -264,7 +241,7 @@ pub struct JiraPerson {
     pub display_name: String,
 }
 
-/// A project that a ticket can be created in (J-2, #874): its id (a number, which is what Rust sends back), its key and its name.
+/// The id is a number, which is what Rust sends back (J-2, #874).
 #[derive(Serialize, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -274,7 +251,7 @@ pub struct JiraProject {
     pub name: String,
 }
 
-/// An issue type that a ticket of the project can be created with (a subtask is left out: it needs a parent).
+/// A subtask is left out: it needs a parent.
 #[derive(Serialize, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -283,7 +260,7 @@ pub struct JiraIssueType {
     pub name: String,
 }
 
-/// The ticket that was created (J-2, #874). `sprintError` is the reason when the ticket was made but could not be put in the sprint (the ticket exists all the same), and `null` otherwise.
+/// `sprintError` is the reason when the ticket was made but could not be put in the sprint (the ticket exists all the same; J-2, #874).
 #[derive(Serialize, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -293,7 +270,6 @@ pub struct JiraCreated {
     pub sprint_error: Option<String>,
 }
 
-/// A priority that the ticket can be given.
 #[derive(Serialize, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -322,7 +298,7 @@ fn site_url(input: &str) -> Result<String, String> {
     }
 }
 
-/// The email address, trimmed; empty is allowed (a Bearer token). It becomes the left half of `email:token`, so a colon or a space is refused.
+/// Empty is allowed (a Bearer token). It becomes the left half of `email:token`, so a colon or a space is refused.
 fn email_of(input: &str) -> Result<String, String> {
     let email = input.trim();
     let ok = email.is_empty()
@@ -337,7 +313,7 @@ fn email_of(input: &str) -> Result<String, String> {
     }
 }
 
-/// The token typed, trimmed; `None` when nothing was typed. It goes into a header, so only printable ASCII is taken.
+/// It goes into a header, so only printable ASCII is taken.
 fn token_of(input: &str) -> Result<Option<String>, String> {
     let token = input.trim();
     if token.is_empty() {
@@ -350,7 +326,6 @@ fn token_of(input: &str) -> Result<Option<String>, String> {
     }
 }
 
-/// The `Authorization` header: Basic with `email:token` when an email address is given, else Bearer.
 fn authorization(email: &str, token: &str) -> String {
     if email.is_empty() {
         format!("Bearer {token}")
@@ -359,7 +334,6 @@ fn authorization(email: &str, token: &str) -> String {
     }
 }
 
-/// The message for an answer that is not a success.
 fn failure_of(status: u16, body: &str) -> String {
     match status {
         401 | 403 => format!("Jira が認証を拒否しました（{status}）"),
@@ -370,7 +344,6 @@ fn failure_of(status: u16, body: &str) -> String {
     }
 }
 
-/// What Jira's answer to the call of `MYSELF_PATH` means.
 fn user_of(status: u16, body: &str) -> Result<JiraUser, String> {
     match status {
         200..=299 => {
@@ -403,7 +376,7 @@ fn page_of<T: DeserializeOwned>(status: u16, body: &str) -> Result<Page<T>, Stri
     serde_json::from_str(body).map_err(|e| format!("Jira の応答を読めません: {e}"))
 }
 
-/// Where the next page starts, or `None` at the end: a page with nothing, `isLast`, or the count that `total` gives having been reached. It goes on by what was received, not by what was asked, because Jira may give fewer than `maxResults`.
+/// It goes on by what was received, not by what was asked, because Jira may give fewer than `maxResults`.
 fn next_start(start: usize, page: &Page<impl Sized>) -> Option<usize> {
     let next = start + page.items.len();
     let done = page.items.is_empty()
@@ -489,7 +462,7 @@ fn issue_of(raw: RawIssue) -> JiraIssue {
     }
 }
 
-/// A ticket key as the tab asks for it: a project key (a capital letter, then capitals, digits and underscores), a hyphen and a number. It goes into a path, so nothing else is let through.
+/// It goes into a path, so nothing else is let through.
 pub fn key_of(input: &str) -> Result<&str, String> {
     let bad = || "チケットのキーの形が正しくありません".to_owned();
     let (project, number) = input.split_once('-').ok_or_else(bad)?;
@@ -506,7 +479,7 @@ pub fn key_of(input: &str) -> Result<&str, String> {
     }
 }
 
-/// Jira's time (`2026-11-20T09:30:12.345+0900`) as `2026-11-20 09:30`, in the offset Jira gave (the one of the credential's user); a text of another form is kept as it is.
+/// Jira's time looks like `2026-11-20T09:30:12.345+0900`; it is shown in the offset Jira gave (the credential's user's), and a text of another form is kept as it is.
 fn shown_time(time: &str) -> String {
     match (time.as_bytes().get(10), time.get(..10), time.get(11..16)) {
         (Some(b'T'), Some(date), Some(clock)) => format!("{date} {clock}"),
@@ -514,7 +487,6 @@ fn shown_time(time: &str) -> String {
     }
 }
 
-/// What Jira's answer to the read of a ticket (REST API v3) means.
 fn raw_issue_of(status: u16, body: &str) -> Result<RawIssue, String> {
     match status {
         200..=299 => {
@@ -524,7 +496,6 @@ fn raw_issue_of(status: u16, body: &str) -> Result<RawIssue, String> {
     }
 }
 
-/// The name of the sprint that the Agile API's answer for a ticket (`fields=sprint`) puts it in, `None` for a ticket in none.
 fn sprint_of(status: u16, body: &str) -> Result<Option<String>, String> {
     #[derive(Deserialize)]
     struct Sprint {
@@ -550,7 +521,6 @@ fn sprint_of(status: u16, body: &str) -> Result<Option<String>, String> {
         .filter(|name| !name.is_empty()))
 }
 
-/// The ticket's tab from what the three reads gave: the description and the comments are read as Markdown.
 fn detail_of(
     mut raw: RawIssue,
     sprint: Option<String>,
@@ -596,7 +566,7 @@ fn detail_of(
     }
 }
 
-/// The client of every call here. A redirect is not followed, so a credential never goes to another host.
+/// A redirect is not followed, so a credential never goes to another host.
 fn build_client() -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
@@ -605,7 +575,7 @@ fn build_client() -> Result<reqwest::Client, String> {
         .map_err(|e| e.to_string())
 }
 
-/// The one client of the app, built at the first call, so that its TLS setup and its connection pool outlive a call. A build that fails is not kept.
+/// Built at the first call, so that its TLS setup and its connection pool outlive a call. A build that fails is not kept.
 #[cfg(not(test))]
 fn client() -> Result<reqwest::Client, String> {
     static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
@@ -616,13 +586,13 @@ fn client() -> Result<reqwest::Client, String> {
     Ok(CLIENT.get_or_init(|| built).clone())
 }
 
-/// A client for each call in the tests, since each `#[tokio::test]` has a runtime of its own, which a pooled connection of another test would still point to.
+/// Each `#[tokio::test]` has a runtime of its own, which a pooled connection of another test would still point to, so each call gets a client of its own.
 #[cfg(test)]
 fn client() -> Result<reqwest::Client, String> {
     build_client()
 }
 
-/// The Cloud ID in the answer of `TENANT_INFO_PATH`: letters, digits and hyphens only, since it goes into a URL.
+/// Letters, digits and hyphens only, since it goes into a URL.
 fn cloud_id_of(status: u16, body: &str) -> Result<String, String> {
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
@@ -645,7 +615,6 @@ fn cloud_id_of(status: u16, body: &str) -> Result<String, String> {
     }
 }
 
-/// Asks the site its Cloud ID (`TENANT_INFO_PATH`), which needs no credential.
 async fn fetch_cloud_id(http: &reqwest::Client, site: &str) -> Result<String, String> {
     let res = http
         .get(format!("{site}{TENANT_INFO_PATH}"))
@@ -658,7 +627,6 @@ async fn fetch_cloud_id(http: &reqwest::Client, site: &str) -> Result<String, St
     cloud_id_of(status, &body)
 }
 
-/// The URL that Jira's REST paths (`/rest/api/3/...`) are put after, for this credential: the one place that chooses it.
 /// With an email address (an API token of an account, Basic) it is the site's own origin.
 /// With none (a scoped token, Bearer) it is the gateway, `{gateway}/ex/jira/{cloudId}`, because Atlassian refuses a scoped token on the site's URL (401); the Cloud ID is asked of the site, which is sent no credential.
 /// `gateway` is `GATEWAY` outside the tests.
@@ -678,7 +646,7 @@ fn gateway_base(gateway: &str, cloud_id: &str) -> String {
     format!("{gateway}/ex/jira/{cloud_id}")
 }
 
-/// What a call needs: the client, the base that `api_base` chose and the `Authorization` value. `unauthorized` is set by `send` when Jira answers 401, which `with_conn` reads to drop what it kept.
+/// `unauthorized` is set by `send` when Jira answers 401, which `with_conn` reads to drop what it kept.
 #[derive(Clone)]
 struct Conn {
     http: reqwest::Client,
@@ -687,7 +655,6 @@ struct Conn {
     unauthorized: Arc<AtomicBool>,
 }
 
-/// `api_base` for the credential, with the client and the header made once.
 async fn connect(site: &str, email: &str, token: &str, gateway: &str) -> Result<Conn, String> {
     let http = client()?;
     let base = api_base(&http, site, email, gateway).await?;
@@ -705,7 +672,7 @@ impl Conn {
     }
 }
 
-/// A call of `path` (with its query) after the base, with the credential: the status and the body. The one place that sends it. `body` is the JSON of a write (J-2, #872), none for a read.
+/// The one place that sends a call.
 async fn send(
     conn: &Conn,
     method: reqwest::Method,
@@ -733,18 +700,15 @@ async fn send(
     Ok((status, text))
 }
 
-/// A GET of `path`: the status and the body.
 async fn get(conn: &Conn, path: &str) -> Result<(u16, String), String> {
     send(conn, reqwest::Method::GET, path, None).await
 }
 
-/// Asks Jira who the credential belongs to.
 async fn fetch_user(conn: &Conn) -> Result<JiraUser, String> {
     let (status, body) = get(conn, MYSELF_PATH).await?;
     user_of(status, &body)
 }
 
-/// The test of a connection: `connect`, then the call of `fetch_user`.
 async fn check(site: &str, email: &str, token: &str, gateway: &str) -> Result<JiraUser, String> {
     fetch_user(&connect(site, email, token, gateway).await?).await
 }
@@ -785,7 +749,7 @@ async fn boards(conn: &Conn) -> Result<Vec<JiraBoard>, String> {
         .0)
 }
 
-/// The sprints that are active or still to come, the active one first (Jira orders them by state, then by position).
+/// Jira orders them by state, then by position, so the active one comes first.
 async fn sprints(conn: &Conn, board_id: u64) -> Result<Vec<JiraSprint>, String> {
     let path = format!("{BOARD_PATH}/{board_id}/sprint");
     Ok(fetch_all(conn, &path, "state=active,future", MAX_SPRINTS)
@@ -805,12 +769,10 @@ async fn sprint_issues(conn: &Conn, sprint_id: u64) -> Result<JiraIssues, String
     issues(conn, &format!("{SPRINT_PATH}/{sprint_id}/issue")).await
 }
 
-/// The incomplete tickets of a board that no active or future sprint holds.
 async fn backlog(conn: &Conn, board_id: u64) -> Result<JiraIssues, String> {
     issues(conn, &format!("{BOARD_PATH}/{board_id}/backlog")).await
 }
 
-/// A ticket for its tab: its fields and description (REST API v3), its sprint (the Agile API) and its comments, oldest first (at most `MAX_COMMENTS`).
 async fn issue_detail(conn: &Conn, key: &str) -> Result<JiraIssueDetail, String> {
     let key = key_of(key)?;
     let (status, body) = get(conn, &format!("{ISSUE_PATH}/{key}?fields={DETAIL_FIELDS}")).await?;
@@ -827,7 +789,7 @@ async fn issue_detail(conn: &Conn, key: &str) -> Result<JiraIssueDetail, String>
     Ok(detail_of(raw, sprint, comments, truncated))
 }
 
-/// A transition id or a priority id as the screen gives it back: Jira's are numbers, and one goes into a path or a body, so nothing else is let through.
+/// Jira's are numbers, and one goes into a path or a body, so nothing else is let through.
 fn numeric_id_of(input: &str) -> Result<&str, String> {
     if !input.is_empty() && input.len() <= ID_LIMIT && input.chars().all(|c| c.is_ascii_digit()) {
         Ok(input)
@@ -836,7 +798,7 @@ fn numeric_id_of(input: &str) -> Result<&str, String> {
     }
 }
 
-/// An account id as the screen gives it back: letters and digits, then also `:`, `-` and `_` (`5b10ac8d82e05b22cc7d4ef5`, `712020:{uuid}`). It starts with a letter or a digit, so that `-1` (Jira's "the default assignee") is never sent.
+/// Letters and digits, then also `:`, `-` and `_` (`5b10ac8d82e05b22cc7d4ef5`, `712020:{uuid}`). It starts with a letter or a digit, so that `-1` (Jira's "the default assignee") is never sent.
 fn account_id_of(input: &str) -> Result<&str, String> {
     let mut chars = input.chars();
     let ok = input.len() <= ACCOUNT_ID_LIMIT
@@ -849,7 +811,7 @@ fn account_id_of(input: &str) -> Result<&str, String> {
     }
 }
 
-/// The status changes that Jira's answer to the read of the transitions of a ticket gives: those it can take now (`isAvailable` is not false) and whose id is a number, each with the status it leads to (the name of the transition when Jira names no status).
+/// Those it can take now (`isAvailable` is not false) and whose id is a number, each with the status it leads to (the name of the transition when Jira names no status).
 fn transitions_of(status: u16, body: &str) -> Result<Vec<JiraTransition>, String> {
     #[derive(Deserialize)]
     struct Answer {
@@ -893,7 +855,6 @@ fn transitions_of(status: u16, body: &str) -> Result<Vec<JiraTransition>, String
         .collect())
 }
 
-/// The people that Jira's answer to the search of assignable users gives: the active ones, with an account id of the form taken and a name.
 fn assignable_of(status: u16, body: &str) -> Result<Vec<JiraPerson>, String> {
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
@@ -921,7 +882,7 @@ fn assignable_of(status: u16, body: &str) -> Result<Vec<JiraPerson>, String> {
         .collect())
 }
 
-/// The priorities that Jira's answer to the edit metadata of a ticket allows (`fields.priority.allowedValues`): none when the ticket's priority cannot be edited by this credential. Only those with a numeric id are kept.
+/// Jira's answer to the edit metadata of a ticket (`fields.priority.allowedValues`) has none when the ticket's priority cannot be edited by this credential.
 fn priorities_of(status: u16, body: &str) -> Result<Vec<JiraPriority>, String> {
     #[derive(Deserialize)]
     struct Allowed {
@@ -963,7 +924,7 @@ fn priorities_of(status: u16, body: &str) -> Result<Vec<JiraPriority>, String> {
         .collect())
 }
 
-/// What Jira's answer to a write means: any 2xx is done (Jira answers 204 with no body), the rest is the failure with its reason.
+/// Any 2xx is done: Jira answers 204 with no body.
 fn done_of(status: u16, body: &str) -> Result<(), String> {
     if (200..=299).contains(&status) {
         Ok(())
@@ -999,7 +960,6 @@ async fn assignable(conn: &Conn, key: &str) -> Result<Vec<JiraPerson>, String> {
     assignable_of(status, &body)
 }
 
-/// Assigns the ticket to the account, or to no one (`None`).
 async fn assign(conn: &Conn, key: &str, account_id: Option<&str>) -> Result<(), String> {
     let key = key_of(key)?;
     let account_id = account_id.map(account_id_of).transpose()?;
@@ -1033,7 +993,7 @@ async fn set_priority(conn: &Conn, key: &str, id: &str) -> Result<(), String> {
     done_of(status, &text)
 }
 
-/// Puts the ticket in the sprint (an active or future one, which the Agile API takes), or back in the backlog (`None`), which takes it out of its sprints.
+/// An active or future sprint, which the Agile API takes. `None` puts the ticket back in the backlog, which takes it out of its sprints.
 async fn move_to_sprint(conn: &Conn, key: &str, sprint_id: Option<u64>) -> Result<(), String> {
     let key = key_of(key)?;
     let path = match sprint_id {
@@ -1045,7 +1005,6 @@ async fn move_to_sprint(conn: &Conn, key: &str, sprint_id: Option<u64>) -> Resul
     done_of(status, &text)
 }
 
-/// Markdown that is written back as ADF: at most `MARKDOWN_LIMIT` bytes.
 fn markdown_of(markdown: &str) -> Result<&str, String> {
     if markdown.len() <= MARKDOWN_LIMIT {
         Ok(markdown)
@@ -1054,7 +1013,7 @@ fn markdown_of(markdown: &str) -> Result<&str, String> {
     }
 }
 
-/// The description saved from the editor (J-2, #873). The description that Jira holds now is read, and it must be the one that the editor started from (`base`, the Markdown the tab was given): another change in between is refused, so that it is never overwritten. `markdown` is then put into that document (`markdown::merged`), which keeps what Markdown cannot say of every block that was not changed, and the result is put as the description (null when it is empty). Nothing is sent when it changes nothing. Gives the Markdown of what was saved.
+/// The description that Jira holds now is read, and it must be the one that the editor started from (`base`, the Markdown the tab was given): another change in between is refused, so that it is never overwritten. `markdown` is then put into that document (`markdown::merged`), which keeps what Markdown cannot say of every block that was not changed, and the result is put as the description (null when it is empty). Nothing is sent when it changes nothing (J-2, #873).
 async fn set_description(
     conn: &Conn,
     key: &str,
@@ -1097,7 +1056,6 @@ async fn set_description(
     Ok(adf::adf_to_markdown(&description))
 }
 
-/// The comment that Jira answers a new one with: its author, its time and its text as Markdown.
 fn comment_of(status: u16, body: &str) -> Result<JiraComment, String> {
     if !(200..=299).contains(&status) {
         return Err(failure_of(status, body));
@@ -1112,7 +1070,7 @@ fn comment_of(status: u16, body: &str) -> Result<JiraComment, String> {
     })
 }
 
-/// Adds a comment to the ticket (J-2, #873): the Markdown as ADF, which `POST /rest/api/3/issue/{key}/comment` takes as `body`.
+/// `POST /rest/api/3/issue/{key}/comment` takes the ADF as `body` (J-2, #873).
 async fn add_comment(conn: &Conn, key: &str, markdown: &str) -> Result<JiraComment, String> {
     let (key, markdown) = (key_of(key)?, markdown_of(markdown)?);
     let mut blocks = markdown::markdown_to_blocks(markdown);
@@ -1131,7 +1089,7 @@ async fn add_comment(conn: &Conn, key: &str, markdown: &str) -> Result<JiraComme
     comment_of(status, &text)
 }
 
-/// The projects that Jira's answer gives, as the form offers them: those with a numeric id (it goes into a path and a body), by name. Archived ones are left out.
+/// Only those with a numeric id, since it goes into a path and a body. Archived ones are left out.
 fn project_of(raw: RawProject) -> Option<JiraProject> {
     if raw.archived == Some(true) {
         return None;
@@ -1156,7 +1114,6 @@ struct RawProject {
     archived: Option<bool>,
 }
 
-/// The issue types that Jira's answer to the create metadata gives, as the form offers them: those with a numeric id and a name, and not a subtask.
 fn issue_type_of(raw: RawIssueType) -> Option<JiraIssueType> {
     if raw.subtask == Some(true) {
         return None;
@@ -1175,7 +1132,7 @@ struct RawIssueType {
     subtask: Option<bool>,
 }
 
-/// The projects the credential can create a ticket in (`action=create`: the *Create issues* permission), by name (at most `MAX_PROJECTS`).
+/// `action=create` asks for the *Create issues* permission.
 async fn projects(conn: &Conn) -> Result<Vec<JiraProject>, String> {
     let (raw, _) = fetch_all::<RawProject>(
         conn,
@@ -1187,7 +1144,6 @@ async fn projects(conn: &Conn) -> Result<Vec<JiraProject>, String> {
     Ok(raw.into_iter().filter_map(project_of).collect())
 }
 
-/// The issue types of a project that a ticket can be created with (at most `MAX_ISSUE_TYPES`).
 async fn issue_types(conn: &Conn, project_id: &str) -> Result<Vec<JiraIssueType>, String> {
     let project_id = numeric_id_of(project_id)?;
     let path = format!("{ISSUE_PATH}/createmeta/{project_id}/issuetypes");
@@ -1195,7 +1151,7 @@ async fn issue_types(conn: &Conn, project_id: &str) -> Result<Vec<JiraIssueType>
     Ok(raw.into_iter().filter_map(issue_type_of).collect())
 }
 
-/// A summary as the form gives it: trimmed, not empty, at most `SUMMARY_LIMIT` characters and in one line (Jira refuses a line break in it).
+/// Jira refuses a line break in a summary.
 fn summary_of(input: &str) -> Result<&str, String> {
     let summary = input.trim();
     if summary.is_empty() {
@@ -1209,7 +1165,6 @@ fn summary_of(input: &str) -> Result<&str, String> {
     }
 }
 
-/// The body of `POST /rest/api/3/issue`: the project and the issue type by id, the summary and, when there is one, the description as ADF.
 fn create_body(
     project_id: &str,
     issue_type_id: &str,
@@ -1228,7 +1183,7 @@ fn create_body(
     serde_json::json!({ "fields": fields })
 }
 
-/// The key in Jira's answer to a create (`{id, key, self}`), checked as a ticket key because it goes on to a path.
+/// The key goes on to a path, so it is checked as a ticket key.
 fn created_of(status: u16, body: &str) -> Result<String, String> {
     #[derive(Deserialize)]
     struct Created {
@@ -1246,7 +1201,7 @@ fn created_of(status: u16, body: &str) -> Result<String, String> {
         })
 }
 
-/// Creates a ticket (J-2, #874) from the form: the project and the issue type by id, the summary, the description from Markdown (left out when it is empty) and, when `sprint_id` is given, the sprint, which is put with the Agile API after the create (the sprint is a custom field in REST API v3, whose id differs by site). Everything is checked before anything is sent. A ticket that was made but could not be put in the sprint is still the answer, with the reason in `sprint_error`.
+/// The sprint is put with the Agile API after the create, because it is a custom field in REST API v3, whose id differs by site. Everything is checked before anything is sent. A ticket that was made but could not be put in the sprint is still the answer, with the reason in `sprint_error` (J-2, #874).
 async fn create_issue(
     conn: &Conn,
     project_id: &str,
@@ -1284,7 +1239,6 @@ fn empty_store() -> Store {
 }
 
 impl Connection {
-    /// What a project with nothing saved has.
     fn unset(environment: Option<&str>, project: &str) -> Self {
         Self {
             environment: environment.map(str::to_owned),
@@ -1324,7 +1278,6 @@ fn save_store(dir: &Path, store: &Store) -> Result<(), String> {
     write_atomic(dir, FILE, &text)
 }
 
-/// The connection of the project `project` of `environment` (`None`: this machine): the saved one, else the unset one.
 fn connection_at(
     dir: &Path,
     environment: Option<&str>,
@@ -1337,7 +1290,6 @@ fn connection_at(
         .unwrap_or_else(|| Connection::unset(environment, project)))
 }
 
-/// A text of the key: not empty, not longer than `PLACE_LIMIT`, with no control character.
 fn check_text(what: &str, text: &str) -> Result<(), String> {
     if text.is_empty() || text.chars().count() > PLACE_LIMIT || text.chars().any(char::is_control) {
         return Err(format!("{what}が正しくありません"));
@@ -1345,7 +1297,6 @@ fn check_text(what: &str, text: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// The key of a connection as a command is given it: the environment (`None` for this machine) and the key of the project in Orca's list.
 fn check_place(environment: Option<&str>, project: &str) -> Result<(), String> {
     if let Some(environment) = environment {
         check_text("接続先", environment)?;
@@ -1353,12 +1304,12 @@ fn check_place(environment: Option<&str>, project: &str) -> Result<(), String> {
     check_text("プロジェクト", project)
 }
 
-/// The user name of the token of a project in the keychain: the key as a JSON array, so that no two keys share one (`[null,"p"]` is this machine, `["name","p"]` an environment).
+/// The key as a JSON array, so that no two keys share one (`[null,"p"]` is this machine, `["name","p"]` an environment).
 fn token_user(environment: Option<&str>, project: &str) -> String {
     serde_json::json!([environment, project]).to_string()
 }
 
-/// The connection to save: the form's site and email address, with the board kept only while the site is the same one (a board belongs to its site).
+/// The board is kept only while the site is the same one: a board belongs to its site.
 fn merged(
     old: Option<&Connection>,
     environment: Option<&str>,
@@ -1376,7 +1327,6 @@ fn merged(
     }
 }
 
-/// What a form gives, checked: the site's origin, the email address, and the token typed (`None` when the field was empty).
 fn checked_form(
     site: &str,
     email: &str,
@@ -1398,7 +1348,7 @@ async fn stored_token(environment: Option<&str>, project: &str) -> Result<Option
     blocking(move || keychain::read(TOKEN_SERVICE, &user)).await
 }
 
-/// The screen's view of a connection: never the token, only whether one is kept.
+/// Never the token, only whether one is kept.
 fn shown(connection: Connection, has_token: bool) -> JiraSettings {
     JiraSettings {
         site: connection.site,
@@ -1408,7 +1358,7 @@ fn shown(connection: Connection, has_token: bool) -> JiraSettings {
     }
 }
 
-/// The saved site and email address with the stored token, checked again before they are used: the file can be written by hand, and the token must go to an Atlassian Cloud site only (`site_url`, `email_of`). An error when nothing is saved.
+/// The file can be written by hand, so the site and the email address are checked again before they are used: the token must go to an Atlassian Cloud site only (`site_url`, `email_of`).
 fn saved_connection(
     saved: &Connection,
     token: Option<String>,
@@ -1423,7 +1373,6 @@ fn saved_connection(
     ))
 }
 
-/// The connections that keep a token (`has_token` asks the keychain for one connection), as the list to copy from shows them.
 fn with_token(
     connections: Vec<Connection>,
     mut has_token: impl FnMut(&Connection) -> Result<bool, String>,
@@ -1442,7 +1391,6 @@ fn with_token(
     Ok(kept)
 }
 
-/// The two keys of a copy, checked: both are keys of a connection, and they are not the same one.
 fn check_copy(
     environment: Option<&str>,
     project: &str,
@@ -1457,7 +1405,7 @@ fn check_copy(
     Ok(())
 }
 
-/// A copy goes to a project that has no connection: one with a site saved and a token kept is not overwritten (a site without a token, or a token without a site, is no connection, and the copy takes its place).
+/// A site without a token, or a token without a site, is no connection, and a copy takes its place.
 fn check_copy_target(own: Option<&Connection>, has_token: bool) -> Result<(), String> {
     if has_token && own.is_some_and(|c| !c.site.is_empty()) {
         return Err(COPY_EXISTS.into());
@@ -1465,7 +1413,7 @@ fn check_copy_target(own: Option<&Connection>, has_token: bool) -> Result<(), St
     Ok(())
 }
 
-/// The connection that a copy of `from` makes for the project `project` of `environment`, with the token to write for it: the site and the email address are checked again (`saved_connection`), and the board is not copied (a board is chosen for each project).
+/// The board is not copied: a board is chosen for each project.
 fn copied(
     from: &Connection,
     token: Option<String>,
@@ -1477,7 +1425,6 @@ fn copied(
     Ok((merged(None, environment, project, site, email), token))
 }
 
-/// Puts `connection` in the store in the place of the one with the same key, or after the others.
 fn upserted(store: &mut Store, connection: Connection) {
     let at = store
         .connections
@@ -1489,7 +1436,6 @@ fn upserted(store: &mut Store, connection: Connection) {
     }
 }
 
-/// The site, the email address and the token of a project, as `saved_connection` checked them.
 #[derive(Clone, PartialEq)]
 struct Creds {
     site: String,
@@ -1497,7 +1443,7 @@ struct Creds {
     token: String,
 }
 
-/// What the commands that read a project's Jira keep between two calls (J-2): the credentials of each project (the key is `token_user`), which saves the read of the file and of the keychain, and the Cloud ID of each site, which saves the call of `TENANT_INFO_PATH`. A save, a delete and a copy drop the credentials of their project (`forget_creds`), and an answer of 401 drops the ones it was sent with (`with_conn`). A Cloud ID does not change for a site, so only a 401 drops it. Nothing of it is written to a file or logged.
+/// Saves the read of the file and of the keychain (the credentials of each project, keyed by `token_user`) and the call of `TENANT_INFO_PATH` (the Cloud ID of each site) between two calls (J-2). A save, a delete and a copy drop the credentials of their project (`forget_creds`), and an answer of 401 drops the ones it was sent with (`with_conn`). A Cloud ID does not change for a site, so only a 401 drops it. Nothing of it is written to a file or logged.
 /// `generation` rises at each drop, so that a read of the file and the keychain that began before a drop is not kept after it (`put_creds`).
 struct Cache {
     creds: BTreeMap<String, Creds>,
@@ -1522,7 +1468,6 @@ impl Cache {
         self.creds.get(key).cloned()
     }
 
-    /// Keeps `creds` unless something was dropped after `seen` (the generation before they were read).
     fn put_creds(&mut self, key: &str, creds: Creds, seen: u64) -> bool {
         if seen != self.generation {
             return false;
@@ -1555,12 +1500,10 @@ fn locked(cache: &Mutex<Cache>) -> MutexGuard<'_, Cache> {
     cache.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Drops the credentials kept for a project (its `token_user`), after its connection was saved, deleted or copied to.
 fn forget_creds(key: &str) {
     locked(&CACHE).forget(key);
 }
 
-/// `Conn` for the credentials, with the Cloud ID of a bearer one taken from the cache or else asked of the site (once for each site).
 async fn connect_cached(
     cache: &Mutex<Cache>,
     creds: &Creds,
@@ -1584,7 +1527,6 @@ async fn connect_cached(
     Ok(Conn::new(http, base, &creds.email, &creds.token))
 }
 
-/// One try of `op` with `creds`. When Jira answered 401 to a call of it, the credentials and the Cloud ID of the site are dropped from the cache, and the second value says so.
 async fn attempt<T, O, OFut>(
     cache: &Mutex<Cache>,
     key: &str,
@@ -1611,7 +1553,7 @@ where
     (result, rejected)
 }
 
-/// Runs `op` with the connection of the project `key`. The credentials come from the cache, else from `load` (the file and the keychain), which keeps them. When a call that used cached credentials is answered 401 and fails, they are read again with `load` and `op` runs once more: the token may have been changed outside the app. Credentials that were just read are not tried twice. `op` may run twice, so it must be safe to repeat after a 401 (Jira did nothing then).
+/// When a call that used cached credentials is answered 401 and fails, they are read again with `load` and `op` runs once more: the token may have been changed outside the app. Credentials that were just read are not tried twice. `op` may run twice, so it must be safe to repeat after a 401 (Jira did nothing then).
 async fn with_conn<T, L, LFut, O, OFut>(
     cache: &Mutex<Cache>,
     key: &str,
@@ -1648,7 +1590,6 @@ where
     attempt(cache, key, gateway, &fresh, &op).await.0
 }
 
-/// The credentials that the saved settings of a project and the keychain give.
 async fn load_creds(
     app: &AppHandle,
     environment: Option<&str>,
@@ -1661,7 +1602,6 @@ async fn load_creds(
     Ok(Creds { site, email, token })
 }
 
-/// `with_conn` for the commands that read or write the Jira of a project.
 async fn with_project<T, O, OFut>(
     app: &AppHandle,
     environment: Option<&str>,
@@ -1683,7 +1623,6 @@ where
     .await
 }
 
-/// Removes the file of the legacy connection (the one before the projects); a file that is not there is fine.
 fn remove_legacy_file(dir: &Path) -> Result<(), String> {
     match std::fs::remove_file(dir.join(LEGACY_FILE)) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
@@ -1693,14 +1632,13 @@ fn remove_legacy_file(dir: &Path) -> Result<(), String> {
     }
 }
 
-/// Removes the one connection that J-1 kept before the projects (#1393): `jira-settings.json` and the token under the user `api-token`. Called at each start; both run even when the first fails.
+/// The one connection that J-1 kept before the projects (#1393): `jira-settings.json` and the token under the user `api-token`. Both are removed even when the first removal fails.
 pub fn remove_legacy(dir: &Path) -> Result<(), String> {
     let file = remove_legacy_file(dir);
     let token = keychain::delete(TOKEN_SERVICE, LEGACY_TOKEN_USER);
     file.and(token)
 }
 
-/// The saved site, email address and board of the project `project` of `environment` (`None`: this machine), and whether a token is kept. Asks Jira nothing.
 #[tauri::command]
 pub async fn jira_settings(
     app: AppHandle,
@@ -1722,7 +1660,6 @@ pub async fn jira_settings(
     read.await.map_err(|e| log_failure(command, LOG_ACCOUNT, e))
 }
 
-/// Saves the site and the email address of the project to the file and its token to the keychain. An empty `token` keeps the stored one, and is refused when none is stored. The board is kept while the site is the same.
 #[tauri::command]
 pub async fn jira_save(
     app: AppHandle,
@@ -1778,7 +1715,6 @@ pub async fn jira_save(
     saved.map_err(|e| log_failure(command, LOG_ACCOUNT, e))
 }
 
-/// Tries the credential of the form against the site: an empty `token` takes the one stored for the project. Saves nothing.
 #[tauri::command]
 pub async fn jira_test(
     environment: Option<String>,
@@ -1802,7 +1738,7 @@ pub async fn jira_test(
         .map_err(|e| log_failure(command, LOG_ACCOUNT, e))
 }
 
-/// Deletes the connection of the project: its token from the keychain first (a failure leaves everything as it was), then its entry of the file. A project with nothing saved is fine.
+/// The token is deleted from the keychain first (a failure leaves everything as it was), then the entry of the file.
 #[tauri::command]
 pub async fn jira_delete(
     app: AppHandle,
@@ -1834,7 +1770,7 @@ pub async fn jira_delete(
     saved.map_err(|e| log_failure(command, LOG_ACCOUNT, e))
 }
 
-/// The connections that keep a token, for the user to copy one to another project: where each is, its site and its email address. The token is not returned, and Jira is asked nothing.
+/// The token is not returned, and Jira is asked nothing.
 #[tauri::command]
 pub async fn jira_connections(app: AppHandle) -> Result<Vec<JiraConnection>, String> {
     let command = "jira_connections";
@@ -1851,7 +1787,7 @@ pub async fn jira_connections(app: AppHandle) -> Result<Vec<JiraConnection>, Str
     read.await.map_err(|e| log_failure(command, LOG_ACCOUNT, e))
 }
 
-/// Copies the connection of `from_project` of `from_environment` to the project: its site, its email address and its token, which goes from the keychain to the keychain here and is never returned. The board is left empty. Refused when the two keys are the same, when the project already has a connection, or when the source has no token or a site that is not an Atlassian Cloud one.
+/// The token goes from the keychain to the keychain here and is never returned.
 #[tauri::command]
 pub async fn jira_copy(
     app: AppHandle,
@@ -1909,7 +1845,6 @@ pub async fn jira_copy(
     saved.map_err(|e| log_failure(command, LOG_ACCOUNT, e))
 }
 
-/// Saves the board that the project shows (`None`: none chosen). The project must have a saved connection.
 #[tauri::command]
 pub async fn jira_set_board(
     app: AppHandle,
@@ -1943,7 +1878,6 @@ pub async fn jira_set_board(
         .map_err(|e| log_failure(command, LOG_ACCOUNT, e))
 }
 
-/// The boards that the credential can see, by name (at most `MAX_BOARDS`).
 #[tauri::command]
 pub async fn jira_boards(
     app: AppHandle,
@@ -1957,7 +1891,7 @@ pub async fn jira_boards(
         .map_err(|e| log_failure("jira_boards", LOG_ACCOUNT, e))
 }
 
-/// The active and future sprints of a board (at most `MAX_SPRINTS`). A board without sprints (a kanban one) is Jira's refusal, with its message.
+/// A board without sprints (a kanban one) is Jira's refusal, with its message.
 #[tauri::command]
 pub async fn jira_sprints(
     app: AppHandle,
@@ -1972,7 +1906,6 @@ pub async fn jira_sprints(
         .map_err(|e| log_failure("jira_sprints", LOG_ACCOUNT, e))
 }
 
-/// The tickets of a sprint, in the order of the board's rank (at most `MAX_ISSUES`).
 #[tauri::command]
 pub async fn jira_sprint_issues(
     app: AppHandle,
@@ -1987,7 +1920,6 @@ pub async fn jira_sprint_issues(
         .map_err(|e| log_failure("jira_sprint_issues", LOG_ACCOUNT, e))
 }
 
-/// The backlog of a board, in the order of its rank (at most `MAX_ISSUES`).
 #[tauri::command]
 pub async fn jira_backlog(
     app: AppHandle,
@@ -2002,7 +1934,6 @@ pub async fn jira_backlog(
         .map_err(|e| log_failure("jira_backlog", LOG_ACCOUNT, e))
 }
 
-/// Who the credential of the project belongs to (J-2, #1544): the list's default assignee. Asks Jira, changes nothing.
 #[tauri::command]
 pub async fn jira_myself(
     app: AppHandle,
@@ -2016,7 +1947,6 @@ pub async fn jira_myself(
         .map_err(|e| log_failure("jira_myself", LOG_ACCOUNT, e))
 }
 
-/// A ticket for its tab (J-2, #871): its description and comments read as Markdown, and the fields of its right column. `key` is checked to be a ticket key before anything is asked.
 #[tauri::command]
 pub async fn jira_issue(
     app: AppHandle,
@@ -2032,7 +1962,6 @@ pub async fn jira_issue(
         .map_err(|e| log_failure("jira_issue", LOG_ACCOUNT, e))
 }
 
-/// The status changes that the ticket can take now (J-2, #872), each with the status it leads to.
 #[tauri::command]
 pub async fn jira_transitions(
     app: AppHandle,
@@ -2048,7 +1977,6 @@ pub async fn jira_transitions(
         .map_err(|e| log_failure("jira_transitions", LOG_ACCOUNT, e))
 }
 
-/// Takes the transition `transition_id` of the ticket (J-2, #872). Changes the status in Jira.
 #[tauri::command]
 pub async fn jira_transition(
     app: AppHandle,
@@ -2066,7 +1994,6 @@ pub async fn jira_transition(
         .map_err(|e| log_failure("jira_transition", LOG_ACCOUNT, e))
 }
 
-/// The people the ticket can be assigned to (J-2, #872), at most `MAX_ASSIGNABLE`.
 #[tauri::command]
 pub async fn jira_assignable(
     app: AppHandle,
@@ -2082,7 +2009,6 @@ pub async fn jira_assignable(
         .map_err(|e| log_failure("jira_assignable", LOG_ACCOUNT, e))
 }
 
-/// Assigns the ticket to `account_id`, or to no one when it is none (J-2, #872). Changes the assignee in Jira.
 #[tauri::command]
 pub async fn jira_assign(
     app: AppHandle,
@@ -2100,7 +2026,6 @@ pub async fn jira_assign(
         .map_err(|e| log_failure("jira_assign", LOG_ACCOUNT, e))
 }
 
-/// The priorities the ticket can be given (J-2, #872): none when its priority cannot be edited.
 #[tauri::command]
 pub async fn jira_priorities(
     app: AppHandle,
@@ -2116,7 +2041,6 @@ pub async fn jira_priorities(
         .map_err(|e| log_failure("jira_priorities", LOG_ACCOUNT, e))
 }
 
-/// Gives the ticket the priority `priority_id` (J-2, #872). Changes the priority in Jira.
 #[tauri::command]
 pub async fn jira_set_priority(
     app: AppHandle,
@@ -2134,7 +2058,6 @@ pub async fn jira_set_priority(
         .map_err(|e| log_failure("jira_set_priority", LOG_ACCOUNT, e))
 }
 
-/// Puts the ticket in the sprint `sprint_id`, or in the backlog when it is none (J-2, #872). Changes the sprint in Jira.
 #[tauri::command]
 pub async fn jira_set_sprint(
     app: AppHandle,
@@ -2152,7 +2075,6 @@ pub async fn jira_set_sprint(
         .map_err(|e| log_failure("jira_set_sprint", LOG_ACCOUNT, e))
 }
 
-/// Saves the description of the ticket (J-2, #873) from the Markdown of the editor; `base` is the description the tab was given (the editor's start). Changes the description in Jira, and gives the Markdown of what it now is.
 #[tauri::command]
 pub async fn jira_set_description(
     app: AppHandle,
@@ -2171,7 +2093,6 @@ pub async fn jira_set_description(
         .map_err(|e| log_failure("jira_set_description", LOG_ACCOUNT, e))
 }
 
-/// Adds a comment to the ticket (J-2, #873) from Markdown, and gives it as Jira answers it. Adds a comment in Jira.
 #[tauri::command]
 pub async fn jira_add_comment(
     app: AppHandle,
@@ -2189,7 +2110,6 @@ pub async fn jira_add_comment(
         .map_err(|e| log_failure("jira_add_comment", LOG_ACCOUNT, e))
 }
 
-/// The projects that the credential can create a ticket in (J-2, #874), by name (at most `MAX_PROJECTS`).
 #[tauri::command]
 pub async fn jira_projects(
     app: AppHandle,
@@ -2203,7 +2123,6 @@ pub async fn jira_projects(
         .map_err(|e| log_failure("jira_projects", LOG_ACCOUNT, e))
 }
 
-/// The issue types of a project that a ticket can be created with (J-2, #874). `project_id` is checked to be a number before anything is asked.
 #[tauri::command]
 pub async fn jira_issue_types(
     app: AppHandle,
@@ -2219,7 +2138,7 @@ pub async fn jira_issue_types(
         .map_err(|e| log_failure("jira_issue_types", LOG_ACCOUNT, e))
 }
 
-/// Creates a ticket in Jira (J-2, #874) and gives its key. `markdown` is the description (may be empty) and `sprint_id` the sprint to put it in (none leaves it where Jira puts a new ticket, the backlog).
+/// No sprint leaves the ticket where Jira puts a new one, the backlog (J-2, #874).
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn jira_create_issue(
@@ -2360,7 +2279,6 @@ mod tests {
                 email_address: Some("me@example.com".into())
             })
         );
-        // A scoped token may be given no email address, and an answer may have no account id.
         assert_eq!(
             user_of(200, r#"{"displayName":"Example User"}"#),
             Ok(JiraUser {
@@ -2521,7 +2439,6 @@ mod tests {
         );
         assert_eq!(with_token(all.clone(), |_| Ok(false)), Ok(Vec::new()));
         assert_eq!(with_token(Vec::new(), |_| Ok(true)), Ok(Vec::new()));
-        // A keychain that cannot be read is an error, not an empty list.
         assert_eq!(
             with_token(all, |_| Err("キーチェーンを読めません".into())),
             Err("キーチェーンを読めません".into())
@@ -2638,7 +2555,6 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// Serves one answer on a local port, and returns the base URL and what the request said.
     async fn serve_once(answer: String) -> (String, tokio::task::JoinHandle<String>) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
@@ -2685,7 +2601,6 @@ mod tests {
     const NOT_FOUND: &str =
         "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
 
-    /// The first line and the headers of a request, lowercased.
     fn lower(request: &str) -> String {
         request.to_lowercase()
     }
@@ -2745,7 +2660,6 @@ mod tests {
             request.starts_with("get /_edge/tenant_info http/1.1"),
             "{request}"
         );
-        // The site is asked who it is with no credential at all.
         assert!(!request.contains("authorization"), "{request}");
     }
 
@@ -2875,7 +2789,6 @@ mod tests {
             .is_empty());
     }
 
-    /// Serves one answer for each connection, in order, and returns the base URL and the requests that came.
     async fn serve_each(answers: Vec<String>) -> (String, tokio::task::JoinHandle<Vec<String>>) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
@@ -2885,7 +2798,6 @@ mod tests {
                 let (mut socket, _) = listener.accept().await.unwrap();
                 let mut request = Vec::new();
                 let mut buf = [0u8; 1024];
-                // The headers, and then the body that `content-length` announces (a write has one).
                 let mut needed = None;
                 loop {
                     if let Some(end) = request.windows(4).position(|w| w == b"\r\n\r\n") {
@@ -3026,7 +2938,6 @@ mod tests {
                 assignee_account_id: Some("1".into()),
             }
         );
-        // The priority of Jira's answer is not kept by the list. An unassigned ticket has a null assignee and a null account id.
         assert_eq!(
             issue_of(raw(
                 r#"{"key":"HSP-2","fields":{"summary":"s","status":{"name":"Done","statusCategory":{"key":"done"}},"assignee":null}}"#
@@ -3087,7 +2998,6 @@ mod tests {
         let mut bad_email = saved("https://example.atlassian.net");
         bad_email.email = "a:b@example.com".into();
         assert!(saved_connection(&bad_email, Some("tok".into())).is_err());
-        // The origin is what is used, with a path dropped.
         assert_eq!(
             saved_connection(
                 &saved("https://example.atlassian.net/x"),
@@ -3203,7 +3113,6 @@ mod tests {
         );
         assert!(truncated);
         assert_eq!(seen.await.unwrap().len(), 2);
-        // A list that ends exactly at the limit is not truncated.
         let (site, _seen) = serve_each(vec![json_answer(
             r#"{"isLast":true,"values":[{"id":1},{"id":2}]}"#,
         )])
@@ -3438,7 +3347,6 @@ mod tests {
             Err("Jira が 404 を返しました: ".into())
         );
         assert_eq!(seen.await.unwrap().len(), 1);
-        // A refusal of the sprint, or of the comments, is the failure of the whole read.
         let (site, _seen) = serve_each(vec![
             json_answer(ISSUE_BODY),
             "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into(),
@@ -3845,7 +3753,6 @@ mod tests {
         let doc = &sent["fields"]["description"];
         assert_eq!(doc["type"], "doc");
         assert_eq!(doc["version"], 1);
-        // The paragraph that was not edited is the one Jira holds, with its mention.
         assert_eq!(
             doc["content"][0],
             serde_json::from_str::<Value>(&current["content"][0].to_string().to_lowercase())
@@ -3902,7 +3809,6 @@ mod tests {
             body_of(&requests[1]),
             serde_json::json!({"fields": {"description": null}})
         );
-        // A ticket with no description takes the new one.
         let (site, seen) =
             serve_each(vec![description_answer(&Value::Null), NO_CONTENT.into()]).await;
         set_description(&basic_conn(&site).await, "EX-7", "", "hello")

@@ -2,8 +2,4 @@
 import type { ReserveLevel } from "./ReserveLevel";
 import type { TodayLevel } from "./TodayLevel";
 
-/**
- * Today's remaining budget and optional reserve pool computed from a Claude account's weekly usage
- * (A-48, #1931).
- */
 export type DayBudget = { today: number, todayLevel: TodayLevel, reserve?: number | null, reserveLevel?: ReserveLevel | null, };

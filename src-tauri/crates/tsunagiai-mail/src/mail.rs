@@ -1,4 +1,3 @@
-//! The entry of the mail operations: the kind of the account (`accounts.json`) picks the backend that runs them (M-13).
 //! The commands of `gmail.rs` and `mail_send.rs` and the tools of `tsunagiai-mcp` come in here, and nothing else reaches `gmail` for an account.
 
 use std::path::Path;
@@ -11,8 +10,6 @@ use crate::{
     mail_send::{self, OutgoingMail},
 };
 
-/// What runs the mail operations of an account. A kind with no backend has no variant: `backend` refuses it.
-/// An iCloud account reads its mail, changes it (read, archive, delete and their undo), syncs and sends (M-13).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Backend {
     Gmail,
@@ -26,17 +23,14 @@ pub fn backend(kind: AccountKind) -> Result<Backend, String> {
     }
 }
 
-/// Does the move `how` to the thread `id` of the iCloud account `account`.
 async fn icloud_move(account: &str, id: &str, how: icloud::Move) -> Result<Option<bool>, ApiError> {
     icloud::change(account, id, icloud::Change::Move(how)).await
 }
 
-/// The backend of `account`, by the kind `accounts.json` gives it.
 pub fn backend_of(dir: &Path, account: &str) -> Result<Backend, String> {
     backend(accounts::kind(dir, account)?)
 }
 
-/// The total of the files that a mail of `account` may carry (M-12, M-13): Gmail's 25 MB, or what the SMTP of iCloud leaves of its message size.
 pub fn attachment_limit(dir: &Path, account: &str) -> Result<u64, String> {
     Ok(match backend_of(dir, account)? {
         Backend::Gmail => mail_send::MAX_ATTACHMENTS,
@@ -44,7 +38,6 @@ pub fn attachment_limit(dir: &Path, account: &str) -> Result<u64, String> {
     })
 }
 
-/// `Ok(None)` means `account` must log in again, as in `gmail`.
 pub async fn fetch_thread(
     dir: &Path,
     auth: &Auth,
@@ -71,7 +64,6 @@ pub async fn trash_thread(
     }
 }
 
-/// Takes the thread out of the trash and back into the inbox.
 pub async fn untrash_thread(
     dir: &Path,
     auth: &Auth,
@@ -171,7 +163,6 @@ mod tests {
     #[test]
     fn the_backend_follows_the_kind_in_accounts_json() {
         let dir = temp_dir("backend");
-        // No file, and an address that is not listed: Gmail, so its own login check answers.
         assert_eq!(backend_of(&dir, "a@example.com"), Ok(Backend::Gmail));
         with_icloud(&dir);
         assert_eq!(backend_of(&dir, "a@example.com"), Ok(Backend::Gmail));
@@ -191,7 +182,6 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// The files of a mail may total what the account's backend takes: Gmail's 25 MB, and for iCloud what its SMTP's SIZE leaves after base64.
     #[test]
     fn the_limit_of_the_files_follows_the_backend() {
         let dir = temp_dir("limit");

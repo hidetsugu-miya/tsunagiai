@@ -1,5 +1,4 @@
-//! #780 (a part of #774): the folders of a saved environment's server, listed for the screen that picks the folder of a project to add. The call is `files.browseServerDir` of Orca's runtime (`{path}`, answered `{resolvedPath, entries, pathFlavor}`), over the WebSocket of the saved environment (the connection of A-10).
-//! It is not a public interface of Orca: it was read in the `app.asar` of Orca 1.4.261 (its `browseDirectory`), and never run against a real saved environment. A token is in no log line, no error text and no return value.
+//! Not a public interface of Orca: `files.browseServerDir` (`{path}`, answered `{resolvedPath, entries, pathFlavor}`) was read in the `app.asar` of Orca 1.4.261 (its `browseDirectory`), and never run against a real saved environment. A token is in no log line, no error text and no return value. (#780)
 
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -8,15 +7,15 @@ use ts_rs::TS;
 
 use crate::{orca_attach::Rpc, orca_link::Connection};
 
-/// Characters of the path to browse (the same bound as the folder of a project to add, `PROJECT_PATH_LIMIT` in `orca.rs`).
+/// The same bound as the folder of a project to add (`PROJECT_PATH_LIMIT` in `orca.rs`).
 const PATH_LIMIT: usize = 4096;
-/// Characters of the name of an environment (the same bound as `MAX_REPO` of `orca_files.rs`).
+/// The same bound as `MAX_REPO` of `orca_files.rs`.
 const ENVIRONMENT_LIMIT: usize = 256;
-/// What Orca reads as the home folder of its server. An empty path means it too (`browseDirectory` takes `path.trim() || "~"`); the call always says it, so no version of Orca has to read an empty string.
+/// An empty path means the home folder too (`browseDirectory` takes `path.trim() || "~"`), but the call always says it, so no version of Orca has to read an empty string.
 const HOME: &str = "~";
 const NOT_READ: &str = "Orca のフォルダの一覧を読めません";
 
-/// The folders inside one folder of a saved environment's server. `resolved_path` is the folder Orca opened (an empty or relative path is resolved by Orca against the home folder), and `folders` are the names of its folders, in the order of their names.
+/// `resolved_path` is the folder Orca opened: it resolves an empty or relative path against the home folder.
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -26,7 +25,7 @@ pub struct BrowsedDir {
     pub folders: Vec<String>,
 }
 
-/// The name of the environment (a value from outside): only its shape is checked, not blank, no control character and at most 256 characters. Whether it is a saved one is told when the connection is opened (`load_pairing` reads only the saved environments of `orca-environments.json`), so this machine, which is no environment, is never browsed.
+/// Whether it is a saved one is told when the connection is opened (`load_pairing` reads only the saved environments of `orca-environments.json`), so this machine, which is no environment, is never browsed.
 fn check_environment_name(name: &str) -> Result<(), String> {
     if name.trim().is_empty()
         || name.chars().count() > ENVIRONMENT_LIMIT
@@ -37,7 +36,6 @@ fn check_environment_name(name: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// The path to browse (a value from outside): at most 4096 characters, with no NUL. Empty is allowed: it is the home folder.
 fn check_browse_path(path: &str) -> Result<(), String> {
     if path.contains('\0') {
         return Err("フォルダの場所に使えない文字が含まれています".into());
@@ -48,7 +46,6 @@ fn check_browse_path(path: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// The path of the call: the given one, or the home folder when it is empty.
 fn call_path(path: &str) -> &str {
     if path.trim().is_empty() {
         HOME
@@ -57,7 +54,7 @@ fn call_path(path: &str) -> &str {
     }
 }
 
-/// The name of a folder in an answer: a name with no `/` and no NUL, not `.` or `..` (a `\` stays: a Windows server lists its drives as `C:\`).
+/// A `\` stays: a Windows server lists its drives as `C:\`.
 fn folder_name(entry: &Value) -> Option<&str> {
     if entry["isDirectory"].as_bool() != Some(true) {
         return None;
@@ -67,8 +64,7 @@ fn folder_name(entry: &Value) -> Option<&str> {
         .filter(|n| !n.is_empty() && !n.contains(['/', '\0']) && *n != "." && *n != "..")
 }
 
-/// The answer of `files.browseServerDir`: the folder Orca opened and the names of the folders in it, in the order of their names (without regard to case, then by the name itself). A link to a folder is a folder (Orca's `isDirectory` follows it), and a file, a link to a file and a broken link are left out.
-/// An answer with no `resolvedPath` or no `entries` is unreadable.
+/// Orca's `isDirectory` follows a link, so a link to a folder is a folder; a file, a link to a file and a broken link are left out.
 fn parse_browse(answer: &Value) -> Result<BrowsedDir, String> {
     let resolved_path = answer["resolvedPath"]
         .as_str()
@@ -87,7 +83,7 @@ fn parse_browse(answer: &Value) -> Result<BrowsedDir, String> {
     })
 }
 
-/// The folders in `path` of the server `rpc` talks to. A failed call is its message for the screen (Orca's code, never its message).
+/// A failed call gives Orca's code, never its message.
 async fn browse(rpc: &mut impl Rpc, path: &str) -> Result<BrowsedDir, String> {
     let answer = rpc
         .call("files.browseServerDir", json!({"path": call_path(path)}))
@@ -96,7 +92,7 @@ async fn browse(rpc: &mut impl Rpc, path: &str) -> Result<BrowsedDir, String> {
     parse_browse(&answer)
 }
 
-/// #780: the folders in `path` of the saved environment `environment` (an empty `path` is its home folder). The shape of `environment` is checked here and its being a saved one by `Connection::open`, which refuses a name that `orca-environments.json` lacks, so this machine is not asked and no CLI is run; `path` must hold no NUL and be at most 4096 characters. Only reads.
+/// The shape of `environment` is checked here and its being a saved one by `Connection::open`, which refuses a name that `orca-environments.json` lacks, so this machine is not asked and no CLI is run. (#780)
 #[tauri::command]
 pub async fn orca_browse_dir(environment: String, path: String) -> Result<BrowsedDir, String> {
     check_environment_name(&environment)?;
@@ -110,7 +106,6 @@ mod tests {
     use super::*;
     use crate::orca_link::CallError;
 
-    /// Orca's side of the call: the calls it was given, and its answer.
     struct Fake {
         calls: Vec<(String, Value)>,
         answer: Result<Value, CallError>,
@@ -150,7 +145,6 @@ mod tests {
                 entry("notes.txt", false, false),
                 entry("Beta", true, false),
                 entry("alpha", true, false),
-                // A link to a folder is a folder; a link to a file or a broken one is not.
                 entry("linked", true, true),
                 entry("dead-link", false, true),
                 entry("Alpha", true, false),

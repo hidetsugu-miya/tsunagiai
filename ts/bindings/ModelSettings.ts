@@ -2,7 +2,4 @@
 import type { Effort } from "./Effort";
 import type { Model } from "./Model";
 
-/**
- * The model and effort every `claude -p` call uses (A-2).
- */
 export type ModelSettings = { model: Model, effort: Effort, };

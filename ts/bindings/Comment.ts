@@ -2,8 +2,4 @@
 import type { CommentFile } from "./CommentFile";
 import type { Posted } from "./Posted";
 
-export type Comment = { id: string, 
-/**
- * The author's name, or "不明".
- */
-author: string, posted: Posted | null, content: string, attachment: CommentFile | null, };
+export type Comment = { id: string, author: string, posted: Posted | null, content: string, attachment: CommentFile | null, };

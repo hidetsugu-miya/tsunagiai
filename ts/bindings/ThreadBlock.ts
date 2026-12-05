@@ -5,7 +5,4 @@ import type { ThreadButton } from "./ThreadButton";
 import type { ThreadContext } from "./ThreadContext";
 import type { ThreadImage } from "./ThreadImage";
 
-/**
- * A block of a message, as drawn. A `rich_text` block is flattened to a `Section`.
- */
 export type ThreadBlock = { "type": "header", text: string, } | { "type": "section", text: Array<RichBlock> | null, fields: Array<Array<RichBlock>>, accessory: ThreadAccessory | null, } | { "type": "context", elements: Array<ThreadContext>, } | { "type": "divider" } | { "type": "image", image: ThreadImage, title: string | null, } | { "type": "actions", buttons: Array<ThreadButton>, };

@@ -1,8 +1,7 @@
 //! The OS keychain, in one place: every module reads, writes and deletes its secrets through here.
-//! The services are named after the identifier (`jp.mysis.tsunagiai`, `jp.mysis.tsunagiai.claude`, ...), and the ones of the old identifier (`jp.mysis.cookapps...`) are moved on the first read:
-//! a read that finds nothing under the new service reads the same user under the old service, and copies what it finds to the new one. The old item is kept.
-//! The old service is asked once for each item in a process (when it held nothing, the answer is remembered), and one read at a time, so a permission prompt of the OS is not asked twice.
-//! A delete removes the item under both services, the old one first, or the next read would copy the old one back; a read that copied reads the old item once more, and takes its copy back when a delete took the old one meanwhile.
+//! The services of the old identifier (`jp.mysis.cookapps...`) are moved on the first read: the old item is copied to the new service and kept.
+//! The old service is asked once for each item in a process and one read at a time, so a permission prompt of the OS is not asked twice.
+//! A delete takes the old item first, or the next read would copy it back; a read that copied takes its copy back when a delete took the old item meanwhile.
 //! A secret is in no log, error text or `Debug` here: an error carries the keychain's own message only.
 
 use std::{
@@ -12,7 +11,6 @@ use std::{
 
 use crate::identity::{IDENTIFIER, OLD_IDENTIFIER};
 
-/// Where the items are kept: the OS keychain, or a map in the tests.
 pub trait Store {
     fn get(&self, service: &str, user: &str) -> Result<Option<String>, String>;
     fn set(&self, service: &str, user: &str, value: &str) -> Result<(), String>;
@@ -49,27 +47,23 @@ impl Store for Os {
     }
 }
 
-/// The items (new service, user) whose old service held nothing when it was asked. It is also the lock of the read of an old service.
+/// Also the lock of the read of an old service.
 type Asked = Mutex<BTreeSet<(String, String)>>;
 
 static ASKED: Asked = Mutex::new(BTreeSet::new());
 
-/// The secret under `service` and `user`; `None` means none is stored. An item that only the old service has is copied to the new one.
 pub fn read(service: &str, user: &str) -> Result<Option<String>, String> {
     read_in(&Os, &ASKED, service, user)
 }
 
-/// Stores the secret under the new service only.
 pub fn write(service: &str, user: &str, value: &str) -> Result<(), String> {
     Os.set(service, user, value)
 }
 
-/// Deletes the item under the old service and under the new one.
 pub fn delete(service: &str, user: &str) -> Result<(), String> {
     delete_in(&Os, service, user)
 }
 
-/// The service of the old identifier that `service` replaces. `None` for a name that is not under the identifier.
 pub fn old_service(service: &str) -> Option<String> {
     service
         .strip_prefix(IDENTIFIER)
@@ -110,7 +104,6 @@ fn read_in(
     Ok(Some(value))
 }
 
-/// Both deletes run even when the first fails, and the error of either is returned.
 /// The old one goes first, so a read that copies the old item to the new service while a delete runs finds the old item gone when it looks again.
 fn delete_in(store: &impl Store, service: &str, user: &str) -> Result<(), String> {
     let old = old_service(service).map_or(Ok(()), |old| store.delete(&old, user));
@@ -126,7 +119,6 @@ mod tests {
     const NEW: &str = "jp.mysis.tsunagiai.slack";
     const OLD: &str = "jp.mysis.cookapps.slack";
 
-    /// A read with nothing remembered, as the first read of a process.
     fn read_in_fresh(
         store: &impl Store,
         service: &str,
@@ -135,7 +127,6 @@ mod tests {
         read_in(store, &Mutex::new(BTreeSet::new()), service, user)
     }
 
-    /// Items in a map, with the calls that fail named.
     #[derive(Default)]
     struct Memory {
         items: RefCell<HashMap<(String, String), String>>,
@@ -302,7 +293,6 @@ mod tests {
         }
         let old_reads = store.1.borrow().iter().filter(|s| *s == OLD).count();
         assert_eq!(old_reads, 1);
-        // Another item of the same service is asked on its own.
         assert_eq!(read_in(&store, &asked, NEW, "other").unwrap(), None);
         assert_eq!(store.1.borrow().iter().filter(|s| *s == OLD).count(), 2);
     }
@@ -375,7 +365,7 @@ mod tests {
         assert_eq!(read_in_fresh(&store, NEW, "u"), Err("full".to_owned()));
     }
 
-    /// Writes, reads and deletes a real Windows Credential Manager entry under a service name only this test uses.
+    /// Uses a service name only this test uses.
     #[cfg(windows)]
     #[test]
     fn credential_manager_round_trip() {

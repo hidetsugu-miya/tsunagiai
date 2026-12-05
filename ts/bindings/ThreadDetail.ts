@@ -3,16 +3,4 @@ import type { MessageDetail } from "./MessageDetail";
 import type { PendingImage } from "./PendingImage";
 import type { ReplyChoices } from "./ReplyChoices";
 
-export type ThreadDetail = { subject: string, 
-/**
- * Some message of the thread carries the UNREAD label.
- */
-unread: boolean, messages: Array<MessageDetail>, 
-/**
- * Who a reply to the thread goes to, by the account that reads it (M-10).
- */
-reply: ReplyChoices, 
-/**
- * The `cid:` images left as references in the bodies because they have to be fetched; `thread_images` takes them back.
- */
-pendingImages?: Array<PendingImage>, };
+export type ThreadDetail = { subject: string, unread: boolean, messages: Array<MessageDetail>, reply: ReplyChoices, pendingImages?: Array<PendingImage>, };

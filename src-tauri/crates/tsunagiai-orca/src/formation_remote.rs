@@ -1,10 +1,5 @@
-//! The app's side of the server of A-33 (#891): it puts `tsunagiai-mcp` on the PC of a saved environment, starts it there, pins its key, and connects to it (`formation_server::Client`).
-//! Everything on that PC is done through a terminal of that PC's Orca, the floating terminal (`FLOATING_WORKTREE`): the app types a command, reads the screen for the line the program prints (`formation_server::ready_line` or `error_line`) and closes the terminal.
-//!
-//! - `place` fetches the program of this app's version from the GitHub Release (the repository of the updater's endpoint), checks its signature against the Team ID of this app's own signature, puts it in `remote/` of that PC's config folder, starts it, and pins the key and the version of the server that the ready line carries.
-//! - `connect` connects with the pinned key. When nobody answers it starts the server once and tries again, and when the server's version is not this app's it places the program again and tries again. An environment with no pinned key is refused: nothing was placed there.
-//! - What is pinned is in `formation-remote.json`, for each environment by its name. The app's own key pair is in the keychain.
-//! - `keep_pushes` keeps one connection to each saved environment's server open (#983): the daemon pushes the requests of that PC through it (`formation_server::Pushes`), and the app connects again when it ends. `Subscriptions` holds one such task for each environment of the list it is given, and ends the task of one that has left the list.
+//! Everything on that PC is done through a terminal of that PC's Orca, the floating terminal (`FLOATING_WORKTREE`): the app types a command, reads the screen for the line the program prints and closes the terminal (A-33, #891).
+//! `place` checks the signature of the fetched program against the Team ID of this app's own signature. `connect` refuses an environment with no pinned key: nothing was placed there.
 //!
 //! A secret key is in no error text and no `Debug` output (the public keys that are pinned are not secret).
 
@@ -36,28 +31,22 @@ use crate::{
     keychain, lsp_plugin, mail_push, orca, orca_link, orca_preview,
 };
 
-/// The keychain service of the app's secret key, and the user of its item.
 pub const KEYCHAIN_SERVICE: &str = "jp.mysis.tsunagiai.formation";
 const KEYCHAIN_USER: &str = "client-key";
-/// In the config folder of the app: the pinned servers.
 const PINS_FILE: &str = "formation-remote.json";
-/// The file of the program in `remote/` of the PC's config folder, the archive of a release, and the program in that archive.
 const PROGRAM_FILE: &str = "tsunagiai-mcp";
 const ASSET: &str = "tsunagiai.app.tar.gz";
 const PROGRAM_IN_ASSET: &str = "tsunagiai.app/Contents/MacOS/tsunagiai-mcp";
-/// The title of the terminal that does the work on the PC.
 const TERMINAL_TITLE: &str = "tsunagiai-server";
-/// How long to wait for the line of a placement (it fetches the program) and of a start.
 const PLACE_WAIT: Duration = Duration::from_secs(120);
 const START_WAIT: Duration = Duration::from_secs(20);
-/// How often the screen is read.
 const POLL: Duration = Duration::from_secs(1);
 /// `tauri.conf.json` holds the repository of the releases, as the updater's endpoint.
 const TAURI_CONF: &str = include_str!("../../../tauri.conf.json");
 
 // ---- the app's key ----
 
-/// The secret key of the app: the one in `get`, or a new one that `set` stores when there is none. A stored value that is not a key is an error and is not replaced, because every server pins the key that goes with it.
+/// A stored value that is not a key is an error and is not replaced, because every server pins the key that goes with it.
 fn secret_with(
     get: &dyn Fn() -> Result<Option<String>, String>,
     set: &dyn Fn(&str) -> Result<(), String>,
@@ -70,7 +59,7 @@ fn secret_with(
     Ok(secret)
 }
 
-/// The app's secret key, made and stored in the keychain at the first use, and kept in the process after that: the keychain is read once (the screen connects every few seconds). A failure is not kept.
+/// Kept in the process after the first use: the screen connects every few seconds, and the keychain is read once. A failure is not kept.
 pub fn app_secret() -> Result<[u8; 32], String> {
     static SECRET: OnceLock<[u8; 32]> = OnceLock::new();
     if let Some(secret) = SECRET.get() {
@@ -83,14 +72,11 @@ pub fn app_secret() -> Result<[u8; 32], String> {
     Ok(*SECRET.get_or_init(|| secret))
 }
 
-// ---- what is pinned ----
-
-/// The server of an environment: its public key (padded base64) and the version it was placed or started with.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Pin {
     pub key: String,
     pub version: String,
-    /// The owner lets this PC read mail through the app (`list_inbox` and `get_thread` of its `tsunagiai-mcp`, M-16). Off until the owner turns it on, and a placement keeps what was set (`set_pin`).
+    /// Off until the owner turns it on, and a placement keeps what was set (`set_pin`, M-16).
     #[serde(default)]
     pub mail: bool,
 }
@@ -117,7 +103,6 @@ fn render_pins(pins: &BTreeMap<String, Pin>) -> Result<String, String> {
     .map_err(|e| e.to_string())
 }
 
-/// The pinned servers, by the name of their environment. None when nothing was placed yet.
 pub fn pins(config: &Path) -> Result<BTreeMap<String, Pin>, String> {
     match std::fs::read_to_string(config.join(PINS_FILE)) {
         Ok(text) => parse_pins(&text),
@@ -126,7 +111,7 @@ pub fn pins(config: &Path) -> Result<BTreeMap<String, Pin>, String> {
     }
 }
 
-/// One writer at a time: a read, a change and a write of the file must not interleave.
+/// A read, a change and a write of the file must not interleave.
 static PINS_WRITE: Mutex<()> = Mutex::new(());
 
 fn change_pins(
@@ -142,7 +127,7 @@ fn change_pins(
     Ok(changed)
 }
 
-/// Pins `pin` for `environment`, in the place of the one pinned before, and answers the pin as it is kept. What the owner set for the PC (`mail`) stays as it was: a placement or a start of the server is not a change of it, and only `forget_pin` (a revocation) and `set_mail` change it.
+/// What the owner set for the PC (`mail`) stays as it was: a placement or a start of the server is not a change of it, and only `forget_pin` (a revocation) and `set_mail` change it.
 pub fn set_pin(config: &Path, environment: &str, pin: Pin) -> Result<Pin, String> {
     let mut kept = None;
     change_pins(config, |all| {
@@ -155,7 +140,7 @@ pub fn set_pin(config: &Path, environment: &str, pin: Pin) -> Result<Pin, String
     kept.ok_or_else(|| "pin was not written".to_owned())
 }
 
-/// Turns the permission of the PC of `environment` to read mail through the app on or off (M-16). An environment with no consent is refused: the permission lives in the pin that the consent made.
+/// An environment with no consent is refused: the permission lives in the pin that the consent made (M-16).
 pub fn set_mail(config: &Path, environment: &str, enabled: bool) -> Result<(), String> {
     let mut found = false;
     change_pins(config, |all| match all.get_mut(environment) {
@@ -174,44 +159,37 @@ pub fn set_mail(config: &Path, environment: &str, enabled: bool) -> Result<(), S
     }
 }
 
-/// Whether the owner let the PC of `environment` read mail through the app (M-16). The push handler reads it at every push, so a switch turned off or a consent taken back stops the next one.
+/// The push handler reads it at every push, so a switch turned off or a consent taken back stops the next one (M-16).
 pub fn mail_allowed(config: &Path, environment: &str) -> Result<bool, String> {
     Ok(pins(config)?.get(environment).is_some_and(|pin| pin.mail))
 }
 
-/// Takes the pin of `environment` away; whether there was one.
 pub fn forget_pin(config: &Path, environment: &str) -> Result<bool, String> {
     change_pins(config, |all| all.remove(environment).is_some())
 }
 
-// ---- where the server is ----
-
-/// The address of a server as the shell of its PC gets it: an IP address, because the server binds to the address it is reached at and `--bind` takes no name.
+/// An IP address, because the server binds to the address it is reached at and `--bind` takes no name.
 pub fn parse_host(host: &str) -> Result<IpAddr, String> {
     host.parse().map_err(|_| {
         format!("接続先「{host}」は IP アドレスではないので、サーバーを置けません（Orca の環境の接続先を IP アドレスにしてください）")
     })
 }
 
-/// The address the server of `environment` is reached at and binds to: the host of its Orca endpoint (`orca_link::environment_host`), when that is an IP address.
 pub fn bind_host(environment: &str) -> Result<String, String> {
     let host = orca_link::environment_host(environment)?;
     parse_host(&host).map(|address| address.to_string())
 }
 
-/// The folder of the program on its PC, as shell text that the shell of that PC expands: the config folder of this app's identifier, which `tsunagiai-mcp` of that PC resolves to as well.
+/// Shell text that the shell of that PC expands: the config folder of this app's identifier, which `tsunagiai-mcp` of that PC resolves to as well.
 fn remote_dir_shell() -> String {
     format!("$HOME/Library/Application Support/{IDENTIFIER}/remote")
 }
 
-/// Where `place` puts the program on its PC (shell text, see `remote_dir_shell`).
 pub fn program_path() -> String {
     format!("{}/{PROGRAM_FILE}", remote_dir_shell())
 }
 
-// ---- the commands ----
-
-/// `sh -c` with the statements as one line: one quoted word, typed into the login shell of the terminal, whichever shell that is. Nothing in the statements is a single quote, or a backslash that is not before a double quote, so the shells read the word the same way (the same form as the launch command of `orca.rs`, `claude_command`).
+/// One quoted word, typed into the login shell of the terminal, whichever shell that is. Nothing in the statements is a single quote, or a backslash that is not before a double quote, so the shells read the word the same way (the same form as the launch command of `orca.rs`, `claude_command`).
 fn sh_command(statements: &[String]) -> String {
     format!(
         "sh -c {}",
@@ -219,7 +197,7 @@ fn sh_command(statements: &[String]) -> String {
     )
 }
 
-/// The statements every command starts with: `fail`, which prints the line of a failure and ends the command, after taking its temporary folder away. The line is printed from two halves of its prefix, so that the typed text, which the terminal shows too, is not taken for the line.
+/// The line is printed from two halves of its prefix, so that the typed text, which the terminal shows too, is not taken for the line.
 fn prelude() -> Vec<String> {
     let prefix = error_line("");
     let (head, tail) = prefix.split_at(prefix.len() / 2);
@@ -231,7 +209,7 @@ fn prelude() -> Vec<String> {
     ]
 }
 
-/// Whether `version` is a release version, `{major}.{minor}.{patch}`: a development build (`0.0.0`) has no release to fetch.
+/// A development build (`0.0.0`) has no release to fetch.
 fn check_version(version: &str) -> Result<(), String> {
     let parts: Vec<&str> = version.split('.').collect();
     let number = |p: &&str| !p.is_empty() && p.len() <= 6 && p.chars().all(|c| c.is_ascii_digit());
@@ -248,7 +226,6 @@ fn check_version(version: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// The URL of the program's archive in the release of `version`: the repository is the one of the updater's endpoint in `conf`, the text of `tauri.conf.json`.
 fn release_url(conf: &str, version: &str) -> Result<String, String> {
     check_version(version)?;
     let doc: Value = serde_json::from_str(conf).map_err(|e| e.to_string())?;
@@ -270,7 +247,7 @@ fn release_url(conf: &str, version: &str) -> Result<String, String> {
     ))
 }
 
-/// The Team ID in the output of `codesign -dv` of this app's own program. An app with no signature, or none with a Team ID, has none, and the program of its release could not be told from any other.
+/// An app with no signature, or none with a Team ID, has none, and the program of its release could not be told from any other.
 fn parse_team_id(output: &str) -> Result<String, String> {
     let value = output
         .lines()
@@ -289,7 +266,6 @@ fn parse_team_id(output: &str) -> Result<String, String> {
     }
 }
 
-/// The Team ID of this app's own signature, read now from its program.
 fn own_team_id() -> Result<String, String> {
     let exe = std::env::current_exe().map_err(|e| format!("自分の場所を知れません: {e}"))?;
     let out = std::process::Command::new("codesign")
@@ -301,7 +277,7 @@ fn own_team_id() -> Result<String, String> {
     parse_team_id(&String::from_utf8_lossy(&out.stderr))
 }
 
-/// The command that places the program and starts it: only on macOS arm64; fetches the archive of the release into a temporary folder and takes only the program out of it; checks its signature and that it is signed by the Team ID of this app; puts it in `remote/` by a rename, writes the version beside it, and runs it with `--serve`. The program prints the ready line, and a failure of any step prints the error line.
+/// Takes only the program out of the archive, and runs it only after its signature is checked against the Team ID of this app. The program prints the ready line, and a failure of any step prints the error line.
 fn place_command(
     url: &str,
     version: &str,
@@ -346,7 +322,7 @@ fn place_command(
     Ok(sh_command(&statements))
 }
 
-/// The command that starts the server of the placed program: only `--serve --bind {host}`, which keeps a key pinned before.
+/// Only `--serve --bind {host}`, which keeps a key pinned before.
 fn start_command(host: &str) -> Result<String, String> {
     let host = parse_host(host)?;
     let mut statements = prelude();
@@ -358,16 +334,12 @@ fn start_command(host: &str) -> Result<String, String> {
     Ok(sh_command(&statements))
 }
 
-// ---- the terminal ----
-
-/// What the program printed.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Served {
     Ready { key: String, version: String },
     Failed(String),
 }
 
-/// The first line of the screen that is a ready line or an error line.
 fn served_in(lines: &[String]) -> Option<Served> {
     lines.iter().find_map(|line| {
         parse_ready_line(line)
@@ -376,7 +348,7 @@ fn served_in(lines: &[String]) -> Option<Served> {
     })
 }
 
-/// Reads the screen with `read` every `poll` until `find` finds its line on it, up to `wait`. A read that fails is tried again until the time is out, and is then in the message.
+/// A read that fails is tried again until the time is out, and is then in the message.
 fn wait_line<T>(
     read: &mut dyn FnMut() -> Result<Vec<String>, String>,
     wait: Duration,
@@ -417,7 +389,6 @@ fn floating_create_args(environment: &str, command: &str) -> Vec<String> {
     orca::with_environment(args, Some(environment))
 }
 
-/// Makes a floating terminal in the Orca of `environment` that runs `command`, waits up to `wait` for the line that `find` finds on its screen, and closes the terminal, whatever came of it.
 fn run_terminal_for<T>(
     environment: &str,
     command: &str,
@@ -443,7 +414,6 @@ fn run_terminal_for<T>(
     found
 }
 
-/// `run_terminal_for` the line of a placement or a start.
 fn run_terminal(
     environment: &str,
     command: &str,
@@ -455,7 +425,6 @@ fn run_terminal(
     run_terminal_for(environment, command, wait, poll, write, read, &served_in)
 }
 
-/// `run_terminal` through the CLI of Orca.
 fn run_in_orca(environment: &str, command: &str, wait: Duration) -> Result<Served, String> {
     run_terminal(
         environment,
@@ -467,7 +436,6 @@ fn run_in_orca(environment: &str, command: &str, wait: Duration) -> Result<Serve
     )
 }
 
-/// What the line says, as the pin: a ready line is pinned for `environment` (its key replaces the one before), and when `version` is given it must be the version of the ready line. A failure line is its reason.
 fn pin_served(
     config: &Path,
     environment: &str,
@@ -496,9 +464,6 @@ fn pin_served(
     }
 }
 
-// ---- place and start ----
-
-/// What runs a command in a terminal of the PC and gives the line it printed.
 type RunCommand<'a> = &'a dyn Fn(&str, Duration) -> Result<Served, String>;
 
 fn place_with(
@@ -528,8 +493,7 @@ fn place_with(
     )
 }
 
-/// Puts `tsunagiai-mcp` of `app_version` on the PC of `environment`, starts it there and pins its key and version (#891). The release of this version is fetched there, so this blocks for as long as that takes: run it where blocking is allowed. A development build, an app with no Team ID, a PC that is not macOS arm64 and an environment whose address is no IP address are refused with the reason.
-/// The consent of the owner is not asked here: whoever calls it has it.
+/// The release of this version is fetched there, so this blocks for as long as that takes: run it where blocking is allowed. The consent of the owner is not asked here: whoever calls it has it (#891).
 pub fn place(config: &Path, environment: &str, app_version: &str) -> Result<Pin, String> {
     check_version(app_version)?;
     let team_id = own_team_id()?;
@@ -562,7 +526,7 @@ fn start_with(
     )
 }
 
-/// Starts the server that was placed on the PC of `environment` and pins the key and the version it prints. It blocks until the line is read.
+/// It blocks until the line is read.
 pub fn start(config: &Path, environment: &str) -> Result<Pin, String> {
     let host = bind_host(environment)?;
     start_with(config, environment, &host, &|command, wait| {
@@ -570,20 +534,16 @@ pub fn start(config: &Path, environment: &str) -> Result<Pin, String> {
     })
 }
 
-// ---- the consent of the owner (#893) ----
-
-/// The PC of a saved environment that the owner agreed to put `tsunagiai-mcp` on: it has a pinned key (`place` pins it), and that pin is the consent. The version is the one the server was placed or started with.
+/// The pinned key is the consent (#893): `place` pins it. The version is the one the server was placed or started with.
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
 pub struct FormationConsent {
     pub environment: String,
     pub version: String,
-    /// The PC may read mail through the app (M-16).
     pub mail: bool,
 }
 
-/// The consents given, in order of the environment's name.
 pub fn consents(config: &Path) -> Result<Vec<FormationConsent>, String> {
     Ok(pins(config)?
         .into_iter()
@@ -595,7 +555,7 @@ pub fn consents(config: &Path) -> Result<Vec<FormationConsent>, String> {
         .collect())
 }
 
-/// What a consent can be given to: a saved environment. This Mac needs none, and an empty name names nothing.
+/// This Mac needs none, and an empty name names nothing.
 fn check_consent_target(environment: &str) -> Result<(), String> {
     if environment.trim().is_empty() || environment == LOCAL {
         return Err("同意は、保存した環境の PC に対してだけ取れます".into());
@@ -603,10 +563,9 @@ fn check_consent_target(environment: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// How long to wait for the line of a stop.
 const STOP_WAIT: Duration = START_WAIT;
 
-/// The command that stops the server of the placed program on its PC and takes `remote/` away (its program, version, keys and pid), and prints the stopped line. A PC where the program is not there has nothing to stop. The program's own stopped line is not shown (it is kept in the shell's variable), so that the line printed last is the end of the command, and the terminal is not closed before `remote/` is gone. The line is printed from two halves, so that the typed text, which the terminal shows too, is not taken for the line.
+/// A PC where the program is not there has nothing to stop. The program's own stopped line is not shown (it is kept in the shell's variable), so that the line printed last is the end of the command, and the terminal is not closed before `remote/` is gone. The line is printed from two halves, so that the typed text, which the terminal shows too, is not taken for the line.
 fn stop_command() -> String {
     let (head, tail) = STOPPED_LINE.split_at(STOPPED_LINE.len() / 2);
     let mut statements = prelude();
@@ -620,7 +579,6 @@ fn stop_command() -> String {
     sh_command(&statements)
 }
 
-/// The first line of the screen that is the stopped line (`Ok`) or an error line (its reason).
 fn stopped_in(lines: &[String]) -> Option<Result<(), String>> {
     lines.iter().find_map(|line| {
         if line.trim() == STOPPED_LINE {
@@ -631,18 +589,16 @@ fn stopped_in(lines: &[String]) -> Option<Result<(), String>> {
     })
 }
 
-/// What runs the stop command in a terminal of the PC and gives the line it printed.
 type RunStop<'a> = &'a dyn Fn(&str, Duration) -> Result<Result<(), String>, String>;
 
 #[derive(Debug, PartialEq)]
 enum Revoke {
-    /// Stop the server and take the program away, then forget the pin.
     Stop,
-    /// The environment is gone from Orca, so its PC cannot be reached: only the pin is forgotten.
+    /// The environment is gone from Orca, so its PC cannot be reached.
     ForgetOnly,
 }
 
-/// What a revocation does: it stops the server there, unless the environment is gone from Orca (`gone`, asked only then).
+/// The environment that is gone from Orca (`gone`, asked only then) is not stopped.
 fn revoke_plan(gone: &dyn Fn() -> bool) -> Revoke {
     if gone() {
         Revoke::ForgetOnly
@@ -651,7 +607,7 @@ fn revoke_plan(gone: &dyn Fn() -> bool) -> Revoke {
     }
 }
 
-/// Takes the consent of `environment` back: the plan, the stop on its PC when there is one, and last the pin. A stop that failed keeps the pin, so that the revocation can be tried again.
+/// A stop that failed keeps the pin, so that the revocation can be tried again.
 fn revoke_with(
     config: &Path,
     environment: &str,
@@ -669,7 +625,6 @@ fn revoke_with(
     Ok(())
 }
 
-/// `run_terminal_for` the stop command, through the CLI of Orca.
 fn run_stop_in_orca(
     environment: &str,
     command: &str,
@@ -686,13 +641,12 @@ fn run_stop_in_orca(
     )
 }
 
-/// The PCs the owner agreed to (the settings screen lists them).
 #[tauri::command]
 pub async fn formation_consents(app: tauri::AppHandle) -> Result<Vec<FormationConsent>, String> {
     consents(&config_dir(&app)?)
 }
 
-/// The owner agreed to put `tsunagiai-mcp` on the PC of `environment`: puts the program there, starts it and pins its key (`place`), which is the consent. It blocks for as long as the fetch there takes, so it runs in a thread of its own. A failure carries the words of its reason and nothing is agreed.
+/// The program is put there, started and its key pinned (`place`), which is the consent. It blocks for as long as the fetch there takes, so it runs in a thread of its own. A failure carries the words of its reason and nothing is agreed.
 #[tauri::command]
 pub async fn formation_consent(
     app: tauri::AppHandle,
@@ -711,12 +665,11 @@ pub async fn formation_consent(
         })
     })
     .await??;
-    // The PC is agreed to now: its connection of pushes is opened at once (a failure is tried again by the clock).
+    // A failure is tried again by the clock.
     let _ = sync_pushes(&app, &kept_config, &kept_version).await;
     Ok(consent)
 }
 
-/// Turns on or off the permission of the PC of `environment` to read mail through the app (M-16, #2103) and answers the consents as they are now. An environment with no consent is refused.
 #[tauri::command]
 pub async fn formation_mail_set(
     app: tauri::AppHandle,
@@ -731,7 +684,6 @@ pub async fn formation_mail_set(
     .await?
 }
 
-/// Takes the consent of `environment` back (`revoke_with`) and answers the consents that are left.
 #[tauri::command]
 pub async fn formation_consent_revoke(
     app: tauri::AppHandle,
@@ -750,18 +702,13 @@ pub async fn formation_consent_revoke(
         consents(&config)
     })
     .await??;
-    // The consent is gone: the connection of pushes to that PC is ended at once.
     let _ = sync_pushes(&app, &kept_config, &app_version).await;
     Ok(left)
 }
 
-// ---- connect ----
-
-/// What the server of a connection try said.
 #[derive(Debug, PartialEq)]
 enum Heard {
     Version(String),
-    /// It was not reached, did not answer, or did not answer to the pinned key: the reason.
     Silent(String),
 }
 
@@ -773,7 +720,7 @@ enum Step {
     GiveUp(String),
 }
 
-/// What to do after a try: use the connection when the server is of this app's version; place the program again when it is of another version (once); start the server when nobody answered (once). A placement also counts as a start, because it starts the server.
+/// A placement also counts as a start, because it starts the server.
 fn decide(heard: &Heard, app_version: &str, started: bool, placed: bool) -> Step {
     match heard {
         Heard::Version(version) if version == app_version => Step::Use,
@@ -788,17 +735,15 @@ fn decide(heard: &Heard, app_version: &str, started: bool, placed: bool) -> Step
     }
 }
 
-/// Why an environment with no pinned key is refused: the owner has not allowed the app to put the server on its PC, which is what pins a key.
 fn not_allowed(environment: &str) -> String {
     format!(
         "環境「{environment}」の PC にサーバーを置くことを、まだ許可していません。許可すると、つなぎAI がその PC にサーバーを置いて起動します"
     )
 }
 
-/// How long the connection and the handshake of a read that does not wait (`wait` false: the screen's reads) may take. The screen's reads give up after `SAVED_PS_TIMEOUT` (5 seconds), so a PC that takes the connection and then says nothing (a firewall waiting for an answer) has to be heard as silent within that, to reach the start and the words of the firewall.
+/// The screen's reads give up after `SAVED_PS_TIMEOUT` (5 seconds), so a PC that takes the connection and then says nothing (a firewall waiting for an answer) has to be heard as silent within that, to reach the start and the words of the firewall.
 pub const SCREEN_HANDSHAKE: Duration = Duration::from_secs(3);
 
-/// The limit of the connection and the handshake of one try.
 fn handshake_deadline(wait: bool) -> Duration {
     if wait {
         formation_server::HANDSHAKE_DEADLINE
@@ -807,7 +752,6 @@ fn handshake_deadline(wait: bool) -> Duration {
     }
 }
 
-/// One try: connects with the pinned key and asks the version. A connection that is not made within `deadline` is silent.
 async fn probe(
     host: &str,
     port: u16,
@@ -838,15 +782,12 @@ enum Do {
     Start,
 }
 
-/// How long a start or a placement on a PC is not done again, whatever came of it.
 const ACT_PAUSE: Duration = Duration::from_secs(30);
 
-/// Whether a start or a placement done last at `last` may be done again at `now`.
 fn act_due(last: Option<Instant>, now: Instant) -> bool {
     last.is_none_or(|last| now.duration_since(last) >= ACT_PAUSE)
 }
 
-/// What a read that does not wait answers while the PC is being started or placed again, and what a read that waits answers when another has the PC in hand.
 fn in_progress(what: Do) -> String {
     match what {
         Do::Start => "その PC のサーバーを起動しています".to_owned(),
@@ -856,17 +797,14 @@ fn in_progress(what: Do) -> String {
 
 #[derive(Default)]
 struct ActingState {
-    /// The start or the placement that is running on a PC now.
     running: BTreeMap<String, Do>,
-    /// When the last one of each kind ended.
     acted: BTreeMap<(String, Do), Instant>,
 }
 
-/// The starts and placements of the PCs: one at a time for each environment, and none again within `ACT_PAUSE` of the last one, because the screen reads every few seconds and a PC that does not answer would get a terminal at each read.
+/// One at a time for each environment, and none again within `ACT_PAUSE` of the last one, because the screen reads every few seconds and a PC that does not answer would get a terminal at each read.
 #[derive(Clone, Default)]
 struct Acting(Arc<Mutex<ActingState>>);
 
-/// A start or a placement in hand: the environment is free for the next one (after the pause) when this is dropped.
 struct Busy {
     acting: Acting,
     environment: String,
@@ -884,11 +822,8 @@ impl Drop for Busy {
 }
 
 enum Begin {
-    /// Nothing is running there, and the pause is over: the caller does it.
     Run(Busy),
-    /// Another start or placement is running there.
     Running(Do),
-    /// One of the kind ended a moment ago: nothing is done.
     Paused,
 }
 
@@ -913,10 +848,9 @@ impl Acting {
 
 static ACTING: LazyLock<Acting> = LazyLock::new(Acting::default);
 
-/// What does a `Do` on the PC: blocking.
 type Act = Arc<dyn Fn(Do) -> Result<(), String> + Send + Sync>;
 
-/// Does `what` on the PC of `environment` through `act`. A read that waits (`wait`) waits for it. A read that does not goes on at once: the work runs in a thread of its own, and the answer is the words of what is going on. Where another start or placement is running on that PC, none is begun and the answer is the words of the one that runs. Ok when it was done, or when one ended a moment ago and nothing is done.
+/// A read that does not wait (`wait` false) goes on at once: the work runs in a thread of its own. Where another start or placement is running on that PC, none is begun.
 async fn act_on_pc(
     acting: &Acting,
     act: &Act,
@@ -940,8 +874,7 @@ async fn act_on_pc(
     work.await.map_err(|e| e.to_string())?
 }
 
-/// Connects to the server of a pinned `environment` within `deadline` without starting or placing
-/// the server (never opens a floating terminal). Suitable for background polling (e.g. A-48 AI usage).
+/// Never starts or places the server, so it never opens a floating terminal: for background polling (A-48 AI usage).
 pub async fn connect_pinned_within(
     config: &Path,
     environment: &str,
@@ -953,8 +886,7 @@ pub async fn connect_pinned_within(
     connect_with_pin_within(&pin, environment, deadline).await
 }
 
-/// Connects to the server of `environment` using an already-loaded `pin` within `deadline`,
-/// without re-reading `formation-remote.json` or starting/placing the server.
+/// Does not re-read `formation-remote.json` or start or place the server.
 pub async fn connect_with_pin_within(
     pin: &Pin,
     environment: &str,
@@ -967,14 +899,13 @@ pub async fn connect_with_pin_within(
     Client::connect_within(&host, formation_server::PORT, secret, key, deadline).await
 }
 
-/// What `connect_with_pin_within` reads for each connection (the app's secret key and the address of the environment, from Orca's file), read once for a caller that connects to several environments at once (A-48).
+/// Read once for a caller that connects to several environments at once (A-48).
 pub struct ConnectInputs {
     secret: Result<[u8; 32], String>,
     hosts: BTreeMap<String, Result<String, String>>,
 }
 
 impl ConnectInputs {
-    /// Nothing read: each connection through it fails with the reason.
     pub fn unread() -> Self {
         Self {
             secret: Err("接続に必要な設定を読めません".to_owned()),
@@ -982,12 +913,12 @@ impl ConnectInputs {
         }
     }
 
-    /// Reads the secret key and the address of each of `environments`. It reads files and the keychain, so call it off the async workers.
+    /// It reads files and the keychain, so call it off the async workers.
     pub fn read<'a>(environments: impl IntoIterator<Item = &'a str>) -> Self {
         Self::read_with(environments, app_secret)
     }
 
-    /// `read` with the way to get the secret key given. With no environment nothing connects, so the key is not read: reading it would make it in the keychain at the first use, for a screen that has no environment to connect to.
+    /// With no environment nothing connects, so the key is not read: reading it would make it in the keychain at the first use, for a screen that has no environment to connect to.
     fn read_with<'a>(
         environments: impl IntoIterator<Item = &'a str>,
         secret: impl FnOnce() -> Result<[u8; 32], String>,
@@ -1006,7 +937,6 @@ impl ConnectInputs {
     }
 }
 
-/// `connect_with_pin_within` with the secret key and the address that `inputs` already holds: it reads nothing.
 pub async fn connect_with_inputs_within(
     inputs: &ConnectInputs,
     pin: &Pin,
@@ -1023,7 +953,6 @@ pub async fn connect_with_inputs_within(
     Client::connect_within(&host, formation_server::PORT, secret, key, deadline).await
 }
 
-/// Reads the pinned server of `environment`: the owner must have allowed it.
 fn pin_of(config: &Path, environment: &str) -> Result<Pin, String> {
     pins(config)?
         .remove(environment)
@@ -1059,13 +988,11 @@ async fn connect_with(
             }
             Step::GiveUp(reason) => return Err(reason),
         }
-        // A start or a placement pins the key it found: read again after one.
         pin = pin_of(config, environment)?;
     }
 }
 
-/// Connects to the server of `environment` with the pinned key, and checks that its version is `app_version`. When nobody answers, the server is started on the PC once and the connection is tried again; when its version is another, the program is placed again once (`place`) and the connection is tried again. An environment with no pinned key is refused with the reason and nothing is done on its PC.
-/// With `wait` false (the screen's reads) a start or a placement is not waited for: it runs in the background, one at a time for a PC, and the answer is the words of what is going on (`in_progress`), so that a read does not hold the screen for the 20 or 120 seconds it takes. A close or a delete waits.
+/// With `wait` false (the screen's reads) a start or a placement is not waited for, so that a read does not hold the screen for the 20 or 120 seconds it takes: it runs in the background, one at a time for a PC (`in_progress`). A close or a delete waits.
 pub async fn connect(
     config: &Path,
     environment: &str,
@@ -1104,9 +1031,6 @@ pub async fn connect(
     .await
 }
 
-// ---- the connection of pushes ----
-
-/// How long `keep_open` waits before it connects again: from `first`, doubled after each try that did not get a connection, up to `max`.
 #[derive(Clone, Copy)]
 struct Backoff {
     first: Duration,
@@ -1122,7 +1046,7 @@ fn next_delay(current: Duration, backoff: Backoff) -> Duration {
     (current * 2).min(backoff.max)
 }
 
-/// Opens a connection with `open`, turns it into the connection of pushes and takes the pushes with `handler` until it ends; then waits and does it again, for ever. Every end is the same to it: a PC that was switched off, a server that was started again, a connection that went silent.
+/// Every end is the same to it: a PC that was switched off, a server that was started again, a connection that went silent.
 async fn keep_open<O, F>(open: O, handler: &PushHandler, backoff: Backoff)
 where
     O: Fn() -> F,
@@ -1145,7 +1069,7 @@ where
     }
 }
 
-/// What the app runs for one saved environment: the connection of pushes of its PC, kept open (`connect` with no wait, so a server that is not there is started in the background as the screen's reads do it) and every push given to `handler`. It does not end; `Subscriptions` ends it.
+/// `connect` with no wait, so a server that is not there is started in the background as the screen's reads do it. It does not end; `Subscriptions` ends it.
 pub async fn keep_pushes(
     config: PathBuf,
     environment: String,
@@ -1160,12 +1084,11 @@ pub async fn keep_pushes(
     .await;
 }
 
-/// The tasks that keep the connections of pushes open, one for each environment.
 #[derive(Default)]
 pub struct Subscriptions(Mutex<BTreeMap<String, tokio::task::JoinHandle<()>>>);
 
 impl Subscriptions {
-    /// Makes the tasks those of `environments`: `start` gives the task of an environment that has none, and the task of one that is not in the list any more is ended, so that a PC that was taken out of the list is not connected to again. Call it in the tokio runtime, each time the list is read.
+    /// The task of an environment that is not in the list any more is ended, so that a PC that was taken out of the list is not connected to again. Call it in the tokio runtime, each time the list is read.
     pub fn set<F>(&self, environments: &[String], start: impl Fn(&str) -> F)
     where
         F: Future<Output = ()> + Send + 'static,
@@ -1186,10 +1109,9 @@ impl Subscriptions {
     }
 }
 
-/// The reason a push is refused that no request of the app is.
 const REFUSED_PUSH: &str = "アプリはこの依頼を受けられません";
 
-/// What the app asks a screen for a push that came through the connection of `environment`: the target and fields of the screen that takes it, or the reason it is refused (with a reason that quotes nothing of the request: what the PC sent is data). The request taken is to open an HTML preview (A-45).
+/// The reason it is refused quotes nothing of the request: what the PC sent is data (A-45).
 fn screen_of_push(
     request: &PushRequest,
     environment: &str,
@@ -1200,7 +1122,6 @@ fn screen_of_push(
     Err(REFUSED_PUSH.to_owned())
 }
 
-/// The project keys of the repositories in Orca's list of the saved environment `environment` (read just now): what a save or a delete of the language servers must name.
 fn listed_projects(environment: &str) -> Result<Vec<String>, String> {
     let ps = orca::call(&orca::ps_args(Some(environment)), orca::READ_TIMEOUT)
         .map_err(orca::message_of)?;
@@ -1211,7 +1132,7 @@ fn listed_projects(environment: &str) -> Result<Vec<String>, String> {
         .collect())
 }
 
-/// What the app answers a push of the language servers (#1242: `lsp.settings`, `lsp.server_save` and `lsp.server_delete`) that came through the connection of `environment`: `None` when it is another request, else the settings of the project as saved, or the reason it is refused. The environment is the connection's, never a value of the request, and `lsp.ssh_host_set` is not a request that is taken (a Host of `~/.ssh/config` is of this PC, and the owner chooses it on the screen). A save and a delete are done only for a project of Orca's list of that environment, which `listed` reads (the list is asked only for them).
+/// The environment is the connection's, never a value of the request, and `lsp.ssh_host_set` is not a request that is taken (a Host of `~/.ssh/config` is of this PC, and the owner chooses it on the screen). A save and a delete are done only for a project of Orca's list of that environment, which `listed` reads (the list is asked only for them) (#1242).
 fn lsp_answer(
     config: &Path,
     environment: &str,
@@ -1221,7 +1142,7 @@ fn lsp_answer(
     Some(lsp_plugin::LspPush::of(request)?.and_then(|push| push.run(config, environment, listed)))
 }
 
-/// What the app does with a push of `environment`: a request of the connections of the database screen (`db.profiles`) or a read only query on one (`db.query`, D-11, #1730) is answered as `db_profiles` and `db_query` are on this Mac (the hidden columns of the connection hide what they hide, and no push reads or writes them), a request to start a teammate (`teammate.start`, A-59, #1940) is checked again and started in a project of that environment (`teammate::answer_push`; the environment is the connection's, never a value of the request) and answered with the teammate, a request to close a teammate (`teammate.stop`, A-59, #1996) closes it only when the app started it in that environment (`teammate::answer_stop_push`; it gives no value back), a request to talk with or read a teammate and to make or remove a folder (`teammate.send`, `teammate.check`, `teammate.status`, `teammate.folder` and `teammate.folder_remove`, A-59, #2051) is answered through the CLI of Orca of that environment and only for the teammates and folders the app started in it (`teammate::answer_send_push` and its kin; the environment is the connection's, never a value of the request), a request to start the teammates of a group (`project_group.start`, A-59, #1941) is started in the projects of that environment in the group where no Claude session runs (`teammate::answer_group_push`) and answered with what was started, what already ran and what failed, a request of the groups is done for that PC (`project_groups::answer_push`), a request to read mail (`mail.inbox` and `mail.thread`, M-16, #2103) is answered as `list_inbox` and `get_thread` are on this Mac, only when the owner turned on 「メールを読ませる」 for that environment (`Pin::mail`, read at each push by `mail_answer`), a request of the language servers is done with the settings of that environment and answered with the settings as saved (`lsp_answer`), the request to open a preview is given to the screen of the development screen (`preview-open`), which answers it (with no value: `preview.open` gives none back), and every other push is refused.
+/// The environment is the connection's, never a value of the request. The hidden columns of the database connection hide what they hide, and no push reads or writes them (D-11, #1730). A teammate is closed only when the app started it in that environment (A-59, #1996), and the talk, the state and the folders are only for the teammates and folders the app started in it (#2051). Mail is answered only when the owner turned on 「メールを読ませる」 for that environment (`Pin::mail`, read at each push by `mail_answer`, M-16, #2103). The request to open a preview gives no value back. Every other push is refused.
 fn push_handler(app: tauri::AppHandle, config: PathBuf, environment: String) -> PushHandler {
     Arc::new(move |request| {
         let (app, config, environment) = (app.clone(), config.clone(), environment.clone());
@@ -1313,10 +1234,9 @@ fn push_handler(app: tauri::AppHandle, config: PathBuf, environment: String) -> 
     })
 }
 
-/// The reason a PC that the owner did not let read mail is refused: the switch is off, or the consent is gone.
 const MAIL_NOT_ALLOWED: &str = "この PC にはメールの読み取りが許可されていません";
 
-/// What the app answers a push of the mail (`mail.inbox` and `mail.thread`, M-16, #2103) that came through the connection of `environment`: the switch of that environment is read first, at this push (`mail_allowed`), and a PC that is not let gets nothing, not even the reason a request could not be read. Then it answers as `list_inbox` and `get_thread` of `tsunagiai-mcp` do on this Mac (`MailPush::answer`). The environment is the connection's, never a value of the request.
+/// The switch of that environment is read first, at this push (`mail_allowed`), and a PC that is not let gets nothing, not even the reason a request could not be read. The environment is the connection's, never a value of the request (M-16, #2103).
 async fn mail_answer(
     config: &Path,
     environment: &str,
@@ -1330,7 +1250,6 @@ async fn mail_answer(
     parsed?.answer(config, auth).await
 }
 
-/// The saved environments that the app keeps a connection of pushes to: those the owner agreed to (they have a pinned key), among the saved ones that Orca lists now.
 fn push_targets(saved: &[String], pins: &BTreeMap<String, Pin>) -> Vec<String> {
     saved
         .iter()
@@ -1339,10 +1258,8 @@ fn push_targets(saved: &[String], pins: &BTreeMap<String, Pin>) -> Vec<String> {
         .collect()
 }
 
-/// The one set of connections of pushes of the app.
 static SUBSCRIPTIONS: LazyLock<Subscriptions> = LazyLock::new(Subscriptions::default);
 
-/// Makes the connections of pushes those of the saved environments `saved` that the owner agreed to: one is opened for each that has none, and the one of an environment that is no longer in the list, or whose consent was taken back, is ended. Call it in the tokio runtime.
 fn keep_pushes_to(app: &tauri::AppHandle, config: &Path, app_version: &str, targets: Vec<String>) {
     let (config, app_version) = (config.to_owned(), app_version.to_owned());
     SUBSCRIPTIONS.set(&targets, |environment| {
@@ -1355,7 +1272,7 @@ fn keep_pushes_to(app: &tauri::AppHandle, config: &Path, app_version: &str, targ
     });
 }
 
-/// Reads the saved environments and sets the connections of pushes by them (`keep_pushes_to`). A list that cannot be read changes nothing: the connections that are open stay.
+/// A list that cannot be read changes nothing: the connections that are open stay.
 pub async fn sync_pushes(
     app: &tauri::AppHandle,
     config: &Path,
@@ -1387,10 +1304,10 @@ pub async fn sync_pushes(
     Ok(())
 }
 
-/// How often the list of saved environments is read for the connections of pushes, so that one taken out of Orca's list, or added to it, is noticed.
+/// So that one taken out of Orca's list, or added to it, is noticed.
 const PUSH_SYNC: Duration = Duration::from_secs(30);
 
-/// Sets the connections of pushes at the start of the app and then every `PUSH_SYNC` (the consent of a PC sets them at once, `formation_consent`). A failure is logged when its words change, so that an Orca that is not there does not fill the log.
+/// A failure is logged when its words change, so that an Orca that is not there does not fill the log.
 pub fn start_pushes(app: tauri::AppHandle) {
     tauri::async_runtime::spawn(async move {
         let version = app.package_info().version.to_string();
@@ -1457,7 +1374,6 @@ mod tests {
         let Begin::Run(first) = acting.begin("pc", Do::Start, now) else {
             panic!("the first one runs");
         };
-        // Another environment is free, and this one answers what runs on it, whatever is asked.
         assert!(matches!(
             acting.begin("other", Do::Start, now),
             Begin::Run(_)
@@ -1467,7 +1383,6 @@ mod tests {
             Begin::Running(Do::Start)
         ));
         drop(first);
-        // The kind that ended is paused; the other kind is not.
         assert!(matches!(
             acting.begin("pc", Do::Start, Instant::now()),
             Begin::Paused
@@ -1496,8 +1411,6 @@ mod tests {
     fn key_text(seed: u8) -> String {
         STANDARD.encode([seed; 32])
     }
-
-    // ---- the app's key ----
 
     #[test]
     fn the_app_key_is_made_once_and_then_read() {
@@ -1531,8 +1444,6 @@ mod tests {
         assert_eq!(secret_with(&|| Ok(None), &failing).unwrap_err(), "denied");
     }
 
-    // ---- what is pinned ----
-
     #[test]
     fn pins_are_read_written_and_forgotten_by_environment() {
         let config = temp_dir("pins");
@@ -1544,7 +1455,6 @@ mod tests {
         };
         set_pin(&config, "mac-studio", pin(1, "0.83.0")).unwrap();
         set_pin(&config, "mac-mini", pin(2, "0.83.0")).unwrap();
-        // A pin replaces the one before it.
         set_pin(&config, "mac-studio", pin(3, "0.84.0")).unwrap();
         let all = pins(&config).unwrap();
         assert_eq!(all.len(), 2);
@@ -1556,7 +1466,6 @@ mod tests {
             pins(&config).unwrap().keys().collect::<Vec<_>>(),
             ["mac-mini"]
         );
-        // The write is atomic: no temporary file is left.
         assert!(!config.join("formation-remote.json.tmp").exists());
         std::fs::remove_dir_all(&config).unwrap();
     }
@@ -1590,8 +1499,6 @@ mod tests {
         std::fs::remove_dir_all(&config).unwrap();
     }
 
-    // ---- the pieces of a command ----
-
     #[test]
     fn only_a_release_version_has_a_program_to_fetch() {
         for ok in ["0.83.0", "1.2.3", "10.20.30"] {
@@ -1622,7 +1529,6 @@ mod tests {
             url.starts_with("https://github.com/") && url.ends_with(suffix),
             "{url}"
         );
-        // The same repository as the endpoint the updater reads.
         let repo = url
             .strip_prefix("https://github.com/")
             .unwrap()
@@ -1801,8 +1707,6 @@ mod tests {
         assert!(start_command("10.0.0.2; x").is_err());
     }
 
-    // ---- the commands, run by a real sh with stand-ins for what they call ----
-
     struct Pc {
         home: PathBuf,
         bin: PathBuf,
@@ -1847,7 +1751,6 @@ mod tests {
                 .join("Library/Application Support/jp.mysis.tsunagiai/remote")
         }
 
-        /// Runs `command` as a shell of the PC does, and gives what it printed.
         fn run(&self, command: &str, fail_codesign: &str) -> String {
             let out = std::process::Command::new("sh")
                 .arg("-c")
@@ -1887,7 +1790,6 @@ mod tests {
             std::fs::read_to_string(remote.join("version")).unwrap(),
             "1.2.3\n"
         );
-        // The program that runs is the placed one, and it got what the app gave.
         assert_eq!(
             std::fs::read_to_string(remote.join("args")).unwrap().trim(),
             format!("--serve --bind 10.0.0.2 --client-key {}", key_text(1))
@@ -1900,7 +1802,6 @@ mod tests {
                 .trim(),
             URL
         );
-        // The signature and then the Team ID are checked.
         let log = std::fs::read_to_string(pc.home.join("codesign.log")).unwrap();
         let calls: Vec<&str> = log.lines().collect();
         assert_eq!(calls.len(), 2);
@@ -1959,8 +1860,6 @@ mod tests {
         pc.done();
     }
 
-    // ---- the lines on the screen ----
-
     fn lines(list: &[&str]) -> Vec<String> {
         list.iter().map(|l| (*l).to_owned()).collect()
     }
@@ -1980,7 +1879,6 @@ mod tests {
             served_in(&lines(&["$ x", &failed])),
             Some(Served::Failed("ポートが使われています".into()))
         );
-        // The first one counts.
         assert_eq!(
             served_in(&lines(&[&failed, &ready])),
             Some(Served::Failed("ポートが使われています".into()))
@@ -2066,7 +1964,6 @@ mod tests {
         };
         let screen = |text: &str| Ok(serde_json::json!({"terminal": {"tail": ["$ ", text]}}));
         let made = serde_json::json!({"terminal": {"handle": "term_1"}});
-        // A ready line: the terminal is made, read and closed.
         let (got, calls) = run(vec![screen(&ready)], made.clone());
         assert_eq!(
             got,
@@ -2109,20 +2006,16 @@ mod tests {
         );
         assert_eq!(calls[2][..4], ["terminal", "close", "--terminal", "term_1"]);
         assert_eq!(calls[2].last().unwrap(), "--environment=mac-studio");
-        // An error line and a time out close it too.
         let (got, calls) = run(vec![screen(&failed)], made.clone());
         assert_eq!(got, Ok(Served::Failed("no".into())));
         assert_eq!(calls.last().unwrap()[1], "close");
         let (got, calls) = run(vec![], made);
         assert!(got.is_err());
         assert_eq!(calls.last().unwrap()[1], "close");
-        // A terminal that was not made has nothing to close.
         let (got, calls) = run(vec![], serde_json::json!({}));
         assert!(got.is_err());
         assert_eq!(calls.len(), 1);
     }
-
-    // ---- the permission to read mail (M-16, #2103) ----
 
     fn mail_pin(seed: u8) -> Pin {
         Pin {
@@ -2152,7 +2045,6 @@ mod tests {
         set_mail(&config, "pc-a", true).unwrap();
         assert!(mail_allowed(&config, "pc-a").unwrap());
         assert!(!mail_allowed(&config, "pc-b").unwrap());
-        // A placement or a start pins a new key and version, and the owner's switch stays.
         let kept = set_pin(
             &config,
             "pc-a",
@@ -2175,7 +2067,6 @@ mod tests {
         );
         set_mail(&config, "pc-a", false).unwrap();
         assert!(!mail_allowed(&config, "pc-a").unwrap());
-        // A revocation takes the pin and the switch with it: a new consent starts off.
         set_mail(&config, "pc-a", true).unwrap();
         forget_pin(&config, "pc-a").unwrap();
         assert!(!mail_allowed(&config, "pc-a").unwrap());
@@ -2189,7 +2080,6 @@ mod tests {
         let config = temp_dir("mail-answer");
         let auth = crate::auth::Auth::new();
         let inbox = || mail_push::MailPush::of(&mail_push::inbox_push()).unwrap();
-        // No consent, a consent with the switch off, and another environment's switch: refused, and nothing is read.
         assert_eq!(
             mail_answer(&config, "pc-a", inbox(), &auth).await,
             Err(MAIL_NOT_ALLOWED.to_owned())
@@ -2201,19 +2091,16 @@ mod tests {
             mail_answer(&config, "pc-a", inbox(), &auth).await,
             Err(MAIL_NOT_ALLOWED.to_owned())
         );
-        // A PC that is not let is told nothing of why a request could not be read.
         assert_eq!(
             mail_answer(&config, "pc-a", Err("依頼を読めませんでした".into()), &auth).await,
             Err(MAIL_NOT_ALLOWED.to_owned())
         );
-        // A PC that is let gets the inbox, and a request that cannot be read is refused with its reason.
         let value = mail_answer(&config, "pc-b", inbox(), &auth).await.unwrap();
         assert!(value.get("historyIds").is_none());
         assert_eq!(
             mail_answer(&config, "pc-b", Err("依頼を読めませんでした".into()), &auth).await,
             Err("依頼を読めませんでした".to_owned())
         );
-        // Turned off, the next push is refused.
         set_mail(&config, "pc-b", false).unwrap();
         assert_eq!(
             mail_answer(&config, "pc-b", inbox(), &auth).await,
@@ -2221,8 +2108,6 @@ mod tests {
         );
         std::fs::remove_dir_all(&config).unwrap();
     }
-
-    // ---- the consent of the owner (#893) ----
 
     #[test]
     fn the_consents_are_the_pinned_environments_in_order_with_their_versions() {
@@ -2268,7 +2153,6 @@ mod tests {
         let command = stop_command();
         assert!(command.starts_with("sh -c '"), "{command}");
         assert!(command.contains("--serve-stop"), "{command}");
-        // Only the folder of the program is deleted, and it is the one `place` puts the program in.
         assert!(
             command.contains(&format!("d=\"{}\"", remote_dir_shell())),
             "{command}"
@@ -2278,16 +2162,13 @@ mod tests {
             command.contains(&format!("m=\"$d/{PROGRAM_FILE}\"")),
             "{command}"
         );
-        // A PC without the program has nothing to stop.
         assert!(command.contains("if [ -x \"$m\" ]"), "{command}");
         // The lines are printed from two halves: the typed text is no line.
         assert!(!command.contains(STOPPED_LINE), "{command}");
         assert!(!command.contains(&error_line("")), "{command}");
-        // The stopped line is the last statement, after `remote/` is gone.
         let rm = command.find("rm -rf").unwrap();
         let echo = command.rfind("echo").unwrap();
         assert!(rm < echo, "{command}");
-        // No quote inside the quoted word.
         assert_eq!(command.matches('\'').count(), 2, "{command}");
     }
 
@@ -2336,7 +2217,6 @@ mod tests {
         let config = pinned_config("revoke-stop");
         let seen = RefCell::new(Vec::<(String, Duration)>::new());
         revoke_with(&config, "mac-studio", &|| false, &|command, wait| {
-            // The pin is still there while the command runs: a failure keeps it.
             assert!(pins(&config).unwrap().contains_key("mac-studio"));
             seen.borrow_mut().push((command.to_owned(), wait));
             Ok(Ok(()))
@@ -2420,8 +2300,6 @@ mod tests {
         );
     }
 
-    // ---- place and start ----
-
     fn client_public() -> [u8; 32] {
         public_of(&[1; 32])
     }
@@ -2488,7 +2366,6 @@ mod tests {
             );
             (got, called.into_inner())
         };
-        // A failure line: its words come back.
         let (got, called) = place(
             "1.2.3",
             "ABCDE12345",
@@ -2503,10 +2380,8 @@ mod tests {
             "{reason}"
         );
         assert_eq!(called, 1);
-        // The ready line of another version than the one placed.
         let (got, _) = place("1.2.3", "ABCDE12345", "10.0.0.2", Ok(ready(7, "1.2.2")));
         assert!(got.unwrap_err().contains("1.2.2"));
-        // The terminal gave nothing.
         let (got, _) = place(
             "1.2.3",
             "ABCDE12345",
@@ -2514,7 +2389,6 @@ mod tests {
             Err("時間内にサーバーが答えませんでした".into()),
         );
         assert!(got.unwrap_err().contains("時間内"));
-        // Nothing is typed for a development build, a name and a bad Team ID.
         for (version, team, host) in [
             ("0.0.0", "ABCDE12345", "10.0.0.2"),
             ("1.2.3", "ABCDE12345", "mac.local"),
@@ -2558,7 +2432,6 @@ mod tests {
         assert_eq!(pins(&config).unwrap()["mac-studio"], pin);
         assert_eq!(seen.borrow()[0].0, start_command("10.0.0.2").unwrap());
         assert!(seen.borrow()[0].1 < PLACE_WAIT);
-        // A failure line leaves the pin as it was.
         let failing = |_: &str, _: Duration| Ok(Served::Failed("ポートが使われています".into()));
         let reason = start_with(&config, "mac-studio", "10.0.0.2", &failing).unwrap_err();
         assert!(
@@ -2570,20 +2443,16 @@ mod tests {
         std::fs::remove_dir_all(&config).unwrap();
     }
 
-    // ---- connect ----
-
     #[test]
     fn what_to_do_after_a_try_is_use_start_place_or_give_up() {
         let version = |v: &str| Heard::Version(v.into());
         let silent = || Heard::Silent("refused".into());
-        // The version of the app: use it, whatever was done before.
         for (started, placed) in [(false, false), (true, false), (true, true)] {
             assert_eq!(
                 decide(&version("1.2.3"), "1.2.3", started, placed),
                 Step::Use
             );
         }
-        // Nobody answers: start once, then give up.
         assert_eq!(decide(&silent(), "1.2.3", false, false), Step::Start);
         assert_eq!(
             decide(&silent(), "1.2.3", true, false),
@@ -2592,7 +2461,6 @@ mod tests {
                     .into()
             )
         );
-        // Another version: place once, then give up; a start before does not stop a placement.
         assert_eq!(
             decide(&version("1.2.2"), "1.2.3", false, false),
             Step::Place
@@ -2602,7 +2470,6 @@ mod tests {
             decide(&version("1.2.2"), "1.2.3", true, true),
             Step::GiveUp(m) if m.contains("1.2.2") && m.contains("1.2.3")
         ));
-        // A placement starts the server, so a silence after it is given up on, not started again.
         assert!(matches!(
             decide(&silent(), "1.2.3", true, true),
             Step::GiveUp(_)
@@ -2619,7 +2486,6 @@ mod tests {
     }
 
     impl Pcs {
-        /// A PC whose server `serve` starts at once: the port stays bound from here to there.
         fn new(name: &str) -> Self {
             let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
             let mut pcs = Self::vacant(name);
@@ -2640,7 +2506,6 @@ mod tests {
             }
         }
 
-        /// Starts a server on the port, the way the program of the PC does, serving `version`.
         fn serve(&self, version: &str) -> tokio::task::JoinHandle<()> {
             let Some(listener) = self.listener.lock().unwrap().take() else {
                 return serve_at(
@@ -2759,7 +2624,6 @@ mod tests {
             "{reason}"
         );
         assert!(calls.lock().unwrap().is_empty());
-        // Another environment's pin is not this one's.
         set_pin(
             &pcs.config,
             "other",
@@ -2803,7 +2667,6 @@ mod tests {
             let handle = tokio::runtime::Handle::current();
             let (port, secret, server_secret) = (pcs.port, pcs.secret, pcs.server_secret);
             counting(&calls, move |_| {
-                // What the start does on the PC: a server that listens.
                 let _in_runtime = handle.enter();
                 tasks.lock().unwrap().push(serve_at(
                     port,
@@ -2842,7 +2705,6 @@ mod tests {
             .unwrap();
         assert!(reason.contains("ポートが使われています"), "{reason}");
         assert_eq!(*calls.lock().unwrap(), [Do::Start]);
-        // A start that says it worked, and nobody answers still: not started again.
         let calls = Arc::new(Mutex::new(Vec::new()));
         let reason = pcs
             .connect(&counting(&calls, |_| Ok(())))
@@ -2863,7 +2725,6 @@ mod tests {
         pcs.pin(&pcs.server_secret, "1.2.2");
         let task = pcs.serve("1.2.2");
         let calls = Arc::new(Mutex::new(Vec::new()));
-        // A placement that leaves the old server running: one placement, and the versions in the reason.
         let reason = pcs
             .connect(&counting(&calls, |_| Ok(())))
             .await
@@ -2874,7 +2735,6 @@ mod tests {
             "{reason}"
         );
         assert_eq!(*calls.lock().unwrap(), [Do::Place]);
-        // A placement that fails is its reason, and the server is not started after it.
         let calls = Arc::new(Mutex::new(Vec::new()));
         let reason = pcs
             .connect(&counting(&calls, |_| {
@@ -2892,7 +2752,6 @@ mod tests {
     #[tokio::test]
     async fn a_pin_of_another_key_is_started_for_the_key_the_server_says_and_then_believed() {
         let pcs = Pcs::new("connect-stale-key");
-        // The pin is of a key the server does not have: it does not answer to it.
         pcs.pin(&[9; 32], "1.2.3");
         let task = pcs.serve("1.2.3");
         let calls = Arc::new(AtomicUsize::new(0));
@@ -2902,7 +2761,6 @@ mod tests {
             Arc::new(move |what| {
                 assert_eq!(what, Do::Start);
                 count.fetch_add(1, Ordering::SeqCst);
-                // What a start does: pins the key the program prints.
                 set_pin(
                     &config,
                     "pc",
@@ -2957,12 +2815,9 @@ mod tests {
         let began = Instant::now();
         let reason = pcs.connect_in(&acting, false, &act).await.err().unwrap();
         assert!(reason.contains("起動しています"), "{reason}");
-        // It did not wait for the start, which is still held.
         assert!(began.elapsed() < Duration::from_secs(5));
-        // The next read finds it running: the same words, and no second start.
         let reason = pcs.connect_in(&acting, false, &act).await.err().unwrap();
         assert!(reason.contains("起動しています"), "{reason}");
-        // A read that waits does not begin a second one either, and does not wait for the first.
         let reason = pcs.connect_in(&acting, true, &act).await.err().unwrap();
         assert!(reason.contains("起動しています"), "{reason}");
         release.send(()).unwrap();
@@ -3021,7 +2876,6 @@ mod tests {
         let acting = Acting::default();
         let began = Instant::now();
         let reason = pcs.connect_in(&acting, false, &act).await.err().unwrap();
-        // The silence reached `decide`, which started the server in the background, within the shorter deadline.
         assert!(reason.contains("起動しています"), "{reason}");
         assert!(
             began.elapsed() >= SCREEN_HANDSHAKE && began.elapsed() < SCREEN_HANDSHAKE * 2,
@@ -3054,8 +2908,6 @@ mod tests {
             .unwrap();
         std::fs::remove_dir_all(&pcs.config).unwrap();
     }
-
-    // ---- the connection of pushes ----
 
     const FAST: Backoff = Backoff {
         first: Duration::from_millis(10),
@@ -3096,7 +2948,6 @@ mod tests {
         (task, hub)
     }
 
-    /// Pushes until the app's connection is there to take it (it connects again after a back-off).
     async fn push_when_connected(hub: &Hub, method: &str) {
         let until = Instant::now() + Duration::from_secs(5);
         loop {
@@ -3132,7 +2983,6 @@ mod tests {
             .await;
         });
         push_when_connected(&hub, "one").await;
-        // The server goes away with its connections, and another takes its port.
         first.abort();
         let _ = first.await;
         let (second, hub) = serve_hub_at(port, server_secret, public_of(&client_secret));
@@ -3154,7 +3004,6 @@ mod tests {
         let (task, hub) = serve_hub_at(port, [2; 32], public_of(&[1; 32]));
         let seen = Arc::new(Mutex::new(Vec::new()));
         let handler = pushed_to(&seen);
-        // The app holds another key than the one the server pinned.
         let kept = tokio::spawn(async move {
             keep_open(
                 || Client::connect("127.0.0.1", port, [9; 32], public_of(&[2; 32])),
@@ -3204,17 +3053,14 @@ mod tests {
             }
         };
         subscriptions.set(&names(&["a", "b"]), start);
-        // The list is read again: the one that is there is not started twice.
         subscriptions.set(&names(&["a", "b"]), start);
         tokio::time::sleep(Duration::from_millis(50)).await;
         assert_eq!(started.load(Ordering::SeqCst), 2);
         assert_eq!(ended.load(Ordering::SeqCst), 0);
-        // One that has left the list is ended, and the other goes on.
         subscriptions.set(&names(&["a"]), start);
         tokio::time::sleep(Duration::from_millis(50)).await;
         assert_eq!(ended.load(Ordering::SeqCst), 1);
         assert_eq!(started.load(Ordering::SeqCst), 2);
-        // One that comes back is started again.
         subscriptions.set(&names(&["a", "b"]), start);
         tokio::time::sleep(Duration::from_millis(50)).await;
         assert_eq!(started.load(Ordering::SeqCst), 3);
@@ -3232,7 +3078,6 @@ mod tests {
         };
         let pins = BTreeMap::from([("pc-a".to_owned(), pin(1)), ("gone".to_owned(), pin(2))]);
         let saved = ["pc-a", "pc-b"].map(str::to_owned);
-        // `pc-b` is saved and not agreed to, and `gone` is agreed to and no longer saved.
         assert_eq!(push_targets(&saved, &pins), ["pc-a"]);
         assert!(push_targets(&[], &pins).is_empty());
         assert!(push_targets(&saved, &BTreeMap::new()).is_empty());
@@ -3247,7 +3092,6 @@ mod tests {
         };
         let reason = screen_of_push(&request, "pc-a").unwrap_err();
         assert_eq!(reason, "アプリはこの依頼を受けられません");
-        // A request to open a preview is the one that is taken: the screen gets the two values and the environment of the connection.
         let open = PushRequest {
             method: "preview.open".to_owned(),
             params: serde_json::json!({"path": "/w/app", "relative": "a.html"}),
@@ -3280,12 +3124,10 @@ mod tests {
         let answer = |environment: &str, request: &PushRequest| {
             lsp_answer(&config, environment, request, listed).unwrap()
         };
-        // Nothing saved: no server.
         let read = push("lsp.settings", serde_json::json!({"project": "repo-1"}));
         let empty = answer("pc-a", &read).unwrap();
         assert_eq!(empty["environment"], "pc-a");
         assert_eq!(empty["servers"], serde_json::json!([]));
-        // A save answers the settings as saved, for the environment of the connection and not the one the request names.
         let save = push(
             "lsp.server_save",
             serde_json::json!({
@@ -3302,14 +3144,12 @@ mod tests {
             answer("pc-b", &read).unwrap()["servers"],
             serde_json::json!([])
         );
-        // A save that the app's own save would refuse is refused, and nothing is written.
         let bad = push(
             "lsp.server_save",
             serde_json::json!({"project": "repo-1", "server": {"language": "rust", "name": "", "autoStart": true, "mount": "relative"}}),
         );
         assert!(answer("pc-a", &bad).is_err());
         assert_eq!(answer("pc-a", &read).unwrap(), saved);
-        // A delete answers the settings as saved, and a language with no server is refused.
         let delete = push(
             "lsp.server_delete",
             serde_json::json!({"project": "repo-1", "language": "rust"}),
@@ -3319,7 +3159,6 @@ mod tests {
             serde_json::json!([])
         );
         assert!(answer("pc-a", &delete).is_err());
-        // The ssh host is not a request that is taken, and a request that cannot be read is refused in fixed words.
         assert!(lsp_answer(
             &config,
             "pc-a",
@@ -3335,7 +3174,6 @@ mod tests {
             Err("依頼を読めませんでした".to_owned())
         );
         assert!(lsp_answer(&config, "pc-a", &push("preview.open", Value::Null), listed).is_none());
-        // A save for a project that Orca's list of the environment lacks is refused, and nothing is written.
         let elsewhere = || Ok(vec!["repo-2".to_owned()]);
         assert_eq!(
             lsp_answer(&config, "pc-a", &save, elsewhere).unwrap(),

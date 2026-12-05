@@ -1,6 +1,3 @@
-//! The Markdown of the rich post field (S-6, S-21) as the mrkdwn Slack takes in `chat.postMessage`'s `text`.
-//!
-//! The reverse of `slack_mrkdwn`, which reads Slack's mrkdwn. A pure function: nothing here calls Slack.
 //! Slack's rules (https://docs.slack.dev/messaging/formatting-message-text): `*bold*`, `_italic_`, `~strike~`, `` `code` ``, three backticks for a block,
 //! `> ` for a quote, `<url|text>` for a link, `- ` and `1. ` typed as they are for a list, and `&`, `<`, `>` as `&amp;`, `&lt;`, `&gt;` (nothing else is escaped).
 
@@ -9,21 +6,15 @@ use pulldown_cmark::{Event, LinkType, Options, Parser, Tag, TagEnd};
 use crate::slack::escape_mrkdwn;
 use tsunagiai_core::markdown_patch::is_empty_paragraph;
 
-/// A block level that collects its blocks: the text itself, a quote, a list or one item of it.
 #[derive(Default)]
 struct Frame {
-    /// Finished blocks, joined by the caller (a blank line between two blocks, a line break between two items).
     blocks: Vec<String>,
-    /// The inline text of the block being read.
     inline: String,
-    /// A list: the number the next item gets, `None` for a bulleted one.
     next: Option<u64>,
-    /// An item: its `- ` or `1. `.
     marker: String,
 }
 
 impl Frame {
-    /// Moves the inline text read so far to the finished blocks.
     fn flush(&mut self) {
         let text = std::mem::take(&mut self.inline);
         if !text.trim().is_empty() {
@@ -32,9 +23,7 @@ impl Frame {
     }
 }
 
-/// `url` as it goes between `<` and `|`: the characters that end it are percent-encoded, `&` is escaped.
-/// Only an address with the scheme `http`, `https` or `mailto` is a link; any other (`!channel`, `@U1`, `#C1`, `javascript:`) is empty, which stands for no link,
-/// because Slack reads `<!channel|x>`, `<@U1|x>` and `<#C1|x>` as a mention.
+/// Not any address: Slack reads `<!channel|x>`, `<@U1|x>` and `<#C1|x>` as a mention, so only `http`, `https` and `mailto` make a link.
 fn link_target(url: &str) -> String {
     let lower = url.trim_start().to_ascii_lowercase();
     if !["http://", "https://", "mailto:"]
@@ -51,20 +40,14 @@ fn link_target(url: &str) -> String {
     escape_mrkdwn(&encoded)
 }
 
-/// `markdown` as mrkdwn, without the blank lines at its ends.
-/// Bold, italic, strike, code, a code block, a link, a list (bulleted or numbered, nested) and a quote become Slack's. A heading becomes a bold line.
-/// Only an `http`, `https` or `mailto` address makes a link; any other leaves the text alone. A link or an image inside a link's text adds its text to it.
-/// Inside a link's text no style is kept, and the language of a code block is dropped. An empty paragraph of the editor (`<br />` alone in its block) is one more blank line. Anything else (a table, a task mark, HTML) stays as the text it is, escaped.
 pub(crate) fn to_mrkdwn(markdown: &str) -> String {
     let mut stack = vec![Frame::default()];
-    // The link being read: where its text starts in the inline text, and its address.
     let mut link: Option<(usize, String)> = None;
-    // How many links or images are open inside that link: their text goes into its text and they make no link.
     let mut inner_links = 0u32;
     let mut in_code_block = false;
     let mut in_heading = false;
     for event in Parser::new_ext(markdown, Options::ENABLE_STRIKETHROUGH) {
-        // Bold, italic, strike and code marks are dropped inside a link's text, and a bold one inside a heading, which is bold already.
+        // A heading is bold already, so a bold mark inside it is dropped too.
         let styled = link.is_none();
         let top = stack.last_mut().expect("the root frame stays");
         match event {
@@ -110,7 +93,7 @@ pub(crate) fn to_mrkdwn(markdown: &str) -> String {
                 inner_links += 1;
             }
             Event::End(TagEnd::Link | TagEnd::Image) if inner_links > 0 => inner_links -= 1,
-            // An address in angle brackets (`<a@x.jp>`) stays its text: Slack links an address by itself, and `<a@x.jp>` would not be one of its links.
+            // Slack links an address by itself, and `<a@x.jp>` would not be one of its links.
             Event::Start(Tag::Link {
                 link_type: LinkType::Email,
                 ..
@@ -248,17 +231,14 @@ mod tests {
             to_mrkdwn("[docs](https://docs.slack.dev/a?x=1&y=2)"),
             "<https://docs.slack.dev/a?x=1&amp;y=2|docs>"
         );
-        // A link whose text is its address, an autolink and an empty text carry no label.
         assert_eq!(
             to_mrkdwn("[https://a.jp/](https://a.jp/) <https://b.jp/> [](https://c.jp/)"),
             "<https://a.jp/> <https://b.jp/> <https://c.jp/>"
         );
-        // The characters that end the address are encoded; a link with no address is its text.
         assert_eq!(
             to_mrkdwn("[x](<https://a.jp/a b|c>) [y]()"),
             "<https://a.jp/a%20b%7Cc|x> y"
         );
-        // A style in the text of a link is dropped, and a style around a link stays.
         assert_eq!(
             to_mrkdwn("[**t** `c`](https://a.jp/) **[u](https://b.jp/)**"),
             "<https://a.jp/|t c> *<https://b.jp/|u>*"
@@ -267,7 +247,6 @@ mod tests {
 
     #[test]
     fn only_http_https_and_mailto_make_a_link() {
-        // Slack reads `<!channel|x>`, `<@U1|x>` and `<#C1|x>` as a mention, so an address that is not a web or mail one is only the text.
         assert_eq!(to_mrkdwn("[了解](!channel)"), "了解");
         assert_eq!(to_mrkdwn("[x](!here) [x](!subteam^S123)"), "x x");
         assert_eq!(to_mrkdwn("[x](@U1) [x](#C1)"), "x x");

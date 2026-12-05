@@ -1,9 +1,5 @@
-//! The columns whose values are hidden from the answers of a query run for the AI (D-11, #1727).
-//!
-//! They are in `database-masks.json` (version 1) in the app config directory, written through `write_atomic`: for each saved connection (its id, D-1), the columns as the database, the table and the column, all three texts that this module only checks and keeps.
 //! Whether the database, the table or the column still exists is not checked: a name that is not there hides nothing, and one that comes back is hidden again.
-//! A save replaces the columns of the connection as a whole (a connection with none has no entry), a connection that is not saved is refused, and a connection that is deleted takes its columns with it (`forget`, called by `database::delete`).
-//! A text that is empty or too long, a control character, and a column over the limit are refused with a message, and nothing is written then. A file that cannot be read is an error and is never replaced, so a save does not wipe it.
+//! A file that cannot be read is an error and is never replaced, so a save does not wipe it.
 //! The read, the change and the write of a save and of a forget are under one lock of this process and one `flock` on `database-masks.json.lock`, because `tsunagiai-mcp` and the app are two processes that write the file.
 //! The screens of the app hide nothing: only the answer of the query for the AI does (D-11), so only `tsunagiai-mcp` reads and writes this file.
 
@@ -16,16 +12,13 @@ use crate::accounts::write_atomic;
 
 const FILE: &str = "database-masks.json";
 const VERSION: u32 = 1;
-/// The most columns of one connection.
 const MAX_COLUMNS: usize = 500;
-/// The longest database, table or column, in characters.
 const MAX_TEXT: usize = 256;
-/// The file beside `database-masks.json` that carries the lock between processes.
 const LOCK_FILE: &str = "database-masks.json.lock";
 /// The file is read and written in turn by the tools and by a delete of a connection, which may overlap. This is the lock of this process; `FileLock` holds the other processes apart (`tsunagiai-mcp` and the app).
 static LOCK: Mutex<()> = Mutex::new(());
 
-/// An exclusive `flock` on `LOCK_FILE`, for as long as it lives (closing the file frees it, so a process that dies frees it too). `tsunagiai-mcp` (`db_mask_save`) and the app (the delete of a connection) are separate processes that read, change and write the same file, and `LOCK` does not reach between them.
+/// Closing the file frees the `flock`, so a process that dies frees it too. `tsunagiai-mcp` (`db_mask_save`) and the app (the delete of a connection) are separate processes that read, change and write the same file, and `LOCK` does not reach between them.
 struct FileLock(#[allow(dead_code)] std::fs::File);
 
 fn lock_file(dir: &Path) -> Result<FileLock, String> {
@@ -53,7 +46,6 @@ fn lock_file(dir: &Path) -> Result<FileLock, String> {
     Ok(FileLock(file))
 }
 
-/// A column whose values are hidden: `database` and `table` are the names under the connection (D-3) and `column` the column of the table, as MySQL gives them.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct MaskedColumn {
     pub database: String,
@@ -61,14 +53,13 @@ pub struct MaskedColumn {
     pub column: String,
 }
 
-/// What `database-masks.json` holds.
 #[derive(Serialize, Deserialize, Debug, PartialEq)]
 struct Store {
     version: u32,
     connections: Vec<ConnectionMasks>,
 }
 
-/// The columns of the connection `connection`; never saved empty.
+/// Never saved empty.
 #[derive(Serialize, Deserialize, Debug, PartialEq)]
 struct ConnectionMasks {
     connection: String,
@@ -104,7 +95,6 @@ fn store(dir: &Path, store: &Store) -> Result<(), String> {
     write_atomic(dir, FILE, &text)
 }
 
-/// A name: not empty, not longer than `MAX_TEXT` characters, with no control character.
 fn check_text(what: &str, text: &str) -> Result<(), String> {
     if text.is_empty() || text.chars().count() > MAX_TEXT || text.chars().any(char::is_control) {
         return Err(format!("{what}が正しくありません"));
@@ -112,7 +102,6 @@ fn check_text(what: &str, text: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// `columns` without the ones that repeat an earlier one, after every name is checked and the count is held to the limit.
 fn checked(columns: Vec<MaskedColumn>) -> Result<Vec<MaskedColumn>, String> {
     let mut kept: Vec<MaskedColumn> = Vec::new();
     for column in columns {
@@ -129,7 +118,6 @@ fn checked(columns: Vec<MaskedColumn>) -> Result<Vec<MaskedColumn>, String> {
     Ok(kept)
 }
 
-/// Fails unless `id` is a saved connection (D-1).
 fn check_connection(dir: &Path, id: &str) -> Result<(), String> {
     if load_profiles(dir)?.iter().any(|p| p.id == id) {
         Ok(())
@@ -138,7 +126,6 @@ fn check_connection(dir: &Path, id: &str) -> Result<(), String> {
     }
 }
 
-/// The columns hidden for the saved connection `id`, in the order they were saved; none when nothing is saved for it. A connection that is not saved is refused.
 pub fn read(dir: &Path, id: &str) -> Result<Vec<MaskedColumn>, String> {
     check_connection(dir, id)?;
     let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -150,7 +137,7 @@ pub fn read(dir: &Path, id: &str) -> Result<Vec<MaskedColumn>, String> {
         .unwrap_or_default())
 }
 
-/// Replaces the columns hidden for the saved connection `id` with `columns` as a whole (a column that repeats one is kept once), and answers them as saved. None takes them all away. The check of the connection, the read and the write are under the locks that a delete of a connection holds too (of this process and of the other, `FileLock`), so a connection deleted meanwhile does not get its columns back, a save of the other process does not lose this one, and nothing is written when the save is refused or changes nothing.
+/// The check of the connection, the read and the write are under the locks that a delete of a connection holds too (of this process and of the other, `FileLock`), so a connection deleted meanwhile does not get its columns back, a save of the other process does not lose this one, and nothing is written when the save is refused or changes nothing.
 pub fn save(dir: &Path, id: &str, columns: Vec<MaskedColumn>) -> Result<Vec<MaskedColumn>, String> {
     let columns = checked(columns)?;
     let _saving = SAVING.lock().unwrap_or_else(|e| e.into_inner());
@@ -177,7 +164,6 @@ pub fn save(dir: &Path, id: &str, columns: Vec<MaskedColumn>) -> Result<Vec<Mask
     Ok(columns)
 }
 
-/// Takes the columns of the connection `id` away, whether or not it is saved; nothing is written when it has none.
 pub(super) fn forget(dir: &Path, id: &str) -> Result<(), String> {
     let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let _other_processes = lock_file(dir)?;
@@ -205,7 +191,6 @@ mod tests {
         dir
     }
 
-    /// A directory with the saved connections of the ids given.
     fn dir_with(name: &str, ids: &[&str]) -> std::path::PathBuf {
         let dir = temp_dir(name);
         let profiles: Vec<DatabaseProfile> = ids
@@ -323,7 +308,6 @@ mod tests {
             assert!(err.ends_with("が正しくありません"), "{err}");
         }
         assert!(!dir.join(FILE).exists());
-        // A name at the limit is taken.
         let longest = "あ".repeat(MAX_TEXT);
         save(&dir, "a", vec![col(&longest, &longest, &longest)]).unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
@@ -341,7 +325,6 @@ mod tests {
         assert!(err.contains(&MAX_COLUMNS.to_string()), "{err}");
         assert_eq!(std::fs::read_to_string(dir.join(FILE)).unwrap(), text);
         assert_eq!(read(&dir, "a").unwrap().len(), MAX_COLUMNS);
-        // A repeat is not a new column.
         let mut again = many(MAX_COLUMNS);
         again.push(col("d", "t", "c0"));
         assert_eq!(save(&dir, "a", again).unwrap().len(), MAX_COLUMNS);

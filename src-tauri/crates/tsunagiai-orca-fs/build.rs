@@ -4,14 +4,12 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// The folders of `src-tauri/` that are embedded in the binary (#1242), and the constant of each in the generated `formation_assets.rs`.
 const EMBEDDED: [(&str, &str); 1] = [("lsp-plugin", "LSP_PLUGIN")];
 
 fn main() {
     embed_formation_files();
 }
 
-/// Writes `$OUT_DIR/formation_assets.rs`: for each folder of `EMBEDDED`, a list of `(relative path, contents)` of every file under it, in order of path.
 /// The folders and the files are `rerun-if-changed`, so a file that is added, changed or removed is in the next build.
 fn embed_formation_files() {
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap_or_default());
@@ -39,7 +37,6 @@ fn embed_formation_files() {
         .unwrap_or_else(|e| panic!("{} を書けません: {e}", out.display()));
 }
 
-/// The files under `dir` as `(path relative to base with "/", absolute path)`. A folder that is not there has none.
 fn collect(base: &Path, dir: &Path, files: &mut Vec<(String, PathBuf)>) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;

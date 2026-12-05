@@ -2,6 +2,6 @@
 import type { PopoutCommit } from "./PopoutCommit";
 
 /**
- * The difference that a diff tab (A-24) shows: the worktree, the file in it (`relative`) and, for a file of a commit, the commit. The target is the tab's `environment`.
+ * The target is the tab's `environment`.
  */
 export type PopoutDiff = { path: string, relative: string, commit: PopoutCommit | null, };

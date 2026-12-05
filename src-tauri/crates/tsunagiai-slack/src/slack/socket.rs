@@ -1,5 +1,4 @@
-//! Socket Mode (S-16): a connection to Slack for each workspace that has an App-Level Token, which tells the app at once when a message is posted, changed or deleted.
-//! An event never builds a row: it names the channel (and the thread) whose messages are read again with the same calls as the list, and the screen is told to draw from the cache.
+//! An event never builds a row: it names the channel (and the thread) whose messages are read again with the same calls as the list, and the screen is told to draw from the cache (S-16).
 //! The tokens are in the keychain (`APP_TOKEN_SERVICE`), and never logged or sent to the screen.
 
 use std::{
@@ -35,35 +34,27 @@ use super::{
 use tsunagiai_core::{api_error::log_failure, auth::Auth, config_dir, keychain};
 
 const APP_TOKEN_SERVICE: &str = "jp.mysis.tsunagiai.slack-app";
-/// The events the screen listens for.
-/// `EVENT_DIRTY`: the cache changed, draw the list from it. `EVENT_RESYNC`: a connection was made, read the list in full. `EVENT_STATUS`: a `SocketStatus`.
 const EVENT_DIRTY: &str = "slack-timeline-dirty";
 const EVENT_RESYNC: &str = "slack-socket-resync";
 const EVENT_STATUS: &str = "slack-socket-status";
-/// Events of one channel that come within this long of the first one are read again once.
 const DEBOUNCE: Duration = Duration::from_secs(1);
-/// The most threads of one channel a single read again checks.
 const THREADS_PER_REFRESH: usize = 5;
-/// The least time between two reads of the same channel by events. A busy channel would otherwise be read every second (a history call, and up to `THREADS_PER_REFRESH` replies calls);
+/// Without a least time between reads, a busy channel would be read every second (a history call, and up to `THREADS_PER_REFRESH` replies calls);
 /// the events in between are not lost: they wait, merged (their threads are added), for the next read.
 const CHANNEL_GAP: Duration = Duration::from_secs(10);
-/// The most calls (`conversations.history` and `conversations.replies`, a read of a channel being 1 and 1 for each thread it checks) events may make for one workspace in `BUDGET_WINDOW`.
 /// Slack allows about 50 a minute for each method (Tier 3) and a full read uses up to 40 `conversations.history` calls (`HISTORY_BUDGET`), so these are kept to 20 to leave it room:
 /// a 429 stops the full read's history reads for the workspace (`TimelineCache::limit`). Reads over the budget wait for the next minute, merged, and are not dropped.
 const EVENT_CALLS_PER_WINDOW: usize = 20;
 const BUDGET_WINDOW: Duration = Duration::from_secs(60);
-/// A ping goes out this often, and a connection that has sent no frame for `SILENCE_LIMIT` is taken as dead.
 const PING_EVERY: Duration = Duration::from_secs(30);
 const SILENCE_LIMIT: Duration = Duration::from_secs(90);
 const CONNECT_DEADLINE: Duration = Duration::from_secs(15);
 const BACKOFF_FIRST: Duration = Duration::from_secs(1);
 const BACKOFF_MAX: Duration = Duration::from_secs(60);
-/// A connection must last this long after its hello for the waits to start over (`backoff_resets`).
 const STABLE_AFTER: Duration = Duration::from_secs(60);
 const BAD_APP_TOKEN: &str = "App-Level Token は xapp- で始まります";
 const NO_SUCH_WORKSPACE: &str = "このワークスペースは接続されていません";
 
-/// Whether a workspace is connected by Socket Mode: `Off` has no App-Level Token (or Slack refused it).
 #[derive(Serialize, Debug, PartialEq, Clone, Copy)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -84,14 +75,12 @@ pub struct SocketStatus {
     state: SocketState,
 }
 
-/// An App-Level Token: `xapp-` and the characters Slack's are made of.
 fn valid_app_token(token: &str) -> bool {
     token.len() > "xapp-".len()
         && token.starts_with("xapp-")
         && token.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
 }
 
-/// The channel (and the thread of it) an event of Socket Mode says changed.
 #[derive(Debug, PartialEq, Clone)]
 struct ChannelEvent {
     channel: String,
@@ -99,7 +88,6 @@ struct ChannelEvent {
     is_dm: bool,
 }
 
-/// What to read again for a channel: the channel's messages, and the threads that had an event.
 #[derive(Debug, PartialEq, Clone)]
 struct Refresh {
     channel: String,
@@ -113,7 +101,6 @@ enum Disconnect {
     Warning,
     /// Slack closes it to refresh it: connect again at once.
     Refresh,
-    /// Socket Mode was turned off, or another reason: connect again after a wait.
     Other,
 }
 
@@ -121,7 +108,6 @@ enum Disconnect {
 enum Frame {
     Hello,
     Disconnect(Disconnect),
-    /// A payload to answer with its `envelope_id`; `event` is set when it is a message event of a channel of this workspace.
     Envelope {
         id: String,
         event: Option<ChannelEvent>,
@@ -129,7 +115,6 @@ enum Frame {
     Other,
 }
 
-/// The frame a text message of the socket is. `team_id` is the workspace the connection is for: another workspace's event is not this one's.
 fn parse_frame(text: &str, team_id: &str) -> Frame {
     let Ok(frame) = serde_json::from_str::<Value>(text) else {
         return Frame::Other;
@@ -158,13 +143,11 @@ fn parse_frame(text: &str, team_id: &str) -> Frame {
     }
 }
 
-/// The answer to an envelope: Slack resends what is not answered.
+/// Slack resends an envelope that is not answered.
 fn ack_text(envelope_id: &str) -> String {
     json!({ "envelope_id": envelope_id }).to_string()
 }
 
-/// The channel or DM of a message event of `team_id` (posted, changed or deleted), and its thread (S-16, S-31).
-/// Other events and another workspace's are `None`.
 /// An event with no `channel_type` (the example of `message_deleted` has none) is taken: the channel list the app holds decides, in `refresh_channel`, which conversations are read.
 fn event_of(payload: &Value, team_id: &str) -> Option<ChannelEvent> {
     if payload["type"] != "event_callback" || payload["team_id"] != team_id {
@@ -199,7 +182,6 @@ fn event_of(payload: &Value, team_id: &str) -> Option<ChannelEvent> {
     })
 }
 
-/// The events that came and have not been read again yet: the time of the first of each channel decides when the channel is due.
 #[derive(Default)]
 struct Pending {
     waiting: Vec<(Instant, Refresh)>,
@@ -231,7 +213,6 @@ impl Pending {
         }
     }
 
-    /// The channels whose first event is `debounce` old or older, removed from the waiting ones.
     fn take_due(&mut self, now: Instant, debounce: Duration) -> Vec<Refresh> {
         let (due, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.waiting)
             .into_iter()
@@ -248,7 +229,6 @@ impl Pending {
     }
 }
 
-/// `refreshes` with each channel once, in the order the channels first come, and the threads of all its entries (the newest `THREADS_PER_REFRESH` at most).
 fn merge_refreshes(refreshes: Vec<Refresh>) -> Vec<Refresh> {
     let mut merged: Vec<Refresh> = Vec::new();
     for refresh in refreshes {
@@ -272,18 +252,16 @@ fn merge_refreshes(refreshes: Vec<Refresh>) -> Vec<Refresh> {
     merged
 }
 
-/// Whether the token stored for the workspace is the one Slack refused: only then is it deleted, so that a token registered meanwhile stays.
+/// Only the token Slack refused is deleted, so that a token registered meanwhile stays.
 fn delete_refused(refused: &str, stored: Option<&str>) -> bool {
     stored == Some(refused)
 }
 
-/// Whether a connection that said hello and then lasted `stable_for` (`None`: it never did) was steady enough to start the waits over:
-/// one that drops right after the hello would otherwise be connected again every second, and each hello starts a full read.
+/// A connection that drops right after the hello would otherwise be connected again every second, and each hello starts a full read.
 fn backoff_resets(stable_for: Option<Duration>) -> bool {
     stable_for.is_some_and(|lasted| lasted >= STABLE_AFTER)
 }
 
-/// The threads to check with `conversations.replies`, each with its reply count: the one on its parent message among `found` (the history just read), else `known` (the count kept for it); a thread with neither is left out.
 fn thread_checks(
     threads: Vec<WatchKey>,
     found: &[Raw],
@@ -299,8 +277,6 @@ fn thread_checks(
         .collect()
 }
 
-/// The channel's name when a read of it should be made now: it is not kept off the list (S-9), `listed` (its name in the channel list the app holds) says it is a channel the user is in,
-/// and the workspace is not rate-limited by Slack. `None` when no call would be made.
 fn name_to_read(
     hidden: &[Hidden],
     team_id: &str,
@@ -317,7 +293,6 @@ fn name_to_read(
     listed
 }
 
-/// `waiting` without the reads `name_to_read` refuses, so that they use none of the budget (`EventBudget`).
 fn keep_readable(
     waiting: Vec<Refresh>,
     hidden: &[Hidden],
@@ -334,19 +309,14 @@ fn keep_readable(
         .collect()
 }
 
-/// What the events may read now: `CHANNEL_GAP` between two reads of a channel and `EVENT_CALLS_PER_WINDOW` calls in `BUDGET_WINDOW`.
 #[derive(Default)]
 struct EventBudget {
-    /// When each channel was last let through.
     last_read: HashMap<String, Instant>,
-    /// When the calls were let through, and how many.
     spent: Vec<(Instant, usize)>,
 }
 
 impl EventBudget {
-    /// Splits `waiting` into the reads to make now (and counts them as made) and the ones that wait, with the time the first of those can be read.
-    /// A read waits while its channel is within `CHANNEL_GAP` of the last one, or while its calls (`1 +` the threads it checks) do not fit in what is left of `EVENT_CALLS_PER_WINDOW`;
-    /// one that does not fit does not hold back a smaller one behind it. The order of `waiting` is kept in both.
+    /// A read that does not fit does not hold back a smaller one behind it.
     fn admit(
         &mut self,
         waiting: Vec<Refresh>,
@@ -378,7 +348,6 @@ impl EventBudget {
         (ready, rest, wake)
     }
 
-    /// The first time `cost` calls fit, when `used` are counted now: the calls leave the window oldest first.
     fn room_at(&self, used: usize, cost: usize) -> Instant {
         let mut used = used;
         let mut at = None;
@@ -394,7 +363,6 @@ impl EventBudget {
     }
 }
 
-/// How long to wait before connecting again after the `attempt`th failure in a row (0 is the first): doubling from `BACKOFF_FIRST` up to `BACKOFF_MAX`.
 fn reconnect_wait(attempt: u32) -> Duration {
     BACKOFF_FIRST
         .saturating_mul(1u32.checked_shl(attempt).unwrap_or(u32::MAX))
@@ -405,7 +373,7 @@ fn silent_too_long(since_last_frame: Duration) -> bool {
     since_last_frame >= SILENCE_LIMIT
 }
 
-/// Whether Slack's answer to `apps.connections.open` names a place to connect to: a `wss` address of slack.com.
+/// Only a `wss` address of slack.com is connected to.
 fn socket_url_ok(url: &str) -> bool {
     Url::parse(url).is_ok_and(|u| {
         u.scheme() == "wss"
@@ -414,7 +382,6 @@ fn socket_url_ok(url: &str) -> bool {
     })
 }
 
-/// The threads of `threads` (the `ts` of their own messages) of the channel, split into the watched ones and the others.
 fn split_threads(
     team_id: &str,
     channel: &str,
@@ -439,7 +406,7 @@ struct HubInner {
     entries: HashMap<String, Entry>,
 }
 
-/// The connections: a task each, with its state. A task changes its own state only while it is the current one of the workspace (`generation`).
+/// A task changes its own state only while it is the current one of the workspace (`generation`).
 #[derive(Default)]
 pub struct SocketHub {
     inner: Mutex<HubInner>,
@@ -472,7 +439,6 @@ impl SocketHub {
         all
     }
 
-    /// Whether the workspaces are all connected (and there is one).
     pub(super) fn all_connected(&self, workspaces: &[Workspace]) -> bool {
         let inner = self.inner.lock().unwrap();
         !workspaces.is_empty()
@@ -484,7 +450,6 @@ impl SocketHub {
             })
     }
 
-    /// Starts the workspace's task with `spawn` (which is given the task's generation), in place of the one it has, unless `allowed` says no.
     /// `allowed` is asked under the lock that `stop_all` takes, so a connection that Slack's being turned off has just stopped is not made again by a start that began earlier (A-50).
     fn start(
         &self,
@@ -519,7 +484,6 @@ impl SocketHub {
         announce(app, team_id, SocketState::Connecting);
     }
 
-    /// Stops the workspace's task, if it has one.
     fn stop(&self, app: &AppHandle, team_id: &str) {
         let old = self.inner.lock().unwrap().entries.remove(team_id);
         if let Some(old) = old {
@@ -530,7 +494,6 @@ impl SocketHub {
         }
     }
 
-    /// Stops every workspace's task.
     fn stop_all(&self, app: &AppHandle) {
         let team_ids: Vec<String> = self.inner.lock().unwrap().entries.keys().cloned().collect();
         for team_id in team_ids {
@@ -538,7 +501,6 @@ impl SocketHub {
         }
     }
 
-    /// The task of `generation` ended by itself: its entry goes, unless a newer task has taken its place.
     fn finish(&self, app: &AppHandle, team_id: &str, generation: u64) {
         let gone = {
             let mut inner = self.inner.lock().unwrap();
@@ -570,7 +532,6 @@ impl SocketHub {
     }
 }
 
-/// The App-Level Token of the workspace. `None` means none is stored.
 async fn read_app_secret(team_id: String) -> Result<Option<String>, String> {
     blocking(move || keychain::read(APP_TOKEN_SERVICE, &team_id)).await
 }
@@ -591,9 +552,8 @@ fn install_crypto_provider() {
     });
 }
 
-/// Why a connection could not be made.
 enum Failure {
-    /// The token is gone or Slack refuses it for good: the connection is not tried again. `refused` is the token Slack refused (`None`: there was none).
+    /// The token is gone or Slack refuses it for good: the connection is not tried again.
     Gone {
         refused: Option<String>,
     },
@@ -602,7 +562,6 @@ enum Failure {
 
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
-/// Asks Slack for a place to connect to (`apps.connections.open`) with the stored App-Level Token, and connects to it.
 async fn open_socket(app: &AppHandle, team_id: &str) -> Result<Socket, Failure> {
     let token = match read_app_secret(team_id.to_owned()).await {
         Ok(Some(token)) => token,
@@ -631,15 +590,12 @@ async fn open_socket(app: &AppHandle, team_id: &str) -> Result<Socket, Failure> 
     Ok(socket)
 }
 
-/// How a session ended: when Slack said hello in it (`None`: it did not), and whether to connect again without a wait.
 #[derive(Default)]
 struct SessionEnd {
     greeted_at: Option<Instant>,
     fast: bool,
 }
 
-/// Reads the socket until it ends: answers every envelope with its `envelope_id`, calls `on_hello` at the hello,
-/// and sends the channels whose events have waited `debounce` to `tx`. A ping goes out every `PING_EVERY`; a socket silent for `SILENCE_LIMIT` is dropped.
 async fn session<S>(
     socket: &mut WebSocketStream<S>,
     team_id: &str,
@@ -709,8 +665,6 @@ async fn wait_until(due: Option<Instant>) {
     }
 }
 
-/// Keeps the workspace connected: connects, reads (`session`), and connects again when the connection ends, after `reconnect_wait` unless Slack asked for the refresh.
-/// It returns when the token is gone or refused.
 async fn keep_connected(
     app: &AppHandle,
     team_id: &str,
@@ -771,7 +725,6 @@ async fn keep_connected(
     }
 }
 
-/// The people the replies kept for the thread draw.
 fn thread_people(cache: &TimelineCache, key: &WatchKey) -> Vec<String> {
     cache
         .threads
@@ -783,9 +736,6 @@ fn thread_people(cache: &TimelineCache, key: &WatchKey) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// Reads the channel again, as a read of the list does: `conversations.history`, the read position when none is kept, the threads the events named
-/// (`conversations.replies`, as the watched threads and the threads with unread replies are checked), and the names of the people the new messages draw.
-/// A channel kept off the list (S-9), one that is not in the channel list kept, or a workspace Slack has rate-limited is left alone. Whether the cache changed.
 async fn refresh_channel(
     app: &AppHandle,
     team_id: &str,
@@ -903,7 +853,6 @@ async fn refresh_channel(
     let mut people: Vec<String> = found.iter().flat_map(people_of).collect();
     // The people who replied in a thread (S-5) come after the senders, as in the list, so that they never take a sender's place in the `USER_LOOKUPS`.
     people.extend(found.iter().flat_map(|m| m.reply_users.iter().cloned()));
-    // The threads the events name: the watched ones are checked as they are, the others with the reply count on their parent message in what was just read.
     let watched = if request.threads.is_empty() {
         Vec::new()
     } else {
@@ -919,7 +868,6 @@ async fn refresh_channel(
             .and_then(|entry| entry.reply_count)
     });
     cache.put_channel_history(team_id, &channel.id, found, fetched_at);
-    // The unread marks are judged by the channel's read position: a channel that has none yet is asked for it.
     if cache.last_read(team_id, &channel.id).is_none() {
         refresh_read_marks(
             http,
@@ -957,8 +905,6 @@ async fn refresh_channel(
     true
 }
 
-/// Reads the channels whose events arrive, one channel at a time, as `EventBudget` lets them through, and tells the screen to draw from the cache after each.
-/// What the budget holds back waits here, merged with the events that come meanwhile, and is read when the budget allows.
 async fn refresh_worker(app: &AppHandle, team_id: &str, mut rx: UnboundedReceiver<Refresh>) {
     let mut budget = EventBudget::default();
     let mut waiting: Vec<Refresh> = Vec::new();
@@ -1014,7 +960,6 @@ async fn run(app: AppHandle, team_id: String, generation: u64) {
     );
 }
 
-/// Starts (or restarts) the workspace's connection, unless Slack is off in the menu at this moment (A-50, #680).
 fn start(app: &AppHandle, dir: &Path, team_id: &str) {
     let state = app.state::<SlackState>();
     let on =
@@ -1024,12 +969,10 @@ fn start(app: &AppHandle, dir: &Path, team_id: &str) {
     });
 }
 
-/// Stops the connection of every workspace, and keeps the App-Level Tokens: Slack was turned off in the menu (A-50, #680). `start_all` connects them again.
 pub fn stop_all(app: &AppHandle) {
     app.state::<SlackState>().sockets.stop_all(app);
 }
 
-/// Connects the workspaces that have an App-Level Token. Run at startup, and when Slack is turned on in the menu (A-50); the list is read in full by the screen as it starts. Nothing is connected while Slack is off in the menu (#680).
 pub async fn start_all(app: AppHandle) {
     let dir = match config_dir(&app) {
         Ok(dir) => dir,
@@ -1072,7 +1015,6 @@ pub async fn start_all(app: AppHandle) {
     }
 }
 
-/// Stops the workspace's connection and deletes its App-Level Token.
 pub(super) async fn forget_workspace(app: &AppHandle, hub: &SocketHub, team_id: &str) {
     hub.stop(app, team_id);
     if let Err(e) = delete_app_secret(team_id.to_owned()).await {
@@ -1080,8 +1022,7 @@ pub(super) async fn forget_workspace(app: &AppHandle, hub: &SocketHub, team_id: 
     }
 }
 
-/// Keeps the App-Level Token of a connected workspace in the keychain once Slack accepts it (`apps.connections.open`), and connects.
-/// A token already kept for the workspace is replaced. It is never logged or returned. Answers the connections.
+/// The token is never logged or returned.
 #[tauri::command]
 pub async fn slack_app_token_set(
     app: AppHandle,
@@ -1116,7 +1057,6 @@ pub async fn slack_app_token_set(
     Ok(state.sockets.statuses())
 }
 
-/// Stops the workspace's connection and deletes its App-Level Token from the keychain. Answers the connections.
 #[tauri::command]
 pub async fn slack_app_token_remove(
     app: AppHandle,
@@ -1133,7 +1073,6 @@ pub async fn slack_app_token_remove(
     Ok(state.sockets.statuses())
 }
 
-/// The workspaces that have a connection and its state; a workspace not in the list has no App-Level Token.
 #[tauri::command]
 pub fn slack_socket_status(state: State<'_, SlackState>) -> Vec<SocketStatus> {
     state.sockets.statuses()
@@ -1153,7 +1092,6 @@ mod tests {
     }
 
     fn at(secs: u64) -> Instant {
-        // One fixed origin per test is enough: the checks use the differences.
         static ORIGIN: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
         *ORIGIN.get_or_init(Instant::now) + Duration::from_secs(secs)
     }
@@ -1238,7 +1176,6 @@ mod tests {
                 event: Some(event("C1", None))
             }
         );
-        // Another kind of payload, and an event nobody lists, are answered and ignored.
         let slash =
             json!({"envelope_id": "e2", "type": "slash_commands", "payload": {}}).to_string();
         assert_eq!(
@@ -1317,7 +1254,6 @@ mod tests {
             "type": "message", "subtype": "message_changed", "channel": "G9", "ts": "5.6", "message": {"ts": "3.4", "thread_ts": "1.2"}
         }));
         assert_eq!(event_of(&changed, "T1"), Some(event("G9", Some("1.2"))));
-        // A direct message has an ID of its own kind, and is not in the list of channels.
         let list = vec![crate::slack::Channel::plain(
             "C1".into(),
             "dev".into(),
@@ -1374,7 +1310,6 @@ mod tests {
         pending.push(event("C1", Some("1.2")), at(11));
         pending.push(event("C1", Some("1.2")), at(11));
         pending.push(event("C1", Some("3.4")), at(11));
-        // The interval runs from the first event of the channel, so a steady stream is still read once a second.
         assert_eq!(pending.next_due(debounce), Some(at(11)));
         assert_eq!(pending.take_due(at(10), debounce), vec![]);
         assert_eq!(
@@ -1515,7 +1450,6 @@ mod tests {
         .all_connected(&both));
         assert!(!hub_with(&[("T1", SocketState::Connected)]).all_connected(&both));
         assert!(!hub.all_connected(&[]));
-        // A connection of a workspace that is not in the list does not count for it.
         assert!(hub.all_connected(&[workspace("T1")]));
     }
 
@@ -1563,7 +1497,6 @@ mod tests {
         assert_eq!(ready, vec![refresh("C1", &["1.2"])]);
         assert!(rest.is_empty());
         assert_eq!(wake, None);
-        // Events of the channel in the gap wait, with their threads merged, until the gap is over.
         let (ready, rest, wake) = budget.admit(vec![refresh("C1", &["3.4"])], at(103));
         assert!(ready.is_empty());
         assert_eq!(rest, vec![refresh("C1", &["3.4"])]);
@@ -1572,7 +1505,6 @@ mod tests {
         assert_eq!(ready, vec![refresh("C1", &["3.4"])]);
         assert!(rest.is_empty());
         assert_eq!(wake, None);
-        // Another channel is not held by it.
         let (ready, _, _) = budget.admit(vec![refresh("C2", &[])], at(111));
         assert_eq!(ready, vec![refresh("C2", &[])]);
     }
@@ -1592,7 +1524,6 @@ mod tests {
             rest.iter().map(|r| r.channel.as_str()).collect::<Vec<_>>(),
             ["C5", "C6"]
         );
-        // The calls of the first read leave the minute after it was made.
         assert_eq!(wake, Some(at(200) + BUDGET_WINDOW));
         let (ready, rest, _) = budget.admit(rest.clone(), at(259));
         assert!(ready.is_empty());
@@ -1655,7 +1586,6 @@ mod tests {
             name_to_read(&hidden, "T1", "C2", listed("ops"), false).as_deref(),
             Some("ops")
         );
-        // Kept off the list (S-9), but only in its own workspace.
         assert_eq!(
             name_to_read(&hidden, "T1", "C1", listed("dev"), false),
             None
@@ -1664,7 +1594,6 @@ mod tests {
             name_to_read(&hidden, "T2", "C1", listed("dev"), false).as_deref(),
             Some("dev")
         );
-        // Not in the channel list, or Slack has rate-limited the workspace.
         assert_eq!(name_to_read(&hidden, "T1", "C2", None, false), None);
         assert_eq!(name_to_read(&hidden, "T1", "C2", listed("ops"), true), None);
     }
@@ -1673,7 +1602,6 @@ mod tests {
     fn reads_that_would_make_no_call_use_none_of_the_budget() {
         let hidden = vec![hidden("T1", "C1")];
         let names = |channel: &str| (channel != "C9").then(|| channel.to_owned());
-        // A noisy hidden channel with threads, a channel that is not in the list, and a visible one.
         let waiting = vec![
             refresh("C1", &["1.1", "1.2", "1.3", "1.4", "1.5"]),
             refresh("C9", &["1.1", "1.2", "1.3", "1.4", "1.5"]),
@@ -1694,14 +1622,12 @@ mod tests {
         let (ready, rest, _) = budget.admit(kept, at(501));
         assert_eq!(ready.len(), 3);
         assert_eq!(rest.len(), 1);
-        // A limited workspace has nothing worth reading.
         assert!(keep_readable(vec![refresh("C2", &[])], &hidden, "T1", names, true).is_empty());
     }
 
     #[test]
     fn a_token_slack_refused_is_deleted_only_while_it_is_still_the_stored_one() {
         assert!(delete_refused("xapp-1-old", Some("xapp-1-old")));
-        // A token registered while the refusal was on its way stays.
         assert!(!delete_refused("xapp-1-old", Some("xapp-1-new")));
         assert!(!delete_refused("xapp-1-old", None));
     }
@@ -1735,7 +1661,6 @@ mod tests {
             &found,
             known,
         );
-        // 8.1 is neither in the history nor known: it is left out.
         assert_eq!(
             checks,
             vec![(key("1.1"), 3), (key("2.1"), 0), (key("9.1"), 4)]
@@ -1763,7 +1688,6 @@ mod tests {
             ws.send(Message::text(r#"{"type":"hello","num_connections":1}"#))
                 .await
                 .unwrap();
-            // A warning does not end the session; two events of a channel, one of another workspace and one that is no event.
             ws.send(Message::text(r#"{"type":"disconnect","reason":"warning"}"#))
                 .await
                 .unwrap();

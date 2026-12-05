@@ -2,18 +2,10 @@
 import type { TimelineReply } from "./TimelineReply";
 
 /**
- * The unread replies of a row's thread (S-14). `uncounted`: the thread is longer than the page that was read and its newest reply is after the position, so `count` says nothing (it is 0).
+ * `uncounted`: the thread is longer than the page that was read and its newest reply is after the position, so `count` says nothing (it is 0).
  */
-export type UnreadReplies = { count: number, uncounted: boolean, 
+export type UnreadReplies = { count: number, uncounted: boolean, share: number, 
 /**
- * What the thread adds to the badge (`ThreadUnread::share`): the screen sums it and counts nothing itself.
+ * May be past `replies` when `uncounted`.
  */
-share: number, 
-/**
- * The newest unread reply, where opening the row moves the position to; it may be past `replies` when `uncounted`.
- */
-latestTs: string, 
-/**
- * The newest `UNREPLIED_MAX` that were read, oldest first.
- */
-replies: Array<TimelineReply>, };
+latestTs: string, replies: Array<TimelineReply>, };

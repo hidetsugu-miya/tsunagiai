@@ -1,6 +1,5 @@
-//! Putting the mails of an iCloud account into threads (M-13), as pure functions on the headers.
 //! IMAP has no thread of its own here (iCloud answers no `THREAD`), so the app joins the mails that name each other in `Message-ID`, `In-Reply-To` and `References`.
-//! A mail with none of these stands alone. The ID of a thread is made from the Message-ID of its root mail, so that the thread can be found again by a search of the mailbox.
+//! The ID of a thread is made from the Message-ID of its root mail, so that the thread can be found again by a search of the mailbox.
 //! A Message-ID that a mail names joins it to that mail's thread only when the subjects agree (`base_subject`, as Gmail does), so a sender cannot put a mail into a thread of someone else's by naming its Message-ID.
 
 use std::collections::HashMap;
@@ -8,38 +7,30 @@ use std::collections::HashMap;
 /// The longest Message-ID that RFC 5322 allows in a line.
 const MAX_KEY: usize = 998;
 
-/// What the thread of a mail needs from its headers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Node {
-    /// The Message-ID without its angle brackets, or the key `made_up_key` gives a mail that has none.
     pub own: String,
-    /// The Message-IDs the mail answers: the References in order, then the In-Reply-To when it is not among them. Never `own`.
     pub refs: Vec<String>,
     pub date_ms: i64,
-    /// `base_subject` of the mail's subject.
     pub subject: String,
 }
 
 impl Node {
-    /// The Message-ID of the root of the thread as this mail names it: the first of its References, else the mail itself.
     pub fn root_key(&self) -> &str {
         self.refs.first().unwrap_or(&self.own)
     }
 
-    /// Whether the mail is the one `key` names or names it among the mails it answers.
     pub fn belongs_to(&self, key: &str) -> bool {
         self.own == key || self.refs.iter().any(|r| r == key)
     }
 }
 
-/// The mails of one thread: `members` index the nodes, oldest first, and `key` is the root key of the oldest.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Group {
     pub key: String,
     pub members: Vec<usize>,
 }
 
-/// The subject without the `Re:`, `Fwd:` and `Fw:` that replies put in front of it, in lower case with one space between the words: what the mails of one thread have in common.
 pub fn base_subject(subject: &str) -> String {
     let mut rest = subject.trim();
     while let Some(prefix) = ["re:", "fwd:", "fw:"]
@@ -73,7 +64,7 @@ impl<'a> Sets<'a> {
         id
     }
 
-    /// Records the subject of the mail whose own ID is `id`; a second copy of the mail keeps the first one's.
+    /// A second copy of the mail keeps the first one's subject.
     fn name(&mut self, id: usize, subject: &'a str) {
         let root = self.find(id);
         self.subject[root].get_or_insert(subject);
@@ -87,7 +78,6 @@ impl<'a> Sets<'a> {
         i
     }
 
-    /// Joins the sets of `a` and `b` unless both hold a mail and the subjects differ; whether they are one set now.
     fn union(&mut self, a: usize, b: usize) -> bool {
         let (a, b) = (self.find(a), self.find(b));
         if a == b {
@@ -102,7 +92,6 @@ impl<'a> Sets<'a> {
     }
 }
 
-/// The sets of the Message-IDs of `nodes`, the set of each node's own ID, and the nodes with only the References that the subject let join.
 fn link(nodes: &[Node]) -> (Sets<'_>, Vec<usize>, Vec<Node>) {
     let mut sets = Sets::default();
     let owns: Vec<usize> = nodes
@@ -130,9 +119,7 @@ fn link(nodes: &[Node]) -> (Sets<'_>, Vec<usize>, Vec<Node>) {
     (sets, owns, linked)
 }
 
-/// Joins the mails whose Message-IDs link up, in any chain, where the subjects agree, returning both the linked nodes and the groups.
 /// Two nodes with the same Message-ID (a mail kept in two folders) count once: the one that comes first in `nodes` stays.
-/// The groups come in the order of their first node.
 pub fn group_with_linked(nodes: &[Node]) -> (Vec<Node>, Vec<Group>) {
     let (mut sets, owns, linked_nodes) = link(nodes);
     let mut order: Vec<usize> = Vec::new();
@@ -164,14 +151,11 @@ pub fn group_with_linked(nodes: &[Node]) -> (Vec<Node>, Vec<Group>) {
     (linked_nodes, groups)
 }
 
-/// Joins the mails whose Message-IDs link up, in any chain, where the subjects agree. A mail that names no other and is named by none is a thread of its own.
 /// Two nodes with the same Message-ID (a mail kept in two folders) count once: the one that comes first in `nodes` stays.
-/// The groups come in the order of their first node.
 pub fn group(nodes: &[Node]) -> Vec<Group> {
     group_with_linked(nodes).1
 }
 
-/// Finds the group for `key`: prefers a group whose linked nodes belong to `key`, and falls back to a group whose pre-`linked` nodes belong to `key` when a subject mismatch cut the reference.
 pub fn find_group<'a>(
     groups: &'a [Group],
     raw_nodes: &[Node],
@@ -188,18 +172,16 @@ pub fn find_group<'a>(
         })
 }
 
-/// Whether `id` can be a key: printable ASCII with no space, and no longer than a line. Anything else is not used as a Message-ID,
-/// so a key can always be written in an IMAP search as it is, between quotes.
+/// Anything else is not used as a Message-ID, so a key can always be written in an IMAP search as it is, between quotes.
 pub fn valid_key(id: &str) -> bool {
     !id.is_empty() && id.len() <= MAX_KEY && id.bytes().all(|b| b.is_ascii_graphic())
 }
 
-/// The ID the screen is given for the thread of `key`: its hexadecimal form, which has no character to be escaped anywhere.
+/// Its hexadecimal form has no character to be escaped anywhere.
 pub fn thread_id(key: &str) -> String {
     key.bytes().map(|b| format!("{b:02x}")).collect()
 }
 
-/// The key of a thread ID the screen sent back; `None` when it is not one `thread_id` made.
 pub fn key_of(id: &str) -> Option<String> {
     if !id.len().is_multiple_of(2)
         || id.len() > MAX_KEY * 2
@@ -215,12 +197,10 @@ pub fn key_of(id: &str) -> Option<String> {
     String::from_utf8(bytes).ok().filter(|k| valid_key(k))
 }
 
-/// The key of a mail that has no Message-ID: where it is. Its thread is that mail alone.
 pub fn made_up_key(folder: &str, validity: u32, uid: u32) -> String {
     format!("uid:{folder}:{validity}:{uid}")
 }
 
-/// The folder tag, the UIDVALIDITY and the UID of a key `made_up_key` made.
 pub fn made_up_parts(key: &str) -> Option<(&str, u32, u32)> {
     let mut parts = key.strip_prefix("uid:")?.split(':');
     let (folder, validity, uid) = (parts.next()?, parts.next()?, parts.next()?);
@@ -278,7 +258,6 @@ mod tests {
 
     #[test]
     fn a_mail_with_only_an_in_reply_to_joins_the_mail_it_answers() {
-        // The parent is in the list; the reply names only it.
         let nodes = [node("p", &[], 10), node("r", &["p"], 20)];
         assert_eq!(group(&nodes).len(), 1);
     }
@@ -293,7 +272,6 @@ mod tests {
 
     #[test]
     fn a_chain_that_one_mail_bridges_is_one_thread() {
-        // d names c only, and c names a: the thread is a, c, d, though d never names a.
         let nodes = [
             node("a", &[], 10),
             node("d", &["c"], 40),
@@ -343,7 +321,6 @@ mod tests {
 
     #[test]
     fn a_mail_that_names_a_known_message_id_under_another_subject_is_not_in_that_thread() {
-        // y names the Message-ID of a, and nothing else joins them: y has a thread of its own, and its key is not a's.
         let nodes = [
             about("Plan", node("a", &[], 10)),
             about("Re: Plan", node("b", &["a"], 20)),
@@ -363,13 +340,11 @@ mod tests {
                 }
             ]
         );
-        // The same when the outsider's mail comes first.
         let nodes = [
             about("Hello", node("y", &["a"], 5)),
             about("Plan", node("a", &[], 10)),
         ];
         assert_eq!(group(&nodes).len(), 2);
-        // What the References of each node come to: y's is empty, so a search that names a does not take y as belonging to it.
         let (kept, _) = group_with_linked(&nodes);
         assert!(kept[0].refs.is_empty() && !kept[0].belongs_to("a"));
     }
@@ -419,7 +394,6 @@ mod tests {
         ] {
             assert_eq!(key_of(bad), None, "{bad:?}");
         }
-        // A quote, a backslash and a space never get through: a key goes into an IMAP search between quotes.
         assert_eq!(key_of(&thread_id("a b")), None);
         assert!(valid_key("a\"b\\c@x"));
         assert!(!valid_key("a\nb") && !valid_key("é@x") && !valid_key(""));
@@ -434,15 +408,11 @@ mod tests {
         ];
         let (linked_nodes, groups) = group_with_linked(&raw);
         assert_eq!(groups.len(), 2);
-        // When the parent group that actually owns `root@x` is present, it is preferred.
         let found = find_group(&groups, &raw, &linked_nodes, "root@x").unwrap();
         assert_eq!(found.members, vec![0]);
-        // When only the child group whose reference was cut by a subject mismatch is considered,
-        // fallback still finds it through the pre-linked reference.
         let child_only = &groups[1..];
         let fallback = find_group(child_only, &raw, &linked_nodes, "root@x").unwrap();
         assert_eq!(fallback.members, vec![1, 2]);
-        // An unrelated key still finds nothing.
         assert!(find_group(&groups, &raw, &linked_nodes, "other@x").is_none());
     }
 
