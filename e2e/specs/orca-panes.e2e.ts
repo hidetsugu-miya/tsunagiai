@@ -2343,24 +2343,41 @@ describe("orca: the label of a project (A-56)", () => {
       await waitForCount(POP, 0);
     });
 
-    it("keeps the focus on a project's edit button when the list is drawn again", async () => {
+    it("puts the focus on a project's new edit button when the list is drawn again", async () => {
       await openStopped(orcaOverview([], trees(), studioOnly), {}, 2);
       await waitForCalls("orca_stream_open");
-      // The E2E app has no focus and the button is hidden until it has one: show it for the moment of the focus, as the keyboard does.
+      // The E2E app has no window focus, so :focus-visible does not apply and the button would be hidden (and lose the focus) once the inline visibility is gone: keep the old button visible while it holds the focus, and record the calls of focus() of the page.
       await browser.execute(() => {
+        const w = window as unknown as { __oldButton: HTMLElement; __focusCalls: { project: string | null; connected: boolean; replaced: boolean; inline: string }[]; __focus: HTMLElement["focus"] };
         const button = document.querySelector<HTMLElement>('#orca-stopped-feed .orca-label-edit[data-label-project="proj_studio-2"]')!;
         button.style.visibility = "visible";
         button.focus();
-        button.style.removeProperty("visibility");
-        (window as unknown as { __oldButton: HTMLElement }).__oldButton = button;
+        w.__oldButton = button;
+        w.__focusCalls = [];
+        w.__focus = HTMLElement.prototype.focus;
+        const original = w.__focus;
+        HTMLElement.prototype.focus = function (this: HTMLElement, ...args: Parameters<HTMLElement["focus"]>) {
+          w.__focusCalls.push({ project: this.dataset.labelProject ?? null, connected: this.isConnected, replaced: this !== w.__oldButton, inline: this.style.visibility });
+          return original.apply(this, args);
+        };
       });
-      await sendStream(streamList([], [orcaWorktree("studio-1", "main"), orcaWorktree("studio-2", "feat/x")]));
-      await browser.waitUntil(async () => (await textsOf("#orca-stopped-feed .orca-worktree-branch")).includes("feat/x"), { timeoutMsg: "the list was not drawn again" });
-      const focus = await browser.execute(() => {
-        const active = document.activeElement as HTMLElement | null;
-        return { project: active?.dataset.labelProject ?? null, connected: active?.isConnected ?? false, replaced: active !== (window as unknown as { __oldButton: HTMLElement }).__oldButton, inline: active?.style.visibility ?? null };
-      });
-      expect(focus).toEqual({ project: "proj_studio-2", connected: true, replaced: true, inline: "" });
+      try {
+        await sendStream(streamList([], [orcaWorktree("studio-1", "main"), orcaWorktree("studio-2", "feat/x")]));
+        await browser.waitUntil(async () => (await textsOf("#orca-stopped-feed .orca-worktree-branch")).includes("feat/x"), { timeoutMsg: "the list was not drawn again" });
+        const result = await browser.execute(() => {
+          const w = window as unknown as { __focusCalls: { project: string | null; connected: boolean; replaced: boolean; inline: string }[] };
+          const button = document.querySelector<HTMLElement>('#orca-stopped-feed .orca-label-edit[data-label-project="proj_studio-2"]')!;
+          return { calls: w.__focusCalls.filter((c) => c.project === "proj_studio-2" && c.connected && c.replaced), inline: button.style.visibility };
+        });
+        // The new button had the focus called, while it was shown, and was given back to the stylesheet after.
+        expect(result.calls).toEqual([{ project: "proj_studio-2", connected: true, replaced: true, inline: "visible" }]);
+        expect(result.inline).toBe("");
+      } finally {
+        await browser.execute(() => {
+          const w = window as unknown as { __focus: HTMLElement["focus"] };
+          HTMLElement.prototype.focus = w.__focus;
+        });
+      }
     });
 
     it("draws a label again when the labels change", async () => {
