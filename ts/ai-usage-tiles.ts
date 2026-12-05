@@ -8,7 +8,7 @@ import type { SessionUsage } from "./bindings/SessionUsage";
 import { getClaude } from "./claude.js";
 import { $, el, span, tag } from "./dom.js";
 import { periodMs } from "./e2e-timers.js";
-import { AGENT_SVG, CLAUDE_SVG } from "./icons.js";
+import { AGENT_SVG, CLAUDE_SVG, GAUGE_SVG } from "./icons.js";
 import { invoke } from "./ipc.js";
 import { setScreen } from "./nav.js";
 
@@ -70,7 +70,7 @@ export async function refreshAiUsage() {
 interface Shown {
   key: string;
   kind: "claude" | "antigravity";
-  // The tile's name: the profiles, else the address (an account that only `~/.claude` holds has no profile name), and "Antigravity".
+  // The tile's name: the address of a Claude account, and "Antigravity".
   name: string;
   email: string;
   plan: string | null;
@@ -86,7 +86,7 @@ const claudeShown = (a: MergedClaudeAccount): Shown => ({
   ...a,
   key: `claude:${a.accountUuid}`,
   kind: "claude",
-  name: a.profiles.length ? a.profiles.join("・") : a.email,
+  name: a.email,
   session: a.session ?? null,
   dayBudget: a.dayBudget ?? null,
 });
@@ -121,6 +121,13 @@ export function syncOrcaDock() {
   dock.hidden = ![...dock.children].some((child) => !(child as HTMLElement).hidden);
 }
 
+// A line under the address: the label, the date or time (empty for none), and the percentage (`pctClass` starts with a space).
+function subOf(label: string, when: string, pct: string, pctClass: string) {
+  const sub = el("ai-sub");
+  sub.append(span("ai-sub-label", label), span("ai-reset", when), span(`ai-pct${pctClass}`, pct));
+  return sub;
+}
+
 function tileOf(s: Shown) {
   const tile = tag("button", "ai-tile");
   const login = isLoggedIn(s);
@@ -138,32 +145,22 @@ function tileOf(s: Shown) {
   name.append(span("ai-name-text", s.name));
   if (login) name.append(tag("i", "ai-login"));
   const row = el("ai-row");
-  row.append(icon, name, span(`ai-pct${hot(s.usedPercent)}`, `${s.usedPercent}%`), span("ai-reset", formatReset(s.resetsAt)));
+  row.append(icon, name);
+  // Antigravity has the Week alone, so it stays one line in the columns of the lines under a Claude row (date, then percentage).
+  if (s.kind === "antigravity") row.append(span("ai-reset", formatReset(s.resetsAt)), span(`ai-pct${hot(s.usedPercent)}`, `${s.usedPercent}%`));
   tile.append(row);
-  if (s.session) {
-    const sub = el("ai-sub");
-    sub.append(
-      span("ai-sub-label", "5時間"),
-      span(`ai-pct${hot(s.session.usedPercent)}`, `${s.session.usedPercent}%`),
-      span("ai-reset", formatTime(s.session.resetsAt)),
-    );
-    tile.append(sub);
-  }
-  if (s.dayBudget) {
-    const sub = el("ai-sub");
-    const reset = span("ai-reset", "");
-    if (s.dayBudget.reserve != null) {
-      reset.append(
-        "予備 ",
-        span(s.dayBudget.reserveLevel ? `ai-reserve ai-level-${s.dayBudget.reserveLevel}` : "ai-reserve", `${s.dayBudget.reserve}%`),
-      );
+  if (s.kind === "claude") {
+    if (s.profiles.length) {
+      const chips = el("ai-profiles");
+      chips.append(...s.profiles.map((p) => span("ai-profile", p)));
+      tile.append(chips);
     }
-    sub.append(
-      span("ai-sub-label", "今日"),
-      span(`ai-pct ai-level-${s.dayBudget.todayLevel}`, `${s.dayBudget.today}%`),
-      reset,
-    );
-    tile.append(sub);
+    tile.append(subOf("Week", formatReset(s.resetsAt), `${s.usedPercent}%`, hot(s.usedPercent)));
+    if (s.session) tile.append(subOf("5hour", formatTime(s.session.resetsAt), `${s.session.usedPercent}%`, hot(s.session.usedPercent)));
+    if (s.dayBudget) {
+      tile.append(subOf("Today", "", `${s.dayBudget.today}%`, ` ai-level-${s.dayBudget.todayLevel}`));
+      if (s.dayBudget.reserve != null) tile.append(subOf("Budget", "", `${s.dayBudget.reserve}%`, s.dayBudget.reserveLevel ? ` ai-level-${s.dayBudget.reserveLevel}` : ""));
+    }
   }
   tile.onclick = () => (openKey === s.key ? closeUsagePopup() : openPopup(s.key));
   return tile;
@@ -178,7 +175,7 @@ function drawTiles(shown: Shown[]) {
     return;
   }
   const head = tag("h2", "orca-dock-head");
-  head.innerHTML = AGENT_SVG;
+  head.innerHTML = GAUGE_SVG;
   head.append("AI 使用量");
   box.replaceChildren(head, ...shown.map(tileOf));
   syncOrcaDock();
@@ -203,18 +200,18 @@ function popupOf(s: Shown) {
     ? (() => {
         const val = span("popup-kv-val", "");
         val.append(tag("b", hot(s.session.usedPercent).trim(), `${s.session.usedPercent}%`), span("popup-kv-reset", `${formatTime(s.session.resetsAt)} まで`));
-        return [kv("5時間", val)];
+        return [kv("5hour", val)];
       })()
     : [];
   const dayBudgetRows = s.dayBudget
     ? (() => {
         const todayVal = span("popup-kv-val", "");
         todayVal.append(tag("b", `ai-level-${s.dayBudget.todayLevel}`, `${s.dayBudget.today}%`));
-        const list = [kv("今日", todayVal)];
+        const list = [kv("Today", todayVal)];
         if (s.dayBudget.reserve != null) {
           const reserveVal = span("popup-kv-val", "");
           reserveVal.append(tag("b", s.dayBudget.reserveLevel ? `ai-level-${s.dayBudget.reserveLevel}` : "", `${s.dayBudget.reserve}%`));
-          list.push(kv("予備", reserveVal));
+          list.push(kv("Budget", reserveVal));
         }
         return list;
       })()
