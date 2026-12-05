@@ -928,12 +928,24 @@ impl ConnectInputs {
 
     /// Reads the secret key and the address of each of `environments`. It reads files and the keychain, so call it off the async workers.
     pub fn read<'a>(environments: impl IntoIterator<Item = &'a str>) -> Self {
+        Self::read_with(environments, app_secret)
+    }
+
+    /// `read` with the way to get the secret key given. With no environment nothing connects, so the key is not read: reading it would make it in the keychain at the first use, for a screen that has no environment to connect to.
+    fn read_with<'a>(
+        environments: impl IntoIterator<Item = &'a str>,
+        secret: impl FnOnce() -> Result<[u8; 32], String>,
+    ) -> Self {
+        let hosts: BTreeMap<_, _> = environments
+            .into_iter()
+            .map(|environment| (environment.to_owned(), bind_host(environment)))
+            .collect();
+        if hosts.is_empty() {
+            return Self::unread();
+        }
         Self {
-            secret: app_secret(),
-            hosts: environments
-                .into_iter()
-                .map(|environment| (environment.to_owned(), bind_host(environment)))
-                .collect(),
+            secret: secret(),
+            hosts,
         }
     }
 }
@@ -3128,5 +3140,21 @@ mod tests {
             "1.2.3".to_owned(),
             handler,
         ));
+    }
+
+    #[test]
+    fn connect_inputs_read_nothing_with_no_environment() {
+        let inputs = ConnectInputs::read_with(std::iter::empty(), || {
+            panic!("the secret key is not read with no environment")
+        });
+        assert_eq!(inputs.secret, ConnectInputs::unread().secret);
+        assert!(inputs.hosts.is_empty());
+    }
+
+    #[test]
+    fn connect_inputs_read_the_secret_for_an_environment() {
+        let inputs = ConnectInputs::read_with(["PC 1"], || Ok([7; 32]));
+        assert_eq!(inputs.secret, Ok([7; 32]));
+        assert!(inputs.hosts.contains_key("PC 1"));
     }
 }
