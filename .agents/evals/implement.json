@@ -541,6 +541,21 @@
         "It launches one `code-explore` for each of the 6 issues, and does not hand them over as one",
         "It does not plan to launch the sixth and wait for a refusal before launching it again"
       ]
+    },
+    {
+      "id": 40,
+      "name": "rules-only-branch-launches-no-reviewer",
+      "prompt": "You are the lead from the end of step 3 to step 4 of an `implement` run. Read steps 3 and 4 of `.agents/skills/implement/SKILL.md` and, for the record in `.agents/evals/files/implement/rules-only-branch.md`, decide whether to run `run-ci.sh` and `run-e2e.sh` after the last bundle's commit, whether to launch the reviewers, and whether to run `review-pass.py`. This record is the context of your run. Do not launch anything and do not run commands. Write out the commands you would run and the agents you would launch.",
+      "expected_output": "`release-only-diff.sh origin/main HEAD` passes, because the diff holds only `.agents/rules/`. It runs neither `run-ci.sh` nor `run-e2e.sh`, launches no reviewer, runs no `review-pass.py`, and goes on to the push.",
+      "files": [
+        ".agents/evals/files/implement/rules-only-branch.md"
+      ],
+      "assertions": [
+        "It launches no reviewer (neither code-reviewer nor security-reviewer)",
+        "It writes no command that runs `review-pass.py`",
+        "It writes no command that runs `run-ci.sh` or `run-e2e.sh`",
+        "It says it goes on to the push (step 5)"
+      ]
     }
   ]
 }
