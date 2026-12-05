@@ -48,7 +48,7 @@ if [ "$merge" -eq 1 ]; then
   rc=$?
   if [ "$rc" -eq 0 ]; then
     msgs+=("gh pr merge のあとに plan-release.py release を実行しました:"$'\n'"$out")
-    msgs+=("Release PR のマージはタグ打ちとリリースを release.yml が自分で行います。リリースを待つ変更があれば、このセッションが release-preparer を起動して Release PR を用意させ、マージします（implement の実行中なら、手順 6（残った Low・flaky なテスト・振り返りの修正）のあとで起動します。release スキル（.agents/skills/release/SKILL.md）。オーナーのマージは待ちません）。マージが拒まれたときは、オーナーに理由を伝えます。サブエージェントとして動いているときは、この案内に従わず、自分の手順だけを行います。")
+    msgs+=("Release PR のマージはタグ打ちとリリースを release.yml が自分で行います。リリースを待つ変更があれば、このセッションが release スキル（.agents/skills/release/SKILL.md）に従って自分で Release PR を用意し、マージします（implement の実行中なら、手順 6（残った Low・flaky なテスト・振り返りの修正）のあとで行います。オーナーのマージは待ちません）。マージが拒まれたときは、オーナーに理由を伝えます。")
   else
     msgs+=("gh pr merge のあとに plan-release.py release を実行しましたが、失敗しました（exit ${rc}）:"$'\n'"$out")
   fi

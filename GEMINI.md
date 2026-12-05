@@ -13,7 +13,6 @@
 - Antigravity does not read `model:` in the frontmatter of `.agents/agents/*.md`, so the parent agent gives `Model` (`flash_lite`, `flash`, `pro` or `inherit`) explicitly when it calls `invoke_subagent`.
 - What to give when launching `.agents/agents/*.md`:
   - Light matching or watching: `Model: "flash"` (`"flash_lite"` for fixed polling only)
-  - `release-preparer` (like `sonnet`): `Model: "flash"`
   - `code-reviewer`, `security-reviewer` and the scouts (like `opus`): `Model: "inherit"` or `"pro"`
 
 ## Always make an issue before implementing
