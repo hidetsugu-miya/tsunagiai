@@ -154,7 +154,13 @@ async fn reply_headers(address: &str, id: &str) -> Result<Option<ReplyHeaders>, 
     };
     let read = tokio::time::timeout(
         READ_TIMEOUT,
-        thread_mails_in(&mut session, &key, &[Folder::Inbox, Folder::Sent], HEADERS),
+        thread_mails_in(
+            &mut session,
+            &key,
+            &[Folder::Inbox, Folder::Sent],
+            HEADERS,
+            &mut None,
+        ),
     )
     .await;
     close(session).await;

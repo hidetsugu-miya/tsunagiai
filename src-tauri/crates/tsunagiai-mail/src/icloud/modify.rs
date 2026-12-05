@@ -59,7 +59,7 @@ async fn thread_uids<S: Io>(
     key: &str,
     folder: Folder,
 ) -> Result<Vec<u32>, String> {
-    let mails = thread_mails_in(session, key, &[folder], HEADERS).await?;
+    let mails = thread_mails_in(session, key, &[folder], HEADERS, &mut None).await?;
     let mut uids = with_thread(key, &mails, |_, members| {
         members
             .iter()

@@ -10,7 +10,8 @@ use mail_parser::MessageParser;
 use super::{
     message::{thread_item, Folder, Mail},
     read::{
-        self, failed, fetch, nodes_of, thread_mails_in, uid_set, with_threads, Io, HEADERS, ROW,
+        self, failed, fetch, nodes_of, thread_mails_in, uid_set, with_threads, Io, ScanCache,
+        HEADERS, ROW,
     },
     threading::{thread_id, Node},
 };
@@ -141,8 +142,17 @@ async fn rows<S: Io>(
     }
     // By thread ID: two changed mails may name different roots of one thread.
     let mut found: BTreeMap<String, Option<ThreadItem>> = BTreeMap::new();
+    // Threads of one round that fall back to the header scan read the same newest mails, so the scan is kept for the round.
+    let mut scanned: ScanCache = None;
     for key in keys {
-        let mails = thread_mails_in(session, &key, &[Folder::Inbox, Folder::Sent], ROW).await?;
+        let mails = thread_mails_in(
+            session,
+            &key,
+            &[Folder::Inbox, Folder::Sent],
+            ROW,
+            &mut scanned,
+        )
+        .await?;
         // The thread the key names, and the thread of each changed mail: a mail that names the key under another subject is a thread of its own.
         let wanted = |m: &Mail, n: &Node| {
             n.belongs_to(&key) || (m.raw.folder == Folder::Inbox && changed.contains(&m.raw.uid))
