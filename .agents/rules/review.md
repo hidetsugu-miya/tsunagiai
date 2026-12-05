@@ -24,7 +24,7 @@ Bad:  launch a reviewer only to check that a fix of a merged version's Lows stay
 ### Start E2E and the reviewers together on the HEAD to be reviewed, and run review-pass.py when both are back
 
 Start `.agents/tools/run-e2e.sh` (in the background; `e2e.md`) and the reviewers in the same message, and run `review-pass.py` only when both have come back (at the owner's instruction, 2026-11-12; #485. It replaces "E2E passes before the reviewers start", under which the reviewers waited for E2E).
-E2E runs on the HEAD of every branch (at the owner's instruction, 2026-11-21; #1207. It undoes #1023 of 2026-11-19, which ran E2E once, when the Release PR was prepared), except one where `.agents/tools/check-records.sh` passes: its diff holds only files that no static check or E2E reads (`testing.md`), so run neither `run-e2e.sh` nor `run-ci.sh`, start the reviewers alone, and run `review-pass.py` when they are back. The review is never exempt this way (at the owner's instruction, 2026-11-27; #1502).
+E2E runs on the HEAD of every branch (at the owner's instruction, 2026-11-21; #1207. It undoes #1023 of 2026-11-19, which ran E2E once, when the Release PR was prepared), except one where `.agents/tools/check-records.sh` passes: its diff holds only files that no static check or E2E reads (`testing.md`), so run neither `run-e2e.sh` nor `run-ci.sh`, start the reviewers alone, and run `review-pass.py` when they are back. This check never exempts the review (at the owner's instruction, 2026-11-27; #1502); only a diff of release work and `.agents/rules/` does ("Release-only commits" below).
 After `e2e:build`, `run-e2e.sh` runs `.agents/tools/run-ci.sh` (static checks and unit tests; it stops at the first failing check) beside the wdio run, unless HEAD already has a passing CI record (`check-ci.sh`), and both write their records as before (#420).
 The CI runs beside E2E and not before it because it never failed in its 113 records since 2026-11-09, so waiting for it only added its time (median 24 seconds) to every HEAD. Measured on 2026-11-14 (#420), a run of E2E took 159 to 161 seconds alone and 159 to 160 seconds with clippy and `cargo test` beside it, with no failure and no `script_timeouts` in either.
 `review-pass.py` checks CI and E2E of HEAD through `check-records.sh` (the records, or the exemption), so do not run it on a HEAD whose CI or E2E failed. In the first round, the reviewers' replies and the CI or E2E failure go straight to the fix.
@@ -35,12 +35,13 @@ A flaky failure is never left as chance (at the owner's instruction, 2026-11-21;
 
 ```text
 Good: commit -> run-e2e.sh (background, with run-ci.sh beside wdio) and the reviewers together -> review-pass.py
-Good: the diff holds only `.agents/rules/` and `requirements/` -> check-records.sh passes -> the reviewers alone, no run-e2e.sh and no run-ci.sh -> review-pass.py
+Good: the diff holds only `.agents/skills/` and `requirements/` -> check-records.sh passes -> the reviewers alone, no run-e2e.sh and no run-ci.sh -> review-pass.py
+Good: the diff holds only `.agents/rules/` -> no reviewer, no run-e2e.sh, no run-ci.sh and no review-pass.py -> push
 Good: E2E fails in the first round -> no review-pass.py -> fix with the reviewers' blocking findings -> run-e2e.sh and code-reviewer together -> review-pass.py
 Good: E2E alone fails, the log shows no defect of the diff, and run-e2e.sh run again with no fix passes (CI is not run again) -> review-pass.py, and the flaky test is filed as an issue
 Bad:  run-ci.sh and then run-e2e.sh, one after the other, on the HEAD to be reviewed
 Bad:  run review-pass.py while run-e2e.sh is still running
-Bad:  check-records.sh passes, so the review is skipped too (it frees CI and E2E only)
+Bad:  check-records.sh passes on a diff of `requirements/`, so the review is skipped too (it frees CI and E2E only; the review is freed only for release work and `.agents/rules/`)
 Bad:  run review-pass.py on a HEAD whose CI or E2E failed
 Bad:  a spec fails once and passes in the next whole run -> it is called chance, and no issue is filed
 ```
@@ -56,7 +57,7 @@ Launch security-reviewer only when the diff touches any of the following.
 - Adding a Tauri command, and validating values received from outside
 
 Launch the chosen reviewers in parallel in a single message, and write in each launch prompt the absolute path of the worktree (`review-pass.py` reads only the logs whose first prompt holds it) and the range. Their replies stay in the subagents' logs, and `review-pass.py` reads them there.
-`pre-git.sh` stops a push with no pass record for HEAD, unless only release work follows a pass record in the range or the base of the range (see "Release-only commits").
+`pre-git.sh` stops a push with no pass record for HEAD, unless only release work and `.agents/rules/` follow a pass record in the range or the base of the range (see "Release-only commits").
 After the pass, the branch goes to main through its pull request (`issues.md`).
 At the owner's instruction (2026-10-29). Running the security review every time produced too many reviews.
 
@@ -221,9 +222,10 @@ Bad:  after a fix of a Low, push with the previous HEAD's CI or E2E record
 
 ### Let a release-only commit keep the pass
 
-The commits of the Release PR make a new HEAD (at the owner's instruction, 2026-11-09; Discussion #293: the source holds no version, so no version line is exempt). They need no review pass record and no review, and no CI or E2E record either, because the diff holds nothing that the static checks or E2E read (at the owner's instruction, 2026-11-18; #931. Before it, the records were needed on that HEAD, because they are per HEAD; `testing.md`).
+The commits of the Release PR make a new HEAD (at the owner's instruction, 2026-11-09; Discussion #293: the source holds no version, so no version line is exempt). They need no review pass record and no review, and no CI or E2E record either, because the diff holds nothing that the static checks or E2E read (at the owner's instruction, 2026-11-18; #931. Before it, the records were needed on that HEAD, because they are per HEAD; `testing.md`). A change to `.agents/rules/` is treated the same way: no review, no pass record, no CI and no E2E (at the owner's instruction, 2026-12-05, who said that a fix of a comment and a change of a rule document need no review). `.agents/skills/` and `.agents/agents/` are not exempt from the review.
 `pre-git.sh` takes, for the review, the newest commit of the push range that has a pass record, or else the base of the range, which already passed this gate when it reached the remote, and runs `.agents/tools/release-only-diff.sh {that commit} HEAD`. A HEAD that has its own pass record needs no such diff. `post-checks.sh` does the same from `origin/main`. CI and E2E go through `check-records.sh` with the same base, and it passes more files than these three (`testing.md`). The diff counts as release-only when it holds only:
 - `README.md`, `CHANGELOG.md` and anything under `docs/`
+- anything under `.agents/rules/` (and `.claude/rules`, which is a symlink to it)
 
 Any other path, or a deleted or missing side, is offending, and the push stops with the paths listed.
 A feature branch that takes in a moved main is not release-only, and it goes through the first round.
@@ -231,6 +233,8 @@ Only `review-pass.py` and `range-check.sh` still write pass records.
 
 ```text
 Good: release/next writes CHANGELOG -> push (the diff is release-only, so no CI, E2E or pass record is asked)
+Good: a branch changes only `.agents/rules/review.md` -> push (no pass record, no CI and no E2E are asked)
+Bad:  a branch changes `.agents/rules/review.md` and `.agents/skills/implement/SKILL.md` -> push without a review (the skill is not exempt)
 Bad:  a feature branch merges main with other commits in -> push without a review
 Bad:  release/next also changes a file under `src-tauri/` -> push without run-e2e.sh (the diff is not release-only)
 ```

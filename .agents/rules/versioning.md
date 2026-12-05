@@ -11,6 +11,22 @@ Good: fix: keep the scroll position of the list
 Bad:  update stuff
 ```
 
+### Write why in the body of every commit
+
+The subject says what changed and the diff says how, so the body says why: the fault or the request that made the change, and why this way (at the owner's instruction, 2026-12-05; `explanations.md`).
+The trailers (`Co-Authored-By`) and the version line of a release commit are not a reason.
+A commit of a pull request that carries an issue names it, and the body still says the reason in a sentence.
+
+```text
+Good: fix: name the footer in the comment of orcaShown
+
+      The resources moved from #orca-dock to #orca-footer in #2117, and the
+      comment still named the dock as the place of both.
+Bad:  fix: name the footer in the comment of orcaShown
+
+      Co-Authored-By: ...
+```
+
 ## Tags and version numbers
 
 ### Give each release an annotated tag `v0.{minor}.{patch}`, on the merge commit of the Release PR
