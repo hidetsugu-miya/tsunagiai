@@ -3,7 +3,7 @@
 # 手元の CI と E2E の記録があるときだけ送るので、合格記録を書けるのは review-pass.py と range-check.sh だけで、この役割は変わらない。指摘の中身は送らない。
 # CI と E2E は check-records.sh で確かめる。HEAD の記録があるか、記録のあるコミット（無ければ origin/main）から HEAD までが検査の読まないファイルだけなら通る（#1502）。
 # 後者のとき、e2e の status は送り（ruleset が求める）、description で E2E 不要と分かるようにする。
-# review は、HEAD の合格記録か、origin/main から HEAD までがリリース作業だけ（Release PR）であることで満たす（#931）。
+# review は、HEAD の合格記録か、origin/main から HEAD までがリリース作業とルール文書だけ（Release PR か .agents/rules）であることで満たす（#931、ルール文書は 2026-12-05）。
 # 送ったあと、HEAD のブランチの開いた PR の mergeStateStatus が BLOCKED でなくなるまで待つ（2 秒おき、上限 30 秒）。GitHub が statuses を ruleset に反映する前に、続く gh pr merge が拒まれないようにする（#1416）。
 # 開いた PR がなければ待たず、上限を過ぎても今と同じく終わる。
 # HEAD を push し、PR を作ってから呼ぶ。どのチェックアウトからでもよく、呼んだ場所の HEAD を見る。
@@ -18,7 +18,7 @@ fetch_main() {
   [ -n "$fetched" ] || { git fetch -q origin main || exit 2; fetched=yes; }
 }
 
-# origin/main から HEAD までがリリース作業だけか（Release PR）。
+# origin/main から HEAD までがリリース作業とルール文書だけか（Release PR か .agents/rules）。
 ro=""
 offending=""
 release_only() {
@@ -42,7 +42,7 @@ grep -q '^E2E: 不要' <<< "$records" && e2e_description="not needed: only files
 
 if [ ! -f "$main/.claude/reviews/$sha" ]; then
   release_only || {
-    echo "HEAD ${sha:0:7} に合格記録がなく、origin/main からの差分もリリース作業だけではありません（下が外れたパス）" >&2
+    echo "HEAD ${sha:0:7} に合格記録がなく、origin/main からの差分もリリース作業とルール文書だけではありません（下が外れたパス）" >&2
     echo "$offending" >&2
     exit 1
   }
