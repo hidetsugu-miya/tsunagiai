@@ -20,6 +20,7 @@ import { applyMenu, everyScreenOn, screenOn } from "./menu-state.js";
 import { initSplit } from "./split.js";
 import { initToast, toast } from "./toast.js";
 import { initTooltip } from "./tooltip.js";
+import { onSchemaFailed } from "./database-schema.js";
 import { setCopy, setCsvReport } from "./database-work.js";
 import { closeFile, discardFiles, holdFiles, initOrcaEditor, openFile, refreshEditors, reloadPreview, renameFile, saveFile, setAutosaveMs, setPreviewReplyTarget, showEditors } from "./orca-editor.js";
 import { initFileDrops } from "./orca-attach.js";
@@ -559,7 +560,10 @@ async function init() {
       void invoke("orca_popout_place", { path: place.path, outside: place.outside, line: place.line, character: place.character }).catch(fail);
     },
   });
-  initDatabaseTabs({ lost: (connection, error) => void invoke("orca_popout_lost", { connection, error }).catch(fail) });
+  const lost = (connection: string, error: string) => void invoke("orca_popout_lost", { connection, error }).catch(fail);
+  initDatabaseTabs({ lost });
+  // A read of the tables for the completion of a SQL tab failed (D-6): the screen asks Rust whether it closed the connection, and closes its tabs when it did.
+  onSchemaFailed(lost);
   setCsvReport({ saved: (text) => toast(text), failed: fail });
   setCopy(async (text) => {
     try {

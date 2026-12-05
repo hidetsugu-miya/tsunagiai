@@ -50,6 +50,8 @@ interface WorkTab {
   environment: string | null;
   projectKey: string;
   projectName: string;
+  // The name of a session, which its tab shows above the project's name (A-57).
+  name?: string;
   outside?: boolean;
 }
 
@@ -173,6 +175,7 @@ function workTabs(): WorkTab[] {
         environment: ref.environment,
         projectKey: ref.projectKey,
         projectName: pName,
+        name: r.conversation ?? undefined,
       });
     }
 
@@ -576,7 +579,13 @@ function tabElement(t: WorkTab, selected: boolean, showProject: boolean, dirty: 
   const parts: (HTMLElement | string)[] = [tabIcon(t)];
   if (titleBelow(t, showProject)) {
     btn.title = t.title;
-    parts.push(tag("span", "orca-tab-proj", t.projectName));
+    if (t.name === undefined) parts.push(tag("span", "orca-tab-proj", t.projectName));
+    else {
+      wrap.dataset.named = "true";
+      const stack = tag("span", "orca-tab-stack");
+      stack.append(tag("span", "orca-tab-name", t.name), tag("span", "orca-tab-sub", t.projectName));
+      parts.push(stack);
+    }
   } else parts.push(tag("span", "orca-tab-title", t.title));
   if (dirty.has(t.id)) {
     const dot = tag("span", "orca-tab-dirty");
@@ -614,7 +623,7 @@ function treeModelOf(node: PaneNode, tabs: WorkTab[], focus: string | null): Tre
   const key = JSON.stringify([
     sel?.id ?? null,
     showProject,
-    mine.map((t) => [t.id, t.title, t.status, t.label, t.projectName, dirty.has(t.id)]),
+    mine.map((t) => [t.id, t.title, t.status, t.label, t.projectName, t.name ?? null, dirty.has(t.id)]),
   ]);
   const pane: PaneModel = {
     id: node.id,
@@ -644,7 +653,7 @@ function draw() {
         kind: "pane",
         pane: {
           id: "p1",
-          key: JSON.stringify([tabs[0]?.id ?? null, tabs.map((t) => [t.id, t.title, t.status])]),
+          key: JSON.stringify([tabs[0]?.id ?? null, tabs.map((t) => [t.id, t.title, t.status, t.name ?? null])]),
           tabs: () => tabs.map((t, i) => tabElement(t, i === 0, groupTab!.content.groupName !== null, dirtyIds())),
           title: tabs[0] !== undefined && titleBelow(tabs[0], groupTab!.content.groupName !== null) ? tabs[0].title : "",
           focused: true,

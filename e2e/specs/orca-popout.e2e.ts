@@ -6,8 +6,8 @@ import type { OrcaFileText } from "../../ts/bindings/OrcaFileText";
 import type { OrcaGitChange } from "../../ts/bindings/OrcaGitChange";
 import type { OrcaSaved } from "../../ts/bindings/OrcaSaved";
 import type { PopoutTab } from "../../ts/bindings/PopoutTab";
-import { ANTIGRAVITY, antigravity, beside, CLAUDE, charBoxes, claudeAgent, CONTENT, menuItems, noPane, openOrca, orcaOverview, pickItem, pressPlus, sample, SCRATCHPAD, selectProject, TERMINAL, typeIn, waitForText } from "../orca-support";
-import { account, boot, callsOf, claudeReady, copiedTexts, count, databaseCell, databaseColumn, databaseRecords, databaseSqlResult, databaseStructure, emitEvent, fire, holds, image, jiraBoard, jiraIssue, jiraIssues, jiraSprint, mock, mocks, note, onceId, orcaRow, orcaTerminal, orcaWorktree, PNG, popoutTab, rejects, release, sendPopoutClose, sendPopoutTab, sendPopoutTodoRead, sendTerm, setClock, stubClipboard, textsOf, threadDetail, threadLoaded, timers, todoData, waitForCalls, waitForCount, CARD } from "../support";
+import { ANTIGRAVITY, antigravity, beside, CLAUDE, charBoxes, claudeAgent, CONTENT, menuItems, noPane, openOrca, orcaOverview, pickItem, pressPlus, sample, SCRATCHPAD, selectProject, tabTitles, TERMINAL, typeIn, waitForText, worktrees } from "../orca-support";
+import { account, askScreen, boot, callsOf, claudeReady, copiedTexts, count, databaseCell, databaseColumn, databaseRecords, databaseSqlResult, databaseStructure, emitEvent, fire, holds, image, jiraBoard, jiraIssue, jiraIssues, jiraSprint, mock, mocks, note, onceId, orcaRow, orcaTerminal, orcaWorktree, PNG, popoutTab, rejects, release, sendPopoutClose, sendPopoutTab, sendPopoutTodoRead, sendTerm, setClock, stubClipboard, textsOf, threadDetail, threadLoaded, timers, todoData, waitForCalls, waitForCount, CARD } from "../support";
 
 type Bridge = { __TAURI_INTERNALS__: { invoke: (command: string, args: object) => Promise<unknown> }; __TAURI__: { core: { Channel: new () => object } } };
 type RealSlot = { done: boolean; value?: unknown };
@@ -765,6 +765,11 @@ describe("orca: the window of a tab (A-46)", () => {
       expect(await waitForCalls("orca_popout_lost")).toEqual([{ connection: "p1", error: "接続が切れました" }]);
     });
 
+    it("tells Rust which connection was lost, with Rust's words, when the read of the tables for the completion of the SQL tab fails (D-6)", async () => {
+      await openWindow({ ...orders, title: "SQL · shop · Example direct", content: { ...content, table: null, tab: "sql", page: 0 } }, { database_schema: rejects("接続が切れました"), orca_popout_lost: null });
+      expect(await waitForCalls("orca_popout_lost")).toEqual([{ connection: "p1", error: "接続が切れました" }]);
+    });
+
     it("copies the list that is shown to the clipboard as Rust made its text, and shows no failure", async () => {
       await openWindow(orders, { database_records: records });
       await waitForCount(".orca-database-tab .database-grid", 1);
@@ -1409,6 +1414,18 @@ describe("orca: the window of a tab (A-46)", () => {
       expect(await waitForCalls(restore)).toHaveLength(1);
     });
 
+    it("names the session above its project in a group tab when the row has a conversation name (A-57)", async () => {
+      await openWindow(groupPopout(), {
+        ...claudeFixtures(),
+        orca_overview: orcaOverview([orcaRow("example-app", "main", "Build feature", { paneKey: "pane_1", handle: "term_1", conversation: "impl-api-server" })], [orcaWorktree("example-app", "main")]),
+      });
+      await waitForCount("#popout-group .orca-tab", 1);
+      expect(await textsOf("#popout-group .orca-tab[data-named] .orca-tab-name")).toEqual(["impl-api-server"]);
+      expect(await textsOf("#popout-group .orca-tab[data-named] .orca-tab-sub")).toEqual(["example-app"]);
+      expect(await count("#popout-group .orca-tab-proj")).toBe(0);
+      await expect($("#popout-group .orca-tab-btn")).toHaveAttribute("title", "Build feature");
+    });
+
     it("streams the terminal of a place that streams, as the work pane does (#2004)", async () => {
       await openWindow(groupWith([null]), claudeFixtures());
       const [shown] = (await waitForCalls("orca_stream_terminal")) as { environment: string | null; handle: string }[];
@@ -1783,5 +1800,92 @@ describe("orca: the window of a tab (A-46)", () => {
       expect(await real("orca_popout_open", { tab: groupPopout({ content: { kind: "group", groupId: "group:feature-dev", groupName: "feature-dev", projects: [], streamed: [] } }) })).toEqual({ refused: "グループのプロジェクトが正しくありません" });
       expect(await real("orca_popout_open", { tab: groupPopout({ tab: "group:mismatch" }) })).toEqual({ refused: "グループのタブが正しくありません" });
     });
+  });
+});
+
+// A-46, A-45: a way of opening a file that names no terminal (a file: link in a terminal) brings the window of a file tab that is in a window to the front and leaves the window's reply terminal as it is; a request that names one (preview_open) updates it and reloads the preview (#1873). The screen of the main window is checked, with the window mocked.
+describe("orca: a file of a window opened again from a terminal link (A-46)", () => {
+  const WORKTREE = "/work/example-app";
+  const FILE = "src/main.rs";
+  const tab = "file:1";
+  const osc8 = (uri: string, word: string) => `\x1b]8;;${uri}\x1b\\${word}\x1b]8;;\x1b\\`;
+  const page: OrcaFileText = { content: "fn main() {}\n", crlf: false, signature: "sig-1", language: "rust" };
+  const shownBox = ".orca-term .orca-term-box:not([hidden])";
+  const screenOf = () => $(`${shownBox} .xterm-rows`).getText();
+  const aim = (needle: string) =>
+    browser.execute(
+      (selector, text) => {
+        const walker = document.createTreeWalker(document.querySelector(`${selector} .xterm-rows`)!, NodeFilter.SHOW_TEXT);
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+          const at = node.textContent!.indexOf(text);
+          if (at < 0) continue;
+          const range = document.createRange();
+          range.setStart(node, at);
+          range.setEnd(node, at + text.length);
+          const box = range.getBoundingClientRect();
+          return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+        }
+        throw new Error(`no "${text}" on the screen`);
+      },
+      shownBox,
+      needle,
+    );
+  const mouse = (type: "mousemove" | "mousedown" | "mouseup", at: { x: number; y: number }, init: MouseEventInit) =>
+    browser.execute(
+      (selector, t, point, extra) => {
+        document.querySelector(`${selector} .xterm-screen`)!.dispatchEvent(new MouseEvent(t, { clientX: point.x, clientY: point.y, button: 0, bubbles: true, cancelable: true, ...extra }));
+      },
+      shownBox,
+      type,
+      at,
+      init,
+    );
+  async function clickOn(needle: string, init: MouseEventInit = {}) {
+    const at = await aim(needle);
+    await mouse("mousemove", at, init);
+    // The link is found after the pointer moved over it, and the terminal then shows its address as the title.
+    await browser.waitUntil(async () => (await browser.execute((selector) => document.querySelector(selector)!.getAttribute("title") ?? "", shownBox)) !== "", { timeoutMsg: "the link was never found" });
+    await mouse("mousedown", at, init);
+    await mouse("mouseup", at, init);
+  }
+  const rightClick = (id: string) =>
+    browser.execute(
+      (target, once) => {
+        if (!window.__e2e_once__(once)) return;
+        document.querySelector(`[data-tab="${target}"]`)!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 }));
+      },
+      id,
+      onceId(),
+    );
+
+  // The file is open as a tab asked for by a Claude Code (with the terminal term_abc), and the tab is in a window.
+  async function inWindow() {
+    await openOrca(orcaOverview(sample(), worktrees()), { orca_files_list: { entries: [], total: 0 }, orca_files_ignored: [], orca_file_read: page, orca_file_preview_url: "http://127.0.0.1:12345/tok/src/main.rs", orca_preview_check: null });
+    await mock("orca_terminal_read", ["$ open", osc8(`file://${WORKTREE}/${FILE}`, "mainlink")]);
+    await selectProject("example-app");
+    expect(await askScreen("write", "preview-open", { path: WORKTREE, relative: FILE, terminal: "term_abc" })).toEqual({ ok: true });
+    await browser.waitUntil(async () => (await tabTitles()).includes("main.rs"), { timeoutMsg: "the file tab never appeared" });
+    await rightClick(tab);
+    await pickItem("別ウィンドウで開く");
+    await waitForCalls("orca_popout_open");
+    await browser.waitUntil(async () => !(await tabTitles()).includes("main.rs"), { timeoutMsg: "the tab never left the strip" });
+  }
+
+  it("brings the window to the front and leaves its reply terminal alone when the file: link of the file is ⌘+clicked in a terminal", async () => {
+    await inWindow();
+    await browser.waitUntil(async () => (await screenOf()).includes("mainlink"), { timeoutMsg: "the screen never showed" });
+    await mock("orca_link_relative", FILE);
+    await clickOn("mainlink", { metaKey: true });
+    expect(await waitForCalls("orca_popout_focus")).toEqual([{ tab }]);
+    expect(await callsOf("orca_popout_reload_preview")).toEqual([]);
+    expect(await callsOf("orca_popout_open")).toHaveLength(1);
+    expect(await tabTitles()).not.toContain("main.rs");
+  });
+
+  it("updates the reply terminal of the window, reloads the preview and brings it to the front when preview_open names a terminal (#1541)", async () => {
+    await inWindow();
+    expect(await askScreen("write", "preview-open", { path: WORKTREE, relative: FILE, terminal: "term_next" })).toEqual({ ok: true });
+    expect(await waitForCalls("orca_popout_reload_preview")).toEqual([{ tab, replyTerminal: "term_next" }]);
+    expect(await waitForCalls("orca_popout_focus")).toEqual([{ tab }]);
   });
 });
