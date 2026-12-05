@@ -1,7 +1,7 @@
 //! A-36 (#731): how the tools of `tsunagiai-mcp` read and write the fields a screen of the app holds (the text typed and not yet saved or sent), and how the app is told that something changed.
 //!
 //! The app opens one Unix domain socket, `screen-bridge.sock`, in its config folder (mode 0600, a stale file of an earlier start removed first). A client connects for one call: it sends one line of JSON (a `Request`) and reads one line (a `ScreenAnswer`).
-//! `read` and `write` name a target (a screen's set of fields, registered in `ts/screen-bridge.ts` and listed in `RULES.targets`): the app passes them to the screen as the event `screen-bridge-ask` and waits for the screen to answer through the command `screen_bridge_answer` (the value the screen holds now). `changed` tells the screens that something changed (the event `screen-bridge-changed`), and waits for nobody. `db_query` (D-11, #1729) asks no screen: Rust answers it with `database::query::run`, and its client waits longer (`DB_QUERY_TIMEOUT`). `teammate_start` (A-59, #1939) asks no screen either: Rust checks it and starts Claude in a project (`teammate::start_here`), and its client waits `TEAMMATE_TIMEOUT`. `teammate_stop` (A-59, #1995) asks no screen: Rust closes a teammate that the app started (`teammate::stop_here`), and its client waits `TEAMMATE_TIMEOUT` too. `teammate_send` and `teammate_check` (A-59, #2003) ask no screen: Rust sends a message to an Antigravity teammate that the app started (`teammate::send_here`) and reads the messages that wait for the calling terminal (`teammate::check_here`), and their client waits `TEAMMATE_TIMEOUT`. `teammate_status` (A-59, #2030) asks no screen either: Rust reads the state and the screen of a teammate that the app started (`teammate::status_here`), and its client waits `TEAMMATE_TIMEOUT` too.
+//! `read` and `write` name a target (a screen's set of fields, registered in `ts/screen-bridge.ts` and listed in `RULES.targets`): the app passes them to the screen as the event `screen-bridge-ask` and waits for the screen to answer through the command `screen_bridge_answer` (the value the screen holds now). `changed` tells the screens that something changed (the event `screen-bridge-changed`), and waits for nobody. `db_query` (D-11, #1729) asks no screen: Rust answers it with `database::query::run`, and its client waits longer (`DB_QUERY_TIMEOUT`). `teammate_start` (A-59, #1939) asks no screen either: Rust checks it and starts Claude in a project (`teammate::start_here`), and its client waits `TEAMMATE_TIMEOUT`. `teammate_stop` (A-59, #1995) asks no screen: Rust closes a teammate that the app started (`teammate::stop_here`), and its client waits `TEAMMATE_TIMEOUT` too. `teammate_send` and `teammate_check` (A-59, #2003) ask no screen: Rust sends a message to an Antigravity teammate that the app started (`teammate::send_here`) and reads the messages that wait for the calling terminal (`teammate::check_here`), and their client waits `TEAMMATE_TIMEOUT`. `teammate_status` (A-59, #2030) asks no screen either: Rust reads the state and the screen of a teammate that the app started (`teammate::status_here`), and its client waits `TEAMMATE_TIMEOUT` too. `teammate_folder` and `teammate_folder_remove` (A-59, #2032) ask no screen: Rust makes and removes the folders that `teammate-folders.json` records (`teammate::folder_here`, `teammate::folder_remove_here`), and their client waits `TEAMMATE_TIMEOUT`.
 //! Every request is checked here (`check`: the name of the target, of each field, and the length of each text) before the screen is asked, and the client checks it too before it connects.
 
 use std::{
@@ -147,6 +147,17 @@ pub enum Request {
     TeammateCheck { caller_terminal: String },
     /// Reads the state of the teammate `terminal` that the app started on this Mac and the end of its screen (A-59, #2030): no screen is asked, Rust reads it (`teammate::status_here`); the answer's one field `result` is the JSON of `teammate::Status`.
     TeammateStatus { terminal: String },
+    /// Makes a folder (a worktree) of the repository `project` on this Mac under `name` and records it, or gives back the one recorded under that name (A-59, #2032): no screen is asked, Rust makes it (`teammate::folder_here`); the answer's one field `result` is the JSON of `teammate::FolderAnswer`.
+    TeammateFolder {
+        project: String,
+        name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        branch: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        base: Option<String>,
+    },
+    /// Removes the folder recorded under `name` (A-59, #2032): no screen is asked, Rust removes it (`teammate::folder_remove_here`) only when it was recorded; the answer's one field `result` is the JSON of the `teammate::Folder`.
+    TeammateFolderRemove { name: String },
 }
 
 /// The answer to a `Request`, and the screen's answer to an ask. `fields` is the answer of a read; `error` is Japanese text for the owner or the tool's caller.
@@ -292,6 +303,16 @@ pub fn check(request: &Request, rules: &Rules) -> Result<(), String> {
         Request::TeammateCheck { caller_terminal } => {
             crate::orca_preview::check_terminal(caller_terminal)
         }
+        Request::TeammateFolder {
+            project,
+            name,
+            branch,
+            base,
+        } => crate::teammate::check_folder(project, name, branch.as_deref(), base.as_deref())
+            .map(|_| ()),
+        Request::TeammateFolderRemove { name } => {
+            crate::teammate::check_folder_name(name).map(|_| ())
+        }
         Request::Write { target, fields } => {
             check_listed("画面", target, rules.targets)?;
             // Only the app names the environment of a request to open a preview: it knows it from the connection a push came through (A-45).
@@ -430,7 +451,11 @@ pub async fn handle(
         | Request::TeammateStop { .. }
         | Request::TeammateSend { .. }
         | Request::TeammateCheck { .. }
-        | Request::TeammateStatus { .. } => ScreenAnswer::failed("この要求は画面に取り次げません"),
+        | Request::TeammateStatus { .. }
+        | Request::TeammateFolder { .. }
+        | Request::TeammateFolderRemove { .. } => {
+            ScreenAnswer::failed("この要求は画面に取り次げません")
+        }
     }
 }
 
@@ -499,6 +524,18 @@ pub fn status_answer(result: Result<crate::teammate::Status, String>) -> ScreenA
     }
 }
 
+/// The answer to `teammate_folder` and `teammate_folder_remove`: the JSON of the folder as the field `result`, or the reason.
+pub fn folder_answer<T: Serialize>(result: Result<T, String>) -> ScreenAnswer {
+    match result {
+        Ok(folder) => ScreenAnswer {
+            ok: true,
+            fields: Some(crate::teammate::folder_to_fields(&folder)),
+            error: None,
+        },
+        Err(e) => ScreenAnswer::failed(e),
+    }
+}
+
 /// The answer to `project_group_start`: what was started, what already ran and what failed, as the field `result`, or the reason.
 pub fn group_start_answer(result: Result<crate::teammate::GroupStart, String>) -> ScreenAnswer {
     match result {
@@ -520,7 +557,9 @@ fn call_limit(request: &Request) -> Duration {
         | Request::TeammateStop { .. }
         | Request::TeammateSend { .. }
         | Request::TeammateCheck { .. }
-        | Request::TeammateStatus { .. } => TEAMMATE_TIMEOUT,
+        | Request::TeammateStatus { .. }
+        | Request::TeammateFolder { .. }
+        | Request::TeammateFolderRemove { .. } => TEAMMATE_TIMEOUT,
         _ => CALL_TIMEOUT,
     }
 }
@@ -826,6 +865,29 @@ pub fn start(app: AppHandle, dir: PathBuf) {
                 }
                 if let Request::TeammateStatus { terminal } = &request {
                     return status_answer(crate::teammate::status_here(terminal.clone()).await);
+                }
+                if let Request::TeammateFolder {
+                    project,
+                    name,
+                    branch,
+                    base,
+                } = &request
+                {
+                    return folder_answer(
+                        crate::teammate::folder_here(
+                            dir,
+                            project.clone(),
+                            name.clone(),
+                            branch.clone(),
+                            base.clone(),
+                        )
+                        .await,
+                    );
+                }
+                if let Request::TeammateFolderRemove { name } = &request {
+                    return folder_answer(
+                        crate::teammate::folder_remove_here(dir, name.clone()).await,
+                    );
                 }
                 if let Request::OpenAuthUrl { url } = &request {
                     use tauri_plugin_opener::OpenerExt;
@@ -1635,6 +1697,89 @@ mod tests {
                 .into_result()
                 .unwrap_err(),
             "このチームメイトは、Orca の一覧にありません"
+        );
+    }
+
+    fn folder(project: &str, name: &str, branch: Option<&str>, base: Option<&str>) -> Request {
+        Request::TeammateFolder {
+            project: project.into(),
+            name: name.into(),
+            branch: branch.map(str::to_owned),
+            base: base.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn a_teammate_folder_is_one_json_object_and_is_checked_first() {
+        let parse = |text: &str| serde_json::from_str::<Request>(text);
+        let line = r#"{"op":"teammate_folder","project":"/w/r","name":"n"}"#;
+        assert_eq!(parse(line).unwrap(), folder("/w/r", "n", None, None));
+        assert_eq!(
+            serde_json::to_string(&folder("/w/r", "n", None, None)).unwrap(),
+            line
+        );
+        let full =
+            r#"{"op":"teammate_folder","project":"/w/r","name":"n","branch":"b","base":"main"}"#;
+        assert_eq!(
+            parse(full).unwrap(),
+            folder("/w/r", "n", Some("b"), Some("main"))
+        );
+        for bad in [
+            r#"{"op":"teammate_folder","project":"/w/r"}"#,
+            r#"{"op":"teammate_folder","name":"n"}"#,
+            r#"{"op":"teammate_folder","project":"/w/r","name":"n","environment":"pc"}"#,
+        ] {
+            assert!(parse(bad).is_err(), "{bad}");
+        }
+        assert!(check(&folder("/w/r", "n", Some("b"), Some("main")), &LISTED).is_ok());
+        for bad in [
+            folder("r", "n", None, None),
+            folder("/w/r", "", None, None),
+            folder("/w/r", "a/b", None, None),
+            folder("/w/r", "n", None, Some("main")),
+            folder("/w/r", "n", Some("-x"), None),
+        ] {
+            assert!(check(&bad, &LISTED).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_teammate_folder_remove_is_one_json_object_with_the_name_and_is_checked_first() {
+        let remove = |name: &str| Request::TeammateFolderRemove { name: name.into() };
+        let line = r#"{"op":"teammate_folder_remove","name":"n"}"#;
+        assert_eq!(serde_json::from_str::<Request>(line).unwrap(), remove("n"));
+        assert_eq!(serde_json::to_string(&remove("n")).unwrap(), line);
+        assert!(serde_json::from_str::<Request>(r#"{"op":"teammate_folder_remove"}"#).is_err());
+        assert!(check(&remove("n"), &LISTED).is_ok());
+        for bad in ["", "-n", "a/b"] {
+            assert!(check(&remove(bad), &LISTED).is_err(), "{bad:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn the_folder_requests_wait_as_long_as_a_start_ask_no_screen_and_answer_the_folder() {
+        let remove = Request::TeammateFolderRemove { name: "n".into() };
+        for request in [folder("/w/r", "n", None, None), remove] {
+            assert_eq!(call_limit(&request), TEAMMATE_TIMEOUT);
+            let pending = Arc::new(Pending::default());
+            let (seen, emit) = screen(&pending, None);
+            let answer = handle(&pending, emit, &LISTED, request).await;
+            assert!(!answer.ok);
+            assert!(seen.lock().unwrap().is_empty());
+        }
+        let made = crate::teammate::FolderAnswer {
+            name: "n".into(),
+            path: "/w/x".into(),
+            branch: Some("b".into()),
+            created: true,
+        };
+        let fields = folder_answer(Ok(made.clone())).into_result().unwrap();
+        assert_eq!(crate::teammate::folder_of_fields(&fields), Ok(made));
+        assert_eq!(
+            folder_answer::<crate::teammate::Folder>(Err("記録にありません".to_owned()))
+                .into_result()
+                .unwrap_err(),
+            "記録にありません"
         );
     }
 

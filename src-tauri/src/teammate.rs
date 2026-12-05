@@ -1063,6 +1063,221 @@ pub fn status_of_fields(fields: &Fields) -> Result<Status, String> {
         .ok_or_else(|| "つなぎAIの答えの形式が正しくありません".to_owned())
 }
 
+// ---- the folder of a teammate (#2032) ----
+
+/// The file in the config folder that records the folders `teammate_folder` made: an array of `Folder`.
+pub const FOLDERS_FILE: &str = "teammate-folders.json";
+const FOLDERS_BROKEN: &str =
+    "teammate-folders.json を読めません（壊れているので、何も書き換えません）";
+const FOLDER_OTHER_PROJECT: &str =
+    "この名前のフォルダは、別のプロジェクトのものとして記録されています";
+const FOLDER_UNKNOWN: &str =
+    "この名前のフォルダは記録にありません（teammate_folder で作ったものだけを消せます）";
+
+/// A folder that `teammate_folder` made on this Mac: the worktree `path` (and its git `branch`, when known) of the repository `project`, by the `name` the caller gave.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Folder {
+    pub name: String,
+    pub project: String,
+    pub path: String,
+    pub branch: Option<String>,
+}
+
+/// What `teammate_folder` answers: where the folder is, and whether this call made it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FolderAnswer {
+    pub name: String,
+    pub path: String,
+    pub branch: Option<String>,
+    pub created: bool,
+}
+
+/// A request of `teammate_folder` that passed `check_folder`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FolderRequest {
+    pub project: String,
+    pub name: String,
+    pub branch: Option<String>,
+    pub base: Option<String>,
+}
+
+/// The name of a folder: a session name (`check_name`) that is also a worktree name (`orca::check_worktree_name`).
+pub fn check_folder_name(name: &str) -> Result<String, String> {
+    let name = check_name(name)?;
+    orca::check_worktree_name(&name)?;
+    Ok(name)
+}
+
+/// Checks a request of `teammate_folder` before anything is made: the project as `check` takes it, the name, and the branch and the base as the worktree of Orca takes them (`base` only with a `branch`).
+pub fn check_folder(
+    project: &str,
+    name: &str,
+    branch: Option<&str>,
+    base: Option<&str>,
+) -> Result<FolderRequest, String> {
+    let project = project_groups::clean_path(project)?;
+    let name = check_folder_name(name)?;
+    let branch = orca::check_ref("ブランチ名", branch)?;
+    let base = orca::check_ref("作成元", base)?;
+    if branch.is_none() && base.is_some() {
+        return Err(BASE_NEEDS_BRANCH.to_owned());
+    }
+    Ok(FolderRequest {
+        project,
+        name,
+        branch: branch.map(str::to_owned),
+        base: base.map(str::to_owned),
+    })
+}
+
+/// The folders of `FOLDERS_FILE` in `dir` (none when the file is not there). A file that is not an array of rows that pass the checks is refused, and is never overwritten.
+fn read_folders(dir: &Path) -> Result<Vec<Folder>, String> {
+    let text = match std::fs::read_to_string(dir.join(FOLDERS_FILE)) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(format!("{FOLDERS_FILE} を読めません: {e}")),
+    };
+    let folders: Vec<Folder> =
+        serde_json::from_str(&text).map_err(|_| FOLDERS_BROKEN.to_owned())?;
+    let sound = |f: &Folder| {
+        check_folder_name(&f.name).is_ok_and(|n| n == f.name)
+            && project_groups::clean_path(&f.project).is_ok_and(|p| p == f.project)
+            && orca::check_path(&f.path).is_ok()
+            && f.path != f.project
+    };
+    if folders.iter().all(sound) {
+        Ok(folders)
+    } else {
+        Err(FOLDERS_BROKEN.to_owned())
+    }
+}
+
+fn write_folders(dir: &Path, folders: &[Folder]) -> Result<(), String> {
+    let mut text = serde_json::to_string_pretty(folders).map_err(|e| e.to_string())?;
+    text.push('\n');
+    crate::accounts::write_atomic(dir, FOLDERS_FILE, &text)
+}
+
+/// One change of the file at a time: the app is the only process that writes it (`tsunagiai-mcp` asks it through the socket).
+static FOLDERS_LOCK: Mutex<()> = Mutex::new(());
+
+fn folders_lock() -> std::sync::MutexGuard<'static, ()> {
+    FOLDERS_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// `teammate_folder`: the folder recorded under the name, when Orca's list (`listed`) still holds it, is given back with `created` false and nothing is made; a record that the list no longer holds is replaced; else `create` makes the worktree (its path and git branch) and the record is written. A name recorded for another project is refused.
+fn folder_with(
+    dir: &Path,
+    request: &FolderRequest,
+    listed: impl Fn(&str) -> Result<bool, String>,
+    create: impl FnOnce(&FolderRequest) -> Result<(String, Option<String>), String>,
+) -> Result<FolderAnswer, String> {
+    let _lock = folders_lock();
+    let mut folders = read_folders(dir)?;
+    if let Some(i) = folders.iter().position(|f| f.name == request.name) {
+        if listed(&folders[i].path)? {
+            let f = &folders[i];
+            if f.project != request.project {
+                return Err(FOLDER_OTHER_PROJECT.to_owned());
+            }
+            return Ok(FolderAnswer {
+                name: f.name.clone(),
+                path: f.path.clone(),
+                branch: f.branch.clone(),
+                created: false,
+            });
+        }
+        folders.remove(i);
+    }
+    let (path, branch) = create(request)?;
+    folders.push(Folder {
+        name: request.name.clone(),
+        project: request.project.clone(),
+        path: path.clone(),
+        branch: branch.clone(),
+    });
+    write_folders(dir, &folders).map_err(|e| format!("{e}（worktree {path} は作成済みです）"))?;
+    Ok(FolderAnswer {
+        name: request.name.clone(),
+        path,
+        branch,
+        created: true,
+    })
+}
+
+/// `teammate_folder_remove`: only a folder of the record is removed, with `remove` (no force, the branch stays), and then it leaves the record. A name that is not recorded is refused and nothing is removed; a folder that Orca's list no longer holds just leaves the record.
+fn folder_remove_with(
+    dir: &Path,
+    name: &str,
+    listed: impl FnOnce(&str) -> Result<bool, String>,
+    remove: impl FnOnce(&str) -> Result<(), String>,
+) -> Result<Folder, String> {
+    let _lock = folders_lock();
+    let mut folders = read_folders(dir)?;
+    let i = folders
+        .iter()
+        .position(|f| f.name == name)
+        .ok_or_else(|| FOLDER_UNKNOWN.to_owned())?;
+    if listed(&folders[i].path)? {
+        remove(&folders[i].path)?;
+    }
+    let folder = folders.remove(i);
+    write_folders(dir, &folders)
+        .map_err(|e| format!("{e}（worktree {} は消しました）", folder.path))?;
+    Ok(folder)
+}
+
+/// What the app does with a request of the socket for `teammate_folder` (A-59, #2032).
+pub async fn folder_here(
+    dir: PathBuf,
+    project: String,
+    name: String,
+    branch: Option<String>,
+    base: Option<String>,
+) -> Result<FolderAnswer, String> {
+    let request = check_folder(&project, &name, branch.as_deref(), base.as_deref())?;
+    orca::blocking(move || {
+        folder_with(&dir, &request, orca::worktree_listed, |r| {
+            orca::create_folder_worktree(
+                &r.project,
+                &r.name,
+                r.branch.as_deref(),
+                r.base.as_deref(),
+            )
+        })
+    })
+    .await?
+}
+
+/// What the app does with a request of the socket for `teammate_folder_remove` (A-59, #2032).
+pub async fn folder_remove_here(dir: PathBuf, name: String) -> Result<Folder, String> {
+    let name = check_folder_name(&name)?;
+    orca::blocking(move || {
+        folder_remove_with(&dir, &name, orca::worktree_listed, orca::remove_worktree)
+    })
+    .await?
+}
+
+/// The fields of the answer of the socket for a folder: the JSON of `value` as the one field `result`.
+pub fn folder_to_fields<T: Serialize>(value: &T) -> Fields {
+    [(
+        RESULT_FIELD.to_owned(),
+        serde_json::to_string(value).unwrap_or_default(),
+    )]
+    .into()
+}
+
+/// The value that the fields of an answer of the socket hold, or why they hold none.
+pub fn folder_of_fields<T: serde::de::DeserializeOwned>(fields: &Fields) -> Result<T, String> {
+    fields
+        .get(RESULT_FIELD)
+        .and_then(|text| serde_json::from_str(text).ok())
+        .ok_or_else(|| "つなぎAIの答えの形式が正しくありません".to_owned())
+}
+
 // ---- a group (#1941) ----
 
 /// The method of the push that carries a start in a group from the PC of a saved environment to the app.
@@ -2734,5 +2949,215 @@ mod tests {
             said.starts_with('r') && said.contains("/w/a-feat"),
             "{said}"
         );
+    }
+
+    // ---- the folder of a teammate (#2032) ----
+
+    fn folders_dir(name: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("tsunagiai-folders-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn folder_request(project: &str, name: &str, branch: Option<&str>) -> FolderRequest {
+        check_folder(project, name, branch, None).unwrap()
+    }
+
+    #[test]
+    fn a_folder_request_is_checked_before_anything_is_made() {
+        let ok = check_folder("/w/repo/", "work-1", Some("feat/a"), Some("origin/main")).unwrap();
+        assert_eq!(
+            ok,
+            FolderRequest {
+                project: "/w/repo".into(),
+                name: "work-1".into(),
+                branch: Some("feat/a".into()),
+                base: Some("origin/main".into()),
+            }
+        );
+        // A blank branch is none, and the base then has nothing to start from.
+        let blank = check_folder("/w/repo", "w", Some(" "), None).unwrap();
+        assert_eq!(blank.branch, None);
+        assert_eq!(
+            check_folder("/w/repo", "w", None, Some("main")),
+            Err(BASE_NEEDS_BRANCH.to_owned())
+        );
+        for name in ["", "-w", "a/b", "a\\b", ".", "..", "a\nb"] {
+            assert!(
+                check_folder("/w/repo", name, None, None).is_err(),
+                "{name:?}"
+            );
+        }
+        assert!(check_folder("repo", "w", None, None).is_err());
+        assert!(check_folder("/w/../repo", "w", None, None).is_err());
+        assert!(check_folder("/w/repo", "w", Some("-x"), None).is_err());
+        assert!(check_folder("/w/repo", "w", Some("a"), Some("b c")).is_err());
+    }
+
+    #[test]
+    fn a_new_name_makes_the_folder_and_records_it_and_the_same_name_again_makes_nothing() {
+        let dir = folders_dir("make");
+        let request = folder_request("/w/repo", "work", Some("feat/a"));
+        let made = std::cell::Cell::new(0);
+        let create = |r: &FolderRequest| {
+            made.set(made.get() + 1);
+            assert_eq!(r.project, "/w/repo");
+            Ok(("/w/repo-work".to_owned(), Some("feat/a".to_owned())))
+        };
+        let first = folder_with(&dir, &request, |_| Ok(true), create).unwrap();
+        assert_eq!(
+            first,
+            FolderAnswer {
+                name: "work".into(),
+                path: "/w/repo-work".into(),
+                branch: Some("feat/a".into()),
+                created: true,
+            }
+        );
+        assert_eq!(
+            read_folders(&dir).unwrap(),
+            [Folder {
+                name: "work".into(),
+                project: "/w/repo".into(),
+                path: "/w/repo-work".into(),
+                branch: Some("feat/a".into()),
+            }]
+        );
+        // The record outlives the app: a read from the file is what the next call sees.
+        let again = folder_with(
+            &dir,
+            &request,
+            |p| Ok(p == "/w/repo-work"),
+            |_| panic!("the folder is listed, so nothing is made"),
+        )
+        .unwrap();
+        assert_eq!(
+            again,
+            FolderAnswer {
+                created: false,
+                ..first
+            }
+        );
+        assert_eq!(made.get(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_record_that_orca_no_longer_lists_is_replaced_and_another_project_is_refused() {
+        let dir = folders_dir("replace");
+        let request = folder_request("/w/repo", "work", None);
+        folder_with(
+            &dir,
+            &request,
+            |_| Ok(true),
+            |_| Ok(("/w/old".into(), None)),
+        )
+        .unwrap();
+        // The owner removed the worktree in Orca: the name is made again, and the record is one row.
+        let replaced = folder_with(
+            &dir,
+            &request,
+            |_| Ok(false),
+            |_| Ok(("/w/new".into(), Some("b".into()))),
+        )
+        .unwrap();
+        assert!(replaced.created);
+        let rows = read_folders(&dir).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].path, "/w/new");
+        // A listed folder of another project is not handed to this one.
+        let other = folder_request("/w/other", "work", None);
+        let refused = folder_with(&dir, &other, |_| Ok(true), |_| panic!("not made")).unwrap_err();
+        assert_eq!(refused, FOLDER_OTHER_PROJECT);
+        // A list that cannot be read, or a worktree that cannot be made, changes nothing.
+        assert!(folder_with(&dir, &request, |_| Err("x".into()), |_| panic!("not made")).is_err());
+        let before = std::fs::read_to_string(dir.join(FOLDERS_FILE)).unwrap();
+        let new = folder_request("/w/repo", "second", None);
+        assert!(folder_with(&dir, &new, |_| Ok(true), |_| Err("no".into())).is_err());
+        assert_eq!(
+            std::fs::read_to_string(dir.join(FOLDERS_FILE)).unwrap(),
+            before
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_broken_record_file_is_refused_and_left_as_it_is() {
+        let dir = folders_dir("broken");
+        let file = dir.join(FOLDERS_FILE);
+        let request = folder_request("/w/repo", "work", None);
+        for text in [
+            "{ not json",
+            "{}",
+            r#"[{"name":"w","project":"/w/repo","path":"relative","branch":null}]"#,
+            r#"[{"name":"w","project":"/w/repo","path":"/w/repo","branch":null}]"#,
+            r#"[{"name":"-w","project":"/w/repo","path":"/w/x","branch":null}]"#,
+            r#"[{"name":"w","project":"/w/repo","path":"/w/x","branch":null,"extra":1}]"#,
+        ] {
+            std::fs::write(&file, text).unwrap();
+            let made = folder_with(&dir, &request, |_| Ok(true), |_| panic!("not made"));
+            assert_eq!(made, Err(FOLDERS_BROKEN.to_owned()), "{text}");
+            assert_eq!(
+                folder_remove_with(&dir, "w", |_| Ok(true), |_| panic!("not removed")),
+                Err(FOLDERS_BROKEN.to_owned()),
+                "{text}"
+            );
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn only_a_recorded_folder_is_removed_and_it_leaves_the_record() {
+        let dir = folders_dir("remove");
+        for (name, path) in [("a", "/w/repo-a"), ("b", "/w/repo-b")] {
+            let request = folder_request("/w/repo", name, None);
+            folder_with(&dir, &request, |_| Ok(true), |_| Ok((path.into(), None))).unwrap();
+        }
+        // A name with no record is refused, and nothing is removed.
+        let unknown = folder_remove_with(&dir, "c", |_| Ok(true), |_| panic!("not removed"));
+        assert_eq!(unknown, Err(FOLDER_UNKNOWN.to_owned()));
+        // A failed removal keeps the record.
+        let failed = folder_remove_with(&dir, "a", |_| Ok(true), |_| Err("dirty".into()));
+        assert_eq!(failed, Err("dirty".to_owned()));
+        assert_eq!(read_folders(&dir).unwrap().len(), 2);
+        // The path that is removed is the recorded one.
+        let removed = std::cell::RefCell::new(Vec::new());
+        let gone = folder_remove_with(
+            &dir,
+            "a",
+            |_| Ok(true),
+            |p| {
+                removed.borrow_mut().push(p.to_owned());
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(gone.path, "/w/repo-a");
+        assert_eq!(*removed.borrow(), ["/w/repo-a"]);
+        let rest = read_folders(&dir).unwrap();
+        assert_eq!(rest.len(), 1);
+        assert_eq!(rest[0].name, "b");
+        // A folder that Orca no longer lists only leaves the record.
+        let stale =
+            folder_remove_with(&dir, "b", |_| Ok(false), |_| panic!("not removed")).unwrap();
+        assert_eq!(stale.name, "b");
+        assert!(read_folders(&dir).unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_folder_answer_goes_through_the_fields_of_the_socket() {
+        let answer = FolderAnswer {
+            name: "w".into(),
+            path: "/w/x".into(),
+            branch: None,
+            created: true,
+        };
+        let fields = folder_to_fields(&answer);
+        assert_eq!(folder_of_fields::<FolderAnswer>(&fields), Ok(answer));
+        assert!(folder_of_fields::<FolderAnswer>(&Fields::new()).is_err());
     }
 }

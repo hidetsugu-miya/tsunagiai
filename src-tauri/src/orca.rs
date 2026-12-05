@@ -2212,14 +2212,14 @@ pub(crate) fn teammate_worktree_name(branch: &str) -> String {
     branch.replace('/', "-")
 }
 
-/// The arguments of `orca worktree create` for a teammate of this Mac (A-59, #2031): the repository by its path, the worktree `name` on `branch`, from `base` when the branch is new, independent of any worktree.
+/// The arguments of `orca worktree create` for a teammate of this Mac (A-59, #2031) and for the folder of `teammate_folder` (#2032): the repository by its path, the worktree `name` on `branch` (Orca's own branch when none), from `base` when the branch is new, independent of any worktree.
 pub(crate) fn create_teammate_worktree_args(
     project: &str,
     name: &str,
-    branch: &str,
+    branch: Option<&str>,
     base: Option<&str>,
 ) -> Vec<String> {
-    worktree_create_args(format!("path:{project}"), name, Some(branch), base, None)
+    worktree_create_args(format!("path:{project}"), name, branch, base, None)
 }
 
 /// The arguments of `git` that ask whether the local branch `branch` exists in the repository at `project` (`show-ref --verify --quiet`: exit 0 when it does, 1 when it does not).
@@ -2260,19 +2260,35 @@ pub(crate) fn create_teammate_worktree(
 ) -> Result<String, String> {
     let branch = check_ref("ブランチ名", Some(branch))?
         .ok_or_else(|| "ブランチ名を入力してください".to_owned())?;
-    let base = check_ref("作成元", base)?;
     let name = teammate_worktree_name(branch);
-    let name = check_worktree_name(&name)?;
+    create_worktree_here(project, &name, Some(branch), base).map(|(path, _)| path)
+}
+
+/// Makes the worktree named `name` in the repository at `project` of this Mac and gives its path and its git branch (A-59, #2031, #2032): on `branch` when given (an existing local branch is opened as it is, so `base` is dropped for it; a new one starts from `base`), else on the branch Orca makes. The project must be in Orca's list, and the name, the branch and the base are checked again. Call it in a thread of `blocking`.
+fn create_worktree_here(
+    project: &str,
+    name: &str,
+    branch: Option<&str>,
+    base: Option<&str>,
+) -> Result<(String, Option<String>), String> {
+    let branch = check_ref("ブランチ名", branch)?;
+    let base = check_ref("作成元", base)?;
+    let name = check_worktree_name(name)?;
     check_start(project, None)?;
-    let code = Command::new("git")
-        .args(branch_exists_args(project, branch))
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .map_err(|e| format!("git を起動できません: {e}"))?
-        .code();
-    let exists = branch_exists_of(code)?;
+    let exists = match branch {
+        Some(branch) => {
+            let code = Command::new("git")
+                .args(branch_exists_args(project, branch))
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .map_err(|e| format!("git を起動できません: {e}"))?
+                .code();
+            branch_exists_of(code)?
+        }
+        None => false,
+    };
     let result = write(&create_teammate_worktree_args(
         project,
         name,
@@ -2281,7 +2297,45 @@ pub(crate) fn create_teammate_worktree(
     ))?;
     let path = created_worktree_path_of(&result)?;
     made_worktree().put(None, &path, Instant::now());
-    Ok(path)
+    let made = Some(git_branch_of(&result["worktree"]))
+        .filter(|b| !b.is_empty())
+        .or_else(|| branch.map(str::to_owned));
+    Ok((path, made))
+}
+
+/// The folder of `teammate_folder` (A-59, #2032): the worktree `name` of the repository at `project` on this Mac, made as a teammate's worktree is (`create_worktree_here`); its path and git branch. Call it in a thread of `blocking`.
+pub(crate) fn create_folder_worktree(
+    project: &str,
+    name: &str,
+    branch: Option<&str>,
+    base: Option<&str>,
+) -> Result<(String, Option<String>), String> {
+    create_worktree_here(project, name, branch, base)
+}
+
+/// Whether the worktree at `path` is in the list of this Mac's Orca, read just now (A-59, #2032).
+pub(crate) fn worktree_listed(path: &str) -> Result<bool, String> {
+    check_path(path)?;
+    let (ps, _) = read_lists(None, false);
+    let ps = ps.map_err(message_of)?;
+    Ok(worktrees_of(&ps).iter().any(|w| w.path == path))
+}
+
+/// The arguments of `orca worktree rm` for the worktree at `path` (A-59, #2032): no `--force`, and no `--delete-branch`, so the branch stays.
+fn worktree_rm_args(path: &str) -> Vec<String> {
+    vec![
+        "worktree".into(),
+        "rm".into(),
+        "--worktree".into(),
+        format!("path:{path}"),
+        "--json".into(),
+    ]
+}
+
+/// Removes the worktree at `path` of this Mac from Orca and from disk, once (A-59, #2032): the branch stays and nothing is forced. The caller (`teammate`) checked that the app made it. Call it in a thread of `blocking`.
+pub(crate) fn remove_worktree(path: &str) -> Result<(), String> {
+    check_path(path)?;
+    write(&worktree_rm_args(path)).map(|_| ())
 }
 
 /// Starts the AI CLI `agent` (not Claude) as the teammate of A-59 in the worktree at `path` of this Mac, with `prompt` as its first instruction (#2002): `orca agent launch --surface terminal --prompt`, once, with the checks of a launch (the project must be in Orca's list). Orca must answer the terminal's handle, which the app records and which `teammate_send` takes later, so an answer with none is a failure. The caller (`teammate`) checked `prompt`. Call it in a thread of `blocking`.
@@ -8420,7 +8474,7 @@ mod tests {
         assert_eq!(teammate_worktree_name("feat/A-59/x"), "feat-A-59-x");
         assert_eq!(teammate_worktree_name("fix"), "fix");
         assert_eq!(
-            create_teammate_worktree_args("/w/repo", "feat-a", "feat/a", None),
+            create_teammate_worktree_args("/w/repo", "feat-a", Some("feat/a"), None),
             [
                 "worktree",
                 "create",
@@ -8431,8 +8485,20 @@ mod tests {
                 "--json",
             ]
         );
+        // The folder of #2032 may leave the branch to Orca.
         assert_eq!(
-            create_teammate_worktree_args("/w/repo", "feat-a", "feat/a", Some("origin/main")),
+            create_teammate_worktree_args("/w/repo", "work", None, None),
+            [
+                "worktree",
+                "create",
+                "--repo=path:/w/repo",
+                "--name=work",
+                "--no-parent",
+                "--json",
+            ]
+        );
+        assert_eq!(
+            create_teammate_worktree_args("/w/repo", "feat-a", Some("feat/a"), Some("origin/main")),
             [
                 "worktree",
                 "create",
@@ -8449,6 +8515,26 @@ mod tests {
             create_worktree_args("r1", "n", Some("b"), None, None)[2],
             "--repo=id:r1"
         );
+    }
+
+    #[test]
+    fn a_folder_is_removed_by_its_path_without_force_and_the_branch_stays() {
+        assert_eq!(
+            worktree_rm_args("/w/repo-work"),
+            [
+                "worktree",
+                "rm",
+                "--worktree",
+                "path:/w/repo-work",
+                "--json"
+            ]
+        );
+        assert!(!worktree_rm_args("/w/a")
+            .iter()
+            .any(|a| a == "--force" || a == "--delete-branch"));
+        // A path that is not absolute is refused before Orca is asked.
+        assert!(remove_worktree("work").is_err());
+        assert!(worktree_listed("work").is_err());
     }
 
     #[test]
