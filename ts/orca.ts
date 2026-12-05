@@ -43,7 +43,7 @@ import { closeDefinition, type DefinitionOpen, type DefinitionQuery, definitions
 import { openAddProject } from "./orca-add.js";
 import { agentsOfPlace, initStartMenu, openStartMenu, readAgents, type StartKind, worktreeLabel } from "./orca-start-menu.js";
 import { AGENT_KIND, groupDot, type PickedProject, openProjectPicker, projectButton } from "./orca-project-picker.js";
-import { labelEditButton, labelKeyOf, labelNode, loadProjectLabels, onProjectLabelsChange, syncLabelEdit } from "./project-labels.js";
+import { keepLabelEditFocus, labelEditButton, labelKeyOf, labelNode, loadProjectLabels, onProjectLabelsChange, syncLabelEdit } from "./project-labels.js";
 import { addProjectToGroup, createProjectGroup, deleteProjectGroup, type GroupColor, type GroupOf, groupKey, groupMap, initProjectGroups, onProjectGroupsChange, removeProjectFromGroup, updateProjectGroup } from "./project-groups.js";
 import { closeTodoTab, initOrcaTodo, openTodoTab as openTaskTab, showTodoTabs, syncOrcaTodo, todoTabsOf, todoTitleOf } from "./orca-todo.js";
 import { todoState } from "./todo-data.js";
@@ -1077,6 +1077,7 @@ function drawFeedNow() {
   const box = feed();
   const top = box.scrollTop;
   const focused = (document.activeElement as HTMLElement | null)?.dataset?.key;
+  const restoreLabelEdit = keepLabelEditFocus();
   // The field of a title being typed is moved to its new row as it is (`titleInput`); what it selects is put back after the move.
   const field = titleField?.isConnected ? titleField : null;
   const selected = field === null ? null : { start: field.selectionStart, end: field.selectionEnd, direction: field.selectionDirection };
@@ -1090,6 +1091,7 @@ function drawFeedNow() {
   }
   if (focused) $("orca-list").querySelector<HTMLElement>(`[data-key="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
   if (selected !== null && field?.isConnected) field.setSelectionRange(selected.start, selected.end, selected.direction ?? undefined);
+  restoreLabelEdit();
   // The popup of a label stays under its project's new button, and goes with its row (A-56).
   syncLabelEdit();
 }
