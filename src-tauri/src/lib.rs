@@ -662,6 +662,7 @@ pub fn run() {
             project_groups::project_group_create,
             project_groups::project_group_add_project,
             project_groups::project_group_remove_project,
+            project_groups::project_group_delete,
             project_labels::project_labels,
             project_labels::project_label_set,
             markdown_patch::markdown_split,
