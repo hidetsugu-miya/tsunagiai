@@ -461,7 +461,7 @@ pub fn check(project: &str, prompt: &str, name: Option<&str>) -> Result<Checked,
 pub fn start(
     checked: &Checked,
     environment: Option<&str>,
-    leader: Option<&str>,
+    leader: Option<Leader>,
 ) -> Result<Teammate, String> {
     start_with(checked, environment, leader, &Options::default())
 }
@@ -469,7 +469,7 @@ pub fn start(
 fn start_with(
     checked: &Checked,
     environment: Option<&str>,
-    leader: Option<&str>,
+    leader: Option<Leader>,
     options: &Options,
 ) -> Result<Teammate, String> {
     if options.branch.is_none() && !options.add_dirs.is_empty() && !options.own_folder {
@@ -531,7 +531,7 @@ pub fn start_agent(
     checked: &Checked,
     agent: Agent,
     environment: Option<&str>,
-    leader: Option<&str>,
+    leader: Option<Leader>,
     options: &Options,
 ) -> Result<Teammate, String> {
     if agent == Agent::Claude {
@@ -562,19 +562,19 @@ fn started_teammate(
     agent: Agent,
     environment: Option<&str>,
     launched: orca::OrcaStarted,
-    leader: Option<&str>,
+    leader: Option<Leader>,
 ) -> Teammate {
     let terminal = launched
         .handle
         .filter(|handle| crate::orca_preview::check_terminal(handle).is_ok());
-    let leader = leader.filter(|l| crate::orca_preview::check_terminal(l).is_ok());
+    let leader = leader.filter(|l| crate::orca_preview::check_terminal(l.handle).is_ok());
     if let Some(handle) = &terminal {
         book.record(handle, environment, leader);
     }
     Teammate {
         path: Some(checked.project.clone()),
         branch: None,
-        leader: leader.map(str::to_owned),
+        leader: leader.map(|l| l.handle.to_owned()),
         agent,
         name: checked.name.clone(),
         project: checked.project.clone(),
@@ -588,7 +588,26 @@ fn started_teammate(
 struct Record {
     environment: Option<String>,
     leader: Option<String>,
+    /// The place of the Orca that issued `leader`, which is not always `environment`: a teammate that this Mac starts in a saved environment has a leader of this Mac. A row written before it has none, and is read as this Mac's, so the leader of such a row is reached from this Mac only (#2054).
+    #[serde(default)]
+    leader_environment: Option<String>,
     started_at: u64,
+}
+
+/// The terminal that asked for a start, and the place of the Orca that issued its handle (`None`: this Mac), because a handle is no destination in another Orca (#2054).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Leader<'a> {
+    handle: &'a str,
+    environment: Option<&'a str>,
+}
+
+impl<'a> Leader<'a> {
+    pub fn new(handle: &'a str, environment: Option<&'a str>) -> Self {
+        Self {
+            handle,
+            environment,
+        }
+    }
 }
 
 const STARTED_FILE: &str = "teammates.json";
@@ -616,10 +635,13 @@ fn sound_row(terminal: &str, record: &Record) -> bool {
             .leader
             .as_deref()
             .is_none_or(|l| crate::orca_preview::check_terminal(l).is_ok())
-        && record
-            .environment
-            .as_deref()
-            .is_none_or(|e| !e.is_empty() && !e.chars().any(char::is_control))
+        && [&record.environment, &record.leader_environment]
+            .into_iter()
+            .all(|place| {
+                place
+                    .as_deref()
+                    .is_none_or(|e| !e.is_empty() && !e.chars().any(char::is_control))
+            })
 }
 
 fn parse_started(text: &str) -> Result<(HashMap<String, Record>, usize), String> {
@@ -728,7 +750,7 @@ impl Started {
         }
     }
 
-    fn record(&self, terminal: &str, environment: Option<&str>, leader: Option<&str>) {
+    fn record(&self, terminal: &str, environment: Option<&str>, leader: Option<Leader>) {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
@@ -740,7 +762,7 @@ impl Started {
         &self,
         terminal: &str,
         environment: Option<&str>,
-        leader: Option<&str>,
+        leader: Option<Leader>,
         started_at: u64,
     ) {
         let mut book = self.book.lock().unwrap();
@@ -748,7 +770,8 @@ impl Started {
             terminal.to_owned(),
             Record {
                 environment: environment.map(str::to_owned),
-                leader: leader.map(str::to_owned),
+                leader: leader.map(|l| l.handle.to_owned()),
+                leader_environment: leader.and_then(|l| l.environment.map(str::to_owned)),
                 started_at,
             },
         );
@@ -766,7 +789,7 @@ impl Started {
         self.save(&book);
     }
 
-    /// Anything else (a tab of the owner's, a closed teammate, a teammate of another place, a caller that has no leader, a caller that is a teammate of another place) is refused, so a handle of one Orca is never asked of another.
+    /// Anything else (a tab of the owner's, a closed teammate, a teammate of another place, a caller that has no leader, a caller that is a teammate of another place, a leader whose handle another place's Orca issued) is refused, so a handle of one Orca is never asked of another.
     fn route(
         &self,
         environment: Option<&str>,
@@ -778,6 +801,7 @@ impl Started {
         let leader = book
             .get(caller)
             .filter(|r| in_place(r))
+            .filter(|r| r.leader_environment.as_deref() == environment)
             .and_then(|r| r.leader.clone());
         match terminal {
             None => leader.ok_or_else(|| NO_LEADER.to_owned()),
@@ -969,7 +993,7 @@ pub async fn start_here(
             &checked,
             agent,
             environment.as_deref(),
-            leader.as_deref(),
+            leader.as_deref().map(|handle| Leader::new(handle, None)),
             &options,
         )
     })
@@ -1009,7 +1033,10 @@ pub async fn answer_push(
                 let dir = crate::identity::config_dir()?;
                 let options =
                     with_recorded_folder(&dir, &checked.project, environment, options.clone())?;
-                start_with(checked, environment, leader.as_deref(), &options)
+                let leader = leader
+                    .as_deref()
+                    .map(|handle| Leader::new(handle, environment));
+                start_with(checked, environment, leader, &options)
             },
             |payload| {
                 let _ = tauri::Emitter::emit(&app, STARTED_EVENT, payload);
@@ -2173,6 +2200,11 @@ pub fn start_group(
     prompt: &str,
     leader: Option<&str>,
 ) -> Result<GroupStart, String> {
+    let leader_place = match caller {
+        Caller::This { environment } => environment,
+        Caller::Pc(environment) => Some(environment),
+    };
+    let leader = leader.map(|handle| Leader::new(handle, leader_place));
     let (group, prompt) = check_group(group, prompt)?;
     let projects = project_groups::group_projects(dir, caller, &group)?;
     let begun = Instant::now();
@@ -3055,7 +3087,7 @@ mod tests {
             Agent::Claude,
             None,
             launched(Some("term_mate")),
-            Some("term_lead"),
+            Some(Leader::new("term_lead", None)),
         );
         assert_eq!(mate.terminal.as_deref(), Some("term_mate"));
         // The leader is not a teammate of the app, and is reached only by the session it started.
@@ -3072,6 +3104,7 @@ mod tests {
         assert_eq!(no_leader, Err(NO_LEADER.to_owned()));
         assert!(sent.is_empty());
         for leader in [None, Some("bad"), Some("term_")] {
+            let leader = leader.map(|handle| Leader::new(handle, None));
             started_teammate(
                 &book,
                 &checked("/w/b"),
@@ -3091,7 +3124,7 @@ mod tests {
             Agent::Claude,
             Some("pc"),
             launched(Some("term_pc")),
-            Some("term_pcleader"),
+            Some(Leader::new("term_pcleader", Some("pc"))),
         );
         let (from_pc, sent) = sent_by(&book, None, "term_pc", None);
         assert_eq!(from_pc, Err(NO_LEADER.to_owned()));
@@ -3857,7 +3890,7 @@ mod tests {
             Agent::Claude,
             None,
             launched(Some("term_t")),
-            Some("term_lead"),
+            Some(Leader::new("term_lead", None)),
         );
         assert_eq!(mate.path.as_deref(), Some("/w/repo"));
         assert_eq!(mate.branch, None);
@@ -3884,7 +3917,7 @@ mod tests {
             Agent::Claude,
             None,
             launched(Some("term_u")),
-            Some("not a handle"),
+            Some(Leader::new("not a handle", None)),
         );
         assert_eq!(no_leader.leader, None);
         assert!(!no_leader.to_fields().contains_key(LEADER_FIELD));
@@ -4777,9 +4810,13 @@ mod tests {
     #[test]
     fn a_message_goes_only_within_the_place_of_the_caller() {
         let book = Started::default();
-        book.record("term_pc", Some("pc-a"), Some("term_lead_pc"));
+        book.record(
+            "term_pc",
+            Some("pc-a"),
+            Some(Leader::new("term_lead_pc", Some("pc-a"))),
+        );
         book.record("term_pcb", Some("pc-b"), None);
-        book.record("term_mac", None, Some("term_lead_mac"));
+        book.record("term_mac", None, Some(Leader::new("term_lead_mac", None)));
         let pc = Some("pc-a");
         assert_eq!(
             book.route(pc, Some("term_pc"), "term_lead_pc"),
@@ -4819,9 +4856,60 @@ mod tests {
     }
 
     #[test]
+    fn the_leader_of_a_teammate_started_from_this_mac_in_an_environment_is_not_reached_from_that_environment(
+    ) {
+        let book = Started::default();
+        let leader = Leader::new("term_lead_mac", None);
+        book.record("term_pc", Some("pc-a"), Some(leader));
+        let pc = Some("pc-a");
+        assert_eq!(book.route(pc, None, "term_pc"), Err(NO_LEADER.to_owned()));
+        assert_eq!(
+            book.route(pc, Some("term_lead_mac"), "term_pc"),
+            Err(NOT_STARTED_SEND_PC.to_owned())
+        );
+        // The same teammate still answers its own place's calls that name it.
+        assert_eq!(
+            book.route(pc, Some("term_pc"), "term_other"),
+            Ok("term_pc".to_owned())
+        );
+    }
+
+    #[test]
+    fn the_place_of_a_leader_is_kept_in_the_file_and_a_row_without_it_is_a_leader_of_this_mac() {
+        let dir = started_dir("leader-place");
+        let (pc_led, mac_led, old) = (handle(1), handle(2), handle(3));
+        let (pc_leader, mac_leader, old_leader) = (handle(4), handle(5), handle(6));
+        let book = Started::open(&dir);
+        book.record(
+            &pc_led,
+            Some("pc-a"),
+            Some(Leader::new(&pc_leader, Some("pc-a"))),
+        );
+        book.record(&mac_led, Some("pc-a"), Some(Leader::new(&mac_leader, None)));
+        drop(book);
+        let mut file: Value =
+            serde_json::from_str(&std::fs::read_to_string(dir.join(STARTED_FILE)).unwrap())
+                .unwrap();
+        file["teammates"][old.as_str()] =
+            json!({"environment": "pc-a", "leader": old_leader, "startedAt": 1});
+        std::fs::write(dir.join(STARTED_FILE), file.to_string()).unwrap();
+
+        let book = Started::open(&dir);
+        let pc = Some("pc-a");
+        assert_eq!(book.route(pc, None, &pc_led), Ok(pc_leader));
+        assert_eq!(book.route(pc, None, &mac_led), Err(NO_LEADER.to_owned()));
+        assert_eq!(book.route(pc, None, &old), Err(NO_LEADER.to_owned()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn a_send_for_an_environment_gives_the_environment_to_the_send_and_refuses_before_it() {
         let book = Started::default();
-        book.record("term_pc", Some("pc-a"), Some("term_lead_pc"));
+        book.record(
+            "term_pc",
+            Some("pc-a"),
+            Some(Leader::new("term_lead_pc", Some("pc-a"))),
+        );
         let sent = std::cell::RefCell::new(Vec::new());
         let send = |to: &str, from: &str, _: &str, _: &str, _: MessageType| {
             sent.borrow_mut().push((to.to_owned(), from.to_owned()));
@@ -5010,7 +5098,7 @@ mod tests {
         let dir = started_dir("again");
         let (here, pc, leader) = (handle(1), handle(2), handle(3));
         let book = Started::open(&dir);
-        book.record(&here, None, Some(&leader));
+        book.record(&here, None, Some(Leader::new(&leader, None)));
         book.record(&pc, Some("work-pc"), None);
         drop(book);
 
