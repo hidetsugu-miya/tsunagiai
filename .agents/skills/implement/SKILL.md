@@ -63,7 +63,7 @@ Pass these to every `code-implementer` launch as `制約:`, word for word (at th
 - When E2E fails, check the requirement first and suspect the product before the test. Change only the test when the premise of the requirement changed, and then change the requirement's section too.
 - Change the section of the requirement in the same branch. When you change a type in `ts/bindings/`, also pass `npx tsc --noEmit -p .agents/skills/readme-product/shots/tsconfig.json`, because the spec of the README photos uses those types.
 - A screen shows no text that explains what to type or what a button does (`.agents/rules/frontend.md`).
-- Run no `run-ci.sh`, no `run-e2e.sh` (`--only` too) and no check of the whole tree (`cargo test`, `cargo clippy`, `npm run build:ts`, `npm run e2e:check` or `npm run lint` unscoped): check only the files you changed, with a lint or type check scoped to them and a test named for them, and `cargo test export_bindings_` after a change to a Rust type that ts-rs exports, which writes `ts/bindings/` again (at the owner's instruction, 2026-12-04; #1936).
+- Run no `run-ci.sh`, no `run-e2e.sh` (`--only` too) and no other check of the whole tree (`cargo test`, `npm run build:ts`, `npm run e2e:check` or `npm run lint` unscoped): check only the files you changed, with a lint or type check scoped to them and a test named for them, `cargo test export_bindings_` after a change to a Rust type that ts-rs exports, which writes `ts/bindings/` again, and, after a change under `src-tauri/`, `cargo clippy --all-targets --all-features -- -D warnings` once, because clippy has no form scoped to files (at the owner's instruction, 2026-12-04; #1936; clippy, 2026-12-05).
 
 ## Stop
 
