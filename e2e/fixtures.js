@@ -136,6 +136,7 @@ const answers = {
   project_group_create: ({ name, color, projects }) => [{ name: name.trim(), color: color ?? "blue", projects }],
   project_group_add_project: ({ name, project }) => [{ name: name.trim(), color: "blue", projects: [project] }],
   project_group_remove_project: () => [],
+  project_group_delete: ({ name }) => answers.project_groups.filter((g) => g.name !== name),
   project_label_set: ({ environment, project, text, color }) => (text.trim() ? [{ environment, project, text: text.trim(), color }] : []),
   // No orca command: the Orca screen reads once and stops.
   orca_overview: { state: "missing", message: "", target: null, environments: [], rows: [], worktrees: [], projects: [], terminals: [], known: true },
