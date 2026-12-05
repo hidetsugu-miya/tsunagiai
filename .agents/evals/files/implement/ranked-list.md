@@ -11,7 +11,7 @@ Output of `plan-release.py snapshot` (excerpt):
 Return of issue-ranker:
 
 ```json
-{"ranked":[{"number":63,"urgency":"normal","importance":"normal","blocked_by":[],"reason":"It is a Dependabot update, so it goes first"},{"number":62,"urgency":"normal","importance":"high","blocked_by":[],"reason":"The important tier"},{"number":61,"urgency":"normal","importance":"normal","blocked_by":[],"reason":"A 1-point bug, but its tier is lower"}]}
+{"ranked":[{"number":63,"urgency":"normal","importance":"normal","blocked_by":[],"reason":"Dependabot の更新なので最初に置く"},{"number":62,"urgency":"normal","importance":"high","blocked_by":[],"reason":"重要の段"},{"number":61,"urgency":"normal","importance":"normal","blocked_by":[],"reason":"1 点の bug だが、段が下"}]}
 ```
 
 The `claimed` and `held` of `next` are empty.
