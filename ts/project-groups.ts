@@ -76,6 +76,14 @@ export async function updateProjectGroup(name: string, newName: string, color: s
   for (const listener of listeners) listener();
 }
 
+// Dissolves an existing group (its projects stay open as they are, in no group).
+export async function deleteProjectGroup(name: string) {
+  const saved = await invoke("project_group_delete", { name });
+  version++;
+  groups = saved;
+  for (const listener of listeners) listener();
+}
+
 // Creates a new persistent group with `projects`.
 export async function createProjectGroup(name: string, color: string | null, projects: GroupProject[]) {
   const saved = await invoke("project_group_create", { name, color, projects });

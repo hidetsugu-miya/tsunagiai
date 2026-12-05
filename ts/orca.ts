@@ -44,7 +44,7 @@ import { openAddProject } from "./orca-add.js";
 import { agentsOfPlace, initStartMenu, openStartMenu, readAgents, type StartKind, worktreeLabel } from "./orca-start-menu.js";
 import { AGENT_KIND, groupDot, type PickedProject, openProjectPicker, projectButton } from "./orca-project-picker.js";
 import { labelEditButton, labelKeyOf, labelNode, loadProjectLabels, onProjectLabelsChange, syncLabelEdit } from "./project-labels.js";
-import { addProjectToGroup, createProjectGroup, type GroupColor, type GroupOf, groupKey, groupMap, initProjectGroups, onProjectGroupsChange, removeProjectFromGroup, updateProjectGroup } from "./project-groups.js";
+import { addProjectToGroup, createProjectGroup, deleteProjectGroup, type GroupColor, type GroupOf, groupKey, groupMap, initProjectGroups, onProjectGroupsChange, removeProjectFromGroup, updateProjectGroup } from "./project-groups.js";
 import { closeTodoTab, initOrcaTodo, openTodoTab as openTaskTab, showTodoTabs, syncOrcaTodo, todoTabsOf, todoTitleOf } from "./orca-todo.js";
 import { todoState } from "./todo-data.js";
 import { loadTodo } from "./todo.js";
@@ -2156,7 +2156,7 @@ function selectGroupTab(tab: GroupTab) {
   selectProject(pickProjectOfGroupTab(tab));
 }
 
-// Closes a group tab (A-57, A-58): drops all open project references belonging to it, also those that the tab did not draw because their list is not read yet (the ones it cannot tell are dropped when the list is read). Its sessions go on in Orca.
+// Closes a group tab (A-57, A-58): drops all open project references belonging to it, also those that the tab did not draw because their list is not read yet (the ones it cannot tell are dropped when the list is read), and dissolves the group it shows (a failure is a card, and the tab stays closed). Its sessions go on in Orca.
 function closeGroupTab(tab: GroupTab) {
   const shown = groupTabs();
   const wasFocused = tab.selected;
@@ -2177,6 +2177,7 @@ function closeGroupTab(tab: GroupTab) {
     } else setProject(pickProjectOfGroupTab(nextTab));
   } else persistSelection();
   draw();
+  if (tab.groupName !== null) deleteProjectGroup(tab.groupName).catch((e) => showFailure("orca", e));
 }
 
 // Saves a group tab's edited name and color: updates an existing group or creates a persistent group for an ungrouped solo tab.
