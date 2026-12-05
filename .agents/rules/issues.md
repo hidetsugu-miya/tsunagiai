@@ -95,7 +95,7 @@ Bad:  #150 loses data, and no importance label is put, so it is ordered among th
 `plan-release.py` (`snapshot` and `next`) prints them in the basic order below, and `issue-ranker` ranks them from it, with the dependencies and the parts of one feature kept together:
 - An issue made for a Dependabot pull request (the label `dependencies`, or the mark `<!-- dependabot #N -->` in its body; `dependabot-issues.sh`) comes before every tier (at the owner's instruction, 2026-11-21; #1207).
 - An issue is in one of four tiers, by urgency first and then importance: (1) `urgency:high` and `importance:high`, (2) `urgency:high` only, (3) `importance:high` only, (4) neither. A label that is missing is low, so `importance:low` and no label are the same tier. An issue goes ahead of every issue of a lower tier, except its own blockers, which may stand in any tier (at the owner's instruction, 2026-11-07; #173).
-- Inside a tier, a bug of 1, 2 or 3 points (`bug` with `point:1`, `point:2` or `point:3`) comes first, again except its blockers, so that a quick fix is done first (at the owner's instruction, 2026-11-07). A bug of 5 or 8 points is not moved forward. The rule works inside the tier and does not carry a small bug past an issue of a higher tier: the bugs that stop use or lose data have `importance:high`, so a small bug without it does less harm (decided by the agent, 2026-11-09, at the owner's leave; #173).
+- Inside a tier, a bug of 1, 2 or 3 points (`bug` with `point:1`, `point:2` or `point:3`, and without `importance:low`) comes first, again except its blockers, so that a quick fix is done first (at the owner's instruction, 2026-11-07). A bug of 5 or 8 points is not moved forward, and neither is one with `importance:low`, which is fixed when the reviews have pointed it out three times (`review.md`; at the owner's instruction, 2026-12-05; #2050). The rule works inside the tier and does not carry a small bug past an issue of a higher tier: the bugs that stop use or lose data have `importance:high`, so a small bug without it does less harm (decided by the agent, 2026-11-09, at the owner's leave; #173).
 - Then an issue without `importance:low` before one with it (the tier counts the two alike, and the order within the tier does not), then fewer points first (1 < 2 < 3 < 5 < 8), then the older issue first.
 
 An issue comes after the issues it depends on. A parent issue is not ranked: its parts are (`issue-plan`, "Rules").
@@ -106,6 +106,7 @@ Good: a Dependabot issue of 3 points and an issue with `urgency:high` and `impor
 Good: #50 depends on #42 -> #42 comes first, whatever their tiers
 Good: an issue with `importance:high` and no urgency, and a bug of 1 point with no label -> the issue of 5 points comes first, because its tier is higher
 Good: two bugs with no labels, of 1 point and of 3 points, and a feature of 1 point -> the two bugs come first, then the feature
+Good: a bug of 2 points with `importance:low` and a feature of 5 points with no label -> the feature comes first
 Bad:  a bug of 1 point with no label goes ahead of an issue with `importance:high`, because it is a quick bug
 ```
 
