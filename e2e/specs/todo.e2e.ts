@@ -6,7 +6,6 @@ import type { Subtask } from "../../ts/bindings/Subtask";
 // A press as a mouse makes it. WebDriver's element click sends no pointerdown, which is what closes a popover (as in calendar.e2e.ts).
 const press = (target: ChainablePromiseElement) => browser.action("pointer").move({ origin: target }).down().up().perform();
 
-// An entry of a task's subtask list for `t`: the row of the detail has what `more` says besides its name and due moment (T-1).
 const subtaskOf = (t: Pick<Subtask, "id" | "content" | "due">, more: Partial<Subtask> = {}): Subtask => ({
   id: t.id,
   content: t.content,
@@ -20,7 +19,6 @@ const subtaskOf = (t: Pick<Subtask, "id" | "content" | "due">, more: Partial<Sub
   ...more,
 });
 
-// Presses the × of the selected tab of the side (T-10).
 const closeSelectedTab = () => $('#todo-tabs [aria-selected="true"] + .orca-tab-close').click();
 
 // Runs `run` in a window of `width`px and puts the window back. The E2E window is 1200px, where the side (50% of the screen) leaves the detail under 556px, so its side pane is under its body (T-10); a spec that needs the detail wide takes a wider window, and one that needs a narrow detail a narrower one.
@@ -72,7 +70,6 @@ describe("todo", () => {
     expect(await callsOf(add)).toContainEqual({ text: "Buy milk", projectId: null, today: true });
   });
 
-  // The Todo screen with a Slack link pasted: the summary is mocked, and its draft page is up.
   async function openSummaryCard() {
     await openTodo();
     const summarize = await mock("todoist_summarize_slack", slackSummary);
@@ -84,17 +81,14 @@ describe("todo", () => {
     return { summarize, addFromSlack };
   }
 
-  // Types `text` in the page's due popover and confirms it with Enter.
   async function setCardDue(text: string) {
     await $("#todo-draft .draft-due").click();
     await $(".due-pop .chip-input").setValue(text);
     await browser.keys("Enter");
   }
 
-  // The day button `n` of the month the due popover shows (not a day of the month before or after).
   const dayButton = (n: number) => $(`//div[contains(@class,"due-pop")]//button[contains(@class,"dp-day") and not(contains(@class,"other")) and text()="${n}"]`);
 
-  // The same page with Claude's recommendation: `projectId` is an ID of the Todo fixtures (p1 is Work).
   async function openRecommendedCard(projectId: string) {
     await openTodo();
     const summarize = await mock("todoist_summarize_slack", { ...slackSummary, projectId });
@@ -117,7 +111,6 @@ describe("todo", () => {
     expect(await waitForCalls(summarize)).toEqual([{ url: slackMessageUrl }]);
     await $("#todo-draft").waitForExist();
     await expect($("#todo-add-input")).toHaveValue("");
-    // The page replaces the card and the busy row.
     expect(await count(".review, #todo-pending .pending")).toBe(0);
     await expect($("#todo-draft .draft-name")).toHaveValue("Reply to the vendor");
     await expect($("#todo-draft .draft-desc")).toHaveValue(`${slackSummary.description}\n\n${slackMessageUrl}`);
@@ -125,7 +118,6 @@ describe("todo", () => {
     await expect($("#todo-draft .draft-due")).toHaveText("2026-11-06");
     await expect($("#todo-draft .draft-project")).toHaveText("インボックス");
     await expect($("#todo-draft .draft-src")).toHaveText(expect.stringContaining("Example Team"));
-    // Nothing is created until the user confirms.
     expect(await callsOf(addFromSlack)).toEqual([]);
   });
 
@@ -145,12 +137,10 @@ describe("todo", () => {
     await expect($("#todo-tabs .orca-tab.todo-tab-draft .orca-tab-btn")).toHaveAttribute("aria-selected", "true");
     await expect($("#todo-more")).not.toBeDisplayed();
     expect(await browser.execute(() => document.getElementById("sidebar")!.inert || document.getElementById("content")!.inert || document.getElementById("projects")!.inert)).toBe(false);
-    // Right-clicking a draft tab does not open the popout menu.
     await $("#todo-tabs .orca-tab.todo-tab-draft .orca-tab-btn").click({ button: "right" });
     expect(await count(".menu")).toBe(0);
   });
 
-  // S-18 is retired: the page is the draft alone, with no Claude pane, no divider, no way back for a write and no target on the screen bridge.
   it("puts 220px of details with the name and the description, and has no Claude pane", async () => {
     await openSummaryCard();
     expect(await count("#draft-chat, #draft-split, #draft-consult, #draft-restart, #todo-draft .draft-undo, #todo-draft .chat-head")).toBe(0);
@@ -167,7 +157,6 @@ describe("todo", () => {
     const open = $("#todo-draft .draft-head-top a.draft-open");
     await expect(open).toHaveText("Slack で開く");
     await expect(open).toHaveAttribute("href", slackMessageUrl);
-    // The link is at the right end of the top row, and the message sits below it.
     const place = (selector: string) => browser.execute((s) => document.querySelector(s)!.getBoundingClientRect().toJSON(), selector);
     const [src, link, top, quote] = [await place("#todo-draft .draft-src"), await place("#todo-draft .draft-open"), await place("#todo-draft .draft-head-top"), await place("#todo-draft .draft-quote")];
     expect(src.right).toBeLessThanOrEqual(link.left);
@@ -222,7 +211,6 @@ describe("todo", () => {
     await expect($("#todo-draft .draft-name")).toHaveValue("My own name");
     await expect($("#todo-list")).toBeDisplayed();
     await waitForText("#todo-list", "Write report v2");
-    // Switching to a task tab and back keeps what was typed in the draft.
     await $("#todo-list li.task").click();
     await expect($("#todo-detail")).toBeDisplayed();
     await $("#todo-tabs .orca-tab.todo-tab-draft .orca-tab-btn").click();
@@ -242,7 +230,6 @@ describe("todo", () => {
     expect(drop.right).toBeLessThan(add.left);
     expect(drop.left).toBeGreaterThan(foot.left + foot.width / 2);
     expect(drop.top).toBeGreaterThan(name.bottom);
-    // In a wide window the side column sits beside .draft-main.
     await inWindow(1600, async () => {
       await browser.waitUntil(async () => (await place("#todo-draft .draft-body")).width >= 596, { timeoutMsg: "the draft body did not widen with the window" });
       const [wideMain, wideName, wideSide] = [await place("#todo-draft .draft-main"), await place("#todo-draft .draft-name"), await place("#todo-draft .detail-side")];
@@ -309,14 +296,12 @@ describe("todo", () => {
     await waitForCalls(summarize, 2);
     await release(summarize, { ...slackSummary, content: "First draft" });
     await expect($("#todo-draft .draft-name")).toHaveValue("First draft");
-    // Switch away to another screen while the second summary finishes.
     await $("#nav-settings").click();
     await release(summarize, { ...slackSummary, content: "Second draft" });
     await $("#nav-todo").click();
     await expect($("#todo-draft .draft-name")).toHaveValue("Second draft");
     expect(await textsOf("#todo-tabs .orca-tab-title")).toEqual(["案: First draft", "案: Second draft"]);
     expect(await count("#todo-pending .pending")).toBe(0);
-    // Discarding the second draft selects the first.
     await $("#todo-draft .draft-drop").click();
     await expect($("#todo-draft .draft-name")).toHaveValue("First draft");
     expect(await textsOf("#todo-tabs .orca-tab-title")).toEqual(["案: First draft"]);
@@ -372,7 +357,6 @@ describe("todo", () => {
     await dayButton(20).click();
     await expect($(".due-pop")).not.toExist();
     await expect($("#todo-draft .draft-due")).toHaveText("2026-11-20 15:00");
-    // Picking a day saves nothing: the value is only sent with 追加.
     expect(await callsOf(addFromSlack)).toEqual([]);
     await $("#todo-draft .draft-add").click();
     expect((await waitForCalls(addFromSlack))[0]).toMatchObject({ due: "2026-11-20 15:00" });
@@ -389,7 +373,6 @@ describe("todo", () => {
     const { addFromSlack } = await openSummaryCard();
     await setCardDue("明日 15時");
     await expect($("#todo-draft .draft-due")).toHaveText("明日 15時");
-    // The popover shows the text as it is, and a day from the calendar replaces it.
     await $("#todo-draft .draft-due").click();
     await expect($(".due-pop .chip-input")).toHaveValue("明日 15時");
     await browser.keys("Escape");
@@ -690,22 +673,18 @@ describe("todo", () => {
   });
 });
 
-// The task rows of the list, and the row of the task named `name`.
 const ROWS = "#todo-list li.task";
 const rowOf = (name: string) => $(`//div[@id="todo-list"]//li[contains(., "${name}")]`);
-// The toggle of project `id` in the side list.
 const toggleOf = (id: string) => $(`#projects .proj-line:has(.proj[data-view="${id}"]) .toggle`);
 describe("todo projects and subtasks", () => {
   it("nests the projects by their parents and closes the children of one", async () => {
     await openTodo();
     await waitForText("#projects .proj .name", "Sketch");
     expect(await textsOf("#projects .proj .name")).toEqual(["インボックス", "今日", "Work", "Design", "Sketch", "Home"]);
-    // A child is indented further right than its parent.
     const [work, design, sketch, home] = await browser.execute(() => [...document.querySelectorAll<HTMLElement>("#projects .proj-line")].map((l) => parseInt(l.style.paddingLeft || "0", 10)));
     expect(design).toBeGreaterThan(work);
     expect(sketch).toBeGreaterThan(design);
     expect(home).toBe(work);
-    // Only the projects with children have a toggle.
     expect(await count("#projects .toggle")).toBe(2);
     await toggleOf("p1").click();
     await waitForCount('#projects .proj[data-view="p2"]', 0);
@@ -713,7 +692,6 @@ describe("todo projects and subtasks", () => {
     await expect(toggleOf("p1")).toHaveAttribute("aria-expanded", "false");
     await toggleOf("p1").click();
     await waitForCount("#projects .proj-line", 4);
-    // Closing Design hides Sketch only.
     await toggleOf("p2").click();
     await waitForCount('#projects .proj[data-view="p3"]', 0);
     await expect($('#projects .proj[data-view="p2"]')).toExist();
@@ -723,23 +701,19 @@ describe("todo projects and subtasks", () => {
     await openTodo();
     await $('#projects .proj[data-view="p1"]').click();
     await waitForCount(ROWS, 2);
-    // Only the tasks that have subtasks have a toggle, and it starts closed.
     expect(await count(`${ROWS} > .toggle`)).toBe(1);
     await expect(rowOf("Plan trip").$(".toggle")).toHaveAttribute("aria-expanded", "false");
     await rowOf("Plan trip").$(".toggle").click();
     await waitForCount(ROWS, 3);
     expect(await textsOf(ROWS)).toEqual([expect.stringContaining("Write report"), expect.stringContaining("Plan trip"), expect.stringContaining("Book flights")]);
     expect(await browser.execute(() => [...document.querySelectorAll<HTMLElement>("#todo-list li.task")].map((l) => l.style.marginLeft))).toEqual(["0px", "0px", "28px"]);
-    // The grandchild comes with the child's toggle.
     await rowOf("Book flights").$(".toggle").click();
     await waitForCount(ROWS, 4);
     await expect(rowOf("Pick seat")).toExist();
     expect(await browser.execute(() => (document.querySelectorAll<HTMLElement>("#todo-list li.task")[3] as HTMLElement).style.marginLeft)).toBe("56px");
-    // A load that brings a new task redraws the list, and the open rows stay open.
     const fresh = todoData();
     fresh.tasks.push({ ...fresh.tasks[0], id: "k5", content: "Fresh", due: null, bucket: "none", dueAt: null });
     await mock("todoist_load", fresh);
-    // The screen has no reload button: leaving it and coming back loads again.
     await $("#nav-mail").click();
     await $("#nav-todo").click();
     await waitForCount(ROWS, 5);
@@ -773,7 +747,6 @@ describe("todo projects and subtasks", () => {
     await rowOf("Plan trip").$(".toggle").click();
     await waitForCount(ROWS, 3);
     const done = await mock("todoist_set_done", true);
-    // What Todoist answers after it: the subtask is done, and its subtask went with it.
     const after = todoData();
     after.tasks = after.tasks.slice(0, 2);
     Object.assign(after.tasks[1], { subDone: 1 });
@@ -781,7 +754,6 @@ describe("todo projects and subtasks", () => {
     await mock("todoist_load", after);
     await rowOf("Book flights").$(".check").click();
     expect(await waitForCalls(done)).toEqual([{ id: "k3", done: true }]);
-    // The subtask leaves the list with the rows below it, and the count follows.
     await waitForCount(ROWS, 2);
     await expect(rowOf("Plan trip")).toHaveText(expect.stringContaining("1/1"));
     await expect(rowOf("Plan trip").$(".toggle")).not.toExist();
@@ -814,13 +786,11 @@ class Spot {
   ) {}
 }
 
-// The point of the row `el` that is `fromLeft`px from its left edge, in its upper or lower half.
 async function spot(el: ChainablePromiseElement, fromLeft: number, half: "upper" | "lower") {
   const { width, height } = await el.getSize();
   return new Spot(el, Math.round(fromLeft - width / 2), Math.round(((half === "upper" ? -1 : 1) * height) / 4));
 }
 
-// Drags the grip of the row that `source` finds with the pointer (press, move over each of `over`, release).
 async function dragFrom(source: () => ChainablePromiseElement, ...over: (ChainablePromiseElement | Spot)[]) {
   const drag = async () => {
     await showGrips();
@@ -840,7 +810,6 @@ async function dragFrom(source: () => ChainablePromiseElement, ...over: (Chainab
   }
 }
 
-// Drags the grip of the row `name` in the task list.
 const dragRow = (name: string, ...over: (ChainablePromiseElement | Spot)[]) => dragFrom(() => rowOf(name), ...over);
 
 // Records every row and project that gets the drop mark from now on (a task's ID or a project's view), since the mark is gone when the drag ends.
@@ -876,20 +845,17 @@ const watchLines = () =>
     }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["style"] });
   }, onceId());
 const linesSeen = () => browser.execute(() => (window as unknown as { __lines__: Line[] }).__lines__);
-// The left edge and the top and bottom of the row `name` in the list.
 const boxOf = (name: string) =>
   browser.execute((n) => {
     const li = [...document.querySelectorAll<HTMLElement>("#todo-list li.task")].find((l) => l.textContent!.includes(n))!;
     const { left, top, bottom } = li.getBoundingClientRect();
     return { left, top, bottom };
   }, name);
-// The left edge of the rows at the top level.
 const listLeft = async () => (await boxOf("Write report")).left;
 const INDENT = 28;
 const marginsOf = () => browser.execute(() => [...document.querySelectorAll<HTMLElement>("#todo-list li.task")].map((l) => l.style.marginLeft));
 const projectOf = (id: string) => $(`#projects .proj[data-view="${id}"]`);
 
-// What Todoist answers once "Write report" (k1) is the last subtask of "Plan trip" (k2).
 function reportUnderTrip(data = todoData()) {
   const [report, trip] = data.tasks;
   report.parent = { id: trip.id, content: trip.content };
@@ -898,7 +864,6 @@ function reportUnderTrip(data = todoData()) {
   return data;
 }
 
-// What Todoist answers once "Book flights" (k3) has left "Plan trip" (k2) and is a top-level task.
 function flightsAlone() {
   const data = todoData();
   const [, trip, flights] = data.tasks;
@@ -908,7 +873,6 @@ function flightsAlone() {
   return data;
 }
 
-// A-23: the list of projects is closed and opened by a button. Where the button is, and the width the tasks take.
 describe("todo: closing the list of projects (A-23)", () => {
   const rect = (selector: string) => browser.execute((q) => {
     const r = document.querySelector(q)!.getBoundingClientRect();
@@ -924,16 +888,13 @@ describe("todo: closing the list of projects (A-23)", () => {
     expect(await browser.execute(() => document.getElementById("projects-toggle")!.className)).toContain("icon-btn list-toggle");
     expect(await browser.execute(() => document.getElementById("projects")!.firstElementChild!.id)).toBe("projects-toggle");
     await expect($("#todo-list-toggle")).not.toBeDisplayed();
-    // At the top left of the list.
     const [toggle, list] = await Promise.all(["#projects-toggle", "#projects"].map(rect));
     expect(toggle.left - list.left).toBeLessThan(20);
     expect(toggle.top - list.top).toBeLessThan(40);
-    // A press on it is not a drag of the window (the band is the header, and the button is not in it).
     await expect(button).not.toHaveAttribute("data-tauri-drag-region");
   });
 
   it("closes the list, widens the tasks to its width, and puts the button at the left of the heading", async () => {
-    // In a window where the side is on the right with the list open and closed (T-10), so that the tasks take the list's width and nothing else.
     await inWindow(1600, async () => {
       await openTodo();
       const [listBefore, bodyBefore] = await Promise.all(["#projects", "#todo-body"].map(rect));
@@ -942,7 +903,6 @@ describe("todo: closing the list of projects (A-23)", () => {
       const [screen, body] = await Promise.all(["#todo", "#todo-body"].map(rect));
       expect(body.left).toBeCloseTo(screen.left, 0);
       expect(body.width).toBeCloseTo(bodyBefore.width + listBefore.width, 0);
-      // The button is first in the header, beside the heading and at its left.
       const closed = $("#todo-list-toggle");
       await expect(closed).toBeDisplayed();
       await expect(closed).toHaveAttribute("aria-expanded", "false");
@@ -951,11 +911,8 @@ describe("todo: closing the list of projects (A-23)", () => {
       const [button, title, header] = await Promise.all(["#todo-list-toggle", "#todo-title", "#todo-body > header"].map(rect));
       expect(button.right).toBeLessThanOrEqual(title.left);
       expect(button.left).toBeGreaterThanOrEqual(header.left);
-      // Level with the heading.
       expect(Math.abs((button.top + button.bottom) / 2 - (title.top + title.bottom) / 2)).toBeLessThan(6);
-      // Still a button of the band: a press on it does not move the window.
       await expect(closed).not.toHaveAttribute("data-tauri-drag-region");
-      // The green column stays.
       await expect($("#sidebar")).toBeDisplayed();
       await closed.click();
       await expect($("#projects")).toBeDisplayed();
@@ -985,7 +942,6 @@ describe("todo: closing the list of projects (A-23)", () => {
     await expect($("#todo")).toBeDisplayed();
     await expect($("#projects")).not.toBeDisplayed();
     await expect($("#todo-list-toggle")).toBeDisplayed();
-    // Nothing is saved: a start gives the open list.
     await openTodo();
     await expect($("#projects")).toBeDisplayed();
     await expect($("#todo-list-toggle")).not.toBeDisplayed();
@@ -1016,7 +972,6 @@ describe("todo: closing the list of projects (A-23)", () => {
 });
 
 describe("todo: the rows of the list in three lines", () => {
-  // Today's list with three tasks: one with a description, a label, subtasks and a time, one overdue with a plain description, and a bare one.
   const rowsData = () => {
     const full = { ...task("k1", "Write report", "p1", "today"), description: "\n  \nhttps://example.com/pr/17 \nsecond line", labels: ["Errand"], subDone: 1, subTotal: 2 };
     const late = { ...task("k5", "Pay rent", "p4", "overdue"), description: "plain first line\nnext" };
@@ -1028,7 +983,6 @@ describe("todo: the rows of the list in three lines", () => {
     await $("#nav-todo").click();
     await waitForCount(ROWS, data.tasks.length);
   }
-  // What a row holds, by line: the second line's text and whether it is underlined, the chips of the third line and the project at its right end.
   const linesOf = (name: string) =>
     browser.execute((n) => {
       const li = [...document.querySelectorAll<HTMLElement>("#todo-list li.task")].find((l) => l.querySelector(".tname")!.textContent === n)!;
@@ -1128,21 +1082,18 @@ describe("todo: the rows of the list in three lines", () => {
 
   it("parts the rows of a group with a thin line, the last one of each group without", async () => {
     await openRows();
-    // The overdue group holds one row, today's two.
     const lines = await browser.execute(() => [...document.querySelectorAll<HTMLElement>("#todo-list li.task")].map((li) => getComputedStyle(li).borderBottomWidth));
     expect(lines).toEqual(["0px", "1px", "0px"]);
   });
 });
 
 describe("todo: moving a task by its grip", () => {
-  // The Work project: "Write report" and "Plan trip" (closed).
   async function openWork() {
     await openTodo();
     await projectOf("p1").click();
     await waitForCount(ROWS, 2);
   }
 
-  // The Work project with "Plan trip" and "Book flights" open: "Write report", "Plan trip", "Book flights" and "Pick seat" (the last three at depths 0, 1 and 2).
   async function openAll() {
     await openWork();
     await rowOf("Plan trip").$(".toggle").click();
@@ -1166,7 +1117,6 @@ describe("todo: moving a task by its grip", () => {
     const line = (await linesSeen()).at(-1)!;
     expect(line.left).toBeCloseTo(left + INDENT, 0);
     expect(line.top + 1).toBeCloseTo(trip.bottom, 0);
-    // "Plan trip" opens to show it, last among its subtasks, and the count follows.
     await waitForCount(ROWS, 3);
     expect(await textsOf(ROWS)).toEqual([expect.stringContaining("Plan trip"), expect.stringContaining("Book flights"), expect.stringContaining("Write report")]);
     expect(await marginsOf()).toEqual(["0px", "28px", "28px"]);
@@ -1188,7 +1138,6 @@ describe("todo: moving a task by its grip", () => {
     const lines = (await linesSeen()).slice(-3);
     expect(lines.map((l) => Math.round(l.left - left))).toEqual([INDENT, 2 * INDENT, 3 * INDENT]);
     for (const l of lines) expect(l.top + 1).toBeCloseTo(bottom, 0);
-    // Released at depth 3: the last subtask of "Pick seat".
     expect(await waitForCalls(place)).toEqual([{ id: "k1", parentId: "k4", projectId: null, beforeId: null }]);
   });
 
@@ -1196,7 +1145,6 @@ describe("todo: moving a task by its grip", () => {
     await openAll();
     const place = await mock("todoist_place", true);
     await watchLines();
-    // Between "Book flights" and "Pick seat" only the depth 2 is offered, whatever the x: the first subtask of "Book flights" is "Pick seat".
     const [seat, left] = [await boxOf("Pick seat"), await listLeft()];
     await dragRow("Write report", await spot(rowOf("Pick seat"), 4, "upper"));
     const line = (await linesSeen()).at(-1)!;
@@ -1216,7 +1164,6 @@ describe("todo: moving a task by its grip", () => {
     expect(line.left).toBeCloseTo(left + INDENT, 0);
     expect(line.top + 1).toBeCloseTo(seat.bottom, 0);
     expect(await waitForCalls(place)).toEqual([{ id: "k2", parentId: "k1", projectId: null, beforeId: null }]);
-    // The reload puts "Plan trip" back at the top level.
     await browser.waitUntil(async () => (await marginsOf()).join() === "0px,0px,28px,56px", { timeoutMsg: "the list did not come back" });
     // Above "Write report": "Plan trip" has no due date, which sorts after "Write report"'s, so no top-level place is there, and no line.
     await watchLines();
@@ -1228,7 +1175,6 @@ describe("todo: moving a task by its grip", () => {
   });
 
   it("puts a task before a task of the same due moment at the top level, with the project, and keeps it there on the screen", async () => {
-    // "Buy milk" has no due date, as "Plan trip" has not.
     const data = todoData();
     data.tasks.push(task("k7", "Buy milk", "p1", "none"));
     await boot({ inbox: inbox(), todoist_load: data, slack_load: slackLoad, claude_status: claudeReady });
@@ -1274,7 +1220,6 @@ describe("todo: moving a task by its grip", () => {
     await openWork();
     await rowOf("Plan trip").$(".toggle").click();
     await waitForCount(ROWS, 3);
-    // Only a subtask's row has the button.
     expect(await count(`${ROWS} .unparent-row`)).toBe(1);
     await expect(rowOf("Book flights").$(".unparent-row")).toHaveAttribute("aria-label", "親タスクから外す");
     const move = await mock("todoist_move", true);
@@ -1310,7 +1255,6 @@ describe("todo: moving a task by its grip", () => {
     await rowOf("Plan trip").$(".toggle").click();
     await waitForCount(ROWS, 3);
     const move = await mock("todoist_move", true);
-    // What Todoist answers once "Book flights" (k3) and its subtask are in Design (p2), out of "Plan trip".
     const moved = todoData();
     const [, trip, flights, seat] = moved.tasks;
     flights.parent = null;
@@ -1335,7 +1279,6 @@ describe("todo: moving a task by its grip", () => {
     const place = await mock("todoist_place", rejects("Todoist に接続できません"));
     await dragRow("Write report", await spot(rowOf("Plan trip"), 10, "lower"));
     await waitForCalls(place);
-    // The reload brings back what Todoist has: "Write report" at the top level and "Plan trip" closed.
     await waitForCount(ROWS, 2);
     await expect($(CARD)).toHaveText(expect.stringContaining("Todoist に接続できません"));
     expect(await textsOf(ROWS)).toEqual([expect.stringContaining("Write report"), expect.stringContaining("Plan trip")]);
@@ -1405,7 +1348,6 @@ describe("todo detail", () => {
       ]),
     ).toEqual(["var(--priority-1)", "var(--priority-1)"]);
 
-    // Failure rolls back to the reloaded value.
     await mock("todoist_update", rejects("更新できませんでした"));
     await $("#todo-detail .field:nth-child(3) .field-value").click();
     await $('.menu button[role="menuitem"]:nth-child(2)').click();
@@ -1416,7 +1358,6 @@ describe("todo detail", () => {
   it("moves the open task to another project from the side pane, the menu showing the nesting", async () => {
     await openTodo();
     const move = await mock("todoist_move", true);
-    // What Todoist answers after the move, so the reload that follows keeps it.
     const moved = todoData();
     moved.tasks[0].projectId = "p2";
     await mock("todoist_load", moved);
@@ -1430,7 +1371,6 @@ describe("todo detail", () => {
     await $('.menu button[role="menuitem"]:nth-child(3)').click();
     expect(await waitForCalls(move)).toEqual([{ id: "k1", projectId: "p2" }]);
     await expect($("#todo-detail .field:nth-child(1) .field-value")).toHaveText("Design");
-    // The title is the list's name, not the task's project.
     await expect($("#todo-title")).toHaveText("今日");
   });
 
@@ -1454,7 +1394,6 @@ describe("todo detail", () => {
     await browser.keys(["End", " ", "x", "Enter"]);
     await expect($(name)).toHaveValue("Reply to the vendor about the automatic messages after the visit, and let them be sent once approved by the clinic, as agreed in the meeting on Monday # 245 x");
     expect(await waitForCalls(update)).toEqual([{ id: "k1", content: "Reply to the vendor about the automatic messages after the visit, and let them be sent once approved by the clinic, as agreed in the meeting on Monday # 245 x" }]);
-    // An empty name goes back to the task's own.
     await $(name).setValue("");
     await browser.keys("Enter");
     await expect($(name)).toHaveValue("Reply to the vendor about the automatic messages after the visit, and let them be sent once approved by the clinic, as agreed in the meeting on Monday # 245");
@@ -1490,7 +1429,6 @@ describe("todo detail", () => {
     expect(await waitForCalls(update)).toEqual([{ id: "k1", dueString: `${today} 18:00` }]);
     expect(await callsOf(picked)).toEqual([{ text: `${today} 18:00` }]);
     await expect($("#todo-detail .field:nth-child(2) .field-value")).toHaveText("18:00");
-    // Rust answers null for other text: the due stays as it is until the reload.
     await mock("todoist_picked_due", null);
     await $("#todo-detail .field:nth-child(2) .field-value").click();
     await $(".due-pop .chip-input").setValue("明日");
@@ -1605,7 +1543,6 @@ describe("todo detail", () => {
     expect(options[0]).toEqual(["", "時刻なし"]);
     expect(options[1]).toEqual(["00:00", "00:00"]);
     expect(options[48]).toEqual(["23:30", "23:30"]);
-    // On a repeating task only the text input is shown.
     data.tasks[0].due = { date: "2026-12-03", time: null, string: "every day", recurring: true };
     await boot({ inbox: inbox(), todoist_load: data, slack_load: slackLoad, claude_status: claudeReady });
     await $("#nav-todo").click();
@@ -1630,7 +1567,6 @@ describe("todo detail", () => {
     await $("#todo-detail .field:nth-child(2) .field-value").click();
     await $('.due-pop .due-quick-btn[data-quick="weekend"]').click();
     expect((await waitForCalls(update, 2))[1]).toEqual({ id: "k1", dueString: "2026-12-05 15:00" });
-    // On Saturday itself, 今週末 picks next week's Saturday.
     await setClock("2026-12-05T10:00:00");
     await $("#todo-detail .field:nth-child(2) .field-value").click();
     await $('.due-pop .due-quick-btn[data-quick="weekend"]').click();
@@ -1638,7 +1574,6 @@ describe("todo detail", () => {
     await $("#todo-detail .field:nth-child(2) .field-value").click();
     await $('.due-pop .due-quick-btn[data-quick="none"]').click();
     expect((await waitForCalls(update, 4))[3]).toEqual({ id: "k1", dueString: "" });
-    // Without a set time, 今日 confirms the date only.
     const noDue = todoData();
     noDue.tasks[0].due = null;
     noDue.tasks[0].bucket = "none";
@@ -1667,7 +1602,6 @@ describe("todo detail", () => {
     await chooseDueTime("14:30");
     await expect($(".due-pop")).not.toExist();
     expect(await waitForCalls(update, 1)).toEqual([{ id: "k1", dueString: "2026-12-07 14:30" }]);
-    // An off-step time (15:15) is inserted in ascending order, selected, preserved on calendar pick, and clearable.
     const offStep = todoData();
     offStep.tasks[0].due = { date: "2026-12-07", time: "15:15", string: "2026-12-07 15:15", recurring: false };
     await boot({ inbox: inbox(), todoist_load: offStep, slack_load: slackLoad, claude_status: claudeReady });
@@ -1685,7 +1619,6 @@ describe("todo detail", () => {
     expect(vals[idx + 1]).toBe("15:30");
     await $('//div[contains(@class,"due-pop")]//button[contains(@class,"dp-day") and not(contains(@class,"other")) and text()="10"]').click();
     expect(await waitForCalls(update2, 1)).toEqual([{ id: "k1", dueString: "2026-12-10 15:15" }]);
-    // Clearing the time back to 時刻なし keeps the date alone.
     await boot({ inbox: inbox(), todoist_load: offStep, slack_load: slackLoad, claude_status: claudeReady });
     await setClock("2026-12-03T10:00:00");
     await $("#nav-todo").click();
@@ -1695,7 +1628,6 @@ describe("todo detail", () => {
     await $("#todo-detail .field:nth-child(2) .field-value").click();
     await chooseDueTime("");
     expect(await waitForCalls(update3, 1)).toEqual([{ id: "k1", dueString: "2026-12-07" }]);
-    // When no date is set, choosing a time confirms today + that time.
     const noDue = todoData();
     noDue.tasks[0].due = null;
     noDue.tasks[0].bucket = "none";
@@ -1712,9 +1644,7 @@ describe("todo detail", () => {
   });
 });
 
-// The Markdown source of the description the next specs copy.
 const description = "**Bold** line\n- item one\n- item two";
-// Todo data whose first task, "Write report" (k1), has that description.
 function withDescription() {
   const data = todoData();
   data.tasks[0].description = description;
@@ -1764,7 +1694,6 @@ describe("todo detail menu", () => {
   const items = '.menu[role="menu"] button[role="menuitem"]';
   const deleteItem = '.menu[role="menu"] button.danger';
 
-  // The Todo screen with the detail of "Write report" (k1) open.
   async function openReport(data = todoData()) {
     await boot({ inbox: inbox(), todoist_load: data, slack_load: slackLoad, claude_status: claudeReady });
     await $("#nav-todo").click();
@@ -1786,7 +1715,6 @@ describe("todo detail menu", () => {
     await expect($(more)).toHaveText("操作");
     expect(await count(`${more} svg`)).toBe(1);
     expect(await count(`${more} svg path`)).toBe(1);
-    // The band of the tabs is as high as the header of the tasks.
     const sizes = await browser.execute(() => {
       const h = (q: string) => document.querySelector(q)!.getBoundingClientRect().height;
       return [h("#todo-body > header"), h("#todo-tools")];
@@ -1980,7 +1908,6 @@ describe("todo detail description copy", () => {
     });
     expect(hiding).toContain(":not(:hover)");
     expect(hiding).toContain(":not(:focus-within)");
-    // Not inside the description's role="button".
     expect(await browser.execute(() => document.querySelector("#todo-detail .desc-copy")!.closest(".desc"))).toBeNull();
     // A hidden button takes no WebDriver click, so the press is made in the page.
     await browser.execute((id) => window.__e2e_once__(id) && document.querySelector<HTMLElement>("#todo-detail .desc-copy")!.click(), onceId());
@@ -2013,7 +1940,6 @@ describe("todo detail description copy", () => {
     await openReport();
     await browser.execute(() => {
       const view = document.querySelector<HTMLElement>("#todo-detail .desc")!;
-      // The clicks a double click makes: the first has `detail` 1 and no selection yet, the second has `detail` 2.
       view.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
       view.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 2 }));
     });
@@ -2058,7 +1984,6 @@ describe("todo detail description copy", () => {
 describe("todo detail description fold", () => {
   const desc = "#todo-detail .desc";
   const fold = "#todo-detail .desc-fold";
-  // A list of `n` items, one drawn line each.
   const lines = (n: number) => Array.from({ length: n }, (_, i) => `- line ${i + 1}`).join("\n");
 
   // `n` lines in paragraphs of `size` lines each, separated by blank lines: the margins between paragraphs are not lines.
@@ -2076,7 +2001,6 @@ describe("todo detail description fold", () => {
     await expect($(desc)).toBeDisplayed();
   }
 
-  // The height of the description as drawn, and the height of its whole text.
   const heights = () => browser.execute(() => {
     const view = document.querySelector<HTMLElement>("#todo-detail .desc")!;
     return { shown: view.clientHeight, whole: view.scrollHeight };
@@ -2174,7 +2098,6 @@ describe("todo detail description fold", () => {
 });
 
 describe("todo completed tasks after an offline answer", () => {
-  // Todo data that is the cached one, as the backend answers while Todoist cannot be reached.
   const offlineData = () => ({ ...todoData(), offline: { fetchedAt: new Date().toISOString(), reason: "network" } });
   const withDone = async (loads: string) => (await waitForCalls(loads)).map((a) => (a as { withDone: boolean }).withDone);
 
@@ -2208,7 +2131,6 @@ describe("todo completed tasks after an offline answer", () => {
     loads = await mock("todoist_load", todoData());
     await refreshNow();
     expect(await withDone(loads)).toEqual([false]);
-    // An answer from the cache does not make the held completed tasks stale again.
     loads = await mock("todoist_load", offlineData());
     await refreshNow();
     expect(await withDone(loads)).toEqual([false]);
@@ -2233,9 +2155,7 @@ describe("todo completed tasks after an offline answer", () => {
   });
 });
 
-// The subtask `name` in the open task's list.
 const subRowOf = (name: string) => $(`//section[@id="todo-detail"]//ul[contains(@class,"subs")]/li[contains(., "${name}")]`);
-// Opens the detail of "Plan trip", then, one by one, of each subtask named after it.
 async function openTask(...path: string[]) {
   await openTodo();
   await $('#projects .proj[data-view="p1"]').click();
@@ -2250,7 +2170,6 @@ describe("todo detail of a subtask", () => {
     await expect($("#todo-detail .name")).toHaveValue("Book flights");
     await expect($("#todo-detail .parent-link")).toHaveText(expect.stringContaining("親タスク"));
     await expect($("#todo-detail .parent-name")).toHaveText("Plan trip");
-    // A real button holding the return arrow, in a chip above the name row.
     expect(await $("#todo-detail .parent-link").getTagName()).toBe("button");
     expect(await count("#todo-detail .parent-link svg")).toBe(1);
     expect(await browser.execute(() => document.querySelector("#todo-detail .parent-link")!.parentElement!.className)).toBe("parent-chip");
@@ -2271,14 +2190,12 @@ describe("todo detail of a subtask", () => {
         return [chip.firstElementChild!.matches("input.check"), chip.children.length, document.querySelector("#todo-detail .parent-link input") === null, radius];
       }),
     ).toEqual([true, 3, true, "50%"]);
-    // The subtask count and the chevron of the reference are not drawn.
     await expect($("#todo-detail .parent-chip")).not.toHaveText(expect.stringContaining("/"));
   });
 
   it("completes the parent with its checkbox, which takes the open subtask out too: the detail falls back to the list and the parent is not opened", async () => {
     await openTask("Book flights");
     const done = await mock("todoist_set_done", true);
-    // What Todoist has after the parent is completed: it and its subtasks are gone.
     const after = todoData();
     after.tasks = after.tasks.filter((t) => t.id === "k1");
     await mock("todoist_load", after);
@@ -2309,7 +2226,6 @@ describe("todo detail of a subtask", () => {
   });
 });
 
-// "Plan trip" (k2) with `description`, and "Book flights" (k3), its subtask, open.
 async function openFlightsUnder(description: string) {
   const data = todoData();
   data.tasks[1].description = description;
@@ -2334,9 +2250,7 @@ describe("todo detail of a subtask: the parent's description", () => {
     expect(await $(name).getTagName()).toBe("span");
     await expect($(name)).not.toHaveAttribute("aria-expanded");
     await expect($(panel)).toBeDisplayed();
-    // Drawn as the description is: Markdown.
     await expect($(`${text} strong`)).toHaveText("Friday");
-    // Right under the chip, above the name row.
     expect(await browser.execute(() => document.querySelector("#todo-detail .parent-chip")!.nextElementSibling!.className)).toBe("parent-desc");
     expect(await browser.execute(() => document.querySelector("#todo-detail .parent-desc")!.nextElementSibling!.className)).toBe("head");
     expect(await count(`${panel} button`)).toBe(0);
@@ -2410,7 +2324,6 @@ describe("todo detail of a subtask: the parent's description", () => {
   });
 });
 
-// "Plan trip" with a second subtask, "Pack bag" (k5), beside "Book flights" (k3, which holds "Pick seat").
 function tripWithBag() {
   const data = todoData();
   const trip = data.tasks[1];
@@ -2421,7 +2334,6 @@ function tripWithBag() {
   return data;
 }
 
-// What Todoist answers once "Pack bag" (k5) has left "Plan trip" for `projectId`, as a top-level task there.
 function bagOut(projectId: string) {
   const data = tripWithBag();
   const trip = data.tasks[1];
@@ -2444,7 +2356,6 @@ describe("todo detail: moving a subtask", () => {
       name,
       button,
     );
-  // The detail of "Plan trip", which has the subtasks "Book flights" and "Pack bag".
   async function openTrip() {
     await boot({ inbox: inbox(), todoist_load: tripWithBag(), slack_load: slackLoad, claude_status: claudeReady });
     await $("#nav-todo").click();
@@ -2465,7 +2376,6 @@ describe("todo detail: moving a subtask", () => {
   });
 
   it("has no grip, buttons or row to open on a done subtask", async () => {
-    // "Plan trip" with a done subtask, "Book hotel" (k6), which has no row among the tasks.
     const data = todoData();
     data.tasks[1].subtasks.push(subtaskOf({ id: "k6", content: "Book hotel", due: null }, { done: true }));
     data.tasks[1].subTotal++;
@@ -2536,7 +2446,6 @@ describe("todo detail: moving a subtask", () => {
     await waitForCount(SUBS, 1);
   });
 
-  // The left edge and the top and bottom of the subtask row `name` in the detail.
   const subBoxOf = (name: string) =>
     browser.execute((n) => {
       const li = [...document.querySelectorAll<HTMLElement>("#todo-detail .subs li.task")].find((l) => l.textContent!.includes(n))!;
@@ -2547,7 +2456,6 @@ describe("todo detail: moving a subtask", () => {
   it("draws a line under a subtask at the depth of its subtasks, and puts the subtask there as its last, though the detail shows none of them", async () => {
     await openTrip();
     const place = await mock("todoist_place", true);
-    // What Todoist answers once "Pack bag" (k5) is the last subtask of "Book flights" (k3).
     const after = tripWithBag();
     const [, trip, flights, , bag] = after.tasks;
     bag.parent = { id: flights.id, content: flights.content };
@@ -2560,14 +2468,11 @@ describe("todo detail: moving a subtask", () => {
     await watchDrops();
     // Measured before the drop, which redraws the detail.
     const box = await subBoxOf("Book flights");
-    // Below "Book flights" the depth 0 is where "Pack bag" is already, so only the depth 1 is offered, whatever the x.
     await dragSub("Pack bag", await spot(subRowOf("Book flights"), 4, "lower"));
     const line = (await linesSeen()).at(-1)!;
     expect(line.left).toBeCloseTo(box.left + INDENT, 0);
     expect(line.top + 1).toBeCloseTo(box.bottom, 0);
-    // "Book flights" has a subtask already ("Pick seat"), which the detail does not show: the row goes last.
     expect(await waitForCalls(place)).toEqual([{ id: "k5", parentId: "k3", projectId: null, beforeId: null }]);
-    // No row is marked: the line is the mark.
     expect(await dropsSeen()).toEqual([]);
     await waitForCount(SUBS, 1);
     await expect($("#todo-detail .subs")).not.toHaveText(expect.stringContaining("Pack bag"));
@@ -2577,7 +2482,6 @@ describe("todo detail: moving a subtask", () => {
   it("draws the line at the left edge of the subtasks, and puts the subtask after the last, in the detail's own order", async () => {
     await openTrip();
     const place = await mock("todoist_place", true);
-    // What Todoist answers once "Book flights" (k3) is the last subtask of "Plan trip" (k2).
     const after = tripWithBag();
     after.tasks[1].subtasks.reverse();
     await mock("todoist_load", after);
@@ -2609,7 +2513,6 @@ describe("todo detail: moving a subtask", () => {
     const place = await mock("todoist_place", true);
     await watchLines();
     await watchDrops();
-    // Above and below its own row, and above "Pack bag" where its own row would not count: the place it has.
     await dragSub("Book flights", await spot(subRowOf("Book flights"), 4, "upper"), await spot(subRowOf("Book flights"), 4, "lower"));
     expect(await linesSeen()).toEqual([]);
     expect(await dropsSeen()).toEqual([]);
@@ -2623,7 +2526,6 @@ describe("todo detail: moving a subtask", () => {
     const place = await mock("todoist_place", rejects("Todoist に接続できません"));
     await dragSub("Pack bag", await spot(subRowOf("Book flights"), 4, "lower"));
     await waitForCalls(place);
-    // The reload brings back what Todoist has: both subtasks under "Plan trip".
     await waitForCount(SUBS, 2);
     await expect($(CARD)).toHaveText(expect.stringContaining("Todoist に接続できません"));
     await expect($("#todo-detail .subs")).toHaveText(expect.stringContaining("Pack bag"));
@@ -2644,12 +2546,10 @@ describe("todo detail: moving a subtask", () => {
 describe("todo subtask being created", () => {
   const sub = '#todo-detail [data-field="sub"]';
   const creating = "#todo-detail .subs li.creating";
-  // Types a subtask name and presses Enter.
   async function typeSub(name: string) {
     await $(sub).setValue(name);
     await browser.keys("Enter");
   }
-  // What Todoist holds once the subtasks `names` were added to "Plan trip".
   function withNew(...names: string[]) {
     const data = todoData();
     names.forEach((name, i) => {
@@ -2670,7 +2570,6 @@ describe("todo subtask being created", () => {
     await expect($(creating)).toHaveText(expect.stringContaining("Buy luggage"));
     await expect($(creating)).toHaveText(expect.stringContaining("作成中"));
     await expect($(`${creating} .spin`)).toExist();
-    // At the end: after the subtasks it already had.
     expect(await browser.execute(() => document.querySelector("#todo-detail .subs")!.lastElementChild!.classList.contains("creating"))).toBe(true);
     await expect($(sub)).toBeEnabled();
     await expect($(sub)).toHaveValue("");
@@ -2711,7 +2610,6 @@ describe("todo subtask being created", () => {
     await typeSub("Buy luggage");
     await waitForCount(creating, 1);
     await mock("todoist_load", withNew("Buy luggage"));
-    // Watches every redraw of the detail: the name is in the subtask list after each.
     await browser.execute(() => {
       const w = window as unknown as { __gap__: boolean };
       w.__gap__ = false;
@@ -2745,7 +2643,6 @@ describe("todo detail due date clear button", () => {
     await openTodo();
     const update = await mock("todoist_update", true);
     await mock("todoist_picked_due", { due: null, bucket: "none", dueAt: null });
-    // What Todoist answers after it, so the reload that follows keeps the task without a date.
     const cleared = todoData();
     Object.assign(cleared.tasks[0], { due: null, bucket: "none", dueAt: null });
     await mock("todoist_load", cleared);
@@ -2763,7 +2660,6 @@ describe("todo detail due date clear button", () => {
     });
     expect(hiding).toContain(":not(:hover)");
     expect(hiding).toContain(":not(:focus-within)");
-    // A sibling of the date button, not inside it.
     expect(await browser.execute(() => document.querySelector("#todo-detail .field-clear")!.closest(".field-value"))).toBe(null);
     // A hidden button takes no WebDriver click, so the press is made in the page.
     await browser.execute((id) => window.__e2e_once__(id) && document.querySelector<HTMLElement>("#todo-detail .field-clear")!.click(), onceId());
@@ -2811,7 +2707,6 @@ describe("todo detail comments", () => {
   const rows = "#todo-detail .c-row";
   const chip = "#todo-detail .c-chip";
 
-  // Alice's comment with a Markdown body (posted today), Bob's with a file that has an address, and a third of only a file with none (its text is the file's name).
   const thread = [
     comment("c1", "Alice Example", "- point one\n- point **two**", { date: today, time: "09:30" }),
     comment("c2", "Bob Example", "See attached", undefined, { fileName: "plan.md", fileUrl: "https://files.example.com/plan.md" }),
@@ -2819,7 +2714,6 @@ describe("todo detail comments", () => {
   ];
   const uploaded = { file_url: "https://files.example.com/a.txt", file_name: "報告.txt", file_size: 5, file_type: "text/plain", resource_type: "file", upload_state: "completed" };
 
-  // The Todo screen with the detail of "Write report" (k1) open; `answer` is what the comments command answers from the start.
   async function openReport(answer: unknown = thread) {
     await boot({ inbox: inbox(), todoist_load: todoData(), slack_load: slackLoad, claude_status: claudeReady, todoist_comments: answer });
     await $("#nav-todo").click();
@@ -2829,7 +2723,6 @@ describe("todo detail comments", () => {
 
   // Runs the timed refresh now: the page's visibilitychange makes it load again.
   const refreshNow = () => browser.execute((id) => window.__e2e_once__(id) && document.dispatchEvent(new Event("visibilitychange")), onceId());
-  // Cmd+Enter (Ctrl+Enter off macOS) in the comment field, sent as the key event the app listens for.
   const pressSend = () =>
     browser.execute((id) => {
       if (!window.__e2e_once__(id)) return;
@@ -2847,11 +2740,9 @@ describe("todo detail comments", () => {
     await expect($("#todo-detail .c-count")).toHaveText("3");
     expect(await textsOf("#todo-detail .c-author")).toEqual(["Alice Example", "Bob Example", "Alice Example"]);
     expect(await textsOf("#todo-detail .c-row .avatar")).toEqual(["AE", "BE", "AE"]);
-    // Today shows the time alone; another year shows the year too.
     expect(await textsOf("#todo-detail .c-date")).toEqual(["09:30", "2000年01月02日 08:20", "2000年01月02日 08:20"]);
     expect(await count("#todo-detail .c-text li")).toBe(2);
     expect(await count("#todo-detail .c-text strong")).toBe(1);
-    // The text of a comment of only a file is the file's name, which the card says: it is not drawn twice.
     expect(await textsOf("#todo-detail .c-text")).toHaveLength(2);
     await expect($("#todo-detail .comments")).toHaveText(expect.stringContaining("See attached"));
   });
@@ -2860,7 +2751,6 @@ describe("todo detail comments", () => {
     await openReport();
     await waitForCount(rows, 3);
     const cards = await browser.execute(() => [...document.querySelectorAll("#todo-detail .c-file")].map((e) => ({ tag: e.tagName, href: e.getAttribute("href"), title: e.getAttribute("title"), text: e.textContent })));
-    // The title is the host the card goes to, which the file's name may not say.
     expect(cards).toEqual([
       { tag: "A", href: "https://files.example.com/plan.md", title: "files.example.com", text: "plan.md" },
       { tag: "DIV", href: null, title: null, text: "memo.txt" },
@@ -2904,7 +2794,6 @@ describe("todo detail comments", () => {
     await expect($("#todo-detail .name")).toHaveValue("Write report v2");
     await waitForCount(rows, 3);
     expect(await callsOf("todoist_comments")).toHaveLength(1);
-    // Opened again after its tab was closed: a new opening fetches again.
     await closeSelectedTab();
     await $(ROWS).click();
     expect(await waitForCalls("todoist_comments", 2)).toHaveLength(2);
@@ -2962,7 +2851,6 @@ describe("todo detail comments", () => {
     const second = await mock("todoist_comments", holds);
     await $(ROWS).click();
     await waitForCalls(second);
-    // The earlier answer was kept, and shows while the new fetch is on its way.
     await waitForCount(rows, 1);
     await release(second, []);
     await waitForCount(rows, 0);
@@ -3074,7 +2962,6 @@ describe("todo detail comments", () => {
     expect(await count(rows)).toBe(0);
   });
 
-  // The 「…」 of the n-th comment, and the items of its menu.
   const moreOf = (n: number) => `${rows}:nth-child(${n}) .c-more`;
   const editItem = '.menu[role="menu"] button:first-child';
   const deleteItem = '.menu[role="menu"] button.danger';
@@ -3118,7 +3005,6 @@ describe("todo detail comments", () => {
     expect(await textsOf("#todo-detail .c-author")).toEqual(["Alice Example", "Alice Example"]);
     await expect($("#todo-detail .c-count")).toHaveText("2");
     await expect($(".menu")).not.toExist();
-    // The answer of Todoist does not bring it back.
     await browser.pause(300);
     expect(await count(rows)).toBe(2);
     expect(await callsOf("todoist_comments")).toHaveLength(1);
@@ -3328,7 +3214,6 @@ describe("todo detail comments", () => {
     await pickFile("報告.txt", "hello");
     await $(sendButton).click();
     const calls = await waitForCalls(add);
-    // The upload came first: its answer is the attachment.
     expect(await callsOf(upload)).toEqual([{ bytes: [104, 101, 108, 108, 111], headers: { "x-file-name": "%E5%A0%B1%E5%91%8A.txt" } }]);
     expect(calls).toEqual([{ taskId: "k1", content: "Here it is", attachment: uploaded }]);
     await waitForCount(rows, 1);
@@ -3349,7 +3234,6 @@ describe("todo detail comments", () => {
     await $(sendButton).click();
     expect(await waitForCalls(add)).toEqual([{ taskId: "k1", content: "", attachment: uploaded }]);
     expect(await callsOf(upload)).toHaveLength(1);
-    // A file picked after a failed add is uploaded on its own.
     await mock("todoist_add_comment", rejects("add failed"));
     await pickFile("other.txt", "x");
     await $(sendButton).click();
@@ -3468,7 +3352,6 @@ describe("todo detail labels", () => {
   // Runs the timed refresh now: the page's visibilitychange makes it load again.
   const refreshNow = () => browser.execute((id) => window.__e2e_once__(id) && document.dispatchEvent(new Event("visibilitychange")), onceId());
 
-  // What Todoist answers once "Write report" (k1) has `labels`; `more` are labels to pick from besides Errand and Urgent.
   const dataWith = (labels: string[], more: string[] = []) => {
     const data = todoData();
     data.tasks[0].labels = labels;
@@ -3476,8 +3359,6 @@ describe("todo detail labels", () => {
     return data;
   };
 
-  // The Todo screen with the detail of "Write report" open, carrying `labels` (and `more` to pick from).
-  // The answer of the reload that follows a change is `after`, with `afterMore` to pick from.
   async function openReport(labels: string[], after: string[] = labels, more: string[] = [], afterMore: string[] = more) {
     await boot({ inbox: inbox(), todoist_load: dataWith(labels, more), slack_load: slackLoad, claude_status: claudeReady });
     await $("#nav-todo").click();
@@ -3499,7 +3380,6 @@ describe("todo detail labels", () => {
     await waitForCount(chips, 2);
     expect(await textsOf(names)).toEqual(["Urgent", "<b>Bold</b>"]);
     expect(await count("#todo-detail .label-chip b")).toBe(0);
-    // Urgent is #B8255F in the labels to pick from.
     expect(await browser.execute(() => getComputedStyle(document.querySelector("#todo-detail .label-chip .pdot")!).backgroundColor)).toBe("rgb(184, 37, 95)");
   });
 
@@ -3579,7 +3459,6 @@ describe("todo detail labels", () => {
     expect(await callsOf(update)).toEqual([]);
     await expect($(".label-pop")).not.toExist();
     expect(await textsOf(names)).toEqual(["Urgent", "Fresh"]);
-    // It is among the labels to pick from now.
     await $(add).click();
     expect(await textsOf(rows)).toEqual(["Errand", "Urgent", "Fresh"]);
   });
@@ -3673,11 +3552,9 @@ describe("todo count by due moment", () => {
   });
 });
 
-// T-8: the right press on a project of the side list.
 describe("todo projects", () => {
   const MENU = '.menu[role="menu"]';
   const projectRow = (id: string) => `#projects .proj[data-view="${id}"]`;
-  // The right button on a row, as the page gets it.
   const rightClick = (selector: string) =>
     browser.execute(
       (s, once) => {
@@ -3689,7 +3566,6 @@ describe("todo projects", () => {
       selector,
       onceId(),
     );
-  // What Todoist answers once the projects `ids` are gone: they and their tasks are out of the data.
   const without = (...ids: string[]) => {
     const data = todoData();
     data.projects = data.projects.filter((p) => !ids.includes(p.id));
@@ -3784,7 +3660,6 @@ describe("todo projects", () => {
     await rightClick(projectRow("p4"));
     await $(`${MENU} > button:nth-child(2)`).click();
     await waitForCalls(archive);
-    // The reload brings back what Todoist has.
     await browser.waitUntil(async () => (await projectNames()).includes("Home"), { timeoutMsg: "Home did not come back" });
     await expect($(CARD)).toHaveText(expect.stringContaining("Todoist に接続できません"));
     expect(await projectNames()).toEqual(["Work", "Design", "Sketch", "Home"]);
@@ -3802,12 +3677,10 @@ describe("todo projects", () => {
     expect(await projectNames()).toEqual(["Work", "Design", "Sketch", "Home"]);
   });
 
-  // The side list as drawn: each project's name and the indent of its row.
   const projectLines = () =>
     browser.execute(() =>
       [...document.querySelectorAll("#projects .proj-line")].map((line) => [line.querySelector(".name")!.textContent, (line as HTMLElement).style.paddingLeft]),
     );
-  // Opens the menu of `id` and then its 移動 row, which opens the list of places to move it to.
   const openMoveMenu = async (id: string) => {
     await rightClick(projectRow(id));
     await $(`${MENU} > button:nth-child(1)`).click();
@@ -3816,16 +3689,13 @@ describe("todo projects", () => {
 
   it("lists 一番上の階層 and the projects a project may be moved under, without itself, its sub-projects, its parent and the inbox", async () => {
     await openTodo();
-    // Sketch is nested in Design: Design is its parent, so it is left out, and the top level is a place to go.
     await openMoveMenu("p3");
     expect(await textsOf(`${MENU} > button`)).toEqual(["一番上の階層", "Work", "Home"]);
     await browser.keys("Escape");
     await expect($(MENU)).not.toExist();
-    // Work holds Design and Sketch, and it is at the top already.
     await openMoveMenu("p1");
     expect(await textsOf(`${MENU} > button`)).toEqual(["Home"]);
     await browser.keys("Escape");
-    // Home is at the top, so there is no 一番上の階層.
     await openMoveMenu("p4");
     expect(await textsOf(`${MENU} > button`)).toEqual(["Work", "Design", "Sketch"]);
   });
@@ -3849,7 +3719,6 @@ describe("todo projects", () => {
     await $(`${MENU} > button:nth-child(3)`).click();
     expect(await waitForCalls(move)).toEqual([{ id: "p4", parentId: "p3" }]);
     expect(await projectLines()).toEqual([["Work", "0px"], ["Design", "16px"], ["Sketch", "32px"], ["Home", "48px"]]);
-    // Work now holds every other project and is at the top, so it has nowhere to go and the row is off.
     await rightClick(projectRow("p1"));
     await expect($(`${MENU} > button:nth-child(1)`)).toBeDisabled();
   });
@@ -3881,7 +3750,6 @@ describe("todo projects", () => {
     await openTodo();
     const move = await mock("todoist_move_project", true);
     await mock("todoist_load", holds);
-    // Design closes first, then Work, so Sketch is under two closed projects.
     await toggleOf("p2").click();
     await browser.waitUntil(async () => (await projectLines()).length === 3);
     await toggleOf("p1").click();
@@ -3902,7 +3770,6 @@ describe("todo projects", () => {
     await expect($(CARD)).toHaveText(expect.stringContaining("Todoist に接続できません"));
   });
 
-  // T-8: dragging a project of the side list. The press is on the project's button (it has no grip), and the pointer moves over each of `over` before the release.
   const heading = () => $("#projects h3");
   async function dragProject(id: string, ...over: ChainablePromiseElement[]) {
     const drag = async () => {
@@ -3931,7 +3798,6 @@ describe("todo projects", () => {
     expect(await dropsSeen()).toEqual(["p4"]);
     expect(await projectLines()).toEqual([["Work", "0px"], ["Design", "16px"], ["Home", "0px"], ["Sketch", "16px"]]);
     await expect($(".dragging, .drop")).not.toExist();
-    // The click that ends the drag does not open the project it was dropped on, nor the one dragged.
     await expect($("#todo-title")).toHaveText("今日");
   });
 
@@ -3942,7 +3808,6 @@ describe("todo projects", () => {
     await watchDrops();
     await dragProject("p2", heading());
     expect(await waitForCalls(move)).toEqual([{ id: "p2", parentId: null }]);
-    // The heading has no ID, so the mark is recorded with an empty one.
     expect(await dropsSeen()).toEqual([""]);
     expect(await projectLines()).toEqual([["Work", "0px"], ["Home", "0px"], ["Design", "0px"], ["Sketch", "16px"]]);
     await expect($(".dragging, .drop")).not.toExist();
@@ -3952,10 +3817,8 @@ describe("todo projects", () => {
     await openTodo();
     const move = await mock("todoist_move_project", true);
     await watchDrops();
-    // Work is at the top already, so the heading is not a place either.
     await dragProject("p1", projectOf("p1"), projectOf("p2"), projectOf("p3"), heading(), projectOf("inbox"), projectOf("today"));
     expect(await dropsSeen()).toEqual([]);
-    // Sketch: itself, its parent (Design), the inbox and 今日.
     await dragProject("p3", projectOf("p3"), projectOf("p2"), projectOf("inbox"), projectOf("today"));
     expect(await dropsSeen()).toEqual([]);
     expect(await callsOf(move)).toEqual([]);
@@ -3996,7 +3859,6 @@ describe("todo: search (T-9)", () => {
   const input = "#todo-search-input";
   const clear = "#todo-search-clear";
 
-  // The Todo screen with two tasks to find: "Write report" (k1, Work) with a description of two lines and a label, and "Pay report fee" (k5, Home).
   async function openSearch() {
     const data = todoData();
     data.tasks[0] = { ...data.tasks[0], description: "Draft the intro\nSend the report to Sam", labels: ["Urgent"] };
@@ -4010,7 +3872,6 @@ describe("todo: search (T-9)", () => {
     ];
   }
 
-  // Types `text` in the field, with `todoist_search` answering `hits`, and waits until the last call carries all of it.
   async function searchFor(text: string, hits: unknown) {
     const search = await mock("todoist_search", hits);
     await $(input).setValue(text);
@@ -4039,7 +3900,6 @@ describe("todo: search (T-9)", () => {
     await expect($("#todo-list .group")).toHaveText("全プロジェクトで 2 件");
     expect(await textsOf("#todo-list li.task .tname")).toEqual(["Write report", "Pay report fee"]);
     expect(await textsOf("#todo-list li.task .ptag .pname")).toEqual(["Work", "Home"]);
-    // The title keeps the list that was open, and the add field is away.
     await expect($("#todo-title")).toHaveText("今日");
     await expect($("#todo-add")).not.toBeDisplayed();
   });
@@ -4050,7 +3910,6 @@ describe("todo: search (T-9)", () => {
     await waitForCount("#todo-list li.task", 2);
     expect(await textsOf("#todo-list mark")).toEqual(["report", "report", "Urg", "report"]);
     expect(await textsOf("#todo-list li.task .tname mark")).toEqual(["report", "report"]);
-    // The second line shows the line of the description that was hit, not the first one.
     expect((await textsOf("#todo-list li.task .desc"))[0]).toBe("Send the report to Sam");
     expect(await textsOf("#todo-list li.task .desc mark")).toEqual(["report"]);
     expect(await textsOf("#todo-list li.task .label mark")).toEqual(["Urg"]);
@@ -4079,7 +3938,6 @@ describe("todo: search (T-9)", () => {
     await expect($("#todo-list .group")).toHaveText("今日");
     await expect($("#todo-add")).toBeDisplayed();
     await expect($(clear)).not.toBeDisplayed();
-    // White space is no word: the list stays and Rust is not asked.
     const calls = (await callsOf(search)).length;
     await $(input).setValue("  ");
     await expect($("#todo-list")).toHaveText(expect.stringContaining("Write report"));
@@ -4139,7 +3997,6 @@ describe("todo: search (T-9)", () => {
     const hits = await openSearch();
     const search = await searchFor("report", hits);
     await waitForCount("#todo-list li.task", 2);
-    // What Todoist has after the completion: k1 is gone, and k5 has another name.
     const after = todoData();
     after.tasks.push(task("k5", "Pay fee (renamed)", "p4", "none"));
     after.tasks = after.tasks.filter((t) => t.id !== "k1");
@@ -4198,7 +4055,6 @@ describe("todo: tabs of task details (T-10)", () => {
   const nameOfDetail = () => browser.execute(() => (document.querySelector("#todo-detail .name") as HTMLTextAreaElement | null)?.value ?? null);
   const tabButton = (title: string) => $(`//div[@id="todo-tabs"]//button[@role="tab"][contains(., "${title}")]`);
   const closeOf = (title: string) => $(`//div[@id="todo-tabs"]//button[@role="tab"][contains(., "${title}")]/following-sibling::button`);
-  // The Todo screen on the list of Work, which holds "Write report" and "Plan trip" (its subtasks are in the detail of "Plan trip").
   async function openWork(data = todoData()) {
     await boot({ inbox: inbox(), todoist_load: data, slack_load: slackLoad, claude_status: claudeReady });
     await $("#nav-todo").click();
@@ -4232,7 +4088,6 @@ describe("todo: tabs of task details (T-10)", () => {
 
   it("centres the add field and the list in 60% of the tasks' column while no tab is open, and gives them the whole width back while a tab is open", async () => {
     await openWork();
-    // The inside of `#todo-main` (its padding left out) and where the field, the pending notes and the list lie in it.
     const place = () =>
       browser.execute(() => {
         const main = document.getElementById("todo-main")!;
@@ -4345,17 +4200,14 @@ describe("todo: tabs of task details (T-10)", () => {
     await subRowOf("Book flights").click();
     expect(await tabTitles()).toEqual(["Write report", "Plan trip", "Book flights"]);
     expect(await selectedTitle()).toBe("Book flights");
-    // The last tab: the one before it.
     await closeOf("Book flights").click();
     expect(await tabTitles()).toEqual(["Write report", "Plan trip"]);
     expect(await selectedTitle()).toBe("Plan trip");
     expect(await nameOfDetail()).toBe("Plan trip");
     await subRowOf("Book flights").click();
-    // A tab that is not the selected one closes and leaves the selection alone.
     await closeOf("Write report").click();
     expect(await tabTitles()).toEqual(["Plan trip", "Book flights"]);
     expect(await selectedTitle()).toBe("Book flights");
-    // The selected tab with one after it: the next.
     await tabButton("Plan trip").click();
     await rowOf("Write report").click();
     await tabButton("Plan trip").click();
@@ -4560,11 +4412,9 @@ describe("todo: tabs of task details (T-10)", () => {
   });
 });
 
-// T-11: the tab of a task in a window of its own. Rust makes the window (unit tests) and the page of the window is `orca-popout.e2e.ts`; here the screen is checked: the menu of a tab, what it asks of `orca_popout_open`, and what it does with what the owner did in the window.
 describe("todo: a task's tab in a window of its own (T-11)", () => {
   const tabTitles = () => textsOf("#todo-tabs .orca-tab-title");
   const selectedTitle = () => browser.execute(() => document.querySelector('#todo-tabs [aria-selected="true"] .orca-tab-title')?.textContent ?? null);
-  // What the screen gives for the task `id`.
   const windowOf = (id: string, title: string) => ({ tab: `todo:${id}`, project: "todo", title, status: "done", label: "", environment: null, files: null, content: { kind: "todo", id } });
   const rightClick = (id: string) =>
     browser.execute(
@@ -4575,7 +4425,6 @@ describe("todo: a task's tab in a window of its own (T-11)", () => {
       id,
       onceId(),
     );
-  // The Todo screen on the list of Work, with the tabs of "Write report" and "Plan trip" open.
   async function openTabs() {
     await boot({ inbox: inbox(), todoist_load: todoData(), slack_load: slackLoad, claude_status: claudeReady });
     await $("#nav-todo").click();
@@ -4658,7 +4507,6 @@ describe("todo: a task's tab in a window of its own (T-11)", () => {
     await sendPopout({ kind: "close", tab: "todo:k1" });
     expect(await waitForCalls(ended)).toEqual([{ tab: "todo:k1" }]);
     expect(await tabTitles()).toEqual(["Plan trip"]);
-    // Pressing the row again opens a tab, as the window is gone.
     await rowOf("Write report").click();
     expect(await tabTitles()).toEqual(["Plan trip", "Write report"]);
   });
@@ -4707,7 +4555,6 @@ describe("todo: a task's tab in a window of its own (T-11)", () => {
   });
 });
 
-// M-13: a task whose description holds the link of a thread of an iCloud account opens that thread on the mail screen.
 describe("todo with the link of an iCloud mail", () => {
   const withMail = (account: string) => {
     const data = todoData();
@@ -4755,7 +4602,6 @@ describe("todo with the link of an iCloud mail", () => {
 describe("todo detail: the subtasks in three lines (T-1)", () => {
   const SUBS = "#todo-detail .subs li.task";
   const subRow = (name: string) => $(`//section[@id="todo-detail"]//ul[contains(@class,"subs")]/li[contains(., "${name}")]`);
-  // "Plan trip" with "Book flights", which has a description of two lines, a due moment, two comments, a label and a subtask of its own; "Pack bag", which has none of these; and the done "Book hotel", which has them but is drawn by its name.
   async function openTrip() {
     const data = tripWithBag();
     const [flights] = data.tasks[1].subtasks;
@@ -4789,7 +4635,6 @@ describe("todo detail: the subtasks in three lines (T-1)", () => {
     expect(await count(`${SUBS}[data-id="k3"] .meta .comments svg`)).toBe(1);
     await expect(row.$(".meta .label")).toHaveText("進行中");
     await expect(row.$(".meta .subcount")).toHaveText("0/1");
-    // The name above the description, which is above the third line, and no date at the right end.
     const tops = await browser.execute(() => {
       const li = document.querySelector('#todo-detail .subs li[data-id="k3"]')!;
       const top = (sel: string) => li.querySelector(sel)!.getBoundingClientRect().top;
@@ -4899,7 +4744,6 @@ describe("todo detail: reminders (T-1)", () => {
     expect(await waitForCalls(delCmd)).toEqual([{ id: "r1" }]);
     await waitForCount(items, 0);
 
-    // API error (e.g. free plan): shows failure card and rolls back via reload.
     await openReport([], [], "15:00");
     await mock("todoist_add_reminder", rejects("Todoist が拒否しました: Reminders require Pro"));
     await $(add).click();

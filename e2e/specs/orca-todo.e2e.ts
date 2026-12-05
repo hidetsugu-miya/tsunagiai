@@ -1,7 +1,6 @@
 import { account, callsOf, comment, count, mock, onceId, popoutTab, sendPopout, textsOf, todoData, waitForCalls, waitForCount } from "../support";
 import { filesToggle, openOrca, orcaOverview, pickItem, sample, selectedTab, selectProject, tabOf, worktrees } from "../orca-support";
 
-// A-49: the Todo part of the file pane and the tab of a task in the work pane. The tasks are the Todo screen's own (T-1; its reads are the Todo spec's); here the screen is checked: what the part draws from them, what a press opens, and what the tab does.
 describe("orca: the Todo part of the file pane and the tab of a task (A-49)", () => {
   // The data of the Todo screen with a description and a due moment to draw: "Write report" is due today and has a description whose first line is not the first line of the text.
   const data = () => {
@@ -23,7 +22,7 @@ describe("orca: the Todo part of the file pane and the tab of a task (A-49)", ()
   }
   const rowsOf = () => textsOf("#orca-todo-list .orca-todo-row");
   const optionsOf = () => browser.execute(() => [...document.querySelectorAll<HTMLOptionElement>("#orca-todo-project option")].map((o) => [o.value, o.textContent]));
-  // Chooses an option as the page does: the driver's choice of an option of a select sends no `change` in this WebView.
+  // Not the driver's choice of an option: it sends no `change` in this WebView.
   const pick = (value: string) =>
     browser.execute((v) => {
       const field = document.getElementById("orca-todo-project") as HTMLSelectElement;
@@ -77,7 +76,6 @@ describe("orca: the Todo part of the file pane and the tab of a task (A-49)", ()
     expect(await rowsOf()).toEqual(["Write reportFirst line of it今日", "Plan trip"]);
     await pick("p4");
     await waitForCount("#orca-todo-list .orca-todo-row", 0);
-    // The choice is kept while the part is hidden and shown again.
     await pick("p1");
     await paneMode("ファイル").click();
     await paneMode("Todo").click();
@@ -105,7 +103,6 @@ describe("orca: the Todo part of the file pane and the tab of a task (A-49)", ()
     await expect(tabOf("task:1").$(".orca-tab-title")).toHaveText("Plan trip");
     await expect(tabOf("task:1").$(".orca-file-tab-ic svg")).toExist();
     await browser.waitUntil(async () => (await nameOfDetail()) === "Plan trip", { timeoutMsg: "the detail never showed the task" });
-    // The part stays where it was, and the Todo screen's own detail is not drawn here.
     await expect($("#orca-todo")).toBeDisplayed();
     await row("k1").click();
     expect(await taskTabs()).toEqual(["task:1", "task:2"]);
@@ -202,7 +199,6 @@ describe("orca: the Todo part of the file pane and the tab of a task (A-49)", ()
     expect(await waitForCalls("orca_popout_open")).toEqual([{ tab: windowOf("k2", "Plan trip") }]);
     await waitForCount('.orca-tab[data-tab^="task:"]', 0);
     await expect($(".orca-todo-tab")).not.toBeDisplayed();
-    // A task that has a window brings it to the front, and opens no tab.
     await row("k2").click();
     expect(await waitForCalls("orca_popout_focus")).toEqual([{ tab: "todo:k2" }]);
     expect(await taskTabs()).toEqual([]);

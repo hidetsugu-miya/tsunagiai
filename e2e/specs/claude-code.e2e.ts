@@ -1,7 +1,5 @@
 import { boot, callsOf, inbox, mock, rejects, sendClaudeCode, waitForCalls } from "../support";
 
-// The part of A-36 that no screen holds yet: a spec puts a host element in the page and drives `ts/claude-code.ts` itself (the way `calendar.e2e.ts` calls `loadCalendar`).
-// A host 640 by 320 pixels at the top left, over the app.
 const HOST = "claude-code-host";
 const OWNER = "e2e-claude-code";
 
@@ -16,7 +14,6 @@ async function openHost(id = "pane-1", options: { builtinTools?: boolean; permis
   await show(id, options);
 }
 
-// Shows the pane's terminal in the host (the first show starts the process).
 const show = (id: string, options: { builtinTools?: boolean; permissionMode?: "manual" | "auto"; prompt?: string } = {}) =>
   browser.execute(
     async (host, o, opts, owner) => {

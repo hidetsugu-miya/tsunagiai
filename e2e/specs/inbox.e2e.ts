@@ -1,13 +1,12 @@
 import { account, boot, callsOf, holds, icloudAccount, icloudInbox, inbox, isoDate, mock, onceId, pressUndo, rejects, release, rowOf, setClock, textsOf, thread, threadDetail, waitForCalls, waitForCount, CARD, CARDS, WARN_CARDS, count, logged, waitForCard, waitForLog } from "../support";
 
-// Fires the event the app's sync round listens for (the window is shown again), which runs one round at once.
 const syncRound = () =>
   browser.execute((id) => {
     if (!window.__e2e_once__(id)) return;
     document.dispatchEvent(new Event("visibilitychange"));
   }, onceId());
 
-// Makes the list load again (the reload button shows only after a failed load): a sync that says the account needs a login does that. Returns once that round has run.
+// The reload button shows only after a failed load, so a sync that says the account needs a login makes the list load again.
 async function loadByNeedsLogin() {
   const sync = await mock("sync", { kind: "needsLogin" });
   await syncRound();
@@ -15,7 +14,6 @@ async function loadByNeedsLogin() {
   await mock("sync", { kind: "unchanged" });
 }
 
-// Sets the page's clock `ms` after the real time now.
 const clockAfter = (ms: number) => {
   const d = new Date(Date.now() + ms);
   return setClock(`${isoDate(d)}T${d.toTimeString().slice(0, 8)}`);
@@ -110,16 +108,13 @@ describe("inbox", () => {
     await row.moveTo();
     await row.$(".todo-row").click();
     await waitForCalls(make);
-    // Marks the rows on screen, so the rebuilt ones can be told apart.
     await browser.execute(() => {
       for (const li of document.querySelectorAll("#unread-threads li")) li.setAttribute("data-old", "");
     });
-    // Nothing failed, so there is no reload button: the sync round loads the list again and rebuilds the rows.
     await loadByNeedsLogin();
     await waitForCount("#unread-threads li:not([data-old])", 2);
     await expect(rowOf("unread-threads", "First unread").$(".todo-row .spin")).toExist();
     await expect(rowOf("unread-threads", "First unread").$(".todo-row")).toBeDisabled();
-    // Only that thread: the other row's button is a normal one.
     await expect(rowOf("unread-threads", "Second unread").$(".todo-row .spin")).not.toExist();
     await release(make, true);
     await expect(rowOf("unread-threads", "First unread").$(".todo-row .spin")).not.toExist();
@@ -179,7 +174,6 @@ describe("inbox", () => {
     it("makes every unread thread read with set_read, one request each, changes the rows at once, and offers 元に戻す", async () => {
       const setRead = await mock("set_read", holds);
       await $("#mail-mark-all").click();
-      // Before Gmail has answered, both rows are read and in the read section, and the 未読 heading with the button has nothing left to show.
       await waitForCount("#unread-threads li", 0);
       await waitForCount("#read-threads li", 3);
       await expect($("#unread-heading")).not.toBeDisplayed();
@@ -218,7 +212,6 @@ describe("inbox", () => {
       await waitForCalls(setRead, 2);
       await release(setRead, rejects("Gmail が断りました"));
       await release(setRead, true);
-      // The failures are reported once, when the last request has answered; the row that failed is unread again, so the 未読 heading is back with its count.
       await expect($(CARD)).toHaveText(expect.stringContaining("1 件を更新できませんでした: Gmail が断りました"));
       await waitForCount("#unread-threads li", 1);
       await expect($("#unread-count")).toHaveText("1");
@@ -248,7 +241,6 @@ describe("inbox", () => {
       await release(setRead, rejects("Gmail が断りました"));
       await release(setRead, null);
       await expect($(CARD)).toHaveText(expect.stringContaining("Gmail が断りました"));
-      // The list was read again (the startup read and this one), and it did not hide the error.
       await waitForCalls("inbox", 2);
       await browser.pause(300);
       await expect($(CARD)).toHaveText(expect.stringContaining("Gmail が断りました"));
@@ -258,7 +250,6 @@ describe("inbox", () => {
       const setRead = await mock("set_read", holds);
       await $("#mail-mark-all").click();
       await waitForCalls(setRead, 2);
-      // Gmail still says the thread is unread: the row keeps the state the user chose.
       await mock("sync", { kind: "changed", threads: [thread("t1", "First unread", true)], removed: [], historyId: "101" });
       await syncRound();
       await waitForCalls("sync");
@@ -277,18 +268,15 @@ describe("inbox", () => {
     await mock("inbox", { ...inbox(), needsLogin: [account] });
     await syncRound();
     await waitForCalls(sync);
-    // The list stays visible beside the open thread tab (M-14), so inbox reloads at once while keeping the open thread.
     expect(await waitForCalls("inbox")).toHaveLength(1);
     await expect($("#thread")).toBeDisplayed();
     await waitForCard("再ログインが必要です");
     expect(await count(WARN_CARDS)).toBe(1);
   });
 
-  // The text of the failure card of the list (M-1, A-28), "" when no card is drawn.
   const failureText = async () => (await textsOf(CARD)).join(" ");
 
   describe("a retry of a load that failed, in the background", () => {
-    // Runs the due retry with `answer`, and returns once its load has ended.
     async function retry(answer: unknown, afterMs: number) {
       await mock("inbox", answer);
       await clockAfter(afterMs);
@@ -340,16 +328,13 @@ describe("inbox", () => {
       await waitForCard("quota");
       expect(await count(CARDS)).toBe(1);
       await $("#nav-settings").click();
-      // It fails with another text: the card is rewritten, not drawn again, and the log gets a line.
       await retry(rejects("boom"), 70_000);
       expect(await count(CARDS)).toBe(1);
       expect(await failureText()).toContain("boom");
       await waitForLog("boom");
-      // The same text again: no new card and no new line.
       await retry(rejects("boom"), 200_000);
       expect(await count(CARDS)).toBe(1);
       expect((await logged()).filter((l) => l.message.includes("boom"))).toHaveLength(1);
-      // It works: the card goes.
       await retry(inbox(), 500_000);
       expect(await count(CARDS)).toBe(0);
     });
@@ -365,7 +350,6 @@ describe("inbox", () => {
 
   describe("an iCloud account (M-13)", () => {
     const icloud = "me@icloud.com";
-    // The ID of an iCloud thread is the hexadecimal form of the Message-ID of its root mail.
     const lunch = { ...thread("6c756e6368406578616d706c65", "Lunch on Friday", true), account: icloud };
 
     it("lists the threads of an iCloud account with the Google ones and opens one by its own account and ID", async () => {
@@ -408,7 +392,6 @@ describe("inbox", () => {
       await expect($("#login")).toBeDisplayed();
     });
 
-    // What the load of an iCloud account gives as its history ID is the position of its sync: the screen keeps it and gives it back as it is (M-13, #1575).
     const position = "1700:120";
     const withPosition = (threads = [thread("t1", "First unread", true), lunch]) => ({ ...inbox(threads), historyIds: { [account]: "100", [icloud]: position } });
 
@@ -470,7 +453,6 @@ describe("inbox", () => {
 
   describe("the state of the list (M-1)", () => {
     const failing = { ...inbox(), failed: { [account]: "quota" } };
-    // Fails the list's load while its rows are drawn: a sync that needs a login makes the list load again.
     async function failWithRows(message: string) {
       await mock("inbox", rejects(message));
       await loadByNeedsLogin();
@@ -612,7 +594,6 @@ describe("inbox", () => {
   });
 
   describe("a failing sync", () => {
-    // The sync fails one round after another; each round has been answered when this returns.
     async function failRounds(from: number, to: number) {
       const sync = await mock("sync", rejects("offline"));
       for (let n = from; n <= to; n++) {
@@ -674,7 +655,6 @@ describe("inbox", () => {
       await syncRound();
       expect(await waitForCalls("inbox")).toHaveLength(1);
       await waitForCount(CARDS, 0);
-      // It worked: nothing is repeated any more.
       await clockAfter(500_000);
       await syncRound();
       expect(await loads()).toHaveLength(1);
@@ -688,7 +668,6 @@ describe("inbox", () => {
       await clockAfter(70_000);
       await syncRound();
       expect(await waitForCalls("inbox")).toHaveLength(1);
-      // Still failing, and the last load was just now: the next try waits for 120 seconds.
       await syncRound();
       expect(await loads()).toHaveLength(1);
       await mock("inbox", inbox());
@@ -708,7 +687,6 @@ describe("inbox", () => {
       await $("#mail-compose").click();
       await expect($("#new-mail")).toBeDisplayed();
     };
-    // Starts the app with two accounts, so that the sender can be chosen.
     const bootTwoAccounts = async () => {
       await boot({ inbox: { ...inbox(), accounts: [account, other] } });
       await waitForCount("#unread-threads li", 2);
@@ -887,7 +865,6 @@ describe("inbox", () => {
   });
 });
 
-// M-13: the rows of an iCloud account take the same operations as a Gmail row, with the iCloud address as the account.
 describe("inbox of an iCloud account", () => {
   beforeEach(async () => {
     await boot({ inbox: icloudInbox(), icloud_accounts: [{ address: icloudAccount }] });
@@ -966,7 +943,6 @@ describe("inbox of an iCloud account", () => {
     await $("#settings-tab-icloud").click();
     await waitForCalls("icloud_accounts");
     await mock("icloud_remove_account", []);
-    // The list is read again after the unlink, and it no longer has the account.
     await mock("inbox", { ...icloudInbox(), threads: [], historyIds: {} });
     await $(`button[aria-label="${icloudAccount} の接続を解除"]`).click();
     await $('[role="alertdialog"]').$("button=解除").click();

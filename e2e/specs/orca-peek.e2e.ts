@@ -1,16 +1,11 @@
-// A-40: the modal of the terminal of a session, opened by a right click on a session row (`.orca-active`) of the Orca list.
 import { callsOf, mock, orcaRow, orcaWorktree, sendStream, sendTerm, timers, waitForCalls } from "../support";
 import { claudeTab, openOrca, orcaOverview, sample, selectedTab, selectProject, streamList, worktrees } from "../orca-support";
 
 const studioOnly = { target: "Studio", environments: ["Studio"] };
-// The session row of `repo` in `#orca-feed` (`.orca-active`).
 const sessionOf = (repo: string) => $(`#orca-feed .orca-active[data-session="${claudeTab(repo)}"]`);
-// The upper-row tab button of `repo`.
 const projectTabOf = (repo: string) => $(`#orca-ptabs .orca-ptab[data-project="proj_${repo}"] .orca-ptab-btn`);
-// The text of the terminal of the modal.
 const peekText = () => $("#orca-peek-term .orca-term-box:not([hidden]) .xterm-rows").getText();
 
-// The page's own right click on the session row of `repo`; says whether the page cancelled the default menu.
 const rightClick = (repo: string) =>
   browser.execute((session) => {
     const event = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 });
@@ -18,15 +13,12 @@ const rightClick = (repo: string) =>
     return event.defaultPrevented;
   }, claudeTab(repo));
 
-// The sample's worktrees, and one for example-lib, whose session the sample lists too.
 const trees = () => [...worktrees(), orcaWorktree("example-lib", "feature/x")];
 
-// The session row of `repo` is in the list, which the right click needs.
 async function openList(repo: string) {
   await expect(sessionOf(repo)).toBeDisplayed();
 }
 
-// The Orca screen with a saved environment as the target, its list streamed once.
 async function openStudio(fixtures: Record<string, unknown> = {}) {
   await openOrca(orcaOverview([], [], studioOnly), fixtures);
   await waitForCalls("orca_stream_open");
@@ -41,7 +33,6 @@ describe("orca: peek at a session in a modal (A-40)", () => {
     await expect($("#orca-peek")).not.toBeDisplayed();
     expect(await rightClick("example-api")).toBe(true);
     await expect($("#orca-peek")).toBeDisplayed();
-    // The head: the status icon, the name of the project in bold, the title of the session; no tag of a place for this machine; the cross.
     const icon = await browser.execute(() => {
       const i = document.querySelector<HTMLElement>("#orca-peek-head .orca-ic")!;
       return [i.dataset.status, i.getAttribute("aria-label")];
@@ -55,21 +46,16 @@ describe("orca: peek at a session in a modal (A-40)", () => {
     await expect($("#orca-peek-close")).toHaveAttribute("aria-label", "閉じる");
     await expect($("#orca-peek-open")).toHaveText("開く");
     expect(await $("#orca-peek-open").getAttribute("class")).toContain("text-btn");
-    // The order of the head, and the cross at its right end.
     const order = await browser.execute(() => ["#orca-peek-icon", "#orca-peek-project", "#orca-peek-title", "#orca-peek-open", "#orca-peek-close"].map((s) => document.querySelector(s)!.getBoundingClientRect().left));
     expect(order).toEqual([...order].sort((a, b) => a - b));
-    // No tab strip: the terminal alone under the head.
     expect(await browser.execute(() => document.querySelectorAll('#orca-peek [role="tab"], #orca-peek .orca-tabs').length)).toBe(0);
-    // A margin on the four sides.
     const gaps = await browser.execute(() => {
       const r = document.getElementById("orca-peek-box")!.getBoundingClientRect();
       return [r.left, r.top, window.innerWidth - r.right, window.innerHeight - r.bottom];
     });
     for (const gap of gaps) expect(gap).toBeGreaterThanOrEqual(24);
-    // The terminal of that session, read from this machine.
     expect((await waitForCalls("orca_terminal_read"))[0]).toEqual({ handle: "term_example-api" });
     await browser.waitUntil(async () => (await peekText()).includes("Fix the parser"), { timeoutMsg: "the screen of the session never showed in the modal" });
-    // The work pane is as it was: no project selected, no tab, and the list's rows unchanged.
     await expect(projectTabOf("example-api")).not.toExist();
     await expect(sessionOf("example-api")).toHaveAttribute("aria-pressed", "false");
     await expect(selectedTab()).not.toExist();
@@ -98,7 +84,6 @@ describe("orca: peek at a session in a modal (A-40)", () => {
     expect(await $("#orca-peek-env").getAttribute("class")).toContain("orca-env");
     const [call] = await waitForCalls("orca_stream_terminal");
     expect(call).toMatchObject({ handle: "term_example-app" });
-    // A stream, not a mirror.
     expect(await callsOf("orca_terminal_read")).toEqual([]);
     await sendTerm({ kind: "snapshot", data: "$ claude\r\n> Write the docs", cols: 80, rows: 24 });
     await browser.waitUntil(async () => (await peekText()).includes("Write the docs"), { timeoutMsg: "the streamed screen never showed in the modal" });
@@ -133,15 +118,11 @@ describe("orca: peek at a session in a modal (A-40)", () => {
     await browser.waitUntil(async () => (await callsOf("orca_terminal_read")).some((c) => (c as { handle: string }).handle === "term_example-api"), { timeoutMsg: "the terminal of the modal was never read" });
     await browser.keys(["Escape"]);
     await expect($("#orca-peek")).not.toBeDisplayed();
-    // The focus is back on the row.
     expect(await browser.execute(() => (document.activeElement as HTMLElement).dataset.key)).toBe(`tab:${claudeTab("example-api")}`);
-    // The Escape was the modal's: the session got no key.
     expect(await callsOf(input)).toEqual([]);
-    // The work pane is as it was.
     await expect(projectTabOf("example-app")).toHaveAttribute("aria-selected", "true");
     await expect(selectedTab()).toHaveAttribute("title", expect.stringContaining("Write the docs"));
     await expect($(".orca-term")).toBeDisplayed();
-    // Only the terminal of the work pane is read now.
     await mock("orca_terminal_read", ["$"]);
     await waitForCalls("orca_terminal_read", 2);
     expect((await callsOf("orca_terminal_read")).every((c) => (c as { handle: string }).handle === "term_example-app")).toBe(true);
@@ -177,7 +158,6 @@ describe("orca: peek at a session in a modal (A-40)", () => {
       ),
     );
     await browser.waitUntil(async () => !(await $("#orca-peek").isDisplayed()), { timeoutMsg: "the modal stayed open after its session left the list" });
-    // Its terminal is not read any more.
     await mock("orca_terminal_read", ["$"]);
     await browser.pause(600);
     expect((await callsOf("orca_terminal_read")).every((c) => (c as { handle: string }).handle !== "term_example-api")).toBe(true);
@@ -195,7 +175,6 @@ describe("orca: peek at a session in a modal (A-40)", () => {
     await expect(projectTabOf("example-api")).toHaveAttribute("aria-selected", "true");
     await expect(sessionOf("example-api")).toHaveAttribute("aria-pressed", "true");
     await expect(selectedTab()).toHaveAttribute("title", expect.stringContaining("Fix the parser"));
-    // The terminal is the work pane's now, and the modal holds none.
     await expect($(".orca-term")).toBeDisplayed();
     expect(await browser.execute(() => document.querySelectorAll("#orca-peek-term .orca-term-box").length)).toBe(0);
     await browser.waitUntil(async () => (await $(".orca-term .orca-term-box:not([hidden]) .xterm-rows").getText()).includes("Fix the parser"), { timeoutMsg: "the screen of the session never showed in the work pane" });

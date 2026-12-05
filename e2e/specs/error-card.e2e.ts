@@ -1,8 +1,5 @@
 import { account, boot, CARD, CARDS, checked, claudeMissing, count, inbox, logged, mock, onceId, rejects, rowOf, slackLoad, textsOf, WARN_CARDS, waitForCalls, waitForCount, waitForLog, weekOfToday } from "../support";
 
-// A-28: a failure of something the user did is written to the log and shown on a card at the bottom right. The reads and syncs that fail are in the specs of their screens (the log only).
-
-// Presses the archive button of the row with `subject`.
 async function archive(subject: string) {
   const row = rowOf("unread-threads", subject);
   await row.moveTo();
@@ -25,7 +22,6 @@ describe("the failure cards", () => {
     expect(await count(WARN_CARDS)).toBe(0);
     await expect($(`${CARDS} .error-card-log`)).toHaveText("ログを見る");
     await expect($(`${CARDS} .error-card-close`)).toHaveAttribute("aria-label", "閉じる");
-    // The card is at the bottom right of the window.
     const place = await browser.execute(() => {
       const card = document.querySelector("#error-cards .error-card")!.getBoundingClientRect();
       return { right: window.innerWidth - card.right, insideBottom: card.bottom <= window.innerHeight, belowMiddle: card.top > window.innerHeight / 2 };
@@ -111,7 +107,6 @@ describe("the cards of a login that must be done again", () => {
     await boot({ inbox: needing() });
     await expect($(CARD)).toHaveText(`${account} は再ログインが必要です`);
     await expect($(`${CARDS} .error-card-login`)).toHaveText("再ログイン");
-    // A login to do again is a warning: the line at the left is orange, not the red of a failure.
     expect(await count(WARN_CARDS)).toBe(1);
     await expect($(`${CARDS} .error-card-log`)).not.toExist();
     expect(await logged()).toEqual([]);
@@ -119,7 +114,6 @@ describe("the cards of a login that must be done again", () => {
     await mock("inbox", inbox());
     await $(`${CARDS} .error-card-login`).click();
     expect(await waitForCalls(login)).toEqual([{ loginHint: account }]);
-    // The account has logged in: its card goes.
     await expect($(CARDS)).not.toExist();
   });
 
@@ -150,7 +144,6 @@ describe("the cards of a login that must be done again", () => {
     await expect($(CARDS)).toBeDisplayed();
     await $(`${CARDS} .error-card-close`).click();
     await expect($(CARDS)).not.toExist();
-    // A load that finds the account in the same need draws no card.
     const sync = await mock("sync", { kind: "needsLogin" });
     await mock("inbox", needing());
     await browser.execute((id) => {

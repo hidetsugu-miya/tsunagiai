@@ -1,7 +1,6 @@
 import type { MachineResources } from "../../ts/bindings/MachineResources";
 import { boot, callsOf, claudeReady, holds, inbox, mock, release, slackLoad, slackTs, textsOf, timeline, timelineMessage, timers, waitForCalls, waitForText, weekOfToday } from "../support";
 
-// `unread` unread messages of the Slack list, each in a channel of its own.
 const heap = (unread: number) => Array.from({ length: unread }, (_, i) => timelineMessage(slackTs(i + 1, i), `Person ${i}`, "dev", `unread ${i}`, { unread: true, channel: `C${i}` }));
 
 describe("orca footer: the resources (A-48, #1811, #2117)", () => {
@@ -18,7 +17,6 @@ describe("orca footer: the resources (A-48, #1811, #2117)", () => {
   const stats = () => textsOf("#orca-resources .stat");
   const names = () => textsOf("#orca-resources .res-name");
   const expanded = () => browser.execute(() => [...document.querySelectorAll("#orca-resources button.res-row")].map((b) => b.getAttribute("aria-expanded")));
-  // The pane as it is drawn: a line for each machine's heading and row (the texts of its parts).
   const pane = () =>
     browser.execute(() =>
       [...document.querySelectorAll("#resource-pane-list .res-machine")].map((section) =>
@@ -39,7 +37,6 @@ describe("orca footer: the resources (A-48, #1811, #2117)", () => {
     await expect($("#orca-dock #orca-resources")).not.toExist();
     await expect($("#orca-footer")).toBeDisplayed();
     await expect($("#orca-resources")).toBeDisplayed();
-    // AI usage is empty, so the dock holds nothing to show; the footer does not keep it up.
     await expect($("#orca-dock")).not.toBeDisplayed();
     expect(await names()).toEqual(["my-mac", "PC 1"]);
     expect(await stats()).toEqual(["CPU 38%", "メモリ 10%", "CPU 9%", "メモリ —"]);
@@ -61,9 +58,7 @@ describe("orca footer: the resources (A-48, #1811, #2117)", () => {
       ["res-icon", "res-name", "stat", "stat"],
       ["res-icon", "res-name", "stat", "stat"],
     ]);
-    // The rows stand side by side on one line.
     expect(new Set(shape.tops).size).toBe(1);
-    // The footer is as wide as the screen and under both the list and the work pane.
     const place = await browser.execute(() => {
       const r = (id: string) => document.getElementById(id)!.getBoundingClientRect();
       const [screen, footer, list, session] = ["orca", "orca-footer", "orca-list", "orca-session"].map(r);
@@ -169,7 +164,6 @@ describe("orca footer: the resources (A-48, #1811, #2117)", () => {
     await waitForText("#orca-resources", "CPU 38%");
     const resources = await mock("machine_resources", holds);
     await waitForCalls(resources);
-    // The reading that is not back is not followed by another.
     await browser.pause(300);
     expect(await callsOf(resources)).toHaveLength(1);
     await release(resources, [machine("my-mac", { cpuPercent: 44 })]);

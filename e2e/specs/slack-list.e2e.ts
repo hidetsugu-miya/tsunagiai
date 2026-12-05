@@ -2,20 +2,16 @@ import { attachment, boot, callsOf, claudeReady, count, emitEvent, emojiCatalog,
 
 const iconUrl = "https://avatars.slack-edge.com/T1-U1/a_72.png";
 
-// Two messages, the newest first: the first has two replies.
 const sample = () => [
   timelineMessage(slackTs(5, 1), "Alice Example", "dev", "Please review the deploy notes.", { replyCount: 2 }),
   timelineMessage(slackTs(30, 2), "Bob Example", "general", "Lunch at noon.", { channel: "C2" }),
 ];
 
-// `n` messages of two lines each, newest first (the list must be taller than the window to scroll).
 const many = (n: number, text = "line one of the message\nline two of the message") =>
   Array.from({ length: n }, (_, i) => timelineMessage(slackTs(i + 1, i), `Person ${i}`, "dev", `${text} ${i}`, { unread: true }));
 
-// `unread` unread messages, each in a channel of its own, newest first: "unread 0" ...
 const heap = (unread: number) => Array.from({ length: unread }, (_, i) => timelineMessage(slackTs(i + 1, i), `Person ${i}`, "dev", `unread ${i}`, { unread: true, channel: `C${i}` }));
 
-// The app with one workspace whose messages are `messages`, and the Slack screen open.
 async function openList(value = timeline(sample()), fixtures: Record<string, unknown> = {}) {
   await boot({ inbox: inbox(), slack_load: slackLoad, slack_timeline: value, claude_status: claudeReady, ...fixtures });
   await $("#nav-slack").click();
@@ -23,10 +19,8 @@ async function openList(value = timeline(sample()), fixtures: Record<string, unk
 }
 
 const rowTexts = (selector: string) => textsOf(`#slack-feed .feed-row ${selector}`);
-// The side menu's buttons (S-19) choose the section the list shows: the unread rows (the first) or the watched threads (the second).
 const showWatch = () => $('#slack-side .slack-side-mode[data-key="watch"]').click();
 const showUnread = () => $('#slack-side .slack-side-mode[data-key="unread"]').click();
-// What the list holds from the top, the section chosen in the side menu: "unread:text" and "read:text" per row (the rows of the groups of the unread section in the order they are drawn, the headings and the separators left out) and the heading's text ("未読", "ウォッチ").
 const layout = () =>
   browser.execute(() => {
     const row = (c: Element) => {
@@ -39,7 +33,6 @@ const layout = () =>
       return [row(c)];
     });
   });
-// The groups of the unread section: the texts of the heading (the name of an icon button is its aria-label; the mark, the dot and the empty ones left out), whether it has a lock, and the text of each row.
 const groups = () =>
   browser.execute(() =>
     [...document.querySelectorAll("#slack-feed .feed-group")].map((g) => ({
@@ -48,7 +41,6 @@ const groups = () =>
       rows: [...g.querySelectorAll(".feed-main > .feed-text")].map((t) => t.textContent!.trim()),
     })),
   );
-// The "既読にする" button of the group of the channel named `name`.
 const readButton = async (name: string) => {
   for (const group of await $$("#slack-feed .feed-group")) if ((await group.$(".feed-chan-name").getText()) === name) return group.$(".feed-chan-read");
   throw new Error(`no group of ${name}`);
@@ -60,18 +52,15 @@ const hideDev = async () => {
 };
 const weightOf = (selector: string) => browser.execute((s) => getComputedStyle(document.querySelector(s)!).fontWeight, selector);
 
-// Newest first. Channel C0123ABCD: "first" and "second" are unread; channel C2: "other" is unread (older than "first", newer than "second").
 const unreadSample = () => [
   timelineMessage(slackTs(1), "Alice Example", "dev", "first", { unread: true }),
   timelineMessage(slackTs(2), "Bob Example", "random", "other", { unread: true, channel: "C2" }),
   timelineMessage(slackTs(3), "Alice Example", "dev", "second", { unread: true }),
 ];
-// Threads watched (S-13): "Watched read" has 2 new replies and is read, "Watched unread" is unread and has none. Their channel is C3.
 const watchedSample = () => [
   watchedMessage(slackTs(10), "Carol Example", "ops", "Watched read", 2, { channel: "C3", replyCount: 3 }),
   watchedMessage(slackTs(20), "Dave Example", "ops", "Watched unread", 0, { channel: "C3", unread: true }),
 ];
-// The Slack screen with `messages` (`fixtures` change the answers), a row of which opens a thread that `slack_thread` answers; `slack_mark_read` is mocked.
 async function openUnread(messages: ReturnType<typeof unreadSample>, extra: Parameters<typeof timeline>[1] = {}) {
   await openList(timeline(messages, extra));
   await waitForCount("#slack-feed .feed-row", messages.length);
@@ -79,19 +68,16 @@ async function openUnread(messages: ReturnType<typeof unreadSample>, extra: Para
   await mock("slack_thread", slackThread([threadMessage(messages[0].ts, "Alice Example", "first")]));
   return mark;
 }
-// The item of the list (a row with its bookmark) whose message is `text`.
 const itemOf = async (text: string) => {
   for (const item of await $$("#slack-feed .feed-item")) if ((await item.$(".feed-main > .feed-text").getText()) === text) return item;
   throw new Error(`no row with ${text}`);
 };
 const openRow = async (text: string) => (await itemOf(text)).$(".feed-open").click();
 const scrollTop = () => browser.execute(() => document.getElementById("slack-feed")!.scrollTop);
-// Marks the elements of the rows drawn now; a row that is made again has no mark.
 const markRows = () =>
   browser.execute(() => {
     for (const e of document.querySelectorAll("#slack-feed .feed-item")) (e as HTMLElement & { __kept?: boolean }).__kept = true;
   });
-// "kept:text" for a row that still is the element marked by `markRows`, "new:text" for one made again, in the order they are drawn.
 const keptRows = () =>
   browser.execute(() =>
     [...document.querySelectorAll<HTMLElement & { __kept?: boolean }>("#slack-feed .feed-item")].map((e) => `${e.__kept ? "kept" : "new"}:${e.querySelector(".feed-text")!.textContent!.trim()}`),
@@ -103,7 +89,6 @@ const hitAt = (selector: string) =>
     const e = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)!;
     return `${e.tagName}.${e.className}`;
   }, selector);
-// A press at the middle of `selector`, on what the hit test finds.
 const pressAt = (selector: string) =>
   browser.execute(
     (s, id) => {
@@ -115,7 +100,6 @@ const pressAt = (selector: string) =>
     onceId(),
   );
 
-// A bot's post as Slack draws it: a bold line, fields, a button, and an attachment (S-11).
 const botTs = slackTs(1);
 const botPost = (extra: Parameters<typeof timelineMessage>[4] = {}) =>
   timelineMessage(botTs, "CI", "dev", "*Success!* *Project:* example/api View Job", {
@@ -130,7 +114,6 @@ const botPost = (extra: Parameters<typeof timelineMessage>[4] = {}) =>
     ...extra,
   });
 
-// A thread with unread replies: its row is read itself ("Parent") and has the replies "reply one" and "reply two", oldest first.
 const replyOne = slackTs(4, 1);
 const replyTwo = slackTs(3, 2);
 const parentTs = slackTs(9);
@@ -152,16 +135,13 @@ describe("slack list", () => {
     await openList();
     await waitForCount("#slack-feed .feed-row", 2);
     expect(await callsOf("slack_timeline")).toEqual([null]);
-    // No count in the header: the unread count is the Slack button's badge, which 0 hides.
     await expect($("#slack-unread")).not.toExist();
     await expect($("#nav-slack .nav-count")).not.toBeDisplayed();
-    // The list starts 8px below the top, as the inbox's does.
     expect(await browser.execute(() => getComputedStyle(document.getElementById("slack-feed")!).paddingTop)).toBe("8px");
     expect(await textsOf("#slack-feed .feed-chan-name")).toEqual(["dev", "general"]);
     expect(await textsOf("#slack-feed .feed-chan-team")).toEqual(["Example Team", "Example Team"]);
     expect(await rowTexts(".feed-meta b")).toEqual(["Alice Example", "Bob Example"]);
     expect(await rowTexts(".feed-text")).toEqual(["Please review the deploy notes.", "Lunch at noon."]);
-    // A row has its time after the name and no date column.
     for (const time of await rowTexts(".feed-meta span")) expect(time).toMatch(/^\d{1,2}:\d{2}$/);
     expect(await count("#slack-feed .feed-date")).toBe(0);
   });
@@ -180,9 +160,7 @@ describe("slack list", () => {
       const [a, b] = [r.getBoundingClientRect(), open.getBoundingClientRect()];
       return { tag: r.tagName, open: open.tagName, covers: [a.width === b.width, a.height === b.height], buttons: r.querySelectorAll("button").length, label: open.getAttribute("aria-label") };
     });
-    // The first row has replies: its "N 件の返信" is the second button, and it takes the press itself.
     expect(row).toEqual({ tag: "DIV", open: "BUTTON", covers: [true, true], buttons: 2, label: "Alice Example #dev Please review the deploy notes." });
-    // Pressing what is drawn is pressing the button.
     expect(await hitAt("#slack-feed .feed-text")).toBe("BUTTON.feed-open");
     expect(await hitAt("#slack-feed .feed-thread-open")).toBe("BUTTON.feed-thread-open");
     const beside = await browser.execute(() => {
@@ -193,7 +171,6 @@ describe("slack list", () => {
       });
     });
     expect(beside).toEqual([{ tag: "BUTTON", inRow: false, item: "feed-item", label: "ウォッチする" }]);
-    // A row has no button that reads it or keeps its channel off the list.
     expect(await count("#slack-feed .feed-read, #slack-feed .feed-hide")).toBe(0);
   });
 
@@ -229,7 +206,6 @@ describe("slack list", () => {
     const fetch = await mock("fetch_images", { [bobIcon]: pngUri });
     await $("#nav-slack").click();
     await waitForCount("#slack-feed .feed-row", 3);
-    // Only the rows with repliers have the line; the icons carry the name as their title and their reading.
     expect(await count("#slack-feed .feed-thread-line")).toBe(2);
     expect(await browser.execute(() => document.querySelector("#slack-feed .feed-thread-line")!.querySelectorAll(".feed-replier").length)).toBe(3);
     const first = await browser.execute(() => {
@@ -249,20 +225,16 @@ describe("slack list", () => {
     expect(first.children).toEqual(["feed-repliers", "feed-thread-open", "feed-last-reply"]);
     expect(first.titles).toEqual(["Bob Example", "Carol Example", "Dave Example"]);
     expect(first.labels).toEqual(first.titles);
-    // The fetched icon replaces the initial of the first; the others keep theirs.
     expect(await waitForCalls(fetch)).toEqual([{ urls: [bobIcon] }]);
     await browser.waitUntil(async () => (await count("#slack-feed .feed-replier img.av-img")) === 1);
     expect(await browser.execute(() => [...document.querySelector("#slack-feed .feed-thread-line")!.querySelectorAll(".feed-replier .av-text")].map((e) => e.textContent))).toEqual(expect.arrayContaining(["CE", "DE"]));
     expect(first.size).toEqual([20, 20]);
-    // A reply of today shows the time, an old one the date as the list does.
     expect(first.last).toMatch(/^最終返信 \d{1,2}:\d{2}$/);
     expect(await textsOf("#slack-feed .feed-last-reply")).toHaveLength(2);
     expect((await textsOf("#slack-feed .feed-last-reply"))[1]).toMatch(/^最終返信 (\d{1,2}月\d{1,2}日|\d{4}\/\d{1,2}\/\d{1,2})$/);
-    // The press on an icon or on the time goes to the row's button, and "N 件の返信" keeps its own.
     expect(await hitAt("#slack-feed .feed-replier")).toBe("BUTTON.feed-open");
     expect(await hitAt("#slack-feed .feed-last-reply")).toBe("BUTTON.feed-open");
     expect(await hitAt("#slack-feed .feed-thread-open")).toBe("BUTTON.feed-thread-open");
-    // A thread with no repliers named is drawn as it was: the button alone.
     expect(await textsOf("#slack-feed .feed-thread-open")).toEqual(["3 件の返信", "1 件の返信", "2 件の返信"]);
     expect(await browser.execute(() => document.querySelectorAll("#slack-feed .feed-item")[2].querySelector(".feed-main")!.lastElementChild!.className)).toBe("feed-thread-open");
   });
@@ -352,9 +324,7 @@ describe("slack list", () => {
     await waitForCount("#slack-feed .feed-row", 2);
     await waitForCard("Other Team を読み込めませんでした: 接続できません");
     expect((await textsOf(CARD)).sort()).toEqual(["Example Team: users:read、files:read の権限がありません", "Other Team を読み込めませんでした: 接続できません"]);
-    // The lacking scopes are a warning; the failed workspace is a failure. The band above the list is gone.
     expect(await count(WARN_CARDS)).toBe(1);
-    // The newest card is the first: the warning of the scopes, then the failure of the workspace.
     await $$(CARDS)[1].$("button=設定を開く").click();
     await expect($("#settings-tab-slack")).toHaveAttribute("aria-selected", "true");
   });
@@ -406,7 +376,6 @@ describe("slack list", () => {
     await $(`${CARDS} .error-card-close`).click();
     await waitForCalls(failing, 4);
     expect(await count(CARDS)).toBe(0);
-    // A read that works forgets the close button: the next failure is drawn again.
     await mock("slack_timeline", timeline(sample(), { refreshSecs: 1 }));
     await waitForCalls("slack_timeline");
     await mock("slack_timeline", rejects("接続できません"));
@@ -455,7 +424,6 @@ describe("slack list", () => {
     await expect($("#slack-list")).toBeDisplayed();
   });
 
-  // Four unread messages of #dev, "message 0" the newest.
   const fourMessages = () => Array.from({ length: 4 }, (_, i) => timelineMessage(slackTs(i + 1, i), `Person ${i}`, "dev", `message ${i}`, { unread: true }));
 
   it("makes again only the row that changed on a read, and keeps the elements of the others", async () => {
@@ -519,13 +487,11 @@ describe("slack list", () => {
     await expect($("#slack-list")).not.toBeDisplayed();
     await $("#nav-slack").click();
     await waitForCount("#slack-feed .feed-row", 2);
-    // The startup read is the only one: showing the screen reads again only after refreshSecs.
     expect(await callsOf("slack_timeline")).toEqual([null]);
   });
 
   it("does not read at startup without a workspace", async () => {
     await boot({ inbox: inbox(), claude_status: claudeReady });
-    // The startup read asks for the workspaces first and reads the messages only when there is one.
     await waitForCalls("slack_load");
     await settle();
     expect(await callsOf("slack_timeline")).toEqual([]);
@@ -608,7 +574,6 @@ describe("slack list", () => {
   it("lists the unread rows under a 未読 heading, in groups by channel, in bold, and no 既読 heading", async () => {
     await openList(timeline(unreadSample()));
     await waitForCount("#slack-feed .feed-row", 3);
-    // The channel of the newest row first; the rows of a channel oldest first.
     expect(await layout()).toEqual(["未読", "unread:second", "unread:first", "unread:other"]);
     expect(await count("#slack-feed .feed-heading svg")).toBe(1);
     expect(await weightOf("#slack-feed .feed-row.unread")).toBe("700");
@@ -634,7 +599,6 @@ describe("slack list", () => {
       return { buttonAtEnd: Math.abs(h.getBoundingClientRect().right - button.right) < 24, countLeftOfButton: count.right <= button.left, tag: read.className, name: read.getAttribute("aria-label"), text: read.textContent, icon: !!read.querySelector("svg path") };
     });
     expect(head).toEqual({ buttonAtEnd: true, countLeftOfButton: true, tag: "icon-btn feed-chan-read", name: "既読にする", text: "", icon: true });
-    // The heading says what Rust counted for the channel, also when the rows are fewer.
     await mock("slack_timeline", timeline(messages, { side, unreadChannels: [{ teamId: workspace.teamId, channel: "C0123ABCD", messages: 25, to: messages[0].ts, threads: [] }] }));
     await emitEvent("slack-timeline-dirty");
     await waitForText("#slack-feed .feed-chan-count", "25 件のメッセージ");
@@ -656,7 +620,6 @@ describe("slack list", () => {
     expect(days).toHaveLength(3);
     expect(days[0]).toMatch(/^(\d{4}年)?\d{1,2}月\d{1,2}日（[日月火水木金土]）$/);
     expect(days.slice(1)).toEqual(["昨日", "今日"]);
-    // A separator comes before its rows, not after them.
     const order = await browser.execute(() => [...document.querySelectorAll("#slack-feed .feed-group > *")].map((c) => c.className.split(" ")[0]));
     expect(order).toEqual(["feed-chan", "feed-day", "feed-item", "feed-item", "feed-day", "feed-item", "feed-day", "feed-item"]);
   });
@@ -697,7 +660,6 @@ describe("slack list", () => {
     await expect($("#slack-thread")).toBeDisplayed();
     await $("#st-back").click();
     await expect($("#slack-list")).toBeDisplayed();
-    // The newer message of the channel and the other channel's stay unread.
     expect(await layout()).toEqual(["未読", "unread:first", "unread:other"]);
   });
 
@@ -743,7 +705,6 @@ describe("slack list", () => {
     await browser.waitUntil(async () => (await layout()).includes("unread:first"));
   });
 
-  // The Slack button's badge (S-8): the unread messages held, on any screen.
   const badge = () => $("#nav-slack .nav-count");
   const badgeLabel = () => browser.execute(() => document.getElementById("nav-slack")!.getAttribute("aria-label"));
 
@@ -801,13 +762,11 @@ describe("slack list", () => {
   });
 
   it("adds the Slack count to the Dock badge as the number itself, not as what the button shows above 20", async () => {
-    // No unread thread, no Todo and no Orca: the 37 are Slack's.
     await boot({ inbox: inbox([]), slack_load: slackLoad, slack_timeline: timeline(heap(3), { unreadTotal: 37 }), claude_status: claudeReady });
     await expect(badge()).toHaveText("20+");
     await browser.waitUntil(async () => JSON.stringify((await callsOf("set_badge")).at(-1)) === JSON.stringify({ count: 37, upcoming: [] }), { timeoutMsg: "set_badge was not called with the 37 of Slack" });
   });
 
-  // Keeping a channel off the list (S-9), with the button of the side menu (S-19): a row has none.
   it("has no button on a row that keeps its channel off the list or reads it", async () => {
     await openList(timeline(withHidden()));
     await waitForCount("#slack-feed .feed-row", 3);
@@ -833,7 +792,6 @@ describe("slack list", () => {
     await expect(badge()).toHaveText("1");
     expect(await waitForCalls("slack_timeline")).toEqual([{ cached: true }]);
     await settle();
-    // One cached read, and no full read of Slack on top of it.
     expect(await callsOf("slack_timeline")).toEqual([{ cached: true }]);
     await expect($(".toast")).toHaveText(expect.stringContaining("元に戻す"));
   });
@@ -860,14 +818,12 @@ describe("slack list", () => {
   it("does not bring a hidden row back from a read that began before the channel was hidden, and picks up what that read left in the cache with one read from the cache", async () => {
     await openList(timeline(withHidden(), { refreshSecs: 2, side: sideSample() }));
     await waitForCount("#slack-feed .feed-row", 3);
-    // The periodic read is on its way when the channel is hidden.
     const read = await mock("slack_timeline", holds);
     await waitForCalls(read);
     await mock("slack_hide_channel", true);
     await hideDev();
     await waitForCalls(read, 2);
     expect((await callsOf(read)).slice(1)).toEqual([{ cached: true }]);
-    // The older answer still has the rows of #dev: it is passed over.
     await release(read, timeline(withHidden(), { side: sideSample() }));
     await settle();
     expect(await textsOf("#slack-feed .feed-text")).toEqual(["from random"]);
@@ -881,12 +837,10 @@ describe("slack list", () => {
     expect(await count("#slack-feed .feed-row")).toBe(1);
   });
 
-  // The header (S-13).
   it("fixes a header above the list, tinted as the thread's, with the title and the icon that opens the hidden channels", async () => {
     await openList(timeline(many(20)));
     await waitForCount("#slack-feed .feed-row", 20);
     await expect($("#slack-header h1")).toHaveText("Slack");
-    // The header has no button that reads everything.
     await expect($("#slack-mark-all")).not.toExist();
     await expect($("#slack-hidden-open")).toHaveAttribute("aria-label", "一覧に出さないチャンネル");
     const colors = await browser.execute(() => [getComputedStyle(document.getElementById("slack-header")!).backgroundColor, getComputedStyle(document.getElementById("st-head")!).backgroundColor]);
@@ -898,7 +852,6 @@ describe("slack list", () => {
     });
     expect(await scrollTop()).toBe(300);
     expect(await top()).toBe(before);
-    // The header is not part of what scrolls.
     expect(await browser.execute(() => document.getElementById("slack-feed")!.contains(document.getElementById("slack-header")))).toBe(false);
   });
 
@@ -909,7 +862,6 @@ describe("slack list", () => {
     await expect($("#settings-tab-slack")).toHaveAttribute("aria-selected", "true");
   });
 
-  // Watching a thread (S-13).
   it("watches the thread of a row with its bookmark: slack_watch is called with the thread's ts, the row goes to the watch section at once, and no thread opens", async () => {
     const reply = timelineMessage(slackTs(1), "Alice Example", "dev", "a reply sent to the channel", { unread: true, threadTs: "1700000000.000001" });
     await openList(timeline([reply, ...unreadSample().slice(1)]));
@@ -919,7 +871,6 @@ describe("slack list", () => {
       slack_mark_read: true,
       slack_timeline: timeline(unreadSample().slice(1), { watched: [watchedMessage("1700000000.000001", "Alice Example", "dev", "the thread's message")] }),
     });
-    // The group of #dev has "second" before the reply, which is newer.
     await $$('button[aria-label="ウォッチする"]')[1].click();
     expect(await waitForCalls(watch)).toEqual([{ teamId: workspace.teamId, channel: "C0123ABCD", ts: "1700000000.000001" }]);
     expect(await layout()).toEqual(["未読", "unread:other", "unread:second"]);
@@ -987,7 +938,6 @@ describe("slack list", () => {
     await openRow("Watched read");
     expect(await waitForCalls(seen)).toEqual([{ teamId: workspace.teamId, channel: "C3", ts: watched[0].ts }]);
     await expect($("#slack-thread")).toBeDisplayed();
-    // It is read already, so the position is not set.
     expect(await callsOf(mark)).toEqual([]);
     await $("#st-back").click();
     expect(await count("#slack-feed .feed-new")).toBe(0);
@@ -1014,7 +964,6 @@ describe("slack list", () => {
     const rows = await browser.execute(() => [...document.querySelectorAll<HTMLButtonElement>("#slack-feed .feed-open")].map((r) => r.disabled));
     expect(rows).toEqual([true, false]);
     const unwatch = await mock("slack_unwatch", null);
-    // The list made again from Rust's cache no longer has the thread.
     await mock("slack_timeline", timeline([], { watched: [waiting] }));
     await $$('button[aria-label="ウォッチを外す"]')[0].click();
     expect(await waitForCalls(unwatch)).toEqual([{ teamId: workspace.teamId, channel: "C3", ts: gone.ts }]);
@@ -1060,7 +1009,6 @@ describe("slack list", () => {
     await expect($("#slack-thread")).toBeDisplayed();
   });
 
-  // What a row draws (S-5, S-11, S-12).
   it("draws a bot's post in a row as the thread does: the styles, the fields in two columns, the buttons and the attachment, and no * of the text", async () => {
     await openList(timeline([botPost()]));
     await waitForCount("#slack-feed .feed-row", 1);
@@ -1121,7 +1069,6 @@ describe("slack list", () => {
     const mark = await mock("slack_mark_read", true);
     const thread = await mock("slack_thread", slackThread([threadMessage(botTs, "CI", "post")]));
     expect(await rowTexts(".st-att > .st-text")).toEqual([first]);
-    // The button takes the press, which the row would take otherwise.
     expect(await hitAt("#slack-feed .st-more")).toBe("BUTTON.text-btn st-more");
     await pressAt("#slack-feed .st-more");
     await waitForCount("#slack-feed .st-att > .st-text", 1);
@@ -1157,7 +1104,6 @@ describe("slack list", () => {
     await expect($("#slack-thread")).not.toBeDisplayed();
     expect(await callsOf(mark)).toEqual([]);
     expect(await count("#slack-feed .feed-row")).toBe(1);
-    // The press on what is drawn but no link goes through to the row.
     expect(await hitAt("#slack-feed .st-sec-main")).toBe("BUTTON.feed-open");
     await pressAt("#slack-feed .st-sec-main");
     await expect($("#slack-thread")).toBeDisplayed();
@@ -1187,7 +1133,6 @@ describe("slack list", () => {
     expect(await active()).toBe(before);
   });
 
-  // Unread replies (S-14).
   it("lists a thread with unread replies with its toggle open, the replies oldest first, indented, and the row not bold when its own message is read", async () => {
     await openList(timeline([withReplies()]));
     await waitForCount("#slack-feed .feed-row", 1);
@@ -1299,11 +1244,9 @@ describe("slack list", () => {
     await expect($("#slack-thread")).toBeDisplayed();
     expect(await waitForCalls(seen)).toEqual([{ teamId: workspace.teamId, channel: "C0123ABCD", ts: message.ts, latestTs: replyTwo }]);
     await expect($("#nav-slack .nav-count")).toHaveText("3");
-    // Its own message is read: the channel's position does not move.
     expect(await callsOf(mark)).toEqual([]);
     await $("#st-back").click();
     expect(await layout()).toEqual(["未読", "unread:second", "unread:first", "unread:other"]);
-    // Once Rust has moved the position, the list is made again from its cache.
     await release(seen, true);
     expect(await waitForCalls("slack_timeline", 2)).toContainEqual({ cached: true });
   });
@@ -1322,7 +1265,6 @@ describe("slack list", () => {
     await expect($("#slack-thread")).toBeDisplayed();
     expect(await waitForCalls(mark)).toEqual([{ teamId: workspace.teamId, channel: "C0123ABCD", ts: parentTs }]);
     await waitForCalls(seen);
-    // Rust has not the new position yet: nothing is made from its cache.
     expect(await callsOf(fresh)).toEqual([]);
     await expect($("#nav-slack .nav-count")).not.toBeDisplayed();
     await release(mark, true);
@@ -1405,7 +1347,6 @@ describe("slack list", () => {
     expect(await textsOf(".error-card-action")).toEqual(["再読み込み", "設定を開く", "再読み込み", "設定を開く"]);
   });
 
-  // Reading a channel without opening a thread (S-15).
   const lackingWrite = [{ teamId: workspace.teamId, team: workspace.team, scopes: ["channels:write"] }];
 
   it("reads a channel with 既読にする at once without opening a thread: slack_mark_read goes to its newest unread message, its rows go, the other channel's stay, the badge falls, and the list is made again from Rust's cache", async () => {
@@ -1421,7 +1362,6 @@ describe("slack list", () => {
     });
     await (await readButton("dev")).click();
     expect(await waitForCalls(mark)).toEqual([{ teamId: workspace.teamId, channel: "C0123ABCD", ts: messages[0].ts }]);
-    // Before Slack has answered: the channel's two rows have gone, the other channel's stays, and nothing is asked of the cache yet.
     expect(await layout()).toEqual(["未読", "unread:other"]);
     await expect(badge()).toHaveText("1");
     expect(await callsOf(fresh)).toEqual([]);
@@ -1456,7 +1396,6 @@ describe("slack list", () => {
     const mark = await mock("slack_mark_read", holds);
     await (await readButton("dev")).click();
     expect(await waitForCalls(mark)).toEqual([{ teamId: workspace.teamId, channel: "C0123ABCD", ts: to }]);
-    // Before Slack has answered and the list is made again: the number is lowered by what Rust counted, not by the 3 rows drawn.
     await expect(badge()).toHaveText("1");
     expect(await count('#slack-side .slack-side-btn[data-key="T1/C0123ABCD"] .slack-side-n')).toBe(0);
     expect(await $('#slack-side .slack-side-btn[data-key="T1/C2"] .slack-side-n').getText()).toBe("1");
@@ -1524,7 +1463,6 @@ describe("slack list", () => {
     await waitForCalls("slack_timeline");
     expect(await callsOf(mark)).toEqual([]);
     expect(await layout()).toEqual(["未読", "unread:Parent"]);
-    // Nothing is left to press.
     expect(await count("#slack-feed .feed-chan-read")).toBe(0);
   });
 
@@ -1574,7 +1512,6 @@ describe("slack list", () => {
     expect(await callsOf(mark)).toHaveLength(1);
     expect(await callsOf(thread)).toEqual([]);
     await expect($("#slack-thread")).not.toBeDisplayed();
-    // Past the double-click time, a double click on a row opens its thread as before.
     await browser.pause(600);
     await browser.execute((id) => {
       if (!window.__e2e_once__(id)) return;
@@ -1588,7 +1525,6 @@ describe("slack list", () => {
     const messages = unreadSample();
     await openList(timeline(messages, { refreshSecs: 2 }));
     await waitForCount("#slack-feed .feed-row", 3);
-    // The periodic read is on its way when the button is pressed.
     const read = await mock("slack_timeline", holds);
     await waitForCalls(read);
     const mark = await mock("slack_mark_read", holds);
@@ -1609,12 +1545,10 @@ describe("slack list", () => {
   });
 });
 
-// The side menu (S-19): a workspace "Example Team" with #dev (unread, 3), the private "ops" and #announce, and a second workspace "Lakeside" with #random; Rust gives each workspace's channels by name.
 const sideSample = () => [
   sideWorkspace([sideChannel("C0123ABCD", "dev", { unread: 3 }), sideChannel("G2", "ops", { private: true }), sideChannel("C3", "announce")]),
   sideWorkspace([sideChannel("C9", "random")], { teamId: "T2", team: "Lakeside" }),
 ];
-// What the menu holds from the top: "button:..." for the two sections ("*" when chosen, the number after a space), "group:team" for a heading, "line" for the line, and "unread|read:hash|lock:name[ number]" for a channel.
 const sideLayout = () =>
   browser.execute(() =>
     [...document.getElementById("slack-side-feed")!.children].map((c) => {
@@ -1636,7 +1570,6 @@ const sideLayout = () =>
   );
 
 describe("slack list: the side menu (S-19)", () => {
-  // Newest first: two unread rows of #dev (channel C0123ABCD) and one of #random (C2), and an older row of #dev that is read.
   const withHidden = () => [
     timelineMessage(slackTs(1), "Alice Example", "dev", "from dev", { unread: true }),
     timelineMessage(slackTs(2), "Bob Example", "random", "from random", { unread: true, channel: "C2" }),
@@ -1651,7 +1584,6 @@ describe("slack list: the side menu (S-19)", () => {
     expect(await weightOf("#slack-side .slack-side-btn:not(.unread)")).toBe("400");
     await expect($("#slack-side input")).not.toExist();
     await expect($("#slack-side [placeholder]")).not.toExist();
-    // It is a column of the Orca list's make: the bar's background, left of the body, with its divider between.
     const place = await browser.execute(() => {
       const [side, split, body] = ["slack-side", "slack-side-split", "slack-pane"].map((id) => document.getElementById(id)!.getBoundingClientRect());
       return { side: side.right <= split.left + 1, body: split.right <= body.left + 1, bg: getComputedStyle(document.getElementById("slack-side")!).backgroundColor, bar: getComputedStyle(document.documentElement).getPropertyValue("--bar").trim() };
@@ -1678,7 +1610,6 @@ describe("slack list: the side menu (S-19)", () => {
     await waitForCount("#slack-feed .feed-row", 2);
     expect(await layout()).toEqual(["ウォッチ", "read:Watched read", "unread:Watched unread"]);
     expect((await sideLayout()).slice(0, 2)).toEqual(["button:未読メッセージ 3", "button:*ウォッチ"]);
-    // A read from the cache redraws the list in the section chosen.
     await mock("slack_timeline", timeline(unreadSample(), { watched: watchedSample(), side: sideSample() }));
     await emitEvent("slack-timeline-dirty");
     await waitForCalls("slack_timeline");
@@ -1704,7 +1635,6 @@ describe("slack list: the side menu (S-19)", () => {
     await openRow("first");
     await expect($("#slack-thread")).toBeDisplayed();
     await expect($("#slack-side")).toBeDisplayed();
-    // The row opened set the position of #dev past two of its three unread messages: the numbers fall at once.
     expect(await sideLayout()).toEqual(expect.arrayContaining(["button:*未読メッセージ 1", "unread:hash:dev 1"]));
     await $('#slack-side .slack-side-mode[data-key="watch"]').click();
     await expect($("#slack-list")).toBeDisplayed();
@@ -1811,7 +1741,6 @@ describe("slack list: the side menu (S-19)", () => {
     });
     expect(rules).toContain(".slack-side-item:hover");
     expect(rules).toContain(".slack-side-item:focus-within");
-    // The same selectors give way to the number.
     const gives = await browser.execute(() => {
       const found: string[] = [];
       for (const sheet of document.styleSheets)
@@ -1833,7 +1762,6 @@ describe("slack list: the side menu (S-19)", () => {
     await browser.execute(() => document.querySelector("#slack-side .slack-side-item")!.classList.add("keep"));
     await $('#slack-side button[aria-label="#dev を一覧に出さない"]').click();
     expect(await waitForCalls(hide)).toEqual([{ teamId: workspace.teamId, channel: "C0123ABCD" }]);
-    // Before Rust has answered, the channel is out of the menu and its rows out of the list.
     expect((await sideLayout()).filter((c) => c.includes(":dev"))).toEqual([]);
     expect(await textsOf("#slack-feed .feed-text")).toEqual(["from random"]);
     await release(hide, true);
@@ -1870,7 +1798,6 @@ describe("slack list: the side menu (S-19)", () => {
   });
 });
 
-// The history of a channel (S-20). Oldest first, as `slack_channel_history` answers: "old" is three days old, "first" has two replies, "second" is a reply also sent to the channel.
 const todayTs = (minutes: number, minOffsetSec: number) => {
   const now = new Date();
   const start = Math.floor(new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() / 1000);
@@ -1901,7 +1828,6 @@ describe("slack list: the history of a channel (S-20)", () => {
     const rows = unreadSample();
     const history = await openHistory(historySample(), {}, rows);
     const mark = await mock("slack_mark_read", true);
-    // What Rust holds once the position is set: dev has nothing unread any more.
     await mock("slack_timeline", timeline([unreadSample()[1]], { side: [sideWorkspace([sideChannel("C0123ABCD", "dev"), sideChannel("G2", "ops", { private: true }), sideChannel("C3", "announce")]), sideWorkspace([sideChannel("C9", "random")], { teamId: "T2", team: "Lakeside" })] }));
     await pressChannel();
     expect(await waitForCalls(history)).toEqual([{ teamId: workspace.teamId, channel: "C0123ABCD" }]);
@@ -1917,7 +1843,6 @@ describe("slack list: the history of a channel (S-20)", () => {
     expect(days[1]).toBe("今日");
     expect(await textsOf("#sc-feed .feed-thread-open")).toEqual(["2 件の返信"]);
     expect(await pressedChannels()).toEqual(["true", "false", "false", "false"]);
-    // The press reads the channel (S-15): the position goes to its newest unread message ("first") and the unread numbers fall.
     expect(await waitForCalls(mark)).toEqual([{ teamId: workspace.teamId, channel: "C0123ABCD", ts: rows[0].ts }]);
     await browser.waitUntil(async () => (await sideLayout())[4] === "read:hash:dev");
     expect((await sideLayout()).slice(0, 2)).toEqual(["button:未読メッセージ 1", "button:ウォッチ"]);
@@ -1933,7 +1858,6 @@ describe("slack list: the history of a channel (S-20)", () => {
       await waitForCount("#slack-feed .feed-row", 4);
       const [history, mark, seen] = await mocks({ slack_channel_history: historySample(), slack_mark_read: true, slack_thread_seen: true });
       await pressChannel();
-      // The newest unread message of dev is "first".
       expect(await waitForCalls(mark)).toEqual([{ teamId: workspace.teamId, channel: "C0123ABCD", ts: rows[0].ts }]);
       expect(await waitForCalls(seen)).toEqual([{ teamId: workspace.teamId, channel: "C0123ABCD", ts: message.ts, latestTs: replyTwo }]);
       expect(await waitForCalls(history)).toEqual([{ teamId: workspace.teamId, channel: "C0123ABCD" }]);
@@ -2013,12 +1937,10 @@ describe("slack list: the history of a channel (S-20)", () => {
     const mark = await mock("slack_mark_read", true);
     const thread = await mock("slack_thread", slackThread([threadMessage(slackTs(20), "Alice Example", "first")]));
     await pressChannel();
-    // Only the press on the channel read it.
     await waitForCalls(mark);
     await waitForCount("#sc-feed .feed-row", 43);
     await browser.execute(() => (document.getElementById("sc-feed")!.scrollTop = 200));
     await browser.waitUntil(async () => (await historyScroll()) === 200);
-    // The reply sent to the channel opens its thread, the thread's own `ts`.
     // A click through WebDriver scrolls its target into view first: the press is made in the page, where the list stands.
     await browser.execute(() => [...document.querySelectorAll<HTMLElement>("#sc-feed .feed-row")].find((r) => r.querySelector(".feed-text")!.textContent === "second")!.querySelector<HTMLElement>(".feed-open")!.click());
     expect(await waitForCalls(thread)).toEqual([{ teamId: workspace.teamId, channel: "C0123ABCD", ts: firstTs }]);
@@ -2049,7 +1971,6 @@ describe("slack list: the history of a channel (S-20)", () => {
     await waitForCount("#sc-feed .feed-row", 3);
     expect(await browser.execute(() => [...document.querySelectorAll("#sc-feed .feed-watch")].map((b) => b.classList.contains("on")))).toEqual([false, true, true]);
     const watch = await mock("slack_watch", true);
-    // What Rust answers once the thread is saved as watched.
     await mock("slack_timeline", timeline(unreadSample(), { side: sideSample(), watched: [watchedMessage(firstTs, "Alice Example", "dev", "first", 0), watchedMessage(oldTs, "Bob Example", "dev", "old", 0)] }));
     await browser.execute(() => document.querySelector("#sc-feed .feed-item")!.classList.add("feed-keep"));
     await $("#sc-feed .feed-watch:not(.on)").click();
@@ -2083,9 +2004,7 @@ describe("slack list: the history of a channel (S-20)", () => {
     expect(await textsOf("#sc-feed .reaction-emoji")).toEqual(["🎉", ":partyparrot:"]);
     expect(await textsOf("#sc-feed .reaction-count")).toEqual(["3", "12"]);
     expect(await browser.execute(() => [...document.querySelectorAll("#sc-feed .feed-item")[1].querySelector(".feed-main")!.children].map((e) => e.className.split(" ")[0]))).toEqual(["feed-meta", "feed-text", "reactions", "feed-thread-open"]);
-    // The row's press goes through the box of the reactions to the row (it still opens its thread); only each reaction, a button (S-25), takes its own press.
     expect(await browser.execute(() => getComputedStyle(document.querySelector("#sc-feed .reactions")!).pointerEvents)).toBe("none");
-    // The button of a message without reactions takes no press while it is transparent (S-25).
     expect(await browser.execute(() => [...document.querySelectorAll("#sc-feed .reaction, #sc-feed .reaction-add")].map((r) => `${r.tagName}:${getComputedStyle(r).pointerEvents}`))).toEqual(["BUTTON:none", "BUTTON:auto", "BUTTON:auto", "BUTTON:auto"]);
   });
 
@@ -2154,7 +2073,6 @@ describe("slack list: the history of a channel (S-20)", () => {
       expect(await waitForCalls(react)).toEqual([{ teamId: workspace.teamId, channel: "C0123ABCD", ts: firstTs, name: "tada", add: true }]);
       await browser.waitUntil(async () => (await chips())[0][1] === "4");
       expect(await chips()).toEqual([["tada", "4", true, "true", false], ["eyes", "1", true, "true", false]]);
-      // The add is told to Rust for "よく使う" of the picker.
       expect(await waitForCalls(used)).toEqual([{ teamId: workspace.teamId, name: "tada" }]);
       expect(await callsOf(thread)).toEqual([]);
       await expect($("#slack-thread")).not.toBeDisplayed();
@@ -2169,7 +2087,6 @@ describe("slack list: the history of a channel (S-20)", () => {
       expect(await waitForCalls(react)).toEqual([{ teamId: workspace.teamId, channel: "C0123ABCD", ts: firstTs, name: "eyes", add: false }]);
       await waitForCount("#sc-feed .reaction", 1);
       expect(await chips()).toEqual([["tada", "3", false, "false", false]]);
-      // A take-off is not a use.
       expect(await callsOf(used)).toEqual([]);
     });
 
@@ -2216,7 +2133,6 @@ describe("slack list: the history of a channel (S-20)", () => {
       await $("#st-back").click();
       await expect($("#slack-channel")).toBeDisplayed();
       expect(await chips()).toEqual([["tada", "4", true, "true", false], ["eyes", "1", true, "true", false]]);
-      // The next press on the row takes it off, not adds it again.
       await browser.execute(() => document.querySelector<HTMLElement>('#sc-feed .reaction[data-name="tada"]')!.click());
       expect(await waitForCalls(react, 2)).toEqual([
         { teamId: workspace.teamId, channel: "C0123ABCD", ts: firstTs, name: "tada", add: true },
@@ -2265,7 +2181,6 @@ describe("slack list: the history of a channel (S-20)", () => {
         expect(await callsOf(frequent)).toEqual([{ teamId: workspace.teamId }]);
         expect(await sectionNames()).toEqual(["よく使う", "カスタム", "標準"]);
         expect(await browser.execute(() => [...document.querySelectorAll<HTMLElement>(".emoji-pop .emoji-sec")[0].querySelectorAll<HTMLElement>(".emoji-cell")].map((c) => c.dataset.name))).toEqual(["eyes", "partyparrot", "tada"]);
-        // The section narrows with the text, like the others.
         await $(".emoji-pop input").setValue("EYE");
         expect(await cellNames()).toEqual(["eyes", "eyes"]);
       });
@@ -2273,7 +2188,6 @@ describe("slack list: the history of a channel (S-20)", () => {
       it("leaves out the names the list lacks before it cuts よく使う at 24, so that the section keeps 24 cells", async () => {
         const known = Array.from({ length: 30 }, (_, i) => `e${i}`);
         const lacking = Array.from({ length: 10 }, (_, i) => `gone${i}::skin-tone-2`);
-        // The names Rust gives are the lacking ones first, then the known ones: all of them, more than 24.
         await openPicker(1, 24, [...lacking, ...known], emojiCatalog(known.map((n) => [n, "🎉"] as [string, string]), [["partyparrot", "https://emoji.slack-edge.com/T1/partyparrot/abc.gif"]]), 31);
         expect(await browser.execute(() => [...document.querySelectorAll<HTMLElement>(".emoji-pop .emoji-sec")[0].querySelectorAll<HTMLElement>(".emoji-cell")].map((c) => c.dataset.name))).toEqual(known.slice(0, 24));
       });
@@ -2364,13 +2278,10 @@ describe("slack list: the history of a channel (S-20)", () => {
     await pressChannel();
     await waitForCalls(history);
     await waitForCount("#sc-feed .feed-row", 4);
-    // Only the two replies carry it; the others draw nothing.
     expect(await textsOf("#sc-feed .feed-thread-reply")).toEqual(["スレッドに返信済み: @here release notes", "スレッドに返信済み"]);
     expect(await browser.execute(() => [...document.querySelectorAll("#sc-feed .feed-item")].map((i) => i.querySelectorAll(".feed-thread-reply").length))).toEqual([0, 0, 1, 1]);
-    // It is above the text, and muted (the same color as the time); every row has the box of the reactions (S-25) after the text.
     expect(await browser.execute(() => [...document.querySelectorAll("#sc-feed .feed-item")[2].querySelector(".feed-main")!.children].map((e) => e.className.split(" ")[0]))).toEqual(["feed-meta", "feed-thread-reply", "feed-text", "reactions"]);
     expect(await browser.execute(() => getComputedStyle(document.querySelector("#sc-feed .feed-thread-reply")!).color === getComputedStyle(document.querySelector("#sc-feed .feed-meta span")!).color)).toBe(true);
-    // The press goes through it to the row: the thread opens, the thread's own `ts`.
     expect(await browser.execute(() => getComputedStyle(document.querySelector("#sc-feed .feed-thread-reply")!).pointerEvents)).toBe("none");
     await browser.execute(() => [...document.querySelectorAll<HTMLElement>("#sc-feed .feed-row")].find((r) => r.querySelector(".feed-text")!.textContent === "second")!.querySelector<HTMLElement>(".feed-open")!.click());
     expect(await waitForCalls(thread)).toEqual([{ teamId: workspace.teamId, channel: "C0123ABCD", ts: firstTs }]);
@@ -2398,14 +2309,12 @@ describe("slack list: the history of a channel (S-20)", () => {
     const parrot = reaction("partyparrot", ":partyparrot:", 12, emojiUrl);
     const emojiNodes = () => browser.execute(() => [...document.querySelectorAll("#sc-feed .reaction-emoji")].map((e) => [e.textContent, e.querySelector("img")?.getAttribute("alt") ?? null]));
     const history = await openHistory([timelineMessage(firstTs, "Alice Example", "dev", "first", { reactions: [parrot, reaction("tada", "🎉", 3)] })]);
-    // The image cannot be fetched: the name stays.
     const fetch = await mock("fetch_images", {});
     await pressChannel();
     await waitForCalls(history);
     expect((await waitForCalls(fetch)).flatMap((c) => (c as { urls: string[] }).urls)).toEqual([emojiUrl]);
     await waitForCount("#sc-feed .reaction", 2);
     expect(await emojiNodes()).toEqual([[":partyparrot:", null], ["🎉", null]]);
-    // It can be fetched when the history is read again: the image replaces the name.
     await mock("fetch_images", { [emojiUrl]: pngUri });
     await mock("slack_channel_history", [timelineMessage(firstTs, "Alice Example", "dev", "first", { reactions: [parrot, reaction("tada", "🎉", 4)] })]);
     await pressChannel();
@@ -2473,7 +2382,6 @@ describe("slack list: Socket Mode", () => {
     await waitForCount("#slack-feed .feed-row", 4);
     expect(await layout()).toEqual(["未読", "unread:second", "unread:first", "unread:just posted", "unread:other"]);
     await expect(badge()).toHaveText("4");
-    // Slack is not asked: no call follows.
     await settle();
     expect(await callsOf(read)).toEqual([{ cached: true }]);
   });
@@ -2490,7 +2398,6 @@ describe("slack list: Socket Mode", () => {
   it("does not start a full read at a connection made while one is on its way", async () => {
     await openList(timeline(sample(), { refreshSecs: 2 }));
     await waitForCount("#slack-feed .feed-row", 2);
-    // The periodic read is on its way: held.
     const read = await mock("slack_timeline", holds);
     await waitForCalls(read);
     await emitEvent("slack-socket-resync");
@@ -2531,12 +2438,9 @@ describe("slack list: Socket Mode", () => {
   });
 });
 
-// Posting to a channel (S-21).
-// The editable part of the rich field (Milkdown's ProseMirror), the send arrow, and a toolbar button by name.
 const field = () => $("#sc-input .ProseMirror");
 const sendButton = () => $("#sc-send");
 const tool = (name: string) => $(`#sc-tools [aria-label="${name}"]`);
-// Types `text` in the field.
 const write = async (text: string) => {
   await field().click();
   await browser.keys(text.split(""));
@@ -2544,7 +2448,6 @@ const write = async (text: string) => {
 const selectAll = () => browser.keys(["Meta", "a"]);
 const fieldText = () => browser.execute(() => (document.querySelector("#sc-input .ProseMirror") as HTMLElement).innerText.trim());
 const editable = () => field().getAttribute("contenteditable");
-// Cmd+Enter (Ctrl+Enter off macOS) in the field, sent as the key event the app listens for.
 const pressPost = () =>
   browser.execute((id) => {
     if (!window.__e2e_once__(id)) return;
@@ -2714,10 +2617,8 @@ describe("slack list: posting to a channel (S-21)", () => {
   });
 });
 
-// The Slack screen has no Claude pane (S-24 is retired): the unread list, the watch and a channel's history take the whole width after the side menu. The thread keeps its own (S-7).
 describe("slack list: no Claude pane (S-24, retired)", () => {
   it("has no pane, divider or ✳ in the unread list, the watch and a channel's history, whose body takes the rest of the width, and starts no process", async () => {
-    // The body ends where the screen ends.
     const fills = () =>
       browser.execute(() => Math.abs(document.getElementById("slack-pane")!.getBoundingClientRect().right - document.getElementById("slack-screen")!.getBoundingClientRect().right) <= 1);
     const absent = () => count("#slack-claude, #slack-claude-split, #slack-tools, #slack-tool-claude, #slack-claude-ask, #slack-claude-term, #slack-claude-restart");
@@ -2775,11 +2676,9 @@ describe("slack list: direct messages (S-31)", () => {
       "read:mpim(2):佐藤 花子、鈴木 一郎",
       "read:im:田中 太郎(自分)",
     ]);
-    // Unread group heading uses DM avatar instead of #.
     await expect($("#slack-feed .feed-chan .slack-dm-av")).toExist();
     await expect($("#slack-feed .feed-chan-name")).toHaveText("佐藤 花子");
 
-    // Folding the DM subsection keeps unread DMs and hides read ones.
     await $('#slack-side .slack-side-sub[data-key="T1/dm-fold"]').click();
     expect(await sideLayout()).toEqual([
       "button:*未読メッセージ 2",
@@ -2791,7 +2690,6 @@ describe("slack list: direct messages (S-31)", () => {
       "unread:im:佐藤 花子 2",
     ]);
 
-    // Opening a DM shows its history header with avatar and no #.
     await mock("slack_channel_history", msgs);
     await $('#slack-side .slack-side-btn[data-key="T1/D1"]').click();
     await waitForCount("#sc-feed .feed-row", 1);

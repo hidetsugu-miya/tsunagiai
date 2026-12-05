@@ -13,7 +13,6 @@ import type { PaneNode } from "../../ts/bindings/PaneNode";
 import { CARD, CARDS, callsOf, count, emitEvent, holds, mock, mocks, onceId, orcaRow, orcaWorktree, popoutTab, rejects, release, sendPopout, textsOf, timers, waitForCalls, waitForCard, waitForCount } from "../support";
 import { caretOffset, charBoxes, claimFocus, claudeTab, CONTENT, filesToggle, openOrca, orcaOverview, pickItem, sample, selectedTab, selectProject, setCaret, showAgain, studio, tabOf, tabTitles, typeIn, waitForText, worktrees } from "../orca-support";
 
-// A-34: the definition tab under the pane of the editor, and the editor's Command and right button. Rust asks the language server, reads the name under the mouse and decides how each place is drawn (unit tests); here the screen is checked: what it asks of Rust for a press, how it splits the work pane, and how it draws the answers and opens them. The language server in the file pane is checked below too: its state and settings, and when it is started and stopped.
 describe("orca: definition (A-34)", () => {
   const dirOf = (entries: [string, boolean][]): OrcaDir => ({ entries: entries.map(([name, isDirectory]) => ({ name, path: name, isDirectory, ignored: false, icon: null })), total: entries.length });
   const root = () =>
@@ -24,24 +23,21 @@ describe("orca: definition (A-34)", () => {
   const text = (content: string, language = "ruby"): OrcaFileText => ({ content, crlf: false, signature: "sig-1", language });
   const source = "class A\n  def go\n    Rails.logger.info(x)\n  end\nend\n";
   const worktree = "/work/example-app";
-  // Where the three places are: one in the worktree, and two in gems.
   const inside: LspLocation = { path: "app/lib/rails_ext.rb", outside: false, line: 6, character: 2 };
   const gem: LspLocation = { path: "/usr/local/bundle/gems/railties-8.1.4.1/lib/rails.rb", outside: true, line: 18, character: 0 };
   const other: LspLocation = { path: "/usr/local/bundle/gems/actioncable-8.1.4.1/lib/rails/generators/channel/channel_generator.rb", outside: true, line: 2, character: 0 };
   const insidePlace: LspPlace = { file: "rails_ext.rb", line: 7, place: "app/lib", outside: false, language: "ruby" };
   const gemPlace: LspPlace = { file: "rails.rb", line: 19, place: "railties 8.1.4.1 / lib", outside: true, language: "ruby" };
   const otherPlace: LspPlace = { file: "channel_generator.rb", line: 3, place: "actioncable 8.1.4.1 / lib/rails/generators/channel", outside: true, language: "ruby" };
-  // A file of `n` lines, "row 1" to "row n".
   const rows = (n: number) => `${Array.from({ length: n }, (_, i) => `row ${i + 1}`).join("\n")}\n`;
 
-  // The layouts that `orca_panes` answers: the pane of the editor (p1) with the tabs given, and the definition tab alone in the pane below it (p2).
   const claude = claudeTab("example-app");
   const pane = (id: string, tabs: string[], selected = tabs[0]): PaneNode => ({ kind: "pane", id, tabs, selected });
   const below = (top: string[], selected: string, focus = "p2"): PaneLayout => ({ root: { kind: "split", direction: "column", children: [pane("p1", top, selected), pane("p2", ["definition:1"])], sizes: [0.5, 0.5] }, focus });
   const moves = async () => (await callsOf("orca_panes")).map((c) => (c as { op: { kind: string } | null }).op).filter((op) => op?.kind === "move");
   const ops = async (kind: string) => (await callsOf("orca_panes")).map((c) => (c as { op: { kind: string } | null }).op).filter((op) => op?.kind === kind);
 
-  // The app with the example-app project selected, the file pane open (`shown`) and its root read. The clock of the list is made very slow, so that no read of the open file comes between a press and the check of its result.
+  // The clock of the list is made very slow, so that no read of the open file comes between a press and the check of its result.
   // `lspSettings` is the period of the read of the language servers' settings (very slow, so that no read comes between a press and the check of its result).
   async function openFiles(shown = true, lspSettings = 600000) {
     await openOrca(orcaOverview(sample(), worktrees()), { orca_terminal_read: ["$"], orca_files_list: root(), orca_files_ignored: [], editor_settings: { autosaveMs: 100 }, lsp_server_for: "ruby", ...timers({ orcaClock: 600000, lspSettings }) });
@@ -63,14 +59,12 @@ describe("orca: definition (A-34)", () => {
       path,
       onceId(),
     );
-  // Opens the file of the tree with the answer of the read, and waits for its text.
   async function openFileWith(path: string, read: OrcaFileText) {
     await mock("orca_file_read", read);
     await doublePress(path);
     await waitForText(read.content);
   }
 
-  // The page's own `contextmenu` event on the text, at the middle of the character at `offset` of its text (`dx` moves the point to the right), with or without the Command key. Whether the event was left to the default menu is read after it (`prevented`).
   const contextAt = async (offset: number, meta = true, dx = 0) => {
     const [box] = await charBoxes(offset);
     await browser.execute(
@@ -86,10 +80,8 @@ describe("orca: definition (A-34)", () => {
     );
   };
   const prevented = () => browser.execute(() => (window as unknown as { __e2e_prevented__?: boolean }).__e2e_prevented__);
-  // The offset of the 'i' of "Rails" in the source: the third character of the name.
   const onRails = () => source.indexOf("Rails") + 2;
 
-  // The three places, answered for the press on "Rails", and what their lines are read from: a file of the worktree of 12 lines, and the two gems of 30.
   async function answer(locations: LspLocation[] = [inside, gem, other], places: LspPlace[] = [insidePlace, gemPlace, otherPlace]) {
     await mocks({
       lsp_word: "Rails",
@@ -99,7 +91,6 @@ describe("orca: definition (A-34)", () => {
       lsp_read_outside: { path: gem.path, text: rows(30), language: "ruby" },
     });
   }
-  // Opens a.rb, answers, makes `orca_panes` answer the split with the definition tab below, and presses on "Rails" with the Command key.
   async function define(locations?: LspLocation[], places?: LspPlace[], shown = true) {
     await openFiles(shown);
     await openFileWith("a.rb", text(source));
@@ -108,15 +99,13 @@ describe("orca: definition (A-34)", () => {
     await contextAt(onRails());
     await expect(tabOf("definition:1")).toBeExisting();
   }
-  // Where the caret is in `content` for the line from 0 and the character.
   const caretOf = (content: string, line: number, character: number) => content.split("\n").slice(0, line).reduce((n, l) => n + l.length + 1, 0) + character;
-  // Where the caret is: the editor puts its selection in the page only while the page says the window has the focus (`claimFocus`, before the place is gone to).
+  // The editor puts its selection in the page only while the page says the window has the focus (`claimFocus`, before the place is gone to).
   const caret = caretOffset;
 
   const mode = (label: string) => $(`#orca-files-bar [aria-label="${label}"]`);
   const defRow = (n: number) => $(`.orca-definition .orca-def[data-index="${n}"]`);
   const lineTexts = (n: number) => textsOf(`.orca-definition .orca-def[data-index="${n}"] .orca-def-line`);
-  // The page's own press of the open button of the row `n`.
   const press = (n: number) =>
     browser.execute(
       (i, once) => {
@@ -128,7 +117,6 @@ describe("orca: definition (A-34)", () => {
     );
 
 
-  // A-46: the definition tab in a window of its own. The window asks the server again with the question of the tab, and a place that it opens is shown by the screen.
   const rightClickTab = (tab: string) =>
     browser.execute(
       (id, once) => {
@@ -151,7 +139,6 @@ describe("orca: definition (A-34)", () => {
 
   it("opens the place that the definition tab of a window asked for as a tab of the pane of the project, beside the first pane that is not the definition's (A-46)", async () => {
     await define();
-    // Rust answers the layout without the tab that is away.
     await mock("orca_panes", { root: pane("p1", [claude, "file:1"], "file:1"), focus: "p1" } satisfies PaneLayout);
     await rightClickTab("definition:1");
     await pickItem("別ウィンドウで開く");
@@ -169,7 +156,6 @@ describe("orca: definition (A-34)", () => {
     await openFileWith("a.rb", text(source));
     await answer();
     await mock("orca_panes", below([claude, "file:1"], "file:1"));
-    // The caret is at the start; the press is on "Rails" (line 2, character 6).
     await setCaret(0);
     await contextAt(onRails());
     expect(await waitForCalls("lsp_word")).toEqual([{ line: "    Rails.logger.info(x)", character: 6 }]);
@@ -230,7 +216,6 @@ describe("orca: definition (A-34)", () => {
     await waitForCount(".orca-definition .orca-def-line", 20);
     expect(await lineTexts(0)).toEqual(["4row 4", "5row 5", "6row 6", "7row 7", "8row 8", "9row 9", "10row 10"]);
     expect(await lineTexts(1)).toEqual(["16row 16", "17row 17", "18row 18", "19row 19", "20row 20", "21row 21", "22row 22"]);
-    // A place near the start of its file is drawn from the first line.
     expect(await lineTexts(2)).toEqual(["1row 1", "2row 2", "3row 3", "4row 4", "5row 5", "6row 6"]);
     expect(await textsOf('.orca-definition .orca-def-line[data-hit="true"]')).toEqual(["7row 7", "19row 19", "3row 3"]);
     expect(await callsOf("orca_file_read")).toEqual([{ path: worktree, relative: "app/lib/rails_ext.rb", environment: null }]);
@@ -277,7 +262,6 @@ describe("orca: definition (A-34)", () => {
   it("selects the tab when the pressed pane shows another tab of the project, in the pane it is in (A-34)", async () => {
     await define();
     await waitForCount(".orca-definition .orca-def", 3);
-    // The focus goes back to the pane of the editor, which shows the definition tab nowhere.
     await mock("orca_panes", below([claude, "file:1"], "file:1", "p1"));
     await tabOf("file:1").$(".orca-tab-btn").click();
     await expect($('.orca-pane[data-pane="p1"] .cm-content')).toBeDisplayed();
@@ -368,11 +352,9 @@ describe("orca: definition (A-34)", () => {
     await expect($('.orca-tab[data-outside="true"] .orca-file-tab-ic[aria-label="読み取り専用"]')).toBeDisplayed();
     await expect($('.orca-tab[data-outside="true"] .orca-tab-gem')).toHaveText("gem");
     expect(await tabTitles()).toEqual(expect.arrayContaining(["rails.rb"]));
-    // The caret goes to the line of the definition as in any file.
     await browser.waitUntil(async () => (await caret()) === caretOf(rails, 18, 0), { timeoutMsg: "the caret never went to the line of the definition" });
     await browser.pause(300);
     expect(await callsOf(write)).toEqual([]);
-    // The tab closes with no question: there is nothing to save.
     await $('.orca-tab[data-outside="true"] .orca-tab-close').click();
     await expect($('.orca-tab[data-outside="true"]')).not.toExist();
   });
@@ -416,7 +398,6 @@ describe("orca: definition (A-34)", () => {
     await openFiles();
     await openFileWith("a.rb", text(source));
     await answer();
-    // Far to the right of the last "end", on no character of the line.
     await contextAt(source.lastIndexOf("end"), true, 150);
     await browser.pause(300);
     expect(await callsOf("lsp_word")).toEqual([]);
@@ -467,16 +448,12 @@ describe("orca: definition (A-34)", () => {
     expect(await callsOf("lsp_definition")).toHaveLength(1);
   });
 
-  // ---- the language server in the file pane ----
-
   const repo = "proj_example-app";
-  // The settings of a repository that has the one server, ruby-lsp, of the language ruby saved (a repository with nothing saved has none, #1243). `extra` changes the repository (`environment`, `sshHost`) or that server (the rest).
   const rubyOnly = (extra: { environment?: string | null; sshHost?: string | null } & Partial<LspServerSettings> = {}): LspRepoSettings => {
     const { environment = null, sshHost = null, ...over } = extra;
     return { environment, project: repo, sshHost, servers: [{ language: "ruby", name: "ruby-lsp", autoStart: true, command: null, mount: null, service: null, ...over }] };
   };
   const ts: LspServerSettings = { language: "typescript", name: "ts", autoStart: true, command: null, mount: null, service: null };
-  // The settings with a second server, ts.
   const two = (): LspRepoSettings => ({ ...rubyOnly(), servers: [...rubyOnly().servers, ts] });
   const composeCommand = "docker compose exec -T -w /application app bundle exec ruby-lsp";
   const composeLaunch = (extra: Partial<LspLaunch> = {}): LspLaunch => ({
@@ -490,9 +467,7 @@ describe("orca: definition (A-34)", () => {
   const status = (state: LspStatus["state"], extra: Partial<LspStatus> = {}): LspStatus => ({ state, ...extra });
   const notStarted = status("stopped", { reason: "notStarted" });
   const down = status("stopped", { reason: "containerDown", message: "サービスのコンテナが動いていません" });
-  // The event Rust sends at each change of the state of a server.
   const tell = (next: LspStatus, at = worktree, server = "ruby") => emitEvent("lsp-status", { environment: null, worktree: at, server, status: next });
-  // Sets a field as the owner leaves it: its value (or, for a check box, its state) and the `change` event.
   const change = (id: string, value: string | boolean) =>
     browser.execute(
       (field, v, once) => {
@@ -506,23 +481,17 @@ describe("orca: definition (A-34)", () => {
       value,
       onceId(),
     );
-  // The card of the server of a language (its `data-name` is the language), and of a language that the worktree has and the repository has no server of (`data-kind="found"`: dotted).
   const card = (language: string) => $(`.orca-lsp-card[data-name="${language}"]`);
   const stateText = (language = "ruby") => card(language).$(".orca-lsp-state");
   const dot = (language = "ruby") => card(language).$(".orca-lsp-dot");
   const containerOf = (language = "ruby") => card(language).$(".orca-lsp-container");
-  // The menu of a card, and one of its rows.
   const pick = async (language: string, label: string) => {
     await card(language).$(".orca-lsp-menu").click();
     await $(".menu").$(`button=${label}`).click();
   };
-  // Opens the fields of the card with 「手で直す」.
   const fix = (language = "ruby") => pick(language, "手で直す");
-  // What `lsp_launches` answers: the way for each of `count` servers, or the refusal.
   const launchesOf = (launch: LspLaunch | { __e2e_reject__: string }, count: number) => ("__e2e_reject__" in launch ? launch : Array.from({ length: count }, () => launch));
-  // A language that the worktree has, as `lsp_detect` answers it: the server of the table found on the host (`extra` changes it).
   const foundOf = (language: string, extra: Partial<LspFound> = {}): LspFound => ({ language, name: `${language}-server`, command: `${language}-server --stdio`, place: { kind: "host" }, mount: worktree, state: "found", ...extra });
-  // The file pane open on the language server, with what Rust reads for the worktree given.
   async function showServer(launch: LspLaunch | { __e2e_reject__: string } = composeLaunch(), settings = rubyOnly(), state = status("running"), lspSettings = 600000, detected: LspFound[] | { __e2e_reject__: string } = []) {
     await openFiles(true, lspSettings);
     await mocks({ lsp_settings: settings, lsp_launches: launchesOf(launch, settings.servers.length), lsp_status: state, lsp_detect: detected });
@@ -534,7 +503,6 @@ describe("orca: definition (A-34)", () => {
   const worktreeArgs = { environment: null, project: repo, worktree, server: "ruby" };
   const tsArgs = { ...worktreeArgs, server: "typescript" };
   const stopArgs = { environment: null, worktree, server: "ruby" };
-  // The one call that reads the way of the servers `servers`.
   const launchesArgs = (...servers: string[]) => ({ environment: null, project: repo, worktree, servers });
   const detectArgs = { environment: null, project: repo, worktree };
 
@@ -547,7 +515,6 @@ describe("orca: definition (A-34)", () => {
     await expect(card("ruby").$(".orca-lsp-summary")).toHaveText("ruby-lsp ・ compose の app");
     await expect($(CARDS)).not.toExist();
     await expect(containerOf()).not.toBeDisplayed();
-    // No field, no name of the server, no chip of the language and no plus.
     await expect($("#orca-lsp-command")).not.toExist();
     await expect($("#orca-lsp-name")).not.toExist();
     await expect($(".orca-lsp-chips")).not.toExist();
@@ -558,7 +525,6 @@ describe("orca: definition (A-34)", () => {
     expect(await callsOf("lsp_status")).toEqual([{ environment: null, worktree, server: "ruby" }]);
     expect(await callsOf("lsp_language_looks")).toEqual([null]);
     expect(await callsOf("lsp_detect")).toEqual([detectArgs]);
-    // The Hosts of ~/.ssh/config are read for a saved environment's field only.
     expect(await callsOf("ssh_hosts")).toEqual([]);
   });
 
@@ -583,7 +549,6 @@ describe("orca: definition (A-34)", () => {
     await expect($("#orca-lsp-reset")).toHaveText("自動に戻す");
     await expect($("#orca-lsp-service")).not.toExist();
     await expect($("#orca-lsp-path")).not.toExist();
-    // The same row of the menu closes them.
     await fix();
     await expect($("#orca-lsp-command")).not.toExist();
   });
@@ -624,7 +589,6 @@ describe("orca: definition (A-34)", () => {
     await expect(stateText()).toHaveText("停止中");
     await tell(notStarted);
     await expect($(CARDS)).not.toExist();
-    // The reason is the one Rust told (it was `failed` just before), so the dot is no longer red.
     await expect(dot()).toHaveAttribute("data-reason", "notStarted");
     await expect(stateText()).toHaveText("停止中");
   });
@@ -636,10 +600,8 @@ describe("orca: definition (A-34)", () => {
     await expect(card("typescript").$(".orca-lsp-ic img")).toHaveAttribute("src", "vendor/jetbrains-icons/typeScript.svg");
     await expect(card("typescript").$(".orca-lsp-summary")).toHaveText("ts ・ compose の app");
     await expect($("#orca-lsp-command")).not.toExist();
-    // The state and the way are read for each server.
     expect(await callsOf("lsp_launches")).toEqual([launchesArgs("ruby", "typescript")]);
     expect(await callsOf("lsp_status")).toEqual([{ environment: null, worktree, server: "ruby" }, { environment: null, worktree, server: "typescript" }]);
-    // The state of one server is not the state of the other.
     await tell(status("indexing"), worktree, "typescript");
     await expect(stateText("typescript")).toHaveText("索引中");
     await expect(stateText()).toHaveText("動作中");
@@ -660,7 +622,6 @@ describe("orca: definition (A-34)", () => {
     await fix("typescript");
     await change("orca-lsp-auto", false);
     expect(await waitForCalls("lsp_settings_set")).toEqual([{ settings: { ...two(), servers: [two().servers[0], { ...ts, autoStart: false }] } }]);
-    // The way of that server is read again with the setting applied.
     expect((await waitForCalls("lsp_launches", 2))[1]).toEqual(launchesArgs("typescript"));
   });
 
@@ -681,7 +642,6 @@ describe("orca: definition (A-34)", () => {
     await expect($("#orca-lsp-service")).toHaveValue("app");
     await change("orca-lsp-service", "worker");
     expect(await waitForCalls("lsp_settings_set")).toEqual([{ settings: rubyOnly({ service: "worker" }) }]);
-    // The way is read again with the setting applied.
     await waitForCalls("lsp_launches", 2);
   });
 
@@ -696,7 +656,6 @@ describe("orca: definition (A-34)", () => {
     await waitForCalls("lsp_settings_set");
     await change("orca-lsp-mount", "/srv/app");
     expect(await waitForCalls("lsp_settings_set", 2)).toEqual([{ settings: rubyOnly({ command: "bundle exec ruby-lsp" }) }, { settings: rubyOnly({ command: "bundle exec ruby-lsp", mount: "/srv/app" }) }]);
-    // A value that was set by hand has no mark, and the fields stay open.
     await expect($("#orca-lsp-command-auto")).not.toBeDisplayed();
     await expect($("#orca-lsp-mount-auto")).not.toBeDisplayed();
   });
@@ -704,7 +663,6 @@ describe("orca: definition (A-34)", () => {
   it("leaves the text of the field that is being typed in when the save of another field ends (A-34)", async () => {
     await showServer();
     await fix();
-    // The owner is typing in the mount when the save of the command ends and the fields are drawn again.
     await browser.execute(() => {
       const mount = document.getElementById("orca-lsp-mount") as HTMLInputElement;
       mount.focus();
@@ -765,14 +723,12 @@ describe("orca: definition (A-34)", () => {
     expect(await waitForCalls(stop)).toEqual([stopArgs]);
     await expect(stateText()).toHaveText("停止中");
     await expect(dot()).toHaveAttribute("data-reason", "notStarted");
-    // A file of the worktree is opened: the server is not started, although 「自動で起動」 is on.
     await mock("lsp_status", notStarted);
     const start = await mock("lsp_start", status("indexing"));
     await mode("ファイル").click();
     await openFileWith("a.rb", text(source));
     await browser.pause(300);
     expect(await callsOf(start)).toEqual([]);
-    // The restart gives it back.
     await mode("言語サーバー").click();
     const restart = await mock("lsp_restart", status("indexing"));
     await pick("ruby", "再起動");
@@ -806,7 +762,6 @@ describe("orca: definition (A-34)", () => {
     expect(await textsOf('.orca-lsp-card[data-name="rust"] .text-btn')).toEqual(["Claude に頼む"]);
     await expect(card("python").$(".orca-lsp-summary")).toHaveText("コンテナが止まっています");
     expect(await textsOf('.orca-lsp-card[data-name="python"] .text-btn')).toEqual(["コンテナを起動"]);
-    // Nothing was saved or started by finding them.
     expect(await callsOf("lsp_settings_set")).toEqual([]);
     expect(await callsOf("lsp_start")).toEqual([]);
   });
@@ -874,11 +829,8 @@ describe("orca: definition (A-34)", () => {
     await expect(stateText("python")).toHaveText("索引中");
   });
 
-  // ---- Claude Code sets the servers up (A-34, #976, #1247) ----
-
   const selectedId = () => browser.execute(() => document.querySelector('.orca-tabs [role="tab"][aria-selected="true"]')?.closest("[data-tab]")?.getAttribute("data-tab") ?? null);
   const askArgs = (language: string | null) => ({ environment: null, project: repo, worktree, language });
-  // What `lsp_claude_start` answers for a tab started in example-app, and the row that Orca's list holds for it afterwards.
   const startedTab: OrcaStarted = { paneKey: "tab_lsp:leaf_1", handle: "term_lsp" };
   const startedRow = () => orcaRow("example-app", "feat/a", "言語サーバーを設定する", { paneKey: "tab_lsp:leaf_1", handle: "term_lsp" });
   const listWithStarted = () => orcaOverview([...sample(), startedRow()], worktrees());
@@ -892,7 +844,6 @@ describe("orca: definition (A-34)", () => {
     await $("#orca-lsp-ask").click();
     expect(await waitForCalls(ask)).toEqual([askArgs(null)]);
     await expect(tabOf("claude:tab_lsp:leaf_1").$('[role="tab"]')).toHaveAttribute("aria-selected", "true");
-    // The terminal of the tab is the one of Orca: this part starts no terminal of its own, and saves no settings.
     expect(await callsOf("claude_code_start")).toEqual([]);
     expect(await callsOf("lsp_settings_set")).toEqual([]);
   });
@@ -981,10 +932,8 @@ describe("orca: definition (A-34)", () => {
     expect(await callsOf("lsp_detect")).toEqual([{ environment: "Studio", project: repo, worktree }]);
     await change("orca-lsp-ssh", "build");
     expect(await waitForCalls("lsp_settings_set")).toEqual([{ settings: rubyOnly({ environment: "Studio", sshHost: "build" }) }]);
-    // The way of each server and the languages are read again through the new Host.
     await waitForCalls("lsp_launches", 2);
     await waitForCalls("lsp_detect", 2);
-    // The empty choice takes the Host away.
     const set = await mock("lsp_settings_set", rubyOnly({ environment: "Studio", sshHost: null }));
     await change("orca-lsp-ssh", "");
     expect(await waitForCalls(set)).toEqual([{ settings: rubyOnly({ environment: "Studio", sshHost: null }) }]);
@@ -1006,7 +955,6 @@ describe("orca: definition (A-34)", () => {
     const [restart, stop, start] = await mocks({ lsp_restart: holds, lsp_stop: null, lsp_start: status("indexing") });
     await pick("ruby", "再起動");
     expect(await waitForCalls(restart)).toEqual([worktreeArgs]);
-    // The rows of the menu wait while the press is on its way.
     await card("ruby").$(".orca-lsp-menu").click();
     await expect($(".menu").$("button=再起動")).toBeDisabled();
     await expect($(".menu").$("button=止める")).toBeDisabled();
@@ -1060,7 +1008,6 @@ describe("orca: definition (A-34)", () => {
   it("draws a change of the settings made elsewhere while it is shown, and keeps the typed text and the fields that are open (A-34)", async () => {
     await showServer(composeLaunch(), rubyOnly(), status("running"), 250);
     await fix();
-    // The owner is typing in the mount when the settings change elsewhere (tsunagiai-mcp).
     await browser.execute(() => {
       const mount = document.getElementById("orca-lsp-mount") as HTMLInputElement;
       mount.focus();
@@ -1070,7 +1017,6 @@ describe("orca: definition (A-34)", () => {
     await mock("lsp_settings", two());
     await expect(card("typescript")).toBeDisplayed();
     await expect($("#orca-lsp-mount")).toHaveValue("/srv/typed");
-    // The way of the new server is read, and that of the one that did not change is not.
     expect(await waitForCalls("lsp_launches")).toEqual([launchesArgs("typescript")]);
     await mock("lsp_settings", { ...two(), servers: [...two().servers, { ...ts, name: "py", language: "python" }] });
     await expect(card("python")).toBeDisplayed();
@@ -1149,7 +1095,6 @@ describe("orca: definition (A-34)", () => {
     expect(await callsOf("lsp_start")).toEqual([worktreeArgs]);
   });
 
-  // The page's own `mousemove` over the text, at the middle of each character of `offsets` in turn (in one run of the page, so that no wait of the app comes between two of them), with or without the Command key.
   const moveAt = async (meta: boolean, ...offsets: number[]) => {
     const boxes = await charBoxes(...offsets);
     await browser.execute(
@@ -1163,7 +1108,6 @@ describe("orca: definition (A-34)", () => {
       onceId(),
     );
   };
-  // The Command key going down or up, as the page sees it.
   const metaKey = (type: "keydown" | "keyup") =>
     browser.execute(
       (t, once) => {
@@ -1186,7 +1130,6 @@ describe("orca: definition (A-34)", () => {
   };
   const onLogger = () => source.indexOf(".logger") + 3;
   const existsArgs = (line: number, character: number, relative = "a.rb", body = source) => ({ environment: null, worktree, server: "ruby", relative, text: body, line, character });
-  // Opens a.rb with the answer of `lsp_definition_exists` and the name under the mouse ("Rails").
   async function openLinked(exists: boolean | ReturnType<typeof rejects> = true) {
     await openFiles();
     await mock("lsp_status", notStarted);
@@ -1203,7 +1146,6 @@ describe("orca: definition (A-34)", () => {
     expect(await callsOf("lsp_word")).toEqual([{ line: "    Rails.logger.info(x)", character: 6 }]);
     await waitUnderline();
     expect((await underline()).cursor).toBe("pointer");
-    // The line is under the name: the same left edge and width as the letters of "Rails" in the editor, and at the foot of them.
     const from = source.indexOf("Rails");
     const letters = await charBoxes(from, from + 4);
     const word = { left: letters[0]!.left, width: letters[1]!.right - letters[0]!.left, bottom: letters[0]!.bottom };
@@ -1257,7 +1199,6 @@ describe("orca: definition (A-34)", () => {
     await moveAt(true, onRails());
     await waitForCalls("lsp_definition_exists");
     await waitUnderline();
-    // Out of the name and back, and the key up and down.
     await moveAt(true, 0);
     await noUnderline();
     await moveAt(true, onRails());
@@ -1266,12 +1207,10 @@ describe("orca: definition (A-34)", () => {
     await metaKey("keydown");
     await waitUnderline();
     expect(await callsOf("lsp_definition_exists")).toHaveLength(1);
-    // Another name is asked.
     await mock("lsp_word", "logger");
     await mock("lsp_definition_exists", true);
     await moveAt(true, onLogger());
     expect(await waitForCalls("lsp_definition_exists")).toEqual([existsArgs(2, 12)]);
-    // The text changes: the same name is asked again, with the new text.
     const typed = `${source}x = Rails`;
     await mock("orca_file_write", { state: "saved", signature: "sig-2" });
     await typeIn("x = Rails");
@@ -1302,7 +1241,6 @@ describe("orca: definition (A-34)", () => {
     await moveAt(true, onRails());
     await waitForCalls("lsp_definition_exists");
     await noUnderline();
-    // The failure is not kept: the next stay asks again.
     await mock("lsp_definition_exists", true);
     await moveAt(true, 0);
     await moveAt(true, onRails());
@@ -1310,7 +1248,6 @@ describe("orca: definition (A-34)", () => {
     await waitUnderline();
   });
 
-  // The app with a project that has no session: its tabs are the files that are opened.
   async function openWithoutSession() {
     await openOrca(orcaOverview([], [orcaWorktree("example-app", "main")]), { orca_files_list: root(), orca_files_ignored: [], editor_settings: { autosaveMs: 100 }, lsp_server_for: "ruby", ...timers({ orcaClock: 600000 }) });
     await mock("lsp_settings", rubyOnly());
@@ -1352,7 +1289,6 @@ describe("orca: definition (A-34)", () => {
     await openFileWith("a.rb", text(source));
     await waitForCalls(start);
     expect(await callsOf(stop)).toEqual([]);
-    // The tab of the file is still open: only the list changes.
     await mock("orca_overview", orcaOverview(sample(), [orcaWorktree("example-api", "main")]));
     await showAgain();
     expect(await waitForCalls(stop)).toEqual([{ environment: null, worktree, server: "ruby" }]);

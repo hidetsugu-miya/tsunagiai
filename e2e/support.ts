@@ -1,5 +1,3 @@
-// What every spec shares: booting the app with fixtures, mocking a command, and fixture data shaped like the Rust return values.
-// The fixtures are typed by the types ts-rs writes from the Serialize structs (ts/bindings/), so a change of a struct's shape fails the type check here.
 // Only example.com addresses and made-up names appear here: the repository is public.
 import { readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -86,7 +84,6 @@ declare global {
   interface Window {
     __e2e_once__(id: string): boolean;
     __e2e_set_dark__(dark: boolean): void;
-    // The editors that the page made with `TsunagiaiCodeMirror.create` (e2e/fixtures.js).
     __e2e_editors__: { dom: HTMLElement; text(): string; edit(text: string): void; goTo(line: number, character: number): void; focus(): void }[];
   }
 }
@@ -142,8 +139,6 @@ export async function boot(fixtures: Record<string, unknown> = {}) {
   );
 }
 
-// Answers `command` with `value` from now on and forgets its earlier calls. Returns `command`, the handle `callsOf` and `waitForCalls` take.
-// The mock lives in the page (window.__e2e_mocks__, e2e/fixtures.js), so a reload clears it.
 export async function mock(command: string, value: unknown = null) {
   await browser.execute(
     (c, v) => {
@@ -157,8 +152,6 @@ export async function mock(command: string, value: unknown = null) {
   return command;
 }
 
-// `mock` for several commands in one round trip: answers each command of `map` with its value and forgets its earlier calls, as `mock` does for one.
-// Returns the command names in the order of the keys, the handles that `callsOf` and `waitForCalls` take: `const [archive] = await mocks({ archive: true, trash: true })`.
 export async function mocks<K extends string>(map: Record<K, unknown>): Promise<K[]> {
   await browser.execute((entries) => {
     const w = window as unknown as { __e2e_mocks__: Record<string, unknown>; __e2e_calls__: Record<string, unknown[]> };
@@ -170,13 +163,11 @@ export async function mocks<K extends string>(map: Record<K, unknown>): Promise<
   return Object.keys(map) as K[];
 }
 
-// A `mock` value that makes the command fail with `message` (e2e/fixtures.js).
 export const rejects = (message: string) => ({ __e2e_reject__: message });
 
-// A `mock` value that keeps the command waiting until `release` (e2e/fixtures.js).
 export const holds = { __e2e_hold__: true };
 
-// Answers the oldest waiting call of `command` with `value`. Wait for the call first (`waitForCalls`).
+// Wait for the call first (`waitForCalls`).
 export const release = (command: string, value: unknown) =>
   browser.execute(
     (id, c, v) => {
@@ -188,11 +179,9 @@ export const release = (command: string, value: unknown) =>
     value,
   );
 
-// The arguments of every call of `command` so far.
 export const callsOf = (command: string) =>
   browser.execute((c) => (window as unknown as { __e2e_calls__: Record<string, unknown[]> }).__e2e_calls__[c] ?? [], command);
 
-// Waits until `command` was called `times` times, then returns the arguments of the calls.
 export async function waitForCalls(command: string, times = 1) {
   await browser.waitUntil(async () => (await callsOf(command)).length >= times, { timeoutMsg: `${command} was not called ${times} time(s)` });
   return callsOf(command);
@@ -201,8 +190,6 @@ export async function waitForCalls(command: string, times = 1) {
 // `$$(selector).length` is typed as a promise; counting in the page is plain.
 export const count = (selector: string) => browser.execute((s) => document.querySelectorAll(s).length, selector);
 
-// Where the parts of a Claude pane's request field (ts/composer.ts) are: the field, the model and effort slot and the send button, all in the one frame (`.composer`) of `{prefix}-form`;
-// the slot in the row under the field, at the left of the send button, which is round.
 export const composerLayout = (prefix: string) =>
   browser.execute((p) => {
     const part = (name: string) => document.getElementById(`${p}-${name}`)!;
@@ -219,7 +206,7 @@ export const composerLayout = (prefix: string) =>
     };
   }, prefix);
 
-// The text of every element matching `selector`, hidden ones included (`getText` is empty for an element that is not displayed).
+// Hidden ones included: `getText` is empty for an element that is not displayed.
 export const textsOf = (selector: string) =>
   browser.execute((s) => [...document.querySelectorAll(s)].map((e) => e.textContent?.trim() ?? ""), selector);
 
@@ -230,16 +217,14 @@ export const waitForText = (selector: string, text: string) =>
 export const CARD = "#error-cards .error-card-text";
 export const CARDS = "#error-cards .error-card";
 
-// Waits until a card holds `text` (its whole text, or a part of it), and returns when it does. The cards that go on (`setNotice`) are drawn by the read of the screen, so a spec waits for them.
+// The cards that go on (`setNotice`) are drawn by the read of the screen, so a spec waits for them.
 export const waitForCard = (text: string) => waitForText(CARD, text);
 
-// The cards with the orange line at the left (a warning, as the login to do again is), which the others lack.
 export const WARN_CARDS = `${CARDS}.warn-card`;
 
-// What the app wrote to its log (the arguments of `log_write`: `{ level, source, message }`), in the order written. A failure of a sync or a read is only here; a failure of something the user did is a card and a line here.
+// A failure of a sync or a read is only here; a failure of something the user did is a card and a line here.
 export const logged = async () => (await callsOf("log_write")) as { level: string; source: string; message: string }[];
 
-// Waits until a line of the log holds `text`, and returns the line.
 export async function waitForLog(text: string) {
   await browser.waitUntil(async () => (await logged()).some((l) => l.message.includes(text)), { timeoutMsg: `the log never got "${text}"` });
   return (await logged()).find((l) => l.message.includes(text))!;
@@ -248,7 +233,6 @@ export async function waitForLog(text: string) {
 export const waitForCount = (selector: string, n: number) =>
   browser.waitUntil(async () => (await count(selector)) === n, { timeoutMsg: `expected ${n} of ${selector}` });
 
-// The app with Todoist connected and the Todo screen open.
 export async function openTodo(claude: unknown = claudeReady) {
   await boot({ inbox: inbox(), todoist_load: todoData(), slack_load: slackLoad, claude_status: claude });
   await $("#nav-todo").click();
@@ -257,10 +241,9 @@ export async function openTodo(claude: unknown = claudeReady) {
 
 export const heightOf = (selector: string) => browser.execute((s) => document.querySelector(s)!.getBoundingClientRect().height, selector);
 
-// The aria-labels of the buttons of a rich field's toolbar (S-6, S-21).
 export const TOOLS = ["太字", "斜体", "取り消し線", "リンク", "番号付きリスト", "箇条書き", "引用", "コード", "コードブロック"];
 
-// Replaces navigator.clipboard.writeText with a function that keeps the text in the page, so a spec never touches the real clipboard. A reload undoes it.
+// Keeps the text in the page, so a spec never touches the real clipboard. A reload undoes it.
 export const stubClipboard = () =>
   browser.execute(() => {
     const w = window as unknown as { __e2e_copied__: string[] };
@@ -268,10 +251,8 @@ export const stubClipboard = () =>
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (t: string) => void w.__e2e_copied__.push(t) } });
   });
 
-// The texts written to the stubbed clipboard so far.
 export const copiedTexts = () => browser.execute(() => (window as unknown as { __e2e_copied__: string[] }).__e2e_copied__);
 
-// Cmd+Z (Ctrl+Z off macOS), sent to the page as the key event the app listens for.
 export const pressUndo = () =>
   browser.execute((id) => {
     if (!window.__e2e_once__(id)) return;
@@ -279,16 +260,12 @@ export const pressUndo = () =>
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "z", metaKey: mac, ctrlKey: !mac, bubbles: true }));
   }, onceId());
 
-// The row of the thread with `subject` in the unread or read list.
 export const rowOf = (list: "unread-threads" | "read-threads", subject: string) =>
   $(`//ul[@id="${list}"]/li[contains(., "${subject}")]`);
 
 const pad = (n: number) => String(n).padStart(2, "0");
-// Local "YYYY-MM-DD", as the app's isoDate.
 export const isoDate = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 export const today = isoDate(new Date());
-
-// ---- Gmail ----
 
 export const account = "me@example.com";
 
@@ -312,7 +289,6 @@ export const inbox = (threads = [thread("t1", "First unread", true), thread("t2"
   historyIds: { [account]: "100" },
 });
 
-// An iCloud account (M-13) with no Google account: the same three threads as `inbox()`, owned by it, and the position of its sync.
 export const icloudAccount = "me@icloud.com";
 
 export const icloudInbox = (): Inbox => ({
@@ -327,10 +303,8 @@ export const icloudInbox = (): Inbox => ({
 export const threadLoaded = () =>
   browser.waitUntil(() => browser.execute(() => !document.getElementById("thread")!.hasAttribute("aria-busy")), { timeoutMsg: "the thread did not arrive" });
 
-// Who a reply to the thread of `threadDetail` goes to (M-10): Alice for "返信"; Alice and Bob, with Carol in Cc, for "全員に返信".
 const alice = { label: "Alice", mailbox: "Alice <alice@example.com>" };
 
-// A thread of one plain-text message.
 export const threadDetail = (subject: string, body: string, unread: boolean): ThreadDetail => ({
   subject,
   unread,
@@ -355,11 +329,6 @@ export const threadDetail = (subject: string, body: string, unread: boolean): Th
   },
 });
 
-// ---- Calendar ----
-
-// The week holding today, starting on `firstDay` (0 = Sunday): all today.
-// "Team sync" 10:00-11:00 has every detail (a Meet link, a place, a description with a link, 6 people of whom 4 accepted) and was accepted.
-// "Maybe lunch" 12:00-13:00 is tentative and "Unanswered" 14:00-15:00 is unanswered; both have no detail. "Holiday" is an all-day event with no detail.
 export const meetUrl = "https://meet.google.com/abc-defg-hij";
 export function weekOfToday(firstDay = 0): Week {
   const now = new Date();
@@ -408,7 +377,6 @@ export function weekOfToday(firstDay = 0): Week {
   };
 }
 
-// A local date and time ("YYYY-MM-DD", "HH:MM") as RFC 3339 with the offset of that moment, as the form of the calendar sends it.
 export const rfc = (date: string, time: string) => {
   const [y, m, d] = date.split("-").map(Number);
   const [h, mi] = time.split(":").map(Number);
@@ -417,7 +385,6 @@ export const rfc = (date: string, time: string) => {
   return `${date}T${time}:00${offset < 0 ? "-" : "+"}${p(Math.floor(Math.abs(offset) / 60))}:${p(offset % 60)}`;
 };
 
-// The calendars of the account: "Work" is its own with a color of its own, "Holidays" is another one (the calendars of `weekOfToday`'s events) and takes the account's color.
 export const calendarChoices = (): CalendarChoices => ({
   accounts: [
     {
@@ -432,7 +399,6 @@ export const calendarChoices = (): CalendarChoices => ({
   failed: {},
 });
 
-// The calendars of the account that an event can be created in (`calendar_owned`): its primary calendar (the ID is the account's address), the default of a form, and "Work".
 export const ownedCalendars = (): CalendarChoices => ({
   accounts: [
     {
@@ -447,9 +413,6 @@ export const ownedCalendars = (): CalendarChoices => ({
   failed: {},
 });
 
-// ---- Todoist ----
-
-// The `dueAt` a fixture task carries: the epoch milliseconds of `time` (`HH:MM`, midnight by default) `day` days from today, in local time.
 // Rust computes it in the app; a fixture only gives it a value that fits the task's due, and a spec reads it back from the task.
 const fixtureDueAt = (day: number, time = "00:00") => {
   const [h, m] = time.split(":").map(Number);
@@ -457,10 +420,8 @@ const fixtureDueAt = (day: number, time = "00:00") => {
   return new Date(d.getFullYear(), d.getMonth(), d.getDate() + day, h, m).getTime();
 };
 
-// The local `YYYY-MM-DD` of `n` days from today.
 const dayFromToday = (n: number) => isoDate(new Date(fixtureDueAt(n)));
 
-// A task with a due date that fits its bucket: yesterday, today or tomorrow, no time.
 export const task = (id: string, content: string, projectId: string, bucket: "overdue" | "today" | "upcoming" | "none"): TaskItem => ({
   id,
   content,
@@ -482,7 +443,7 @@ export const task = (id: string, content: string, projectId: string, bucket: "ov
 
 export type { ReminderItem };
 
-// What `todoist_search` answers for `t` (T-9): `parts` says where the words hit; none hit anywhere by default. Only the ID of the task goes; the screen has the task.
+// Only the ID of the task goes; the screen has the task.
 export const taskHit = (t: TaskItem, projectName: string, parts: Partial<Pick<TaskHit, "name" | "description" | "labels">> = {}): TaskHit => ({
   taskId: t.id,
   project: projectName,
@@ -492,7 +453,6 @@ export const taskHit = (t: TaskItem, projectName: string, parts: Partial<Pick<Ta
   ...parts,
 });
 
-// Makes the page's clock read `at` (a local `YYYY-MM-DDTHH:MM:SS`) from now on, and keep running from there; another call sets it again.
 // The page's `Date` is replaced for `new Date()` and `Date.now()` only: the app is not told, so it notices the new time at its next count.
 export const setClock = (at: string) =>
   browser.execute((time) => {
@@ -507,7 +467,6 @@ export const setClock = (at: string) =>
       });
   }, at);
 
-// The task `t` due today at `time` (`HH:MM`), or with no time.
 export const dueToday = (t: TaskItem, time: string | null): TaskItem => ({
   ...t,
   bucket: "today",
@@ -515,14 +474,12 @@ export const dueToday = (t: TaskItem, time: string | null): TaskItem => ({
   dueAt: fixtureDueAt(0, time ?? "00:00"),
 });
 
-// The task `t` as a row under `parent`, and as an entry of the parent's subtask list.
 const under = (parent: TaskItem, t: TaskItem): TaskItem => {
   parent.subtasks.push({ id: t.id, content: t.content, done: false, due: t.due, description: t.description, labels: t.labels, commentCount: 0, subDone: t.subDone, subTotal: t.subTotal });
   parent.subTotal++;
   return { ...t, parent: { id: parent.id, content: parent.content } };
 };
 
-// Work holds Design, which holds Sketch; Home is at the top. "Plan trip" has the subtask "Book flights", which has "Pick seat".
 export const todoData = (): Todo => {
   const trip = task("k2", "Plan trip", "p1", "none");
   const flights = under(trip, task("k3", "Book flights", "p1", "none"));
@@ -543,7 +500,6 @@ export const todoData = (): Todo => {
   };
 };
 
-// A comment of Todoist: `posted` is a local `{date, time}` as Rust answers it.
 export const comment = (id: string, author: string, content: string, posted: Comment["posted"] = { date: "2000-01-02", time: "08:20" }, attachment: Comment["attachment"] = null): Comment => ({
   id,
   author,
@@ -552,7 +508,7 @@ export const comment = (id: string, author: string, content: string, posted: Com
   attachment,
 });
 
-// Picks a file for the comment field the way the file panel does: the file goes into the hidden input and `change` follows. The panel itself is never opened.
+// The file goes into the hidden input and `change` follows: the panel itself is never opened.
 // `size` makes the file report that size without holding that many bytes.
 export const pickFile = (name: string, content: string, size?: number) =>
   browser.execute(
@@ -572,14 +528,10 @@ export const pickFile = (name: string, content: string, size?: number) =>
     size,
   );
 
-// ---- Slack and Claude ----
-
 export const workspace: Workspace = { teamId: "T1", team: "Example Team", user: "alice", url: "https://example-team.slack.com/" };
 export const slackLoad: SlackLoad = { workspaces: [workspace] };
-// A connection of Socket Mode (S-16) as `slack_socket_status` answers it; the workspace is `workspace`.
 export const socketStatus = (state: SocketState, teamId = workspace.teamId): SocketStatus => ({ teamId, state });
 
-// Sends the event Rust sends (`emit`) to the page, as Socket Mode's tasks do: `slack-timeline-dirty`, `slack-socket-resync` and `slack-socket-status` (a `SocketStatus`).
 export const emitEvent = (name: string, payload: unknown = null) =>
   browser.execute(
     (id, n, p) => {
@@ -591,7 +543,6 @@ export const emitEvent = (name: string, payload: unknown = null) =>
     payload,
   );
 
-// A-36: what `tsunagiai-mcp` does through the app's socket: the event `screen-bridge-ask`, which the screen answers with `screen_bridge_answer` (e2e/fixtures.js records it). Returns the screen's answer (`ok`, and `fields` or `error`).
 let screenAsks = 0;
 export async function askScreen(op: "read" | "write" | "post", target: string, fields: Record<string, string> = {}) {
   const id = ++screenAsks;
@@ -609,32 +560,26 @@ export async function askScreen(op: "read" | "write" | "post", target: string, f
 
 export const slackMessageUrl = "https://example-team.slack.com/archives/C0123ABCD/p1700000000123456";
 
-// What `todoist_summarize_slack` answers for `slackMessageUrl`.
 export const slackSummary: Summary = { content: "Reply to the vendor", description: "- Asked for a quote\n- Wants an answer by Friday", due: "2026-11-06", projectId: null, omitted: 0, targetCut: false, targetText: "Could you send us the quote for the new plan by Friday?" };
 
-// What `claude_model_settings` answers (the same as the base answer in e2e/fixtures.js): the defaults, Sonnet and medium.
 export const claudeSettings: ClaudeSettings = {
   slackSummary: { model: "sonnet", effort: "medium" },
   mailSummary: { model: "sonnet", effort: "medium" },
   orcaHandoff: { model: "sonnet", effort: "medium" },
 };
 
-// A line of the log (A-28) as `log_read` answers it.
 export const logLine = (time: string, level: LogEntry["level"], source: string, message: string): LogEntry => ({ time, level, source, message });
 
-// What `claude_todo_prompt` answers (the same as the base answer in e2e/fixtures.js): the default instructions, not edited.
 export const todoPrompt: TodoPrompt = { body: "Default body", defaultBody: "Default body", fixed: "Fixed part\nToday is {today}.\n{projects}", fixedAfter: "Fixed tail", edited: false };
 
-// What `slack_channels` answers: the channels of the workspace `workspace`.
 export const slackChannels: Channel[] = [{ id: "C0123ABCD", name: "general", private: false }];
 
 // What `slack_check` answers; `missingScopes` null means Slack sent no scopes to judge by. `missingOptional` is the same for users:read, files:read, channels:write, groups:write, emoji:read and reactions:write.
 export const checked = (missingScopes: string[] | null, missingOptional: string[] | null = []): Checked => ({ ...workspace, missingScopes, missingOptional });
 
-// A Slack timestamp `minutes` minutes ago ("1700000000.000100"); `n` tells apart messages of the same minute.
 // "Ago" counts from the second this module was loaded, read once: the same arguments give the same timestamp at every call, so a message made twice in a spec is one message (the timestamp is part of its key).
+// `n` tells apart messages of the same minute.
 const slackNow = Math.floor(Date.now() / 1000);
-// A saved connection of the database screen (D-1) that goes straight to its host.
 export const databaseProfile = (id: string, name: string, extra: Partial<DatabaseProfileView> = {}): DatabaseProfileView => ({
   id,
   name,
@@ -646,29 +591,22 @@ export const databaseProfile = (id: string, name: string, extra: Partial<Databas
   ...extra,
 });
 
-// A table of a database as `database_tables` answers it (D-3): the row count, the size and the engine as Rust words them.
-// The Jira data of J-2 as the commands answer it: a board, a sprint (the dates are none), a ticket and the tickets of a sprint or of the backlog.
 export const jiraBoard = (id: number, name: string, type = "scrum"): JiraBoard => ({ id, name, type });
 export const jiraSprint = (id: number, name: string, state = "active"): JiraSprint => ({ id, name, state, startDate: null, endDate: null });
 export const jiraIssue = (key: string, summary: string, status: string, statusCategory = "new", extra: Partial<JiraIssue> = {}): JiraIssue => ({ key, summary, status, statusCategory, assignee: null, assigneeAccountId: null, ...extra });
 export const jiraIssues = (issues: JiraIssue[], truncated = false): JiraIssues => ({ issues, truncated });
-// A project and an issue type as `jira_projects` and `jira_issue_types` answer them (#874).
 export const jiraProject = (id: string, key: string, name: string): JiraProject => ({ id, key, name });
 export const jiraIssueType = (id: string, name: string): JiraIssueType => ({ id, name });
-// A ticket as `jira_issue` answers it for the tab (#871): a ticket with nothing but its key, summary and status, and `extra` for the rest.
 export const jiraDetail = (key: string, extra: Partial<JiraIssueDetail> = {}): JiraIssueDetail => ({ key, summary: `Summary of ${key}`, description: "", status: "To Do", statusCategory: "new", assignee: null, priority: null, sprint: null, labels: [], parent: null, comments: [], commentsTruncated: false, ...extra });
 
 export const databaseTable = (name: string, extra: Partial<DatabaseTable> = {}): DatabaseTable => ({ name, engine: "InnoDB", rows: "1,200", size: "1.5 MB", ...extra });
 
-// The tables of a database as `database_schema` answers it (D-6, #1703): each table with its columns as `[name, data type]`.
 export const databaseSchemaTable = (name: string, columns: [string, string][]): DatabaseSchemaTable => ({ name, columns: columns.map(([column, dataType]) => ({ name: column, dataType })) });
 export const databaseSchema = (...tables: DatabaseSchemaTable[]): DatabaseSchema => ({ tables });
 
-// A value as `database_records` answers it (D-4): Rust has made the text and told how to draw it.
 export const databaseCell = (text: string, kind: DatabaseCell["kind"] = "text"): DatabaseCell => ({ kind, text });
 export const databaseNull = databaseCell("NULL", "null");
 
-// A page of records as `database_records` answers it.
 export const databaseRecords = (columns: string[], rows: DatabaseCell[][], extra: Partial<DatabaseRecords> = {}): DatabaseRecords => ({
   columns,
   rows,
@@ -684,27 +622,20 @@ export const databaseRecords = (columns: string[], rows: DatabaseCell[][], extra
   ...extra,
 });
 
-// A column of a table as `database_structure` answers it (D-5): the default and the comment are text, empty for none.
 export const databaseColumn = (name: string, columnType: string, extra: Partial<DatabaseColumn> = {}): DatabaseColumn => ({ name, columnType, nullable: false, key: "", default: "", comment: "", ...extra });
 
-// The structure of a table as `database_structure` answers it; `tsv` is the text Rust made for the copy button (#668), which a spec that copies gives.
 export const databaseStructure = (columns: DatabaseColumn[], summary = `${columns.length} 列 / InnoDB / utf8mb4`, tsv = ""): DatabaseStructure => ({ columns, summary, tsv });
 
-// The result of one statement of a run (D-6): the cells as D-4's, the line under the table and the text of its tab.
 export const databaseSqlStatement = (columns: string[], rows: DatabaseCell[][], summary = `${rows.length} 行 / 3 ms`, tsv = "", label = `${rows.length} 行`): DatabaseSqlResult => ({ columns, rows, label, summary, tsv });
 
-// The answer of `database_sql` (D-6): the results of the statements that were run, and the words of the one that failed after them.
 export const databaseSqlRun = (results: DatabaseSqlResult[], error: string | null = null): DatabaseSqlRun => ({ results, error });
 
-// The answer of a run of one statement.
 export const databaseSqlResult = (columns: string[], rows: DatabaseCell[][], summary = `${rows.length} 行 / 3 ms`, tsv = "", label = `${rows.length} 行`): DatabaseSqlRun => databaseSqlRun([databaseSqlStatement(columns, rows, summary, tsv, label)]);
 
 export const slackTs = (minutes: number, n = 0) => `${slackNow - minutes * 60}.${String(100 + n).padStart(6, "0")}`;
 
-// The permalink of the message with `ts` in the channel `C0123ABCD` of `workspace`.
 export const permalinkOf = (ts: string) => `${workspace.url}archives/C0123ABCD/p${ts.replace(".", "")}`;
 
-// A message of the Slack list (`slack_timeline`), by `name` in `#channelName`; `extra` overrides any field.
 export const timelineMessage = (ts: string, name: string, channelName: string, text: string, extra: Partial<TimelineMessage> = {}): TimelineMessage => ({
   teamId: workspace.teamId,
   team: workspace.team,
@@ -735,20 +666,15 @@ export const timelineMessage = (ts: string, name: string, channelName: string, t
   ...extra,
 });
 
-// An unread reply under a row of the Slack list (S-14); its `rich` is its text with no style unless `extra` sets it.
 export const timelineReply = (ts: string, name: string, text: string, extra: Partial<TimelineReply> = {}): TimelineReply => ({ ts, name, iconUrl: null, text, rich: plain(text), blocks: [], showText: true, attachments: [], slackLink: null, hasFiles: false, ...extra });
 
-// What a row's thread has unread (`TimelineMessage.unreadReplies`): the replies given, counted (`share` too, what Rust adds to the badge), the last one the newest, unless `extra` says another.
 export const unreadRepliesOf = (replies: TimelineReply[], extra: Partial<UnreadReplies> = {}): UnreadReplies => ({ count: replies.length, uncounted: false, share: replies.length, latestTs: replies[replies.length - 1]?.ts ?? "", replies, ...extra });
 
-// A row of the watch section (`Timeline.watched`): the thread's own message, with `newReplies` new replies (and `status`, "ok" unless `extra` says another).
-// `unreadTo` (the message opening the row moves the read position to) is the message itself when it is unread, unless `extra.watch` says another.
 export const watchedMessage = (ts: string, name: string, channelName: string, text: string, newReplies = 0, extra: Partial<TimelineMessage> = {}): TimelineMessage => {
   const message = timelineMessage(ts, name, channelName, text, extra);
   return { ...message, watch: extra.watch ?? { newReplies, uncounted: false, status: "ok", unreadTo: message.unread ? message.ts : null } };
 };
 
-// What Rust says of the channels with something unread (`Timeline.unreadChannels`), from the rows given: each channel's unread messages, the newest of them (`to`, a number as Rust compares it) and the threads with unread replies.
 export const unreadChannelsOf = (messages: TimelineMessage[]): UnreadChannel[] => {
   const channels: UnreadChannel[] = [];
   for (const m of messages) {
@@ -767,8 +693,6 @@ export const unreadChannelsOf = (messages: TimelineMessage[]): UnreadChannel[] =
   return channels;
 };
 
-// What `slack_timeline` answers; `unreadTotal` is the number of unread messages and unread replies given unless `extra` says another (it counts the messages held, not only the ones listed),
-// `unreadChannels` is what `unreadChannelsOf` makes of the rows. `watched` and `side` (the side menu) are empty unless `extra` gives them.
 export const timeline = (messages: TimelineMessage[], extra: Partial<Timeline> = {}): Timeline => ({
   messages,
   watched: [],
@@ -782,57 +706,45 @@ export const timeline = (messages: TimelineMessage[], extra: Partial<Timeline> =
   ...extra,
 });
 
-// A channel of the side menu (S-19) of the workspace `team`: `channel` is its ID, `extra` overrides any field.
 export const sideChannel = (channel: string, name: string, extra: Partial<SideChannel> = {}): SideChannel => ({ id: channel, name, private: false, unread: 0, ...extra });
 // A workspace of the side menu with its channels in the order given (Rust sorts them by name).
 export const sideWorkspace = (channels: SideChannel[], extra: Partial<SideWorkspace> = {}): SideWorkspace => ({ teamId: workspace.teamId, team: workspace.team, channels, ...extra });
 
-// A channel kept off the Slack list (`slack_hidden_list`); `name` is the channel's ID when its name is not known.
 export const hiddenChannel = (channel: string, name: string, extra: Partial<HiddenChannel> = {}): HiddenChannel => ({ teamId: workspace.teamId, team: workspace.team, channel, name, ...extra });
 
-// A Slack text read for its styles (S-12): `plain` is a text with no style, `span` a run (`style` holds b, i, s and c for bold, italic, strike and code), `para` and `quote` hold spans.
 export const span = (text: string, style = ""): Span => ({ text, bold: style.includes("b"), italic: style.includes("i"), strike: style.includes("s"), code: style.includes("c"), link: null });
-// A span that is a link to `url` (S-11): Rust labels it "メッセージ" when the message unfurls that message.
+// Rust labels it "メッセージ" when the message unfurls that message.
 export const linkSpan = (text: string, url: string): Span => ({ ...span(text), link: url });
 export const para = (...spans: Span[]): RichBlock => ({ type: "paragraph", spans });
 export const quote = (...spans: Span[]): RichBlock => ({ type: "quote", spans });
 export const plain = (text: string): RichBlock[] => [para(span(text))];
 
-// A message of a thread (`slack_thread`); its `rich` is its text with no style unless `extra` sets it.
 export const threadMessage = (ts: string, name: string, text: string, extra: Partial<ThreadMessage> = {}): ThreadMessage => ({ ts, user: "U1", name, iconUrl: null, text, rich: plain(text), files: [], blocks: [], showText: true, attachments: [], slackLink: null, sentry: null, imageUrls: [], reactions: [], ...extra });
 
-// A reaction under a message (S-22): Slack's `name`, the `emoji` drawn for it, how many gave it, for a custom emoji the address of its `image` (S-26), and whether the user gave it themselves, `mine` (S-25).
 export const reaction = (name: string, emoji: string, count: number, image: string | null = null, mine = false): Reaction => ({ name, emoji, count, image, mine });
 
-// What `slack_emoji_catalog` answers (S-25): the standard emoji by Slack's name, and the custom emoji with their image addresses (S-26).
 export const emojiCatalog = (standard: [string, string][], custom: [string, string][] = []): EmojiCatalog => ({
   standard: standard.map(([name, emoji]) => ({ name, emoji })),
   custom: custom.map(([name, image]) => ({ name, image })),
 });
 
-// An attachment of a thread's message (S-11) with nothing in it; `extra` sets the parts.
 export const attachment = (extra: Partial<ThreadAttachment> = {}): ThreadAttachment => ({
   color: null, pretext: null, authorName: null, title: null, titleLink: null, text: null, textShort: null, fields: [], footer: null, actions: [], blocks: [], image: null, thumb: null, fallback: null, ...extra,
 });
 
-// An attached file; an image has a thumbnail URL on files.slack.com.
 export const slackFile = (id: string, name: string, extra: Partial<ThreadFile> = {}): ThreadFile => ({ id, name, mimetype: "image/png", thumbUrl: null, permalink: `https://example-team.slack.com/files/U1/${id}/${name}`, ...extra });
 export const thumbUrlOf = (id: string) => `https://files.slack.com/files-tmb/T1-${id}/thumb_360.png`;
 
-// What `slack_thread` answers: the thread that starts at the first message.
 export const slackThread = (messages: ThreadMessage[]): SlackThread => ({ teamId: workspace.teamId, channel: "C0123ABCD", ts: messages[0].ts, messages, truncated: false });
 
 
-// A 1x1 transparent PNG as a data: URI, what `fetch_images` and `slack_file_images` answer for an image.
 export const pngUri = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
 
 export const claudeReady: Claude = { state: "ready", email: "claude@example.com", plan: "Max", version: "2.0.0", method: "subscription" };
 export const claudeLoggedOut: Claude = { state: "loggedOut", version: "2.0.0" };
 export const claudeMissing: Claude = { state: "missing" };
-// The usable state with an API key in use: no email and no plan.
 export const claudeKeyReady: Claude = { state: "ready", email: "", plan: "", version: "2.0.0", method: "apiKey" };
 
-// What `claude_connection` answers: the method in use, the subscription's state and the API key's state, and the usable state (`claude`; by default the subscription's own, or the key ready when the key is in use).
 export const connection = (
   method: ClaudeConnection["method"],
   subscription: Claude,
@@ -840,7 +752,6 @@ export const connection = (
   claude: Claude = method === "apiKey" ? claudeKeyReady : subscription,
 ): ClaudeConnection => ({ method, subscription, apiKey, claude });
 
-// The Orca screen (A-6, A-8, A-12). `minutes` is how long ago the state began (the time of a running or waiting agent) or the agent ended (a done one). The row's icon follows its group unless `extra` says another status, and its project is `proj_{repo}`.
 const GROUP_STATUS: Record<OrcaRow["group"], OrcaStatus> = { waiting: "question", working: "working", done: "done" };
 export const orcaRow = (repo: string, branch: string, line: string, extra: Partial<OrcaRow> & { minutes?: number } = {}): OrcaRow => {
   const { minutes = 2, ...rest } = extra;
@@ -848,15 +759,12 @@ export const orcaRow = (repo: string, branch: string, line: string, extra: Parti
   return { agent: "claude", group, repo, branch, line, latest: null, promptLine: null, answerLine: null, subagents: 0, atMs: Date.now() - minutes * 60_000 - 5_000, handle: `term_${repo}`, paneKey: `tab_${repo}:leaf_1`, path: `/work/${repo}`, status: GROUP_STATUS[group], projectKey: `proj_${repo}`, ...rest };
 };
 
-// A worktree of the project `proj_{repo}`, on the git branch of its name (`extra.gitBranch` gives another one, or "" for a detached HEAD); `extra` gives another path (a second worktree of the same project, which is not the main one) or another project.
 export const orcaWorktree = (repo: string, branch: string, extra: Partial<OrcaWorktree> = {}): OrcaWorktree => ({ path: `/work/${repo}`, repo, branch, gitBranch: branch, projectKey: `proj_${repo}`, isMain: extra.path === undefined, status: "idle", archived: false, ...extra });
 
-// A plain terminal of Orca (a shell) in the project of `repo`.
 export const orcaTerminal = (repo: string, title: string, extra: Partial<OrcaTerminal> = {}): OrcaTerminal => ({ handle: `term_${repo}_${title}`, title, branch: "main", projectKey: `proj_${repo}`, path: `/work/${repo}`, ended: false, ...extra });
 
 const STATUS_ORDER: OrcaStatus[] = ["question", "failed", "working", "monitoring", "interrupted", "done", "idle"];
 
-// The project list of what is on the screen: one project for each repository of the rows, the worktrees and the terminals, the highest status of its rows (a terminal is a green dot), and its sessions.
 function projectsOf(rows: OrcaRow[], worktrees: OrcaWorktree[], terminals: OrcaTerminal[]): OrcaProject[] {
   const keys = [...new Set([...rows.map((r) => r.projectKey), ...worktrees.map((w) => w.projectKey), ...terminals.map((t) => t.projectKey)])];
   return keys.map((key) => {
@@ -867,10 +775,8 @@ function projectsOf(rows: OrcaRow[], worktrees: OrcaWorktree[], terminals: OrcaT
   });
 }
 
-// A PC that the owner agreed to put tsunagiai-mcp on, as `formation_consents` and `formation_consent_revoke` answer it (A-33, #893).
 export const formationConsent = (environment: string, version = "1.2.3"): FormationConsent => ({ environment, version, mail: false });
 
-// What `orca_overview` answers: a read that worked, this machine's, unless `extra` says another.
 export const orcaOverview = (rows: OrcaRow[], worktrees: OrcaWorktree[] = [], extra: Partial<OrcaOverview> = {}): OrcaOverview => ({
   state: "ready",
   message: "",
@@ -884,7 +790,6 @@ export const orcaOverview = (rows: OrcaRow[], worktrees: OrcaWorktree[] = [], ex
   ...extra,
 });
 
-// A-12: the list a saved environment streams, as `orca_stream_open`'s channel gets it.
 export const streamList = (rows: OrcaRow[], worktrees: OrcaWorktree[] = [], terminals: OrcaTerminal[] = []): OrcaStreamEvent => ({
   kind: "list",
   rows,
@@ -893,7 +798,6 @@ export const streamList = (rows: OrcaRow[], worktrees: OrcaWorktree[] = [], term
   terminals,
 });
 
-// A-14: a theme of example colors; its red (the palette color 1) is the given one.
 export const terminalTheme = (name: string, background: string, foreground: string, red: string): TerminalTheme => ({
   name,
   colors: {
@@ -907,7 +811,6 @@ export const terminalTheme = (name: string, background: string, foreground: stri
   },
 });
 
-// A-14: what `terminal_themes` answers: four themes of example colors, and the choice (the defaults unless given).
 export const terminalThemes = (selection: Partial<ThemeSelection> = {}): TerminalThemes => ({
   themes: [
     terminalTheme("Ghostty Default Style Dark", "#10203a", "#e0e0e0", "#cc0000"),
@@ -918,7 +821,7 @@ export const terminalThemes = (selection: Partial<ThemeSelection> = {}): Termina
   selection: { light: "Builtin Tango Light", dark: "Ghostty Default Style Dark", appearance: "system", ...selection },
 });
 
-// Chooses a theme in the select of an appearance in the settings, as the user does (value, then change); the real WebView's select popup is not driven.
+// Value, then `change`, as the user does: the real WebView's select popup is not driven.
 export const chooseTheme = (slot: "light" | "dark", name: string) =>
   browser.execute(
     (id, s, n) => {
@@ -932,7 +835,6 @@ export const chooseTheme = (slot: "light" | "dark", name: string) =>
     name,
   );
 
-// A-20: what `font_settings` and `font_settings_set` answer: the first values, with the given places changed.
 export const fontSettings = (parts: Partial<FontSettings> = {}): FontSettings => ({
   app: { family: null, size: 14 },
   mail: { family: null, size: 14 },
@@ -948,7 +850,7 @@ export const fontSettings = (parts: Partial<FontSettings> = {}): FontSettings =>
   ...parts,
 });
 
-// Chooses `value` in the select `id`, as the user does (value, then change); the real WebView's select popup is not driven.
+// Value, then `change`, as the user does: the real WebView's select popup is not driven.
 export const chooseOption = (id: string, value: string) =>
   browser.execute(
     (once, i, v) => {
@@ -962,7 +864,6 @@ export const chooseOption = (id: string, value: string) =>
     value,
   );
 
-// Chooses which appearance the terminals draw (A-15) in the select of the settings, as the user does.
 export const chooseAppearance = (appearance: "system" | "light" | "dark") =>
   browser.execute(
     (id, a) => {
@@ -975,7 +876,6 @@ export const chooseAppearance = (appearance: "system" | "light" | "dark") =>
     appearance,
   );
 
-// Sets the system's appearance (see fixtures.js) and tells the app, as the system does.
 export const setDark = (dark: boolean) =>
   browser.execute(
     (id, d) => {
@@ -986,7 +886,6 @@ export const setDark = (dark: boolean) =>
     dark,
   );
 
-// Gives `event` to the channel of the last call of `command` (or the `nth`, counting from 0), as Rust does.
 const deliver = (command: string, event: unknown, nth: number) =>
   browser.execute(
     (id, c, e, n) => {
@@ -1000,17 +899,12 @@ const deliver = (command: string, event: unknown, nth: number) =>
     nth,
   );
 
-// A-12: an event of the stream of the list (`orca_stream_open`), and of the terminal shown (`orca_stream_terminal`).
 export const sendStream = (event: OrcaStreamEvent, nth = -1) => deliver("orca_stream_open", event, nth);
 export const sendTerm = (event: OrcaTermEvent, nth = -1) => deliver("orca_stream_terminal", event, nth);
-// A-46: what the owner did in a window of a tab (the channel of `orca_popout_main`, which the screen gives at the start), and the tab as the screen knows it now (the channel of `orca_popout_attach`, which the page of a window gives).
 export const sendPopout = (action: PopoutAction, nth = -1) => deliver("orca_popout_main", action, nth);
 export const sendPopoutTab = (tab: PopoutTab, nth = -1) => deliver("orca_popout_attach", { kind: "tab", tab } satisfies PopoutPage, nth);
-// T-11, A-49: the Todo screen has read the tasks, as Rust tells the page of a window that can show Todo (no tab comes with it).
 export const sendPopoutTodoRead = (nth = -1) => deliver("orca_popout_attach", { kind: "todoRead" } satisfies PopoutPage, nth);
-// A-46: the red button of a window whose page holds a file, as Rust tells the page.
 export const sendPopoutClose = (nth = -1) => deliver("orca_popout_attach", { kind: "close" } satisfies PopoutPage, nth);
-// A tab as `orca_popout_open` takes it, `orca_popout_main` answers it, and `orca_popout_attach` answers it to the page of its window: a plain terminal of the project `proj_example-app` that this machine mirrors; `extra` overrides any field.
 export const popoutTab = (tab: string, handle: string, title: string, extra: Partial<PopoutTab> = {}): PopoutTab => ({
   tab,
   project: "proj_example-app",
@@ -1023,14 +917,9 @@ export const popoutTab = (tab: string, handle: string, title: string, extra: Par
   ...extra,
 });
 
-// A-12, A-18: an event of the watch of the files of a worktree (`orca_stream_files`).
 export const sendFiles = (event: OrcaFilesEvent, nth = -1) => deliver("orca_stream_files", event, nth);
-// A-36: an event of the process of a Claude Code pane (`claude_code_start`).
 export const sendClaudeCode = (event: ClaudeCodeEvent, nth = -1) => deliver("claude_code_start", event, nth);
 
-// ---- files pasted or dropped (A-10) ----
-
-// A one-pixel PNG.
 export const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
 // `bytes` makes a file of that many zero bytes in the page, for a file too large to give as base64.
 export type GivenFile = { name: string; type: string; base64: string; bytes?: number };
@@ -1038,8 +927,7 @@ export const image = (name = "shot.png"): GivenFile => ({ name, type: "image/png
 export const note: GivenFile = { name: "notes.txt", type: "text/plain", base64: btoa("hello") };
 export const huge: GivenFile = { name: "big.bin", type: "application/octet-stream", base64: "", bytes: 20 * 1024 * 1024 + 1 };
 
-// Dispatches `kind` ("paste", "dragover" or "drop") on the element at `selector` ("document" is the page) carrying `files`, as the clipboard or the pointer would (the event objects hold plain stand-ins for the clipboard and the transfer,
-// which WKWebView builds only from a real gesture). Answers whether the page cancelled the event.
+// The event objects hold plain stand-ins for the clipboard and the transfer, which WKWebView builds only from a real gesture.
 export const fire = (kind: "paste" | "dragover" | "drop", selector: string, files: GivenFile[]) =>
   browser.execute(
     (k, sel, given) => {
@@ -1055,5 +943,4 @@ export const fire = (kind: "paste" | "dragover" | "drop", selector: string, file
     files,
   );
 
-// What `claude_summarize_handoff` answers (A-9): the points of the summary of the content.
 export const handoffSummary = (points: string[]): HandoffSummary => ({ points });
