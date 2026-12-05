@@ -3,6 +3,10 @@
 The newest version comes first.
 The project was named cookup until v0.14.6, and cookapps until v0.80.0.
 
+## v0.115.5
+
+A-59: `teammate_start` に `model` を足し、Claude と Antigravity の両方でモデルと `effort` を指定してチームメイトを起動できるようにした（Antigravity で `effort` を指定するときは `model` も必須。保存した環境のプロジェクトと保存した環境の PC からの Claude 起動でも `model` を使える）（#2164）。
+
 ## v0.115.4
 
 A-58: 開発の画面のプロジェクトを、上段に開いたときと、グループのないセッションが作業中の一覧に現れたときに、プロジェクトの名前のグループに入れるようにした。単独タブを別ウィンドウにすると、そのセッションが「グループなし」に出ていた（#2158）。
