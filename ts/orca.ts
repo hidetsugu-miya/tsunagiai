@@ -37,7 +37,7 @@ import { openAddProject } from "./orca-add.js";
 import { agentsOfPlace, initStartMenu, openStartMenu, readAgents, type StartKind, worktreeLabel } from "./orca-start-menu.js";
 import { AGENT_KIND, groupDot, type PickedProject, openProjectPicker, projectButton } from "./orca-project-picker.js";
 import { keepLabelEditFocus, labelEditButton, labelKeyOf, labelNode, loadProjectLabels, onProjectLabelsChange, syncLabelEdit } from "./project-labels.js";
-import { addProjectToGroup, createProjectGroup, deleteProjectGroup, type GroupColor, type GroupOf, groupKey, groupMap, initProjectGroups, onProjectGroupsChange, removeProjectFromGroup, updateProjectGroup } from "./project-groups.js";
+import { addProjectToGroup, createProjectGroup, deleteProjectGroup, type GroupColor, type GroupOf, groupKey, groupMap, initProjectGroups, onProjectGroupsChange, projectGroupNames, removeProjectFromGroup, updateProjectGroup } from "./project-groups.js";
 import { closeTodoTab, initOrcaTodo, openTodoTab as openTaskTab, showTodoTabs, syncOrcaTodo, todoTabsOf, todoTitleOf } from "./orca-todo.js";
 import { todoState } from "./todo-data.js";
 import { loadTodo } from "./todo.js";
@@ -111,6 +111,10 @@ let selectionSeq = 0;
 // A project that the list does not hold yet shows no tab, and is dropped once a list read well lacks it (`forgetProjectTabs`).
 let openProjects: OrcaProjectRef[] = [];
 const lastProjectInGroup = new Map<string, OrcaProjectRef>();
+// A project that has been given a group is not asked for one again while the answer is awaited, after it failed, or when the answer holds no group for it: a draw would otherwise ask at every turn. The mark goes once the project is in a group, so that a group dissolved later is made again (`ensureGroup`).
+const askedGroups = new Map<string, OrcaProjectRef>();
+// Taken before the answer, so that two projects of one name do not ask for one group name.
+const makingGroupNames = new Set<string>();
 // A reference whose list is not read cannot tell its group, so it is dropped once the list is read and the group is known (`forgetProjectTabs`); a selection of a project of the group, or the end of the group (`onProjectGroupsChange`), ends it.
 const closedGroupTabs = new Set<string>();
 let savedSelection: Promise<OrcaSelection | null> | null = null;
@@ -960,6 +964,7 @@ function drawFeedNow() {
   // The time is not part of the key: it moves by the minute and is set in place (`drawTimes`).
   const now = Date.now();
   const sessions = activeSessions();
+  ensureGroups(sessions);
   const sessionOf = ({ row: r, tab: t, project, branch }: Active) => [t.id, t.status, t.label, t.title, t.fixed ?? false, r?.latest ?? null, r?.agent ?? null, project, branch, t.projectKey, labelKeyOf(t.environment, t.projectKey), groupOfProject(t.environment, t.projectKey), r === null];
   const key = JSON.stringify([view?.state ?? null, mix.projects.map(rowOf), stoppedOpen ? mix.worktrees.map(worktreeOf) : null, pickedProject(), pickedAt, stoppedOpen, sessions.map(sessionOf), groupTabs().map((t) => t.id), selectedTab(), editing?.id ?? null, [...foldedBoxes].sort()]);
   if (key === feedKey) return drawTimes(sessions, now);
@@ -1847,6 +1852,7 @@ export function showOrca() {
   show("orca");
   readAgents(true);
   forgetFailed.clear();
+  askedGroups.clear();
   feedKey = "";
   draw();
   void maybeRestoreSelection();
@@ -1915,6 +1921,7 @@ function setProject(key: string | null, persist = true) {
     const place = projectPlace(key);
     if (!openProjects.some((p) => sameProject(p, key, place))) openProjects = [...openProjects, { environment: place, projectKey: key }];
     const group = groupOfProject(place, key);
+    if (group === null) ensureGroup(place, key);
     const gtId = groupTabIdOf(group?.name ?? null, place, key);
     closedGroupTabs.delete(gtId);
     if (group !== null) lastProjectInGroup.set(gtId, { environment: place, projectKey: key });
@@ -2215,10 +2222,35 @@ function openProjectMenu(anchor: Element) {
 }
 
 function freeGroupName(name: string) {
-  const used = new Set([...groupMap(mix.worktrees).values()].map((g) => g.name));
+  const used = new Set([...projectGroupNames(), ...makingGroupNames]);
   let free = name;
   for (let n = 2; used.has(free); n++) free = `${name} ${n}`;
   return free;
+}
+
+// A project that shows on the screen is in a group at once, so that no list draws a project as "グループなし" (A-58). While the answer is awaited, and after a failure, the project is drawn as before.
+function ensureGroup(environment: string | null, key: string) {
+  const id = groupKey(environment, key);
+  if (groupOfProject(environment, key) !== null) {
+    askedGroups.delete(id);
+    return;
+  }
+  if (askedGroups.has(id) || !listRead(environment)) return;
+  const project = mix.projects.find((p) => p.key === key && placeOf(p) === environment);
+  const path = projectPathOf(environment, key);
+  if (project === undefined || path === null) return;
+  const name = freeGroupName(project.name);
+  askedGroups.set(id, { environment, projectKey: key });
+  makingGroupNames.add(name);
+  createProjectGroup(name, null, [{ environment, path }])
+    .catch((e) => showFailure("orca", e))
+    .finally(() => makingGroupNames.delete(name));
+}
+
+// A session whose tab is gone (closed, or in a window of its own) is in a group too, because a closed tab dissolves its group while the session goes on.
+function ensureGroups(sessions: Active[]) {
+  for (const [id, ref] of askedGroups) if (groupOfProject(ref.environment, ref.projectKey) !== null) askedGroups.delete(id);
+  for (const { tab } of sessions) if (tab.projectKey !== "") ensureGroup(tab.environment, tab.projectKey);
 }
 
 async function openPickedProjects(picked: PickedProject[], groupName: string, anchor: Element) {

@@ -2967,7 +2967,7 @@ describe("orca: project tabs (A-57)", () => {
     expect(await ptabNames()).toEqual(["example-app", "example-web"]);
     await expect(selectedProjectTab()).toHaveText("example-web");
     expect(await lastSaved()).toEqual({ kind: "project", environment: null, projectKey: "proj_example-web", openProjects: keysOf("example-app", "example-web") });
-    expect(await callsOf(group)).toEqual([]);
+    expect(await waitForCalls(group)).toEqual([{ name: "example-web", color: null, projects: [{ environment: null, path: "/work/example-web" }] }]);
   });
 
   it("draws the popup with the search field and project rows, not the dot and the tag of a menu", async () => {
@@ -3328,6 +3328,58 @@ describe("orca: the groups of the projects (A-58)", () => {
     expect(await callsOf(del)).toEqual([]);
   });
 
+  it("makes a group named after the project when a project opens as a tab, and draws the tab as the group's (A-58, #2158)", async () => {
+    await openOrca(all(), { project_groups: [] });
+    await waitForCount("#orca-feed .orca-active", 3);
+    const create = await mock("project_group_create", [group("example-web", "blue", "example-web")]);
+    await open("example-web");
+    expect(await waitForCalls(create)).toEqual([{ name: "example-web", color: null, projects: [{ environment: null, path: "/work/example-web" }] }]);
+    expect(await strip()).toEqual([{ group: "example-web", project: null, color: "blue", title: "example-web", status: "working", selected: "true", hasDot: true }]);
+    await settle();
+    expect(await callsOf(create)).toHaveLength(1);
+  });
+
+  it("makes a group for each project that has a session and no group, and draws no 「グループなし」 once they are made (A-58, #2158)", async () => {
+    const made = [group("example-app", "blue", "example-app"), group("example-api", "purple", "example-api"), group("example-lib", "green", "example-lib")];
+    await openOrca(all(), { project_groups: [], project_group_create: made });
+    const calls = (await waitForCalls("project_group_create", 3)) as { name: string; color: null; projects: { environment: null; path: string }[] }[];
+    expect(calls.map((c) => c.name).sort()).toEqual(["example-api", "example-app", "example-lib"]);
+    expect(calls.find((c) => c.name === "example-app")).toEqual({ name: "example-app", color: null, projects: [{ environment: null, path: "/work/example-app" }] });
+    await waitForCount("#orca-feed .orca-active-group", 3);
+    expect(await textsOf("#orca-feed .orca-active-group-name")).toEqual(["example-api", "example-app", "example-lib"]);
+    expect(await count("#orca-feed .orca-active-solo-head")).toBe(0);
+  });
+
+  it("makes the groups again for the sessions of a tab that was closed and its group dissolved (A-58, #2158)", async () => {
+    await openOrca(all(), { project_groups: GROUPS });
+    await open("example-app");
+    await waitForCount("#orca-feed .orca-active", 3);
+    const del = await mock("project_group_delete", [group("bugfix", "purple", "example-lib")]);
+    const create = await mock("project_group_create", [group("bugfix", "purple", "example-lib"), group("example-app", "blue", "example-app"), group("example-api", "green", "example-api")]);
+    await $('.orca-ptab[data-group="feature-dev"] .orca-ptab-close').click();
+    await waitForCalls(del, 1);
+    const calls = (await waitForCalls(create, 2)) as { name: string }[];
+    expect(calls.map((c) => c.name).sort()).toEqual(["example-api", "example-app"]);
+    await waitForCount("#orca-feed .orca-active-group", 3);
+    expect(await textsOf("#orca-feed .orca-active-group-name")).toEqual(["bugfix", "example-api", "example-app"]);
+    expect(await count("#orca-feed .orca-active-solo-head")).toBe(0);
+    await settle();
+    expect(await callsOf(create)).toHaveLength(2);
+  });
+
+  it("shows the failure of a request for a group on a card, keeps the sessions under 「グループなし」 and asks again only when the screen is shown again (A-58, #2158)", async () => {
+    await openOrca(all(), { project_groups: [group("feature-dev", "blue", "example-app")], project_group_create: rejects("グループは 32 個までです") });
+    await waitForCalls("project_group_create", 2);
+    await waitForCard("グループは 32 個までです");
+    await waitForCount("#orca-feed .orca-active-solo-head", 1);
+    await settle();
+    expect(await callsOf("project_group_create")).toHaveLength(2);
+    await showAgain();
+    await waitForCalls("project_group_create", 4);
+    await settle();
+    expect(await callsOf("project_group_create")).toHaveLength(4);
+  });
+
   it("shows a failure card and keeps the tab closed when dissolving the group fails (A-58, A-28)", async () => {
     await openOrca(all(), { project_groups: GROUPS });
     await open("example-app", "example-lib");
@@ -3392,6 +3444,7 @@ describe("orca: the groups of the projects (A-58)", () => {
 
   it("opens the projects picked in the plus as one group tab named after the first, and selects the first (A-57)", async () => {
     await openOrca(all(), { project_groups: [] });
+    await waitForCount("#orca-feed .orca-active", 3);
     const created = await mock("project_group_create", [group("example-web", "blue", "example-web", "example-lib")]);
     await mock("orca_selection_set");
     await $("#orca-ptabbar .orca-pplus").click();
@@ -3418,6 +3471,7 @@ describe("orca: the groups of the projects (A-58)", () => {
 
   it("numbers the name of the group of the projects picked when a group has the name of the first", async () => {
     await openOrca(all(), { project_groups: [group("example-web", "blue", "example-api")] });
+    await waitForCount("#orca-feed .orca-active", 3);
     const created = await mock("project_group_create", [group("example-web", "blue", "example-api"), group("example-web 2", "purple", "example-web", "example-lib")]);
     await $("#orca-ptabbar .orca-pplus").click();
     await expect($(".project-picker")).toBeDisplayed();
@@ -3486,6 +3540,7 @@ describe("orca: the groups of the projects (A-58)", () => {
 
   it("has the choice of the worktree in the row of a project with two or more, the first of Orca's list at first, and starts in the one chosen", async () => {
     await openOrca(withTwo(), INSTALLED);
+    await waitForCount("#orca-feed .orca-active", 3);
     const [create] = await mocks({
       orca_terminal_create: noPane,
       project_group_create: [group("example-app", "blue", "example-app", "example-web")],
@@ -3511,6 +3566,7 @@ describe("orca: the groups of the projects (A-58)", () => {
 
   it("starts what each row asks for one at a time, in the order of the rows and then of the kinds, and follows the last session started", async () => {
     await openOrca(withTwo(), INSTALLED);
+    await waitForCount("#orca-feed .orca-active", 3);
     const [, , start, create, agent] = await mocks({
       project_group_create: [group("example-web", "blue", "example-web", "example-api")],
       orca_selection_set: null,
@@ -3539,6 +3595,7 @@ describe("orca: the groups of the projects (A-58)", () => {
 
   it("starts nothing when no toggle is pressed", async () => {
     await openOrca(withTwo(), INSTALLED);
+    await waitForCount("#orca-feed .orca-active", 3);
     const [, , start, create, agent] = await mocks({
       project_group_create: [group("example-web", "blue", "example-web", "example-api")],
       orca_selection_set: null,
@@ -3555,6 +3612,7 @@ describe("orca: the groups of the projects (A-58)", () => {
 
   it("shows the card of a start that failed and goes on with the rest", async () => {
     await openOrca(withTwo(), INSTALLED);
+    await waitForCount("#orca-feed .orca-active", 3);
     const [, , start, create] = await mocks({
       project_group_create: [group("example-web", "blue", "example-web", "example-api")],
       orca_selection_set: null,
@@ -3573,6 +3631,7 @@ describe("orca: the groups of the projects (A-58)", () => {
 
   it("asks for the name of the scratchpad file when its turn comes, and the next start waits for the name", async () => {
     await openOrca(withTwo(), INSTALLED);
+    await waitForCount("#orca-feed .orca-active", 3);
     const [, , create, made] = await mocks({
       project_group_create: [group("example-web", "blue", "example-web", "example-api")],
       orca_selection_set: null,
@@ -3599,6 +3658,7 @@ describe("orca: the groups of the projects (A-58)", () => {
 
   it("goes on with the next start when the name of the scratchpad file is not given", async () => {
     await openOrca(withTwo(), INSTALLED);
+    await waitForCount("#orca-feed .orca-active", 3);
     const [, , create, made] = await mocks({
       project_group_create: [group("example-web", "blue", "example-web", "example-api")],
       orca_selection_set: null,
