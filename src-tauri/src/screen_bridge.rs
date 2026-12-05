@@ -112,15 +112,24 @@ pub enum Request {
         agent: Option<String>,
     },
     /// Starts a teammate in each project of the group `group` that has no Claude session running (A-59, #1941): no screen is asked, Rust reads the group and the lists of Orca (`teammate::start_group_here`); the answer's one field `result` is the JSON of `teammate::GroupStart`.
-    ProjectGroupStart { group: String, prompt: String },
+    ProjectGroupStart {
+        group: String,
+        prompt: String,
+        /// The terminal of the calling session (`ORCA_TERMINAL_HANDLE`), the leader of the teammates started (A-59, #2029).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        caller_terminal: Option<String>,
+    },
     /// Closes the teammate whose Orca terminal handle is `terminal` (A-59, #1995): no screen is asked, Rust closes it (`teammate::stop_here`) only when the app started it, where it runs. The answer has no field.
     TeammateStop { terminal: String },
-    /// Sends a message from the calling session's terminal `caller_terminal` (`ORCA_TERMINAL_HANDLE`) to `terminal`, an Antigravity teammate that the app started on this Mac (A-59, #2003): no screen is asked, Rust checks it and sends it (`teammate::send_here`). The answer has no field.
+    /// Sends a message from the calling session's terminal `caller_terminal` (`ORCA_TERMINAL_HANDLE`) to `terminal`, a teammate that the app started on this Mac or the leader of the caller, and, with no `terminal`, to the leader (A-59, #2003, #2029): no screen is asked, Rust checks it and sends it (`teammate::send_here`). `kind` is the type of the message (`question` when left out). The answer's one field is `terminal`, the terminal it went to.
     TeammateSend {
-        terminal: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        terminal: Option<String>,
         subject: String,
         body: String,
         caller_terminal: String,
+        #[serde(default, rename = "type", skip_serializing_if = "Option::is_none")]
+        kind: Option<String>,
     },
     /// Reads the messages that wait for the calling session's terminal `caller_terminal` (A-59, #2003): no screen is asked, Rust reads them (`teammate::check_here`); the answer's one field `result` is the JSON of the messages.
     TeammateCheck { caller_terminal: String },
@@ -241,7 +250,7 @@ pub fn check(request: &Request, rules: &Rules) -> Result<(), String> {
             crate::teammate::check(project, prompt, name.as_deref())?;
             crate::teammate::check_agent(agent.as_deref(), environment.as_deref()).map(|_| ())
         }
-        Request::ProjectGroupStart { group, prompt } => {
+        Request::ProjectGroupStart { group, prompt, .. } => {
             crate::teammate::check_group(group, prompt).map(|_| ())
         }
         Request::TeammateStop { terminal } => crate::orca_preview::check_terminal(terminal),
@@ -250,7 +259,15 @@ pub fn check(request: &Request, rules: &Rules) -> Result<(), String> {
             subject,
             body,
             caller_terminal,
-        } => crate::teammate::check_send(terminal, caller_terminal, subject, body).map(|_| ()),
+            kind,
+        } => crate::teammate::check_send(
+            terminal.as_deref(),
+            caller_terminal,
+            subject,
+            body,
+            kind.as_deref(),
+        )
+        .map(|_| ()),
         Request::TeammateCheck { caller_terminal } => {
             crate::orca_preview::check_terminal(caller_terminal)
         }
@@ -695,12 +712,23 @@ pub fn start(app: AppHandle, dir: PathBuf) {
                         .await,
                     );
                 }
-                if let Request::ProjectGroupStart { group, prompt } = &request {
+                if let Request::ProjectGroupStart {
+                    group,
+                    prompt,
+                    caller_terminal,
+                } = &request
+                {
                     if let Err(e) = check(&request, &RULES) {
                         return ScreenAnswer::failed(e);
                     }
                     return group_start_answer(
-                        crate::teammate::start_group_here(dir, group.clone(), prompt.clone()).await,
+                        crate::teammate::start_group_here(
+                            dir,
+                            group.clone(),
+                            prompt.clone(),
+                            caller_terminal.clone(),
+                        )
+                        .await,
                     );
                 }
                 if let Request::TeammateStop { terminal } = &request {
@@ -714,6 +742,7 @@ pub fn start(app: AppHandle, dir: PathBuf) {
                     subject,
                     body,
                     caller_terminal,
+                    kind,
                 } = &request
                 {
                     return match crate::teammate::send_here(
@@ -721,10 +750,15 @@ pub fn start(app: AppHandle, dir: PathBuf) {
                         caller_terminal.clone(),
                         subject.clone(),
                         body.clone(),
+                        kind.clone(),
                     )
                     .await
                     {
-                        Ok(()) => ScreenAnswer::done(),
+                        Ok(to) => ScreenAnswer {
+                            ok: true,
+                            fields: Some([(crate::teammate::TERMINAL_FIELD.to_owned(), to)].into()),
+                            error: None,
+                        },
                         Err(e) => ScreenAnswer::failed(e),
                     };
                 }
@@ -1355,10 +1389,11 @@ mod tests {
 
     fn send(terminal: &str, subject: &str, body: &str, caller: &str) -> Request {
         Request::TeammateSend {
-            terminal: terminal.into(),
+            terminal: Some(terminal.into()),
             subject: subject.into(),
             body: body.into(),
             caller_terminal: caller.into(),
+            kind: None,
         }
     }
 
@@ -1380,10 +1415,34 @@ mod tests {
         for bad in [
             r#"{"op":"teammate_send","terminal":"term_a","subject":"s","body":"b"}"#,
             r#"{"op":"teammate_send","terminal":"term_a","subject":"s","caller_terminal":"term_me"}"#,
-            r#"{"op":"teammate_send","subject":"s","body":"b","caller_terminal":"term_me"}"#,
             r#"{"op":"teammate_send","terminal":"term_a","subject":"s","body":"b","caller_terminal":"term_me","environment":"pc"}"#,
         ] {
             assert!(parse(bad).is_err(), "{bad}");
+        }
+        // The terminal (the leader, when it is left out) and the type are optional, and the type is written as `type` (#2029).
+        let leader = r#"{"op":"teammate_send","subject":"s","body":"b","caller_terminal":"term_me","type":"worker_done"}"#;
+        let parsed = parse(leader).unwrap();
+        assert_eq!(
+            parsed,
+            Request::TeammateSend {
+                terminal: None,
+                subject: "s".into(),
+                body: "b".into(),
+                caller_terminal: "term_me".into(),
+                kind: Some("worker_done".into()),
+            }
+        );
+        assert_eq!(serde_json::to_string(&parsed).unwrap(), leader);
+        assert!(check(&parsed, &LISTED).is_ok());
+        for bad_type in ["handoff", "", "Question"] {
+            let bad = Request::TeammateSend {
+                terminal: Some("term_a".into()),
+                subject: "s".into(),
+                body: "b".into(),
+                caller_terminal: "term_me".into(),
+                kind: Some(bad_type.into()),
+            };
+            assert!(check(&bad, &LISTED).is_err(), "{bad_type:?}");
         }
         assert!(check(&send("term_a", "s", "b", "term_me"), &LISTED).is_ok());
         for bad in [
@@ -1454,6 +1513,7 @@ mod tests {
         Request::ProjectGroupStart {
             group: group.into(),
             prompt: prompt.into(),
+            caller_terminal: None,
         }
     }
 
@@ -1471,6 +1531,15 @@ mod tests {
             assert!(parse(bad).is_err(), "{bad}");
         }
         assert!(check(&group_start("g", "p"), &LISTED).is_ok());
+        // The calling terminal (the leader of the teammates) is the one more field it may carry (#2029).
+        let led =
+            r#"{"op":"project_group_start","group":"g","prompt":"p","caller_terminal":"term_me"}"#;
+        let parsed = parse(led).unwrap();
+        assert!(matches!(
+            &parsed,
+            Request::ProjectGroupStart { caller_terminal: Some(t), .. } if t == "term_me"
+        ));
+        assert_eq!(serde_json::to_string(&parsed).unwrap(), led);
         for bad in [
             group_start("", "p"),
             group_start("g", " \n"),

@@ -1,7 +1,7 @@
 //! A-59 (#1939): a Claude Code starts a teammate in a project of this Mac (`teammate_start` of `tsunagiai-mcp`).
 //!
 //! The tool asks the app through `screen-bridge.sock` (`Request::TeammateStart`), and the app checks the request here (`check`) and starts Claude in the project with `orca::launch_teammate`: the same launch as the plus of the work pane (A-16), with the first instruction `prompt` and the session name `name` (`claude -n`), so that the session shows as a tab of the development screen and the Claude Codes of this Mac find it with `ListAgents` and `SendMessage` (A-59).
-//! The talk between the sessions is Claude Code's own; the app only starts the session. An Antigravity teammate (#2002, `agent` of the request) is started with `orca::launch_agent_teammate` in a project of this Mac only; `ListAgents` does not list it, so the app records its terminal and agent (`Started::agent_of`) for the talk that reaches it through that terminal. `check` and `start` are apart so that the launch of a saved environment's project (#1940) and of a group (#1941) call them too.
+//! The talk between the sessions is Claude Code's own; the app only starts the session. An Antigravity teammate (#2002, `agent` of the request) is started with `orca::launch_agent_teammate` in a project of this Mac only; `ListAgents` does not list it, so the app records its terminal (`Started`) for the talk that reaches it through that terminal (`teammate_send`, which reaches a Claude teammate and the leader of a teammate too, #2029). `check` and `start` are apart so that the launch of a saved environment's project (#1940) and of a group (#1941) call them too.
 //!
 //! A group (#1941): `project_group_start` starts a teammate in each project of a group (A-58) where no Claude session runs in the list of Orca (`start_group`); the choice of the projects and their names are pure functions (`start_projects`, `unique_names`), the same request goes through `screen-bridge.sock` (`Request::ProjectGroupStart`) or, from a saved environment's PC, the push `project_group.start` (`GroupStartPush`).
 //!
@@ -241,8 +241,12 @@ pub fn check(project: &str, prompt: &str, name: Option<&str>) -> Result<Checked,
     })
 }
 
-/// Starts the teammate in `environment` (`None`: this Mac): the project must be one that Orca lists there, and nothing is started when it is not. Call it in a thread of `orca::blocking`.
-pub fn start(checked: &Checked, environment: Option<&str>) -> Result<Teammate, String> {
+/// Starts the teammate in `environment` (`None`: this Mac): the project must be one that Orca lists there, and nothing is started when it is not. `leader` is the terminal of the session that asked for it (`ORCA_TERMINAL_HANDLE`), recorded with the teammate (#2029). Call it in a thread of `orca::blocking`.
+pub fn start(
+    checked: &Checked,
+    environment: Option<&str>,
+    leader: Option<&str>,
+) -> Result<Teammate, String> {
     let launched = orca::launch_teammate(
         &checked.project,
         &checked.prompt,
@@ -255,21 +259,23 @@ pub fn start(checked: &Checked, environment: Option<&str>) -> Result<Teammate, S
         Agent::Claude,
         environment,
         launched,
+        leader,
     ))
 }
 
-/// Starts the teammate run by `agent`: Claude as `start` does, Antigravity (this Mac only, #2002) with `orca::launch_agent_teammate`, whose terminal is recorded with the agent, so that a later send may be limited to the teammates the app started. `environment` is refused for Antigravity, and nothing is started. Call it in a thread of `orca::blocking`.
+/// Starts the teammate run by `agent`: Claude as `start` does, Antigravity (this Mac only, #2002) with `orca::launch_agent_teammate`, whose terminal is recorded like a Claude teammate's, so that a later send may be limited to the teammates the app started. `environment` is refused for Antigravity, and nothing is started. Call it in a thread of `orca::blocking`.
 pub fn start_agent(
     checked: &Checked,
     agent: Agent,
     environment: Option<&str>,
+    leader: Option<&str>,
 ) -> Result<Teammate, String> {
     if agent == Agent::Claude {
-        return start(checked, environment);
+        return start(checked, environment, leader);
     }
     check_agent(Some(agent.id()), environment)?;
     let launched = orca::launch_agent_teammate(&checked.project, agent.id(), &checked.prompt)?;
-    let teammate = started_teammate(&STARTED, checked, agent, None, launched);
+    let teammate = started_teammate(&STARTED, checked, agent, None, launched, leader);
     if teammate.terminal.is_none() {
         return Err(NO_TERMINAL.to_owned());
     }
@@ -278,19 +284,21 @@ pub fn start_agent(
 
 const NO_TERMINAL: &str = "Orca が起動したターミナルを答えませんでした";
 
-/// The teammate that a launch made: its terminal is the handle Orca gave when that is a terminal handle (`orca_preview::check_terminal`), and the handle and the environment are put in `book`, so that `stop` may close it.
+/// The teammate that a launch made: its terminal is the handle Orca gave when that is a terminal handle (`orca_preview::check_terminal`), and the handle, the environment, the agent and the leader (the asking terminal, when that is a terminal handle) are put in `book`, so that `stop` may close it and `teammate_send` may reach it and its leader.
 fn started_teammate(
     book: &Started,
     checked: &Checked,
     agent: Agent,
     environment: Option<&str>,
     launched: orca::OrcaStarted,
+    leader: Option<&str>,
 ) -> Teammate {
     let terminal = launched
         .handle
         .filter(|handle| crate::orca_preview::check_terminal(handle).is_ok());
     if let Some(handle) = &terminal {
-        book.record(handle, environment, agent);
+        let leader = leader.filter(|l| crate::orca_preview::check_terminal(l).is_ok());
+        book.record(handle, environment, leader);
     }
     Teammate {
         agent,
@@ -301,25 +309,42 @@ fn started_teammate(
     }
 }
 
-/// The teammates this run of the app started (#1995): the terminal handle of each, the saved environment it runs in (`None`: this Mac) and the AI that runs it (#2002). It is in memory only, so a teammate of an earlier run is closed with the × of its tab.
+/// What the app keeps of a teammate it started: the saved environment it runs in (`None`: this Mac) and its leader, the terminal of the session that asked for it (#2029).
+struct Record {
+    environment: Option<String>,
+    leader: Option<String>,
+}
+
+/// The teammates this run of the app started (#1995): the terminal handle of each with its `Record`. It is in memory only, so a teammate of an earlier run is closed with the × of its tab.
 #[derive(Default)]
-pub struct Started(Mutex<HashMap<String, (Option<String>, Agent)>>);
+pub struct Started(Mutex<HashMap<String, Record>>);
 
 impl Started {
-    fn record(&self, terminal: &str, environment: Option<&str>, agent: Agent) {
-        self.0
-            .lock()
-            .unwrap()
-            .insert(terminal.to_owned(), (environment.map(str::to_owned), agent));
+    fn record(&self, terminal: &str, environment: Option<&str>, leader: Option<&str>) {
+        self.0.lock().unwrap().insert(
+            terminal.to_owned(),
+            Record {
+                environment: environment.map(str::to_owned),
+                leader: leader.map(str::to_owned),
+            },
+        );
     }
 
-    /// The AI of the teammate `terminal`, or `None` when the app did not start it (what a send to a teammate's terminal checks, #2003).
-    pub fn agent_of(&self, terminal: &str) -> Option<Agent> {
-        self.0
-            .lock()
-            .unwrap()
-            .get(terminal)
-            .map(|(_, agent)| *agent)
+    /// Where a message from `caller` goes (#2029): `terminal` when it is a teammate that the app started on this Mac or the leader of `caller`, and, when `terminal` is left out, the leader of `caller`. Anything else (a tab of the owner's, a teammate of an earlier run, a closed teammate, a teammate of a saved environment, a caller that has no leader) is refused.
+    fn route(&self, terminal: Option<&str>, caller: &str) -> Result<String, String> {
+        let book = self.0.lock().unwrap();
+        let leader = book.get(caller).and_then(|r| r.leader.clone());
+        match terminal {
+            None => leader.ok_or_else(|| NO_LEADER.to_owned()),
+            Some(terminal) => {
+                let teammate = book.get(terminal).is_some_and(|r| r.environment.is_none());
+                if teammate || leader.as_deref() == Some(terminal) {
+                    Ok(terminal.to_owned())
+                } else {
+                    Err(NOT_STARTED_SEND.to_owned())
+                }
+            }
+        }
     }
 
     /// The environment of the teammate `terminal`, or the refusal when the app did not start it.
@@ -328,7 +353,7 @@ impl Started {
             .lock()
             .unwrap()
             .get(terminal)
-            .map(|(environment, _)| environment.clone())
+            .map(|r| r.environment.clone())
             .ok_or_else(|| NOT_STARTED.to_owned())
     }
 
@@ -471,8 +496,11 @@ pub async fn start_here(
     let checked = check(project, prompt, name)?;
     let agent = check_agent(agent, environment)?;
     let environment = environment.map(str::to_owned);
-    let teammate =
-        orca::blocking(move || start_agent(&checked, agent, environment.as_deref())).await??;
+    let leader = caller_terminal.map(str::to_owned);
+    let teammate = orca::blocking(move || {
+        start_agent(&checked, agent, environment.as_deref(), leader.as_deref())
+    })
+    .await??;
     emit_started(app, &teammate, caller_terminal);
     Ok(teammate)
 }
@@ -500,9 +528,15 @@ pub async fn answer_push(
 ) -> Result<Value, String> {
     let app = app.clone();
     orca::blocking(move || {
-        answer_with(&environment, &push, start, |payload| {
-            let _ = tauri::Emitter::emit(&app, STARTED_EVENT, payload);
-        })
+        let leader = push.caller_terminal.clone();
+        answer_with(
+            &environment,
+            &push,
+            |checked, environment| start(checked, environment, leader.as_deref()),
+            |payload| {
+                let _ = tauri::Emitter::emit(&app, STARTED_EVENT, payload);
+            },
+        )
     })
     .await?
 }
@@ -515,9 +549,42 @@ pub const SUBJECT_LIMIT: usize = 200;
 pub const MESSAGE_BODY_LIMIT: usize = 20_000;
 const BODY_CUT: &str = "…（長いので、ここで切りました）";
 const NOT_STARTED_SEND: &str =
-    "このターミナルは、つなぎAIが立ち上げたチームメイトではないので、送りません";
-const CLAUDE_BY_SEND_MESSAGE: &str =
-    "このターミナルは Claude のチームメイトです。SendMessage で名前に送ってください";
+    "このターミナルは、この Mac でつなぎAIが立ち上げたチームメイトでも、あなたを立ち上げたリーダーでもないので、送りません";
+const NO_LEADER: &str =
+    "あなたはつなぎAIが立ち上げたチームメイトではない（立ち上げを頼んだ端末が分からない）ので、送り先の terminal を指定してください";
+
+/// The type of a message (A-59, #2029): what Orca records as `orca orchestration send --type`. `question` is the default, and `worker_done` also tells Orca the work succeeded (`--outcome succeeded`, which Orca asks of it).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MessageType {
+    #[default]
+    Question,
+    WorkerDone,
+    Status,
+}
+
+impl MessageType {
+    /// The name `orca orchestration send --type` takes.
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Question => "question",
+            Self::WorkerDone => "worker_done",
+            Self::Status => "status",
+        }
+    }
+
+    /// The type that `id` names (`None`: `question`), or why it names none.
+    pub fn of_id(id: Option<&str>) -> Result<Self, String> {
+        match id {
+            None | Some("question") => Ok(Self::Question),
+            Some("worker_done") => Ok(Self::WorkerDone),
+            Some("status") => Ok(Self::Status),
+            Some(_) => {
+                Err("type は question、worker_done、status のどれかにしてください".to_owned())
+            }
+        }
+    }
+}
 
 /// A message that Orca delivered to the caller (`orca orchestration check`): what `teammate_check` answers. Everything in it is what the sender wrote, so it is data.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -546,50 +613,58 @@ pub fn check_message(subject: &str, body: &str) -> Result<(String, String), Stri
     Ok((subject, body))
 }
 
-/// The checks of a send before the app's record is asked: both handles are terminal handles, and the message passes `check_message`.
+/// The checks of a send before the app's record is asked: the handles (`terminal`, when given) are terminal handles, the message passes `check_message`, and the type is one of `MessageType`.
 pub fn check_send(
-    terminal: &str,
+    terminal: Option<&str>,
     caller: &str,
     subject: &str,
     body: &str,
-) -> Result<(String, String), String> {
-    crate::orca_preview::check_terminal(terminal)?;
+    kind: Option<&str>,
+) -> Result<(String, String, MessageType), String> {
+    if let Some(terminal) = terminal {
+        crate::orca_preview::check_terminal(terminal)?;
+    }
     crate::orca_preview::check_terminal(caller)?;
-    check_message(subject, body)
+    let kind = MessageType::of_id(kind)?;
+    let (subject, body) = check_message(subject, body)?;
+    Ok((subject, body, kind))
 }
 
-/// Sends the message with `send(to, from, subject, body)` when `terminal` is the terminal of an Antigravity teammate that `book` holds, and nothing otherwise: a handle that the app did not start (a tab of the owner's, a teammate of an earlier run, a closed teammate) is refused, and so is a Claude teammate's, which `SendMessage` reaches.
+/// Sends the message with `send(to, from, subject, body, type)` to where `Started::route` says (a teammate that the app started on this Mac, or the leader of the caller; with no `terminal`, the leader), and nothing otherwise. It gives back the terminal it went to.
 fn send_checked(
     book: &Started,
-    terminal: &str,
+    terminal: Option<&str>,
     caller: &str,
     subject: &str,
     body: &str,
-    send: impl FnOnce(&str, &str, &str, &str) -> Result<(), String>,
-) -> Result<(), String> {
-    let (subject, body) = check_send(terminal, caller, subject, body)?;
-    match book.agent_of(terminal) {
-        Some(Agent::Antigravity) => send(terminal, caller, &subject, &body),
-        Some(Agent::Claude) => Err(CLAUDE_BY_SEND_MESSAGE.to_owned()),
-        None => Err(NOT_STARTED_SEND.to_owned()),
-    }
+    kind: Option<&str>,
+    send: impl FnOnce(&str, &str, &str, &str, MessageType) -> Result<(), String>,
+) -> Result<String, String> {
+    let (subject, body, kind) = check_send(terminal, caller, subject, body, kind)?;
+    let to = book.route(terminal, caller)?;
+    send(&to, caller, &subject, &body, kind)?;
+    Ok(to)
 }
 
-/// What the app does with a request of the socket to send a message to an Antigravity teammate of this Mac (A-59, #2003).
+/// What the app does with a request of the socket to send a message to a teammate of this Mac or to the leader of the caller (A-59, #2003, #2029): it gives back the terminal the message went to.
 pub async fn send_here(
-    terminal: String,
+    terminal: Option<String>,
     caller: String,
     subject: String,
     body: String,
-) -> Result<(), String> {
+    kind: Option<String>,
+) -> Result<String, String> {
     orca::blocking(move || {
         send_checked(
             &STARTED,
-            &terminal,
+            terminal.as_deref(),
             &caller,
             &subject,
             &body,
-            orca::orchestration_send,
+            kind.as_deref(),
+            |to, from, subject, body, kind| {
+                orca::orchestration_send(to, from, subject, body, kind.id())
+            },
         )
     })
     .await?
@@ -698,12 +773,14 @@ impl GroupStart {
     }
 }
 
-/// What the PC of a saved environment asks of the app (`project_group.start`): the group and the first instruction. The projects are those of that PC in the group, which the app takes from the connection's environment (a request that names one is refused).
+/// What the PC of a saved environment asks of the app (`project_group.start`): the group, the first instruction and the optional calling terminal handle (`ORCA_TERMINAL_HANDLE`, the leader of the teammates, #2029). The projects are those of that PC in the group, which the app takes from the connection's environment (a request that names one is refused).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GroupStartPush {
     pub group: String,
     pub prompt: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caller_terminal: Option<String>,
 }
 
 impl GroupStartPush {
@@ -806,6 +883,7 @@ pub fn start_group(
     caller: Caller,
     group: &str,
     prompt: &str,
+    leader: Option<&str>,
 ) -> Result<GroupStart, String> {
     let (group, prompt) = check_group(group, prompt)?;
     let projects = project_groups::group_projects(dir, caller, &group)?;
@@ -826,19 +904,28 @@ pub fn start_group(
         },
         |checked, environment| {
             in_time()?;
-            start(checked, environment)
+            start(checked, environment, leader)
         },
     ))
 }
 
-/// What the app does with a request of the socket: the group of every place, as the owner sees it on this Mac.
+/// What the app does with a request of the socket: the group of every place, as the owner sees it on this Mac. `leader` is the calling terminal (`ORCA_TERMINAL_HANDLE`), recorded with each teammate.
 pub async fn start_group_here(
     dir: PathBuf,
     group: String,
     prompt: String,
+    leader: Option<String>,
 ) -> Result<GroupStart, String> {
-    orca::blocking(move || start_group(&dir, Caller::This { environment: None }, &group, &prompt))
-        .await?
+    orca::blocking(move || {
+        start_group(
+            &dir,
+            Caller::This { environment: None },
+            &group,
+            &prompt,
+            leader.as_deref(),
+        )
+    })
+    .await?
 }
 
 /// What the app answers a push of `project_group.start` that came through the connection of `environment`: the projects of that PC in the group only, and the start as the value.
@@ -847,9 +934,17 @@ pub async fn answer_group_push(
     environment: String,
     push: GroupStartPush,
 ) -> Result<Value, String> {
-    orca::blocking(move || start_group(&dir, Caller::Pc(&environment), &push.group, &push.prompt))
-        .await?
-        .map(|started| json!(started))
+    orca::blocking(move || {
+        start_group(
+            &dir,
+            Caller::Pc(&environment),
+            &push.group,
+            &push.prompt,
+            push.caller_terminal.as_deref(),
+        )
+    })
+    .await?
+    .map(|started| json!(started))
 }
 
 #[cfg(test)]
@@ -1144,7 +1239,7 @@ mod tests {
     fn an_antigravity_start_in_an_environment_is_refused_before_orca_is_asked() {
         // No Orca runs here: the refusal is the one of the check, not a failed launch.
         assert_eq!(
-            start_agent(&checked("/srv/a"), Agent::Antigravity, Some("pc-a")).map(|_| ()),
+            start_agent(&checked("/srv/a"), Agent::Antigravity, Some("pc-a"), None).map(|_| ()),
             Err(ANTIGRAVITY_HERE_ONLY.to_owned())
         );
     }
@@ -1158,6 +1253,7 @@ mod tests {
             Agent::Antigravity,
             None,
             launched(Some("term_ag")),
+            None,
         );
         assert_eq!(mate.agent, Agent::Antigravity);
         assert_eq!(mate.terminal.as_deref(), Some("term_ag"));
@@ -1167,14 +1263,13 @@ mod tests {
         assert_eq!(Teammate::of_fields(&fields), Ok(mate.clone()));
         assert_eq!(json!(mate)["agent"], "antigravity");
         assert_eq!(Teammate::of_value(json!(mate.clone())), Ok(mate));
-        // The record tells the agents apart, and a handle the app did not start has none.
-        book.record("term_cl", None, Agent::Claude);
-        assert_eq!(book.agent_of("term_ag"), Some(Agent::Antigravity));
-        assert_eq!(book.agent_of("term_cl"), Some(Agent::Claude));
-        assert_eq!(book.agent_of("term_other"), None);
-        // It is closed like any teammate of the app.
+        // It is reached like any teammate of the app, and closed like one.
+        assert_eq!(
+            book.route(Some("term_ag"), "term_me"),
+            Ok("term_ag".to_owned())
+        );
         assert_eq!(stop_with(&book, "term_ag", |_, _| Ok(())), Ok(()));
-        assert_eq!(book.agent_of("term_ag"), None);
+        assert!(book.route(Some("term_ag"), "term_me").is_err());
     }
 
     #[test]
@@ -1366,11 +1461,24 @@ mod tests {
         let request = GroupStartPush {
             group: "g".into(),
             prompt: "p".into(),
+            caller_terminal: None,
         };
         let carried = request.to_push();
         assert_eq!(carried.method, GROUP_PUSH_METHOD);
         assert_eq!(carried.params, json!({"group": "g", "prompt": "p"}));
         assert_eq!(GroupStartPush::of_push(&carried), Some(Ok(request)));
+        // The calling terminal (the leader of the teammates) is the one more field it may carry (#2029).
+        let led = GroupStartPush {
+            group: "g".into(),
+            prompt: "p".into(),
+            caller_terminal: Some("term_lead".into()),
+        };
+        let carried = led.to_push();
+        assert_eq!(
+            carried.params,
+            json!({"group": "g", "prompt": "p", "caller_terminal": "term_lead"})
+        );
+        assert_eq!(GroupStartPush::of_push(&carried), Some(Ok(led)));
         let other = PushRequest {
             method: PUSH_METHOD.to_owned(),
             params: json!({"project": "/w/a", "prompt": "p"}),
@@ -1446,6 +1554,7 @@ mod tests {
             Agent::Claude,
             None,
             launched(Some("term_a")),
+            None,
         );
         assert_eq!(here.terminal.as_deref(), Some("term_a"));
         assert_eq!(here.to_fields()[TERMINAL_FIELD], "term_a");
@@ -1455,6 +1564,7 @@ mod tests {
             Agent::Claude,
             Some("pc-a"),
             launched(Some("term_b")),
+            None,
         );
         assert_eq!(there.terminal.as_deref(), Some("term_b"));
         assert_eq!(book.environment_of("term_a"), Ok(None));
@@ -1467,6 +1577,7 @@ mod tests {
                 Agent::Claude,
                 None,
                 launched(handle),
+                None,
             );
             assert_eq!(none.terminal, None, "{handle:?}");
             assert!(!none.to_fields().contains_key(TERMINAL_FIELD));
@@ -1477,8 +1588,8 @@ mod tests {
     #[test]
     fn only_a_teammate_the_app_started_is_closed_and_in_its_own_environment() {
         let book = Started::default();
-        book.record("term_here", None, Agent::Claude);
-        book.record("term_pc", Some("pc-a"), Agent::Claude);
+        book.record("term_here", None, None);
+        book.record("term_pc", Some("pc-a"), None);
         let closed = std::cell::RefCell::new(Vec::new());
         let close = |terminal: &str, environment: Option<&str>| {
             closed
@@ -1512,7 +1623,7 @@ mod tests {
     #[test]
     fn a_close_that_fails_keeps_the_record_so_that_it_can_be_tried_again() {
         let book = Started::default();
-        book.record("term_a", None, Agent::Claude);
+        book.record("term_a", None, None);
         let failed = stop_with(&book, "term_a", |_, _| {
             Err("Orca が動いていません".to_owned())
         });
@@ -1550,68 +1661,162 @@ mod tests {
         assert!(check_message("s", "").unwrap_err().contains("本文"));
     }
 
+    type Sent = Vec<[String; 5]>;
+
     fn sent_by(
         book: &Started,
-        terminal: &str,
+        terminal: Option<&str>,
         caller: &str,
-    ) -> (Result<(), String>, Vec<[String; 4]>) {
+        kind: Option<&str>,
+    ) -> (Result<String, String>, Sent) {
         let sent = std::cell::RefCell::new(Vec::new());
-        let result = send_checked(book, terminal, caller, " hi ", "body", |to, from, s, b| {
-            sent.borrow_mut()
-                .push([to.to_owned(), from.to_owned(), s.to_owned(), b.to_owned()]);
-            Ok(())
-        });
+        let result = send_checked(
+            book,
+            terminal,
+            caller,
+            " hi ",
+            "body",
+            kind,
+            |to, from, s, b, k| {
+                sent.borrow_mut().push([
+                    to.to_owned(),
+                    from.to_owned(),
+                    s.to_owned(),
+                    b.to_owned(),
+                    k.id().to_owned(),
+                ]);
+                Ok(())
+            },
+        );
         (result, sent.into_inner())
     }
 
+    fn row(to: &str, from: &str, kind: &str) -> [String; 5] {
+        [to, from, "hi", "body", kind].map(str::to_owned)
+    }
+
     #[test]
-    fn a_message_goes_only_to_an_antigravity_teammate_that_the_app_started() {
+    fn a_message_goes_to_a_claude_or_an_antigravity_teammate_of_this_mac_and_to_no_other_terminal()
+    {
         let book = Started::default();
-        book.record("term_agy", None, Agent::Antigravity);
-        book.record("term_claude", None, Agent::Claude);
-        let (result, sent) = sent_by(&book, "term_agy", "term_me");
-        assert_eq!(result, Ok(()));
-        assert_eq!(
-            sent,
-            [[
-                "term_agy".to_owned(),
-                "term_me".to_owned(),
-                "hi".to_owned(),
-                "body".to_owned()
-            ]]
-        );
-        // A tab of the owner's, a Claude teammate and handles of a wrong form are refused, and nothing is sent.
-        let (other, sent) = sent_by(&book, "term_other", "term_me");
-        assert_eq!(other, Err(NOT_STARTED_SEND.to_owned()));
-        assert!(sent.is_empty());
-        let (claude, sent) = sent_by(&book, "term_claude", "term_me");
-        assert_eq!(claude, Err(CLAUDE_BY_SEND_MESSAGE.to_owned()));
-        assert!(sent.is_empty());
+        book.record("term_agy", None, None);
+        book.record("term_claude", None, None);
+        book.record("term_pc", Some("pc-a"), None);
+        for to in ["term_agy", "term_claude"] {
+            let (result, sent) = sent_by(&book, Some(to), "term_me", None);
+            assert_eq!(result, Ok(to.to_owned()));
+            assert_eq!(sent, [row(to, "term_me", "question")]);
+        }
+        // A tab of the owner's, a teammate of a saved environment (its handle is of another PC's Orca) and handles of a wrong form are refused, and nothing is sent.
+        for to in ["term_other", "term_pc"] {
+            let (other, sent) = sent_by(&book, Some(to), "term_me", None);
+            assert_eq!(other, Err(NOT_STARTED_SEND.to_owned()), "{to}");
+            assert!(sent.is_empty());
+        }
         for (terminal, caller) in [
-            ("--json", "term_me"),
-            ("term_agy", "me"),
-            ("term_agy", ""),
-            ("", "term_me"),
+            (Some("--json"), "term_me"),
+            (Some("term_agy"), "me"),
+            (Some("term_agy"), ""),
+            (Some(""), "term_me"),
+            (None, "me"),
         ] {
-            let (result, sent) = sent_by(&book, terminal, caller);
+            let (result, sent) = sent_by(&book, terminal, caller, None);
             assert!(result.is_err(), "{terminal:?} {caller:?}");
             assert!(sent.is_empty());
         }
         // A bad message is refused before the record is read, and a send that fails is the error.
-        let bad = send_checked(&book, "term_agy", "term_me", "", "b", |_, _, _, _| Ok(()));
+        let ok = |_: &str, _: &str, _: &str, _: &str, _: MessageType| Ok(());
+        let bad = send_checked(&book, Some("term_agy"), "term_me", "", "b", None, ok);
         assert!(bad.unwrap_err().contains("件名"));
-        let failed = send_checked(&book, "term_agy", "term_me", "s", "b", |_, _, _, _| {
-            Err("Orca が動いていません".to_owned())
-        });
+        let failed = send_checked(
+            &book,
+            Some("term_agy"),
+            "term_me",
+            "s",
+            "b",
+            None,
+            |_, _, _, _, _| Err("Orca が動いていません".to_owned()),
+        );
         assert_eq!(failed, Err("Orca が動いていません".to_owned()));
+    }
+
+    #[test]
+    fn a_teammate_reaches_its_leader_by_name_or_by_leaving_the_terminal_out() {
+        let book = Started::default();
+        let mate = started_teammate(
+            &book,
+            &checked("/w/a"),
+            Agent::Claude,
+            None,
+            launched(Some("term_mate")),
+            Some("term_lead"),
+        );
+        assert_eq!(mate.terminal.as_deref(), Some("term_mate"));
+        // The leader is not a teammate of the app, and is reached only by the session it started.
+        let (left_out, sent) = sent_by(&book, None, "term_mate", Some("worker_done"));
+        assert_eq!(left_out, Ok("term_lead".to_owned()));
+        assert_eq!(sent, [row("term_lead", "term_mate", "worker_done")]);
+        let (named, sent) = sent_by(&book, Some("term_lead"), "term_mate", Some("status"));
+        assert_eq!(named, Ok("term_lead".to_owned()));
+        assert_eq!(sent, [row("term_lead", "term_mate", "status")]);
+        let (stranger, sent) = sent_by(&book, Some("term_lead"), "term_other", None);
+        assert_eq!(stranger, Err(NOT_STARTED_SEND.to_owned()));
+        assert!(sent.is_empty());
+        // A caller that the app did not start as a teammate has no leader to leave the terminal out for.
+        let (no_leader, sent) = sent_by(&book, None, "term_other", None);
+        assert_eq!(no_leader, Err(NO_LEADER.to_owned()));
+        assert!(sent.is_empty());
+        // A teammate that was started with no leader (the caller was unknown, or its handle was of a wrong form) has none either.
+        for leader in [None, Some("bad"), Some("term_")] {
+            started_teammate(
+                &book,
+                &checked("/w/b"),
+                Agent::Antigravity,
+                None,
+                launched(Some("term_free")),
+                leader,
+            );
+            let (result, sent) = sent_by(&book, None, "term_free", None);
+            assert_eq!(result, Err(NO_LEADER.to_owned()), "{leader:?}");
+            assert!(sent.is_empty());
+        }
+        // The leader of a group start is recorded too, and the leader stays reachable after the teammate is closed only through the teammate's own record: a closed teammate has none.
+        assert_eq!(stop_with(&book, "term_mate", |_, _| Ok(())), Ok(()));
+        let (closed, sent) = sent_by(&book, None, "term_mate", None);
+        assert_eq!(closed, Err(NO_LEADER.to_owned()));
+        assert!(sent.is_empty());
+    }
+
+    #[test]
+    fn the_type_of_a_message_is_question_by_default_and_one_of_three() {
+        let book = Started::default();
+        book.record("term_agy", None, None);
+        for (given, sent_as) in [
+            (None, "question"),
+            (Some("question"), "question"),
+            (Some("worker_done"), "worker_done"),
+            (Some("status"), "status"),
+        ] {
+            let (result, sent) = sent_by(&book, Some("term_agy"), "term_me", given);
+            assert!(result.is_ok(), "{given:?}");
+            assert_eq!(sent, [row("term_agy", "term_me", sent_as)]);
+        }
+        // A type that Orca knows but A-59 does not offer, or any other word, is refused before the record is read, and nothing is sent.
+        for bad in ["handoff", "dispatch", "Question", "", "status --x"] {
+            let (result, sent) = sent_by(&book, Some("term_agy"), "term_me", Some(bad));
+            assert!(result.unwrap_err().contains("type"), "{bad:?}");
+            assert!(sent.is_empty());
+        }
+        assert_eq!(MessageType::of_id(None), Ok(MessageType::Question));
+        assert_eq!(MessageType::WorkerDone.id(), "worker_done");
     }
 
     #[test]
     fn a_closed_teammate_is_no_longer_reached() {
         let book = Started::default();
-        book.record("term_agy", None, Agent::Antigravity);
+        book.record("term_agy", None, None);
         assert_eq!(stop_with(&book, "term_agy", |_, _| Ok(())), Ok(()));
-        let (result, sent) = sent_by(&book, "term_agy", "term_me");
+        let (result, sent) = sent_by(&book, Some("term_agy"), "term_me", None);
         assert_eq!(result, Err(NOT_STARTED_SEND.to_owned()));
         assert!(sent.is_empty());
     }
@@ -1709,9 +1914,9 @@ mod tests {
     #[test]
     fn a_push_closes_only_a_teammate_started_in_the_environment_of_its_connection() {
         let book = Started::default();
-        book.record("term_here", None, Agent::Claude);
-        book.record("term_a", Some("pc-a"), Agent::Claude);
-        book.record("term_b", Some("pc-b"), Agent::Claude);
+        book.record("term_here", None, None);
+        book.record("term_a", Some("pc-a"), None);
+        book.record("term_b", Some("pc-b"), None);
         let closed = std::cell::RefCell::new(Vec::new());
         let close = |terminal: &str, environment: Option<&str>| {
             closed
@@ -1748,7 +1953,7 @@ mod tests {
     #[test]
     fn a_close_by_push_that_fails_keeps_the_record() {
         let book = Started::default();
-        book.record("term_a", Some("pc-a"), Agent::Claude);
+        book.record("term_a", Some("pc-a"), None);
         let failed = stop_for_with(&book, "pc-a", "term_a", |_, _| {
             Err("Orca が動いていません".to_owned())
         });

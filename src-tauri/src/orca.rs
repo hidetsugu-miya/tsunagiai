@@ -1509,12 +1509,17 @@ fn agent_launch_args_with(
     with_environment(args, environment)
 }
 
-/// The message of A-59 (#2003) from the terminal `from` to the terminal `to` of this Mac: `orca orchestration send --type question`, the body read from standard input (`--body-file -`, so it is in no argument and no shell reads it). The subject is joined to its flag (`--subject={subject}`), so one that begins with `-` is not read as an option.
-fn orchestration_send_args(to: &str, from: &str, subject: &str) -> Vec<String> {
+/// The types of a message of A-59 (#2029) that `orca orchestration send --type` takes here.
+const MESSAGE_TYPES: [&str; 3] = ["question", "worker_done", "status"];
+
+/// The message of A-59 (#2003) from the terminal `from` to the terminal `to` of this Mac: `orca orchestration send --type {kind}` (#2029; `worker_done` adds `--outcome succeeded`, which Orca asks of it), the body read from standard input (`--body-file -`, so it is in no argument and no shell reads it). The subject is joined to its flag (`--subject={subject}`), so one that begins with `-` is not read as an option.
+fn orchestration_send_args(to: &str, from: &str, subject: &str, kind: &str) -> Vec<String> {
     let mut args = args_of(&["orchestration", "send", "--to", to, "--from", from]);
+    args.extend(["--type".into(), kind.into()]);
+    if kind == "worker_done" {
+        args.extend(["--outcome".into(), "succeeded".into()]);
+    }
     args.extend([
-        "--type".into(),
-        "question".into(),
         format!("--subject={subject}"),
         "--body-file".into(),
         "-".into(),
@@ -2157,17 +2162,23 @@ pub(crate) fn launch_agent_teammate(
     Ok(started)
 }
 
-/// Sends `body` with `subject` from the terminal `from` (the caller's) to the terminal `to` of this Mac (A-59, #2003), once: a second run after a lost reply would send it twice. The handles were checked by the caller (`teammate`), and are checked again. Call it in a thread of `blocking`.
+/// Sends `body` with `subject` and the type `kind` (one of `MESSAGE_TYPES`) from the terminal `from` (the caller's) to the terminal `to` of this Mac (A-59, #2003, #2029), once: a second run after a lost reply would send it twice. The handles were checked by the caller (`teammate`), and are checked again. Call it in a thread of `blocking`.
 pub(crate) fn orchestration_send(
     to: &str,
     from: &str,
     subject: &str,
     body: &str,
+    kind: &str,
 ) -> Result<(), String> {
     check_handle(to)?;
     check_handle(from)?;
+    if !MESSAGE_TYPES.contains(&kind) {
+        return Err(
+            "メッセージの type は question、worker_done、status のどれかにしてください".into(),
+        );
+    }
     let out = run_with_stdin(
-        &orchestration_send_args(to, from, subject),
+        &orchestration_send_args(to, from, subject, kind),
         Some(body.as_bytes()),
         WRITE_TIMEOUT,
     )
@@ -7024,7 +7035,7 @@ mod tests {
     #[test]
     fn a_message_is_sent_with_its_subject_as_one_word_and_its_body_from_stdin() {
         assert_eq!(
-            orchestration_send_args("term_to", "term_from", "hello"),
+            orchestration_send_args("term_to", "term_from", "hello", "question"),
             [
                 "orchestration",
                 "send",
@@ -7041,9 +7052,19 @@ mod tests {
             ]
         );
         // A subject that looks like an option, or holds shell words, stays inside its one argument, and no body is in the arguments.
-        let args = orchestration_send_args("term_to", "term_from", "--json; $(x) 'y'");
+        let args = orchestration_send_args("term_to", "term_from", "--json; $(x) 'y'", "question");
         assert_eq!(args[8], "--subject=--json; $(x) 'y'");
         assert_eq!(args.len(), 12);
+        // A `worker_done` carries the outcome that Orca asks of it, and a `status` only its type.
+        let done = orchestration_send_args("term_to", "term_from", "s", "worker_done");
+        assert_eq!(
+            done[6..10],
+            ["--type", "worker_done", "--outcome", "succeeded"]
+        );
+        assert_eq!(done.len(), 14);
+        let status = orchestration_send_args("term_to", "term_from", "s", "status");
+        assert_eq!(status[6..8], ["--type", "status"]);
+        assert!(!status.iter().any(|a| a == "--outcome"));
         assert_eq!(
             orchestration_check_args("term_me"),
             ["orchestration", "check", "--terminal", "term_me", "--json"]
@@ -7052,8 +7073,12 @@ mod tests {
 
     #[test]
     fn a_message_with_a_wrong_handle_is_refused_before_it_asks_orca() {
-        assert!(orchestration_send("--json", "term_from", "s", "b").is_err());
-        assert!(orchestration_send("term_to", "x y", "s", "b").is_err());
+        assert!(orchestration_send("--json", "term_from", "s", "b", "question").is_err());
+        assert!(orchestration_send("term_to", "x y", "s", "b", "question").is_err());
+        // A type that Orca would take but A-59 does not offer is refused too, and nothing is run.
+        for kind in ["handoff", "question --x", ""] {
+            assert!(orchestration_send("term_to", "term_from", "s", "b", kind).is_err());
+        }
         assert!(orchestration_check("not-a-handle").is_err());
     }
 
