@@ -3505,15 +3505,30 @@ describe("database: tree", () => {
         await browser.waitUntil(async () => (await candidates()).some((c) => c.label === "users"), { timeoutMsg: "the popup never came while typing" });
       });
 
-      it("goes on with the keywords when the tables cannot be read, shows no card, and asks again for the next field", async () => {
-        const command = await openQueryWithSchema(rejects("MySQL との接続が切れました"));
+      it("goes on with the keywords when the tables cannot be read and Rust still holds the connection, shows no card, and asks again for the next field", async () => {
+        await mock("database_connections", ["p1"]);
+        const command = await openQueryWithSchema(rejects("MySQL がエラーを返しました (1142): SELECT command denied"));
         expect(await waitForCalls(command)).toHaveLength(1);
+        await waitForCalls("database_connections");
         await typeAtEnd("sel");
         await completeUntil("SELECT");
         expect(await count(CARDS)).toBe(0);
+        await expect(dot("p1")).toHaveAttribute("data-state", "connected");
         await add().click();
         await waitForSqlEditor();
         expect(await waitForCalls(command, 2)).toHaveLength(2);
+      });
+
+      it("closes the tree of a connection that the read of the tables shows lost, with its query tabs, and says why on a card", async () => {
+        await mock("database_connections", []);
+        const command = await openQueryWithSchema(rejects(lost));
+        await waitForCalls(command);
+        await waitForCount('#database-side-feed [data-key^="p1/d/"]', 0);
+        await waitForCard(lost);
+        expect(await notes()).toEqual([]);
+        await expect(dot("p1")).toHaveAttribute("data-state", "closed");
+        expect(await count("#database-work > *")).toBe(0);
+        await expect($(strip)).not.toBeDisplayed();
       });
 
       it("reads the tables again after the connection was disconnected and opened again", async () => {

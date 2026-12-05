@@ -6,7 +6,7 @@
 import type { DatabaseFavorite } from "./bindings/DatabaseFavorite";
 import type { DatabaseProfileView } from "./bindings/DatabaseProfileView";
 import type { DatabaseScriptOutput } from "./bindings/DatabaseScriptOutput";
-import { dropSchemas } from "./database-schema.js";
+import { dropSchemas, onSchemaFailed } from "./database-schema.js";
 import { drawDatabaseSide, showScriptOutput, type Selected, type SideActions, type SideState } from "./database-side.js";
 import { $ } from "./dom.js";
 import { logError, showFailure } from "./error-card.js";
@@ -336,6 +336,8 @@ export function syncOrcaDatabase(shown: boolean) {
 
 export function initOrcaDatabase(handlers: Handlers) {
   hooks = handlers;
+  // A read of the tables for the completion failed (D-6): a connection that Rust closed with it closes its tree here as a read of a tab shows it lost.
+  onSchemaFailed((id, error) => void lostConnection(id, error));
   // Rust tells each line that the script of a connection writes while the connection opens (D-3). A line for a connection that is not opening here is dropped.
   window.__TAURI__.event.listen<DatabaseScriptOutput>("database-script-output", ({ payload }) => {
     const c = connections.get(payload.id);

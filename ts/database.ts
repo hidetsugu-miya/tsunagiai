@@ -7,7 +7,7 @@ import type { DatabaseScriptOutput } from "./bindings/DatabaseScriptOutput";
 import type { DatabaseSqlRun } from "./bindings/DatabaseSqlRun";
 import type { DatabaseTable } from "./bindings/DatabaseTable";
 import { changesOf, cellKey, emptyEdit, type EditState, markable, originalText } from "./database-edit.js";
-import { dropSchemas } from "./database-schema.js";
+import { dropSchemas, onSchemaFailed } from "./database-schema.js";
 import { drawDatabaseSide, showScriptOutput, type Selected, type SideActions, type SideState } from "./database-side.js";
 import { openDatabaseForm, syncDatabaseForm } from "./database-form.js";
 import { initDatabaseTerminal } from "./database-terminal.js";
@@ -256,6 +256,13 @@ async function dropClosed(): Promise<string[]> {
   }
   if (dropped.length > 0) draw();
   return dropped;
+}
+
+// A read of the tables for the completion failed (D-6): when Rust closed the connection with it (a timeout, a broken stream), its tree closes and says why, and its tabs close; when the connection is open, nothing is shown.
+async function schemaFailed(id: string, error: string) {
+  if (!(await dropClosed()).includes(id)) return;
+  connections.set(id, { ...emptyConnection(), expanded: true, error });
+  draw();
 }
 
 // The save of the edit pane. Rust closes an edited connection, and the tabs of its tables go with it, so a save of a connection whose selected table has gathered changes asks first (D-10), under 保存, and answers false: nothing is saved and the edit pane stays with 保存 on again. When the owner agrees, the changes are dropped and the form is submitted again, and that save finds nothing to ask about.
@@ -794,6 +801,7 @@ export function showDatabase() {
 export function initDatabase() {
   setCopy(copyText);
   setCsvReport({ saved: (text) => toast(text), failed: (e) => showFailure("database", e) });
+  onSchemaFailed((id, error) => void schemaFailed(id, error));
   const add = $("database-add");
   add.innerHTML = PLUS_SVG;
   add.onclick = () => openDatabaseForm(null, save, test);
