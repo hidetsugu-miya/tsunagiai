@@ -1,6 +1,8 @@
 import { el, tag } from "./dom.js";
+import { periodMs } from "./e2e-timers.js";
 
 // Short notice at the bottom right; it fades after a few seconds.
+const TOAST_MS = 4000;
 let toastEl: HTMLElement;
 let toastTimer = 0;
 // A notice that no timer hides (the Orca start of A-16): it stays until its caller hides it, and shows again when a timed toast that took its place is gone.
@@ -50,7 +52,7 @@ export function toast(text: string, action?: { label: string; run: () => void })
   toastEl.hidden = false;
   timed = true;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(endTimed, 4000);
+  toastTimer = setTimeout(endTimed, periodMs("toast", TOAST_MS));
 }
 
 // A notice with a spinner (or none) that no timer hides: the caller hides it with `hideStay`. Called again with the same text, it changes nothing.

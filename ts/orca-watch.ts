@@ -3,6 +3,7 @@
 // What a change makes the screen read again is narrowed to what it names: the files and the differences of the paths it names (or under a folder it names), and the folders of the tree that hold a path it names and that were read (not one that the list marked as ignored). The changes of a worktree are read at most once in a second (`EVERY_MS`): those that come in between are read together after it.
 // A watch ends when nothing needs it (the screen or the window is hidden, no tab or tree shows the worktree, or its place no longer streams), and a watch that Orca ended is not made again until the worktree is wanted anew.
 import type { OrcaFilesEvent } from "./bindings/OrcaFilesEvent";
+import { periodMs } from "./e2e-timers.js";
 import { invoke } from "./ipc.js";
 import { diffWorktrees, rereadDiffs } from "./orca-diff.js";
 import { editorWorktrees, rereadEditors } from "./orca-editor.js";
@@ -86,7 +87,7 @@ function open(target: string | null, path: string) {
       for (const p of event.paths) watch.paths.add(p);
       for (const d of event.directories) watch.directories.add(d);
       if (watch.timer !== null) return;
-      const wait = watch.at + EVERY_MS - Date.now();
+      const wait = watch.at + periodMs("orcaWatch", EVERY_MS) - Date.now();
       if (wait <= 0) flush(watch);
       else
         watch.timer = window.setTimeout(() => {

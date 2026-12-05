@@ -9,6 +9,7 @@ import type { OrcaWorktree } from "./bindings/OrcaWorktree";
 import { getClaude, showModelSlot } from "./claude.js";
 import { createComposer } from "./composer.js";
 import { composing, isMac, tag } from "./dom.js";
+import { periodMs } from "./e2e-timers.js";
 import { CLOSE_SVG, ORCA_SVG, SLACK_SVG } from "./icons.js";
 import { type HandoffContext, type HandoffDestination, invoke } from "./ipc.js";
 import { type Attachment, drawStrip, listenForFiles, readFiles, uploadAttachments } from "./orca-attach.js";
@@ -95,7 +96,10 @@ let chosenDest: string | null | undefined;
 const panes = new Set<HandoffPane>();
 // Counts the panes made, for the key of the card of each (A-28).
 let paneCount = 0;
-let ticking = false;
+// The one clock of the panes: it runs while a pane follows an item in view, and stops when none does.
+let timer: number | null = null;
+// The clock of the panes.
+const TICK_MS = 1000;
 // While a session is shown and not ended, the list is read again this often (for its header).
 const POLL_MS = 10_000;
 const NEW_WORKTREE = "新規作成";
@@ -168,14 +172,23 @@ export class HandoffPane {
   constructor(host: HandoffHost) {
     this.host = host;
     listenForFiles(this.formMain, (files) => this.addFiles(files));
-    panes.add(this);
+    // The first tick finds out whether an item is in view; a pane with none leaves the clock then.
+    this.follow(true);
     // The label of the chosen project (A-56) follows a change of the labels.
     onProjectLabelsChange(() => this.update());
-    if (!ticking) {
-      ticking = true;
-      window.setInterval(() => {
+  }
+
+  // Joins the clock while an item is in view and leaves it when none is (`sync` brings the pane back when one comes). The clock itself stops when no pane is left.
+  private follow(on: boolean) {
+    if (on) panes.add(this);
+    else panes.delete(this);
+    if (panes.size > 0 && timer === null) {
+      timer = window.setInterval(() => {
         for (const pane of panes) pane.tick();
-      }, 1000);
+      }, periodMs("orcaHandoff", TICK_MS));
+    } else if (panes.size === 0 && timer !== null) {
+      window.clearInterval(timer);
+      timer = null;
     }
   }
 
@@ -207,6 +220,7 @@ export class HandoffPane {
     }
     this.item = item;
     this.draw();
+    this.follow(key !== null);
     if (this.lastOpen !== this.open) {
       this.lastOpen = this.open;
       this.host.onOpen(this.open);
