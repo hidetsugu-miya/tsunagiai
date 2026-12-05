@@ -912,14 +912,21 @@ export async function showSlackList() {
   await load();
 }
 
+// The shared list of workspaces that `refresh` last compared with the one held.
+let sharedSeen: Workspace[] | null = null;
+
 // Reads again when the list held is as old as the server asked for, on any screen, while the window is visible. Workspaces that settings added or removed are taken first.
 function refresh() {
   if (document.hidden || isLoading() || changing > 0) return;
   staleIfChanged();
   const shared = getSlackWorkspaces();
-  if (shared && (workspaces === null || shared.map((w) => w.teamId).join() !== workspaces.map((w) => w.teamId).join())) {
-    adoptWorkspaces(shared);
-    draw();
+  // The ids are compared only for a list that settings made anew: the clock ticks every second on any screen and makes nothing otherwise.
+  if (shared && shared !== workspaces && shared !== sharedSeen) {
+    sharedSeen = shared;
+    if (workspaces === null || shared.map((w) => w.teamId).join() !== workspaces.map((w) => w.teamId).join()) {
+      adoptWorkspaces(shared);
+      draw();
+    }
   }
   if (!workspaces?.length) return;
   if (Date.now() - lastTry >= (timeline?.refreshSecs ?? 120) * 1000) load();
@@ -960,6 +967,7 @@ export function initSlackList() {
       timeline = null;
       unreadCount = 0;
       lastTry = 0;
+      sharedSeen = null;
       drawBadge();
     },
   );

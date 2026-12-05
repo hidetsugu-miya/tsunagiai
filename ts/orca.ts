@@ -770,7 +770,11 @@ function activeNode({ row: r, tab: t }: Active, now: number) {
     }
     if (t.titleKey !== undefined) head.append(editButton(t));
   }
-  head.append(tag("span", "orca-active-time", activeTime(r, now)));
+  const time = tag("span", "orca-active-time", activeTime(r, now));
+  // What the clock needs to move the text by itself (`tickTimes`), with no key and no redraw.
+  time.dataset.at = String(r.atMs);
+  time.dataset.done = isStopped(r) ? "1" : "";
+  head.append(time);
   row.append(head);
   if (r.latest) row.append(tag("span", "orca-active-latest", r.latest));
   const foot = tag("span", "orca-active-foot");
@@ -954,6 +958,27 @@ function drawStopped() {
   list.scrollTop = top;
 }
 
+// The time of the rows moves by the minute: the text of the rows drawn is set in place, the rows are not made again, and nothing is compared (a streamed list is read by no clock).
+function tickTimes(now = Date.now()) {
+  for (const time of feed().querySelectorAll<HTMLElement>(".orca-active-time")) {
+    const text = elapsed(Number(time.dataset.at), now, time.dataset.done === "1");
+    if (time.textContent !== text) time.textContent = text;
+  }
+}
+
+// The rows drawn keep what the clock needs (`tickTimes`) in step with their sessions, as a read that changed no drawn text but the time says.
+function drawTimes(sessions: Active[], now: number) {
+  const rows = new Map(sessions.map(({ row, tab }) => [tab.id, row]));
+  for (const node of feed().querySelectorAll<HTMLElement>(".orca-active")) {
+    const row = rows.get(node.dataset.session ?? "");
+    const time = node.querySelector<HTMLElement>(".orca-active-time");
+    if (row === undefined || time === null) continue;
+    time.dataset.at = String(row.atMs);
+    time.dataset.done = isStopped(row) ? "1" : "";
+  }
+  tickTimes(now);
+}
+
 // Draws the list where it is: the scroll position and the focused row stay, and nothing is drawn when nothing changed.
 function drawFeed() {
   newestDrawn = stoppedOpen ? new Map(mix.worktrees.map((w) => [w, newestRow(w)])) : null;
@@ -971,12 +996,12 @@ function drawFeedNow() {
   const rowOf = (p: OrcaProject) => [p.key, p.name, p.status, p.sessions, placeOf(p), labelKeyOf(placeOf(p), p.key), groupOfProject(placeOf(p), p.key)];
   // The rows of the worktrees: their status, their branch and the AI of their newest session.
   const worktreeOf = (w: OrcaWorktree) => [w.path, w.projectKey, placeOf(w), w.branch, w.gitBranch, w.status, w.archived, w.isMain, newestOf(w)?.agent ?? null, newestOf(w) !== undefined];
-  // The sessions of the work, with what is drawn of each (the time moves by the minute, so it is part of the key).
+  // The sessions of the work, with what is drawn of each (the time is not part of the key: it moves by the minute and is set in place, `drawTimes`).
   const now = Date.now();
   const sessions = activeSessions();
-  const sessionOf = ({ row: r, tab: t }: Active) => [t.id, t.status, t.label, t.title, t.fixed ?? false, r.latest, activeTime(r, now), r.agent ?? null, projectNameOf(r), branchOf(r), r.projectKey, labelKeyOf(placeOf(r), r.projectKey), groupOfProject(placeOf(r), r.projectKey)];
+  const sessionOf = ({ row: r, tab: t }: Active) => [t.id, t.status, t.label, t.title, t.fixed ?? false, r.latest, r.agent ?? null, projectNameOf(r), branchOf(r), r.projectKey, labelKeyOf(placeOf(r), r.projectKey), groupOfProject(placeOf(r), r.projectKey)];
   const key = JSON.stringify([view?.state ?? null, mix.projects.map(rowOf), stoppedOpen ? mix.worktrees.map(worktreeOf) : null, pickedProject(), pickedAt, stoppedOpen, sessions.map(sessionOf), selectedTab(), editing?.id ?? null]);
-  if (key === feedKey) return;
+  if (key === feedKey) return drawTimes(sessions, now);
   feedKey = key;
   const box = feed();
   const top = box.scrollTop;
@@ -1147,8 +1172,9 @@ function drawGroupPanes(allTabs: GroupTab[]) {
 }
 
 // Yields every visible work pane across all visible group panes (for simultaneous terminal / editor / diff / definition / database / Jira / Todo rendering).
+type WorkPane = { gpaneId: string; focused: boolean; tab: Tab; termHost: HTMLElement | undefined; editorHost: HTMLElement | null };
 function visibleWorkPanes() {
-  const items: { gpaneId: string; focused: boolean; tab: Tab; termHost: HTMLElement | undefined; editorHost: HTMLElement | null }[] = [];
+  const items: WorkPane[] = [];
   if (!shown()) return items;
   for (const vp of visibleGroupPanes) {
     if (vp.groupTab === null) continue;
@@ -1167,10 +1193,10 @@ function visibleWorkPanes() {
 }
 
 // Shows the terminal of the tab selected in each visible work pane across all group panes while the screen is shown.
-function syncTerminal(tabs: Tab[] = activeTabs()) {
+function syncTerminal(tabs: Tab[] = activeTabs(), items: WorkPane[] = visibleWorkPanes()) {
   const placements: Placement[] = [];
   const seenHandles = new Set<string>();
-  for (const item of visibleWorkPanes()) {
+  for (const item of items) {
     if (item.tab.handle && item.termHost && !seenHandles.has(item.tab.handle)) {
       seenHandles.add(item.tab.handle);
       placements.push({ id: item.tab.handle, source: sourceOf({ ...item.tab, handle: item.tab.handle }), host: item.termHost });
@@ -1181,10 +1207,10 @@ function syncTerminal(tabs: Tab[] = activeTabs()) {
 }
 
 // Shows the editor of the file tab selected in each visible work pane while the screen is shown.
-function syncEditor() {
+function syncEditor(items: WorkPane[] = visibleWorkPanes()) {
   const placements: { id: string; host: HTMLElement }[] = [];
   const seenIds = new Set<string>();
-  for (const item of visibleWorkPanes()) {
+  for (const item of items) {
     if (item.tab.kind === "file" && item.editorHost && !seenIds.has(item.tab.id)) {
       seenIds.add(item.tab.id);
       placements.push({ id: item.tab.id, host: item.editorHost });
@@ -1195,10 +1221,10 @@ function syncEditor() {
 }
 
 // Shows the difference of the diff tab selected in each visible work pane while the screen is shown.
-function syncDiff() {
+function syncDiff(items: WorkPane[] = visibleWorkPanes()) {
   const placements: { id: string; host: HTMLElement }[] = [];
   const seenIds = new Set<string>();
-  for (const item of visibleWorkPanes()) {
+  for (const item of items) {
     if (item.tab.kind === "diff" && item.editorHost && !seenIds.has(item.tab.id)) {
       seenIds.add(item.tab.id);
       placements.push({ id: item.tab.id, host: item.editorHost });
@@ -1208,10 +1234,10 @@ function syncDiff() {
 }
 
 // Shows the definition of the definition tab selected in each visible work pane while the screen is shown.
-function syncDefinition() {
+function syncDefinition(items: WorkPane[] = visibleWorkPanes()) {
   const placements: { id: string; host: HTMLElement }[] = [];
   const seenIds = new Set<string>();
-  for (const item of visibleWorkPanes()) {
+  for (const item of items) {
     if (item.tab.kind === "definition" && item.editorHost && !seenIds.has(item.tab.id)) {
       seenIds.add(item.tab.id);
       placements.push({ id: item.tab.id, host: item.editorHost });
@@ -1221,10 +1247,10 @@ function syncDefinition() {
 }
 
 // Shows the page of the database tab selected in each visible work pane while the screen is shown.
-function syncDatabase() {
+function syncDatabase(items: WorkPane[] = visibleWorkPanes()) {
   const placements: { id: string; host: HTMLElement }[] = [];
   const seenIds = new Set<string>();
-  for (const item of visibleWorkPanes()) {
+  for (const item of items) {
     if (item.tab.kind === "database" && item.editorHost && !seenIds.has(item.tab.id)) {
       seenIds.add(item.tab.id);
       placements.push({ id: item.tab.id, host: item.editorHost });
@@ -1234,10 +1260,10 @@ function syncDatabase() {
 }
 
 // Shows the detail of the task of the Todo tab selected in each visible work pane while the screen is shown (A-49).
-function syncTodo() {
+function syncTodo(items: WorkPane[] = visibleWorkPanes()) {
   const placements: { id: string; host: HTMLElement }[] = [];
   const seenIds = new Set<string>();
-  for (const item of visibleWorkPanes()) {
+  for (const item of items) {
     if (item.tab.kind === "todo" && item.editorHost && !seenIds.has(item.tab.id)) {
       seenIds.add(item.tab.id);
       placements.push({ id: item.tab.id, host: item.editorHost });
@@ -1247,10 +1273,10 @@ function syncTodo() {
 }
 
 // Shows the ticket of the Jira tab selected in each visible work pane while the screen is shown.
-function syncJira() {
+function syncJira(items: WorkPane[] = visibleWorkPanes()) {
   const placements: { id: string; host: HTMLElement }[] = [];
   const seenIds = new Set<string>();
-  for (const item of visibleWorkPanes()) {
+  for (const item of items) {
     if (item.tab.kind === "jira" && item.editorHost && !seenIds.has(item.tab.id)) {
       seenIds.add(item.tab.id);
       placements.push({ id: item.tab.id, host: item.editorHost });
@@ -1644,13 +1670,15 @@ function drawScreen() {
   drawGroupPanes(groupTabs());
   const tabs = activeTabs();
   drawFiles(tabs);
-  syncTerminal(tabs);
-  syncEditor();
-  syncDiff();
-  syncDefinition();
-  syncDatabase();
-  syncJira();
-  syncTodo();
+  // Found once: the seven syncs read the same panes.
+  const panes = visibleWorkPanes();
+  syncTerminal(tabs, panes);
+  syncEditor(panes);
+  syncDiff(panes);
+  syncDefinition(panes);
+  syncDatabase(panes);
+  syncJira(panes);
+  syncTodo(panes);
 }
 
 // ---- the stream of the list ----
@@ -1839,8 +1867,8 @@ function refresh() {
   // The terminals are shown only while the screen is shown.
   if (!shown()) syncTerminal();
   syncPeek();
-  // The time of the rows of the work moves by the minute, with no read of the list (a streamed list is read by no clock).
-  if (listShown() && !document.hidden) drawFeed();
+  // The time of the rows of the work moves by the minute, with no read of the list (a streamed list is read by no clock) and no redraw of it.
+  if (listShown() && !document.hidden) tickTimes();
   // The files are read again every period while the screen and the window are shown, whatever the file pane and the list do (streamed or being read).
   if (!shown() || document.hidden) filesAt = Date.now();
   else if (Date.now() - filesAt >= shownMs()) {
@@ -3346,6 +3374,8 @@ export function initOrca() {
   const onVisible = () => {
     // A session shown again after the window was hidden is seen.
     drawBadge();
+    // The clock does not draw the list (`tickTimes`), so it is drawn once here, as the window comes back.
+    if (listShown()) drawFeed();
     refresh();
     watchFiles();
   };
