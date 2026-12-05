@@ -586,6 +586,7 @@ fn call_limit(request: &Request) -> Duration {
         | Request::TeammateCheck { .. }
         | Request::TeammateStatus { .. }
         | Request::TeammateFolder { .. }
+        // The list of Orca, the removal and the branch step of #2073 together stay below it (a test checks).
         | Request::TeammateFolderRemove { .. } => TEAMMATE_TIMEOUT,
         _ => CALL_TIMEOUT,
     }
@@ -1479,6 +1480,18 @@ mod tests {
         // The lists of Orca read twice at most and the launch fit.
         assert!(TEAMMATE_TIMEOUT > crate::orca::READ_TIMEOUT * 2 + crate::orca::WRITE_TIMEOUT);
         assert!(TEAMMATE_TIMEOUT > CALL_TIMEOUT);
+    }
+
+    #[test]
+    fn a_teammate_folder_remove_with_a_branch_step_fits_in_the_wait_of_its_client() {
+        // The list of Orca, the removal, the read of the branch before it and every `git` after it (#2073) end before the client gives up, so a removal that did happen is never answered as a failure.
+        assert!(
+            TEAMMATE_TIMEOUT
+                > crate::orca::READ_TIMEOUT
+                    + crate::orca::WRITE_TIMEOUT
+                    + crate::teammate::BRANCH_BEFORE_TIMEOUT
+                    + crate::teammate::BRANCH_STEP_TIMEOUT
+        );
     }
 
     #[test]

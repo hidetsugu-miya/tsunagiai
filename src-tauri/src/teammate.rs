@@ -134,8 +134,23 @@ fn is_home_shaped(dir: &str) -> bool {
     })
 }
 
-/// A folder of `add_dirs`: an absolute path of at most `ADD_DIR_LIMIT` characters with no control character and no `.` or `..` part; the `/` at its end is cut. `/`, the home folder itself (`home`: the home folder of the machine the check runs for, when it is known) and a path of the shape of a home folder (`is_home_shaped`) are refused, because they let the teammate use everything under them.
-fn check_add_dir(dir: &str, home: Option<&Path>) -> Result<String, String> {
+/// Whether `dir` is the config folder of the app `config`, a folder inside it or a folder that holds it (`~/Library` and the like): the teammate would reach `teammates.json` and the other files the app keeps there (#2070), and could add the handle of the owner's terminal to the list that decides who may talk to it. The two are also compared with the links resolved, when both exist.
+fn touches_config(dir: &Path, config: &Path) -> bool {
+    let overlap = |a: &Path, b: &Path| a.starts_with(b) || b.starts_with(a);
+    overlap(dir, config)
+        || matches!(
+            (dir.canonicalize(), config.canonicalize()),
+            (Ok(dir), Ok(config)) if overlap(&dir, &config)
+        )
+}
+
+/// The config folder of the app on this machine (`identity::config_dir` without the move of the old folder), the one a check for this machine refuses in `add_dirs`.
+fn app_config_dir() -> Option<PathBuf> {
+    dirs::config_dir().map(|dir| dir.join(crate::identity::IDENTIFIER))
+}
+
+/// A folder of `add_dirs`: an absolute path of at most `ADD_DIR_LIMIT` characters with no control character and no `.` or `..` part; the `/` at its end is cut. `/`, the home folder itself (`home`: the home folder of the machine the check runs for, when it is known), a path of the shape of a home folder (`is_home_shaped`) and the config folder of the app, a folder in it or one that holds it (`config`: that machine's, when it is known, `touches_config`) are refused, because they let the teammate use everything under them.
+fn check_add_dir(dir: &str, home: Option<&Path>, config: Option<&Path>) -> Result<String, String> {
     let bad = dir.chars().count() > ADD_DIR_LIMIT
         || dir.chars().any(char::is_control)
         || dir.split('/').any(|part| part == "." || part == "..");
@@ -151,10 +166,16 @@ fn check_add_dir(dir: &str, home: Option<&Path>) -> Result<String, String> {
     if cut.is_empty() || is_home || is_home_shaped(cut) {
         return Err("add_dirs に / とホームフォルダそのものは指定できません".to_owned());
     }
+    if config.is_some_and(|config| touches_config(Path::new(cut), config)) {
+        return Err(
+            "add_dirs につなぎAIの設定フォルダとその中、それを含むフォルダは指定できません"
+                .to_owned(),
+        );
+    }
     Ok(cut.to_owned())
 }
 
-/// The AI and the options of a request (#2031, #2051): the AI as `check_agent` checks it; `branch` and `base` as the worktree of Orca takes them (`orca::check_ref`, and the name of the worktree made from the branch must pass `orca::check_worktree_name`); `base` only with a `branch`; `effort` one of `orca::EFFORTS`; `add_dirs` at most `ADD_DIRS_LIMIT` absolute paths, without repeats, neither `/` nor the home folder (that they go only into a worktree that the start makes or a folder that `teammate_folder` made is checked by `with_recorded_folder` and `start_with`, which know the record, #2072). They are for a project of this Mac and of a saved environment alike (#2051); `effort` and `add_dirs` are for Claude only, and the home folder of this Mac is refused only for a project of this Mac (the PC of an environment has its own, which the shape check of `add_dirs` stands for).
+/// The AI and the options of a request (#2031, #2051): the AI as `check_agent` checks it; `branch` and `base` as the worktree of Orca takes them (`orca::check_ref`, and the name of the worktree made from the branch must pass `orca::check_worktree_name`); `base` only with a `branch`; `effort` one of `orca::EFFORTS`; `add_dirs` at most `ADD_DIRS_LIMIT` absolute paths, without repeats, neither `/` nor the home folder nor the app's config folder, a folder in it or one that holds it (that they go only into a worktree that the start makes or a folder that `teammate_folder` made is checked by `with_recorded_folder` and `start_with`, which know the record, #2072). They are for a project of this Mac and of a saved environment alike (#2051); `effort` and `add_dirs` are for Claude only, and the home folder and the config folder of this Mac are refused only for a project of this Mac (the PC of an environment has its own: the tool of that PC checks them first, and the app, which does not know them, keeps to the shape check of `add_dirs`).
 pub fn check_extras(
     extras: &Extras,
     environment: Option<&str>,
@@ -176,9 +197,10 @@ pub fn check_extras(
         return Err(format!("add_dirs は {ADD_DIRS_LIMIT} 個までです"));
     }
     let home = environment.is_none().then(dirs::home_dir).flatten();
+    let config = environment.is_none().then(app_config_dir).flatten();
     let mut add_dirs: Vec<String> = Vec::new();
     for dir in &extras.add_dirs {
-        let dir = check_add_dir(dir, home.as_deref())?;
+        let dir = check_add_dir(dir, home.as_deref(), config.as_deref())?;
         if !add_dirs.contains(&dir) {
             add_dirs.push(dir);
         }
@@ -1569,8 +1591,11 @@ pub const MERGED_INTO_REMOTE_PC: &str =
 /// What `teammate_folder_remove` says of the branch when `delete_branch_if_merged_into` was not given or the app did not report it.
 pub const BRANCH_KEPT_NOT_ASKED: &str =
     "its branch was kept (delete_branch_if_merged_into was not given)";
-/// How long one `git` of the branch step may run before it is killed.
-const GIT_TIMEOUT: Duration = Duration::from_secs(20);
+/// How long all the `git` runs of the branch step after the removal (`delete_merged_branch`) may take together: each run gets what is left, is killed when that ends, and a branch that is not deleted by then stays (#2073).
+pub(crate) const BRANCH_STEP_TIMEOUT: Duration = Duration::from_secs(20);
+/// How long the one `git` before the removal (`branch_before`, a read of a local ref) may run. `TEAMMATE_TIMEOUT` of the client must stay above the list of Orca, the removal, this and `BRANCH_STEP_TIMEOUT` together (`screen_bridge.rs` checks it).
+pub(crate) const BRANCH_BEFORE_TIMEOUT: Duration = Duration::from_secs(3);
+const GIT_TIMED_OUT: &str = "git が時間内に終わりませんでした";
 
 /// `delete_branch_if_merged_into` of `teammate_folder_remove` (#2073), trimmed: `None` when not given or blank, else a ref that passes `orca::check_ref` and has the shape `refs/remotes/origin/{branch}`.
 pub fn check_merged_into(value: Option<&str>) -> Result<Option<String>, String> {
@@ -1623,8 +1648,8 @@ pub fn folder_removed_of_fields(fields: &Fields) -> Result<FolderRemoved, String
     })
 }
 
-/// Runs `git -C project args` (an argument array, no shell, no prompt for a password) and gives its exit code and stdout; a run past `GIT_TIMEOUT` is killed.
-fn git(project: &str, args: &[&str]) -> Result<(Option<i32>, String), String> {
+/// Runs `git -C project args` (an argument array, no shell, no prompt for a password) and gives its exit code and stdout; a run past `limit` is killed (`GIT_TIMED_OUT`).
+fn git(project: &str, args: &[&str], limit: Duration) -> Result<(Option<i32>, String), String> {
     use std::io::Read;
     use std::process::{Command, Stdio};
     let mut child = Command::new("git")
@@ -1644,14 +1669,23 @@ fn git(project: &str, args: &[&str]) -> Result<(Option<i32>, String), String> {
         let _ = stdout.read_to_end(&mut out);
         let _ = tx.send(String::from_utf8_lossy(&out).into_owned());
     });
-    match rx.recv_timeout(GIT_TIMEOUT) {
+    match rx.recv_timeout(limit) {
         Ok(out) => Ok((child.wait().ok().and_then(|s| s.code()), out)),
         Err(_) => {
             let _ = child.kill();
             let _ = child.wait();
-            Err("git が時間内に終わりませんでした".to_owned())
+            Err(GIT_TIMED_OUT.to_owned())
         }
     }
+}
+
+/// `git` with what is left until `end` as its limit; with nothing left it is not run (`GIT_TIMED_OUT`).
+fn git_until(project: &str, end: Instant, args: &[&str]) -> Result<(Option<i32>, String), String> {
+    let left = end.saturating_duration_since(Instant::now());
+    if left.is_zero() {
+        return Err(GIT_TIMED_OUT.to_owned());
+    }
+    git(project, args, left)
 }
 
 /// Before the worktree of `folder` is removed: its branch and the commit the branch points at, or why there is nothing to delete.
@@ -1671,6 +1705,7 @@ fn branch_before(folder: &Folder) -> Result<(String, String), String> {
             "--quiet",
             &format!("refs/heads/{branch}"),
         ],
+        BRANCH_BEFORE_TIMEOUT,
     ) {
         Ok((Some(0), out)) if !out.trim().is_empty() => {
             Ok((branch.to_owned(), out.trim().to_owned()))
@@ -1681,56 +1716,67 @@ fn branch_before(folder: &Folder) -> Result<(String, String), String> {
     }
 }
 
-/// After the worktree is removed: deletes `branch` of the repository at `project` only when it still points at `tip`, no other worktree uses it, and `tip` is in `merged_into` (`refs/remotes/origin/{X}`, fetched just now). Whatever stops it leaves the branch and says why; none of it is an error, because the worktree is gone already.
+/// After the worktree is removed: deletes `branch` of the repository at `project` only when it still points at `tip`, no other worktree uses it, and `tip` is in `merged_into` (`refs/remotes/origin/{X}`, fetched just now). All the `git` runs together have `budget`; when it ends the branch stays. Whatever stops it leaves the branch and says why; none of it is an error, because the worktree is gone already.
 fn delete_merged_branch(
     project: &str,
     branch: &str,
     tip: &str,
     merged_into: &str,
+    budget: Duration,
 ) -> (bool, String) {
+    let end = Instant::now() + budget;
+    let run = |args: &[&str]| git_until(project, end, args);
     let kept = |why: String| (false, format!("branch {branch} was kept: {why}"));
-    match git(project, &["worktree", "list", "--porcelain"]) {
+    // The reason for a run that did not do its part: the time of the step when it ran out, else `why`.
+    let stopped = |ran: &Result<(Option<i32>, String), String>, why: String| {
+        if matches!(ran, Err(e) if e == GIT_TIMED_OUT) {
+            kept(format!(
+                "the {} seconds of the branch step ran out",
+                budget.as_secs()
+            ))
+        } else {
+            kept(why)
+        }
+    };
+    let listed = run(&["worktree", "list", "--porcelain"]);
+    match &listed {
         Ok((Some(0), out)) => {
             let used = format!("branch refs/heads/{branch}");
             if out.lines().any(|line| line == used) {
                 return kept("another worktree uses it".to_owned());
             }
         }
-        _ => return kept("git could not list the worktrees".to_owned()),
+        _ => return stopped(&listed, "git could not list the worktrees".to_owned()),
     }
     let remote = &merged_into[MERGED_INTO_PREFIX.len()..];
     let refspec = format!("+refs/heads/{remote}:{merged_into}");
-    if !matches!(
-        git(project, &["fetch", "origin", &refspec]),
-        Ok((Some(0), _))
-    ) {
-        return kept(format!("{merged_into} could not be fetched from origin"));
+    let fetched = run(&["fetch", "origin", &refspec]);
+    if !matches!(fetched, Ok((Some(0), _))) {
+        return stopped(
+            &fetched,
+            format!("{merged_into} could not be fetched from origin"),
+        );
     }
-    match git(project, &["merge-base", "--is-ancestor", tip, merged_into]) {
+    let ancestor = run(&["merge-base", "--is-ancestor", tip, merged_into]);
+    match &ancestor {
         Ok((Some(0), _)) => {}
         Ok((Some(1), _)) => return kept(format!("it is not merged into {merged_into}")),
         _ => {
-            return kept(format!(
-                "whether it is merged into {merged_into} could not be checked"
-            ))
+            return stopped(
+                &ancestor,
+                format!("whether it is merged into {merged_into} could not be checked"),
+            )
         }
     }
-    if !matches!(
-        git(
-            project,
-            &["update-ref", "-d", &format!("refs/heads/{branch}"), tip]
-        ),
-        Ok((Some(0), _))
-    ) {
-        return kept(
+    let deleted = run(&["update-ref", "-d", &format!("refs/heads/{branch}"), tip]);
+    if !matches!(deleted, Ok((Some(0), _))) {
+        return stopped(
+            &deleted,
             "it moved since the folder was removed, or git could not delete it".to_owned(),
         );
     }
     // The settings Orca keeps for the branch (`branch.{name}.base`); a branch with none has no section, which is no error.
-    let _ = git(
-        project,
-        &["config", "--remove-section", &format!("branch.{branch}")],
-    );
+    let _ = run(&["config", "--remove-section", &format!("branch.{branch}")]);
     (
         true,
         format!("branch {branch} was deleted: it is merged into {merged_into}"),
@@ -1766,7 +1812,13 @@ fn folder_remove_with_branch(
     let before = branch_before(&recorded_folder(dir, environment, name)?);
     let folder = folder_remove_with(dir, environment, name, listed, remove)?;
     let (branch_deleted, branch_note) = match before {
-        Ok((branch, tip)) => delete_merged_branch(&folder.project, &branch, &tip, merged_into),
+        Ok((branch, tip)) => delete_merged_branch(
+            &folder.project,
+            &branch,
+            &tip,
+            merged_into,
+            BRANCH_STEP_TIMEOUT,
+        ),
         Err(note) => (false, note),
     };
     Ok(FolderRemoved {
@@ -3700,9 +3752,9 @@ mod tests {
     fn the_root_and_the_home_folder_are_no_folder_to_add() {
         let home = Path::new("/Users/owner");
         for bad in ["/", "///", "/Users/owner", "/Users/owner/"] {
-            assert!(check_add_dir(bad, Some(home)).is_err(), "{bad:?}");
+            assert!(check_add_dir(bad, Some(home), None).is_err(), "{bad:?}");
         }
-        assert!(check_add_dir("/", None).is_err());
+        assert!(check_add_dir("/", None, None).is_err());
         // A folder under the home folder, and the folder that holds the homes, are fine.
         for (dir, ok) in [
             ("/Users/owner/work/", "/Users/owner/work"),
@@ -3710,8 +3762,57 @@ mod tests {
             ("/home/owner/work", "/home/owner/work"),
             ("/var/roots", "/var/roots"),
         ] {
-            assert_eq!(check_add_dir(dir, Some(home)), Ok(ok.to_owned()), "{dir:?}");
+            assert_eq!(
+                check_add_dir(dir, Some(home), None),
+                Ok(ok.to_owned()),
+                "{dir:?}"
+            );
         }
+    }
+
+    #[test]
+    fn the_config_folder_of_the_app_a_folder_in_it_and_a_folder_that_holds_it_are_no_folder_to_add()
+    {
+        let config = Path::new("/Users/owner/Library/Application Support/jp.mysis.tsunagiai");
+        for bad in [
+            "/Users/owner/Library/Application Support/jp.mysis.tsunagiai",
+            "/Users/owner/Library/Application Support/jp.mysis.tsunagiai/",
+            "/Users/owner/Library/Application Support/jp.mysis.tsunagiai/remote",
+            "/Users/owner/Library/Application Support",
+            "/Users/owner/Library",
+        ] {
+            assert!(
+                check_add_dir(bad, Some(Path::new("/Users/owner")), Some(config)).is_err(),
+                "{bad:?}"
+            );
+        }
+        // A sibling folder, a folder whose name only starts like the config folder's, and a work folder are fine.
+        for ok in [
+            "/Users/owner/Library/Application Support/other",
+            "/Users/owner/Library/Application Support/jp.mysis.tsunagiai2",
+            "/Users/owner/work",
+        ] {
+            assert_eq!(
+                check_add_dir(ok, Some(Path::new("/Users/owner")), Some(config)),
+                Ok(ok.to_owned()),
+                "{ok:?}"
+            );
+        }
+        // With no config folder known (a saved environment's PC seen from the app) the check is the one of before.
+        assert!(check_add_dir("/Users/owner/Library", None, None).is_ok());
+    }
+
+    #[test]
+    fn a_link_to_the_config_folder_is_refused_too() {
+        let root = std::env::temp_dir().join(format!("tsunagiai-cfglink-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let config = root.join("config");
+        std::fs::create_dir_all(&config).unwrap();
+        std::os::unix::fs::symlink(&config, root.join("link")).unwrap();
+        let link = root.join("link");
+        assert!(check_add_dir(link.to_str().unwrap(), None, Some(&config)).is_err());
+        assert!(check_add_dir(link.to_str().unwrap(), None, None).is_ok());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -3725,7 +3826,7 @@ mod tests {
             "/root/",
             "/var/root",
         ] {
-            assert!(check_add_dir(bad, None).is_err(), "{bad:?}");
+            assert!(check_add_dir(bad, None, None).is_err(), "{bad:?}");
             assert!(is_home_shaped(bad.trim_end_matches('/')), "{bad:?}");
             let extras = Extras {
                 branch: Some("feat/a".into()),
@@ -4365,6 +4466,59 @@ mod tests {
             &["rev-parse", "--verify", MERGED_INTO]
         )
         .is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_branch_step_that_runs_out_of_time_leaves_the_branch_and_says_so() {
+        let (root, _) = branch_repo("late", true);
+        let project = root.join("project");
+        let tip = run_git(&project, &["rev-parse", "refs/heads/child"]);
+        // No time at all: no `git` is run, and the branch stays.
+        let (deleted, note) = delete_merged_branch(
+            project.to_str().unwrap(),
+            "child",
+            tip.trim(),
+            MERGED_INTO,
+            Duration::ZERO,
+        );
+        assert!(!deleted);
+        assert!(note.contains("ran out"), "{note}");
+        assert!(has_branch(&root));
+        // The same call with time to spare deletes it (the branch is merged, and no other worktree uses it once the folder is removed).
+        run_git(
+            &project,
+            &["worktree", "remove", root.join("wt").to_str().unwrap()],
+        );
+        let (deleted, note) = delete_merged_branch(
+            project.to_str().unwrap(),
+            "child",
+            tip.trim(),
+            MERGED_INTO,
+            BRANCH_STEP_TIMEOUT,
+        );
+        assert!(deleted, "{note}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn git_with_no_time_left_is_not_run_and_is_told_apart_from_a_failure() {
+        let root = std::env::temp_dir().join(format!("tsunagiai-gitlimit-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let dir = root.to_str().unwrap();
+        run_git(&root, &["init", "-q"]);
+        // A run that ends in time answers its exit code; one with no time left is not run.
+        assert_eq!(
+            git(dir, &["status", "--porcelain"], Duration::from_secs(20))
+                .unwrap()
+                .0,
+            Some(0)
+        );
+        assert_eq!(
+            git_until(dir, Instant::now(), &["status"]),
+            Err(GIT_TIMED_OUT.to_owned())
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 
