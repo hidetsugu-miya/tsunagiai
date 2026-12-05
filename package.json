@@ -39,7 +39,7 @@
     "@codemirror/state": "^6.7.6",
     "@codemirror/view": "^6.43.15",
     "@lezer/highlight": "^1.2.5",
-    "@milkdown/kit": "^7.23.0",
+    "@milkdown/kit": "^7.23.1",
     "@tauri-apps/cli": "^2.13.0",
     "@types/node": "^26.6.6",
     "@wdio/cli": "^10.2.0",
