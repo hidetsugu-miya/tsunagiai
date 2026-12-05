@@ -87,7 +87,7 @@ if grep -q -E "${g}push" <<< "$cmd"; then
   # A push with no new commit (a tag on a commit already on the remote) needs none of them.
   # check-records.sh decides CI and E2E: HEAD's own records, or else a diff that holds only files no check reads (#1502).
   # That diff runs from the newest commit of the range with both passing records, or else the range base, which already passed this gate when it reached the remote.
-  # The review needs none of the two only when only the release work (README, CHANGELOG, docs) comes after an earlier commit that has the pass record (#931).
+  # The review needs none of the two only when only the release work and the rule documents (README, CHANGELOG, docs, .agents/rules) come after an earlier commit that has the pass record (#931).
   if ! git rev-parse -q --verify "${range%..*}" >/dev/null 2>&1 || [ -n "$(git rev-list -n 1 "$range")" ]; then
     main="$(git rev-parse --path-format=absolute --git-common-dir)/.."
     t=$(hook_log_now)
