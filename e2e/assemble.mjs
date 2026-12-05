@@ -2,12 +2,26 @@
 // src/ itself never contains them, so the production frontend is unchanged.
 import { cpSync, copyFileSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { build } from "esbuild";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const dist = `${root}e2e/dist`;
 if (!existsSync(`${root}src/js/main.js`)) throw new Error("src/js/main.js is missing: run `npm run build:ts` first");
 rmSync(dist, { recursive: true, force: true });
 cpSync(`${root}src`, dist, { recursive: true });
+// Bundle the app's modules (~130 files in src/js) so each boot() of a spec loads a few files, not one WKURLSchemeHandler request for each.
+// calendar.js and claude-code.js are entry points too, because specs run `import("/js/calendar.js")` and `import("/js/claude-code.js")` at runtime: with splitting, they share the chunks of main.js, so they get the same module instance as the app.
+rmSync(`${dist}/js`, { recursive: true, force: true });
+await build({
+  entryPoints: ["main", "popout", "calendar", "claude-code"].map((name) => `${root}src/js/${name}.js`),
+  outdir: `${dist}/js`,
+  bundle: true,
+  splitting: true,
+  format: "esm",
+  target: "safari15",
+  chunkNames: "chunks/[name]-[hash]",
+  logLevel: "warning",
+});
 // Still needed: @wdio/tauri-service finds the app through this frontend plugin (its docs: the import must run before the tests), and the Rust side has tauri-plugin-wdio.
 copyFileSync(`${root}node_modules/@wdio/tauri-plugin/dist-js/index.js`, `${dist}/wdio-plugin.js`);
 copyFileSync(`${root}e2e/fixtures.js`, `${dist}/e2e-fixtures.js`);
