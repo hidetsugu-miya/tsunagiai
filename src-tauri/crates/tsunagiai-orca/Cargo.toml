@@ -1,0 +1,46 @@
+[package]
+name = "tsunagiai-orca"
+version = "0.0.0"
+edition = "2021"
+
+[features]
+e2e = []
+
+[dependencies]
+base64 = "0.23"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+crypto_secretbox = "0.1"
+dirs = "7"
+futures-util = { version = "0.3", default-features = false, features = ["alloc", "sink"] }
+getrandom = "0.4"
+hkdf = "0.13"
+portable-pty = "0.9"
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "json", "form", "query", "multipart"] }
+rusqlite = { version = "0.43", features = ["bundled"] }
+semver = "1"
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = "1"
+sha2 = "0.11"
+similar = { version = "3", default-features = false, features = ["std"] }
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tauri-plugin-opener = "2"
+tokio = { version = "1", features = ["net", "io-util", "macros", "process", "rt", "sync", "time"] }
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "rustls-tls-native-roots"] }
+tsunagiai-claude = { path = "../tsunagiai-claude" }
+tsunagiai-core = { path = "../tsunagiai-core" }
+tsunagiai-database = { path = "../tsunagiai-database" }
+tsunagiai-jira = { path = "../tsunagiai-jira" }
+tsunagiai-mail = { path = "../tsunagiai-mail" }
+tsunagiai-orca-fs = { path = "../tsunagiai-orca-fs" }
+tsunagiai-slack = { path = "../tsunagiai-slack" }
+url = "2"
+x25519-dalek = "3"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["test-util"] }
+ts-rs = "12"
+tsunagiai-orca-fs = { path = "../tsunagiai-orca-fs", features = ["test-helpers"] }

@@ -5,7 +5,7 @@ Claude Code and other agents read it when they work under `src-tauri/`.
 
 ## Modules
 
-The workspace under `src-tauri/` splits the services into member crates (`crates/tsunagiai-core`, `crates/tsunagiai-database`, `crates/tsunagiai-jira`, `crates/tsunagiai-mail`, `crates/tsunagiai-notion`, `crates/tsunagiai-slack`, `crates/tsunagiai-todoist`), re-exported under the same module names in `src/lib.rs`, and `main.rs` only calls `tsunagiai_lib::run()`.
+The workspace under `src-tauri/` splits the services into member crates (`crates/tsunagiai-claude`, `crates/tsunagiai-core`, `crates/tsunagiai-database`, `crates/tsunagiai-jira`, `crates/tsunagiai-mail`, `crates/tsunagiai-mcp`, `crates/tsunagiai-notion`, `crates/tsunagiai-orca`, `crates/tsunagiai-orca-fs`, `crates/tsunagiai-slack`, `crates/tsunagiai-todoist`), re-exported under the same module names in `src/lib.rs`, `main.rs` only calls `tsunagiai_lib::run()`, and `src/bin/tsunagiai-mcp.rs` only calls `tsunagiai_mcp::run()`.
 Each service has its own module:
 
 - `gmail.rs`, with `gmail/held.rs` (the opened threads held in memory for a reopen, M-2)

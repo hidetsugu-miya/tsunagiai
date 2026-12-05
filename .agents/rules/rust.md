@@ -33,7 +33,7 @@ mise exec -- cargo test --workspace --all-features
 
 ### Keep service crates under `src-tauri/crates/` so unchanged crates stay cached
 
-`src-tauri/Cargo.toml` is a Cargo workspace whose member crates (`crates/tsunagiai-core`, `crates/tsunagiai-database`, `crates/tsunagiai-jira`, `crates/tsunagiai-mail`, `crates/tsunagiai-notion`, `crates/tsunagiai-slack`, `crates/tsunagiai-todoist`) are cached across GitHub Actions releases (`rust-cache.yml` / `release.yml`, #2079, #2092).
+`src-tauri/Cargo.toml` is a Cargo workspace whose member crates (`crates/tsunagiai-claude`, `crates/tsunagiai-core`, `crates/tsunagiai-database`, `crates/tsunagiai-jira`, `crates/tsunagiai-mail`, `crates/tsunagiai-mcp`, `crates/tsunagiai-notion`, `crates/tsunagiai-orca`, `crates/tsunagiai-orca-fs`, `crates/tsunagiai-slack`, `crates/tsunagiai-todoist`) are cached across GitHub Actions releases (`rust-cache.yml` / `release.yml`, #2079, #2092, #2095).
 - Edit extracted services in `src-tauri/crates/tsunagiai-*`, never by recreating their files under `src-tauri/src/`.
 - Put a new independent service in `src-tauri/crates/tsunagiai-{name}`, register it in `[workspace] members` of `src-tauri/Cargo.toml`, and keep its `version = "0.0.0"`.
 - Put `#[tauri::command]` functions in a submodule (e.g., `src/{service}.rs`), never directly in a member crate's `src/lib.rs` (Tauri v2's macro expansion collides with `E0255`).

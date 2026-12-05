@@ -1,58 +1,26 @@
-pub use tsunagiai_core::accounts;
-pub mod ai_usage;
-pub use tsunagiai_core::app_log;
 pub mod auth;
+pub mod side_menu;
+pub mod todoist;
+pub mod update;
+pub use tsunagiai_claude::{claude, claude_auth, claude_code};
+pub use tsunagiai_core::{accounts, app_log, identity, images, markdown_patch};
+pub use tsunagiai_database::database;
+pub use tsunagiai_jira as jira;
 pub use tsunagiai_mail::{
     calendar, disk_cache, gmail, icloud, image_senders, mail, mail_address, mail_attach, mail_send,
 };
-pub mod claude;
-pub mod claude_auth;
-pub mod claude_code;
-pub use tsunagiai_database::database;
-pub mod fonts;
-pub mod formation;
-pub mod formation_assets;
-pub mod formation_image;
-pub mod formation_remote;
-pub mod formation_server;
-pub use tsunagiai_core::identity;
-pub use tsunagiai_core::images;
-pub(crate) use tsunagiai_core::keychain;
-pub use tsunagiai_jira as jira;
-pub mod lsp;
-pub mod lsp_plugin;
-pub mod machine_stats;
-pub use tsunagiai_core::markdown_patch;
-pub mod mcp_auth;
-pub mod mcp_skills;
 pub use tsunagiai_notion::notion;
-pub mod orca;
-pub mod orca_attach;
-pub mod orca_browse;
-pub mod orca_diff;
-pub mod orca_e2ee;
-pub mod orca_files;
-pub mod orca_handoff;
-pub mod orca_icon;
-pub mod orca_language;
-pub mod orca_link;
-pub mod orca_pairing;
-pub mod orca_panes;
-pub mod orca_popout;
-pub mod orca_preview;
-pub mod orca_selection;
-pub mod orca_stream;
-pub mod orca_theme;
-pub mod orca_titles;
-pub mod project_groups;
-pub mod project_labels;
-pub mod screen_bridge;
-pub mod side_menu;
+pub use tsunagiai_orca::{
+    ai_usage, formation, formation_remote, formation_server, lsp, lsp_plugin, machine_stats,
+    mcp_auth, orca, orca_attach, orca_browse, orca_files, orca_popout, orca_preview, orca_stream,
+    orca_titles, project_groups, screen_bridge, teammate,
+};
+pub use tsunagiai_orca_fs::{
+    fonts, formation_assets, formation_image, mcp_skills, orca_diff, orca_e2ee, orca_handoff,
+    orca_icon, orca_language, orca_link, orca_pairing, orca_panes, orca_selection, orca_theme,
+    project_labels, ssh,
+};
 pub use tsunagiai_slack::{sentry, slack};
-pub mod ssh;
-pub mod teammate;
-pub mod todoist;
-pub mod update;
 
 use std::{sync::Mutex, time::Duration};
 

@@ -2,7 +2,7 @@ name: Rust cache
 
 # Fills the Rust cache that the release run restores (AGENTS.md, CI).
 # A tag run reads only its own ref's caches and the default branch's, so the cache is made here, on main.
-# It runs when the dependencies or the Rust version change, and twice a week so that GitHub does not evict an unused cache (after 7 days).
+# It runs when the dependencies, workspace crates, root sources or Rust version change, and twice a week so that GitHub does not evict an unused cache (after 7 days).
 # It runs no check and holds no secret.
 on:
   push:
@@ -11,6 +11,10 @@ on:
       - src-tauri/Cargo.toml
       - src-tauri/Cargo.lock
       - src-tauri/crates/**
+      - src-tauri/src/**
+      - src-tauri/lsp-plugin/**
+      - src-tauri/skills/**
+      - src-tauri/tauri.conf.json
       - rust-toolchain.toml
       - .cargo/config.toml
       - .github/workflows/rust-cache.yml
@@ -55,17 +59,28 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: src-tauri
-          shared-key: release-${{ hashFiles('src-tauri/crates/**/*.rs', 'src-tauri/crates/**/Cargo.toml') }}
+          shared-key: release-${{ hashFiles('src-tauri/crates/**/*.rs', 'src-tauri/crates/**/Cargo.toml', 'src-tauri/crates/**/*.json', 'src-tauri/lsp-plugin/**', 'src-tauri/skills/**', 'src-tauri/tauri.conf.json') }}
           prefix-key: v1-rust
           cache-workspace-crates: true
-      - if: steps.cache.outputs.cache-hit != 'true'
+      # Incremental compilation artifacts for CARGO_INCREMENTAL=1 are cached separately because Swatinem/rust-cache cleans target/release/incremental.
+      # Placed after rust-cache so its post-step saves incremental/ before rust-cache cleans it.
+      - id: inc-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: src-tauri/target/release/incremental
+          key: v1-rust-inc-${{ hashFiles('src-tauri/Cargo.lock', 'rust-toolchain.toml') }}-${{ github.sha }}
+          restore-keys: |
+            v1-rust-inc-${{ hashFiles('src-tauri/Cargo.lock', 'rust-toolchain.toml') }}-
+      - if: steps.cache.outputs.cache-hit != 'true' || steps.inc-cache.outputs.cache-hit != 'true'
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
           cache: npm
-      - if: steps.cache.outputs.cache-hit != 'true'
+      - if: steps.cache.outputs.cache-hit != 'true' || steps.inc-cache.outputs.cache-hit != 'true'
         run: npm ci
       # The same cargo build as the release job (tauri build runs `cargo build --release --bins --features tauri/custom-protocol` with or without bundling), without the bundle and its signing.
       - name: Build the dependencies
-        if: steps.cache.outputs.cache-hit != 'true'
+        if: steps.cache.outputs.cache-hit != 'true' || steps.inc-cache.outputs.cache-hit != 'true'
+        env:
+          CARGO_INCREMENTAL: 1
         run: npx tauri build --no-bundle --config '{"bundle":{"createUpdaterArtifacts":true}}'
