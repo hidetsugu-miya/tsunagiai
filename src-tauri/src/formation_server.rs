@@ -90,14 +90,14 @@ const MCP_AUTH_ACK_TIMEOUT: Duration = MCP_AUTH_ACK;
 const MCP_AUTH_ACK_TIMEOUT: Duration = Duration::from_secs(2);
 /// How long `Hub::push` takes in all for a `mcp.auth_browser`.
 const MCP_AUTH_WAIT: Duration = Duration::from_secs(315);
-/// How long the daemon waits for the app's answer to a `teammate.start` (A-59, #1940): the lists of Orca of the environment (`orca::READ_TIMEOUT`, twice at most) and the launch (`orca::WRITE_TIMEOUT`) fit, with room to spare.
-const TEAMMATE_ACK: Duration = Duration::from_secs(100);
+/// How long the daemon waits for the app's answer to a `teammate.start` (A-59, #1940, #2051) and to the pushes of the talk, the state and the folders (`teammate::TALK_PUSH_METHODS`): the lists of Orca of the environment (`orca::READ_TIMEOUT`, twice at most), the creation of the worktree of a `branch` or a folder and the launch (`orca::WRITE_TIMEOUT` each) fit, with room to spare.
+const TEAMMATE_ACK: Duration = Duration::from_secs(160);
 #[cfg(not(test))]
 const TEAMMATE_ACK_TIMEOUT: Duration = TEAMMATE_ACK;
 #[cfg(test)]
 const TEAMMATE_ACK_TIMEOUT: Duration = Duration::from_secs(2);
-/// How long `Hub::push` takes in all for a `teammate.start`.
-const TEAMMATE_WAIT: Duration = Duration::from_secs(105);
+/// How long `Hub::push` takes in all for a `teammate.start` and those pushes.
+const TEAMMATE_WAIT: Duration = Duration::from_secs(165);
 /// How long the daemon waits for the app's answer to a `teammate.stop` (A-59, #1996): the check of the environment and the two runs of the CLI of `orca::close` (`orca::READ_TIMEOUT` each) fit, with room to spare.
 const TEAMMATE_STOP_ACK: Duration = Duration::from_secs(50);
 #[cfg(not(test))]
@@ -624,7 +624,7 @@ struct PushWaits {
     whole: Duration,
 }
 
-/// The waits of `request`: `PUSH_ACK_TIMEOUT` and `PUSH_WAIT`, except for `db.query` (D-11, #1730), which may run a script/query, `mcp.auth_browser`, `teammate.start` (A-59, #1940), which starts a session, `teammate.stop` (A-59, #1996), which closes one, and `project_group.start` (A-59, #1941), which starts one in each project of a group. The daemon reads the method for this and nothing else of the request.
+/// The waits of `request`: `PUSH_ACK_TIMEOUT` and `PUSH_WAIT`, except for `db.query` (D-11, #1730), which may run a script/query, `mcp.auth_browser`, `teammate.start` (A-59, #1940), which starts a session, and the pushes of the talk, the state and the folders of A-59 (#2051), which run Orca of the environment, `teammate.stop` (A-59, #1996), which closes one, and `project_group.start` (A-59, #1941), which starts one in each project of a group. The daemon reads the method for this and nothing else of the request.
 fn waits(request: &PushRequest) -> PushWaits {
     if request.method == crate::database::query::QUERY_METHOD {
         PushWaits {
@@ -636,7 +636,9 @@ fn waits(request: &PushRequest) -> PushWaits {
             ack: MCP_AUTH_ACK_TIMEOUT,
             whole: MCP_AUTH_WAIT,
         }
-    } else if request.method == crate::teammate::PUSH_METHOD {
+    } else if request.method == crate::teammate::PUSH_METHOD
+        || crate::teammate::TALK_PUSH_METHODS.contains(&request.method.as_str())
+    {
         PushWaits {
             ack: TEAMMATE_ACK_TIMEOUT,
             whole: TEAMMATE_WAIT,
@@ -2422,6 +2424,11 @@ mod tests {
         assert!(start.whole > start.ack);
         assert!(TEAMMATE_ACK > crate::orca::READ_TIMEOUT * 2 + crate::orca::WRITE_TIMEOUT);
         assert!(TEAMMATE_WAIT > TEAMMATE_ACK);
+        // The talk, the state and the folders of A-59 (#2051) wait as a start does: each runs Orca of the environment, and a folder makes a worktree (a start with a `branch` makes one before it launches: the same two writes).
+        for method in crate::teammate::TALK_PUSH_METHODS {
+            assert_eq!(waits(&request(method)), start, "{method}");
+        }
+        assert!(TEAMMATE_ACK > crate::orca::READ_TIMEOUT * 2 + crate::orca::WRITE_TIMEOUT * 2);
         // `teammate.stop` waits for the check of the environment and the two runs of the CLI, and less than a start.
         let stop = waits(&request(crate::teammate::STOP_PUSH_METHOD));
         assert!(stop.ack > other.ack && stop.whole > other.whole);

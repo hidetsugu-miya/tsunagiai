@@ -110,26 +110,10 @@ pub struct Extras {
     pub add_dirs: Vec<String>,
 }
 
-impl Extras {
-    /// Whether the request asks for a worktree, a base, an effort or folders: what a project of a saved environment never takes (#2031).
-    pub fn uses_this_mac_only(&self) -> bool {
-        self.branch.is_some()
-            || self.base.is_some()
-            || self.effort.is_some()
-            || !self.add_dirs.is_empty()
-    }
-}
-
 /// The most folders of `add_dirs`.
 pub const ADD_DIRS_LIMIT: usize = 32;
 /// The longest folder of `add_dirs`, in characters.
 const ADD_DIR_LIMIT: usize = 4096;
-/// Why `branch`, `base`, `effort` and `add_dirs` are refused for a project of a saved environment.
-pub const THIS_MAC_ONLY: &str =
-    "branch、base、effort、add_dirs は、この Mac のプロジェクトにだけ使えます（保存した環境では使えません）";
-/// Why they are refused on the PC of a saved environment, where nothing is pushed for them.
-pub const THIS_MAC_ONLY_FROM_PC: &str =
-    "この PC からは branch、base、effort、add_dirs を使えません（この Mac のプロジェクトにだけ使えます）。何も立ち上げていません";
 const ANTIGRAVITY_NO_EFFORT: &str =
     "Antigravity のチームメイトには effort と add_dirs を使えません（Claude のチームメイトにだけ使えます）";
 const BASE_NEEDS_BRANCH: &str = "base は branch と一緒に渡してください";
@@ -137,7 +121,18 @@ const BASE_NEEDS_BRANCH: &str = "base は branch と一緒に渡してくださ�
 pub(crate) const ADD_DIRS_NEED_BRANCH: &str =
     "add_dirs は branch と一緒に渡してください（立ち上げで作る worktree にだけ書きます）。何も立ち上げていません";
 
-/// A folder of `add_dirs`: an absolute path of at most `ADD_DIR_LIMIT` characters with no control character and no `.` or `..` part; the `/` at its end is cut. `/` and the home folder itself are refused (`home`: the owner's home folder), because they let the teammate use everything under them.
+/// Whether `dir` (no `/` at its end) has the shape of a home folder: `/Users/{name}`, `/home/{name}`, `/root` or `/var/root`. The app does not know the home folder of a saved environment's PC, so it refuses these shapes everywhere (#2051).
+fn is_home_shaped(dir: &str) -> bool {
+    if matches!(dir, "/root" | "/var/root") {
+        return true;
+    }
+    ["/Users/", "/home/"].iter().any(|prefix| {
+        dir.strip_prefix(prefix)
+            .is_some_and(|name| !name.is_empty() && !name.contains('/'))
+    })
+}
+
+/// A folder of `add_dirs`: an absolute path of at most `ADD_DIR_LIMIT` characters with no control character and no `.` or `..` part; the `/` at its end is cut. `/`, the home folder itself (`home`: the home folder of the machine the check runs for, when it is known) and a path of the shape of a home folder (`is_home_shaped`) are refused, because they let the teammate use everything under them.
 fn check_add_dir(dir: &str, home: Option<&Path>) -> Result<String, String> {
     let bad = dir.chars().count() > ADD_DIR_LIMIT
         || dir.chars().any(char::is_control)
@@ -151,21 +146,18 @@ fn check_add_dir(dir: &str, home: Option<&Path>) -> Result<String, String> {
     let is_home = home
         .and_then(Path::to_str)
         .is_some_and(|home| home.trim_end_matches('/') == cut);
-    if cut.is_empty() || is_home {
+    if cut.is_empty() || is_home || is_home_shaped(cut) {
         return Err("add_dirs に / とホームフォルダそのものは指定できません".to_owned());
     }
     Ok(cut.to_owned())
 }
 
-/// The AI and the options of a request (#2031): the AI as `check_agent` checks it; `branch` and `base` as the worktree of Orca takes them (`orca::check_ref`, and the name of the worktree made from the branch must pass `orca::check_worktree_name`); `base` only with a `branch`; `effort` one of `orca::EFFORTS`; `add_dirs` at most `ADD_DIRS_LIMIT` absolute paths, without repeats, neither `/` nor the home folder, and only with a `branch` (they are written only into the worktree that the start makes). None of them is for a project of a saved environment (`environment`), and `effort` and `add_dirs` are for Claude only.
+/// The AI and the options of a request (#2031, #2051): the AI as `check_agent` checks it; `branch` and `base` as the worktree of Orca takes them (`orca::check_ref`, and the name of the worktree made from the branch must pass `orca::check_worktree_name`); `base` only with a `branch`; `effort` one of `orca::EFFORTS`; `add_dirs` at most `ADD_DIRS_LIMIT` absolute paths, without repeats, neither `/` nor the home folder, and only with a `branch` (they are written only into the worktree that the start makes). They are for a project of this Mac and of a saved environment alike (#2051); `effort` and `add_dirs` are for Claude only, and the home folder of this Mac is refused only for a project of this Mac (the PC of an environment has its own, which the shape check of `add_dirs` stands for).
 pub fn check_extras(
     extras: &Extras,
     environment: Option<&str>,
 ) -> Result<(Agent, Options), String> {
     let agent = check_agent(extras.agent.as_deref(), environment)?;
-    if environment.is_some() && extras.uses_this_mac_only() {
-        return Err(THIS_MAC_ONLY.to_owned());
-    }
     let branch = orca::check_ref("ブランチ名", extras.branch.as_deref())?;
     let base = orca::check_ref("作成元", extras.base.as_deref())?;
     if let Some(branch) = branch {
@@ -181,7 +173,7 @@ pub fn check_extras(
     if extras.add_dirs.len() > ADD_DIRS_LIMIT {
         return Err(format!("add_dirs は {ADD_DIRS_LIMIT} 個までです"));
     }
-    let home = dirs::home_dir();
+    let home = environment.is_none().then(dirs::home_dir).flatten();
     let mut add_dirs: Vec<String> = Vec::new();
     for dir in &extras.add_dirs {
         let dir = check_add_dir(dir, home.as_deref())?;
@@ -353,8 +345,8 @@ impl Teammate {
     }
 }
 
-/// What the PC of a saved environment asks of the app (`teammate.start`): the same three values as the tool, plus the optional calling terminal handle (`ORCA_TERMINAL_HANDLE`), and no environment, which is the one of the connection the push comes through (a request that names one is refused).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// What the PC of a saved environment asks of the app (`teammate.start`): the same values as the tool (the three, and the `branch`, `base`, `effort` and `add_dirs` of #2051, left out when empty), plus the optional calling terminal handle (`ORCA_TERMINAL_HANDLE`), and no environment, which is the one of the connection the push comes through (a request that names one is refused).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StartPush {
     pub project: String,
@@ -363,12 +355,36 @@ pub struct StartPush {
     pub name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub caller_terminal: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub add_dirs: Vec<String>,
 }
 
 impl StartPush {
     /// The checks of `check` on the three values.
     pub fn check(&self) -> Result<Checked, String> {
         check(&self.project, &self.prompt, self.name.as_deref())
+    }
+
+    /// The values beyond the three, as `check_extras` takes them (Claude: a push has no `agent`).
+    pub fn extras(&self) -> Extras {
+        Extras {
+            agent: None,
+            branch: self.branch.clone(),
+            base: self.base.clone(),
+            effort: self.effort.clone(),
+            add_dirs: self.add_dirs.clone(),
+        }
+    }
+
+    /// The options of the push, checked by `check_extras` for a project of `environment` (the connection's, in the app; `None` in the tool of the PC, which checks them first with that PC's own home folder).
+    pub fn options(&self, environment: Option<&str>) -> Result<Options, String> {
+        check_extras(&self.extras(), environment).map(|(_, options)| options)
     }
 
     /// The push that carries this request from the PC of a saved environment to the app.
@@ -442,7 +458,7 @@ pub fn start(
     start_with(checked, environment, leader, &Options::default())
 }
 
-/// `start` with the options of the request (#2031): with a `branch` the worktree is made first and the session starts there, with an `effort` it is started with `claude --effort`, and with `add_dirs` the worktree's `.claude/settings.local.json` takes them before it starts. The options are for this Mac, which `check_extras` made sure of.
+/// `start` with the options of the request (#2031, #2051): with a `branch` the worktree is made first and the session starts there, with an `effort` it is started with `claude --effort`, and with `add_dirs` the worktree's `.claude/settings.local.json` takes them before it starts. All of it happens in `environment` (this Mac when `None`).
 fn start_with(
     checked: &Checked,
     environment: Option<&str>,
@@ -452,7 +468,7 @@ fn start_with(
     if options.branch.is_none() && !options.add_dirs.is_empty() {
         return Err(ADD_DIRS_NEED_BRANCH.to_owned());
     }
-    let (path, branch) = worktree_for(checked, options)?;
+    let (path, branch) = worktree_for(checked, options, environment)?;
     let launched = orca::launch_teammate(
         &path,
         &checked.prompt,
@@ -476,12 +492,19 @@ fn start_with(
 }
 
 /// The folder a teammate starts in and the branch of the worktree that was made for it: with a `branch` in `options` the worktree is made in the project (`orca::create_teammate_worktree`), else it is the project.
-fn worktree_for(checked: &Checked, options: &Options) -> Result<(String, Option<String>), String> {
+fn worktree_for(
+    checked: &Checked,
+    options: &Options,
+    environment: Option<&str>,
+) -> Result<(String, Option<String>), String> {
     match &options.branch {
-        Some(branch) => {
-            orca::create_teammate_worktree(&checked.project, branch, options.base.as_deref())
-                .map(|path| (path, Some(branch.clone())))
-        }
+        Some(branch) => orca::create_teammate_worktree(
+            &checked.project,
+            branch,
+            options.base.as_deref(),
+            environment,
+        )
+        .map(|path| (path, Some(branch.clone()))),
         None => Ok((checked.project.clone(), None)),
     }
 }
@@ -509,7 +532,7 @@ pub fn start_agent(
     if options.effort.is_some() || !options.add_dirs.is_empty() {
         return Err(ANTIGRAVITY_NO_EFFORT.to_owned());
     }
-    let (path, branch) = worktree_for(checked, options)?;
+    let (path, branch) = worktree_for(checked, options, None)?;
     let launched = orca::launch_agent_teammate(&path, agent.id(), &checked.prompt)
         .map_err(|reason| made_but_failed(branch.as_deref(), &path, reason))?;
     let mut teammate = started_teammate(&STARTED, checked, agent, None, launched, leader);
@@ -572,22 +595,31 @@ impl Started {
         );
     }
 
-    /// Where a message from `caller` goes (#2029): `terminal` when it is a teammate that the app started on this Mac or the leader of `caller`, and, when `terminal` is left out, the leader of `caller`. Anything else (a tab of the owner's, a teammate of an earlier run, a closed teammate, a teammate of a saved environment, a caller that has no leader, a caller that is itself a teammate of a saved environment) is refused.
-    fn route(&self, terminal: Option<&str>, caller: &str) -> Result<String, String> {
+    /// Where a message from `caller` goes (#2029, #2051): `terminal` when it is a teammate that the app started in `environment` (this Mac when `None`: the Orca the caller's terminal belongs to) or the leader of `caller`, and, when `terminal` is left out, the leader of `caller`. Anything else (a tab of the owner's, a teammate of an earlier run, a closed teammate, a teammate of another place, a caller that has no leader, a caller that is a teammate of another place) is refused, so a handle of one Orca is never asked of another.
+    fn route(
+        &self,
+        environment: Option<&str>,
+        terminal: Option<&str>,
+        caller: &str,
+    ) -> Result<String, String> {
         let book = self.0.lock().unwrap();
-        // A teammate of a saved environment runs under the Orca of another PC, and its leader is a handle of that PC's Orca, so only a teammate of this Mac has a leader to reach.
+        let in_place = |r: &Record| r.environment.as_deref() == environment;
         let leader = book
             .get(caller)
-            .filter(|r| r.environment.is_none())
+            .filter(|r| in_place(r))
             .and_then(|r| r.leader.clone());
         match terminal {
             None => leader.ok_or_else(|| NO_LEADER.to_owned()),
             Some(terminal) => {
-                let teammate = book.get(terminal).is_some_and(|r| r.environment.is_none());
+                let teammate = book.get(terminal).is_some_and(in_place);
                 if teammate || leader.as_deref() == Some(terminal) {
                     Ok(terminal.to_owned())
                 } else {
-                    Err(NOT_STARTED_SEND.to_owned())
+                    Err(match environment {
+                        None => NOT_STARTED_SEND,
+                        Some(_) => NOT_STARTED_SEND_PC,
+                    }
+                    .to_owned())
                 }
             }
         }
@@ -603,13 +635,20 @@ impl Started {
             .ok_or_else(|| NOT_STARTED.to_owned())
     }
 
-    /// Whether `terminal` is a teammate that the app started on this Mac (#2030): the state of anything else is not read.
-    fn started_here(&self, terminal: &str) -> Result<(), String> {
+    /// Whether `terminal` is a teammate that the app started in `environment` (this Mac when `None`; #2030, #2051): the state of anything else is not read.
+    fn started_in(&self, environment: Option<&str>, terminal: &str) -> Result<(), String> {
         let book = self.0.lock().unwrap();
-        if book.get(terminal).is_some_and(|r| r.environment.is_none()) {
+        if book
+            .get(terminal)
+            .is_some_and(|r| r.environment.as_deref() == environment)
+        {
             Ok(())
         } else {
-            Err(NOT_STARTED_STATUS.to_owned())
+            Err(match environment {
+                None => NOT_STARTED_STATUS,
+                Some(_) => NOT_STARTED_STATUS_PC,
+            }
+            .to_owned())
         }
     }
 
@@ -767,15 +806,16 @@ pub async fn start_here(
     Ok(teammate)
 }
 
-/// What the app answers a push of `teammate.start` that came through the connection of `environment`: the checks of the tool again, then `start` in that environment, and the teammate as the value. Nothing is started when a check refuses it.
+/// What the app answers a push of `teammate.start` that came through the connection of `environment`: the checks of the tool again (the options too, #2051), then the start in that environment, and the teammate as the value. Nothing is started when a check refuses it.
 fn answer_with(
     environment: &str,
     push: &StartPush,
-    start: impl FnOnce(&Checked, Option<&str>) -> Result<Teammate, String>,
+    start: impl FnOnce(&Checked, Option<&str>, &Options) -> Result<Teammate, String>,
     emit: impl FnOnce(TeammateStarted),
 ) -> Result<Value, String> {
     let checked = push.check()?;
-    let teammate = start(&checked, Some(environment))?;
+    let options = push.options(Some(environment))?;
+    let teammate = start(&checked, Some(environment), &options)?;
     if let Some(payload) = started_event(&teammate, push.caller_terminal.as_deref()) {
         emit(payload);
     }
@@ -794,7 +834,9 @@ pub async fn answer_push(
         answer_with(
             &environment,
             &push,
-            |checked, environment| start(checked, environment, leader.as_deref()),
+            |checked, environment, options| {
+                start_with(checked, environment, leader.as_deref(), options)
+            },
             |payload| {
                 let _ = tauri::Emitter::emit(&app, STARTED_EVENT, payload);
             },
@@ -812,6 +854,9 @@ pub const MESSAGE_BODY_LIMIT: usize = 20_000;
 const BODY_CUT: &str = "…（長いので、ここで切りました）";
 const NOT_STARTED_SEND: &str =
     "このターミナルは、この Mac でつなぎAIが立ち上げたチームメイトでも、あなたを立ち上げたリーダーでもないので、送りません";
+/// The same refusal for a push of a saved environment's PC, so that it learns nothing of where the others run.
+const NOT_STARTED_SEND_PC: &str =
+    "このターミナルは、この PC でつなぎAIが立ち上げたチームメイトでも、あなたを立ち上げたリーダーでもないので、送りません";
 const NO_LEADER: &str =
     "あなたはつなぎAIが立ち上げたチームメイトではない（立ち上げを頼んだ端末が分からない）ので、送り先の terminal を指定してください";
 
@@ -892,9 +937,11 @@ pub fn check_send(
     Ok((subject, body, kind))
 }
 
-/// Sends the message with `send(to, from, subject, body, type)` to where `Started::route` says (a teammate that the app started on this Mac, or the leader of the caller; with no `terminal`, the leader), and nothing otherwise. It gives back the terminal it went to.
+/// Sends the message with `send(to, from, subject, body, type)` to where `Started::route` says for `environment` (a teammate that the app started there, or the leader of the caller; with no `terminal`, the leader), and nothing otherwise. It gives back the terminal it went to.
+#[allow(clippy::too_many_arguments)]
 fn send_checked(
     book: &Started,
+    environment: Option<&str>,
     terminal: Option<&str>,
     caller: &str,
     subject: &str,
@@ -903,7 +950,7 @@ fn send_checked(
     send: impl FnOnce(&str, &str, &str, &str, MessageType) -> Result<(), String>,
 ) -> Result<String, String> {
     let (subject, body, kind) = check_send(terminal, caller, subject, body, kind)?;
-    let to = book.route(terminal, caller)?;
+    let to = book.route(environment, terminal, caller)?;
     send(&to, caller, &subject, &body, kind)?;
     Ok(to)
 }
@@ -919,13 +966,14 @@ pub async fn send_here(
     orca::blocking(move || {
         send_checked(
             &STARTED,
+            None,
             terminal.as_deref(),
             &caller,
             &subject,
             &body,
             kind.as_deref(),
             |to, from, subject, body, kind| {
-                orca::orchestration_send(to, from, subject, body, kind.id())
+                orca::orchestration_send(to, from, subject, body, kind.id(), None)
             },
         )
     })
@@ -980,7 +1028,7 @@ pub fn messages_of_fields(fields: &Fields) -> Result<Vec<Message>, String> {
 /// What the app does with a request of the socket to read the messages that wait for `caller`, the terminal of the calling session (A-59, #2003): Orca hands over the oldest unread batch and marks it handled.
 pub async fn check_here(caller: String) -> Result<Vec<Message>, String> {
     crate::orca_preview::check_terminal(&caller)?;
-    let result = orca::blocking(move || orca::orchestration_check(&caller)).await??;
+    let result = orca::blocking(move || orca::orchestration_check(&caller, None)).await??;
     messages_of(&result)
 }
 
@@ -991,6 +1039,8 @@ pub const STATUS_LINES: usize = 40;
 const STATUS_LINE_CHARS: usize = 400;
 const NOT_STARTED_STATUS: &str =
     "このターミナルは、この Mac でつなぎAIが立ち上げたチームメイトではないので、状態はありません";
+const NOT_STARTED_STATUS_PC: &str =
+    "このターミナルは、この PC でつなぎAIが立ち上げたチームメイトではないので、状態はありません";
 const NO_AGENT: &str =
     "このチームメイトは、Orca の一覧にありません（閉じたか、まだ動き始めていません）";
 
@@ -1042,15 +1092,16 @@ fn new_boundary() -> Result<String, String> {
     Ok(buf.iter().map(|b| format!("{b:02x}")).collect())
 }
 
-/// The state of the teammate `terminal` that the app started on this Mac, read with `read` (`orca::teammate_screen`): a handle of a wrong form or one that `book` does not hold is refused, and so is one that Orca's list has no live agent for. Nothing is read in the refused cases of the first two.
+/// The state of the teammate `terminal` that the app started in `environment` (this Mac when `None`), read with `read` (`orca::teammate_screen`): a handle of a wrong form or one that `book` does not hold for that place is refused, and so is one that Orca's list has no live agent for. Nothing is read in the refused cases of the first two.
 fn status_checked(
     book: &Started,
+    environment: Option<&str>,
     terminal: &str,
     boundary: &str,
     read: impl FnOnce(&str) -> Result<Option<(orca::AgentState, Vec<String>)>, String>,
 ) -> Result<Status, String> {
     crate::orca_preview::check_terminal(terminal)?;
-    book.started_here(terminal)?;
+    book.started_in(environment, terminal)?;
     let (agent, lines) = read(terminal)?.ok_or_else(|| NO_AGENT.to_owned())?;
     Ok(Status {
         state: agent.state,
@@ -1062,8 +1113,12 @@ fn status_checked(
 /// What the app does with a request of the socket to read the state of a teammate (A-59, #2030).
 pub async fn status_here(terminal: String) -> Result<Status, String> {
     let boundary = new_boundary()?;
-    orca::blocking(move || status_checked(&STARTED, &terminal, &boundary, orca::teammate_screen))
-        .await?
+    orca::blocking(move || {
+        status_checked(&STARTED, None, &terminal, &boundary, |handle| {
+            orca::teammate_screen(handle, None)
+        })
+    })
+    .await?
 }
 
 /// The fields of the answer of the socket to `teammate_status`: the JSON of the status as the one field `result`.
@@ -1094,7 +1149,7 @@ const FOLDER_OTHER_PROJECT: &str =
 const FOLDER_UNKNOWN: &str =
     "この名前のフォルダは記録にありません（teammate_folder で作ったものだけを消せます）";
 
-/// A folder that `teammate_folder` made on this Mac: the worktree `path` (and its git `branch`, when known) of the repository `project`, by the `name` the caller gave.
+/// A folder that `teammate_folder` made on this Mac, or on the PC of the saved environment `environment` (#2051; a row with none is this Mac's): the worktree `path` (and its git `branch`, when known) of the repository `project`, by the `name` the caller gave.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Folder {
@@ -1102,6 +1157,8 @@ pub struct Folder {
     pub project: String,
     pub path: String,
     pub branch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub environment: Option<String>,
 }
 
 /// What `teammate_folder` answers: where the folder is, and whether this call made it.
@@ -1165,6 +1222,9 @@ fn read_folders(dir: &Path) -> Result<Vec<Folder>, String> {
             && project_groups::clean_path(&f.project).is_ok_and(|p| p == f.project)
             && orca::check_path(&f.path).is_ok()
             && f.path != f.project
+            && f.environment
+                .as_deref()
+                .is_none_or(|e| !e.is_empty() && !e.chars().any(char::is_control))
     };
     if folders.iter().all(sound) {
         Ok(folders)
@@ -1188,16 +1248,20 @@ fn folders_lock() -> std::sync::MutexGuard<'static, ()> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// `teammate_folder`: the folder recorded under the name, when Orca's list (`listed`) still holds it, is given back with `created` false and nothing is made; a record that the list no longer holds is replaced; else `create` makes the worktree (its path and git branch) and the record is written. A name recorded for another project is refused.
+/// `teammate_folder`: the folder recorded under the name for `environment` (this Mac when `None`; each place has its own names), when Orca's list (`listed`) still holds it, is given back with `created` false and nothing is made; a record that the list no longer holds is replaced; else `create` makes the worktree (its path and git branch) and the record is written. A name recorded for another project is refused.
 fn folder_with(
     dir: &Path,
+    environment: Option<&str>,
     request: &FolderRequest,
     listed: impl Fn(&str) -> Result<bool, String>,
     create: impl FnOnce(&FolderRequest) -> Result<(String, Option<String>), String>,
 ) -> Result<FolderAnswer, String> {
     let _lock = folders_lock();
     let mut folders = read_folders(dir)?;
-    if let Some(i) = folders.iter().position(|f| f.name == request.name) {
+    if let Some(i) = folders
+        .iter()
+        .position(|f| f.name == request.name && f.environment.as_deref() == environment)
+    {
         if listed(&folders[i].path)? {
             let f = &folders[i];
             if f.project != request.project {
@@ -1218,6 +1282,7 @@ fn folder_with(
         project: request.project.clone(),
         path: path.clone(),
         branch: branch.clone(),
+        environment: environment.map(str::to_owned),
     });
     write_folders(dir, &folders).map_err(|e| format!("{e}（worktree {path} は作成済みです）"))?;
     Ok(FolderAnswer {
@@ -1228,9 +1293,10 @@ fn folder_with(
     })
 }
 
-/// `teammate_folder_remove`: only a folder of the record is removed, with `remove` (no force, the branch stays), and then it leaves the record. A name that is not recorded is refused and nothing is removed; a folder that Orca's list no longer holds just leaves the record.
+/// `teammate_folder_remove`: only a folder of the record for `environment` is removed, with `remove` (no force, the branch stays), and then it leaves the record. A name that is not recorded for that place is refused and nothing is removed; a folder that Orca's list no longer holds just leaves the record.
 fn folder_remove_with(
     dir: &Path,
+    environment: Option<&str>,
     name: &str,
     listed: impl FnOnce(&str) -> Result<bool, String>,
     remove: impl FnOnce(&str) -> Result<(), String>,
@@ -1239,7 +1305,7 @@ fn folder_remove_with(
     let mut folders = read_folders(dir)?;
     let i = folders
         .iter()
-        .position(|f| f.name == name)
+        .position(|f| f.name == name && f.environment.as_deref() == environment)
         .ok_or_else(|| FOLDER_UNKNOWN.to_owned())?;
     if listed(&folders[i].path)? {
         remove(&folders[i].path)?;
@@ -1259,15 +1325,32 @@ pub async fn folder_here(
     base: Option<String>,
 ) -> Result<FolderAnswer, String> {
     let request = check_folder(&project, &name, branch.as_deref(), base.as_deref())?;
+    folder_for(dir, None, request).await
+}
+
+/// `teammate_folder` in `environment` (this Mac when `None`) for a request that passed `check_folder`.
+async fn folder_for(
+    dir: PathBuf,
+    environment: Option<String>,
+    request: FolderRequest,
+) -> Result<FolderAnswer, String> {
     orca::blocking(move || {
-        folder_with(&dir, &request, orca::worktree_listed, |r| {
-            orca::create_folder_worktree(
-                &r.project,
-                &r.name,
-                r.branch.as_deref(),
-                r.base.as_deref(),
-            )
-        })
+        let env = environment.as_deref();
+        folder_with(
+            &dir,
+            env,
+            &request,
+            |path| orca::worktree_listed(path, env),
+            |r| {
+                orca::create_folder_worktree(
+                    &r.project,
+                    &r.name,
+                    r.branch.as_deref(),
+                    r.base.as_deref(),
+                    env,
+                )
+            },
+        )
     })
     .await?
 }
@@ -1275,8 +1358,24 @@ pub async fn folder_here(
 /// What the app does with a request of the socket for `teammate_folder_remove` (A-59, #2032).
 pub async fn folder_remove_here(dir: PathBuf, name: String) -> Result<Folder, String> {
     let name = check_folder_name(&name)?;
+    folder_remove_for(dir, None, name).await
+}
+
+/// `teammate_folder_remove` in `environment` (this Mac when `None`) for a name that passed `check_folder_name`.
+async fn folder_remove_for(
+    dir: PathBuf,
+    environment: Option<String>,
+    name: String,
+) -> Result<Folder, String> {
     orca::blocking(move || {
-        folder_remove_with(&dir, &name, orca::worktree_listed, orca::remove_worktree)
+        let env = environment.as_deref();
+        folder_remove_with(
+            &dir,
+            env,
+            &name,
+            |path| orca::worktree_listed(path, env),
+            |path| orca::remove_worktree(path, env),
+        )
     })
     .await?
 }
@@ -1296,6 +1395,259 @@ pub fn folder_of_fields<T: serde::de::DeserializeOwned>(fields: &Fields) -> Resu
         .get(RESULT_FIELD)
         .and_then(|text| serde_json::from_str(text).ok())
         .ok_or_else(|| "つなぎAIの答えの形式が正しくありません".to_owned())
+}
+
+// ---- the talk, the state and the folders from the PC of a saved environment (#2051) ----
+
+/// The methods of the pushes that carry `teammate_send`, `teammate_check`, `teammate_status`, `teammate_folder` and `teammate_folder_remove` from the PC of a saved environment to the app.
+pub const SEND_PUSH_METHOD: &str = "teammate.send";
+pub const CHECK_PUSH_METHOD: &str = "teammate.check";
+pub const STATUS_PUSH_METHOD: &str = "teammate.status";
+pub const FOLDER_PUSH_METHOD: &str = "teammate.folder";
+pub const FOLDER_REMOVE_PUSH_METHOD: &str = "teammate.folder_remove";
+/// The methods whose push waits as long as a `teammate.start` does (`formation_server::waits`): each runs the CLI of Orca of the environment, and a `teammate.folder` makes a worktree.
+pub const TALK_PUSH_METHODS: [&str; 5] = [
+    SEND_PUSH_METHOD,
+    CHECK_PUSH_METHOD,
+    STATUS_PUSH_METHOD,
+    FOLDER_PUSH_METHOD,
+    FOLDER_REMOVE_PUSH_METHOD,
+];
+
+fn push_of_value<T: Serialize>(method: &str, request: &T) -> PushRequest {
+    PushRequest {
+        method: method.to_owned(),
+        params: serde_json::to_value(request).unwrap_or(Value::Null),
+    }
+}
+
+/// The request a push of `method` carries: `None` for another push, else the request or `bad` (which quotes nothing of the push: what the PC sent is data).
+fn read_push<T: serde::de::DeserializeOwned>(
+    request: &PushRequest,
+    method: &str,
+    bad: &str,
+) -> Option<Result<T, String>> {
+    (request.method == method)
+        .then(|| serde_json::from_value::<T>(request.params.clone()).map_err(|_| bad.to_owned()))
+}
+
+/// What the PC of a saved environment asks of the app for `teammate_send` (`teammate.send`): the values of the tool and the calling terminal (`ORCA_TERMINAL_HANDLE` of that PC, read by its tool and never an argument of the tool). The environment is the connection's, so a request that has an `environment` or any other field is refused.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SendPush {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terminal: Option<String>,
+    pub subject: String,
+    pub body: String,
+    #[serde(default, rename = "type", skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    pub caller_terminal: String,
+}
+
+impl SendPush {
+    /// The checks of `check_send` on the values.
+    pub fn check(&self) -> Result<(), String> {
+        check_send(
+            self.terminal.as_deref(),
+            &self.caller_terminal,
+            &self.subject,
+            &self.body,
+            self.kind.as_deref(),
+        )
+        .map(|_| ())
+    }
+
+    pub fn to_push(&self) -> PushRequest {
+        push_of_value(SEND_PUSH_METHOD, self)
+    }
+
+    pub fn of_push(request: &PushRequest) -> Option<Result<Self, String>> {
+        read_push(
+            request,
+            SEND_PUSH_METHOD,
+            "メッセージを送る依頼の形式が正しくありません",
+        )
+    }
+}
+
+/// What the PC of a saved environment asks of the app for `teammate_check` (`teammate.check`): the calling terminal of that PC.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CheckPush {
+    pub caller_terminal: String,
+}
+
+impl CheckPush {
+    pub fn to_push(&self) -> PushRequest {
+        push_of_value(CHECK_PUSH_METHOD, self)
+    }
+
+    pub fn of_push(request: &PushRequest) -> Option<Result<Self, String>> {
+        read_push(
+            request,
+            CHECK_PUSH_METHOD,
+            "メッセージを読む依頼の形式が正しくありません",
+        )
+    }
+}
+
+/// What the PC of a saved environment asks of the app for `teammate_status` (`teammate.status`): the handle of the teammate.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StatusPush {
+    pub terminal: String,
+}
+
+impl StatusPush {
+    pub fn to_push(&self) -> PushRequest {
+        push_of_value(STATUS_PUSH_METHOD, self)
+    }
+
+    pub fn of_push(request: &PushRequest) -> Option<Result<Self, String>> {
+        read_push(
+            request,
+            STATUS_PUSH_METHOD,
+            "チームメイトの状態を読む依頼の形式が正しくありません",
+        )
+    }
+}
+
+/// What the PC of a saved environment asks of the app for `teammate_folder` (`teammate.folder`): the values of the tool, and no environment (the connection's).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FolderPush {
+    pub project: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<String>,
+}
+
+impl FolderPush {
+    /// The checks of `check_folder` on the values.
+    pub fn check(&self) -> Result<FolderRequest, String> {
+        check_folder(
+            &self.project,
+            &self.name,
+            self.branch.as_deref(),
+            self.base.as_deref(),
+        )
+    }
+
+    pub fn to_push(&self) -> PushRequest {
+        push_of_value(FOLDER_PUSH_METHOD, self)
+    }
+
+    pub fn of_push(request: &PushRequest) -> Option<Result<Self, String>> {
+        read_push(
+            request,
+            FOLDER_PUSH_METHOD,
+            "フォルダを作る依頼の形式が正しくありません",
+        )
+    }
+}
+
+/// What the PC of a saved environment asks of the app for `teammate_folder_remove` (`teammate.folder_remove`): the name of the folder.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FolderRemovePush {
+    pub name: String,
+}
+
+impl FolderRemovePush {
+    pub fn to_push(&self) -> PushRequest {
+        push_of_value(FOLDER_REMOVE_PUSH_METHOD, self)
+    }
+
+    pub fn of_push(request: &PushRequest) -> Option<Result<Self, String>> {
+        read_push(
+            request,
+            FOLDER_REMOVE_PUSH_METHOD,
+            "フォルダを消す依頼の形式が正しくありません",
+        )
+    }
+}
+
+/// The messages that the value an app gave back to a `teammate.check` holds, or why it holds none.
+pub fn messages_of_value(value: Value) -> Result<Vec<Message>, String> {
+    serde_json::from_value(value).map_err(|_| "つなぎAIの答えの形式が正しくありません".to_owned())
+}
+
+/// The status that the value an app gave back to a `teammate.status` holds, or why it holds none.
+pub fn status_of_value(value: Value) -> Result<Status, String> {
+    serde_json::from_value(value).map_err(|_| "つなぎAIの答えの形式が正しくありません".to_owned())
+}
+
+/// The value that the answer of an app to a push holds, or why it holds none (a folder, #2051).
+pub fn folder_of_value<T: serde::de::DeserializeOwned>(value: Value) -> Result<T, String> {
+    serde_json::from_value(value).map_err(|_| "つなぎAIの答えの形式が正しくありません".to_owned())
+}
+
+/// What the app answers a push of `teammate.send` that came through the connection of `environment`: the message goes only to a teammate that the app started in that environment or to the leader of the calling terminal, with Orca of that environment; the value is `{terminal}`, where it went.
+pub async fn answer_send_push(environment: String, push: SendPush) -> Result<Value, String> {
+    orca::blocking(move || {
+        let env = Some(environment.as_str());
+        let to = send_checked(
+            &STARTED,
+            env,
+            push.terminal.as_deref(),
+            &push.caller_terminal,
+            &push.subject,
+            &push.body,
+            push.kind.as_deref(),
+            |to, from, subject, body, kind| {
+                orca::orchestration_send(to, from, subject, body, kind.id(), env)
+            },
+        )?;
+        Ok(json!({ TERMINAL_FIELD: to }))
+    })
+    .await?
+}
+
+/// What the app answers a push of `teammate.check`: the messages that wait for the calling terminal in Orca of `environment`, as the list of `Message`.
+pub async fn answer_check_push(environment: String, push: CheckPush) -> Result<Value, String> {
+    crate::orca_preview::check_terminal(&push.caller_terminal)?;
+    let result = orca::blocking(move || {
+        orca::orchestration_check(&push.caller_terminal, Some(&environment))
+    })
+    .await??;
+    Ok(json!(messages_of(&result)?))
+}
+
+/// What the app answers a push of `teammate.status`: the state and the enclosed screen of a teammate that the app started in `environment`.
+pub async fn answer_status_push(environment: String, push: StatusPush) -> Result<Value, String> {
+    let boundary = new_boundary()?;
+    let status = orca::blocking(move || {
+        let env = Some(environment.as_str());
+        status_checked(&STARTED, env, &push.terminal, &boundary, |handle| {
+            orca::teammate_screen(handle, env)
+        })
+    })
+    .await??;
+    Ok(json!(status))
+}
+
+/// What the app answers a push of `teammate.folder`: the folder of that name in `environment`, made or given back.
+pub async fn answer_folder_push(
+    dir: PathBuf,
+    environment: String,
+    push: FolderPush,
+) -> Result<Value, String> {
+    let request = push.check()?;
+    Ok(json!(folder_for(dir, Some(environment), request).await?))
+}
+
+/// What the app answers a push of `teammate.folder_remove`: the recorded folder of that name in `environment`, removed.
+pub async fn answer_folder_remove_push(
+    dir: PathBuf,
+    environment: String,
+    push: FolderRemovePush,
+) -> Result<Value, String> {
+    let name = check_folder_name(&push.name)?;
+    Ok(json!(
+        folder_remove_for(dir, Some(environment), name).await?
+    ))
 }
 
 // ---- a group (#1941) ----
@@ -1580,7 +1932,7 @@ mod tests {
             project: project.into(),
             prompt: prompt.into(),
             name: name.map(str::to_owned),
-            caller_terminal: None,
+            ..StartPush::default()
         }
     }
 
@@ -1646,7 +1998,7 @@ mod tests {
             answer_with(
                 "pc-a",
                 &request,
-                |checked, environment| {
+                |checked, environment, _options| {
                     started
                         .borrow_mut()
                         .push((checked.clone(), environment.map(str::to_owned)));
@@ -1718,7 +2070,7 @@ mod tests {
                 caller_terminal: Some("term_123".into()),
                 ..push("/srv/app", "p", None)
             },
-            |_, _| Err("起動先の worktree が見つかりません".to_owned()),
+            |_, _, _| Err("起動先の worktree が見つかりません".to_owned()),
             |_| refused_emitted = true,
         );
         assert_eq!(refused.unwrap_err(), "起動先の worktree が見つかりません");
@@ -1860,11 +2212,11 @@ mod tests {
         assert_eq!(Teammate::of_value(json!(mate.clone())), Ok(mate));
         // It is reached like any teammate of the app, and closed like one.
         assert_eq!(
-            book.route(Some("term_ag"), "term_me"),
+            book.route(None, Some("term_ag"), "term_me"),
             Ok("term_ag".to_owned())
         );
         assert_eq!(stop_with(&book, "term_ag", |_, _| Ok(())), Ok(()));
-        assert!(book.route(Some("term_ag"), "term_me").is_err());
+        assert!(book.route(None, Some("term_ag"), "term_me").is_err());
     }
 
     #[test]
@@ -2282,6 +2634,7 @@ mod tests {
         let sent = std::cell::RefCell::new(Vec::new());
         let result = send_checked(
             book,
+            None,
             terminal,
             caller,
             " hi ",
@@ -2336,10 +2689,11 @@ mod tests {
         }
         // A bad message is refused before the record is read, and a send that fails is the error.
         let ok = |_: &str, _: &str, _: &str, _: &str, _: MessageType| Ok(());
-        let bad = send_checked(&book, Some("term_agy"), "term_me", "", "b", None, ok);
+        let bad = send_checked(&book, None, Some("term_agy"), "term_me", "", "b", None, ok);
         assert!(bad.unwrap_err().contains("件名"));
         let failed = send_checked(
             &book,
+            None,
             Some("term_agy"),
             "term_me",
             "s",
@@ -2606,7 +2960,7 @@ mod tests {
     fn the_status_of_a_started_teammate_is_its_state_and_its_enclosed_screen() {
         let book = Started::default();
         book.record("term_a", None, None);
-        let status = status_checked(&book, "term_a", "B0", |terminal| {
+        let status = status_checked(&book, None, "term_a", "B0", |terminal| {
             assert_eq!(terminal, "term_a");
             Ok(Some((agent("waiting", 1_700), lines(&["hello", "", "  "]))))
         })
@@ -2631,7 +2985,7 @@ mod tests {
         let book = Started::default();
         book.record("term_pc", Some("pc-a"), None);
         for terminal in ["term_owner", "term_pc", "not-a-handle", ""] {
-            let refused = status_checked(&book, terminal, "B0", |_| {
+            let refused = status_checked(&book, None, terminal, "B0", |_| {
                 panic!("nothing is read for {terminal:?}")
             });
             assert!(refused.is_err(), "{terminal:?}");
@@ -2639,7 +2993,7 @@ mod tests {
         // A teammate that is closed (the app forgot it) is refused the same way.
         book.record("term_a", None, None);
         book.forget("term_a");
-        assert!(status_checked(&book, "term_a", "B0", |_| panic!("closed")).is_err());
+        assert!(status_checked(&book, None, "term_a", "B0", |_| panic!("closed")).is_err());
     }
 
     #[test]
@@ -2647,9 +3001,9 @@ mod tests {
     ) {
         let book = Started::default();
         book.record("term_a", None, None);
-        let gone = status_checked(&book, "term_a", "B0", |_| Ok(None)).unwrap_err();
+        let gone = status_checked(&book, None, "term_a", "B0", |_| Ok(None)).unwrap_err();
         assert!(gone.contains("一覧にありません"), "{gone}");
-        let failed = status_checked(&book, "term_a", "B0", |_| {
+        let failed = status_checked(&book, None, "term_a", "B0", |_| {
             Err("Orca が動いていません".to_owned())
         });
         assert_eq!(failed, Err("Orca が動いていません".to_owned()));
@@ -2832,22 +3186,52 @@ mod tests {
             assert!(check_add_dir(bad, Some(home)).is_err(), "{bad:?}");
         }
         assert!(check_add_dir("/", None).is_err());
-        // A folder under the home folder, one that only starts like it, and the home folder with no home known are fine.
+        // A folder under the home folder, and the folder that holds the homes, are fine.
         for (dir, ok) in [
             ("/Users/owner/work/", "/Users/owner/work"),
-            ("/Users/owner2", "/Users/owner2"),
             ("/Users", "/Users"),
+            ("/home/owner/work", "/home/owner/work"),
+            ("/var/roots", "/var/roots"),
         ] {
             assert_eq!(check_add_dir(dir, Some(home)), Ok(ok.to_owned()), "{dir:?}");
         }
-        assert_eq!(
-            check_add_dir("/Users/owner", None),
-            Ok("/Users/owner".to_owned())
-        );
     }
 
     #[test]
-    fn the_options_are_for_this_mac_and_effort_and_folders_are_for_claude() {
+    fn a_path_of_the_shape_of_a_home_folder_is_refused_whatever_machine_it_is_for() {
+        // The app does not know the home folder of a saved environment's PC, so the shapes are refused with no home known too (#2051).
+        for bad in [
+            "/Users/owner",
+            "/Users/owner2/",
+            "/home/someone",
+            "/root",
+            "/root/",
+            "/var/root",
+        ] {
+            assert!(check_add_dir(bad, None).is_err(), "{bad:?}");
+            assert!(is_home_shaped(bad.trim_end_matches('/')), "{bad:?}");
+            let extras = Extras {
+                branch: Some("feat/a".into()),
+                add_dirs: vec![bad.into()],
+                ..Extras::default()
+            };
+            assert!(check_extras(&extras, Some("pc")).is_err(), "{bad:?}");
+            assert!(check_extras(&extras, None).is_err(), "{bad:?}");
+        }
+        for fine in [
+            "/Users",
+            "/home",
+            "/srv/data",
+            "/Users/owner/work",
+            "/rootfs",
+        ] {
+            assert!(!is_home_shaped(fine), "{fine:?}");
+        }
+    }
+
+    #[test]
+    fn the_options_are_for_this_mac_and_a_saved_environment_alike_and_effort_and_folders_are_for_claude(
+    ) {
         let each = [
             Extras {
                 branch: Some("feat/a".into()),
@@ -2866,12 +3250,39 @@ mod tests {
                 ..Extras::default()
             },
         ];
+        // None of them is refused for a project of a saved environment any more (#2051), and what they check is the same there.
         for one in &each {
-            assert!(one.uses_this_mac_only());
-            assert_eq!(check_extras(one, Some("pc")), Err(THIS_MAC_ONLY.to_owned()));
+            let with_branch = Extras {
+                branch: one.branch.clone().or(Some("feat/a".into())),
+                ..one.clone()
+            };
+            let (_, here) = check_extras(&with_branch, None).unwrap();
+            let (_, there) = check_extras(&with_branch, Some("pc")).unwrap();
+            assert_eq!(here, there);
         }
-        assert!(!Extras::default().uses_this_mac_only());
         assert!(check_extras(&Extras::default(), Some("pc")).is_ok());
+        // The refusals are those of this Mac: a base with no branch, a folder with no branch, a bad effort and a folder that is not absolute.
+        for bad in [
+            Extras {
+                base: Some("main".into()),
+                ..Extras::default()
+            },
+            Extras {
+                add_dirs: vec!["/d".into()],
+                ..Extras::default()
+            },
+            Extras {
+                effort: Some("ultra".into()),
+                ..Extras::default()
+            },
+            Extras {
+                branch: Some("feat/a".into()),
+                add_dirs: vec!["rel".into()],
+                ..Extras::default()
+            },
+        ] {
+            assert!(check_extras(&bad, Some("pc")).is_err(), "{bad:?}");
+        }
         // Antigravity takes a worktree, but no effort and no folders.
         let (agent, options) =
             check_extras(&extras(Some("antigravity"), Some("feat/a")), None).unwrap();
@@ -3104,7 +3515,7 @@ mod tests {
             assert_eq!(r.project, "/w/repo");
             Ok(("/w/repo-work".to_owned(), Some("feat/a".to_owned())))
         };
-        let first = folder_with(&dir, &request, |_| Ok(true), create).unwrap();
+        let first = folder_with(&dir, None, &request, |_| Ok(true), create).unwrap();
         assert_eq!(
             first,
             FolderAnswer {
@@ -3121,11 +3532,13 @@ mod tests {
                 project: "/w/repo".into(),
                 path: "/w/repo-work".into(),
                 branch: Some("feat/a".into()),
+                environment: None,
             }]
         );
         // The record outlives the app: a read from the file is what the next call sees.
         let again = folder_with(
             &dir,
+            None,
             &request,
             |p| Ok(p == "/w/repo-work"),
             |_| panic!("the folder is listed, so nothing is made"),
@@ -3148,6 +3561,7 @@ mod tests {
         let request = folder_request("/w/repo", "work", None);
         folder_with(
             &dir,
+            None,
             &request,
             |_| Ok(true),
             |_| Ok(("/w/old".into(), None)),
@@ -3156,6 +3570,7 @@ mod tests {
         // The owner removed the worktree in Orca: the name is made again, and the record is one row.
         let replaced = folder_with(
             &dir,
+            None,
             &request,
             |_| Ok(false),
             |_| Ok(("/w/new".into(), Some("b".into()))),
@@ -3167,13 +3582,21 @@ mod tests {
         assert_eq!(rows[0].path, "/w/new");
         // A listed folder of another project is not handed to this one.
         let other = folder_request("/w/other", "work", None);
-        let refused = folder_with(&dir, &other, |_| Ok(true), |_| panic!("not made")).unwrap_err();
+        let refused =
+            folder_with(&dir, None, &other, |_| Ok(true), |_| panic!("not made")).unwrap_err();
         assert_eq!(refused, FOLDER_OTHER_PROJECT);
         // A list that cannot be read, or a worktree that cannot be made, changes nothing.
-        assert!(folder_with(&dir, &request, |_| Err("x".into()), |_| panic!("not made")).is_err());
+        assert!(folder_with(
+            &dir,
+            None,
+            &request,
+            |_| Err("x".into()),
+            |_| panic!("not made")
+        )
+        .is_err());
         let before = std::fs::read_to_string(dir.join(FOLDERS_FILE)).unwrap();
         let new = folder_request("/w/repo", "second", None);
-        assert!(folder_with(&dir, &new, |_| Ok(true), |_| Err("no".into())).is_err());
+        assert!(folder_with(&dir, None, &new, |_| Ok(true), |_| Err("no".into())).is_err());
         assert_eq!(
             std::fs::read_to_string(dir.join(FOLDERS_FILE)).unwrap(),
             before
@@ -3195,10 +3618,10 @@ mod tests {
             r#"[{"name":"w","project":"/w/repo","path":"/w/x","branch":null,"extra":1}]"#,
         ] {
             std::fs::write(&file, text).unwrap();
-            let made = folder_with(&dir, &request, |_| Ok(true), |_| panic!("not made"));
+            let made = folder_with(&dir, None, &request, |_| Ok(true), |_| panic!("not made"));
             assert_eq!(made, Err(FOLDERS_BROKEN.to_owned()), "{text}");
             assert_eq!(
-                folder_remove_with(&dir, "w", |_| Ok(true), |_| panic!("not removed")),
+                folder_remove_with(&dir, None, "w", |_| Ok(true), |_| panic!("not removed")),
                 Err(FOLDERS_BROKEN.to_owned()),
                 "{text}"
             );
@@ -3212,19 +3635,27 @@ mod tests {
         let dir = folders_dir("remove");
         for (name, path) in [("a", "/w/repo-a"), ("b", "/w/repo-b")] {
             let request = folder_request("/w/repo", name, None);
-            folder_with(&dir, &request, |_| Ok(true), |_| Ok((path.into(), None))).unwrap();
+            folder_with(
+                &dir,
+                None,
+                &request,
+                |_| Ok(true),
+                |_| Ok((path.into(), None)),
+            )
+            .unwrap();
         }
         // A name with no record is refused, and nothing is removed.
-        let unknown = folder_remove_with(&dir, "c", |_| Ok(true), |_| panic!("not removed"));
+        let unknown = folder_remove_with(&dir, None, "c", |_| Ok(true), |_| panic!("not removed"));
         assert_eq!(unknown, Err(FOLDER_UNKNOWN.to_owned()));
         // A failed removal keeps the record.
-        let failed = folder_remove_with(&dir, "a", |_| Ok(true), |_| Err("dirty".into()));
+        let failed = folder_remove_with(&dir, None, "a", |_| Ok(true), |_| Err("dirty".into()));
         assert_eq!(failed, Err("dirty".to_owned()));
         assert_eq!(read_folders(&dir).unwrap().len(), 2);
         // The path that is removed is the recorded one.
         let removed = std::cell::RefCell::new(Vec::new());
         let gone = folder_remove_with(
             &dir,
+            None,
             "a",
             |_| Ok(true),
             |p| {
@@ -3240,7 +3671,7 @@ mod tests {
         assert_eq!(rest[0].name, "b");
         // A folder that Orca no longer lists only leaves the record.
         let stale =
-            folder_remove_with(&dir, "b", |_| Ok(false), |_| panic!("not removed")).unwrap();
+            folder_remove_with(&dir, None, "b", |_| Ok(false), |_| panic!("not removed")).unwrap();
         assert_eq!(stale.name, "b");
         assert!(read_folders(&dir).unwrap().is_empty());
         let _ = std::fs::remove_dir_all(&dir);
@@ -3257,5 +3688,524 @@ mod tests {
         let fields = folder_to_fields(&answer);
         assert_eq!(folder_of_fields::<FolderAnswer>(&fields), Ok(answer));
         assert!(folder_of_fields::<FolderAnswer>(&Fields::new()).is_err());
+    }
+
+    // ---- the teammate tools from the PC of a saved environment (#2051) ----
+
+    fn refusals(
+        method: &str,
+        ok: Value,
+        parse: impl Fn(&PushRequest) -> Option<Result<(), String>>,
+    ) {
+        let request = |params: Value| PushRequest {
+            method: method.to_owned(),
+            params,
+        };
+        assert_eq!(parse(&request(ok.clone())), Some(Ok(())), "{method}");
+        // Another method is not this push.
+        let other = PushRequest {
+            method: "teammate.other".into(),
+            params: ok.clone(),
+        };
+        assert!(parse(&other).is_none(), "{method}");
+        // An environment, any other field, a value of a wrong kind and no object are refused, and the reason quotes nothing of the push.
+        let mut with_environment = ok.clone();
+        with_environment["environment"] = json!("other-pc");
+        let mut with_other = ok.clone();
+        with_other["extra"] = json!("SECRET-WORDS");
+        for bad in [with_environment, with_other, json!("x"), Value::Null] {
+            let err = parse(&request(bad)).unwrap().unwrap_err();
+            assert!(err.contains("形式が正しくありません"), "{method} {err}");
+            assert!(
+                !err.contains("other-pc") && !err.contains("SECRET-WORDS"),
+                "{err}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_pushes_of_the_talk_the_state_and_the_folders_read_back_and_refuse_an_environment_or_another_field(
+    ) {
+        let send = SendPush {
+            terminal: Some("term_a".into()),
+            subject: "s".into(),
+            body: "b".into(),
+            kind: Some("status".into()),
+            caller_terminal: "term_me".into(),
+        };
+        assert_eq!(send.to_push().method, "teammate.send");
+        assert_eq!(
+            send.to_push().params,
+            json!({"terminal": "term_a", "subject": "s", "body": "b", "type": "status", "caller_terminal": "term_me"})
+        );
+        assert_eq!(SendPush::of_push(&send.to_push()), Some(Ok(send.clone())));
+        // The terminal and the type are left out when none is given.
+        let bare = SendPush {
+            terminal: None,
+            kind: None,
+            ..send.clone()
+        };
+        assert_eq!(
+            bare.to_push().params,
+            json!({"subject": "s", "body": "b", "caller_terminal": "term_me"})
+        );
+        assert_eq!(SendPush::of_push(&bare.to_push()), Some(Ok(bare.clone())));
+        assert!(bare.check().is_ok());
+        // The caller is required, and the checks of the tool hold for the push.
+        let no_caller = PushRequest {
+            method: SEND_PUSH_METHOD.into(),
+            params: json!({"subject": "s", "body": "b"}),
+        };
+        assert!(SendPush::of_push(&no_caller).unwrap().is_err());
+        for bad in [
+            SendPush {
+                caller_terminal: "me".into(),
+                ..send.clone()
+            },
+            SendPush {
+                terminal: Some("--json".into()),
+                ..send.clone()
+            },
+            SendPush {
+                subject: " ".into(),
+                ..send.clone()
+            },
+            SendPush {
+                kind: Some("handoff".into()),
+                ..send.clone()
+            },
+        ] {
+            assert!(bad.check().is_err(), "{bad:?}");
+        }
+        refusals(SEND_PUSH_METHOD, send.to_push().params, |r| {
+            SendPush::of_push(r).map(|x| x.map(|_| ()))
+        });
+        refusals(
+            CHECK_PUSH_METHOD,
+            json!({"caller_terminal": "term_me"}),
+            |r| CheckPush::of_push(r).map(|x| x.map(|_| ())),
+        );
+        refusals(STATUS_PUSH_METHOD, json!({"terminal": "term_a"}), |r| {
+            StatusPush::of_push(r).map(|x| x.map(|_| ()))
+        });
+        refusals(
+            FOLDER_PUSH_METHOD,
+            json!({"project": "/srv/repo", "name": "w", "branch": "feat/a", "base": "main"}),
+            |r| FolderPush::of_push(r).map(|x| x.map(|_| ())),
+        );
+        refusals(FOLDER_REMOVE_PUSH_METHOD, json!({"name": "w"}), |r| {
+            FolderRemovePush::of_push(r).map(|x| x.map(|_| ()))
+        });
+        let check = CheckPush {
+            caller_terminal: "term_me".into(),
+        };
+        assert_eq!(
+            check.to_push().params,
+            json!({"caller_terminal": "term_me"})
+        );
+        assert_eq!(CheckPush::of_push(&check.to_push()), Some(Ok(check)));
+        let status = StatusPush {
+            terminal: "term_a".into(),
+        };
+        assert_eq!(StatusPush::of_push(&status.to_push()), Some(Ok(status)));
+        let folder = FolderPush {
+            project: "/srv/repo".into(),
+            name: "w".into(),
+            branch: None,
+            base: None,
+        };
+        assert_eq!(
+            folder.to_push().params,
+            json!({"project": "/srv/repo", "name": "w"})
+        );
+        assert_eq!(
+            FolderPush::of_push(&folder.to_push()),
+            Some(Ok(folder.clone()))
+        );
+        assert!(folder.check().is_ok());
+        for bad in [
+            FolderPush {
+                project: "repo".into(),
+                ..folder.clone()
+            },
+            FolderPush {
+                name: "-w".into(),
+                ..folder.clone()
+            },
+            FolderPush {
+                base: Some("main".into()),
+                ..folder.clone()
+            },
+        ] {
+            assert!(bad.check().is_err(), "{bad:?}");
+        }
+        let remove = FolderRemovePush { name: "w".into() };
+        assert_eq!(
+            FolderRemovePush::of_push(&remove.to_push()),
+            Some(Ok(remove))
+        );
+        // Every one of them is of the waits of a start (`formation_server::waits`), and no other method is.
+        for method in [
+            SEND_PUSH_METHOD,
+            CHECK_PUSH_METHOD,
+            STATUS_PUSH_METHOD,
+            FOLDER_PUSH_METHOD,
+            FOLDER_REMOVE_PUSH_METHOD,
+        ] {
+            assert!(TALK_PUSH_METHODS.contains(&method), "{method}");
+        }
+        assert!(!TALK_PUSH_METHODS.contains(&PUSH_METHOD));
+    }
+
+    #[test]
+    fn the_answers_of_the_pushes_read_back_into_their_types() {
+        let messages = vec![Message {
+            id: "m1".into(),
+            kind: "question".into(),
+            from: "term_x".into(),
+            subject: "s".into(),
+            body: "b".into(),
+        }];
+        assert_eq!(messages_of_value(json!(messages.clone())), Ok(messages));
+        assert!(messages_of_value(json!("no")).is_err());
+        let status = Status {
+            state: "working".into(),
+            state_started_at: 5,
+            text: "BEGIN x\nEND x".into(),
+        };
+        assert_eq!(status_of_value(json!(status.clone())), Ok(status));
+        assert!(status_of_value(json!({"state": 1})).is_err());
+        let folder = Folder {
+            name: "w".into(),
+            project: "/srv/repo".into(),
+            path: "/srv/repo-w".into(),
+            branch: None,
+            environment: Some("pc-a".into()),
+        };
+        assert_eq!(folder_of_value::<Folder>(json!(folder.clone())), Ok(folder));
+        assert!(folder_of_value::<Folder>(json!([])).is_err());
+    }
+
+    #[test]
+    fn a_start_push_carries_the_options_and_checks_them_for_the_environment_of_its_connection() {
+        let with = StartPush {
+            branch: Some("feat/a".into()),
+            base: Some("main".into()),
+            effort: Some("high".into()),
+            add_dirs: vec!["/srv/data/".into(), "/srv/data".into()],
+            ..push("/srv/a", "p", None)
+        };
+        // The values go in the push when there are some, and read back whole.
+        assert_eq!(
+            with.to_push().params,
+            json!({"project": "/srv/a", "prompt": "p", "branch": "feat/a", "base": "main", "effort": "high", "add_dirs": ["/srv/data/", "/srv/data"]})
+        );
+        assert_eq!(StartPush::of_push(&with.to_push()), Some(Ok(with.clone())));
+        // A start with none carries none of them: the push of before.
+        assert_eq!(
+            push("/srv/a", "p", None).to_push().params,
+            json!({"project": "/srv/a", "prompt": "p"})
+        );
+        let options = with.options(Some("pc-a")).unwrap();
+        assert_eq!(options.branch.as_deref(), Some("feat/a"));
+        assert_eq!(options.base.as_deref(), Some("main"));
+        assert_eq!(options.effort.as_deref(), Some("high"));
+        assert_eq!(options.add_dirs, ["/srv/data"]);
+        assert_eq!(with.options(None).unwrap(), options);
+        assert_eq!(
+            push("/srv/a", "p", None).options(Some("pc-a")).unwrap(),
+            Options::default()
+        );
+        // The app checks them again, and starts nothing for a value that breaks a rule.
+        for bad in [
+            StartPush {
+                branch: None,
+                add_dirs: vec!["/srv/data".into()],
+                ..with.clone()
+            },
+            StartPush {
+                branch: None,
+                ..with.clone()
+            },
+            StartPush {
+                effort: Some("ultra".into()),
+                ..with.clone()
+            },
+            StartPush {
+                add_dirs: vec!["/home/someone".into()],
+                ..with.clone()
+            },
+            StartPush {
+                add_dirs: vec!["relative".into()],
+                ..with.clone()
+            },
+        ] {
+            let started = std::cell::Cell::new(false);
+            let refused = answer_with(
+                "pc-a",
+                &bad,
+                |_, _, _| {
+                    started.set(true);
+                    Err("never".into())
+                },
+                |_| {},
+            );
+            assert!(refused.is_err(), "{bad:?}");
+            assert!(!started.get(), "{bad:?}");
+        }
+        // What the start is given is the options, in the environment of the connection.
+        let given = std::cell::RefCell::new(None);
+        answer_with(
+            "pc-a",
+            &with,
+            |checked, environment, options| {
+                *given.borrow_mut() = Some((environment.map(str::to_owned), options.clone()));
+                Ok(Teammate {
+                    agent: Agent::Claude,
+                    name: checked.name.clone(),
+                    project: checked.project.clone(),
+                    environment: environment.map(str::to_owned),
+                    terminal: None,
+                    path: Some("/srv/a-feat".into()),
+                    branch: Some("feat/a".into()),
+                    leader: None,
+                })
+            },
+            |_| {},
+        )
+        .unwrap();
+        assert_eq!(given.into_inner(), Some((Some("pc-a".into()), options)));
+    }
+
+    #[test]
+    fn a_message_goes_only_within_the_place_of_the_caller() {
+        let book = Started::default();
+        book.record("term_pc", Some("pc-a"), Some("term_lead_pc"));
+        book.record("term_pcb", Some("pc-b"), None);
+        book.record("term_mac", None, Some("term_lead_mac"));
+        let pc = Some("pc-a");
+        // A leader of the PC reaches the PC's teammate, and the teammate its leader, with the terminal left out or given.
+        assert_eq!(
+            book.route(pc, Some("term_pc"), "term_lead_pc"),
+            Ok("term_pc".to_owned())
+        );
+        assert_eq!(
+            book.route(pc, None, "term_pc"),
+            Ok("term_lead_pc".to_owned())
+        );
+        assert_eq!(
+            book.route(pc, Some("term_lead_pc"), "term_pc"),
+            Ok("term_lead_pc".to_owned())
+        );
+        // This Mac's teammates, another PC's, a handle the app did not start and a caller with no record are not reached from the PC, in the words of the PC.
+        for to in ["term_mac", "term_pcb", "term_owner"] {
+            assert_eq!(
+                book.route(pc, Some(to), "term_lead_pc"),
+                Err(NOT_STARTED_SEND_PC.to_owned()),
+                "{to}"
+            );
+        }
+        assert_eq!(
+            book.route(pc, None, "term_owner"),
+            Err(NO_LEADER.to_owned())
+        );
+        // The leader that a Mac teammate has is a handle of this Mac's Orca: the PC's call does not read it.
+        assert_eq!(book.route(pc, None, "term_mac"), Err(NO_LEADER.to_owned()));
+        assert_eq!(book.route(pc, None, "term_pcb"), Err(NO_LEADER.to_owned()));
+        // This Mac still reaches its own teammates only, and a PC's teammate is not one of them.
+        assert_eq!(
+            book.route(None, Some("term_mac"), "term_lead_mac"),
+            Ok("term_mac".to_owned())
+        );
+        assert_eq!(
+            book.route(None, Some("term_pc"), "term_lead_mac"),
+            Err(NOT_STARTED_SEND.to_owned())
+        );
+        assert_eq!(book.route(None, None, "term_pc"), Err(NO_LEADER.to_owned()));
+    }
+
+    #[test]
+    fn a_send_for_an_environment_gives_the_environment_to_the_send_and_refuses_before_it() {
+        let book = Started::default();
+        book.record("term_pc", Some("pc-a"), Some("term_lead_pc"));
+        let sent = std::cell::RefCell::new(Vec::new());
+        let send = |to: &str, from: &str, _: &str, _: &str, _: MessageType| {
+            sent.borrow_mut().push((to.to_owned(), from.to_owned()));
+            Ok(())
+        };
+        assert_eq!(
+            send_checked(
+                &book,
+                Some("pc-a"),
+                None,
+                "term_pc",
+                "s",
+                "b",
+                Some("worker_done"),
+                send
+            ),
+            Ok("term_lead_pc".to_owned())
+        );
+        assert_eq!(
+            *sent.borrow(),
+            [("term_lead_pc".to_owned(), "term_pc".to_owned())]
+        );
+        // Another environment's name reaches nothing, and a bad message is refused first.
+        let refused = send_checked(
+            &book,
+            Some("pc-b"),
+            Some("term_pc"),
+            "term_lead_pc",
+            "s",
+            "b",
+            None,
+            |_, _, _, _, _| panic!("nothing is sent"),
+        );
+        assert_eq!(refused, Err(NOT_STARTED_SEND_PC.to_owned()));
+        let bad = send_checked(
+            &book,
+            Some("pc-a"),
+            Some("term_pc"),
+            "term_lead_pc",
+            "",
+            "b",
+            None,
+            |_, _, _, _, _| panic!("nothing is sent"),
+        );
+        assert!(bad.unwrap_err().contains("件名"));
+    }
+
+    #[test]
+    fn the_status_of_a_teammate_is_read_only_in_the_environment_it_was_started_in() {
+        let book = Started::default();
+        book.record("term_pc", Some("pc-a"), None);
+        book.record("term_mac", None, None);
+        let read = |_: &str| Ok(Some((agent("working", 3), lines(&["hi"]))));
+        let status = status_checked(&book, Some("pc-a"), "term_pc", "B0", read).unwrap();
+        assert_eq!(status.state, "working");
+        assert_eq!(status.text, "BEGIN B0\nhi\nEND B0");
+        // This Mac's teammate, another PC's and an unknown handle are refused for the PC with nothing read, in the words of the PC.
+        for (environment, terminal) in [
+            (Some("pc-a"), "term_mac"),
+            (Some("pc-b"), "term_pc"),
+            (Some("pc-a"), "term_owner"),
+        ] {
+            let err = status_checked(&book, environment, terminal, "B0", |_| {
+                panic!("nothing is read for {terminal:?}")
+            })
+            .unwrap_err();
+            assert_eq!(err, NOT_STARTED_STATUS_PC, "{terminal}");
+        }
+        // The PC's teammate is not one of this Mac's.
+        let err = status_checked(&book, None, "term_pc", "B0", |_| panic!("nothing is read"))
+            .unwrap_err();
+        assert_eq!(err, NOT_STARTED_STATUS);
+    }
+
+    #[test]
+    fn the_folders_of_a_saved_environment_are_recorded_and_removed_apart_from_this_macs() {
+        let dir = folders_dir("environment");
+        let request = folder_request("/srv/repo", "work", Some("feat/a"));
+        let made = |path: &'static str| {
+            move |_: &FolderRequest| Ok((path.to_owned(), Some("feat/a".to_owned())))
+        };
+        // The same name in two places is two folders.
+        let here = folder_with(&dir, None, &request, |_| Ok(true), made("/srv/repo-here")).unwrap();
+        let there = folder_with(
+            &dir,
+            Some("pc-a"),
+            &request,
+            |_| Ok(true),
+            made("/srv/repo-pc"),
+        )
+        .unwrap();
+        assert!(here.created && there.created);
+        assert_eq!(here.path, "/srv/repo-here");
+        assert_eq!(there.path, "/srv/repo-pc");
+        let rows = read_folders(&dir).unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].environment, None);
+        assert_eq!(rows[1].environment.as_deref(), Some("pc-a"));
+        // The file keeps a row of this Mac as it was written before (no `environment`), and the PC's row names its environment.
+        let text = std::fs::read_to_string(dir.join(FOLDERS_FILE)).unwrap();
+        assert_eq!(text.matches("environment").count(), 1);
+        // Asking again gives each place its own folder back and makes nothing.
+        let again = folder_with(
+            &dir,
+            Some("pc-a"),
+            &request,
+            |p| Ok(p == "/srv/repo-pc"),
+            |_| panic!("not made"),
+        )
+        .unwrap();
+        assert!(!again.created);
+        assert_eq!(again.path, "/srv/repo-pc");
+        // Another PC has no such name, so it makes its own.
+        let other = folder_with(
+            &dir,
+            Some("pc-b"),
+            &request,
+            |_| Ok(true),
+            made("/srv/repo-b"),
+        )
+        .unwrap();
+        assert!(other.created);
+        // A PC removes only its own row: this Mac's and the other PC's stay, and a name only another place has is refused.
+        let removed = std::cell::RefCell::new(Vec::new());
+        let gone = folder_remove_with(
+            &dir,
+            Some("pc-a"),
+            "work",
+            |_| Ok(true),
+            |p| {
+                removed.borrow_mut().push(p.to_owned());
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(gone.environment.as_deref(), Some("pc-a"));
+        assert_eq!(*removed.borrow(), ["/srv/repo-pc"]);
+        assert_eq!(
+            folder_remove_with(
+                &dir,
+                Some("pc-a"),
+                "work",
+                |_| Ok(true),
+                |_| panic!("not removed")
+            ),
+            Err(FOLDER_UNKNOWN.to_owned())
+        );
+        let rest = read_folders(&dir).unwrap();
+        assert_eq!(rest.len(), 2);
+        assert!(rest
+            .iter()
+            .any(|f| f.environment.is_none() && f.path == "/srv/repo-here"));
+        assert!(rest
+            .iter()
+            .any(|f| f.environment.as_deref() == Some("pc-b") && f.path == "/srv/repo-b"));
+        // This Mac's call never removes a PC's folder.
+        assert_eq!(
+            folder_remove_with(
+                &dir,
+                None,
+                "work",
+                |_| Ok(true),
+                |p| {
+                    assert_eq!(p, "/srv/repo-here");
+                    Ok(())
+                }
+            )
+            .map(|f| f.path),
+            Ok("/srv/repo-here".to_owned())
+        );
+        assert_eq!(read_folders(&dir).unwrap().len(), 1);
+        // A row with an environment name that is empty is a broken file.
+        std::fs::write(
+            dir.join(FOLDERS_FILE),
+            r#"[{"name":"w","project":"/srv/repo","path":"/srv/x","branch":null,"environment":""}]"#,
+        )
+        .unwrap();
+        assert_eq!(read_folders(&dir), Err(FOLDERS_BROKEN.to_owned()));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
