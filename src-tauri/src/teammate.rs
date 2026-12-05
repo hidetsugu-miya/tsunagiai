@@ -98,6 +98,8 @@ pub struct Options {
     pub base: Option<String>,
     pub effort: Option<String>,
     pub add_dirs: Vec<String>,
+    /// Set by `with_recorded_folder` and never by `check_extras` (#2072): the project is a folder that `teammate_folder` made, so the `add_dirs` of a start with no `branch` may go into it.
+    pub own_folder: bool,
 }
 
 /// The values of a request of `teammate_start` beyond the project, the prompt and the name, as the caller gave them: not checked yet (`check_extras`).
@@ -117,9 +119,9 @@ const ADD_DIR_LIMIT: usize = 4096;
 const ANTIGRAVITY_NO_EFFORT: &str =
     "Antigravity のチームメイトには effort と add_dirs を使えません（Claude のチームメイトにだけ使えます）";
 const BASE_NEEDS_BRANCH: &str = "base は branch と一緒に渡してください";
-/// Why `add_dirs` without a `branch` is refused (#2031): the folders are written only into the worktree that the start itself makes, never into the project's own `.claude/settings.local.json`.
-pub(crate) const ADD_DIRS_NEED_BRANCH: &str =
-    "add_dirs は branch と一緒に渡してください（立ち上げで作る worktree にだけ書きます）。何も立ち上げていません";
+/// Why `add_dirs` is refused for a start with no `branch` in a project that `teammate_folder` did not make (#2031, #2072): the folders are written only into the worktree that the start itself makes, or into the folder that `teammate_folder` made, never into the project's own `.claude/settings.local.json`.
+pub(crate) const ADD_DIRS_NO_OWN_FOLDER: &str =
+    "add_dirs は branch と一緒に渡すか、teammate_folder で作ったフォルダを project にして渡してください（立ち上げで作る worktree と、teammate_folder で作ったフォルダにだけ書きます）。何も立ち上げていません";
 
 /// Whether `dir` (no `/` at its end) has the shape of a home folder: `/Users/{name}`, `/home/{name}`, `/root` or `/var/root`. The app does not know the home folder of a saved environment's PC, so it refuses these shapes everywhere (#2051).
 fn is_home_shaped(dir: &str) -> bool {
@@ -152,7 +154,7 @@ fn check_add_dir(dir: &str, home: Option<&Path>) -> Result<String, String> {
     Ok(cut.to_owned())
 }
 
-/// The AI and the options of a request (#2031, #2051): the AI as `check_agent` checks it; `branch` and `base` as the worktree of Orca takes them (`orca::check_ref`, and the name of the worktree made from the branch must pass `orca::check_worktree_name`); `base` only with a `branch`; `effort` one of `orca::EFFORTS`; `add_dirs` at most `ADD_DIRS_LIMIT` absolute paths, without repeats, neither `/` nor the home folder, and only with a `branch` (they are written only into the worktree that the start makes). They are for a project of this Mac and of a saved environment alike (#2051); `effort` and `add_dirs` are for Claude only, and the home folder of this Mac is refused only for a project of this Mac (the PC of an environment has its own, which the shape check of `add_dirs` stands for).
+/// The AI and the options of a request (#2031, #2051): the AI as `check_agent` checks it; `branch` and `base` as the worktree of Orca takes them (`orca::check_ref`, and the name of the worktree made from the branch must pass `orca::check_worktree_name`); `base` only with a `branch`; `effort` one of `orca::EFFORTS`; `add_dirs` at most `ADD_DIRS_LIMIT` absolute paths, without repeats, neither `/` nor the home folder (that they go only into a worktree that the start makes or a folder that `teammate_folder` made is checked by `with_recorded_folder` and `start_with`, which know the record, #2072). They are for a project of this Mac and of a saved environment alike (#2051); `effort` and `add_dirs` are for Claude only, and the home folder of this Mac is refused only for a project of this Mac (the PC of an environment has its own, which the shape check of `add_dirs` stands for).
 pub fn check_extras(
     extras: &Extras,
     environment: Option<&str>,
@@ -184,9 +186,6 @@ pub fn check_extras(
     if agent == Agent::Antigravity && (effort.is_some() || !add_dirs.is_empty()) {
         return Err(ANTIGRAVITY_NO_EFFORT.to_owned());
     }
-    if branch.is_none() && !add_dirs.is_empty() {
-        return Err(ADD_DIRS_NEED_BRANCH.to_owned());
-    }
     Ok((
         agent,
         Options {
@@ -194,8 +193,30 @@ pub fn check_extras(
             base: base.map(str::to_owned),
             effort: effort.map(str::to_owned),
             add_dirs,
+            own_folder: false,
         },
     ))
+}
+
+/// `options` of a start in the project `project` of `environment` (this Mac when `None`), with `own_folder` set when the `add_dirs` of a start with no `branch` may go into the project (#2072): the project is the `path` of a folder that `teammate_folder` made in that same place (`teammate-folders.json` of `dir`; each place has its own rows, so a folder of this Mac is no folder of a PC and the other way round). A start with no `add_dirs`, or with a `branch` (it makes its own worktree), is returned as it is and reads no file. Any other project is refused, so the settings of a project of the owner are never written.
+pub fn with_recorded_folder(
+    dir: &Path,
+    project: &str,
+    environment: Option<&str>,
+    mut options: Options,
+) -> Result<Options, String> {
+    if options.branch.is_some() || options.add_dirs.is_empty() {
+        return Ok(options);
+    }
+    let _lock = folders_lock();
+    let recorded = read_folders(dir)?.iter().any(|f| {
+        f.path.trim_end_matches('/') == project && f.environment.as_deref() == environment
+    });
+    if !recorded {
+        return Err(ADD_DIRS_NO_OWN_FOLDER.to_owned());
+    }
+    options.own_folder = true;
+    Ok(options)
 }
 
 const SETTINGS_BROKEN: &str =
@@ -458,15 +479,15 @@ pub fn start(
     start_with(checked, environment, leader, &Options::default())
 }
 
-/// `start` with the options of the request (#2031, #2051): with a `branch` the worktree is made first and the session starts there, with an `effort` it is started with `claude --effort`, and with `add_dirs` the worktree's `.claude/settings.local.json` takes them before it starts. All of it happens in `environment` (this Mac when `None`).
+/// `start` with the options of the request (#2031, #2051): with a `branch` the worktree is made first and the session starts there, with an `effort` it is started with `claude --effort`, and with `add_dirs` the worktree's `.claude/settings.local.json` takes them before it starts (with no `branch`, only when `options.own_folder` says the project is a folder of `teammate_folder`, #2072). All of it happens in `environment` (this Mac when `None`).
 fn start_with(
     checked: &Checked,
     environment: Option<&str>,
     leader: Option<&str>,
     options: &Options,
 ) -> Result<Teammate, String> {
-    if options.branch.is_none() && !options.add_dirs.is_empty() {
-        return Err(ADD_DIRS_NEED_BRANCH.to_owned());
+    if options.branch.is_none() && !options.add_dirs.is_empty() && !options.own_folder {
+        return Err(ADD_DIRS_NO_OWN_FOLDER.to_owned());
     }
     let (path, branch) = worktree_for(checked, options, environment)?;
     let launched = orca::launch_teammate(
@@ -475,7 +496,10 @@ fn start_with(
         &checked.name,
         environment,
         options.effort.as_deref(),
-        &options.add_dirs,
+        orca::AddDirs {
+            dirs: &options.add_dirs,
+            own_folder: options.own_folder,
+        },
     )
     .map_err(|reason| made_but_failed(branch.as_deref(), &path, reason))?;
     let mut teammate = started_teammate(
@@ -968,6 +992,9 @@ pub async fn start_here(
     let environment = environment.map(str::to_owned);
     let leader = caller_terminal.map(str::to_owned);
     let teammate = orca::blocking(move || {
+        let dir = crate::identity::config_dir()?;
+        let options =
+            with_recorded_folder(&dir, &checked.project, environment.as_deref(), options)?;
         start_agent(
             &checked,
             agent,
@@ -1010,7 +1037,10 @@ pub async fn answer_push(
             &environment,
             &push,
             |checked, environment, options| {
-                start_with(checked, environment, leader.as_deref(), options)
+                let dir = crate::identity::config_dir()?;
+                let options =
+                    with_recorded_folder(&dir, &checked.project, environment, options.clone())?;
+                start_with(checked, environment, leader.as_deref(), &options)
             },
             |payload| {
                 let _ = tauri::Emitter::emit(&app, STARTED_EVENT, payload);
@@ -3246,6 +3276,7 @@ mod tests {
                     base: Some("origin/main".into()),
                     effort: Some("xhigh".into()),
                     add_dirs: vec!["/w/shared".into(), "/w/lib".into()],
+                    own_folder: false,
                 }
             ))
         );
@@ -3317,27 +3348,21 @@ mod tests {
     }
 
     #[test]
-    fn the_folders_are_for_the_worktree_that_the_start_makes_and_never_for_the_project_itself() {
+    fn the_folders_are_for_the_worktree_that_the_start_makes_or_a_folder_of_teammate_folder_and_never_for_the_project_itself(
+    ) {
         let dirs = vec!["/w/shared".to_owned()];
-        // Without a branch (a blank one is none) the folders have no worktree to go into: refused, and nothing is started.
-        for branch in [None, Some("  ")] {
+        // The pure check lets them through with or without a branch (a blank one is none): where they go is decided by the record (`with_recorded_folder`).
+        for branch in [None, Some("  "), Some("feat/a")] {
             let one = Extras {
                 branch: branch.map(str::to_owned),
                 add_dirs: dirs.clone(),
                 ..Extras::default()
             };
-            assert_eq!(
-                check_extras(&one, None),
-                Err(ADD_DIRS_NEED_BRANCH.to_owned())
-            );
+            let (_, options) = check_extras(&one, None).unwrap();
+            assert_eq!(options.add_dirs, dirs);
+            assert!(!options.own_folder);
         }
-        let with_branch = Extras {
-            branch: Some("feat/a".into()),
-            add_dirs: dirs.clone(),
-            ..Extras::default()
-        };
-        assert!(check_extras(&with_branch, None).is_ok());
-        // The start refuses them again before it makes a worktree or writes a file, so that the settings of the project are left as they are.
+        // The start refuses them before it makes a worktree or writes a file when the project is no recorded folder, so that the settings of the project are left as they are.
         let project =
             std::env::temp_dir().join(format!("teammate-no-write-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&project);
@@ -3348,10 +3373,102 @@ mod tests {
         };
         assert_eq!(
             start_with(&checked(project.to_str().unwrap()), None, None, &options).map(|_| ()),
-            Err(ADD_DIRS_NEED_BRANCH.to_owned())
+            Err(ADD_DIRS_NO_OWN_FOLDER.to_owned())
         );
         assert!(!project.join(".claude").exists());
         std::fs::remove_dir_all(&project).unwrap();
+    }
+
+    fn folder_row(path: &str, environment: Option<&str>) -> Folder {
+        Folder {
+            name: "work".into(),
+            project: "/w/repo".into(),
+            path: path.into(),
+            branch: None,
+            environment: environment.map(str::to_owned),
+        }
+    }
+
+    fn with_dirs() -> Options {
+        Options {
+            add_dirs: vec!["/w/shared".to_owned()],
+            ..Options::default()
+        }
+    }
+
+    #[test]
+    fn the_folders_go_into_a_recorded_folder_of_the_same_place_only() {
+        let dir = folders_dir("add-dirs-place");
+        write_folders(
+            &dir,
+            &[
+                folder_row("/w/repo-work", None),
+                folder_row("/srv/repo-work", Some("pc-a")),
+            ],
+        )
+        .unwrap();
+        let refused = Err(ADD_DIRS_NO_OWN_FOLDER.to_owned());
+        // The path of a folder of this Mac, asked for this Mac: allowed, and the folders are kept.
+        let ok = with_recorded_folder(&dir, "/w/repo-work", None, with_dirs()).unwrap();
+        assert!(ok.own_folder);
+        assert_eq!(ok.add_dirs, ["/w/shared"]);
+        // The path of a folder of the PC pc-a, asked of pc-a: allowed.
+        assert!(
+            with_recorded_folder(&dir, "/srv/repo-work", Some("pc-a"), with_dirs())
+                .unwrap()
+                .own_folder
+        );
+        // The record of another place does not count: this Mac's folder for a PC, a PC's folder for this Mac or for another PC.
+        assert_eq!(
+            with_recorded_folder(&dir, "/w/repo-work", Some("pc-a"), with_dirs()),
+            refused
+        );
+        assert_eq!(
+            with_recorded_folder(&dir, "/srv/repo-work", None, with_dirs()),
+            refused
+        );
+        assert_eq!(
+            with_recorded_folder(&dir, "/srv/repo-work", Some("pc-b"), with_dirs()),
+            refused
+        );
+        // A project that is not a recorded path is refused: the repository that a folder was made from, and any other project.
+        for project in ["/w/repo", "/w/other", "/w/repo-work/sub"] {
+            assert_eq!(
+                with_recorded_folder(&dir, project, None, with_dirs()),
+                refused,
+                "{project}"
+            );
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_start_with_a_branch_or_with_no_folders_reads_no_record() {
+        let dir = folders_dir("add-dirs-no-read");
+        // A record that cannot be read is no obstacle when nothing needs it, and it is never overwritten.
+        std::fs::write(dir.join(FOLDERS_FILE), "not json").unwrap();
+        let branch = Options {
+            branch: Some("feat/a".into()),
+            ..with_dirs()
+        };
+        assert_eq!(
+            with_recorded_folder(&dir, "/w/repo", None, branch.clone()),
+            Ok(branch)
+        );
+        assert_eq!(
+            with_recorded_folder(&dir, "/w/repo", None, Options::default()),
+            Ok(Options::default())
+        );
+        // When the folders need the record and it is broken, the start is refused.
+        assert_eq!(
+            with_recorded_folder(&dir, "/w/repo-work", None, with_dirs()),
+            Err(FOLDERS_BROKEN.to_owned())
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.join(FOLDERS_FILE)).unwrap(),
+            "not json"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -3436,14 +3553,10 @@ mod tests {
             assert_eq!(here, there);
         }
         assert!(check_extras(&Extras::default(), Some("pc")).is_ok());
-        // The refusals are those of this Mac: a base with no branch, a folder with no branch, a bad effort and a folder that is not absolute.
+        // The refusals are those of this Mac: a base with no branch, a bad effort and a folder that is not absolute. A folder with no branch passes (the record decides, #2072).
         for bad in [
             Extras {
                 base: Some("main".into()),
-                ..Extras::default()
-            },
-            Extras {
-                add_dirs: vec!["/d".into()],
                 ..Extras::default()
             },
             Extras {
@@ -4095,11 +4208,6 @@ mod tests {
         for bad in [
             StartPush {
                 branch: None,
-                add_dirs: vec!["/srv/data".into()],
-                ..with.clone()
-            },
-            StartPush {
-                branch: None,
                 ..with.clone()
             },
             StartPush {
@@ -4128,6 +4236,24 @@ mod tests {
             assert!(refused.is_err(), "{bad:?}");
             assert!(!started.get(), "{bad:?}");
         }
+        // Folders with no branch pass the check and reach the start, which decides by the record of `teammate_folder` (#2072).
+        let folders_only = StartPush {
+            add_dirs: vec!["/srv/data".into()],
+            ..push("/srv/a", "p", None)
+        };
+        let reached = std::cell::RefCell::new(None);
+        let _ = answer_with(
+            "pc-a",
+            &folders_only,
+            |_, _, options| {
+                *reached.borrow_mut() = Some(options.clone());
+                Err("stop".into())
+            },
+            |_| {},
+        );
+        let reached = reached.into_inner().unwrap();
+        assert_eq!(reached.add_dirs, ["/srv/data"]);
+        assert_eq!(reached.branch, None);
         // What the start is given is the options, in the environment of the connection.
         let given = std::cell::RefCell::new(None);
         answer_with(

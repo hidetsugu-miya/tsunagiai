@@ -2130,7 +2130,30 @@ fn read_lines(handle: &str, environment: Option<&str>) -> Result<Vec<String>, St
     }
 }
 
-/// Starts Claude in the worktree at `path`, with `prompt` as its first prompt when there is one (A-9; the Orca screen starts it with none), an optional plugin `kind` (`Some(PluginKind::Lsp)` for A-34, `None` for normal launches without `--plugin-dir`), the session name `name` when there is one (`claude -n`, A-59), the effort `effort` (`claude --effort`, A-59, #2031) and the folders `add_dirs` that go into `.claude/settings.local.json` of the worktree before it starts (only a worktree that this start has just made, #2031: on this machine the file is written here, on the PC of a saved environment through Orca's runtime). The prompt goes in a file of the worktree that the command reads and deletes (`launch_command`), never into the command line.
+/// The folders of `add_dirs` of a teammate (A-59, #2031) and where they may go (#2072): into the worktree that this start has just made, or, when `own_folder` is set by `teammate::with_recorded_folder`, into the folder that `teammate_folder` made, which the start uses as it is. Nowhere else: never into a project's own settings.
+#[derive(Clone, Copy)]
+pub(crate) struct AddDirs<'a> {
+    pub dirs: &'a [String],
+    pub own_folder: bool,
+}
+
+impl AddDirs<'_> {
+    pub(crate) const NONE: AddDirs<'static> = AddDirs {
+        dirs: &[],
+        own_folder: false,
+    };
+
+    /// Whether the folders may be written into the target of the launch: `made` says that this start has just made the worktree.
+    fn check_place(&self, made: bool) -> Result<(), String> {
+        if self.dirs.is_empty() || made || self.own_folder {
+            Ok(())
+        } else {
+            Err(crate::teammate::ADD_DIRS_NO_OWN_FOLDER.to_owned())
+        }
+    }
+}
+
+/// Starts Claude in the worktree at `path`, with `prompt` as its first prompt when there is one (A-9; the Orca screen starts it with none), an optional plugin `kind` (`Some(PluginKind::Lsp)` for A-34, `None` for normal launches without `--plugin-dir`), the session name `name` when there is one (`claude -n`, A-59), the effort `effort` (`claude --effort`, A-59, #2031) and the folders `add_dirs` that go into `.claude/settings.local.json` of the worktree before it starts (only a worktree that this start has just made, #2031, or a folder of `teammate_folder`, #2072: on this machine the file is written here, on the PC of a saved environment through Orca's runtime). The prompt goes in a file of the worktree that the command reads and deletes (`launch_command`), never into the command line.
 fn launch(
     path: &str,
     prompt: Option<&str>,
@@ -2138,7 +2161,7 @@ fn launch(
     kind: Option<PluginKind>,
     name: Option<&str>,
     effort: Option<&str>,
-    add_dirs: &[String],
+    add_dirs: AddDirs,
 ) -> Result<OrcaStarted, String> {
     if let Some(text) = prompt {
         check_text(text)?;
@@ -2150,11 +2173,9 @@ fn launch(
     } else {
         check_start(path, environment)?;
     }
-    if !add_dirs.is_empty() {
-        // The folders go only into the worktree that this start made, never into a project's own settings.
-        if !made {
-            return Err(crate::teammate::ADD_DIRS_NEED_BRANCH.to_owned());
-        }
+    add_dirs.check_place(made)?;
+    if !add_dirs.dirs.is_empty() {
+        let add_dirs = add_dirs.dirs;
         match environment {
             None => crate::teammate::write_additional_dirs(path, add_dirs)?,
             // The worktree is on the PC of a saved environment: its file is read and written through Orca's runtime (`files.*`), as the first prompt's file is.
@@ -2183,7 +2204,7 @@ pub(crate) fn launch_lsp(
         Some(PluginKind::Lsp),
         None,
         None,
-        &[],
+        AddDirs::NONE,
     )
 }
 
@@ -2194,7 +2215,7 @@ pub(crate) fn launch_teammate(
     name: &str,
     environment: Option<&str>,
     effort: Option<&str>,
-    add_dirs: &[String],
+    add_dirs: AddDirs,
 ) -> Result<OrcaStarted, String> {
     launch(
         path,
@@ -2856,7 +2877,15 @@ fn handoff(
 ) -> Result<OrcaStarted, String> {
     let text = compose(&handoff_instruction(instruction, files)?, summary, context)?;
     let OrcaDestination::New { path } = destination;
-    launch(path, Some(&text), environment, None, None, None, &[])
+    launch(
+        path,
+        Some(&text),
+        environment,
+        None,
+        None,
+        None,
+        AddDirs::NONE,
+    )
 }
 
 /// Closes the tab of an Orca terminal; `ptyKilled` is not looked at. When the close of the tab answers `terminal_handle_stale` (which Orca also answers for a terminal that runs) or `tab_not_found` (which it answers for a terminal that ended), the terminal is closed again with no `--tab`, once; any failure of that, `terminal_handle_stale` too, is an error, and the tab stays, except `tab_not_found`: the tab is gone.
@@ -3383,7 +3412,18 @@ pub async fn orca_send(
 /// Starts Claude in the worktree at `path` with no first prompt (the plus of the work pane, A-16). The answer is the session as Orca's reply names it.
 #[tauri::command]
 pub async fn orca_start(path: String, environment: Option<String>) -> Result<OrcaStarted, String> {
-    blocking(move || launch(&path, None, environment.as_deref(), None, None, None, &[])).await?
+    blocking(move || {
+        launch(
+            &path,
+            None,
+            environment.as_deref(),
+            None,
+            None,
+            None,
+            AddDirs::NONE,
+        )
+    })
+    .await?
 }
 
 /// Opens a plain terminal in the worktree at `path` (the plus of the work pane, A-16). The answer is the terminal as Orca's reply names it (its `handle`; no pane key).
@@ -5986,6 +6026,23 @@ mod tests {
         made.put(None, "/work/b", t0);
         assert!(!made.take(None, "/work/a", t0));
         assert!(made.take(None, "/work/b", t0));
+    }
+
+    #[test]
+    fn the_folders_go_only_into_a_worktree_this_start_made_or_a_folder_of_teammate_folder() {
+        let dirs = vec!["/w/shared".to_owned()];
+        let place = |own_folder| AddDirs {
+            dirs: &dirs,
+            own_folder,
+        };
+        assert_eq!(
+            place(false).check_place(false),
+            Err(crate::teammate::ADD_DIRS_NO_OWN_FOLDER.to_owned())
+        );
+        assert_eq!(place(false).check_place(true), Ok(()));
+        assert_eq!(place(true).check_place(false), Ok(()));
+        // No folder, no place to check.
+        assert_eq!(AddDirs::NONE.check_place(false), Ok(()));
     }
 
     /// The two lists of one target: a worktree of a repository with a Claude agent, and a worktree of an SSH host.
