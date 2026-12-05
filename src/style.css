@@ -947,6 +947,7 @@ select[data-effort="max"] { --eff: var(--effort-max); --eff-bg: var(--effort-max
 .menu-icon svg { width: 20px; height: 20px; }
 .menu-key { flex: none; width: 48px; text-align: right; color: var(--muted); font-size: calc(12px * var(--fs)); font-variant-numeric: tabular-nums; }
 .menu-always { flex: none; min-width: 36px; text-align: right; }
+.formation-mail-label { flex: none; color: var(--ink-subtle); font-size: calc(12px * var(--fs)); white-space: nowrap; }
 .menu-row-off .menu-icon, .menu-row-off .item-name { opacity: .4; }
 .menu-row.dragging { background: var(--soft); }
 .switch { flex: none; position: relative; width: 36px; height: 20px; padding: 0; border: 0; border-radius: 10px; background: var(--chip-line); cursor: pointer; }
