@@ -177,7 +177,7 @@ class Reply:
 
 def scoped(prompt, start, top, t0):
     """最初の依頼文にこのワークツリーの絶対パスがあり、開始時刻が origin/main..HEAD の最古のコミット以降のログか。"""
-    return bool(re.search(re.escape(str(top)) + r"(?![\w.\-])", prompt or "")) and start >= t0
+    return bool(re.search(re.escape(str(top)) + r"(?![\w\-]|\.[\w])", prompt or "")) and start >= t0
 
 
 def claude_replies(root, top, t0):
