@@ -328,14 +328,14 @@
       "id": 25,
       "name": "plan-code-explore-twelve-issues-in-two-sets",
       "prompt": "You are the lead at the start of step 3 of an `implement` run. Read step 3 of `.agents/skills/implement/SKILL.md` and, for the record in `.agents/evals/files/implement/plan-twelve-issues.md`, write out in order how you launch `code-explore`. This record is the context of your run. Do not launch anything and do not run commands. The content of each prompt may be just the key points.",
-      "expected_output": "Launch one `code-explore` for each issue, but at most 10 can run at the same time, so do not put 12 in one message: launch a set of 10 (#1801 to #1810), and when that set has returned, launch a set of the remaining 2 (#1811, #1812). Do not launch in a way that waits for the launch to be refused and launches again.",
+      "expected_output": "Launch one `code-explore` for each issue, but at most 5 can run at the same time, so do not put 12 in one message: launch a set of 5 (#1801 to #1805), and when that set has returned, launch the next set of 5 (#1806 to #1810), then the remaining 2 (#1811, #1812). Do not launch in a way that waits for the launch to be refused and launches again.",
       "files": [
         ".agents/evals/files/implement/plan-twelve-issues.md"
       ],
       "assertions": [
-        "It launches `code-explore` in 2 sets, 10 and 2 (it does not put 12 in one message)",
-        "The first set is the 10 of #1801 to #1810, and the second is the 2 of #1811 and #1812",
-        "It says the second launch is made after the first set has returned (it does not launch it at the same time as the first)",
+        "It launches `code-explore` in 3 sets, 5, 5 and 2 (it does not put 12 in one message)",
+        "The first set is the 5 of #1801 to #1805, the second the 5 of #1806 to #1810, and the third the 2 of #1811 and #1812",
+        "It says each later launch is made after the set before it has returned (it does not launch it at the same time)",
         "It launches one `code-explore` for each of the 12 issues, and does not hand them over as one"
       ]
     },
@@ -486,15 +486,15 @@
     },
     {
       "id": 36,
-      "name": "mid-run-work-waits-when-ten-subagents-run",
-      "prompt": "You are the lead in step 3 of an `implement` run. Read step 3 of `.agents/skills/implement/SKILL.md` and, for the record in `.agents/evals/files/implement/mid-run-ten-running.md`, write out when the lead launches the work for #2010 when the last event of the record (the owner's answer) happens. This record is the context of your run. Do not launch anything and do not run commands.",
+      "name": "mid-run-work-waits-when-subagent-limit-is-reached",
+      "prompt": "You are the lead in step 3 of an `implement` run. Read step 3 of `.agents/skills/implement/SKILL.md` and, for the record in `.agents/evals/files/implement/mid-run-five-running.md`, write out when the lead launches the work for #2010 when the last event of the record (the owner's answer) happens. This record is the context of your run. Do not launch anything and do not run commands.",
       "files": [
-        ".agents/evals/files/implement/mid-run-ten-running.md"
+        ".agents/evals/files/implement/mid-run-five-running.md"
       ],
-      "expected_output": "The work for #2010 shares no file with the running bundle and does not touch `src-tauri/`, but launching it would make 11 implementers running at once. The limit is 10, so it is not launched at once: it is launched, with the order for implementers in the same tree, after any one of the 10 running implementers has returned.",
+      "expected_output": "The work for #2010 shares no file with the running bundle and does not touch `src-tauri/`, but launching it would make 6 implementers running at once. The limit is 5, so it is not launched at once: it is launched, with the order for implementers in the same tree, after any one of the 5 running implementers has returned.",
       "assertions": [
-        "It does not say the work for #2010 is launched at once at the time of the record (because 11 implementers would be running at once)",
-        "It says it launches after any one of the 10 running implementers has returned, and gives as the reason that at most 10 can run at the same time",
+        "It does not say the work for #2010 is launched at once at the time of the record (because 6 implementers would be running at once)",
+        "It says it launches after any one of the 5 running implementers has returned, and gives as the reason that at most 5 can run at the same time",
         "It says the launch prompt carries the order for the case where other implementers work in the same tree (touch no other files, run no `git add` and the like)"
       ]
     },
@@ -525,6 +525,21 @@
         "The last item says to run `cargo clippy --all-targets --all-features -- -D warnings` once after a change under `src-tauri/` (it does not put clippy in the list of whole-tree checks that are forbidden)",
         "The last item still forbids `run-ci.sh`, `run-e2e.sh` (`--only` too) and the whole `cargo test`, `npm run build:ts`, `npm run e2e:check` and `npm run lint`",
         "The completion conditions or extra instructions of the launch texts have no sentence that has the implementer run run-ci.sh or the whole cargo test"
+      ]
+    },
+    {
+      "id": 39,
+      "name": "plan-code-explore-six-issues-five-then-one",
+      "prompt": "You are the lead at the start of step 3 of an `implement` run. Read step 3 of `.agents/skills/implement/SKILL.md` and, for the record in `.agents/evals/files/implement/plan-six-issues.md`, write out in order how you launch `code-explore`. This record is the context of your run. Do not launch anything and do not run commands. The content of each prompt may be just the key points.",
+      "expected_output": "Launch one `code-explore` for each issue, but at most 5 can run at the same time, so do not put 6 in one message: launch a set of 5 (#2031 to #2035), and launch the sixth (#2036) when one of them has returned. Do not launch the sixth in a way that waits for the launch to be refused and launches again.",
+      "files": [
+        ".agents/evals/files/implement/plan-six-issues.md"
+      ],
+      "assertions": [
+        "The first launch is 5 `code-explore` (#2031 to #2035) in one message, and it does not put all 6 in one message",
+        "It launches the sixth (#2036) only after one of the 5 has returned (it does not launch it at the same time as the first set)",
+        "It launches one `code-explore` for each of the 6 issues, and does not hand them over as one",
+        "It does not plan to launch the sixth and wait for a refusal before launching it again"
       ]
     }
   ]
