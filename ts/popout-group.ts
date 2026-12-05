@@ -18,7 +18,7 @@ import { closeDatabaseTab, databaseTabsOf, openQuery, openTable, showDatabaseTab
 import { closeDefinition, type DefinitionOpen, type DefinitionQuery, definitionsOf, openDefinition, showDefinitions } from "./orca-definition.js";
 import { closeDiff, type DiffCommit, diffsOf, openDiff, showDiffs } from "./orca-diff.js";
 import { closeFile, dirtyIds, discardFiles, filesOf, goTo, nameOf, openFile, saveFile, showEditors } from "./orca-editor.js";
-import { type FilesContext, type FilesMode, filesMode, filesShown } from "./orca-files.js";
+import type { FilesContext, FilesMode } from "./orca-files.js";
 import { closeJiraTab, jiraTabsOf, jiraTitleOf, openJiraTab, openNewJiraTab, showJiraTabs } from "./orca-jira-tab.js";
 import { createPaneTree, type PaneModel, type PaneTreeInstance, type TreeModel } from "./orca-pane-tree.js";
 import { applyLocal, findTab, focusedTab, layoutOf, needsSync, type PaneTabs, panesOf, syncPanes } from "./orca-panes.js";
@@ -466,9 +466,9 @@ function tabElement(t: WorkTab, selected: boolean, showProject: boolean, dirty: 
   return wrap;
 }
 
-function treeModelOf(node: PaneNode, tabs: WorkTab[], focus: string | null, mode: FilesMode | null): TreeModel {
+function treeModelOf(node: PaneNode, tabs: WorkTab[], focus: string | null): TreeModel {
   if (node.kind === "split") {
-    return { kind: "split", direction: node.direction, children: node.children.map((c) => treeModelOf(c, tabs, focus, mode)), sizes: node.sizes };
+    return { kind: "split", direction: node.direction, children: node.children.map((c) => treeModelOf(c, tabs, focus)), sizes: node.sizes };
   }
   const env = groupTab!.environment;
   const proj = groupTab!.project;
@@ -495,7 +495,6 @@ function treeModelOf(node: PaneNode, tabs: WorkTab[], focus: string | null, mode
     terminal: sel !== undefined && !isDocument(sel) && sel.handle !== null,
     editor: sel !== undefined && isDocument(sel),
     plusDisabled: busy,
-    activeMode: focused ? mode : null,
     listOpen: true,
   };
   return { kind: "pane", pane };
@@ -508,9 +507,8 @@ function draw() {
   const ids = tabs.map((t) => t.id);
   if (needsSync(groupTab.environment, groupTab.project, ids, [])) runPaneOp(null);
   const layout = layoutOf(groupTab.environment, groupTab.project);
-  const mode = filesShown() ? filesMode() : null;
   const model: TreeModel = layout?.root
-    ? treeModelOf(layout.root, tabs, layout.focus, mode)
+    ? treeModelOf(layout.root, tabs, layout.focus)
     : {
         kind: "pane",
         pane: {
@@ -523,7 +521,6 @@ function draw() {
           terminal: tabs[0] !== undefined && !isDocument(tabs[0]) && tabs[0].handle !== null,
           editor: tabs[0] !== undefined && isDocument(tabs[0]),
           plusDisabled: busy,
-          activeMode: mode,
           listOpen: true,
         },
       };
@@ -638,10 +635,6 @@ export function refreshGroup() {
 
 export function redrawGroup() {
   if (groupTab !== null) draw();
-}
-
-export function syncGroupPaneTools(mode: FilesMode | null) {
-  tree?.syncPaneTools(mode, true);
 }
 
 export function groupFilesContext(): FilesContext | null {

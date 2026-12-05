@@ -947,14 +947,14 @@ describe("orca: files and editor (A-18)", () => {
         pane,
       );
     expect(await groupTools()).toEqual([
-      ["database", "データベース", "false", true],
-      ["jira", "Jira", "false", true],
-      ["todo", "Todo", "false", true],
+      ["database", "データベース", null, true],
+      ["jira", "Jira", null, true],
+      ["todo", "Todo", null, true],
     ]);
     expect(await paneTools()).toEqual([
-      ["history", "履歴", "false", true],
-      ["files", "ファイル", "false", true],
-      ["server", "言語サーバー", "false", true],
+      ["history", "履歴", null, true],
+      ["files", "ファイル", null, true],
+      ["server", "言語サーバー", null, true],
     ]);
     await mock("orca_files_list", root());
     await selectProject("example-app");
@@ -965,9 +965,9 @@ describe("orca: files and editor (A-18)", () => {
     expect(shown).toHaveLength(6);
     expect(shown.map((b) => [b.label, b.pressed])).toEqual([["履歴", "false"], ["言語サーバー", "false"], ["データベース", "false"], ["Jira", "false"], ["Todo", "false"], ["ファイル", "true"]]);
     expect(await paneTools()).toEqual([
-      ["history", "履歴", "false", true],
-      ["files", "ファイル", "true", true],
-      ["server", "言語サーバー", "false", true],
+      ["history", "履歴", null, true],
+      ["files", "ファイル", null, true],
+      ["server", "言語サーバー", null, true],
     ]);
     const box = await browser.execute(() => {
       const r = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
@@ -985,14 +985,14 @@ describe("orca: files and editor (A-18)", () => {
     // Group tools sit at the right end of #orca-ptabbar, and pane tools sit directly under .orca-tabbar.
     expect(box.ptabRight - box.gtoolsRight).toBeCloseTo(6, 0);
     expect(box.paneToolsTop).toBeCloseTo(box.tabsBottom, 0);
-    // Closing via filesToggle resets aria-pressed on pane tools.
+    // The pane tools never carry a pressed state (#2057): only the six buttons of #orca-files-bar do.
     await filesToggle().click();
     await expect($("#orca-files")).not.toBeDisplayed();
     await expect($("#orca-files-split")).not.toBeDisplayed();
     expect(await paneTools()).toEqual([
-      ["history", "履歴", "false", true],
-      ["files", "ファイル", "false", true],
-      ["server", "言語サーバー", "false", true],
+      ["history", "履歴", null, true],
+      ["files", "ファイル", null, true],
+      ["server", "言語サーバー", null, true],
     ]);
     // body.menu-todo-off hides the Todo button in #orca-group-tools.
     await browser.execute(() => document.body.classList.add("menu-todo-off"));
@@ -1025,11 +1025,11 @@ describe("orca: files and editor (A-18)", () => {
     const dbShown = await pressFocused('#orca-group-tools .orca-group-tool[data-mode="database"]');
     await expect($("#orca-files")).toBeDisplayed();
     expect(dbShown).toEqual({ files: true, paneTools: false, groupTools: false, id: "orca-files-mode-database", mode: "" });
-    await expect($('#orca-group-tools .orca-group-tool[data-mode="database"]')).toHaveAttribute("aria-pressed", "true");
+    await expect($('#orca-group-tools .orca-group-tool[data-mode="database"]')).not.toHaveAttribute("aria-pressed");
     const dbHidden = await pressFocused("#orca-files-mode-database");
     await expect($("#orca-files")).not.toBeDisplayed();
     expect(dbHidden).toEqual({ files: false, paneTools: false, groupTools: true, id: "orca-group-tool-database", mode: "database" });
-    await expect($('#orca-group-tools .orca-group-tool[data-mode="database"]')).toHaveAttribute("aria-pressed", "false");
+    await expect($('#orca-group-tools .orca-group-tool[data-mode="database"]')).not.toHaveAttribute("aria-pressed");
   });
 
   it("opens, switches, and toggles file pane modes via pane tools and group tools (A-18, #1972)", async () => {
@@ -1037,30 +1037,30 @@ describe("orca: files and editor (A-18)", () => {
     await selectProject("example-app");
     await expect(selectedTab()).toBeDisplayed();
     await expect($("#orca-files")).not.toBeDisplayed();
-    // Pressing history in .orca-pane-tools opens #orca-files on history and sets aria-pressed.
+    // Pressing history in .orca-pane-tools opens #orca-files on history; only #orca-files-bar shows it pressed.
     await $('.orca-pane-tools .orca-pane-tool[data-mode="history"]').click();
     await expect($("#orca-files")).toBeDisplayed();
     await expect(paneMode("履歴")).toHaveAttribute("aria-pressed", "true");
     await expect(paneMode("ファイル")).toHaveAttribute("aria-pressed", "false");
-    await expect($('.orca-pane-tools .orca-pane-tool[data-mode="history"]')).toHaveAttribute("aria-pressed", "true");
+    await expect($('.orca-pane-tools .orca-pane-tool[data-mode="history"]')).not.toHaveAttribute("aria-pressed");
     await expect($("#orca-history")).toBeDisplayed();
     await expect($("#orca-files-tree")).not.toBeDisplayed();
     // Pressing the active history button again closes the pane.
     await $('.orca-pane-tools .orca-pane-tool[data-mode="history"]').click();
     await expect($("#orca-files")).not.toBeDisplayed();
-    // Pressing files opens files; pressing jira switches to jira and syncs aria-pressed across both toolbars.
+    // Pressing files opens files; pressing jira switches to jira; neither toolbar shows a pressed state.
     await $('.orca-pane-tools .orca-pane-tool[data-mode="files"]').click();
     await expect($("#orca-files")).toBeDisplayed();
     await expect($("#orca-files-tree")).toBeDisplayed();
-    await expect($('.orca-pane-tools .orca-pane-tool[data-mode="files"]')).toHaveAttribute("aria-pressed", "true");
+    await expect($('.orca-pane-tools .orca-pane-tool[data-mode="files"]')).not.toHaveAttribute("aria-pressed");
     await $('#orca-group-tools .orca-group-tool[data-mode="jira"]').click();
     await expect($("#orca-jira")).toBeDisplayed();
-    await expect($('.orca-pane-tools .orca-pane-tool[data-mode="files"]')).toHaveAttribute("aria-pressed", "false");
-    await expect($('#orca-group-tools .orca-group-tool[data-mode="jira"]')).toHaveAttribute("aria-pressed", "true");
+    await expect($('.orca-pane-tools .orca-pane-tool[data-mode="files"]')).not.toHaveAttribute("aria-pressed");
+    await expect($('#orca-group-tools .orca-group-tool[data-mode="jira"]')).not.toHaveAttribute("aria-pressed");
     // Pressing active jira in #orca-group-tools toggles #orca-files closed.
     await $('#orca-group-tools .orca-group-tool[data-mode="jira"]').click();
     await expect($("#orca-files")).not.toBeDisplayed();
-    await expect($('#orca-group-tools .orca-group-tool[data-mode="jira"]')).toHaveAttribute("aria-pressed", "false");
+    await expect($('#orca-group-tools .orca-group-tool[data-mode="jira"]')).not.toHaveAttribute("aria-pressed");
   });
 
   it("renders .orca-pane-tools under every split pane's tab bar and focuses that pane when clicked (#1972)", async () => {
@@ -1083,20 +1083,20 @@ describe("orca: files and editor (A-18)", () => {
     }
     await expect($('.orca-pane[data-pane="p1"]')).toHaveAttribute("data-focused", "true");
     await expect($('.orca-pane[data-pane="p2"]')).toHaveAttribute("data-focused", "false");
-    // Open files from p1: p1's files tool is pressed, p2's is not.
+    // Open files from p1: no pane tool shows a pressed state.
     await $('.orca-pane[data-pane="p1"] .orca-pane-tool[data-mode="files"]').click();
     await expect($("#orca-files")).toBeDisplayed();
-    await expect($('.orca-pane[data-pane="p1"] .orca-pane-tool[data-mode="files"]')).toHaveAttribute("aria-pressed", "true");
-    await expect($('.orca-pane[data-pane="p2"] .orca-pane-tool[data-mode="files"]')).toHaveAttribute("aria-pressed", "false");
-    // Clicking p2's files tool focuses p2 and keeps #orca-files open (switching pressed state to p2).
+    await expect($('.orca-pane[data-pane="p1"] .orca-pane-tool[data-mode="files"]')).not.toHaveAttribute("aria-pressed");
+    await expect($('.orca-pane[data-pane="p2"] .orca-pane-tool[data-mode="files"]')).not.toHaveAttribute("aria-pressed");
+    // Clicking p2's files tool focuses p2 and keeps #orca-files open (the focus moves to p2; no pressed state shows).
     const sideP2 = layout({ kind: "split", direction: "row", children: [pane("p1", [claude]), pane("p2", [zsh])], sizes: [0.5, 0.5] }, "p2");
     await mock("orca_panes", sideP2);
     await $('.orca-pane[data-pane="p2"] .orca-pane-tool[data-mode="files"]').click();
     await expect($("#orca-files")).toBeDisplayed();
     await expect($('.orca-pane[data-pane="p1"]')).toHaveAttribute("data-focused", "false");
     await expect($('.orca-pane[data-pane="p2"]')).toHaveAttribute("data-focused", "true");
-    await expect($('.orca-pane[data-pane="p1"] .orca-pane-tool[data-mode="files"]')).toHaveAttribute("aria-pressed", "false");
-    await expect($('.orca-pane[data-pane="p2"] .orca-pane-tool[data-mode="files"]')).toHaveAttribute("aria-pressed", "true");
+    await expect($('.orca-pane[data-pane="p1"] .orca-pane-tool[data-mode="files"]')).not.toHaveAttribute("aria-pressed");
+    await expect($('.orca-pane[data-pane="p2"] .orca-pane-tool[data-mode="files"]')).not.toHaveAttribute("aria-pressed");
     // Closing #orca-files returns DOM focus to the focused pane (p2)'s files tool.
     await $("#orca-files-mode-files").click();
     await expect($("#orca-files")).not.toBeDisplayed();

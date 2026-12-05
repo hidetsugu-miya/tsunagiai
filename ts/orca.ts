@@ -56,7 +56,7 @@ import { closeFile, dirtyIds, discardFiles, filesOf, goTo, hasFileIn, holdFiles,
 import { ensureServer, initLsp, mayAsk, pauseLsp, syncServers } from "./orca-lsp.js";
 import { type FilesMode, filesMode, filesShown, initOrcaFiles, openFilesAs, openFolders, refreshFiles, rereadChanges, rereadScratchpad, syncFiles, toggleFiles, treeWatch } from "./orca-files.js";
 import { syncFileWatches, unwatched, watchReady } from "./orca-watch.js";
-import { drawGroupTree, groupBar, initGroupTree, syncGroupTools } from "./orca-group-tree.js";
+import { drawGroupTree, groupBar, initGroupTree } from "./orca-group-tree.js";
 import { closeGroupEdit, type GroupTab, type GroupTabProject, openGroupEdit } from "./orca-project-tabs.js";
 import { createPaneTree, type GroupBarDrop, type PaneModel, type PaneTreeInstance, type TreeModel } from "./orca-pane-tree.js";
 import { applyLocal, findTab, focusedTab, layoutOf, needsSync, type PaneTabs, panesOf, syncPanes } from "./orca-panes.js";
@@ -1125,8 +1125,8 @@ function emptyText(tabs: Tab[], tab: Tab | undefined, hasProject = projectKey !=
 
 // The tree of the layout for drawing: each pane with the tabs it holds that the list still has (a tab that left shows no more before Rust's next answer), and the one it shows.
 // A tab id the layout holds from before a terminal changed kind is taken as the tab with the same handle (`find`) until Rust's answer.
-function treeOf(node: PaneNode, tabs: Tab[], focus: string | null, plusDisabled: boolean, find: (id: string) => Tab | undefined, activeMode: FilesMode | null, hideListToggle: boolean, hasProject: boolean): TreeModel {
-  if (node.kind === "split") return { kind: "split", direction: node.direction, children: node.children.map((c) => treeOf(c, tabs, focus, plusDisabled, find, activeMode, hideListToggle, hasProject)), sizes: node.sizes };
+function treeOf(node: PaneNode, tabs: Tab[], focus: string | null, plusDisabled: boolean, find: (id: string) => Tab | undefined, hideListToggle: boolean, hasProject: boolean): TreeModel {
+  if (node.kind === "split") return { kind: "split", direction: node.direction, children: node.children.map((c) => treeOf(c, tabs, focus, plusDisabled, find, hideListToggle, hasProject)), sizes: node.sizes };
   const mine = [...new Set(node.tabs.flatMap((id) => find(id) ?? []))];
   const dirty = dirtyIds();
   const selected = find(node.selected);
@@ -1141,7 +1141,6 @@ function treeOf(node: PaneNode, tabs: Tab[], focus: string | null, plusDisabled:
     terminal: !!tab?.handle,
     editor: tab !== undefined && isDocument(tab),
     plusDisabled,
-    activeMode,
     listOpen: hideListToggle,
   };
   return { kind: "pane", pane };
@@ -1191,12 +1190,11 @@ function workHandlersFor(gpaneId: string) {
 // Draws the group pane (its tabs are the open `groupTabs()`, the selected one is the group of the selected project) and its work-pane tree.
 function drawGroupPanes(allTabs: GroupTab[]) {
   const byId = new Map(allTabs.map((t) => [t.id, t]));
-  const activeMode = filesShown() ? filesMode() : null;
   const sel = activeGroupTabId() ?? allTabs[0]?.id ?? null;
   const gt = sel === null ? null : (byId.get(sel) ?? null);
   const gpaneId = "p1";
   visibleGroupPanes = [{ gpaneId, groupTab: gt, focused: true }];
-  const panesHost = drawGroupTree({ tabs: allTabs, selected: sel, activeMode });
+  const panesHost = drawGroupTree({ tabs: allTabs, selected: sel });
   let workTree = workTrees.get(gpaneId);
   if (!workTree) {
     workTree = createPaneTree(panesHost, workHandlersFor(gpaneId));
@@ -1206,7 +1204,7 @@ function drawGroupPanes(allTabs: GroupTab[]) {
   if (gt === null) {
     const empty: TreeModel = {
       kind: "pane",
-      pane: { id: "", key: "", tabs: () => [], title: "", focused: false, empty: emptyText([], undefined, false), terminal: false, editor: false, plusDisabled, activeMode, listOpen },
+      pane: { id: "", key: "", tabs: () => [], title: "", focused: false, empty: emptyText([], undefined, false), terminal: false, editor: false, plusDisabled, listOpen },
     };
     groupPaneHosts.set(gpaneId, workTree.drawTree(empty));
     return;
@@ -1217,9 +1215,9 @@ function drawGroupPanes(allTabs: GroupTab[]) {
   const layout = layoutOf(lk.environment, lk.project);
   const empty: TreeModel = {
     kind: "pane",
-    pane: { id: "", key: "", tabs: () => [], title: "", focused: false, empty: emptyText(gtTabs, undefined, true), terminal: false, editor: false, plusDisabled, activeMode, listOpen },
+    pane: { id: "", key: "", tabs: () => [], title: "", focused: false, empty: emptyText(gtTabs, undefined, true), terminal: false, editor: false, plusDisabled, listOpen },
   };
-  const model = layout?.root ? treeOf(layout.root, gtTabs, layout.focus, plusDisabled, (id) => tabOfIdIn(lk, gtTabs, id), activeMode, listOpen, true) : empty;
+  const model = layout?.root ? treeOf(layout.root, gtTabs, layout.focus, plusDisabled, (id) => tabOfIdIn(lk, gtTabs, id), listOpen, true) : empty;
   groupPaneHosts.set(gpaneId, workTree.drawTree(model));
 }
 
@@ -3239,10 +3237,6 @@ function followLsp(launched: OrcaStarted, target: string | null) {
 
 const GROUP_MODES = new Set<FilesMode>(["database", "jira", "todo"]);
 
-function drawGroupTools() {
-  syncGroupTools(filesShown() ? filesMode() : null);
-}
-
 // Opens the file pane on `next` (or switches to it if already open) and moves focus to the matching mode icon in `#orca-files-bar`.
 function openFilesAndDraw(next: FilesMode) {
   openFilesAs(next);
@@ -3401,10 +3395,6 @@ export function initOrca() {
     moved: rereadTabs,
     watching: () => {
       watchFiles();
-      drawGroupTools();
-      const mode = filesShown() ? filesMode() : null;
-      const focusId = visibleGroupPanes[0]?.gpaneId ?? null;
-      for (const [id, wt] of workTrees) wt.syncPaneTools(mode, id === focusId);
     },
     // One draw for the whole delete, not one for each entry whose tabs closed.
     deleted: (here, deleted) => {

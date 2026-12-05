@@ -1078,7 +1078,6 @@ button.status:hover { filter: brightness(.95); }
 .orca-group-tools { flex: none; display: flex; align-items: center; padding-right: 6px; }
 .orca-group-tool { flex: none; width: var(--header-btn); height: var(--header-btn); margin-left: 6px; color: var(--ink-soft); }
 .orca-group-tool svg { width: var(--header-ic); height: var(--header-ic); }
-.orca-group-tool[aria-pressed="true"] { background: var(--surface); color: var(--accent); }
 .orca-ptab { flex: none; display: flex; align-items: center; height: calc(max(var(--header-h), calc(32px * var(--fs))) - 4px); max-width: 220px; min-width: 0; box-sizing: border-box; border: 1px solid transparent; border-bottom: 0; border-radius: 8px 8px 0 0; color: var(--muted); }
 .orca-ptab:has(.orca-ptab-btn[aria-selected="true"]) { margin-bottom: -1px; border-color: var(--line); background: var(--bar); color: inherit; }
 .orca-ptab-btn { display: flex; align-items: center; gap: 6px; min-width: 0; height: 100%; padding: 0 2px 0 10px; border: 0; border-radius: 8px 0 0 0; background: transparent; font: inherit; font-size: calc(12px * var(--fs)); color: inherit; text-align: left; cursor: pointer; }
@@ -1361,7 +1360,6 @@ button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cur
 .orca-pane-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: calc(12px * var(--fs)); }
 .orca-pane-tool { flex: none; width: calc(22px * var(--fs)); height: calc(22px * var(--fs)); color: var(--ink-soft); }
 .orca-pane-tool svg { width: calc(14px * var(--fs)); height: calc(14px * var(--fs)); }
-.orca-pane-tool[aria-pressed="true"] { background: var(--soft); color: var(--accent); }
 .orca-tabs { flex: 0 1 auto; min-width: 0; align-self: stretch; display: flex; align-items: flex-end; gap: 2px; padding: 0 0 0 2px; overflow-x: auto; overflow-y: hidden; }
 .orca-plus { flex: none; width: var(--header-btn); height: var(--header-btn); margin: 0 6px 0 2px; color: var(--ink-soft); }
 .orca-plus svg { width: var(--header-ic); height: var(--header-ic); fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
